@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { useThrowawayHome } from './home.ts';
+import { namesOff, useThrowawayHome } from './home.ts';
 
 const dir = useThrowawayHome('sorter-quote', { tmp: true, closeMemory: true });
 
@@ -77,7 +77,8 @@ function sorter(answers: { quote: string | null; sure?: boolean }[]): string[] {
   return inputs;
 }
 
-test('the sorter hears the user’s names and where each notification came from', async () => {
+test('the sorter hears the user’s names and where each notification came from', async (t) => {
+  await namesOff(t);
   const inputs = sorter(LINES.map(() => ({ quote: null })));
   await sortWithAgent(
     agent,

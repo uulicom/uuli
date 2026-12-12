@@ -138,6 +138,8 @@ export function readsAsked(can: (id: FeatureId) => boolean): string {
  * docs/decisions/2026-12-10_uuli-asks-how-connected-at-setup.md
  */
 export interface ConnectedPicks {
+  /** "Let my AI know their names", stored with People. */
+  names: boolean;
   /** "Let my AI read the full text" (`aiReadsText`). */
   text: boolean;
   /** "Let Uuli open files when you ask" and "change files" (`liveReads`, `liveWrites`). */
@@ -147,8 +149,9 @@ export interface ConnectedPicks {
 }
 
 /** What the screen starts on: the best experience, everything on, unless the choice says off. */
-export function connectedPicks(choice: AccessChoice, sort = true): ConnectedPicks {
+export function connectedPicks(choice: AccessChoice, sort = true, names = true): ConnectedPicks {
   return {
+    names,
     text: choice.aiReadsText !== false,
     files: choice.liveReads !== false && choice.liveWrites !== false,
     sort
@@ -156,7 +159,12 @@ export function connectedPicks(choice: AccessChoice, sort = true): ConnectedPick
 }
 
 /** Everything off: what "Turn them all off" picks. */
-export const NONE_CONNECTED: ConnectedPicks = { text: false, files: false, sort: false };
+export const NONE_CONNECTED: ConnectedPicks = {
+  text: false,
+  files: false,
+  sort: false,
+  names: false
+};
 
 /** The choice with the user's picks in it, and when they made them. */
 export function withConnected(

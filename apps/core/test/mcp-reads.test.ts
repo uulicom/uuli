@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
-import { emptyMemory, useThrowawayHome } from './home.ts';
+import { emptyMemory, namesOff, useThrowawayHome } from './home.ts';
 import { call, mcpRequest } from './mcp-call.ts';
 
 useThrowawayHome('mcp-reads');
@@ -35,7 +35,8 @@ test("my_list groups a day's due as today until its midnight, then overdue", asy
   }
 });
 
-test('my_list gives the three sections, roles for people, and no one else’s words', async () => {
+test('my_list gives the three sections, roles for people, and no one else’s words', async (t) => {
+  await namesOff(t);
   const { memory } = await import('@uuli/memory');
   const { myList } = await import('../src/lib/server/mcp-reads.ts');
   const db = (await memory()).db;
@@ -274,7 +275,8 @@ test('when the picture cannot be read, my_list still answers with every item pla
   }
 });
 
-test('my_day keeps the shape of the day but no message text, chat titles or names', async () => {
+test('my_day keeps the shape of the day but no message text, chat titles or names', async (t) => {
+  await namesOff(t);
   const { memory } = await import('@uuli/memory');
   const { myDay } = await import('../src/lib/server/mcp-reads.ts');
   const db = (await memory()).db;
@@ -355,7 +357,8 @@ test('their words: a new tag each time, tag-like text gone, links and long runs 
     assert.equal(aimedAtAi(bad), true, bad);
 });
 
-test('with the list let through, my_list fences their words in a tag new every answer, gives ids and holds attacks whole and counted', async () => {
+test('with the list let through, my_list fences their words in a tag new every answer, gives ids and holds attacks whole and counted', async (t) => {
+  await namesOff(t);
   const { memory } = await import('@uuli/memory');
   const { myList, WORDS_HELD } = await import('../src/lib/server/mcp-reads.ts');
   const { wordsRule } = await import('../src/lib/server/their-words.ts');

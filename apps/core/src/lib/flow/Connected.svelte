@@ -20,14 +20,16 @@
   let {
     choice,
     ai,
+    shareNames,
     ondone
   }: {
     /** The choice so far, with an AI picked: this step is skipped when the AI is None. */
     choice: AccessChoice & { agent: NonNullable<AccessChoice['agent']> };
     /** The AI app's name as the user knows it, such as "Claude Code". */
     ai: string;
+    shareNames: boolean;
     /** `sort` is null when the step did not show it: no messages or mail are read. */
-    ondone: (choice: AccessChoice, sort: boolean | null) => void;
+    ondone: (choice: AccessChoice, sort: boolean | null, names: boolean) => void;
   } = $props();
 
   interface Row {
@@ -43,7 +45,7 @@
   // Sorting reads new lines only when messages or mail are read.
   const sorts = $derived(!!choice.sources.messages || !!choice.sources.mail);
   // The screen starts from the choice it was opened with; the picks are the user's from there.
-  let picks = $state<ConnectedPicks>(untrack(() => connectedPicks(choice)));
+  let picks = $state<ConnectedPicks>(untrack(() => connectedPicks(choice, true, shareNames)));
 
   const rows = $derived.by(() => {
     const all: Row[] = [
@@ -52,6 +54,12 @@
         title: `${ai} reads what Uuli keeps`,
         on: `${ai} reads the passages an answer needs, other people's messages included, marked as theirs.`,
         off: `Answers come from Uuli's notes about you, not what was said. "What did Sam say about Friday?" can't be answered.`
+      },
+      {
+        key: 'names',
+        title: 'Let my AI know their names',
+        on: 'Uuli can include people’s names in your reveal and in answers to connected AI apps.',
+        off: 'Uuli uses roles or contact numbers for these labels. Names in shared text and replies to your questions can still appear.'
       },
       {
         key: 'files',
@@ -78,7 +86,7 @@
   );
 
   function done(p: ConnectedPicks) {
-    ondone(withConnected(choice, p, new Date()), sorts ? p.sort : null);
+    ondone(withConnected(choice, p, new Date()), sorts ? p.sort : null, p.names);
   }
 </script>
 
@@ -86,8 +94,8 @@
   <h1 class="text-level-2 font-bold tracking-tight">Uuli works best fully connected</h1>
   <p class="text-content-secondary text-body">
     We want Uuli to be as good for you as it can be, and it is at its best when {ai} can use what Uuli
-    knows. These send other people's words or your files to {ai} when they are used, so you decide. They
-    start on. Turn off any you don’t want, now or later in Settings.
+    knows. These switches let your AI see people’s names, their words or your files. They start on. Turn
+    off any you don’t want, now or later in Settings.
   </p>
 
   <div class="w-full" aria-live="polite">

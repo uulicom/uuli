@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import type { Reveal } from '@uuli/contract';
-import { useThrowawayHome } from './home.ts';
+import { namesOff, useThrowawayHome } from './home.ts';
 import { call as mcp } from './mcp-call.ts';
 
 useThrowawayHome('exits', { closeMemory: true });
@@ -105,7 +105,8 @@ test('explore refuses a hidden start, and opens what search_thoughts returns', a
   assert.equal('id' in keeper, false);
 });
 
-test("MCP answers carry no other person's message text, only who wrote and when", async () => {
+test("MCP answers carry no other person's message text, only who wrote and when", async (t) => {
+  await namesOff(t);
   const mem = await memory();
   const words = 'meet at the lido gate';
   await mem.saveReveal('r-tobi', 'run-tobi', {
@@ -135,7 +136,8 @@ test("MCP answers carry no other person's message text, only who wrote and when"
 /** When a message was sent: a minute before `now`, so just after midnight it is still today. */
 const sentAt = (now: Date) => new Date(now.getTime() - 60_000).toISOString();
 
-test("MCP answers give another person's list item as who and when in search_thoughts and only as a count in who_am_i, and the user's own with its words", async () => {
+test("MCP answers give another person's list item as who and when in search_thoughts and only as a count in who_am_i, and the user's own with its words", async (t) => {
+  await namesOff(t);
   const mem = await memory();
   const { keep, remember } = await import('../src/lib/server/watch/keepers.ts');
   const { lineAs } = await import('../src/lib/server/watch/extract.ts');

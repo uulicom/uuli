@@ -54,7 +54,7 @@ export interface Person {
 /** What the person told Uuli about each of their people. */
 export interface PeopleSettings {
   about: Record<string, { relationship?: Relationship; note?: string }>;
-  /** Whether names may reach your AI (the reveal, Ask, the MCP server). Off by default. */
+  /** Whether names may reach your AI (the reveal and connected clients). On unless turned off. */
   shareNames: boolean;
 }
 
@@ -125,7 +125,7 @@ export async function readPeople(): Promise<Person[]> {
 
 export async function peopleSettings(): Promise<PeopleSettings> {
   const s = await (await memory()).getSetting<PeopleSettings>('people');
-  return { about: s?.about ?? {}, shareNames: s?.shareNames ?? false };
+  return { about: s?.about ?? {}, shareNames: s?.shareNames ?? true };
 }
 
 /**

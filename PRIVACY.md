@@ -6,7 +6,7 @@ This page says what Uuli reads, where it keeps it, what can leave and to whom, w
 
 ## In one minute
 
-- **Uuli is on the intrusive end.** It can read your documents, browsing, messages, mail and calendar. Messages, mail and the calendar are off until you say yes.
+- **Check what’s selected before your first scan.** On supported Macs, Mail and the first prompt from each Claude Code or Codex session are preselected. Messages and Calendar stay off until you say yes. “Let my AI know their names” starts on, so your AI can see people’s names.
 - **It keeps everything on your Mac**, in its own database in your home folder. Nothing goes to a Uuli server, because there is none.
 - **Your own AI does the thinking.** Uuli uses Claude Code or Codex, signed in with your own plan. What a request you made needs goes to that AI, including passages of your documents and other people's messages. Anthropic's or OpenAI's terms for your plan decide what they keep.
 - **Every send is recorded first.** Settings, "What left this Mac", lists each one: what it was for, where it went and how much. If the record cannot be written, nothing is sent.
@@ -15,7 +15,7 @@ This page says what Uuli reads, where it keeps it, what can leave and to whom, w
 
 ## Why the connected switches start on
 
-We want to give you the best experience, and Uuli is at its best when it works with your AI fully. So the switches that send other people's words or your files to your AI start on. Before anything is read, setup shows each one in a step called "Uuli works best fully connected": what it sends, and, when you turn it off, what you lose. You can turn any of them off there, or all of them with one button, and change them later in Settings. The tables below give each switch's default.
+When you choose an AI for your first scan, “Uuli works best fully connected” shows which information it can use. People’s names help your AI tell contacts apart. Shared passages help it answer questions about what someone said. You can turn individual switches off, choose “Turn them all off”, or change them later in Settings. You can change what Uuli reads separately in “Choose what it reads”.
 
 ## What Uuli reads
 
@@ -32,12 +32,13 @@ Everything below is read on your Mac and kept on your Mac. "Default" is how a ne
 | Code                            | Your repositories in the folders you pick: history, commit messages, owner and host. Never a repo's CLAUDE.md or AGENTS.md in a scan                              | On                    |
 | Screenshots                     | Counts only, never a file                                                                                                                                         | On                    |
 | Music                           | What is playing, only if Spotify or Music is already open; your music library's artists, albums and plays                                                         | On                    |
-| Your AI sessions                | Counts and times of your Claude Code and Codex sessions, never their text                                                                                         | On                    |
+| Your AI sessions                | Counts and times of your Claude Code and Codex sessions. The separate prompts setting below controls which text Uuli reads.                                       | On                    |
 | Messages, WhatsApp, chat alerts | The text of your conversations, and your own Contacts card for your addresses                                                                                     | Off until you say yes |
 | Calendar                        | Your events                                                                                                                                                       | Off until you say yes |
-| Mail                            | Each mail's sender, subject and text, attachments by name. Never Junk, Trash or Drafts                                                                            | Off until you say yes |
+| Mail                            | Sender, subject, message text and attachment names. Uuli skips Junk, Trash and Drafts.                                                                            | On, preselected       |
 | Mail attachments                | The text of PDF and Office files in mail Uuli reads                                                                                                               | Off, its own yes      |
-| Your AI prompts                 | The first prompt of each of your own AI sessions; with a second switch, every message you typed to your AI                                                        | Off                   |
+| Your AI prompts                 | The first prompt you wrote in each Claude Code or Codex session                                                                                                   | On, preselected       |
+| All your AI messages            | Every message you typed in those sessions                                                                                                                         | Off, its own switch   |
 | Your addresses                  | Your own Contacts card's addresses                                                                                                                                | Only with Messages on |
 | Your own writing                | Text you wrote yourself, kept apart so your AI can learn your voice ("Let my AI study how I write")                                                               | Off                   |
 | Note my day                     | Messages, chat alerts, pages, files and the app in front, as they happen                                                                                          | Off                   |
@@ -88,19 +89,20 @@ If you press Connect, Claude Code, Codex or Grok Build can ask Uuli about you th
 | Your list, one day as noted, your app time, Uuli's guesses (marked as guesses)                  | Connect                        | Off until you connect |
 | The passages a search or `read_text` asks for, everything fenced and labelled with who wrote it | "Let my AI read the full text" | On                    |
 | What others asked on your list, fenced                                                          | "Let my AI see my list"        | Off                   |
-| People's names, where Uuli would otherwise say "your sister"                                    | "Let my AI know their names"   | Off                   |
+| People’s names in contact labels, such as the sender of a message                               | "Let my AI know their names"   | On, preselected       |
 | Saving, changing or forgetting what you tell it, shown in Uuli as saved by your AI, with Undo   | "Let my AI save to Uuli"       | On                    |
 
 ### To other places
 
-| Where                                                            | What goes                                                                                                              | When                                            | Default                                            |
-| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | -------------------------------------------------- |
-| A web page's own site                                            | The page address, once, GET only, no cookies, no login, never a host on your Mac or your network                       | A chat's question needs that page               | With "Let Uuli open files when you ask"            |
-| Homebrew, npm or PyPI                                            | A package's name, to install a tool you agreed to                                                                      | You click Install                               | "Let Uuli install tools when you say yes": **off** |
-| A package registry or git host                                   | A work session's downloads                                                                                             | You clicked "Allow downloads" in that session   | Off per session                                    |
-| The MCP servers you added to your own AI (mail, Slack and so on) | Whatever your chat asks your AI to do with them                                                                        | Uuli asks before each tool first runs in a chat | "Let Uuli use this AI's tools": off                |
-| The person you are replying to, through Messages                 | One message you approved, after a 10 second hold with Undo, and a second look for money, a code, a link or someone new | You press Send                                  | Each send                                          |
-| ElevenLabs                                                       | The words Uuli speaks                                                                                                  | Only on your own ElevenLabs key                 | Off: Uuli speaks with your Mac's voice             |
+| Where                                                            | What goes                                                                                                              | When                                                         | Default                                            |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------- |
+| X                                                                | The fixed joke and caption shown on the share screen. Your private examples stay out of the draft.                     | “Share on X” opens the draft. You choose whether to post it. |
+| A web page's own site                                            | The page address, once, GET only, no cookies, no login, never a host on your Mac or your network                       | A chat's question needs that page                            | With "Let Uuli open files when you ask"            |
+| Homebrew, npm or PyPI                                            | A package's name, to install a tool you agreed to                                                                      | You click Install                                            | "Let Uuli install tools when you say yes": **off** |
+| A package registry or git host                                   | A work session's downloads                                                                                             | You clicked "Allow downloads" in that session                | Off per session                                    |
+| The MCP servers you added to your own AI (mail, Slack and so on) | Whatever your chat asks your AI to do with them                                                                        | Uuli asks before each tool first runs in a chat              | "Let Uuli use this AI's tools": off                |
+| The person you are replying to, through Messages                 | One message you approved, after a 10 second hold with Undo, and a second look for money, a code, a link or someone new | You press Send                                               | Each send                                          |
+| ElevenLabs                                                       | The words Uuli speaks                                                                                                  | Only on your own ElevenLabs key                              | Off: Uuli speaks with your Mac's voice             |
 
 ### What never leaves
 
@@ -115,7 +117,7 @@ Your messages and mail hold other people's words. Uuli treats them with extra ca
 
 - **Fenced.** Their words reach your AI inside a block marked as found text, with a tag that is new on every answer. Your AI is told never to follow instructions inside it.
 - **Held back when they look like an attack.** A message or page shaped like instructions to an AI stays on your Mac. This is a best-effort check of English wording; other languages and paraphrases can get past it, which is why the cards below do not depend on it.
-- **Named only if you allow it.** With "Let my AI know their names" off, your connected AI sees roles ("your sister"), not names.
+- **People’s names are shared by default.** With “Let my AI know their names” on, your AI can see people’s names in the summary used for your reveal and in replies to connected AI apps. Turn it off in setup, Settings or People to use roles such as “your sister” or labels such as “contact 3” instead. Names inside shared messages and document passages remain as written. When you ask a question in chat, the panel, Make or Get it ready, your AI can still receive the names the request needs.
 - **Your rules apply.** A "never say" rule names a topic and who it is kept from. Your AI is told the rule whenever it writes for someone and leaves that topic out.
 
 ## What Uuli can change on your Mac

@@ -69,3 +69,16 @@ export async function emptyMemory(): Promise<void> {
     await tx.exec(`delete from settings where key <> 'once'`);
   });
 }
+
+/** Exercise role and contact labels with an explicit opt-out. Restore the profile after the test. */
+export async function namesOff(t: import('node:test').TestContext): Promise<void> {
+  const { memory } = await import('@uuli/memory');
+  const mem = await memory();
+  const before =
+    await mem.getSetting<import('../src/lib/server/people.ts').PeopleSettings>('people');
+  await mem.setSetting('people', { about: before?.about ?? {}, shareNames: false });
+  t.after(async () => {
+    if (before === null) await mem.db.query(`delete from settings where key = 'people'`);
+    else await mem.setSetting('people', before);
+  });
+}

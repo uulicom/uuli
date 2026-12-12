@@ -375,10 +375,15 @@ test("Settings reads the names switch alone, on and off, as the People page's PO
       })
     } as Route);
   try {
-    for (const on of [true, false]) {
+    await mem.db.query(`delete from settings where key = 'people'`);
+    assert.deepEqual(await (await readShareNames()).json(), { shareNames: true });
+    const { nameSpeaker } = await import('../src/lib/server/people.ts');
+    assert.equal((await nameSpeaker())('River Vale'), 'River Vale');
+    for (const on of [false, true, false]) {
       assert.equal((await save(on)).status, 200);
       // A sandbox has no Photos library, so this also reads with none.
       assert.deepEqual(await (await readShareNames()).json(), { shareNames: on });
+      assert.equal((await nameSpeaker())('River Vale'), on ? 'River Vale' : undefined);
     }
   } finally {
     if (before === null) await mem.db.query(`delete from settings where key = 'people'`);

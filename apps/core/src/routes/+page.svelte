@@ -30,6 +30,7 @@
   type Screen = 'landing' | 'ask' | 'folders' | 'ready' | 'access' | 'connect' | 'run' | 'reveal';
   /** The access choice carries through the optional AI permissions step. */
   let pending = $state<AccessChoice | null>(null);
+  let nameChoice = $state<Promise<boolean>>();
   /** Back from AI permissions returns to the screen where the person chose access. */
   let pickedOn = $state<'ready' | 'access'>('ready');
   /** The answer about messages and the calendar; null on a run again, which keeps what was saved. */
@@ -186,11 +187,13 @@
     pending = choice;
     pickedOn = on;
     agentKey = choice.agent ? loginKey(choice.agent.cli, choice.agent.profileDir) : NO_AI;
-    if (firstRun && choice.agent) screen = 'connect';
-    else void start(choice);
+    if (firstRun && choice.agent) {
+      nameChoice = api.shareNames();
+      screen = 'connect';
+    } else void start(choice);
   }
 
-  async function start(choice: AccessChoice, sort: boolean | null = null) {
+  async function start(choice: AccessChoice, sort: boolean | null = null, names?: boolean) {
     pending = choice;
     error = '';
     events = [];
@@ -199,6 +202,7 @@
     // The first run's yes to messages and the calendar also starts noting the day, once the run is done.
     let id: string;
     try {
+      if (names !== undefined) await api.setShareNames(names);
       if (sort !== null) await api.setWatch({ aiSort: sort });
       ({ id } = await api.startRun(choice, { noteDay: firstRun && answer?.yes === true }));
     } catch (e) {
@@ -402,13 +406,23 @@
         {/if}
         <Access onstart={(choice) => chooseAccess(choice, 'access')} resume={pending} />
       </div>
-    {:else if screen === 'connect' && pending?.agent}
+    {:else if screen === 'connect' && pending?.agent && nameChoice}
       <div class="w-full pt-6" in:fly={arrive}>
-        <Connected
-          choice={{ ...pending, agent: pending.agent }}
-          ai={AI_NAME[pending.agent.cli]}
-          ondone={start}
-        />
+        {#await nameChoice}
+          <p role="status">Loading your sharing preferences…</p>
+        {:then shareNames}
+          <Connected
+            {shareNames}
+            choice={{ ...pending, agent: pending.agent }}
+            ai={AI_NAME[pending.agent.cli]}
+            ondone={start}
+          />
+        {:catch}
+          <p role="alert">Uuli couldn’t read your sharing preferences.</p>
+          <button class="underline" onclick={() => (nameChoice = api.shareNames())}>
+            Try again
+          </button>
+        {/await}
       </div>
     {:else if screen === 'run'}
       <!-- The run takes the height that is left below the step indicator and keeps inside it. -->

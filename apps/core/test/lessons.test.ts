@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { claimFor, seedBeliefs } from './claims-seed.ts';
 import { after, mock, test } from 'node:test';
 import type { Reveal } from '@uuli/contract';
-import { useThrowawayHome } from './home.ts';
+import { namesOff, useThrowawayHome } from './home.ts';
 import { call } from './mcp-call.ts';
 
 useThrowawayHome('lessons');
@@ -182,7 +182,8 @@ async function met() {
   } satisfies Reveal);
 }
 
-test("What your AI hears shows what who_am_i sends, and Undo on That's wrong puts the claim back", async () => {
+test("What your AI hears shows what who_am_i sends, and Undo on That's wrong puts the claim back", async (t) => {
+  await namesOff(t);
   const { memory } = await import('@uuli/memory');
   const { claimById } = await import('../src/lib/server/truth/bind.ts');
   const { standing } = await import('../src/lib/server/truth/now.ts');

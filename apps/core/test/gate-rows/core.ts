@@ -3,6 +3,7 @@
 // The runner (T/gate.test.ts) sets the environment before it imports this file. Every name is
 // made up.
 import assert from 'node:assert/strict';
+import { namesOff } from '../home.ts';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, test } from 'node:test';
@@ -286,7 +287,21 @@ test("a rule of the user's own holds no line: their AI applies its topic", async
   assert.deepEqual(gate.withheld(), []);
 });
 
-test('with names off the connected AI reads two unlabelled people as two different stable contact numbers', async () => {
+test('the reveal and a connected AI see names on a new setup', async () => {
+  const before = await mem.getSetting('people');
+  try {
+    await mem.db.query(`delete from settings where key = 'people'`);
+    for (const exit of ['reveal', 'mcp:who_am_i'] as const) {
+      const gate = await openGate(exit);
+      assert.equal(gate.name('Ana Lind'), 'Ana Lind');
+    }
+  } finally {
+    if (before !== null) await mem.setSetting('people', before);
+  }
+});
+
+test('with names off the connected AI reads two unlabelled people as two different stable contact numbers', async (t) => {
+  await namesOff(t);
   const gate = await openGate('mcp:my_list');
   const lines = [
     { text: 'Ana Lind asked for the pear rota', people: ['Ana Lind'] },
@@ -300,7 +315,8 @@ test('with names off the connected AI reads two unlabelled people as two differe
   assert.deepEqual([again.name('Ana Lind'), again.name('Ben Ostrow')], [ana, ben]);
 });
 
-test('a one-word name never renames other words, and an organisation keeps its name', async () => {
+test('a one-word name never renames other words, and an organisation keeps its name', async (t) => {
+  await namesOff(t);
   // An organisation keeps its name because it is stored as one, never by how its name looks.
   for (const [id, label, kind] of [
     ['gate-tarn', 'Tarn', 'person'],
@@ -502,7 +518,8 @@ async function withPerson<T>(run: () => Promise<T>): Promise<T> {
   return run();
 }
 
-test("a passage keeps its names inside the fence on the MCP server; only its head says the person's label", async () => {
+test("a passage keeps its names inside the fence on the MCP server; only its head says the person's label", async (t) => {
+  await namesOff(t);
   await withPerson(async () => {
     const gate = await openGate('mcp:read_text');
     const label = gate.name(SAM);

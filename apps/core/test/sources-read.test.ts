@@ -17,7 +17,7 @@ import type {
   SourceKind,
   UuliEvent
 } from '@uuli/contract';
-import { emptyMemory, useThrowawayHome } from './home.ts';
+import { emptyMemory, namesOff, useThrowawayHome } from './home.ts';
 import { seedBeliefs, type SeedLine } from './claims-seed.ts';
 import { calendarDb, calendarDbPath } from './calendar-db.ts';
 import { byPlace, sameVector } from './fake-embed.ts';
@@ -731,7 +731,8 @@ describe('the scan as a source', () => {
     );
   });
 
-  test('the reveal names someone they message, whom they never described, by the contact number who_am_i gives them', async () => {
+  test('the reveal names someone they message, whom they never described, by the contact number who_am_i gives them', async (t) => {
+    await namesOff(t);
     const mem = await memory();
     // Robin is on a Contacts card, so the chat has a name, and not on the People page.
     const contacts = join(home, 'Library/Application Support/AddressBook/Sources/TEST');

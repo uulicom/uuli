@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import type { Care, CareStatus } from '../src/lib/server/cares/store.ts';
-import { useThrowawayHome } from './home.ts';
+import { namesOff, useThrowawayHome } from './home.ts';
 
 useThrowawayHome('cares');
 
@@ -356,7 +356,8 @@ test('reading what matters again gives a kept preference its current words', asy
   await db.query(`delete from answers`);
 });
 
-test('recall carries what matters, a person as their contact number where names may not go', async () => {
+test('recall carries what matters, a person as their contact number where names may not go', async (t) => {
+  await namesOff(t);
   const { memory } = await import('@uuli/memory');
   const store = await import('../src/lib/server/cares/store.ts');
   const { recall } = await import('../src/lib/server/recall/index.ts');

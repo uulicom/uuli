@@ -16,6 +16,7 @@
 </script>
 
 <SwitchCard label="Let my AI know their names" bind:checked {failed} save={api.setShareNames}>
-  Off, an AI you connect hears each person as a role or a contact number. When you ask in a chat,
-  the panel, Make or Get it ready, your AI gets the names your question needs.
+  On by default. Uuli can include people’s names in your reveal and in answers to connected AI apps.
+  Turn this off to use roles or contact numbers for those labels. Shared passages and requests you
+  make in chat, the panel, Make or Get it ready can still include names.
 </SwitchCard>
