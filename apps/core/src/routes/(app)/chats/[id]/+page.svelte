@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { suggestedPreference } from '#lib/settings/preferences.ts';
   import { dateWords, isDay } from '@uuli/contract';
   import { platform } from '#lib/platform.svelte.ts';
   import { goto } from '$app/navigation';
@@ -137,6 +138,32 @@
   /** The answer whose Copy was just pressed: its button says so for a moment. */
   let copied = $state('');
   let kept = $state('');
+  let offer = $state<{ chat: string; words: string } | null>(null);
+  let edit = $state('');
+  let editingNote = $state(false);
+  let noteBusy = $state(false);
+  let requestNo = 0;
+  async function offerNote(chat: string, words: string) {
+    const seq = ++requestNo;
+    offer = null;
+    if (!suggestedPreference(words)) return;
+    const choice = await get<{ learning: string }>('/api/settings').catch(() => null);
+    if (seq !== requestNo || choice?.learning !== 'ask' || chat !== id) return;
+    editingNote = false;
+    edit = words;
+    offer = { chat, words };
+  }
+  async function keepPreference(line: Line) {
+    if (noteBusy || !edit.trim()) return;
+    const before = offer;
+    noteBusy = true;
+    try {
+      await remember({ ...line, text: edit.trim() }, 'note');
+      if (before === offer && kept === 'note:' + line.id) offer = null;
+    } finally {
+      noteBusy = false;
+    }
+  }
   /** The answer whose "That's wrong" field is open, and what is typed in it. */
   let wrong = $state('');
   let truth = $state('');
@@ -306,6 +333,7 @@
     const t = q.trim();
     if (!t || !id) return;
     if (q === text) text = '';
+    void offerNote(id, t);
     void send(id, t, now);
     box?.focus();
   }
@@ -800,6 +828,38 @@
                 {@render reaction(l)}
               </div>
               {@render notedLines(l)}
+              {#if offer?.chat === id && !l.failed && l.text === offer.words && !l.noted?.length && lines.findLast((x) => x.role === 'you') === l && kept !== 'note:' + l.id}
+                <div class="card text-small mt-1 grid gap-2 p-3">
+                  <div class="font-semibold">Remember this preference?</div>
+                  {#if editingNote}
+                    <input
+                      class="field w-full px-2 py-1"
+                      aria-label="Note to remember"
+                      maxlength={200}
+                      bind:value={edit}
+                    />
+                  {:else}<p class="text-content-secondary">{edit}</p>{/if}
+                  <p class="text-content-muted">
+                    Saved notes can inform answers to connected AI apps.
+                  </p>
+                  <div class="flex gap-4">
+                    <button
+                      class="text-accent-label"
+                      disabled={noteBusy || !edit.trim()}
+                      onclick={() => keepPreference(l)}
+                    >
+                      Save note
+                    </button>
+                    {#if !editingNote}<button
+                        disabled={noteBusy}
+                        onclick={() => (editingNote = true)}
+                      >
+                        Edit
+                      </button>{/if}
+                    <button disabled={noteBusy} onclick={() => (offer = null)}>Skip</button>
+                  </div>
+                </div>
+              {/if}
               <!-- Copy and Remember this on your own line too, quiet until hovered. Under a reaction
                  the row starts below the badge, which hangs past a short bubble; a Noted line
                  already clears it. -->

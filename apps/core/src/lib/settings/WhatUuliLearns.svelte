@@ -21,7 +21,8 @@
 
   let loaded = $state(false);
   let failed = $state(false);
-  let learnOn = $state(false);
+  let { prompts = false }: { prompts?: boolean } = $props();
+  let mode = $state<'manual' | 'automatic' | 'ask'>('manual');
   let saving = $state(false);
   /** Offer to remove lines inferred by earlier builds after learning has stopped. */
   let asking = $state(false);
@@ -30,13 +31,13 @@
   let rows = $state<ToldRow[]>([]);
 
   async function loadRows() {
-    ({ on: learnOn, rows } = await api.learned());
+    ({ mode, rows } = await api.learned());
   }
 
   onMount(async () => {
     try {
-      await loadRows();
-      ({ ai } = await api.reads());
+      if (prompts) ({ ai } = await api.reads());
+      else await loadRows();
       loaded = true;
     } catch {
       failed = true;
@@ -47,14 +48,16 @@
    * Saves the learning switch. A refused save says so and the switch shows what is still stored.
    * Existing lines stay unless the person separately chooses to remove them.
    */
-  async function learnChanged(on: boolean) {
+  async function learnChanged(next: typeof mode) {
+    const on = next === 'automatic';
     saving = true;
     asking = false;
     try {
-      if (await runSave(() => api.setLearning({ on, removeAll: false }), toast)) {
-        asking = !on && rows.some((r) => r.by === 'chat');
-      } else {
-        learnOn = !on;
+      if (
+        await runSave(() => api.setLearning({ on, ask: next === 'ask', removeAll: false }), toast)
+      ) {
+        asking = mode === 'automatic' && !on && rows.some((r) => r.by === 'chat');
+        mode = next;
       }
     } finally {
       saving = false;
@@ -66,7 +69,12 @@
     if (!removeAll) return;
     saving = true;
     try {
-      if (await runSave(() => api.setLearning({ on: false, removeAll: true }), toast)) {
+      if (
+        await runSave(
+          () => api.setLearning({ on: false, ask: mode === 'ask', removeAll: true }),
+          toast
+        )
+      ) {
         await loadRows().catch(() => (failed = true));
       } else {
         asking = true;
@@ -95,51 +103,74 @@
 {/if}
 {#if loaded}
   <div class="card divide-border-subtle divide-y">
-    <div class="flex flex-col gap-3 px-4 py-3">
-      <div class="flex items-center gap-4">
-        <div class="min-w-0 flex-1">
-          <div class="text-body font-medium">{LEARN}</div>
-          <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
-            When on, Uuli can save facts you tell it in chat as notes for future answers, including
-            answers to an AI you connect. Review or remove them on What matters. With this off, use
-            Keep as a note on your own message to save it once. Your chat history stays in Chats.
+    {#if !prompts}
+      <div class="flex flex-col gap-3 px-4 py-3">
+        <fieldset disabled={saving}>
+          <legend class="text-body mb-2 font-medium">{LEARN}</legend>
+          {#each [['manual', 'Manual', 'Use Keep as a note on a message you choose.'], ['ask', 'Ask first', 'Suggest a note for simple preferences like “I prefer morning meetings.” You decide what to save.'], ['automatic', 'Automatic', 'Let Uuli save facts you tell it in new chats without asking each time.']] as const as option}
+            <label
+              class="flex cursor-pointer items-center gap-3 rounded-8 px-3 py-2 {mode === option[0]
+                ? 'bg-surface-inset'
+                : 'hover:bg-surface-card-hover'}"
+            >
+              <input
+                type="radio"
+                name="learning"
+                checked={mode === option[0]}
+                class="accent-accent-label"
+                onclick={(e) => {
+                  e.preventDefault();
+                  void learnChanged(option[0]);
+                }}
+              />
+              <span class="flex flex-col">
+                <span class="text-body font-medium">{option[1]}</span><span
+                  class="text-small text-content-secondary"
+                >
+                  {option[2]}
+                </span>
+              </span>
+            </label>
+          {/each}
+        </fieldset>
+        <p class="text-small text-content-muted">
+          Saved notes can inform future answers, including answers to connected AI apps. Changing
+          this keeps existing notes and chat history.
+        </p>
+        {#if asking}
+          <div class="flex flex-wrap items-center gap-2" role="group" aria-label={LEARN}>
+            <p class="text-body min-w-0 flex-1 basis-56">
+              Keep the lines Uuli inferred from chats in earlier versions?
+            </p>
+            <Button size="sm" variant="secondary" onclick={() => answer(false)}>Keep</Button>
+            <Button size="sm" variant="danger" onclick={() => answer(true)}>Remove all</Button>
           </div>
+        {/if}
+      </div>
+    {:else}<div class="flex items-center gap-4 px-4 py-3">
+        <div class="min-w-0 flex-1">
+          <div class="text-body font-medium">{PROMPTS.label}</div>
+          <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">{PROMPTS.reads}</div>
         </div>
-        <Toggle bind:checked={learnOn} disabled={saving} label={LEARN} onchange={learnChanged} />
+        <Toggle
+          checked={ai !== 'off'}
+          label={PROMPTS.label}
+          onchange={(on) => setAi(on ? 'first' : 'off')}
+        />
       </div>
-      {#if asking}
-        <div class="flex flex-wrap items-center gap-2" role="group" aria-label={LEARN}>
-          <p class="text-body min-w-0 flex-1 basis-56">
-            Keep the lines Uuli inferred from chats in earlier versions?
-          </p>
-          <Button size="sm" variant="secondary" onclick={() => answer(false)}>Keep</Button>
-          <Button size="sm" variant="danger" onclick={() => answer(true)}>Remove all</Button>
+      <!-- Nested under the first: every message is read only on top of each first one. -->
+      <div class="flex items-center gap-4 py-3 ps-8 pe-4">
+        <div class="min-w-0 flex-1">
+          <div class="text-body font-medium">{TURNS.label}</div>
+          <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">{TURNS.reads}</div>
         </div>
-      {/if}
-    </div>
-    <div class="flex items-center gap-4 px-4 py-3">
-      <div class="min-w-0 flex-1">
-        <div class="text-body font-medium">{PROMPTS.label}</div>
-        <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">{PROMPTS.reads}</div>
+        <Toggle
+          checked={ai === 'all'}
+          label={TURNS.label}
+          disabled={ai === 'off'}
+          onchange={(on) => setAi(on ? 'all' : 'first')}
+        />
       </div>
-      <Toggle
-        checked={ai !== 'off'}
-        label={PROMPTS.label}
-        onchange={(on) => setAi(on ? 'first' : 'off')}
-      />
-    </div>
-    <!-- Nested under the first: every message is read only on top of each first one. -->
-    <div class="flex items-center gap-4 py-3 ps-8 pe-4">
-      <div class="min-w-0 flex-1">
-        <div class="text-body font-medium">{TURNS.label}</div>
-        <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">{TURNS.reads}</div>
-      </div>
-      <Toggle
-        checked={ai === 'all'}
-        label={TURNS.label}
-        disabled={ai === 'off'}
-        onchange={(on) => setAi(on ? 'all' : 'first')}
-      />
-    </div>
+    {/if}
   </div>
 {/if}

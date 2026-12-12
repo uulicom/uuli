@@ -226,6 +226,25 @@ export function useFastReveal(on: boolean): void {
   fastReveal = on;
 }
 
+export function accessAfterRun(choice: AccessChoice, saved: AccessChoice | null): AccessChoice {
+  return {
+    ...choice,
+    aiSeesList: choice.aiSeesList ?? saved?.aiSeesList,
+    aiSaves: choice.aiSaves ?? saved?.aiSaves,
+    aiReadsText: choice.aiReadsText ?? saved?.aiReadsText,
+    liveReads: choice.liveReads ?? saved?.liveReads,
+    liveWrites: choice.liveWrites ?? saved?.liveWrites,
+    connectedChosen: choice.connectedChosen ?? saved?.connectedChosen,
+    liveInstalls: saved?.liveInstalls ?? choice.liveInstalls,
+    liveCalendar: saved?.liveCalendar ?? choice.liveCalendar,
+    pillSees: saved?.pillSees ?? choice.pillSees,
+    agentOwnSetup: saved?.agentOwnSetup ?? choice.agentOwnSetup,
+    writeFolders: saved?.writeFolders,
+    writeDefaults: saved?.writeDefaults,
+    titlesOnly: saved?.titlesOnly ?? choice.titlesOnly
+  };
+}
+
 async function execute(state: RunState, asked: AccessChoice, now: Date): Promise<void> {
   const t0 = Date.now();
   // Full Disk Access as macOS has it now, so a grant since the access screen counts.
@@ -244,33 +263,9 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
   const mem = await memory();
   try {
     await mem.startRun(state.id, choice);
-    // "Let my AI see my list" is set in Settings only, so a run from the access screen keeps it.
+    // Only change what setup owns. A rerun must not forget an opt-out set in Settings.
     const saved = await mem.getSetting<AccessChoice>('access');
-    await mem.setSetting('access', {
-      ...choice,
-      ...(choice.aiSeesList === undefined && saved?.aiSeesList !== undefined
-        ? { aiSeesList: saved.aiSeesList }
-        : {}),
-      ...(choice.aiSaves === undefined && saved?.aiSaves !== undefined
-        ? { aiSaves: saved.aiSaves }
-        : {}),
-      ...(choice.aiReadsText === undefined && saved?.aiReadsText !== undefined
-        ? { aiReadsText: saved.aiReadsText }
-        : {}),
-      ...(choice.liveReads === undefined && saved?.liveReads !== undefined
-        ? { liveReads: saved.liveReads }
-        : {}),
-      ...(choice.liveWrites === undefined && saved?.liveWrites !== undefined
-        ? { liveWrites: saved.liveWrites }
-        : {}),
-      // When the user chose how connected Uuli is: a run again keeps the answer it was given.
-      ...(choice.connectedChosen === undefined && saved?.connectedChosen
-        ? { connectedChosen: saved.connectedChosen }
-        : {}),
-      // The folders added for changes are added one by one in Settings or a chat, never here.
-      ...(saved?.writeFolders ? { writeFolders: saved.writeFolders } : {}),
-      ...(saved?.writeDefaults ? { writeDefaults: true } : {})
-    });
+    await mem.setSetting('access', accessAfterRun(choice, saved));
     mark('setup.done', { agent: choice.agent?.cli ?? 'local', memory: memoryEngine() ?? null });
 
     // What the scan read; the fast reveal's stats read it too. No grand total: each source counts

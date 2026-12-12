@@ -15,7 +15,13 @@ This page says what Uuli reads, where it keeps it, what can leave and to whom, w
 
 ## Why the connected switches start on
 
-When you choose an AI for your first scan, “Uuli works best fully connected” shows which information it can use. People’s names help your AI tell contacts apart. Shared passages help it answer questions about what someone said. You can turn individual switches off, choose “Turn them all off”, or change them later in Settings. You can change what Uuli reads separately in “Choose what it reads”.
+When you choose an AI for your first scan, “Choose what your AI can use” shows which information it can use. People’s names help your AI tell contacts apart. Shared passages help it answer questions about what someone said. You can turn individual switches off, choose “Turn them all off”, or change them later in Settings. You can change what Uuli reads separately in “Choose what it reads”.
+
+### Memory and writing
+
+In Settings under Memory & writing, **Ask first** suggests a note for simple preferences you type in a new Uuli chat. The suggestion uses a short list of phrases on your Mac. It saves no note until you choose Save note. **Manual** leaves saving to you. **Automatic** lets Uuli save facts from new chats without asking each time. Your previous choice stays in place. Changing modes keeps your chat history and prior notes. Review and remove notes in What matters. Saved notes can inform answers to connected AI apps.
+
+Writing study starts off. You can add an example or correction yourself. Your chosen AI can see those words when drafting. With study on, Uuli can use up to a year of your sent messages from allowed sources and share writing samples with your AI. Turning it off clears the study collection and generated guide and keeps your own corrections and examples.
 
 ## What Uuli reads
 

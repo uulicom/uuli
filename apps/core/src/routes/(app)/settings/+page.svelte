@@ -1,16 +1,19 @@
 <script lang="ts">
-  import { settingsSections } from '#lib/capabilities.ts';
+  import { page } from '$app/state';
+  import { goto, afterNavigate } from '$app/navigation';
+  import { findSettings, sectionFor } from '#lib/settings/catalog.ts';
+  import Overview from '#lib/settings/Overview.svelte';
   import { AGENT_CONTEXT } from '#lib/agent-context.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import type { AgentChoice, DetectedAgent, Guardrail, ReaderGroup } from '@uuli/contract';
-  import { onMount } from 'svelte';
+  import { tick } from 'svelte';
   import { flip } from 'svelte/animate';
   import { api, READ_FAILED, saveRule, type WelcomeAgent } from '#lib/api.ts';
   import Button from '#lib/ui/Button.svelte';
   import Empty from '#lib/ui/Empty.svelte';
   import Icon from '#lib/ui/Icon.svelte';
-  import { FLIP, glideFrom, glideTo, land, leave, settle } from '#lib/ui/motion.ts';
-  import Page from '#lib/ui/Page.svelte';
+  import { FLIP, land, leave, settle } from '#lib/ui/motion.ts';
+
   import Toggle from '#lib/ui/Toggle.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { runSave } from '#lib/ui/undo.ts';
@@ -104,36 +107,59 @@
   let saved = $state<AgentChoice | undefined>();
   let savedLogin = $state<string | null>(null);
 
-  /** The sections, in order: the list at the side, and the part in view as you scroll. */
-  const PARTS = $derived(settingsSections(w));
-  let at = $state<(typeof PARTS)[number]['id']>('day');
-  let root = $state<HTMLElement | undefined>();
-  // Rules that are simply here when the screen opens do not play in; one you add does.
+  let query = $state('');
+  let search: HTMLInputElement;
+  let panel: HTMLElement;
+  const destination = $derived(page.url.hash.slice(1));
+  const topic = $derived(sectionFor(destination));
+  const section = $derived(topic[0]);
+  const results = $derived(findSettings(query, import.meta.env.DEV));
+  let selected = $state(0);
+  let failed = $state(false);
   $effect(() => settle());
-
-  function jump(id: string, behavior: ScrollBehavior = 'smooth') {
-    document.getElementById(id)?.scrollIntoView({ behavior, block: 'start' });
-  }
-
-  // Which section is at the top of the sheet, so the list at the side marks it.
-  $effect(() => {
-    const scroller = root?.closest('main');
-    if (!scroller) return;
-    const spy = () => {
-      const top = scroller.getBoundingClientRect().top + 120;
-      let now: typeof at = 'day';
-      for (const p of PARTS) {
-        const el = document.getElementById(p.id);
-        if (el && el.getBoundingClientRect().top <= top) now = p.id;
-      }
-      // At the very end the last section may never reach the top: mark it anyway.
-      if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4)
-        now = PARTS[PARTS.length - 1].id;
-      at = now;
-    };
-    scroller.addEventListener('scroll', spy, { passive: true });
-    return () => scroller.removeEventListener('scroll', spy);
+  afterNavigate(() => {
+    query = '';
+    selected = 0;
   });
+  $effect(() => {
+    if (section === 'connect') void loadClients();
+    if (section === 'privacy') void load().catch(() => toast(READ_FAILED));
+  });
+  $effect(() => {
+    const id = destination;
+
+    let current = true;
+    void tick().then(() => {
+      if (!current) return;
+      panel.scrollTop = 0;
+      const el = document.getElementById(id);
+      if (!el || !panel.contains(el)) return;
+      const fold = el.querySelector('details');
+      if (fold && id === 'choices') fold.open = true;
+      el.scrollIntoView({ block: 'start' });
+      el.focus({ preventScroll: true });
+    });
+    return () => {
+      current = false;
+    };
+  });
+  function key(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      query = '';
+      return;
+    }
+    if (!query.trim() || !results.length) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void goto('/settings#' + results[selected].id);
+      query = '';
+      return;
+    }
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    selected = (selected + (e.key === 'ArrowUp' ? -1 : 1) + results.length) % results.length;
+    document.getElementById('result-' + selected)?.scrollIntoView({ block: 'nearest' });
+  }
 
   /** "Money: banks, bills" as a name and what it covers. */
   function category(g: Guardrail): { name: string; covers: string } {
@@ -156,13 +182,9 @@
     rules = g.rules;
   }
 
-  onMount(loadClients);
-
   async function loadClients() {
-    // A link from elsewhere ("/settings#connect") lands on its section.
-    if (location.hash) setTimeout(() => jump(location.hash.slice(1), 'instant'), 250);
+    failed = false;
     try {
-      await load();
       const s = await api.sources();
       agents = s.agents.filter((a) => a.path);
       saved = s.saved?.agent;
@@ -180,6 +202,7 @@
           if (!p.setup) check(a.cli, p.dir);
         }
     } catch {
+      failed = true;
       toast(READ_FAILED);
     }
   }
@@ -272,332 +295,478 @@
   </div>
 {/snippet}
 
-<Page
-  title="Settings"
-  width="mid"
-  lede="What Uuli reads, how it sounds, what stays private and from whom, and which AI may ask it about you."
->
-  <div bind:this={root} class="gap-10 lg:grid lg:grid-cols-[11rem_minmax(0,1fr)]">
-    <nav class="sticky top-4 hidden flex-col gap-0.5 self-start lg:flex" aria-label="Sections">
-      {#each PARTS as p (p.id)}
-        <a
-          href="#{p.id}"
-          class="text-small pressable relative isolate -ms-2.5 flex h-7.5 items-center rounded-8 px-2.5 font-medium {at ===
-          p.id
-            ? 'text-content-primary'
-            : 'text-content-secondary hover:text-content-primary hover:bg-surface-card'}"
-          aria-current={at === p.id ? 'location' : undefined}
-          onclick={(e) => {
-            e.preventDefault();
-            jump(p.id);
+<div class="flex h-full flex-col">
+  <header
+    class="border-border-subtle flex shrink-0 justify-center border-b px-6 pt-6 pb-5 max-sm:px-12"
+  >
+    <div
+      class="bg-surface-window border-border-control focus-within:border-accent-label flex h-12 w-full max-w-[36rem] items-center gap-3 rounded-12 border px-4"
+    >
+      <Icon name="search" class="text-content-secondary" size={20} />
+      <input
+        id="settings-search"
+        bind:this={search}
+        bind:value={query}
+        oninput={() => (selected = 0)}
+        onkeydown={key}
+        type="search"
+        class="text-body min-w-0 flex-1 bg-transparent outline-none placeholder:text-content-secondary focus-visible:outline-none"
+        placeholder="Search settings"
+        aria-label="Search settings"
+        aria-controls="matches"
+        role="combobox"
+        aria-expanded={!!query.trim()}
+        aria-activedescendant={query.trim() && results.length ? 'result-' + selected : undefined}
+      />
+      {#if query}<button
+          aria-label="Clear search"
+          onclick={() => {
+            query = '';
+            search.focus();
           }}
         >
-          {#if at === p.id}
-            <span
-              class="bg-surface-inset absolute inset-0 -z-10 rounded-8"
-              in:glideTo={{ key: 'part' }}
-              out:glideFrom={{ key: 'part' }}
-              aria-hidden="true"
-            ></span>
-          {/if}
-          {p.label}
-        </a>
-      {/each}
-    </nav>
-
-    <div class="flex min-w-0 flex-col gap-10">
-      <section id="day" class="flex scroll-mt-6 flex-col gap-3" aria-label="Noting your day">
-        {@render heading(
-          'Noting your day',
-          `Every two minutes Uuli notes new messages and chat alerts, pages you visit, files you change in your places, the app in front and your calendar. It all stays on this ${w.computer}.`
-        )}
-        <CollectionSettings />
-        <Notices />
-        <Slipping />
-      </section>
-
-      <section id="connect" class="flex scroll-mt-6 flex-col gap-3" aria-label="Your AI">
-        {@render heading(
-          'Your AI',
-          devProfile
-            ? 'Choose the AI that answers in Uuli Dev.'
-            : 'What the AI login you picked for Uuli may use, and which AI may ask Uuli about you.'
-        )}
-        <div class="card divide-border-subtle divide-y">
-          {#if agentsLoaded}<AnswersWith {agents} {saved} {savedLogin} />{/if}
-          {#if !devProfile}<AgentTools save />{/if}
-          <LiveReads bind:checked={liveReads} save />
-          <LiveWrites readsOn={liveReads} save />
-          <LiveInstalls />
-          <LiveCalendar />
-          <PillSees />
-          <OwnSetup />
-        </div>
-
-        <div class="mt-3">
-          <h3 class="text-body font-semibold">Connect your AI</h3>
-          <p class="text-content-muted text-small mt-0.5 max-w-[38rem]">
-            {#if devProfile}
-              Dev uses your existing sign-in. Other AI sessions can only ask the installed Uuli for
-              context.
-            {:else}
-              Connect your agent to Uuli's local MCP server so it can look up your work, commitments
-              and preferences. Your agent can check your sharing rules before writing for someone
-              else.
-            {/if}
-          </p>
-        </div>
-        {#if clients.length}
-          <ul class="card divide-border-subtle divide-y">
-            {#each clients as a (a.cli)}
-              {#each a.profiles as p (p.dir)}
-                {@const s = status[`${a.cli}|${p.dir}`] ?? {}}
-                <li class="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
-                  <div class="min-w-0 flex-1 basis-40">
-                    <div class="text-body font-medium">{a.label}</div>
-                    <div class="text-content-muted text-small mt-0.5 truncate">
-                      {p.label}{p.account ? ` · ${p.account}` : ''}
-                    </div>
-                  </div>
-                  {#if p.setup}
-                    <span class="text-small">Run <code>{p.setup}</code> in Terminal.</span>
-                    <Button size="sm" variant="secondary" onclick={loadClients}>Retry</Button>
-                  {:else}
-                    {#if s.connected}
-                      <span
-                        class="text-status-success-label text-small flex shrink-0 items-center gap-1.5 font-medium"
-                      >
-                        <Icon name="check" size={14} stroke={2.2} /> Connected
-                      </span>
-                    {/if}
-                    <Button
-                      size="sm"
-                      variant={s.connected ? 'quiet' : 'secondary'}
-                      busy={s.busy}
-                      onclick={() => connect(a.cli, p.dir)}
-                    >
-                      {s.connected ? 'Reconnect' : 'Connect'}
-                    </Button>
-                  {/if}
-                  {#if s.message}
-                    <p class="text-content-secondary text-small w-full">{s.message}</p>
-                  {/if}
-                  {#if s.keyNote}
-                    <p class="text-content-secondary text-small w-full">
-                      Press Connect again so your AI app stops keeping Uuli's key in its settings
-                      file.
-                    </p>
-                  {/if}
-                </li>
-              {/each}
-            {/each}
-          </ul>
-        {:else if agentsLoaded}
-          <Empty icon="chat" title="No AI found on this {w.computer} yet.">
-            Install and sign in to one, then come back here to connect it.
-          </Empty>
-        {/if}
-        <details class="text-small">
-          <summary class="text-content-secondary cursor-pointer">
-            Instructions for your agent
-          </summary>
-          <p class="text-content-muted mt-2">
-            Add this to the project instructions your agent reads, such as AGENTS.md for Codex or
-            CLAUDE.md for Claude Code.
-          </p>
-          <pre
-            class="text-content-secondary my-2 whitespace-pre-wrap select-all">{AGENT_CONTEXT}</pre>
-          <Button
-            variant="quiet"
-            onclick={async () => {
-              try {
-                await navigator.clipboard.writeText(AGENT_CONTEXT);
-                toast('Agent instructions copied.');
-              } catch {
-                toast('Select the instructions above to copy them.');
-              }
-            }}
-          >
-            Copy instructions
-          </Button>
-        </details>
-        <AiSeesList />
-        <AiKnowsNames />
-        <AiAccess />
-        <ChatDebug />
-      </section>
-
-      <section id="learns" class="flex scroll-mt-6 flex-col gap-3" aria-label="What Uuli learns">
-        {@render heading(
-          'What Uuli learns',
-          'Whether Uuli learns from your chats, and what it may read of what you type to your AI. What it learned is on What matters.'
-        )}
-        <WhatUuliLearns />
-        <div class="card">
-          <WritingStudy />
-        </div>
-      </section>
-
-      <section id="voice" class="flex scroll-mt-6 flex-col gap-3" aria-label="Uuli's voice">
-        {@render heading(
-          "Uuli's voice",
-          `Uuli speaks with your ${w.computer}'s own voice. For a richer one, bring your own ElevenLabs key.`
-        )}
-        <VoiceSettings />
-        <Reactions />
-      </section>
-
-      <section id="permissions" class="flex scroll-mt-6 flex-col gap-3" aria-label="Permissions">
-        {@render heading(
-          `${w.computer} permissions`,
-          `What ${w.settingsApp} lets Uuli read and do. Uuli never flips a switch: each button opens ${w.settingsApp}, and everything it reads stays on this ${w.computer}.`
-        )}
-        <Setup />
-      </section>
-
-      <section id="rules" class="flex scroll-mt-6 flex-col gap-3" aria-label="Your rules">
-        {@render heading(
-          'Your rules',
-          'A topic, in your own words, and who must not learn it. Your AI reads every rule and leaves the topic out of what it writes for them. It still reads the topic itself, so it can help you with it.'
-        )}
-        <div class="card divide-border-subtle divide-y">
-          <form
-            class="flex flex-col gap-2 px-4 py-3"
-            onsubmit={(e) => {
-              e.preventDefault();
-              add();
-            }}
-          >
-            <div class="flex flex-wrap items-center gap-2">
-              <input
-                bind:value={phrase}
-                placeholder="For example: anything about my kids"
-                aria-label="The topic, in your own words"
-                class="field copyable text-body h-8.5 min-w-0 flex-1 basis-56 px-3"
-              />
-              <Button type="submit" busy={adding} disabled={!phrase.trim()}>Add</Button>
-            </div>
-            <fieldset class="flex flex-wrap gap-x-3 gap-y-1">
-              <legend class="text-content-muted text-small mb-1">Kept from</legend>
-              {#each GROUPS as g (g.key)}
-                <label class="text-content-secondary text-small flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    class="size-3.5 accent-(--color-accent)"
-                    checked={groups.includes(g.key)}
-                    onchange={(e) =>
-                      (groups = e.currentTarget.checked
-                        ? [...groups, g.key]
-                        : groups.filter((x) => x !== g.key))}
-                  />
-                  {g.label}
-                </label>
-              {/each}
-            </fieldset>
-            <div class="flex flex-wrap items-center gap-2">
-              <input
-                bind:value={keptFrom}
-                placeholder="And by name, such as Sam, Ana"
-                aria-label="People it is kept from by name, separated by commas"
-                class="field copyable text-small h-8 min-w-0 flex-1 basis-48 px-3"
-              />
-              <input
-                bind:value={mayKnow}
-                placeholder="Who may still know"
-                aria-label="People who may still know, separated by commas"
-                class="field copyable text-small h-8 min-w-0 flex-1 basis-48 px-3"
-              />
-            </div>
-          </form>
-          {#each rules as r, ri (r.id)}
-            <div class="flex flex-col gap-2 px-4 py-2.5" animate:flip={FLIP} in:land out:leave>
-              <div class="flex items-center gap-3">
-                <span class="copyable text-body min-w-0 flex-1">{r.phrase}</span>
-                <Button size="sm" variant="quiet" onclick={() => remove(r.id)}>Remove</Button>
-              </div>
-              <RuleReaders bind:rule={rules[ri]} />
-            </div>
-          {:else}
-            <p class="text-content-muted text-small px-4 py-3">No rules of your own yet.</p>
+          <Icon name="x" />
+        </button>
+      {:else}<kbd
+          class="text-content-muted text-caption border-border-control hidden rounded-6 border px-1.5 py-0.5 sm:block"
+        >
+          {platform.shortcut.label('K')}
+        </kbd>{/if}
+    </div>
+  </header>
+  {#if query.trim()}
+    <div class="min-h-0 flex-1 overflow-y-auto">
+      <div class="mx-auto max-w-[60rem] px-6 py-8 md:px-9">
+        <h1 class="text-heading mb-4 font-semibold" aria-live="polite">
+          {results.length
+            ? results.length + ' ' + (results.length === 1 ? 'result' : 'results')
+            : 'No matching settings'}
+        </h1>
+        <div
+          id="matches"
+          role="listbox"
+          aria-label="Matching settings"
+          class="card divide-border-subtle divide-y overflow-hidden"
+        >
+          {#each results as r, i (r.id)}
+            {@const category = sectionFor(r.section)}
+            <a
+              href="/settings#{r.id}"
+              id="result-{i}"
+              role="option"
+              aria-selected={selected === i}
+              onclick={() => (query = '')}
+              class="hover:bg-surface-card-hover flex items-center gap-4 px-4 py-3 {i === selected
+                ? 'bg-surface-inset'
+                : ''}"
+            >
+              <Icon name={category[2]} class="text-accent-label" />
+              <span class="flex flex-1 flex-col gap-0.5">
+                <span class="text-caption text-status-busy">{category[1]}</span><strong
+                  class="text-body font-semibold"
+                >
+                  {r.title}
+                </strong><span class="text-content-secondary text-small">{r.about}</span>
+              </span>
+              <Icon name="chevron-right" size={16} />
+            </a>
           {/each}
         </div>
-        <KeptPrivate onmade={() => void load()} />
-      </section>
-
-      <section id="look" class="flex scroll-mt-6 flex-col gap-3" aria-label="Private topics">
-        {@render heading(
-          'Private topics',
-          'Turn a topic on and your AI leaves it out of anything it writes for someone else. Your AI still reads it, so it can help you with it.'
-        )}
-        {#if builtins.some((g) => g.enabled)}
-          <p class="text-content-muted text-small">
-            If you chose “Keep from your AI” during setup, review those choices here. Your AI can
-            receive those topics in private answers. The switches below cover drafts for other
-            people.
-          </p>
-        {/if}
-        <p class="text-content-muted text-small">
-          Passwords, keys and one-time codes are never kept or sent. That has no switch.
+        {#if !results.length}<p class="text-content-secondary mt-2">
+            Try “writing”, “calendar” or “permissions”.
+          </p>{/if}
+      </div>
+    </div>
+  {/if}
+  <main bind:this={panel} hidden={!!query.trim()} class="min-h-0 flex-1 overflow-y-auto">
+    <div class="mx-auto flex w-full max-w-[60rem] flex-col gap-7 px-6 pt-8 pb-14 md:px-9">
+      <div>
+        <h1 class="text-title font-bold">{section === 'overview' ? 'Your settings' : topic[1]}</h1>
+        <p class="text-content-secondary text-body mt-1">
+          {topic[3] || 'Personalize Uuli and check what’s working on this ' + w.computer + '.'}
         </p>
-        <div class="card overflow-hidden">
-          <div class="-mt-px grid grid-cols-1 md:grid-cols-2">
-            {#each builtins as g, i (g.id)}
-              {@const c = category(g)}
-              <div
-                class="border-border-subtle flex items-center gap-4 border-t px-4 py-2.5 {i % 2 ===
-                0
-                  ? 'md:border-e'
-                  : ''}"
+      </div>
+      {#if section === 'overview'}
+        <Overview />
+      {:else if section === 'memory'}
+        <section class="grid gap-3">
+          {@render heading(
+            'Write like me',
+            'For example, “Please confirm whether Friday works for you” could become “Friday still good?”'
+          )}
+          <div id="writing" tabindex="-1" class="card">
+            <WritingStudy guideOpen={destination === 'guide'} />
+          </div>
+        </section>
+        <section id="learns" tabindex="-1" class="grid gap-3">
+          {@render heading(
+            'What Uuli learns',
+            'Decide what to keep from your conversations with Uuli.'
+          )}
+          <WhatUuliLearns />
+          <a href="/matters" class="text-status-busy text-small justify-self-start hover:underline">
+            Review saved notes in What matters ›
+          </a>
+        </section>
+      {:else if section === 'day'}
+        <section class="grid gap-3">
+          {@render heading(
+            'Noting your day',
+            'Choose whether Uuli checks for new activity in the background.'
+          )}
+          <CollectionSettings />
+          <a
+            href="/settings#messages"
+            class="text-status-busy text-small justify-self-start hover:underline"
+          >
+            Manage Messages, Calendar and Mail ›
+          </a>
+        </section>
+        <section class="grid gap-3">
+          <h2 class="text-heading font-semibold">Promises & reminders</h2>
+          <div id="due" tabindex="-1"><Notices /></div>
+          <div id="late" tabindex="-1"><Slipping /></div>
+        </section>
+      {:else if section === 'sources'}
+        <section class="grid gap-3">
+          {@render heading(
+            'Conversations & calendar',
+            'Chat alerts include available notification previews. Uuli cannot read a full Slack workspace from alerts.'
+          )}
+          <CollectionSettings sources />
+          <div id="prompts" tabindex="-1"><WhatUuliLearns prompts /></div>
+        </section>
+        <section class="grid gap-3">
+          <h2 class="text-heading font-semibold">On this {w.computer}</h2>
+          <div id="choices" tabindex="-1"><ReadChoices /></div>
+          <div id="folders" tabindex="-1">
+            <h3 class="text-body mb-2 font-semibold">Your folders</h3>
+            <FolderModes />
+          </div>
+        </section>
+        <section id="read" tabindex="-1" class="grid gap-3">
+          {@render heading(
+            'What Uuli has read',
+            'Forget removes what Uuli read from a source and what it worked out from it. Your chats and list keep what was said in them.'
+          )}
+          <ReadSources />
+        </section>
+      {:else if section === 'connect'}
+        <section class="grid gap-3">
+          <h2 class="text-heading font-semibold">Your AI</h2>
+          <div id="primary" tabindex="-1" class="card">
+            {#if failed}<p class="p-4">
+                {READ_FAILED} <button class="underline" onclick={loadClients}>Retry</button>
+              </p>
+            {:else if agentsLoaded}<AnswersWith {agents} {saved} {savedLogin} />{:else}<p
+                class="text-content-muted p-4"
               >
-                <div class="min-w-0 flex-1">
-                  <div class="text-body font-medium">{c.name}</div>
-                  {#if c.covers}
-                    <div class="text-content-muted text-small mt-0.5">{c.covers}</div>
-                  {/if}
-                </div>
-                <Toggle
-                  checked={g.enabled}
-                  label={CATEGORY_WORDS[g.category ?? ''] ?? g.phrase}
-                  onchange={(v) => toggleBuiltin(g, v)}
+                Checking accounts…
+              </p>{/if}
+          </div>
+        </section>
+        <section id="profiles" tabindex="-1" class="grid gap-3">
+          <div class="mt-3">
+            <h3 class="text-body font-semibold">Connect your AI</h3>
+            <p class="text-content-muted text-small mt-0.5 max-w-[38rem]">
+              {#if devProfile}
+                Dev uses your existing sign-in. Other AI sessions can only ask the installed Uuli
+                for context.
+              {:else}
+                Connect your agent to Uuli's local MCP server so it can look up your work,
+                commitments and preferences. Your agent can check your sharing rules before writing
+                for someone else.
+              {/if}
+            </p>
+          </div>
+          {#if clients.length}
+            <ul class="card divide-border-subtle divide-y">
+              {#each clients as a (a.cli)}
+                {#each a.profiles as p (p.dir)}
+                  {@const s = status[`${a.cli}|${p.dir}`] ?? {}}
+                  <li class="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
+                    <div class="min-w-0 flex-1 basis-40">
+                      <div class="text-body font-medium">{a.label}</div>
+                      <div class="text-content-muted text-small mt-0.5 truncate">
+                        {p.label}{p.account ? ` · ${p.account}` : ''}
+                      </div>
+                    </div>
+                    {#if p.setup}
+                      <span class="text-small">Run <code>{p.setup}</code> in Terminal.</span>
+                      <Button size="sm" variant="secondary" onclick={loadClients}>Retry</Button>
+                    {:else}
+                      {#if s.connected}
+                        <span
+                          class="text-status-success-label text-small flex shrink-0 items-center gap-1.5 font-medium"
+                        >
+                          <Icon name="check" size={14} stroke={2.2} /> Connected
+                        </span>
+                      {/if}
+                      <Button
+                        size="sm"
+                        variant={s.connected ? 'quiet' : 'secondary'}
+                        busy={s.busy}
+                        onclick={() => connect(a.cli, p.dir)}
+                      >
+                        {s.connected ? 'Reconnect' : 'Connect'}
+                      </Button>
+                    {/if}
+                    {#if s.message}
+                      <p class="text-content-secondary text-small w-full">{s.message}</p>
+                    {/if}
+                    {#if s.keyNote}
+                      <p class="text-content-secondary text-small w-full">
+                        Press Connect again so your AI app stops keeping Uuli's key in its settings
+                        file.
+                      </p>
+                    {/if}
+                  </li>
+                {/each}
+              {/each}
+            </ul>
+          {:else if agentsLoaded}
+            <Empty icon="chat" title="No AI found on this {w.computer} yet.">
+              Install and sign in to one, then come back here to connect it.
+            </Empty>
+          {/if}
+          <details class="text-small">
+            <summary class="text-content-secondary cursor-pointer">
+              Instructions for your agent
+            </summary>
+            <p class="text-content-muted mt-2">
+              Add this to the project instructions your agent reads, such as AGENTS.md for Codex or
+              CLAUDE.md for Claude Code.
+            </p>
+            <pre
+              class="text-content-secondary my-2 whitespace-pre-wrap select-all">{AGENT_CONTEXT}</pre>
+            <Button
+              variant="quiet"
+              onclick={async () => {
+                try {
+                  await navigator.clipboard.writeText(AGENT_CONTEXT);
+                  toast('Agent instructions copied.');
+                } catch {
+                  toast('Select the instructions above to copy them.');
+                }
+              }}
+            >
+              Copy instructions
+            </Button>
+          </details>
+        </section>
+        <section class="grid gap-3">
+          <h2 class="text-heading font-semibold">Sharing & tools</h2>
+          <div id="names" tabindex="-1"><AiKnowsNames /></div>
+          <div id="list" tabindex="-1"><AiSeesList /></div>
+          <div id="access" tabindex="-1"><AiAccess /></div>
+          <div id="tools" tabindex="-1" class="card divide-border-subtle divide-y">
+            {#if !devProfile}<AgentTools save />{/if}<OwnSetup />
+          </div>
+        </section>
+      {:else if section === 'actions'}
+        <section class="grid gap-3">
+          <h2 class="text-heading font-semibold">Files, installs & calendar</h2>
+          <div class="card divide-border-subtle divide-y">
+            <div id="files" tabindex="-1"><LiveReads bind:checked={liveReads} save /></div>
+            <div id="write" tabindex="-1"><LiveWrites readsOn={liveReads} save /></div>
+            <div id="install" tabindex="-1"><LiveInstalls /></div>
+            <div id="events" tabindex="-1"><LiveCalendar /></div>
+          </div>
+        </section>
+        <section id="permissions" tabindex="-1" class="grid gap-3">
+          {@render heading(
+            w.computer + ' permissions',
+            'Review system access in ' + w.settingsApp + '.'
+          )}
+          <Setup />
+        </section>
+      {:else if section === 'voice'}
+        <section id="speech" tabindex="-1" class="grid gap-3">
+          {@render heading(
+            'Uuli’s voice',
+            'Use Uuli’s local voice or connect ElevenLabs with your own key.'
+          )}
+          <VoiceSettings />
+        </section>
+        <section id="pill" tabindex="-1" class="grid gap-3">
+          {@render heading(
+            'Pill & menu bar',
+            devProfile
+              ? 'The pill and menu bar item belong to the installed app while Uuli Dev is open.'
+              : 'Use the pill over other apps. Sharing a window is a separate choice.'
+          )}
+          {#if !devProfile}<div class="card"><PillSees /></div>{/if}
+        </section>
+        <div id="reactions" tabindex="-1"><Reactions /></div>
+      {:else if section === 'privacy'}
+        <section
+          id="rules"
+          tabindex="-1"
+          class="flex scroll-mt-6 flex-col gap-3"
+          aria-label="Your rules"
+        >
+          {@render heading(
+            'Your rules',
+            'A topic, in your own words, and who must not learn it. Your AI reads every rule and leaves the topic out of what it writes for them. It still reads the topic itself, so it can help you with it.'
+          )}
+          <div class="card divide-border-subtle divide-y">
+            <form
+              class="flex flex-col gap-2 px-4 py-3"
+              onsubmit={(e) => {
+                e.preventDefault();
+                add();
+              }}
+            >
+              <div class="flex flex-wrap items-center gap-2">
+                <input
+                  bind:value={phrase}
+                  placeholder="For example: anything about my kids"
+                  aria-label="The topic, in your own words"
+                  class="field copyable text-body h-8.5 min-w-0 flex-1 basis-56 px-3"
+                />
+                <Button type="submit" busy={adding} disabled={!phrase.trim()}>Add</Button>
+              </div>
+              <fieldset class="flex flex-wrap gap-x-3 gap-y-1">
+                <legend class="text-content-muted text-small mb-1">Kept from</legend>
+                {#each GROUPS as g (g.key)}
+                  <label class="text-content-secondary text-small flex items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      class="size-3.5 accent-(--color-accent)"
+                      checked={groups.includes(g.key)}
+                      onchange={(e) =>
+                        (groups = e.currentTarget.checked
+                          ? [...groups, g.key]
+                          : groups.filter((x) => x !== g.key))}
+                    />
+                    {g.label}
+                  </label>
+                {/each}
+              </fieldset>
+              <div class="flex flex-wrap items-center gap-2">
+                <input
+                  bind:value={keptFrom}
+                  placeholder="And by name, such as Sam, Ana"
+                  aria-label="People it is kept from by name, separated by commas"
+                  class="field copyable text-small h-8 min-w-0 flex-1 basis-48 px-3"
+                />
+                <input
+                  bind:value={mayKnow}
+                  placeholder="Who may still know"
+                  aria-label="People who may still know, separated by commas"
+                  class="field copyable text-small h-8 min-w-0 flex-1 basis-48 px-3"
                 />
               </div>
+            </form>
+            {#each rules as r, ri (r.id)}
+              <div class="flex flex-col gap-2 px-4 py-2.5" animate:flip={FLIP} in:land out:leave>
+                <div class="flex items-center gap-3">
+                  <span class="copyable text-body min-w-0 flex-1">{r.phrase}</span>
+                  <Button size="sm" variant="quiet" onclick={() => remove(r.id)}>Remove</Button>
+                </div>
+                <RuleReaders bind:rule={rules[ri]} />
+              </div>
+            {:else}
+              <p class="text-content-muted text-small px-4 py-3">No rules of your own yet.</p>
             {/each}
           </div>
-        </div>
-      </section>
+          <KeptPrivate onmade={() => void load()} />
+        </section>
 
-      <section id="read" class="flex scroll-mt-6 flex-col gap-3" aria-label="What Uuli has read">
-        {@render heading(
-          'What Uuli has read',
-          'Forget removes what Uuli read from a source and everything it worked out from it. Your chats and your list keep what was said in them.'
-        )}
-        <ReadChoices />
-        <ReadSources />
-        <h3 class="text-body mt-2 font-semibold">Your folders</h3>
-        <FolderModes />
-      </section>
+        <section
+          id="look"
+          tabindex="-1"
+          class="flex scroll-mt-6 flex-col gap-3"
+          aria-label="Private topics"
+        >
+          {@render heading(
+            'Private topics',
+            'Turn a topic on and your AI leaves it out of anything it writes for someone else. Your AI still reads it, so it can help you with it.'
+          )}
+          {#if builtins.some((g) => g.enabled)}
+            <p class="text-content-muted text-small">
+              If you chose “Keep from your AI” during setup, review those choices here. Your AI can
+              receive those topics in private answers. The switches below cover drafts for other
+              people.
+            </p>
+          {/if}
+          <p class="text-content-muted text-small">
+            Passwords, keys and one-time codes are never kept or sent. That has no switch.
+          </p>
+          <div class="card overflow-hidden">
+            <div class="-mt-px grid grid-cols-1 md:grid-cols-2">
+              {#each builtins as g, i (g.id)}
+                {@const c = category(g)}
+                <div
+                  class="border-border-subtle flex items-center gap-4 border-t px-4 py-2.5 {i %
+                    2 ===
+                  0
+                    ? 'md:border-e'
+                    : ''}"
+                >
+                  <div class="min-w-0 flex-1">
+                    <div class="text-body font-medium">{c.name}</div>
+                    {#if c.covers}
+                      <div class="text-content-muted text-small mt-0.5">{c.covers}</div>
+                    {/if}
+                  </div>
+                  <Toggle
+                    checked={g.enabled}
+                    label={CATEGORY_WORDS[g.category ?? ''] ?? g.phrase}
+                    onchange={(v) => toggleBuiltin(g, v)}
+                  />
+                </div>
+              {/each}
+            </div>
+          </div>
+        </section>
 
-      <section id="data" class="flex scroll-mt-6 flex-col gap-3" aria-label="Your data">
-        {@render heading(
-          'Your data',
-          'Bring in what you kept in Open Brain, or save everything you told Uuli to a file only your password opens.'
-        )}
-        <YourData />
-      </section>
+        <section
+          id="data"
+          tabindex="-1"
+          class="flex scroll-mt-6 flex-col gap-3"
+          aria-label="Your data"
+        >
+          {@render heading(
+            'Your data',
+            'Bring in what you kept in Open Brain, or save everything you told Uuli to a file only your password opens.'
+          )}
+          <YourData />
+        </section>
+      {:else if section === 'activity'}
+        <section
+          id="left"
+          tabindex="-1"
+          class="flex scroll-mt-6 flex-col gap-3"
+          aria-label="What left this {w.computer}"
+        >
+          <h2 class="text-heading font-semibold">What left this {w.computer}</h2>
+          <WhatLeft {heldName} />
+        </section>
 
-      <section
-        id="left"
-        class="flex scroll-mt-6 flex-col gap-3"
-        aria-label="What left this {w.computer}"
-      >
-        <h2 class="text-heading font-semibold">What left this {w.computer}</h2>
-        <WhatLeft {heldName} />
-      </section>
+        <section
+          id="changed"
+          tabindex="-1"
+          class="flex scroll-mt-6 flex-col gap-3"
+          aria-label="What Uuli changed"
+        >
+          <h2 class="text-heading font-semibold">What Uuli changed</h2>
+          <WhatChanged />
+        </section>
 
-      <section id="changed" class="flex scroll-mt-6 flex-col gap-3" aria-label="What Uuli changed">
-        <h2 class="text-heading font-semibold">What Uuli changed</h2>
-        <WhatChanged />
-      </section>
+        {#if import.meta.env.DEV}<div id="debug" tabindex="-1"><ChatDebug /></div>{/if}
+      {/if}
     </div>
-  </div>
-</Page>
+  </main>
+</div>
+
+<style>
+  main :global([id]:target) {
+    scroll-margin-block-start: 1rem;
+    border-radius: 0.875rem;
+    background-color: var(--color-accent-surface);
+  }
+  main :global([tabindex='-1']:focus) {
+    outline: none;
+  }
+</style>

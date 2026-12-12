@@ -13,7 +13,7 @@
   } from './read-my-mac.ts';
 
   /**
-   * "Uuli works best fully connected": the setup step that says plainly why the sensitive switches
+   * "Choose what your AI can use": the setup step that says plainly why the sensitive switches
    * start on, shows what each sends and what turning it off costs, and lets the user turn any or all
    * of them off before anything is read. docs/decisions/2026-12-10_uuli-asks-how-connected-at-setup.md
    */
@@ -91,29 +91,12 @@
 </script>
 
 <div class="mx-auto flex w-full max-w-[36rem] flex-col items-center gap-5 pb-10 text-center">
-  <h1 class="text-level-2 font-bold tracking-tight">Uuli works best fully connected</h1>
+  <h1 class="text-level-2 font-bold tracking-tight">Choose what your AI can use</h1>
   <p class="text-content-secondary text-body">
-    We want Uuli to be as good for you as it can be, and it is at its best when {ai} can use what Uuli
-    knows. These switches let your AI see people’s names, their words or your files. They start on. Turn
-    off any you don’t want, now or later in Settings.
+    Review what {ai} can see and do. These choices start on. You can change them in Settings. Learning
+    from chats and studying your writing have separate controls.
   </p>
-
-  <div class="w-full" aria-live="polite">
-    <div class="flex gap-1" aria-hidden="true">
-      {#each rows as row, i (row.key)}
-        <div
-          class="h-1.5 flex-1 rounded-full transition-colors {i < left.on
-            ? 'bg-accent'
-            : 'bg-surface-inset'}"
-        ></div>
-      {/each}
-    </div>
-    <p
-      class="text-small mt-2 {left.on === left.of ? 'text-accent-label' : 'text-content-secondary'}"
-    >
-      {left.words}
-    </p>
-  </div>
+  <p class="text-small text-content-secondary" aria-live="polite">{left.words}</p>
 
   <div class="card divide-border-subtle w-full divide-y text-start">
     {#each rows as row (row.key)}

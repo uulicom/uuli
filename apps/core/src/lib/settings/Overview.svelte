@@ -1,0 +1,150 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { get, READ_FAILED } from '#lib/api.ts';
+  import { watch } from '#lib/shell/watch.svelte.ts';
+  import Icon, { type IconName } from '#lib/ui/Icon.svelte';
+  import { settings } from './catalog.ts';
+  type Summary = {
+    agent: 'claude' | 'codex' | 'grok' | null;
+    learning: 'ask' | 'manual' | 'automatic';
+    study: boolean;
+    personalized: boolean;
+    due: number;
+  };
+  let info = $state<Summary | null>(null);
+  let failed = $state(false);
+  async function load() {
+    failed = false;
+    try {
+      info = await get<Summary>('/api/settings');
+    } catch {
+      failed = true;
+    }
+  }
+  onMount(load);
+  const v = $derived(watch.view);
+  const tracking = $derived(!v ? 'Checking…' : !v.on ? 'Off' : v.paused ? 'Paused' : 'On');
+  const sorting = $derived(
+    !v || !info
+      ? 'Checking…'
+      : !v.aiSort
+        ? 'Off'
+        : !info.agent
+          ? 'Choose an AI'
+          : !v.on
+            ? 'Tracking off'
+            : v.paused
+              ? 'Paused'
+              : !v.messages && !v.mail
+                ? 'Choose a source'
+                : 'On'
+  );
+</script>
+
+{#snippet row(id: string, icon: IconName, value = '', cta = false)}
+  {@const item = settings.find((r) => r.id === id)!}
+  <a
+    class="hover:bg-surface-inset/60 flex flex-wrap items-center gap-3 px-4 py-4"
+    href="/settings#{id}"
+  >
+    <span
+      class="hidden size-9 place-items-center rounded-10 sm:grid {cta
+        ? 'bg-accent-surface text-accent-label'
+        : 'bg-surface-inset text-status-busy'}"
+    >
+      <Icon name={icon} />
+    </span>
+    <span class="flex min-w-0 flex-1 basis-44 flex-col gap-1">
+      <strong class="text-body font-semibold">{item.title}</strong><span
+        class="text-small text-content-secondary"
+      >
+        {item.about}
+      </span>
+    </span>
+    {#if cta}<span
+        class="text-small bg-accent-label text-content-inverted rounded-8 px-3 py-2 font-semibold"
+      >
+        {value}
+      </span>
+    {:else}<span
+        class="text-small font-medium {value === 'On'
+          ? 'text-status-success-label'
+          : 'text-content-secondary'}"
+      >
+        {value}
+      </span><Icon name="chevron-right" size={16} class="text-content-muted" />{/if}
+  </a>
+{/snippet}
+{#snippet group(title: string, href: string, label: string)}
+  <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+    <h2 class="text-heading font-semibold">{title}</h2>
+    <a
+      href="/settings#{href}"
+      class="text-small text-status-busy flex items-center gap-1 hover:underline"
+    >
+      {label}<Icon name="chevron-right" size={14} />
+    </a>
+  </div>
+{/snippet}
+{#if failed}<p role="alert">
+    {READ_FAILED} <button class="underline" onclick={load}>Try again</button>
+  </p>{/if}
+<section>
+  {@render group('Make Uuli yours', 'memory', 'Memory & writing')}
+  <div
+    class="card divide-border-subtle divide-y overflow-hidden bg-linear-to-br from-accent-surface to-transparent"
+  >
+    {@render row(
+      'writing',
+      'pencil',
+      !info
+        ? 'Review'
+        : info.study
+          ? 'Study on'
+          : info.personalized
+            ? 'Personalized'
+            : 'Set up writing',
+      !!info && !info.study && !info.personalized
+    )}
+    {@render row(
+      'learns',
+      'memory',
+      !info
+        ? 'Review'
+        : info.learning === 'ask'
+          ? 'Ask first'
+          : info.learning === 'automatic'
+            ? 'Automatic'
+            : 'Manual'
+    )}
+  </div>
+</section>
+<section>
+  {@render group('How Uuli is working', 'day', 'Your list & day')}
+  <div class="card divide-border-subtle divide-y overflow-hidden">
+    {@render row(
+      'primary',
+      'sparkle',
+      !info
+        ? 'Review'
+        : info.agent
+          ? ({ claude: 'Claude Code', codex: 'Codex', grok: 'Grok Build' }[info.agent] ??
+            info.agent)
+          : 'None'
+    )}
+    {@render row('track', 'refresh', tracking)}
+    {@render row('sort', 'list', sorting)}
+    {@render row(
+      'due',
+      'clock',
+      !info ? 'Review' : info.due ? 'Up to ' + info.due + ' a day' : 'Off'
+    )}
+  </div>
+</section>
+<section>
+  {@render group('Review your activity', 'activity', 'Activity & undo')}
+  <div class="card divide-border-subtle divide-y overflow-hidden">
+    {@render row('left', 'external')}
+    {@render row('changed', 'undo')}
+  </div>
+</section>

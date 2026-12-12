@@ -149,8 +149,8 @@
     {/if}
     {#if offerStudy && draft.unstudied}
       <p class="text-content-muted text-caption">
-        Uuli has not studied how you write. <a class="underline" href="/settings#learns">
-          Turn it on?
+        Uuli has not studied how you write. <a class="underline" href="/settings#writing">
+          Set up writing
         </a>
       </p>
     {/if}

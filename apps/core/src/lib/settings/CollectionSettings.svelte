@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import type { WatchChange } from '#lib/api.ts';
-  import { pollWatch, setWatch, watch } from '#lib/shell/watch.svelte.ts';
+  import { refreshWatch, setWatch, watch } from '#lib/shell/watch.svelte.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
   import Unavailable from '#lib/ui/Unavailable.svelte';
@@ -26,9 +26,12 @@
   const w = $derived(platform.words);
 
   /** Noting your day: on or off, and whether your AI may sort what Uuli flags. */
-  onMount(() => pollWatch());
+  let { sources = false }: { sources?: boolean } = $props();
+  onMount(refreshWatch);
   // Window titles have their own switch only where no system step asks first (Windows).
-  onMount(readTitles);
+  onMount(() => {
+    if (!sources) void readTitles();
+  });
   const v = $derived(watch.view);
 
   /** What each switch shows: what is saved, or a press at once. A refused press goes back. */
@@ -63,7 +66,9 @@
       // The core is restarting; the row shows off until the next read.
     }
   }
-  onMount(loadAttachments);
+  onMount(() => {
+    if (sources) void loadAttachments();
+  });
   async function flipAttachments(on: boolean) {
     try {
       const r = await fetch('/api/mail-attachments', {
@@ -82,114 +87,117 @@
 </script>
 
 <div class="card divide-border-subtle divide-y">
-  <div class="flex items-center gap-4 px-4 py-3">
-    <div class="min-w-0 flex-1">
-      <div class="text-body font-medium">Note my day</div>
-      <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
-        {v?.lastSweep ? `Last looked ${readWhen(v.lastSweep, new Date())}.` : 'Not started yet.'}
-        Take a breather from the sidebar any time.
-      </div>
-    </div>
-    <Toggle
-      bind:checked={shown.on}
-      label="Note my day"
-      onchange={(on: boolean) => flip('on', on, { action: on ? 'on' : 'off' })}
-    />
-  </div>
-  {#if asksForTitles()}
-    <div class="flex items-center gap-4 px-4 py-3">
+  {#if !v}<div class="text-small p-4">Checking your day…</div>{:else if !sources}
+    <div id="track" tabindex="-1" class="flex items-center gap-4 px-4 py-3">
       <div class="min-w-0 flex-1">
-        <div class="text-body font-medium">Note window titles</div>
+        <div class="text-body font-medium">Note my day</div>
         <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
-          The page, file or folder in front, not only the app. {whereTitlesGo(w.computer)}
-        </div>
-      </div>
-      <Toggle bind:checked={titles.on} label="Note window titles" onchange={answerTitles} />
-    </div>
-  {/if}
-  <div class="flex items-center gap-4 px-4 py-3">
-    <div class="min-w-0 flex-1">
-      <div class="text-body font-medium">{w.chats.read}</div>
-      <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
-        {messagesRowText(w)}
-      </div>
-      <Unavailable feature="messages" />
-    </div>
-    <Toggle
-      bind:checked={shown.messages}
-      disabled={!platform.can('messages')}
-      label={w.chats.read}
-      onchange={(on: boolean) => flip('messages', on, { messages: on })}
-    />
-  </div>
-  <div class="flex items-center gap-4 px-4 py-3">
-    <div class="min-w-0 flex-1">
-      <div class="text-body font-medium">Read my calendar</div>
-      <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
-        {readsHere(SWITCHES.calendar, w)}
-      </div>
-      <Unavailable feature="calendar" />
-    </div>
-    <Toggle
-      bind:checked={shown.calendar}
-      disabled={!platform.can('calendar')}
-      label="Read my calendar"
-      onchange={(on: boolean) => flip('calendar', on, { calendar: on })}
-    />
-  </div>
-  <div class="flex items-center gap-4 px-4 py-3">
-    <div class="min-w-0 flex-1">
-      <div class="text-body font-medium">Read my mail</div>
-      <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">{mailRowText}</div>
-      <Unavailable feature="mail" />
-    </div>
-    <Toggle
-      bind:checked={shown.mail}
-      disabled={!platform.can('mail')}
-      label="Read my mail"
-      onchange={(on: boolean) => flip('mail', on, { mail: on })}
-    />
-  </div>
-  {#if platform.can('mail')}
-    <div class="flex items-center gap-4 py-3 ps-8 pe-4">
-      <div class="min-w-0 flex-1">
-        <div class="text-body font-medium">Read attachments</div>
-        <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
-          {MAIL_ATTACHMENTS_READS}
+          {v?.lastSweep ? `Last looked ${readWhen(v.lastSweep, new Date())}.` : 'Not started yet.'}
+          Take a breather from the sidebar any time.
         </div>
       </div>
       <Toggle
-        bind:checked={attachments}
-        disabled={!shown.mail}
-        label="Read attachments"
-        onchange={flipAttachments}
+        bind:checked={shown.on}
+        label="Note my day"
+        onchange={(on: boolean) => flip('on', on, { action: on ? 'on' : 'off' })}
       />
     </div>
-  {/if}
-  <div class="flex items-center gap-4 px-4 py-3">
-    <div class="min-w-0 flex-1">
-      <div class="text-body flex items-center gap-1 font-medium">
-        Let my AI sort what Uuli flags
-        <button
-          type="button"
-          class="pressable text-content-muted hover:text-content-primary grid size-6 place-items-center rounded-6"
-          aria-label="More about this: {SORT_MORE}"
-          title={SORT_MORE}
-        >
-          <Icon name="info" size={14} />
-        </button>
+    {#if asksForTitles()}
+      <div class="flex items-center gap-4 px-4 py-3">
+        <div class="min-w-0 flex-1">
+          <div class="text-body font-medium">Note window titles</div>
+          <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
+            The page, file or folder in front, not only the app. {whereTitlesGo(w.computer)}
+          </div>
+        </div>
+        <Toggle bind:checked={titles.on} label="Note window titles" onchange={answerTitles} />
       </div>
-      <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
-        On to start. Every new line from the last day in the chats and mail Uuli reads, the two
-        before each, and the titles of your open items go to your own AI, each call listed in What
-        left this Mac. Off, a reader on this Mac finds asks, promises and changed plans with the
-        multilingual model and nothing with the English one, and you pick each date.
+    {/if}
+    <div id="sort" tabindex="-1" class="flex items-center gap-4 px-4 py-3">
+      <div class="min-w-0 flex-1">
+        <div class="text-body flex items-center gap-1 font-medium">
+          Let my AI sort what Uuli flags
+          <button
+            type="button"
+            class="pressable text-content-muted hover:text-content-primary grid size-6 place-items-center rounded-6"
+            aria-label="More about this: {SORT_MORE}"
+            title={SORT_MORE}
+          >
+            <Icon name="info" size={14} />
+          </button>
+        </div>
+        <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
+          On to start. Every new line from the last day in the chats and mail Uuli reads, the two
+          before each, and the titles of your open items go to your own AI, each call listed in What
+          left this Mac. Off, a reader on this Mac finds asks, promises and changed plans with the
+          multilingual model and nothing with the English one, and you pick each date.
+        </div>
       </div>
+      <Toggle
+        bind:checked={shown.aiSort}
+        label="Let my AI sort what Uuli flags"
+        onchange={(on: boolean) => flip('aiSort', on, { aiSort: on })}
+      />
     </div>
-    <Toggle
-      bind:checked={shown.aiSort}
-      label="Let my AI sort what Uuli flags"
-      onchange={(on: boolean) => flip('aiSort', on, { aiSort: on })}
-    />
-  </div>
+  {:else}
+    <div id="messages" tabindex="-1" class="flex items-center gap-4 px-4 py-3">
+      <div class="min-w-0 flex-1">
+        <div class="text-body font-medium">{w.chats.read}</div>
+        <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
+          {messagesRowText(w)}
+        </div>
+        <Unavailable feature="messages" />
+      </div>
+      <Toggle
+        bind:checked={shown.messages}
+        disabled={!platform.can('messages')}
+        label={w.chats.read}
+        onchange={(on: boolean) => flip('messages', on, { messages: on })}
+      />
+    </div>
+    <div id="calendar" tabindex="-1" class="flex items-center gap-4 px-4 py-3">
+      <div class="min-w-0 flex-1">
+        <div class="text-body font-medium">Read my calendar</div>
+        <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
+          {readsHere(SWITCHES.calendar, w)}
+        </div>
+        <Unavailable feature="calendar" />
+      </div>
+      <Toggle
+        bind:checked={shown.calendar}
+        disabled={!platform.can('calendar')}
+        label="Read my calendar"
+        onchange={(on: boolean) => flip('calendar', on, { calendar: on })}
+      />
+    </div>
+    <div id="mail" tabindex="-1" class="flex items-center gap-4 px-4 py-3">
+      <div class="min-w-0 flex-1">
+        <div class="text-body font-medium">Read my mail</div>
+        <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">{mailRowText}</div>
+        <Unavailable feature="mail" />
+      </div>
+      <Toggle
+        bind:checked={shown.mail}
+        disabled={!platform.can('mail')}
+        label="Read my mail"
+        onchange={(on: boolean) => flip('mail', on, { mail: on })}
+      />
+    </div>
+    {#if platform.can('mail')}
+      <div class="flex items-center gap-4 py-3 ps-8 pe-4">
+        <div class="min-w-0 flex-1">
+          <div class="text-body font-medium">Read attachments</div>
+          <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
+            {MAIL_ATTACHMENTS_READS}
+          </div>
+        </div>
+        <Toggle
+          bind:checked={attachments}
+          disabled={!shown.mail}
+          label="Read attachments"
+          onchange={flipAttachments}
+        />
+      </div>
+    {/if}
+  {/if}
 </div>

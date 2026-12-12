@@ -9,6 +9,7 @@
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import { FIND_HEADING, findable, type FindAnswer, type FindHit, type FindKind } from './find.ts';
+  import { findSettings, sectionFor } from '../settings/catalog.ts';
   import { PLACES } from './places.ts';
   import { palette } from './palette.svelte.ts';
   import { asksAQuestion, findQuestion, heldWords, shortWhen } from './palette-words.ts';
@@ -112,6 +113,16 @@
           hint: 'Go to',
           run: () => goto(p.href)
         });
+    if (q.length >= 3)
+      for (const item of findSettings(q, import.meta.env.DEV).slice(0, 3)) {
+        out.push({
+          id: 'setting-' + item.id,
+          icon: sectionFor(item.section)[2],
+          label: item.title,
+          hint: 'Settings',
+          run: () => goto('/settings#' + item.id)
+        });
+      }
     if (!q)
       out.push({
         id: 'new',

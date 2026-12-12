@@ -420,7 +420,7 @@ test('the rendered chat names real destinations and distinguishes live access fr
               : 'both “Let Uuli open files when you ask” and “Let Uuli change files when you ask”';
           assert.equal(
             instruction,
-            `To create documents (including PDFs), change files, or run repo commands (including tests and builds), turn on ${required} in Settings > Your AI.`
+            `To create documents (including PDFs), change files, or run repo commands (including tests and builds), turn on ${required} in Settings > Actions & permissions.`
           );
           assert.match(
             system,

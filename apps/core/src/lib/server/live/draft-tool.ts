@@ -170,7 +170,7 @@ export interface VoiceArgs {
 
 /** What the AI is told with the voice: write as them, from what it is given. */
 export const WRITE_AS_THEM = `Write it so it reads as if they wrote it themselves: their words, sentence length and rhythm, how they open and close, their punctuation, capitalisation, emoji and humour. What they told Uuli about their writing wins over everything else. Their own passages are there so you hear the voice: never copy them, and never take facts, names or numbers from them. Their usual style is a guide. Use the length, tone and details this request calls for. Never use em-dashes. ${FACTS_RULE} ${FILL_RULE} ${PUBLIC_RULE}`;
-const NOT_STUDIED = `Uuli has not studied how they write. If asked, the switch is “${voiceStudySwitch}” in Settings > What Uuli learns. Keep it plain and direct in short sentences, and do not sound like a copywriter.`;
+const NOT_STUDIED = `Uuli has not studied how they write. If asked, the switch is “${voiceStudySwitch}” in Settings > Memory & writing. Keep it plain and direct in short sentences, and do not sound like a copywriter.`;
 
 /**
  * One `how_they_write` call: the voice for one reader in one register, every line through the

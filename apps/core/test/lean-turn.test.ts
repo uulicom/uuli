@@ -106,7 +106,7 @@ test('the map is counts and days, never a word of what is kept', async () => {
   assert.match(text, /^Their list: 1 open \(list_items\)$/m);
   assert.match(
     text,
-    /^Collection off \(Settings > What Uuli has read\): mail, calendar, document text,/m
+    /^Collection off \(Settings > Sources & folders > What Uuli has read\): mail, calendar, document text,/m
   );
 });
 
