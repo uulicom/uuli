@@ -84,7 +84,7 @@ export type OwnSetupRead =
  */
 export function ownSetupLine(s: OwnSetupRead & { app: string }): string {
   if (s.available === 'failed')
-    return `Uuli could not check ${s.app}, so its own setup still loads on Uuli's calls. Uuli checks again after ${plural(s.retryMinutes, 'minute', 'minutes')}.`;
+    return `Uuli could not check ${s.app}, so requests needing this check are paused. Uuli checks again after ${plural(s.retryMinutes, 'minute', 'minutes')}.`;
   if (s.available === null) return 'Checking what your AI app can do...';
   if (s.available)
     return "On, its own hooks and plugins load on Uuli's calls, as when you use it yourself, and they see what Uuli sends it. Off, the default, Uuli's calls without tools leave them out.";

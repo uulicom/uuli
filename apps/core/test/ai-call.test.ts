@@ -101,8 +101,8 @@ function login(cli: AgentChoice['cli'], files: Record<string, string> = {}): Age
   return { cli, profileDir: dir };
 }
 
-function install(answer: (run: CliRun) => FakeAnswer | Promise<FakeAnswer>) {
-  const fake = fakeCli(answer, { answersProbes: true });
+function install(answer: (run: CliRun) => FakeAnswer | Promise<FakeAnswer>, answersProbes = false) {
+  const fake = fakeCli(answer, { answersProbes });
   useCliRunner(fake.runner);
   return fake;
 }
@@ -819,7 +819,7 @@ function appWith(canLeaveOut: boolean) {
     if (run.args[0] === 'features')
       return { stdout: 'hooks    stable  true\nplugins  stable  true\n' };
     return { text: 'ok' };
-  });
+  }, true);
 }
 
 const calls = (fake: { runs: CliRun[] }) => fake.runs.filter((r) => r.args[0] !== '--help');
@@ -1072,26 +1072,26 @@ test("a scratch copy's every call carries none of the login's own setup, and giv
   assert.ok(holds(own.runs[0].args, ['--permission-prompt-tool', PERMIT_TOOL]));
 });
 
-test('an AI app that cannot leave its setup out runs calls as today', async () => {
+test('an AI app missing isolation flags gets no prompt', async () => {
   await setAccess({ agentOwnSetup: false });
   const fake = appWith(false);
   const agent = login('claude');
   assert.equal(await ownSetupFlags(agent), null);
   const first = await callAi({ ...(await ask('sort')), agent });
   const second = await callAi({ ...(await ask('sort')), agent });
-  assert.ok(first.ok && second.ok);
-  for (const run of calls(fake)) assert.ok(!run.args.includes('--safe-mode'));
+  assert.ok(!first.ok && !second.ok);
+  assert.equal(calls(fake).length, 0);
   assert.equal(fake.all.filter((r) => r.args[0] === '--help').length, 1);
 });
 
-test('while the read of what the app can do has failed, calls load its setup as today', async () => {
+test('a failed capability check blocks the call', async () => {
   await setAccess({ agentOwnSetup: false });
-  const fake = install((run) => (run.args[0] === '--help' ? { code: 1 } : { text: 'ok' }));
+  const fake = install((run) => (run.args[0] === '--help' ? { code: 1 } : { text: 'ok' }), true);
   const agent = login('claude');
   assert.equal(await ownSetupFlags(agent), null);
   const r = await callAi({ ...(await ask('sort')), agent });
-  assert.equal(r.ok, true);
-  for (const run of calls(fake)) assert.ok(!run.args.includes('--safe-mode'));
+  assert.equal(r.ok, false);
+  assert.equal(calls(fake).length, 0);
 });
 
 test('recorded keeps the tools a request reports, and a request that reports none could not tell', async () => {

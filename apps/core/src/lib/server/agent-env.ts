@@ -187,5 +187,23 @@ export const CLAUDEAI_CONNECTORS_OFF = { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' } 
 /** The environment for a call that carries a prompt: the login's, less its own instructions and memory. */
 export function callEnv(agent: AgentChoice, path: string): NodeJS.ProcessEnv {
   const env = agentEnv(agent, path);
-  return agent.cli === 'claude' ? { ...env, ...CLAUDE_PERSONAL_OFF } : env;
+  if (agent.cli === 'grok') return env;
+  const keys = new Set([
+    'HOME',
+    'PATH',
+    'USER',
+    'LANG',
+    'LC_ALL',
+    'TMPDIR',
+    'TZ',
+    'SHELL',
+    'LOGNAME',
+    'SSL_CERT_FILE',
+    'NODE_EXTRA_CA_CERTS',
+    ...(agent.cli === 'claude'
+      ? ['CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN', ...SIGN_IN_ENV]
+      : ['CODEX_HOME', 'OPENAI_API_KEY', 'CODEX_API_KEY'])
+  ]);
+  const clean = Object.fromEntries(Object.entries(env).filter(([k]) => keys.has(k)));
+  return agent.cli === 'claude' ? { ...clean, ...CLAUDE_PERSONAL_OFF } : clean;
 }

@@ -219,11 +219,11 @@ describe('what each screen says on each computer', () => {
     );
   });
 
-  test("after a failed read Settings says the app's own setup still loads and when Uuli reads again", () => {
+  test('after a failed read Settings says requests are paused and when Uuli reads again', () => {
     const line = ownSetupLine({ available: 'failed', app: 'Claude Code', retryMinutes: 10 });
     assert.equal(
       line,
-      "Uuli could not check Claude Code, so its own setup still loads on Uuli's calls. Uuli checks again after 10 minutes."
+      'Uuli could not check Claude Code, so requests needing this check are paused. Uuli checks again after 10 minutes.'
     );
     assert.doesNotMatch(line, /in a moment/);
     assert.doesNotMatch(line, /Update it/);
