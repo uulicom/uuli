@@ -11,6 +11,7 @@ test('search by goal, legacy name or source opens a specific setting', () => {
     'learn from my chats': 'learns',
     Slack: 'messages',
     pill: 'pill',
+    'software updates': 'updates',
     calendar: 'calendar',
     permissions: 'permissions',
     undo: 'changed',

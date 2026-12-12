@@ -1,0 +1,71 @@
+import { json, error } from '@sveltejs/kit';
+import type { RequestHandler } from './$types';
+import { memory } from '@uuli/memory';
+import { MacUpdates, updateGate, type Preferences } from '#lib/server/updates.ts';
+import { fromShell } from '#lib/server/sign-in.ts';
+import { chatsRunning } from '#lib/server/chats.ts';
+import { sendsPending } from '#lib/server/ready/index.ts';
+import { currentRunId, getRun } from '#lib/server/pipeline.ts';
+import { afterRunState } from '#lib/server/after-run.ts';
+import { commandsRunning } from '#lib/server/live/guard.ts';
+
+const setting = 'mac-updates';
+let controller: Promise<MacUpdates> | undefined;
+function updates() {
+  const version = process.env.UULI_UPDATER ?? '';
+  return (controller ??= (async () =>
+    new MacUpdates(
+      version,
+      version ? await (await memory()).getSetting<Preferences>(setting) : null
+    ))().catch((e) => {
+    controller = undefined;
+    throw e;
+  }));
+}
+
+function busy() {
+  const id = currentRunId();
+  const run = id ? getRun(id) : undefined;
+  const after = afterRunState();
+  return (
+    updateGate.writes > 0 ||
+    chatsRunning() ||
+    sendsPending() ||
+    !!commandsRunning() ||
+    !!(run && !run.done) ||
+    after === 'waiting for the reveal' ||
+    after === 'running'
+  );
+}
+
+export const GET: RequestHandler = async () =>
+  json((await updates()).view, { headers: { 'cache-control': 'no-store' } });
+
+export const POST: RequestHandler = async ({ request }) => {
+  if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') error(415);
+  const u = await updates();
+  if (!u.view.current) error(404);
+  const body = await request.json();
+  if (!body || typeof body !== 'object') error(400);
+  const { phase, version, action, auto, hour } = body;
+  if (request.headers.has('x-uuli-shell') || phase !== undefined) {
+    if (!fromShell(request)) error(403);
+    if (!['idle', 'current', 'failed', 'ready', 'confirm', 'downloading'].includes(phase))
+      error(400);
+    if (
+      ['ready', 'confirm', 'downloading'].includes(phase)
+        ? typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)
+        : version !== null
+    )
+      error(400);
+    const answer = u.report(phase, version, busy());
+    if (phase === 'confirm' && answer.install) updateGate.restartingUntil = Date.now() + 10000;
+    return json(answer);
+  }
+  if (action === 'preferences') {
+    if (typeof auto !== 'boolean' || !Number.isInteger(hour) || hour < 0 || hour > 23) error(400);
+    await (await memory()).setSetting(setting, { auto, hour });
+    Object.assign(u.view, { auto, hour });
+  } else if (!u.choose(action, version)) error(409);
+  return json(u.view);
+};

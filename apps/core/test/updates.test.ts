@@ -1,0 +1,84 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { MacUpdates } from '../src/lib/server/updates.ts';
+
+const hour = 3600000;
+const evening = new Date(2026, 11, 12, 20).getTime();
+const two = new Date(2026, 11, 13, 2).getTime();
+const version = '0.0.2';
+const ready = () => {
+  const app = new MacUpdates('0.0.1');
+  assert.deepEqual(app.report('idle', null, false, evening), { check: true });
+  assert.deepEqual(app.report('downloading', version, false, evening), {});
+  assert.deepEqual(app.report('ready', version, false, evening), {});
+  return app;
+};
+
+test('a release checks at startup and four hours later, even after failure', () => {
+  const app = new MacUpdates('0.0.1');
+  assert.deepEqual(app.report('idle', null, false, evening), { check: true });
+  assert.deepEqual(app.report('failed', null, false, evening + 1), {});
+  assert.deepEqual(app.report('failed', null, false, evening + 4 * hour - 1), {});
+  assert.equal(app.view.checkedAt, evening + 1);
+  assert.deepEqual(app.report('failed', null, false, evening + 4 * hour), { check: true });
+  assert.deepEqual(app.report('current', null, false, evening + 4 * hour + 1), {});
+  assert.equal(app.view.phase, 'current');
+});
+
+test('manual checks work with automatic checks off, but never in Dev', () => {
+  const app = new MacUpdates('0.0.1', { auto: false, hour: 3 });
+  assert.deepEqual(app.report('idle', null, false), {});
+  assert.ok(app.choose('check', null));
+  assert.deepEqual(app.report('idle', null, false), { check: true });
+  assert.deepEqual(app.report('ready', version, false), {});
+  const dev = new MacUpdates('');
+  assert.equal(dev.choose('check', null), false);
+  assert.deepEqual(dev.report('idle', null, false), {});
+});
+
+test('Not now cancels consent and stays quiet until requested', () => {
+  const app = ready();
+  assert.equal(app.choose('now', '0.0.3'), false);
+  assert.ok(app.choose('now', version));
+  assert.deepEqual(app.report('ready', version, true), {});
+  assert.deepEqual(app.report('ready', version, false), { install: version });
+  assert.ok(app.choose('later', version));
+  assert.deepEqual(app.report('confirm', version, false), {});
+  assert.deepEqual(app.report('ready', version, false, evening + 1), {});
+  assert.deepEqual(app.report('ready', version, false, evening + 4 * hour), { check: true });
+  assert.deepEqual(app.report('ready', version, false, evening + 4 * hour + 1), {});
+  assert.equal(app.view.hidden, true);
+  assert.ok(app.choose('check', null));
+  assert.equal(app.view.hidden, false);
+  assert.deepEqual(app.report('confirm', version, false), {});
+});
+
+test('consent cannot transfer to a different version or launch', () => {
+  const app = ready();
+  app.choose('now', version);
+  assert.deepEqual(app.report('confirm', '0.0.3', false), {});
+  assert.deepEqual(app.report('ready', '0.0.3', false), {});
+  assert.deepEqual(app.report('confirm', '0.0.3', false), {});
+  const restarted = new MacUpdates('0.0.1');
+  assert.deepEqual(restarted.report('ready', version, false), {});
+  assert.deepEqual(restarted.report('confirm', version, false), {});
+});
+
+test('tonight needs an idle app at both handshakes and expires after two hours', () => {
+  const app = ready();
+  app.choose('tonight', version, evening);
+  assert.equal(app.view.scheduled, two);
+  assert.deepEqual(app.report('ready', version, false, two - 1), {});
+  assert.deepEqual(app.report('ready', version, true, two), {});
+  assert.deepEqual(app.report('ready', version, false, two + 1), { install: version });
+  assert.deepEqual(app.report('confirm', version, true, two + 2), {});
+  assert.deepEqual(app.report('ready', version, false, two + 2 * hour), {});
+  assert.equal(app.view.scheduled, null);
+  app.view.hour = 5;
+  app.choose('tonight', version, two + 2 * hour);
+  assert.equal(app.view.scheduled, two + 3 * hour);
+  assert.deepEqual(app.report('ready', version, false, two + 3 * hour), { install: version });
+  assert.deepEqual(app.report('confirm', version, false, two + 3 * hour), { install: version });
+  assert.equal(app.view.phase, 'installing');
+  assert.equal(app.choose('later', version), false);
+});

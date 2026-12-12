@@ -9,6 +9,7 @@
   import { tick } from 'svelte';
   import { flip } from 'svelte/animate';
   import { api, READ_FAILED, saveRule, type WelcomeAgent } from '#lib/api.ts';
+  import Updates from '#lib/settings/Updates.svelte';
   import Button from '#lib/ui/Button.svelte';
   import Empty from '#lib/ui/Empty.svelte';
   import Icon from '#lib/ui/Icon.svelte';
@@ -597,6 +598,7 @@
           )}
           {#if !devProfile}<div class="card"><PillSees /></div>{/if}
         </section>
+        <section id="updates" tabindex="-1" class="grid gap-3"><Updates settings /></section>
         <div id="reactions" tabindex="-1"><Reactions /></div>
       {:else if section === 'privacy'}
         <section

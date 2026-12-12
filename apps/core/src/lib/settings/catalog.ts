@@ -217,6 +217,13 @@ export const settings = [
     'Review availability and permission to see a window.',
     'screenshot screen capture shortcut desktop menubar'
   ),
+  entry(
+    'voice',
+    'updates',
+    'Software updates',
+    'Check for a new version of Uuli and choose when to restart.',
+    'automatic check now install tonight download upgrade version about'
+  ),
   entry('voice', 'reactions', 'Chat reactions', 'Choose how Uuli reacts in chats.', 'emoji'),
   entry(
     'privacy',

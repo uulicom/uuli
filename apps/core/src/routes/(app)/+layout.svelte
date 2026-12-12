@@ -1,4 +1,8 @@
 <script lang="ts">
+  import Updates from '#lib/settings/Updates.svelte';
+  import { watchUpdates } from '#lib/settings/updates.svelte.ts';
+  import { sectionFor } from '#lib/settings/catalog.ts';
+  $effect(watchUpdates);
   import { page } from '$app/state';
   import SettingsNav from '#lib/settings/SettingsNav.svelte';
   import { afterNavigate } from '$app/navigation';
@@ -132,14 +136,17 @@
   {#if page.url.pathname === '/settings'}<SettingsNav open={menu} {back} />{:else}<Sidebar
       open={menu}
     />{/if}
-  <div class="relative h-full min-w-0 flex-1 py-1.5 pe-1.5 max-sm:p-0" inert={menu}>
+  <div class="relative flex h-full min-w-0 flex-1 flex-col py-1.5 pe-1.5 max-sm:p-0" inert={menu}>
     <div
       class="bg-surface-page border-border-subtle absolute inset-y-1.5 start-0 end-1.5 -z-10 rounded-14 border max-sm:inset-0 max-sm:rounded-none max-sm:border-0"
       aria-hidden="true"
     ></div>
+    {#if page.url.pathname !== '/settings' || sectionFor(page.url.hash.slice(1))[0] !== 'voice'}
+      <Updates />
+    {/if}
     <div
       id="screen"
-      class="relative h-full overflow-hidden rounded-14 outline-none max-sm:rounded-none"
+      class="relative min-h-0 flex-1 overflow-hidden rounded-14 outline-none max-sm:rounded-none"
       tabindex="-1"
     >
       {@render children()}

@@ -124,6 +124,12 @@ export function cookieName(request: Request): string {
 
 const digest = (v: string) => createHash('sha256').update(v).digest();
 
+// The shell has the launch key itself. A page only sends its HttpOnly cookie.
+export function fromShell(request: Request): boolean {
+  const state = held.uuliSignIn;
+  return state?.from === 'app' && sameKey(request.headers.get('x-uuli-shell'), state.key);
+}
+
 /** Compares in constant time, whatever the lengths. */
 function sameKey(given: string | null | undefined, key: string | null): boolean {
   if (!given || !key) return false;

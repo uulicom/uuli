@@ -183,6 +183,16 @@ impl Server {
         #[cfg(windows)]
         windows::no_console(&mut command);
         clean_env(&mut command);
+        #[cfg(target_os = "macos")]
+        if !self.dev && crate::update::enabled() {
+            command.env(
+                "UULI_UPDATER",
+                serde_json::from_str::<serde_json::Value>(include_str!("../tauri.conf.json"))
+                    .unwrap()["version"]
+                    .as_str()
+                    .unwrap(),
+            );
+        }
         let entry = if self.dev {
             command.env("UULI_NO_WATCH", "1").env(
                 "VITE_UULI_DESKTOP_DEV",
@@ -420,6 +430,16 @@ fn healthy(port: u16) -> bool {
 /// the core's Host check answers 403; the cookie carries this launch's key, or
 /// the core answers 401.
 pub fn get(port: u16, path: &str) -> Option<(u16, String)> {
+    request(port, request_head(port, path, key()))
+}
+
+#[cfg(target_os = "macos")]
+pub fn update_request(port: u16, body: &str) -> Option<(u16, String)> {
+    let k = key()?;
+    request(port,format!("POST /api/updates HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nCookie: uuli_key_{port}={k}\r\nX-Uuli-Shell: {k}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",body.len()))
+}
+
+fn request(port: u16, head: String) -> Option<(u16, String)> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(500)).ok()?;
     stream
@@ -428,9 +448,7 @@ pub fn get(port: u16, path: &str) -> Option<(u16, String)> {
     stream
         .set_write_timeout(Some(Duration::from_secs(2)))
         .ok()?;
-    stream
-        .write_all(request_head(port, path, key()).as_bytes())
-        .ok()?;
+    stream.write_all(head.as_bytes()).ok()?;
     let mut reply = Vec::new();
     stream.take(REPLY_LIMIT).read_to_end(&mut reply).ok()?;
     let reply = String::from_utf8_lossy(&reply);

@@ -176,10 +176,24 @@ jobs:
           build="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           dmg="Uuli-$VERSION-macOS-arm64-$build.dmg"
           bash apps/desktop/scripts/dmg.sh "$app" "dist/$dmg"
+          if [[ "$signing" == notarized ]]; then
+            COPYFILE_DISABLE=1 tar -czf "dist/${dmg%.dmg}.app.tar.gz" -C "$(dirname "$app")" Uuli.app
+          fi
           cd dist
-          shasum -a 256 "$dmg" > "SHA256SUMS-$build.txt"
           printf 'Apple silicon · macOS 13 or later\n\n%s\n\nBuilt from %s. Open the disk image and drag Uuli to Applications.\n' "$mode" "$BUILD_SHA" > notes.md
           echo "signing=$signing" >> "$GITHUB_OUTPUT"
+      - name: Sign the notarized updater for this version
+        if: steps.sign.outputs.signing == 'notarized'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node apps/desktop/scripts/mac-update.mjs sign dist/*.app.tar.gz "$VERSION"
+      - name: Checksum the release assets
+        working-directory: dist
+        run: |
+          files=(*.dmg)
+          if [[ -f latest.json ]]; then files+=(*.app.tar.gz *.sig latest.json); fi
+          shasum -a 256 "${files[@]}" > "SHA256SUMS-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.txt"
       - name: Remove the temporary signing credentials
         if: always()
         run: |
@@ -222,6 +236,13 @@ jobs:
           (cd dist && shasum -a 256 -c SHA256SUMS-*.txt)
           dmg=$(ls dist/*.dmg)
           if [[ "$SIGNING" == notarized ]]; then
+            node apps/desktop/scripts/mac-update.mjs verify dist/*.app.tar.gz "$VERSION"
+            mkdir "$RUNNER_TEMP/unpacked"
+            tar -xzf dist/*.app.tar.gz -C "$RUNNER_TEMP/unpacked"
+            updated="$RUNNER_TEMP/unpacked/Uuli.app"
+            xcrun stapler validate "$updated"
+            node apps/desktop/scripts/check-bundle.ts --app "$updated" --version "$VERSION"
+            node apps/desktop/scripts/sign.ts --verify "$updated" --expect notarized
             xcrun stapler validate "$dmg"
             spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
           fi

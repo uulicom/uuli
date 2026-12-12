@@ -202,6 +202,7 @@ interface Live {
 // On `globalThis`, so a module reload under `vite dev` finds the turns still running.
 const g = globalThis as typeof globalThis & { uuliChatsLive?: Map<string, Live> };
 const live = (g.uuliChatsLive ??= new Map<string, Live>());
+export const chatsRunning = () => live.size > 0;
 
 /** Which lines are being answered and which wait their turn, for a chat opened meanwhile. */
 export function waiting(id: string): { thinking: boolean; queued: string[] } {
