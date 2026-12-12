@@ -4,7 +4,7 @@ import {
   confirmLearned,
   editTold,
   learnedList,
-  learningOn,
+  learningMode,
   removeTold,
   setLearning,
   unconfirmLearned,
@@ -24,7 +24,8 @@ const undoneTo = (was: string): was is keyof typeof UNDONE_TO => Object.hasOwn(U
 
 /** Whether Uuli learns from chats, and what the user told it: What you told Uuli, on What matters. */
 export async function GET() {
-  return json({ on: await learningOn(), rows: await learnedList() });
+  const mode = await learningMode();
+  return json({ mode, on: mode === 'automatic', rows: await learnedList() });
 }
 
 /**
@@ -43,6 +44,7 @@ export async function POST({ request }) {
   const body = (await request.json().catch(() => null)) as {
     action?: unknown;
     on?: unknown;
+    ask?: unknown;
     removeAll?: unknown;
     id?: unknown;
     ids?: unknown;
@@ -57,7 +59,9 @@ export async function POST({ request }) {
     if (typeof body.on !== 'boolean') return bad('On must be true or false.');
     if (body.removeAll !== undefined && typeof body.removeAll !== 'boolean')
       return bad('Remove all must be true or false.');
-    await setLearning({ on: body.on, removeAll: body.removeAll === true });
+    if (body.ask !== undefined && (typeof body.ask !== 'boolean' || (body.ask && body.on)))
+      return bad('Choose one learning mode.');
+    await setLearning({ on: body.on, ask: body.ask === true, removeAll: body.removeAll === true });
     return json({ ok: true });
   }
   if (body?.action === 'confirm') {

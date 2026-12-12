@@ -184,6 +184,13 @@
       </svg>
       Play it again
     </button>
+    <div class="text-small flex flex-wrap items-center justify-center gap-3">
+      <span class="text-content-secondary">Make Uuli yours</span>
+      <a class="text-accent-label hover:underline" href="/settings#writing">Personalize drafts</a>
+      <a class="text-accent-label hover:underline" href="/settings#learns">
+        Choose what to remember
+      </a>
+    </div>
     <button type="button" class="replay" onclick={onconnect}>Connect your AI</button>
     <!-- What Uuli cannot see, and, when the AI picked could not be reached, that Uuli wrote this. -->
     <p class="limits rv-a-fade" style:--d="1200ms">

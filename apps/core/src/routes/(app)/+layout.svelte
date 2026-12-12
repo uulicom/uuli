@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { page } from '$app/state';
+  import SettingsNav from '#lib/settings/SettingsNav.svelte';
   import { afterNavigate } from '$app/navigation';
   import { tick } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
@@ -38,7 +40,15 @@
       window.removeEventListener('focus', refresh);
     };
   });
-  afterNavigate(() => {
+  let back = $state('/home');
+  afterNavigate(({ from, to }) => {
+    if (
+      to?.url.pathname === '/settings' &&
+      from &&
+      from.url.pathname !== '/settings' &&
+      from.url.pathname !== '/'
+    )
+      back = from.url.pathname + from.url.search + from.url.hash;
     void refreshKept();
     menu = false;
   });
@@ -73,7 +83,11 @@
     if (!platform.shortcut.held(e)) return;
     if (e.key === 'k') {
       e.preventDefault();
-      palette.open = !palette.open;
+      const search = document.querySelector<HTMLInputElement>('#settings-search');
+      if (search && !palette.open) {
+        search.focus();
+        search.select();
+      } else palette.open = !palette.open;
     } else if (e.key === 'n') {
       e.preventDefault();
       palette.open = false;
@@ -115,7 +129,9 @@
   ></button>
 {/if}
 <div class="flex h-full">
-  <Sidebar open={menu} />
+  {#if page.url.pathname === '/settings'}<SettingsNav open={menu} {back} />{:else}<Sidebar
+      open={menu}
+    />{/if}
   <div class="relative h-full min-w-0 flex-1 py-1.5 pe-1.5 max-sm:p-0" inert={menu}>
     <div
       class="bg-surface-page border-border-subtle absolute inset-y-1.5 start-0 end-1.5 -z-10 rounded-14 border max-sm:inset-0 max-sm:rounded-none max-sm:border-0"

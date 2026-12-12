@@ -107,7 +107,7 @@ function liveWords(live: LiveReach, w: Words, tools: boolean): string[] {
     ...(live.writes ? writesWords(w) : []),
     ...(live.installs ? installWords(w) : []),
     live.writes && !live.installs
-      ? `Tool installs need “${installSwitch}” in Settings > Your AI and their approval.`
+      ? `Tool installs need “${installSwitch}” in Settings > Actions & permissions and their approval.`
       : '',
     !tools ? 'Only use tools offered in this turn.' : ''
   ];
@@ -157,7 +157,7 @@ export function sourcesRule(
       : '',
     cannotSeeRule(w, { on: deep?.mail === true }),
     access && w.computer === 'Mac' && (!deep?.calendar || access.liveCalendar === false)
-      ? `To change an event, turn on “Read my calendar” in Settings > Noting your day and ${live?.listOnly ? `“${readSwitch}” and ` : ''}“Change your calendar when you ask” in Settings > Your AI, then ask again. Report the event changed only from a calendar receipt.`
+      ? `To change an event, turn on “Read my calendar” in Settings > Sources & folders and ${live?.listOnly ? `“${readSwitch}” and ` : ''}“Change your calendar when you ask” in Settings > Actions & permissions, then ask again. Report the event changed only from a calendar receipt.`
       : '',
     // Scans and photos of paper are read by the Mac's text recognition (2026-12-08): an answer
     // from one says so, since a scanned word or number can be misread.
@@ -173,7 +173,7 @@ export function sourcesRule(
       : [
           tools && !live?.listOnly
             ? ''
-            : `This turn cannot open or read a file live. For live files or web pages, the chat needs “${readSwitch}” in Settings > Your AI.`,
+            : `This turn cannot open or read a file live. For live files or web pages, the chat needs “${readSwitch}” in Settings > Actions & permissions.`,
           'When a file, page or message they name is not in what you are given, say Uuli did not find its words for this question, and offer the available lookup or the matching Uuli control. They can also paste the part they need.'
         ]),
     ...(writeHelp ? [writeHelp, startRepoSession] : [])

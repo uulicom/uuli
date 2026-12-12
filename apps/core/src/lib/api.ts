@@ -226,9 +226,10 @@ export const api = {
   connect: (agent: { cli: WelcomeAgent['cli']; profileDir?: string }) =>
     send<{ ok: boolean; message: string }>('/api/connect', 'POST', agent),
   /** Whether Uuli learns from chats, and the rows of What you told Uuli. */
-  learned: () => get<{ on: boolean; rows: ToldRow[] }>('/api/learned'),
+  learned: () =>
+    get<{ mode: 'manual' | 'automatic' | 'ask'; on: boolean; rows: ToldRow[] }>('/api/learned'),
   /** With `removeAll`, every line Uuli learned from a chat goes, with its words. */
-  setLearning: (change: { on: boolean; removeAll: boolean }) =>
+  setLearning: (change: { on: boolean; removeAll: boolean; ask?: boolean }) =>
     send<{ ok: boolean }>('/api/learned', 'POST', { action: 'switch', ...change }),
   /** "That's me": the AI the user connected may hear this learned line. `was` is what it was. */
   confirmLearned: (id: string) =>

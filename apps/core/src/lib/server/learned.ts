@@ -36,7 +36,13 @@ const LEARNED_EVENT = 'learned';
 
 /** Whether the user turned learning from chats on. Off until they do. */
 export async function learningOn(): Promise<boolean> {
-  return (await (await memory()).getSetting<boolean>(LEARN_SETTING)) === true;
+  return (await learningMode()) === 'automatic';
+}
+
+// A missing preference permits a local suggestion, never automatic saving. Keep explicit opt-outs.
+export async function learningMode() {
+  const choice = await (await memory()).getSetting<boolean | 'ask'>(LEARN_SETTING);
+  return choice === true ? 'automatic' : choice === false ? 'manual' : 'ask';
 }
 
 /** A line Uuli kept: its handle, its words, and the `learned` event this turn logged. */
@@ -579,9 +585,17 @@ export async function purgeNeverStoredLearned(): Promise<number> {
  * Turns learning on or off. With `removeAll`, every learned line goes, with every `learned`
  * event, so nothing a chat taught is left in memory or the log.
  */
-export async function setLearning({ on, removeAll }: { on: boolean; removeAll: boolean }) {
+export async function setLearning({
+  on,
+  removeAll,
+  ask
+}: {
+  on: boolean;
+  removeAll: boolean;
+  ask?: boolean;
+}) {
   const mem = await memory();
-  await mem.setSetting(LEARN_SETTING, on);
+  await mem.setSetting(LEARN_SETTING, ask && !on ? 'ask' : on);
   if (!removeAll) return;
   await mem.deleteEvents(await deleteToldLines([], [], 'chat:'));
   await mem.deleteEvents([...(await learnedEvents()).keys()]);

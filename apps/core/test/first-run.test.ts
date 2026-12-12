@@ -250,22 +250,22 @@ test('the meter drops as switches go off', async () => {
   const all = ['text', 'files', 'sort'] as const;
   assert.equal(
     experienceLeft({ names: true, text: true, files: true, sort: true }, [...all]).words,
-    'The full Uuli'
+    '3 of 3 permissions selected'
   );
   assert.equal(
     experienceLeft({ names: true, text: true, files: false, sort: true }, [...all]).words,
-    'Most of Uuli'
+    '2 of 3 permissions selected'
   );
   assert.equal(
     experienceLeft({ names: true, text: true, files: false, sort: false }, [...all]).words,
-    'Part of Uuli'
+    '1 of 3 permissions selected'
   );
   const none = experienceLeft({ names: false, text: false, files: false, sort: false }, [...all]);
   assert.equal(none.on, 0);
-  assert.match(none.words, /^A basic Uuli/);
+  assert.equal(none.words, '0 of 3 permissions selected');
   assert.equal(
     experienceLeft({ names: true, text: true, files: true, sort: false }, ['text', 'files']).words,
-    'The full Uuli',
+    '2 of 2 permissions selected',
     'a switch not shown does not count'
   );
 });

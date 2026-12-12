@@ -188,14 +188,7 @@ export function experienceLeft(
 ): { on: number; of: number; words: string } {
   const on = shown.filter((k) => picks[k]).length;
   const of = shown.length;
-  const words =
-    on === of
-      ? 'The full Uuli'
-      : on === 0
-        ? 'A basic Uuli: it knows you, but your AI works with little of it'
-        : on === of - 1
-          ? 'Most of Uuli'
-          : 'Part of Uuli';
+  const words = on + ' of ' + of + ' permissions selected';
   return { on, of, words };
 }
 
