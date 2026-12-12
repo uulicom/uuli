@@ -1,3 +1,4 @@
+import { grokTurn } from './grok.ts';
 import { LOOKUP_RULE } from '#lib/agent-context.ts';
 // The one way Uuli asks the user's AI app something. It writes the ledger row before anything
 // leaves, sets which tools and setup the app may load, starts the app through `runCli` and reads
@@ -504,15 +505,18 @@ async function send<T>(
       : null;
   try {
     const search = req.purpose === 'web-search';
-    const own = search
-      ? req.agent.cli === 'claude'
-        ? claudeNoUserSettings(req.agent, cwd)
-        : ['--disable', 'hooks', '--disable', 'plugins']
-      : await ownSetupArgs(req.agent, tools, !!req.live, cwd);
+    const own =
+      req.agent.cli === 'grok'
+        ? []
+        : search
+          ? req.agent.cli === 'claude'
+            ? claudeNoUserSettings(req.agent, cwd)
+            : ['--disable', 'hooks', '--disable', 'plugins']
+          : await ownSetupArgs(req.agent, tools, !!req.live, cwd);
     const live: LiveServer | undefined = req.live
       ? { url: localUrl(), token: req.live.token }
       : undefined;
-    if (req.agent.cli === 'claude') {
+    if (req.agent.cli === 'claude' || req.agent.cli === 'grok') {
       const dashFree = dashFreeEvents();
       const heard = clock.heard;
       // A traced turn hears the stream too, without asking for more of it than the caller did.
@@ -538,53 +542,66 @@ async function send<T>(
       // With tools on, the events are the only place Claude says which tools it ran.
       // A picture goes as a content block, which Claude takes only as stream JSON on its stdin.
       const pictured = req.pictures.length > 0;
-      const stream = req.onLine !== undefined || tools || !!live || pictured || search;
-      const out = await runCli({
-        cli: 'claude',
-        agent: req.agent,
-        args: [
-          '-p',
-          '--output-format',
-          ...(stream
-            ? ['stream-json', '--verbose', ...(req.onLine ? ['--include-partial-messages'] : [])]
-            : ['json']),
-          ...(pictured ? ['--input-format', 'stream-json'] : []),
-          // An empty element: no built-in tools. Never filter empty strings out of argv. Only the
-          // isolated public lookup gets the native search tool.
-          '--tools',
-          search ? 'WebSearch' : '',
-          ...(search ? ['--allowedTools', 'WebSearch'] : []),
-          ...toolArgs(
-            req.agent,
-            tools,
-            cwd,
-            live,
-            permit ? { url: permitUrl(), token: permit.token } : undefined
-          ),
-          ...own,
-          '--no-session-persistence',
-          // With tools off, none of the login's MCP servers is started: each one is waited on
-          // (up to 30 seconds) before the call begins, for tools the call cannot use.
-          ...(tools ? [] : ['--strict-mcp-config']),
-          ...debugFile(req.purpose),
-          '--system-prompt',
-          system,
-          ...(req.model ? ['--model', req.model] : []),
-          ...(req.effort ? ['--effort', req.effort] : []),
-          ...(schema ? ['--json-schema', schema] : [])
-        ],
-        // The login's claude.ai connectors too: fetched and connected at start unless this is off.
-        // A call with only Uuli's read tools keeps them off: Uuli's own server is all it gets.
-        // With tools, a card may wait for the user longer than Claude's idle limit on a tool.
-        env: tools
-          ? { CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: String(PERMIT_SERVER_MS) }
-          : { ...CLAUDEAI_CONNECTORS_OFF },
-        input: pictured ? claudeTurn(req.prompt, req.pictures) : req.prompt,
-        cwd,
-        ms: req.ms,
-        onLine,
-        signal: req.signal
-      });
+      const stream =
+        req.agent.cli === 'grok' ||
+        req.onLine !== undefined ||
+        tools ||
+        !!live ||
+        pictured ||
+        search;
+      const out =
+        req.agent.cli === 'grok'
+          ? await grokTurn({ ...req, cwd, system, search, live, schema, onLine }, runCli)
+          : await runCli({
+              cli: 'claude',
+              agent: req.agent,
+              args: [
+                '-p',
+                '--output-format',
+                ...(stream
+                  ? [
+                      'stream-json',
+                      '--verbose',
+                      ...(req.onLine ? ['--include-partial-messages'] : [])
+                    ]
+                  : ['json']),
+                ...(pictured ? ['--input-format', 'stream-json'] : []),
+                // An empty element: no built-in tools. Never filter empty strings out of argv. Only the
+                // isolated public lookup gets the native search tool.
+                '--tools',
+                search ? 'WebSearch' : '',
+                ...(search ? ['--allowedTools', 'WebSearch'] : []),
+                ...toolArgs(
+                  req.agent,
+                  tools,
+                  cwd,
+                  live,
+                  permit ? { url: permitUrl(), token: permit.token } : undefined
+                ),
+                ...own,
+                '--no-session-persistence',
+                // With tools off, none of the login's MCP servers is started: each one is waited on
+                // (up to 30 seconds) before the call begins, for tools the call cannot use.
+                ...(tools ? [] : ['--strict-mcp-config']),
+                ...debugFile(req.purpose),
+                '--system-prompt',
+                system,
+                ...(req.model ? ['--model', req.model] : []),
+                ...(req.effort ? ['--effort', req.effort] : []),
+                ...(schema ? ['--json-schema', schema] : [])
+              ],
+              // The login's claude.ai connectors too: fetched and connected at start unless this is off.
+              // A call with only Uuli's read tools keeps them off: Uuli's own server is all it gets.
+              // With tools, a card may wait for the user longer than Claude's idle limit on a tool.
+              env: tools
+                ? { CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: String(PERMIT_SERVER_MS) }
+                : { ...CLAUDEAI_CONNECTORS_OFF },
+              input: pictured ? claudeTurn(req.prompt, req.pictures) : req.prompt,
+              cwd,
+              ms: req.ms,
+              onLine,
+              signal: req.signal
+            });
       const events = stream ? jsonEvents(out.stdout) : [];
       if (debugDir()) clock.outline = outlineOf(events);
       const result = stream ? events.findLast((e) => e.type === 'result') : parseObject(out.stdout);
@@ -593,7 +610,7 @@ async function send<T>(
       // a structured one comes whole in the result line.
       const text =
         stream && schema === null
-          ? turnText(turnSteps(events))
+          ? turnText(turnSteps(events)) || (req.agent.cli === 'grok' ? result?.result : '')
           : (result as { result?: unknown } | null)?.result;
       const sent = exited(out, req) ?? claudeAnswer<T>(result, text, schema !== null);
       return stream ? { ...sent, toolsUsed: claudeToolsUsed(out.stdout) } : sent;

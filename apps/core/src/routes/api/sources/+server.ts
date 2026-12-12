@@ -7,7 +7,7 @@ import { defaultProfileDir, describeSources, detectAgents, profileLabelFor } fro
 import { memory } from '@uuli/memory';
 import { sourceTile } from '#lib/switches.ts';
 import { modelsPresent } from '@uuli/models';
-import { findTool, os, pathDirs, userFolder } from '@uuli/platform';
+import { userFolder } from '@uuli/platform';
 import { ownProfileDir } from '#lib/server/agent-env.ts';
 import type { WelcomeAgent } from '#lib/api.ts';
 import { findCodeFolders } from '#lib/server/code-folders.ts';
@@ -72,7 +72,12 @@ export async function GET(event?: { url: URL }) {
                 connected: false,
                 primary: false,
                 transcriptBytes: 0,
-                setup: agent.cli === 'claude' ? 'claude auth login' : 'codex login'
+                setup:
+                  agent.cli === 'grok'
+                    ? 'grok login'
+                    : agent.cli === 'claude'
+                      ? 'claude auth login'
+                      : 'codex login'
               });
             }
             continue;
@@ -80,6 +85,12 @@ export async function GET(event?: { url: URL }) {
           profiles.push({
             ...profile,
             connected: false,
+            setup:
+              agent.cli === 'grok' &&
+              !existsSync(join(profile.dir, 'auth.json')) &&
+              !process.env.XAI_API_KEY
+                ? 'grok login'
+                : undefined,
             primary: saved?.cli === agent.cli && (saved.profileDir ?? standard) === profile.dir,
             transcriptBytes: await transcriptBytes(agent.cli, profile.dir)
           });
@@ -87,33 +98,6 @@ export async function GET(event?: { url: URL }) {
         return { ...agent, profiles };
       })
     );
-    // Grok Build can ask Uuli for context. Never offer it as the AI that writes the reveal.
-    if (os === 'darwin' && home !== NO_HOME) {
-      const tool = findTool('grok', await pathDirs(home));
-      const dir = join(home, '.grok');
-      if (tool && (!existsSync(dir) || ownProfileDir(dir, home))) {
-        clients.push({
-          cli: 'grok',
-          label: 'Grok Build',
-          path: tool.file,
-          version: null,
-          profiles: [
-            {
-              dir,
-              label: 'Context only',
-              account: null,
-              primary: false,
-              connected: false,
-              transcriptBytes: 0,
-              setup:
-                existsSync(dir) && (existsSync(join(dir, 'auth.json')) || process.env.XAI_API_KEY)
-                  ? undefined
-                  : 'grok login'
-            }
-          ]
-        });
-      }
-    }
     return json(clients);
   }
   // A scratch copy offers only folders inside its own home, never this Mac's.

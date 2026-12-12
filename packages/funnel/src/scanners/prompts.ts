@@ -1,4 +1,4 @@
-// What the user typed in each of their own Claude Code and Codex sessions. With
+// What the user typed in each of their own Claude Code, Grok Build and Codex sessions. With
 // the AI prompts switch on, only the first prompt: each session file is streamed
 // line by line and closed as soon as it is found. With every message on as well,
 // each typed turn: the file is read to its end, and only the user's own typed
@@ -7,7 +7,7 @@
 // Claude app is kept only when the app's own record of it says no other program
 // steered or started it. Never reads a CLAUDE.md, MEMORY.md or any memory folder.
 import { createReadStream } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { lstat, open } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { dateWords, dayOf, type RawItem } from '@uuli/contract';
@@ -196,6 +196,78 @@ export interface SessionFile {
   folder: string;
   cli: 'claude' | 'codex';
 }
+type PromptSession =
+  | SessionFile
+  | (Omit<SessionFile, 'cli'> & {
+      cli: 'grok';
+      grok: { id: string; turns: string[] };
+    });
+
+// Only Grok's interactive prompt log records typed turns. Skip its raw chat, agent and shell logs.
+async function grokSessions(
+  home: string,
+  cutoff: number,
+  now: number,
+  whole: boolean
+): Promise<PromptSession[]> {
+  const root = join(home, '.grok', 'sessions');
+  for (const path of [join(home, '.grok'), root])
+    if (!(await lstat(path).catch(() => null))?.isDirectory()) return [];
+  const folders = await list(root);
+  if (!folders.ok) return [];
+  const out = new Map<string, Extract<PromptSession, { cli: 'grok' }>>();
+  for (const folder of folders.entries) {
+    if (!folder.isDirectory() || AI_FOLDERS.has(folder.name.toLowerCase())) continue;
+    const path = join(root, folder.name, 'prompt_history.jsonl');
+    if (!(await lstat(path).catch(() => null))?.isFile()) continue;
+    let project = 'home folder';
+    try {
+      const decoded = decodeURIComponent(folder.name);
+      if (decoded !== home && decoded.startsWith(home + '/')) project = basename(decoded);
+    } catch {
+      /* A malformed folder name gives no project. */
+    }
+    try {
+      await streamUntil(
+        path,
+        (line) => {
+          const j = parseLine(line);
+          if (
+            !j ||
+            j.is_bash !== false ||
+            typeof j.prompt !== 'string' ||
+            typeof j.timestamp !== 'string' ||
+            typeof j.session_id !== 'string' ||
+            !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(j.session_id)
+          )
+            return false;
+          const mtime = Date.parse(j.timestamp);
+          if (!Number.isFinite(mtime) || mtime > now) return false;
+          const text = typedText(cleanPrompt(j.prompt));
+          if (!text || text.startsWith('/')) return false;
+          const prior = out.get(j.session_id);
+          if (prior?.grok) {
+            prior.mtime = Math.max(prior.mtime, mtime);
+            if (whole && mtime >= cutoff) prior.grok.turns.push(text);
+          } else
+            out.set(j.session_id, {
+              cli: 'grok',
+              path,
+              folder: '',
+              project,
+              mtime,
+              grok: { id: j.session_id, turns: mtime >= cutoff ? [text] : [] }
+            });
+          return false;
+        },
+        WHOLE_FILE
+      );
+    } catch {
+      /* A rotating log can disappear during discovery. */
+    }
+  }
+  return [...out.values()].filter((s) => s.grok.turns.length);
+}
 
 /** Top-level session files only: subagent runs were written by an agent, not the user. */
 async function claudeSessions(home: string, cutoff: number): Promise<SessionFile[]> {
@@ -332,21 +404,23 @@ export interface PromptStats {
 
 /** The session files of the last 60 days, and which Claude app sessions another program drove. */
 async function recentSessions(
-  ctx: ScanContext
-): Promise<{ sessions: SessionFile[]; drivers: Map<string, boolean> }> {
+  ctx: ScanContext,
+  whole = false
+): Promise<{ sessions: PromptSession[]; drivers: Map<string, boolean> }> {
   const cutoff = ctx.now.getTime() - 60 * DAY_MS;
   const sessions = [
     ...(await claudeSessions(ctx.home, cutoff)),
-    ...(await codexSessions(ctx.home, cutoff))
+    ...(await codexSessions(ctx.home, cutoff)),
+    ...(await grokSessions(ctx.home, cutoff, ctx.now.getTime(), whole))
   ].filter((s) => s.mtime <= ctx.now.getTime() + DAY_MS);
   return { sessions, drivers: await desktopDrivers(ctx.home) };
 }
 
 /** The session's id: its file name. The Claude app's records name a session by it. */
-const sessionId = (s: SessionFile) => basename(s.path, '.jsonl');
+const sessionId = (s: PromptSession) => (s.cli === 'grok' ? s.grok.id : basename(s.path, '.jsonl'));
 
 /** A run in the Claude app is the user's own only when its record says no program drove it. */
-const steered = (s: SessionFile, desktop: boolean, drivers: Map<string, boolean>) =>
+const steered = (s: PromptSession, desktop: boolean, drivers: Map<string, boolean>) =>
   desktop && drivers.get(sessionId(s)) !== false;
 
 /**
@@ -354,13 +428,13 @@ const steered = (s: SessionFile, desktop: boolean, drivers: Map<string, boolean>
  * against the scan's `now` ("25 Nov", the year only outside the scan's), as every date is shown.
  */
 function promptItem(
-  s: SessionFile,
+  s: PromptSession,
   now: Date,
   project: string,
   body: string,
   facts: Record<string, string | number> = {}
 ): RawItem {
-  const cli = s.cli === 'claude' ? 'Claude Code' : 'Codex';
+  const cli = s.cli === 'claude' ? 'Claude Code' : s.cli === 'grok' ? 'Grok Build' : 'Codex';
   const when = dateWords(dayOf(new Date(s.mtime)), now);
   return {
     source: 'agents',
@@ -390,8 +464,12 @@ export async function readPrompts(
     none: 0
   };
   const items = await mapLimit(sessions, 16, async (s): Promise<RawItem | null> => {
-    const first =
-      s.cli === 'claude' ? await firstClaudePrompt(s.path) : await firstCodexPrompt(s.path);
+    const first: FirstPrompt =
+      s.cli === 'grok'
+        ? { ok: true, desktop: false, text: s.grok.turns[0] }
+        : s.cli === 'claude'
+          ? await firstClaudePrompt(s.path)
+          : await firstCodexPrompt(s.path);
     if (!first.ok) {
       if (first.why === 'automated') stats.automated++;
       else stats.none++;
@@ -548,7 +626,7 @@ export interface TurnStats {
  * facts of a body item, so they reach the topic stage and never memory.
  */
 export async function readTurns(ctx: ScanContext): Promise<{ items: RawItem[]; stats: TurnStats }> {
-  const { sessions, drivers } = await recentSessions(ctx);
+  const { sessions, drivers } = await recentSessions(ctx, true);
   const monthAgo = ctx.now.getTime() - 30 * DAY_MS;
   const stats: TurnStats = {
     sessions: 0,
@@ -563,7 +641,12 @@ export async function readTurns(ctx: ScanContext): Promise<{ items: RawItem[]; s
   const items = await mapLimit(sessions, 16, async (s): Promise<RawItem | null> => {
     let read: SessionTurns | null;
     try {
-      read = s.cli === 'claude' ? await claudeTurns(s.path) : await codexTurns(s.path);
+      read =
+        s.cli === 'grok'
+          ? { desktop: false, turns: s.grok.turns, prs: new Set<string>(), project: s.project }
+          : s.cli === 'claude'
+            ? await claudeTurns(s.path)
+            : await codexTurns(s.path);
     } catch {
       // A file that went or cannot be read gives nothing; the rest of the scan goes on.
       return null;

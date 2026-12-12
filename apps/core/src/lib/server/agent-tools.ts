@@ -121,6 +121,7 @@ function codexServers(agent: AgentChoice): Record<string, { on: boolean }> {
 
 /** The MCP servers that login's config names, `uuli` and disabled ones included, for Settings. */
 export function toolServers(agent: AgentChoice): string[] {
+  if (agent.cli === 'grok') return [];
   return Object.keys(agent.cli === 'claude' ? claudeServers(agent) : codexServers(agent)).sort();
 }
 
@@ -303,6 +304,7 @@ interface OwnSetupProbe {
 const ownSetupProbes = new Map<string, OwnSetupProbe>();
 
 async function readOwnSetupFlags(agent: AgentChoice): Promise<OwnSetupAnswer> {
+  if (agent.cli === 'grok') return null;
   try {
     const out = await runCli({
       cli: agent.cli,

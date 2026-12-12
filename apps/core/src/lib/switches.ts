@@ -55,14 +55,14 @@ export const SWITCHES: Record<keyof DeepChoice, Switch> = {
   aiPrompts: {
     id: 'aiPrompts',
     label: 'What you ask your AI',
-    reads: 'The first message of each of your own Claude Code and Codex sessions',
+    reads: 'The first message of each of your own Claude Code, Codex and Grok Build sessions',
     contents: true
   },
   aiTurns: {
     id: 'aiTurns',
     label: 'Everything you type to your AI',
     reads:
-      "Each message you type in Claude Code, the Claude app and Codex. Never your AI's replies, files it read, or long pastes. Understood on this Mac; your AI hears topics and counts, never a message.",
+      "Each message you type in Claude Code, the Claude app, Codex and Grok Build. Never your AI's replies, files it read, or long pastes. Understood on this Mac; your AI hears topics and counts, never a message.",
     contents: true
   },
   messages: {

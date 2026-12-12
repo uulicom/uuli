@@ -27,8 +27,7 @@ export interface SourceInfo {
   needsPrompt: boolean;
 }
 
-export type WelcomeAgent = Omit<DetectedAgent, 'profiles' | 'cli'> & {
-  cli: DetectedAgent['cli'] | 'grok';
+export type WelcomeAgent = Omit<DetectedAgent, 'profiles'> & {
   profiles: (DetectedAgent['profiles'][number] & {
     connected: boolean;
     setup?: string;

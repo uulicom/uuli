@@ -6,9 +6,9 @@ This page says what Uuli reads, where it keeps it, what can leave and to whom, w
 
 ## In one minute
 
-- **Check what’s selected before your first scan.** On supported Macs, Mail and the first prompt from each Claude Code or Codex session are preselected. Messages and Calendar stay off until you say yes. “Let my AI know their names” starts on, so your AI can see people’s names.
+- **Check what’s selected before your first scan.** On supported Macs, Mail and the first prompt from each Claude Code, Codex or Grok Build session are preselected. Messages and Calendar stay off until you say yes. “Let my AI know their names” starts on, so your AI can see people’s names.
 - **It keeps everything on your Mac**, in its own database in your home folder. Nothing goes to a Uuli server, because there is none.
-- **Your own AI does the thinking.** Uuli uses Claude Code or Codex, signed in with your own plan. What a request you made needs goes to that AI, including passages of your documents and other people's messages. Anthropic's or OpenAI's terms for your plan decide what they keep.
+- **Your own AI does the thinking.** Uuli uses Claude Code, Codex or Grok Build, signed in with your own plan. What a request you made needs goes to that AI, including passages of your documents and other people's messages. Anthropic's, OpenAI's or xAI's terms for your plan decide what they keep.
 - **Every send is recorded first.** Settings, "What left this Mac", lists each one: what it was for, where it went and how much. If the record cannot be written, nothing is sent.
 - **It changes your Mac only when you ask**, and keeps Undo for every change. It never sends a message without your approval of that one message.
 - **Other people's words are handled as data, never as instructions.** Text Uuli found (messages, mail, pages, files) reaches your AI fenced and labelled with who wrote it.
@@ -32,12 +32,12 @@ Everything below is read on your Mac and kept on your Mac. "Default" is how a ne
 | Code                            | Your repositories in the folders you pick: history, commit messages, owner and host. Never a repo's CLAUDE.md or AGENTS.md in a scan                              | On                    |
 | Screenshots                     | Counts only, never a file                                                                                                                                         | On                    |
 | Music                           | What is playing, only if Spotify or Music is already open; your music library's artists, albums and plays                                                         | On                    |
-| Your AI sessions                | Counts and times of your Claude Code and Codex sessions. The separate prompts setting below controls which text Uuli reads.                                       | On                    |
+| Your AI sessions                | Counts and times of your Claude Code, Codex and Grok Build sessions. The separate prompts setting below controls which text Uuli reads.                           | On                    |
 | Messages, WhatsApp, chat alerts | The text of your conversations, and your own Contacts card for your addresses                                                                                     | Off until you say yes |
 | Calendar                        | Your events                                                                                                                                                       | Off until you say yes |
 | Mail                            | Sender, subject, message text and attachment names. Uuli skips Junk, Trash and Drafts.                                                                            | On, preselected       |
 | Mail attachments                | The text of PDF and Office files in mail Uuli reads                                                                                                               | Off, its own yes      |
-| Your AI prompts                 | The first prompt you wrote in each Claude Code or Codex session                                                                                                   | On, preselected       |
+| Your AI prompts                 | The first prompt you wrote in each Claude Code, Codex or Grok Build session                                                                                       | On, preselected       |
 | All your AI messages            | Every message you typed in those sessions                                                                                                                         | Off, its own switch   |
 | Your addresses                  | Your own Contacts card's addresses                                                                                                                                | Only with Messages on |
 | Your own writing                | Text you wrote yourself, kept apart so your AI can learn your voice ("Let my AI study how I write")                                                               | Off                   |
@@ -65,7 +65,7 @@ Before anything is kept, two checks run:
 
 These are the only ways anything leaves. Each one is recorded in "What left this Mac" before it goes. Nothing leaves in the background without a switch below saying it may.
 
-### To your own AI (Claude Code by Anthropic, or Codex by OpenAI)
+### To your own AI (Claude Code by Anthropic, Codex by OpenAI or Grok Build by xAI)
 
 Uuli runs the AI app you already use, signed in with your own plan. It runs each call with no saved session, so the app keeps no transcript of it on your Mac. What Anthropic or OpenAI keep, and whether they train on it, is set by your plan and their terms, not by Uuli.
 
@@ -82,7 +82,7 @@ Uuli runs the AI app you already use, signed in with your own plan. It runs each
 
 ### To an AI you connect to Uuli (MCP)
 
-If you press Connect, Claude Code, Codex or Grok Build can ask Uuli about you through Uuli's MCP server. Each answer is recorded first and can reach that app's provider. On Mac, Claude Code uses a header helper. Codex and Grok Build start a small program bundled with Uuli. Both methods read the key from your Keychain when needed. Grok Build can request context. Uuli checks for its sign-in file without reading the credentials, skips its conversation history and keeps Claude Code and Codex as the choices for writing your reveal and replies.
+If you press Connect, Claude Code, Codex or Grok Build can ask Uuli about you through Uuli's MCP server. Each answer is recorded first and can reach that app's provider. On Mac, Claude Code uses a header helper. Codex and Grok Build start a small program bundled with Uuli. Both methods read the key from your Keychain when needed. Grok Build can write the reveal and replies. Uuli checks the login expiration and asks Grok to renew a stale session. Each request runs in a temporary profile with Grok’s personal hooks and external servers disabled. When prompt reading is enabled, Uuli uses Grok’s interactive prompt log and skips shell commands, tool outputs and replies.
 
 | What your AI can ask for                                                                        | Switch                         | Default               |
 | ----------------------------------------------------------------------------------------------- | ------------------------------ | --------------------- |
@@ -178,7 +178,7 @@ You do not have to take this page's word for it.
 We list these so you can weigh them:
 
 - **Your AI vendor sees what you send it.** Uuli cannot control what Anthropic or OpenAI keep. Check your plan's data settings.
-- **Your AI app has its own network traffic.** Claude Code and Codex contact their vendors for sign-in, updates and their own telemetry. Uuli does not turn those off.
+- **Your AI app has its own network traffic.** Each AI app contacts its provider. Uuli disables Grok telemetry and automatic updates during its own Grok requests.
 - **Data at rest relies on FileVault.** Uuli does not encrypt its database itself.
 - **The record keeps counts, not words.** See [See what left](#see-what-left) for why.
 - **Codex's own instructions file loads** on Uuli's calls; Codex has no switch to leave it out. Claude's never does.

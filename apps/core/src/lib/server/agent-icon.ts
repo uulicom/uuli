@@ -10,10 +10,12 @@ import { available, os, queryText, run as runFile, withCopy } from '@uuli/platfo
 import { NO_HOME, readHome } from './homes.ts';
 
 const APPS: Record<AgentCli, string[]> = {
+  grok: ['/Applications/Grok.app'],
   claude: ['/Applications/Claude.app'],
   codex: ['/Applications/Codex.app', '/Applications/ChatGPT.app']
 };
 const SITES: Record<AgentCli, string[]> = {
+  grok: ['grok.com', 'x.ai'],
   claude: ['claude.ai', 'anthropic.com'],
   codex: ['chatgpt.com', 'openai.com']
 };
