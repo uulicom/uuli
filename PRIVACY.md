@@ -193,10 +193,10 @@ We list these so you can weigh them:
 - **Data at rest relies on FileVault.** Uuli does not encrypt its database itself.
 - **The record keeps counts, not words.** See [See what left](#see-what-left) for why.
 - **Codex's own instructions file loads** on Uuli's calls; Codex has no switch to leave it out. Claude's never does.
-- **Your AI app's own hooks and plugins** load only if you turn on "Let Uuli's calls use your AI app's own setup". It is off by default. If Uuli cannot check what your AI app supports, they load until the check succeeds, and Settings says so.
+- **Your AI app's own hooks and plugins** load only if you turn on "Let Uuli's calls use your AI app's own setup". It is off by default. Requests needing the isolation check stop if Uuli cannot verify support. Settings reports the failed check.
 - **On Windows**, Connect writes the MCP token into Claude's settings file, not the Credential Manager.
 - **A program running as you can read Uuli's data.** macOS guards Messages, Mail and Safari behind Full Disk Access; once Uuli has copied their text into its own folder, that folder is guarded only by your login. The same goes for Uuli's Keychain items, which are made with Apple's `security` tool and can be read by other programs you run. Uuli does not encrypt its database itself. Run only software you trust, and keep FileVault on.
-- **Codex keeps its shell.** Claude runs with no built-in tools on Uuli's calls. Codex has no switch to turn off its command tool, so Uuli runs it read-only; it could still read files your login can read and send them to OpenAI with its answer. If that matters to you, pick Claude Code, or None.
+- **Codex keeps its shell.** Claude runs with no built-in tools on Uuli's calls. Codex has no switch to turn off its command tool, so Uuli runs it read-only; on Mac a second sandbox restricts access to home files. Its own profile, software folders and temporary working folder remain accessible. If that matters to you, pick Claude Code, or None.
 - **Uuli's own small models come from a private release for now.** The code and invented examples that make them are in `tools/`, but a stranger cannot yet download the exact files the app ships.
 - **Fencing reduces prompt injection; it does not remove it.** The cards above keep you in control of every action.
 

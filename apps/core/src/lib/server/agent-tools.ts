@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import type { AccessChoice, AgentChoice, DetectedAgent } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { parse } from 'smol-toml';
-import { runCli } from './ai/run.ts';
+import { runCli, NoAiInSandbox } from './ai/run.ts';
 import { NO_HOME, readHome } from './homes.ts';
 
 /**
@@ -330,6 +330,7 @@ async function readOwnSetupFlags(agent: AgentChoice): Promise<OwnSetupAnswer> {
       ? ['--disable', 'hooks', '--disable', 'plugins']
       : null;
   } catch (e) {
+    if (e instanceof NoAiInSandbox) throw e;
     console.error(`uuli: could not read what ${agent.cli} can leave out: ${String(e)}`);
     return 'failed';
   }
@@ -347,10 +348,13 @@ function ownSetupProbe(agent: AgentChoice): OwnSetupProbe {
     now: 'checking',
     failedAt: null
   };
-  void fresh.answer.then((answer) => {
-    fresh.now = answer;
-    if (answer === 'failed') fresh.failedAt = Date.now();
-  });
+  void fresh.answer.then(
+    (answer) => {
+      fresh.now = answer;
+      if (answer === 'failed') fresh.failedAt = Date.now();
+    },
+    () => ownSetupProbes.delete(key)
+  );
   ownSetupProbes.set(key, fresh);
   return fresh;
 }

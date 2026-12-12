@@ -92,6 +92,13 @@ function claudeLines(): [number, Record<string, unknown>][] {
 }
 
 async function answer(run: CliRun): Promise<CliOut> {
+  if (run.args[0] === '--help' || run.args[0] === 'features')
+    return {
+      code: 0,
+      stdout: '  --safe-mode  Safe\nhooks stable true\nplugins stable true\n',
+      stderr: '',
+      timedOut: false
+    };
   const asks = run.cli === 'claude' ? run.args.includes('-p') : run.args[0] === 'exec';
   if (!asks) return { code: 0, stdout: '', stderr: '', timedOut: false };
   const delay = Number(process.env.UULI_STAND_IN_PAUSE ?? '1');

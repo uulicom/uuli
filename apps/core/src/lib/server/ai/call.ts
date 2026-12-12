@@ -385,7 +385,9 @@ async function ownSetupArgs(
   const access = await (await memory()).getSetting<AccessChoice>('access');
   if (access?.agentOwnSetup === true) return scratch ? noUser() : [];
   if (live && agent.cli === 'claude') return noUser();
-  return [...((await ownSetupFlags(agent)) ?? []), ...(scratch ? noUser() : [])];
+  const flags = await ownSetupFlags(agent);
+  if (!flags) throw new Error('Cannot verify AI isolation. Update your AI app and try again.');
+  return [...flags, ...(scratch ? noUser() : [])];
 }
 
 /**
