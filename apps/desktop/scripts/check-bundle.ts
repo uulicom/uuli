@@ -56,6 +56,7 @@ const MODELS = 'packages/models/assets';
 /** The pieces a release cannot go without, as paths under the server folder. */
 export const NEEDED = [
   'apps/core/build/index.js',
+  'apps/core/mcp-bridge.mjs',
   `packages/postgres/assets/${SHIP_TARGET}/bin/postgres`,
   `packages/postgres/assets/${SHIP_TARGET}/bin/initdb`,
   `${MODELS}/Xenova/bge-small-en-v1.5`,

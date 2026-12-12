@@ -107,10 +107,12 @@ fn folder_from(var: &str, fallback: &[&str]) -> PathBuf {
 #[cfg(unix)]
 pub fn login_path() -> String {
     let home = home();
-    let base = read_login_path().unwrap_or_else(|| env::var("PATH").unwrap_or_default());
+    let base = read_login_path(true)
+        .or_else(|| read_login_path(false))
+        .unwrap_or_else(|| env::var("PATH").unwrap_or_default());
     let mut dirs: Vec<String> = base
         .split(':')
-        .filter(|d| !d.is_empty())
+        .filter(|d| d.starts_with('/'))
         .map(String::from)
         .collect();
     let extras = [
@@ -118,6 +120,7 @@ pub fn login_path() -> String {
         "/usr/local/bin".to_string(),
         home.join(".local/bin").display().to_string(),
         home.join(".claude/local").display().to_string(),
+        home.join(".grok/bin").display().to_string(),
         "/usr/bin".to_string(),
         "/bin".to_string(),
         "/usr/sbin".to_string(),
@@ -159,18 +162,30 @@ pub fn login_path() -> String {
         .into_owned()
 }
 
-/// Runs `$SHELL -l -c 'printf %s "$PATH"'` with a timeout. A profile that
-/// prints its own text first is fine: the PATH is the last line.
+/// Interactive login also reads .zshrc, where version managers often set PATH.
 #[cfg(unix)]
-fn read_login_path() -> Option<String> {
+fn read_login_path(interactive: bool) -> Option<String> {
     let shell = env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
-    let mut child = Command::new(shell)
-        .args(["-l", "-c", "printf %s \"$PATH\""])
+    let mut command = Command::new(shell);
+    command.arg("-l");
+    if interactive {
+        command.arg("-i");
+    }
+    let mut child = command
+        .args(["-c", r#"printf "UULI_PATH_START%sUULI_PATH_END" "$PATH""#])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
+    let stdout = child.stdout.take()?;
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = String::new();
+        if stdout.take(1024 * 1024).read_to_string(&mut out).is_ok() {
+            let _ = send.send(out);
+        }
+    });
     let deadline = Instant::now() + LOGIN_SHELL_TIMEOUT;
     loop {
         match child.try_wait() {
@@ -184,10 +199,31 @@ fn read_login_path() -> Option<String> {
             }
         }
     }
-    let mut out = String::new();
-    child.stdout.take()?.read_to_string(&mut out).ok()?;
-    let path = out.lines().last()?.trim().to_string();
-    (!path.is_empty()).then_some(path)
+    let out = receive
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .ok()?;
+    marked_path(&out)
+}
+
+#[cfg(unix)]
+fn marked_path(out: &str) -> Option<String> {
+    let path = out
+        .split_once("UULI_PATH_START")?
+        .1
+        .split_once("UULI_PATH_END")?
+        .0;
+    (!path.contains(['\n', '\r']) && path.split(':').any(|d| d.starts_with('/')))
+        .then(|| path.to_owned())
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn ignores_profile_noise() {
+    assert_eq!(
+        marked_path("welcome\nUULI_PATH_START/tools:/binUULI_PATH_ENDbye").as_deref(),
+        Some("/tools:/bin")
+    );
+    assert!(marked_path("welcome").is_none());
 }
 
 #[cfg(all(test, windows))]

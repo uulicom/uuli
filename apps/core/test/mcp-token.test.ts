@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { mock, test } from 'node:test';
@@ -110,10 +110,24 @@ test('Connect gives Claude a helper that reads the Keychain, never the token', a
   const boundary = secretStore();
   useSecretStore(memorySecrets());
   const token = await mcpToken();
+  const home = process.env.UULI_SCAN_HOME ?? dir;
+  mkdirSync(join(home, '.claude'), { recursive: true });
+  const file = join(home, '.claude.json');
+  const previous = { type: 'http', url: 'http://127.0.0.1:4600/mcp' };
+  writeFileSync(file, JSON.stringify({ mcpServers: { uuli: previous } }));
   const runs: { cmd: string; args: string[]; input?: string }[] = [];
   _useConnectRunner(async (cmd, args, _env, input) => {
     runs.push({ cmd, args, input });
-    return { ok: true, out: args[1] === 'list' ? 'uuli: http://127.0.0.1:4600/mcp' : '' };
+    if (args[0] === 'auth') return { ok: true, out: '{"loggedIn":true}' };
+    if (args[1] === 'add-json')
+      writeFileSync(file, JSON.stringify({ mcpServers: { uuli: JSON.parse(input!) } }));
+    return {
+      ok: true,
+      out:
+        args[1] === 'get'
+          ? 'uuli:\n Scope: User config\n Status: ✔ Connected\n URL: http://127.0.0.1:4700/mcp'
+          : ''
+    };
   });
   try {
     const res = await POST({
@@ -126,13 +140,18 @@ test('Connect gives Claude a helper that reads the Keychain, never the token', a
     assert.equal(((await res.json()) as { ok: boolean }).ok, true);
     assert.deepEqual(
       runs.map((r) => [r.cmd, ...r.args].join(' ')),
-      ['claude mcp remove --scope user uuli', 'claude mcp add-json --scope user uuli -']
+      [
+        'claude auth status --json',
+        'claude mcp remove --scope user uuli',
+        'claude mcp add-json --scope user uuli -',
+        'claude mcp get uuli'
+      ]
     );
     for (const r of runs) {
       assert.ok(!r.args.some((a) => a.includes(token)), 'no argv element holds the token');
       assert.ok(!r.input?.includes(token), 'stdin does not hold the token');
     }
-    const added = JSON.parse(runs[1].input ?? '{}') as Record<string, string>;
+    const added = JSON.parse(runs[2].input ?? '{}') as Record<string, string>;
     assert.equal(added.type, 'http');
     assert.equal(added.url, 'http://127.0.0.1:4700/mcp');
     assert.match(added.headersHelper, /find-generic-password -s ai\.uuli\.mcp -a uuli -w/);
@@ -146,7 +165,7 @@ test('Connect gives Claude a helper that reads the Keychain, never the token', a
         connected: boolean;
         keyInFile: boolean;
       };
-      assert.equal(body.connected, true);
+      assert.equal(body.connected, false);
       return body.keyInFile;
     };
     const old = { type: 'http', url: 'http://127.0.0.1:4600/mcp' };
@@ -186,4 +205,105 @@ test("on the Mac Claude gets the helper on stdin and never the token; on Windows
     `Authorization: Bearer ${token}`
   ]);
   assert.equal(pc.input, undefined, 'nothing goes in on stdin on Windows');
+});
+
+for (const cli of ['codex', 'grok']) {
+  test(
+    cli + ' stores a keyless Mac command and must actually list Uuli tools',
+    { skip: process.platform !== 'darwin' },
+    async () => {
+      const profile = join(dir, 'home', '.' + cli);
+      mkdirSync(profile, { recursive: true });
+      if (cli === 'grok') writeFileSync(join(profile, 'auth.json'), '{}');
+      const url = new URL('http://127.0.0.1:4700/api/connect?cli=' + cli);
+      const token = await mcpToken();
+      const connected = async () => (await (await GET({ url } as never)).json()).connected;
+      let enabled = true;
+      let reachable = true;
+      let command = '';
+      let launch: string[] = [];
+      let probes = 0;
+      _useConnectRunner(async (cmd, args, env, input) => {
+        assert.equal(JSON.stringify([args, input]).includes(token), false);
+        if (cmd === process.execPath) {
+          probes++;
+          assert.deepEqual(args, launch);
+          assert.equal(JSON.parse(input!).method, 'tools/list');
+          return {
+            ok: true,
+            out: JSON.stringify(
+              reachable
+                ? { id: 1, result: { tools: [{ name: 'who_am_i' }] } }
+                : { id: 1, error: { code: -32000 } }
+            )
+          };
+        }
+        assert.equal(cmd, cli);
+        if (cli === 'grok') {
+          assert.equal(env.GROK_HOME, profile);
+          assert.equal(env.GROK_CLAUDE_MCPS_ENABLED, 'false');
+        }
+        if (args[0] === 'login') return { ok: true, out: 'Logged in using ChatGPT' };
+        if (args[1] === 'add') {
+          const split = args.indexOf('--');
+          assert.deepEqual(
+            args.slice(0, split),
+            cli === 'codex' ? ['mcp', 'add', 'uuli'] : ['mcp', 'add', '--scope', 'user', 'uuli']
+          );
+          command = args[split + 1];
+          launch = args.slice(split + 2);
+          assert.equal(command, process.execPath);
+          assert.equal(launch.at(-1), '4700');
+          assert.match(launch[1], /mcp-bridge\.mjs$/);
+          return { ok: true, out: '' };
+        }
+        const conf = { type: 'stdio', command, args: launch };
+        return {
+          ok: true,
+          out: JSON.stringify(
+            cli === 'codex'
+              ? { name: 'uuli', enabled, transport: conf }
+              : [{ name: 'uuli', enabled, scope: 'user', ...conf }]
+          )
+        };
+      });
+      try {
+        const request = new Request(url, {
+          method: 'POST',
+          body: JSON.stringify({ cli, profileDir: profile })
+        });
+        assert.equal((await (await POST({ request, url } as never)).json()).ok, true);
+        assert.equal(await connected(), true);
+        reachable = false;
+        assert.equal(await connected(), false);
+        enabled = false;
+        assert.equal(await connected(), false);
+        enabled = true;
+        command = '/untrusted';
+        assert.equal(await connected(), false);
+        assert.equal(probes, 3);
+      } finally {
+        _useConnectRunner(null);
+      }
+    }
+  );
+}
+
+test('signed-out profiles get instructions before any registration changes', async () => {
+  const url = new URL('http://127.0.0.1:4600/api/connect');
+  _useConnectRunner(async (_cmd, args) => {
+    assert.ok(args[0] === 'login' || args[0] === 'auth');
+    return { ok: true, out: args[0] === 'login' ? 'Not logged in' : '{"loggedIn":false}' };
+  });
+  try {
+    for (const cli of ['claude', 'codex']) {
+      mkdirSync(join(dir, 'home', '.' + cli), { recursive: true });
+      const request = new Request(url, { method: 'POST', body: JSON.stringify({ cli }) });
+      const reply = await (await POST({ url, request } as never)).json();
+      assert.equal(reply.ok, false);
+      assert.match(reply.message, /login/);
+    }
+  } finally {
+    _useConnectRunner(null);
+  }
 });

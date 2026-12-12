@@ -5,7 +5,7 @@
   import type { AgentChoice, DetectedAgent, Guardrail, ReaderGroup } from '@uuli/contract';
   import { onMount } from 'svelte';
   import { flip } from 'svelte/animate';
-  import { api, READ_FAILED, saveRule } from '#lib/api.ts';
+  import { api, READ_FAILED, saveRule, type WelcomeAgent } from '#lib/api.ts';
   import Button from '#lib/ui/Button.svelte';
   import Empty from '#lib/ui/Empty.svelte';
   import Icon from '#lib/ui/Icon.svelte';
@@ -97,6 +97,7 @@
     Record<string, { connected?: boolean; keyNote?: boolean; busy?: boolean; message?: string }>
   >({});
   /** Set once the AI logins have been looked for, so "none found" is not said too early. */
+  let clients = $state<WelcomeAgent[]>([]);
   let agentsLoaded = $state(false);
   let liveReads = $state(true);
   /** The AI Uuli answers with, as stored when the logins were looked for. */
@@ -155,7 +156,9 @@
     rules = g.rules;
   }
 
-  onMount(async () => {
+  onMount(loadClients);
+
+  async function loadClients() {
     // A link from elsewhere ("/settings#connect") lands on its section.
     if (location.hash) setTimeout(() => jump(location.hash.slice(1), 'instant'), 250);
     try {
@@ -164,32 +167,45 @@
       agents = s.agents.filter((a) => a.path);
       saved = s.saved?.agent;
       savedLogin = s.savedLogin;
+      clients = (await api.detectedAgents()).filter((a) => a.path && a.profiles.length);
+      for (const client of clients) {
+        const agent = agents.find((a) => a.cli === client.cli);
+        for (const profile of client.profiles)
+          profile.account = agent?.profiles.find((p) => p.dir === profile.dir)?.account ?? null;
+      }
       agentsLoaded = true;
-      for (const a of agents)
+      for (const a of clients)
         for (const p of a.profiles) {
           status[`${a.cli}|${p.dir}`] = {};
-          check(a.cli, p.dir);
+          if (!p.setup) check(a.cli, p.dir);
         }
     } catch {
       toast(READ_FAILED);
     }
-  });
+  }
 
   /**
-   * A connected Claude login whose settings file still holds Uuli's key asks for Connect again. An
+   * A Claude login whose settings file still holds Uuli's key asks for Connect again. An
    * answer without `keyInFile` (a server that does not read the file) is no note: the answer is
    * typed as maybe missing it, and the `boolean` return makes passing that on a type error.
    */
   function keyNote(cli: string, r: Partial<Awaited<ReturnType<typeof api.connected>>>): boolean {
-    return cli === 'claude' && r.connected === true && r.keyInFile === true;
+    return cli === 'claude' && r.keyInFile === true;
   }
 
   function check(cli: string, dir: string) {
     const key = `${cli}|${dir}`;
+    const before = status[key];
     void api
       .connected(cli, dir)
       .then((r) => {
-        status[key] = { ...status[key], connected: r.connected, keyNote: keyNote(cli, r) };
+        if (status[key] !== before) return;
+        status[key] = {
+          ...status[key],
+          message: r.message ?? before?.message,
+          connected: r.connected,
+          keyNote: keyNote(cli, r)
+        };
       })
       // Not knowing is not a fault to show: the card stays as it is while unknown, with Connect.
       .catch(() => {});
@@ -236,7 +252,7 @@
     await load();
   }
 
-  async function connect(cli: DetectedAgent['cli'], dir: string) {
+  async function connect(cli: WelcomeAgent['cli'], dir: string) {
     const key = `${cli}|${dir}`;
     status[key] = { ...status[key], busy: true, message: '' };
     const done = await runSave(() => api.connect({ cli, profileDir: dir }), toast);
@@ -323,9 +339,9 @@
             else.
           </p>
         </div>
-        {#if agents.length}
+        {#if clients.length}
           <ul class="card divide-border-subtle divide-y">
-            {#each agents as a (a.cli)}
+            {#each clients as a (a.cli)}
               {#each a.profiles as p (p.dir)}
                 {@const s = status[`${a.cli}|${p.dir}`] ?? {}}
                 <li class="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
@@ -335,21 +351,26 @@
                       {p.label}{p.account ? ` · ${p.account}` : ''}
                     </div>
                   </div>
-                  {#if s.connected}
-                    <span
-                      class="text-status-success-label text-small flex shrink-0 items-center gap-1.5 font-medium"
+                  {#if p.setup}
+                    <span class="text-small">Run <code>{p.setup}</code> in Terminal.</span>
+                    <Button size="sm" variant="secondary" onclick={loadClients}>Retry</Button>
+                  {:else}
+                    {#if s.connected}
+                      <span
+                        class="text-status-success-label text-small flex shrink-0 items-center gap-1.5 font-medium"
+                      >
+                        <Icon name="check" size={14} stroke={2.2} /> Connected
+                      </span>
+                    {/if}
+                    <Button
+                      size="sm"
+                      variant={s.connected ? 'quiet' : 'secondary'}
+                      busy={s.busy}
+                      onclick={() => connect(a.cli, p.dir)}
                     >
-                      <Icon name="check" size={14} stroke={2.2} /> Connected
-                    </span>
+                      {s.connected ? 'Reconnect' : 'Connect'}
+                    </Button>
                   {/if}
-                  <Button
-                    size="sm"
-                    variant={s.connected ? 'quiet' : 'secondary'}
-                    busy={s.busy}
-                    onclick={() => connect(a.cli, p.dir)}
-                  >
-                    {s.connected ? 'Reconnect' : 'Connect'}
-                  </Button>
                   {#if s.message}
                     <p class="text-content-secondary text-small w-full">{s.message}</p>
                   {/if}

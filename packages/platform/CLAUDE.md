@@ -87,13 +87,13 @@ Windows reads a path that starts with `/` (`/usr/bin/mdls`), or with a single `\
 
 ## Per system
 
-|        | macOS                                                                                 | Windows                                                                                             | Linux                                     |
-| ------ | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| Data   | `~/Library/Application Support/<name>`                                                | `%APPDATA%\<name>`                                                                                  | `${XDG_DATA_HOME:-~/.local/share}/<name>` |
-| Logs   | `~/Library/Logs/Uuli`                                                                 | `%LOCALAPPDATA%\Uuli\Logs`                                                                          | `${XDG_STATE_HOME:-~/.local/state}/Uuli`  |
-| PATH   | the login shell's, plus Homebrew, `/usr/local/bin`, `~/.local/bin`, `~/.claude/local` | the process's, plus `~\.local\bin`, `%APPDATA%\npm`, `~\.claude\local`; repeats dropped in any case | as macOS                                  |
-| Tools  | started by name                                                                       | a `.exe`, or the Node script an npm `.cmd` launcher names, run with Node                            | started by name                           |
-| SQLite | `node:sqlite`, read-only, in a child Node process                                     | the same                                                                                            | the same                                  |
+|        | macOS                                                                                                | Windows                                                                                             | Linux                                     |
+| ------ | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| Data   | `~/Library/Application Support/<name>`                                                               | `%APPDATA%\<name>`                                                                                  | `${XDG_DATA_HOME:-~/.local/share}/<name>` |
+| Logs   | `~/Library/Logs/Uuli`                                                                                | `%LOCALAPPDATA%\Uuli\Logs`                                                                          | `${XDG_STATE_HOME:-~/.local/state}/Uuli`  |
+| PATH   | the login shell's, plus Homebrew, `/usr/local/bin`, `~/.local/bin`, `~/.claude/local`, `~/.grok/bin` | the process's, plus `~\.local\bin`, `%APPDATA%\npm`, `~\.claude\local`; repeats dropped in any case | as macOS                                  |
+| Tools  | started by name                                                                                      | a `.exe`, or the Node script an npm `.cmd` launcher names, run with Node                            | started by name                           |
+| SQLite | `node:sqlite`, read-only, in a child Node process                                                    | the same                                                                                            | the same                                  |
 
 ## Everyday folders: `userFolder` in `src/dirs.ts`
 
@@ -115,7 +115,7 @@ The path may not exist; the caller checks. Names shown to the person stay "Deskt
 - A failed query returns SQLite's own message, so each caller keeps its own check for "denied" and "unable to open".
 - Databases open with `readOnly: true`. No caller opens with `immutable` (People runs the Mac's own `sqlite3`), so the helper has no such option.
 - macOS and Linux start a tool by name; only Windows resolves it first, and starts nothing it did not resolve; nothing passes through cmd.exe (`docs/decisions/2026-11-19_windows-starts-only-tools-it-found.md`).
-- The login shell is asked for its PATH once per process, with two rules. `pathDirs`, the funnel's: the last line of the shell's output, the process's PATH only when the shell failed, absolute folders only, each once, read once per home folder. `pathList`, the core's: the whole output, the process's PATH when the shell failed or printed nothing, only empty entries dropped (relative and repeated folders kept), for the user's own home. The funnel's agent check starts the CLIs with its `pathDirs` joined.
+- On Unix the desktop supplies its interactive login PATH to the core. Outside the desktop, the platform asks the shell with the same start and end markers, falling back to login only and then the inherited PATH. Sandboxed tests use the inherited PATH. Discovery and child processes use the same absolute folders in the same order.
 - `withCopy` copies the database with its WAL and journal into a fresh temp folder and always deletes it, a timed-out read included: a query past its limit answers only once its killed process has ended, since Windows will not delete a file a query still holds. A delete that still fails (a process that outlived its kill by 5 s) is left behind rather than failing the read.
 
 ## Traps

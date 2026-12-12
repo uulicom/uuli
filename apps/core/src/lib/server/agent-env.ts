@@ -40,13 +40,24 @@ export class ForeignProfileError extends Error {
  * The environment for `agent`'s CLI. Throws `ForeignProfileError` for a profile folder that is not
  * `ownProfileDir`. A saved pick is a detected login, so this stops only a request that named one.
  */
-export function agentEnv(agent: AgentChoice, path: string): NodeJS.ProcessEnv {
+export function agentEnv(
+  agent: AgentChoice | { cli: 'grok'; profileDir?: string },
+  path: string
+): NodeJS.ProcessEnv {
   if (agent.profileDir && !ownProfileDir(agent.profileDir)) throw new ForeignProfileError();
   // Windows spells the variable `Path`; a second spelling beside PATH would leave the child
   // with two values and the tool lookup reading the old one.
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env)) if (k.toUpperCase() !== 'PATH') env[k] = v;
   env.PATH = path;
+  if (agent.cli === 'grok') {
+    env.GROK_HOME = join(readHome() ?? NO_HOME, '.grok');
+    env.GROK_TELEMETRY_ENABLED = 'false';
+    for (const source of ['CLAUDE', 'CURSOR'])
+      for (const cell of ['AGENTS', 'HOOKS', 'MCPS', 'RULES', 'SKILLS'])
+        env['GROK_' + source + '_' + cell + '_ENABLED'] = 'false';
+    return env;
+  }
   const name = agent.cli === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME';
   const fallback = join(readHome() ?? NO_HOME, agent.cli === 'claude' ? '.claude' : '.codex');
   if (!agent.profileDir || resolve(agent.profileDir) === resolve(fallback)) delete env[name];

@@ -13,7 +13,12 @@
   <text x="45" y="151" font-size="17" fill="#e2d9e8">Drag Uuli into Applications to install it on your Mac.</text>
  </g>
  <rect x="42" y="182" width="576" height="177" rx="30" fill="#ffffff" fill-opacity=".035" stroke="url(#rim)"/>
-   <circle cx="251" cy="253" r="1.30" fill="#ffd633"/>
+ <!-- Finder draws the filenames. Keep both readable even with extensions shown. -->
+ <g fill="#fff8f2">
+  <rect x="95" y="301" width="146" height="36" rx="18"/>
+  <rect x="419" y="301" width="146" height="36" rx="18"/>
+ </g>
+ <circle cx="251" cy="253" r="1.30" fill="#ffd633"/>
   <circle cx="265" cy="253" r="1.54" fill="#ffcb38"/>
   <circle cx="279" cy="253" r="1.78" fill="#ffb63d"/>
   <circle cx="293" cy="253" r="2.02" fill="#ffa244"/>

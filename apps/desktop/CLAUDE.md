@@ -20,10 +20,9 @@ capture (`src/overlay.rs`) are in place.
    in `src/env.rs`). macOS keeps one copy of an app opened from the Finder or the
    Dock itself, so the Mac has no such step. Then the shell checks port 4600 (or `UULI_PORT` from its own environment).
    If anything answers, it says "Uuli is already running" and quits.
-2. Reads the login-shell PATH once (`$SHELL -l -c`, 5 second timeout), then
-   adds `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` and
-   `~/.claude/local` if missing. The core runs the owner's `claude` and
-   `codex`, so this PATH matters. Windows has no login shell: the shell's
+2. Reads the interactive login shell PATH (`$SHELL -l -i -c`, then login only on failure, five seconds per attempt), then
+   adds `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `~/.grok/bin` and
+   `~/.claude/local` if missing. Discovery and execution use this same PATH. Windows has no login shell: the shell's
    own PATH, plus `%USERPROFILE%\.local\bin`, `%APPDATA%\npm` and
    `%USERPROFILE%\.claude\local` if missing.
 3. Makes this launch's key (32 bytes from the system's random source, as hex,

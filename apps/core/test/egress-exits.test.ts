@@ -321,7 +321,7 @@ describe('what may start a process or fetch', () => {
   const AI_APP_STARTS: Record<string, string> = {
     [`${EVAL}#judgeRun`]: "`claude --version`, kept with a judged run's verdicts",
     'apps/core/src/routes/api/connect/+server.ts#POST':
-      "`claude mcp` or `codex mcp` remove and add, through its own run, for Uuli's MCP server"
+      "`claude mcp` remove and add through its own run for Uuli's MCP server"
   };
 
   /** Every file that imports the runner, and why. Only callAi gives it a prompt. */
@@ -343,7 +343,7 @@ describe('what may start a process or fetch', () => {
       "pbcopy, pbpaste and osascript, to paste a draft; lsappinfo, to check the app is still in front before the pill's paste",
     'apps/core/src/lib/server/people.ts#run': 'qlmanage and sips, to crop faces from Photos',
     'apps/core/src/routes/api/connect/+server.ts#run':
-      "`claude mcp` or `codex mcp` list, add and remove, for Uuli's MCP server",
+      "Sign-in status and Uuli MCP registration for Claude, Codex and Grok, plus a tools/list probe through Uuli's Node bridge",
     'apps/core/src/routes/api/setup/+server.ts#run': 'osascript and open, for the permission panes',
     'packages/platform/src/exec.ts#run':
       "the system tools every package runs (the scanners', the actions'), and the AI apps' `auth status`, `login status` and `--version`",

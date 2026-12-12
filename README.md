@@ -16,7 +16,7 @@ After that, Uuli is a dashboard:
 - **Your day and your list.** With "Note my day" on, Uuli notes messages, chat alerts, pages, files and the app in front as they happen, and keeps what matters: what people asked of you, what you said you would do, problems reported to you, and dates ahead, kept true as plans change. Replay any day, discard anything, or take a breather and Uuli reads nothing until you are back.
 - **Uuli in other apps.** Control Option U, or the menu bar icon, opens Uuli over any app: draft a reply to what you selected and put it in the text box (you press send), explain something, or remember it.
 - **Organize, People, Defender.** A tidy plan for your folders with Undo; the people in your Photos; and a read-only security check of your Mac with plain fix steps.
-- **Your AI, connected.** An MCP server lets your AI ask Uuli about you instead of asking you.
+- **Your AI, connected.** Claude Code, Codex and Grok Build on Mac can ask Uuli for context through MCP. Choose Connect for each profile you want to use. If you connected Codex before, reconnect once in Settings and restart Codex.
 
 - **Local first.** Memory is Postgres with pgvector, running inside the app. Embeddings and speech to text run on your Mac.
 - **Guardrails first.** Passwords, keys and one-time codes are dropped before anything is kept, and checked again on the way out. Leave out a folder, an app, a person or a source, and nothing from it is kept. A rule such as "never tell my team about the surgery" is a topic your AI leaves out of what it writes for the people the rule names.

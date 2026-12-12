@@ -2,11 +2,7 @@
 // from a terminal, so its PATH lacks what the user's login shell adds (Homebrew,
 // npm's global folder, Claude Code's installer). Uuli runs `claude`, `codex`,
 // `git` and `npm` from this list.
-//
-// On macOS and Linux two readers came before this file and built the list from
-// the shell differently: the funnel's, to find a tool, and the core's, to hand a
-// child its PATH. Each caller keeps its own: `pathDirs` is the funnel's rule and
-// `pathList` the core's, so no Mac behaviour changed with the move.
+import { isSandboxed } from './sandbox.ts';
 import { homedir } from 'node:os';
 import { posix, win32 } from 'node:path';
 import { run } from './exec.ts';
@@ -23,7 +19,8 @@ function installDirs(home: string): string[] {
     '/opt/homebrew/bin',
     '/usr/local/bin',
     posix.join(home, '.local', 'bin'),
-    posix.join(home, '.claude', 'local')
+    posix.join(home, '.claude', 'local'),
+    posix.join(home, '.grok', 'bin')
   ];
 }
 
@@ -60,75 +57,49 @@ export function combinePath(
   ];
 }
 
-/** What the login shell answered to `echo $PATH`: whether it ran cleanly, and what it printed. */
-export interface ShellAnswer {
-  ok: boolean;
-  stdout: string;
+// Frame the answer because startup and logout scripts can print on either side.
+export function markedPath(output: string): string | undefined {
+  const path = /UULI_PATH_START([^\r\n]+?)UULI_PATH_END/.exec(output)?.[1];
+  return path?.split(':').some((d) => d.startsWith('/')) ? path : undefined;
 }
 
-/**
- * The base PATH `pathDirs` starts from, as the funnel read it: the last line the shell printed
- * (a noisy profile may print before the PATH), or the process's PATH when the shell failed. A
- * shell that ran but printed nothing gives an empty base, so only the install folders remain.
- */
-export function lastLineBase(shell: ShellAnswer, env: NodeJS.ProcessEnv = process.env): string {
-  if (!shell.ok) return env.PATH ?? '';
-  const lines = shell.stdout.trim().split('\n');
-  return lines[lines.length - 1] ?? '';
+export async function shellPath(
+  ask: (args: string[]) => Promise<{ ok: boolean; stdout: string }>,
+  fallback: string
+) {
+  for (const flags of [['-l', '-i'], ['-l']]) {
+    const result = await ask([...flags, '-c', 'printf "UULI_PATH_START%sUULI_PATH_END" "$PATH"']);
+    const path = result.ok && markedPath(result.stdout);
+    if (path) return path;
+  }
+  return fallback;
 }
 
-/**
- * `pathList` on macOS and Linux, as the core built it: everything the shell printed, or the
- * process's PATH when the shell failed or printed nothing. Only empty entries are dropped;
- * relative and repeated folders stay as the user's shell set them, and each install folder is
- * added only when it is not there already.
- */
-export function shellPathList(
-  shell: ShellAnswer,
-  home: string,
-  env: NodeJS.ProcessEnv = process.env
-): string {
-  const base = (shell.ok && shell.stdout.trim()) || env.PATH || '';
-  const parts = base.split(posix.delimiter).filter(Boolean);
-  for (const dir of installDirs(home)) if (!parts.includes(dir)) parts.push(dir);
-  return parts.join(posix.delimiter);
-}
+let base: Promise<string> | undefined;
 
-let shellOnce: Promise<ShellAnswer> | undefined;
-
-/** The login shell's answer, asked once per process; both readers share it. */
-function loginShell(): Promise<ShellAnswer> {
-  shellOnce ??= run(process.env.SHELL || '/bin/zsh', ['-l', '-c', 'echo $PATH'], {
-    timeoutMs: 5_000
-  });
-  return shellOnce;
+function toolPath() {
+  // The desktop shell already did this before starting Node. Never source real profiles in tests.
+  const inherited = process.env.PATH ?? '';
+  return (base ??=
+    os === 'win32' || process.env.UULI_APP === '1' || isSandboxed()
+      ? Promise.resolve(inherited)
+      : shellPath(
+          (args) => run(process.env.SHELL || '/bin/zsh', args, { timeoutMs: 5000, input: '' }),
+          inherited
+        ));
 }
 
 const cache = new Map<string, Promise<string[]>>();
 
-/** The folders to look in for the user's tools, read once per home folder. */
 export function pathDirs(home: string = homedir()): Promise<string[]> {
   let dirs = cache.get(home);
   if (!dirs) {
-    dirs =
-      os === 'win32'
-        ? Promise.resolve(combinePath(os, process.env.PATH ?? '', home))
-        : loginShell().then((shell) => combinePath(os, lastLineBase(shell), home));
+    dirs = toolPath().then((path) => combinePath(os, path, home));
     cache.set(home, dirs);
   }
   return dirs;
 }
 
-let listOnce: Promise<string> | undefined;
-
-/**
- * The PATH to hand a child the user's tools run in, for this user's own home, read once. On
- * Windows it is `pathDirs` joined.
- */
-export function pathList(): Promise<string> {
-  listOnce ??=
-    os === 'win32'
-      ? pathDirs().then((dirs) => dirs.join(win32.delimiter))
-      : loginShell().then((shell) => shellPathList(shell, homedir()));
-  return listOnce;
+export async function pathList(): Promise<string> {
+  return (await pathDirs()).join(delimiterOf(os));
 }

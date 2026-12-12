@@ -38,7 +38,7 @@ export const CODEX_BUILTINS_OFF = [
 export const CODEX_MEMORY_OFF = ['--disable', 'memories'];
 
 /** The Claude login's user-scope MCP servers with their settings, by name. */
-function claudeServers(agent: AgentChoice): Record<string, unknown> {
+export function claudeServers(agent: AgentChoice): Record<string, unknown> {
   try {
     // The default login (no CLAUDE_CONFIG_DIR, or ~/.claude) keeps its config in ~/.claude.json;
     // every other login keeps it inside its own folder.
@@ -100,7 +100,7 @@ function codexLayer(file: string): Table {
  * (system, login, managed), merged key by key as Codex does. Not read: project and profile files
  * (Uuli's calls never load them) and device, cloud or plugin layers.
  */
-function codexServers(agent: AgentChoice): Record<string, { on: boolean; url?: unknown }> {
+function codexServers(agent: AgentChoice): Record<string, { on: boolean }> {
   const files = [
     CODEX_SYSTEM_CONFIG.system,
     join(agent.profileDir ?? join(readHome() ?? NO_HOME, '.codex'), 'config.toml'),
@@ -115,18 +115,8 @@ function codexServers(agent: AgentChoice): Record<string, { on: boolean; url?: u
   return Object.fromEntries(
     Object.entries(merged)
       .filter((entry): entry is [string, Table] => isTable(entry[1]))
-      .map(([name, server]) => [name, { on: server.enabled !== false, url: server.url }])
+      .map(([name, server]) => [name, { on: server.enabled !== false }])
   );
-}
-
-/** The selected profile already has this copy of Uuli registered. No MCP servers are started. */
-export function uuliConfigured(agent: AgentChoice, endpoint: string): boolean {
-  if (agent.cli === 'claude') {
-    const server = claudeServers(agent).uuli;
-    return isTable(server) && server.url === endpoint;
-  }
-  const server = codexServers(agent).uuli;
-  return !!server?.on && server.url === endpoint;
 }
 
 /** The MCP servers that login's config names, `uuli` and disabled ones included, for Settings. */

@@ -7,9 +7,9 @@ import { defaultProfileDir, describeSources, detectAgents, profileLabelFor } fro
 import { memory } from '@uuli/memory';
 import { sourceTile } from '#lib/switches.ts';
 import { modelsPresent } from '@uuli/models';
-import { userFolder } from '@uuli/platform';
+import { findTool, os, pathDirs, userFolder } from '@uuli/platform';
 import { ownProfileDir } from '#lib/server/agent-env.ts';
-import { uuliConfigured } from '#lib/server/agent-tools.ts';
+import type { WelcomeAgent } from '#lib/api.ts';
 import { findCodeFolders } from '#lib/server/code-folders.ts';
 import { isScratchCopy, NO_HOME, readHome } from '#lib/server/homes.ts';
 
@@ -59,26 +59,62 @@ export async function GET(event?: { url: URL }) {
       memory().then((mem) => mem.getSetting<AccessChoice>('access'))
     ]);
     const saved = access?.agent;
-    const endpoint = `${event.url.origin}/mcp`;
-    return json(
-      await Promise.all(
-        agents.map(async (agent) => ({
-          ...agent,
-          profiles: await Promise.all(
-            agent.profiles
-              .filter((profile) => ownProfileDir(profile.dir, home))
-              .map(async (profile) => ({
+    // Discovery never starts a CLI. Only a successful live check lights a card.
+    const clients: WelcomeAgent[] = await Promise.all(
+      agents.map(async (agent) => {
+        const profiles: WelcomeAgent['profiles'] = [];
+        for (const profile of agent.profiles) {
+          const standard = defaultProfileDir(home, agent.cli);
+          if (!ownProfileDir(profile.dir, home)) {
+            if (agent.path && profile.dir === standard && !existsSync(standard)) {
+              profiles.push({
                 ...profile,
-                primary:
-                  saved?.cli === agent.cli &&
-                  (saved.profileDir ?? defaultProfileDir(home, agent.cli)) === profile.dir,
-                transcriptBytes: await transcriptBytes(agent.cli, profile.dir),
-                connected: uuliConfigured({ cli: agent.cli, profileDir: profile.dir }, endpoint)
-              }))
-          )
-        }))
-      )
+                connected: false,
+                primary: false,
+                transcriptBytes: 0,
+                setup: agent.cli === 'claude' ? 'claude auth login' : 'codex login'
+              });
+            }
+            continue;
+          }
+          profiles.push({
+            ...profile,
+            connected: false,
+            primary: saved?.cli === agent.cli && (saved.profileDir ?? standard) === profile.dir,
+            transcriptBytes: await transcriptBytes(agent.cli, profile.dir)
+          });
+        }
+        return { ...agent, profiles };
+      })
     );
+    // Grok Build can ask Uuli for context. Never offer it as the AI that writes the reveal.
+    if (os === 'darwin' && home !== NO_HOME) {
+      const tool = findTool('grok', await pathDirs(home));
+      const dir = join(home, '.grok');
+      if (tool && (!existsSync(dir) || ownProfileDir(dir, home))) {
+        clients.push({
+          cli: 'grok',
+          label: 'Grok Build',
+          path: tool.file,
+          version: null,
+          profiles: [
+            {
+              dir,
+              label: 'Context only',
+              account: null,
+              primary: false,
+              connected: false,
+              transcriptBytes: 0,
+              setup:
+                existsSync(dir) && (existsSync(join(dir, 'auth.json')) || process.env.XAI_API_KEY)
+                  ? undefined
+                  : 'grok login'
+            }
+          ]
+        });
+      }
+    }
+    return json(clients);
   }
   // A scratch copy offers only folders inside its own home, never this Mac's.
   const scratch = isScratchCopy();
