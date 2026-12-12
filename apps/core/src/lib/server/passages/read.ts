@@ -13,10 +13,11 @@ export const READ_MAX = 8_000;
 const AROUND = 20;
 
 const TEXT_OFF =
-  'The user turned off "Let my AI read the full text", so only their own words can be read. They can turn it on in Uuli\'s Settings, under Your AI.';
+  'The user turned off "Let my AI read the full text", so no passages can be read. They can turn it on in Uuli\'s Settings, under Your AI.';
 
 /** One passage, or the conversation around one message, as read_text gives it. */
 export async function readText(id: string, gate: Gate): Promise<{ value: Value; pieces: number }> {
+  if (!gate.fullText) return { value: TEXT_OFF, pieces: 0 };
   const mem = await memory();
   const p = await mem.passage(id.replace(/^passage:/, ''));
   if (!p)

@@ -37,10 +37,8 @@
   let agentKey = $state(NO_AI);
   /** Your AI's tools for chats and Change: off unless turned on here or in Settings. */
   let agentTools = $state(false);
-  /** "Let Uuli open files when you ask": on for a new setup, as saved after (2026-12-07). */
-  let liveReads = $state(true);
-  /** "Let Uuli change files when you ask": on for a new setup too (2026-12-07). */
-  let liveWrites = $state(true);
+  let liveReads = $state(false);
+  let liveWrites = $state(false);
   /**
    * The provider tile picked: 'claude', 'codex' or 'none'. Its profiles show under it. A saved
    * login that is gone lights no tile (null), so the screen never shows a pick that is not there.
@@ -65,16 +63,13 @@
   }
   let starting = $state(false);
 
-  // The deeper reads: document text, searches, Mail and the first prompt of each AI session on by
-  // default. Full Disk Access is whatever macOS says it is. Messages and the calendar are off until
-  // the user turns them on.
   let deep = $state<Omit<DeepChoice, 'fullDisk'>>({
-    documents: true,
-    searches: true,
-    aiPrompts: true,
+    documents: false,
+    searches: false,
+    aiPrompts: false,
     messages: false,
     calendar: false,
-    mail: true
+    mail: false
   });
   /**
    * The choice this screen opened with. Its deep switches this screen does not show (every
@@ -169,8 +164,8 @@
       for (const b of g.builtins) guardOn[b.id] = b.enabled;
       void checkDisk();
       agentTools = !!saved?.agentTools;
-      liveReads = saved?.liveReads ?? true;
-      liveWrites = saved?.liveWrites ?? true;
+      liveReads = saved?.liveReads ?? false;
+      liveWrites = saved?.liveWrites ?? false;
       agentKey = preselectAgent({ saved: data.saved, resume, agents: data.agents });
     } catch (e) {
       error = String(e);
@@ -190,6 +185,9 @@
         .filter(([, on]) => on)
         .map(([p]) => p),
       agent,
+      aiReadsText: saved?.aiReadsText,
+      aiSaves: saved?.aiSaves,
+      liveCalendar: saved?.liveCalendar,
       deep: nextDeep(saved?.deep, { ...deep, fullDisk: !!fullDisk?.granted }),
       agentTools: !!agent && agentTools,
       liveReads,

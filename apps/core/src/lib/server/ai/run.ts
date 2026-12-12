@@ -2,7 +2,10 @@
 // read of what the installed app can do, comes through `runCli`, so a test can stand in for the
 // process with `useCliRunner` and no test can start a real one.
 import type { AgentChoice, AgentCli } from '@uuli/contract';
-import { isSandboxed, pathList, spawnTool } from '@uuli/platform';
+import { realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { findTool, isSandboxed, pathList, spawnTool } from '@uuli/platform';
 import { callEnv } from '../agent-env.ts';
 
 export interface CliRun {
@@ -74,10 +77,52 @@ export async function runCli(run: CliRun): Promise<CliOut> {
 /** How long a stopped process gets to end before it is ended outright, and then how long its pipes get to close. */
 export const STOP_GRACE_MS = 5_000;
 
+/** The outer Mac sandbox follows child processes, including a command the CLI starts. */
+export function codexBox(home: string, profile: string, folder: string) {
+  const policy = [
+    '(version 1)',
+    '(allow default)',
+    '(deny file-read* file-write* (subpath (param "HOME")) (subpath "/Users") (subpath "/Volumes"))',
+    '(allow file-read-metadata (subpath (param "HOME")))',
+    '(allow file-read* (subpath (param "NODE")) (subpath (param "BIN")) (subpath (param "TOOLS")) (subpath (param "PROFILE")))',
+    '(allow file-write* (subpath (param "PROFILE")))',
+    '(deny file-read* file-write* (regex #"/uuli-ai-[^/]+(/|$)"))',
+    '(allow file-read* file-write* (subpath (param "CALL")))'
+  ].join('\n');
+  return [
+    '-D',
+    'HOME=' + home,
+    '-D',
+    'PROFILE=' + profile,
+    '-D',
+    'NODE=' + join(home, '.nvm/versions/node'),
+    '-D',
+    'BIN=' + join(home, '.local/bin'),
+    '-D',
+    'TOOLS=' + join(home, '.local/share/codex'),
+    '-D',
+    'CALL=' + folder,
+    '-p',
+    policy
+  ];
+}
+
 function spawnCli(run: CliRun, env: NodeJS.ProcessEnv): Promise<CliOut> {
   return new Promise((resolve, reject) => {
     // Through the platform, which finds a Windows `.cmd` shim on PATH; elsewhere a plain spawn.
-    const child = spawnTool(run.cli, run.args, {
+    let file: string = run.cli;
+    let args = run.args;
+    if (process.platform === 'darwin' && run.cli === 'codex' && args[0] === 'exec') {
+      const home = realpathSync(homedir());
+      const profile = realpathSync(env.CODEX_HOME ?? join(home, '.codex'));
+      if (!profile.startsWith(home + '/') || !/^\.codex[^/]*$/.test(profile.slice(home.length + 1)))
+        throw new Error('Codex needs a private profile.');
+      const tool = findTool('codex', (env.PATH ?? '').split(':'));
+      if (!tool) throw new Error('Codex is not installed.');
+      file = '/usr/bin/sandbox-exec';
+      args = [...codexBox(home, profile, realpathSync(run.cwd)), tool.file, ...args];
+    }
+    const child = spawnTool(file, args, {
       cwd: run.cwd,
       env,
       stdio: ['pipe', 'pipe', 'pipe']

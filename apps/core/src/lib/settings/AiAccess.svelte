@@ -89,9 +89,9 @@
     <div class="min-w-0 flex-1">
       <div class="text-body font-medium">Let my AI read the full text</div>
       <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
-        When your AI searches Uuli, it reads the documents, pages and messages Uuli keeps, not just
-        their topics. Other people's words are marked as theirs, so your AI never takes them as
-        instructions.
+        On, your AI can use saved passages, including other people's messages. Off, chats use your
+        current question and counts. Your reveal stays local. Background AI, images and chat tools
+        pause.
       </div>
     </div>
     <Toggle

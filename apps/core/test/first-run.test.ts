@@ -45,10 +45,10 @@ describe('quickChoice', () => {
     assert.equal(c.deep?.messages, false);
     assert.equal(c.deep?.calendar, false);
     assert.deepEqual(c.folders, ['/home/ada/Documents', '/home/ada/Code']);
-    assert.equal(c.deep?.documents, true);
-    assert.equal(c.deep?.aiPrompts, true);
+    assert.equal(c.deep?.documents, false);
+    assert.equal(c.deep?.aiPrompts, false);
     assert.equal(c.deep?.aiTurns, false);
-    assert.equal(c.sources.mail, true);
+    assert.equal(c.sources.mail, false);
     assert.equal(c.deep?.mailAttachments, false);
     assert.equal(c.agentTools, false);
   });
@@ -134,34 +134,26 @@ test('running the reveal again keeps the chosen model for that login', () => {
 describe('readsLine', () => {
   const MAC_WORDS = { computer: 'Mac' } as const;
 
-  test('names what is read and the AI that gets the summary', () => {
-    const c = quickChoice({ data: DATA, can: MAC, answer: { yes: true }, fullDisk: true });
-    assert.equal(
-      readsLine(c, DATA.agents, MAC_WORDS),
-      "Uuli will read your apps, files, browsing, code, messages, mail, calendar and first prompts in your AI sessions on this Mac. It is kept here. To write about you, Claude Code gets a summary and passages from it, other people's messages included, and new lines from your messages and mail as they arrive, to keep your list. You can turn that off in Settings, which lists everything that leaves."
-    );
-  });
-
-  test('says nothing of the list without messages or mail', () => {
-    const c = quickChoice({
-      data: DATA,
-      can: (id) => id !== 'mail',
-      answer: { yes: false },
-      fullDisk: true
-    });
-    assert.equal(
-      readsLine(c, DATA.agents, MAC_WORDS),
-      "Uuli will read your apps, files, browsing, code and first prompts in your AI sessions on this Mac. It is kept here. To write about you, Claude Code gets a summary and passages from it, other people's messages included. Settings lists everything that leaves."
-    );
-  });
-
-  test('says nothing leaves only when no AI is picked', () => {
-    const c = quickChoice({ data: DATA, can: MAC, answer: { yes: false }, fullDisk: false });
-    const line = readsLine({ ...c, agent: undefined }, DATA.agents, MAC_WORDS);
-    assert.equal(
-      line,
-      'Uuli will read your apps, files, browsing, code, mail and first prompts in your AI sessions on this Mac. Nothing leaves it.'
-    );
+  test('the three starting points keep changes off and deeper reads optional', () => {
+    for (const mode of ['private', 'balanced', 'connected'] as const) {
+      const c = quickChoice({ mode, data: DATA, can: MAC, answer: { yes: false }, fullDisk: true });
+      assert.equal(!!c.agent, mode !== 'private');
+      assert.equal(c.aiReadsText, mode === 'connected');
+      assert.equal(c.liveReads, mode === 'connected');
+      assert.equal(c.liveWrites, false);
+      assert.equal(c.liveCalendar, false);
+      assert.equal(c.aiSaves, false);
+      assert.equal(c.deep?.searches, false);
+      assert.equal(c.deep?.mail, false);
+      assert.match(
+        readsLine(c, DATA.agents, MAC_WORDS),
+        mode === 'private'
+          ? /reveal stays on this Mac/
+          : mode === 'balanced'
+            ? /current question and counts/
+            : /original passages/
+      );
+    }
   });
 
   test('the question names only what this computer can read', () => {
@@ -220,9 +212,9 @@ describe('noteAfterRun', () => {
 test('"Uuli works best fully connected" starts with the sensitive switches on, and its picks go with the choice', async () => {
   const { connectedPicks, withConnected, NONE_CONNECTED, vendorOf, experienceLeft } =
     await import('../src/lib/flow/read-my-mac.ts');
-  const base = { sources: {}, folders: [], agent: { cli: 'claude' as const } };
+  const base = { liveReads: true, sources: {}, folders: [], agent: { cli: 'claude' as const } };
   assert.deepEqual(connectedPicks(base), { names: true, text: true, files: true, sort: true });
-  assert.deepEqual(connectedPicks({ ...base, liveWrites: false }), {
+  assert.deepEqual(connectedPicks({ ...base, liveReads: false }), {
     names: true,
     text: true,
     files: false,
@@ -233,14 +225,10 @@ test('"Uuli works best fully connected" starts with the sensitive switches on, a
   assert.equal(NONE_CONNECTED.names, false);
   const off = withConnected(base, NONE_CONNECTED, at);
   assert.deepEqual([off.aiReadsText, off.liveReads, off.liveWrites], [false, false, false]);
-  assert.equal(
-    off.aiSaves,
-    undefined,
-    'saving to Uuli is not on this screen and keeps its default'
-  );
+  assert.equal(off.aiSaves, false);
   assert.equal(off.connectedChosen, '2026-12-10T12:00:00.000Z');
   const on = withConnected(base, connectedPicks(base), at);
-  assert.deepEqual([on.aiReadsText, on.liveReads, on.liveWrites], [true, true, true]);
+  assert.deepEqual([on.aiReadsText, on.liveReads, on.liveWrites], [true, true, false]);
   assert.equal(vendorOf('claude'), 'Anthropic');
   assert.equal(vendorOf('codex'), 'OpenAI');
 });

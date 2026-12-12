@@ -233,11 +233,44 @@ test('MCP gives the full text fenced, read_text opens it, and the switch closes 
     await call('search_thoughts', { day, query: 'unrelated person' }),
     /lido gate/
   );
-  await mem.mergeSetting('access', { sources: {}, folders: [], aiReadsText: false });
+  await mem.mergeSetting('access', {
+    sources: {},
+    folders: [],
+    agent: { cli: 'claude' },
+    aiReadsText: false
+  });
   assert.doesNotMatch(await call('search_thoughts', { day }), /lido gate at seven/);
   const closed = await call('search_thoughts', { query: 'lido gate meet' });
   assert.doesNotMatch(closed, /lido gate at seven/);
   assert.match(await call('read_text', { id }), /turned off/);
+  const { chatPrompt } = await import('../src/lib/server/ask.ts');
+  const chat = await chatPrompt({
+    question: 'Where do we meet at the lido?',
+    history: [{ role: 'you', text: 'previous indigo note' }]
+  });
+  assert.match(chat.text, /Where do we meet/);
+  assert.doesNotMatch(chat.text + chat.system, /previous indigo|seven tomorrow|lido towels/);
+  assert.equal(chat.pieces, 0);
+  const { EXITS } = await import('../src/lib/server/gate/index.ts');
+  for (const exit of Object.keys(EXITS) as (keyof typeof EXITS)[]) {
+    const gate = await openGate(exit);
+    const line = 'invented cobalt detail';
+    const sealed = await gate.seal({
+      system: [line],
+      prompt: [
+        line,
+        { yours: line },
+        { theirs: line },
+        { passage: line, mine: true },
+        { passage: line, mine: false }
+      ]
+    });
+    assert.equal(sealed.prompt.text + sealed.system.text, '', exit);
+    if (exit.startsWith('mcp:') || exit.startsWith('live:')) {
+      const result = await gate.sealValue({ lines: [line] });
+      assert.ok(!result.text.includes(line), exit);
+    }
+  }
   await mem.mergeSetting('access', { aiReadsText: true });
 });
 

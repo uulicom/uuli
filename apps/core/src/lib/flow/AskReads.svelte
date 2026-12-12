@@ -60,16 +60,16 @@
   {#if !needsDisk}
     <h1 class="text-level-2 font-bold tracking-tight">May Uuli read your {what}?</h1>
     <p class="text-content-secondary text-body">
-      This is what fills your list. Uuli keeps it on this {w.computer}. Your AI reads new lines from
-      it to keep your list, and the passages a question of yours needs.
+      Read conversations and events on this {w.computer}. You can choose them separately under
+      “Choose what it reads”.
     </p>
     <div class="flex flex-wrap justify-center gap-3 pt-1">
       <Button size="lg" busy={checking} onclick={yes}>Yes</Button>
       <Button size="lg" variant="secondary" onclick={() => onanswer(false)}>Not now</Button>
     </div>
     <p class="text-content-muted text-small max-w-[30rem]">
-      Yes also has Uuli note your day as it happens, and has your AI sort the new lines, so your
-      list stays current. You can pause it or turn either off in Settings.
+      Yes also turns on Note my day after the scan. You can pause it in Settings. AI sharing is
+      separate.
     </p>
   {:else}
     <h1 class="text-level-2 font-bold tracking-tight">One switch in {w.settingsApp}</h1>

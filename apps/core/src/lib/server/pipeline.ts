@@ -265,7 +265,9 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
     await mem.startRun(state.id, choice);
     // Only change what setup owns. A rerun must not forget an opt-out set in Settings.
     const saved = await mem.getSetting<AccessChoice>('access');
-    await mem.setSetting('access', accessAfterRun(choice, saved));
+    const access = accessAfterRun(choice, saved);
+    await mem.setSetting('access', access);
+    const revealAgent = access.aiReadsText === false ? null : choice.agent;
     mark('setup.done', { agent: choice.agent?.cli ?? 'local', memory: memoryEngine() ?? null });
 
     // What the scan read; the fast reveal's stats read it too. No grand total: each source counts
@@ -341,8 +343,8 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
             state.now.detail = 'Preparing your list and message history';
           },
           onDoor: () => {
-            if (fastReveal && choice.agent)
-              fast = writeFast(choice.agent, early.topics?.stage.topics ?? []).catch((e) => {
+            if (fastReveal && revealAgent)
+              fast = writeFast(revealAgent, early.topics?.stage.topics ?? []).catch((e) => {
                 console.error('uuli: the fast reveal failed', e);
                 return null;
               });
@@ -548,8 +550,8 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
     emit(state, {
       type: 'stage',
       stage: 'think',
-      message: choice.agent
-        ? `Asking ${choice.agent.cli === 'claude' ? 'Claude' : choice.agent.cli === 'grok' ? 'Grok Build' : 'Codex'} to put it together`
+      message: revealAgent
+        ? `Asking ${revealAgent.cli === 'claude' ? 'Claude' : revealAgent.cli === 'grok' ? 'Grok Build' : 'Codex'} to put it together`
         : 'Putting it together'
     });
     // The reveal as the person sees it, from what the AI wrote (or Uuli's own when it could not).
@@ -583,13 +585,13 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
       script: body.script,
       stats: { sources: read.sources, items: read.items, ms: Date.now() - t0, tokens },
       generatedBy: by,
-      ...(choice.agent && by === 'local' ? { fellBack: true as const } : {}),
+      ...(revealAgent && by === 'local' ? { fellBack: true as const } : {}),
       createdAt: new Date().toISOString()
     });
     // Shown as soon as its script is written: the person starts the reveal while
     // the AI names topics and sorts categories, and the run saves everything once it has them.
     let shownEarly: AgentReveal | null = null;
-    const agent = choice.agent;
+    const agent = revealAgent;
     // The fast reveal, when it was written, is the reveal; the old way only when it was not.
     const written = await fast;
     const asked = written

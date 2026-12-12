@@ -159,6 +159,21 @@ export async function callAi<T = string>(req: AiRequest): Promise<AiResult<T>> {
     throw new Error("A request's system text and prompt were sealed by different gates");
   if (req.pictures?.some((p) => p.gate !== gate))
     throw new Error("A request's picture was sealed by a different gate");
+  const restricted =
+    !gate.fullText ||
+    (await (await memory()).getSetting<AccessChoice>('access'))?.aiReadsText === false;
+  if (
+    restricted &&
+    (gate.fullText ||
+      !req.prompt.text ||
+      req.live ||
+      req.tools ||
+      req.pictures?.length ||
+      (gate.exit !== 'chat' && gate.exit !== 'panel'))
+  ) {
+    if (req.live) closeTurn(req.live);
+    return { ok: false, why: 'failed', ledgerId: null };
+  }
   const asked: Asked = {
     ...req,
     purpose: gate.exit,
@@ -370,7 +385,9 @@ async function ownSetupArgs(
   const access = await (await memory()).getSetting<AccessChoice>('access');
   if (access?.agentOwnSetup === true) return scratch ? noUser() : [];
   if (live && agent.cli === 'claude') return noUser();
-  return [...((await ownSetupFlags(agent)) ?? []), ...(scratch ? noUser() : [])];
+  const flags = await ownSetupFlags(agent);
+  if (!flags) throw new Error('Cannot verify AI isolation. Update your AI app and try again.');
+  return [...flags, ...(scratch ? noUser() : [])];
 }
 
 /**

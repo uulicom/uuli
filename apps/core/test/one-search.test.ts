@@ -243,7 +243,7 @@ test('a connected client discovers context tools and opens the same prefix hits 
     ]);
     const savedAccess = await mem.getSetting<import('@uuli/contract').AccessChoice>('access');
     try {
-      await mem.mergeSetting('access', { aiReadsText: false });
+      await mem.mergeSetting('access', { agent: { cli: 'claude' }, aiReadsText: false });
       for (const [name, args] of [
         ['search_thoughts', { query: 'quo' }],
         ['read_text', { id: 'passage:sample-private:0' }]

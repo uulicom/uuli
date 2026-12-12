@@ -183,8 +183,13 @@ export function codexStream(opts: { tools?: FakeTool[]; text: string }): Record<
 /** Whether `run` reads what the app can do rather than calling it. */
 export const isProbe = (run: CliRun) => run.args[0] === '--help' || run.args[0] === 'features';
 
-/** How a stand-in app answers a read of what it can leave out: as an app that cannot. */
-export const PROBE_ANSWER: CliOut = { code: 0, stdout: 'Usage\n', stderr: '', timedOut: false };
+/** How a stand-in app answers a read of what it can leave out: with the isolation features of a supported app. */
+export const PROBE_ANSWER: CliOut = {
+  code: 0,
+  stdout: '  --safe-mode  Safe\nhooks stable true\nplugins stable true\n',
+  stderr: '',
+  timedOut: false
+};
 
 /**
  * A read of what the app can leave out (`--help`, `features list`) is not a call. `runs` holds calls
