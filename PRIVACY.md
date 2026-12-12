@@ -1,16 +1,16 @@
 # Privacy
 
-Uuli reads a lot of your Mac so you can ask about your own life. What it reads stays on your Mac. Something leaves only when you asked for it, through a switch you can see, and Settings lists every time it does. New Altitude, which makes Uuli, receives nothing: no account, no telemetry, no crash reports, no servers of ours.
+Uuli stores your personal memory on your Mac. New Altitude receives no analytics, crash reports or copy of that memory. If you connect an AI, your provider can receive personal information, including through automatic features. The choices below determine what goes where.
 
 This page says what Uuli reads, where it keeps it, what can leave and to whom, what it can change on your Mac, and how to see, delete and check all of it. It describes this repository's code. If the code and this page disagree, that is a bug: please report it (see [Contact](#contact)).
 
 ## In one minute
 
 - **Choose your starting point.** Private skips the AI connection, Balanced shares your current request and counts, and Fully connected lets your AI use passages and names. You can review each permission before scanning.
-- **It keeps everything on your Mac**, in its own database in your home folder. Nothing goes to a Uuli server, because there is none.
+- **Storage is local.** Processing can involve a provider you choose.
 - **Your own AI does the thinking.** Uuli uses Claude Code, Codex or Grok Build, signed in with your own plan. What a request you made needs goes to that AI, including passages of your documents and other people's messages. Anthropic's, OpenAI's or xAI's terms for your plan decide what they keep.
-- **Every send is recorded first.** Settings, "What left this Mac", lists each one: what it was for, where it went and how much. If the record cannot be written, nothing is sent.
-- **It changes your Mac only when you ask**, and keeps Undo for every change. It never sends a message without your approval of that one message.
+- **Review AI requests.** Settings, “What left this Mac”, records requests made through Uuli’s sharing controls before they go. Update traffic and your provider’s own connections are separate.
+- **It changes your Mac when you ask or approve an ongoing permission**, and keeps Undo for every change. It never sends a message without your approval of that one message.
 - **Other people's words are handled as data, never as instructions.** Text Uuli found (messages, mail, pages, files) reaches your AI fenced and labelled with who wrote it.
 
 ## Before your first scan
@@ -53,7 +53,7 @@ Everything below is read on your Mac and kept on your Mac. "Default" is how a ne
 Before anything is kept, two checks run:
 
 - **Places you leave out** (a folder, an app, a person, a source) are dropped before memory sees them.
-- **Secrets and one-time codes** (passwords, keys, tokens, sign-in codes) are dropped at the door from every source, and checked again on the way out.
+- **Secrets and one-time codes** (passwords, keys, tokens, sign-in codes) are screened before storage and checked again on the way out. This is a best-effort filter.
 
 ## Where it is kept
 
@@ -69,7 +69,7 @@ Before anything is kept, two checks run:
 
 ## What can leave your Mac
 
-These are the only ways anything leaves. Each one is recorded in "What left this Mac" before it goes. Nothing leaves in the background without a switch below saying it may.
+See the [generated inventory](docs/sharing.md) for every operation in Uuli’s sharing policy. Updates, authentication and network activity by other software have separate controls. A record of a request can also indicate a failed attempt.
 
 ### With full text turned off
 
@@ -77,18 +77,22 @@ Your reveal stays local. Chat sends your current question and counts of document
 
 ### To your own AI (Claude Code by Anthropic, Codex by OpenAI or Grok Build by xAI)
 
-Uuli runs the AI app you already use, signed in with your own plan. It runs each call with no saved session, so the app keeps no transcript of it on your Mac. What Anthropic or OpenAI keep, and whether they train on it, is set by your plan and their terms, not by Uuli.
+Uuli runs the AI app you already use, signed in with your own plan. It runs each call with no saved session, so the app keeps no transcript of it on your Mac. What Anthropic, OpenAI or xAI keep, and whether they train on it, is set by your plan and their terms, not by Uuli.
 
-| When                                                           | What goes                                                                                                                           | Default                              |
-| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| You press the reveal button                                    | A summary of what Uuli found, and up to 30,000 characters of passages it chose, other people's words fenced                         | Fully connected                      |
-| You ask in a chat, the panel, Make something or "Get it ready" | Your question and the context it needs: passages, your list, your day, lines of earlier chats                                       | Each time you ask                    |
-| A chat reads your Mac for your question                        | The part of a file, a folder listing, search hits, a repo's history, or the messages, mail or calendar for the range asked, fenced  | Fully connected                      |
-| A chat changes files for you                                   | File names and how many lines changed; for a command, how it ended and the end of its output, secret-looking lines taken out        | Off                                  |
-| Uuli sorts what it flagged                                     | New lines from the last day in the threads Uuli reads, your open list items, and with the calendar on, event titles within two days | Fully connected, with Note my day on |
-| A scan names the parts of your life                            | Candidate names, account names, address labels with their city, and your time zone                                                  | During a scan, with an AI picked     |
-| You answered Uuli's questions about how to work with you       | Plain preferences formed from your answers, never the answers or a score                                                            | After you answer                     |
-| You turned on "Let my AI study how I write"                    | A sample of your own lines, and in a writing request, your few nearest passages                                                     | Off                                  |
+| When                                                           | What goes                                                                                                                           | Default                                                                                       |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| You ask about the window                                       | An image of the front window or selected regions and recognized text. Redaction can miss sensitive information.                     | Off until enabled, then only on request                                                       |
+| Your chat searches the web                                     | A public topic derived from your request goes to the selected AI for a web lookup                                                   | When a chat uses the search tool                                                              |
+| Uuli suggests next steps                                       | Summary, reveal observations, priorities, open items, dismissed suggestions and upcoming events with calendar access                | With full text and an AI, after the reveal and on Home when suggestions are over 20 hours old |
+| The Mirror looks for patterns                                  | A summary of activity and observations about you                                                                                    | With full text and an AI                                                                      |
+| You press the reveal button                                    | A summary of what Uuli found, and up to 30,000 characters of passages it chose, other people's words fenced                         | Fully connected                                                                               |
+| You ask in a chat, the panel, Make something or "Get it ready" | Your question and the context it needs: passages, your list, your day, lines of earlier chats                                       | Each time you ask                                                                             |
+| A chat reads your Mac for your question                        | The part of a file, a folder listing, search hits, a repo's history, or the messages, mail or calendar for the range asked, fenced  | Fully connected                                                                               |
+| A chat changes files for you                                   | File names and how many lines changed; for a command, how it ended and the end of its output, secret-looking lines taken out        | Off                                                                                           |
+| Uuli sorts what it flagged                                     | New lines from the last day in the threads Uuli reads, your open list items, and with the calendar on, event titles within two days | Fully connected, with Note my day on                                                          |
+| A scan names the parts of your life                            | Candidate names, account names, address labels with their city, and your time zone                                                  | During a scan, with an AI picked                                                              |
+| You answered Uuli's questions about how to work with you       | Plain preferences formed from your answers, never the answers or a score                                                            | After you answer                                                                              |
+| You turned on "Let my AI study how I write"                    | A sample of your own lines, and in a writing request, your few nearest passages                                                     | Off                                                                                           |
 
 ### To an AI you connect to Uuli (MCP)
 
@@ -115,12 +119,9 @@ If you press Connect, Claude Code, Codex or Grok Build can ask Uuli about you th
 | The person you are replying to, through Messages                 | One message you approved, after a 10 second hold with Undo, and a second look for money, a code, a link or someone new             | You press Send                                                                                    | Each send                                                                    |
 | ElevenLabs                                                       | The words Uuli speaks                                                                                                              | Only on your own ElevenLabs key                                                                   | Off. Uuli uses Pocket TTS locally                                            |
 
-### What never leaves
+### Limits of these controls
 
-- Your memory, your passages, your raw items and your writing as a whole. Only what one request needs goes, within its budget.
-- Secrets and one-time codes.
-- Anything about you to New Altitude.
-- Anything at all with the AI set to None: Uuli then writes a plainer reveal on the Mac.
+Uuli does not upload your whole database. Individual calls can include original text and multiple calls can share different parts of it. Choosing None keeps the reveal local. It does not turn off updates, a separate MCP connection or services you enable independently. Secret filters look for recognizable patterns and can miss sensitive information.
 
 ## Other people in your data
 
@@ -158,13 +159,13 @@ No AI defence is perfect. This one keeps you as the last step before anything ch
 
 ## See what left
 
-Settings, "What left this Mac", lists every send: when, what it was for, where it went, how many bytes and pieces, and how many lines were held back. Rows are kept 90 days.
+Settings, "What left this Mac", lists operations recorded through the gate, including attempts that failed. It shows when, what it was for, where it went, how many bytes and pieces, and how many lines were held back. Rows are kept 90 days.
 
 The list shows counts, not words. Keeping a copy of every word sent would make a second store of your most private text. To see exactly what a chat sent, read the chat: it holds your question and the passages it drew.
 
 ## Delete
 
-- **One source at a time:** Settings, "What Uuli has read", Forget on any row removes everything Uuli kept from it.
+- **One source at a time:** Settings, "What Uuli has read", Forget removes source records and passages. Chats, list items, corrections and conclusions supported by other sources can remain. Turn off the source to prevent a later scan from reading it again.
 - **One item:** Forget on any passage, person or line.
 - **Everything,** by removing Uuli:
   1. Quit Uuli from its menu bar icon.
