@@ -53,7 +53,7 @@
         key: 'text',
         title: `${ai} reads what Uuli keeps`,
         on: `${ai} reads the passages an answer needs, other people's messages included, marked as theirs.`,
-        off: `Answers come from Uuli's notes about you, not what was said. "What did Sam say about Friday?" can't be answered.`
+        off: 'Your AI gets your current question and local counts. The reveal stays local. Background AI, images and chat tools pause.'
       },
       {
         key: 'names',

@@ -541,17 +541,8 @@ test('another person\'s passage leaves an MCP answer only with "Let my AI read t
   const off = await withPerson(() => openGate('mcp:search_thoughts'));
   assert.equal(off.passages, false);
   const sent = (await off.sealValue([passageOf(), passageOf({ mine: true })])).text;
-  const [tag] = tagsIn(sent);
-  assert.equal(
-    sent,
-    `${wordsRule(tag)}\n\n${JSON.stringify(
-      [
-        `[Message · Chat with ${off.name(SAM)} · 3 Dec 2026 · the user sent] <${tag}>${SAID}</${tag}>`
-      ],
-      null,
-      2
-    )}`
-  );
+  assert.match(sent, /Full text is turned off/);
+  assert.ok(!sent.includes(SAID));
   assert.deepEqual(off.withheld(), []);
 
   await mem.setSetting('access', access(false));

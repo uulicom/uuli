@@ -369,23 +369,23 @@ async function gather(
   // Decision: docs/decisions/2026-12-04_a-chat-reads-their-words-fenced.md.
   // Each of the login's tools asks the user first, on a card in the chat: a question with no chat
   // has nowhere to show one, so it gets none (docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md).
-  const tools = (await toolsAllowed()) && !!chat;
+  const gate = await openGate('chat');
+  const tools = gate.fullText && !!chat && (await toolsAllowed());
   const turns = recentTurns(history ?? []);
   // Recall is asked the user's own lines only, newest first: Uuli's answers are conversation.
   const earlier = turns
     .filter((h) => h.role === 'you')
     .map((h) => h.text)
     .reverse();
-  // If the gate cannot open, this throws and the answer fails: nothing leaves ungated.
-  const gate = await openGate('chat');
+
   // Every message gets the chat's full budget: no code reads a message to decide how much its AI
   // sees. The system text says to use what Uuli knows without reciting it.
   const budget = RECALL_BUDGET.chat;
   const access = (await (await memory()).getSetting<AccessChoice>('access')) ?? null;
   // Any message may read this Mac during the turn, a piece to write included: whether it is one is
   // the AI's to say, with its `draft` call (docs/decisions/2026-12-09_a-piece-is-what-the-ai-declared.md).
-  const list = !!chat;
-  const live = turnTools(access, list);
+  const list = gate.fullText && !!chat;
+  const live = gate.fullText ? turnTools(access, list) : null;
   // The lean turn: a chat whose AI has Uuli's tools gets the core and the map, and looks up the
   // rest. An AI with no tools gets recall as before
   // (docs/decisions/2026-12-09_a-chat-gets-the-question-a-map-and-the-tools.md).
@@ -619,6 +619,17 @@ async function compose(
   /** The prompt's parts by kind, for the debug trace's counts. */
   parts: PromptParts;
 }> {
+  if (!gate.fullText) {
+    return {
+      parts: { background: [], history: [], otherChats: [] },
+      request: await gate.seal({
+        system: [],
+        prompt: [],
+        currentQuestion: q,
+        answerShape: ANSWER_SHAPE_RULE
+      })
+    };
+  }
   const noteRule = (await learningOn()) ? NOTED_RULE : NOTES_OFF;
   // An answer's background is numbered for its Used line. Recall's closing block is replaced by
   // the one below, which also says what Uuli cannot see.
@@ -762,7 +773,7 @@ export async function chatPrompt(input: AskInput): Promise<ChatPrompt> {
     text: request.prompt.text,
     system: request.system.text,
     withheld: g.gate.withheld(),
-    pieces: g.recalled.evidence.length
+    pieces: g.gate.fullText ? g.recalled.evidence.length : 0
   };
 }
 
@@ -889,7 +900,7 @@ async function answerTurn(
       ? { permit: { scope: `chat:${input.chat}`, chat: input.chat, where: 'A chat' } }
       : {}),
     ms: session ? 900_000 : turn?.write ? 300_000 : tools ? 240_000 : turn ? 150_000 : 90_000,
-    pieces: recalled.evidence.length,
+    pieces: gate.fullText ? recalled.evidence.length : 0,
     signal: input.signal,
     ...(turn ? { live: turn } : {}),
     // The AI's stream, read only to show what it is doing; the answer is read as before.

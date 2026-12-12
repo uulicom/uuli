@@ -267,6 +267,7 @@ export async function panelPrompt(
   return {
     // As a draft in chat: their latest word on a plan wins, and time they keep free is raised.
     request: await gate.seal({
+      currentQuestion: [mode, instruction, p.subject?.slice(0, 4000)].filter(Boolean).join('\n'),
       // No limits line: Put it in pastes the whole answer, so nothing may follow the draft.
       system: [
         overlaySystem(here),

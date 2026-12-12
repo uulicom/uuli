@@ -71,6 +71,10 @@ Before anything is kept, two checks run:
 
 These are the only ways anything leaves. Each one is recorded in "What left this Mac" before it goes. Nothing leaves in the background without a switch below saying it may.
 
+### With full text turned off
+
+Your reveal stays local. Chat sends your current question and counts of document passages, message passages and days. The panel can also send what you select. Uuli leaves out chat history and pauses background AI, images and chat tools. Connected AI apps receive only counts from memory. Turning this off does not recall earlier requests.
+
 ### To your own AI (Claude Code by Anthropic, Codex by OpenAI or Grok Build by xAI)
 
 Uuli runs the AI app you already use, signed in with your own plan. It runs each call with no saved session, so the app keeps no transcript of it on your Mac. What Anthropic or OpenAI keep, and whether they train on it, is set by your plan and their terms, not by Uuli.
