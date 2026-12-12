@@ -3,6 +3,11 @@
   <linearGradient id="night" x2=".94" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#252034"/><stop offset=".58" stop-color="#101019"/><stop offset="1" stop-color="#18101e"/></linearGradient>
   <radialGradient id="halo"><stop stop-color="#ee668e" stop-opacity=".16"/><stop offset="1" stop-color="#e65d9c" stop-opacity="0"/></radialGradient>
   <linearGradient id="rim"><stop stop-color="#ffac67" stop-opacity=".5"/><stop offset=".5" stop-color="#d38bab" stop-opacity=".2"/><stop offset="1" stop-color="#c563c7" stop-opacity=".5"/></linearGradient>
+  <linearGradient id="tray" x1="0" y1="0" x2="0" y2="1">
+   <stop stop-color="#292537"/>
+   <stop offset=".4" stop-color="#18151f"/>
+   <stop offset=".64" stop-color="#000"/>
+  </linearGradient>
  </defs>
  <rect width="660" height="400" fill="url(#night)"/>
  <ellipse cx="520" cy="172" rx="340" ry="245" fill="url(#halo)"/>
@@ -12,21 +17,20 @@
   <text x="42" y="119" font-size="46" font-weight="bold" letter-spacing="-1.8">Install Uuli</text>
   <text x="45" y="151" font-size="17" fill="#e2d9e8">Drag Uuli into Applications to install it on your Mac.</text>
  </g>
- <rect x="42" y="182" width="576" height="177" rx="30" fill="#ffffff" fill-opacity=".035" stroke="url(#rim)"/>
- <!-- Finder draws the filenames. Keep both readable even with extensions shown. -->
- <g fill="#fff8f2">
-  <rect x="95" y="301" width="146" height="36" rx="18"/>
-  <rect x="419" y="301" width="146" height="36" rx="18"/>
+ <rect x="42" y="182" width="576" height="177" rx="30" fill="url(#tray)" stroke="url(#rim)"/>
+ <g fill="#fff" font-family="Helvetica Neue, Helvetica, sans-serif" font-size="17" font-weight="bold" text-anchor="middle">
+  <text x="168" y="334">Uuli</text>
+  <text x="492" y="334">Applications</text>
  </g>
- <circle cx="251" cy="253" r="1.30" fill="#ffd633"/>
-  <circle cx="265" cy="253" r="1.54" fill="#ffcb38"/>
-  <circle cx="279" cy="253" r="1.78" fill="#ffb63d"/>
-  <circle cx="293" cy="253" r="2.02" fill="#ffa244"/>
-  <circle cx="307" cy="253" r="2.26" fill="#ff8a45"/>
-  <circle cx="321" cy="253" r="2.50" fill="#ff795c"/>
-  <circle cx="335" cy="253" r="2.74" fill="#ff6675"/>
-  <circle cx="349" cy="253" r="2.98" fill="#ff558e"/>
-  <circle cx="363" cy="253" r="3.22" fill="#ff4d9e"/>
-  <circle cx="377" cy="253" r="3.46" fill="#ed56bc"/>
- <path d="m397 244 10 9-10 9" fill="none" stroke="#d95ce0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+ <circle cx="251" cy="247" r="1.30" fill="#ffd633"/>
+  <circle cx="265" cy="247" r="1.54" fill="#ffcb38"/>
+  <circle cx="279" cy="247" r="1.78" fill="#ffb63d"/>
+  <circle cx="293" cy="247" r="2.02" fill="#ffa244"/>
+  <circle cx="307" cy="247" r="2.26" fill="#ff8a45"/>
+  <circle cx="321" cy="247" r="2.50" fill="#ff795c"/>
+  <circle cx="335" cy="247" r="2.74" fill="#ff6675"/>
+  <circle cx="349" cy="247" r="2.98" fill="#ff558e"/>
+  <circle cx="363" cy="247" r="3.22" fill="#ff4d9e"/>
+  <circle cx="377" cy="247" r="3.46" fill="#ed56bc"/>
+ <path d="m397 238 10 9-10 9" fill="none" stroke="#d95ce0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
