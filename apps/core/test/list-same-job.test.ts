@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { beforeEach, test } from 'node:test';
 import { dayOf, type AccessChoice } from '@uuli/contract';
 import { byPlace } from './fake-embed.ts';
-import { useThrowawayHome } from './home.ts';
+import { namesOff, useThrowawayHome } from './home.ts';
 
 const root = useThrowawayHome('list-same-job', { closeMemory: true });
 process.env.UULI_SCAN_HOME = process.env.HOME;
@@ -258,7 +258,8 @@ test("a yes reads the job's title again", async () => {
   assert.equal(new Date(all[0].due!).getHours(), 20);
 });
 
-test('a one to one line names who it is with, as the call names them', async () => {
+test('a one to one line names who it is with, as the call names them', async (t) => {
+  await namesOff(t);
   const CALL = "Uncle, can we discuss? I'll call you this week";
   const fake = sorter([{ words: CALL, kind: 'promise', title: 'Call contact 4 about the rent' }]);
   await read(line('d1', 'Dev Rao', at(25, 10), CALL, true));

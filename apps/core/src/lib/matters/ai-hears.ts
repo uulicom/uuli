@@ -15,7 +15,7 @@ const PATH = '/api/person-model';
 export const HEARS = {
   heading: 'What your AI hears about you',
   about:
-    "When your AI asks Uuli who you are, this is what it gets. It hears people as numbered contacts; here you see their names. That's wrong takes a line out.",
+    "When your AI asks Uuli who you are, this is what it gets. You can switch people’s names to roles or contact numbers in Settings. That's wrong takes a line out.",
   /** Before the first reveal who_am_i says only that Uuli has not met them. */
   unmet: 'Uuli has not met you yet, so your AI hears only that.',
   empty: 'Uuli has nothing to tell your AI about you yet.',

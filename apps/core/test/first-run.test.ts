@@ -221,13 +221,16 @@ test('"Uuli works best fully connected" starts with the sensitive switches on, a
   const { connectedPicks, withConnected, NONE_CONNECTED, vendorOf, experienceLeft } =
     await import('../src/lib/flow/read-my-mac.ts');
   const base = { sources: {}, folders: [], agent: { cli: 'claude' as const } };
-  assert.deepEqual(connectedPicks(base), { text: true, files: true, sort: true });
+  assert.deepEqual(connectedPicks(base), { names: true, text: true, files: true, sort: true });
   assert.deepEqual(connectedPicks({ ...base, liveWrites: false }), {
+    names: true,
     text: true,
     files: false,
     sort: true
   });
   const at = new Date('2026-12-10T12:00:00.000Z');
+  assert.equal(connectedPicks(base, true, false).names, false, 'keeps a previous opt-out');
+  assert.equal(NONE_CONNECTED.names, false);
   const off = withConnected(base, NONE_CONNECTED, at);
   assert.deepEqual([off.aiReadsText, off.liveReads, off.liveWrites], [false, false, false]);
   assert.equal(
@@ -246,22 +249,22 @@ test('the meter drops as switches go off', async () => {
   const { experienceLeft } = await import('../src/lib/flow/read-my-mac.ts');
   const all = ['text', 'files', 'sort'] as const;
   assert.equal(
-    experienceLeft({ text: true, files: true, sort: true }, [...all]).words,
+    experienceLeft({ names: true, text: true, files: true, sort: true }, [...all]).words,
     'The full Uuli'
   );
   assert.equal(
-    experienceLeft({ text: true, files: false, sort: true }, [...all]).words,
+    experienceLeft({ names: true, text: true, files: false, sort: true }, [...all]).words,
     'Most of Uuli'
   );
   assert.equal(
-    experienceLeft({ text: true, files: false, sort: false }, [...all]).words,
+    experienceLeft({ names: true, text: true, files: false, sort: false }, [...all]).words,
     'Part of Uuli'
   );
-  const none = experienceLeft({ text: false, files: false, sort: false }, [...all]);
+  const none = experienceLeft({ names: false, text: false, files: false, sort: false }, [...all]);
   assert.equal(none.on, 0);
   assert.match(none.words, /^A basic Uuli/);
   assert.equal(
-    experienceLeft({ text: true, files: true, sort: false }, ['text', 'files']).words,
+    experienceLeft({ names: true, text: true, files: true, sort: false }, ['text', 'files']).words,
     'The full Uuli',
     'a switch not shown does not count'
   );

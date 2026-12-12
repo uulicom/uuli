@@ -2,7 +2,7 @@
 // and the job that keeps reads on the items. A throwaway memory; the AI is the stand-in runner.
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
-import { useThrowawayHome } from './home.ts';
+import { namesOff, useThrowawayHome } from './home.ts';
 
 useThrowawayHome('reads');
 
@@ -203,7 +203,8 @@ test('reads are kept on items, read again when an item changes, and the AI only 
   }
 });
 
-test("the AI read sends the picture's cares through the gate: a held one counted, names as labels in any case", async () => {
+test("the AI read sends the picture's cares through the gate: a held one counted, names as labels in any case", async (t) => {
+  await namesOff(t);
   const { memory } = await import('@uuli/memory');
   const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
   const { fakeCli } = await import('./fake-cli.ts');

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { useThrowawayHome } from './home.ts';
+import { namesOff, useThrowawayHome } from './home.ts';
 
 // The context reads real rows, whose dates come back as Date objects.
 useThrowawayHome('context');
@@ -465,7 +465,8 @@ test("a chat's list line names the person the item came from, beside what they s
   );
 });
 
-test('on an MCP exit a list line names its person as a role, never by name', async () => {
+test('on an MCP exit a list line names its person as a role, never by name', async (t) => {
+  await namesOff(t);
   const { memory } = await import('@uuli/memory');
   const { keepersContext } = await import('../src/lib/server/watch/context.ts');
   const { openGate } = await import('../src/lib/server/gate/index.ts');

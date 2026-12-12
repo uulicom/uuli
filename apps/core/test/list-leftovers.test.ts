@@ -11,7 +11,7 @@ import { after, before, beforeEach, describe, test } from 'node:test';
 import { addDays, dayOf, type AccessChoice } from '@uuli/contract';
 import { calendarDb } from './calendar-db.ts';
 import { byPlace } from './fake-embed.ts';
-import { useThrowawayHome } from './home.ts';
+import { namesOff, useThrowawayHome } from './home.ts';
 
 const dir = useThrowawayHome('list-leftovers', { tmp: true, closeMemory: true });
 const home = join(dir, 'home');
@@ -113,7 +113,8 @@ beforeEach(async () => {
 });
 
 describe('names on the user’s own list', () => {
-  test('a title the sorter wrote with "contact 2" is kept with the name the user knows', async () => {
+  test('a title the sorter wrote with "contact 2" is kept with the name the user knows', async (t) => {
+    await namesOff(t);
     const line: Msg = {
       id: 'm-gary',
       app: 'WhatsApp',

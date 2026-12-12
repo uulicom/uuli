@@ -7,7 +7,7 @@ import type { Heard } from '../src/lib/server/picture/types.ts';
 import type { EventNow } from '../src/lib/server/truth/now.ts';
 import type { Msg } from '@uuli/funnel';
 import type { Keeper } from '../src/lib/server/watch/keepers.ts';
-import { useThrowawayHome } from './home.ts';
+import { namesOff, useThrowawayHome } from './home.ts';
 import { DIM, ownAxes } from './fake-embed.ts';
 import { call, mcpRequest } from './mcp-call.ts';
 
@@ -135,6 +135,7 @@ test("how_i_work gives what the user told Uuli, lines they confirmed and a heard
 });
 
 test('my_list gives the open list in its sections, and a title only when the user typed it', async (t) => {
+  await namesOff(t);
   // Wednesday 25 November at 2 PM, so "by fri" and "tonight" read the same at any hour the test
   // runs. Remember and my_list read their own now, so the clock is pinned rather than passed in.
   const now = new Date(2026, 10, 25, 14);
@@ -985,7 +986,8 @@ test("where a care came from has one home: its row's label, and how_i_work's sai
   }
 });
 
-test("a care leaves with no part of a person's name when name sharing is off, through how_i_work and recall alike", async () => {
+test("a care leaves with no part of a person's name when name sharing is off, through how_i_work and recall alike", async (t) => {
+  await namesOff(t);
   const mem = await memory();
   const now = new Date('2026-11-25T12:00:00.000Z');
   const peopleBefore = await mem.getSetting('people');
@@ -1317,7 +1319,8 @@ test('search_thoughts ranks dated activity within the same limit as items and pa
   }
 });
 
-test('search_thoughts answers what the user told someone in their own words, fenced, with the person as a role', async () => {
+test('search_thoughts answers what the user told someone in their own words, fenced, with the person as a role', async (t) => {
+  await namesOff(t);
   const mem = await memory();
   const query = 'what did i tell colin about saturday?';
   await momentNear(query, {
