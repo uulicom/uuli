@@ -15,7 +15,7 @@
   import Connected from '#lib/flow/Connected.svelte';
   import { AI_NAME } from '#lib/settings/words.ts';
   import ReadMyMac from '#lib/flow/ReadMyMac.svelte';
-  import type { ReadsAnswer } from '#lib/flow/read-my-mac.ts';
+  import { PRIVACY_MODES, type PrivacyMode, type ReadsAnswer } from '#lib/flow/read-my-mac.ts';
   import RevealScreen from '#lib/flow/RevealScreen.svelte';
   import RunScreen from '#lib/flow/RunScreen.svelte';
   import UuliDraw from '#lib/brand/UuliDraw.svelte';
@@ -80,6 +80,7 @@
   }
 
   /** Whether this visit is a first run, which asks about messages and the calendar, or a run again. */
+  let mode = $state<PrivacyMode>();
   let firstRun = $state(false);
   /** This first run asks about Desktop, Documents and Downloads: macOS has not been asked yet. */
   let asksFolders = $state(false);
@@ -114,6 +115,7 @@
       (!hasReveal || (import.meta.env.DEV && import.meta.env.VITE_UULI_ONBOARDING === '1'))
   );
   function back() {
+    if (screen === 'ask' && mode === 'private') mode = undefined;
     if (screen === 'ask') screen = 'landing';
     else if (screen === 'folders') screen = askReads ? 'ask' : 'landing';
     else if (screen === 'ready')
@@ -123,6 +125,7 @@
   }
 
   function begin(key: string) {
+    if (key === NO_AI) mode = 'private';
     agentKey = key;
     firstRun = true;
     answer = null;
@@ -190,7 +193,20 @@
     if (firstRun && choice.agent) {
       nameChoice = api.shareNames();
       screen = 'connect';
-    } else void start(choice);
+    } else if (firstRun)
+      void start(
+        {
+          ...choice,
+          aiReadsText: false,
+          aiSaves: false,
+          liveCalendar: false,
+          liveReads: false,
+          liveWrites: false
+        },
+        false,
+        false
+      );
+    else void start(choice);
   }
 
   async function start(choice: AccessChoice, sort: boolean | null = null, names?: boolean) {
@@ -253,6 +269,7 @@
       resetNote = 'Reset failed.';
       return;
     }
+    mode = undefined;
     hasReveal = false;
     // The reset forgets the core swap's mark too, so the next start is a first run's.
     rebuilt = null;
@@ -317,7 +334,42 @@
       </nav>
     {/if}
 
-    {#if pickingAI || at >= 0}
+    {#if pickingAI && !mode}
+      <section
+        class="mx-auto flex w-full max-w-[32rem] flex-col gap-3"
+        aria-labelledby="privacy-title"
+      >
+        <div class="mb-3 flex flex-col items-center gap-4 text-center">
+          <UuliDraw width={112} />
+          <h1 id="privacy-title" class="text-level-2 font-bold">How should Uuli work for you?</h1>
+          <p class="text-content-secondary text-body">
+            Choose a starting point. You can customize what Uuli reads before your first scan.
+          </p>
+        </div>
+        {#each PRIVACY_MODES as item}
+          <button
+            type="button"
+            class="card pressable hover:bg-surface-card-hover flex items-center gap-4 px-5 py-4 text-start"
+            onclick={() => {
+              mode = item.id;
+              if (mode === 'private') begin(NO_AI);
+            }}
+          >
+            <span class="flex-1">
+              <strong class="text-body block">{item.title}</strong>
+              <span class="text-small text-content-secondary mt-1 block">{item.detail}</span>
+            </span>
+            <Icon name="chevron-right" size={18} />
+          </button>
+        {/each}
+        <p class="text-content-muted text-small text-center">
+          File and calendar changes start off in every mode.
+        </p>
+      </section>
+    {:else if pickingAI || (at >= 0 && mode !== 'private')}
+      {#if pickingAI}<Button variant="quiet" onclick={() => (mode = undefined)}>
+          Back to privacy choices
+        </Button>{/if}
       <ConnectWelcome
         picking={pickingAI}
         working={screen === 'run' && !held}
@@ -388,6 +440,7 @@
           </p>
         {/if}
         <ReadMyMac
+          mode={firstRun ? mode : undefined}
           {answer}
           {agentKey}
           onstart={(choice) => chooseAccess(choice, 'ready')}

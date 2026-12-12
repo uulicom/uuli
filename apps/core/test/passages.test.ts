@@ -233,7 +233,12 @@ test('MCP gives the full text fenced, read_text opens it, and the switch closes 
     await call('search_thoughts', { day, query: 'unrelated person' }),
     /lido gate/
   );
-  await mem.mergeSetting('access', { sources: {}, folders: [], aiReadsText: false });
+  await mem.mergeSetting('access', {
+    sources: {},
+    folders: [],
+    agent: { cli: 'claude' },
+    aiReadsText: false
+  });
   assert.doesNotMatch(await call('search_thoughts', { day }), /lido gate at seven/);
   const closed = await call('search_thoughts', { query: 'lido gate meet' });
   assert.doesNotMatch(closed, /lido gate at seven/);

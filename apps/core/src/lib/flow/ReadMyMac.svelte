@@ -4,7 +4,7 @@
   import { api, type SourcesAnswer } from '#lib/api.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
-  import { quickChoice, readsLine, type ReadsAnswer } from './read-my-mac.ts';
+  import { quickChoice, readsLine, type PrivacyMode, type ReadsAnswer } from './read-my-mac.ts';
 
   /**
    * One sentence of what Uuli will read and one button. The defaults stand in for the 41 controls
@@ -12,12 +12,14 @@
    */
   let {
     answer,
+    mode,
     agentKey,
     onstart,
     onchoose
   }: {
     /** The answer about messages and the calendar; null on a run again, which keeps what was saved. */
     answer: ReadsAnswer;
+    mode?: PrivacyMode;
     agentKey?: string;
     onstart: (choice: AccessChoice) => void;
     onchoose: (choice: AccessChoice) => void;
@@ -44,7 +46,9 @@
   });
 
   const choice = $derived(
-    data ? quickChoice({ data, can: (id) => platform.can(id), answer, fullDisk, agentKey }) : null
+    data
+      ? quickChoice({ data, mode, can: (id) => platform.can(id), answer, fullDisk, agentKey })
+      : null
   );
   const line = $derived(choice && data ? readsLine(choice, data.agents, w) : '');
 </script>
@@ -59,6 +63,10 @@
     <p class="text-content-secondary text-body min-h-[3lh]" aria-live="polite">{line}</p>
   {/if}
   <div class="flex flex-col items-center gap-2 pt-1">
+    <p class="text-small text-content-secondary">
+      Document contents, browser searches, Mail and AI prompts are optional. Customize what Uuli
+      reads below.
+    </p>
     <Button size="lg" disabled={!choice} onclick={() => choice && onstart(choice)}>
       Read my {w.computer}
     </Button>
