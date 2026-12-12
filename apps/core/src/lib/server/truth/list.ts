@@ -281,3 +281,20 @@ export async function notMinePlaces(
   );
   return r.rows.map((p) => ({ ...p, name: p.name ?? p.conversation }));
 }
+
+/** Older sends closed only the row. Find a stale Still on only when the last
+ * history entry matches that exact send and no later decision exists. */
+export async function staleSentItems() {
+  const { db } = await memory();
+  const old = await db.query<{ item_id: string; sent_at: string }>(
+    `select r.item_id, r.sent_at from ready r join keepers k on k.id=r.item_id
+     where r.status='sent' and r.result='sent' and k.status='done'
+       and k.history->-1->>'change' = 'You sent a reply in Messages through Uuli'
+       and k.history->-1->>'at' = to_char(r.sent_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+       and exists (select 1 from claims c where c.subject='item:' || k.id
+         and c.slot='item.status' and c.status='standing' and c.value->>'status'='open')
+       and not exists (select 1 from claims c where c.subject='item:' || k.id
+         and c.slot='item.status' and c.said_at >= r.sent_at)`
+  );
+  return old.rows;
+}
