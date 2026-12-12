@@ -152,19 +152,19 @@ window on `http://127.0.0.1:*` (dev on 4600 and the app on its port).
   (`NODE_OPTIONS`, `NODE_PATH`, `DYLD_*`) reaches it. Decision:
   `docs/decisions/2026-12-10_only-the-uuli-window-opens-uuli.md`.
 
-| Variable           | Value                                                                                                                   |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| `PORT`             | the port, 4600 unless the shell's env sets `UULI_PORT`                                                                  |
-| `UULI_PORT`        | the same                                                                                                                |
-| `HOST`             | `127.0.0.1`                                                                                                             |
-| `ORIGIN`           | `http://127.0.0.1:<port>`                                                                                               |
-| `UULI_APP`         | `1`                                                                                                                     |
-| `UULI_HOME`        | `~/Library/Application Support/Uuli` (created), or the shell's `UULI_HOME`                                              |
-|                    | (Windows `%APPDATA%\Uuli`; Linux `${XDG_DATA_HOME:-~/.local/share}/Uuli`)                                               |
-| `UULI_RESOURCES`   | `Contents/Resources`; models in `server/packages/models/assets`, Postgres in `server/packages/postgres/assets/<target>` |
-| `PATH`             | the PATH from step 2                                                                                                    |
-| `BODY_SIZE_LIMIT`  | `50M`, for voice clips                                                                                                  |
-| `SHUTDOWN_TIMEOUT` | `1`, so open connections close a second after SIGTERM                                                                   |
+| Variable           | Value                                                                                                                                    |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`             | the port, 4600 unless the shell's env sets `UULI_PORT`                                                                                   |
+| `UULI_PORT`        | the same                                                                                                                                 |
+| `HOST`             | `127.0.0.1`                                                                                                                              |
+| `ORIGIN`           | `http://127.0.0.1:<port>`                                                                                                                |
+| `UULI_APP`         | `1`                                                                                                                                      |
+| `UULI_HOME`        | New installed Mac profiles use `Unlocked/Data` in an encrypted image under the app folder. Existing profiles keep their original folder. |
+|                    | (Windows `%APPDATA%\Uuli`; Linux `${XDG_DATA_HOME:-~/.local/share}/Uuli`)                                                                |
+| `UULI_RESOURCES`   | `Contents/Resources`; models in `server/packages/models/assets`, Postgres in `server/packages/postgres/assets/<target>`                  |
+| `PATH`             | the PATH from step 2                                                                                                                     |
+| `BODY_SIZE_LIMIT`  | `50M`, for voice clips                                                                                                                   |
+| `SHUTDOWN_TIMEOUT` | `1`, so open connections close a second after SIGTERM                                                                                    |
 
 - Under `UULI_APP=1` the server quits on SIGTERM once its HTTP server closes,
   and when its stdin closes (`apps/core/src/hooks.server.ts`). Windows uses
