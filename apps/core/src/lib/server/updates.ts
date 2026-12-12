@@ -1,5 +1,5 @@
 // Preferences live on disk. Permission to restart belongs to one verified version in this launch.
-const hour = 3600000;
+import { addDays, atHour, dayOf, HOUR_MS } from '@uuli/contract';
 export type Preferences = { auto: boolean; hour: number };
 export type UpdateView = Preferences & {
   current: string;
@@ -13,13 +13,9 @@ export type UpdateView = Preferences & {
 export type Report = 'idle' | 'downloading' | 'ready' | 'current' | 'failed' | 'confirm';
 
 function nextWindow(now: number, start: number) {
-  const next = new Date(now);
-  next.setHours(start, 0, 0, 0);
-  if (next.getTime() <= now) {
-    next.setDate(next.getDate() + 1);
-    next.setHours(start, 0, 0, 0);
-  }
-  return next.getTime();
+  const day = dayOf(now);
+  const next = atHour(day, start).getTime();
+  return next > now ? next : atHour(addDays(day, 1), start).getTime();
 }
 
 export class MacUpdates {
@@ -93,7 +89,7 @@ export class MacUpdates {
       if (phase !== 'ready' || (!v.now && v.scheduled === null && v.hidden)) {
         if (this.manual || (v.auto && time >= this.nextCheck)) {
           this.manual = false;
-          this.nextCheck = time + 4 * hour;
+          this.nextCheck = time + 4 * HOUR_MS;
           v.phase = 'checking';
           v.version = null;
           return { check: true };
@@ -102,7 +98,7 @@ export class MacUpdates {
       }
     }
     // Never restart on waking after the two-hour window.
-    if (v.scheduled !== null && time >= v.scheduled + 2 * hour) v.scheduled = null;
+    if (v.scheduled !== null && time >= v.scheduled + 2 * HOUR_MS) v.scheduled = null;
     if (!busy && v.version && (v.now || (v.scheduled !== null && time >= v.scheduled))) {
       if (phase === 'confirm') {
         v.phase = 'installing';

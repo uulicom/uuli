@@ -1,20 +1,12 @@
 <script lang="ts">
+  import { clock, dateWords } from '@uuli/contract';
   import Button from '#lib/ui/Button.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
   import { updates, choose } from './updates.svelte.ts';
   let { settings = false }: { settings?: boolean } = $props();
   const v = $derived(updates.view);
-  const time = (hour: number) =>
-    new Date(2000, 0, 1, hour).toLocaleTimeString(undefined, {
-      hour: 'numeric',
-      minute: '2-digit'
-    });
-  const when = (date: number) =>
-    new Date(date).toLocaleString(undefined, {
-      weekday: 'short',
-      hour: 'numeric',
-      minute: '2-digit'
-    });
+  const time = (hour: number) => clock(new Date(2000, 0, 1, hour));
+  const when = (date: number) => dateWords(new Date(date));
 </script>
 
 {#if settings}
