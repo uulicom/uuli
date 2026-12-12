@@ -3,7 +3,6 @@
   import { onMount, untrack } from 'svelte';
   import { fade } from 'svelte/transition';
   import type { RevealPeople } from '#lib/people/types.ts';
-  import type { RevealBuckets } from '#lib/reveal/buckets.ts';
   import { peopleLine } from '#lib/people/words.ts';
   import Logo from '#lib/brand/Logo.svelte';
   import { beatGroups, chapterGroups, readChapters, stageScript } from './chapters.ts';
@@ -17,10 +16,6 @@
   import RevealGathering from './RevealGathering.svelte';
   import RevealProgress from './RevealProgress.svelte';
   import RevealReceipts from './RevealReceipts.svelte';
-  import RevealRoast from './RevealRoast.svelte';
-  import { roastFor, type RoastId } from './roast.ts';
-  import { fixes } from './fixes.svelte.ts';
-  import RevealSummary from './RevealSummary.svelte';
   import SourceGlyph from './SourceGlyph.svelte';
   import { readHeroes } from './sources.ts';
   import { paceMs, splitWords, wordStarts, type RevealClip, type RevealVoice } from './voice.ts';
@@ -41,56 +36,35 @@
   let {
     reveal,
     voice = undefined,
-    onexplore = undefined,
-    onconnect = undefined,
+    onfinish,
     onanswer = undefined,
     onhelp = undefined,
     people = undefined,
-    onpeople = undefined,
-    buckets = undefined,
-    onbuckets = undefined,
     onplayed = undefined,
     start = undefined
   }: {
     reveal: Reveal;
     /** Absent: the reveal is read, never spoken. */
     voice?: RevealVoice;
-    onexplore?: () => void;
-    onconnect?: () => void;
+    onfinish: () => void;
     /** The person's answer to the question. Kept nowhere by this component. */
     onanswer?: (text: string) => void;
     onhelp?: () => void;
     /** The people the owner named in Photos. Absent or empty: the reveal has no people scene. */
     people?: RevealPeople;
-    /** Open "Your people", from the summary. */
-    onpeople?: () => void;
-    /** The parts of their life, as named for the summary's card. Absent: no card. */
-    buckets?: RevealBuckets;
-    /** Open "Your buckets", from the summary. */
-    onbuckets?: () => void;
-    /** Once, when the reveal stops playing: it reached its summary, or the stage closed. */
+    /** Once, when the reveal stops playing: it finished or the stage closed. */
     onplayed?: () => void;
     /**
-     * Development: skip the gate and begin, silently, at this beat (0-based), at the summary,
+     * Development: skip the gate and begin, silently, at this beat (0-based),
      * or inside a chapter (both 0-based).
      */
-    start?: number | 'summary' | 'people' | { chapter: number; observation?: number };
+    start?: number | 'people' | { chapter: number; observation?: number };
   } = $props();
 
-  type Phase = 'roast' | 'gate' | 'playing' | 'summary' | 'explore';
+  type Phase = 'gate' | 'playing' | 'finished' | 'explore';
   type Scene =
-    | 'roast'
-    | 'gate'
-    | 'open'
-    | 'chapter'
-    | 'receipts'
-    | 'people'
-    | 'ask'
-    | 'close'
-    | 'summary'
-    | 'explore';
+    'gate' | 'open' | 'chapter' | 'receipts' | 'people' | 'ask' | 'close' | 'finished' | 'explore';
 
-  let roast = $state<RoastId>('general');
   let phase = $state<Phase>('gate');
   // The host hears once that the reveal stopped playing, so the run's work held for it starts.
   let saidPlayed = false;
@@ -100,7 +74,7 @@
     onplayed?.();
   };
   $effect(() => {
-    if (phase === 'summary' || phase === 'explore') untrack(sayPlayed);
+    if (phase === 'explore') untrack(sayPlayed);
   });
   onMount(() => () => sayPlayed());
   let index = $state(0);
@@ -111,11 +85,8 @@
   /** The person is typing an answer: the beat waits for them. */
   let waiting = $state(false);
   let answered = $state<string | undefined>(undefined);
-  let helped = $state(false);
   /** Exploring: which chapter is open and which of its observations is on the stage. */
   let at = $state({ chapter: 0, observation: 0 });
-  /** The chapter the person last had open, so the summary can hand focus back to its card. */
-  let returning = $state<string | undefined>(undefined);
 
   let slot: HTMLElement | undefined = $state();
   let canvas: HTMLCanvasElement | undefined = $state();
@@ -181,7 +152,6 @@
    * and steps up out of the way, small, when the receipts need the room.
    */
   const POSITIONS: Record<Scene, { top: string; size: string; start?: string }> = {
-    roast: { top: '0', size: '0' },
     gate: { top: '13vh', size: 'min(36vh, 19rem)' },
     open: { top: '12vh', size: 'min(34vh, 18rem)' },
     chapter: { top: '8vh', size: 'min(15vh, 7.5rem)' },
@@ -190,8 +160,7 @@
     people: { top: 'calc(50% - 2.5rem)', size: '7.5rem' },
     ask: { top: '10vh', size: 'min(16vh, 8rem)' },
     close: { top: '8vh', size: 'min(28vh, 15rem)' },
-    summary: { top: '3rem', size: '5rem', start: 'clamp(2rem, 4vw, 4rem)' },
-    // The same seat as the summary: opening a chapter moves the page, never the mark.
+    finished: { top: '0', size: '0' },
     explore: { top: '3rem', size: '5rem', start: 'clamp(2rem, 4vw, 4rem)' }
   };
   const place = (s: Scene) => {
@@ -319,19 +288,21 @@
 
   function next() {
     if (index + 1 < script.length) startBeat(index + 1);
-    else toSummary();
+    else finish();
   }
 
-  function toSummary() {
+  function finish() {
+    if (phase === 'finished') return;
     token++;
     stopClip();
     field?.release();
-    phase = 'summary';
+    phase = 'finished';
     paused = false;
-    kick();
+    sayPlayed();
+    onfinish();
   }
 
-  /** Open a chapter from the summary, or move to another place while exploring. */
+  /** Open a chapter, or move to another place while exploring. */
   function explore(chapter: number, observation = 0) {
     const c = Math.max(0, Math.min(chapters.length - 1, chapter));
     const inside = chapters[c]?.observations.length ?? 0;
@@ -352,15 +323,8 @@
     if (c >= 0) explore(c, to - shelves[c].start);
   }
 
-  function closeChapter() {
-    returning = chapters[at.chapter]?.id;
-    toSummary();
-  }
-
   function replay() {
-    returning = undefined;
     answered = undefined;
-    helped = false;
     paused = false;
     phase = 'playing';
     startBeat(0);
@@ -403,7 +367,6 @@
   }
 
   function help() {
-    helped = true;
     // The host is about to show something, so the reveal holds its place until asked to go on.
     pause();
     onhelp?.();
@@ -459,7 +422,7 @@
     }
 
     const alive = paused ? false : (field?.frame(dt) ?? false);
-    // The loop stops itself when there is nothing left to move: paused, or at rest on the summary.
+    // The loop stops itself when there is nothing left to move: paused or finished.
     if (running || alive) raf = requestAnimationFrame(tick);
   }
 
@@ -470,10 +433,10 @@
     if (event.key === 'Escape') {
       if (phase === 'playing') {
         event.preventDefault();
-        toSummary();
+        finish();
       } else if (phase === 'explore') {
         event.preventDefault();
-        closeChapter();
+        finish();
       }
       return;
     }
@@ -510,10 +473,9 @@
   }
 
   onMount(() => {
-    // An effect fired while the loop sleeps (exploring, the summary) starts it again.
+    // An effect fired while the loop sleeps while exploring starts it again.
     if (canvas) field = createField(canvas, reduced, kick);
-    if (start === 'summary') toSummary();
-    else if (start === 'people') {
+    if (start === 'people') {
       phase = 'playing';
       startBeat(
         Math.max(
@@ -523,7 +485,7 @@
       );
     } else if (typeof start === 'object') {
       if (chapters.length) explore(start.chapter, start.observation);
-      else toSummary();
+      else finish();
     } else if (typeof start === 'number') {
       phase = 'playing';
       startBeat(Math.max(0, Math.min(script.length - 1, start)));
@@ -553,7 +515,7 @@
         {about}
         hasVoice={!!voice}
         onchoose={choose}
-        onshort={toSummary}
+        onshort={finish}
       />
     </div>
   {:else if phase === 'playing' && beat}
@@ -620,35 +582,6 @@
         {/if}
       </div>
     {/key}
-  {:else if phase === 'roast'}
-    <RevealRoast id={roast} onhome={() => onexplore?.()} />
-  {:else if phase === 'summary'}
-    <div class="layer" style={place('summary')} in:fade={{ duration: 300, delay: 300 }}>
-      <RevealSummary
-        {reveal}
-        {chapters}
-        {returning}
-        people={gathered}
-        onpeople={() => onpeople?.()}
-        {buckets}
-        onbuckets={() => onbuckets?.()}
-        onopen={(chapter) => explore(chapter)}
-        {answered}
-        {helped}
-        onanswer={answer}
-        onhelp={() => {
-          helped = true;
-          onhelp?.();
-        }}
-        onexplore={() => onexplore?.()}
-        onroast={() => {
-          roast = roastFor(reveal.observations.filter((o) => !Object.hasOwn(fixes.by, o.id)));
-          phase = 'roast';
-        }}
-        onconnect={() => onconnect?.()}
-        onreplay={replay}
-      />
-    </div>
   {:else if phase === 'explore'}
     <div class="layer" style={place('explore')} in:fade={{ duration: 260 }}>
       <RevealExplore
@@ -658,7 +591,7 @@
         {field}
         mark={slot}
         onpick={explore}
-        onback={closeChapter}
+        onback={finish}
       />
     </div>
   {/if}
@@ -706,9 +639,7 @@
           />
         </svg>
       </button>
-      <button type="button" class="skip" title="Back to all chapters (Esc)" onclick={closeChapter}>
-        All chapters
-      </button>
+      <button type="button" class="skip" title="Go Home (Esc)" onclick={finish}> Go Home </button>
     </div>
   {/if}
 
@@ -761,8 +692,8 @@
           />
         </svg>
       </button>
-      <button type="button" class="skip" title="Skip to the summary (Esc)" onclick={toSummary}>
-        Skip to summary
+      <button type="button" class="skip" title="Skip to Home (Esc)" onclick={finish}>
+        Skip to Home
       </button>
     </div>
   {/if}

@@ -1,0 +1,117 @@
+<script lang="ts">
+  import type { Snippet } from 'svelte';
+  import Icon, { type IconName } from '#lib/ui/Icon.svelte';
+
+  let {
+    icon,
+    label,
+    title,
+    meta,
+    children,
+    tone = 'review',
+    class: className = ''
+  }: {
+    icon: IconName;
+    label: string;
+    title: string;
+    meta?: string;
+    children?: Snippet;
+    tone?: 'review' | 'done' | 'danger' | 'neutral';
+    class?: string;
+  } = $props();
+</script>
+
+<section class="chat-action {className}" data-tone={tone} aria-label={title}>
+  <div class="flex items-start gap-3">
+    <span class="tile"><Icon name={icon} size={21} /></span>
+    <div class="min-w-0">
+      <p class="label text-caption font-semibold">{label}</p>
+      <h3 class="font-display text-body font-bold">{title}</h3>
+      {#if meta}<p class="text-small text-content-secondary mt-1">{meta}</p>{/if}
+    </div>
+  </div>
+  {@render children?.()}
+</section>
+
+<style>
+  .chat-action {
+    --ink: var(--color-accent-label);
+    --tint: var(--color-accent-surface);
+    background: var(--color-surface-card);
+    border: 1px solid var(--color-border-control);
+    border-radius: 1rem;
+    padding-block: clamp(0.75rem, 2vw, 1.125rem);
+    padding-inline: clamp(0.75rem, 2vw, 1.1875rem);
+    display: flex;
+    flex-direction: column;
+    gap: 0.8rem;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+  [data-tone='done'] {
+    --ink: var(--color-status-success-label);
+    --tint: var(--color-status-success-surface);
+  }
+  [data-tone='danger'] {
+    --ink: var(--color-status-danger-label);
+    --tint: var(--color-status-danger-surface);
+  }
+  [data-tone='neutral'] {
+    --ink: var(--color-content-secondary);
+    --tint: var(--color-surface-inset);
+  }
+  .label,
+  .tile {
+    color: var(--ink);
+  }
+  .tile {
+    background: var(--tint);
+    display: grid;
+    place-items: center;
+    inline-size: 2.625rem;
+    block-size: 2.625rem;
+    border-radius: 0.75rem;
+    flex: none;
+  }
+  .chat-action :global(.action-detail) {
+    background: var(--color-surface-page);
+    border: 1px solid var(--color-border-subtle);
+    border-radius: 0.625rem;
+    padding: 0.75rem 0.875rem;
+    min-inline-size: 0;
+  }
+  .chat-action :global(.action-footer) {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .chat-action :global(button) {
+    max-inline-size: 100%;
+    white-space: normal;
+    block-size: auto;
+    min-block-size: 1.75rem;
+  }
+  .chat-action :global(.action-footer > button) {
+    min-block-size: 2.125rem;
+    padding-inline: 0.75rem;
+    border-radius: 0.625rem;
+    font-size: var(--text-small);
+    font-weight: 600;
+  }
+  .chat-action :global(button.bg-action-primary),
+  .chat-action :global(button.action-primary) {
+    background: var(--color-accent-label);
+    color: var(--color-action-primary-label);
+  }
+  [data-tone='danger'] :global(button.action-primary),
+  [data-tone='danger'] :global(button.bg-action-primary) {
+    background: var(--color-status-danger-label);
+  }
+  .chat-action :global(button:hover:enabled) {
+    filter: brightness(1.07);
+  }
+  .chat-action :global(button:disabled) {
+    opacity: 0.5;
+  }
+</style>

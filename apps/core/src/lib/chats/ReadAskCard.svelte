@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ActionCard from '#lib/chats/ActionCard.svelte';
   // "Let Uuli read <folder>?" under an answer whose read tool could not open that folder. One press
   // adds it the way Settings would (a folder not picked joins the picked folders; a titles-only
   // folder is read in full) and asks the question again. Not now leaves everything as it was.
@@ -26,7 +27,12 @@
 
 {#each asks as a (a.path)}
   {@const done = answerOf(a)}
-  <div class="card flex flex-col gap-2 px-3.5 py-3" aria-label="A folder Uuli could not read">
+  <ActionCard
+    icon="folder-plus"
+    label={done === 'yes' ? 'Access allowed' : done === 'no' ? 'No changes' : 'Folder access'}
+    title={a.shown}
+    tone={done === 'yes' ? 'done' : done === 'no' ? 'neutral' : 'review'}
+  >
     {#if done === 'yes'}
       <p class="text-small flex items-center gap-1.5">
         <Icon name="check" size={16} />
@@ -47,14 +53,14 @@
         </p>
         <p class="text-small text-content-muted">
           {#if a.kind === 'titles'}
-            It is set to titles and dates only. Yes reads it like your other folders, then asks
-            again.
+            Access now covers titles and dates only. This lets Uuli read file contents for this and
+            future requests.
           {:else}
             It joins your picked folders, so Uuli reads it like the others, then asks again.
           {/if}
         </p>
       </div>
-      <div class="flex flex-wrap items-center gap-2">
+      <div class="action-footer">
         <Button size="sm" disabled={busy} onclick={() => void reply(a, true)}>
           <Icon name="folder-plus" size={16} />
           {a.kind === 'titles' ? 'Read its files' : 'Add folder'}
@@ -64,5 +70,5 @@
         </Button>
       </div>
     {/if}
-  </div>
+  </ActionCard>
 {/each}

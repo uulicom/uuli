@@ -23,6 +23,17 @@ export class Listener {
     this.recorder.start(100);
   }
 
+  /** Release the microphone even if the chat closed while permission was pending. */
+  cancel() {
+    if (this.recorder?.state === 'recording') this.recorder.stop();
+    this.stream?.getTracks().forEach((track) => track.stop());
+    if (this.ctx && this.ctx.state !== 'closed') void this.ctx.close();
+    this.recorder = null;
+    this.stream = null;
+    this.ctx = null;
+    this.chunks = [];
+  }
+
   /** Loudness 0 to 1 while recording, for the pill's meter. */
   level(): number {
     if (!this.analyser) return 0;

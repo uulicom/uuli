@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ActionCard from '#lib/chats/ActionCard.svelte';
   import { clock } from '@uuli/contract';
   import { send } from '#lib/api.ts';
   import Button from '#lib/ui/Button.svelte';
@@ -86,7 +87,7 @@
           : ''}.
         {session.commitsFine ? 'You said commits are fine.' : 'Commits wait for your word.'}
       </span>
-      <div class="flex shrink-0 gap-2">
+      <div class="action-footer flex flex-wrap gap-2">
         <!-- Package downloads (npm install, uv sync and the like) for this session only (2026-12-07). -->
         {#if session.commands && session.fetches}
           <Button
@@ -148,15 +149,18 @@
   </div>
 {:else if view?.offers.length}
   {#each view.offers as o (o.path)}
-    <div
-      class="card text-small mx-auto mb-2 flex w-full max-w-[44rem] flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3"
+    <ActionCard
+      icon="briefcase"
+      label="Work session"
+      title={o.shown}
+      class="text-small mx-auto mb-2 w-full max-w-[44rem]"
     >
       <p class="min-w-0 flex-1">
         Let Uuli work in <span class="font-medium">{o.shown}</span> for this chat? For up to 8 hours,
         changes there apply as made, each with Undo, and Uuli may run its checks and commands in a box
         with no internet. Commits wait for your word.
       </p>
-      <div class="flex shrink-0 gap-2">
+      <div class="action-footer flex flex-wrap gap-2">
         <Button
           variant="quiet"
           size="sm"
@@ -166,14 +170,14 @@
           Not now
         </Button>
         <Button
-          variant="secondary"
+          variant="primary"
           size="sm"
           disabled={busy}
           onclick={() => void post({ start: o.path })}
         >
-          Let Uuli work here
+          Start work session
         </Button>
       </div>
-    </div>
+    </ActionCard>
   {/each}
 {/if}

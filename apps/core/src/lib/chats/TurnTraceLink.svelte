@@ -1,5 +1,5 @@
 <script lang="ts">
-  // "What this turn saw" under one chat answer: reads the turn's trace on the first open only.
+  // "Turn details" under one chat answer: reads the turn's trace on the first open only.
   import { slide } from 'svelte/transition';
   import { READ_FAILED } from '#lib/api.ts';
   import Icon from '#lib/ui/Icon.svelte';
@@ -46,10 +46,13 @@
     >
       <Icon name="chevron-right" size={12} stroke={2} />
     </span>
-    What this turn saw
+    Turn details
   </button>
   {#if open}
-    <div class="mt-1.5" transition:slide={{ duration: ms(200) }}>
+    <div
+      class="mt-2 rounded-12 bg-surface-card border border-border-subtle p-3 overflow-auto"
+      transition:slide={{ duration: ms(200) }}
+    >
       {#if read.state === 'read'}
         <TurnTrace trace={read.trace} />
       {:else if read.state === 'none'}

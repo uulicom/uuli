@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ActionCard from '#lib/chats/ActionCard.svelte';
   import { send } from '#lib/api.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
@@ -30,21 +31,24 @@
 </script>
 
 {#if show}
-  <div
-    class="card mx-auto mb-2 flex w-full max-w-[44rem] flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3"
+  <ActionCard
+    icon="eye"
+    label="Permission requested"
+    title="Let Uuli open files when you ask?"
+    class="mx-auto mb-2 w-full max-w-[44rem]"
   >
     <p class="text-small min-w-0 flex-1">
-      Uuli can now open files when you ask: a file, a folder, a repo's history, your calendar,
+      This lets Uuli open files when you ask: a file, a folder, a repo's history, your calendar,
       messages and mail, on this {w.computer}, for that one question. Never keys or passwords, and
       nothing it opens is kept.
     </p>
-    <div class="flex shrink-0 gap-2">
+    <div class="action-footer">
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void answer(false)}>
         Not now
       </Button>
-      <Button variant="secondary" size="sm" disabled={busy} onclick={() => void answer(true)}>
+      <Button variant="primary" size="sm" disabled={busy} onclick={() => void answer(true)}>
         Let Uuli open files
       </Button>
     </div>
-  </div>
+  </ActionCard>
 {/if}

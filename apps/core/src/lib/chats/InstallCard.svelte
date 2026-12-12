@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ActionCard from '#lib/chats/ActionCard.svelte';
   import { send } from '#lib/api.ts';
   import Button from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
@@ -17,7 +18,7 @@
   let open = $state(false);
 
   const STATE: Record<InstallCardView['state'], string> = {
-    waiting: 'Waiting for your Install',
+    waiting: 'Install a tool?',
     running: 'Installing',
     installed: 'Installed',
     there: 'Already on this Mac, so nothing was installed',
@@ -55,14 +56,20 @@
   );
 </script>
 
-<div class="card flex flex-col gap-2 px-3.5 py-3" aria-label="A tool to install">
-  <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-    <Icon name="box" size={14} />
-    <p class="text-small font-semibold">{heading}</p>
-    <span class="text-content-muted text-caption ms-auto">{STATE[item.state]}</span>
-  </div>
+<ActionCard
+  icon="box"
+  label={STATE[item.state]}
+  title={heading}
+  tone={item.state === 'installed'
+    ? 'done'
+    : item.state === 'failed'
+      ? 'danger'
+      : item.state === 'waiting'
+        ? 'review'
+        : 'neutral'}
+>
   {#if item.why}<p class="text-small">{item.why}</p>{/if}
-  <dl class="text-caption grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+  <dl class="action-detail text-small grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5">
     <dt class="text-content-muted">Comes from</dt>
     <dd>{item.from}</dd>
     <dt class="text-content-muted">Command</dt>
@@ -102,7 +109,7 @@
     {/if}
   {/if}
   {#if item.state === 'waiting' && item.code}
-    <div class="flex flex-wrap gap-2">
+    <div class="action-footer">
       <Button
         size="sm"
         disabled={busy}
@@ -133,4 +140,4 @@
       </button>
     </div>
   {/if}
-</div>
+</ActionCard>

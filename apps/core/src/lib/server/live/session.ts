@@ -80,7 +80,7 @@ export function startSession(
     return {
       ok: false,
       message:
-        'A work session is for a code folder (one with git). In an everyday folder each change waits for your Apply.'
+        'A work session is for a code folder (one with git). In an everyday folder Uuli asks for approval before making changes outside the scope of your request.'
     };
   const list = all().map((s) =>
     s.chat === chat && live(s, now) ? { ...s, stopped: new Date(now).toISOString() } : s

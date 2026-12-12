@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; img-src data:"
+  />
+  <title>Uuli · Chat action review</title>
+  <link rel="stylesheet" href="style.css" />
+  <body>
+    <aside>
+      <div class="brand spread">
+        <span class="flex"
+          ><svg xmlns="http://www.w3.org/2000/svg" class="logo" viewBox="3 8 26 16">
+            <linearGradient
+              id="gradient"
+              gradientUnits="userSpaceOnUse"
+              x1="3.52"
+              y1="0"
+              x2="28.48"
+              y2="0"
+            >
+              <stop offset="0" stop-color="#ffd633" />
+              <stop offset="0.333" stop-color="#ff8a45" />
+              <stop offset="0.667" stop-color="#ff4d9e" />
+              <stop offset="1" stop-color="#d95ce0" />
+            </linearGradient>
+
+            <path
+              fill="url(#gradient)"
+              d="M27.2 19.76A0.68 0.68 0 0 1 25.93 19.42V13.95A4.96 4.96 0 0 0 20.53 9.01L6.8 10.21A3.59 3.59 0 0 0 3.52 13.79V20.45A2.57 2.57 0 0 0 6.09 23.01A2.57 2.57 0 0 0 8.65 20.45V17.88A0.68 0.68 0 0 1 9.34 17.2A0.68 0.68 0 0 1 10.02 17.88V20.45A2.57 2.57 0 0 0 12.59 23.01A2.57 2.57 0 0 0 15.15 20.45V16.51A0.68 0.68 0 0 0 14.47 15.83A0.68 0.68 0 0 0 13.78 16.51V20.45A1.2 1.2 0 0 1 12.59 21.64A1.2 1.2 0 0 1 11.39 20.45V17.88A2.05 2.05 0 0 0 9.34 15.83A2.05 2.05 0 0 0 7.28 17.88V20.45A1.2 1.2 0 0 1 6.09 21.64A1.2 1.2 0 0 1 4.89 20.45V13.79A2.22 2.22 0 0 1 6.92 11.57L20.65 10.37A3.59 3.59 0 0 1 24.56 13.95V19.42A2.05 2.05 0 0 0 28.39 20.45A0.68 0.68 0 0 0 28.14 19.51A0.68 0.68 0 0 0 27.2 19.76ZM16.52 12.07V20.45A2.57 2.57 0 0 0 19.08 23.01A2.57 2.57 0 0 0 21.65 20.45V16.51A0.68 0.68 0 0 0 20.97 15.83A0.68 0.68 0 0 0 20.28 16.51V20.45A1.2 1.2 0 0 1 19.08 21.64A1.2 1.2 0 0 1 17.89 20.45V12.07A0.68 0.68 0 0 0 17.2 11.38A0.68 0.68 0 0 0 16.52 12.07ZM20.11 13.95A0.86 0.86 0 0 0 20.97 14.8A0.86 0.86 0 0 0 21.82 13.95A0.86 0.86 0 0 0 20.97 13.09A0.86 0.86 0 0 0 20.11 13.95Z"
+            />
+          </svg>
+          Chat actions</span
+        ><span class="trial">LAB</span>
+      </div>
+      <label class="search flex"
+        ><span id="glass"></span
+        ><input id="search" aria-label="Filter actions" placeholder="Find an action" type="search"
+      /></label>
+      <nav aria-label="Action examples"></nav>
+      <div class="safe">Fictional examples only. Nothing runs, sends or changes on your Mac.</div>
+    </aside>
+    <main>
+      <header>
+        <select id="mobile" aria-label="Chat examples"></select>
+        <div id="heading"></div>
+        <div class="actions">
+          <div class="bar">
+            <button data-act="old">Previous</button><button data-act="new">Current</button>
+          </div>
+          <button id="width" class="outline" data-act="width">Compact</button>
+        </div>
+      </header>
+      <div class="thread"><div class="wrap" id="scene"></div></div>
+      <div class="review">
+        <div class="spread">
+          <div class="actions">
+            <span class="eyebrow">Preview</span
+            ><select id="state" aria-label="Preview state"></select
+            ><button data-act="reset" id="reset"></button>
+          </div>
+          <div class="actions">
+            <button data-act="link" class="outline">Copy link</button
+            ><a id="proposal" rel="noopener noreferrer" target="_blank">Propose a change ↗</a>
+          </div>
+          <div class="flex">
+            <button data-act="prev" id="prev" aria-label="Previous example"></button
+            ><span id="index" class="meta"></span
+            ><button data-act="next" id="next" aria-label="Next example"></button>
+          </div>
+        </div>
+        <p id="why"></p>
+        <small>Simulation only · Changes stay in this tab · ← → to switch examples</small>
+      </div>
+    </main>
+    <div class="toast" role="status" hidden></div>
+    <script src="lab.js"></script>
+  </body>
+</html>

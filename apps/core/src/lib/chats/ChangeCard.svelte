@@ -1,10 +1,11 @@
 <script lang="ts">
+  import ActionCard from '#lib/chats/ActionCard.svelte';
   import { send } from '#lib/api.ts';
   import Button from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { runSave, runUndo } from '#lib/ui/undo.ts';
-  import { changeHead } from './change-head.ts';
+  import { changeCard, proposedAction } from './change-head.ts';
   import { readAgain } from './store.svelte.ts';
   import type { WorkItem, WorkSet } from './work.svelte.ts';
 
@@ -26,18 +27,15 @@
   async function again() {
     behind = !(await readAgain(chat));
   }
-  // Ready for Apply: waiting, and not waiting for a Yes to its folder first.
-  const waiting = $derived(set.items.filter((i) => i.state === 'waiting' && !i.folder));
   const asks = $derived(set.asks ?? []);
   const applied = $derived(set.items.filter((i) => i.state === 'applied' && undoable(i)));
-  // "1 changed, 1 waiting for your Apply": what is done is counted beside what waits.
-  const head = $derived(changeHead(set.items, asks.length));
+  const card = $derived(changeCard(set.items, asks.length));
 
   const VERB: Record<WorkItem['kind'], string> = {
     edit: 'Changed',
     write: 'Rewrote',
     create: 'New file',
-    delete: 'Deleted',
+    delete: 'Moved to Trash',
     move: 'Moved',
     command: 'Ran',
     check: 'Ran the check',
@@ -45,7 +43,7 @@
   };
 
   const STATE: Record<WorkItem['state'], string> = {
-    waiting: 'Waiting for your Apply',
+    waiting: 'Pending',
     applied: 'Done',
     skipped: 'Left as it was',
     undone: 'Undone',
@@ -99,7 +97,7 @@
   const docWords = (i: WorkItem) =>
     i.doc
       ? [
-          `${i.kind === 'create' ? 'New' : 'Replaced with a'} ${i.doc.name}`,
+          `${i.kind === 'create' ? 'New' : i.state === 'applied' ? 'Replaced with a' : 'Replace with a'} ${i.doc.name}`,
           i.doc.pages ? `${i.doc.pages} ${i.doc.pages === 1 ? 'page' : 'pages'}` : '',
           i.doc.detail ?? '',
           size(i.doc.bytes)
@@ -112,15 +110,63 @@
     i.timedOut
       ? `stopped at its time limit after ${i.seconds} s`
       : `exit ${i.code ?? 'none'} after ${i.seconds} s`;
+
+  const single = $derived(set.items.length === 1 ? set.items[0] : undefined);
+  const file = $derived(
+    single && !['command', 'check', 'commit'].includes(single.kind)
+      ? single.shown.split('/').pop()
+      : undefined
+  );
+  const risky = $derived(
+    set.items.some((i) => i.state === 'waiting' && (i.kind === 'delete' || i.kind === 'write'))
+  );
+  const failed = $derived(
+    set.items.some((i) => i.state === 'failed' || i.timedOut || (i.code != null && i.code !== 0))
+  );
+  const complete = $derived(
+    set.items.length > 0 && set.items.every((i) => i.state === 'applied') && !failed
+  );
+  const pending = $derived(!!card.button || asks.length > 0);
+  const icons = {
+    create: 'file',
+    edit: 'pencil',
+    write: 'copy',
+    move: 'folder',
+    delete: 'trash',
+    command: 'app',
+    check: 'check',
+    commit: 'layers'
+  } as const;
+  function expanded(i: WorkItem) {
+    return (
+      open[i.id] ??
+      (single?.id === i.id &&
+        i.state === 'waiting' &&
+        (i.source !== undefined || i.diff.length > 0))
+    );
+  }
 </script>
 
-<div class="card flex flex-col gap-2 px-3.5 py-3" aria-label="What this answer changed">
-  <p class="text-small font-semibold">{head}</p>
+<ActionCard
+  icon={asks.length ? 'folder-plus' : single ? icons[single.kind] : 'layers'}
+  tone={risky || failed ? 'danger' : pending ? 'review' : complete ? 'done' : 'neutral'}
+  label={asks.length
+    ? 'Folder access'
+    : pending
+      ? 'Your review'
+      : failed
+        ? 'Needs attention'
+        : complete
+          ? 'Done'
+          : 'Activity'}
+  title={file || (pending ? card.head : single ? proposedAction(single) : 'Changes on this Mac')}
+  meta={file && pending ? card.head : undefined}
+>
   {#each asks as f (f.path)}
     <div class="flex flex-wrap items-center gap-2">
       <p class="text-small">Let Uuli save in <span class="font-medium">{f.shown}</span>?</p>
       <Button size="sm" disabled={busy} onclick={() => void act({ saveIn: f.path, yes: true })}>
-        Yes
+        Allow saving here
       </Button>
       <Button
         variant="quiet"
@@ -128,18 +174,25 @@
         disabled={busy}
         onclick={() => void act({ saveIn: f.path, yes: false })}
       >
-        No
+        Not now
       </Button>
     </div>
   {/each}
   <ul class="flex flex-col gap-1.5">
     {#each set.items as i (i.id)}
-      <li class="flex flex-col gap-1">
+      {@const preview = i.kind === 'create' && i.state === 'waiting'}
+      <li class="action-detail flex flex-col gap-1">
         <div class="text-small flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span class="font-medium">{i.doc ? docWords(i) : VERB[i.kind]}</span>
+          <span class="font-medium">
+            {i.doc ? docWords(i) : i.state === 'applied' ? VERB[i.kind] : proposedAction(i)}
+          </span>
           {#if i.kind === 'command' || i.kind === 'check' || i.kind === 'commit'}
-            <code class="bg-surface-inset min-w-0 truncate rounded-4 px-1">{i.command}</code>
-            {#if i.kind !== 'commit'}<span class="text-content-muted">{ended(i)}</span>{/if}
+            <code class="bg-surface-inset min-w-0 whitespace-pre-wrap rounded-4 px-1">
+              {i.command}
+            </code>
+            {#if i.kind !== 'commit' && i.seconds !== undefined}<span class="text-content-muted">
+                {ended(i)}
+              </span>{/if}
             {#if i.sha}<span class="text-content-muted">{i.sha.slice(0, 8)}, not pushed</span>{/if}
             {#if i.changed?.length && i.kind !== 'commit'}
               <span class="text-content-muted">
@@ -148,34 +201,48 @@
               </span>
             {/if}
           {:else if i.doc}
-            <span class="min-w-0 truncate">{i.shown}</span>
+            <span class="min-w-0 whitespace-pre-wrap">{i.shown}</span>
           {:else}
-            <span class="min-w-0 truncate">{i.shown}{i.toShown ? ` to ${i.toShown}` : ''}</span>
-            {#if i.kind !== 'move' && i.kind !== 'delete' && !i.binary}
+            <span class="min-w-0 whitespace-pre-wrap">
+              {i.shown}{i.toShown ? ` to ${i.toShown}` : ''}
+            </span>
+            {#if i.kind !== 'move' && i.kind !== 'delete' && !i.binary && !preview}
               <span class="text-status-success-label">+{i.added}</span>
               <span class="text-status-danger-label">−{i.removed}</span>
             {/if}
           {/if}
           <span class="text-content-muted text-caption ms-auto">
-            {i.folder && i.state === 'waiting' ? 'Waiting for your Yes' : STATE[i.state]}
+            {i.state !== 'waiting'
+              ? STATE[i.state]
+              : i.folder
+                ? 'Needs folder access'
+                : i.kind === 'create' || i.kind === 'edit'
+                  ? 'Not saved yet'
+                  : STATE.waiting}
           </span>
           {#if i.source !== undefined}
             <button
               type="button"
               class="pressable text-content-muted hover:text-content-primary text-caption rounded-4"
-              aria-expanded={!!open[i.id]}
-              onclick={() => (open[i.id] = !open[i.id])}
+              aria-expanded={expanded(i)}
+              onclick={() => (open[i.id] = !expanded(i))}
             >
-              {open[i.id] ? 'Hide what it came from' : 'Show what it came from'}
+              {expanded(i) ? 'Hide what it came from' : 'Show what it came from'}
             </button>
           {:else if i.diff.length}
             <button
               type="button"
               class="pressable text-content-muted hover:text-content-primary text-caption rounded-4"
-              aria-expanded={!!open[i.id]}
-              onclick={() => (open[i.id] = !open[i.id])}
+              aria-expanded={expanded(i)}
+              onclick={() => (open[i.id] = !expanded(i))}
             >
-              {open[i.id] ? 'Hide changes' : 'Show changes'}
+              {preview
+                ? expanded(i)
+                  ? 'Hide preview'
+                  : 'Preview file'
+                : expanded(i)
+                  ? 'Hide changes'
+                  : 'Show changes'}
             </button>
           {/if}
           {#if i.opens === 'open'}
@@ -213,12 +280,17 @@
           <p class="text-status-caution-label text-caption">{i.why}</p>
         {/if}
         {#if i.note}<p class="text-content-muted text-caption">{i.note}</p>{/if}
-        {#if open[i.id] && i.source !== undefined}
+        {#if expanded(i) && i.source !== undefined}
           <pre
-            class="bg-surface-inset text-caption max-h-80 overflow-auto rounded-8 px-2 py-1.5 font-mono whitespace-pre-wrap">{i.source}</pre>
-        {:else if open[i.id]}
+            class="bg-surface-page text-small max-h-80 overflow-auto rounded-8 px-2 py-1.5 font-mono whitespace-pre-wrap">{i.source}</pre>
+        {:else if expanded(i) && preview}
           <pre
-            class="bg-surface-inset text-caption max-h-80 overflow-auto rounded-8 px-2 py-1.5 font-mono"><code
+            class="bg-surface-page text-small max-h-80 overflow-auto rounded-8 px-2 py-1.5 font-mono whitespace-pre-wrap">{i.diff
+              .map((d) => (d.op === '…' ? `⋯ ${d.text}` : d.text))
+              .join('\n')}</pre>
+        {:else if expanded(i)}
+          <pre
+            class="bg-surface-page text-small max-h-80 overflow-auto rounded-8 px-2 py-1.5 font-mono"><code
               >{#each i.diff as d, k (k)}<span
                   class="block {d.op === '+'
                     ? 'text-code-added'
@@ -233,11 +305,11 @@
       </li>
     {/each}
   </ul>
-  {#if waiting.length || applied.length > 1}
-    <div class="flex flex-wrap gap-2">
-      {#if waiting.length && set.code}
+  {#if card.button || applied.length > 1}
+    <div class="action-footer">
+      {#if card.button && set.code}
         <Button size="sm" disabled={busy} onclick={() => void act({ apply: set.code })}>
-          Apply {waiting.length === 1 ? 'this change' : `${waiting.length} changes`}
+          {card.button}
         </Button>
         <Button
           variant="quiet"
@@ -245,7 +317,7 @@
           disabled={busy}
           onclick={() => void act({ discard: set.code })}
         >
-          Discard
+          {asks.length ? 'Discard all pending changes' : 'Discard'}
         </Button>
       {/if}
       {#if applied.length > 1}
@@ -268,4 +340,4 @@
       </Button>
     </p>
   {/if}
-</div>
+</ActionCard>

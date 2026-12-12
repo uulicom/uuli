@@ -1,10 +1,12 @@
 <script lang="ts">
+  import ActionCard from '#lib/chats/ActionCard.svelte';
   import { suggestedPreference } from '#lib/settings/preferences.ts';
   import { dateWords, isDay } from '@uuli/contract';
   import { platform } from '#lib/platform.svelte.ts';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
+  import type { RevealClip } from '#lib/reveal/voice.ts';
   import { slide } from 'svelte/transition';
   import { askBeforeDelete, mayDelete, saysKept, type DeleteAsk } from '#lib/chats/delete.ts';
   import {
@@ -66,7 +68,7 @@
   import Icon from '#lib/ui/Icon.svelte';
   import LinkLine from '#lib/ui/LinkLine.svelte';
   import StillRightChip from '#lib/truth/StillRightChip.svelte';
-  import { askingQuestion, shortLabel } from '#lib/truth/asking.ts';
+  import { askingQuestion } from '#lib/truth/asking.ts';
   import { land, ms, settle } from '#lib/ui/motion.ts';
   import { plainText, renderMarkdown } from '#lib/ui/markdown.ts';
   import { toast, toasts } from '#lib/ui/toast.svelte.ts';
@@ -125,16 +127,18 @@
   let scroller = $state<HTMLElement | undefined>();
   let box = $state<HTMLTextAreaElement | undefined>();
   let form = $state<HTMLFormElement | undefined>();
-  /** Say answers out loud is hidden until its problems are fixed; the mic stays. */
-  const SPEAKER_SHOWN = false;
+  let voicePrompt = $state(false);
+  let transcript = $state('');
+  let transcribing = $state(false);
+  let recordingId = 0;
   let speakAloud = $state(false);
   let listening = $state(false);
   let confirming = $state(false);
   /** What the first click on Delete read of what this chat taught that Uuli holds. */
   let ask = $state<DeleteAsk | null>(null);
-  let confirmTimer: ReturnType<typeof setTimeout> | undefined;
+
   let listener: Listener | null = null;
-  let spoken = new Set<string>();
+
   /** The answer whose Copy was just pressed: its button says so for a moment. */
   let copied = $state('');
   let kept = $state('');
@@ -226,16 +230,14 @@
   });
 
   /** The newest answer when last looked, and in which chat: a new one there has landed. */
-  let lastAnswer = { chat: '', id: '' };
-  /** The answer that landed while you watched: it is the one spoken aloud. */
-  let fresh = $state('');
-  $effect(() => {
-    const newest = lines.findLast((l) => l.role === 'uuli')?.id ?? '';
-    if (lastAnswer.chat === id && newest && newest !== lastAnswer.id) {
-      fresh = newest;
-    }
-    lastAnswer = { chat: id, id: newest };
-  });
+  // Snapshot the current answer when reading is enabled. Only later replies may play.
+  const newest = $derived(lines.findLast((l) => l.role === 'uuli'));
+  let readThrough = '';
+  function toggleReading() {
+    readThrough = newest?.id ?? '';
+    speakAloud = !speakAloud;
+    voicePrompt = false;
+  }
 
   // While Uuli answers, hear its steps.
   $effect(() => {
@@ -280,7 +282,21 @@
   // The box is ready the moment a chat opens.
   $effect(() => {
     void id;
+    voicePrompt = false;
+    speakAloud = false;
+    transcript = '';
+    transcribing = false;
+    listening = false;
     cancelConfirm();
+    return () => {
+      recordingId++;
+      listener?.cancel();
+      listener = null;
+    };
+  });
+
+  $effect(() => {
+    void id;
     void tick().then(() => box?.focus());
   });
 
@@ -311,21 +327,42 @@
     box.style.blockSize = `${Math.min(box.scrollHeight, 152)}px`;
   });
 
-  // Speak a new answer when asked to.
+  const replyId = $derived(newest?.id);
   $effect(() => {
-    const last = lines.findLast((l) => l.role === 'uuli');
-    if (!speakAloud || !last || last.id !== fresh || spoken.has(last.id)) return;
-    spoken.add(last.id);
+    if (!speakAloud || !replyId || replyId === readThrough) return;
+    readThrough = replyId;
+    const line = untrack(() => newest);
+    if (!line || line.failed || !line.text.trim()) return;
+    let stopped = false;
+    let clip: RevealClip | null = null;
     void (async () => {
-      // Spoken without its marks: no "hash hash" before a heading.
-      const clip = await elevenVoice().prepare({
-        id: last.id,
-        kind: 'open',
-        text: plainText(last.text)
-      });
-      if (!clip) return;
-      await clip.play();
+      const words = plainText(line.text);
+      // The speech endpoint accepts 1,200 characters at a time.
+      for (let start = 0; start < words.length && !stopped;) {
+        let end = Math.min(start + 1200, words.length);
+        if (end < words.length) {
+          const space = words.lastIndexOf(' ', end);
+          if (space > start + 600) end = space;
+          else if (/[\uD800-\uDBFF]/.test(words[end - 1])) end--;
+        }
+        clip = await elevenVoice().prepare({
+          id: line.id,
+          kind: 'open',
+          text: words.slice(start, end)
+        });
+        if (stopped) return;
+        if (!clip) {
+          toast('Uuli couldn’t read this answer aloud.');
+          return;
+        }
+        await clip.play();
+        start = end;
+      }
     })();
+    return () => {
+      stopped = true;
+      clip?.stop();
+    };
   });
 
   /** Sends what is typed. While Uuli answers it waits its turn, unless `now`. */
@@ -346,24 +383,45 @@
   }
 
   async function holdStart() {
-    if (listening) return;
-    listener = new Listener();
+    if (listener || transcribing || transcript) return;
+    const mic = new Listener();
+    listener = mic;
     try {
-      await listener.start();
+      await mic.start();
+      if (listener !== mic) {
+        mic.cancel();
+        return;
+      }
       listening = true;
     } catch {
-      listener = null;
+      mic.cancel();
+      if (listener === mic) {
+        listener = null;
+        toast('Uuli couldn’t start the microphone.');
+      }
     }
   }
 
   async function holdEnd() {
-    if (!listening || !listener) return;
-    listening = false;
-    const stopping = listener;
+    const mic = listener;
     listener = null;
-    // A refused transcription has no line of its own in the chat, so it says so in a toast.
-    const heard = await runSave(() => stopping.stop(), toast);
-    if (heard?.value) void send(id, heard.value);
+    if (!mic || !listening) return;
+    listening = false;
+    transcribing = true;
+    const current = ++recordingId;
+    try {
+      const heard = await runSave(() => mic.stop(), toast);
+      if (current === recordingId) transcript = heard?.value?.trim() ?? '';
+    } finally {
+      mic.cancel();
+      if (current === recordingId) transcribing = false;
+    }
+  }
+
+  function useTranscript() {
+    text = [text, transcript.trim()].filter(Boolean).join(' ');
+    transcript = '';
+    box?.focus();
   }
 
   /** Holding Space or Enter on the mic is the same as holding the pointer down. */
@@ -382,12 +440,11 @@
   function cancelConfirm() {
     confirming = false;
     ask = null;
-    clearTimeout(confirmTimer);
   }
 
   /**
    * The first click asks what the chat taught that Uuli holds; the second deletes once that
-   * read has answered. Four seconds, or a click elsewhere, takes it back.
+   * read has answered. Cancel or a click elsewhere takes it back.
    */
   function askRemove() {
     if (confirming) {
@@ -398,7 +455,7 @@
       return;
     }
     confirming = true;
-    confirmTimer = setTimeout(cancelConfirm, 4000);
+
     const chat = id;
     ask = { chat, answer: 'asking' };
     void askBeforeDelete(chat).then((a) => {
@@ -491,6 +548,12 @@
 </script>
 
 <svelte:window
+  onkeydown={(e) => {
+    if (e.key === 'Escape') {
+      cancelConfirm();
+      voicePrompt = false;
+    }
+  }}
   onpointerdown={(e) => {
     if (confirming && !(e.target as Element | null)?.closest?.('[data-confirm-delete]'))
       cancelConfirm();
@@ -550,11 +613,13 @@
       <!-- A change a list tool made to Your list, said as it stands, with the user's own words it
         rests on and its Undo. -->
       <p
-        class="text-caption bg-surface-card border-border-subtle ms-auto flex w-fit max-w-[92%] flex-wrap items-center gap-1.5 rounded-10 border px-2.5 py-1 {l.reaction
+        class="text-small bg-surface-card border-border-control ms-auto flex w-fit max-w-[92%] flex-wrap items-center gap-2 rounded-12 border px-3 py-2 {l.reaction
           ? 'mt-2'
           : ''}"
       >
-        <span class="text-accent-label flex"><Icon name="check" size={12} stroke={2.2} /></span>
+        <span class="text-status-success-label flex">
+          <Icon name="check" size={16} stroke={2.2} />
+        </span>
         <span class="text-content-muted">{n.where ?? 'Your list'}</span>
         <span aria-hidden="true" class="text-content-muted">·</span>
         <span class="text-content-primary">{n.text}</span>
@@ -573,7 +638,7 @@
       </p>
     {:else}
       <p
-        class="text-content-muted text-caption flex items-center justify-end gap-1.5 {l.reaction
+        class="text-content-secondary text-small bg-surface-card border-border-subtle ms-auto flex w-fit flex-wrap items-center gap-2 rounded-12 border px-3 py-2 {l.reaction
           ? 'mt-2'
           : ''}"
       >
@@ -616,23 +681,22 @@
       {@const said = askingQuestion(asking.options.map((o) => o.ref))}
       <!-- The note corrects something but named no line, so it asks which, never guessing by
            words: a question that says what picking does, then the few things near its words. -->
-      <div
-        class="text-caption flex flex-col items-end gap-1.5"
-        role="group"
-        aria-label={said.question}
+      <ActionCard
+        icon="list"
+        label="Choose a match"
+        title={said.question}
+        meta={said.does}
+        class="ms-auto text-small"
       >
-        <p class="text-content-secondary text-end">
-          {said.question} <span class="text-content-muted">{said.does}</span>
-        </p>
-        <div class="flex flex-wrap items-center justify-end gap-1.5">
+        <div class="flex flex-col items-stretch gap-2">
           {#each asking.options as o (o.ref)}
             <button
               type="button"
-              class="border-border-control text-content-primary hover:bg-surface-card-hover pressable rounded-8 border px-2 py-0.5"
+              class="border-border-control text-content-primary hover:bg-surface-card-hover pressable rounded-8 border px-3 py-2 text-start"
               title={o.label}
               onclick={() => void answerAsking(id, l, asking.claim, o.ref)}
             >
-              {shortLabel(o.label)}
+              {o.label}
             </button>
           {/each}
           <button
@@ -643,7 +707,7 @@
             Neither, keep it as I said it
           </button>
         </div>
-      </div>
+      </ActionCard>
     {:else if n.picked}
       <!-- What the pick did, so the answer is seen; the note's Undo above takes it back too. -->
       <p class="text-content-muted text-caption text-end" role="status">{n.picked}</p>
@@ -732,8 +796,8 @@
     <button
       type="button"
       class="slap-in pressable bg-surface-card border-border-subtle hover:bg-surface-card-hover text-body absolute -start-4 -bottom-4 grid h-7 min-w-7 place-items-center rounded-full border px-1.5 leading-none shadow-sm"
-      aria-label="Uuli reacted {l.reaction}, {MEANING[l.reaction] ?? ''}. Take it back"
-      title="Uuli: {MEANING[l.reaction] ?? l.reaction}. Click to take it back."
+      aria-label="Uuli reacted {l.reaction}, {MEANING[l.reaction] ?? ''}. Remove reaction"
+      title="Uuli: {MEANING[l.reaction] ?? l.reaction}. Click to remove reaction."
       onclick={() => void takeBackReaction(id, l)}
     >
       {l.reaction}
@@ -768,45 +832,74 @@
       {/if}
     </div>
     <div class="flex shrink-0 items-center gap-1">
-      {#if SPEAKER_SHOWN}
-        <button
-          type="button"
-          class="{ICON_BTN} {speakAloud
-            ? 'bg-accent-surface text-accent-label'
-            : 'text-content-muted hover:text-content-primary hover:bg-surface-card-hover'}"
-          aria-pressed={speakAloud}
-          aria-label="Say answers out loud"
-          title="Say answers out loud"
-          onclick={() => (speakAloud = !speakAloud)}
-        >
-          <Icon name={speakAloud ? 'speaker' : 'speaker-off'} size={17} />
-        </button>
-      {/if}
-      {#if confirming}
-        <button
-          type="button"
-          data-confirm-delete
-          aria-busy={ask?.answer === 'asking'}
-          class="bg-status-danger-surface text-status-danger-label pressable pop-in text-small flex h-8 shrink-0 items-center gap-1.5 rounded-8 px-2.5 font-semibold"
-          onclick={askRemove}
-        >
-          <Icon name="trash" size={15} />
-          Delete chat?
-        </button>
-      {:else}
-        <button
-          type="button"
-          data-confirm-delete
-          class="{ICON_BTN} text-content-muted hover:text-status-danger-label hover:bg-status-danger-surface"
-          aria-label="Delete chat"
-          title="Delete chat"
-          onclick={askRemove}
-        >
-          <Icon name="trash" size={17} />
-        </button>
-      {/if}
+      <button
+        type="button"
+        class="{ICON_BTN} {speakAloud
+          ? 'bg-accent-surface text-accent-label'
+          : 'text-content-muted hover:text-content-primary hover:bg-surface-card-hover'}"
+        aria-pressed={speakAloud}
+        aria-label="Say answers out loud"
+        title={speakAloud ? 'Stop reading aloud' : 'Read new replies aloud'}
+        onclick={() => {
+          if (speakAloud) toggleReading();
+          else voicePrompt = !voicePrompt;
+        }}
+      >
+        <Icon name={speakAloud ? 'speaker' : 'speaker-off'} size={17} />
+      </button>
+      <button
+        type="button"
+        data-confirm-delete
+        class="{ICON_BTN} text-content-muted hover:text-status-danger-label hover:bg-status-danger-surface"
+        aria-label="Delete chat"
+        title="Delete chat"
+        onclick={askRemove}
+      >
+        <Icon name="trash" size={17} />
+      </button>
     </div>
   </header>
+  {#if confirming}
+    <div data-confirm-delete class="mx-auto my-2 w-full max-w-[44rem] px-4">
+      <ActionCard
+        icon="trash"
+        tone="danger"
+        label="Delete chat"
+        title={`Delete “${chats.titles[id] || chat?.title || 'this chat'}”?`}
+        meta={ask?.answer === 'asking'
+          ? 'Checking saved notes…'
+          : saysKept(ask, id)
+            ? 'The conversation will be deleted. What Uuli learned stays in What matters.'
+            : 'This removes the conversation. You can’t undo this.'}
+      >
+        <div class="action-footer">
+          <Button disabled={!mayDelete(ask, id)} onclick={askRemove}>Delete chat</Button><Button
+            variant="quiet"
+            onclick={cancelConfirm}
+          >
+            Cancel
+          </Button>
+        </div>
+      </ActionCard>
+    </div>
+  {:else if voicePrompt}
+    <ActionCard
+      class="mx-auto my-2 w-full max-w-[44rem]"
+      icon="speaker"
+      label="This conversation"
+      title="Read new replies aloud?"
+      meta="Uuli uses the voice in Settings. If you chose ElevenLabs, it receives the words to speak."
+    >
+      <div class="action-footer">
+        <Button onclick={toggleReading}>Turn on reading</Button><Button
+          variant="quiet"
+          onclick={() => (voicePrompt = false)}
+        >
+          Not now
+        </Button>
+      </div>
+    </ActionCard>
+  {/if}
 
   <div bind:this={scroller} class="min-h-0 flex-1 overflow-y-auto px-6 py-6 md:px-9">
     <div class="@container mx-auto flex min-h-full max-w-[44rem] flex-col gap-5">
@@ -829,8 +922,12 @@
               </div>
               {@render notedLines(l)}
               {#if offer?.chat === id && !l.failed && l.text === offer.words && !l.noted?.length && lines.findLast((x) => x.role === 'you') === l && kept !== 'note:' + l.id}
-                <div class="card text-small mt-1 grid gap-2 p-3">
-                  <div class="font-semibold">Remember this preference?</div>
+                <ActionCard
+                  icon="memory"
+                  label="Suggested memory"
+                  title="Remember this preference?"
+                  class="text-small mt-1"
+                >
                   {#if editingNote}
                     <input
                       class="field w-full px-2 py-1"
@@ -838,13 +935,13 @@
                       maxlength={200}
                       bind:value={edit}
                     />
-                  {:else}<p class="text-content-secondary">{edit}</p>{/if}
+                  {:else}<p class="action-detail text-content-secondary">{edit}</p>{/if}
                   <p class="text-content-muted">
                     Saved notes can inform answers to connected AI apps.
                   </p>
-                  <div class="flex gap-4">
+                  <div class="action-footer">
                     <button
-                      class="text-accent-label"
+                      class="action-primary pressable"
                       disabled={noteBusy || !edit.trim()}
                       onclick={() => keepPreference(l)}
                     >
@@ -858,13 +955,13 @@
                       </button>{/if}
                     <button disabled={noteBusy} onclick={() => (offer = null)}>Skip</button>
                   </div>
-                </div>
+                </ActionCard>
               {/if}
-              <!-- Copy and Remember this on your own line too, quiet until hovered. Under a reaction
+              <!-- Copy and Remember this on your own line too. Under a reaction
                  the row starts below the badge, which hangs past a short bubble; a Noted line
                  already clears it. -->
               <div
-                class="ease-out-soft hide-until-hover relative -me-2 flex items-center gap-0.5 transition-opacity duration-(--motion-fast) group-focus-within:opacity-100 group-hover:opacity-100 {l.reaction &&
+                class="ease-out-soft relative -me-2 flex flex-wrap justify-end items-center gap-0.5 transition-opacity duration-(--motion-fast) group-focus-within:opacity-100 group-hover:opacity-100 {l.reaction &&
                 !l.noted?.length
                   ? 'mt-3'
                   : ''}"
@@ -881,7 +978,7 @@
             {@const held = heldLink(l.held)}
             {@const actions = lineActions(l)}
             <article
-              class="group flex flex-col gap-2"
+              class="group flex min-w-0 flex-col gap-3"
               aria-label="Uuli's answer"
               in:land={{ duration: landFor(l) }}
             >
@@ -909,15 +1006,16 @@
                 {/if}
                 {#if l.failed && l.id === lines.at(-1)?.id && !thinking}
                   <!-- The turn went wrong: the same lines answered again, nothing kept twice. -->
-                  <div class="-ms-2">
-                    <button
-                      type="button"
-                      class={QUIET_ACTION}
-                      onclick={() => void tryAgain(id, l.id)}
-                    >
-                      <Icon name="refresh" size={14} /> Try again
-                    </button>
-                  </div>
+                  <ActionCard
+                    icon="refresh"
+                    label="Interrupted"
+                    title="Uuli couldn’t finish this answer"
+                    tone="neutral"
+                  >
+                    <div class="action-footer">
+                      <Button onclick={() => void tryAgain(id, l.id)}>Try again</Button>
+                    </div>
+                  </ActionCard>
                 {/if}
               {/if}
               {#if l.trail?.steps.length}
@@ -938,13 +1036,16 @@
                     >
                       <Icon name="chevron-right" size={12} stroke={2} />
                     </span>
-                    {l.trail.summary} · {took(l.trail.ms)}
+                    <span class="text-start">
+                      Activity · {took(l.trail.ms)} · {l.trail.steps.length}
+                      {l.trail.steps.length === 1 ? 'step' : 'steps'}
+                    </span>
                   </button>
                   {#if trailOpen[l.id]}
                     {@const rows = activityRows(l.trail.steps)}
                     {@const end = rows.length - (earlierSteps[l.id] ?? 0)}
                     <ol
-                      class="text-content-secondary text-caption ms-1 mt-1.5 flex flex-col gap-1 ps-4"
+                      class="text-content-secondary text-small bg-surface-card border-border-subtle rounded-12 border mt-2 flex flex-col gap-2 p-3"
                       transition:slide={{ duration: ms(200) }}
                     >
                       {#each rows.slice(Math.max(0, end - ACTIVITY_PAGE), end) as s (s.key)}
@@ -1022,7 +1123,7 @@
                  The row stays in view while its field is open or once it says the answer was corrected. -->
               {#if actions.length}
                 <div
-                  class="ease-out-soft -ms-2 flex items-center gap-0.5 transition-opacity duration-(--motion-fast) group-focus-within:opacity-100 group-hover:opacity-100 {wrong ===
+                  class="ease-out-soft -ms-2 flex flex-wrap items-center gap-0.5 transition-opacity duration-(--motion-fast) group-focus-within:opacity-100 group-hover:opacity-100 {wrong ===
                     l.id || corrected.includes(l.id)
                     ? 'opacity-100'
                     : 'hide-until-hover'}"
@@ -1059,28 +1160,34 @@
                 </div>
               {/if}
               {#if wrong === l.id}
-                <form
-                  class="flex gap-2"
-                  onsubmit={(e) => {
-                    e.preventDefault();
-                    void sayWrong(l.id);
-                  }}
+                <ActionCard
+                  icon="pencil"
+                  label="Correct an answer"
+                  title="What should Uuli remember instead?"
                 >
-                  <!-- svelte-ignore a11y_autofocus -- the field opens because the user asked to type into it -->
-                  <input
-                    bind:value={truth}
-                    autofocus
-                    disabled={saving}
-                    placeholder="What's true?"
-                    aria-label="What's true?"
-                    onkeydown={(e) => e.key === 'Escape' && (wrong = '')}
-                    class="field text-body h-7 min-w-0 flex-1 px-3"
-                  />
-                  <Button size="sm" type="submit" busy={saving} disabled={!truth.trim()}>
-                    Save
-                  </Button>
-                  <Button variant="quiet" size="sm" onclick={() => (wrong = '')}>Cancel</Button>
-                </form>
+                  <form
+                    class="action-footer"
+                    onsubmit={(e) => {
+                      e.preventDefault();
+                      void sayWrong(l.id);
+                    }}
+                  >
+                    <!-- svelte-ignore a11y_autofocus -- the field opens because the user asked to type into it -->
+                    <input
+                      bind:value={truth}
+                      autofocus
+                      disabled={saving}
+                      placeholder="What's true?"
+                      aria-label="What's true?"
+                      onkeydown={(e) => e.key === 'Escape' && (wrong = '')}
+                      class="field text-body h-9 w-full min-w-0 px-3"
+                    />
+                    <Button size="sm" type="submit" busy={saving} disabled={!truth.trim()}>
+                      Save correction
+                    </Button>
+                    <Button variant="quiet" size="sm" onclick={() => (wrong = '')}>Cancel</Button>
+                  </form>
+                </ActionCard>
               {/if}
             </article>
           {/if}
@@ -1123,7 +1230,9 @@
           <!-- What Uuli is really doing: each step as it happens, then the answer as the AI writes
                it. Screen readers hear the step under way, not every word. -->
           <div class:tucked class="flex flex-col gap-3" in:land={{ duration: 200 }}>
-            <ol class="text-content-secondary text-small flex flex-col gap-1">
+            <ol
+              class="text-content-secondary text-small flex flex-col gap-1.5 border-s-2 border-accent-line ps-3"
+            >
               {#each liveRows as s (s.key)}
                 {@render stepRow(s, true)}
               {/each}
@@ -1168,8 +1277,8 @@
             </p>
             {@render reaction(l)}
           </div>
-          <p class="text-content-muted text-caption flex items-center gap-1.5">
-            Sends after this answer
+          <p class="text-content-secondary text-small flex flex-wrap items-center gap-2">
+            <Icon name="clock" size={14} />Queued until this answer finishes
             <span aria-hidden="true">·</span>
             <button
               type="button"
@@ -1186,7 +1295,29 @@
     </div>
   </div>
 
-  <div class="px-6 pt-1 pb-3 md:px-9">
+  <div class="max-h-[50vh] overflow-y-auto px-6 pt-1 pb-3 md:px-9">
+    {#if transcribing}
+      <p class="text-small text-content-secondary mx-auto max-w-[44rem]" role="status">
+        Transcribing on this Mac…
+      </p>
+    {:else if transcript}
+      <ActionCard
+        class="mx-auto mb-2 max-w-[44rem]"
+        icon="mic"
+        label="Microphone off"
+        title="Review the transcript"
+      >
+        <p class="action-detail copyable max-h-32 overflow-auto">{transcript}</p>
+        <div class="action-footer">
+          <Button onclick={useTranscript}>Use transcript</Button><Button
+            variant="quiet"
+            onclick={() => (transcript = '')}
+          >
+            Cancel
+          </Button>
+        </div>
+      </ActionCard>
+    {/if}
     <LiveReadsAsk />
     <LiveWritesAsk />
     <!-- Reads the work again whenever an answer starts or lands, so its Apply shows with it. -->
@@ -1224,12 +1355,14 @@
         class="pressable flex size-9 shrink-0 items-center justify-center rounded-10 {listening
           ? 'bg-accent-surface text-accent-label shadow-[0_0_0_4px_var(--color-accent-surface)]'
           : 'text-content-muted hover:text-content-primary hover:bg-surface-card-hover'}"
-        aria-label={listening ? 'Listening. Let go to send.' : 'Hold to talk'}
-        title="Hold to talk"
+        aria-label={listening ? 'Listening. Let go to review.' : 'Hold to talk'}
+        title="Hold to talk, release to review"
+        disabled={transcribing || !!transcript}
         aria-pressed={listening}
         onpointerdown={holdStart}
         onpointerup={holdEnd}
         onpointerleave={holdEnd}
+        onpointercancel={holdEnd}
         onkeydown={(e) => micKey(e, true)}
         onkeyup={(e) => micKey(e, false)}
         onblur={holdEnd}

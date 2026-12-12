@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ActionCard from '#lib/chats/ActionCard.svelte';
   import Button from '#lib/ui/Button.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { CORRECTION_NOT_SAVED } from '#lib/api.ts';
@@ -120,18 +121,13 @@
     {/if}
   </p>
 {:else}
-  <div
-    class="border-border-subtle flex flex-col gap-1.5 rounded-12 border px-3 py-2 {className}"
-    role="group"
-    aria-label="Still right after what you said?"
+  <ActionCard
+    icon="refresh"
+    label={onList ? 'Your list' : 'Memory'}
+    title="Is this still right?"
+    meta={doubt ? 'This may conflict with what you just said.' : undefined}
+    class={className}
   >
-    <span class="text-caption text-content-muted text-start">
-      {onList
-        ? 'Still right after what you said? Your list still has this:'
-        : doubt
-          ? 'Still right? Uuli has this, which says otherwise:'
-          : 'Still right after what you said? Uuli also thinks this:'}
-    </span>
     {#if parts}
       <fieldset class="flex flex-col gap-1.5">
         <legend class="text-small text-content-secondary mb-1">
@@ -168,5 +164,5 @@
         </Button>
       </div>
     {/if}
-  </div>
+  </ActionCard>
 {/if}

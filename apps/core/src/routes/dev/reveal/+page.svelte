@@ -1,9 +1,8 @@
 <script lang="ts">
-  import { fixtureAnswer } from '#lib/buckets/fixture.ts';
+  import { goto } from '$app/navigation';
   import { fixtureFace, fixturePeople } from '#lib/people/fixture.ts';
   import type { RevealPeople } from '#lib/people/types.ts';
   import { peopleLine } from '#lib/people/words.ts';
-  import { revealBuckets } from '#lib/reveal/buckets.ts';
   import { readChapters, stageScript } from '#lib/reveal/chapters.ts';
   import { FIXTURE_REVEAL, FIXTURE_REVEAL_CLASSIC } from '#lib/reveal/fixture.ts';
   import RevealPlayer from '#lib/reveal/RevealPlayer.svelte';
@@ -15,13 +14,10 @@
    *
    *   /dev/reveal               the gate, then the whole reveal
    *   /dev/reveal?beat=3        straight to the third beat, silently
-   *   /dev/reveal?beat=summary  straight to the summary (the chapter overview)
    *   /dev/reveal?explore=2     inside the second chapter (`2.3`: at its third observation)
    *   /dev/reveal?fixture=classic  an older reveal, with no chapters
    *   /dev/reveal?people=fixture   with a made-up person's people (`people=24`: a crowd)
    *   /dev/reveal?people=fixture&beat=people  straight to the people scene
-   *   /dev/reveal?buckets=fixture&beat=summary  the summary with a made-up person's buckets
-   *                             (`buckets=naming`: while their AI names them)
    *   /dev/reveal?voice=none    as it is with no voice at all (one way in)
    *   /dev/reveal?chrome=0      without this page's own strip, for screenshots
    *
@@ -37,11 +33,6 @@
   const people: RevealPeople | undefined = peopleParam
     ? { people: fixturePeople(Number(peopleParam) || undefined, true).people, face: fixtureFace }
     : undefined;
-  // Your buckets on the summary, from the invented buckets. Never anyone's real life.
-  const bucketsParam = query.get('buckets');
-  const buckets = bucketsParam
-    ? revealBuckets(fixtureAnswer(bucketsParam === 'naming' ? 'naming' : null))
-    : undefined;
   const script = stageScript(reveal, people ? peopleLine(people.people.length) : undefined);
   const keep = (classic ? 'fixture=classic&' : '') + (peopleParam ? `people=${peopleParam}&` : '');
   const beatParam = query.get('beat');
@@ -49,7 +40,7 @@
   const start =
     exploreChapter >= 1
       ? { chapter: exploreChapter - 1, observation: (exploreObservation || 1) - 1 }
-      : beatParam === 'summary' || beatParam === 'people'
+      : beatParam === 'people'
         ? beatParam
         : beatParam && Number(beatParam) >= 1
           ? Number(beatParam) - 1
@@ -69,11 +60,7 @@
     {voice}
     {start}
     {people}
-    onpeople={() => note('onpeople')}
-    {buckets}
-    onbuckets={() => note('onbuckets')}
-    onexplore={() => note('onexplore')}
-    onconnect={() => note('onconnect')}
+    onfinish={() => void goto('/home', { replaceState: true })}
     onanswer={(text) => note(`onanswer("${text}")`)}
     onhelp={() => note('onhelp')}
   />
@@ -92,7 +79,6 @@
         {i + 1}
       </a>
     {/each}
-    <a href="?{keep}beat=summary" data-sveltekit-reload>Summary</a>
     {#each chapters as chapter, i (chapter.id)}
       <a href="?{keep}explore={i + 1}" title={chapter.title} data-sveltekit-reload>c{i + 1}</a>
     {/each}

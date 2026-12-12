@@ -2,7 +2,7 @@
   /**
    * The calm before: nothing plays, nothing speaks, until the person chooses
    * how they want it. Sound is never the default, because the listener may be
-   * on a call. The short version skips to the summary, for a person with no time now.
+   * on a call. They can skip to Home.
    */
   let {
     name = undefined,
@@ -17,7 +17,7 @@
     /** No voice was given: one way in, and it is silent. */
     hasVoice: boolean;
     onchoose: (sound: boolean) => void;
-    /** Opens the summary straight away. Absent: the gate offers no short version. */
+    /** Skip straight to Home. */
     onshort?: () => void;
   } = $props();
 </script>
@@ -72,7 +72,7 @@
   </div>
   {#if onshort}
     <button type="button" class="short rv-a-rise" style:--d="1650ms" onclick={onshort}>
-      Show me the short version
+      Skip to Home
     </button>
   {/if}
 </div>

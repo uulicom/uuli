@@ -77,7 +77,7 @@
   }
 
   const MORE = $derived(
-    `For example: "fix the typo in my notes" or, in a repo, "make the failing test pass". A change you ask for in your own words is made at once, with Undo, however large; one you did not ask for waits for your Apply, with the reason on its card. A work session in a repo lets Uuli change files as it goes, run the repo's checks and commands in a box with no internet, and commit when you say so. Everything is journaled with Undo, and nothing is ever deleted for good. What a chat changed is under each answer and in What Uuli changed, each with Undo.`
+    `Try asking Uuli to fix a typo in your notes. It can make a change you ask for right away. If the chat includes content from another source, Uuli will ask you to review the change first. In a work session, Uuli can also run local checks and commands without internet access and commit when you say so. You can undo changes under the answer or in What Uuli changed.`
   );
 </script>
 
@@ -86,8 +86,8 @@
     <div class="min-w-0">
       <div class="text-small font-semibold">{writeSwitch}</div>
       <div class="text-content-muted text-caption mt-0.5 max-w-[40rem]">
-        In a chat, Uuli changes files in the folders you add: what you ask for at once, anything
-        else after your Apply. It works in a repo you start a session in. Everything has Undo.
+        Uuli can change files in folders you allow and in a repo during a work session. You can
+        review pending changes in chat and undo completed ones.
       </div>
     </div>
     <Toggle bind:checked label={writeSwitch} onchange={changed} />
@@ -111,9 +111,8 @@
           {#if failed}
             {READ_FAILED}
           {:else}
-            A chat changes files in the folders below: what you ask for in your own words at once,
-            with Undo, and anything else only after your Apply. It works in a repo you start a work
-            session in from the chat.
+            Uuli can make changes you request in the folders below and in a repo during a work
+            session. When a change needs your approval, you can review it in chat first.
             {permissionHelp}
           {/if}
         </div>
