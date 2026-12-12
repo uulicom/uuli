@@ -3,7 +3,7 @@
 Every push to `main` starts **Mac installer draft**. It runs in four steps, each a job of its own (`docs/decisions/2026-12-12_a-release-is-built-and-signed-in-separate-jobs.md`):
 
 1. **build** stages the server and compiles the shell for Apple silicon. It holds no signing secret.
-2. **sign** signs, bundles, notarizes and packages what the build made. The repository’s existing `release` environment requires its reviewer to approve this job in Actions.
+2. **sign** automatically signs, bundles, notarizes and packages the successful build on main.
 3. **verify** opens the finished disk image and runs the checks that run the app’s own code. It holds no secret.
 4. **draft** attaches the DMG and its SHA-256 checksum to a GitHub draft.
 
@@ -20,9 +20,9 @@ The first draft is `v0.0.1`. Every merge refreshes that draft with the latest ma
 
 The build job runs in `models`, so the signing secrets in `release` are out of its reach. Uuli’s default workflow token can write the draft in its own repository but cannot download these private model releases.
 
-The build downloads only the files `packages/models/shipping.json` names and checks each against the size and SHA-256 pinned there. It never downloads the test voice (`docs/decisions/2026-12-12_a-release-fetches-only-the-models-it-names.md`). For a new models release, change the tag, sizes and hashes in that file in a pull request.
+The build downloads only the files `packages/models/shipping.json` names and checks each against the size and SHA-256 pinned there. It checks the approved Pocket TTS voice separately (`docs/decisions/2026-12-12_a-release-fetches-only-the-models-it-names.md`). For a new models release, change the tag, sizes and hashes in that file in a pull request.
 
-`models` has no reviewer, so the build starts on every merge and the reviewer of `release` approves the signing. To approve before the build as well, add a required reviewer to `models`; each run then asks twice.
+Both environments are limited to main. The build and signing jobs run automatically. Publication remains manual.
 
 ## Sign as New Altitude
 

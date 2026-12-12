@@ -207,13 +207,11 @@ Decision: `docs/decisions/2026-11-25_getting-to-know-you.md`.
 
 Decision: `docs/decisions/2026-12-04_uuli-speaks-with-its-own-voice.md`.
 
-- `lib/server/voice.ts`: the `voice` setting picks one of three.
-  - Uuli's own voice (`uuli`): Kyutai's Pocket TTS program with its model and Uuli's voice file, bundled in `@uuli/models` (`uuliVoiceFiles`), run through the platform's `speakWithModel`, one short run per line, a WAV. Its words get `pace` first (`pace.ts`: a comma before a joining word in a long unpunctuated run, a cut at 18 words, a sentence per line), since the model stutters over a long piece with no punctuation. Every WAV it returns, this voice's and the system voice's, starts with 150 ms of silence and a 12 ms fade-in (`wav.ts` `withLeadIn`), so the first word is not lost while the Mac's audio output wakes.
-  - The system voice: the Mac's `say` with premium voices first, or Windows voices through PowerShell; a WAV either way.
-  - ElevenLabs on the user's own key (Keychain or Credential Manager), through the platform's `systemVoices`, `speakToFile`, `readSecret`, `saveSecret`.
-- On Linux there is no system voice or key store; the routes answer 200 with `{ unavailable, reason }`.
-- With no saved choice: Uuli's own voice where it is bundled (`hasUuliVoice`), else ElevenLabs if a key is saved, else the system voice. If Uuli's own voice or ElevenLabs fails, the system voice speaks.
-- The Mac's voices spell "Uuli" out and premium ones read phoneme codes aloud, so `sayable` respells the name in words sent to `say` and to Uuli's own voice (`nameAs`, default "Oolee"). Captions keep "Uuli". The greeting cache key includes it and, for Uuli's own voice, the voice file's size and date.
+- Uuli reads aloud with Pocket TTS by default. A saved system voice setting returns to Pocket TTS.
+  - Uuli's own voice (`uuli`): Kyutai's Pocket TTS program with its model and Uuli's voice file, bundled in `@uuli/models` (`uuliVoiceFiles`), run through the platform's `speakWithModel`, one short run per line, a WAV. Its words get `pace` first (`pace.ts`: a comma before a joining word in a long unpunctuated run, a cut at 18 words, a sentence per line), since the model stutters over a long piece with no punctuation. Each WAV starts with 150 ms of silence and a 12 ms fade-in (`wav.ts` `withLeadIn`), so the first word is not lost while the Mac's audio output wakes.
+  - ElevenLabs is optional. The user chooses it explicitly and supplies a key in the system keychain.
+- If ElevenLabs fails, Uuli tries local speech. If local synthesis fails, the text remains visible.
+- Uuli pronounces its name as “Oolee” by default. Captions keep “Uuli”. The greeting cache key includes the pronunciation and local voice version.
 - Routes: `/api/speak`, `/api/greeting` (cached per voice), `/api/voice` (also `uuliVoice`: whether it is bundled here), `/api/voice/eleven`, `/api/voice/preview`.
 - The two ElevenLabs requests (speech, at most 1,200 characters, 30 s; the voice list, 10 s) are in `lib/server/ai/eleven.ts`, each recorded first. A failure gives null and speech falls back to the system voice. The key goes only as a header, never in a row or a log.
 - Tests: `test/uuli-voice.test.ts`.

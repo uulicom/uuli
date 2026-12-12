@@ -57,7 +57,7 @@ test('every scanner kind is a feature, and ids are short kebab-case words', () =
   for (const id of FEATURE_IDS) assert.match(id, /^[a-z]+(-[a-z]+)*$/);
 });
 
-test('every feature works on the Mac, with a label and no reason', () => {
+test('the Mac supports local model speech and disables system speech', () => {
   const caps = capabilities('darwin');
   assert.equal(caps.os, 'darwin');
   assert.equal(caps.machine, 'Mac');
@@ -65,7 +65,8 @@ test('every feature works on the Mac, with a label and no reason', () => {
   for (const id of FEATURE_IDS) {
     const { label } = caps.features[id];
     assert.ok(label.length > 0, id);
-    assert.deepEqual(caps.features[id], { available: true, label });
+    if (id === 'system-voice') assert.equal(caps.features[id].available, false);
+    else assert.deepEqual(caps.features[id], { available: true, label });
   }
 });
 

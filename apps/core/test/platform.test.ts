@@ -81,7 +81,11 @@ describe('what each screen says on each computer', () => {
     assert.equal(reasonOff(win, 'people'), 'Not available on Windows yet');
     assert.equal(reasonOff(win, 'git'), undefined);
     for (const id of FEATURE_IDS)
-      assert.equal(reasonOff(capabilities('darwin'), id), undefined, id);
+      assert.equal(
+        reasonOff(capabilities('darwin'), id),
+        id === 'system-voice' ? 'Not available on macOS yet' : undefined,
+        id
+      );
   });
 
   test('without the table every feature is offered, as before the table existed', () => {

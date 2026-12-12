@@ -1,9 +1,7 @@
 // The models a release ships: reading shipping.json, and fetching exactly the files it names.
 // `npm run fetch-shipping -w @uuli/models` (fetch-release.mjs --shipping) runs it on the release
 // runner. Each file is asked for by name and checked against the size and SHA-256 in shipping.json,
-// a tracked file, so a release never takes a file nobody reviewed. The test voice is a real
-// person's, lent for testing only: its file is never asked for, and a tar that holds anything
-// under a voices/ folder stops the fetch before anything is unpacked. Node built-ins only.
+// a tracked file, so a release never takes a file nobody reviewed. A voice must also match its own pinned checksum. Node built-ins only.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -109,6 +107,17 @@ export async function checkDownloads(dir: string, m: ShippingManifest): Promise<
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024
     });
+    const voice = 'pocket-tts/voices/uuli.safetensors';
+    if (
+      /^uuli-voice-[a-f0-9]{8}\.tar$/.test(asset.name) &&
+      m.speechFiles[voice] &&
+      listing === voice + '\n'
+    ) {
+      const bytes = execFileSync('tar', ['-xOf', file, voice], { maxBuffer: 32 * 1024 * 1024 });
+      if (createHash('sha256').update(bytes).digest('hex') !== m.speechFiles[voice])
+        throw new Error('Unexpected Pocket TTS voice.');
+      continue;
+    }
     const bad = badEntries(listing);
     if (bad.length)
       throw new Error(`${asset.name} holds a voice or a path outside its folder: ${bad[0]}`);
@@ -120,7 +129,7 @@ export type Download = (tag: string, names: string[], into: string) => void | Pr
 
 /**
  * Fetches the shipping models into `assets`, which must be empty or absent, so a release never
- * mixes with a developer's own models (those hold the test voice). Writes RELEASE.json: the tag
+ * mixes with a developer's own models. Writes RELEASE.json: the tag
  * and the files, which the bundle check reads.
  */
 export async function fetchShipping(options: {

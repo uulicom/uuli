@@ -25,10 +25,17 @@
       "bytes": 239333888,
       "sha256": "3c78fc0ecbc9d1173b5fb4ac73c3737c82fc2b1e72d633ac1c181fb088a33ecf",
       "holds": "pocket-tts: Kyutai's program and English model, no voices/"
+    },
+    {
+      "name": "uuli-voice-7ebb3578.tar",
+      "bytes": 18534400,
+      "sha256": "8e0739a4110f60cb478f126a6137d5adc9b5962c8d8b58c196b8f08ae8b6cb62",
+      "holds": "Approved Pocket TTS voice for Uuli"
     }
   ],
   "never": ["voice-testing-only.tar"],
   "speechFiles": {
-    "pocket-tts/model/model.safetensors": "bc96b82436c5ec00d3118ef3b01bc3358423e1766ecae3dca0aeea84789e7d74"
+    "pocket-tts/model/model.safetensors": "bc96b82436c5ec00d3118ef3b01bc3358423e1766ecae3dca0aeea84789e7d74",
+    "pocket-tts/voices/uuli.safetensors": "7ebb357895060011a91dad6b768a26a13dd3a42018bf9e3340bb14c7501a58af"
   }
 }

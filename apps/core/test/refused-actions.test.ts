@@ -158,12 +158,12 @@ test('deleting a chat the core takes asks it to delete that chat', async () => {
 
 test('a voice the core refuses throws, so the old voice comes back', async () => {
   answering(500);
-  await assert.rejects(api.setVoice({ choice: { provider: 'mac', macVoice: 'Ava' } }));
+  await assert.rejects(api.setVoice({ choice: { provider: 'uuli' } }));
 });
 
 test('removing the key when the Keychain keeps it throws, though the core answered', async () => {
   answering(200, { ok: false });
-  await assert.rejects(api.setVoice({ key: '', choice: { provider: 'mac' } }));
+  await assert.rejects(api.setVoice({ key: '', choice: { provider: 'uuli' } }));
 });
 
 test('a key the Keychain refuses throws its own error, so Settings names the Keychain', async () => {
@@ -907,7 +907,7 @@ test('Delete confirms only once the read for this chat answered, and says what s
 test('a preview the core cannot play throws', async () => {
   answering(502);
   await assert.rejects(
-    api.previewVoice({ provider: 'mac', macVoice: 'Ava (Premium)' }),
+    api.previewVoice({ provider: 'uuli' }),
     (e) => e instanceof Refused && e.status === 502
   );
 });

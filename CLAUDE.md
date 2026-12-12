@@ -81,7 +81,7 @@ docs/         decisions/ (one file per decision); design-2026-11-20.md, the dash
 ```sh
 npm install
 npm run fetch -w @uuli/models          # once: every model, from the private uulicom/uuli-models releases (gh auth login)
-npm run fetch-shipping -w @uuli/models # a release build's models: the files shipping.json names, hash-checked, never the test voice
+npm run fetch-shipping -w @uuli/models # a release build's models: the files shipping.json names, hash-checked, including the approved voice
 npm run fetch-public -w @uuli/models   # the public models only, from Hugging Face (CI, or making a new models release)
 npm run fetch-voice -w @uuli/models    # the voice engine from Kyutai (making a new models release); needs Kyutai's terms on Hugging Face
 npm run build-postgres -w @uuli/postgres  # once: Postgres and pgvector into packages/postgres/assets (about 3 minutes)

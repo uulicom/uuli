@@ -6,8 +6,7 @@
 //
 // What it refuses:
 // - Any voice, audio or .safetensors file that packages/models/shipping.json does not list under
-//   speechFiles with the same SHA-256. The test voice is a real person's, lent for testing only,
-//   so it can never ship, whatever its name.
+//   speechFiles with the same SHA-256.
 // - Models not fetched by `npm run fetch-shipping -w @uuli/models` from the tag shipping.json names.
 // - Pocket TTS programs for other systems.
 // - Secrets and data: .env files, certificates, keys and keychains (by name, and any file that
@@ -67,6 +66,9 @@ export const NEEDED = [
   `${MODELS}/uuli/heads`,
   `${MODELS}/pocket-tts/${SHIP_TARGET}/pocket-tts`,
   `${MODELS}/pocket-tts/model/model.safetensors`,
+  `${MODELS}/pocket-tts/voices/uuli.safetensors`,
+  `${MODELS}/pocket-tts/model/english.yaml`,
+  `${MODELS}/pocket-tts/model/tokenizer.json`,
   'bin/uuli-calendar',
   'bin/uuli-read-scan',
   'licenses/LICENSE',

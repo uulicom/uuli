@@ -1,25 +1,25 @@
 import { json } from '@sveltejs/kit';
-import { isUnavailable, unavailable } from '@uuli/platform';
+import { isUnavailable } from '@uuli/platform';
 import {
   hasElevenKey,
   hasUuliVoice,
-  macVoices,
   saveElevenKey,
   saveVoice,
   voiceChoice,
   type VoiceChoice
 } from '#lib/server/voice.ts';
 
-/**
- * The voice Uuli speaks with, whether Uuli's own voice is bundled here (`uuliVoice`), whether the
- * user's own ElevenLabs key is in their Keychain, and the Mac's voices. With none of Uuli's own
- * voice, a key or a system voice, also `unavailable` and the reason: the voice is off.
- */
 export async function GET() {
-  const [choice, key, voices] = await Promise.all([voiceChoice(), hasElevenKey(), macVoices()]);
-  const own = hasUuliVoice();
-  const off = key || own ? null : unavailable('system-voice');
-  return json({ choice, uuliVoice: own, hasKey: key, macVoices: voices, ...off });
+  const [choice, hasKey] = await Promise.all([voiceChoice(), hasElevenKey()]);
+  const uuliVoice = hasUuliVoice();
+  return json({
+    choice,
+    uuliVoice,
+    hasKey,
+    ...(!uuliVoice && !hasKey
+      ? { unavailable: true, reason: 'This copy is missing the local voice.' }
+      : {})
+  });
 }
 
 /** { choice?, key? }: a new voice, or the user's ElevenLabs key ('' removes it). */

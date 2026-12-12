@@ -102,7 +102,7 @@ If you press Connect, Claude Code, Codex or Grok Build can ask Uuli about you th
 | A package registry or git host                                   | A work session's downloads                                                                                             | You clicked "Allow downloads" in that session                | Off per session                                    |
 | The MCP servers you added to your own AI (mail, Slack and so on) | Whatever your chat asks your AI to do with them                                                                        | Uuli asks before each tool first runs in a chat              | "Let Uuli use this AI's tools": off                |
 | The person you are replying to, through Messages                 | One message you approved, after a 10 second hold with Undo, and a second look for money, a code, a link or someone new | You press Send                                               | Each send                                          |
-| ElevenLabs                                                       | The words Uuli speaks                                                                                                  | Only on your own ElevenLabs key                              | Off: Uuli speaks with your Mac's voice             |
+| ElevenLabs                                                       | The words Uuli speaks                                                                                                  | Only on your own ElevenLabs key                              | Off. Uuli uses Pocket TTS locally                  |
 
 ### What never leaves
 

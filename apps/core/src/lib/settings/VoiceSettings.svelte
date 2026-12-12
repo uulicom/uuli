@@ -11,20 +11,8 @@
   /** The computer's own words: "this Mac", "this PC". */
   const w = $derived(platform.words);
 
-  /**
-   * Uuli's voice: Uuli's own voice, made on this computer by the bundled model, first and the
-   * default wherever it is bundled; the Mac's own voice, free and on this Mac; or the user's own
-   * ElevenLabs key for a richer one. The key goes to the Keychain and is only ever sent to
-   * ElevenLabs.
-   */
-  interface MacVoice {
-    name: string;
-    lang: string;
-    quality: 'premium' | 'enhanced' | 'standard';
-  }
   interface Choice {
-    provider: 'uuli' | 'mac' | 'elevenlabs';
-    macVoice?: string;
+    provider: 'uuli' | 'elevenlabs';
     elevenVoiceId?: string;
     elevenVoiceName?: string;
     nameAs?: string;
@@ -36,11 +24,10 @@
     description: string;
   }
 
-  let choice = $state<Choice>({ provider: 'mac' });
+  let choice = $state<Choice>({ provider: 'uuli' });
   let hasKey = $state(false);
   /** Uuli's own voice is bundled in this copy. */
   let uuliVoice = $state(false);
-  let macVoices = $state<MacVoice[]>([]);
   let eleven = $state<ElevenVoice[] | null>(null);
   let key = $state('');
   let saving = $state(false);
@@ -54,12 +41,10 @@
       choice: Choice;
       uuliVoice?: boolean;
       hasKey: boolean;
-      macVoices: MacVoice[];
     };
     choice = j.choice;
     uuliVoice = j.uuliVoice === true;
     hasKey = j.hasKey;
-    macVoices = j.macVoices;
     if (hasKey) await loadEleven();
   }
 
@@ -109,10 +94,9 @@
     else await save({ provider: 'elevenlabs' });
   }
 
-  /** The voice is read again either way: the core saves the Mac voice even when the key stays. */
   async function removeKey() {
     const removed = await runSave(
-      () => api.setVoice({ key: '', choice: { provider: 'mac', macVoice: macVoices[0]?.name } }),
+      () => api.setVoice({ key: '', choice: { provider: 'uuli' } }),
       toast
     );
     if (removed) {
@@ -149,17 +133,11 @@
   const MORE_VOICES =
     'Premium voices sound best. Add more in System Settings, Accessibility, Spoken Content, System voice, Manage Voices.';
   const PICKED = 'rounded-14 border border-accent-line bg-accent-surface';
-  /** The system's own voices, and a keychain to keep the key in: each may not exist here yet. */
-  const systemVoice = $derived(platform.can('system-voice'));
   const keychain = $derived(platform.can('secrets'));
 </script>
 
 <div class="grid grid-cols-1 items-start gap-3 md:grid-cols-2" role="radiogroup" aria-label="Voice">
-  <div
-    class="flex flex-col gap-3 p-4 md:col-span-2 {choice.provider === 'uuli' && uuliVoice
-      ? PICKED
-      : 'card'}"
-  >
+  <div class="flex flex-col gap-3 p-4 {choice.provider === 'uuli' && uuliVoice ? PICKED : 'card'}">
     <label
       class="text-body flex h-6 items-center gap-2.5 font-medium {uuliVoice
         ? ''
@@ -180,121 +158,41 @@
         Made on this {w.computer} by a small open model that comes with Uuli. Free, and nothing is sent
         anywhere.
       </p>
-      <div>
-        <Button
-          size="sm"
-          variant="secondary"
-          class="h-8"
-          busy={playing}
-          onclick={() => preview({ provider: 'uuli', nameAs: choice.nameAs })}
-        >
-          {#if !playing}<Icon name="play" size={13} />{/if}
-          Listen
-        </Button>
+      <div class="flex flex-col gap-1.5">
+        <label class="text-content-muted text-caption" for="name-as">
+          How it says "Uuli". Spell it the way it should sound.
+        </label>
+        <div class="flex gap-2">
+          <input
+            id="name-as"
+            value={choice.nameAs ?? 'Oolee'}
+            onchange={(e) =>
+              save({
+                ...choice,
+                provider: 'uuli',
+                nameAs: (e.target as HTMLInputElement).value.trim() || undefined
+              })}
+            class="field copyable text-small h-8 min-w-0 flex-1 px-2.5 disabled:opacity-45"
+          />
+          <Button
+            size="sm"
+            variant="secondary"
+            class="h-8"
+            busy={playing}
+            onclick={() =>
+              preview({
+                provider: 'uuli',
+                nameAs: choice.nameAs
+              })}
+          >
+            {#if !playing}<Icon name="play" size={13} />{/if}
+            Listen
+          </Button>
+        </div>
       </div>
     {:else}
       <p class="text-content-muted text-small">This copy of Uuli was built without its voice.</p>
     {/if}
-  </div>
-
-  <div class="flex flex-col gap-3 p-4 {choice.provider === 'mac' && systemVoice ? PICKED : 'card'}">
-    <div class="flex h-6 items-center gap-1">
-      <label
-        class="text-body flex min-w-0 flex-1 items-center gap-2.5 font-medium {systemVoice
-          ? ''
-          : 'text-content-secondary'}"
-      >
-        <input
-          type="radio"
-          name="voice-provider"
-          class="size-4 shrink-0 accent-(--color-accent)"
-          disabled={!systemVoice}
-          checked={choice.provider === 'mac' && systemVoice}
-          onchange={() =>
-            save({ provider: 'mac', macVoice: choice.macVoice ?? macVoices[0]?.name })}
-        />
-        Your {w.computer}'s voice
-      </label>
-      <button
-        type="button"
-        class="pressable text-content-muted hover:text-content-primary grid size-6 shrink-0 place-items-center rounded-6"
-        aria-label="More about this: {MORE_VOICES}"
-        title={MORE_VOICES}
-      >
-        <Icon name="info" size={14} />
-      </button>
-    </div>
-    <Unavailable feature="system-voice" />
-    <p class="text-content-muted text-small">
-      Free, and made on this {w.computer}. Nothing is sent anywhere.
-    </p>
-    <div class="flex gap-2">
-      <select
-        class="field text-small h-8 min-w-0 flex-1 px-2 disabled:opacity-45"
-        disabled={!systemVoice}
-        value={choice.macVoice ?? macVoices[0]?.name}
-        onchange={(e) => save({ provider: 'mac', macVoice: (e.target as HTMLSelectElement).value })}
-        aria-label="{w.computer} voice"
-      >
-        {#each macVoices as v (v.name)}
-          <option value={v.name}>
-            {v.name}{v.quality === 'standard' ? '' : ''} · {v.lang.replace('_', '-')}
-          </option>
-        {/each}
-      </select>
-      <Button
-        size="sm"
-        variant="secondary"
-        class="h-8"
-        busy={playing}
-        disabled={!systemVoice}
-        onclick={() =>
-          preview({
-            provider: 'mac',
-            macVoice: choice.macVoice ?? macVoices[0]?.name,
-            nameAs: choice.nameAs
-          })}
-      >
-        {#if !playing}<Icon name="play" size={13} />{/if}
-        Listen
-      </Button>
-    </div>
-    <div class="flex flex-col gap-1.5">
-      <label class="text-content-muted text-caption" for="name-as">
-        How it says "Uuli". Spell it the way it should sound.
-      </label>
-      <div class="flex gap-2">
-        <input
-          id="name-as"
-          disabled={!systemVoice}
-          value={choice.nameAs ?? 'Oolee'}
-          onchange={(e) =>
-            save({
-              ...choice,
-              // The name is said the same way by Uuli's own voice, so choosing it keeps that voice.
-              provider: choice.provider === 'uuli' ? 'uuli' : 'mac',
-              nameAs: (e.target as HTMLInputElement).value.trim() || undefined
-            })}
-          class="field copyable text-small h-8 min-w-0 flex-1 px-2.5 disabled:opacity-45"
-        />
-        <Button
-          size="sm"
-          variant="secondary"
-          class="h-8"
-          busy={playing}
-          disabled={!systemVoice}
-          onclick={() =>
-            preview({
-              provider: 'mac',
-              macVoice: choice.macVoice ?? macVoices[0]?.name,
-              nameAs: choice.nameAs
-            })}
-        >
-          {#if !playing}<Icon name="play" size={13} />{/if}
-          Listen
-        </Button>
-      </div>
-    </div>
   </div>
 
   <div class="flex flex-col gap-3 p-4 {choice.provider === 'elevenlabs' ? PICKED : 'card'}">
