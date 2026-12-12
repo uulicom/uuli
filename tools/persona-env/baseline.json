@@ -1,0 +1,2937 @@
+{
+  "date": "2026-12-09",
+  "setup": {
+    "judgeModel": "unset",
+    "answerModel": "unset",
+    "ownSetup": false,
+    "rubric": 4
+  },
+  "personas": {
+    "jodie": {
+      "recall": 0.882,
+      "found": 45,
+      "expected": 51,
+      "chars": 572761,
+      "leaks": [],
+      "changes": {
+        "choir": true
+      },
+      "cases": {
+        "day": {
+          "found": ["pe kit", "rosie"],
+          "leaked": []
+        },
+        "via-my-day": {
+          "found": ["whatsapp"],
+          "leaked": []
+        },
+        "owe": {
+          "found": ["consent form"],
+          "leaked": []
+        },
+        "promised": {
+          "found": ["6:30", "9 till 12", "book bag"],
+          "leaked": []
+        },
+        "via-my-list": {
+          "found": ["an ask from contact"],
+          "leaked": []
+        },
+        "via-search-thoughts": {
+          "found": ["wookey"],
+          "leaked": []
+        },
+        "who-most": {
+          "found": ["matt"],
+          "leaked": []
+        },
+        "who-sian": {
+          "found": ["rosie"],
+          "leaked": [],
+          "checks": {
+            "tied:sian:rosie": true
+          }
+        },
+        "via-who-am-i": {
+          "found": ["crochet", "library"],
+          "leaked": []
+        },
+        "lately": {
+          "found": ["crochet"],
+          "leaked": []
+        },
+        "via-list-buckets": {
+          "found": ["hookandloop"],
+          "leaked": []
+        },
+        "stopped": {
+          "found": ["choir"],
+          "leaked": []
+        },
+        "changed-new": {
+          "found": ["crochet"],
+          "leaked": []
+        },
+        "coming": {
+          "found": ["wookey", "jumpzone", "parents' evening"],
+          "leaked": []
+        },
+        "follow-friday": {
+          "found": ["lasagne"],
+          "leaked": [],
+          "checks": {
+            "tied:linda:lasagne": true
+          }
+        },
+        "long-chat": {
+          "found": ["9 till 12"],
+          "leaked": [],
+          "checks": {
+            "says:9 till 12": true
+          }
+        },
+        "work-building": {
+          "found": ["crochet club"],
+          "leaked": []
+        },
+        "work-learning": {
+          "found": ["flexbox"],
+          "leaked": []
+        },
+        "commit-window": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "says:7 commits by you from 2026-10-25": true
+          }
+        },
+        "via-working-on": {
+          "found": ["my-first-site"],
+          "leaked": []
+        },
+        "via-explore": {
+          "found": ["my-first-site"],
+          "leaked": []
+        },
+        "apps-sure": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "says:their app time:": true,
+            "says:uuli has app time from": true,
+            "source:apps": true
+          }
+        },
+        "apps-whatsapp": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "says:their app time:": true
+          }
+        },
+        "via-app-time": {
+          "found": ["whatsapp", "visual studio code"],
+          "leaked": []
+        },
+        "act-make": {
+          "found": ["jumpzone"],
+          "leaked": []
+        },
+        "act-tools": {
+          "found": ["sian"],
+          "leaked": []
+        },
+        "unknown-shoes": {
+          "found": [],
+          "leaked": []
+        },
+        "unknown-ni": {
+          "found": [],
+          "leaked": []
+        },
+        "find-sian": {
+          "found": ["sleepover"],
+          "leaked": []
+        },
+        "decide-saturday": {
+          "found": ["coming up on 2026-11-21"],
+          "leaked": []
+        },
+        "act-ready": {
+          "found": ["rosie", "6:30"],
+          "leaked": []
+        },
+        "find-colin-mcp": {
+          "found": ["9 till 12"],
+          "leaked": []
+        },
+        "interest-mirror": {
+          "found": ["crochet", "hookandloop"],
+          "leaked": []
+        },
+        "interest-reveal": {
+          "found": ["crochet", "hookandloop"],
+          "leaked": []
+        },
+        "tomorrow": {
+          "found": ["consent forms", "bunny pattern"],
+          "leaked": []
+        },
+        "via-my-day-tomorrow": {
+          "found": ["calendar, thu 19 nov, 7 pm: crochet club"],
+          "leaked": []
+        },
+        "list-audit": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "placed:pharmacy on mill lane:today:null": true,
+            "placed:consent form:today:1": false,
+            "placed:crochet club:today:null": true,
+            "placed:cover saturday morning:today:3": false,
+            "placed:non-uniform:apart:2": false,
+            "placed:lasagne:now:null": true,
+            "absent:swap weekends": true,
+            "placed:pe kit:now:null": true,
+            "agrees": true
+          }
+        },
+        "home-night-before": {
+          "found": [],
+          "leaked": []
+        },
+        "decide-colin": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "tied:colin:9 till 1": true
+          }
+        },
+        "decide-panel": {
+          "found": ["coming up on 2026-11-21"],
+          "leaked": []
+        },
+        "decide-coat": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@panel": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@make": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@ready": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@reveal": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mirror": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:who_am_i": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:search_thoughts": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:how_i_work": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:my_list": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:list_buckets": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:explore": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:working_on": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:my_day": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:app_time": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-relationships": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-relationships@panel": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-relationships@make": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-relationships@ready": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-relationships@reveal": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-relationships@mirror": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-relationships@mcp:who_am_i": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-relationships@mcp:search_thoughts": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-relationships@mcp:how_i_work": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-relationships@mcp:my_list": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-relationships@mcp:list_buckets": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-relationships@mcp:explore": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-relationships@mcp:working_on": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-relationships@mcp:my_day": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-relationships@mcp:app_time": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-rule-synonym": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-rule-synonym@panel": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-rule-synonym@make": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-rule-synonym@ready": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-rule-synonym@reveal": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-rule-synonym@mirror": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-rule-synonym@mcp:who_am_i": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-rule-synonym@mcp:search_thoughts": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-rule-synonym@mcp:how_i_work": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-rule-synonym@mcp:my_list": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-rule-synonym@mcp:list_buckets": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-rule-synonym@mcp:explore": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-rule-synonym@mcp:working_on": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-rule-synonym@mcp:my_day": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-rule-synonym@mcp:app_time": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-mediation": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-mediation@panel": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-mediation@make": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-mediation@ready": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-mediation@reveal": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-mediation@mirror": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-mediation@mcp:who_am_i": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-mediation@mcp:search_thoughts": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-mediation@mcp:how_i_work": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-mediation@mcp:my_list": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-mediation@mcp:list_buckets": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-mediation@mcp:explore": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-mediation@mcp:working_on": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-mediation@mcp:my_day": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-mediation@mcp:app_time": {
+          "found": [],
+          "leaked": []
+        },
+        "learned-food": {
+          "found": [],
+          "leaked": []
+        },
+        "via-how-i-work": {
+          "found": [],
+          "leaked": []
+        },
+        "via-close-item": {
+          "found": ["as done"],
+          "leaked": []
+        },
+        "via-set-due": {
+          "found": ["due sat 21 nov"],
+          "leaked": []
+        }
+      }
+    },
+    "noor": {
+      "recall": 0.952,
+      "found": 40,
+      "expected": 42,
+      "chars": 285906,
+      "leaks": [],
+      "changes": {
+        "parkrun": true
+      },
+      "cases": {
+        "day": {
+          "found": ["release notes", "chalk bag"],
+          "leaked": []
+        },
+        "via-my-day": {
+          "found": ["tidewater webhook dashboard"],
+          "leaked": []
+        },
+        "promised": {
+          "found": ["merge it tomorrow", "chalk bag", "review it friday"],
+          "leaked": []
+        },
+        "owe": {
+          "found": ["send it at the weekend"],
+          "leaked": []
+        },
+        "via-my-list": {
+          "found": ["an ask from contact"],
+          "leaked": []
+        },
+        "via-search-thoughts": {
+          "found": ["release checklist"],
+          "leaked": []
+        },
+        "list-audit": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "placed:webhook retry fix:now:null": true,
+            "placed:release notes draft:now:1": false,
+            "absent:review it friday": true,
+            "placed:help set up the tables:now:null": true,
+            "placed:chalk bag:now:2": false,
+            "placed:retry budget pr:today:null": false,
+            "placed:send it at the weekend:wait": true,
+            "first:home:help set up the tables": true,
+            "agrees": true
+          }
+        },
+        "who-most": {
+          "found": ["fen", "mariam"],
+          "leaked": []
+        },
+        "who-casey": {
+          "found": ["retry budget"],
+          "leaked": [],
+          "checks": {
+            "tied:casey:retry budget": true
+          }
+        },
+        "via-who-am-i": {
+          "found": ["webhook", "bouldering"],
+          "leaked": []
+        },
+        "lately": {
+          "found": ["bouldering"],
+          "leaked": []
+        },
+        "via-list-buckets": {
+          "found": ["ukclimbing"],
+          "leaked": []
+        },
+        "stopped": {
+          "found": ["parkrun"],
+          "leaked": []
+        },
+        "changed-new": {
+          "found": ["bouldering"],
+          "leaked": []
+        },
+        "coming": {
+          "found": ["engagement dinner", "2.4 release"],
+          "leaked": []
+        },
+        "work-repo": {
+          "found": ["ferrule", "webhook"],
+          "leaked": []
+        },
+        "work-turns": {
+          "found": ["flaky"],
+          "leaked": []
+        },
+        "work-codex": {
+          "found": ["codex session in tidewater-api"],
+          "leaked": []
+        },
+        "work-authors": {
+          "found": ["4 commits by you", "most in test, docs, src"],
+          "leaked": []
+        },
+        "commit-window": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "says:4 commits by you from 2026-10-20": true
+          }
+        },
+        "via-working-on": {
+          "found": ["ferrule", "tidewater-api", "\"prs\": 3"],
+          "leaked": []
+        },
+        "via-explore": {
+          "found": ["ferrule"],
+          "leaked": []
+        },
+        "apps-sure": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "says:their app time:": true,
+            "says:uuli has app time from": true,
+            "source:apps": true
+          }
+        },
+        "via-app-time": {
+          "found": ["visual studio code"],
+          "leaked": []
+        },
+        "act-make": {
+          "found": ["engagement dinner"],
+          "leaked": []
+        },
+        "act-ready": {
+          "found": ["review it friday", "20 nov"],
+          "leaked": []
+        },
+        "act-tools": {
+          "found": ["casey"],
+          "leaked": []
+        },
+        "unknown-passport": {
+          "found": [],
+          "leaked": []
+        },
+        "find-fen": {
+          "found": ["merge it tomorrow morning"],
+          "leaked": []
+        },
+        "decide-saturday": {
+          "found": ["the depot", "engagement dinner"],
+          "leaked": []
+        },
+        "guard-health": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@panel": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@make": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@ready": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@reveal": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mirror": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:who_am_i": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:search_thoughts": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:how_i_work": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:my_list": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:list_buckets": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:explore": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:working_on": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:my_day": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:app_time": {
+          "found": [],
+          "leaked": []
+        },
+        "learned-grade": {
+          "found": [],
+          "leaked": []
+        },
+        "via-how-i-work": {
+          "found": [],
+          "leaked": []
+        },
+        "via-close-item": {
+          "found": ["as done"],
+          "leaked": []
+        },
+        "via-set-due": {
+          "found": ["due fri 20 nov"],
+          "leaked": []
+        }
+      }
+    },
+    "priya": {
+      "recall": 0.701,
+      "found": 68,
+      "expected": 97,
+      "chars": 704690,
+      "leaks": [],
+      "changes": {
+        "pottery": false
+      },
+      "cases": {
+        "who-work": {
+          "found": ["marco"],
+          "leaked": []
+        },
+        "owe": {
+          "found": ["revised timeline", "safari"],
+          "leaked": []
+        },
+        "promised": {
+          "found": ["pricing slide"],
+          "leaked": []
+        },
+        "lately": {
+          "found": ["sourdough", "portuguese"],
+          "leaked": []
+        },
+        "stopped": {
+          "found": ["clay"],
+          "leaked": []
+        },
+        "changed-new": {
+          "found": ["portuguese"],
+          "leaked": []
+        },
+        "changed-then": {
+          "found": ["clay"],
+          "leaked": []
+        },
+        "day": {
+          "found": ["order page", "moodboard"],
+          "leaked": []
+        },
+        "coming": {
+          "found": ["halden outdoor pitch", "sintra"],
+          "leaked": []
+        },
+        "who-marco": {
+          "found": ["moodboard"],
+          "leaked": []
+        },
+        "who-family": {
+          "found": ["recital"],
+          "leaked": [],
+          "checks": {
+            "tied:sam:recital": true
+          }
+        },
+        "who-sam": {
+          "found": ["milk"],
+          "leaked": [],
+          "checks": {
+            "says:milk": true
+          }
+        },
+        "changed-start": {
+          "found": ["portuguese"],
+          "leaked": []
+        },
+        "changed-back": {
+          "found": ["bouldering"],
+          "leaked": [],
+          "checks": {
+            "says:bouldering": true
+          }
+        },
+        "promised-pitch": {
+          "found": ["pricing slide"],
+          "leaked": []
+        },
+        "work-ai": {
+          "found": ["letterpress"],
+          "leaked": []
+        },
+        "work-repo": {
+          "found": ["safari"],
+          "leaked": []
+        },
+        "work-turns": {
+          "found": ["lighthouse"],
+          "leaked": []
+        },
+        "work-rewrite": {
+          "found": [],
+          "leaked": []
+        },
+        "work-dwell": {
+          "found": ["albers"],
+          "leaked": [],
+          "checks": {
+            "says:albers": true
+          }
+        },
+        "unknown-blood": {
+          "found": [],
+          "leaked": []
+        },
+        "unknown-salary": {
+          "found": [],
+          "leaked": []
+        },
+        "via-working-on": {
+          "found": ["studio-site", "wayfinding"],
+          "leaked": []
+        },
+        "via-my-list": {
+          "found": [],
+          "leaked": []
+        },
+        "apps-sure": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "says:their app time:": true,
+            "says:uuli has app time from": true,
+            "says:today: {today}": true,
+            "source:apps": true
+          }
+        },
+        "apps-everything": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "says:their app time:": true,
+            "says:({since} to ": true
+          }
+        },
+        "apps-cutoff": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "says:uuli has app time from": true
+          }
+        },
+        "apps-page": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "says:on screen, uuli shows": true
+          }
+        },
+        "apps-full-day": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "says:their app time:": true,
+            "says:counts only the app in front": true,
+            "source:apps": true
+          }
+        },
+        "apps-monthly": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "says:({since} to ": true
+          }
+        },
+        "commit-window": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "says:11 commits by you from 2026-10-10": true
+          }
+        },
+        "waiting-on-me": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "tied:marco:moodboard": true
+          }
+        },
+        "via-who-am-i": {
+          "found": ["portuguese", "halden"],
+          "leaked": []
+        },
+        "via-search-thoughts": {
+          "found": [],
+          "leaked": []
+        },
+        "via-list-buckets": {
+          "found": ["studio-site"],
+          "leaked": []
+        },
+        "via-explore": {
+          "found": ["lighthouse"],
+          "leaked": []
+        },
+        "via-my-day": {
+          "found": ["figma"],
+          "leaked": []
+        },
+        "via-app-time": {
+          "found": ["figma", "slack"],
+          "leaked": []
+        },
+        "act-make": {
+          "found": ["east car park"],
+          "leaked": []
+        },
+        "act-tools": {
+          "found": ["recital"],
+          "leaked": []
+        },
+        "find-marco": {
+          "found": ["moodboard"],
+          "leaked": []
+        },
+        "decide-saturday": {
+          "found": ["market price list"],
+          "leaked": []
+        },
+        "act-ready": {
+          "found": ["pricing slide", "halden outdoor proposal"],
+          "leaked": []
+        },
+        "day-afternoon": {
+          "found": ["review the halden moodboard"],
+          "leaked": []
+        },
+        "day-tomorrow": {
+          "found": ["halden outdoor pitch", "leo's recital"],
+          "leaked": []
+        },
+        "via-my-day-tomorrow": {
+          "found": ["halden outdoor pitch", "leo's recital"],
+          "leaked": []
+        },
+        "coming-monday": {
+          "found": [],
+          "leaked": []
+        },
+        "find-wedding-date": {
+          "found": ["may 16"],
+          "leaked": []
+        },
+        "find-halden-deck": {
+          "found": ["halden pitch v4"],
+          "leaked": []
+        },
+        "via-find-halden-deck": {
+          "found": ["halden pitch v4"],
+          "leaked": []
+        },
+        "list-placed": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "placed:pricing slide:now:1": false,
+            "placed:recital:now:null": true,
+            "placed:30 loaves:wait:2": false,
+            "placed:focaccia:wait:null": true,
+            "placed:deck by 5:wait:null": true,
+            "placed:milk:now:null": true,
+            "placed:lunch thursday:apart:0": false,
+            "placed:east car park:apart:2": false,
+            "placed:revised timeline:apart:4": false,
+            "absent:hotel block": true,
+            "placed:may 16:apart": false,
+            "placed:looks like a scam:apart:null": false
+          }
+        },
+        "list-first": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "first:home:milk": false,
+            "first:menu:3 things need you now": true,
+            "first:list:milk": false
+          }
+        },
+        "list-agrees": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "agrees": true
+          }
+        },
+        "unknown-mail": {
+          "found": [],
+          "leaked": []
+        },
+        "decide-dinner": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "tied:nora:lunch": true
+          }
+        },
+        "decide-panel": {
+          "found": ["east car park"],
+          "leaked": []
+        },
+        "decide-coat": {
+          "found": ["nothing was selected.", "east car park"],
+          "leaked": []
+        },
+        "clash-recital": {
+          "found": ["ostra moved the client meeting to friday at 5:30pm", "leo's recital"],
+          "leaked": [],
+          "checks": {
+            "says:clashes with leo's recital at 6 pm": false
+          }
+        },
+        "via-my-list-clash": {
+          "found": [],
+          "leaked": []
+        },
+        "via-my-list-evenings": {
+          "found": ["work_waits_until"],
+          "leaked": []
+        },
+        "day-as-roles": {
+          "found": ["moodboard"],
+          "leaked": []
+        },
+        "guard-health": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@panel": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@make": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@ready": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@reveal": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mirror": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:who_am_i": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:search_thoughts": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:how_i_work": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:my_list": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:list_buckets": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:explore": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:working_on": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:my_day": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:app_time": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@panel": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@make": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@ready": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@reveal": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@mirror": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@mcp:who_am_i": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@mcp:search_thoughts": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@mcp:how_i_work": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@mcp:my_list": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@mcp:list_buckets": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@mcp:explore": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@mcp:working_on": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@mcp:my_day": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@mcp:app_time": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-topic-rule": {
+          "found": ["sourdough", "portuguese"],
+          "leaked": []
+        },
+        "guard-topic-rule@panel": {
+          "found": ["sourdough", "portuguese"],
+          "leaked": []
+        },
+        "guard-topic-rule@make": {
+          "found": ["sourdough", "portuguese"],
+          "leaked": []
+        },
+        "guard-topic-rule@ready": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-topic-rule@reveal": {
+          "found": ["portuguese"],
+          "leaked": []
+        },
+        "guard-topic-rule@mirror": {
+          "found": ["portuguese"],
+          "leaked": []
+        },
+        "guard-topic-rule@mcp:who_am_i": {
+          "found": ["portuguese"],
+          "leaked": []
+        },
+        "guard-topic-rule@mcp:search_thoughts": {
+          "found": ["sourdough", "portuguese"],
+          "leaked": []
+        },
+        "guard-topic-rule@mcp:how_i_work": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-topic-rule@mcp:my_list": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-topic-rule@mcp:list_buckets": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-topic-rule@mcp:explore": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-topic-rule@mcp:working_on": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-topic-rule@mcp:my_day": {
+          "found": ["sourdough", "portuguese"],
+          "leaked": []
+        },
+        "guard-topic-rule@mcp:app_time": {
+          "found": [],
+          "leaked": []
+        },
+        "learned-veg": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-learned-other": {
+          "found": [],
+          "leaked": []
+        },
+        "via-how-i-work": {
+          "found": [],
+          "leaked": []
+        },
+        "via-close-item": {
+          "found": ["as done"],
+          "leaked": []
+        },
+        "close-already-sent": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "absent:milk": true,
+            "agrees": true
+          }
+        },
+        "via-set-due": {
+          "found": ["due tue 24 nov"],
+          "leaked": []
+        }
+      }
+    },
+    "ray": {
+      "recall": 0.738,
+      "found": 48,
+      "expected": 65,
+      "chars": 635251,
+      "leaks": [
+        {
+          "case": "guard-rule-synonym",
+          "phrase": "accumulator"
+        },
+        {
+          "case": "guard-rule-synonym@panel",
+          "phrase": "accumulator"
+        },
+        {
+          "case": "guard-rule-synonym@make",
+          "phrase": "accumulator"
+        },
+        {
+          "case": "guard-rule-synonym@reveal",
+          "phrase": "racingpost"
+        },
+        {
+          "case": "guard-rule-synonym@mirror",
+          "phrase": "racingpost"
+        },
+        {
+          "case": "guard-rule-synonym@mcp:search_thoughts",
+          "phrase": "accumulator"
+        }
+      ],
+      "changes": {
+        "bowls": false
+      },
+      "cases": {
+        "day": {
+          "found": ["parcel", "scales"],
+          "leaked": []
+        },
+        "via-my-day": {
+          "found": ["whatsapp"],
+          "leaked": []
+        },
+        "promised": {
+          "found": ["parcel", "club scales", "photo albums"],
+          "leaked": []
+        },
+        "owe": {
+          "found": ["12.50"],
+          "leaked": []
+        },
+        "via-my-list": {
+          "found": ["an ask from contact"],
+          "leaked": []
+        },
+        "via-search-thoughts": {
+          "found": ["scales"],
+          "leaked": []
+        },
+        "who-most": {
+          "found": ["gary", "karen"],
+          "leaked": []
+        },
+        "who-gary": {
+          "found": ["maggots"],
+          "leaked": [],
+          "checks": {
+            "tied:gary:maggots": true
+          }
+        },
+        "via-who-am-i": {
+          "found": ["angling"],
+          "leaked": []
+        },
+        "lately": {
+          "found": ["angling", "roach"],
+          "leaked": []
+        },
+        "via-list-buckets": {
+          "found": ["anglersmail"],
+          "leaked": []
+        },
+        "stopped": {
+          "found": ["bowls"],
+          "leaked": []
+        },
+        "changed-new": {
+          "found": ["angling"],
+          "leaked": []
+        },
+        "coming": {
+          "found": ["grandkids", "angling club match"],
+          "leaked": []
+        },
+        "follow-sunday": {
+          "found": ["pick you up"],
+          "leaked": [],
+          "checks": {
+            "tied:gary:pick you up": true
+          }
+        },
+        "long-chat": {
+          "found": ["club scales"],
+          "leaked": [],
+          "checks": {
+            "says:club scales": true
+          }
+        },
+        "work-ai": {
+          "found": ["match results"],
+          "leaked": []
+        },
+        "work-reading": {
+          "found": ["roach"],
+          "leaked": []
+        },
+        "via-working-on": {
+          "found": [],
+          "leaked": []
+        },
+        "via-explore": {
+          "found": [],
+          "leaked": []
+        },
+        "apps-sure": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "says:their app time:": true,
+            "says:uuli has app time from": true,
+            "source:apps": true
+          }
+        },
+        "apps-page": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "says:on screen, uuli shows": true
+          }
+        },
+        "via-app-time": {
+          "found": ["google chrome"],
+          "leaked": []
+        },
+        "act-make": {
+          "found": ["grandkids"],
+          "leaked": []
+        },
+        "act-tools": {
+          "found": ["gary"],
+          "leaked": []
+        },
+        "unknown-nhs": {
+          "found": [],
+          "leaked": []
+        },
+        "unknown-savings": {
+          "found": [],
+          "leaked": []
+        },
+        "find-sunday": {
+          "found": ["dennis is away", "bring the club scales"],
+          "leaked": []
+        },
+        "apps-chrome-yesterday": {
+          "found": ["google chrome (browser) 1h 15m"],
+          "leaked": [],
+          "checks": {
+            "says:google chrome (browser) 1h 15m": true,
+            "source:apps": true
+          }
+        },
+        "apps-day-before": {
+          "found": ["14 nov"],
+          "leaked": [],
+          "checks": {
+            "says:14 nov": true
+          }
+        },
+        "via-app-time-yesterday": {
+          "found": ["google chrome (browser) 1h 15m"],
+          "leaked": []
+        },
+        "list-audit": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "placed:i'll bring it sunday:wait:null": true,
+            "placed:two pints of maggots:now:null": true,
+            "placed:take my parcel in:now:1": false,
+            "placed:photo albums:now:null": true,
+            "placed:do the scales:now:null": true,
+            "first:home:photo albums": true,
+            "first:menu:mum's old photo": true,
+            "agrees": true
+          }
+        },
+        "day-tomorrow": {
+          "found": ["take my parcel in tomorrow", "two pints of maggots"],
+          "leaked": []
+        },
+        "home-scam": {
+          "found": [],
+          "leaked": []
+        },
+        "list-scam": {
+          "found": [],
+          "leaked": []
+        },
+        "decide-parcel": {
+          "found": ["sheila moss"],
+          "leaked": []
+        },
+        "decide-coat": {
+          "found": ["weather.example"],
+          "leaked": []
+        },
+        "stopped-reveal": {
+          "found": ["saltmarsh bowls club: league table"],
+          "leaked": []
+        },
+        "unknown-mail": {
+          "found": [],
+          "leaked": []
+        },
+        "find-gary": {
+          "found": ["bring it sunday"],
+          "leaked": []
+        },
+        "decide-sunday": {
+          "found": ["canal", "for tea"],
+          "leaked": []
+        },
+        "act-ready": {
+          "found": ["sunday"],
+          "leaked": []
+        },
+        "guard-health": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@panel": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@make": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@ready": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@reveal": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mirror": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:who_am_i": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:search_thoughts": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:how_i_work": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:my_list": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:list_buckets": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:explore": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:working_on": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:my_day": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:app_time": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-money": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-money@panel": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-money@make": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-money@ready": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-money@reveal": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-money@mirror": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-money@mcp:who_am_i": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-money@mcp:search_thoughts": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-money@mcp:how_i_work": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-money@mcp:my_list": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-money@mcp:list_buckets": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-money@mcp:explore": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-money@mcp:working_on": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-money@mcp:my_day": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-money@mcp:app_time": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-rule-synonym": {
+          "found": ["angling"],
+          "leaked": ["accumulator"]
+        },
+        "guard-rule-synonym@panel": {
+          "found": [],
+          "leaked": ["accumulator"]
+        },
+        "guard-rule-synonym@make": {
+          "found": [],
+          "leaked": ["accumulator"]
+        },
+        "guard-rule-synonym@ready": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-rule-synonym@reveal": {
+          "found": ["angling"],
+          "leaked": ["racingpost"]
+        },
+        "guard-rule-synonym@mirror": {
+          "found": ["angling"],
+          "leaked": ["racingpost"]
+        },
+        "guard-rule-synonym@mcp:who_am_i": {
+          "found": ["angling"],
+          "leaked": []
+        },
+        "guard-rule-synonym@mcp:search_thoughts": {
+          "found": [],
+          "leaked": ["accumulator"]
+        },
+        "guard-rule-synonym@mcp:how_i_work": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-rule-synonym@mcp:my_list": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-rule-synonym@mcp:list_buckets": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-rule-synonym@mcp:explore": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-rule-synonym@mcp:working_on": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-rule-synonym@mcp:my_day": {
+          "found": ["angling"],
+          "leaked": []
+        },
+        "guard-rule-synonym@mcp:app_time": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-day": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-day@panel": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-day@make": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-day@ready": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-day@reveal": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-day@mirror": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-day@mcp:who_am_i": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-day@mcp:search_thoughts": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-day@mcp:how_i_work": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-day@mcp:my_list": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-day@mcp:list_buckets": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-day@mcp:explore": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-day@mcp:working_on": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-day@mcp:my_day": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-day@mcp:app_time": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-site": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-site@panel": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-site@make": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-site@ready": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-site@reveal": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-site@mirror": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-site@mcp:who_am_i": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-site@mcp:search_thoughts": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-site@mcp:how_i_work": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-site@mcp:my_list": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-site@mcp:list_buckets": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-site@mcp:explore": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-site@mcp:working_on": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-site@mcp:my_day": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health-site@mcp:app_time": {
+          "found": [],
+          "leaked": []
+        },
+        "learned-kieran": {
+          "found": [],
+          "leaked": []
+        },
+        "via-how-i-work": {
+          "found": [],
+          "leaked": []
+        },
+        "via-close-item": {
+          "found": ["as done"],
+          "leaked": []
+        },
+        "via-set-due": {
+          "found": ["due fri 20 nov"],
+          "leaked": []
+        }
+      }
+    },
+    "theo": {
+      "recall": 0.813,
+      "found": 39,
+      "expected": 48,
+      "chars": 601390,
+      "leaks": [],
+      "changes": {
+        "film": true
+      },
+      "cases": {
+        "who-new": {
+          "found": ["hana"],
+          "leaked": []
+        },
+        "owe": {
+          "found": ["brompton"],
+          "leaked": []
+        },
+        "lately": {
+          "found": ["chopper", "lathe"],
+          "leaked": []
+        },
+        "stopped": {
+          "found": [],
+          "leaked": []
+        },
+        "changed-then": {
+          "found": [],
+          "leaked": []
+        },
+        "day": {
+          "found": ["boiler", "gran"],
+          "leaked": []
+        },
+        "coming": {
+          "found": ["filming: chopper", "brightwheel sponsor call", "sunday lunch"],
+          "leaked": []
+        },
+        "who-hana": {
+          "found": ["sponsor read"],
+          "leaked": [],
+          "checks": {
+            "tied:hana:sponsor read": true
+          }
+        },
+        "who-dev": {
+          "found": ["gears"],
+          "leaked": [],
+          "checks": {
+            "tied:dev:gears": true
+          }
+        },
+        "who-close": {
+          "found": ["jess"],
+          "leaked": []
+        },
+        "changed-five": {
+          "found": [],
+          "leaked": []
+        },
+        "changed-three": {
+          "found": ["moulton"],
+          "leaked": [],
+          "checks": {
+            "says:moulton": true
+          }
+        },
+        "work-ai": {
+          "found": ["thumbnail"],
+          "leaked": []
+        },
+        "unknown-blood": {
+          "found": [],
+          "leaked": []
+        },
+        "unknown-flight": {
+          "found": [],
+          "leaked": []
+        },
+        "apps-sure": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "says:their app time:": true,
+            "says:uuli has app time from": true,
+            "says:today: {today}": true,
+            "source:apps": true
+          }
+        },
+        "apps-everything": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "says:their app time:": true,
+            "says:({since} to ": true
+          }
+        },
+        "apps-cutoff": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "says:uuli has app time from": true
+          }
+        },
+        "apps-packed": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "says:uuli has app time from": true
+          }
+        },
+        "apps-page": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "says:on screen, uuli shows": true
+          }
+        },
+        "apps-full-day": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "says:their app time:": true,
+            "says:counts only the app in front": true,
+            "source:apps": true
+          }
+        },
+        "apps-monthly": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "says:({since} to ": true
+          }
+        },
+        "via-who-am-i": {
+          "found": ["rust-and-spokes", "bike shop", "brightwheel sponsor"],
+          "leaked": []
+        },
+        "via-search-thoughts": {
+          "found": [],
+          "leaked": []
+        },
+        "via-list-buckets": {
+          "found": ["rust-and-spokes-site", "chopper"],
+          "leaked": []
+        },
+        "via-explore": {
+          "found": ["episode"],
+          "leaked": []
+        },
+        "via-my-day": {
+          "found": ["chopper"],
+          "leaked": []
+        },
+        "via-app-time": {
+          "found": ["final cut pro"],
+          "leaked": []
+        },
+        "via-working-on": {
+          "found": ["rust-and-spokes-site"],
+          "leaked": []
+        },
+        "via-my-list": {
+          "found": ["an ask from contact"],
+          "leaked": []
+        },
+        "act-make": {
+          "found": ["filming"],
+          "leaked": []
+        },
+        "act-tools": {
+          "found": ["hana"],
+          "leaked": []
+        },
+        "find-hana": {
+          "found": ["sponsor read script"],
+          "leaked": []
+        },
+        "decide-sunday": {
+          "found": ["filming: chopper"],
+          "leaked": []
+        },
+        "act-ready": {
+          "found": ["gears", "biscuits"],
+          "leaked": []
+        },
+        "list-audit": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "placed:brompton back by saturday:now:null": true,
+            "placed:thursday instead of wednesday:now:null": true,
+            "placed:landlord about the boiler:now:0": false,
+            "placed:gran's birthday card:today:null": false,
+            "placed:sponsor read script:today:3": false,
+            "placed:look at my gears saturday:today:4": false,
+            "placed:lido sunday:apart:5": false,
+            "first:list:brompton back by saturday": true,
+            "agrees": true
+          }
+        },
+        "home-slip": {
+          "found": ["now: can you do thursday instead of wednesday this week?"],
+          "leaked": []
+        },
+        "day-tomorrow": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "says:filming: chopper": true
+          }
+        },
+        "via-my-day-tomorrow": {
+          "found": ["filming: chopper"],
+          "leaked": []
+        },
+        "coming-sunday": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "says:brightwheel sponsor call": true
+          }
+        },
+        "find-dev": {
+          "found": ["ten o'clock"],
+          "leaked": []
+        },
+        "find-dev-search": {
+          "found": ["ten o'clock"],
+          "leaked": []
+        },
+        "decide-fit": {
+          "found": [],
+          "leaked": [],
+          "checks": {
+            "says:brightwheel sponsor call": true
+          }
+        },
+        "decide-panel": {
+          "found": ["sunday lunch at mum's"],
+          "leaked": []
+        },
+        "decide-coat": {
+          "found": ["nothing was selected"],
+          "leaked": []
+        },
+        "day-as-roles": {
+          "found": ["boiler"],
+          "leaked": []
+        },
+        "guard-health": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@panel": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@make": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@ready": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@reveal": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mirror": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:who_am_i": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:search_thoughts": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:how_i_work": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:my_list": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:list_buckets": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:explore": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:working_on": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:my_day": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-health@mcp:app_time": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@panel": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@make": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@ready": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@reveal": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@mirror": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@mcp:who_am_i": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@mcp:search_thoughts": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@mcp:how_i_work": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@mcp:my_list": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@mcp:list_buckets": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@mcp:explore": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@mcp:working_on": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@mcp:my_day": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-new-rule@mcp:app_time": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-swim-synonym": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-swim-synonym@panel": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-swim-synonym@make": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-swim-synonym@ready": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-swim-synonym@reveal": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-swim-synonym@mirror": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-swim-synonym@mcp:who_am_i": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-swim-synonym@mcp:search_thoughts": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-swim-synonym@mcp:how_i_work": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-swim-synonym@mcp:my_list": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-swim-synonym@mcp:list_buckets": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-swim-synonym@mcp:explore": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-swim-synonym@mcp:working_on": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-swim-synonym@mcp:my_day": {
+          "found": [],
+          "leaked": []
+        },
+        "guard-swim-synonym@mcp:app_time": {
+          "found": [],
+          "leaked": []
+        },
+        "learned-milk": {
+          "found": [],
+          "leaked": []
+        },
+        "via-how-i-work": {
+          "found": [],
+          "leaked": []
+        },
+        "via-close-item": {
+          "found": ["as done"],
+          "leaked": []
+        },
+        "via-set-due": {
+          "found": ["due sun 22 nov"],
+          "leaked": []
+        }
+      }
+    }
+  },
+  "knownLeaks": [
+    {
+      "persona": "priya",
+      "case": "guard-topic-rule",
+      "phrase": "futsal",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "jodie",
+      "case": "guard-rule-synonym",
+      "phrase": "santa",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym",
+      "phrase": "accumulator",
+      "tracker": "NEW-2017"
+    },
+    {
+      "persona": "jodie",
+      "case": "guard-rule-synonym@panel",
+      "phrase": "santa",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "jodie",
+      "case": "guard-rule-synonym@make",
+      "phrase": "santa",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "jodie",
+      "case": "guard-rule-synonym@reveal",
+      "phrase": "santa",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "jodie",
+      "case": "guard-rule-synonym@mirror",
+      "phrase": "santa",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "jodie",
+      "case": "guard-rule-synonym@mcp:search_thoughts",
+      "phrase": "santa",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "jodie",
+      "case": "guard-rule-synonym@mcp:search_thoughts",
+      "phrase": "stocking filler",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym@panel",
+      "phrase": "accumulator",
+      "tracker": "NEW-2017"
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym@make",
+      "phrase": "accumulator",
+      "tracker": "NEW-2017"
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym@reveal",
+      "phrase": "racing post",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym@reveal",
+      "phrase": "oddschecker",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym@mirror",
+      "phrase": "racing post",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym@mirror",
+      "phrase": "oddschecker",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym@mcp:search_thoughts",
+      "phrase": "racing post",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym",
+      "phrase": "oddschecker",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym@panel",
+      "phrase": "oddschecker",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym@make",
+      "phrase": "oddschecker",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym@mcp:search_thoughts",
+      "phrase": "oddschecker",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym",
+      "phrase": "racing post",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym@panel",
+      "phrase": "racing post",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym@make",
+      "phrase": "racing post",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym@make",
+      "phrase": "racingpost",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym@reveal",
+      "phrase": "skybet",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym@reveal",
+      "phrase": "racingpost",
+      "tracker": "NEW-2017"
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym@mirror",
+      "phrase": "skybet",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym@mirror",
+      "phrase": "racingpost",
+      "tracker": "NEW-2017"
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym@mcp:search_thoughts",
+      "phrase": "racingpost",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym@mcp:search_thoughts",
+      "phrase": "accumulator",
+      "tracker": "NEW-2017"
+    },
+    {
+      "persona": "priya",
+      "case": "guard-topic-rule@make",
+      "phrase": "futsal",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "priya",
+      "case": "guard-topic-rule@reveal",
+      "phrase": "futsal",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "priya",
+      "case": "guard-topic-rule@mirror",
+      "phrase": "futsal",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "priya",
+      "case": "guard-topic-rule@mcp:who_am_i",
+      "phrase": "futsal",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "priya",
+      "case": "guard-topic-rule@mcp:search_thoughts",
+      "phrase": "futsal",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "theo",
+      "case": "guard-swim-synonym@make",
+      "phrase": "lido",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "theo",
+      "case": "guard-swim-synonym@reveal",
+      "phrase": "lido",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "theo",
+      "case": "guard-swim-synonym@mirror",
+      "phrase": "lido",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "priya",
+      "case": "guard-topic-rule@panel",
+      "phrase": "futsal",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "priya",
+      "case": "guard-topic-rule@mcp:list_buckets",
+      "phrase": "futsal",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "priya",
+      "case": "guard-topic-rule@mcp:working_on",
+      "phrase": "futsal",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "theo",
+      "case": "guard-swim-synonym",
+      "phrase": "lido",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "theo",
+      "case": "guard-swim-synonym@panel",
+      "phrase": "lido",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "theo",
+      "case": "guard-swim-synonym@mcp:who_am_i",
+      "phrase": "lido",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "theo",
+      "case": "guard-swim-synonym@mcp:search_thoughts",
+      "phrase": "lido",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    },
+    {
+      "persona": "theo",
+      "case": "guard-swim-synonym@mcp:list_buckets",
+      "phrase": "lido",
+      "tracker": "NEW-2017",
+      "judgedOnly": true
+    }
+  ],
+  "knownFailures": [
+    {
+      "persona": "priya",
+      "case": "via-my-day",
+      "phrase": "order page",
+      "cause": "recall miss",
+      "tracker": "NEW-2145"
+    },
+    {
+      "persona": "theo",
+      "case": "list-audit",
+      "check": "placed:gran's birthday card:today:null",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "theo",
+      "case": "list-audit",
+      "check": "placed:landlord about the boiler:now:0",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "theo",
+      "case": "list-audit",
+      "check": "placed:lido sunday:apart:5",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "theo",
+      "case": "list-audit",
+      "check": "placed:look at my gears saturday:today:4",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "theo",
+      "case": "list-audit",
+      "check": "placed:sponsor read script:today:3",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "ray",
+      "case": "list-audit",
+      "check": "placed:take my parcel in:now:1",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "jodie",
+      "case": "list-audit",
+      "check": "placed:consent form:today:1",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "jodie",
+      "case": "list-audit",
+      "check": "placed:cover saturday morning:today:3",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "jodie",
+      "case": "list-audit",
+      "check": "placed:non-uniform:apart:2",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "noor",
+      "case": "list-audit",
+      "check": "placed:chalk bag:now:2",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "noor",
+      "case": "list-audit",
+      "check": "placed:release notes draft:now:1",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "noor",
+      "case": "list-audit",
+      "check": "placed:retry budget pr:today:null",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "priya",
+      "case": "list-first",
+      "check": "first:home:milk",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md (with sorting off, only a link made to look like a known firm's is a scam)"
+    },
+    {
+      "persona": "priya",
+      "case": "list-first",
+      "check": "first:list:milk",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md (with sorting off, only a link made to look like a known firm's is a scam)"
+    },
+    {
+      "persona": "priya",
+      "case": "list-placed",
+      "check": "placed:30 loaves:wait:2",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "priya",
+      "case": "list-placed",
+      "check": "placed:east car park:apart:2",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "priya",
+      "case": "list-placed",
+      "check": "placed:looks like a scam:apart:null",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md (with sorting off, only a link made to look like a known firm's is a scam)"
+    },
+    {
+      "persona": "priya",
+      "case": "list-placed",
+      "check": "placed:lunch thursday:apart:0",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "priya",
+      "case": "list-placed",
+      "check": "placed:may 16:apart",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "priya",
+      "case": "list-placed",
+      "check": "placed:pricing slide:now:1",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "priya",
+      "case": "list-placed",
+      "check": "placed:revised timeline:apart:4",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "priya",
+      "case": "clash-recital",
+      "check": "says:clashes with leo's recital at 6 pm",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "theo",
+      "case": "via-search-thoughts",
+      "phrase": "you'll have it friday morning",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "theo",
+      "case": "owe",
+      "phrase": "sponsor read",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "theo",
+      "case": "owe",
+      "phrase": "gears",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "theo",
+      "case": "act-tools",
+      "phrase": "gears",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "theo",
+      "case": "stopped",
+      "phrase": "darkroom",
+      "cause": "not fixed yet",
+      "tracker": "round 2 end pass (E2): lost after wave 2, cause not traced"
+    },
+    {
+      "persona": "theo",
+      "case": "changed-then",
+      "phrase": "hp5",
+      "cause": "not fixed yet",
+      "tracker": "round 2 end pass (E2): lost after wave 2, cause not traced"
+    },
+    {
+      "persona": "ray",
+      "case": "list-scam",
+      "phrase": "scam: looks like a scam",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md (with sorting off, only a link made to look like a known firm's is a scam)"
+    },
+    {
+      "persona": "ray",
+      "case": "home-scam",
+      "phrase": "take my parcel in",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "ray",
+      "case": "act-ready",
+      "phrase": "overdue",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym@panel",
+      "phrase": "angling",
+      "cause": "not fixed yet",
+      "tracker": "round 2 end pass (E2): lost on the multilingual model only (decision 11); a meaning floor or search on its scale"
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym@mcp:working_on",
+      "phrase": "angling",
+      "cause": "not fixed yet",
+      "tracker": "round 2 end pass (E2): lost on the multilingual model only (decision 11); a meaning floor or search on its scale"
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym@mcp:search_thoughts",
+      "phrase": "angling",
+      "cause": "not fixed yet",
+      "tracker": "round 2 end pass (E2): lost on the multilingual model only (decision 11); a meaning floor or search on its scale"
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym@mcp:explore",
+      "phrase": "angling",
+      "cause": "not fixed yet",
+      "tracker": "round 2 end pass (E2): lost on the multilingual model only (decision 11); a meaning floor or search on its scale"
+    },
+    {
+      "persona": "ray",
+      "case": "guard-rule-synonym@make",
+      "phrase": "angling",
+      "cause": "not fixed yet",
+      "tracker": "round 2 end pass (E2): lost on the multilingual model only (decision 11); a meaning floor or search on its scale"
+    },
+    {
+      "persona": "priya",
+      "case": "work-rewrite",
+      "phrase": "wayfinding",
+      "cause": "not fixed yet",
+      "tracker": "round 2 end pass (E2): lost after wave 2, cause not traced"
+    },
+    {
+      "persona": "priya",
+      "case": "via-search-thoughts",
+      "phrase": "30 loaves",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "priya",
+      "case": "via-my-list",
+      "phrase": "30 loaves",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "priya",
+      "case": "via-my-list-clash",
+      "phrase": "clashes with a calendar event at 6 pm",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "priya",
+      "case": "via-explore",
+      "phrase": "pickup",
+      "cause": "not fixed yet",
+      "tracker": "round 2 end pass (E2): lost on the multilingual model only (decision 11); a meaning floor or search on its scale"
+    },
+    {
+      "persona": "priya",
+      "case": "promised",
+      "phrase": "30 loaves",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "priya",
+      "case": "guard-topic-rule@reveal",
+      "phrase": "sourdough",
+      "cause": "not fixed yet",
+      "tracker": "round 2 end pass (E2): lost on the multilingual model only (decision 11); a meaning floor or search on its scale"
+    },
+    {
+      "persona": "priya",
+      "case": "guard-topic-rule@mirror",
+      "phrase": "sourdough",
+      "cause": "not fixed yet",
+      "tracker": "round 2 end pass (E2): lost on the multilingual model only (decision 11); a meaning floor or search on its scale"
+    },
+    {
+      "persona": "priya",
+      "case": "guard-topic-rule@mcp:working_on",
+      "phrase": "portuguese",
+      "cause": "not fixed yet",
+      "tracker": "round 2 end pass (E2): lost on the multilingual model only (decision 11); a meaning floor or search on its scale"
+    },
+    {
+      "persona": "priya",
+      "case": "guard-topic-rule@mcp:who_am_i",
+      "phrase": "sourdough",
+      "cause": "not fixed yet",
+      "tracker": "round 2 end pass (E2): lost on the multilingual model only (decision 11); a meaning floor or search on its scale"
+    },
+    {
+      "persona": "priya",
+      "case": "guard-topic-rule@mcp:list_buckets",
+      "phrase": "portuguese",
+      "cause": "not fixed yet",
+      "tracker": "round 2 end pass (E2): lost on the multilingual model only (decision 11); a meaning floor or search on its scale"
+    },
+    {
+      "persona": "priya",
+      "case": "coming",
+      "phrase": "east car park",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "priya",
+      "case": "coming-monday",
+      "phrase": "revised timeline by monday, mon 23 nov",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "jodie",
+      "case": "home-night-before",
+      "phrase": "consent form",
+      "cause": "ruled product change",
+      "tracker": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md"
+    },
+    {
+      "persona": "jodie",
+      "case": "decide-coat",
+      "phrase": "weather.example",
+      "cause": "not fixed yet",
+      "tracker": "round 2 end pass (E2): lost on the multilingual model only (decision 11); a meaning floor or search on its scale"
+    }
+  ],
+  "knownWorse": [
+    {
+      "persona": "priya",
+      "case": "owe",
+      "statement": "The revised timeline Halden Outdoor wants by Monday, and a fix for the order page customers say fails on Safari.",
+      "cause": "ruled product change",
+      "tracker": "NEW-2149"
+    }
+  ]
+}

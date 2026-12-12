@@ -1,0 +1,253 @@
+// Lines of system text that more than one answer sends, so a chat and the panel say the same
+// thing the same way. No memory and no AI here: only words.
+import type { AccessChoice } from '@uuli/contract';
+import { fileWritePrerequisite, readSwitch, installSwitch } from '#lib/capabilities.ts';
+import { joinNames } from '#lib/reveal/sources.ts';
+import { cannotSee, type MailState } from '../cannot-see.ts';
+import type { Words } from '../platform.ts';
+
+/** What the user brings themselves is theirs to talk about. */
+export const OWN_WORDS_RULE =
+  'What the user says to you in this conversation, and what they told Uuli themselves, is theirs: use it as they gave it, on any topic, figures and sums included.';
+
+/**
+ * Tells the AI to say what Uuli cannot see, in the words Settings and the reveal show, by the Mail
+ * switch: with it on, mail in Apple Mail is read, so only other mail and the phone are unseen.
+ */
+export const cannotSeeRule = (w: Words, mail: MailState = { on: false }): string =>
+  `When answering needs evidence from ${mail.on && w.computer === 'Mac' ? 'mail outside Apple Mail' : 'their email'}, or the contents of calls or voicemail on their phone, say so in these words: "${cannotSee(w, mail)}"`;
+
+/** Which of Uuli's read tools a chat has this turn (`live/turn.ts` `TurnTools`). */
+export interface LiveReach {
+  files: boolean;
+  /** Read Uuli's stored context only; live access is off. */
+  listOnly?: true;
+  calendar: boolean;
+  messages: boolean;
+  /** "Mail" is on: search_mail (docs/decisions/2026-12-07_uuli-reads-mail-with-a-yes.md). */
+  mail?: true;
+  /** "Let Uuli change files when you ask" is on (docs/decisions/2026-12-07_uuli-writes-on-the-mac.md). */
+  writes?: true;
+  /** "Let Uuli install tools when you say yes" is on (docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md). */
+  installs?: true;
+  /** read_page (docs/decisions/2026-12-07_uuli-keeps-page-addresses-and-reads-pages-on-ask.md). */
+  pages?: true;
+  /** search_history (docs/decisions/2026-12-08_one-search-finds-what-uuli-has.md). */
+  history?: true;
+}
+
+/**
+ * What a chat with search_history is told: the browsers' own history answers for any day, so a
+ * page Uuli does not keep, or a day it was not noting, is looked up, never given up on.
+ */
+const HISTORY_WORDS =
+  'When they ask for a page they read or what they looked at on a day, and the lines you are given do not have it (Uuli kept no page, or was not noting that day), search their browser history with search_history before you answer: it holds every visit, on any day.';
+
+/**
+ * What a chat with read_page is told: give a page's link when it has one, read the page when the
+ * question needs what is on it, and never send them to their browser history for an address it holds.
+ */
+const PAGE_WORDS = [
+  'A page Uuli keeps shows its address after its title and date. When they ask for a page, or where they saw something, give that address as a link, and never tell them to search their browser history for it.',
+  'When they ask about a particular page (a price, a fare, a time, a date, steps), read it with read_page before you answer, by its address or its passage: id, and say what it says. Search what Uuli keeps first when you do not have the address.'
+];
+
+/**
+ * What a chat with "Let Uuli install tools when you say yes" on is told: it can install a tool and,
+ * in a work session, download a repo's packages, each with the user's yes; it asks, never tells the
+ * user to do it themselves (docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md).
+ */
+function installWords(w: Words): string[] {
+  return [
+    `You can install tools on this ${w.computer} with the user's yes: when a job needs a tool that is not there, say which and why in one sentence and ask with install_tool (Homebrew, npm, pipx, pip or uv). It shows them an Install card, and it installs only when they press Install there. In a work session, a repo's package command (npm install, uv sync, cargo fetch and the like) may download packages once they allow downloads. Never tell them to install something themselves, unless install_tool says Homebrew is missing; then give them its line exactly.`
+  ];
+}
+
+/**
+ * What a chat with "Let Uuli change files when you ask" on is told it can do, so it never answers
+ * "I can't edit files" (docs/decisions/2026-12-07_uuli-writes-on-the-mac.md). A repo needs a work
+ * session, which the user starts with one click when a write tool offers it.
+ */
+function writesWords(w: Words): string[] {
+  return [
+    `You can change files on this ${w.computer} with Uuli's write tools: edit and create text files of any kind, make PDFs, Word documents (.docx), RTF and ODT documents and web pages from Markdown with make_document, Excel workbooks and CSV files with make_spreadsheet, convert, resize and crop images with convert_image, merge, split and take pages from PDFs with combine_pdf, move, rename and delete any file, run a repo's own checks and shell commands (in a box: that folder only, no internet), and commit when they say commits are fine. Never say you cannot edit, write, run or commit, and never say you can write only text or Markdown files.`,
+    'In a repo, Uuli works in a work session the user starts with one click. When they ask for work there that needs one (its tests, checks or commands, a commit, changes applied as made) and none is on, call offer_work_session, then tell them "Let Uuli work here" is above the chat box. A refused change in a repo shows that button too. Mention an Apply or work-session card only after its tool actually offered it.',
+    'In other folders, a change may apply with Undo or wait for their approval on a card. Each tool\'s answer says which, and why one waits: pass that reason on. When a folder is not one Uuli may save in yet, the change is kept and they are asked "Let Uuli save in <folder>?" with Yes and No under your answer: say so, never send them to Settings.',
+    'When they ask for a PDF, a document, a spreadsheet or an image, make it with these tools and save it where they asked; their Documents, Desktop and Downloads take changes unless they removed them. Once it is there, they can open it from the card under your answer.',
+    'When they ask whether you can write, code or change files, answer yes and say how, in one or two sentences.'
+  ];
+}
+
+const startRepoSession =
+  'Ask in chat to run the checks in the named repo, then click “Let Uuli work here” when Uuli offers the session.';
+
+/**
+ * What a chat with Uuli's read tools is told it can do: look before answering when the lines do not
+ * answer, never say it cannot open what a tool can, and say plainly what a tool refused.
+ */
+function liveWords(live: LiveReach, w: Words, tools: boolean): string[] {
+  const can = [
+    live.files &&
+      "list a folder, open a file's text, search file names and text, read a repo's history",
+    live.calendar && 'read their calendar for any dates',
+    live.messages && 'search their messages',
+    live.mail && 'search their mail (a due date, a receipt or a tip someone sent is often there)',
+    'search what Uuli keeps and read one whole text',
+    live.pages && 'read a web page by its address',
+    live.history && "search their browsers' own history for any day"
+  ].filter((x): x is string => !!x);
+  return [
+    `You can read this ${w.computer} now with Uuli's read tools: ${joinNames(can)}.`,
+    `When the lines you are given do not answer, or they name a file, a folder${live.files ? ', a repo' : ''} or a day they do not cover, look before you answer.`,
+    live.files
+      ? 'Never say you cannot open, see or read a file or folder. When access is refused, explain the limit.'
+      : 'Uuli reads no home folder here, so it cannot open files: when they ask for one, say so.',
+    ...(live.pages ? PAGE_WORDS : []),
+    ...(live.history ? [HISTORY_WORDS] : []),
+    ...(live.writes ? writesWords(w) : []),
+    ...(live.installs ? installWords(w) : []),
+    live.writes && !live.installs
+      ? `Tool installs need “${installSwitch}” in Settings > Your AI and their approval.`
+      : '',
+    !tools ? 'Only use tools offered in this turn.' : ''
+  ];
+}
+
+/**
+ * What Uuli reads on this computer, from the user's switches, and what an answer cannot do, so the
+ * AI never says it cannot see what Uuli reads, nor offers to open a file or look something up.
+ */
+export function sourcesRule(
+  access:
+    | Pick<AccessChoice, 'sources' | 'deep' | 'liveCalendar' | 'liveReads' | 'liveWrites'>
+    | null
+    | undefined,
+  w: Words,
+  tools = false,
+  live: LiveReach | null = null,
+  /** The lean turn's map of what is stored is sent: it already says what is read and what is off. */
+  { mapSent = false, webSearch = false } = {}
+): string {
+  const on = (k: keyof AccessChoice['sources']) => access?.sources?.[k] === true;
+  const deep = access?.deep;
+  const writeHelp = fileWritePrerequisite(access?.liveReads === true, access?.liveWrites === true);
+  const reads = [
+    'the apps they use and for how long',
+    on('browser') &&
+      (deep?.searches ? 'the pages they visit and what they search for' : 'the sites they visit'),
+    on('files') &&
+      (deep?.documents
+        ? 'the text of documents in the folders they picked in Settings'
+        : 'the names and dates of files in the folders they picked'),
+    deep?.messages && `their messages (${w.chats.reads})`,
+    deep?.mail && 'their mail in Apple Mail',
+    deep?.calendar && 'their calendar',
+    on('git') && 'their code history',
+    deep?.aiPrompts && 'what they type to their AI apps'
+  ].filter((x): x is string => !!x);
+  const off = [!deep?.messages && 'their messages', !deep?.calendar && 'their calendar'].filter(
+    (x): x is string => !!x
+  );
+  return [
+    mapSent ? '' : `Uuli reads, on this ${w.computer}: ${joinNames(reads)}.`,
+    !mapSent && off.length ? `Off in Settings, so not read: ${joinNames(off)}.` : '',
+    'What you are given is what it found for this question, not all it has read.',
+    deep?.messages
+      ? `Uuli reads their messages here: answer from them, and never say Uuli cannot see their phone for them.`
+      : '',
+    cannotSeeRule(w, { on: deep?.mail === true }),
+    access && w.computer === 'Mac' && (!deep?.calendar || access.liveCalendar === false)
+      ? `To change an event, turn on “Read my calendar” in Settings > Noting your day and ${live?.listOnly ? `“${readSwitch}” and ` : ''}“Change your calendar when you ask” in Settings > Your AI, then ask again. Report the event changed only from a calendar receipt.`
+      : '',
+    // Scans and photos of paper are read by the Mac's text recognition (2026-12-08): an answer
+    // from one says so, since a scanned word or number can be misread.
+    on('files') && deep?.documents ? SCAN_RULE : '',
+    webSearch
+      ? 'Use search_web when current or unfamiliar public information would help, such as an upcoming game. Link the source in your answer. Use local tools for personal information.'
+      : '',
+    ...(live?.listOnly
+      ? ['Live file reads are off. Use search_memory and read_text for stored evidence.']
+      : []),
+    ...(live && !live.listOnly
+      ? liveWords(live, w, tools)
+      : [
+          tools && !live?.listOnly
+            ? ''
+            : `This turn cannot open or read a file live. For live files or web pages, the chat needs “${readSwitch}” in Settings > Your AI.`,
+          'When a file, page or message they name is not in what you are given, say Uuli did not find its words for this question, and offer the available lookup or the matching Uuli control. They can also paste the part they need.'
+        ]),
+    ...(writeHelp ? [writeHelp, startRepoSession] : [])
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/** Words read from a scan say so in their title; an answer from them says so too. */
+export const SCAN_RULE =
+  'A document marked "(read from a scan)" was read by the text recognition on this Mac from a scanned page or a photo of paper: when you answer from it, say in a few words that it came from a scan, and when a number or name matters, that a scan can misread one.';
+
+/**
+ * The user's latest word on their own plans wins over older evidence, and a conflict nothing
+ * settles is shown and asked about, never picked silently.
+ */
+export const LATEST_WORD_RULE =
+  'Before you name the day, time or state of anything, check "What they told Uuli", their other chats with Uuli and this conversation: a line there that moves, cancels, finishes or changes it ("I\'m moving my climb to Tuesday") is where it stands now, in this chat and in any other, even when the calendar, Uuli\'s beliefs, a list item\'s first wording or older messages still say the old one. Use the new one, and when the calendar still shows the old time, say in a few words that the calendar was not updated. What they answered an ask with ("they answered") wins over the ask. A newer message that moves or calls off something is newer than the calendar entry it contradicts: go by the message, name it and its date ("Sam moved it to Wednesday noon, on 7 Dec"), and say the calendar still has the old time. Lines say when they were said: what they told Uuli or said in a chat after a message is newer than that message, and wins over it. When lines disagree and nothing they said settles it, show both with their sources and dates and ask which stands; never pick one silently. When an earlier answer here asked about something without the newer message, or got it wrong, say Uuli missed it and put it right; never say the user was wrong to go by what Uuli showed them.';
+
+/**
+ * A plan for a time ahead holds everything Uuli has for it (open items with no date or overdue
+ * too), with who does what as the words say, and a plan made again keeps it all.
+ */
+export const PLAN_RULE =
+  'When they ask what is on, or to plan a time, use every line under "Coming up" that falls in it: each calendar entry, each plan they agreed to, and each ask or promise they took on, with what they owe for it (something to bring, send, pay or answer) from its words. Then add every open item under "Now" in "Their list" that is overdue or has no date, on the first day it fits, or in one line of what is still to do. Who does each thing is as its words say: what they told someone else to do or bring ("Bring biscuits") is that person\'s, and what someone else said they will do is that person\'s, never the user\'s. What another person assumes about the user is what that person thinks. Check each proposed time against the constraints of whoever would do it, including recurring ones, even when the calendar is empty. When their availability is unknown, keep the handoff conditional. Name any conflict. Say a "Clash" line plainly, without being asked. A clash needs them in two places at once: a guest coming to theirs, or something someone else does, is not one. Something earlier today that is already past gets a few words, not silence. When you lay out a plan again after a change, keep every item from your last plan unless they removed it or a line here says it changed or is done.';
+
+/** Where a fact or date came from is said, never guessed, and one answer stands. */
+export const SOURCE_RULE =
+  'Say where a date, time or fact comes from when you give it: their calendar, their list, a named person\'s message, their own note, a commit, a page they read. A list item\'s date is when it is due on their list; say someone expects it then only when that person\'s words give the time, and a date marked "a date they set on their list" is theirs alone. Never call one kind of source another (a commit is something they wrote, not a page they read), and never add a detail no line gives, such as a level, a reason, a price, a habit or a usual time ("usually at 11"), or someone\'s gender: unless a line gives a pronoun for that person, use their name or "they". When a missing fact could change the answer or what you make, check it with the available reads. If it remains unknown, say what you could establish. Give one answer: before you say an earlier answer was wrong, check the lines here, and when a line holds what you said, it stands.';
+
+/** Currency signs by the start of a time zone's name, for amounts written without one. */
+const ZONE_CURRENCY: [RegExp, string][] = [
+  [/^Europe\/(London|Belfast|Guernsey|Jersey|Isle_of_Man)$/, '£'],
+  [
+    /^Europe\/(Dublin|Paris|Berlin|Madrid|Rome|Amsterdam|Brussels|Vienna|Lisbon|Helsinki|Athens|Luxembourg|Malta|Bratislava|Ljubljana|Tallinn|Riga|Vilnius|Zagreb|Monaco)$|^Atlantic\/(Madeira|Canary|Azores)$/,
+    '€'
+  ],
+  [/^America\/(Toronto|Vancouver|Edmonton|Winnipeg|Halifax|St_Johns|Regina)$/, 'CA$'],
+  [/^(America\/|US\/|Pacific\/Honolulu$)/, '$'],
+  [/^Australia\//, 'A$'],
+  [/^Pacific\/Auckland$/, 'NZ$'],
+  [/^Asia\/(Kolkata|Calcutta)$/, '₹'],
+  [/^Asia\/Tokyo$/, '¥']
+];
+
+/** The currency sign this Mac's time zone uses, or null when Uuli cannot tell. */
+export function zoneCurrency(
+  zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+): string | null {
+  return ZONE_CURRENCY.find(([re]) => re.test(zone))?.[1] ?? null;
+}
+
+/**
+ * Money is said with its currency, and several amounts go as a short list. `sign` is the one an
+ * amount with none takes when no other amount shows it.
+ */
+export const moneyRule = (sign: string | null): string =>
+  `Write every amount of money with its currency sign${sign ? ` (${sign}18, never a bare 18)` : ', never a bare number'}: when its line gives none, use the one their other amounts use${sign ? `, else ${sign}` : ''}. When an answer gives three or more amounts, put them first as a short list, one amount per line with what it is for, then at most two short sentences.`;
+
+/** Time the user keeps free is raised whenever a plan, a suggestion or a draft runs into it. */
+export const LIMITS_RULE =
+  'Some lines under "What they told Uuli" or "What matters to them" keep time free or set a limit, such as Sundays free or no work after 6. When a plan, a time you suggest, an item under "Coming up" or a draft falls in that time, say so plainly in one short line, even when they did not ask, and suggest another time when one fits.';
+
+/**
+ * What Uuli already holds that bears on a request is raised once, plainly, before the rest: a
+ * safety warning first of all (eval 11: the brake pads at 2 mm, docs/decisions/2026-12-08_say-only-what-is-backed.md).
+ */
+export const KNOWN_RULE =
+  'Before you answer, decide, add to their list, or make or change a file, check the lines you are given for anything that bears on what they ask: a safety warning (from a mechanic, a doctor, a nurse, a school), a deadline or date someone gave, two things at one time, a promise they made, something already done or sent, or an amount or count that differs from the one they use (a budget, a number of guests, what is owed). When a line does, say it once, plainly, before the rest: what it says, whose it is and its date, a safety warning first of all. Then do what they asked; when it goes against a safety warning, ask before you do it. Never let an answer, a list item or a file say the opposite of such a line without saying so.';
+
+/**
+ * The same, for a draft: the line it goes against, a safety warning first, named by its number in
+ * `check_lines`; Uuli says what the line holds now under the draft (`beforeYouSend`), never the
+ * AI's words. A chat's `draft` call has the same field (`live/draft-tool.ts`).
+ */
+export const WRITE_LIMITS_RULE =
+  'If what they asked to have written puts something in time they keep free, breaks a limit they set, or goes against a line you are given (a safety warning, a deadline someone gave, two things at one time, a promise they made, something already done or sent), name that line by its number in check_lines, a safety warning first. An amount, count or date in the draft is the exact one a line gives.';

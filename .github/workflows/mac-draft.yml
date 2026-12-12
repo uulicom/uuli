@@ -1,0 +1,277 @@
+name: Mac installer draft
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-main-draft
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      sha: ${{ steps.plan.outputs.sha }}
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: node apps/desktop/scripts/mac-draft.mjs plan
+
+  # Builds everything, with no signing secret in reach of npm's or Cargo's build code. Its
+  # environment holds one secret: the read-only token for the models.
+  build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: macos-15
+    environment: models
+    timeout-minutes: 90
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install build tools
+        run: |
+          test "$(uname -m)" = arm64
+          rustup target add aarch64-apple-darwin
+          brew install bison flex
+          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix flex)/bin" >> "$GITHUB_PATH"
+          npm ci
+      # By name, each file checked against the SHA-256 in packages/models/shipping.json. The test
+      # voice is never downloaded.
+      - name: Fetch the models a release ships
+        env:
+          GH_TOKEN: ${{ secrets.MODELS_READ_TOKEN }}
+        run: |
+          : "${GH_TOKEN:?Set MODELS_READ_TOKEN in the models environment with Contents read on the models repository}"
+          npm run fetch-shipping -w @uuli/models
+      - name: Build the database, set the app version and smoke-test the stage
+        run: |
+          npm run build-postgres -w @uuli/postgres
+          config=apps/desktop/src-tauri/tauri.conf.json
+          jq --arg version "$VERSION" '.version = $version' "$config" > "$RUNNER_TEMP/tauri.json"
+          cp "$RUNNER_TEMP/tauri.json" "$config"
+          npm run stage -w @uuli/desktop
+      - name: Check what the stage carries
+        run: node apps/desktop/scripts/check-bundle.ts --server apps/desktop/stage/server
+      - name: Compile the shell
+        run: node apps/desktop/scripts/sign.ts --compile
+      - name: Pack the stage, Node and the shell for the signing job
+        id: pack
+        run: |
+          sha=$(node apps/desktop/scripts/handoff.ts pack "$RUNNER_TEMP/built/uuli-built.tar")
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac-built
+          overwrite: true
+          path: ${{ runner.temp }}/built/uuli-built.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  # Holds the signing secrets. It compiles nothing, runs no package's install script and runs
+  # nothing the build made: it signs, bundles, notarizes and packages what the build handed over.
+  sign:
+    needs: [plan, build]
+    runs-on: macos-15
+    environment: release
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      BUILD_SHA: ${{ needs.plan.outputs.sha }}
+    outputs:
+      signing: ${{ steps.sign.outputs.signing }}
+    steps:
+      # The scripts and entitlements come from the commit, never from the build.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v8
+        with:
+          name: mac-built
+          path: ${{ runner.temp }}/built
+      - name: Unpack the build, taking only the stage, Node and the shell
+        env:
+          BUILT_SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          node apps/desktop/scripts/handoff.ts unpack "$RUNNER_TEMP/built/uuli-built.tar" "$BUILT_SHA256"
+          rm "$RUNNER_TEMP/built/uuli-built.tar"
+      - name: Check what the stage carries, before anything is signed
+        run: node apps/desktop/scripts/check-bundle.ts --server apps/desktop/stage/server
+      - name: Install the packaging tools and set the app version
+        run: |
+          test "$(uname -m)" = arm64
+          brew install librsvg
+          python -m pip install dmgbuild==1.6.7
+          npm ci --ignore-scripts --no-audit --no-fund -w @uuli/desktop
+          config=apps/desktop/src-tauri/tauri.conf.json
+          jq --arg version "$VERSION" '.version = $version' "$config" > "$RUNNER_TEMP/tauri.json"
+          cp "$RUNNER_TEMP/tauri.json" "$config"
+      - name: Import the Developer ID identity when configured
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: bash apps/desktop/scripts/import-release-certificate.sh
+      - name: Sign, bundle and verify the installer
+        id: sign
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_API_KEY_CONTENTS: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          app=apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Uuli.app
+          if [[ -n "$APPLE_SIGNING_IDENTITY$APPLE_API_KEY_CONTENTS$APPLE_API_KEY$APPLE_API_ISSUER" ]]; then
+            : "${APPLE_SIGNING_IDENTITY:?}" "${APPLE_TEAM_ID:?}" "${APPLE_API_KEY:?}" "${APPLE_API_ISSUER:?}" "${APPLE_API_KEY_CONTENTS:?}"
+            export APPLE_API_KEY_PATH="$RUNNER_TEMP/uuli-notary.p8"
+            trap 'rm -f "$APPLE_API_KEY_PATH"' EXIT
+            (umask 077 && printf '%s\n' "$APPLE_API_KEY_CONTENTS" > "$APPLE_API_KEY_PATH")
+            unset APPLE_API_KEY_CONTENTS
+            signing=notarized
+            mode="Signed by New Altitude and notarized by Apple."
+          else
+            unset APPLE_SIGNING_IDENTITY APPLE_API_KEY_CONTENTS APPLE_API_KEY APPLE_API_ISSUER APPLE_TEAM_ID
+            signing=adhoc
+            mode="Ad-hoc test build. New Altitude signing and Apple notarization are pending."
+          fi
+          node apps/desktop/scripts/sign.ts --bundle
+          node apps/desktop/scripts/check-bundle.ts --app "$app" --version "$VERSION"
+          mkdir -p dist
+          build="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          dmg="Uuli-$VERSION-macOS-arm64-$build.dmg"
+          bash apps/desktop/scripts/dmg.sh "$app" "dist/$dmg"
+          cd dist
+          shasum -a 256 "$dmg" > "SHA256SUMS-$build.txt"
+          printf 'Apple silicon · macOS 13 or later\n\n%s\n\nBuilt from %s. Open the disk image and drag Uuli to Applications.\n' "$mode" "$BUILD_SHA" > notes.md
+          echo "signing=$signing" >> "$GITHUB_OUTPUT"
+      - name: Remove the temporary signing credentials
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/uuli-notary.p8"
+          if [[ -f "$RUNNER_TEMP/uuli-signing.keychain-db" ]]; then
+            security delete-keychain "$RUNNER_TEMP/uuli-signing.keychain-db"
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac-installer
+          overwrite: true
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  # No secrets here, so this is where the app's own code runs: the bundled Node, under its
+  # signature, from the disk image a person would open.
+  verify:
+    needs: [plan, sign]
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      SIGNING: ${{ needs.sign.outputs.signing }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: mac-installer
+          path: dist
+      - name: Check the disk image and run what it carries
+        run: |
+          (cd dist && shasum -a 256 -c SHA256SUMS-*.txt)
+          dmg=$(ls dist/*.dmg)
+          if [[ "$SIGNING" == notarized ]]; then
+            xcrun stapler validate "$dmg"
+            spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+          fi
+          mount="$RUNNER_TEMP/uuli-installer"
+          mkdir "$mount"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
+          trap 'hdiutil detach "$mount"' EXIT
+          node apps/desktop/scripts/check-bundle.ts --app "$mount/Uuli.app" --version "$VERSION"
+          node apps/desktop/scripts/sign.ts --verify "$mount/Uuli.app" --expect "$SIGNING"
+
+  draft:
+    needs: [plan, sign, verify]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      rebuild: ${{ steps.attach.outputs.rebuild }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: mac-installer
+          path: dist
+      - name: Verify downloaded assets
+        working-directory: dist
+        run: sha256sum -c SHA256SUMS-*.txt
+      - id: attach
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          BUILD_SHA: ${{ needs.plan.outputs.sha }}
+        run: node apps/desktop/scripts/mac-draft.mjs attach
+
+  rebuild:
+    needs: draft
+    if: needs.draft.outputs.rebuild == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Build the next patch after publication during packaging
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run mac-draft.yml --ref main

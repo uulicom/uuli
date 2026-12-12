@@ -1,0 +1,562 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { flip } from 'svelte/animate';
+  import { fade, slide } from 'svelte/transition';
+  import { dateWords, dayOf, dueBucket, dueFrom, WEEKDAYS, weekdayOf } from '@uuli/contract';
+  import { loadDue, loadQuestions, type Care, type DueCare } from '#lib/cares/cares.ts';
+  import NudgeRow from '#lib/cares/NudgeRow.svelte';
+  import ClashCard from '#lib/clashes/ClashCard.svelte';
+  import IdeaDeck from '#lib/ideas/IdeaDeck.svelte';
+  import { clashKey, loadClashes, type ClashView } from '#lib/clashes/clashes.ts';
+  import ScaleQuestion from '#lib/knowyou/ScaleQuestion.svelte';
+  import { canReady, getReady, readyFor, refreshReady } from '#lib/ready/ready.svelte.ts';
+  import ReadyFor from '#lib/ready/ReadyFor.svelte';
+  import QuestionCard from '#lib/cares/QuestionCard.svelte';
+  import { startChat } from '#lib/chats/store.svelte.ts';
+  import AskCard from '#lib/keepers/AskCard.svelte';
+  import KeeperRow from '#lib/keepers/KeeperRow.svelte';
+  import {
+    filledButton,
+    notingOf,
+    openAt,
+    pickAt,
+    type HomePage,
+    type OpenPicker,
+    type PickerKind
+  } from '#lib/keepers/filled.ts';
+  import { lendHome } from '#lib/keepers/home-page.svelte.ts';
+  import type { Placed } from '#lib/keepers/order-types.ts';
+  import OrderRow from '#lib/keepers/OrderRow.svelte';
+  import { kept, refreshKept } from '#lib/keepers/store.svelte.ts';
+  import { clock, isWaiting, type KeeperView } from '#lib/keepers/types.ts';
+  import { homeView, NOW_LINE, sayBack, type Entry } from '#lib/keepers/views.ts';
+  import { platform } from '#lib/platform.svelte.ts';
+  import { refreshWatch, setWatch, watch } from '#lib/shell/watch.svelte.ts';
+  import Count from '#lib/ui/Count.svelte';
+  import Icon from '#lib/ui/Icon.svelte';
+  import ShowLine from '#lib/ui/ShowLine.svelte';
+  import { FLIP, leave, ms, receive, send, settle, smoothHeight } from '#lib/ui/motion.ts';
+  import { breatherLine, HOME_OFF } from '#lib/day/lines.ts';
+  import { catchupLine, exampleAsks, type ExampleAsk } from '#lib/keepers/home-lines.ts';
+  import { FullDisk } from '#lib/keepers/full-disk.svelte.ts';
+  import ReadFix from '#lib/keepers/ReadFix.svelte';
+  import { answerLine, listReads, notReading, type ListReads } from '#lib/keepers/reading.ts';
+
+  /**
+   * Home answers one question: what needs me right now? One column, in order: the greeting and
+   * the answer, the chat box (focused, with up to three example asks from the person's own items),
+   * one of Uuli's ideas at a time (docs/decisions/2026-12-10_home-leads-with-one-idea.md), a scam
+   * warning, any clash today or this week (two at most, until the user says Sorted or not going), Now (at
+   * most three from the order, grouped by `homeView`), what Uuli found from before it started,
+   * today's dates and one question when there is room, then everything else as quiet lines.
+   *
+   * One button in view is filled, the sidebar's Breather included (`filledButton`), and which
+   * picker is open is one state, so opening one closes any other.
+   */
+  let text = $state('');
+  let firstName = $state('');
+  /** Whether there is a reveal to see again; Home's foot links to it and to a fresh read. */
+  let hasReveal = $state(false);
+  /** What Uuli wants to check about what matters to you: up to three, asked one at a time. */
+  let asks = $state<Care[]>([]);
+  /** True once the questions were read, so the next kind is asked only when there are none. */
+  let asksRead = $state(false);
+  const loadAsks = async () => {
+    asks = await loadQuestions();
+    asksRead = true;
+  };
+  /** What matters that is due again by its rhythm: the first shows as a nudge. */
+  let nudges = $state<DueCare[]>([]);
+  const loadNudges = async () => {
+    nudges = await loadDue();
+  };
+
+  /**
+   * Two timed things that overlap today or in the coming week, as the truth layer holds them: a
+   * pair the user said is Sorted, or a side they are not going to, is not among them.
+   */
+  let clashes = $state<ClashView[]>([]);
+  const loadClash = async () => {
+    clashes = await loadClashes();
+  };
+
+  // Cards that are simply here when the screen opens do not play in; later ones are news.
+  $effect(() => settle());
+
+  const disk = new FullDisk();
+
+  /** Whether the reads that fill the list are on, or null until Home knows. */
+  const reads = $derived.by<ListReads | null>(() => {
+    const v = watch.view;
+    if (!v) return null;
+    return listReads({
+      switches: { messages: v.messages, calendar: v.calendar },
+      collecting: v.collecting,
+      can: (id) => platform.can(id),
+      diskGranted: disk.granted
+    });
+  });
+  const gap = $derived(reads && notReading(reads, platform.words));
+
+  async function load() {
+    void refreshWatch();
+    void disk.check();
+    void loadAsks();
+    void loadNudges();
+    void loadClash();
+    void refreshReady();
+    await refreshKept();
+  }
+
+  onMount(() => {
+    void load();
+    void (async () => {
+      const r = await fetch('/api/reveal');
+      if (!r.ok) return;
+      const got = ((await r.json()) as { reveal?: { name?: string } | null }).reveal;
+      firstName = got?.name ?? '';
+      hasReveal = !!got;
+    })();
+    // The Breather, Tell's box and a ready reply read the page's one filled button while it shows.
+    return lendHome({ page: () => page, pick, draftFor: () => draftFor });
+  });
+
+  const hour = new Date().getHours();
+  const hello =
+    hour < 5
+      ? 'Up late'
+      : hour < 12
+        ? 'Good morning'
+        : hour < 18
+          ? 'Good afternoon'
+          : 'Good evening';
+  /** The calendar's date, even when up late: "Friday, 27 Nov". */
+  const day = dayOf(new Date());
+  const today = `${WEEKDAYS[weekdayOf(day)]}, ${dateWords(day)}`;
+
+  type HomeEntry = Entry<KeeperView, Placed>;
+  const scams = $derived(kept.open.filter((k) => k.kind === 'scam'));
+  const placedOf = (id: string) => kept.ordered?.items.find((p) => p.id === id);
+
+  /** Home's parts, as the order placed them: Now, the rest for today and later, Kept quiet. */
+  const view = $derived(
+    homeView(kept.ordered ?? { items: [], protected: null, partial: [] }, kept.open)
+  );
+  const nowList = $derived(view.now);
+  /** "Before Uuli started": a new user's first list, so Home is never empty after the first read. */
+  const catchupList = $derived(view.catchup);
+  const quietList = $derived(view.quiet);
+  const restList = $derived([...view.today, ...view.wait]);
+  /** What "Show" opens: the rest, or what Uuli kept quiet. One at a time. */
+  let showing = $state<'rest' | 'quiet' | null>(null);
+  const toggle = (which: 'rest' | 'quiet') => (showing = showing === which ? null : which);
+  const shown = $derived(
+    showing === 'rest' ? restList : showing === 'quiet' ? quietList : ([] as HomeEntry[])
+  );
+  /** Enough of the rest to choose from; the whole of it is Your list's job. */
+  const MOST = 6;
+  /** Rows on Home, in Home's order: what an example ask and a typed reply look in. */
+  const onPage = $derived([...nowList, ...catchupList, ...restList].map((e) => e.k));
+  /** Rows drawn now, so a reply asked for from the box shows under its row, or under the box. */
+  const drawn = $derived(
+    new Set([...nowList, ...catchupList.slice(0, MOST), ...shown.slice(0, MOST)].map((e) => e.k.id))
+  );
+
+  /** The one picker open on the page, by row and kind. Opening one closes any other. */
+  let open = $state<OpenPicker | null>(null);
+  const pick = (row: string, kind: PickerKind | null) => (open = pickAt(open, row, kind));
+  /** A row's pickers as a binding: which one is open on that row. */
+  const pickerOf = (row: string) => ({
+    get: () => openAt(open, row),
+    set: (kind: PickerKind | null) => pick(row, kind)
+  });
+  /** A card with one picker of `kind`, as a binding: whether it is open. */
+  const boxOf = (row: string, kind: PickerKind) => ({
+    get: () => openAt(open, row) === kind,
+    set: (on: boolean) => pick(row, on ? kind : null)
+  });
+
+  const lead = $derived(nowList[0]?.k);
+  /** The item whose reply the box asked for, when its row is not on the page to show it. */
+  let boxedId = $state<string | null>(null);
+  const boxed = $derived(kept.open.find((k) => k.id === boxedId) ?? null);
+  /**
+   * The ready reply that holds the filled button: the lead's, else the first drawn on the page,
+   * else the one asked for from the box. One at a time, so only its Send fills.
+   */
+  const draftFor = $derived(
+    [lead, ...onPage.filter((k) => drawn.has(k.id)), boxed].find(
+      (k) => k && readyFor(k.id)?.status === 'ready'
+    )?.id ?? null
+  );
+  /** One of Uuli's ideas is on its card: its Start holds the filled button over a lead not overdue. */
+  let ideaShowing = $state(false);
+  const page = $derived<HomePage>({
+    open,
+    lead: !!lead && lead.kind !== 'plan',
+    draft: draftFor !== null,
+    noting: notingOf(watch.view),
+    idea: ideaShowing,
+    overdue: !!lead && dueBucket(dueFrom(lead.due, lead.due_day), new Date()) === 'overdue'
+  });
+  const button = $derived(filledButton(page));
+
+  /** A date on the dates line: its title, and its time unless it is a day alone. */
+  function dateLine(k: KeeperView): string {
+    const due = dueFrom(k.due, k.due_day);
+    return due && 'at' in due ? `${k.title}, ${clock(due.at)}` : k.title;
+  }
+
+  /** A card that names who asked does not need them again at the head of its why line. */
+  function whyFor(e: HomeEntry): string {
+    const first = e.k.who?.trim().split(/\s+/)[0];
+    const parts = e.p.why.split(' · ').filter(Boolean);
+    return (first && parts[0] === first ? parts.slice(1) : parts).join(' · ');
+  }
+
+  /** The box: focused when Home opens, so the person can type at once. */
+  let box = $state<HTMLInputElement | undefined>();
+  onMount(() => box?.focus({ preventScroll: true }));
+
+  /**
+   * Up to three asks under the box, from the person's own items; a reply only where none is got and
+   * one fits.
+   */
+  const examples = $derived(
+    kept.loaded ? exampleAsks(onPage, (k) => canReady(k) && !readyFor(k.id)) : []
+  );
+  /**
+   * Writes a reply on an item, as the person asked: a reply, never the plan Get it ready may pick
+   * by the job. Under the box when its row is not in view.
+   */
+  function replyOn(item: string) {
+    boxedId = drawn.has(item) ? null : item;
+    void getReady(item, true);
+  }
+
+  /**
+   * What the box does: whatever was typed opens a chat, where the AI reads it (a reply asked for
+   * there comes as a draft card). Make something opens only from its own buttons.
+   */
+  async function go(typed = text) {
+    if (!typed.trim()) return;
+    text = '';
+    await startChat(typed.trim());
+  }
+
+  function example(e: ExampleAsk) {
+    if (e.item) replyOn(e.item);
+    else void go(e.text);
+  }
+
+  const things = (n: number) => (n === 1 ? 'thing' : 'things');
+</script>
+
+<!-- A row of the order, with its pickers held by the page. Each card's tag stays on one line. -->
+{#snippet row(e: HomeEntry, lead: boolean)}
+  {@const at = pickerOf(e.k.id)}
+  {@const filled = lead && button === 'lead'}
+  <OrderRow k={e.k} placed={e.p} {lead} {filled} bind:open={at.get, at.set} onchange={load} />
+{/snippet}
+
+<!-- The one to do next when it is an ask: I'll do it opens its "When will you do it?" picker. -->
+{#snippet ask(e: HomeEntry)}
+  {@const why = whyFor(e)}
+  {@const when = boxOf(e.k.id, 'when')}
+  {@const filled = button === 'lead'}
+  <AskCard k={e.k} {why} brief {filled} bind:committing={when.get, when.set} onchange={load} />
+{/snippet}
+
+<!-- A scam's "Still on?" Yes is never the page's filled button; its It moved box is a picker. -->
+{#snippet scam(k: KeeperView)}
+  {@const m = boxOf(k.id, 'moved')}
+  {@const placed = placedOf(k.id)}
+  <KeeperRow {k} {placed} filled={false} bind:moving={m.get, m.set} onchange={load} />
+{/snippet}
+
+<svelte:window onfocus={disk.check} />
+
+<main class="h-full overflow-y-auto">
+  <div class="mx-auto flex w-full max-w-[44rem] flex-col gap-7 px-6 pt-11 pb-14 md:px-9">
+    <header class="in-turn flex items-center gap-5">
+      <div class="min-w-0 flex-1">
+        <p class="text-content-muted text-small">{today}</p>
+        <h1 class="text-display font-bold">{hello}{firstName ? `, ${firstName}` : ''}.</h1>
+        <p class="text-content-secondary text-reading mt-1.5" aria-live="polite">
+          {#if !kept.loaded || !watch.view}
+            &nbsp;
+          {:else if !watch.view.on}
+            {HOME_OFF.before}
+            <button
+              type="button"
+              class="text-accent-label font-semibold underline-offset-2 hover:underline"
+              onclick={() => setWatch({ action: 'on' })}
+            >
+              {HOME_OFF.button}
+            </button>
+            {HOME_OFF.after}
+          {:else if watch.view.paused}
+            {breatherLine(watch.view.pausedUntil)}
+          {:else if nowList.length}
+            <span class="text-content-primary font-semibold">
+              <Count value={nowList.length} />
+              {NOW_LINE.needs(nowList.length)}.
+            </span>
+            {#if view.line.protected}
+              {NOW_LINE.waits(sayBack(view.line.protected, new Date()))}
+            {:else if restList.length}
+              The rest can wait.
+            {/if}
+          {:else if catchupList.length}
+            {catchupLine(catchupList.length)}
+          {:else}
+            {answerLine(view.line, reads, platform.words, new Date())}
+          {/if}
+        </p>
+      </div>
+    </header>
+
+    <!-- Start a chat: the one thing you can always do here. -->
+    <form
+      class="in-turn field focus-within:border-accent-line flex h-13 items-center gap-3 rounded-14 ps-4 pe-2 focus-within:shadow-[0_0_0_3px_var(--color-accent-surface)]"
+      style:--i="1"
+      aria-label="Ask Uuli"
+      onsubmit={(e) => {
+        e.preventDefault();
+        void go();
+      }}
+    >
+      <Icon name="sparkle" class="text-accent-label" />
+      <input
+        bind:this={box}
+        bind:value={text}
+        placeholder="Ask Uuli anything, or think out loud"
+        aria-label="Start a chat with Uuli"
+        class="text-reading placeholder:text-content-muted h-full min-w-0 flex-1 bg-transparent outline-none"
+      />
+      <button
+        type="submit"
+        class="text-content-secondary hover:text-content-primary hover:bg-surface-card-hover pressable flex size-9 items-center justify-center rounded-10 disabled:opacity-30"
+        disabled={!text.trim()}
+        aria-label="Start the chat"
+        title="Start the chat"
+      >
+        <Icon name="send" size={17} stroke={2} />
+      </button>
+    </form>
+
+    {#if examples.length || boxed}
+      <div class="in-turn -mt-4 flex flex-col gap-3" style:--i="1">
+        <!-- Asks to start from, made from the person's own items. One press asks it. -->
+        {#if examples.length}
+          <ul class="flex flex-wrap gap-2" aria-label="Things to ask">
+            {#each examples as e (e.text)}
+              <li>
+                <button
+                  type="button"
+                  class="text-content-secondary hover:text-content-primary hover:bg-surface-card-hover border-border-subtle pressable text-small flex h-7.5 items-center rounded-full border px-3"
+                  onclick={() => example(e)}
+                >
+                  {e.text}
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        <!-- A reply asked for from the box whose row is not in view shows here. -->
+        {#if boxed}
+          <div class="card flex flex-col gap-2 px-3 py-2.5">
+            <p class="text-small font-medium">{boxed.title}</p>
+            <ReadyFor k={boxed} />
+          </div>
+        {/if}
+      </div>
+    {/if}
+
+    <div class="in-turn empty:hidden" style:--i="2">
+      <IdeaDeck filled={button === 'idea'} bind:showing={ideaShowing} />
+    </div>
+
+    <div class="in-turn flex flex-col gap-7" style:--i="3">
+      {#if scams.length}
+        <section class="flex flex-col gap-2" aria-label="Messages that look like scams">
+          {#each scams.slice(0, 1) as k (k.id)}{@render scam(k)}{/each}
+        </section>
+      {/if}
+
+      {#if clashes.length}
+        <section class="flex flex-col gap-3" aria-label="Things that overlap">
+          {#each clashes.slice(0, 2) as c (clashKey(c))}
+            <div out:leave>
+              <ClashCard {c} onchange={loadClash} />
+            </div>
+          {/each}
+        </section>
+      {/if}
+
+      {#if nowList.length}
+        <section class="flex flex-col gap-3" aria-label="Now">
+          <div use:smoothHeight>
+            <div class="flex flex-col gap-3">
+              {#each nowList as e, i (e.k.id)}
+                <div animate:flip={FLIP} in:receive={{ key: e.k.id }} out:send={{ key: e.k.id }}>
+                  {#if i === 0}
+                    <!-- The one to do next, shown whole. -->
+                    {#if isWaiting(e.k)}
+                      {@render ask(e)}
+                    {:else}
+                      <div class="card p-2">{@render row(e, true)}</div>
+                    {/if}
+                  {:else}
+                    {#if i === 1}
+                      <h2 class="text-content-muted text-small px-2.5 pt-1 pb-1.5 font-sans">
+                        Then
+                      </h2>
+                    {/if}
+                    {@render row(e, false)}
+                  {/if}
+                </div>
+              {/each}
+            </div>
+          </div>
+        </section>
+      {:else if kept.loaded && reads && watch.view?.on && !watch.view.paused}
+        <!-- "Clear" only when every read the user can turn on here is on; else what is off, and its fix. -->
+        <p
+          class="text-content-muted text-body flex items-center gap-2.5 px-1"
+          in:fade={{ duration: ms(240), delay: ms(160) }}
+        >
+          {#if gap}
+            <Icon name="info" size={16} class="mt-1 shrink-0 self-start" />
+            <span>
+              {gap.text}
+              <ReadFix {gap} />
+            </span>
+          {:else if !catchupList.length}
+            <Icon name="check" size={16} />
+            {view.line.protected
+              ? 'Enjoy it. Uuli keeps noting what comes in.'
+              : 'You are clear. New asks land here as they arrive.'}
+          {/if}
+        </p>
+      {/if}
+
+      {#if catchupList.length}
+        <section class="flex flex-col gap-2" aria-label="Before Uuli started">
+          <h2 class="text-content-muted text-small px-2.5 font-sans">
+            Before Uuli started
+            <Count value={catchupList.length} class="ms-1" />
+          </h2>
+          <div class="card flex flex-col p-1.5" use:smoothHeight>
+            {#each catchupList.slice(0, MOST) as e (e.k.id)}
+              <div animate:flip={FLIP} in:receive={{ key: e.k.id }} out:send={{ key: e.k.id }}>
+                {@render row(e, false)}
+              </div>
+            {/each}
+            <a
+              href="/list#catch-up"
+              class="text-content-secondary hover:text-content-primary text-small flex w-fit items-center gap-1 px-2.5 py-2 font-medium"
+            >
+              {catchupList.length > MOST
+                ? `All ${catchupList.length} on Your list`
+                : 'Keep or clear them on Your list'}
+              <Icon name="arrow-right" size={14} />
+            </a>
+          </div>
+        </section>
+      {/if}
+
+      {#if view.dates.length}
+        <a
+          href="/list#dates"
+          class="text-content-secondary hover:text-content-primary text-small flex items-start gap-2.5 px-1"
+        >
+          <Icon name="calendar" size={15} class="text-content-muted mt-0.5" />
+          <span class="min-w-0">
+            <span class="text-content-muted">Today:</span>
+            {view.dates
+              .slice(0, 2)
+              .map((e) => dateLine(e.k))
+              .join(' · ')}{view.dates.length > 2 ? ` · and ${view.dates.length - 2} more` : ''}
+          </span>
+        </a>
+      {/if}
+
+      <!-- What matters that is due again by the rhythm the person picked: one nudge, quiet. -->
+      {#if nudges.length}
+        <div out:leave>
+          <NudgeRow c={nudges[0]} more={nudges.length - 1} onchange={loadNudges} />
+        </div>
+      {/if}
+
+      <!-- A question from Uuli waits for a quiet moment: it shows only when Now is not full. -->
+      {#if asks.length && view.askRoom}
+        <div out:leave>
+          <QuestionCard questions={asks.slice(0, 1)} calm onchange={loadAsks} />
+        </div>
+      {:else if asksRead && view.askRoom}
+        <!-- With nothing to check about what matters, Uuli goes on getting to know the person:
+             a few short questions a visit, each one tap or a skip. -->
+        <ScaleQuestion
+          most={3}
+          intro="A few quick questions, so Uuli knows how to help you. Tap how true each one is."
+        />
+      {/if}
+
+      {#if restList.length || quietList.length}
+        <section class="flex flex-col gap-2 px-1" aria-label="Everything else">
+          <div class="flex flex-wrap items-center gap-x-6 gap-y-1.5">
+            {#if restList.length}
+              <ShowLine open={showing === 'rest'} onclick={() => toggle('rest')}>
+                {view.rest}
+              </ShowLine>
+            {/if}
+            {#if quietList.length}
+              <ShowLine open={showing === 'quiet'} onclick={() => toggle('quiet')}>
+                <Count value={quietList.length} /> kept quiet.
+              </ShowLine>
+            {/if}
+          </div>
+          {#if showing && shown.length}
+            <div class="-mx-1" transition:slide={{ duration: ms(200) }}>
+              <div class="card flex flex-col p-1.5">
+                {#if showing === 'quiet'}
+                  <p class="text-content-muted text-small px-2.5 pt-1.5 pb-1">
+                    Uuli is sure {quietList.length === 1 ? "this doesn't" : "these don't"} need you.
+                  </p>
+                {/if}
+                {#each shown.slice(0, MOST) as e (e.k.id)}
+                  <div animate:flip={FLIP} in:receive={{ key: e.k.id }} out:send={{ key: e.k.id }}>
+                    {@render row(e, false)}
+                  </div>
+                {/each}
+                {#if shown.length > MOST}
+                  <a
+                    href="/list"
+                    class="text-content-secondary hover:text-content-primary text-small flex w-fit items-center gap-1 px-2.5 py-2 font-medium"
+                  >
+                    All {shown.length}
+                    {things(shown.length)} on Your list <Icon name="arrow-right" size={14} />
+                  </a>
+                {/if}
+              </div>
+            </div>
+          {/if}
+        </section>
+      {/if}
+    </div>
+
+    <!-- The reveal and a fresh read, kept in reach now that a return opens straight on Home. -->
+    {#if hasReveal}
+      <nav
+        class="text-content-muted text-small flex flex-wrap gap-x-5 gap-y-1 px-1"
+        aria-label="Uuli's read"
+      >
+        <a href="/?reveal" class="hover:text-content-primary">See what Uuli knows</a>
+        <a href="/?again" class="hover:text-content-primary">
+          Read my {platform.words.computer} again
+        </a>
+      </nav>
+    {/if}
+  </div>
+</main>

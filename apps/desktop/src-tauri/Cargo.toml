@@ -1,0 +1,93 @@
+[package]
+name = "uuli"
+version = "0.0.1"
+description = "The Uuli desktop shell: runs the core server and shows it in a window."
+license = "Apache-2.0"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "=2.7.4", features = [] }
+
+[dependencies]
+# macos-private-api: the pill's window is see-through (src/pill.rs), which Tauri offers only with
+# this feature and `macOSPrivateApi` in tauri.conf.json. It does nothing off the Mac.
+tauri = { version = "=2.12.5", features = ["tray-icon", "image-png", "macos-private-api"] }
+tauri-plugin-dialog = "=2.8.4"
+# Control Option U opens the floating panel over any app (src/overlay.rs).
+tauri-plugin-global-shortcut = "=2.4.1"
+# Links leave the window for the default browser (`open_in_browser` in src/main.rs): what
+# tauri-plugin-opener runs underneath, without the plugin's commands or its Linux D-Bus stack.
+# ShellExecute on Windows, not `cmd /c start`, which splits a URL at `&`.
+open = { version = "=5.4.5", features = ["shellexecute-on-windows"] }
+# JSON: the panel's context on Windows, with window titles escaped (src/overlay.rs), and the
+# core's notice on the Mac (src/menu.rs). Both already built for Tauri.
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+# The window's key, made new at each launch from the system's random source (src/server.rs). The
+# version Tauri already builds. MIT or Apache-2.0.
+getrandom = "=0.3.4"
+
+[target.'cfg(unix)'.dependencies]
+# Signals to and from Node (src/server.rs).
+libc = "=0.2.191"
+
+[target.'cfg(windows)'.dependencies]
+# The job object that ends Node with the shell, the console's Ctrl+C, and the panel's front
+# window, clipboard and keys (src/server/windows.rs, src/overlay/). The version Tauri already
+# builds.
+windows-sys = { version = "=0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Security",
+  "Win32_System_Console",
+  "Win32_System_DataExchange",
+  "Win32_System_JobObjects",
+  "Win32_System_Memory",
+  "Win32_System_Ole",
+  "Win32_System_Threading",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
+] }
+# UI Automation, a COM API, for the selection in the panel's front window and whether its
+# focused control is a text box (src/overlay/uia.rs); Ole and Variant for the read-only flag a
+# document answers with. The version Tauri already builds through WebView2. MIT or Apache-2.0.
+windows = { version = "=0.62.2", features = [
+  "Win32_System_Com",
+  "Win32_System_Ole",
+  "Win32_System_Variant",
+  "Win32_UI_Accessibility",
+] }
+# A second Uuli brings the running one's window forward and quits (src/main.rs), where the
+# second would otherwise fail on the taken port and shortcut. Tauri's own plugin; Apache-2.0 or
+# MIT. Windows only: macOS keeps one copy of an app opened from the Finder itself.
+tauri-plugin-single-instance = "=2.5.5"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The centred window buttons and the instant zoom (src/window_controls.rs).
+objc2 = "=0.6.5"
+objc2-foundation = { version = "=0.3.2", features = ["NSGeometry", "NSArray", "NSDictionary", "NSString", "NSValue"] }
+# The pill too (src/pill/native.rs): its panel, the screens, the pointer and the app in front.
+objc2-app-kit = { version = "=0.3.2", features = [
+  "NSResponder",
+  "NSWindow",
+  "NSToolbar",
+  "NSPanel",
+  "NSScreen",
+  "NSGraphics",
+  "NSEvent",
+  "NSWorkspace",
+  "NSRunningApplication",
+  "libc",
+] }
+# "Open Uuli when I log in" through macOS's own login items (src/menu.rs).
+objc2-service-management = { version = "=0.3.2", default-features = false, features = ["std", "objc2", "objc2-foundation", "SMAppService"] }
+# The silent notification for a promise due soon, posted by the shell itself, never by the page
+# (src/menu.rs). Tauri's own plugin; Apache-2.0 or MIT. Mac only, as decided in
+# docs/decisions/2026-11-27_mac-notifications-are-silent-and-only-for-a-promise-due-soon.md.
+tauri-plugin-notification = "=2.8.1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true

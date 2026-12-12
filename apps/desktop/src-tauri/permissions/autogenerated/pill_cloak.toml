@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pill-cloak"
+description = "Enables the pill_cloak command without any pre-configured scope."
+commands.allow = ["pill_cloak"]
+
+[[permission]]
+identifier = "deny-pill-cloak"
+description = "Denies the pill_cloak command without any pre-configured scope."
+commands.deny = ["pill_cloak"]

@@ -1,0 +1,44 @@
+node_modules/
+.turbo/
+.svelte-kit/
+build/
+dist/
+out/
+target/
+.DS_Store
+*.log
+.env*
+!.env.example
+
+# Model weights are fetched by packages/models/scripts/fetch-models.mjs and bundled into the app.
+packages/models/assets/
+packages/models/assets
+
+# Postgres and pgvector, built from source by packages/postgres/scripts/build-postgres.mjs.
+packages/postgres/assets/
+# Also when assets is a link to another checkout's built copy.
+packages/postgres/assets
+packages/postgres/.build/
+
+# The Node binary the Mac app bundles.
+apps/desktop/src-tauri/binaries/
+apps/desktop/stage/
+
+# Browser automation output: screenshots and page dumps, never tracked.
+.playwright-mcp/
+
+# Claude Code's local folder: worktrees and settings, never tracked.
+.claude/
+
+# Recordings, weights and databases never belong in the repo, wherever they land.
+*.wav
+*.mp3
+*.m4a
+*.ogg
+*.flac
+*.aac
+*.caf
+*.safetensors
+*.sqlite
+*.db
+*.dump

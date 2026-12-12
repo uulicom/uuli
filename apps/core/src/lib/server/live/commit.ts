@@ -1,0 +1,189 @@
+// A commit in a work session's repo, on the user's click or their standing yes in the chat: only
+// the files Uuli changed in the session, hooks off, the user's own name, never in a repo that signs
+// commits unless that signing works without a prompt, and never a push. Undo is a soft reset while
+// the commit is still the branch's newest and on no remote. Git runs here, outside the box, with
+// fixed arguments: the AI never runs git itself to commit. docs/decisions/2026-12-07_uuli-writes-on-the-mac.md
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { gitEnv } from '@uuli/funnel';
+import { run } from '@uuli/platform';
+import { readHome } from '../homes.ts';
+import { recordDone, recordStart, recordUndo, type StepState } from './journal.ts';
+
+const SAFE = [
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'core.hooksPath=/dev/null',
+  '-c',
+  'core.pager=cat',
+  '--no-pager'
+];
+
+const git = (repo: string, args: string[], input?: string) =>
+  run('git', ['-C', repo, ...SAFE, ...args], {
+    env: { ...gitEnv(readHome() ?? homedir()), GPG_TTY: '', SSH_ASKPASS: '', GIT_ASKPASS: '' },
+    timeoutMs: 30_000,
+    ...(input !== undefined ? { input } : {})
+  });
+
+export const COMMIT_WORDS = {
+  signs:
+    'This repo signs its commits, and signing here could ask for a password in a window. Uuli left the commit to you.',
+  noName: 'Git has no name and email set for you here, so Uuli made no commit.',
+  nothing: 'Nothing Uuli changed in this session is left to commit.',
+  theirs:
+    'One of these files had your own changes before Uuli changed it, and a commit would carry them too. Uuli left the commit to you.',
+  failed: 'Git could not make the commit.',
+  notNewest: 'This commit is no longer the newest on its branch, so Uuli left it.',
+  pushed: 'This commit is on a remote already, so Uuli left it.',
+  moved: 'The repo is on another branch now, so Uuli left the commit.'
+} as const;
+
+/**
+ * Whether signing, when the repo asks for it, works with no prompt: an SSH key file with no
+ * passphrase, or a GPG key the agent signs with in batch mode. An agent that may ask in a window
+ * (1Password, a smartcard) counts as a prompt.
+ */
+export async function signingWithoutPrompt(repo: string): Promise<boolean | 'off'> {
+  const on = await git(repo, ['config', '--bool', '--get', 'commit.gpgsign']);
+  if (on.stdout.trim() !== 'true') return 'off';
+  const format = (await git(repo, ['config', '--get', 'gpg.format'])).stdout.trim() || 'openpgp';
+  const key = (await git(repo, ['config', '--get', 'user.signingkey'])).stdout.trim();
+  if (format === 'ssh') {
+    if (!key || key.startsWith('key::') || key.startsWith('ssh-')) return false;
+    const path = key.replace(/^~(?=\/)/, readHome() ?? homedir()).replace(/\.pub$/, '');
+    if (!existsSync(path)) return false;
+    const r = await run('ssh-keygen', ['-y', '-P', '', '-f', path], { timeoutMs: 5_000 });
+    return r.ok;
+  }
+  if (format === 'openpgp') {
+    const args = ['--batch', '--pinentry-mode', 'error', '--armor', '--detach-sign'];
+    const r = await run('gpg', key ? [...args, '--local-user', key] : args, {
+      timeoutMs: 5_000,
+      input: 'uuli'
+    });
+    return r.ok;
+  }
+  return false;
+}
+
+/** The files among `paths` (relative to the repo) that had changes before Uuli touched them. */
+export async function dirtyNow(repo: string, paths?: string[]): Promise<Set<string>> {
+  const r = await git(repo, [
+    'status',
+    '--porcelain=v1',
+    '-z',
+    '--untracked-files=all',
+    ...(paths?.length ? ['--', ...paths] : [])
+  ]);
+  const out = new Set<string>();
+  if (!r.ok) return out;
+  const parts = r.stdout.split('\0');
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    if (p.length < 4) continue;
+    out.add(p.slice(3));
+    // A rename lists its old name next.
+    if (p[0] === 'R' || p[0] === 'C') i++;
+  }
+  return out;
+}
+
+export type Committed =
+  | { ok: true; sha: string; branch: string; files: number; step: string }
+  | { ok: false; message: string };
+
+/** Commits exactly `files` (relative to `repo`) with `message`, journaled for Undo. */
+export async function commitFiles(opts: {
+  repo: string;
+  files: string[];
+  message: string;
+  set: string;
+  chat: string;
+}): Promise<Committed> {
+  const { repo } = opts;
+  const files = [...new Set(opts.files)].sort();
+  if (!files.length) return { ok: false, message: COMMIT_WORDS.nothing };
+  const signing = await signingWithoutPrompt(repo);
+  if (signing === false) return { ok: false, message: COMMIT_WORDS.signs };
+  const name = (await git(repo, ['config', '--get', 'user.name'])).stdout.trim();
+  const email = (await git(repo, ['config', '--get', 'user.email'])).stdout.trim();
+  if (!name || !email) return { ok: false, message: COMMIT_WORDS.noName };
+  const parent = (await git(repo, ['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim();
+  const branch = (await git(repo, ['symbolic-ref', '--short', '-q', 'HEAD'])).stdout.trim();
+  const message =
+    opts.message.replace(/\r\n?/g, '\n').trim().slice(0, 2_000) || 'Changes made with Uuli';
+  const step = recordStart({
+    set: opts.set,
+    chat: opts.chat,
+    kind: 'commit',
+    path: repo,
+    before: null,
+    after: null,
+    bytes: 0,
+    changed: files
+  });
+  const add = await git(repo, ['add', '-A', '--', ...files]);
+  const commit = add.ok
+    ? await git(
+        repo,
+        [
+          ...(signing === 'off' ? ['-c', 'commit.gpgsign=false'] : []),
+          'commit',
+          '--no-verify',
+          '-q',
+          '-F',
+          '-',
+          '--',
+          ...files
+        ],
+        message
+      )
+    : add;
+  if (!commit.ok) {
+    console.error('uuli: a commit failed', commit.stderr.slice(0, 400));
+    recordDone(step.id, false);
+    return { ok: false, message: COMMIT_WORDS.failed };
+  }
+  const sha = (await git(repo, ['rev-parse', 'HEAD'])).stdout.trim();
+  recordDone(step.id, true, { commit: { sha, branch, parent } });
+  return { ok: true, sha, branch, files: files.length, step: step.id };
+}
+
+/**
+ * Undo of a commit: a soft reset to its parent, while it is the newest and pushed nowhere. The files
+ * it held are then unstaged too, as they were before Uuli added them, so each file's own Undo leaves
+ * the repo exactly as it was.
+ */
+export async function undoCommit(
+  s: StepState
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const c = s.commit;
+  if (!c) return { ok: false, message: COMMIT_WORDS.failed };
+  const head = (await git(s.path, ['rev-parse', 'HEAD'])).stdout.trim();
+  if (head !== c.sha) return { ok: false, message: COMMIT_WORDS.notNewest };
+  const branch = (await git(s.path, ['symbolic-ref', '--short', '-q', 'HEAD'])).stdout.trim();
+  if (branch !== c.branch) return { ok: false, message: COMMIT_WORDS.moved };
+  const remote = await git(s.path, ['branch', '-r', '--contains', c.sha]);
+  if (remote.stdout.trim()) return { ok: false, message: COMMIT_WORDS.pushed };
+  const held = (
+    await git(s.path, ['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', '--root', c.sha])
+  ).stdout
+    .split('\0')
+    .filter(Boolean);
+  const r = c.parent
+    ? await git(s.path, ['reset', '--soft', c.parent])
+    : await git(s.path, ['update-ref', '-d', 'HEAD']);
+  if (!r.ok) return { ok: false, message: COMMIT_WORDS.failed };
+  if (held.length)
+    await (c.parent
+      ? git(s.path, ['reset', '-q', '--', ...held])
+      : git(s.path, ['rm', '--cached', '-q', '-r', '--ignore-unmatch', '--', ...held]));
+  recordUndo(s.id, true);
+  return { ok: true };
+}
+
+/** Whether `repo` holds a git folder. */
+export const isRepo = (repo: string): boolean => existsSync(join(repo, '.git'));

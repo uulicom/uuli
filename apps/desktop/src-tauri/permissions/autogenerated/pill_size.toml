@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pill-size"
+description = "Enables the pill_size command without any pre-configured scope."
+commands.allow = ["pill_size"]
+
+[[permission]]
+identifier = "deny-pill-size"
+description = "Denies the pill_size command without any pre-configured scope."
+commands.deny = ["pill_size"]

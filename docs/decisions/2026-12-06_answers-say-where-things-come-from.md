@@ -1,0 +1,7 @@
+# Answers say where things come from
+
+Decision (2026-12-06, @joshxpierce: say where a date or fact came from, say when a source was not checked, give one answer): a chat names the source of a date or fact (their calendar, their list, a named person's message, their own note, a commit, a page), never calls one kind another, and says when it did not check something. A date the user set on their own list is marked as theirs, so no answer says the other person expects it then. What another person's message says about the user's plans ("the kids are at their dad's") is that person's view, checked against the calendar and what the user said. A clash needs the user in two places at once. Before taking back an earlier answer, the chat checks the lines it has. A plan holds every calendar entry and list item in its time, plus open items that are overdue or have no date, with who does what as the words say. A run of weekdays still to come ("Wednesday to Sunday", asked on a Tuesday) is read ahead, and "the rest of my week" always is. Money is said with its sign, and three or more amounts go as a short list.
+
+Why: in the fourth blind test a plan left out a Sunday call because "Wednesday to Sunday" was read as last week, a deadline the user picked became "Ade is expecting your loaves at 5 PM", a friend's guess was stated as fact, and an amount came back as a bare "18".
+
+Code: `apps/core/src/lib/server/answer-rules.ts`, `watch/due-set.ts`, `recall/past.ts`, `recall/ahead.ts`.

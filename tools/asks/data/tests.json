@@ -1,0 +1,1968 @@
+[
+{
+"lang": "en",
+"from": "them",
+"text": "can u send me the invoice for march when u get a sec",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "en",
+"from": "them",
+"text": "Could you pick up Leo from football at 6? I'm stuck at work",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "en",
+"from": "them",
+"text": "pls bring the folding chairs saturday",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "en",
+"from": "them",
+"text": "Don't forget to sign the permission slip, it's due tomorrow",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "en",
+"from": "them",
+"text": "Send me the address for the party",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "en",
+"from": "them",
+"text": "would you mind checking the boiler pressure before you leave",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "en",
+"from": "them",
+"text": "lmk if thursday works for the walkthrough",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "en",
+"from": "them",
+"text": "Your prescription is ready to collect at Greenway Pharmacy.",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "en",
+"from": "them",
+"text": "need u to fill in the expense form by eod",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "en",
+"from": "them",
+"text": "Mate can you grab us a coffee on your way in",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "en",
+"from": "them",
+"text": "Kindly revert with the signed contract by Monday",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "en",
+"from": "them",
+"text": "bro pls send the ppt na, meeting is at 4",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "en",
+"from": "them",
+"text": "hey can you review my PR before standup? its the login one",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "en",
+"from": "them",
+"text": "remember to put the bins out tonight x",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "en",
+"from": "them",
+"text": "Reminder: your car is due for its MOT, please book a slot this week",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "en",
+"from": "them",
+"text": "cn u call the landlord abt the leak, he wont pick up for me",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "en",
+"from": "me",
+"text": "I'll send the deck over tonight",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "en",
+"from": "me",
+"text": "leave it with me, I'll sort the tickets",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "en",
+"from": "me",
+"text": "on it, will drop the keys round after work",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "en",
+"from": "me",
+"text": "ill pay u back friday promise",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "en",
+"from": "me",
+"text": "Sure, I'll bring the salad",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "en",
+"from": "me",
+"text": "I'll ring the garage first thing tomorrow",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "en",
+"from": "them",
+"text": "Dentist moved your appointment to Thursday 3:15",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "en",
+"from": "them",
+"text": "standup's pushed to 10:30 today",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "en",
+"from": "them",
+"text": "the bbq is sunday now not saturday, rain forecast",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "en",
+"from": "them",
+"text": "Heads up, the venue changed, we're at the Crown now",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "en",
+"from": "me",
+"text": "I've moved our call to Friday at 2",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "en",
+"from": "them",
+"text": "football's cancelled tonight, pitch is flooded",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "en",
+"from": "them",
+"text": "sorry, have to cancel dinner tomorrow, kid's sick",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "en",
+"from": "them",
+"text": "no need to come in monday, the audit's been called off",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "en",
+"from": "me",
+"text": "Can't make tomorrow after all, let's call it off",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "en",
+"from": "them",
+"text": "did you send the invoice in the end?",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "them",
+"text": "Priya asked me to bring the cake on Saturday",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "them",
+"text": "she literally said 'can you watch the kids' and walked out lol",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "them",
+"text": "can you believe this weather",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "them",
+"text": "could this train be any slower",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "them",
+"text": "I might be able to swing by later, not sure",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "them",
+"text": "the dinner's at 7 on saturday, see you there",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "them",
+"text": "thanks for picking up the parcel!",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "them",
+"text": "Book now and save 20% on your next stay",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "them",
+"text": "how was the trip??",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "them",
+"text": "where r u",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "them",
+"text": "I'll send it over tomorrow morning",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "en",
+"from": "them",
+"text": "last month's match got moved and we still won haha",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "them",
+"text": "ugh my meeting ran over again",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "them",
+"text": "thx for sending the photos, they're lovely",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "them",
+"text": "Did the plumber ever turn up?",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "them",
+"text": "lol you could've told me earlier",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "them",
+"text": "Our flash sale ends tonight! Shop now",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "them",
+"text": "Can't wait for the weekend!!",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "them",
+"text": "you have to watch that show, it's amazing",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "me",
+"text": "I'll try to make it but no promises",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "me",
+"text": "probably gonna be late, traffic is mad",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "me",
+"text": "I'm at the gym till 7",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "me",
+"text": "can you send me the photos from saturday?",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "en",
+"from": "me",
+"text": "did you get my email?",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "me",
+"text": "haha yes",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "me",
+"text": "I'll be at work all day tomorrow",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "them",
+"text": "We moved house last year and never looked back",
+"kinds": []
+},
+{
+"lang": "en",
+"from": "them",
+"text": "the meeting wasn't cancelled in the end, still on for 3",
+"kinds": []
+},
+{
+"lang": "es",
+"from": "them",
+"text": "¿Puedes mandarme la factura de marzo?",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "es",
+"from": "them",
+"text": "porfa trae las sillas el sábado",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "es",
+"from": "them",
+"text": "No te olvides de firmar la autorización del cole",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "es",
+"from": "them",
+"text": "Necesito que me confirmes antes del viernes si vienes",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "es",
+"from": "them",
+"text": "Oye, ¿me pasas la dirección de la fiesta?",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "es",
+"from": "them",
+"text": "Su pedido está listo para recoger en la tienda de la calle Mayor.",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "es",
+"from": "them",
+"text": "q me llames cuando puedas, es urgente",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "es",
+"from": "them",
+"text": "¿Podrías revisar el presupuesto antes de la reunión?",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "es",
+"from": "me",
+"text": "Mañana te lo mando sin falta",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "es",
+"from": "me",
+"text": "Yo me encargo de las entradas",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "es",
+"from": "me",
+"text": "Vale, te paso a buscar a las 8",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "es",
+"from": "me",
+"text": "te devuelvo el dinero el viernes, prometido",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "es",
+"from": "them",
+"text": "La reunión se ha movido al jueves a las 10",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "es",
+"from": "them",
+"text": "Han cambiado la cita del dentista, ahora es el martes",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "es",
+"from": "them",
+"text": "el partido se aplaza al domingo por la lluvia",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "es",
+"from": "me",
+"text": "Al final he cambiado la cena al sábado",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "es",
+"from": "them",
+"text": "Se cancela la clase de mañana, la profe está enferma",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "es",
+"from": "them",
+"text": "Lo siento, al final no hay cena el viernes",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "es",
+"from": "me",
+"text": "Cancelo lo del domingo, me ha surgido algo",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "es",
+"from": "them",
+"text": "¿Al final mandaste el paquete?",
+"kinds": []
+},
+{
+"lang": "es",
+"from": "them",
+"text": "Lucía me pidió que llevara el postre",
+"kinds": []
+},
+{
+"lang": "es",
+"from": "them",
+"text": "me dijo literal 'puedes cuidar a los niños?' y se fue jaja",
+"kinds": []
+},
+{
+"lang": "es",
+"from": "them",
+"text": "¿Te puedes creer el calor que hace?",
+"kinds": []
+},
+{
+"lang": "es",
+"from": "them",
+"text": "Igual me paso luego, no sé",
+"kinds": []
+},
+{
+"lang": "es",
+"from": "them",
+"text": "La cena es el sábado a las 9, nos vemos allí",
+"kinds": []
+},
+{
+"lang": "es",
+"from": "them",
+"text": "¡Gracias por recoger el paquete!",
+"kinds": []
+},
+{
+"lang": "es",
+"from": "them",
+"text": "¡Reserva ahora y ahorra un 20%!",
+"kinds": []
+},
+{
+"lang": "es",
+"from": "them",
+"text": "¿Qué tal el viaje?",
+"kinds": []
+},
+{
+"lang": "es",
+"from": "me",
+"text": "Intentaré ir, pero no prometo nada",
+"kinds": []
+},
+{
+"lang": "es",
+"from": "them",
+"text": "Mañana te lo mando",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "fr",
+"from": "them",
+"text": "Tu peux m'envoyer la facture de mars ?",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "fr",
+"from": "them",
+"text": "Stp ramène les chaises samedi",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "fr",
+"from": "them",
+"text": "N'oublie pas de signer l'autorisation pour l'école",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "fr",
+"from": "them",
+"text": "Dis-moi avant vendredi si tu viens",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "fr",
+"from": "them",
+"text": "Votre colis est disponible au point relais jusqu'à jeudi.",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "fr",
+"from": "them",
+"text": "tu pe m'appeler qd tu peux c urgent",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "fr",
+"from": "them",
+"text": "Pourriez-vous relire le devis avant la réunion ?",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "fr",
+"from": "them",
+"text": "Il faudrait que tu passes chercher Léo à 18h",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "fr",
+"from": "me",
+"text": "Je m'en occupe",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "fr",
+"from": "me",
+"text": "Je te l'envoie ce soir sans faute",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "fr",
+"from": "me",
+"text": "ok je passe te prendre à 8h",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "fr",
+"from": "me",
+"text": "Je te rembourse vendredi, promis",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "fr",
+"from": "them",
+"text": "La réunion est décalée à jeudi 10h",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "fr",
+"from": "them",
+"text": "Le rendez-vous chez le dentiste passe à mardi 15h",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "fr",
+"from": "them",
+"text": "le match est reporté à dimanche à cause de la pluie",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "fr",
+"from": "me",
+"text": "J'ai déplacé notre appel à vendredi 14h",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "fr",
+"from": "them",
+"text": "Le cours de demain est annulé, la prof est malade",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "fr",
+"from": "them",
+"text": "Désolée, le dîner de vendredi ne se fait plus",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "fr",
+"from": "me",
+"text": "J'annule pour dimanche, j'ai un empêchement",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "fr",
+"from": "them",
+"text": "Tu as finalement envoyé le colis ?",
+"kinds": []
+},
+{
+"lang": "fr",
+"from": "them",
+"text": "Camille m'a demandé d'apporter le dessert",
+"kinds": []
+},
+{
+"lang": "fr",
+"from": "them",
+"text": "il m'a sorti 'tu peux garder les enfants ?' et il est parti mdr",
+"kinds": []
+},
+{
+"lang": "fr",
+"from": "them",
+"text": "Tu peux croire qu'il neige encore ?",
+"kinds": []
+},
+{
+"lang": "fr",
+"from": "them",
+"text": "Je passerai peut-être plus tard, je sais pas",
+"kinds": []
+},
+{
+"lang": "fr",
+"from": "them",
+"text": "Le dîner c'est samedi à 20h, à samedi !",
+"kinds": []
+},
+{
+"lang": "fr",
+"from": "them",
+"text": "Merci d'avoir récupéré le colis !",
+"kinds": []
+},
+{
+"lang": "fr",
+"from": "them",
+"text": "Réservez maintenant et économisez 20 % !",
+"kinds": []
+},
+{
+"lang": "fr",
+"from": "them",
+"text": "C'était comment, le voyage ?",
+"kinds": []
+},
+{
+"lang": "fr",
+"from": "me",
+"text": "J'essaierai de venir mais je promets rien",
+"kinds": []
+},
+{
+"lang": "fr",
+"from": "them",
+"text": "Je t'envoie ça demain matin",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "de",
+"from": "them",
+"text": "Kannst du mir die Rechnung von März schicken?",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "de",
+"from": "them",
+"text": "bitte bring die Stühle am Samstag mit",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "de",
+"from": "them",
+"text": "Vergiss nicht, die Einverständniserklärung zu unterschreiben",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "de",
+"from": "them",
+"text": "Sag mir bis Freitag Bescheid, ob du kommst",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "de",
+"from": "them",
+"text": "Ihr Paket liegt zur Abholung in der Filiale bereit.",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "de",
+"from": "them",
+"text": "kannste mich ma anrufen wenn du zeit hast, is dringend",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "de",
+"from": "them",
+"text": "Könnten Sie das Angebot vor dem Termin prüfen?",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "de",
+"from": "them",
+"text": "Du müsstest Leo um 18 Uhr vom Training abholen",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "de",
+"from": "me",
+"text": "Ich kümmere mich drum",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "de",
+"from": "me",
+"text": "Schick ich dir heute Abend, versprochen",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "de",
+"from": "me",
+"text": "ok ich hol dich um 8 ab",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "de",
+"from": "me",
+"text": "Ich zahl dir das Geld am Freitag zurück",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "de",
+"from": "them",
+"text": "Das Meeting ist auf Donnerstag 10 Uhr verschoben",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "de",
+"from": "them",
+"text": "Der Zahnarzttermin ist jetzt am Dienstag um 15 Uhr",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "de",
+"from": "them",
+"text": "das Spiel wurde wegen Regen auf Sonntag verlegt",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "de",
+"from": "me",
+"text": "Ich hab unseren Call auf Freitag 14 Uhr verschoben",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "de",
+"from": "them",
+"text": "Der Kurs morgen fällt aus, die Lehrerin ist krank",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "de",
+"from": "them",
+"text": "Sorry, das Essen am Freitag ist abgesagt",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "de",
+"from": "me",
+"text": "Ich muss Sonntag absagen, mir ist was dazwischengekommen",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "de",
+"from": "them",
+"text": "Hast du das Paket am Ende verschickt?",
+"kinds": []
+},
+{
+"lang": "de",
+"from": "them",
+"text": "Anna hat mich gebeten, den Nachtisch mitzubringen",
+"kinds": []
+},
+{
+"lang": "de",
+"from": "them",
+"text": "er so: 'kannst du auf die kinder aufpassen?' und weg war er haha",
+"kinds": []
+},
+{
+"lang": "de",
+"from": "them",
+"text": "Kannst du glauben, dass es schon wieder schneit?",
+"kinds": []
+},
+{
+"lang": "de",
+"from": "them",
+"text": "Vielleicht komm ich später vorbei, mal sehen",
+"kinds": []
+},
+{
+"lang": "de",
+"from": "them",
+"text": "Das Essen ist am Samstag um 19 Uhr, bis dann!",
+"kinds": []
+},
+{
+"lang": "de",
+"from": "them",
+"text": "Danke fürs Abholen vom Paket!",
+"kinds": []
+},
+{
+"lang": "de",
+"from": "them",
+"text": "Jetzt buchen und 20 % sparen!",
+"kinds": []
+},
+{
+"lang": "de",
+"from": "them",
+"text": "Wie war die Reise?",
+"kinds": []
+},
+{
+"lang": "de",
+"from": "me",
+"text": "Ich versuch zu kommen, aber keine Garantie",
+"kinds": []
+},
+{
+"lang": "de",
+"from": "them",
+"text": "Ich schick dir das morgen früh",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "pt",
+"from": "them",
+"text": "Pode me mandar a fatura de março?",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "pt",
+"from": "them",
+"text": "por favor traz as cadeiras no sábado",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "pt",
+"from": "them",
+"text": "Não esquece de assinar a autorização da escola",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "pt",
+"from": "them",
+"text": "Me avisa até sexta se você vem",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "pt",
+"from": "them",
+"text": "Sua encomenda está pronta para retirada na loja.",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "pt",
+"from": "them",
+"text": "vc pode me ligar qdo puder? é urgente",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "pt",
+"from": "them",
+"text": "Poderia revisar o orçamento antes da reunião?",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "pt",
+"from": "them",
+"text": "Preciso que você busque o Léo às 18h",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "pt",
+"from": "me",
+"text": "Deixa comigo",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "pt",
+"from": "me",
+"text": "Te mando hoje à noite sem falta",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "pt",
+"from": "me",
+"text": "beleza, passo aí pra te pegar às 8",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "pt",
+"from": "me",
+"text": "Te pago de volta na sexta, prometo",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "pt",
+"from": "them",
+"text": "A reunião foi remarcada para quinta às 10h",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "pt",
+"from": "them",
+"text": "Mudaram a consulta do dentista, agora é terça às 15h",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "pt",
+"from": "them",
+"text": "o jogo foi adiado pra domingo por causa da chuva",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "pt",
+"from": "me",
+"text": "Passei a nossa call pra sexta às 14h",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "pt",
+"from": "them",
+"text": "A aula de amanhã foi cancelada, a professora está doente",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "pt",
+"from": "them",
+"text": "Desculpa, o jantar de sexta não vai rolar mais",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "pt",
+"from": "me",
+"text": "Vou ter que cancelar domingo, surgiu um imprevisto",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "pt",
+"from": "them",
+"text": "Você acabou mandando o pacote?",
+"kinds": []
+},
+{
+"lang": "pt",
+"from": "them",
+"text": "A Júlia me pediu pra levar a sobremesa",
+"kinds": []
+},
+{
+"lang": "pt",
+"from": "them",
+"text": "ela falou 'pode cuidar das crianças?' e saiu kkkk",
+"kinds": []
+},
+{
+"lang": "pt",
+"from": "them",
+"text": "Dá pra acreditar nesse calor?",
+"kinds": []
+},
+{
+"lang": "pt",
+"from": "them",
+"text": "Talvez eu passe aí mais tarde, não sei",
+"kinds": []
+},
+{
+"lang": "pt",
+"from": "them",
+"text": "O jantar é sábado às 20h, até lá!",
+"kinds": []
+},
+{
+"lang": "pt",
+"from": "them",
+"text": "Obrigada por buscar o pacote!",
+"kinds": []
+},
+{
+"lang": "pt",
+"from": "them",
+"text": "Reserve agora e economize 20%!",
+"kinds": []
+},
+{
+"lang": "pt",
+"from": "them",
+"text": "E aí, como foi a viagem?",
+"kinds": []
+},
+{
+"lang": "pt",
+"from": "me",
+"text": "Vou tentar ir, mas não prometo",
+"kinds": []
+},
+{
+"lang": "pt",
+"from": "them",
+"text": "Te mando isso amanhã de manhã",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "it",
+"from": "them",
+"text": "Mi puoi mandare la fattura di marzo?",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "it",
+"from": "them",
+"text": "per favore porta le sedie sabato",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "it",
+"from": "them",
+"text": "Non dimenticare di firmare l'autorizzazione per la scuola",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "it",
+"from": "them",
+"text": "Fammi sapere entro venerdì se vieni",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "it",
+"from": "them",
+"text": "Il suo pacco è pronto per il ritiro in negozio.",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "it",
+"from": "them",
+"text": "mi chiami qnd puoi? è urgente",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "it",
+"from": "them",
+"text": "Potrebbe controllare il preventivo prima della riunione?",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "it",
+"from": "them",
+"text": "Devi andare a prendere Leo alle 18",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "it",
+"from": "me",
+"text": "Ci penso io",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "it",
+"from": "me",
+"text": "Te lo mando stasera, promesso",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "it",
+"from": "me",
+"text": "ok passo a prenderti alle 8",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "it",
+"from": "me",
+"text": "Ti ridò i soldi venerdì",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "it",
+"from": "them",
+"text": "La riunione è stata spostata a giovedì alle 10",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "it",
+"from": "them",
+"text": "Hanno cambiato l'appuntamento dal dentista, ora è martedì alle 15",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "it",
+"from": "them",
+"text": "la partita è rinviata a domenica per la pioggia",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "it",
+"from": "me",
+"text": "Ho spostato la nostra call a venerdì alle 14",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "it",
+"from": "them",
+"text": "La lezione di domani è annullata, la prof è malata",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "it",
+"from": "them",
+"text": "Scusa, la cena di venerdì salta",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "it",
+"from": "me",
+"text": "Devo disdire domenica, mi è capitato un imprevisto",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "it",
+"from": "them",
+"text": "Alla fine hai spedito il pacco?",
+"kinds": []
+},
+{
+"lang": "it",
+"from": "them",
+"text": "Giulia mi ha chiesto di portare il dolce",
+"kinds": []
+},
+{
+"lang": "it",
+"from": "them",
+"text": "mi fa 'puoi guardare i bambini?' e se ne va ahah",
+"kinds": []
+},
+{
+"lang": "it",
+"from": "them",
+"text": "Ci credi che nevica ancora?",
+"kinds": []
+},
+{
+"lang": "it",
+"from": "them",
+"text": "Magari passo più tardi, non so",
+"kinds": []
+},
+{
+"lang": "it",
+"from": "them",
+"text": "La cena è sabato alle 20, a sabato!",
+"kinds": []
+},
+{
+"lang": "it",
+"from": "them",
+"text": "Grazie per aver ritirato il pacco!",
+"kinds": []
+},
+{
+"lang": "it",
+"from": "them",
+"text": "Prenota ora e risparmia il 20%!",
+"kinds": []
+},
+{
+"lang": "it",
+"from": "them",
+"text": "Com'è andato il viaggio?",
+"kinds": []
+},
+{
+"lang": "it",
+"from": "me",
+"text": "Provo a venire ma non prometto niente",
+"kinds": []
+},
+{
+"lang": "it",
+"from": "them",
+"text": "Te lo mando domani mattina",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "ja",
+"from": "them",
+"text": "3月の請求書を送ってもらえますか？",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "ja",
+"from": "them",
+"text": "土曜日に椅子を持ってきてね",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "ja",
+"from": "them",
+"text": "学校の同意書にサインするの忘れないでね",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "ja",
+"from": "them",
+"text": "来るかどうか金曜までに教えて",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "ja",
+"from": "them",
+"text": "ご注文の商品は店頭でお受け取りいただけます。",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "ja",
+"from": "them",
+"text": "時間あるとき電話して！急ぎ",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "ja",
+"from": "them",
+"text": "会議の前に見積もりを確認していただけますか？",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "ja",
+"from": "them",
+"text": "18時にレオを迎えに行ってくれない？",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "ja",
+"from": "me",
+"text": "私がやっておくね",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "ja",
+"from": "me",
+"text": "今夜送るね、必ず",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "ja",
+"from": "me",
+"text": "了解、8時に迎えに行く",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "ja",
+"from": "me",
+"text": "金曜にお金返すね",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "ja",
+"from": "them",
+"text": "会議が木曜の10時に変更になりました",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "ja",
+"from": "them",
+"text": "歯医者の予約、火曜の15時に変わったよ",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "ja",
+"from": "them",
+"text": "雨で試合は日曜に延期だって",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "ja",
+"from": "me",
+"text": "電話を金曜の14時にずらしました",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "ja",
+"from": "them",
+"text": "明日のレッスンは先生が病気で中止です",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "ja",
+"from": "them",
+"text": "ごめん、金曜の飲み会なくなった",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "ja",
+"from": "me",
+"text": "日曜はキャンセルさせて、急用ができた",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "ja",
+"from": "them",
+"text": "結局、荷物は送ったの？",
+"kinds": []
+},
+{
+"lang": "ja",
+"from": "them",
+"text": "ユキにデザートを持ってきてって頼まれた",
+"kinds": []
+},
+{
+"lang": "ja",
+"from": "them",
+"text": "「子どもたち見ててくれる？」って言って出て行ったw",
+"kinds": []
+},
+{
+"lang": "ja",
+"from": "them",
+"text": "また雪とか信じられる？",
+"kinds": []
+},
+{
+"lang": "ja",
+"from": "them",
+"text": "あとで寄るかも、わからないけど",
+"kinds": []
+},
+{
+"lang": "ja",
+"from": "them",
+"text": "ご飯は土曜の19時だよ、またね",
+"kinds": []
+},
+{
+"lang": "ja",
+"from": "them",
+"text": "荷物受け取ってくれてありがとう！",
+"kinds": []
+},
+{
+"lang": "ja",
+"from": "them",
+"text": "今すぐ予約で20%オフ！",
+"kinds": []
+},
+{
+"lang": "ja",
+"from": "them",
+"text": "旅行どうだった？",
+"kinds": []
+},
+{
+"lang": "ja",
+"from": "me",
+"text": "行けたら行くけど、約束はできない",
+"kinds": []
+},
+{
+"lang": "ja",
+"from": "them",
+"text": "明日の朝送るね",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "zh",
+"from": "them",
+"text": "能把三月份的发票发给我吗？",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "zh",
+"from": "them",
+"text": "周六记得把椅子带过来",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "zh",
+"from": "them",
+"text": "别忘了签学校的同意书",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "zh",
+"from": "them",
+"text": "周五之前告诉我你来不来",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "zh",
+"from": "them",
+"text": "您的包裹已到店，可以来取了。",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "zh",
+"from": "them",
+"text": "有空给我回个电话，急",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "zh",
+"from": "them",
+"text": "开会前您能帮忙看一下报价吗？",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "zh",
+"from": "them",
+"text": "你六点去接一下小乐吧",
+"kinds": [
+"ask"
+]
+},
+{
+"lang": "zh",
+"from": "me",
+"text": "包在我身上",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "zh",
+"from": "me",
+"text": "今晚一定发给你",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "zh",
+"from": "me",
+"text": "好的，八点去接你",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "zh",
+"from": "me",
+"text": "周五把钱还你",
+"kinds": [
+"promise"
+]
+},
+{
+"lang": "zh",
+"from": "them",
+"text": "会议改到周四上午十点了",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "zh",
+"from": "them",
+"text": "牙医的预约改成周二下午三点了",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "zh",
+"from": "them",
+"text": "因为下雨，比赛推迟到周日",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "zh",
+"from": "me",
+"text": "我把我们的电话改到周五下午两点了",
+"kinds": [
+"moved"
+]
+},
+{
+"lang": "zh",
+"from": "them",
+"text": "明天的课取消了，老师生病了",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "zh",
+"from": "them",
+"text": "不好意思，周五的饭局取消了",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "zh",
+"from": "me",
+"text": "周日我去不了了，取消吧，临时有事",
+"kinds": [
+"called_off"
+]
+},
+{
+"lang": "zh",
+"from": "them",
+"text": "包裹最后寄出去了吗？",
+"kinds": []
+},
+{
+"lang": "zh",
+"from": "them",
+"text": "小美让我带甜点过去",
+"kinds": []
+},
+{
+"lang": "zh",
+"from": "them",
+"text": "她说了句“你能帮我看孩子吗？”就走了哈哈",
+"kinds": []
+},
+{
+"lang": "zh",
+"from": "them",
+"text": "你敢信又下雪了？",
+"kinds": []
+},
+{
+"lang": "zh",
+"from": "them",
+"text": "我晚点可能过去，不确定",
+"kinds": []
+},
+{
+"lang": "zh",
+"from": "them",
+"text": "周六晚上七点吃饭，到时见",
+"kinds": []
+},
+{
+"lang": "zh",
+"from": "them",
+"text": "谢谢你帮我拿快递！",
+"kinds": []
+},
+{
+"lang": "zh",
+"from": "them",
+"text": "立即预订，立省20%！",
+"kinds": []
+},
+{
+"lang": "zh",
+"from": "them",
+"text": "旅行怎么样？",
+"kinds": []
+},
+{
+"lang": "zh",
+"from": "me",
+"text": "我尽量去，但不保证",
+"kinds": []
+},
+{
+"lang": "zh",
+"from": "them",
+"text": "我明天早上发给你",
+"kinds": [
+"promise"
+]
+}
+]

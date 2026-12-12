@@ -1,0 +1,14 @@
+node_modules/
+.svelte-kit/
+build/
+dist/
+target/
+package-lock.json
+packages/models/assets/
+apps/desktop/src-tauri/gen/
+apps/desktop/stage/
+tools/*/work/
+# Written by the tools scripts with JSON.stringify; their readers parse JSON.
+tools/*/data/*.json
+# Fixture code for invented people: each file keeps the exact lines its commits declare.
+tools/persona-env/code/

@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Bookshelf: search</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
+    form { display: flex; gap: 0.5rem; }
+    input[type=search] { flex: 1; padding: 0.5rem; }
+    .book { padding: 0.75rem 0; border-bottom: 1px solid #ddd; }
+  </style>
+</head>
+<body>
+  <h1>Search the shelf</h1>
+  <form id="search">
+    <input type="search" name="q" placeholder="Title or author" autofocus>
+    <button>Search</button>
+  </form>
+  <p id="status"></p>
+  <div id="results"></div>
+
+  <script>
+    // Aisha: reads Rory's /api/books?q=, which returns [{ id, title, author, year }]
+    const form = document.getElementById('search');
+    const results = document.getElementById('results');
+    const status = document.getElementById('status');
+    let books = [];
+
+    function render(list) {
+      status.textContent = list.length ? list.length + ' books' : 'No books found';
+      results.innerHTML = list.map((b) =>
+        `<div class="book"><strong>${b.title}</strong><br><small>${b.author}, ${b.year}</small></div>`).join('');
+    }
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = await fetch('/api/books?q=' + encodeURIComponent(new FormData(form).get('q')));
+      render(books = await res.json());
+    });
+  </script>
+
+  <label id="author-filter">Author
+    <select id="author"><option value="">All authors</option></select>
+  </label>
+
+  <script>
+    // Aisha: filter the last search by author, no new request
+    const authorSelect = document.getElementById('author');
+    form.after(document.getElementById('author-filter'));
+
+    function fillAuthors() {
+      const current = authorSelect.value;
+      const authors = [...new Set(books.map((b) => b.author))].sort();
+      authorSelect.innerHTML = '<option value="">All authors</option>' +
+        authors.map((a) => `<option${a === current ? ' selected' : ''}>${a}</option>`).join('');
+    }
+    authorSelect.addEventListener('change', () =>
+      render(authorSelect.value ? books.filter((b) => b.author === authorSelect.value) : books));
+    new MutationObserver(fillAuthors).observe(results, { childList: true });
+  </script>
+</body>
+</html>

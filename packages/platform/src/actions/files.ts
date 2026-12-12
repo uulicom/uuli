@@ -1,0 +1,86 @@
+// What Organize asks of the system about files: whether another app has one
+// open or it is locked, and moving files to the Trash so the system's own Put
+// Back works. On the Mac through Finder, `lsof` and `stat`; on Windows through
+// the Recycle Bin and the file system (`./files-windows.ts`). Moving files into
+// folders needs none of this and works everywhere.
+import { renameSync } from 'node:fs';
+import { os } from '../os.ts';
+import * as windows from './files-windows.ts';
+import { runAction } from './run.ts';
+import { unavailable, type Unavailable } from './unavailable.ts';
+
+const AS_TRASH = [
+  'on run argv',
+  'set out to ""',
+  'repeat with p in argv',
+  'try',
+  'tell application "Finder" to set t to delete (POSIX file (contents of p) as alias)',
+  'set out to out & "OK" & tab & (POSIX path of (t as alias)) & linefeed',
+  'on error e',
+  'set out to out & "ERR" & tab & e & linefeed',
+  'end try',
+  'end repeat',
+  'return out',
+  'end run'
+];
+
+/**
+ * Moves files to the Trash through Finder, one call for the batch, so Put Back works. Answers
+ * where each one landed in the Trash, or null for each Finder refused. On Windows each goes to
+ * the Recycle Bin, or stays where it is if Windows would delete it for good instead.
+ */
+export async function trashFiles(paths: string[]): Promise<(string | null)[] | Unavailable> {
+  const off = unavailable('organize-trash');
+  if (off) return off;
+  if (paths.length === 0) return [];
+  if (os === 'win32') return windows.trashFiles(paths);
+  const args = [...AS_TRASH.flatMap((l) => ['-e', l]), ...paths];
+  const r = await runAction('/usr/bin/osascript', args, {
+    timeoutMs: 120_000,
+    maxBuffer: 8 * 1024 * 1024
+  });
+  const lines = r.stdout.split('\n').filter((l) => l.startsWith('OK\t') || l.startsWith('ERR\t'));
+  if (!r.ok && lines.length === 0) return paths.map(() => null);
+  return paths.map((_, i) => (lines[i]?.startsWith('OK\t') ? lines[i].slice(3) : null));
+}
+
+/**
+ * Puts a file `trashFiles` moved back at `original`. Throws, as `renameSync` does, when it cannot.
+ * On Windows the Recycle Bin's record of it goes too, so the bin no longer lists it.
+ */
+export function restoreFromTrash(trashed: string, original: string): void {
+  if (os === 'win32') return windows.restoreFromBin(trashed, original);
+  renameSync(trashed, original);
+}
+
+/** The paths some app has open right now (`lsof`, this user's processes). */
+export async function filesInUse(paths: string[]): Promise<Set<string> | Unavailable> {
+  const off = unavailable('organize-in-use');
+  if (off) return off;
+  if (paths.length === 0) return new Set();
+  if (os === 'win32') return windows.filesInUse(paths);
+  const r = await runAction('/usr/sbin/lsof', ['-F', 'n', '--', ...paths], {
+    maxBuffer: 8 * 1024 * 1024
+  });
+  const open = new Set<string>();
+  for (const line of r.stdout.split('\n')) if (line.startsWith('n')) open.add(line.slice(1));
+  return open;
+}
+
+/** The paths Finder shows as Locked (the `uchg` or `schg` flag); on Windows, read-only files. */
+export async function lockedFiles(paths: string[]): Promise<Set<string> | Unavailable> {
+  const off = unavailable('organize-in-use');
+  if (off) return off;
+  if (paths.length === 0) return new Set();
+  if (os === 'win32') return windows.lockedFiles(paths);
+  const r = await runAction('/usr/bin/stat', ['-f', '%Sf\t%N', '--', ...paths], {
+    maxBuffer: 8 * 1024 * 1024
+  });
+  const locked = new Set<string>();
+  for (const line of r.stdout.split('\n')) {
+    const tab = line.indexOf('\t');
+    if (tab < 0) continue;
+    if (/\b[us]chg\b/.test(line.slice(0, tab))) locked.add(line.slice(tab + 1));
+  }
+  return locked;
+}

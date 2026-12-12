@@ -1,0 +1,49 @@
+import type { Words } from './platform.ts';
+import { PLACES } from './shell/places.ts';
+
+const readSection = 'What Uuli has read';
+
+/** Labels for the Settings section list and for directions given to the user. */
+export const settingsSections = (w: Words) =>
+  [
+    { id: 'day', label: 'Noting your day' },
+    { id: 'connect', label: 'Your AI' },
+    { id: 'learns', label: 'What Uuli learns' },
+    { id: 'voice', label: "Uuli's voice" },
+    { id: 'permissions', label: `${w.computer} permissions` },
+    { id: 'rules', label: 'Your rules' },
+    { id: 'look', label: 'Private topics' },
+    { id: 'read', label: readSection },
+    { id: 'data', label: 'Your data' },
+    { id: 'left', label: `What left this ${w.computer}` },
+    { id: 'changed', label: 'What Uuli changed' }
+  ] as const;
+
+export const sourceSettings = `Settings > ${readSection}`;
+export const readSwitch = 'Let Uuli open files when you ask';
+export const writeSwitch = 'Let Uuli change files when you ask';
+export const installSwitch = 'Let Uuli install tools when you say yes';
+export const voiceStudySwitch = 'Let my AI study how I write';
+
+/** The switches a chat still needs before it can change files or run a command in a repo. */
+export function fileWritePrerequisite(readsOn: boolean, writesOn: boolean): string {
+  const missing = [!readsOn && `“${readSwitch}”`, !writesOn && `“${writeSwitch}”`].filter(Boolean);
+  if (!missing.length) return '';
+  const switches = (missing.length === 2 ? 'both ' : '') + missing.join(' and ');
+  return `To create documents (including PDFs), change files, or run repo commands (including tests and builds), turn on ${switches} in Settings > Your AI.`;
+}
+
+/** Where the user can go when a tool cannot do the job in the current surface. */
+export function appHelp(w: Words): string {
+  const places = PLACES.filter((p) => p.group !== 'app')
+    .map((p) => p.label + ' (' + p.help + ')')
+    .join('; ');
+  const sections = settingsSections(w)
+    .map((p) => p.label)
+    .join(', ');
+  return `For a task Uuli can do here, use the available tools. If the task needs a disabled feature, give its actual Settings path and how to retry. Answer what Uuli can do from its controls and permissions. Give a refusal directly without searching for or volunteering a personal example. Report a completed action or a waiting card only from its receipt, current state or the user saying they did it. An earlier request or directions alone establish neither. Uuli's pages: ${places}. In the sidebar, Breather opens a menu: choose a duration to pause noting, or “Until I turn you back on”; “I'm back” resumes early. Settings sections: ${sections}. In Settings > Your AI > Connect your AI, press Connect beside the agent profile to give that outside agent access to Uuli; connected profiles have Reconnect. The separate “Let Uuli use this AI's tools” switch lets Uuli call a connected Claude tool, with approval once per tool per chat. In Noting your day, “Notify me when a promise is due soon” controls notifications. Your data has Export with a password and Restore an export. What left this ${w.computer} lists each AI request and its metadata, including counts, model and tool use; it does not display the exact text sent. Use Command K on Mac to find things or navigate. The floating panel over another app opens on Mac with Control + Option + U. Give directions only when useful to the request.`;
+}
+
+/** What a reveal can suggest the user do later, without access to the chat's tools itself. */
+export const revealHelp =
+  'For a next step, Uuli can help them plan, keep their list, write a draft, or organize files. In a chat with file changes enabled it can also make documents, PDFs and spreadsheets, change files or work in a repo. Describe a later action only when useful. The reveal itself uses the evidence supplied here and takes no action.';

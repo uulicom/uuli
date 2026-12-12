@@ -1,0 +1,169 @@
+<script lang="ts">
+  import Button from '#lib/ui/Button.svelte';
+  import { toast } from '#lib/ui/toast.svelte.ts';
+  import type { guideView } from '#lib/server/writing/guide.ts';
+  type Guide = Awaited<ReturnType<typeof guideView>>;
+  let { study }: { study: boolean } = $props();
+  let opened = $state(false);
+  let guide = $state<Guide | null>(null);
+  let busy = $state(false);
+  let error = $state('');
+  let part = $state<'overall' | Guide['registers'][number]['register']>('overall');
+  let editing = $state(false);
+  let words = $state('');
+  let correction = $state('');
+  const register = $derived(guide?.registers.find((r) => r.register === part));
+  const current = $derived(part === 'overall' ? guide?.overall : register?.guide);
+
+  async function load() {
+    const response = await fetch('/api/writing');
+    if (!response.ok) throw new Error();
+    return (await response.json()).guide as Guide;
+  }
+  $effect(() => {
+    if (!opened) return;
+    void study;
+    let active = true;
+    load()
+      .then((v) => {
+        if (active) guide = v;
+      })
+      .catch(() => {
+        if (active) error = 'Uuli could not read your writing guide.';
+      });
+    return () => {
+      active = false;
+    };
+  });
+  async function change(action: string, fields: Record<string, string> = {}) {
+    const r = await fetch('/api/writing', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action, ...fields })
+    });
+    const result = await r.json();
+    if (!r.ok) throw new Error(result.error ?? 'Uuli could not save the change.');
+    guide = result.status.guide;
+    return result.written === true;
+  }
+  async function save(
+    action: 'edit' | 'correct' | 'uncorrect' | 'refresh',
+    fields: Record<string, string> = {}
+  ) {
+    if (busy) return;
+    busy = true;
+    error = '';
+    try {
+      await change(action, fields);
+      const written = action === 'refresh' && (await change('rewrite'));
+      if (action === 'edit') editing = false;
+      if (action === 'correct') correction = '';
+      toast(
+        action === 'refresh'
+          ? written
+            ? 'Writing guide updated.'
+            : 'No new guide was written.'
+          : 'Saved.'
+      );
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Uuli could not confirm the change.';
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<details class="px-4 py-3" bind:open={opened}>
+  <summary class="cursor-pointer text-body font-medium">Your writing guide</summary>
+  {#if guide}
+    <div class="mt-3 flex flex-col items-start gap-2">
+      <label class="flex flex-col gap-1 text-small">
+        Writing style
+        <select bind:value={part} disabled={busy || editing} class="field px-2 py-1">
+          <option value="overall">Overall</option>
+          {#each guide.registers as r}<option value={r.register}>{r.label}</option>{/each}
+        </select>
+      </label>
+      {#if editing}
+        <label class="w-full text-small">
+          Guide text
+          <textarea
+            bind:value={words}
+            maxlength={2000}
+            rows="4"
+            class="field copyable mt-1 w-full p-2"></textarea>
+        </label>
+        <div class="flex gap-2">
+          <Button size="sm" disabled={busy} onclick={() => save('edit', { part, text: words })}>
+            Save guide
+          </Button>
+          <Button size="sm" variant="quiet" disabled={busy} onclick={() => (editing = false)}>
+            Cancel
+          </Button>
+        </div>
+      {:else}
+        {#if current}<p class="copyable text-small">{current}</p>{:else}<p
+            class="text-content-muted text-small"
+          >
+            No guide for this style yet.
+          </p>{/if}
+        {#if register && !register.edited}
+          {#each register.dos as line}<p class="text-small">Do: {line}</p>{/each}
+          {#each register.donts as line}<p class="text-small">Avoid: {line}</p>{/each}
+        {/if}
+        <div class="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            onclick={() => {
+              words = current ?? '';
+              editing = true;
+            }}
+          >
+            Edit guide
+          </Button>
+          {#if study}<Button
+              size="sm"
+              variant="quiet"
+              disabled={busy}
+              onclick={() => save('refresh')}
+            >
+              Update from my writing
+            </Button>{/if}
+        </div>
+      {/if}
+      <label class="mt-2 w-full text-small">
+        What should Uuli remember about how you write?
+        <input class="field mt-1 w-full px-2 py-1" maxlength={400} bind:value={correction} />
+      </label>
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={busy || !correction.trim()}
+        onclick={() =>
+          save('correct', {
+            kind: 'note',
+            text: correction,
+            ...(part === 'overall' ? {} : { register: part })
+          })}
+      >
+        Save correction
+      </Button>
+      {#each [...guide.corrections.map( (c) => ({ ...c, words: c.text }) ), ...guide.feedback.map( (f) => ({ ...f, words: f.what }) )].filter((c) => !c.register || c.register === part) as note (note.id)}
+        <div class="flex items-center gap-2">
+          <span class="copyable text-small">{note.words}</span>
+          <Button
+            size="sm"
+            variant="quiet"
+            disabled={busy}
+            onclick={() => save('uncorrect', { id: note.id })}
+          >
+            Remove
+          </Button>
+        </div>
+      {/each}
+    </div>
+  {/if}
+  {#if error}<p class="text-small text-status-danger-label" role="alert">{error}</p>{/if}
+</details>

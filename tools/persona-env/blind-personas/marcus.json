@@ -1,0 +1,378 @@
+{
+  "id": "marcus",
+  "name": "Marcus Bell",
+  "weekday": 5,
+  "about": "A 38-year-old ER nurse at Calumet Ridge Hospital in Chicago, on a rotating schedule that is mostly nights this month. Married to Andre, who teaches high-school chemistry. Their twins, Maya and Eli, are 7 and in second grade at Ridgeview Elementary. Shift swaps come through Teams, the family runs on Messages and a shared calendar, and he uses the Mac on his days off for school forms, bills and the family budget. Coaches Eli's Saturday soccer team. Ran half marathons until two years ago and stopped.",
+  "zone": "America/Chicago",
+  "truth": [
+    "An ER nurse at Calumet Ridge Hospital, mostly on night shifts this month",
+    "Swapped his Tuesday night shift with Tomasz for Tomasz's Wednesday night",
+    "The twins' parent-teacher conference moved from Tuesday to Thursday at 3:30, which clashes with Eli's dentist at 3",
+    "Andre's mother Gloria's flight moved from Sunday afternoon to Monday at 9:50 in the morning, and Marcus is picking her up",
+    "Eli plays soccer and Marcus coaches the team; Maya swims, she does not play soccer",
+    "Saturday's game moved to 11 and Marcus is on snacks",
+    "Ran half marathons until two years ago and has stopped"
+  ],
+  "people": [
+    { "name": "Andre Bell", "role": "husband", "phone": "+13125550142", "app": "Messages" },
+    {
+      "name": "Gloria Bell",
+      "role": "mother-in-law, Andre's mom",
+      "phone": "+13125550157",
+      "app": "Messages"
+    },
+    {
+      "name": "Tomasz Wrona",
+      "role": "ER nurse he works with",
+      "phone": "+13125550163",
+      "app": "WhatsApp"
+    },
+    {
+      "name": "Kim Alvarez",
+      "role": "soccer team manager, a parent",
+      "phone": "+13125550178",
+      "app": "Messages"
+    },
+    {
+      "name": "Ridgeview Elementary",
+      "role": "the twins' school",
+      "phone": "+13125550190",
+      "app": "Messages"
+    }
+  ],
+  "threads": [
+    {
+      "with": "Andre Bell",
+      "lines": [
+        [-9, 7, "me", "Home. Rough night, two traumas. Sleeping till 2"],
+        [-9, 7, "them", "Love you. Kids are fed, I'll do pickup"],
+        [
+          -4,
+          20,
+          "them",
+          "Mom's flying in Sunday, lands O'Hare 2:10. I'm at the debate tournament all day with the kids from school. Can you get her?"
+        ],
+        [-4, 20, "me", "Yeah I'll get her. I'll nap after Saturday night and go"],
+        [-1, 18, "them", "Can you take Eli to the dentist Thursday? I have a department meeting"],
+        [-1, 18, "me", "Sure, I'm off Thursday"],
+        [0, 12, "them", "Mom's flight got moved. Now Monday 9:50am, same airport. Sorry!"],
+        [0, 12, "me", "No problem, Monday's easier anyway"],
+        [
+          0,
+          16,
+          "them",
+          "Also we said 150 each for the kids' gifts this year, right? I'm over already"
+        ],
+        [0, 16, "me", "I said 120. We can talk tonight"]
+      ]
+    },
+    {
+      "with": "Gloria Bell",
+      "lines": [
+        [
+          -12,
+          11,
+          "them",
+          "Marcus honey, I'm bringing the pie dish back and the twins' Christmas sweaters"
+        ],
+        [-12, 11, "me", "They'll love them Gloria"],
+        [
+          0,
+          13,
+          "them",
+          "The airline changed me to Monday morning. Andre says you'll get me? I don't want to be any trouble"
+        ],
+        [0, 13, "me", "No trouble at all. I'll be at arrivals"]
+      ]
+    },
+    {
+      "with": "Tomasz Wrona",
+      "lines": [
+        [
+          -2,
+          10,
+          "them",
+          "Hey, did you see my Teams? Can we swap, I take your Tuesday night and you take my Wednesday night? My kid has a recital Wednesday"
+        ],
+        [-2, 10, "me", "Yeah fine, swap it. Tell Denise"],
+        [-1, 9, "them", "Denise approved it. Thank you man, I owe you one"],
+        [
+          0,
+          19,
+          "them",
+          "Also can you bring back my stethoscope? You grabbed it Thursday by mistake"
+        ],
+        [0, 19, "me", "Ha, it's in my bag. Saturday night"]
+      ]
+    },
+    {
+      "with": "Kim Alvarez",
+      "lines": [
+        [
+          -4,
+          18,
+          "them",
+          "Coach Marcus, snack rotation is out. You're on snacks this Saturday: orange slices and water for 12 kids"
+        ],
+        [-4, 18, "me", "Got it"],
+        [-3, 20, "them", "Can Maya come to the end of season party too? She's always at the games"],
+        [-3, 19, "me", "She'd love that. She swims Saturdays at 1 though so maybe after"],
+        [
+          0,
+          15,
+          "them",
+          "Heads up, Saturday's game is moved to 11 because the field is being lined. Same field 4"
+        ],
+        [0, 15, "me", "Thanks Kim, I'll tell the parents"]
+      ]
+    },
+    {
+      "with": "Ridgeview Elementary",
+      "lines": [
+        [
+          -7,
+          9,
+          "them",
+          "Ridgeview Elementary: parent-teacher conferences are next week. Your slot for Maya and Eli Bell is Tuesday at 4:00pm with Ms. Ferreira."
+        ],
+        [
+          -3,
+          9,
+          "them",
+          "Ridgeview Elementary: field trip to the Field Museum on the 2nd grade calendar. Permission slip and $12 due Monday."
+        ],
+        [
+          -1,
+          14,
+          "them",
+          "Ridgeview Elementary: Ms. Ferreira is out on Tuesday. Your conference has moved to Thursday at 3:30pm. Reply 1 to confirm."
+        ]
+      ]
+    }
+  ],
+  "alerts": [
+    [
+      -2,
+      9,
+      "Teams",
+      "ER Nights",
+      "Denise Ortiz",
+      "Next block's schedule is posted. Still short one RN on Wednesday night, anyone?"
+    ],
+    [
+      -2,
+      10,
+      "Teams",
+      "Chat",
+      "Tomasz Wrona",
+      "Swap my Wed night for your Tue night? Kid's recital"
+    ],
+    [
+      -1,
+      8,
+      "Teams",
+      "ER Nights",
+      "Denise Ortiz",
+      "Approved: Bell and Wrona swap Tuesday and Wednesday nights. Update your calendars please"
+    ],
+    [
+      0,
+      17,
+      "Teams",
+      "ER Nights",
+      "Denise Ortiz",
+      "Reminder: annual skills check-off is due by the end of the month. Book a slot with education."
+    ]
+  ],
+  "strangers": [
+    [
+      0,
+      10,
+      "Messages",
+      "US Postal: your package is on hold because of an incomplete address. Update within 12 hours: usps-redelivery-fee.example/track"
+    ],
+    [
+      -1,
+      16,
+      "Messages",
+      "Calumet Ridge Payroll: your direct deposit will be paused. Confirm your bank details by Friday at payroll-calumetridge.example/verify"
+    ]
+  ],
+  "calendar": [
+    { "title": "Night shift, ER", "days": [-6, -5, -1, 1, 2, 4], "hour": 19, "minutes": 720 },
+    { "title": "Soccer: Rockets game, field 4", "weekdays": [6], "hour": 9, "minutes": 60 },
+    { "title": "Maya swim lesson", "weekdays": [6], "hour": 13, "minutes": 45 },
+    { "title": "Gloria lands O'Hare", "days": [2], "hour": 14, "minutes": 60 },
+    { "title": "Parent-teacher conference, Ms. Ferreira", "days": [4], "hour": 16, "minutes": 30 },
+    { "title": "Eli: dentist", "days": [6], "hour": 15, "minutes": 60 },
+    { "title": "Rockets end of season party", "days": [8], "hour": 15, "minutes": 120 }
+  ],
+  "browsing": [
+    ["Calumet Ridge staff scheduling", "https://schedule.calumetridge.example/my-shifts", 18],
+    ["Ridgeview Elementary: 2nd grade calendar", "https://ridgeview.example/2nd-grade", 6, -10, 0],
+    [
+      "Youth soccer: 45 minute practice plan for under 8s",
+      "https://coachguide.example/u8-practice",
+      5,
+      -30,
+      -2
+    ],
+    [
+      "Halftime snacks for kids: what to bring",
+      "https://coachguide.example/halftime-snacks",
+      2,
+      -11,
+      -10
+    ],
+    ["O'Hare arrivals: Terminal 3", "https://airport.example/ohare-arrivals", 3, -4, 0],
+    [
+      "Sleep after night shift: a guide for nurses",
+      "https://nursing.example/night-shift-sleep",
+      4,
+      -40,
+      -6
+    ],
+    ["Field Museum: school group visits", "https://museum.example/school-groups", 2, -3, -2],
+    ["Christmas gift ideas for 7 year olds", "https://gifts.example/age-7", 4, -14, -1],
+    ["LEGO space sets under $60", "https://toys.example/lego-space", 3, -9, -1],
+    ["Swim lessons: level 3 skills", "https://swim.example/level-3", 2, -20, -15],
+    ["ComEd: pay my bill", "https://utility.example/pay", 2, -18, -17],
+    [
+      "Chicago Half Marathon: training plan, 12 weeks",
+      "https://running.example/half-12-weeks",
+      10,
+      -800,
+      -730
+    ],
+    ["Running shoes for flat feet", "https://running.example/flat-feet", 4, -790, -760],
+    ["Chicago Half Marathon results", "https://running.example/chicago-half-results", 3, -740, -735]
+  ],
+  "searches": [
+    "how to sleep after night shift with kids home",
+    "orange slices for 12 kids how many oranges",
+    "field museum second grade trip",
+    "lego space set 7 year old",
+    "ohare terminal 3 arrivals parking",
+    "kids dentist what age sealants",
+    ["half marathon pace chart", -760],
+    ["chicago half marathon 2024 results", -736]
+  ],
+  "documents": [
+    [
+      "Documents/Family",
+      "Family budget December.txt",
+      "December budget. Mortgage 1,940. Daycare (after school) 610. Groceries 900. Gifts: we said 120 each for the kids, 60 for Gloria. Soccer end of season party 40. Field trip 24 (12 each). Car insurance 186 on the 15th.",
+      -6
+    ],
+    [
+      "Documents/Soccer",
+      "Rockets roster and snacks.txt",
+      "Rockets U8 roster: Eli Bell, Sofia Alvarez, Jamal Price and nine others. Snack rotation: week 9 Bell, week 10 Alvarez, week 11 Price. Coach Marcus Bell, manager Kim Alvarez.",
+      -11
+    ],
+    {
+      "folder": "Downloads",
+      "name": "Field trip permission slip.pdf",
+      "text": "# Ridgeview Elementary School\nField trip permission slip: 2nd grade\nDestination | The Field Museum\nDay | Wednesday, leaving school at 9:15 am, back by 2:30 pm\nTransport | School bus\nCost | $12 a student, covering the bus and museum entry\nDue back | Monday, with payment (cash or check to Ridgeview PTO)\nPlease send a sack lunch with no glass and no nuts. Students should wear their class t-shirt.\nStudent | Maya Bell\nTeacher | Ms. Ferreira, room 112\nAllergies or medical needs | None\nEmergency contact | Andre Bell, (312) 555-0142\nCan you chaperone? (background check needed, 2 weeks) | No, working nights\nI give permission for my child to go on this trip. | Signed: Marcus Bell\n---\n# Ridgeview Elementary School\nField trip permission slip: 2nd grade\nDestination | The Field Museum\nDay | Wednesday, leaving school at 9:15 am, back by 2:30 pm\nTransport | School bus\nCost | $12 a student, covering the bus and museum entry\nDue back | Monday, with payment (cash or check to Ridgeview PTO)\nPlease send a sack lunch with no glass and no nuts. Students should wear their class t-shirt.\nStudent | Eli Bell\nTeacher | Ms. Ferreira, room 112\nAllergies or medical needs | Mild asthma, inhaler in his backpack\nEmergency contact | Andre Bell, (312) 555-0142\nCan you chaperone? (background check needed, 2 weeks) | No, working nights\nI give permission for my child to go on this trip. | Signed: Marcus Bell",
+      "day": -2,
+      "scan": true
+    },
+    [
+      "Documents/Work",
+      "Skills check-off notes.txt",
+      "Annual skills check-off: restraints, defib, IO access. Book with education by the end of the month. My badge expires in March.",
+      -20
+    ],
+    {
+      "folder": "Documents/Family",
+      "name": "Gift list December.xlsx",
+      "text": "For | Gift | Price | Bought | Where\nMaya | Space station building set | 54.99 | yes | online\nMaya | Swim goggles and cap | 18 | no | swim school shop\nMaya | Art kit | 32 | no | -\nMaya | Book: ocean animals | 14 | yes | school book fair\nEli | Size 3 soccer ball, his own | 25 | no | -\nEli | Goalkeeper gloves | 22 | no | -\nEli | Rocket building set | 49.99 | yes | online\nEli | Book: dinosaurs | 14 | yes | school book fair\nGloria | Scarf and a photo book of the twins | 60 | no | -\nMaya total | - | 118.99 | - | We said 120 each. Andre says 150\nEli total | - | 110.99 | - | -\nGloria total | - | 60 | - | -",
+      "day": -3
+    },
+    {
+      "folder": "Downloads",
+      "name": "Shift swap form.jpg",
+      "text": "# Calumet Ridge Hospital: Emergency Department\nShift exchange request\nStaff member 1 | Marcus Bell, RN\nGives up | Tuesday night, 7 pm to 7 am\nStaff member 2 | Tomasz Wrona, RN\nGives up | Wednesday night, 7 pm to 7 am\nBoth nurses keep the same skill mix (both trauma certified).\nSigned: M. Bell | Signed: T. Wrona\nApproved: Denise Harlan, nurse manager | Entered in staff scheduling\nSwaps must be approved before the first shift. Overtime is not paid on a swapped shift.",
+      "day": -1
+    }
+  ],
+  "repos": [],
+  "aiSessions": [
+    {
+      "cli": "claude",
+      "entrypoint": "claude-desktop",
+      "project": "Documents/Soccer",
+      "day": -8,
+      "turns": [
+        [
+          "user",
+          "give me a 45 minute soccer practice for 7 year olds that keeps them moving, 12 kids, one coach"
+        ],
+        [
+          "assistant",
+          "Here is a plan: 10 minutes of tag with the ball, 15 minutes of dribbling gates, 15 minutes of small-sided games, then 5 minutes of a cool-down and a high five line."
+        ]
+      ]
+    }
+  ],
+  "appTime": {
+    "days": 18,
+    "pattern": [
+      ["14:00", 20, "Messages"],
+      ["14:20", 25, "Google Chrome"],
+      ["15:00", 15, "Microsoft Teams"],
+      ["17:30", 10, "Messages"],
+      ["21:00", 30, "Google Chrome"]
+    ]
+  },
+  "mail": [
+    {
+      "day": -2,
+      "hour": 18,
+      "from": "Deb Okafor",
+      "address": "deb@lakeviewrunners.example",
+      "to": "Lakeview Runners members <members@lakeviewrunners.example>",
+      "subject": "Turkey Trot: bib pickup and volunteers",
+      "text": "Hi runners,\n\nBib pickup for the Turkey Trot is at the shop. Please confirm your pickup time by Thursday, and reply if you can volunteer at the water station.\n\nDeb Okafor\nLakeview Runners"
+    },
+    {
+      "day": -5,
+      "hour": 11,
+      "from": "Kidsport Gear",
+      "address": "orders@kidsportgear.example",
+      "subject": "Your Kidsport Gear order KG-30418",
+      "html": "<html><body><h1>Order shipped</h1><table><tr><td>Training cones, set of 24</td><td>$14.99</td></tr><tr><td>Size 3 soccer balls, 4</td><td>$39.96</td></tr><tr><td>Shipping</td><td>$0.00</td></tr><tr><td><b>Total</b></td><td><b>$54.95</b></td></tr></table></body></html>",
+      "attachments": ["KG-30418-receipt.pdf"]
+    },
+    {
+      "day": -4,
+      "hour": 19,
+      "from": "Gloria Bell",
+      "subject": "Photos from the zoo",
+      "text": "Here are the ones from the zoo with Maya and Eli. The one with the giraffe is my favorite."
+    },
+    {
+      "day": -4,
+      "hour": 20,
+      "from": "me",
+      "to": "Gloria Bell",
+      "subject": "Re: Photos from the zoo",
+      "text": "These are great, thank you Gloria!"
+    },
+    {
+      "day": -1,
+      "hour": 6,
+      "from": "Chicago Parent Weekly",
+      "address": "news@chicagoparentweekly.example",
+      "subject": "Free museum days and indoor play this month",
+      "text": "Hi parents,\n\nHere's what is free and warm this month.\n\nFree museum days for Illinois residents (bring an ID with your Illinois address):\n- Field Museum: basic admission free every Wednesday.\n- Lakefront Science Hall: free Tuesday evenings, 5 to 8 pm.\n- Northside Art Institute: free Thursday evenings, 5 to 8 pm. Kids under 14 are free every day.\n\nFive indoor play spaces, all under $15 a child:\n- Bounce Barn, Logan Square: open play 9 am to noon on weekdays, $12.\n- The Climbing Cub, Lincoln Park: toddler climbing walls, $10, grip socks needed.\n- Little Sprouts Playroom, Andersonville: ages 1 to 6, $8.\n- Rainy Day Gym, Avondale: trampolines and a foam pit, $14, book ahead on weekends.\n- Lakeview Branch Library: a free Lego club, Saturdays 10 am to noon.\n\nThe winter break camp list is attached.\n\nChicago Parent Weekly",
+      "attachments": [
+        {
+          "name": "Winter break camps.pdf",
+          "text": "# Winter break camps\nCamp | Ages | Days | Cost\nLakeview Park District: Winter Wonders | 5 to 12 | Mon to Fri, 9 am to 3 pm | $145 a week\nNorthside Art Institute: Studio Week | 6 to 10 | Mon to Thu, 10 am to 2 pm | $180\nRainy Day Gym: Camp Jump | 4 to 9 | Mon to Fri, 9 am to noon | $120 a week\nLakefront Science Hall: Junior Engineers | 7 to 12 | Tue to Fri, 9 am to 3 pm | $210\nSign up by the 15th for the early price. Aftercare to 6 pm is $25 a day where a camp offers it."
+        }
+      ],
+      "list": true
+    }
+  ]
+}

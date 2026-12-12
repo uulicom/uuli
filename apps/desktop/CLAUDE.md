@@ -1,0 +1,411 @@
+# apps/desktop
+
+Uuli for the Mac. It also builds for Windows x64 with an unsigned installer, experimental and unsupported (`docs/decisions/2026-12-10_uuli-launches-mac-only.md`). A Tauri v2 shell in Rust that runs the core server
+(`apps/core`, built with adapter-node) on a bundled Node and shows it in a
+window. The app ships for Apple Silicon, macOS 13 or later. Bundle id
+`ai.uuli.desktop`. Its own pages are `loading/index.html` and the pill's stage, `loading/stage.html`.
+
+The shell also builds and runs on Windows x64 (`npm run shell`, a debug
+build on the stage, and an installer from `npm run bundle:windows`). Each difference is a `cfg`
+in the Rust and is named below. Linux is neither
+built nor tested; its data and log folders (`src/env.rs`) and an empty panel
+capture (`src/overlay.rs`) are in place.
+
+## What the shell does
+
+1. On Windows, first: when another Uuli runs, the dev shell included, a second one
+   brings that one's window forward and quits before it starts anything
+   (`tauri-plugin-single-instance`, `src/main.rs`). Only on the default port: a
+   shell given another `UULI_PORT` runs beside the first on purpose (`one_instance`
+   in `src/env.rs`). macOS keeps one copy of an app opened from the Finder or the
+   Dock itself, so the Mac has no such step. Then the shell checks port 4600 (or `UULI_PORT` from its own environment).
+   If anything answers, it says "Uuli is already running" and quits.
+2. Reads the login-shell PATH once (`$SHELL -l -c`, 5 second timeout), then
+   adds `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` and
+   `~/.claude/local` if missing. The core runs the owner's `claude` and
+   `codex`, so this PATH matters. Windows has no login shell: the shell's
+   own PATH, plus `%USERPROFILE%\.local\bin`, `%APPDATA%\npm` and
+   `%USERPROFILE%\.claude\local` if missing.
+3. Makes this launch's key (32 bytes from the system's random source, as hex,
+   `server::new_key`), starts Node (env in the table below) and writes the key
+   as the first line on Node's stdin. Shows a small dark loading window
+   ("Uuli is waking up"), and asks `GET /api/health` every half second for up
+   to 90 seconds. On a 200 the main window opens on the server's
+   `/sign-in?key=...&to=/` (`server::sign_in`), which sets the window's cookie
+   and goes on to Home, and the loading window closes. On timeout, a dialog shows the log tail and the app
+   quits.
+4. Writes Node's stdout and stderr to `~/Library/Logs/Uuli/core.log`
+   (Windows: `%LOCALAPPDATA%\Uuli\Logs\core.log`), with its own lines
+   prefixed `uuli:`. Past 10 MB the log moves to `core.log.1`
+   when Node next starts. Restarts Node when it dies: after 1s, 5s, then 30s,
+   at most 5 times in 10 minutes, then the log tail and quit. The window
+   reloads after a restart, through the sign-in again, with the same key.
+5. Holds Node's stdin open, so Node exits whenever the shell dies, Force Quit
+   included. On quit: SIGTERM to Node, up to 10 seconds, then SIGKILL. A
+   SIGTERM, SIGINT or SIGHUP to the shell quits the same way. Windows has no
+   SIGTERM (`src/server/windows.rs`): on quit the shell closes Node's stdin,
+   gives it up to 10 seconds, then ends it. Node also runs in a job object
+   that ends it with the shell, even from Task Manager, and runs with no
+   console window. Ctrl+C, Ctrl+Break or closing the console quits the way
+   the menu does; a second Ctrl+C ends the shell at once.
+6. The panel (`src/overlay.rs`). The menu bar item "Ask Uuli about this app" and Control Option U (`tauri-plugin-global-shortcut`) note the front app, its window, the selection and the focused field, then open the floating `panel` window (always on top, every Space, 420 by 560, top right) on the core's `/sign-in?key=...&to=/panel` with that context in the fragment, which the redirect to `/panel` keeps. The panel signs in each time, so it never depends on sharing the main window's cookies. If the shortcut is taken, the shell logs it and runs without it; the menu item still works.
+   - On the Mac: Accessibility through System Events (osascript). Command C once, clipboard restored, only when the clipboard holds plain text. "Put it in" is the core's job (`apps/core` `overlay.ts`). In `npm run shell` macOS asks Accessibility for the terminal instead.
+   - On Windows (`src/overlay/win32.rs`): it notes the front window itself, its program (`bundle` is the file name such as `notepad.exe`, `app` the name without `.exe`) and title, and nothing when the front window is Uuli's. Selection and field come from UI Automation (`src/overlay/uia.rs`; nothing from a password box).
+   - The key rule (`may_press_keys_in`): the shell presses a key in another app only when the focused control is a text box the person can type in (UI Automation Edit or Document, not read-only, not a password box), the window is not a known terminal (console, Windows Terminal, mintty, ConEmu, PuTTY), and the control is not xterm.js's input. When UI Automation does not say, it presses nothing. The control may belong to another program when its window sits inside the person's window and is not a terminal's (`in_window`), which covers Store apps and WebView2 apps. Why: a terminal reads Ctrl+C as "stop" and runs each pasted line. An unknown terminal gets no keys only because it reports no editable text box.
+   - Copy: when the control does not expose its selection and the rule allows, the shell waits for the shortcut's keys to be released, presses Ctrl+C once and restores the clipboard, only when everything on it can be put back.
+   - "Put it in" on Windows is the shell's (`paste_draft`), since only the program in front may bring another window forward. It answers `terminal` or `not-a-text-box` when the rule said no; `clipboard-kept` (writes nothing) when the clipboard cannot be restored; `denied` for a program running as administrator. Otherwise it puts the draft on the clipboard (kept out of history and the cloud clipboard), brings the window forward, checks the rule again on the newly focused control, presses Ctrl+V once with the window confirmed in front, and restores the clipboard 1.2 seconds later unless the person copied since (`src/overlay/clipboard.rs`).
+   - The pill, on the Mac (`src/pill.rs`, `docs/decisions/2026-12-11_the-pill-sees-the-window-when-you-ask.md`). Once the core answers, the shell opens the `pill` window on the core's `/pill` page (through the sign-in, again after a restart) and a hidden `stage` window on its own `loading/stage.html`. Both are see-through, with no title bar, and are made panels that never make Uuli the app in front and show over every Space, full screen ones too (`pill/native.rs`: the window's class is changed to an `NSPanel` subclass in place, with the non-activating style; if that ever would not fit, the pill stays a plain floating window and the log says so).
+     - A thread has the main thread look every 120 ms (every 16 ms while dragging or marking): the app in front (`NSWorkspace`), the pointer, and the pill's place. It tells the page by calling `window.__uuliPill` (`front`, `hover`, `anchor`, `region`, `open`, and `away` when the mouse button went down anywhere but on the pill, counted by macOS so a quick click is not missed): a page in a window that is not in front hears no pointer.
+     - Places: `pill/place.rs`. Five spots on each edge of a screen's free part (below the menu bar and the notch, above the Dock); top centre is the default. On the top the pill hangs down from its spot, on the bottom it stands up, on a side its closed row stays put as it opens. Kept in `pill.json` in Uuli's data folder with the display and whether the pill is shown.
+     - Dragging: the page calls `pill_drag`; the pill follows the pointer, the stage covers the screen under it and draws the twenty spots, and on release the pill lands on the nearest. Marking a region: `pill_pick` shows the stage with a crosshair; it answers `stage_done` with the region, which the page hears in points from the main screen's top left, or nothing on Escape. The shell reads no screen: the core takes the picture.
+     - The page's commands (`capabilities/pill.json`, only the `pill` window, on the core's origin: Tauri checks the caller by origin, so a path in the pattern matches nothing): `pill_ready`, `pill_size`, `pill_drag`, `pill_pick`, `pill_keys`, `pill_release` (hands the keys back to the app in front), `pill_cloak` (hides the pill for a region's picture), `pill_seen` (the app in front, its window title, selection and focused field through System Events, with no key pressed). The stage's one command is `stage_done` (`capabilities/stage.json`, the shell's own page only).
+     - The menu bar item and Control Option U open the pill's line. With "Show Uuli over my apps" off they open the panel.
+7. Closing the main window hides it. The Dock icon and the menu bar item
+   (Open Uuli, Quit Uuli) bring it back. Uuli keeps running in the menu bar
+   because its MCP server must answer the owner's AI while the window is
+   closed.
+   - The menu (`src/menu.rs`), top to bottom: up to three lines of the
+     menu bar's brief, counted from Home's order, "Ask Uuli about this app", on the Mac "Show Uuli over my apps" (the pill), "Open Uuli", "Open Uuli when I
+     log in", "Quit Uuli". Clicking a brief line opens Uuli.
+   - Once the core first answers, a thread asks `GET /api/menu` every 60
+     seconds and rebuilds the menu only when the lines or the login item
+     changed. The core cleans the lines; the shell keeps at most three,
+     trimmed, with empty ones dropped. When the core does not answer, the
+     menu shows no lines. Any status but 200 is logged.
+   - On the Mac the same thread then asks `GET /api/notify` (`notice` in
+     `src/menu.rs`), but only while the main window is not focused, so a
+     notice is never used up where the user could see it. The reply is
+     `{title, body, silent}` or `null`; `body` is a string or `null`. The shell
+     posts what it gets as a notification with no sound, whatever `silent`
+     says, and logs a refused or broken reply or a refused post without the
+     notice's words. Posting opens, focuses and plays nothing. The core keeps
+     the switch (on until the user turns it off) and the daily cap
+     (`docs/decisions/2026-11-27_mac-notifications-are-silent-and-only-for-a-promise-due-soon.md`).
+   - "Open Uuli when I log in" is macOS's own login item for Uuli.app
+     (`SMAppService.mainAppService`, register and unregister), turned on once
+     at the installed app's first launch (`login-item-set` in Uuli's data
+     folder marks it, so a later Off stays off). Uuli writes no LaunchAgent plist. The menu reads the
+     state from macOS at each refresh, so a change made in System Settings
+     shows within a minute.
+   - The item is checked when on. When macOS waits for the user's approval
+     it reads "(allow it in System Settings, Login Items)" and stays checked,
+     so a click turns it off; Uuli never opens System Settings. Outside
+     Uuli.app, as in `npm run shell`, it reads "(in the installed app)" and
+     is disabled. Off the Mac there is no login item to register, so it
+     reads the same and is disabled.
+8. Keeps the server's own origin in the main window and the panel. Other origins, `mailto:`,
+   `tel:`, every `target="_blank"` and `window.open` go to the default
+   browser, through the `open` crate (`/usr/bin/open` on the Mac,
+   `ShellExecuteExW` on Windows), from Rust only, so the page gets no new
+   command.
+9. `UULI_SERVER_URL`, when set, skips Node and opens that URL. That is
+   `npm run shell`, against `vite dev` on `http://127.0.0.1:4600`. The key is
+   then `UULI_KEY`, which `scripts/shell.ts` reads from the dev core's
+   `sign-in-key` file in its data folder; without it the window shows the
+   core's refusal page.
+10. The Mac main window supports dragging, maximizing and restoring
+    (`src-tauri/capabilities/drag.json`). The pill's page and the stage get the pill's
+    commands (step 6). On Windows the panel also gets
+    the shell's one command, `paste_draft` (`src-tauri/capabilities/panel-paste.json`,
+    the panel window only, and only on the core's `/panel` page; any port, since the
+    core's is 4600 or `UULI_PORT`). `build.rs` names it, so Tauri refuses it to any
+    window no capability grants it to; `permissions/autogenerated/` is what
+    that writes.
+
+The main window: `TitleBarStyle::Overlay`, a
+hidden title, the window buttons centred by an empty compact `NSToolbar`,
+an instant zoom (`src/window_controls.rs`), background `#12161f`, 1280 by 820,
+minimum 860 by 620. The page draws its own title bar under the buttons.
+On Windows the window uses the system's title bar at the same sizes and colour.
+
+The top 40 px of the Mac main window support dragging. Double-clicking there
+or on a page heading maximizes the window on the current desktop. A second
+double-click restores its previous size. Controls handle their own clicks.
+`apps/core/src/lib/shell/title-bar.ts` handles the gestures. The `drag` capability
+grants dragging and toggling maximization to the Mac `main`
+window on `http://127.0.0.1:*` (dev on 4600 and the app on its port).
+
+## The contract with the server
+
+- Entry: `node --disable-sigusr1 <resources>/server/apps/core/build/index.js`, cwd
+  `<resources>/server/apps/core`. Node: `Contents/MacOS/node` (Windows:
+  `node.exe` beside `uuli.exe`). A debug build falls back to
+  `src-tauri/binaries/node-<target triple>[.exe]` and `stage/`.
+  `--disable-sigusr1`: no other program can open Node's inspector and use
+  Uuli's permissions.
+- Stdin: the first line is this launch's key, 64 hex characters. The core
+  waits up to 10 seconds for it and refuses every request without it. Never
+  an environment variable: `ps -E` shows those to any program of this user.
+- Environment (`clean_env` in `src/server.rs`): on the Mac Node starts from an
+  empty one and keeps only `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`,
+  `LANG`, `LC_*`, `TZ`, `__CF_USER_TEXT_ENCODING`, the proxy variables
+  (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY`, and lowercase), the
+  `XDG_*` folders, and the variables below. On Windows it keeps the shell's
+  environment less every `NODE_*` variable. Nothing that loads code into Node
+  (`NODE_OPTIONS`, `NODE_PATH`, `DYLD_*`) reaches it. Decision:
+  `docs/decisions/2026-12-10_only-the-uuli-window-opens-uuli.md`.
+
+| Variable           | Value                                                                                                                   |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `PORT`             | the port, 4600 unless the shell's env sets `UULI_PORT`                                                                  |
+| `UULI_PORT`        | the same                                                                                                                |
+| `HOST`             | `127.0.0.1`                                                                                                             |
+| `ORIGIN`           | `http://127.0.0.1:<port>`                                                                                               |
+| `UULI_APP`         | `1`                                                                                                                     |
+| `UULI_HOME`        | `~/Library/Application Support/Uuli` (created), or the shell's `UULI_HOME`                                              |
+|                    | (Windows `%APPDATA%\Uuli`; Linux `${XDG_DATA_HOME:-~/.local/share}/Uuli`)                                               |
+| `UULI_RESOURCES`   | `Contents/Resources`; models in `server/packages/models/assets`, Postgres in `server/packages/postgres/assets/<target>` |
+| `PATH`             | the PATH from step 2                                                                                                    |
+| `BODY_SIZE_LIMIT`  | `50M`, for voice clips                                                                                                  |
+| `SHUTDOWN_TIMEOUT` | `1`, so open connections close a second after SIGTERM                                                                   |
+
+- Under `UULI_APP=1` the server quits on SIGTERM once its HTTP server closes,
+  and when its stdin closes (`apps/core/src/hooks.server.ts`). Windows uses
+  the stdin only.
+- `GET /api/health` answers `{ ok: true, version }` with 200
+  (`apps/core/src/routes/api/health/+server.ts`); `?memory=1` opens memory first and adds which
+  engine it runs on (`postgres` or `pglite`).
+- `GET /api/menu` answers `text/plain; charset=utf-8`: at most three lines
+  joined by `\n`, each already cleaned and at most 60 characters (`MENU` in
+  `apps/core/src/lib/keepers/views.ts`). With nothing to show it says
+  "Nothing needs you right now." (`NOW_LINE.nothing`, the line Home shows),
+  but only while the watcher is noting (on, not on a breather) and every read
+  that fills the list that this computer can do is on; otherwise "Uuli can't
+  see everything yet. Open Home to see why." (`MENU_LINE.unseen`).
+- The shell asks both through `server::get`: HTTP/1.0, so the body is never
+  chunked; `Host: 127.0.0.1:<port>`, or the core's Host check answers 403;
+  `Cookie: uuli_key_<port>=<key>`, or the core answers 401; the reply cut at 8 KB.
+- On an Apple silicon Mac the core runs its own Postgres beside itself (`@uuli/postgres`) under a
+  watchdog that stops it when the core ends, however it ends; the shell starts and stops
+  nothing more.
+
+## Files
+
+- `src-tauri/src/main.rs`. Windows, the menu bar item and its clicks, links,
+  startup.
+- `src-tauri/src/menu.rs`. The menu bar menu, its brief lines and the login
+  item.
+- `src-tauri/src/server.rs`. Starting, watching, restarting, stopping Node,
+  and asking it for a page.
+- `src-tauri/src/server/windows.rs`. Stopping Node on Windows, the job
+  object, Ctrl+C in the console.
+- `src-tauri/src/env.rs`. Port, home, log path, PATH, for each platform.
+- `src-tauri/src/window_controls.rs`. Centred window buttons, instant zoom.
+- `src-tauri/src/overlay.rs`, `src-tauri/src/overlay/`. The panel: on the Mac
+  in `overlay.rs`; on Windows `win32.rs` (capture, paste), `uia.rs` (UI
+  Automation) and `clipboard.rs`. Its live tests take the clipboard or the
+  focus and run only by name: `cargo test -- --ignored live_`, from the
+  terminal you are typing in.
+- `src-tauri/src/pill.rs`, `src-tauri/src/pill/`. The pill on the Mac: its state, commands and
+  watcher in `pill.rs`, the twenty spots in `place.rs` (tested), AppKit in `native.rs`.
+- `loading/stage.html`, `loading/stage.js`. The stage: the spots while the pill is dragged, and the
+  drag that marks a region. The script is a file of its own: the pages' CSP allows no inline script.
+- `src-tauri/capabilities/pill.json`, `stage.json`. The pill's and the stage's commands, Mac only.
+- `helpers/screen.swift`. The screen helper (`uuli-screen`): one picture of a process's front window or of a region (`/usr/sbin/screencapture`, no sound, no shadow), the words in it with their boxes (Vision), and the picture made ready to send (boxes filled in, made smaller). Its `box` request says whether a running app has a text box with the typing focus and, when none has, gives it to the lowest text box in the app's front window (Accessibility), before a draft is pasted. Its `windows` request lists every app with a window in a region, or the app of a process, with no picture taken; a picture's answer carries the same list, so the core can refuse an app it never pictures. One JSON request on stdin (`status`, `ask`, `windows`, `window`, `region`, `finish`, `box`), one answer on stdout. The core runs it from `Resources/server/bin/`, so macOS asks for Screen Recording for Uuli; development builds it into `~/Library/Caches/Uuli/helpers` and macOS asks for the terminal (`docs/decisions/2026-12-11_the-pill-sees-the-window-when-you-ask.md`).
+- `src-tauri/capabilities/drag.json`. The main window's one permission: dragging it.
+- `src-tauri/capabilities/panel-paste.json`. The panel's one command on Windows, `paste_draft`.
+- `src-tauri/permissions/autogenerated/`. What `build.rs` writes for `paste_draft`, with LF
+  line endings; the root `.gitattributes` checks it out the same way, so a build leaves the
+  tree clean.
+- `src-tauri/tauri.conf.json`. The app with no sidecar or resources, so
+  `cargo check` works before anything is staged. `macOSPrivateApi` (with Tauri's
+  `macos-private-api` feature) lets the pill's window be see-through. Ad-hoc signed (`-`) with the hardened runtime;
+  `APPLE_SIGNING_IDENTITY` overrides the identity.
+- `src-tauri/tauri.bundle.conf.json`. Adds `externalBin` and maps
+  `../stage/server/` to `server/`. The ad-hoc `npm run bundle` merges it, and so does
+  `npm run bundle:windows`.
+- `src-tauri/tauri.release.conf.json`. The Mac release's instead of `tauri.bundle.conf.json`: the
+  same `server/` mapping, the app's release entitlements, and Node as a plain file
+  (`bundle.macOS.files`, `MacOS/node`), not an `externalBin`, because Tauri signs every
+  `externalBin` again with the app's entitlements. Keep its `resources` the same as
+  `tauri.bundle.conf.json`'s.
+- `src-tauri/tauri.nsis.conf.json`. The Windows installer's settings: NSIS,
+  installed for this user only, so no administrator is asked, and the
+  publisher Windows shows, New Altitude.
+  `npm run bundle:windows` merges it after `tauri.bundle.conf.json`. Not named
+  `tauri.windows.conf.json`: Tauri merges that name into every Windows build,
+  `cargo check` and `npm run shell` too.
+- `src-tauri/Info.plist`. The usage strings macOS shows in its prompts, the calendar's among them.
+- `src-tauri/Entitlements.plist`. The ad-hoc build's, for the app and Node: JIT for V8, library
+  validation off (an ad-hoc signature has no team, so Node could load no native module with it on),
+  audio input, Apple Events,
+  calendars. No App Sandbox.
+- `src-tauri/Entitlements.release.plist`. The release app's: audio input, calendars,
+  Apple Events. No JIT, library validation on.
+- `src-tauri/Entitlements.node.plist`. The release Node's: `allow-jit` only.
+- `src-tauri/Entitlements.calendar.plist`. The release calendar helper's: calendars only.
+- `helpers/calendar.swift`. The calendar helper (`uuli-calendar`): EventKit, one JSON request on stdin (`status`, `ask`, `calendars`, `find`, `add`, `change`, `remove`), one answer on stdout. An add goes on the calendar named, else the default; a name no calendar has adds nothing. Never opens Calendar. The core runs it from `Resources/server/bin/` for a change the user asked for, so macOS asks for Uuli (`docs/decisions/2026-12-08_uuli-changes-your-calendar-when-you-ask.md`).
+- `helpers/read-scan.swift`. The scan reader (`uuli-read-scan`): macOS's text recognition (Vision, accurate mode) on a scanned PDF page or a photo of paper, offline. One JSON request on stdin (`path`, `pages`, `maxPages`, `seconds`, `languages`), the words of each page on stdout. Never opens an app. The core runs it from `Resources/server/bin/`; development builds it once into `~/Library/Caches/Uuli/helpers` (`docs/decisions/2026-12-08_uuli-reads-scans-on-the-mac.md`).
+- `scripts/stage.ts`. Builds the core, then lays out `stage/server/`: the
+  core build, the production dependency tree copied from the repo's
+  `node_modules` (no network), the `@uuli/*` packages as JavaScript in
+  `node_modules/@uuli/`, `packages/models/assets` when it exists, and `packages/postgres/assets/<target>`
+  when Postgres has been built (`npm run build-postgres -w @uuli/postgres`; without it the app keeps memory in PGlite). On the Mac it compiles `helpers/calendar.swift` to `server/bin/uuli-calendar` and `helpers/read-scan.swift` to `server/bin/uuli-read-scan` and `helpers/screen.swift` to `server/bin/uuli-screen` with `swiftc` (each skipped, with a line, when there is no `swiftc`). Leaves
+  out `onnxruntime-web` (transformers' Node build never loads it) and every
+  onnxruntime-node library but this platform's (darwin arm64, or win32 x64
+  on Windows). Copies this Node 24 to `src-tauri/binaries/node-<triple>`
+  (`node-aarch64-apple-darwin`, `node-x86_64-pc-windows-msvc.exe`). `--smoke`
+  starts the stage on 4690 as the app does (the key on stdin, `--disable-sigusr1`), checks health with the key and a 401 without it, checks that memory opens on Postgres when it was staged
+  (PGlite when not), checks that it quits on SIGTERM (Windows: on its stdin closing), and that its
+  Postgres stopped with it. `--no-build` reuses
+  `apps/core/build`.
+- `scripts/sign.ts`. `npm run bundle` after the stage: builds Uuli.app, signed for release when
+  `APPLE_SIGNING_IDENTITY` is set, and checks the signatures (Signing a release, below). Finds
+  Mach-O files by their first bytes. `--verify` checks the built app only; `--sign <dir>` signs
+  every Mach-O file under a folder and stops. For the release workflow's separate jobs: `--compile`
+  compiles the shell and bundles nothing; `--bundle` signs if asked, bundles the compiled shell and
+  checks the signatures without running the app's Node; `--verify <app> --expect notarized|adhoc`
+  checks any Uuli.app, the Node run included. Tests in `test/sign.test.ts`.
+- `scripts/check-bundle.ts`. What a release must not carry, checked before anything is signed:
+  `--server <stage>` or `--app <Uuli.app> [--version x.y.z]`. It fails on a voice, audio or
+  `.safetensors` file that `packages/models/shipping.json` does not list by hash (the test voice),
+  models not fetched by `fetch-shipping`, a `.env` file, a key or certificate, a database's data, a
+  `.git` folder, a link out of the bundle, or a missing piece
+  (`docs/decisions/2026-12-12_a-release-fetches-only-the-models-it-names.md`). Tests in
+  `test/check-bundle.test.ts`.
+- `scripts/handoff.ts`. Carries the build job's stage, Node and compiled shell to the signing job in
+  one tar: `pack <out.tar>` prints its SHA-256; `unpack <in.tar> <sha256>` refuses another tar or one
+  with any other path (`docs/decisions/2026-12-12_a-release-is-built-and-signed-in-separate-jobs.md`).
+  Tests in `test/handoff.test.ts`.
+- `scripts/shell.ts`. `npm run shell`: sets `UULI_SERVER_URL` when unset,
+  reads the dev core's key from `sign-in-key` in its data folder (`UULI_HOME`,
+  else `Uuli (dev)`) into `UULI_KEY`, and runs `tauri dev`, on the Mac and on
+  Windows alike. Start the core first; after the core restarts, start the
+  shell again.
+- `icon-src/`. The brand kit's sources: `app-icon.svg` (the app icon: the tile on Apple's grid,
+  824 of 1024 with a clear margin like every Mac icon, and the kit's mark at 90% about its
+  centre) and `tray.svg` (the menu bar mark, 27 by 15).
+  `src-tauri/icons/` is rendered from `app-icon.svg` with `rsvg-convert`, the same path at
+  every size, never redrawn: `icon.icns` (by `iconutil`), its PNGs, and `icon.ico` packed from
+  them (16, 32, 48, 64, 128, 256; Windows builds need it). `tray.png` and `tray@2x.png` are the kit's menu bar
+  templates with clear rows added to 18 points high, the height the tray draws every picture
+  at, so the mark stays 27 by 15. `tray_image` in `main.rs` loads the one for the main display
+  as a template on the Mac (the system colours it for a light or dark bar) and the app icon
+  elsewhere. The menu bar mark is still: see
+  `docs/decisions/2026-12-05_the-uuli-mark-moves-only-where-it-means-something.md`.
+- `loading/`. The window shown while the core starts: the kit's draw-in (`uuli-drawin.svg`), or
+  the still mark (`uuli-mark.svg`) for reduced motion.
+- `stage/`, `src-tauri/binaries/`, `src-tauri/target/`, `src-tauri/gen/` are
+  gitignored. `stage/` must hold no folder symlinks; the bundler skips them.
+
+## Commands
+
+Run from the repo root.
+
+```sh
+npm run shell -w @uuli/desktop        # the window on vite dev at 127.0.0.1:4600 (start the core first)
+npm run stage -w @uuli/desktop        # stage the server and smoke-test it
+npm run bundle -w @uuli/desktop       # stage, then build Uuli.app and check it (Mac only); signed for release with APPLE_SIGNING_IDENTITY
+npm run verify -w @uuli/desktop       # check the built Uuli.app's signatures again
+npm run bundle:windows -w @uuli/desktop  # stage, then build the Windows installer (Windows only)
+npm run lint -w @uuli/desktop         # clippy -D warnings, cargo fmt --check
+npm run check-types -w @uuli/desktop  # cargo check
+npm test -w @uuli/desktop             # cargo test (the menu lines, the server reply, the key, Node's environment) and the scripts' tests; root npm test runs it too
+```
+
+The app lands in `src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Uuli.app`.
+To run it beside the dev server, give it another port:
+
+```sh
+UULI_PORT=4610 apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Uuli.app/Contents/MacOS/uuli
+```
+
+`shell` and `bundle` are not named `dev` and `build`, so the root
+`npm run dev` and `npm run build` never start a Rust build or a window.
+
+Without `APPLE_SIGNING_IDENTITY`, `npm run bundle` builds the ad-hoc app for this Mac, as it always
+has: Tauri signs the app and Node with `Entitlements.plist`, and the stage is not signed again. It
+then checks the app with `codesign --verify --deep --strict` and runs the bundled Node over every
+native module. Gatekeeper refuses an ad-hoc app on any other Mac.
+
+The Windows installer lands in
+`src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/Uuli_<version>_x64-setup.exe`.
+It is not signed, so SmartScreen warns before it runs. It installs into
+`%LOCALAPPDATA%\Uuli` (`uuli.exe`, `node.exe`, `server\`) and adds a Start menu
+entry and an Add or Remove Programs entry; the uninstaller removes them. A
+silent install to a folder of your choice is
+`Uuli_<version>_x64-setup.exe /S /D=<folder>` (`/D` last, unquoted), and a
+silent uninstall `<folder>\uninstall.exe /S`. A silent uninstall leaves the install location in
+`HKCU\Software\New Altitude\Uuli`; ticking "Delete the application data" in the
+uninstaller removes it. The data (`%APPDATA%\Uuli`) and logs stay either way.
+Run it with `UULI_PORT=4610` beside the dev server; while the dev shell holds
+Control Alt U it runs without the shortcut and logs that. Without `UULI_PORT` it
+brings the running Uuli's window forward and quits (What the shell does, step 1).
+
+To run the shell on the stage without the installer, as the app
+would, stage with `npm run stage -w @uuli/desktop`, then build and run a debug
+shell with `UULI_SERVER_URL` unset (`cargo build --manifest-path
+apps/desktop/src-tauri/Cargo.toml`, then
+`apps/desktop/src-tauri/target/debug/uuli.exe`). Give it `UULI_PORT=4610` to
+run it beside the dev server.
+
+## Finder installer and draft releases
+
+The workflow (`.github/workflows/mac-draft.yml`) has a job to build, a job to sign and a job to verify. The build job holds no signing secret, and the signing job runs nothing the build made (`docs/decisions/2026-12-12_a-release-is-built-and-signed-in-separate-jobs.md`).
+
+`installer/layout.py` sets the Finder window and the positions of the app and Applications shortcut. `installer/background.svg` supplies its artwork at two scales. `scripts/dmg.sh` packages the verified app, signs and notarizes the image when configured, and mounts the result for verification. `scripts/import-release-certificate.sh` imports the release identity on the hosted runner. The workflow, credentials and manual publishing steps are in [Mac releases](../../docs/mac-releases.md).
+
+## Signing a release
+
+A release is signed with a Developer ID, then notarized and stapled
+(`docs/decisions/2026-12-10_uuli-is-signed-and-notarized-for-release.md`). `scripts/sign.ts` signs
+every Mach-O file in the stage (hardened runtime, secure timestamp, deepest first) and Node with
+`Entitlements.node.plist`, then runs Tauri with `tauri.release.conf.json`. Tauri signs the app with
+`Entitlements.release.plist`, notarizes it and staples the ticket. `sign.ts` then checks the app:
+codesign's strict check, the hardened runtime and the app's team on every Mach-O file, no library
+validation off anywhere, the bundled Node over every native module, Gatekeeper and the staple.
+
+The release workflow reads credentials from the protected GitHub environment described in [Mac releases](../../docs/mac-releases.md). To run the build locally, set these variables:
+
+| Variable                 | What it is                                                                                            |
+| ------------------------ | ----------------------------------------------------------------------------------------------------- |
+| `APPLE_SIGNING_IDENTITY` | New Altitude's full Developer ID Application identity from `security find-identity -v -p codesigning` |
+| `APPLE_TEAM_ID`          | The organization's ten-character team ID                                                              |
+| `APPLE_API_KEY`          | The App Store Connect team key ID. The workflow reads it from the GitHub secret `APPLE_API_KEY_ID`.   |
+| `APPLE_API_ISSUER`       | The team's issuer ID                                                                                  |
+| `APPLE_API_KEY_PATH`     | Path to the downloaded .p8 private key                                                                |
+
+Steps, on an Apple silicon Mac:
+
+1. Install the Developer ID Application certificate and its private key in the login keychain
+   (Xcode, Settings, Accounts, Manage Certificates; or open the `.p12` in Keychain Access).
+2. Find the identity: `security find-identity -v -p codesigning`. You should see a line with
+   `"Developer ID Application: ..."`.
+3. Set it: `export APPLE_SIGNING_IDENTITY="Developer ID Application: <name> (<team id>)"`.
+4. Set `APPLE_API_KEY` to the key ID and `APPLE_API_ISSUER` to the issuer ID from App Store Connect.
+5. Set `APPLE_TEAM_ID` to the Developer ID team.
+6. Set `APPLE_API_KEY_PATH` to the private key's path and export these variables.
+7. Fetch the models and build Postgres if this checkout has not (Commands in the root `CLAUDE.md`).
+   Without them the app ships without bundled models and keeps memory in PGlite.
+8. Build: `npm run bundle -w @uuli/desktop`. It stages, signs, bundles, waits for Apple's
+   notarization (a few minutes) and staples. It ends with
+   `Verify: notarized, stapled and accepted by Gatekeeper.`
+9. Check Gatekeeper yourself:
+   `spctl --assess --type execute --verbose=4 apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Uuli.app`.
+   You should see `accepted` and `source=Notarized Developer ID`.
+10. Check the staple: `xcrun stapler validate <the same Uuli.app>`. You should see
+    `The validate action worked!`
+11. Zip it for sending, keeping the signature:
+    `ditto -c -k --keepParent <the same Uuli.app> Uuli.zip`.
+
+To try the release layout on this Mac without a Developer ID, build with
+`APPLE_SIGNING_IDENTITY=-`: every file is signed ad hoc with the release entitlements, and each
+program also gets `disable-library-validation`, since ad-hoc libraries have no team. Tauri does not
+notarize it.
+
+## Logs
+
+- `~/Library/Logs/Uuli/core.log` (Windows: `%LOCALAPPDATA%\Uuli\Logs\core.log`):
+  Node's output and the shell's `uuli:` lines.
+- The shell also prints its `uuli:` lines to stderr.
+
+## Pinned versions
+
+`@tauri-apps/cli` 2.12.4, `tauri` 2.12.5, `tauri-build` 2.7.4,
+`tauri-plugin-dialog` 2.8.4, `tauri-plugin-global-shortcut` 2.4.1,
+`tauri-plugin-notification` =2.8.1,
+`open` 5.4.5, `getrandom` 0.3.4 (the key; MIT or Apache-2.0); on the Mac and Linux `libc` 0.2.191; on the Mac
+`objc2` 0.6.5 (also the pill's panel), `objc2-app-kit`, `objc2-foundation` and `objc2-service-management`
+0.3.2; on Windows `windows-sys` 0.61.2, `windows` 0.62.2 (UI Automation; MIT or
+Apache-2.0), `serde_json` 1.0.154 and `tauri-plugin-single-instance` 2.5.5
+(Apache-2.0 or MIT).

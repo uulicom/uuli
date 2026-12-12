@@ -1,0 +1,1694 @@
+[
+  {
+    "before": "I've drafted the onboarding email. Want me to send it to the list?",
+    "text": "not yet, it reads too salesy. tone it down",
+    "kinds": ["correction", "format"],
+    "set": "with-before"
+  },
+  {
+    "before": "Two options: cache in Redis, or keep it in memory per instance. Redis adds a dependency.",
+    "text": "memory is fine, we only run one instance",
+    "kinds": ["choice"],
+    "set": "with-before"
+  },
+  {
+    "before": "Here's the summary table of Q3 churn by plan.",
+    "text": "perfect",
+    "kinds": ["approval"],
+    "set": "with-before"
+  },
+  {
+    "before": "Should I also update the README?",
+    "text": "yes please",
+    "kinds": ["approval"],
+    "set": "with-before"
+  },
+  {
+    "before": "I renamed getUser to fetchUser across 40 files while I was there.",
+    "text": "I didn't ask for that. put it back",
+    "kinds": ["correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "The migration adds a column to orders. It will lock the table for about two minutes.",
+    "text": "why does adding one column lock the whole table?",
+    "kinds": ["learn"],
+    "set": "with-before"
+  },
+  {
+    "before": "I wrote the cover letter in a formal tone, about 400 words.",
+    "text": "half that length, and less stiff",
+    "kinds": ["correction", "format"],
+    "set": "with-before"
+  },
+  {
+    "before": "Do you want the chart as a PNG or as an interactive HTML page?",
+    "text": "html",
+    "kinds": ["choice"],
+    "set": "with-before"
+  },
+  {
+    "before": "I added retries with exponential backoff, five attempts at most.",
+    "text": "great, ship it",
+    "kinds": ["approval"],
+    "set": "with-before"
+  },
+  {
+    "before": "Done. I used the new v3 API, which is still in beta.",
+    "text": "we never use beta APIs in production code. switch back to v2",
+    "kinds": ["constraint", "correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "I can do this in pandas or polars. Polars is faster, but your team knows pandas.",
+    "text": "pandas. they have to maintain it after I leave",
+    "kinds": ["choice"],
+    "set": "with-before"
+  },
+  {
+    "before": "The lesson plan covers fractions over three 45-minute classes.",
+    "text": "looks good, but add a short quiz at the end of each class",
+    "kinds": ["approval", "correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "I've summarised the five papers in a paragraph each.",
+    "text": "can you put them in a table instead, with sample size and main finding as columns",
+    "kinds": ["correction", "format"],
+    "set": "with-before"
+  },
+  {
+    "before": "The function returns null when the list is empty.",
+    "text": "ok",
+    "kinds": ["approval"],
+    "set": "with-before"
+  },
+  {
+    "before": "Shall I go ahead and delete the 300 duplicate rows?",
+    "text": "no wait, back them up first",
+    "kinds": ["correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "I've kept the itinerary within your budget of 2,400 euros.",
+    "text": "good. that's a hard ceiling for anything you plan for me, not just this trip",
+    "kinds": ["approval", "constraint"],
+    "set": "with-before"
+  },
+  {
+    "before": "I chose a blue and orange palette for the dashboard.",
+    "text": "why those two colours?",
+    "kinds": ["learn"],
+    "set": "with-before"
+  },
+  {
+    "before": "Here's the press release draft.",
+    "text": "this is great, thank you!",
+    "kinds": ["approval"],
+    "set": "with-before"
+  },
+  {
+    "before": "I've translated the help article into Spanish.",
+    "text": "thanks. fyi the support team for spain is in Valencia",
+    "kinds": [],
+    "set": "with-before"
+  },
+  {
+    "before": "Option 1: hire a contractor now. Option 2: wait until the funding closes in March.",
+    "text": "wait. cash is too tight to take the risk",
+    "kinds": ["choice"],
+    "set": "with-before"
+  },
+  {
+    "before": "I wrote the test, but it fails on CI about one run in ten.",
+    "text": "how do you even figure out what makes a test flaky?",
+    "kinds": ["learn"],
+    "set": "with-before"
+  },
+  {
+    "before": "The resume is two pages now.",
+    "text": "one page. always one page for me",
+    "kinds": ["constraint", "format"],
+    "set": "with-before"
+  },
+  {
+    "before": "I've updated the Terraform to add a second region.",
+    "text": "lol no. single region, we went over this",
+    "kinds": ["correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "Let me know if you'd like any changes to the invoice template.",
+    "text": "no, that's all for today",
+    "kinds": [],
+    "set": "with-before"
+  },
+  {
+    "before": "Should I write the tests first or start with the implementation?",
+    "text": "tests first",
+    "kinds": ["choice"],
+    "set": "with-before"
+  },
+  {
+    "before": "I estimated three weeks for the export feature.",
+    "text": "where does three weeks come from? walk me through how you got there",
+    "kinds": ["learn"],
+    "set": "with-before"
+  },
+  {
+    "before": "Here's the regex: ^\\d{3}-\\d{4}$",
+    "text": "can you explain each part of it",
+    "kinds": ["learn"],
+    "set": "with-before"
+  },
+  {
+    "before": "I replied to the customer and offered a 20% refund.",
+    "text": "we don't give refunds over 10% without a manager signing off. change it",
+    "kinds": ["constraint", "correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "The show notes are ready, with timestamps.",
+    "text": "nice. add links to everything we mention",
+    "kinds": ["approval", "correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "I've set up the cron job to run every five minutes.",
+    "text": "every five minutes is overkill, hourly is plenty",
+    "kinds": ["correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "Would you like a formal or a casual tone for the toast?",
+    "text": "casual, it's my brother's wedding, not a board meeting",
+    "kinds": ["choice"],
+    "set": "with-before"
+  },
+  {
+    "before": "I've cleaned the dataset and dropped rows with missing income.",
+    "text": "wait why did you drop them?? that's a third of the data",
+    "kinds": ["correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "The deck has 24 slides.",
+    "text": "way too many. 10 max",
+    "kinds": ["correction", "format"],
+    "set": "with-before"
+  },
+  {
+    "before": "I can explain the proof step by step or just give you the result.",
+    "text": "step by step, I want to actually understand it",
+    "kinds": ["choice", "learn"],
+    "set": "with-before"
+  },
+  {
+    "before": "I added a loading spinner to every button.",
+    "text": "ugh. only on the ones that take more than a second",
+    "kinds": ["correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "Deployed to staging.",
+    "text": "is the db migration done too?",
+    "kinds": [],
+    "set": "with-before"
+  },
+  {
+    "before": "I used a bar chart for the monthly revenue.",
+    "text": "a line chart reads better for a trend",
+    "kinds": ["correction", "format"],
+    "set": "with-before"
+  },
+  {
+    "before": "The contract has a 90-day termination clause.",
+    "text": "what does a 90 day termination clause mean for me in practice",
+    "kinds": ["learn"],
+    "set": "with-before"
+  },
+  {
+    "before": "I'll use SQLite for the prototype, unless you'd rather have Postgres.",
+    "text": "sqlite is fine for now, we can move later",
+    "kinds": ["choice"],
+    "set": "with-before"
+  },
+  {
+    "before": "Here's the job post for the support role.",
+    "text": "ok but drop the 'rockstar' stuff, and list the salary range. we always list the range",
+    "kinds": ["approval", "constraint", "correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "Done: the script now renames the photos by date.",
+    "text": "amazing, works perfectly",
+    "kinds": ["approval"],
+    "set": "with-before"
+  },
+  {
+    "before": "Want me to keep going with the remaining chapters?",
+    "text": "yes keep going",
+    "kinds": ["approval"],
+    "set": "with-before"
+  },
+  {
+    "before": "I put the API keys in the config file so the app can read them.",
+    "text": "never put keys in a file. use the keychain",
+    "kinds": ["constraint", "correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "Should the refund button be red or grey?",
+    "text": "grey, red makes people nervous",
+    "kinds": ["choice"],
+    "set": "with-before"
+  },
+  {
+    "before": "I wrote the abstract at 350 words.",
+    "text": "the journal limit is 250",
+    "kinds": ["correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "I summarised the meeting in a long paragraph.",
+    "text": "bullets, decisions first, then the to-dos",
+    "kinds": ["correction", "format"],
+    "set": "with-before"
+  },
+  {
+    "before": "I switched the model to the larger one; accuracy went up 2% and cost tripled.",
+    "text": "not worth it. go back to the small one",
+    "kinds": ["choice", "correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "The quiz has 20 multiple-choice questions.",
+    "text": "make about a third of them short answer",
+    "kinds": ["correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "I can't find a test for the payment webhook. Should I add one?",
+    "text": "yes, and every new endpoint gets a test from now on",
+    "kinds": ["approval", "constraint"],
+    "set": "with-before"
+  },
+  {
+    "before": "Here's a first pass at the logo with three colour options.",
+    "text": "the second one",
+    "kinds": ["choice"],
+    "set": "with-before"
+  },
+  {
+    "before": "I'm going to refactor the whole auth module before adding the feature.",
+    "text": "no, just add the feature. refactor later",
+    "kinds": ["choice", "correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "The email to the landlord is ready.",
+    "text": "sounds good, send me the text and i'll send it myself",
+    "kinds": ["approval"],
+    "set": "with-before"
+  },
+  {
+    "before": "I've used British spelling throughout.",
+    "text": "american spelling please, the client is in ohio",
+    "kinds": ["correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "The essay argues both sides equally.",
+    "text": "what's the difference between a thesis and an argument, actually?",
+    "kinds": ["learn"],
+    "set": "with-before"
+  },
+  {
+    "before": "I added type hints to every function.",
+    "text": "thanks!",
+    "kinds": ["approval"],
+    "set": "with-before"
+  },
+  {
+    "before": "The report is a 12-page PDF.",
+    "text": "nobody will read 12 pages. one page summary up front, details after",
+    "kinds": ["correction", "format"],
+    "set": "with-before"
+  },
+  {
+    "before": "Shall I schedule the post for 9am or noon?",
+    "text": "9",
+    "kinds": ["choice"],
+    "set": "with-before"
+  },
+  {
+    "before": "I mocked the database in the tests.",
+    "text": "don't mock the db in this repo, we test against a real one",
+    "kinds": ["constraint", "correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "I'll explain recursion with the factorial example.",
+    "text": "can you use something visual instead, like folders inside folders",
+    "kinds": ["format"],
+    "set": "with-before"
+  },
+  {
+    "before": "I've removed the old feature flags.",
+    "text": "you removed the one for the beta group too. put that back",
+    "kinds": ["correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "Do you want me to compare the two laptops on price only?",
+    "text": "price and battery life, I travel a lot",
+    "kinds": ["choice"],
+    "set": "with-before"
+  },
+  {
+    "before": "The SQL query takes 40 seconds.",
+    "text": "why is it that slow, what's it doing",
+    "kinds": ["learn"],
+    "set": "with-before"
+  },
+  {
+    "before": "I've written the condolence card message.",
+    "text": "it's lovely. maybe a little shorter",
+    "kinds": ["approval", "format"],
+    "set": "with-before"
+  },
+  {
+    "before": "Here are 50 name ideas for the bakery.",
+    "text": "too many to look at. give me your top 5 and why",
+    "kinds": ["correction", "format"],
+    "set": "with-before"
+  },
+  {
+    "before": "The build passes now.",
+    "text": "ok merge it",
+    "kinds": ["approval"],
+    "set": "with-before"
+  },
+  {
+    "before": "I'll use a third-party library for the date parsing.",
+    "text": "no new dependencies without asking me first. ever",
+    "kinds": ["constraint", "correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "Should I use the brand font in the charts too?",
+    "text": "no, keep the charts in the default font",
+    "kinds": ["choice"],
+    "set": "with-before"
+  },
+  {
+    "before": "I've rewritten the intro paragraph.",
+    "text": "better",
+    "kinds": ["approval"],
+    "set": "with-before"
+  },
+  {
+    "before": "I set the thermostat schedule to 21 degrees all day.",
+    "text": "19 at night, I sleep better cold",
+    "kinds": ["correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "I can show the results as a chart or as a table.",
+    "text": "both please, chart first",
+    "kinds": ["choice", "format"],
+    "set": "with-before"
+  },
+  {
+    "before": "I chose PostgreSQL because it handles JSON well.",
+    "text": "makes sense. how does it store json under the hood?",
+    "kinds": ["approval", "learn"],
+    "set": "with-before"
+  },
+  {
+    "before": "I generated alt text for every image.",
+    "text": "the alt text is way too long, a sentence each",
+    "kinds": ["correction", "format"],
+    "set": "with-before"
+  },
+  {
+    "before": "Would you like me to add comments to the code?",
+    "text": "only where the why isn't obvious",
+    "kinds": ["format"],
+    "set": "with-before"
+  },
+  {
+    "before": "I scheduled the interviews back to back from 9 to 5.",
+    "text": "I need a break between each one. always leave 15 minutes",
+    "kinds": ["constraint", "correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "Here's the grant application budget section.",
+    "text": "can you explain how indirect costs are usually calculated",
+    "kinds": ["learn"],
+    "set": "with-before"
+  },
+  {
+    "before": "The landing page headline is 'Accounting, reimagined'.",
+    "text": "meh, too vague. say what it does",
+    "kinds": ["correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "I will translate the menu into French and German.",
+    "text": "just french for now",
+    "kinds": ["choice"],
+    "set": "with-before"
+  },
+  {
+    "before": "Done. All 14 tests pass.",
+    "text": "🙌",
+    "kinds": ["approval"],
+    "set": "with-before"
+  },
+  {
+    "before": "I've kept the tone neutral in the layoff email.",
+    "text": "it's too cold. these are people we worked with for years",
+    "kinds": ["correction", "format"],
+    "set": "with-before"
+  },
+  {
+    "before": "Do you want weekly or monthly totals?",
+    "text": "monthly, weekly is noise",
+    "kinds": ["choice"],
+    "set": "with-before"
+  },
+  {
+    "before": "I picked a 3D-printing temperature of 215°C for the PLA.",
+    "text": "why 215 and not 200?",
+    "kinds": ["learn"],
+    "set": "with-before"
+  },
+  {
+    "before": "I'll keep using tabs for indentation.",
+    "text": "fine",
+    "kinds": ["approval"],
+    "set": "with-before"
+  },
+  {
+    "before": "I ran the experiment with five random seeds.",
+    "text": "five is too few to say anything. do twenty, and report the spread",
+    "kinds": ["correction", "format"],
+    "set": "with-before"
+  },
+  {
+    "before": "Should I include the raw data in the appendix?",
+    "text": "no, link to it",
+    "kinds": ["choice"],
+    "set": "with-before"
+  },
+  {
+    "before": "I'm not sure the customer's question is about billing or about login.",
+    "text": "it's billing, she wrote to us last week too",
+    "kinds": [],
+    "set": "with-before"
+  },
+  {
+    "before": "The newsletter is ready to go to 4,000 subscribers.",
+    "text": "hold on, let me read it first. never send anything to the list without me seeing it",
+    "kinds": ["constraint", "correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "I've drafted three subject lines.",
+    "text": "the first, but shorter",
+    "kinds": ["choice", "format"],
+    "set": "with-before"
+  },
+  {
+    "before": "I made the error messages friendlier.",
+    "text": "love it",
+    "kinds": ["approval"],
+    "set": "with-before"
+  },
+  {
+    "before": "I set the stop loss at 5%.",
+    "text": "what's the reasoning behind 5 rather than 10?",
+    "kinds": ["learn"],
+    "set": "with-before"
+  },
+  {
+    "before": "I'll write the integration in Go.",
+    "text": "we're a python shop, everything stays python",
+    "kinds": ["constraint", "correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "Here's a diagram of the system.",
+    "text": "this helps a lot. can you do one for the billing flow as well",
+    "kinds": ["approval"],
+    "set": "with-before"
+  },
+  {
+    "before": "I compressed the images to 70% quality.",
+    "text": "they look muddy now, go to 85",
+    "kinds": ["correction"],
+    "set": "with-before"
+  },
+  {
+    "before": "Should I keep the meeting notes private or share them with the team?",
+    "text": "share them, we don't keep secrets on this project",
+    "kinds": ["choice"],
+    "set": "with-before"
+  },
+  {
+    "before": "I've written the README in a lot of detail.",
+    "text": "great but nobody reads walls of text. quick start at the top",
+    "kinds": ["approval", "correction", "format"],
+    "set": "with-before"
+  },
+  {
+    "before": "",
+    "text": "write a cover letter for a junior data analyst role at a shipping company",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "always answer in metric units",
+    "kinds": ["constraint"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "how does compound interest actually work",
+    "kinds": ["learn"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "is the nightly backup done",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "stop adding a comment to every single line",
+    "kinds": ["constraint", "correction"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "make the slides less wordy, three bullets per slide at most",
+    "kinds": ["correction", "format"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "what's the difference between a mutex and a semaphore",
+    "kinds": ["learn"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "draft a reply to the plumber saying thursday works",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "go with the cheaper hosting, we can upgrade later if it gets busy",
+    "kinds": ["choice"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "yes do it",
+    "kinds": ["approval"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "from now on write all commit messages in the present tense",
+    "kinds": ["constraint"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "the summary is way too long",
+    "kinds": ["correction", "format"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "explain kubernetes to me like I'm a smart 12 year old",
+    "kinds": ["format", "learn"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "thanks, that's all",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "no rush on this",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "why did you change the date format, it was fine",
+    "kinds": ["correction"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "why is the sky blue",
+    "kinds": ["learn"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "make a one-page pdf of the trip plan with a map",
+    "kinds": ["format"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "never schedule anything for me before 10am",
+    "kinds": ["constraint"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "put the numbers in a table, not prose",
+    "kinds": ["correction", "format"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "speed matters more than polish here, just get it working",
+    "kinds": ["choice"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "perfect, exactly what I wanted",
+    "kinds": ["approval"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "plan a 5 day trip to Lisbon in May for two people",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "i dont get why this recursion ends, walk me through it",
+    "kinds": ["learn"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "that's wrong, the meeting is on the 14th not the 15th",
+    "kinds": ["correction"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "only use the libraries we already have",
+    "kinds": ["constraint"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "use plain words, the readers aren't engineers",
+    "kinds": ["format"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "can you teach me how to read a balance sheet",
+    "kinds": ["learn"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "the server is in Frankfurt",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "ok looks good but rename the file to report-final",
+    "kinds": ["approval", "correction"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "option B, it's easier to undo",
+    "kinds": ["choice"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "revert that last change",
+    "kinds": ["correction"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "what's on my calendar tomorrow",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "keep every reply under 150 words unless I ask for more",
+    "kinds": ["constraint", "format"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "good morning!",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "sorry I mean the other spreadsheet, the one from march",
+    "kinds": ["correction"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "lgtm",
+    "kinds": ["approval"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "summarise this article in five bullet points",
+    "kinds": ["format"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "is it better to pay off the car loan or put the money in the index fund? what would you weigh",
+    "kinds": ["choice", "learn"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "you forgot the tax line on the invoice",
+    "kinds": ["correction"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "don't ever push to main directly",
+    "kinds": ["constraint"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "great, another 800 line file",
+    "kinds": ["correction", "format"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "help me understand why my sourdough isn't rising",
+    "kinds": ["learn"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "write the docs as a step by step guide with screenshots",
+    "kinds": ["format"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "the cheaper flight has a 9 hour layover so no, take the direct one",
+    "kinds": ["choice"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "add a dark mode toggle to the settings page",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "okay so um the chart thing you made it's really good but can the colours be less bright",
+    "kinds": ["approval", "format"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "no that's not what i meant at all. i wanted the totals per customer not per order",
+    "kinds": ["correction"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "let's skip the animation for v1, not worth the time",
+    "kinds": ["choice"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "in this project we use snake_case for everything",
+    "kinds": ["constraint"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "how do vaccines train the immune system",
+    "kinds": ["learn"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "send me the draft as a google doc, not markdown",
+    "kinds": ["format"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "check if the domain name is still available",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "yep, go ahead with the second plan",
+    "kinds": ["approval", "choice"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "this is too formal, write it like you're talking to a friend",
+    "kinds": ["correction", "format"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "why does git say detached head",
+    "kinds": ["learn"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "make sure every function has a docstring from here on",
+    "kinds": ["constraint"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "ok",
+    "kinds": ["approval"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "I'd rather lose a little accuracy than double the cost",
+    "kinds": ["choice"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "can you give me the answer first and the explanation after",
+    "kinds": ["format"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "undo everything since lunch",
+    "kinds": ["correction"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "whats a good name for a cat",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "never use exclamation marks in emails to clients",
+    "kinds": ["constraint"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "the logo is too big on mobile",
+    "kinds": ["correction"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "what does this error even mean? TypeError: undefined is not a function",
+    "kinds": ["learn"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "draw me a diagram of how the services talk to each other",
+    "kinds": ["format"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "do the risky migration on the weekend, fewer users",
+    "kinds": ["choice"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "love it, ship",
+    "kinds": ["approval"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "fix the typo in the footer",
+    "kinds": ["correction"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "i want to learn enough statistics to read a/b test results, where do I start",
+    "kinds": ["learn"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "always cc my assistant Priya on scheduling emails",
+    "kinds": ["constraint"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "make the font bigger, i can't read it on my phone",
+    "kinds": ["correction", "format"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "we're going with the in-house option, the vendor can't promise uptime",
+    "kinds": ["choice"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "translate this paragraph into german",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "dont touch the payments folder, another team owns it",
+    "kinds": ["constraint"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "good job, but you missed the second half of my question",
+    "kinds": ["approval", "correction"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "can you explain the trade-offs between REST and GraphQL for a small team",
+    "kinds": ["learn"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "shorter",
+    "kinds": ["format"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "that's not right, the tax rate changed in january",
+    "kinds": ["correction"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "monthly is enough, weekly reports are just noise",
+    "kinds": ["choice"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "yes!! exactly",
+    "kinds": ["approval"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "write it as a checklist i can print",
+    "kinds": ["format"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "why would anyone use a linked list over an array",
+    "kinds": ["learn"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "stop asking me to confirm every little step, just do it",
+    "kinds": ["constraint", "correction"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "book the 7pm table",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "keep it to one page, always, for anything I send to the board",
+    "kinds": ["constraint", "format"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "hmm no, the old version was better",
+    "kinds": ["correction"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "which is safer for a beginner, a road bike or a hybrid? I care more about comfort than speed",
+    "kinds": ["choice"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "what's the history of the printing press, briefly",
+    "kinds": ["format", "learn"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "ok cool thx",
+    "kinds": ["approval"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "rename the variables to something readable",
+    "kinds": ["correction"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "only suggest recipes without nuts, my son is allergic",
+    "kinds": ["constraint"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "go with whatever you think is best",
+    "kinds": ["choice"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "did the invoice go out",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "can you show the before and after side by side",
+    "kinds": ["format"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "this is wrong in like three places, start over",
+    "kinds": ["correction"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "how do I know if an index will actually help this query",
+    "kinds": ["learn"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "put the conclusion at the top, I never read to the end",
+    "kinds": ["format"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "set up a new python project with a virtual env",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "find me three dentists near the office that take new patients",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "whats 15% of 2,340",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "write unit tests for the date helper",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "the client's name is Odile, not Odette",
+    "kinds": ["correction"],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "convert this csv to json",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "remind me what we decided about the logo yesterday",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "add Tomasz to the shared folder",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "good night",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "list the open bugs tagged urgent",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "draft the agenda for tuesday's planning meeting",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "the deadline moved to the 30th",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "how many users signed up last week",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "pull the latest sales numbers into the sheet",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "write a birthday message for my aunt Rosa",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "",
+    "text": "make a packing list for a ski weekend",
+    "kinds": [],
+    "set": "alone"
+  },
+  {
+    "before": "I've finished the first draft of chapter two.",
+    "text": "cool, I'll read it tonight",
+    "kinds": [],
+    "set": "with-before"
+  },
+  {
+    "before": "Which file should I start with?",
+    "text": "the one called intake_form.py",
+    "kinds": [],
+    "set": "with-before"
+  },
+  {
+    "before": "The deploy is running; it usually takes about ten minutes.",
+    "text": "ok I'll grab a coffee",
+    "kinds": [],
+    "set": "with-before"
+  },
+  {
+    "before": "Here are the three flights I found.",
+    "text": "hang on, checking with my partner",
+    "kinds": [],
+    "set": "with-before"
+  },
+  {
+    "before": "What would you like to work on next?",
+    "text": "the search page",
+    "kinds": [],
+    "set": "with-before"
+  },
+  {
+    "before": "I couldn't find the customer's order number.",
+    "text": "it's 48213",
+    "kinds": [],
+    "set": "with-before"
+  },
+  {
+    "before": "I've merged the branch.",
+    "text": "thanks",
+    "kinds": [],
+    "set": "with-before"
+  },
+  {
+    "before": "Anything else you need for the presentation?",
+    "text": "no that's it, thanks",
+    "kinds": [],
+    "set": "with-before"
+  },
+  {
+    "before": "I'm going to start on the data cleaning now.",
+    "text": "sure",
+    "kinds": ["approval"],
+    "set": "with-before"
+  },
+  {
+    "before": "The interview questions are in the doc.",
+    "text": "the candidate is joining at 3",
+    "kinds": [],
+    "set": "with-before"
+  },
+  {
+    "before": "Shall I look at the second bug next?",
+    "text": "sure, after lunch though",
+    "kinds": ["approval"],
+    "set": "with-before"
+  },
+  {
+    "before": "Here's the weekly grocery list.",
+    "text": "can you also add it to the shared note",
+    "kinds": [],
+    "set": "with-before"
+  },
+  {
+    "before": "I've translated the first page.",
+    "text": "how long will the rest take",
+    "kinds": [],
+    "set": "with-before"
+  },
+  {
+    "before": "Here's the quarterly summary.",
+    "text": "who else has seen this?",
+    "kinds": [],
+    "set": "with-before"
+  },
+  {
+    "before": "Tests pass locally. Want me to open the PR?",
+    "text": "yes open it, and tag Sunniva for review. then pick up ticket 4417",
+    "kinds": ["approval"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "can you fix the two failing snapshot tests and push to the branch please",
+    "kinds": [],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "did the staging deploy finish? the preview link still shows the old header",
+    "kinds": [],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "the export button does nothing on Safari, can you look into it",
+    "kinds": [],
+    "set": "working"
+  },
+  {
+    "before": "I added the export button to the reports page and wired it to the CSV endpoint.",
+    "text": "the button you added does nothing on Safari, it only works in Chrome",
+    "kinds": ["correction"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "here's the error from the console when I click save: [Image #1]",
+    "kinds": [],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "merge 7731 then rebase the search branch on main",
+    "kinds": [],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "context: the client is moving from Shopify to their own checkout in January, so anything we build for the cart has to work with both",
+    "kinds": [],
+    "set": "working"
+  },
+  {
+    "before": "I can either patch the old importer or write a new one against the v2 schema. The patch is a day; the rewrite is about a week.",
+    "text": "patch it. we're dropping that importer next quarter anyway, a week isn't worth it",
+    "kinds": ["choice"],
+    "set": "working"
+  },
+  {
+    "before": "Here's the plan: 1. migrate the table 2. backfill 3. switch reads 4. drop the old column.",
+    "text": "1 and 2 look good. hold off on 3 until I've talked to Kwame, and never drop columns in the same release as the switch",
+    "kinds": ["approval", "constraint", "correction"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "Make sure you run the linter before you push this one",
+    "kinds": [],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "from now on, run the linter before you tell me something is done",
+    "kinds": ["constraint"],
+    "set": "working"
+  },
+  {
+    "before": "I've written the release notes for 3.2.",
+    "text": "nice. can you make them shorter and lead with what changed for users, not the internals",
+    "kinds": ["approval", "correction", "format"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "can you walk me through how the cache invalidation works here? I keep getting stale prices and I don't understand why",
+    "kinds": ["learn"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "thanks, that fixed it 🙏 going to grab lunch",
+    "kinds": ["approval"],
+    "set": "working"
+  },
+  {
+    "before": "Should I add the new field to the public API now or keep it internal for a release?",
+    "text": "internal for now, we can't take it back once it's public",
+    "kinds": ["choice"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "status on the invoice job? it was supposed to run at 6",
+    "kinds": [],
+    "set": "working"
+  },
+  {
+    "before": "I refactored the settings page into four components and moved the styles to a module.",
+    "text": "why did you split it into four? I asked for a small fix to the toggle. please undo the refactor and just fix the toggle",
+    "kinds": ["correction"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "rename the 'Archive' tab to 'Done' everywhere in the app",
+    "kinds": [],
+    "set": "working"
+  },
+  {
+    "before": "Done: the modal now closes on Escape.",
+    "text": "great. same for the drawer and the command palette please",
+    "kinds": ["approval"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "please summarise the thread with the vendor so I can forward it to my manager, plain text, five lines max",
+    "kinds": ["format"],
+    "set": "working"
+  },
+  {
+    "before": "Here's the summary of yesterday's incident.",
+    "text": "this is way too technical for the exec update. one paragraph, no jargon, what happened and what we're doing",
+    "kinds": ["correction", "format"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "quick q, what's the difference between a rebase and a merge here, and why would I pick one over the other",
+    "kinds": ["learn"],
+    "set": "working"
+  },
+  {
+    "before": "I found three options for the PDF library: A is small but has no table support, B is big and complete, C is paid.",
+    "text": "B. size doesn't matter much on the server and we need tables",
+    "kinds": ["choice"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "Ok so the onboarding screens look good on desktop but on my phone the buttons overlap the text, see [Image #2]",
+    "kinds": ["correction"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "let's keep going with the next three tickets in the sprint",
+    "kinds": [],
+    "set": "working"
+  },
+  {
+    "before": "Want me to add analytics events to the new flow too?",
+    "text": "no, not until legal signs off on the cookie banner",
+    "kinds": ["choice"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "always ask me before you install anything new in this repo",
+    "kinds": ["constraint"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "can you install date-fns and use it for the formatting in the reports page",
+    "kinds": [],
+    "set": "working"
+  },
+  {
+    "before": "I updated the copy on the pricing page.",
+    "text": "1. yes 2. no, keep the old headline 3. the FAQ looks good, ship it",
+    "kinds": ["approval", "correction"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "the numbers in your summary don't match the dashboard, revenue was 41k not 44k. please recheck everything else too",
+    "kinds": ["correction"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "write the weekly update for the team as bullets, wins first, then risks",
+    "kinds": ["format"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "every weekly update you write for me should be bullets, wins first, then risks",
+    "kinds": ["constraint", "format"],
+    "set": "working"
+  },
+  {
+    "before": "I've answered the support ticket and closed it.",
+    "text": "did she reply yet?",
+    "kinds": [],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "pull the latest from main and rerun the e2e suite, it was flaky this morning",
+    "kinds": [],
+    "set": "working"
+  },
+  {
+    "before": "Two ways to speed up the build: cache dependencies in CI, or split the test job in parallel. Caching is easy; splitting saves more time.",
+    "text": "do the caching now, it's cheap. we can look at splitting next week",
+    "kinds": ["choice"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "I don't really get how the auth token gets refreshed, can you draw it as a diagram so I can see the flow",
+    "kinds": ["format", "learn"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "Looks great, nice work today. Let's wrap up and leave notes on what's still open",
+    "kinds": ["approval"],
+    "set": "working"
+  },
+  {
+    "before": "I set the cron to run hourly.",
+    "text": "perfect, thanks",
+    "kinds": ["approval"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "remind me, which env var holds the stripe key in staging?",
+    "kinds": [],
+    "set": "working"
+  },
+  {
+    "before": "I've drafted the email to the landlord about the leak.",
+    "text": "good, but it's a bit aggressive. firm but friendly, and mention the photos I sent on Tuesday",
+    "kinds": ["approval", "correction", "format"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "for this whole project, keep the UI in British English",
+    "kinds": ["constraint"],
+    "set": "working"
+  },
+  {
+    "before": "I've used a table for the comparison.",
+    "text": "the table works, but put your recommendation above it, I don't want to read the whole thing to find out",
+    "kinds": ["approval", "correction", "format"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "the meeting with the Lisbon team moved to 3pm Thursday",
+    "kinds": [],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "can you go through the open PRs and tell me which ones are safe to merge",
+    "kinds": [],
+    "set": "working"
+  },
+  {
+    "before": "Ready to run the migration on production?",
+    "text": "not yet, let's wait until after the 5pm traffic drop",
+    "kinds": ["choice"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "explain like I'm new to this: what does the load balancer actually do when one server goes down",
+    "kinds": ["format", "learn"],
+    "set": "working"
+  },
+  {
+    "before": "I've written the test plan for the release.",
+    "text": "you missed the payment flows entirely, those are the riskiest part",
+    "kinds": ["correction"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "grab the logs from last night's run and look for anything odd",
+    "kinds": [],
+    "set": "working"
+  },
+  {
+    "before": "Here's a draft of the job post.",
+    "text": "solid. cut the perks list in half and add the salary range",
+    "kinds": ["approval", "correction", "format"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "never commit directly to main in this repo, always open a PR, even for typos",
+    "kinds": ["constraint"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "open a PR for the typo fix please",
+    "kinds": [],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "i'm confused why this query is slow, it only returns 20 rows. what's it actually doing?",
+    "kinds": ["learn"],
+    "set": "working"
+  },
+  {
+    "before": "I can keep the old API running alongside the new one for a month, or switch everyone over at once.",
+    "text": "run both for a month. some customers won't update in time and I'd rather not break them",
+    "kinds": ["choice"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "here's the feedback from the user test, can you turn it into tickets",
+    "kinds": [],
+    "set": "working"
+  },
+  {
+    "before": "I've built the landing page with the hero, features and pricing sections.",
+    "text": "the hero is way too busy. one headline, one button, no carousel",
+    "kinds": ["correction", "format"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "ok and how does it decide which server gets the request?",
+    "kinds": ["learn"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "yep that's it, ship it",
+    "kinds": ["approval"],
+    "set": "working"
+  },
+  {
+    "before": "I rewrote the function to use recursion.",
+    "text": "please don't, the loop was easier to read. put it back",
+    "kinds": ["correction"],
+    "set": "working"
+  },
+  {
+    "before": "",
+    "text": "set up a meeting note template for my one-on-ones, with sections for wins, blockers and goals",
+    "kinds": ["format"],
+    "set": "working"
+  }
+]

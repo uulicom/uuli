@@ -1,0 +1,120 @@
+Uuli
+Copyright New Altitude. Licensed under the Apache License, Version 2.0.
+
+Uuli includes the third-party work below. Each keeps its own licence.
+The licence texts are in the licenses folder of this repository, and in
+the app at Uuli.app/Contents/Resources/server/licenses. The Apache License,
+Version 2.0 text is in LICENSE.
+
+
+Models
+======
+
+bge-small-en-v1.5 (Xenova/bge-small-en-v1.5, ONNX conversion of BAAI/bge-small-en-v1.5)
+  Copyright (c) 2022 staoxiao. Beijing Academy of Artificial Intelligence (BAAI).
+  MIT License. licenses/MIT-bge-small-en-v1.5.txt
+  https://huggingface.co/BAAI/bge-small-en-v1.5
+
+multilingual-e5-small and multilingual-e5-base (Xenova ONNX conversions of
+intfloat/multilingual-e5-small and intfloat/multilingual-e5-base)
+  Copyright (c) Microsoft Corporation.
+  MIT License. licenses/MIT-multilingual-e5.txt
+  https://huggingface.co/intfloat/multilingual-e5-small
+
+Whisper base.en (onnx-community/whisper-base.en, ONNX conversion of openai/whisper-base.en)
+  Copyright (c) 2022 OpenAI.
+  Apache License 2.0 on its model card (see LICENSE). OpenAI's Whisper
+  repository also releases the code and weights under the MIT License,
+  licenses/MIT-whisper.txt.
+  https://huggingface.co/openai/whisper-base.en
+
+Uuli's reaction and moment models
+  Fine-tuned by New Altitude from bge-small-en-v1.5 (above, MIT License).
+
+Uuli's shared heads and ask model
+  Built by New Altitude on multilingual-e5-small (above, MIT License).
+
+Pocket TTS program 3.3.0 (release v4.0.1)
+  Kyutai. MIT License. licenses/MIT-pocket-tts.txt
+  https://github.com/kyutai-labs/pocket-tts
+
+Pocket TTS English model (kyutai/pocket-tts)
+  Kyutai. Creative Commons Attribution 4.0 International (CC BY 4.0).
+  licenses/CC-BY-4.0.txt
+  https://huggingface.co/kyutai/pocket-tts
+  Kyutai's terms for this model forbid voice impersonation or cloning
+  without explicit and lawful consent.
+
+
+Database
+========
+
+PostgreSQL 18.7
+  Portions Copyright (c) 1996-2026, PostgreSQL Global Development Group.
+  Portions Copyright (c) 1994, The Regents of the University of California.
+  PostgreSQL License. licenses/PostgreSQL.txt
+  https://www.postgresql.org
+
+pgvector 0.8.7
+  Portions Copyright (c) 1996-2026, PostgreSQL Global Development Group.
+  Portions Copyright (c) 1994, The Regents of the University of California.
+  PostgreSQL License. licenses/pgvector.txt
+  https://github.com/pgvector/pgvector
+
+PGlite 0.5.13 (@electric-sql/pglite)
+  Electric DB Limited (ElectricSQL). Apache License 2.0 (see LICENSE).
+  It contains PostgreSQL, under the PostgreSQL License, licenses/PostgreSQL.txt.
+  https://github.com/electric-sql/pglite
+
+
+Runtime
+=======
+
+Node.js 24.22.1
+  Copyright Node.js contributors. MIT License, with the licences of the
+  components Node.js bundles. licenses/Node.js-LICENSE.txt
+  https://nodejs.org
+
+ONNX Runtime 1.30.0 (onnxruntime-node, onnxruntime-common)
+  Copyright (c) Microsoft Corporation. MIT License.
+  licenses/MIT-onnxruntime.txt
+  Its third-party components: licenses/onnxruntime-ThirdPartyNotices.txt
+  https://github.com/microsoft/onnxruntime
+
+Transformers.js 4.3.2 (@huggingface/transformers)
+  Hugging Face. Apache License 2.0 (see LICENSE).
+  https://github.com/huggingface/transformers.js
+
+unpdf 2.2.1
+  Copyright (c) 2023-PRESENT Johann Schopplich. MIT License.
+  licenses/MIT-unpdf.txt
+  https://github.com/unjs/unpdf
+  It contains:
+  PDF.js, Mozilla Foundation. Apache License 2.0 (see LICENSE).
+    Its JBIG2 decoder, Mozilla Foundation, Apache License 2.0:
+    licenses/Apache-2.0-pdfjs-jbig2-wasm.txt
+    Its OpenJPEG decoder, Mozilla Foundation, BSD 2-Clause License:
+    licenses/BSD-2-Clause-pdfjs-openjpeg-wasm.txt
+  PDFium's JBIG2 code, The PDFium Authors, BSD 3-Clause License:
+    licenses/BSD-3-Clause-pdfium-jbig2.txt
+  OpenJPEG, Universite catholique de Louvain and others, BSD 2-Clause
+    License: licenses/BSD-2-Clause-openjpeg.txt
+
+Tauri 2.12.5
+  Copyright (c) 2017 - Present Tauri Apps Contributors.
+  MIT License or Apache License 2.0, at your option. Uuli uses it under the
+  MIT License. licenses/MIT-tauri.txt
+  https://github.com/tauri-apps/tauri
+
+
+Fonts
+=====
+
+Plus Jakarta Sans 5.3.0 (@fontsource-variable/plus-jakarta-sans)
+  Copyright 2020 The Plus Jakarta Sans Project Authors
+  (https://github.com/tokotype/PlusJakartaSans).
+  SIL Open Font License 1.1. licenses/OFL-1.1-plus-jakarta-sans.txt
+
+Not in the app: sharp and libvips. Transformers.js imports sharp to decode images,
+which Uuli never asks of it, so the app carries a stub in its place
+(apps/desktop/scripts/stage.ts) and no LGPL code.

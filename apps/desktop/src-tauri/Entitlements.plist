@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+	The ad-hoc build for this Mac only (`npm run bundle` with no APPLE_SIGNING_IDENTITY).
+	Tauri signs the app and the Node sidecar with this one file.
+	A release build signed with a Developer ID uses Entitlements.release.plist (the app),
+	Entitlements.node.plist (Node) and Entitlements.calendar.plist (the calendar helper) instead.
+	None of those turns library validation off.
+	docs/decisions/2026-12-10_uuli-is-signed-and-notarized-for-release.md
+-->
+<plist version="1.0">
+<dict>
+	<!-- V8 in the Node sidecar compiles JavaScript to machine code at run time. -->
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+	<true/>
+	<!--
+		Ad-hoc only. Library validation lets a program load only libraries signed by its own team,
+		and an ad-hoc signature has no team, so with it on Node cannot load onnxruntime's native
+		module ("mapping process and mapped file (non-platform) have different Team IDs", seen
+		10 Dec 2026). The release build keeps it on.
+	-->
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+	<!-- Hold to talk: the microphone, only while the owner holds. -->
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
+	<!-- Changing the calendar through EventKit, only when the user asks in a chat. -->
+	<key>com.apple.security.personal-information.calendars</key>
+	<true/>
+	<!-- Asking an open music app what is playing. -->
+	<key>com.apple.security.automation.apple-events</key>
+	<true/>
+</dict>
+</plist>

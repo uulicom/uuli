@@ -1,0 +1,174 @@
+// check-bundle on a small invented bundle: a clean one passes, and each thing a release must not
+// carry fails it. No real app, models or signing.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
+import { NEEDED, checkApp, checkServer } from '../scripts/check-bundle.ts';
+import { type ShippingManifest } from '../../../packages/models/scripts/shipping.ts';
+
+const MODELS = 'packages/models/assets';
+const MODEL_TEXT = 'the speech model';
+const manifest: ShippingManifest = {
+  tag: 'models-test',
+  assets: [
+    { name: 'models.tar', bytes: 1, sha256: 'a'.repeat(64), holds: 'models' },
+    { name: 'pocket-tts.tar', bytes: 1, sha256: 'b'.repeat(64), holds: 'speech' }
+  ],
+  never: ['voice-testing-only.tar'],
+  speechFiles: {
+    'pocket-tts/model/model.safetensors': createHash('sha256').update(MODEL_TEXT).digest('hex')
+  }
+};
+
+let work: string;
+let server: string;
+
+function put(path: string, text = 'x'): void {
+  mkdirSync(dirname(join(server, path)), { recursive: true });
+  writeFileSync(join(server, path), text);
+}
+
+function stamp(tag: string, files: string[]): void {
+  put(`${MODELS}/RELEASE.json`, JSON.stringify({ tag, files }));
+}
+
+/** A server folder with every piece a release needs and nothing else. */
+beforeEach(() => {
+  work = mkdtempSync(join(tmpdir(), 'uuli-check-bundle-'));
+  server = join(work, 'Uuli.app', 'Contents', 'Resources', 'server');
+  for (const piece of NEEDED) {
+    if (piece.endsWith('model.safetensors')) put(piece, MODEL_TEXT);
+    else if (/\/(Xenova|onnx-community|uuli)\//.test(piece)) put(`${piece}/onnx/model.onnx`);
+    else put(piece);
+  }
+  put('node_modules/left-pad/index.js');
+  put('node_modules/dotenv/.env.example');
+  stamp('models-test', ['models.tar', 'pocket-tts.tar']);
+});
+afterEach(() => rmSync(work, { recursive: true, force: true }));
+
+const check = () => checkServer(server, manifest);
+
+test('a clean bundle passes', async () => {
+  assert.deepEqual(await check(), []);
+});
+
+test('the test voice fails it, in its own folder or under any name', async () => {
+  put(`${MODELS}/pocket-tts/voices/uuli.safetensors`, 'a voice');
+  put('node_modules/somewhere/renamed.safetensors', 'a voice');
+  put(`${MODELS}/pocket-tts/voices/notes.txt`, 'beside a voice');
+  put('apps/core/build/greeting.wav', 'a clip');
+  const problems = await check();
+  assert.equal(problems.length, 4);
+  for (const line of problems) assert.match(line, /^a voice or audio file that shipping\.json/);
+});
+
+test('a voice put in place of the listed speech model fails it', async () => {
+  put(`${MODELS}/pocket-tts/model/model.safetensors`, 'a voice');
+  assert.deepEqual(await check(), [
+    `not the file shipping.json lists: ${MODELS}/pocket-tts/model/model.safetensors`
+  ]);
+});
+
+test('a .env file fails it, an example of one does not', async () => {
+  put('apps/core/.env', 'TOKEN=1');
+  put('apps/core/.env.local', 'TOKEN=1');
+  assert.deepEqual(await check(), [
+    'a .env file: apps/core/.env',
+    'a .env file: apps/core/.env.local'
+  ]);
+});
+
+test('a key fails it, by its name or by how it opens', async () => {
+  // In two pieces, so secret scanners do not flag this file.
+  const key =
+    '-----BEGIN OPENSSH ' + 'PRIVATE KEY-----\nabc\n-----END OPENSSH ' + 'PRIVATE KEY-----\n';
+  put('apps/core/build/notes.txt', key);
+  put('node_modules/x/AuthKey_ABC123.p8', 'x');
+  put('node_modules/x/identity.p12', 'x');
+  put('node_modules/x/signing.keychain-db', 'x');
+  put('node_modules/x/id_ed25519', 'x');
+  const problems = await check();
+  assert.equal(problems.length, 5);
+  for (const line of problems) assert.match(line, /^a key, certificate or keychain: /);
+});
+
+test("a database's data fails it", async () => {
+  put('packages/postgres/assets/darwin-arm64/data/PG_VERSION', '17');
+  put('apps/core/pgdata/postmaster.pid', '1');
+  put('Application Support/Uuli/settings.json', '{}');
+  put('Uuli (dev)/memory/base/1', 'x');
+  const problems = await check();
+  assert.deepEqual(problems.sort(), [
+    "a database's data: apps/core/pgdata/postmaster.pid",
+    "a database's data: packages/postgres/assets/darwin-arm64/data/PG_VERSION",
+    'a file from a Uuli home folder: Application Support/Uuli/settings.json',
+    'a file from a Uuli home folder: Uuli (dev)/memory/base/1'
+  ]);
+});
+
+test('a git folder and a speech program for another system fail it', async () => {
+  put('node_modules/x/.git/config');
+  put(`${MODELS}/pocket-tts/win32-x64/pocket-tts.exe`);
+  assert.deepEqual((await check()).sort(), [
+    `a Pocket TTS program for another system: ${MODELS}/pocket-tts/win32-x64/pocket-tts.exe`,
+    'a git folder: node_modules/x/.git/config'
+  ]);
+});
+
+test('a link out of the bundle fails it, a link inside does not', async () => {
+  const outside = join(work, 'voice.safetensors');
+  writeFileSync(outside, 'a voice');
+  symlinkSync(outside, join(server, 'node_modules', 'left-pad', 'data.bin'));
+  symlinkSync(join(server, 'bin', 'uuli-calendar'), join(server, 'bin', 'calendar'));
+  assert.deepEqual(await check(), [
+    'a link that leads out of the bundle: node_modules/left-pad/data.bin'
+  ]);
+});
+
+test('models from another tag, or unpacked with the voice file, fail it', async () => {
+  stamp('models-other', ['models.tar', 'pocket-tts.tar', 'voice-testing-only.tar']);
+  assert.deepEqual(await check(), [
+    'the models are from models-other, not models-test',
+    'the models include voice-testing-only.tar',
+    'the models were unpacked from models.tar, pocket-tts.tar, voice-testing-only.tar, not models.tar, pocket-tts.tar'
+  ]);
+});
+
+test('models with no RELEASE.json, and a missing piece, fail it', async () => {
+  rmSync(join(server, MODELS, 'RELEASE.json'));
+  rmSync(join(server, 'bin', 'uuli-read-scan'));
+  assert.deepEqual(await check(), [
+    `missing: ${MODELS}/RELEASE.json`,
+    'missing: bin/uuli-read-scan'
+  ]);
+});
+
+test(
+  'the app needs Node, the shell and the version asked for',
+  { skip: process.platform !== 'darwin' },
+  () => {
+    const app = join(work, 'Uuli.app');
+    const plist = (version: string) =>
+      writeFileSync(
+        join(app, 'Contents', 'Info.plist'),
+        `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>` +
+          `<key>CFBundleExecutable</key><string>uuli</string>` +
+          `<key>CFBundleShortVersionString</key><string>${version}</string></dict></plist>\n`
+      );
+    assert.deepEqual(checkApp(app), ['missing: Contents/Info.plist']);
+    plist('0.0.2');
+    assert.deepEqual(checkApp(app, '0.0.3'), [
+      'missing: Contents/MacOS/node',
+      'missing: Contents/MacOS/uuli',
+      'Info.plist says 0.0.2, not 0.0.3'
+    ]);
+    mkdirSync(join(app, 'Contents', 'MacOS'));
+    writeFileSync(join(app, 'Contents', 'MacOS', 'node'), 'x');
+    writeFileSync(join(app, 'Contents', 'MacOS', 'uuli'), 'x');
+    assert.deepEqual(checkApp(app, '0.0.2'), []);
+  }
+);

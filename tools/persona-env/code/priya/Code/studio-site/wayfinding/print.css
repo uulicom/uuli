@@ -1,0 +1,19 @@
+/* Print layout for the price signs: one sign per sheet, no browser margins. */
+
+@page { size: letter; margin: 0; }
+@page board { size: 18in 24in; }
+@page banner { size: 36in 12in; }
+
+body { margin: 0; background: none; }
+
+.sign {
+  break-after: page;
+  break-inside: avoid;
+  print-color-adjust: exact;
+}
+.sign:last-child { break-after: auto; }
+
+.sign--board { page: board; }
+.sign--banner { page: banner; }
+/* Cards print four to a letter sheet: cut on the lines. */
+.sign--card { display: inline-flex; break-after: auto; outline: 1px dashed #999; }

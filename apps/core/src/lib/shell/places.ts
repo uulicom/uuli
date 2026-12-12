@@ -1,0 +1,126 @@
+import type { IconName } from '#lib/ui/Icon.svelte';
+
+/**
+ * Where everything is. Two groups, in the order a day uses them: what needs you (Home, Your
+ * list, Your day, What matters), then what Uuli knows and looks after (Organize, People, Memory, Defender).
+ * `words` are other things a person might type to find the place.
+ */
+export interface Place {
+  href: string;
+  label: string;
+  icon: IconName;
+  group: 'you' | 'mac' | 'app';
+  /** The place this one sits under in the sidebar: drawn indented below it, on its line. */
+  under?: string;
+  words: string[];
+  help: string;
+}
+
+export const PLACES: Place[] = [
+  {
+    href: '/home',
+    label: 'Home',
+    help: 'see what needs you today',
+    icon: 'home',
+    group: 'you',
+    words: ['today', 'dashboard']
+  },
+  {
+    href: '/make',
+    label: 'Make something',
+    help: 'create and reopen drafts',
+    icon: 'pencil',
+    group: 'you',
+    under: '/home',
+    words: ['write', 'draft', 'post', 'reply', 'hook', 'outline', 'ideas', 'playlist', 'voice']
+  },
+  {
+    href: '/list',
+    label: 'Your list',
+    help: 'manage commitments and dates',
+    icon: 'list',
+    group: 'you',
+    words: ['asks', 'promises', 'to do', 'todo', 'dates', 'waiting']
+  },
+  {
+    href: '/today',
+    label: 'Your day',
+    help: 'review activity by time',
+    icon: 'day',
+    group: 'you',
+    words: ['timeline', 'replay', 'hours', 'history']
+  },
+  {
+    href: '/matters',
+    label: 'What matters',
+    help: 'review priorities and what you told Uuli',
+    icon: 'heart',
+    group: 'you',
+    words: ['care', 'cares', 'priorities', 'values', 'important', 'questions', 'what uuli thinks']
+  },
+  {
+    href: '/organize',
+    label: 'Organize',
+    help: 'review a cleanup plan for Downloads and other folders',
+    icon: 'organize',
+    group: 'mac',
+    words: ['files', 'downloads', 'desktop', 'tidy', 'clean up']
+  },
+  {
+    href: '/people',
+    label: 'People',
+    help: 'review relationships',
+    icon: 'people',
+    group: 'mac',
+    words: ['photos', 'family']
+  },
+  {
+    href: '/buckets',
+    label: 'Your buckets',
+    help: 'group the parts of your life',
+    icon: 'layers',
+    group: 'mac',
+    words: [
+      'parts of my life',
+      'work',
+      'home',
+      'calendar',
+      'address',
+      'company',
+      'brand',
+      'ontology'
+    ]
+  },
+  {
+    href: '/memory',
+    label: 'Memory',
+    help: 'explore sources, Keep private or Forget an item',
+    icon: 'memory',
+    group: 'mac',
+    words: ['map', 'buckets', 'what uuli knows']
+  },
+  {
+    href: '/mirror',
+    label: 'The Mirror',
+    help: 'revisit what your Mac says about you',
+    icon: 'eye',
+    group: 'mac',
+    words: ['mirror', 'reflect', 'who am i', 'look again']
+  },
+  {
+    href: '/defender',
+    label: 'Defender',
+    help: 'check suspicious messages',
+    icon: 'shield',
+    group: 'mac',
+    words: ['security', 'safe', 'scam', 'protection']
+  },
+  {
+    href: '/settings',
+    label: 'Settings',
+    help: 'choose access and preferences',
+    icon: 'settings',
+    group: 'app',
+    words: ['voice', 'rules', 'guardrails', 'privacy', 'connect', 'ai']
+  }
+];

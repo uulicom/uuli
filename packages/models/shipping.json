@@ -1,0 +1,34 @@
+{
+  "about": "The models a release of Uuli ships. A release fetches these files by name from the models release with this tag and checks each against the size and SHA-256 here. A file on the never list is never fetched. speechFiles lists every voice, audio or .safetensors file the app may carry, by its path under assets, with its SHA-256; the bundle check refuses any other.",
+  "tag": "models-2026-12-08",
+  "assets": [
+    {
+      "name": "xenova.tar",
+      "bytes": 470986240,
+      "sha256": "47c7231506738f5fc8004d6700080a25230774382424029c662382481c52e8eb",
+      "holds": "Xenova/bge-small-en-v1.5, Xenova/multilingual-e5-small, Xenova/multilingual-e5-base"
+    },
+    {
+      "name": "onnx-community.tar",
+      "bytes": 138882048,
+      "sha256": "fd4d58286b4358277b1930044ca2705aa1e9ec0c850965514c467e1d978b2d41",
+      "holds": "onnx-community/whisper-base.en"
+    },
+    {
+      "name": "uuli.tar",
+      "bytes": 231569408,
+      "sha256": "f047bc01a430292404bd3c67debc7360666d713fa657f308d255de5c0a7f4793",
+      "holds": "uuli/reactions, uuli/moments, uuli/heads"
+    },
+    {
+      "name": "pocket-tts.tar",
+      "bytes": 239333888,
+      "sha256": "3c78fc0ecbc9d1173b5fb4ac73c3737c82fc2b1e72d633ac1c181fb088a33ecf",
+      "holds": "pocket-tts: Kyutai's program and English model, no voices/"
+    }
+  ],
+  "never": ["voice-testing-only.tar"],
+  "speechFiles": {
+    "pocket-tts/model/model.safetensors": "bc96b82436c5ec00d3118ef3b01bc3358423e1766ecae3dca0aeea84789e7d74"
+  }
+}

@@ -1,0 +1,169 @@
+// Looking after many chats from the sidebar: archive, bring back, file in a folder,
+// delete. Each acts on the page at once and then takes the server's word for it; each says how
+// many chats it changed, and archiving offers Undo.
+import { goto } from '$app/navigation';
+import { page } from '$app/state';
+import { toast } from '#lib/ui/toast.svelte.ts';
+import { chats, loadChats } from './store.svelte.ts';
+
+export interface ChatFolder {
+  id: string;
+  name: string;
+  position: number;
+  created_at: string;
+}
+
+export const folders = $state<{ list: ChatFolder[] }>({ list: [] });
+
+/** "1 chat", "7 chats". */
+export const chatsWord = (n: number) => `${n} ${n === 1 ? 'chat' : 'chats'}`;
+
+export async function loadFolders() {
+  const r = await fetch('/api/chats/folders').catch(() => null);
+  if (r?.ok) folders.list = ((await r.json()) as { folders: ChatFolder[] }).folders;
+}
+
+const FAILED = 'That did not save. Try again.';
+
+async function call(url: string, method: string, body?: unknown): Promise<unknown> {
+  const r = await fetch(url, {
+    method,
+    headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  }).catch(() => null);
+  return r?.ok ? await r.json() : null;
+}
+
+const bulk = (body: {
+  action: 'archive' | 'unarchive' | 'move' | 'delete';
+  ids: string[];
+  folder?: string | null;
+  folders?: string[];
+}) => call('/api/chats/bulk', 'POST', body) as Promise<{ chats: number; folders?: number } | null>;
+
+/** The page's list changed to match, before the server answers. */
+function patch(ids: string[], change: { archived_at?: string | null; folder_id?: string | null }) {
+  const set = new Set(ids);
+  chats.list = chats.list.map((c) => (set.has(c.id) ? { ...c, ...change } : c));
+}
+
+const again = () => Promise.all([loadChats(), loadFolders()]);
+
+/** Archives chats: they leave the list for the Archive, and Undo brings them back. */
+export async function archiveChats(ids: string[]) {
+  if (!ids.length) return;
+  patch(ids, { archived_at: new Date().toISOString() });
+  const r = await bulk({ action: 'archive', ids });
+  await again();
+  if (!r) return toast(FAILED);
+  toast(`Archived ${chatsWord(r.chats)}.`, async () => {
+    patch(ids, { archived_at: null });
+    await bulk({ action: 'unarchive', ids });
+    await again();
+  });
+}
+
+/** Brings chats back from the Archive, each to where it was. */
+export async function unarchiveChats(ids: string[]) {
+  if (!ids.length) return;
+  patch(ids, { archived_at: null });
+  const r = await bulk({ action: 'unarchive', ids });
+  await again();
+  toast(r ? `Brought back ${chatsWord(r.chats)}.` : FAILED);
+}
+
+/** Moves chats into a folder, or out of any folder with null. */
+export async function moveChats(ids: string[], folder: string | null) {
+  if (!ids.length) return;
+  const name = folders.list.find((f) => f.id === folder)?.name;
+  patch(ids, { folder_id: folder, archived_at: null });
+  const r = await bulk({ action: 'move', ids, folder });
+  await again();
+  if (!r) return toast(FAILED);
+  toast(
+    folder
+      ? `Moved ${chatsWord(r.chats)} to ${name ?? 'the folder'}.`
+      : `Moved ${chatsWord(r.chats)} out of ${r.chats === 1 ? 'its folder' : 'their folders'}.`
+  );
+}
+
+/** A chat that is gone cannot stay on screen: Home takes its place. */
+async function leaveIfGone() {
+  const m = /^\/chats\/([^/]+)/.exec(page.url.pathname);
+  if (m && !chats.list.some((c) => c.id === m[1])) await goto('/home');
+}
+
+/**
+ * Deletes exactly these chats, with their messages, and these folders. A chat left in a deleted
+ * folder goes back to the list. It cannot be undone, so the screen asks first.
+ */
+export async function deleteChats(ids: string[], folderIds: string[] = []) {
+  if (!ids.length && !folderIds.length) return;
+  const r = await bulk({ action: 'delete', ids, folders: folderIds });
+  if (r) for (const id of ids) delete chats.lines[id];
+  await again();
+  if (!r) return toast(FAILED);
+  await leaveIfGone();
+  const parts = [
+    ...(r.chats || !r.folders ? [chatsWord(r.chats)] : []),
+    ...(r.folders ? [`${r.folders} ${r.folders === 1 ? 'folder' : 'folders'}`] : [])
+  ];
+  toast(`Deleted ${parts.join(' and ')}.`);
+}
+
+/** A new folder at the end of the folders. Null when it could not be made. */
+export async function createFolder(name: string): Promise<ChatFolder | null> {
+  const r = (await call('/api/chats/folders', 'POST', { name })) as { folder: ChatFolder } | null;
+  if (!r) {
+    toast(FAILED);
+    return null;
+  }
+  folders.list = [...folders.list, r.folder];
+  return r.folder;
+}
+
+export async function renameFolder(id: string, name: string) {
+  const was = folders.list;
+  folders.list = was.map((f) => (f.id === id ? { ...f, name } : f));
+  if (await call(`/api/chats/folders/${id}`, 'PATCH', { name })) return void loadFolders();
+  folders.list = was;
+  toast(FAILED);
+}
+
+/** Deletes a folder. Its chats go back to the list, or with `withChats` are deleted too. */
+export async function deleteFolder(id: string, withChats: boolean) {
+  const name = folders.list.find((f) => f.id === id)?.name ?? 'the folder';
+  const r = (await call(
+    `/api/chats/folders/${id}${withChats ? '?chats=delete' : ''}`,
+    'DELETE'
+  )) as { deleted: number; released: number } | null;
+  await again();
+  if (!r) return toast(FAILED);
+  await leaveIfGone();
+  toast(
+    r.deleted
+      ? `Deleted ${name} and ${chatsWord(r.deleted)}.`
+      : r.released
+        ? `Deleted ${name}. ${chatsWord(r.released)} went back to your chats.`
+        : `Deleted ${name}.`
+  );
+}
+
+/**
+ * From a chat's menu: `on` shows it as "Private chat, <day>" in every list, its real title only
+ * inside it; off shows its title again, even when a rule names it. Undo puts it back as it was.
+ */
+export async function setChatPrivate(id: string, on: boolean) {
+  const was = chats.list.find((c) => c.id === id)?.title_private ?? null;
+  const done = await call(`/api/chats/${id}`, 'POST', { titlePrivate: on });
+  await loadChats();
+  if (!done) return toast(FAILED);
+  toast(
+    on ? 'This chat shows as private in your lists.' : 'This chat shows its title again.',
+    async () => {
+      // Back to the user's earlier choice; none before means the rules decide again.
+      await call(`/api/chats/${id}`, 'POST', { titlePrivate: was });
+      await loadChats();
+    }
+  );
+}

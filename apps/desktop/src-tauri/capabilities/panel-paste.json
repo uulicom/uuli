@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "panel-paste",
+  "description": "The panel's \"Put it in\" on Windows: the shell pastes the draft into the window the person came from. Only the panel window, only on the core's /panel page (any port: the core's is 4600 or UULI_PORT). Nothing else.",
+  "windows": ["panel"],
+  "platforms": ["windows"],
+  "local": false,
+  "remote": {
+    "urls": ["http://127.0.0.1:*/panel"]
+  },
+  "permissions": ["allow-paste-draft"]
+}

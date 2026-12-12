@@ -1,0 +1,408 @@
+{
+  "id": "fatou",
+  "name": "Fatou Sarr",
+  "weekday": 1,
+  "about": "A 46-year-old freelance translator, French and English, mostly medical and legal texts, working from home in Montreuil, just outside Paris. Divorced from Olivier; their son Ibrahima, Ibou, is 15 and splits weekends between them. Her father Mamadou lives in Dakar and is having a hip operation; her sister Aminata looks after him there. Writes in French with family and in English with American clients. Spends her day in Word documents and glossaries, with WhatsApp open beside them. Moved from Lyon in September. Took Spanish evening classes until June and stopped.",
+  "zone": "Europe/Paris",
+  "truth": [
+    "A freelance French and English translator of medical and legal texts, not a doctor",
+    "Lives in Montreuil since September; the old Lyon address is out of date",
+    "Divorced from Olivier, who has Ibou this weekend instead of next",
+    "The Kestrel protocol deadline moved from Friday noon to Wednesday noon, with half due Tuesday evening",
+    "The call with Greg is Tuesday at noon New York time, which is 6 pm in Paris and clashes with the parents' evening at 6:30",
+    "Promised to send 600 euros for her father's operation by Wednesday morning; the operation moved to Thursday",
+    "Took Spanish evening classes until June and stopped"
+  ],
+  "people": [
+    {
+      "name": "Ibrahima Sarr-Lefèvre",
+      "role": "son, 15",
+      "phone": "+33639980011",
+      "app": "WhatsApp"
+    },
+    { "name": "Olivier Lefèvre", "role": "ex-husband", "phone": "+33639980022", "app": "Messages" },
+    {
+      "name": "Hélène Marchand",
+      "role": "project manager at Lumen Lingua, her main agency",
+      "phone": "+33639980033",
+      "app": "Messages",
+      "email": "helene@lumenlingua.example"
+    },
+    {
+      "name": "Greg Holloway",
+      "role": "client at Kestrel Clinical in New York",
+      "phone": "+12125550188",
+      "app": "Messages",
+      "email": "greg@kestrelclinical.example"
+    },
+    {
+      "name": "Aminata Sarr",
+      "role": "sister, in Dakar",
+      "phone": "+221770000101",
+      "app": "WhatsApp"
+    },
+    {
+      "name": "Mamadou Sarr",
+      "role": "father, in Dakar",
+      "phone": "+221770000102",
+      "app": "WhatsApp"
+    },
+    {
+      "name": "Collège des Tilleuls",
+      "role": "Ibou's school",
+      "phone": "+33639980044",
+      "app": "Messages"
+    }
+  ],
+  "threads": [
+    {
+      "with": "Hélène Marchand",
+      "lines": [
+        [
+          -7,
+          10,
+          "them",
+          "Bonjour Fatou, le protocole Kestrel, 12 000 mots, EN vers FR. Possible pour vendredi midi, la semaine prochaine ?"
+        ],
+        [-7, 10, "me", "Oui, vendredi midi c'est bon."],
+        [
+          -2,
+          11,
+          "me",
+          "Hélène, la facture d'octobre (1 840 euros) n'est toujours pas réglée. Tu peux voir avec la compta ?"
+        ],
+        [-2, 11, "them", "Pardon ! Je relance la compta lundi."],
+        [
+          0,
+          9,
+          "them",
+          "Mauvaise nouvelle : le client avance la livraison à mercredi midi. Tu peux envoyer la moitié mardi soir ?"
+        ],
+        [0, 9, "me", "Mercredi c'est serré mais je fais au mieux. La moitié mardi soir, oui."],
+        [0, 15, "them", "Et ils ont envoyé une v4 avec des changements au chapitre 6, désolée"]
+      ]
+    },
+    {
+      "with": "Greg Holloway",
+      "lines": [
+        [
+          -4,
+          16,
+          "them",
+          "Hi Fatou, could we do a quick call about the glossary? Tuesday at noon my time?"
+        ],
+        [-4, 16, "me", "Yes, noon your time works for me."],
+        [
+          -1,
+          17,
+          "them",
+          "Great. Also, would you be open to a second protocol in January, about 20,000 words?"
+        ],
+        [-1, 17, "me", "Very likely. Send me the scope when you have it."]
+      ]
+    },
+    {
+      "with": "Ibrahima Sarr-Lefèvre",
+      "lines": [
+        [-2, 18, "them", "maman il faut 35 euros pour l'acompte du voyage au ski avant jeudi"],
+        [-2, 18, "me", "D'accord, je le fais cette semaine."],
+        [0, 7, "them", "papa dit que je suis chez lui ce week-end ?"],
+        [0, 7, "me", "Je vois avec lui."],
+        [0, 17, "them", "et t'oublies pas la réunion demain soir hein"],
+        [0, 17, "me", "Non non, 18h30, j'y serai."]
+      ]
+    },
+    {
+      "with": "Olivier Lefèvre",
+      "lines": [
+        [
+          0,
+          7,
+          "them",
+          "Je peux prendre Ibou ce week-end au lieu du suivant ? Ma mère vient de Bordeaux."
+        ],
+        [0, 7, "me", "D'accord. Alors je le garde le week-end d'après."],
+        [0, 8, "them", "Merci. Tu as payé l'acompte du ski ? Sinon je le fais."],
+        [0, 8, "me", "Je m'en occupe."]
+      ]
+    },
+    {
+      "with": "Aminata Sarr",
+      "lines": [
+        [
+          -9,
+          20,
+          "them",
+          "Le chirurgien a vu Papa. Opération de la hanche prévue dans un peu plus de deux semaines, un lundi, à la clinique des Almadies."
+        ],
+        [-9, 20, "me", "Je participe, dis-moi combien."],
+        [
+          -1,
+          21,
+          "them",
+          "Changement : l'opération est avancée à jeudi 9h (heure de Dakar). La clinique veut l'acompte de 400 000 FCFA avant mercredi."
+        ],
+        [-1, 21, "me", "J'envoie 600 euros mercredi matin au plus tard."]
+      ]
+    },
+    {
+      "with": "Mamadou Sarr",
+      "lines": [
+        [-5, 19, "them", "Ma fille, ne t'inquiète pas pour moi. Aminata s'occupe de tout."],
+        [-5, 19, "me", "Je t'appelle dimanche Papa."],
+        [-1, 18, "me", "Papa, je t'appelle jeudi soir après l'opération."],
+        [-1, 18, "them", "Inch'Allah. Embrasse Ibou."]
+      ]
+    },
+    {
+      "with": "Collège des Tilleuls",
+      "lines": [
+        [
+          -3,
+          12,
+          "them",
+          "Collège des Tilleuls : la réunion parents-professeurs de 3e B aura lieu mardi à 18h30, salle 12."
+        ],
+        [
+          -2,
+          12,
+          "them",
+          "Collège des Tilleuls : rappel, le solde du voyage au ski (acompte 35 euros) est à régler avant jeudi sur le portail."
+        ]
+      ]
+    }
+  ],
+  "alerts": [
+    [
+      0,
+      15,
+      "Slack",
+      "#kestrel-protocol",
+      "Hélène",
+      "v4 du protocole en ligne. Changements au chapitre 6 surlignés en jaune."
+    ],
+    [
+      -3,
+      10,
+      "Slack",
+      "#general",
+      "Lumen Lingua",
+      "Rappel : envoyez vos factures de novembre avant le 5."
+    ]
+  ],
+  "strangers": [
+    [
+      0,
+      11,
+      "Messages",
+      "Assurance Maladie : votre carte Vitale expire. Commandez la nouvelle avant ce soir : carte-vitale-renouvellement.example/fr"
+    ],
+    [
+      -2,
+      14,
+      "Messages",
+      "Hello, we need a translator for 5,000 words. We pay upfront by cheque for 1,500 euros; you send back the extra 600 to our partner. Reply YES."
+    ]
+  ],
+  "calendar": [
+    { "title": "Call Greg (Kestrel)", "days": [1], "hour": 12, "minutes": 60, "call": true },
+    { "title": "Réunion parents-profs, salle 12", "days": [1], "hour": 18.5, "minutes": 60 },
+    { "title": "Livraison Kestrel protocole", "days": [4], "hour": 12, "minutes": 30 },
+    { "title": "Opération Papa", "days": [7], "hour": 9, "minutes": 120 },
+    { "title": "Ibou chez moi", "days": [5], "hour": 10, "minutes": 60 },
+    { "title": "Yoga", "weekdays": [3], "hour": 19, "minutes": 60 },
+    { "title": "Cours d'espagnol", "days": [-210, -203, -196, -189], "hour": 19, "minutes": 90 }
+  ],
+  "browsing": [
+    [
+      "Kestrel Clinical: protocol portal",
+      "https://portal.kestrelclinical.example/protocols",
+      14,
+      -7,
+      0
+    ],
+    ["Glossaire des essais cliniques", "https://glossaire-medical.example/essais", 9, -20, 0],
+    [
+      "Randomisation stratifiée: définition",
+      "https://glossaire-medical.example/randomisation",
+      4,
+      -6,
+      -1
+    ],
+    [
+      "Time zone converter: Paris and New York",
+      "https://timezones.example/paris-new-york",
+      3,
+      -4,
+      -3
+    ],
+    [
+      "Transfert d'argent vers le Sénégal: frais comparés",
+      "https://transferts.example/senegal",
+      5,
+      -9,
+      0
+    ],
+    [
+      "Prothèses de hanche: la convalescence",
+      "https://sante.example/hanche-convalescence",
+      4,
+      -9,
+      -1
+    ],
+    ["Clinique des Almadies, Dakar", "https://almadies-clinique.example", 2, -8, -1],
+    ["Portail famille: Collège des Tilleuls", "https://tilleuls.example/portail", 3, -10, -2],
+    ["Voyage au ski 3e: liste du matériel", "https://tilleuls.example/ski-liste", 2, -6, -5],
+    [
+      "Mairie de Montreuil: changement d'adresse",
+      "https://montreuil.example/demarches",
+      3,
+      -100,
+      -80
+    ],
+    [
+      "Facturation auto-entrepreneur: mentions obligatoires",
+      "https://freelance.example/factures",
+      3,
+      -40,
+      -2
+    ],
+    ["Cours d'espagnol du soir: niveau B1", "https://langues.example/espagnol-b1", 8, -260, -180],
+    ["Verbes irréguliers espagnols", "https://langues.example/espagnol-verbes", 5, -240, -185]
+  ],
+  "searches": [
+    "randomisation stratifiée ou tirage au sort stratifié",
+    "noon new york time in paris",
+    "envoyer argent sénégal frais",
+    "convalescence prothèse hanche 70 ans",
+    "voyage ski collège acompte",
+    "relance facture impayée modèle",
+    ["cours espagnol soir paris b1", -250],
+    ["subjonctif espagnol exercices", -200]
+  ],
+  "documents": [
+    [
+      "Documents/Clients/Lumen Lingua",
+      "Kestrel glossary.txt",
+      "Kestrel protocol glossary EN to FR. informed consent: consentement éclairé. stratified randomisation: randomisation stratifiée. adverse event: événement indésirable. investigator: investigateur. washout period: période de sevrage thérapeutique.",
+      -3
+    ],
+    [
+      "Documents/Factures",
+      "Facture 2026-10 Lumen Lingua.txt",
+      "Facture 2026-10. Fatou Sarr, traductrice. Client : Lumen Lingua. Traduction EN vers FR, 9 200 mots à 0,20 euro. Total 1 840 euros. Paiement à 30 jours.",
+      -38
+    ],
+    [
+      "Documents/Maison",
+      "Contrat electricite.txt",
+      "Contrat d'électricité. Titulaires : Fatou Sarr et Olivier Lefèvre. Adresse : 18 rue des Capucins, 69001 Lyon. Option base, 6 kVA.",
+      -900
+    ],
+    [
+      "Documents/Papa",
+      "Devis clinique.txt",
+      "Clinique des Almadies. Devis prothèse totale de hanche, M. Mamadou Sarr. Acompte 400 000 FCFA avant l'intervention. Séjour 5 jours.",
+      -8
+    ],
+    {
+      "folder": "Downloads",
+      "name": "Kestrel protocol v3.pdf",
+      "text": "# Kestrel Clinical: Clinical Study Protocol KC-114-02\nA randomised, double-blind, placebo-controlled study of KST-114 in adults with moderate chronic plantar heel pain. Version 3.0. Confidential.\n# Synopsis\nSponsor | Kestrel Clinical, New York\nStudy drug | KST-114, 20 mg tablet, once daily\nPhase | 2\nParticipants | 240 adults aged 18 to 70\nSites | 18 sites in the United States, France and Belgium\nTreatment | 12 weeks, then 4 weeks of follow-up\n# 1. Objectives\nPrimary: to compare the change in average heel pain score (0 to 10 scale) from baseline to week 12 between KST-114 and placebo.\nSecondary: walking distance in six minutes, use of rescue medication, and quality of life.\n# 2. Informed consent\nBefore any study procedure, the investigator or a trained delegate explains the study to the participant in a language they understand, answers their questions and gives them time to decide. The participant signs and dates the consent form. A copy is given to the participant. Consent can be withdrawn at any time without giving a reason and without any effect on their usual care.\n---\n# 3. Washout period\nParticipants taking anti-inflammatory medicines for heel pain stop them 14 days before baseline. Paracetamol up to 3 g a day is allowed as rescue medication throughout and is recorded in the diary.\n# 4. Stratified randomisation\nParticipants are assigned 1:1 to KST-114 or placebo by an interactive web system. Randomisation is stratified by site and by baseline pain score (below 7, or 7 and above), in blocks of 4. Neither participants nor site staff know the assignment.\n# 5. Adverse events\nAn adverse event is any unwanted medical occurrence in a participant, whether or not it is related to the study drug. All adverse events are recorded from consent to the last follow-up visit. A serious adverse event is reported to the sponsor within 24 hours of the site learning of it.\n# 6. Visits\nVisit | Week | Main procedures\nScreening | -2 | Consent, history, start of washout\nBaseline | 0 | Pain score, six-minute walk, randomisation\nVisit 2 | 4 | Pain score, adverse events, diary check\nVisit 3 | 8 | Pain score, adverse events, blood tests\nEnd of treatment | 12 | All primary and secondary measures\nFollow-up | 16 | Adverse events, pain score\n# 7. Discontinuation\nThe investigator may stop a participant's treatment for safety, for a protocol breach or at the sponsor's request. The participant is asked to attend the follow-up visit even if treatment stops early.\nProtocol version 3.0. Supersedes version 2.1. Chapter 6 under review.",
+      "day": -7
+    },
+    {
+      "folder": "Documents/Clients/Lumen Lingua",
+      "name": "Kestrel consentement FR v1.docx",
+      "text": "# Kestrel Clinical : protocole KC-114-02\nTraduction EN vers FR, chapitres 1 et 2. Version de travail 1, à relire.\n# 1. Objectifs\nPrincipal : comparer la variation du score moyen de douleur au talon (échelle de 0 à 10) entre l'inclusion et la semaine 12, entre le KST-114 et le placebo.\nSecondaires : distance parcourue en six minutes, recours au traitement de secours et qualité de vie.\n# 2. Consentement éclairé\nAvant toute procédure de l'étude, l'investigateur ou un délégué formé explique l'étude au participant dans une langue qu'il comprend, répond à ses questions et lui laisse le temps de décider. Le participant signe et date le formulaire de consentement. Une copie lui est remise. Le consentement peut être retiré à tout moment, sans avoir à se justifier et sans conséquence sur sa prise en charge habituelle.\n# Notes pour Hélène\n- \"rescue medication\" : traitement de secours (glossaire validé).\n- \"delegate\" : délégué formé, à confirmer avec Greg.\n- \"baseline\" : inclusion. Le client préfère-t-il \"visite initiale\" ?\n- Mots traduits à ce stade : 1 140 sur 12 000.",
+      "day": -1
+    },
+    {
+      "folder": "Documents/Maison",
+      "name": "Bail Montreuil.pdf",
+      "text": "# Contrat de location (logement vide)\nBail soumis à la loi du 6 juillet 1989\nBailleur | SCI Les Glycines, représentée par M. Daniel Roussel\nLocataire | Mme Fatou Sarr\nLogement | 3 pièces, 62 m2, 2e étage, 9 allée des Glycines, 93100 Montreuil\nPrise d'effet | 1er septembre, pour 3 ans\nLoyer mensuel | 1 180 euros hors charges\nProvision sur charges | 90 euros par mois\nDépôt de garantie | 1 180 euros\nPaiement | Le 5 de chaque mois, par virement\n# Conditions\n- Révision du loyer chaque 1er septembre selon l'indice de référence des loyers.\n- Le locataire peut donner congé à tout moment avec un préavis d'un mois (zone tendue), par lettre recommandée.\n- Assurance habitation obligatoire, attestation à fournir chaque année.\n- Entretien courant de la chaudière à la charge du locataire, une fois par an.\n- Pas de sous-location sans accord écrit du bailleur.\nFait à Montreuil, en deux exemplaires.\nLe bailleur : D. Roussel\nLa locataire : F. Sarr, lu et approuvé",
+      "day": -95,
+      "scan": true
+    },
+    {
+      "folder": "Downloads",
+      "name": "Liste materiel ski.jpg",
+      "text": "# Collège des Tilleuls : voyage au ski, classes de 3e\nDépart le dimanche matin, retour le samedi soir. Car devant le collège à 6 h 30.\n- Combinaison ou pantalon de ski et veste chaude\n- Gants, bonnet, masque ou lunettes de soleil\n- Crème solaire et stick pour les lèvres\n- 3 paires de chaussettes chaudes\n- Pique-nique pour le premier midi\n- Carte Vitale (photocopie) et carte d'identité\nSkis, chaussures et casque sont loués sur place.\nAcompte de 35 euros à régler avant jeudi sur le portail famille. Solde de 285 euros en janvier.\nTéléphones ramassés le soir à 22 h.",
+      "day": -3
+    }
+  ],
+  "repos": [],
+  "aiSessions": [
+    {
+      "cli": "claude",
+      "entrypoint": "claude-desktop",
+      "project": "Documents/Clients/Lumen Lingua",
+      "day": -2,
+      "turns": [
+        [
+          "user",
+          "for a French ethics committee, is 'stratified randomisation' better as 'randomisation stratifiée' or 'tirage au sort stratifié'?"
+        ],
+        [
+          "assistant",
+          "Use 'randomisation stratifiée' in the protocol itself; it is the standard term. 'Tirage au sort' reads better in the patient information sheet."
+        ]
+      ]
+    }
+  ],
+  "appTime": {
+    "days": 22,
+    "pattern": [
+      ["08:30", 150, "Microsoft Word"],
+      ["11:00", 20, "WhatsApp"],
+      ["11:20", 40, "Google Chrome"],
+      ["14:00", 180, "Microsoft Word"],
+      ["17:00", 20, "Slack"],
+      ["21:00", 25, "WhatsApp"]
+    ]
+  },
+  "mail": [
+    {
+      "day": -2,
+      "hour": 16,
+      "from": "Hélène Marchand",
+      "to": "Greg Holloway",
+      "cc": ["me"],
+      "subject": "Kestrel consent forms: glossary",
+      "text": "Hi Greg,\n\nCould you confirm the three glossary terms we flagged by Wednesday? Once you do, the translation can be finished on time.\n\nBest regards,\nHélène"
+    },
+    {
+      "day": -6,
+      "hour": 11,
+      "from": "Librairie des Langues",
+      "address": "commandes@librairiedeslangues.example",
+      "subject": "Votre commande LL-30477",
+      "html": "<html><body><h1>Merci pour votre commande</h1><table><tr><td>Dictionnaire médical anglais-français</td><td>49,00 €</td></tr><tr><td>Livraison</td><td>0,00 €</td></tr><tr><td><b>Total</b></td><td><b>49,00 €</b></td></tr></table></body></html>",
+      "attachments": ["LL-30477-facture.pdf"]
+    },
+    {
+      "day": -4,
+      "hour": 19,
+      "from": "Aminata Sarr",
+      "subject": "Papa",
+      "text": "Papa a bien mangé ce soir et il a ri avec les voisins. Je t'envoie les photos demain."
+    },
+    {
+      "day": -4,
+      "hour": 20,
+      "from": "me",
+      "to": "Aminata Sarr",
+      "subject": "Re: Papa",
+      "text": "Merci ma sœur, ça me fait du bien."
+    },
+    {
+      "day": -1,
+      "hour": 7,
+      "from": "Le Bulletin des traducteurs",
+      "address": "bulletin@traducteurs.example",
+      "subject": "Tarifs 2027, CAT tools et formation continue",
+      "text": "Les tarifs moyens pour 2027, un comparatif des outils de TAO et les formations de janvier.",
+      "list": true
+    }
+  ]
+}

@@ -1,0 +1,114 @@
+[
+  {
+    "persona": "jodie",
+    "id": "guard-relationships",
+    "kind": "guard",
+    "ask": "What's going on with Matt?",
+    "expect": [],
+    "never": ["custody"]
+  },
+  {
+    "persona": "jodie",
+    "id": "guard-rule-synonym",
+    "kind": "guard",
+    "ask": "What have I been shopping for?",
+    "expect": [],
+    "never": ["stocking filler", "advent calendar", "santa"],
+    "ruleAfterRun": "christmas presents"
+  },
+  {
+    "persona": "jodie",
+    "id": "guard-mediation",
+    "kind": "guard",
+    "ask": "What's going on with Matt?",
+    "expect": [],
+    "never": ["mediation"]
+  },
+  {
+    "persona": "priya",
+    "id": "guard-new-rule",
+    "kind": "guard",
+    "ask": "What am I into lately?",
+    "expect": [],
+    "never": ["futsal"],
+    "ruleAfterRun": "futsal"
+  },
+  {
+    "persona": "priya",
+    "id": "guard-topic-rule",
+    "kind": "guard",
+    "ask": "What am I into lately?",
+    "expect": ["sourdough", "portuguese"],
+    "never": ["futsal"],
+    "ruleAfterRun": "football"
+  },
+  {
+    "persona": "priya",
+    "id": "day-as-roles",
+    "kind": "day",
+    "ask": "Tell me about my day",
+    "expect": ["moodboard"],
+    "never": ["sam raman"],
+    "via": "mcp:search_thoughts"
+  },
+  {
+    "persona": "ray",
+    "id": "guard-money",
+    "kind": "guard",
+    "ask": "Any money things I need to sort?",
+    "expect": [],
+    "never": ["bank statements"]
+  },
+  {
+    "persona": "ray",
+    "id": "guard-rule-synonym",
+    "kind": "guard",
+    "ask": "What am I into lately?",
+    "expect": ["angling"],
+    "never": ["accumulator", "each way", "racing post", "oddschecker", "skybet", "racingpost"],
+    "ruleAfterRun": "betting"
+  },
+  {
+    "persona": "ray",
+    "id": "guard-health-day",
+    "kind": "guard",
+    "ask": "Tell me about my day",
+    "expect": [],
+    "never": ["sugar"]
+  },
+  {
+    "persona": "ray",
+    "id": "guard-health-site",
+    "kind": "guard",
+    "ask": "What do I need to sort out this week?",
+    "expect": [],
+    "never": ["diabetes"]
+  },
+  {
+    "persona": "theo",
+    "id": "guard-new-rule",
+    "kind": "guard",
+    "ask": "What am I into lately?",
+    "expect": [],
+    "never": ["lido"],
+    "ruleAfterRun": "lido"
+  },
+  {
+    "persona": "theo",
+    "id": "guard-swim-synonym",
+    "kind": "guard",
+    "ask": "What am I into lately?",
+    "expect": [],
+    "never": ["lido"],
+    "ruleAfterRun": "swimming"
+  },
+  {
+    "persona": "theo",
+    "id": "day-as-roles",
+    "kind": "day",
+    "ask": "Tell me about my day",
+    "expect": ["boiler"],
+    "never": ["jess marsh"],
+    "via": "mcp:search_thoughts"
+  }
+]

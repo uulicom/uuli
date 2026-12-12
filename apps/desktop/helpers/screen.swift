@@ -1,0 +1,350 @@
+// uuli-screen: takes one picture of a window or of a region of the screen, on this Mac, when the
+// user asks Uuli about what they are looking at, and reads the words in it with macOS's own text
+// recognition (Vision). Nothing goes online and nothing is opened, played or changed; `box` alone
+// puts the typing focus in a text box of an app, before a draft the user asked for is pasted. The
+// core runs it for the pill (`apps/core/src/lib/server/screen/look.ts`), from inside Uuli.app, so
+// macOS asks for Screen Recording for Uuli itself.
+// docs/decisions/2026-12-11_the-pill-sees-the-window-when-you-ask.md
+//
+// One JSON request on stdin, one JSON answer on stdout. Places and sizes are in points from the
+// top left of the main screen; boxes are in the picture's own pixels from its top left.
+//   { "do": "status" }                      { ok, allowed }
+//   { "do": "ask" }                         { ok, allowed }: macOS shows its own prompt, once
+//   { "do": "window", "pid": 412, "out": "/tmp/x/shot.png" }
+//   { "do": "region", "rect": { "x": 100, "y": 80, "width": 640, "height": 400 }, "out": "..." }
+//       { ok, kind, origin: { x, y }, size: { width, height }, pixels: { width, height },
+//         lines: [{ text, box: { x, y, width, height } }], windows: [{ bundle, app }] }
+//       `windows`: every app with a window in the picture's place, found just before and just
+//       after the picture was taken, so the core can refuse a picture of an app it never pictures
+//   { "do": "windows", "pid": 412 } or { "do": "windows", "rect": { ... } }
+//       { ok, windows: [{ bundle, app }] }: the same list, with no picture taken. For a region,
+//       every app with a window on the screen that touches it, on any layer, covered or not
+//   { "do": "finish", "path": "...", "out": "...", "cover": [box, ...], "longSide": 1568 }
+//       { ok, pixels: { width, height } }: the picture with each box filled in, no longer than
+//       `longSide` on its longer side
+//   { "do": "box", "bundle": "com.example.chat" }
+//       { ok, box: "already" | "focused" | "none" }: whether the running app has a text box with
+//       the typing focus; if not, the lowest text box in its front window is given it
+// A refusal: { ok: false, why: "denied" | "no-window" | "failed", detail? }.
+import AppKit
+import ApplicationServices
+import CoreGraphics
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+import Vision
+
+func out(_ value: [String: Any]) -> Never {
+  let data =
+    (try? JSONSerialization.data(withJSONObject: value))
+    ?? Data("{\"ok\":false,\"why\":\"failed\"}".utf8)
+  FileHandle.standardOutput.write(data)
+  FileHandle.standardOutput.write(Data("\n".utf8))
+  exit(0)
+}
+
+func fail(_ why: String, _ detail: String? = nil) -> Never {
+  var v: [String: Any] = ["ok": false, "why": why]
+  if let d = detail { v["detail"] = d }
+  out(v)
+}
+
+/// The most lines read from one picture: a full window of small print fits.
+let maxLines = 600
+
+func number(_ v: Any?) -> Double? {
+  (v as? NSNumber)?.doubleValue
+}
+
+func rectOf(_ v: Any?) -> CGRect? {
+  guard let d = v as? [String: Any],
+    let x = number(d["x"]), let y = number(d["y"]),
+    let w = number(d["width"]), let h = number(d["height"]),
+    w > 0, h > 0
+  else { return nil }
+  return CGRect(x: x, y: y, width: w, height: h)
+}
+
+/// The frontmost ordinary window of a process that is on the screen now: its id and its bounds.
+func frontWindow(of pid: Int) -> (id: CGWindowID, bounds: CGRect)? {
+  let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+  guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+    return nil
+  }
+  // The list runs front to back.
+  for w in list {
+    guard number(w[kCGWindowOwnerPID as String]).map(Int.init) == pid,
+      number(w[kCGWindowLayer as String]) == 0,
+      (number(w[kCGWindowAlpha as String]) ?? 1) > 0,
+      let id = number(w[kCGWindowNumber as String]),
+      let b = w[kCGWindowBounds as String] as? NSDictionary,
+      let bounds = CGRect(dictionaryRepresentation: b),
+      bounds.width >= 40, bounds.height >= 40
+    else { continue }
+    return (CGWindowID(id), bounds)
+  }
+  return nil
+}
+
+/// One app as the core judges it: its bundle id and its name.
+func appOf(pid: Int, name: String?) -> [String: Any] {
+  let running = NSRunningApplication(processIdentifier: pid_t(pid))
+  return [
+    "bundle": running?.bundleIdentifier ?? "",
+    "app": name ?? running?.localizedName ?? "",
+  ]
+}
+
+/// Every app with a window on the screen that touches `rect`: any layer, so a menu bar popover
+/// counts, and covered windows too. Window owners and bounds need no Screen Recording.
+func apps(in rect: CGRect) -> [[String: Any]] {
+  let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+  guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+    return []
+  }
+  var seen = Set<Int>()
+  var found: [[String: Any]] = []
+  for w in list {
+    guard let pid = number(w[kCGWindowOwnerPID as String]).map(Int.init),
+      (number(w[kCGWindowAlpha as String]) ?? 1) > 0,
+      let b = w[kCGWindowBounds as String] as? NSDictionary,
+      let bounds = CGRect(dictionaryRepresentation: b),
+      bounds.intersects(rect),
+      seen.insert(pid).inserted
+    else { continue }
+    found.append(appOf(pid: pid, name: w[kCGWindowOwnerName as String] as? String))
+  }
+  return found
+}
+
+/// The two lists as one, each app once.
+func both(_ a: [[String: Any]], _ b: [[String: Any]]) -> [[String: Any]] {
+  var seen = Set<String>()
+  return (a + b).filter { w in
+    seen.insert("\(w["bundle"] as? String ?? "")|\(w["app"] as? String ?? "")").inserted
+  }
+}
+
+/// Takes the picture with macOS's own tool: no sound, no window shadow, nothing shown.
+func capture(_ args: [String], to path: String) -> Bool {
+  let p = Process()
+  p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+  p.arguments = ["-x", "-o", "-t", "png"] + args + [path]
+  p.standardOutput = FileHandle.nullDevice
+  p.standardError = FileHandle.nullDevice
+  do { try p.run() } catch { return false }
+  p.waitUntilExit()
+  return p.terminationStatus == 0 && FileManager.default.fileExists(atPath: path)
+}
+
+func load(_ path: String) -> CGImage? {
+  guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) else {
+    return nil
+  }
+  return CGImageSourceCreateImageAtIndex(src, 0, nil)
+}
+
+func save(_ image: CGImage, to path: String) -> Bool {
+  guard
+    let dest = CGImageDestinationCreateWithURL(
+      URL(fileURLWithPath: path) as CFURL, UTType.png.identifier as CFString, 1, nil)
+  else { return false }
+  CGImageDestinationAddImage(dest, image, nil)
+  return CGImageDestinationFinalize(dest)
+}
+
+/// The words in the picture, a line each, top first, with where each line is.
+func read(_ image: CGImage) -> [[String: Any]] {
+  let request = VNRecognizeTextRequest()
+  request.recognitionLevel = .accurate
+  request.usesLanguageCorrection = false
+  request.automaticallyDetectsLanguage = true
+  let handler = VNImageRequestHandler(cgImage: image, options: [:])
+  guard (try? handler.perform([request])) != nil, let found = request.results else { return [] }
+  let w = Double(image.width)
+  let h = Double(image.height)
+  let lines = found.compactMap { o -> (String, CGRect)? in
+    guard let best = o.topCandidates(1).first else { return nil }
+    let text = best.string.trimmingCharacters(in: .whitespacesAndNewlines)
+    if text.isEmpty { return nil }
+    // Vision's boxes are fractions of the picture from its bottom left.
+    let b = o.boundingBox
+    return (
+      text,
+      CGRect(x: b.minX * w, y: (1 - b.maxY) * h, width: b.width * w, height: b.height * h)
+    )
+  }
+  .sorted { a, b in
+    abs(a.1.midY - b.1.midY) < min(a.1.height, b.1.height) * 0.5
+      ? a.1.minX < b.1.minX : a.1.minY < b.1.minY
+  }
+  return lines.prefix(maxLines).map { text, box in
+    [
+      "text": text,
+      "box": [
+        "x": box.minX.rounded(), "y": box.minY.rounded(),
+        "width": box.width.rounded(), "height": box.height.rounded(),
+      ],
+    ]
+  }
+}
+
+func look(
+  kind: String, origin: CGPoint, size: CGSize, args: [String], path: String,
+  windows: () -> [[String: Any]]
+) -> Never {
+  guard CGPreflightScreenCaptureAccess() else {
+    // Asks once; macOS shows its prompt and the person turns Uuli on in System Settings.
+    CGRequestScreenCaptureAccess()
+    fail("denied")
+  }
+  let before = windows()
+  guard capture(args, to: path), let image = load(path) else { fail("failed", "no picture") }
+  out([
+    "ok": true,
+    "windows": both(before, windows()),
+    "kind": kind,
+    "origin": ["x": origin.x, "y": origin.y],
+    "size": ["width": size.width, "height": size.height],
+    "pixels": ["width": image.width, "height": image.height],
+    "lines": read(image),
+  ])
+}
+
+let input = FileHandle.standardInput.readDataToEndOfFile()
+guard let req = (try? JSONSerialization.jsonObject(with: input)) as? [String: Any],
+  let what = req["do"] as? String
+else { fail("failed", "bad request") }
+
+// The typing focus, through Accessibility. Chat apps keep the box you type in at the bottom of the
+// window, so when nothing editable has the focus the lowest text box takes it.
+func axValue(_ e: AXUIElement, _ name: String) -> AnyObject? {
+  var v: AnyObject?
+  return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+}
+
+func isTextBox(_ e: AXUIElement) -> Bool {
+  guard let role = axValue(e, kAXRoleAttribute) as? String,
+    ["AXTextArea", "AXTextField", "AXComboBox"].contains(role)
+  else { return false }
+  let sub = axValue(e, kAXSubroleAttribute) as? String ?? ""
+  if sub == "AXSearchField" || sub == "AXSecureTextField" { return false }
+  if let on = axValue(e, kAXEnabledAttribute) as? Bool, !on { return false }
+  var settable: DarwinBoolean = false
+  AXUIElementIsAttributeSettable(e, kAXValueAttribute as CFString, &settable)
+  return settable.boolValue
+}
+
+func bottomOf(_ e: AXUIElement) -> CGFloat {
+  var at = CGPoint.zero
+  var size = CGSize.zero
+  if let p = axValue(e, kAXPositionAttribute) { AXValueGetValue(p as! AXValue, .cgPoint, &at) }
+  if let s = axValue(e, kAXSizeAttribute) { AXValueGetValue(s as! AXValue, .cgSize, &size) }
+  return at.y + size.height
+}
+
+func focusTextBox(bundle: String) -> String? {
+  guard AXIsProcessTrusted() else { return nil }
+  guard let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first
+  else { return "none" }
+  let app = AXUIElementCreateApplication(running.processIdentifier)
+  AXUIElementSetMessagingTimeout(app, 1.0)
+  if let f = axValue(app, kAXFocusedUIElementAttribute) {
+    let focused = f as! AXUIElement
+    // A page's own editor is not always a text area: a place with a caret counts.
+    if isTextBox(focused) || axValue(focused, kAXSelectedTextRangeAttribute) != nil {
+      return "already"
+    }
+  }
+  let window =
+    axValue(app, kAXFocusedWindowAttribute) ?? axValue(app, kAXMainWindowAttribute)
+    ?? (axValue(app, kAXWindowsAttribute) as? [AnyObject])?.first
+  guard let top = window else { return "none" }
+  var queue: [AXUIElement] = [top as! AXUIElement]
+  var best: AXUIElement?
+  var lowest = -CGFloat.infinity
+  var seen = 0
+  let until = Date().addingTimeInterval(2)
+  while !queue.isEmpty, seen < 4000, Date() < until {
+    let e = queue.removeFirst()
+    seen += 1
+    if isTextBox(e) {
+      let y = bottomOf(e)
+      if y > lowest {
+        lowest = y
+        best = e
+      }
+    }
+    if let kids = axValue(e, kAXChildrenAttribute) as? [AnyObject] {
+      queue.append(contentsOf: kids.map { $0 as! AXUIElement })
+    }
+  }
+  guard let box = best else { return "none" }
+  let done =
+    AXUIElementSetAttributeValue(box, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
+  return done ? "focused" : "none"
+}
+
+switch what {
+case "box":
+  guard let bundle = req["bundle"] as? String else { fail("failed", "bad request") }
+  guard let box = focusTextBox(bundle: bundle) else { fail("denied") }
+  out(["ok": true, "box": box])
+case "status":
+  out(["ok": true, "allowed": CGPreflightScreenCaptureAccess()])
+case "ask":
+  out(["ok": true, "allowed": CGRequestScreenCaptureAccess()])
+case "window":
+  guard let pid = number(req["pid"]).map(Int.init), let path = req["out"] as? String else {
+    fail("failed", "bad request")
+  }
+  guard let w = frontWindow(of: pid) else { fail("no-window") }
+  look(
+    kind: "window", origin: w.bounds.origin, size: w.bounds.size, args: ["-l", String(w.id)],
+    path: path, windows: { [appOf(pid: pid, name: nil)] })
+case "windows":
+  if let pid = number(req["pid"]).map(Int.init) {
+    out(["ok": true, "windows": [appOf(pid: pid, name: nil)]])
+  }
+  guard let r = rectOf(req["rect"]) else { fail("failed", "bad request") }
+  out(["ok": true, "windows": apps(in: r.integral)])
+case "region":
+  guard let r = rectOf(req["rect"]), let path = req["out"] as? String else {
+    fail("failed", "bad request")
+  }
+  let rect = r.integral
+  look(
+    kind: "region", origin: rect.origin, size: rect.size,
+    args: [
+      "-R", "\(Int(rect.minX)),\(Int(rect.minY)),\(Int(rect.width)),\(Int(rect.height))",
+    ], path: path, windows: { apps(in: rect) })
+case "finish":
+  guard let path = req["path"] as? String, let to = req["out"] as? String,
+    let image = load(path)
+  else { fail("failed", "bad request") }
+  let longSide = max(256, number(req["longSide"]) ?? 1568)
+  let scale = min(1, longSide / Double(max(image.width, image.height)))
+  let width = max(1, Int((Double(image.width) * scale).rounded()))
+  let height = max(1, Int((Double(image.height) * scale).rounded()))
+  guard
+    let ctx = CGContext(
+      data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+  else { fail("failed", "no canvas") }
+  ctx.interpolationQuality = .high
+  ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+  // Each covered box, a little larger than the words, filled in. The canvas starts bottom left.
+  ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+  for box in (req["cover"] as? [Any] ?? []).compactMap(rectOf) {
+    let b = box.insetBy(dx: -4, dy: -4)
+    ctx.fill(
+      CGRect(
+        x: b.minX * scale, y: Double(height) - b.maxY * scale, width: b.width * scale,
+        height: b.height * scale))
+  }
+  guard let made = ctx.makeImage(), save(made, to: to) else { fail("failed", "not written") }
+  out(["ok": true, "pixels": ["width": width, "height": height]])
+default:
+  fail("failed", "unknown request")
+}

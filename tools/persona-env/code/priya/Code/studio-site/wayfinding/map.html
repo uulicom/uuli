@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Stall map</title>
+  <link rel="stylesheet" href="signs.css">
+  <style>
+    /* Labels read from 10 feet: short words, big letters, no thin strokes. */
+    .map { inline-size: 18in; block-size: 24in; }
+    .map text { font-family: var(--sign-face); font-weight: 700; fill: var(--sign-ink); }
+    .map .big { font-size: 96px; }
+    .map .small { font-size: 56px; }
+    .map rect { fill: none; stroke: var(--sign-ink); stroke-width: 8; }
+  </style>
+</head>
+<body>
+  <!-- The A-frame board's map: where to queue, pay and pick up. -->
+  <svg class="map sign--board" viewBox="0 0 1800 2400" role="img" aria-label="Stall map">
+    <rect x="100" y="200" width="1600" height="700" />
+    <text class="big" x="900" y="600" text-anchor="middle">BREAD</text>
+    <rect x="100" y="1000" width="760" height="600" />
+    <text class="big" x="480" y="1340" text-anchor="middle">PAY</text>
+    <rect x="940" y="1000" width="760" height="600" />
+    <text class="big" x="1320" y="1290" text-anchor="middle">ONLINE</text>
+    <text class="small" x="1320" y="1400" text-anchor="middle">order pickup</text>
+    <text class="big" x="900" y="1900" text-anchor="middle">QUEUE HERE</text>
+    <text class="small" x="900" y="2020" text-anchor="middle">tasting board by the till</text>
+    <path d="M900 2100 V 1700" stroke="var(--sign-accent)" stroke-width="24" />
+  </svg>
+</body>
+</html>

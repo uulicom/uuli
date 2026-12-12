@@ -1,0 +1,52 @@
+// @uuli/platform: what Uuli does differently on each operating system, in one
+// place. The funnel and the core import it; it imports neither.
+export {
+  available,
+  capabilities,
+  FEATURE_IDS,
+  type Capabilities,
+  type Capability,
+  type FeatureId
+} from './capabilities.ts';
+export { os, machine, osOf, machineOf, osName, type Os, type Machine } from './os.ts';
+export { dataDir, logsDir, userFolder, type UserFolderKind, type Where } from './dirs.ts';
+export { run, type RunOptions, type RunResult } from './exec.ts';
+export { startSupervised, type Supervised, type SupervisedOptions } from './supervised.ts';
+export { runGrouped, type GroupedOptions, type GroupedResult } from './grouped.ts';
+export { powershellJson } from './powershell.ts';
+export { combinePath, delimiterOf, pathDirs, pathList } from './path-list.ts';
+export { envPath, findTool, npmShimScript, spawnTool, toolIn, type Tool } from './tools.ts';
+export {
+  isDenied,
+  queryRows,
+  queryText,
+  realText,
+  withCopy,
+  type CopyResult,
+  type QueryOptions,
+  type QueryResult,
+  type Row
+} from './sqlite.ts';
+export { cloudOnly, type CloudAnswer } from './cloud.ts';
+export { isSandboxed } from './sandbox.ts';
+export { downloadMarks, isDownload } from './downloads.ts';
+export { indexedDetails, type MediaDetails } from './media.ts';
+export { accountFullName } from './actions/account.ts';
+export { filesInUse, lockedFiles, restoreFromTrash, trashFiles } from './actions/files.ts';
+export { frontApp, frontWindowTitle } from './actions/front.ts';
+export { addToCalendar, openApp, openAppArgs, openItem, showInFolder } from './actions/open.ts';
+export { pasteInto, type PasteResult } from './actions/paste.ts';
+export { isMessageHandle, sendMessage, type SendResult } from './actions/send.ts';
+export {
+  deleteSecret,
+  memorySecrets,
+  readSecret,
+  saveSecret,
+  secretStore,
+  useSecretStore,
+  type SecretId,
+  type SecretStore
+} from './actions/secrets.ts';
+export { speakToFile, systemVoices, type SystemVoice } from './actions/speech.ts';
+export { speakWithModel, type ModelSpeech } from './actions/voice-model.ts';
+export { isUnavailable, unavailable, type Unavailable } from './actions/unavailable.ts';

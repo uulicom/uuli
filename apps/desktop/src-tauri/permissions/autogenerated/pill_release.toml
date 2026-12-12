@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pill-release"
+description = "Enables the pill_release command without any pre-configured scope."
+commands.allow = ["pill_release"]
+
+[[permission]]
+identifier = "deny-pill-release"
+description = "Denies the pill_release command without any pre-configured scope."
+commands.deny = ["pill_release"]

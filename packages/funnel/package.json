@@ -1,0 +1,19 @@
+{
+  "name": "@uuli/funnel",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check-types": "tsc -p tsconfig.json",
+    "lint": "prettier --check . --ignore-path ../../.prettierignore",
+    "test": "node --experimental-test-module-mocks --test --test-concurrency=1 \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "@uuli/contract": "*",
+    "@uuli/platform": "*",
+    "unpdf": "^3.0.0"
+  }
+}

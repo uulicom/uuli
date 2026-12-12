@@ -1,0 +1,330 @@
+// Markdown on screen, for drafts and chat answers. Everything is escaped first, so nothing ever runs
+// as HTML; then a small set of Markdown becomes plain tags, styled by the `markdown` recipe in
+// app.css.
+import hljs from 'highlight.js/lib/core';
+import bash from 'highlight.js/lib/languages/bash';
+import css from 'highlight.js/lib/languages/css';
+import diff from 'highlight.js/lib/languages/diff';
+import go from 'highlight.js/lib/languages/go';
+import javascript from 'highlight.js/lib/languages/javascript';
+import json from 'highlight.js/lib/languages/json';
+import markdown from 'highlight.js/lib/languages/markdown';
+import python from 'highlight.js/lib/languages/python';
+import rust from 'highlight.js/lib/languages/rust';
+import shell from 'highlight.js/lib/languages/shell';
+import sql from 'highlight.js/lib/languages/sql';
+import swift from 'highlight.js/lib/languages/swift';
+import typescript from 'highlight.js/lib/languages/typescript';
+import xml from 'highlight.js/lib/languages/xml';
+import yaml from 'highlight.js/lib/languages/yaml';
+
+// The languages an answer is likely to hold, bundled with the app: nothing is fetched. Each brings
+// its usual short names (ts, js, sh, zsh, py, html, yml, rs, console); Svelte and Vue read as HTML.
+for (const [name, lang] of Object.entries({
+  bash,
+  css,
+  diff,
+  go,
+  javascript,
+  json,
+  markdown,
+  python,
+  rust,
+  shell,
+  sql,
+  swift,
+  typescript,
+  xml,
+  yaml
+}))
+  hljs.registerLanguage(name, lang);
+hljs.registerAliases(['svelte', 'vue'], { languageName: 'xml' });
+
+const esc = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/** Bold and italics in text already escaped. `>` may open an italic: only a tag of ours ends in it. */
+const marks = (s: string) =>
+  s
+    .replace(/(^|[\s(>])\*\*\*(?=\S)(.+?)(?<=\S)\*\*\*(?![*\w])/g, '$1<strong><em>$2</em></strong>')
+    // Bold that ends on an italic ("**a *b***") closes on the last two stars.
+    .replace(/\*\*(?=\S)(.+?\*?)(?<=\S)\*\*(?!\*)/g, '<strong>$1</strong>')
+    .replace(/__([^_]+)__/g, '<strong>$1</strong>')
+    .replace(/(^|[\s(>])\*(?=\S)([^*]+?)(?<=\S)\*/g, '$1<em>$2</em>')
+    .replace(/(^|[\s(>])_([^_\s][^_]*)_/g, '$1<em>$2</em>');
+
+const link = (href: string, text: string) =>
+  `<a href="${href}" target="_blank" rel="noopener noreferrer">${text}</a>`;
+
+/** The longest address shown beside a link's words. */
+const ADDRESS_SHOWN = 48;
+
+/**
+ * A page's address as it shows beside the link's words: its site and path, no scheme, no "www.",
+ * no query, cut short. The link itself keeps the whole address. `href` is already escaped.
+ */
+function shortAddress(href: string): string {
+  const bare = href
+    .replace(/^https?:\/\//, '')
+    .replace(/^www\./, '')
+    .replace(/[?#].*$/, '')
+    .replace(/\/$/, '');
+  return bare.length > ADDRESS_SHOWN ? `${bare.slice(0, ADDRESS_SHOWN - 1)}…` : bare;
+}
+
+/**
+ * A Markdown link: its words, and beside them the page's address, so the person sees where it
+ * goes (docs/decisions/2026-12-07_uuli-keeps-page-addresses-and-reads-pages-on-ask.md).
+ */
+function pageLink(href: string, words: string, raw: string): string {
+  const shown = shortAddress(href);
+  // Words that are already the address need it only once.
+  const same = [href, shown].includes(raw.trim()) || shortAddress(raw.trim()) === shown;
+  return same
+    ? link(href, words)
+    : `${link(href, words)} <span class="link-address">(${shown})</span>`;
+}
+
+/**
+ * A bare web address, as an AI often writes one: up to the first space, without the punctuation
+ * that ends the sentence after it, and without a closing bracket it did not open.
+ */
+function bareLink(url: string): { href: string; rest: string } {
+  let href = url;
+  let rest = '';
+  for (;;) {
+    const unopened =
+      href.endsWith(')') && (href.match(/\(/g) ?? []).length < (href.match(/\)/g) ?? []).length;
+    if (/[.,;:!?'"*_]$/.test(href) || unopened || href.endsWith('&quot;')) {
+      const cut = href.endsWith('&quot;') ? 6 : 1;
+      rest = href.slice(-cut) + rest;
+      href = href.slice(0, -cut);
+    } else break;
+  }
+  return { href, rest };
+}
+
+/**
+ * One line's inline marks. Inline code and links are set aside first, so nothing inside code is
+ * read as marks and nothing inside a link's address can open a tag. A Markdown link shows its
+ * words with its address beside them; a bare address shows itself.
+ */
+function inline(s: string): string {
+  const held: string[] = [];
+  const hold = (html: string) => `\u0000${held.push(html) - 1}\u0000`;
+  let out = esc(s.replace(/\u0000/g, ''))
+    .replace(/`([^`]+)`/g, (_, c: string) => hold(`<code>${c}</code>`))
+    // An image is never shown: its words become the link, so nothing loads by itself.
+    .replace(/!?\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, text: string, href: string) =>
+      hold(pageLink(href, marks(text), text))
+    )
+    // A link with no web address ("[Bunny pattern](#)") shows its words only.
+    .replace(/!?\[([^\]]+)\]\((?!https?:\/\/)[^\s)]*\)/g, (_, text: string) => hold(marks(text)))
+    .replace(/(^|[\s([]|&quot;)(https?:\/\/[^\s<\u0000]+)/g, (_, before: string, url: string) => {
+      const { href, rest } = bareLink(url);
+      return `${before}${hold(link(href, href))}${rest}`;
+    });
+  out = marks(out);
+  // A held piece can hold another (code in a link's words), so restore until none is left.
+  while (/\u0000\d+\u0000/.test(out))
+    out = out.replace(/\u0000(\d+)\u0000/g, (_, i: string) => held[Number(i)] ?? '');
+  return out;
+}
+
+/** A code block, coloured when its fence names a language this file knows. */
+function codeBlock(body: string, lang: string): string {
+  let html = esc(body);
+  let cls = '';
+  if (lang && hljs.getLanguage(lang)) {
+    try {
+      html = hljs.highlight(body, { language: lang, ignoreIllegals: true }).value;
+      cls = ` class="language-${lang.replace(/[^a-z0-9+#-]/g, '')}"`;
+    } catch {
+      // A language that fails on this text shows it plain.
+    }
+  }
+  return `<pre tabindex="0" role="region" aria-label="Code"><code${cls}>${html}</code></pre>`;
+}
+
+const cells = (row: string) =>
+  row
+    .trim()
+    .replace(/^\||\|$/g, '')
+    .split('|')
+    .map((c) => c.trim());
+const isTableRule = (row: string) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(row);
+/** A table opens with a row of cells and a rule with as many: "Pick A | B" over "---" is not one. */
+const opensTable = (row: string, rule: string | undefined) =>
+  row.includes('|') &&
+  rule !== undefined &&
+  isTableRule(rule) &&
+  cells(row).length === cells(rule).length;
+
+const ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+/** A line that opens with words in bold: "**Monday:** 15 minutes". */
+const BOLD_LEAD = /^\s*(\*\*|__)\S.*?\1/;
+const FENCE = /^(\s*)(```|~~~)\s*([^\s`]*)/;
+const indentOf = (line: string) => (/^\s*/.exec(line)?.[0] ?? '').replace(/\t/g, '  ').length;
+
+/** Markdown as safe HTML. */
+export function renderMarkdown(md: string): string {
+  const lines = md.replace(/\r/g, '').split('\n');
+  const out: string[] = [];
+  let para: string[] = [];
+  // Open lists, innermost last: each with its kind and the indent it started at.
+  const lists: { kind: 'ul' | 'ol'; indent: number }[] = [];
+  // A paragraph open inside the current list item, and whether the line before was blank.
+  let itemPara = false;
+  let afterBlank = false;
+  const closeItemPara = () => {
+    if (itemPara) out.push('</p>');
+    itemPara = false;
+  };
+  // A line break keeps a newline after it, so text read from the page (a screen reader, a copy)
+  // never runs two lines together. Lines that each open in bold ("**Monday:** ...") are each a
+  // paragraph of their own.
+  const flushPara = () => {
+    if (para.length > 1 && para.every((l) => BOLD_LEAD.test(l)))
+      for (const l of para) out.push(`<p>${inline(l)}</p>`);
+    else if (para.length) out.push(`<p>${para.map(inline).join('<br>\n')}</p>`);
+    para = [];
+  };
+  const closeLists = (to = 0) => {
+    closeItemPara();
+    while (lists.length > to) out.push(`</li></${lists.pop()!.kind}>`);
+  };
+  const closeAll = () => {
+    flushPara();
+    closeLists();
+  };
+  /** Under an open list, a line indented past the outer list belongs to an item. */
+  const underItem = (indent: number) => lists.length > 0 && indent > lists[0].indent;
+  /** Close the lists nested deeper than a line at this indent, so it joins the item it sits under. */
+  const toItemAt = (indent: number) => {
+    while (lists.length > 1 && indent <= lists[lists.length - 1].indent)
+      closeLists(lists.length - 1);
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trimEnd();
+    const wasBlank = afterBlank;
+    afterBlank = false;
+    // A fenced code block runs to its closing fence, kept exactly. Indented under a list item, it
+    // stays in the item, its lines moved left by the fence's indent.
+    const fence = FENCE.exec(line);
+    if (fence) {
+      const indent = indentOf(line);
+      const inItem = underItem(indent);
+      if (inItem) {
+        closeItemPara();
+        toItemAt(indent);
+      } else closeAll();
+      const body: string[] = [];
+      for (i++; i < lines.length && !lines[i].trim().startsWith(fence[2]); i++)
+        body.push(inItem ? lines[i].replace(new RegExp(`^ {0,${indent}}`), '') : lines[i]);
+      out.push(codeBlock(body.join('\n'), fence[3].toLowerCase()));
+      continue;
+    }
+    // A table: a row of cells, then its rule (|---|---|), then rows.
+    if (opensTable(line, lines[i + 1])) {
+      closeAll();
+      const head = cells(line);
+      const rows: string[][] = [];
+      for (i += 2; i < lines.length && lines[i].includes('|') && lines[i].trim(); i++)
+        rows.push(cells(lines[i]));
+      i--;
+      out.push(
+        `<div class="markdown-table" tabindex="0" role="region" aria-label="Table"><table><thead><tr>${head.map((c) => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${rows
+          .map((r) => `<tr>${head.map((_, k) => `<td>${inline(r[k] ?? '')}</td>`).join('')}</tr>`)
+          .join('')}</tbody></table></div>`
+      );
+      continue;
+    }
+    if (!line.trim()) {
+      flushPara();
+      closeItemPara();
+      afterBlank = true;
+      // A list carries on over blank lines when the next line is another item ("1." … "2."), or
+      // is indented under an item: its paragraph or its code.
+      const next = lines.slice(i + 1).find((l) => l.trim());
+      if (!next || !(ITEM.test(next) || underItem(indentOf(next)))) closeLists();
+      continue;
+    }
+    const h = /^(#{1,6})\s+(.*)$/.exec(line);
+    if (h) {
+      closeAll();
+      // One or two #s are a section, more a smaller heading: answers stay one level below the page.
+      out.push(h[1].length <= 2 ? `<h3>${inline(h[2])}</h3>` : `<h4>${inline(h[2])}</h4>`);
+      continue;
+    }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
+      closeAll();
+      out.push('<hr>');
+      continue;
+    }
+    const quote = /^\s*>\s?(.*)$/.exec(line);
+    if (quote) {
+      closeAll();
+      const body = [quote[1]];
+      while (i + 1 < lines.length && /^\s*>/.test(lines[i + 1]))
+        body.push(lines[++i].replace(/^\s*>\s?/, ''));
+      out.push(`<blockquote>${body.map(inline).join('<br>')}</blockquote>`);
+      continue;
+    }
+    const item = ITEM.exec(line);
+    if (item) {
+      flushPara();
+      closeItemPara();
+      const indent = indentOf(line);
+      const kind = /\d/.test(item[2]) ? 'ol' : 'ul';
+      // Close lists deeper than this item; a sibling closes its open item.
+      while (lists.length && indent < lists[lists.length - 1].indent) closeLists(lists.length - 1);
+      const top = lists[lists.length - 1];
+      // A numbered list that does not start at 1 keeps its number.
+      const n = Number.parseInt(item[2], 10);
+      const open = kind === 'ol' && n > 1 ? `<ol start="${n}"><li>` : `<${kind}><li>`;
+      if (!top || indent > top.indent) {
+        out.push(open);
+        lists.push({ kind, indent });
+      } else if (top.kind !== kind) {
+        closeLists(lists.length - 1);
+        out.push(open);
+        lists.push({ kind, indent });
+      } else out.push('</li><li>');
+      out.push(inline(item[3]));
+      continue;
+    }
+    // A line indented under a list item belongs to it: after a blank line it opens a paragraph of
+    // the item, otherwise it carries on the line above.
+    if (underItem(indentOf(line))) {
+      toItemAt(indentOf(line));
+      if (wasBlank) {
+        out.push(`<p>${inline(line.trim())}`);
+        itemPara = true;
+      } else out.push(`<br>${inline(line.trim())}`);
+      continue;
+    }
+    closeLists();
+    para.push(line);
+  }
+  closeAll();
+  return out.join('');
+}
+
+/** The same text with its marks taken out, for speaking it aloud or keeping it on the list. */
+export function plainText(md: string): string {
+  return md
+    .replace(/\r/g, '')
+    .replace(/^[ \t]*(```|~~~).*$/gm, '')
+    .replace(/^[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(\|[ \t]*:?-{2,}:?[ \t]*)*\|?[ \t]*$/gm, '')
+    .replace(/^[ \t]*([*_])([ \t]*\1){2,}[ \t]*$/gm, '')
+    .replace(/\|/g, ' ')
+    .replace(/^[ \t]*#{1,6}\s+/gm, '')
+    .replace(/^[ \t]*>\s?/gm, '')
+    .replace(/^[ \t]*([-*+]|\d+[.)])\s+/gm, '')
+    .replace(/!?\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/(\*\*|__|`)/g, '')
+    .replace(/(^|[\s(])[*_](?=\S)([^*_\n]*?\S)[*_](?![A-Za-z0-9])/gm, '$1$2')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}

@@ -1,0 +1,435 @@
+<script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
+  import type { AccessChoice, Reveal, RunEvent } from '@uuli/contract';
+  import { goto } from '$app/navigation';
+  import { onMount } from 'svelte';
+  import { fly } from 'svelte/transition';
+  import { api, followRun } from '#lib/api.ts';
+  import { clearGreeted, isGreeted, markGreeted } from '#lib/greeted.ts';
+  import Access from '#lib/flow/Access.svelte';
+  import AskFolders from '#lib/flow/AskFolders.svelte';
+  import ConnectWelcome from '#lib/flow/ConnectWelcome.svelte';
+  import { loginKey, NO_AI } from '#lib/flow/agent-pick.ts';
+  import AskReads from '#lib/flow/AskReads.svelte';
+  import { folderAccess, needsAsking } from '#lib/flow/folder-access.ts';
+  import Connected from '#lib/flow/Connected.svelte';
+  import { AI_NAME } from '#lib/settings/words.ts';
+  import ReadMyMac from '#lib/flow/ReadMyMac.svelte';
+  import type { ReadsAnswer } from '#lib/flow/read-my-mac.ts';
+  import RevealScreen from '#lib/flow/RevealScreen.svelte';
+  import RunScreen from '#lib/flow/RunScreen.svelte';
+  import UuliDraw from '#lib/brand/UuliDraw.svelte';
+  import Button from '#lib/ui/Button.svelte';
+  import Icon from '#lib/ui/Icon.svelte';
+  import Toasts from '#lib/ui/Toasts.svelte';
+  import { ms, settle } from '#lib/ui/motion.ts';
+
+  /** The computer's own words: "this Mac", "this PC". */
+  const w = $derived(platform.words);
+
+  type Screen = 'landing' | 'ask' | 'folders' | 'ready' | 'access' | 'connect' | 'run' | 'reveal';
+  /** The access choice carries through the optional AI permissions step. */
+  let pending = $state<AccessChoice | null>(null);
+  /** Back from AI permissions returns to the screen where the person chose access. */
+  let pickedOn = $state<'ready' | 'access'>('ready');
+  /** The answer about messages and the calendar; null on a run again, which keeps what was saved. */
+  let answer = $state<ReadsAnswer>(null);
+  let screen = $state<Screen>('landing');
+  let onboarding = $state<HTMLElement>();
+  $effect(() => {
+    if (screen !== 'reveal') onboarding?.scrollTo(0, 0);
+  });
+  /** Whether a reveal exists is not known yet: nothing shows, so a returning user sees no flash. */
+  let checked = $state(false);
+  let events = $state<RunEvent[]>([]);
+  /** The latest heartbeat: what is happening now and for how long. */
+  let activity = $state<Extract<RunEvent, { type: 'activity' }> | null>(null);
+  let reveal = $state<Reveal | null>(null);
+  /** The reveal on screen came from a run just now, so it hands over to What matters. */
+  let fresh = $state(false);
+  /** A getting-to-know-you question is on the run screen. */
+  let asking = $state(false);
+  /** The run finished while a question was showing: the reveal waits for its answer or a skip. */
+  let held = $state(false);
+  let hasReveal = $state(false);
+  /** When the core swap cleared an older memory; set only while there is no reveal. */
+  let rebuilt = $state<string | null>(null);
+  // Shown on the welcome screen after a memory update.
+  const REBUILT_LINE =
+    'Uuli remembers in a new way now. Continue to rebuild what it knows. Your list, chats and days are kept.';
+  let error = $state('');
+  let greeting: HTMLAudioElement | null = null;
+  $effect(() => {
+    if (screen !== 'landing') greeting?.pause();
+  });
+  function greet() {
+    if (isGreeted()) return;
+    const audio = new Audio('/api/greeting');
+    greeting = audio;
+    const start = () => audio.play().then(markGreeted);
+    start().catch(() => {
+      const once = () => {
+        window.removeEventListener('pointerdown', once);
+        window.removeEventListener('keydown', once);
+        void start().catch(() => {});
+      };
+      window.addEventListener('pointerdown', once);
+      window.addEventListener('keydown', once);
+    });
+  }
+
+  /** Whether this visit is a first run, which asks about messages and the calendar, or a run again. */
+  let firstRun = $state(false);
+  /** This first run asks about Desktop, Documents and Downloads: macOS has not been asked yet. */
+  let asksFolders = $state(false);
+  let agentKey = $state<string>();
+  const askReads = $derived(platform.can('messages') || platform.can('calendar'));
+  // The first run as a short path: where you are in it, and one step back, always in reach. The
+  // full access screen stands in the "Read my Mac" step.
+  // The first run asks how connected Uuli should be, when an AI is picked to connect to.
+  const asksConnected = $derived(firstRun && !!pending?.agent);
+  const PATH = $derived<Screen[]>(
+    firstRun
+      ? [
+          ...(askReads ? (['ask'] as Screen[]) : []),
+          ...(asksFolders ? (['folders'] as Screen[]) : []),
+          'ready',
+          ...(asksConnected ? (['connect'] as Screen[]) : []),
+          'run'
+        ]
+      : ['ready', 'run']
+  );
+  const PATH_WORDS: Record<string, string> = {
+    ask: 'Messages and calendar',
+    folders: 'Your files',
+    ready: 'What Uuli reads',
+    access: 'What Uuli reads',
+    connect: 'Your AI',
+    run: 'Getting to know you'
+  };
+  const at = $derived(PATH.indexOf(screen === 'access' ? 'ready' : screen));
+  const pickingAI = $derived(
+    screen === 'landing' &&
+      (!hasReveal || (import.meta.env.DEV && import.meta.env.VITE_UULI_ONBOARDING === '1'))
+  );
+  function back() {
+    if (screen === 'ask') screen = 'landing';
+    else if (screen === 'folders') screen = askReads ? 'ask' : 'landing';
+    else if (screen === 'ready')
+      screen = firstRun ? (asksFolders ? 'folders' : askReads ? 'ask' : 'landing') : 'landing';
+    else if (screen === 'access') screen = 'ready';
+    else if (screen === 'connect') screen = pickedOn;
+  }
+
+  function begin(key: string) {
+    agentKey = key;
+    firstRun = true;
+    answer = null;
+    pending = null;
+    // Where neither can be read, there is nothing to ask.
+    screen = askReads ? 'ask' : 'ready';
+  }
+
+  /**
+   * After the messages question: Desktop, Documents and Downloads, when macOS has not been asked
+   * about them and Full Disk Access does not cover them. Otherwise straight on.
+   */
+  async function afterAsk() {
+    if (platform.can('full-disk-access')) {
+      try {
+        asksFolders = asksFolders || needsAsking(await folderAccess());
+      } catch {
+        // The core is restarting: Read my Mac asks for them as the run starts.
+      }
+    }
+    screen = asksFolders ? 'folders' : 'ready';
+  }
+
+  function runAgain() {
+    firstRun = false;
+    agentKey = undefined;
+    answer = null;
+    pending = null;
+    screen = 'ready';
+  }
+  /** How each step's words arrive: a short rise, after the screen changes. */
+  const arrive = { y: 10, duration: ms(280), delay: ms(70) };
+
+  onMount(() => settle(300));
+
+  onMount(async () => {
+    // A returning user opens on Home. `/?reveal` shows what Uuli knows, `/?again` runs again and
+    // `/?landing` keeps the old start screen. In development the start screen always shows, so its
+    // reset stays one click away.
+    const asked = new URL(location.href).searchParams;
+    try {
+      const latest = await api.latestReveal();
+      hasReveal = !!latest.reveal;
+      rebuilt = latest.rebuilt;
+      if (latest.reveal && asked.has('reveal')) {
+        reveal = latest.reveal;
+        fresh = false;
+        screen = 'reveal';
+      } else if (latest.reveal && asked.has('again')) runAgain();
+      else if (latest.reveal && !asked.has('landing') && !import.meta.env.DEV) {
+        await goto('/home', { replaceState: true });
+        return;
+      }
+    } catch {
+      hasReveal = false;
+    }
+    checked = true;
+    if (!hasReveal) greet();
+  });
+
+  function chooseAccess(choice: AccessChoice, on: 'ready' | 'access') {
+    pending = choice;
+    pickedOn = on;
+    agentKey = choice.agent ? loginKey(choice.agent.cli, choice.agent.profileDir) : NO_AI;
+    if (firstRun && choice.agent) screen = 'connect';
+    else void start(choice);
+  }
+
+  async function start(choice: AccessChoice, sort: boolean | null = null) {
+    pending = choice;
+    error = '';
+    events = [];
+    held = false;
+    screen = 'run';
+    // The first run's yes to messages and the calendar also starts noting the day, once the run is done.
+    let id: string;
+    try {
+      if (sort !== null) await api.setWatch({ aiSort: sort });
+      ({ id } = await api.startRun(choice, { noteDay: firstRun && answer?.yes === true }));
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Uuli could not start the run.';
+      screen = pickedOn;
+      return;
+    }
+    activity = null;
+    followRun(id, (e) => {
+      if (e.type === 'activity') {
+        activity = e;
+        return;
+      }
+      events = [...events, e];
+      if (e.type === 'reveal') {
+        reveal = e.reveal;
+        fresh = true;
+        if (asking) held = true;
+        else screen = 'reveal';
+      }
+      if (e.type === 'error') {
+        error = e.message;
+        screen = pickedOn;
+      }
+    });
+  }
+
+  // The development reset: the first click arms it for four seconds, the second forgets.
+  let confirmReset = $state(false);
+  let resetting = $state(false);
+  let resetNote = $state('');
+  let disarm: ReturnType<typeof setTimeout> | undefined;
+  async function reset() {
+    if (!confirmReset) {
+      confirmReset = true;
+      resetNote = '';
+      disarm = setTimeout(() => (confirmReset = false), 4000);
+      return;
+    }
+    clearTimeout(disarm);
+    resetting = true;
+    const r = await fetch('/api/dev/reset', { method: 'POST' });
+    const j = (await r.json().catch(() => ({ removed: 0 }))) as { removed?: number };
+    resetting = false;
+    confirmReset = false;
+    // A refused reset forgot nothing, so the page keeps what it shows.
+    if (!r.ok) {
+      resetNote = 'Reset failed.';
+      return;
+    }
+    hasReveal = false;
+    // The reset forgets the core swap's mark too, so the next start is a first run's.
+    rebuilt = null;
+    reveal = null;
+    agentKey = undefined;
+    events = [];
+    resetNote = `Forgot ${j.removed ?? 0} things. Fresh start.`;
+    // A fresh start greets you again, as a first launch does.
+    clearGreeted();
+    greet();
+  }
+
+  async function showLast() {
+    reveal = (await api.latestReveal()).reveal;
+    fresh = false;
+    if (reveal) screen = 'reveal';
+  }
+</script>
+
+{#if screen === 'reveal' && reveal}
+  <RevealScreen {reveal} first={fresh} />
+{:else if checked}
+  <main
+    bind:this={onboarding}
+    class="flex h-full flex-col items-center overflow-y-auto px-6 {screen === 'landing'
+      ? 'justify-center-safe py-12'
+      : 'pt-[clamp(5.5rem,15vh,8rem)] pb-6'}"
+  >
+    {#if at >= 0}
+      <!-- Where you are in the first run, and the way back. The run itself cannot be stepped out of. -->
+      <nav
+        class="bg-surface-window/80 fixed start-3 top-11 z-50 flex h-9 items-center gap-2 rounded-full ps-1 pe-3.5 backdrop-blur-md"
+        aria-label="Getting started"
+        in:fly={{ x: -8, duration: ms(240) }}
+      >
+        {#if screen !== 'run'}
+          <button
+            type="button"
+            class="text-content-secondary hover:text-content-primary hover:bg-surface-card-hover pressable text-small flex h-7.5 items-center gap-1 rounded-8 ps-1.5 pe-2.5 font-medium"
+            onclick={back}
+          >
+            <Icon name="chevron-right" size={15} class="rotate-180 rtl:rotate-0" />
+            Back
+          </button>
+        {/if}
+        <ol class="flex items-center gap-1.5 ps-1" aria-label="Step {at + 1} of {PATH.length}">
+          {#each PATH as p, i (p)}
+            <li
+              class="ease-spring h-1.5 rounded-full transition-[inline-size,background-color] duration-(--motion-base) {i ===
+              at
+                ? 'bg-accent w-5'
+                : i < at
+                  ? 'bg-content-secondary w-1.5'
+                  : 'bg-surface-inset w-1.5'}"
+              aria-current={i === at ? 'step' : undefined}
+            >
+              <span class="sr-only">{PATH_WORDS[p]}</span>
+            </li>
+          {/each}
+        </ol>
+        <span class="text-content-muted text-caption" aria-hidden="true">{PATH_WORDS[screen]}</span>
+      </nav>
+    {/if}
+
+    {#if pickingAI || at >= 0}
+      <ConnectWelcome
+        picking={pickingAI}
+        working={screen === 'run' && !held}
+        initialKey={agentKey}
+        oncontinue={begin}
+        notice={rebuilt ? REBUILT_LINE : undefined}
+      />
+    {/if}
+
+    {#if screen === 'landing'}
+      {#if !pickingAI}
+        <div class="flex flex-col items-center gap-4 text-center">
+          <!-- The first meeting: the mark draws itself in once and stays. It is the name. -->
+          <h1 class="rise-in pb-2"><UuliDraw width={176} /></h1>
+          <p
+            class="rise-in text-level-4 text-content-secondary max-w-[30rem]"
+            style:animation-delay="calc(var(--motion-step) * 3)"
+          >
+            Half second brain, half assistant. Uuli gets to know you from your own {w.computer}, and
+            keeps it there.
+          </p>
+          <div
+            class="rise-in flex flex-wrap justify-center gap-3 pt-4"
+            style:animation-delay="calc(var(--motion-step) * 6)"
+          >
+            <Button size="lg" onclick={() => goto('/home')}>Open Uuli</Button>
+            <Button size="lg" variant="secondary" onclick={showLast}>See what I know</Button>
+            <Button size="lg" variant="quiet" onclick={runAgain}>Run again</Button>
+          </div>
+        </div>
+      {/if}
+      {#if import.meta.env.DEV}
+        <!-- Development only: start over. A built app never shows this, and its route answers 404. -->
+        <div class="fixed end-4 bottom-4 z-50 flex items-center gap-3">
+          {#if resetNote}
+            <span class="text-content-muted text-caption" aria-live="polite">{resetNote}</span>
+          {/if}
+          <Button
+            size="sm"
+            variant={confirmReset ? 'primary' : 'quiet'}
+            busy={resetting}
+            onclick={reset}
+            class={confirmReset ? 'bg-status-danger-surface! text-status-danger-label!' : ''}
+          >
+            {confirmReset ? 'Click again to forget everything' : 'Reset (dev)'}
+          </Button>
+        </div>
+      {/if}
+    {:else if screen === 'ask'}
+      <div class="w-full pt-6" in:fly={arrive}>
+        <AskReads
+          onanswer={(yes) => {
+            answer = { yes };
+            pending = null;
+            void afterAsk();
+          }}
+        />
+      </div>
+    {:else if screen === 'folders'}
+      <div class="w-full pt-6" in:fly={arrive}>
+        <AskFolders ondone={() => (screen = 'ready')} />
+      </div>
+    {:else if screen === 'ready'}
+      <div class="w-full pt-6" in:fly={arrive}>
+        {#if error}
+          <p class="text-status-danger-label text-body mb-4 text-center" role="alert">
+            The run stopped: {error}
+          </p>
+        {/if}
+        <ReadMyMac
+          {answer}
+          {agentKey}
+          onstart={(choice) => chooseAccess(choice, 'ready')}
+          onchoose={(choice) => {
+            pending = choice;
+            screen = 'access';
+          }}
+        />
+      </div>
+    {:else if screen === 'access'}
+      <div class="w-full pt-6" in:fly={arrive}>
+        {#if error}
+          <p class="text-status-danger-label text-body mb-4 text-center" role="alert">
+            The run stopped: {error}
+          </p>
+        {/if}
+        <Access onstart={(choice) => chooseAccess(choice, 'access')} resume={pending} />
+      </div>
+    {:else if screen === 'connect' && pending?.agent}
+      <div class="w-full pt-6" in:fly={arrive}>
+        <Connected
+          choice={{ ...pending, agent: pending.agent }}
+          ai={AI_NAME[pending.agent.cli]}
+          ondone={start}
+        />
+      </div>
+    {:else if screen === 'run'}
+      <!-- The run takes the height that is left below the step indicator and keeps inside it. -->
+      <div class="flex min-h-0 w-full flex-1 flex-col pt-[min(2rem,3vh)]" in:fly={arrive}>
+        <div class="flex min-h-0 flex-1 justify-center">
+          <RunScreen
+            {events}
+            {activity}
+            finished={held}
+            bind:asking
+            onsettled={() => {
+              if (held && reveal) {
+                held = false;
+                screen = 'reveal';
+              }
+            }}
+          />
+        </div>
+      </div>
+    {/if}
+  </main>
+{/if}
+
+<Toasts />

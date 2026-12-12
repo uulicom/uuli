@@ -1,0 +1,26 @@
+# The list reads no words without your AI
+
+Decision (2026-12-09, @joshxpierce, round 2 durable fixes, wave 2, owner decisions 1, 5, 6, 11, 15 and 16): the user's AI decides what a line means. Code only guards what may leave the Mac, writes through the list's one writer with Undo, and checks that what the AI declared is what happened. No regex, word list, phrase table, first-word test or lone floor reads a line for a yes, a done, a date, a scam or who it is for.
+
+Why: every pattern fixed one wording and missed the next. "Can we discuss?" became a yes, the wrong Saturday was read, a stranger's homework became an ask. Each fix added a rule, and the rules disagreed with the AI's reading.
+
+What holds:
+
+1. **The sorter sees every new line.** With "Let my AI sort what Uuli flags" on, every new line from the last day in the threads Uuli already reads goes to the sorter, fenced and guarded, with the two lines before it and the open items' titles. Nothing picks lines by their words first. Its fields are the reading: kind, a new `for` (you, someone else, everyone), title, due, item, same_as, status, holder, answer. Hard rule 1's text says so.
+2. **With no AI, buttons and the picker.** With sorting off, a failed call after its tries, or a screen with no AI, the reader on the Mac (the multilingual model's ask head) reads ask, promise, moved and called_off. Nothing reads a yes, a done or a date: the user presses them and picks the day. With the English model there is no head: nothing is found, and Settings says so in one line. A reply with no sorter joins its ask only as an inline reply to it, by id, and is never a yes.
+3. **No date readers.** `readDay`, `watch/dates.ts` (`datesSaid`, `datesInReach`, `dueAhead`) and `/api/keepers/when` go; "Remember this" takes a due only from a button or the picker, and a chat's Coming up reads no date from a message. The due picker is quick choices and a calendar control. Change… with no AI, or for an item the never-say rules hide from the AI, changes nothing and says to use the card's buttons and date picker.
+4. **Scams.** With sorting on, the sorter's `scam` kind. In both modes, the one link check stays: a known firm's name in someone else's host. The pattern tables (pressure, payment, details, a code asked for, a claimed sender) go. With sorting off (decision 16), a message with a link from someone the user does not know is never made an ask: it is set apart like a scam card, titled "Check this before you act" with its first words, never its link. Known means Contacts has their number or address (`Msg.contact`: Mail, Messages, a WhatsApp one-to-one by the number in its chat id) or the user told Uuli who they are (a role told or set on the People page), each by handle. The check reads only the sender and whether a link is there, never the words (`scams.ts` `unknownWithLink`, `processors/commitments.ts` `knowsSender`).
+5. **The sorter names the calendar event.** With sorting on and the Calendar switch on, the sort call is also shown the titles of calendar events within two days of its lines, each through the gate's never-say check, at most 20, numbered E1, E2; titles someone else wrote go fenced. The call's ledger row counts them, never the words. When a line is about one, the AI gives its number in `event`. The Mac keeps only a number it showed, and the item is linked to that event by the calendar's own id (`keepers.event_ref`), so a plan titled otherwise than its event shows no Add to Calendar and moves with it. The exact-title match stays as the fallback, for sorting off and for a call that named none. The Add box's call (`change`) is shown no events.
+6. **The multilingual model is the default.** With no choice saved, the server saves `multilingual-e5-small` once. Vectors stored with the English model are read again with it in the background, as a switch in Settings does; search answers from the old rows until each is read again. A choice the user made is kept. The memory eval and the say harness run on the app's model, as a user's Mac does; unit tests use fake embedders.
+
+What it costs, said plainly:
+
+- No catch-up item is made from an older line's date, and a dated ask from a stranger by mail is no longer an ask.
+- With sorting off, fewer scams are flagged: only a link made to look like a known firm's.
+- With sorting off, a reply never closes or takes on an ask by itself.
+- With sorting on and the Calendar switch on, the titles of events near the new lines leave the Mac in the sort call.
+- A sign-in or error page title is no longer dropped from the reveal's packs; only a title holding a secret or a one-time code is.
+
+Replaces in part: in `2026-12-06_a-later-line-from-them-asks-before-it-clears.md`, `2026-12-06_your-list-follows-what-was-said-after.md`, `2026-12-06_a-later-message-settles-only-its-own-item.md` and `2026-11-19_dates-uuli-keeps-stay-true.md`, every reading of a line's words on the Mac. Replaces in full: the French, Spanish and German patterns and the dated stranger's mail (their files are deleted).
+
+Code: `processors/commitments.ts` (`sortLines`, `readOnMac`), `watch/sort.ts` (`eventsNear`), `watch/keepers.ts`, `truth/linked-event.ts`, `watch/extract.ts`, `scams.ts`, `embedder.ts`, `lib/keepers/DuePicker.svelte`.

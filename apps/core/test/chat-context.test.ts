@@ -1,0 +1,709 @@
+// What a chat sends its AI, and what it keeps of a turn, through `say` and `chatPrompt`. One
+// throwaway memory and a stand-in AI. Every person, message and page here is made up.
+import assert from 'node:assert/strict';
+import { seedBeliefs } from './claims-seed.ts';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { after, before, beforeEach, describe, mock, test } from 'node:test';
+import type { AccessChoice } from '@uuli/contract';
+import { useEmbedder, useReactor } from '@uuli/models';
+import type { CliRun } from '../src/lib/server/ai/run.ts';
+import { type FakeAnswer, fakeCli } from './fake-cli.ts';
+import { emptyMemory, useThrowawayHome } from './home.ts';
+import type { ReactionConfig, ReactionScores } from '@uuli/models';
+import { axis } from './fake-embed.ts';
+
+const root = useThrowawayHome('chat-context', { closeMemory: true });
+
+// Every text points the same way, so everything stored is nearest to any question.
+const SAME = axis(0);
+const same = async (texts: string[]) => texts.map(() => SAME);
+before(() => useEmbedder(same));
+after(() => useEmbedder(null));
+
+const { Memory, memory } = await import('@uuli/memory');
+const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
+const { toolThrough } = await import('./tool-notes.ts');
+const { chatPrompt, UNREACHABLE } = await import('../src/lib/server/ask.ts');
+const { createChat, getChat, say, sendNow, waiting } = await import('../src/lib/server/chats.ts');
+const { HELD_LINE } = await import('../src/lib/server/gate/index.ts');
+const { STAND_IN_RULE } = await import('../src/lib/server/gate/stand-ins.ts');
+const { EARLIER_ANSWERS_RULE } = await import('../src/lib/server/chat/history.ts');
+const { HEADINGS } = await import('../src/lib/server/recall/prompt.ts');
+const { cannotSee } = await import('../src/lib/cannot-see.ts');
+const { here } = await import('../src/lib/server/words.ts');
+const chatRoute = await import('../src/routes/api/chats/[id]/+server.ts');
+const { topicsDefault, topicsOn } = await import('./topics-on.ts');
+const R = await import('../src/lib/server/reactions/index.ts');
+const { restoreReaction, takeBackReaction } = await import('../src/lib/server/chats.ts');
+
+const mem = await memory();
+const db = mem.db;
+
+/** How the stand-in AI answers the next question; each row sets its own. */
+let reply: (run: CliRun) => FakeAnswer | Promise<FakeAnswer> = () => ({ text: 'Fine.' });
+/** The prompt of every question the chat asked its AI, in order. */
+let asked: string[] = [];
+const fake = fakeCli((run) => {
+  // Not a question (the app's own help, read once): answer at once.
+  if (!run.args.includes('-p')) return { stdout: '' };
+  asked.push(run.input);
+  return reply(run);
+});
+
+describe('what a chat sends its AI and keeps of a turn', () => {
+  before(async () => {
+    useCliRunner(fake.runner);
+    // Reactions are tested in their own block of this file: here every line gets none.
+    useReactor(async () => null);
+    const agent = { cli: 'claude' as const, profileDir: join(root, 'profile') };
+    mkdirSync(agent.profileDir, { recursive: true });
+    await mem.setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+  });
+  after(() => useCliRunner(null));
+
+  beforeEach(async () => {
+    for (const t of ['moments', 'keepers', 'chat_messages', 'chats'])
+      await db.query(`delete from ${t}`);
+    await db.query(`delete from guardrails where not builtin`);
+    reply = () => ({ text: 'Fine.' });
+    asked = [];
+  });
+
+  const you = (text: string) => ({ role: 'you' as const, text });
+  const uuli = (text: string) => ({ role: 'uuli' as const, text });
+
+  /** A rule of the user's own that keeps a word out of every answer, by keyword only. */
+  async function neverSay(phrase: string): Promise<void> {
+    // Saved with no vector, so it matches by keyword only: every text here points one way.
+    await mem.saveGuardrail({
+      id: `g-${phrase}`,
+      kind: 'never_say',
+      phrase,
+      builtin: false,
+      enabled: true
+    });
+  }
+
+  /** POST to the chat route, as the page sends a line. */
+  const post = (id: string, body: object) =>
+    chatRoute.POST({
+      params: { id },
+      request: new Request(`http://127.0.0.1/api/chats/${id}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body)
+      })
+    } as Parameters<typeof chatRoute.POST>[0]);
+
+  async function until(ok: () => boolean): Promise<void> {
+    for (let i = 0; i < 400 && !ok(); i++) await new Promise((r) => setTimeout(r, 5));
+    assert.ok(ok(), 'waited too long');
+  }
+
+  const APP_QUESTION = 'how much time did I spend in apps this week?';
+
+  test("a sentence with a secret goes as a stand-in, the rest of its turn stays, and the user's own rule holds nothing", async () => {
+    await neverSay('futsal');
+    const history = [
+      you('I play futsal on Tuesdays. The side gate code is 2580.'),
+      uuli('The gate code is 2580.\nThe bread is a Saturday thing.'),
+      you('And the bread?'),
+      uuli('You bake on Saturdays.')
+    ];
+
+    const built = await chatPrompt({ question: 'What else do I do?', history });
+
+    assert.doesNotMatch(built.system, /2580/);
+    assert.doesNotMatch(built.text, /2580/);
+    // Their held sentence is a stand-in where it was, and a code in Uuli's own words is masked;
+    // the sentences around them go as written.
+    assert.match(
+      built.text,
+      /They said: I play futsal on Tuesdays\. \[private note P\d-[A-Z2-9]{4}\]/
+    );
+    assert.match(
+      built.text,
+      /You \(Uuli\) said, not a source: The gate code is \[private code P\d-[A-Z2-9]{4}\]\.\nThe bread is a Saturday thing\./
+    );
+    assert.match(built.text, /You \(Uuli\) said, not a source: You bake on Saturdays\./);
+    assert.ok(built.system.includes(STAND_IN_RULE));
+    // A stand-in says where the held thing is, so the held line does not count it again.
+    assert.ok(!built.system.includes(HELD_LINE));
+    // The question being asked goes as typed.
+    const asking = await chatPrompt({ question: 'Do I still play futsal?', history });
+    assert.match(asking.text, /Question: Do I still play futsal\?/);
+  });
+
+  test("a follow-up in the same chat sees Uuli's own draft and can change it, a secret in it a stand-in", async () => {
+    const { id } = await createChat({});
+    const DRAFT =
+      '**Note to Ines:**\n\n> Hi Ines, thanks for covering the gate. Sorry I was late this morning. The payroll PIN is 4471.\n\nCopy it and send it yourself.';
+    let system = '';
+    reply = (run) => {
+      if (asked.length === 1) return { text: DRAFT };
+      system = run.args[run.args.indexOf('--system-prompt') + 1] ?? '';
+      // The second answer quotes its own first draft and changes it.
+      const kept = /> (Hi Ines[^\n]*?late this morning\.)/.exec(run.input)?.[1] ?? 'not seen';
+      return { text: `Here it is without that line:\n\n> ${kept}` };
+    };
+    await say(
+      id,
+      'Write a note to Ines thanking her for covering the gate, and say why I was late.'
+    );
+    await say(id, 'the note to Ines says too much, fix it');
+
+    assert.equal(asked.length, 2);
+    const second = asked[1];
+    // The first answer is there as written, the code in it masked.
+    assert.match(second, /You \(Uuli\) said, not a source: \*\*Note to Ines:\*\*/);
+    assert.match(
+      second,
+      /> Hi Ines, thanks for covering the gate\. Sorry I was late this morning\. The payroll PIN is \[private code P\d-[A-Z2-9]{4}\]\./
+    );
+    assert.match(second, /Copy it and send it yourself\./);
+    assert.doesNotMatch(second, /4471/);
+    // The AI is told the chat is this one and that its own earlier piece is its to change.
+    assert.ok(system.includes(EARLIER_ANSWERS_RULE));
+    const found = await getChat(id);
+    const last = found!.messages.at(-1)!;
+    assert.equal(last.role, 'uuli');
+    assert.match(
+      last.text,
+      /> Hi Ines, thanks for covering the gate\. Sorry I was late this morning\./
+    );
+    assert.doesNotMatch(last.text, /not seen|4471/);
+  });
+
+  test('a chat with nothing held back says nothing about holding back', async () => {
+    const built = await chatPrompt({
+      question: 'What else do I do?',
+      history: [you('And the bread?'), uuli('You bake on Saturdays.')]
+    });
+
+    assert.ok(!built.system.includes(HELD_LINE));
+  });
+
+  test("a built-in category never holds the user's own earlier line, figures and all", async () => {
+    const built = await chatPrompt({
+      question: 'How much more do I need?',
+      history: [you('Lee wants a loan of 300, and I have 640 put by of 1,100'), uuli('Noted.')]
+    });
+
+    assert.match(built.text, /They said: Lee wants a loan of 300, and I have 640 put by of 1,100/);
+    assert.ok(!built.system.includes(HELD_LINE));
+    assert.match(built.system, /figures and sums included/);
+  });
+
+  test('a list item with a secret is named by section and count, never its words', async () => {
+    await topicsOn(mem, ['health']);
+    await db.query(
+      `insert into keepers (id, kind, title, found, confidence) values
+         ('k-surgery', 'promise', 'Ring the surgery in the morning', now(), 'heard'),
+         ('k-code', 'promise', 'Give Sam the gate code 4471', now(), 'heard')`
+    );
+    try {
+      const built = await chatPrompt({ question: 'What have I promised people?' });
+      // A built-in topic holds nothing: the AI applies it to what it writes for someone.
+      assert.match(built.text, /Ring the surgery in the morning/);
+      assert.doesNotMatch(built.text, /4471/);
+      assert.match(built.system, /Uuli held back one line here\./);
+      assert.match(built.system, /Never say it does not exist/);
+    } finally {
+      await topicsDefault(mem);
+    }
+  });
+
+  test('what the user told Uuli and asked it to remember passes the built-in categories', async () => {
+    await seedBeliefs([
+      {
+        id: 'you:bloods',
+        statement: 'My blood test moved to Friday',
+        about: [],
+        kind: 'trait',
+        confidence: 'high',
+        status: 'confirmed',
+        evidence: [],
+        since: '2026-12-01T00:00:00.000Z',
+        lastConfirmed: '2026-12-01T00:00:00.000Z',
+        receipts: [],
+        by: 'you'
+      }
+    ]);
+    await db.query(
+      `insert into keepers (id, kind, title, title_by, found, confidence) values
+         ('k-kids', 'remember', 'Matt has the kids Tuesday and Thursday nights', 'you', now(), 'confirmed')`
+    );
+    try {
+      const built = await chatPrompt({ question: 'What have I asked you to remember?' });
+      assert.match(built.text, /My blood test moved to Friday/);
+      assert.match(built.text, /Matt has the kids Tuesday and Thursday nights/);
+      assert.deepEqual(built.withheld, []);
+    } finally {
+      await db.query(`delete from claims where handle = 'you:bloods'`);
+    }
+  });
+
+  test("an earlier turn with a secret is a stand-in, so the answer counts nothing held on its line; the user's rule holds nothing", async () => {
+    const { id } = await createChat({});
+    await say(id, 'I play futsal on Tuesdays');
+    await say(id, 'The side gate code is 2580');
+    await neverSay('futsal');
+
+    const said = await say(id, 'What else do I do?');
+
+    assert.match(asked[2], /They said: I play futsal on Tuesdays/);
+    assert.match(asked[2], /They said: \[private note P\d-[A-Z2-9]{4}\]/);
+    assert.doesNotMatch(asked[2], /2580/);
+    assert.deepEqual(said?.reply.held, []);
+    assert.equal(said?.reply.failed, false);
+  });
+
+  test('an answer the AI never gave is kept as failed, left out of the next prompt, and the route returns it', async () => {
+    const { id } = await createChat({});
+    reply = () => ({ code: 1 });
+
+    const res = await post(id, { text: 'What is on Saturday?' });
+
+    assert.equal(res.status, 200);
+    const failed = ((await res.json()) as { reply: { text: string; failed: boolean } }).reply;
+    assert.deepEqual([failed.text, failed.failed], [UNREACHABLE, true]);
+    reply = () => ({ text: 'The market at 9.' });
+    await say(id, 'And Sunday?');
+    assert.ok(!asked[1].includes(UNREACHABLE), 'the failed line is not conversation');
+    assert.match(asked[1], /They said: What is on Saturday\?/);
+  });
+
+  test('a turn whose context rules cannot be read is kept as failed, and the route answers 200', async () => {
+    const { id } = await createChat({});
+    const rules = mock.method(Memory.prototype, 'guardrails', async () => {
+      throw new Error('rules unavailable');
+    });
+    try {
+      const res = await post(id, { text: 'What is on Saturday?' });
+
+      assert.equal(res.status, 200);
+      const row = ((await res.json()) as { reply: { failed: boolean } }).reply;
+      assert.equal(row.failed, true);
+    } finally {
+      rules.mock.restore();
+    }
+    assert.equal(asked.length, 0, 'nothing was asked of the AI');
+    const kept = (await getChat(id))!.messages.filter((m) => m.role === 'uuli');
+    assert.deepEqual(
+      kept.map((m) => m.failed),
+      [true]
+    );
+  });
+
+  test('a queued line sees the preceding question and answer and can verify their app time', async () => {
+    const { id } = await createChat({});
+    let release: () => void = () => {};
+    const end = new Date(Date.now() - 60_000);
+    const start = new Date(end.getTime() - 150 * 60_000);
+    await db.query(
+      'insert into app_history (id, start_at, end_at, bundle, app) values ($1, $2, $3, $4, $5)',
+      ['queued-warp', start, end, 'dev.warp.Warp-Stable', 'Warp']
+    );
+    let evidence = '';
+    reply = async (run) => {
+      if (asked.length === 1)
+        return new Promise(
+          (done) => (release = () => done({ text: 'About 2h 30m, mostly in Warp.' }))
+        );
+      evidence = await toolThrough(run, 'app_time', { everything: true });
+      return { text: 'Yes.' };
+    };
+    const first = say(id, APP_QUESTION);
+    await until(() => asked.length === 1);
+    const waits = say(id, 'are you sure?');
+    release();
+    await Promise.all([first, waits]);
+
+    assert.equal(asked.length, 2);
+    assert.ok(asked[1].includes(APP_QUESTION), 'the question still identifies the period to check');
+    assert.match(evidence, /Their app time/);
+    assert.match(evidence, /Warp/);
+    assert.match(asked[1], /You \(Uuli\) said, not a source: About 2h 30m, mostly in Warp\./);
+  });
+
+  test('lines joined by Send now get one answer, and nothing is kept as failed', async () => {
+    const { id } = await createChat({});
+    reply = (run) =>
+      asked.length === 1
+        ? new Promise((done) =>
+            run.signal?.addEventListener('abort', () => done({ code: 143 }), { once: true })
+          )
+        : { text: 'Keep the morning free and plan the afternoon.' };
+    const first = say(id, 'Plan my Saturday');
+    await until(() => asked.length === 1);
+    const more = say(id, 'Keep the morning free');
+    await until(() => waiting(id).queued.length === 1);
+    assert.equal(sendNow(id), true);
+    await Promise.all([first, more]);
+
+    const answers = (await getChat(id))!.messages.filter((m) => m.role === 'uuli');
+    assert.deepEqual(
+      answers.map((m) => [m.text, m.failed]),
+      [['Keep the morning free and plan the afternoon.', false]]
+    );
+  });
+
+  test('recall is asked every user line within the history limit, not the last eight turns', async () => {
+    const filler = Array.from({ length: 9 }, (_, i) => [
+      you(`and item ${i}?`),
+      uuli('Noted.')
+    ]).flat();
+
+    // A follow-up keeps the time the newest earlier line named, so the far line shows by the
+    // window it sets: the question names none and takes the weekend from it.
+    const built = await chatPrompt({
+      question: 'and what about the shopping?',
+      history: [you("what's on this weekend?"), uuli('Not much.'), ...filler]
+    });
+
+    assert.match(built.text, /The time asked about: this weekend/);
+  });
+
+  test('the newest draft goes back whole up to the draft limit', async () => {
+    // Longer than one turn may be, within what the newest draft may be.
+    const draft = 'Our studio opens on Saturday. '.repeat(100);
+
+    const built = await chatPrompt({
+      question: 'make it shorter',
+      history: [you('write me a post about the studio opening'), uuli(draft)]
+    });
+
+    assert.ok(built.text.includes(draft));
+  });
+
+  test('a question about their email carries what Uuli cannot see, as every chat does', async () => {
+    const built = await chatPrompt({ question: 'Did Sam email me about the invoice?' });
+
+    assert.ok(built.system.includes(cannotSee(here)));
+  });
+});
+
+describe('one turn at a time', () => {
+  // A chat answers one turn at a time: what is sent while Uuli answers waits its turn and is
+  // answered together; Send now stops the answer being written and one answer comes for all of it.
+  // A stand-in AI that answers only when the test says so, and stops when told to.
+  before(emptyMemory);
+
+  /** Each question asked, and a way to answer the one still open. */
+  let asked: string[] = [];
+  let answerNext: (() => void)[] = [];
+  let n = 0;
+  const fake = fakeCli(
+    (run) =>
+      new Promise((resolve) => {
+        // Not a question (the app's own help, read once): answer at once.
+        if (!run.args.includes('-p')) return resolve({ stdout: '' });
+        asked.push(run.input);
+        answerNext.push(() => resolve({ text: `Answer ${++n}` }));
+        // Stopped by Send now.
+        run.signal?.addEventListener('abort', () => resolve({ code: 143 }), { once: true });
+      })
+  );
+
+  before(async () => {
+    useCliRunner(fake.runner);
+    // Reactions are tested in their own block of this file: here every line gets none.
+    (await import('@uuli/models')).useReactor(async () => null);
+    const agent = { cli: 'claude' as const, profileDir: join(root, 'profile') };
+    mkdirSync(agent.profileDir, { recursive: true });
+    await (
+      await memory()
+    ).setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+  });
+  after(() => useCliRunner(null));
+
+  async function until(ok: () => boolean): Promise<void> {
+    for (let i = 0; i < 400 && !ok(); i++) await new Promise((r) => setTimeout(r, 5));
+    assert.ok(ok(), 'waited too long');
+  }
+
+  /** Answers the question asked last, once it has been asked. */
+  async function answer(count: number): Promise<void> {
+    await until(() => asked.length >= count);
+    answerNext.at(-1)!();
+  }
+
+  const transcript = async (id: string) =>
+    (await getChat(id))!.messages.map((m) => `${m.role}: ${m.text}`);
+
+  test('what is sent while Uuli answers waits, then is answered once, after the answer', async () => {
+    asked = [];
+    answerNext = [];
+    const { id } = await createChat({});
+    const first = say(id, 'First');
+    await until(() => asked.length === 1);
+    const second = say(id, 'Second');
+    const third = say(id, 'Third');
+    await until(() => waiting(id).queued.length === 2);
+    assert.equal(waiting(id).thinking, true);
+
+    await answer(1);
+    assert.equal((await first)?.reply.text, 'Answer 1');
+    await answer(2);
+    const [a, b] = await Promise.all([second, third]);
+    assert.equal(a?.reply.id, b?.reply.id, 'one answer for both');
+    assert.match(asked[1], /Second\n\nThird/);
+    assert.equal(asked.length, 2, 'two questions for three messages');
+    assert.deepEqual(await transcript(id), [
+      'you: First',
+      'uuli: Answer 1',
+      'you: Second',
+      'you: Third',
+      'uuli: Answer 2'
+    ]);
+    assert.deepEqual(waiting(id), { thinking: false, queued: [] });
+  });
+
+  test('Send now stops the answer being written and one answer covers both', async () => {
+    asked = [];
+    answerNext = [];
+    const { id } = await createChat({});
+    const first = say(id, 'Plan my Saturday');
+    await until(() => asked.length === 1);
+    const more = say(id, 'Keep the morning free', { now: true });
+    await answer(2);
+    const [a, b] = await Promise.all([first, more]);
+    assert.equal(a?.reply.id, b?.reply.id);
+    assert.match(asked[1], /Plan my Saturday\n\nKeep the morning free/);
+    const lines = await transcript(id);
+    assert.deepEqual(lines.slice(0, 2), ['you: Plan my Saturday', 'you: Keep the morning free']);
+    assert.equal(lines.filter((l) => l.startsWith('uuli:')).length, 1, 'only one answer');
+  });
+
+  test('the chat route passes Send now on, so the line joins the answer being written', async () => {
+    asked = [];
+    answerNext = [];
+    const { id } = await createChat({});
+    const post = (body: object) =>
+      chatRoute.POST({
+        params: { id },
+        request: new Request(`http://127.0.0.1/api/chats/${id}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body)
+        })
+      } as Parameters<typeof chatRoute.POST>[0]);
+    const first = post({ text: 'Plan my Saturday' });
+    await until(() => asked.length === 1);
+    const more = post({ text: 'Keep the morning free', now: true });
+    await answer(2);
+    const [a, b] = await Promise.all(
+      [first, more].map(async (r) => ((await (await r).json()) as { reply: { id: string } }).reply)
+    );
+    assert.equal(a.id, b.id, 'one answer for both');
+    assert.match(asked[1], /Plan my Saturday\n\nKeep the morning free/);
+  });
+
+  test('Send now on a waiting line joins it to the answer being written', async () => {
+    asked = [];
+    answerNext = [];
+    const { id } = await createChat({});
+    const first = say(id, 'What is on today?');
+    await until(() => asked.length === 1);
+    const waits = say(id, 'And tomorrow?');
+    await until(() => waiting(id).queued.length === 1);
+    assert.equal(sendNow(id), true);
+    await answer(2);
+    const [a, b] = await Promise.all([first, waits]);
+    assert.equal(a?.reply.id, b?.reply.id);
+    assert.match(asked[1], /What is on today\?\n\nAnd tomorrow\?/);
+    assert.equal(sendNow(id), false, 'nothing waits now');
+  });
+
+  // A Send now that stopped the answer would leave `first` waiting on a question nobody answers, so
+  // the time limit turns that into a failure.
+  test(
+    'Send now while an answer is written and nothing waits leaves the answer alone',
+    { timeout: 5_000 },
+    async () => {
+      asked = [];
+      answerNext = [];
+      const { id } = await createChat({});
+      const first = say(id, 'What is on today?');
+      await until(() => asked.length === 1);
+      assert.deepEqual(waiting(id), { thinking: true, queued: [] });
+      assert.equal(sendNow(id), false, 'nothing waits, so nothing is sent now');
+      const next = `Answer ${n + 1}`;
+      await answer(1);
+      assert.equal((await first)?.reply.text, next, 'the answer being written is the one saved');
+      assert.equal(asked.length, 1, 'the answer is not asked again');
+    }
+  );
+});
+
+describe("Uuli's reactions", () => {
+  // Uuli's reactions: the fixed rule over the model's scores, the switch, take-back as a lesson,
+  // and a chat line getting its reaction. A stand-in model; the real one is checked against 413
+  // hand-written messages by `npm run check:reactions -w @uuli/core`.
+  before(emptyMemory);
+
+  const CFG: ReactionConfig = {
+    version: 1,
+    classes: ['none', '🎉', '🔥', '👏', '😮', '😔', '🫶', '💪', '🤞', '🤔', '🎂', '🙏', '👍'],
+    safe_on_serious: ['😔', '🫶', '💪', '🤞', 'none'],
+    thresholds: { serious: 0.15, sad: 0.2, react: 0.6, strict: 0.03, cheer: 0.03, single: 0.2 },
+    max_length: 96
+  };
+  const s = (scores: Record<string, number>, serious = 0): ReactionScores => ({ scores, serious });
+
+  before(() => R.useReactionConfig(CFG));
+  after(() => {
+    R.useReactionConfig(undefined);
+    useReactor(null);
+    useEmbedder(null);
+  });
+
+  test('the rule: confident and not serious reacts; unsure stays quiet', () => {
+    assert.equal(R.pick(s({ '🎉': 0.9, none: 0.1 }), CFG), '🎉');
+    assert.equal(R.pick(s({ '🎉': 0.55, none: 0.45 }), CFG), null, 'under the react bar');
+    assert.equal(R.pick(s({ none: 0.9, '🎉': 0.1 }), CFG), null);
+  });
+
+  test('serious news never gets a cheerful reaction, however sure the model is', () => {
+    // The serious score holds it back.
+    assert.equal(R.pick(s({ '🎉': 0.95, '😔': 0.03 }, 0.25), CFG), null);
+    // So does the model's own weight on sad reactions, with a low serious score.
+    assert.equal(R.pick(s({ '🎉': 0.7, '😔': 0.25 }, 0.01), CFG), null);
+    // Hope is not sadness: 🤞 and 💪 do not hold a reaction back.
+    assert.equal(R.pick(s({ '👍': 0.7, '🤞': 0.15, '💪': 0.1 }, 0.01), CFG), '👍');
+    // A sad reaction it is sure of still goes on.
+    assert.equal(R.pick(s({ '😔': 0.9, '🎉': 0.05 }, 0.9), CFG), '😔');
+  });
+
+  test('like reactions count together, but only on a clearly light message', () => {
+    // Big good news can split its weight between 🎉 and 🔥; together they are sure.
+    assert.equal(R.pick(s({ '🎉': 0.39, '🔥': 0.36, none: 0.1 }, 0.01), CFG), '🎉');
+    assert.equal(R.pick(s({ '🎉': 0.39, '🔥': 0.36 }, 0.05), CFG), null, 'not clearly light');
+    // The strongest must also stand on its own a little: four faint ones do not add up to a reaction.
+    assert.equal(R.pick(s({ '🎉': 0.15, '🔥': 0.15, '👏': 0.15, '😮': 0.16 }, 0.01), CFG), null);
+    // Unlike reactions never add up.
+    assert.equal(R.pick(s({ '🎉': 0.35, '🙏': 0.35 }, 0.01), CFG), null);
+  });
+
+  test('🤔 and 🎂 need the message to be clearly not serious', () => {
+    assert.equal(R.pick(s({ '🤔': 0.9 }, 0.01), CFG), '🤔');
+    assert.equal(R.pick(s({ '🤔': 0.9 }, 0.04), CFG), null, 'a hard question gets no 🤔');
+    assert.equal(R.pick(s({ '🎂': 0.9 }, 0.05), CFG), null, 'a last birthday gets no 🎂');
+  });
+
+  test('a correction gets no reaction; a request or a question only a caring one', () => {
+    // From blind runs: 😂 on a correction, 🎉 on dates for a complaint letter.
+    assert.equal(R.allowed('Two things you have wrong. The swim is my own thing.'), 'none');
+    assert.equal(R.allowed("That's not right, the standup starts in January."), 'none');
+    assert.equal(R.allowed('No, she is my cousin.'), 'none');
+    // The moment model reads the corrections the words miss.
+    const read = (correction: number, format = 0) => ({
+      scores: { correction, format, constraint: 0 },
+      kinds: []
+    });
+    assert.equal(R.allowed('the swim is my own thing, not because Jess asked', read(0.33)), 'none');
+    assert.equal(R.allowed('They missed the 3rd and 10th. Write the whole letter out.'), 'care');
+    assert.equal(R.allowed('Should I tell her?'), 'care');
+    assert.equal(R.allowed('Signed Ray, plain and polite.', read(0.05, 0.9)), 'care');
+    assert.equal(R.allowed('We won the cup!', read(0.05)), 'any');
+    // The rule: nothing on a correction, only 😔 or 🫶 on a request.
+    assert.equal(R.pick(s({ '🎉': 0.9 }, 0.01), CFG, 'none'), null);
+    assert.equal(R.pick(s({ '🎉': 0.9 }, 0.01), CFG, 'care'), null);
+    assert.equal(R.pick(s({ '🫶': 0.9 }, 0.3), CFG, 'care'), '🫶');
+    assert.equal(R.pick(s({ '🎉': 0.9 }, 0.01), CFG, 'any'), '🎉');
+  });
+
+  test('a correction said in a chat gets no reaction, whatever the model scores', async () => {
+    useReactor(async () => s({ '🎉': 0.9 }));
+    assert.equal(await R.reactTo('You have it wrong, the swim is my own thing.'), null);
+    assert.equal(await R.reactTo('Write the letter for me, plain and polite.'), null);
+  });
+
+  test('exclamation marks never turn bad news into a cheer: the line is read again without them', async () => {
+    const seen: string[] = [];
+    useReactor(async (text) => {
+      seen.push(text);
+      // Invented: the loud line reads as a cheer, the same words without the marks as sad news.
+      if (text.startsWith('The shop closed'))
+        return text.includes('!') ? s({ '🎉': 0.9 }) : s({ '😔': 0.9 }, 0.9);
+      return s({ '🎉': 0.9 });
+    });
+    assert.equal(await R.reactTo('The shop closed for good!!!'), '😔');
+    assert.deepEqual(seen, ['The shop closed for good!!!', 'The shop closed for good.']);
+    // Good news stays good news, and a line without marks is read once.
+    seen.length = 0;
+    assert.equal(await R.reactTo('We won the cup!!!'), '🎉');
+    assert.equal(await R.reactTo('We won the cup'), '🎉');
+    assert.equal(seen.length, 3);
+  });
+
+  test('off in Settings, no model, or a blank line: no reaction', async () => {
+    useReactor(async () => s({ '🎉': 0.9 }));
+    assert.equal(await R.reactTo('We closed the deal!'), '🎉');
+    await R.setReactions(false);
+    assert.equal(await R.reactionsOn(), false);
+    assert.equal(await R.reactTo('We closed the deal!'), null);
+    await R.setReactions(true);
+    assert.equal(await R.reactTo('   '), null);
+    R.useReactionConfig(null);
+    assert.equal(await R.reactTo('We closed the deal!'), null, 'no model on this computer');
+    R.useReactionConfig(CFG);
+  });
+
+  test('a chat line is read with the two lines before it, oldest first', async () => {
+    const { say } = await import('../src/lib/server/chats.ts');
+    const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
+    const { toolThrough } = await import('./tool-notes.ts');
+    useCliRunner(null);
+    const seen: string[][] = [];
+    useReactor(async (_text, context) => {
+      seen.push(context);
+      return s({ none: 0.9 });
+    });
+    const { id } = await createChat({});
+    for (const t of ['one', 'two', 'three', 'four']) await say(id, t);
+    for (let i = 0; i < 100 && seen.length < 4; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(seen, [[], ['one'], ['one', 'two'], ['two', 'three']]);
+  });
+
+  test('a chat line gets its reaction; taking it back teaches Uuli, and Undo puts it back', async () => {
+    const { say } = await import('../src/lib/server/chats.ts');
+    const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
+    const { toolThrough } = await import('./tool-notes.ts');
+    // No AI is chosen, so the answer is Uuli's plain one; only the reaction matters here.
+    useCliRunner(null);
+    useReactor(async (text) => (/deal/.test(text) ? s({ '🎉': 0.9 }) : s({ none: 0.9 })));
+    // Every text points the same way, so any message is "like" one taken back.
+    useEmbedder(async (texts) => texts.map(() => [1, 0]));
+    const { id } = await createChat({});
+    await say(id, 'We closed the deal!');
+    const until = async () => {
+      for (let i = 0; i < 100; i++) {
+        const line = (await getChat(id))!.messages.find((m) => m.role === 'you');
+        if (line?.reaction) return line;
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      assert.fail('no reaction was kept');
+    };
+    const line = await until();
+    assert.equal(line.reaction, '🎉');
+
+    const back = await takeBackReaction(id, line.id);
+    assert.equal(back.ok, true);
+    assert.match(back.learned!.text, /No reaction on messages like "We closed the deal!"/);
+    assert.equal((await getChat(id))!.messages.find((m) => m.id === line.id)!.reaction, null);
+    // A message like it gets none now.
+    assert.equal(await R.reactTo('We closed another deal!'), null);
+    assert.deepEqual(
+      await takeBackReaction(id, line.id),
+      { ok: false },
+      'nothing left to take back'
+    );
+
+    assert.equal(await restoreReaction(id, line.id, '🎉'), true);
+    assert.equal(await restoreReaction(id, line.id, 'not an emoji'), false);
+    assert.equal((await getChat(id))!.messages.find((m) => m.id === line.id)!.reaction, '🎉');
+    await (await memory()).db.query(`delete from lessons`);
+  });
+});

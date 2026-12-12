@@ -1,0 +1,774 @@
+<script lang="ts">
+  import { tick } from 'svelte';
+  import type { DetectedAgent } from '@uuli/contract';
+  import { api } from '#lib/api.ts';
+  import UuliDraw from '#lib/brand/UuliDraw.svelte';
+  import { platform } from '#lib/platform.svelte.ts';
+  import Button from '#lib/ui/Button.svelte';
+  import Icon from '#lib/ui/Icon.svelte';
+  import { ms } from '#lib/ui/motion.ts';
+  import { profileOrbit, wireColor } from './profile-orbit.ts';
+  import { loginKey, NO_AI, offeredAgents } from './agent-pick.ts';
+
+  let {
+    picking = true,
+    working = false,
+    initialKey,
+    findProfiles = api.detectedAgents,
+    addConnection = api.connect,
+    notice,
+    oncontinue
+  }: {
+    picking?: boolean;
+    working?: boolean;
+    initialKey?: string;
+    findProfiles?: typeof api.detectedAgents;
+    addConnection?: typeof api.connect;
+    notice?: string;
+    oncontinue: (key: string) => void;
+  } = $props();
+
+  let profiles = $state<{ agent: DetectedAgent; dir: string; key: string }[]>([]);
+  let connections = $state<Record<string, boolean>>({});
+  let primaryKey = $state(NO_AI);
+  let busy = $state('');
+  let zap = $state('');
+  let loading = $state(true);
+  let loadFailed = $state(false);
+  let message = $state('');
+  let width = $state(800);
+  const id = $props.id();
+  const pageSize = 6;
+  let page = $state(0);
+  let search = $state('');
+  let mark: HTMLDivElement;
+  let enteredSetup = $state(false);
+  const query = $derived(search.trim().toLowerCase());
+  const matches = $derived(
+    profiles.filter((p) => (p.agent.label + ' ' + p.dir).toLowerCase().includes(query))
+  );
+  const pageStart = $derived(page * pageSize);
+  const visible = $derived(matches.slice(pageStart, pageStart + pageSize));
+  const orbit = $derived(profileOrbit(visible.length, width, Math.min(pageSize, matches.length)));
+  let phase = $state<'leaving' | 'arriving' | null>(null);
+  let direction = $state(1);
+  let deck = $state<HTMLDivElement>();
+  async function turnPage(step: number) {
+    const next = page + step;
+    if (phase || busy || next < 0 || next * pageSize >= matches.length) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      page = next;
+      return;
+    }
+    direction = step;
+    for (const part of ['leaving', 'arriving'] as const) {
+      if (part === 'arriving') page = next;
+      phase = part;
+      await tick();
+      await deck?.getAnimations()[0]?.finished.catch(() => {});
+    }
+    phase = null;
+  }
+  const colors = $derived(new Map(profiles.map((p, i) => [p.key, wireColor(i, profiles.length)])));
+  const connectedCount = $derived(profiles.filter((p) => connections[p.key]).length);
+  const chosen = $derived(profiles.find((p) => p.key === primaryKey && connections[p.key]));
+  const pause = (duration: number) => new Promise<void>((done) => setTimeout(done, duration));
+
+  async function discover() {
+    loading = true;
+    loadFailed = false;
+    try {
+      const found = offeredAgents(await findProfiles());
+      const detected = found.flatMap((agent) =>
+        agent.profiles.map(({ dir, connected, primary, transcriptBytes = 0 }, order) => {
+          const key = loginKey(agent.cli, dir);
+          connections[key] = connected;
+          return { agent, dir, key, order, transcriptBytes, primary: connected && primary };
+        })
+      );
+      profiles = detected.sort(
+        (a, b) => b.transcriptBytes - a.transcriptBytes || a.order - b.order
+      );
+      primaryKey = initialKey ?? detected.find((p) => p.primary)?.key ?? NO_AI;
+      page = Math.max(0, Math.floor(profiles.findIndex((p) => p.key === initialKey) / pageSize));
+    } catch {
+      loadFailed = true;
+    } finally {
+      loading = false;
+    }
+  }
+
+  $effect(() => {
+    if (picking) void discover();
+    else enteredSetup = true;
+  });
+
+  // Measure the same mark on either side of the layout change, including an interrupted glide.
+  $effect.pre(() => {
+    const expanded = picking;
+    if (!mark || !ms(560)) return;
+    const before = mark.getBoundingClientRect();
+    void tick().then(() => {
+      if (!mark?.isConnected || expanded !== picking) return;
+      for (const flight of mark.getAnimations()) flight.cancel();
+      const after = mark.getBoundingClientRect();
+      if (!after.width || !before.width) return;
+      const dx = before.x + before.width / 2 - after.x - after.width / 2;
+      const dy = before.y + before.height / 2 - after.y - after.height / 2;
+      mark.animate(
+        [
+          { transform: `translate(${dx}px, ${dy}px) scale(${before.width / after.width})` },
+          { transform: 'none' }
+        ],
+        { duration: 560, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+      );
+    });
+  });
+
+  async function connect(agent: DetectedAgent, dir: string) {
+    if (busy || phase) return;
+    const key = loginKey(agent.cli, dir);
+    message = '';
+    if (connections[key]) {
+      primaryKey = key;
+      return;
+    }
+    busy = key;
+    try {
+      const [result] = await Promise.all([
+        addConnection({ cli: agent.cli, profileDir: dir }),
+        pause(ms(520))
+      ]);
+      if (!result.ok) {
+        message = result.message || `Could not connect to ${agent.label}. Try again.`;
+        return;
+      }
+      zap = key;
+      connections[key] = true;
+      primaryKey = key;
+      message = result.message;
+      await pause(ms(500));
+    } catch {
+      message = `Could not connect to ${agent.label}. Try again.`;
+    } finally {
+      zap = '';
+      busy = '';
+    }
+  }
+</script>
+
+<section
+  class="welcome"
+  class:docked={!picking}
+  aria-labelledby={picking ? 'connect-title' : undefined}
+>
+  {#if picking}
+    <header class="rise-in text-center" bind:clientWidth={width}>
+      <h1 id="connect-title">Connect your AI</h1>
+      <p class="text-reading text-content-secondary mx-auto mt-3 max-w-[31rem]">
+        Choose a profile on your {platform.words.computer} to connect it to Uuli. You can connect several
+        and choose one as Uuli’s primary AI.
+      </p>
+    </header>
+
+    {#if profiles.length > pageSize}
+      <nav class="profile-nav" aria-label="Find an AI profile">
+        <label class="find">
+          <Icon name="search" size={15} />
+          <input
+            type="search"
+            aria-label="Find a profile"
+            placeholder="Find a profile or folder"
+            value={search}
+            disabled={!!busy || !!phase}
+            oninput={(e) => {
+              search = e.currentTarget.value;
+              page = 0;
+            }}
+          />
+        </label>
+        <span class="range" role="status">
+          {matches.length
+            ? `${pageStart + 1}–${pageStart + visible.length} of ${matches.length}`
+            : '0 matches'} · {connectedCount} connected
+        </span>
+        <div class="flex gap-1">
+          <Button
+            size="sm"
+            variant="secondary"
+            aria-label="Previous profiles"
+            disabled={!!busy || !!phase || page === 0}
+            onclick={() => turnPage(-1)}
+          >
+            <Icon name="chevron-right" size={14} class="rotate-180" />
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            aria-label="Next profiles"
+            disabled={!!busy || !!phase || pageStart + pageSize >= matches.length}
+            onclick={() => turnPage(1)}
+          >
+            <Icon name="chevron-right" size={14} />
+          </Button>
+        </div>
+      </nav>
+    {/if}
+  {/if}
+
+  <div
+    class="sky"
+    class:leaving={phase === 'leaving'}
+    class:arriving={phase === 'arriving'}
+    style:--turn="{direction * 55}deg"
+    style:block-size={picking ? orbit.height + 'px' : undefined}
+  >
+    {#if picking}
+      <svg class="traces" viewBox="0 0 {width} {orbit.height}" aria-hidden="true">
+        {#each Array(44) as _, i (i)}
+          <circle
+            cx="{(i * 61.8034) % 100}%"
+            cy="{(i * i * 7.13 + 17) % 100}%"
+            r={i % 5 === 0 ? 1.3 : 0.8}
+            class="star"
+          />
+        {/each}
+        {#each visible as { key }, i (key)}
+          {@const node = orbit.nodes[i]}
+          <linearGradient
+            id="{id}-wire-{i}"
+            gradientUnits="userSpaceOnUse"
+            x1={node.sx}
+            y1={node.sy}
+            x2={node.x}
+            y2={node.y}
+          >
+            <stop stop-color={node.originColor} />
+            <stop offset=".72" stop-color={colors.get(key)} />
+          </linearGradient>
+          {#if connections[key] || zap === key}
+            <g
+              class="current"
+              class:igniting={zap === key}
+              fill="url(#{id}-wire-{i})"
+              style:--wire-color={colors.get(key)}
+            >
+              {#each node.dots as dot, j (j)}
+                <circle
+                  cx={dot.x}
+                  cy={dot.y}
+                  r={dot.r}
+                  style:--arrival="{(j / node.dots.length) * 250}ms"
+                  style:--pulse="{(j / node.dots.length) * 1.1 - 2.4}s"
+                />
+              {/each}
+            </g>
+          {:else}
+            <line x1={node.sx} y1={node.sy} x2={node.x} y2={node.y} class="guide" />
+          {/if}
+        {/each}
+      </svg>
+    {/if}
+
+    <div
+      class="mark"
+      bind:this={mark}
+      style:inline-size={picking ? orbit.mark + 'px' : undefined}
+      class:charging={!!busy && !zap}
+      class:firing={!!zap}
+    >
+      <UuliDraw playing={!enteredSetup || working} loop={working} class="main-mark" />
+      {#if busy}<UuliDraw playing={false} label="" class="charge-light" />{/if}
+    </div>
+
+    {#if picking}
+      <div class="deck" bind:this={deck}>
+        {#each visible as { agent, dir, key }, i (key)}
+          {@const node = orbit.nodes[i]}
+          {@const linked = connections[key]}
+          {@const selected = linked && primaryKey === key}
+          <button
+            type="button"
+            class="station"
+            class:linked
+            class:selected
+            class:claude={agent.cli === 'claude'}
+            style:inset-inline-start="{node.x}px"
+            style:inset-block-start="{node.y}px"
+            style:inline-size="{orbit.card}px"
+            disabled={!!busy || !!phase}
+            aria-busy={busy === key}
+            title={dir}
+            aria-label="{linked
+              ? selected
+                ? 'Uuli’s primary AI'
+                : 'Set as Uuli’s primary AI'
+              : 'Connect'}: {agent.label}, {dir}"
+            onclick={() => connect(agent, dir)}
+          >
+            {#if selected}
+              <span class="primary-tag">
+                <Icon name="sparkle" size={15} stroke={2.5} />Uuli’s primary AI
+              </span>
+            {/if}
+            <span class="identity">
+              <span class="emblem" aria-hidden="true">
+                <span class="glyph" style:--symbol={'url(/' + agent.cli + '-mark.svg)'}></span>
+              </span>
+              <span class="name">{agent.label}</span>
+            </span>
+            <span class="folder">{dir}</span>
+            <span class="card-state">
+              <Icon name={linked ? 'check' : 'plus'} size={13} stroke={2.25} />
+              {#if linked && !selected}
+                <span class="connected-label">Connected</span><span class="primary-action">
+                  Make primary
+                </span>
+              {:else}
+                {busy === key && !linked ? 'Connecting…' : linked ? 'Connected' : 'Connect'}
+              {/if}
+            </span>
+          </button>
+        {/each}
+      </div>
+    {/if}
+  </div>
+
+  {#if picking}
+    <footer class="flex flex-col items-center gap-3 text-center">
+      <div class="text-small text-content-secondary max-w-[35rem]" role="status">
+        {#if loading}
+          Looking for AI profiles on this {platform.words.computer}…
+        {:else if loadFailed}
+          Uuli couldn’t check for AI profiles. <button class="underline" onclick={discover}>
+            Try again
+          </button>
+        {:else if !profiles.length}
+          No Claude Code or Codex profiles found. You can connect one later in Settings.
+        {:else if message}
+          {message}
+        {/if}
+      </div>
+      {#if notice}<p class="text-small text-content-secondary">{notice}</p>{/if}
+      {#if chosen}
+        {#if !visible.some((p) => p.key === chosen.key)}
+          <p class="text-caption text-content-secondary">Uuli’s primary AI · {chosen.dir}</p>
+        {/if}
+        <Button size="lg" disabled={!!busy || !!phase} onclick={() => oncontinue(primaryKey)}>
+          Continue with {chosen.agent.label}<Icon name="arrow-right" size={16} />
+        </Button>
+      {/if}
+      <Button
+        size={chosen ? 'sm' : 'lg'}
+        variant={chosen || profiles.length ? 'quiet' : 'primary'}
+        disabled={!!busy || !!phase}
+        onclick={() => oncontinue(NO_AI)}
+      >
+        Continue without AI
+      </Button>
+    </footer>
+  {/if}
+</section>
+
+<style>
+  .welcome {
+    inline-size: min(100%, 58rem);
+    margin-inline: auto;
+    padding-block: 1.5rem;
+  }
+  header h1 {
+    font-size: clamp(var(--text-display), 4.5vw, 3.6rem);
+    line-height: 1.04;
+    font-weight: 740;
+    letter-spacing: -0.05em;
+  }
+  .profile-nav {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    margin-inline: auto;
+    inline-size: fit-content;
+    max-inline-size: 100%;
+    justify-content: center;
+    margin-block-start: 0.85rem;
+  }
+  .welcome:has(.profile-nav) {
+    padding-block: 0.5rem;
+  }
+  .find {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    color: var(--color-content-secondary);
+    border: 1px solid var(--color-border-control);
+    border-radius: var(--radius-8);
+    padding: 0.35rem 0.55rem;
+  }
+  .find input {
+    font-size: var(--text-small);
+    inline-size: 11rem;
+  }
+  .range {
+    font-size: var(--text-caption);
+    color: var(--color-content-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+  .sky {
+    position: relative;
+    isolation: isolate;
+    margin-block: 1.4rem 0.5rem;
+    background:
+      radial-gradient(
+        ellipse at 44% 50%,
+        color-mix(in srgb, var(--color-band-2) 6%, transparent),
+        transparent 50%
+      ),
+      radial-gradient(
+        ellipse at 59% 50%,
+        color-mix(in srgb, var(--color-band-4) 5%, transparent),
+        transparent 52%
+      );
+  }
+  .deck {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .deck .station {
+    pointer-events: auto;
+  }
+  .sky:where(.leaving, .arriving) {
+    overflow: clip;
+  }
+  .leaving .deck {
+    animation: orbit-out 270ms cubic-bezier(0.45, 0, 0.9, 0.55) both;
+  }
+  .arriving .deck {
+    animation: orbit-in 360ms var(--ease-out-soft) both;
+  }
+  .leaving .station {
+    animation: counter-out 270ms cubic-bezier(0.45, 0, 0.9, 0.55) both;
+  }
+  .arriving .station {
+    animation: counter-in 360ms var(--ease-out-soft) both;
+  }
+  .leaving :is(.guide, .current) {
+    animation: unwire 85ms ease-out both;
+  }
+  .arriving :is(.guide, .current) {
+    animation: unwire 120ms 190ms ease-in reverse both;
+  }
+  @keyframes orbit-out {
+    to {
+      transform: rotate(var(--turn)) scale(0.66);
+      opacity: 0;
+    }
+  }
+  @keyframes orbit-in {
+    from {
+      transform: rotate(calc(-1 * var(--turn))) scale(0.66);
+      opacity: 0;
+    }
+  }
+  @keyframes counter-out {
+    to {
+      rotate: calc(-1 * var(--turn));
+    }
+  }
+  @keyframes counter-in {
+    from {
+      rotate: var(--turn);
+    }
+  }
+  @keyframes unwire {
+    to {
+      opacity: 0;
+    }
+  }
+  .traces {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+    overflow: visible;
+    pointer-events: none;
+  }
+  .star {
+    fill: var(--color-content-secondary);
+    opacity: 0.48;
+  }
+  .guide {
+    stroke: var(--color-border-control);
+    stroke-dasharray: 1 5;
+    stroke-linecap: round;
+  }
+  .current {
+    filter: drop-shadow(0 0 3px var(--wire-color));
+  }
+  .current circle {
+    animation: glow-dot 2.4s ease-in-out var(--pulse) infinite;
+  }
+  .current.igniting circle {
+    animation: light-dot 170ms ease-out var(--arrival) both;
+  }
+  .mark,
+  .station {
+    position: absolute;
+    translate: -50% -50%;
+  }
+  .mark {
+    inset-inline-start: 50%;
+    inset-block-start: 50%;
+    pointer-events: none;
+  }
+  .welcome.docked {
+    position: relative;
+    z-index: 1;
+    pointer-events: none;
+    padding: 0;
+    flex-shrink: 0;
+  }
+  .docked .sky {
+    margin: 0;
+    background: none;
+  }
+  .docked .mark {
+    position: relative;
+    inset: auto;
+    translate: none;
+    inline-size: clamp(4rem, 10vh, 6rem);
+    margin-inline: auto;
+  }
+  .mark :global(svg) {
+    inline-size: 100%;
+  }
+  .mark :global(.charge-light) {
+    position: absolute;
+    inset: 0;
+    filter: brightness(1.9) saturate(0.65);
+    mask: linear-gradient(
+        105deg,
+        transparent 27%,
+        var(--color-content-primary) 49%,
+        transparent 70%
+      )
+      100% 0 / 300% 100%;
+  }
+  .charging :global(.main-mark) {
+    animation: gather 0.54s ease-in both;
+  }
+  .charging :global(.charge-light) {
+    animation: sweep 0.76s ease-in-out infinite;
+  }
+  .firing :global(.main-mark) {
+    animation: release 0.5s ease-out both;
+  }
+  .firing :global(.charge-light) {
+    opacity: 0;
+  }
+  .station {
+    --provider: var(--color-provider-codex);
+    display: grid;
+    align-content: center;
+    gap: 0.5rem;
+    min-block-size: 7.35rem;
+    padding: 0.85rem 1rem;
+    text-align: start;
+    border-radius: var(--radius-16);
+    border: 1px solid var(--color-border-control);
+    background: linear-gradient(
+      135deg,
+      var(--color-surface-card-hover),
+      var(--color-surface-sunken)
+    );
+    color: var(--color-content-primary);
+    box-shadow: var(--shadow-2);
+    cursor: pointer;
+    transition:
+      border-color var(--motion-base),
+      background var(--motion-base),
+      scale var(--motion-fast);
+  }
+  .station.claude {
+    --provider: var(--color-provider-claude);
+  }
+  .station:enabled:hover,
+  .station:focus-visible {
+    border-color: var(--provider);
+    scale: 1.025;
+  }
+  .station:enabled:active {
+    scale: 0.98;
+  }
+  .station.linked {
+    border-color: color-mix(in srgb, var(--provider) 54%, var(--color-surface-card));
+    background: linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--provider) 13%, var(--color-surface-card)),
+      var(--color-surface-sunken)
+    );
+  }
+  .station.selected {
+    border-color: var(--provider);
+  }
+  .identity,
+  .card-state {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+  }
+  .name {
+    font-size: var(--text-heading);
+    font-weight: 650;
+  }
+  .emblem {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    inline-size: 2.2rem;
+    aspect-ratio: 1;
+    border-radius: var(--radius-10);
+    background: var(--color-surface-inset);
+    color: var(--color-content-secondary);
+    transition:
+      color var(--motion-base),
+      background var(--motion-base);
+  }
+  .glyph {
+    inline-size: 66%;
+    aspect-ratio: 1;
+    background: currentColor;
+    mask: var(--symbol) center / contain no-repeat;
+  }
+  .linked .emblem {
+    background: var(--provider);
+    color: var(--color-content-inverted);
+  }
+  .linked.claude .emblem {
+    background: color-mix(in srgb, var(--provider) 15%, var(--color-surface-window));
+    color: var(--provider);
+  }
+  .folder {
+    display: -webkit-box;
+    line-clamp: 2;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    color: var(--color-content-secondary);
+    font: var(--text-caption)/1.35 var(--font-mono);
+  }
+  .card-state {
+    gap: 0.25rem;
+    color: var(--color-content-secondary);
+    font-size: var(--text-caption);
+    font-weight: 550;
+  }
+  .linked .card-state {
+    color: var(--provider);
+  }
+  .primary-tag {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0.8rem;
+    translate: 0 -50%;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.22rem 0.65rem;
+    border-radius: var(--radius-16);
+    background: linear-gradient(
+      105deg,
+      var(--color-band-1),
+      var(--color-band-2) 42%,
+      var(--color-band-3) 77%,
+      var(--color-band-4)
+    );
+    box-shadow:
+      0 0 0 2px var(--color-surface-window),
+      0 2px 12px color-mix(in srgb, var(--color-band-3) 37%, transparent);
+    color: var(--color-content-inverted);
+    font: 760 var(--text-caption)/1.3 var(--font-sans);
+    white-space: nowrap;
+  }
+  .primary-action,
+  .station:is(:hover, :focus) .connected-label {
+    display: none;
+  }
+  .station:is(:hover, :focus) .primary-action {
+    display: inline;
+  }
+  @media (hover: none) {
+    .connected-label {
+      display: none;
+    }
+    .primary-action {
+      display: inline;
+    }
+  }
+  @keyframes glow-dot {
+    0%,
+    42%,
+    100% {
+      opacity: 0.72;
+    }
+    65% {
+      opacity: 1;
+    }
+  }
+  @keyframes light-dot {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes gather {
+    from {
+      filter: brightness(1);
+    }
+    to {
+      filter: brightness(1.5) drop-shadow(0 0 8px var(--color-band-2))
+        drop-shadow(0 0 18px var(--color-band-3));
+    }
+  }
+  @keyframes sweep {
+    from {
+      mask-position: 100% 0;
+    }
+    to {
+      mask-position: 0% 0;
+    }
+  }
+  @keyframes release {
+    from {
+      filter: brightness(1.6) drop-shadow(0 0 12px var(--color-band-1));
+    }
+    to {
+      filter: brightness(1);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mark :global(.charge-light) {
+      display: none;
+    }
+    .sky .deck,
+    .sky .station,
+    .sky :is(.guide, .current),
+    .current.igniting circle,
+    .current circle,
+    .mark :global(.main-mark) {
+      animation: none;
+    }
+    .station {
+      transition: none;
+    }
+    .station:enabled:hover,
+    .station:enabled:active,
+    .station:focus-visible {
+      scale: 1;
+    }
+  }
+</style>

@@ -1,0 +1,6 @@
+# The staged server and the Node binary come from scripts/stage.ts.
+stage/
+src-tauri/binaries/
+# Cargo and tauri-build output.
+src-tauri/target/
+src-tauri/gen/

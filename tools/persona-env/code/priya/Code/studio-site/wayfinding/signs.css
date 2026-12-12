@@ -1,0 +1,60 @@
+/* Market stall signs.
+   Sizes are set for reading distance, not for the screen: see sizes.md.
+   One sign per sheet. The type scale is the same on every size. */
+
+:root {
+  --sign-ink: #1f1a17;
+  --sign-paper: #f6f0e4;
+  --sign-accent: #b5542d;
+  --sign-face: "Cooper Hewitt", "Helvetica Neue", Arial, sans-serif;
+
+  /* Letter height for each reading distance: about 1 inch per 10 feet. */
+  --read-3ft: 0.5in;
+  --read-10ft: 1in;
+  --read-20ft: 2in;
+}
+
+.sign {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 0.5in;
+  background: var(--sign-paper);
+  color: var(--sign-ink);
+  font-family: var(--sign-face);
+  line-height: 1.1;
+}
+
+/* The banner over the stall: read from across the car park. */
+.sign--banner {
+  inline-size: 36in;
+  block-size: 12in;
+  font-size: var(--read-20ft);
+}
+
+/* The A-frame board at the front of the queue. */
+.sign--board {
+  inline-size: 18in;
+  block-size: 24in;
+  font-size: var(--read-10ft);
+}
+
+/* The small cards on the table, one per loaf. */
+.sign--card {
+  inline-size: 5in;
+  block-size: 3.5in;
+  font-size: var(--read-3ft);
+}
+
+/* Parts of a sign for templates.html, in plain CSS: no framework, no build step. */
+.sign__name { font-weight: 700; letter-spacing: -0.01em; }
+.sign__price { font-size: 1.6em; font-weight: 800; color: var(--sign-accent); }
+.sign__note { font-size: 0.45em; opacity: 0.8; }
+.sign__row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.sign__rule { border-block-end: 0.06in solid var(--sign-accent); margin-block: 0.15in; }
+.sign--sold-out .sign__price { text-decoration: line-through; opacity: 0.5; }

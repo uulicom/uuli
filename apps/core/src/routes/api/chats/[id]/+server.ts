@@ -1,0 +1,165 @@
+import { DRAFT_CHARS } from '#lib/draft-cards.ts';
+import { error, json } from '@sveltejs/kit';
+import {
+  deleteChat,
+  editChatDraft,
+  getChat,
+  restoreReaction,
+  say,
+  sendNow,
+  takeBackReaction,
+  tryAgain,
+  answerReadAsk,
+  askAgain,
+  waiting,
+  type Said
+} from '#lib/server/chats.ts';
+import { codeFor, setsOf, setView, type ChangeSet } from '#lib/server/live/changes.ts';
+import { moveToo } from '#lib/server/live/list.ts';
+import { pressPage } from '#lib/server/live/pages.ts';
+import { unnote } from '#lib/server/noted.ts';
+import { markPrivate } from '#lib/server/chat-privacy.ts';
+
+/**
+ * Each answer with what its own turn changed on the Mac (`sets`, as the page shows a set), so the
+ * page draws an answer's change cards from the read that gives the answer, never from a second
+ * read. A set with changes waiting carries the one-time Apply code, as the work read gives it.
+ * docs/decisions/2026-12-07_uuli-writes-on-the-mac.md
+ */
+function withSets<M extends { id: string; role: string }>(chat: string, messages: M[]) {
+  const by = new Map<string, ChangeSet[]>();
+  for (const s of setsOf(chat)) if (s.message) by.set(s.message, [...(by.get(s.message) ?? []), s]);
+  return messages.map((m) => {
+    const sets = m.role === 'uuli' ? (by.get(m.id) ?? []) : [];
+    if (!sets.length) return m;
+    return {
+      ...m,
+      sets: sets.map((s) => ({
+        ...setView(s),
+        ...(s.items.some((i) => i.state === 'waiting') ? { code: codeFor(s) } : {})
+      }))
+    };
+  });
+}
+
+/** The open conversation shows each answer with its own change sets. */
+const withAnswerSets = (chat: string, said: Said): Said => ({
+  ...said,
+  reply: withSets(chat, [said.reply])[0]
+});
+
+export async function GET({ params }) {
+  const found = await getChat(params.id);
+  if (!found) error(404);
+  return json({
+    ...found,
+    messages: withSets(params.id, found.messages),
+    ...waiting(params.id)
+  });
+}
+
+/**
+ * { text, now? }: the answer comes back when the user's AI has written it, as `reply` with the
+ * change sets of its turn, and `learned`, the lines its turn kept about the user (empty when it kept none, and on every line of
+ * a turn but its last). While Uuli is answering, the line waits its turn, or with `now` joins the
+ * answer being written. A turn Uuli could not answer comes back the same way, as a `reply` with
+ * `failed` set; 404 means the chat is gone, and 500 that the turn could not be kept at all.
+ * { sendNow: true }: what waits joins the answer being written.
+ * { takeBack: line }: Uuli's reaction comes off that line, and Uuli learns from it.
+ * { restore: { line, emoji } }: Undo of a take-back.
+ * { unnote: { line, id } }: Undo of what Uuli noted from that line.
+ * { moveToo: { line, id } }: Move on a "Move this too?" card under that line: the item moves with
+ * its event, with its own card and Undo (`moveToo`); or Read it on a page card, which reads the page
+ * now (`pressPage`). `{ ok, text }` or `{ ok: false, why }`.
+ * { again: answer }: Try again on the chat's last answer, which went wrong: its lines are
+ * answered again, and what that try already kept is never kept twice. 409 while the chat is
+ * answering; 404 when there is no such failed answer.
+ * { readFolder: { answer, path, yes } }: the user's answer to "Let Uuli read <folder>?" under that
+ * answer. Yes adds the folder; when the answer is the chat's last line it is then asked again and
+ * the new answer comes back as `reply`. `{ ok, again }`, or `{ ok: false, message }` when Uuli
+ * cannot add it; 404 when the answer offers no such folder.
+ * docs/decisions/2026-12-10_a-chat-offers-the-folder-it-could-not-read.md
+ * { titlePrivate: boolean | null }: from the chat's menu, true shows it as "Private chat, <day>" in
+ * every list, false shows its title even when a rule names it, null lets the rules decide again
+ * (`chat-privacy.ts`).
+ */
+export async function POST({ params, request }) {
+  const body = (await request.json()) as {
+    text?: string;
+    now?: boolean;
+    sendNow?: boolean;
+    editDraft?: { line: string; n: number; previous: string; text: string };
+    takeBack?: string;
+    restore?: { line?: string; emoji?: string };
+    unnote?: { line?: string; id?: string };
+    moveToo?: { line?: string; id?: string };
+    again?: string;
+    readFolder?: { answer?: unknown; path?: unknown; yes?: unknown };
+    titlePrivate?: unknown;
+  };
+  if (body.readFolder) {
+    const { answer, path, yes } = body.readFolder;
+    if (typeof answer !== 'string' || typeof path !== 'string' || typeof yes !== 'boolean')
+      error(400, 'answer, path and yes expected');
+    const done = await answerReadAsk(params.id, answer, path, yes);
+    if (!done) error(404);
+    if (!done.ok || !done.again) return json(done);
+    const said = await askAgain(params.id, answer);
+    // Busy or moved on: the folder is added, and the next question reads it.
+    if (!said || said === 'busy') return json({ ok: true, again: false });
+    return json({ ok: true, again: true, ...withAnswerSets(params.id, said) });
+  }
+  if (typeof body.titlePrivate === 'boolean' || body.titlePrivate === null) {
+    if (!(await markPrivate(params.id, body.titlePrivate))) error(404);
+    return json({ ok: true });
+  }
+  if (body.editDraft) {
+    const { line, n, previous, text } = body.editDraft;
+    if (
+      typeof line !== 'string' ||
+      !Number.isSafeInteger(n) ||
+      n < 1 ||
+      typeof previous !== 'string' ||
+      typeof text !== 'string' ||
+      !text.trim() ||
+      text.length > DRAFT_CHARS
+    )
+      error(400);
+    if (!(await editChatDraft(params.id, line, n, previous, text))) error(409);
+    return json({ ok: true });
+  }
+  if (body.sendNow) return json({ ok: sendNow(params.id) });
+  if (typeof body.takeBack === 'string')
+    return json(await takeBackReaction(params.id, body.takeBack));
+  if (body.restore) {
+    const { line, emoji } = body.restore;
+    if (typeof line !== 'string' || typeof emoji !== 'string')
+      error(400, 'line and emoji expected');
+    return json({ ok: await restoreReaction(params.id, line, emoji) });
+  }
+  if (body.unnote) {
+    const { line, id } = body.unnote;
+    if (typeof line !== 'string' || typeof id !== 'string') error(400, 'line and id expected');
+    return json({ ok: await unnote(params.id, line, id) });
+  }
+  if (body.moveToo) {
+    const { line, id } = body.moveToo;
+    if (typeof line !== 'string' || typeof id !== 'string') error(400, 'line and id expected');
+    return json((await pressPage(params.id, line, id)) ?? (await moveToo(params.id, line, id)));
+  }
+  if (typeof body.again === 'string') {
+    const said = await tryAgain(params.id, body.again);
+    if (said === 'busy') error(409, 'Uuli is answering this chat');
+    if (!said) error(404);
+    return json(withAnswerSets(params.id, said));
+  }
+  if (!body.text?.trim()) error(400);
+  const said = await say(params.id, body.text.trim(), { now: body.now === true });
+  if (!said) error((await getChat(params.id)) ? 500 : 404);
+  return json(withAnswerSets(params.id, said));
+}
+
+export async function DELETE({ params }) {
+  await deleteChat(params.id);
+  return json({ ok: true });
+}

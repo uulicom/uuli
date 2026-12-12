@@ -1,0 +1,159 @@
+// A work session: the user's yes, given in a chat, for Uuli to work in one repo for that chat for
+// up to 8 hours. Changes then apply as they are made, each with Undo, and the AI may run the repo's
+// named checks and shell commands in the box. The yes adds the folder for writing for that chat
+// only. A commit needs the user's click, or a `commit` call whose `because` the consent gate finds
+// in what they typed that turn; nothing here reads what their words mean.
+// docs/decisions/2026-12-07_uuli-writes-on-the-mac.md
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { AccessChoice } from '@uuli/contract';
+import { readHome } from '../homes.ts';
+import { findChecks } from './checks.ts';
+import { changesDir, newId } from './journal.ts';
+import { shown } from './scope.ts';
+import { addable, ADD_REFUSED } from './write-scope.ts';
+
+/** How long a work session lasts. */
+export const SESSION_MS = 8 * 60 * 60_000;
+
+export interface Session {
+  id: string;
+  chat: string;
+  /** The repo, as a real path, and as the user would write it. */
+  folder: string;
+  shown: string;
+  started: string;
+  ends: string;
+  stopped?: string;
+  /** The checks as they read when the user said yes: a check whose command changed needs a new one. */
+  checks: { name: string; command: string; pin: string }[];
+  /** A standing yes for commits in this session, as a click set it; null until then, or after they took it back. */
+  commitsFine: string | null;
+  /**
+   * When the user allowed package downloads in this session (the "Allow downloads" click); null or
+   * absent until then.
+   * docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md
+   */
+  fetchesFine?: string | null;
+}
+
+const file = () => join(changesDir(), 'sessions.json');
+
+function all(): Session[] {
+  try {
+    return JSON.parse(readFileSync(file(), 'utf8')) as Session[];
+  } catch {
+    return [];
+  }
+}
+
+function save(list: Session[]): void {
+  mkdirSync(changesDir(), { recursive: true, mode: 0o700 });
+  // Ended sessions older than a day are dropped; the journal keeps what they changed.
+  const day = Date.now() - 86_400_000;
+  writeFileSync(file(), JSON.stringify(list.filter((s) => Date.parse(s.ends) > day)), {
+    mode: 0o600
+  });
+}
+
+const live = (s: Session, now: number) => !s.stopped && Date.parse(s.ends) > now;
+
+/** The chat's work session now, or null. */
+export function sessionOf(chat: string, now = Date.now()): Session | null {
+  return all().find((s) => s.chat === chat && live(s, now)) ?? null;
+}
+
+/**
+ * Starts a work session in `folder` for `chat`, on the user's click. Only a repo a read reaches,
+ * never the home folder, Library, a dot-folder or Uuli's data. A chat has one session at a time:
+ * a new one ends the old.
+ */
+export function startSession(
+  chat: string,
+  folder: string,
+  access: Pick<AccessChoice, 'folders'> | null,
+  now = Date.now()
+): { ok: true; session: Session } | { ok: false; message: string } {
+  const a = addable(folder, access);
+  if (!a.ok) return { ok: false, message: ADD_REFUSED[a.why] };
+  if (a.kind !== 'code')
+    return {
+      ok: false,
+      message:
+        'A work session is for a code folder (one with git). In an everyday folder each change waits for your Apply.'
+    };
+  const list = all().map((s) =>
+    s.chat === chat && live(s, now) ? { ...s, stopped: new Date(now).toISOString() } : s
+  );
+  const session: Session = {
+    id: newId('w'),
+    chat,
+    folder: a.path,
+    shown: shown(a.path, readHome()),
+    started: new Date(now).toISOString(),
+    ends: new Date(now + SESSION_MS).toISOString(),
+    checks: findChecks(a.path).map((c) => ({ name: c.name, command: c.command, pin: c.pin })),
+    commitsFine: null,
+    fetchesFine: null
+  };
+  save([...list, session]);
+  return { ok: true, session };
+}
+
+/** Ends the chat's session now. */
+export function stopSession(chat: string, now = Date.now()): boolean {
+  let stopped = false;
+  save(
+    all().map((s) => {
+      if (s.chat !== chat || !live(s, now)) return s;
+      stopped = true;
+      return { ...s, stopped: new Date(now).toISOString() };
+    })
+  );
+  return stopped;
+}
+
+/** Keeps or takes back the standing yes for commits in the chat's session. */
+export function setCommitsFine(chat: string, fine: boolean, now = Date.now()): Session | null {
+  let out: Session | null = null;
+  save(
+    all().map((s) => {
+      if (s.chat !== chat || !live(s, now)) return s;
+      out = { ...s, commitsFine: fine ? new Date(now).toISOString() : null };
+      return out;
+    })
+  );
+  return out;
+}
+
+/** Keeps or takes back the user's yes for package downloads in the chat's session. */
+export function setFetchesFine(chat: string, fine: boolean, now = Date.now()): Session | null {
+  let out: Session | null = null;
+  save(
+    all().map((s) => {
+      if (s.chat !== chat || !live(s, now)) return s;
+      out = { ...s, fetchesFine: fine ? new Date(now).toISOString() : null };
+      return out;
+    })
+  );
+  return out;
+}
+
+/** Whether the session's folder still exists, for a card that would otherwise point nowhere. */
+export const sessionFolderThere = (s: Session): boolean => existsSync(s.folder);
+
+/** Repos a chat's AI tried to change this run, offered on a card for a work session. */
+const offers = new Map<string, Set<string>>();
+
+/** Offers the user a work session in `folder` for `chat`; the card shows it, the click decides. */
+export function offer(chat: string, folder: string): void {
+  const s = offers.get(chat) ?? new Set<string>();
+  s.add(folder);
+  offers.set(chat, s);
+}
+
+/** The repos offered in a chat, as real paths. */
+export const offersOf = (chat: string): string[] => [...(offers.get(chat) ?? [])];
+
+/** Drops the chat's offers: a session started, or the user said not now. */
+export const clearOffers = (chat: string): void => void offers.delete(chat);

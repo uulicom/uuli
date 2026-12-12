@@ -1,0 +1,3 @@
+# Defender only looks; the user changes settings
+
+Decision (2026-11-19, @joshxpierce): Uuli checks the Mac's security read-only (FileVault, firewall, Gatekeeper, SIP, screen lock, automatic login, updates, Time Machine, network services, SSH keys, plain-text credential files, shell history, startup items, unsigned apps, broad browser extensions) and spots scam-shaped messages. It never changes a setting: each finding explains why it matters, gives the steps, and opens the right System Settings pane on a click. Secrets are counted and their files named; no value is ever read out, stored or sent.

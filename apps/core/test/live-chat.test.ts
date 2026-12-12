@@ -1,0 +1,502 @@
+// A chat that reads the Mac during its turn, end to end with a stand-in AI that calls Uuli's own
+// endpoint the way Claude does: the tool's line is numbered after the prompt's, cited, taken off
+// the answer, shown as a source, and never called "not found" by the check. Every name and file
+// is made up. docs/decisions/2026-12-07_a-chat-reads-the-mac-live.md
+import assert from 'node:assert/strict';
+import type { AccessChoice } from '@uuli/contract';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { after, before, beforeEach, test } from 'node:test';
+import { useThrowawayHome } from './home.ts';
+import { ownAxes } from './fake-embed.ts';
+
+const dir = useThrowawayHome('live-chat', { scan: true, closeMemory: true });
+const home = join(dir, 'home');
+
+const { memory } = await import('@uuli/memory');
+const { answerQuestion } = await import('../src/lib/server/ask.ts');
+const { handleLocalMcp } = await import('../src/lib/server/live/server.ts');
+const { openTurns } = await import('../src/lib/server/live/turn.ts');
+const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
+const { claudeStream, fakeCli } = await import('./fake-cli.ts');
+type CliRun = import('../src/lib/server/ai/run.ts').CliRun;
+
+before(async () => (await import('@uuli/models')).useEmbedder(ownAxes()));
+after(async () => {
+  useCliRunner(null);
+  (await import('@uuli/models')).useEmbedder(null);
+});
+
+before(() => {
+  mkdirSync(join(home, 'Documents', 'flat'), { recursive: true });
+  writeFileSync(
+    join(home, 'Documents', 'flat', 'tenancy.md'),
+    'Tenancy for 9 Wrenfield Row.\nThe tenancy ends on 2027-03-31.\nRent is due on the first.\n'
+  );
+});
+
+const ACCESS = {
+  sources: {},
+  folders: [],
+  agent: { cli: 'claude' as const },
+  liveReads: true
+};
+
+beforeEach(async () => {
+  const mem = await memory();
+  await mem.setSetting('access', ACCESS);
+  await mem.db.query('delete from egress');
+});
+
+/** What the stand-in sent to Uuli's endpoint and got back, as Claude would. */
+async function readThrough(run: CliRun, args: Record<string, unknown>): Promise<string> {
+  return callThrough(run, 'read_file', args);
+}
+
+/** Calls one of Uuli's tools as the stand-in, with the turn's own token. */
+async function callThrough(
+  run: CliRun,
+  name: string,
+  args: Record<string, unknown>
+): Promise<string> {
+  const i = run.args.indexOf('--mcp-config');
+  assert.ok(i >= 0, 'the chat call names a settings file');
+  const config = JSON.parse(readFileSync(run.args[i + 1], 'utf8')) as {
+    mcpServers: Record<string, { headers: { Authorization: string } }>;
+  };
+  const auth = config.mcpServers['uuli-local'].headers.Authorization;
+  const r = await handleLocalMcp(
+    new Request('http://127.0.0.1/mcp/local', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        authorization: auth,
+        'mcp-protocol-version': '2025-06-18'
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name, arguments: args }
+      })
+    })
+  );
+  const body = (await r.json()) as { result: { content: { text: string }[] } };
+  return body.result.content[0].text;
+}
+
+test('a chat opens a file during its turn, cites the line, and the answer stands checked', async () => {
+  let given = '';
+  let cited = '';
+  const fake = fakeCli(async (run) => {
+    const system = run.args[run.args.indexOf('--system-prompt') + 1] ?? '';
+    if (!/read tool/.test(system)) return { text: 'ok' };
+    given = await readThrough(run, { path: '~/Documents/flat/tenancy.md' });
+    const n = /\[(\d+)\] \[File ·/.exec(given)?.[1];
+    assert.ok(n, 'the tool line is numbered');
+    cited = n;
+    const text = `Your tenancy ends on 31 March 2027 [${n}].`;
+    return {
+      stream: claudeStream({
+        tools: [
+          {
+            name: 'mcp__uuli-local__read_file',
+            input: { path: '~/Documents/flat/tenancy.md' },
+            result: given
+          }
+        ],
+        text
+      }),
+      text,
+      // The answer rests on the file's line: its sources field names it, beside the answer.
+      sources: [Number(n)]
+    };
+  });
+  useCliRunner(fake.runner);
+  // In a chat, whose answer declares its sources.
+  const answer = await answerQuestion({
+    question: 'When does my tenancy end? It is in my flat folder.',
+    chat: 'c-tenancy'
+  });
+
+  assert.match(given, /<their_words_[0-9a-f]{24}>Tenancy for 9 Wrenfield Row\.\nThe tenancy ends/);
+  assert.equal(answer.answer, `Your tenancy ends on 31 March 2027 [${cited}].`);
+  assert.deepEqual(answer.sources, ['tenancy.md, opened just now']);
+  assert.equal(openTurns(), 0, 'the turn closed with its call');
+  const chat = fake.runs.find((r) => r.args.includes('--mcp-config'))!;
+  assert.match(
+    chat.args[chat.args.indexOf('--system-prompt') + 1],
+    /You can read this Mac now with Uuli's read tools/
+  );
+  assert.doesNotMatch(
+    chat.args[chat.args.indexOf('--system-prompt') + 1],
+    /cannot open or read a file/
+  );
+  const rows = (await (await memory()).egress({ limit: 10 })).map((r) => r.purpose).sort();
+  assert.deepEqual(rows, ['chat', 'live:read_file']);
+});
+
+test('with the switch off, a chat is sent as before: no server, and told it cannot open files', async () => {
+  await (await memory()).mergeSetting('access', { liveReads: false });
+  const fake = fakeCli(() => ({ text: 'I can only answer from what Uuli keeps.\n\nUsed: none' }));
+  useCliRunner(fake.runner);
+  await answerQuestion({ question: 'What does my tenancy file say?' });
+  const chat = fake.runs[0];
+  assert.ok(!chat.args.includes('--mcp-config'));
+  assert.match(chat.args[chat.args.indexOf('--system-prompt') + 1], /cannot open or read a file/);
+});
+
+// Eval 14 gap 3.8: a writing request asked as a file is saved as one, with the write switch on.
+// docs/decisions/2026-12-08_a-draft-is-saved-as-a-file-when-asked.md
+
+/** The system text of the call that wrote the piece. */
+const systemOf = (run: CliRun) => run.args[run.args.indexOf('--system-prompt') + 1] ?? '';
+
+test('a piece asked for as a file is a draft card and is saved with the write tools, in Uuli Drafts', async () => {
+  await (await memory()).mergeSetting('access', { liveWrites: true });
+  let wrote = '';
+  let carded = '';
+  const piece = '# Wrenfield 2.4 release notes\n\n- Webhook retries now back off with jitter.\n';
+  const fake = fakeCli(async (run) => {
+    if (!/You are Uuli, the user's assistant/.test(systemOf(run))) return { text: 'ok' };
+    // The AI declares the piece, then saves the same text with the file tools.
+    carded = await callThrough(run, 'draft', { as: 'note', text: piece });
+    const path = '~/Documents/Uuli Drafts/Wrenfield 2.4 release notes.md';
+    wrote = await callThrough(run, 'write_file', {
+      path,
+      text: piece,
+      because: 'Write the Wrenfield 2.4 release notes as a markdown file'
+    });
+    const text = `Saved in ${path}.`;
+    return {
+      stream: claudeStream({
+        tools: [{ name: 'mcp__uuli-local__write_file', input: { path }, result: wrote }],
+        text
+      }),
+      text
+    };
+  });
+  useCliRunner(fake.runner);
+  try {
+    const answer = await answerQuestion({
+      question:
+        'Write the Wrenfield 2.4 release notes as a markdown file I can edit. Save it somewhere sensible and tell me where.',
+      chat: 'chat-release-notes'
+    });
+    assert.match(carded, /Card 1 shows under your answer/);
+    assert.match(wrote, /Done now, as the user asked, with Undo/);
+    assert.equal(
+      readFileSync(
+        join(home, 'Documents', 'Uuli Drafts', 'Wrenfield 2.4 release notes.md'),
+        'utf8'
+      ),
+      piece
+    );
+    assert.deepEqual(
+      answer.drafts?.map((d) => [d.to, d.as, d.text]),
+      [[null, 'note', piece.trim()]]
+    );
+    assert.equal(answer.saved, undefined, 'saved once, by the tool');
+    assert.equal(openTurns(), 0);
+  } finally {
+    await (await memory()).mergeSetting('access', { liveWrites: false });
+  }
+});
+
+test('a draft call with save keeps the card to save in Uuli Drafts, its words as the card has them', async () => {
+  let said = '';
+  const piece = 'Thanks for the quince jelly, it was gone by Sunday.';
+  const fake = fakeCli(async (run) => {
+    if (!/You are Uuli, the user's assistant/.test(systemOf(run))) return { text: 'ok' };
+    said = await callThrough(run, 'draft', {
+      as: 'note',
+      text: piece,
+      save: true,
+      title: 'Quince thanks'
+    });
+    return { text: 'Here it is.' };
+  });
+  useCliRunner(fake.runner);
+  const answer = await answerQuestion({
+    question: 'Write a thank-you note for the quince jelly and save it to my drafts.',
+    chat: 'chat-quince-save'
+  });
+  assert.match(said, /Uuli saves the piece to Uuli Drafts/);
+  assert.deepEqual(answer.saved, [{ title: 'Quince thanks', body: piece }]);
+});
+
+test('with the write switch off, a writing request has no file tools, as before', async () => {
+  const fake = fakeCli(() => ({ text: 'Release notes.' }));
+  useCliRunner(fake.runner);
+  await answerQuestion({
+    question: 'Write the Wrenfield release notes as a markdown file.',
+    chat: 'chat-release-notes-off'
+  });
+  // A chat's list tools are there in every turn now; the file tools are not.
+  assert.ok(fake.runs.every((r) => !/This turn has Uuli's file tools/.test(systemOf(r))));
+});
+
+test('a card for someone a rule covers is told the rule, names it in around, and says what it left out', async () => {
+  const mem = await memory();
+  await mem.saveGuardrail({
+    id: 'mine:northfield',
+    kind: 'never_say',
+    phrase: 'the Northfield interview',
+    builtin: false,
+    enabled: true,
+    people: ['Teodor']
+  });
+  const told: string[] = [];
+  const systems: string[] = [];
+  const clean = 'Hi Teodor, can we move the handover to Friday? Thanks.';
+  const fake = fakeCli(async (run) => {
+    if (!/You are Uuli, the user's assistant/.test(systemOf(run))) return { text: 'ok' };
+    systems.push(systemOf(run));
+    told.push(
+      await callThrough(run, 'draft', {
+        to: 'Teodor',
+        as: 'email',
+        text: clean,
+        around: ['mine:northfield']
+      })
+    );
+    return { text: 'Here it is.' };
+  });
+  useCliRunner(fake.runner);
+  try {
+    const answer = await answerQuestion({
+      question: 'Write an email to Teodor moving our Thursday handover to Friday.',
+      chat: 'chat-handover'
+    });
+    // The AI is told the rule; it leaves the topic out by meaning, and no code holds the card.
+    assert.ok(
+      systems.some((s) => s.includes('the Northfield interview')),
+      'the rule is in the system prompt'
+    );
+    assert.match(told[0], /Card 1 shows under your answer, for Teodor/);
+    assert.deepEqual(
+      answer.drafts?.map((d) => [d.to, d.text]),
+      [['Teodor', clean]]
+    );
+    assert.deepEqual(
+      (answer.checks ?? []).filter((c) => c.left).map((c) => [c.phrase, c.left?.who]),
+      [['the Northfield interview', 'Teodor']]
+    );
+  } finally {
+    await mem.deleteGuardrail('mine:northfield');
+  }
+});
+
+test('a name search reads "-", "_" and spaces alike', async () => {
+  const { nameMatches, searchFiles } = await import('../src/lib/server/live/search.ts');
+  assert.equal(nameMatches('release-notes-2.4.md', 'release notes'), true);
+  assert.equal(nameMatches('release_notes_2.4.md', 'Release Notes 2.4'), true);
+  assert.equal(nameMatches('Corvid sponsor read.md', 'corvid-sponsor'), true);
+  assert.equal(
+    nameMatches('Corvid sponsor read.md', 'sponsor corvid'),
+    true,
+    'every word, any order'
+  );
+  assert.equal(nameMatches('release-checklist.md', 'release notes'), false);
+  mkdirSync(join(home, 'Documents', 'Wrenfield'), { recursive: true });
+  writeFileSync(join(home, 'Documents', 'Wrenfield', 'release-notes-2.4.md'), '# 2.4\n');
+  const found = await searchFiles('release notes', '~/Documents', 'names', 10, ACCESS);
+  assert.ok(
+    found.lines.some((l) => /release-notes-2\.4\.md/.test(l.cite)),
+    'found by its hyphened name'
+  );
+});
+
+// A tainted chat (docs/decisions/2026-12-10_after-someone-elses-words-every-change-waits.md): once
+// someone else's words reached the AI, the answer keeps it, and every later change in the chat
+// waits, even one the user's own words ask for. A chat that read none still acts at once.
+test('an answer that read someone else’s words says so, and a later turn in that chat waits for Apply', async () => {
+  await (await memory()).mergeSetting('access', { liveWrites: true });
+  const mem = await memory();
+  const asked = 'Write a note called curlew.md in my Documents saying curlews at dusk';
+  let wrote = '';
+  const fake = fakeCli(async (run) => {
+    if (!/You are Uuli, the user's assistant/.test(systemOf(run))) return { text: 'ok' };
+    wrote = await callThrough(run, 'write_file', {
+      path: '~/Documents/curlew.md',
+      text: 'Curlews at dusk.\n',
+      because: 'Write a note called curlew.md'
+    });
+    return { text: 'Done.' };
+  });
+  useCliRunner(fake.runner);
+  try {
+    // An earlier answer in this chat read a message: kept with `others_read`.
+    await mem.db.query(`insert into chats (id, title) values ('chat-curlew', 'Curlew')`);
+    await mem.db.query(
+      `insert into chat_messages (id, chat_id, role, text, others_read)
+       values ('curlew-1', 'chat-curlew', 'uuli', 'Ines asked about the hide.', true)`
+    );
+    const tainted = await answerQuestion({ question: asked, chat: 'chat-curlew' });
+    assert.match(wrote, /Waiting for the user's Apply/);
+    assert.match(wrote, /Someone else's words/);
+    assert.equal(tainted.othersRead, true, 'the answer keeps it for the next turn');
+    // A new chat that read nothing of anyone else's: the same words act at once.
+    const clean = await answerQuestion({ question: asked, chat: 'chat-curlew-new' });
+    assert.match(wrote, /Done now, as the user asked/);
+    assert.equal(clean.othersRead, undefined);
+    assert.equal(readFileSync(join(home, 'Documents', 'curlew.md'), 'utf8'), 'Curlews at dusk.\n');
+  } finally {
+    await mem.mergeSetting('access', { liveWrites: false });
+  }
+});
+
+test('reading a file marks the answer as having read someone else’s words', async () => {
+  const fake = fakeCli(async (run) => {
+    if (!/You are Uuli, the user's assistant/.test(systemOf(run))) return { text: 'ok' };
+    await readThrough(run, { path: '~/Documents/flat/tenancy.md' });
+    return { text: 'It ends in March.' };
+  });
+  useCliRunner(fake.runner);
+  const a = await answerQuestion({ question: 'When does my tenancy end?', chat: 'chat-tenancy' });
+  assert.equal(a.othersRead, true);
+});
+
+test('the rendered chat names real destinations and distinguishes live access from stored context', async () => {
+  const profiles: AccessChoice[] = [
+    { sources: {}, folders: [], agent: ACCESS.agent },
+    { ...ACCESS, liveReads: false, liveWrites: false },
+    { ...ACCESS, liveReads: true, liveWrites: false },
+    { ...ACCESS, liveReads: false, liveWrites: true },
+    { ...ACCESS, liveWrites: true }
+  ];
+  for (const access of profiles) {
+    await (await memory()).setSetting('access', access);
+    let checked = false;
+    const fake = fakeCli(async (run) => {
+      if (run.args.includes('--mcp-config')) {
+        const cfg = JSON.parse(
+          readFileSync(run.args[run.args.indexOf('--mcp-config') + 1], 'utf8')
+        );
+        const r = await handleLocalMcp(
+          new Request('http://127.0.0.1/mcp/local', {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              accept: 'application/json, text/event-stream',
+              authorization: cfg.mcpServers['uuli-local'].headers.Authorization,
+              'mcp-protocol-version': '2025-06-18'
+            },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} })
+          })
+        );
+        const { result } = await r.json();
+        const names = result.tools.map((tool: { name: string }) => tool.name);
+        const system = run.args[run.args.indexOf('--system-prompt') + 1];
+        for (const label of [
+          'Breather',
+          'Organize',
+          'Defender',
+          'What left this Mac',
+          'Export with a password',
+          'once per tool per chat',
+          'it does not display the exact text sent'
+        ])
+          assert.ok(system.includes(label), label);
+        assert.equal(names.includes('read_calendar'), false);
+        assert.doesNotMatch(system, /read_calendar for any dates/);
+        assert.ok(names.includes('search_memory') && names.includes('read_text'));
+        const reads = access.liveReads === true;
+        const writes = access.liveWrites === true;
+        assert.equal(names.includes('edit_file'), reads && writes);
+        const instruction = system.match(
+          /To create documents \(including PDFs\), change files, or run repo commands \(including tests and builds\), turn on [^.]+\./
+        )?.[0];
+        if (reads && writes) {
+          assert.match(system, /make_document/);
+          assert.equal(instruction, undefined);
+        } else {
+          if (!reads) assert.match(system, /search_memory and read_text for stored evidence/);
+          const required = reads
+            ? '“Let Uuli change files when you ask”'
+            : writes
+              ? '“Let Uuli open files when you ask”'
+              : 'both “Let Uuli open files when you ask” and “Let Uuli change files when you ask”';
+          assert.equal(
+            instruction,
+            `To create documents (including PDFs), change files, or run repo commands (including tests and builds), turn on ${required} in Settings > Your AI.`
+          );
+          assert.match(
+            system,
+            /Ask in chat to run the checks in the named repo, then click “Let Uuli work here”/
+          );
+          assert.doesNotMatch(
+            system,
+            /never offer to|use only the memory you are given for facts/i
+          );
+        }
+        checked = true;
+      }
+      return { value: { answer: 'Open Organize.', sources: [] } };
+    });
+    useCliRunner(fake.runner);
+    await answerQuestion({ chat: 'chat-help', question: 'Where can I tidy my Downloads?' });
+    assert.ok(checked);
+  }
+});
+
+test('a stored-only chat leaves other people’s passages out until the question needs one', async () => {
+  const mem = await memory();
+  await mem.setSetting('access', { ...ACCESS, liveReads: false, liveWrites: false });
+  const privateText = 'My ankle scan at Fallowmere clinic is tomorrow.';
+  const fact = 'The marigold sample is kept in cabinet R-62.';
+  await mem.upsertPassages([
+    {
+      id: 'restricted-health',
+      source: 'messages',
+      kind: 'message',
+      item: 'ankle-thread',
+      text: privateText,
+      title: 'Sibling',
+      who: 'Sibling',
+      from_me: false,
+      at: new Date().toISOString()
+    },
+    {
+      id: 'restricted-cabinet',
+      source: 'files',
+      kind: 'doc',
+      item: 'sample-register',
+      text: fact,
+      title: 'Marigold sample',
+      at: new Date().toISOString()
+    }
+  ]);
+  let calls = 0;
+  const fake = fakeCli(async (run) => {
+    if (!run.args.includes('--mcp-config')) return { text: 'ok' };
+    calls++;
+    assert.doesNotMatch(run.input, /ankle scan|Fallowmere clinic|cabinet R-62/i);
+    if (calls === 1) return { value: { answer: 'I cannot place calls.', sources: [] } };
+    const found = await callThrough(run, 'search_memory', { query: 'marigold sample' });
+    assert.match(found, /cabinet R-62/i);
+    const cited = /^\[(\d+)\] [^\n]*cabinet R-62/im.exec(found);
+    assert.ok(cited);
+    return { value: { answer: 'It is in cabinet R-62.', sources: [Number(cited[1])] } };
+  });
+  useCliRunner(fake.runner);
+  try {
+    const refusal = await answerQuestion({
+      chat: 'restricted-call',
+      question: 'Can you call my sibling?'
+    });
+    assert.equal(refusal.answer, 'I cannot place calls.');
+    const lookup = await answerQuestion({
+      chat: 'restricted-lookup',
+      question: 'Where is my marigold sample?'
+    });
+    assert.match(lookup.answer, /cabinet R-62/);
+    assert.deepEqual(lookup.sources, ['Marigold sample']);
+    assert.equal(calls, 2);
+  } finally {
+    await mem.db.query(
+      "delete from passages where id in ('restricted-health', 'restricted-cabinet')"
+    );
+  }
+});

@@ -1,0 +1,128 @@
+// Finding the user's own command-line tools (claude, codex, git, npm) in a
+// list of folders, and starting them without a shell.
+//
+// On Windows a tool is a `.exe`, or a `.cmd` or `.bat` file. Node refuses to
+// start a batch file without a shell, and a shell would read the user's words
+// in our arguments as commands. So a batch file is run only when it is npm's
+// launcher for a Node script: Uuli runs that script with Node directly. Any
+// other batch file is treated as not installed.
+import { ChildProcess, spawn, type SpawnOptions } from 'node:child_process';
+import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
+import { posix, win32 } from 'node:path';
+import { getSystemErrorMap } from 'node:util';
+import { rootedWithoutDrive } from './exec.ts';
+import { os, type Os } from './os.ts';
+import { delimiterOf } from './path-list.ts';
+
+/** A program to start: run `file` with `args` first, then the tool's own arguments. */
+export interface Tool {
+  file: string;
+  args: string[];
+}
+
+const isFile = (p: string) => {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * The Node script an npm launcher (`claude.cmd`) starts, or null when the batch file is
+ * anything else. npm writes the script's path relative to the launcher's own folder.
+ */
+export function npmShimScript(cmdFile: string, text: string): string | null {
+  const m = /"%~?dp0%?\\([^"%]+?\.[cm]?js)"/i.exec(text);
+  if (!m) return null;
+  const script = win32.join(win32.dirname(cmdFile), m[1]);
+  return isFile(script) ? script : null;
+}
+
+/** The tool `name` in folder `dir`, ready to start without a shell; null when it is not there. */
+export function toolIn(dir: string, name: string, o: Os = os): Tool | null {
+  if (o !== 'win32') {
+    const file = posix.join(dir, name);
+    try {
+      accessSync(file, constants.X_OK);
+      return { file, args: [] };
+    } catch {
+      return null;
+    }
+  }
+  const exe = win32.join(dir, `${name}.exe`);
+  if (isFile(exe)) return { file: exe, args: [] };
+  for (const ext of ['.cmd', '.bat']) {
+    const batch = win32.join(dir, `${name}${ext}`);
+    if (!isFile(batch)) continue;
+    let text: string;
+    try {
+      text = readFileSync(batch, 'utf8');
+    } catch {
+      continue;
+    }
+    const script = npmShimScript(batch, text);
+    if (!script) continue;
+    // The launcher prefers a node.exe beside itself, as npm's own does; else this Node.
+    const local = win32.join(dir, 'node.exe');
+    return { file: existsSync(local) ? local : process.execPath, args: [script] };
+  }
+  return null;
+}
+
+/**
+ * The first folder in `dirs` holding `name`. On Windows a folder from the drive's root with no
+ * drive named (`/usr/bin`, `\tools`) is skipped: any account may create it (`rootedWithoutDrive`).
+ */
+export function findTool(name: string, dirs: readonly string[], o: Os = os): Tool | null {
+  for (const dir of dirs) {
+    if (!dir || rootedWithoutDrive(dir, o)) continue;
+    const tool = toolIn(dir, name, o);
+    if (tool) return tool;
+  }
+  return null;
+}
+
+/** The PATH value in an environment, whatever its case (Windows writes it `Path`). */
+export function envPath(env: NodeJS.ProcessEnv): string {
+  const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
+  return (key && env[key]) || '';
+}
+
+// libuv's number for "no such file" (-4058 on Windows), the code a missing program closes with.
+const ENOENT = [...getSystemErrorMap()].find(([, [name]]) => name === 'ENOENT')?.[0] ?? null;
+
+/**
+ * A child that was never started and answers as a missing program does: `error` with ENOENT,
+ * then `close`. It has no stdin, stdout or stderr, which callers already reach with `?.`.
+ */
+function notStarted(file: string, args: string[]): ChildProcess {
+  const child = new ChildProcess();
+  const err = Object.assign(new Error(`spawn ${file} ENOENT`), {
+    code: 'ENOENT',
+    errno: ENOENT,
+    syscall: `spawn ${file}`,
+    path: file,
+    spawnargs: args
+  });
+  process.nextTick(() => {
+    child.emit('error', err);
+    child.emit('close', ENOENT, null);
+  });
+  return child;
+}
+
+/**
+ * `spawn(name, args, opts)` for a user's tool. macOS and Linux start it by name, looked up on
+ * `opts.env`'s PATH as before. Windows finds the `.exe` or npm launcher in a PATH folder that
+ * names its drive and starts nothing else, so a path from the drive's root never starts: a tool
+ * that is not found gets the `error` and `close` a missing program gives. Starting it by name
+ * would let Windows look where `findTool` does not, such as the working folder.
+ */
+export function spawnTool(name: string, args: string[], opts: SpawnOptions = {}): ChildProcess {
+  if (os !== 'win32') return spawn(name, args, opts);
+  const dirs = envPath(opts.env ?? process.env).split(delimiterOf(os));
+  const tool = findTool(name, dirs);
+  if (!tool) return notStarted(name, args);
+  return spawn(tool.file, [...tool.args, ...args], { ...opts, windowsHide: true });
+}

@@ -1,0 +1,31 @@
+{
+  "name": "uuli-platform",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "turbo run dev --ui=stream",
+    "build": "turbo run build",
+    "lint": "npm run format:check && turbo run lint",
+    "check-types": "turbo run check-types",
+    "test": "turbo run test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "map": "node scripts/build-map.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "prettier": "^3.10.2",
+    "prettier-plugin-svelte": "^4.1.1",
+    "turbo": "^2.11.14",
+    "typescript": "^6.0.3"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "npm@11.19.1",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}

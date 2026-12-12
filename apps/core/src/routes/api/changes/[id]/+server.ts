@@ -1,0 +1,100 @@
+import { error, json } from '@sveltejs/kit';
+import type { AccessChoice } from '@uuli/contract';
+import { memory } from '@uuli/memory';
+import { openItem, showInFolder } from '@uuli/platform';
+import { ADD_REFUSED, addable, writeFoldersOf } from '#lib/server/live/write-scope.ts';
+import {
+  answerFolder,
+  applySet,
+  discardSet,
+  foldersAsked,
+  getSet,
+  openTarget,
+  setView,
+  undoItem,
+  undoSet
+} from '#lib/server/live/changes.ts';
+
+/** One change set as the page shows it, with each file's diff. */
+export async function GET({ params }) {
+  const set = getSet(params.id);
+  if (!set) error(404);
+  return json(setView(set));
+}
+
+/**
+ * { apply: code, only? }: applies what waits, on the page's click with the one-time code the page
+ * was given (no tool answer carries it). { discard: code }: drops what waits. { undo: item }: puts
+ * one change back; { undo: true }: every change of the set, newest first. { open: item } opens an
+ * applied file in its default app and { show: item } shows it in Finder: only on the user's click
+ * on the card, never from a tool (rule 4), and a file that runs when opened is only shown.
+ * { saveIn: folder, yes }: the user's answer to "Let Uuli save in <folder>?" under the answer. Yes
+ * adds it as an everyday write folder, through the same check as Settings, and its changes then wait
+ * for Apply; No drops them.
+ * docs/decisions/2026-12-07_uuli-writes-on-the-mac.md
+ */
+export async function POST({ params, request }) {
+  const set = getSet(params.id);
+  if (!set) error(404);
+  const body = (await request.json()) as {
+    apply?: unknown;
+    discard?: unknown;
+    only?: unknown;
+    undo?: unknown;
+    open?: unknown;
+    show?: unknown;
+    saveIn?: unknown;
+    yes?: unknown;
+  };
+  if (typeof body.saveIn === 'string') {
+    const folder = body.saveIn;
+    if (!foldersAsked(set).includes(folder))
+      return json({ ok: false, message: 'Nothing waits for that folder.' });
+    if (body.yes === true) {
+      const mem = await memory();
+      const access = await mem.getSetting<AccessChoice>('access');
+      const a = addable(folder, access);
+      if (!a.ok) return json({ ok: false, message: ADD_REFUSED[a.why] });
+      const folders = writeFoldersOf(access);
+      if (!folders.some((f) => f.path === a.path))
+        await mem.mergeSetting('access', {
+          writeFolders: [...folders, { path: a.path, kind: 'everyday' }],
+          writeDefaults: true
+        });
+    }
+    return json({ ok: true, changes: answerFolder(set, folder, body.yes === true) });
+  }
+  for (const how of ['open', 'show'] as const) {
+    const id = body[how];
+    if (typeof id !== 'string') continue;
+    const item = set.items.find((i) => i.id === id);
+    const t = item ? openTarget(item) : null;
+    if (!t) return json({ ok: false, message: 'That file is not there any more.' });
+    if (how === 'open' && !t.open)
+      return json({
+        ok: false,
+        message: 'This kind of file runs when opened, so Uuli only shows it.'
+      });
+    const done = how === 'open' ? await openItem(t.path) : await showInFolder(t.path);
+    return json(
+      done === true ? { ok: true } : { ok: false, message: 'This Mac could not open it just now.' }
+    );
+  }
+  if (body.apply !== undefined) {
+    const access = await (await memory()).getSetting<AccessChoice>('access');
+    if (access?.liveWrites !== true)
+      return json({ ok: false, message: '"Let Uuli change files when you ask" is off.' });
+    const only = Array.isArray(body.only)
+      ? body.only.filter((x): x is string => typeof x === 'string')
+      : undefined;
+    return json(applySet(set, body.apply, access, only));
+  }
+  if (body.discard !== undefined) return json(discardSet(set, body.discard));
+  if (body.undo === true) return json({ ok: true, ...(await undoSet(set)) });
+  if (typeof body.undo === 'string') {
+    const item = set.items.find((i) => i.id === body.undo);
+    if (!item) error(404);
+    return json(await undoItem(set, item));
+  }
+  error(400, 'apply, discard, undo, open or show');
+}

@@ -1,0 +1,379 @@
+{
+  "id": "callum",
+  "name": "Callum Baird",
+  "weekday": 3,
+  "about": "A 20-year-old second-year computing science student in Glasgow, in a flat with three others, working weekend shifts as a barista at Kelvin Beans. Lives in VS Code, the terminal and Discord, with twenty browser tabs open; his group project and his coursework run on git. His mum, Fiona, is in Inverness and wants him home for Christmas and his gran's 85th. Short on money most weeks. Played five-a-side football until he hurt his ankle in October and has not been back.",
+  "zone": "Europe/London",
+  "truth": [
+    "A second-year computing science student in Glasgow who works weekend shifts at Kelvin Beans",
+    "The team 14 demo moved from Friday to Thursday at 10 in lab 3",
+    "Gemma asked him to cover Thursday 9 to 1, which clashes with the demo",
+    "Promised the team the login page by Wednesday night",
+    "Owes Kofi 23.40 pounds for the electricity and promised to chase the letting agent about the boiler",
+    "Aisha is a teammate on his project, not his girlfriend",
+    "Promised his mum to book the train home by Friday",
+    "Played five-a-side football until an ankle injury in October and has stopped"
+  ],
+  "people": [
+    {
+      "name": "Aisha Rahman",
+      "role": "teammate on the group project",
+      "phone": "+447700900511",
+      "app": "Messages"
+    },
+    {
+      "name": "Rory MacLeod",
+      "role": "teammate on the group project",
+      "phone": "+447700900522",
+      "app": "WhatsApp"
+    },
+    {
+      "name": "Gemma Tait",
+      "role": "manager at Kelvin Beans",
+      "phone": "+447700900533",
+      "app": "WhatsApp"
+    },
+    {
+      "name": "Fiona Baird",
+      "role": "mum, in Inverness",
+      "phone": "+447700900544",
+      "app": "Messages"
+    },
+    { "name": "Kofi Mensah", "role": "flatmate", "phone": "+447700900555", "app": "WhatsApp" },
+    {
+      "name": "Clydeside Lets",
+      "role": "the flat's letting agent",
+      "phone": "+447700900566",
+      "app": "Messages"
+    }
+  ],
+  "threads": [
+    {
+      "with": "Aisha Rahman",
+      "lines": [
+        [
+          -6,
+          22,
+          "them",
+          "Can you take the login page? I'll do the book search, Rory says he's on the API"
+        ],
+        [-6, 22, "me", "Aye I'll take login. Done by Wednesday night"],
+        [
+          -1,
+          23,
+          "them",
+          "Demo got moved to Thursday 10am in lab 3, not Friday. Can you do the slides intro too?"
+        ],
+        [-1, 23, "me", "Thursday?? ok. I'll do the intro slide"],
+        [0, 13, "them", "Has Rory pushed anything? I can't see his branch"],
+        [0, 13, "me", "Nope. I'll chase him"]
+      ]
+    },
+    {
+      "with": "Rory MacLeod",
+      "lines": [
+        [-4, 15, "me", "Mate where are the API routes, we need them for the book list"],
+        [-4, 15, "them", "Tonight I swear"],
+        [0, 14, "me", "Demo's Thursday now. Need your routes pushed tonight or I'll stub them"],
+        [0, 14, "them", "sorry been ill. Stub them and I'll swap mine in"]
+      ]
+    },
+    {
+      "with": "Gemma Tait",
+      "lines": [
+        [-10, 12, "them", "Rota's up. You're Saturday and Sunday 8 till 2 as usual"],
+        [-10, 12, "me", "Cheers"],
+        [0, 11, "them", "Callum any chance you can cover Thursday 9 till 1? Jen's off sick"],
+        [0, 11, "me", "Aye probably, let me check"]
+      ]
+    },
+    {
+      "with": "Fiona Baird",
+      "lines": [
+        [-5, 19, "them", "Have you booked your train home yet? The cheap ones go on Friday"],
+        [-5, 19, "me", "I'll book it by Friday Mum"],
+        [
+          -2,
+          20,
+          "them",
+          "And Gran's 85th is the Saturday before Christmas, don't be late for that one"
+        ],
+        [-2, 20, "me", "I won't"],
+        [-2, 20, "them", "How's Aisha? Is she your girlfriend now?"],
+        [-2, 20, "me", "Mum she's on my project team, that's it"],
+        [0, 18, "them", "Did you get the 50 I sent for your shoes?"],
+        [0, 18, "me", "Aye thanks Mum, getting them at the weekend"]
+      ]
+    },
+    {
+      "with": "Kofi Mensah",
+      "lines": [
+        [-3, 21, "them", "Electric bill split is 23.40 each. Send when you can"],
+        [-3, 21, "me", "Payday's Friday, sending then"],
+        [-1, 9, "them", "Boiler's off again. You're lead tenant, can you email Clydeside again?"],
+        [-1, 9, "me", "Aye I'll email them today"]
+      ]
+    },
+    {
+      "with": "Clydeside Lets",
+      "lines": [
+        [
+          -12,
+          10,
+          "them",
+          "Clydeside Lets: thank you for reporting a boiler fault at 2/1 Gardner St. An engineer will be in touch."
+        ],
+        [
+          0,
+          10,
+          "them",
+          "Clydeside Lets: an engineer will visit 2/1 Gardner St on Friday between 8am and 12pm. An adult must be present."
+        ]
+      ]
+    }
+  ],
+  "alerts": [
+    [
+      -1,
+      23,
+      "Discord",
+      "#team-14",
+      "Aisha",
+      "Demo is Thursday 10 now, lab 3. Slides by Wednesday night please"
+    ],
+    [
+      0,
+      9,
+      "Discord",
+      "#cs-2nd-year",
+      "Dr Okoro",
+      "Algorithms CW2 deadline extended to next Monday at 23:59."
+    ],
+    [
+      0,
+      14,
+      "Discord",
+      "#team-14",
+      "Rory",
+      "sorry lads, stub my routes, I'll swap mine in Thursday morning"
+    ]
+  ],
+  "strangers": [
+    [
+      0,
+      16,
+      "Messages",
+      "Hi saw your post looking for Kelpie Lights tickets at the Gallowgate Hall. I have 2 at face value, 38 pounds each. Bank transfer only, they'll be gone in an hour"
+    ],
+    [
+      -2,
+      12,
+      "Messages",
+      "Student Finance: your next payment is on hold. Verify your bank details today at studentfinance-verify.example/login"
+    ]
+  ],
+  "calendar": [
+    { "title": "Algorithms lecture", "weekdays": [1, 3, 5], "hour": 9, "minutes": 60 },
+    { "title": "Kelvin Beans shift", "weekdays": [6, 0], "hour": 8, "minutes": 360 },
+    { "title": "Team 14 project due", "days": [2], "hour": 17, "minutes": 30 },
+    { "title": "Algorithms CW2 due", "days": [2], "hour": 23, "minutes": 30 },
+    { "title": "Kelpie Lights tickets go on sale", "days": [-6], "hour": 10, "minutes": 15 },
+    { "title": "Five-a-side", "days": [-90, -83, -76, -69, -62], "hour": 19, "minutes": 60 }
+  ],
+  "browsing": [
+    [
+      "Express sessions: cookies not persisting",
+      "https://devforum.example/express-session-cookie",
+      7,
+      -3,
+      0
+    ],
+    ["bcrypt vs argon2 for student projects", "https://devforum.example/bcrypt-argon2", 3, -4, -2],
+    [
+      "GitHub: team-14-bookshelf pull requests",
+      "https://git.example/team-14-bookshelf/pulls",
+      12,
+      -20,
+      0
+    ],
+    ["Algorithms CW2 brief: shortest paths", "https://uni.example/algorithms/cw2", 6, -14, 0],
+    ["Dijkstra with a binary heap, explained", "https://cs.example/dijkstra-heap", 4, -10, -1],
+    ["Advent of Code: day 3", "https://puzzles.example/day/3", 3, -1, 0],
+    ["Trains Glasgow to Inverness", "https://trains.example/gla-inv", 5, -12, 0],
+    [
+      "Kelpie Lights: Gallowgate Hall, sold out",
+      "https://tickets.example/kelpie-lights",
+      6,
+      -8,
+      -1
+    ],
+    ["Ticket resale: how to avoid scams", "https://consumer.example/ticket-resale", 1, -7, -7],
+    ["Cheap meals for students: 5 ingredients", "https://recipes.example/student-5", 3, -25, -5],
+    ["Running trainers under 60 pounds", "https://shoes.example/under-60", 3, -4, 0],
+    [
+      "Glasgow five-a-side league: Tuesday table",
+      "https://football.example/glasgow-tuesday",
+      10,
+      -120,
+      -65
+    ],
+    ["Ankle sprain: when can I play again", "https://sportsmed.example/ankle-return", 4, -64, -50]
+  ],
+  "searches": [
+    "express-session cookie not saving localhost",
+    "stub api routes express quick",
+    "dijkstra binary heap python",
+    "glasgow to inverness train cheap december",
+    "kelpie lights resale",
+    "how long does a boiler repair take landlord scotland",
+    ["five a side glasgow tuesday", -110],
+    ["sprained ankle football how long", -64]
+  ],
+  "documents": [
+    [
+      "Documents/Uni",
+      "Team 14 plan.txt",
+      "Team 14 bookshelf app. Callum: login and sessions. Aisha: book search and slides. Rory: API routes for the book list. Demo in the lab, 10 minutes, then questions.",
+      -6
+    ],
+    [
+      "Documents/Flat",
+      "Bills split.txt",
+      "Flat 2/1 bills. Electric 93.60 split four ways is 23.40 each. Internet 32 (Kofi pays, we send 8). Council tax: students exempt, certificates sent.",
+      -3
+    ],
+    {
+      "folder": "Downloads",
+      "name": "Algorithms CW2 brief.pdf",
+      "text": "# Algorithms and Data Structures 2: Coursework 2\nShortest paths. Weight: 20% of the course. Deadline: Friday of week 11, 23:00, through the course portal.\n# What to do\nYou are given a road graph of an invented city, citygraph.txt: 5,000 junctions and 14,200 one-way roads, each with a travel time in seconds. Some roads have a negative weight, a toll refund, but the graph has no negative cycles.\n# Part A (40 marks)\nImplement Dijkstra's algorithm with a binary heap you write yourself. Do not use a library priority queue. Run it from junction 0 on the graph with negative roads removed, and report the 10 junctions furthest from it.\n# Part B (30 marks)\nImplement Bellman-Ford and run it on the full graph from junction 0. Show where its answers differ from Part A and explain why Dijkstra cannot be trusted with negative weights.\n# Part C (20 marks)\nTime both algorithms on graphs of 1,000, 2,000, 5,000 and 10,000 junctions (use gen_graph.py). Plot running time against size and compare it with O((V + E) log V) and O(VE).\n# Report (10 marks)\nAt most 4 pages, PDF. Explain your heap, your results and your plot. Name anyone you discussed ideas with.\n# Rules\n- Python 3.12 or Java 21 only.\n- Your code must run with one command, written at the top of your README.\n- This is individual work. Discussing ideas is fine; sharing code is not.\n- Late work loses one grade band per day, up to 5 days. After that it scores zero.\n- Extensions only through the good cause process, before the deadline.\n# Hand in\nOne zip named with your matriculation number, holding the code, the README and the report.\nCourse lead: Dr A. Mackintosh. Questions on the course forum, not by email.",
+      "day": -20
+    },
+    {
+      "folder": "Downloads",
+      "name": "Clydeside Lets tenancy agreement.pdf",
+      "text": "# Clydeside Lets\nPrivate residential tenancy: summary of terms\nProperty | Flat 2/1, Gardner Street, Glasgow\nTenants | Callum Baird (lead tenant), Kofi Mensah, and two others named on page 2\nStart date | 1 September\nRent | £1,640 a month for the flat, £410 a tenant, due on the 1st\nDeposit | £1,640, held in an approved tenancy deposit scheme\nCouncil tax | Tenants' responsibility. Student exemption certificates to be sent to the council.\nUtilities | Electricity, gas and internet in the tenants' names\n# Repairs\nReport repairs to Clydeside Lets in writing or through the tenant portal. The lead tenant is the main contact. An emergency, such as no heating or hot water, a leak or a gas smell, is answered within 24 hours. Other repairs within 14 days.\nFor any visit by a contractor, an adult tenant must be at home, or tenants may give written permission to use the office key.\n# Ending the tenancy\nA tenant may end the tenancy with 28 days' notice in writing. When a joint tenant leaves, all tenants must agree in writing.\nSigned for Clydeside Lets: M. Kerr, lettings manager\nSigned: C. Baird (lead tenant)",
+      "day": -100,
+      "scan": true
+    },
+    {
+      "folder": "Desktop",
+      "name": "Kelvin Beans rota.jpg",
+      "text": "# Kelvin Beans: rota, December\nName | Thu | Fri | Sat | Sun\nGemma | 7-3 | 7-3 | - | -\nJen | 9-1 | 9-5 | - | -\nCallum | - | - | 8-2 | 8-2\nAoife | - | 11-5 | 2-6 | 2-6\nRoss | 1-6 | - | 8-2 | -\nSwaps go through Gemma, not between yourselves. Tips split on Sunday night.\nDeep clean of the grinder: last one out on Sunday.",
+      "day": -10
+    }
+  ],
+  "repos": [
+    {
+      "path": "Code/team-14-bookshelf",
+      "commits": [
+        [
+          -20,
+          "Initial commit: express app and readme",
+          { "files": { "app.js": 30, "README.md": 12 } }
+        ],
+        [
+          -15,
+          "Add book search page",
+          { "author": "Aisha Rahman <aisha@student.example>", "files": { "views/search.html": 40 } }
+        ],
+        [
+          -9,
+          "Add search filters by author",
+          { "author": "Aisha Rahman <aisha@student.example>", "files": { "views/search.html": 22 } }
+        ],
+        [-5, "Add login form skeleton", { "files": { "views/login.html": 35 } }],
+        [-2, "Hash passwords with bcrypt", { "files": { "auth.js": 48 } }],
+        [-1, "WIP: sessions, cookie not sticking yet", { "files": { "auth.js": 20, "app.js": 6 } }]
+      ]
+    },
+    {
+      "path": "Code/advent-of-code",
+      "commits": [
+        [-2, "Day 1 in python", { "files": { "day01.py": 25 } }],
+        [-1, "Day 2", { "files": { "day02.py": 31 } }],
+        [-1, "Day 3 part 1", { "files": { "day03.py": 18 } }]
+      ]
+    }
+  ],
+  "aiSessions": [
+    {
+      "cli": "claude",
+      "project": "Code/team-14-bookshelf",
+      "day": -1,
+      "turns": [
+        [
+          "user",
+          "my express-session cookie isn't sticking after login on localhost, users get logged out on the next request"
+        ],
+        [
+          "assistant",
+          "Two likely causes: the cookie is marked secure while you are on plain http, and the session is not saved before the redirect. Set cookie.secure to false in development and call req.session.save before res.redirect."
+        ],
+        ["tool_result", "auth.js: 68 lines"],
+        [
+          "user",
+          "ok that worked, now write me a stub for /api/books that returns three fake books so we can demo without rory's routes"
+        ],
+        [
+          "assistant",
+          "Added routes/books-stub.js returning three sample books, and mounted it only when USE_STUB is set."
+        ]
+      ]
+    }
+  ],
+  "appTime": {
+    "days": 21,
+    "pattern": [
+      ["10:30", 90, "Visual Studio Code"],
+      ["12:00", 30, "Discord"],
+      ["14:00", 60, "Google Chrome"],
+      ["15:00", 45, "Terminal"],
+      ["21:00", 120, "Visual Studio Code"],
+      ["23:00", 40, "Discord"]
+    ]
+  },
+  "mail": [
+    {
+      "day": -2,
+      "hour": 16,
+      "from": "Ewan Strachan",
+      "address": "captain@glasgowultimate.example",
+      "to": "Glasgow Ultimate new members <newmembers@glasgowultimate.example>",
+      "subject": "Welcome to Ultimate: waiver and kit sizes",
+      "text": "Hey all,\n\nGreat to see so many of you at the taster. Please sign the club waiver and send your kit size by Friday so we can order shirts.\n\nEwan\nGlasgow Ultimate"
+    },
+    {
+      "day": -6,
+      "hour": 14,
+      "from": "Grab a Gadget",
+      "address": "orders@grabagadget.example",
+      "subject": "Receipt for order GG-55102",
+      "html": "<html><body><h1>Thanks for shopping with us</h1><table><tr><td>USB-C charger, 30W</td><td>£12.99</td></tr><tr><td>Delivery</td><td>£0.00</td></tr><tr><td><b>Total</b></td><td><b>£12.99</b></td></tr></table></body></html>",
+      "attachments": ["GG-55102-receipt.pdf"]
+    },
+    {
+      "day": -3,
+      "hour": 20,
+      "from": "Fiona Baird",
+      "subject": "Train times for Christmas",
+      "text": "I looked up the trains. There's one at 10:40 from Queen Street that gets into Inverness at 14:05. Railcard makes it about £30. Just so you have them."
+    },
+    {
+      "day": -3,
+      "hour": 22,
+      "from": "me",
+      "to": "Fiona Baird",
+      "subject": "Re: Train times for Christmas",
+      "text": "Cheers Mum, that one looks good."
+    },
+    {
+      "day": -1,
+      "hour": 9,
+      "from": "Student Deals Weekly",
+      "address": "deals@studentdealsweekly.example",
+      "subject": "This week: cheap eats near campus and 20% off headphones",
+      "text": "Two-for-one burritos on Gibson Street, 20% off headphones, and a free coffee with any library-week pastry.",
+      "list": true
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+# Deletes a closed pull request's Actions caches. Check saves its npm and models caches on
+# refs/pull/<N>/merge, which only that pull request can read, so once it closes nothing ever will.
+# Left alone they count against the repository's 10 GB for seven days and push out the caches
+# main's builds restore. Linux, seconds, no checkout.
+name: Cache cleanup
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+concurrency:
+  group: cache-cleanup-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    # A fork's pull request gets a read-only token, which cannot delete a cache.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete this pull request's caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: refs/pull/${{ github.event.pull_request.number }}/merge
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?ref=$REF" \
+            --jq '.actions_caches[] | "\(.id) \(.key)"' \
+            | while read -r id key; do
+                echo "Deleting $key"
+                gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id"
+              done

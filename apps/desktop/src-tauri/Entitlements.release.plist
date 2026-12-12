@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+	The app itself (the Tauri shell, Contents/MacOS/uuli) in a release build signed with a Developer ID.
+	No JIT: the shell is compiled Rust, and WebKit compiles the page's JavaScript in its own processes.
+	Library validation stays on: every library in the app is signed by the same team.
+	docs/decisions/2026-12-10_uuli-is-signed-and-notarized-for-release.md
+-->
+<plist version="1.0">
+<dict>
+	<!-- Hold to talk: the microphone, only while the owner holds. -->
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
+	<!-- Changing the calendar through EventKit, only when the user asks in a chat. -->
+	<key>com.apple.security.personal-information.calendars</key>
+	<true/>
+	<!--
+		Apple Events: what an open app is playing, the panel's System Events, Finder's Trash, a send
+		the user approved. The shell and the core run osascript for these, and macOS asks on Uuli's behalf.
+	-->
+	<key>com.apple.security.automation.apple-events</key>
+	<true/>
+</dict>
+</plist>

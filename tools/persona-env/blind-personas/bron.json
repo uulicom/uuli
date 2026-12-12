@@ -1,0 +1,405 @@
+{
+  "id": "bron",
+  "name": "Bronwyn Kelly",
+  "weekday": 0,
+  "about": "A 52-year-old in Brisbane who runs a mobile dog-grooming van, Suds on Wheels, around the northern suburbs. Married to Craig, an electrician who is on call this week. Their son Jayden is 24 and moved to Darwin for work in November. Her mum, June, turns 80 this week and lives at Wattle Grove aged care; her sister Kerry-Anne is organising the party. Books clients by text and WhatsApp, does the invoices on the Mac on Sunday nights and otherwise barely touches the computer. Has two cats and no dog of her own. Gave up netball last winter after hurting her knee.",
+  "zone": "Australia/Brisbane",
+  "truth": [
+    "Runs a mobile dog-grooming van, Suds on Wheels, in Brisbane's northern suburbs",
+    "Has two cats, Pepper and Mabel, and no dog of her own",
+    "Her son Jayden moved to Darwin for work in November and no longer lives at home",
+    "Her mum June lives at Wattle Grove aged care and turns 80 this week",
+    "Mum's 80th moved from Saturday lunch at Wattle Grove to Sunday lunch at Kerry-Anne's",
+    "The van service moved from Monday to Thursday at 8, which clashes with Tash's new Thursday booking",
+    "Promised Dot to pick up Biscuit's ear drops from the vet on the way on Tuesday",
+    "Played netball until last winter and stopped after a knee injury"
+  ],
+  "people": [
+    { "name": "Craig Kelly", "role": "husband", "phone": "+61491570156", "app": "Messages" },
+    {
+      "name": "Jayden Kelly",
+      "role": "son, in Darwin",
+      "phone": "+61491570157",
+      "app": "Messages"
+    },
+    {
+      "name": "Wattle Grove Aged Care",
+      "role": "her mum's aged care home",
+      "phone": "+61491570158",
+      "app": "Messages"
+    },
+    { "name": "Kerry-Anne Pike", "role": "sister", "phone": "+61491570737", "app": "WhatsApp" },
+    {
+      "name": "Tash Nguyen",
+      "role": "grooming client with two cavoodles",
+      "phone": "+61491570159",
+      "app": "WhatsApp"
+    },
+    {
+      "name": "Dot Fairweather",
+      "role": "grooming client, an older lady with a westie",
+      "phone": "+61491570110",
+      "app": "Messages"
+    },
+    { "name": "Marty Lewis", "role": "mechanic", "phone": "+61491570313", "app": "Messages" }
+  ],
+  "threads": [
+    {
+      "with": "Craig Kelly",
+      "lines": [
+        [-150, 17, "them", "Is Jayden home for tea tonight or out with the boys?"],
+        [-150, 17, "me", "Home, I'm doing snags"],
+        [-1, 18, "them", "On call all week from Monday so don't count on me for the Saturday run"],
+        [-1, 18, "me", "Righto, I'll manage"],
+        [
+          -1,
+          20,
+          "them",
+          "Jayden's letter from the tax office came here. Can you post it to Darwin?"
+        ],
+        [-1, 20, "me", "I'll post it Monday with his work boots"],
+        [
+          0,
+          9,
+          "them",
+          "Kerry-Anne wants to know if we're putting in for the party. I said 500 but check with you"
+        ],
+        [0, 9, "me", "500's a lot with the van brakes coming. Let me think"]
+      ]
+    },
+    {
+      "with": "Jayden Kelly",
+      "lines": [
+        [-40, 19, "them", "Got the job in Darwin!! Start in three weeks"],
+        [-40, 19, "me", "So proud of you love"],
+        [-33, 8, "them", "Flying out Saturday. Can you mind the Corolla till Christmas?"],
+        [-33, 8, "me", "Course, it can live in the carport"],
+        [-3, 21, "them", "Mum can you send my steel cap boots? Site needs them from next week"],
+        [-3, 21, "me", "Will do, they're by the back door"],
+        [
+          0,
+          11,
+          "them",
+          "New address is 14/7 Frangipani St, Nightcliff NT 0810. Sorry I can't get down for Nan's 80th"
+        ],
+        [0, 11, "me", "She'll understand. Ring her Sunday"]
+      ]
+    },
+    {
+      "with": "Wattle Grove Aged Care",
+      "lines": [
+        [
+          -5,
+          10,
+          "them",
+          "Wattle Grove: a reminder that June's care plan review is Wednesday next week at 11am. Please bring an up to date medication list from her GP."
+        ],
+        [
+          -1,
+          15,
+          "them",
+          "Wattle Grove: several of June's cardigans have gone missing in the laundry. Please label all her clothing."
+        ],
+        [
+          0,
+          10,
+          "them",
+          "Wattle Grove: for day outings please give us 48 hours notice so we can prepare June's medication pack."
+        ]
+      ]
+    },
+    {
+      "with": "Kerry-Anne Pike",
+      "lines": [
+        [
+          -10,
+          19,
+          "them",
+          "Mum's 80th! Lunch at Wattle Grove on the Saturday? They've got a function room"
+        ],
+        [-10, 19, "me", "Perfect. I'll do the cake, the passionfruit sponge she likes"],
+        [
+          -2,
+          18,
+          "them",
+          "Change of plan, the function room's booked out. Let's do it the day after, the Sunday, at mine. 12.30?"
+        ],
+        [-2, 18, "me", "Better actually, I've got three grooms Saturday morning"],
+        [
+          -2,
+          18,
+          "them",
+          "Can you pick Mum up from the home at 11.30 Sunday? Redcliffe's a hike for her"
+        ],
+        [-2, 18, "me", "Yep I'll get her"],
+        [
+          0,
+          12,
+          "them",
+          "Are you and Craig putting in for the party? I was thinking 250 each family. And is Jayden coming?"
+        ],
+        [0, 12, "me", "Jayden can't, he's only just started. I'll talk to Craig about the money"]
+      ]
+    },
+    {
+      "with": "Tash Nguyen",
+      "lines": [
+        [
+          -13,
+          13,
+          "them",
+          "Can I book Milo and Pip in for a full groom before Christmas? They're matted again"
+        ],
+        [-13, 13, "me", "Tuesday week at 9 suit? Two cavoodles is about two hours"],
+        [-13, 13, "them", "Perfect"],
+        [-1, 16, "them", "Any chance we can move to Wednesday? Work thing"],
+        [-1, 16, "me", "Wednesday at 9 works"],
+        [0, 8, "them", "So sorry!! Wednesday's out now too. Could you do Thursday at 8?"],
+        [0, 8, "me", "Let me check, the van might be at the mechanic Thursday"]
+      ]
+    },
+    {
+      "with": "Dot Fairweather",
+      "lines": [
+        [
+          -14,
+          10,
+          "them",
+          "Bronwyn dear, Biscuit's skin is flaring again. The oatmeal shampoo helped last time."
+        ],
+        [-14, 10, "me", "I'll use the oatmeal one again Dot"],
+        [
+          -1,
+          11,
+          "them",
+          "Could you do Biscuit on Tuesday at 2? And would you mind picking up his ear drops from the Aspley vet on your way? I've paid for them already."
+        ],
+        [-1, 11, "me", "No worries Dot, will do"]
+      ]
+    },
+    {
+      "with": "Marty Lewis",
+      "lines": [
+        [-12, 9, "me", "Hiace is due its service, any chance Monday week?"],
+        [-12, 9, "them", "Monday 8am, see you then"],
+        [
+          -2,
+          14,
+          "them",
+          "Bron, can't fit you in Monday now, sorry. Thursday 8am? Brake pads are about done too. Quote is 420 for pads plus 289 for the service"
+        ],
+        [-2, 14, "me", "Thursday's fine I think"]
+      ]
+    }
+  ],
+  "alerts": [],
+  "strangers": [
+    [
+      0,
+      13,
+      "Messages",
+      "Hi Mum, it's me, I dropped my phone in the pool, this is my new number. Can you text me here? I need help with a bill today"
+    ],
+    [
+      -3,
+      9,
+      "Messages",
+      "QLD Toll Notice: you have an unpaid toll of $9.85. Pay within 48 hours to avoid a $195 penalty at qldtoll-pay.example/au"
+    ]
+  ],
+  "calendar": [
+    { "title": "Invoices", "weekdays": [0], "hour": 19, "minutes": 60 },
+    { "title": "Van service, Marty's Mechanical", "days": [1], "hour": 8, "minutes": 120 },
+    { "title": "Tash Nguyen: Milo and Pip", "days": [2], "hour": 9, "minutes": 120 },
+    { "title": "Dot: Biscuit", "days": [2], "hour": 14, "minutes": 60 },
+    { "title": "June's care plan review, Wattle Grove", "days": [3], "hour": 11, "minutes": 60 },
+    { "title": "Saturday grooms (3)", "days": [6], "hour": 7, "minutes": 240 },
+    { "title": "Mum's 80th lunch, Wattle Grove", "days": [6], "hour": 12, "minutes": 120 },
+    { "title": "Cats to the vet: boosters", "days": [9], "hour": 16, "minutes": 30 },
+    { "title": "Physio, knee", "days": [-12, -5], "hour": 15, "minutes": 45 }
+  ],
+  "browsing": [
+    ["Brisbane radar: Bureau of Meteorology", "https://weather.example/brisbane-radar", 30],
+    ["Suds on Wheels: book a groom", "https://sudsonwheels.example/book", 14],
+    [
+      "Pet Supply Hub: oatmeal dog shampoo 5L",
+      "https://petsupplyhub.example/oatmeal-5l",
+      4,
+      -20,
+      -3
+    ],
+    [
+      "Cavoodle coat care: stopping the matting",
+      "https://groomersguide.example/cavoodle-matting",
+      3,
+      -21,
+      -1
+    ],
+    [
+      "West Highland terrier skin allergies",
+      "https://groomersguide.example/westie-skin",
+      3,
+      -15,
+      -12
+    ],
+    ["Dematting tools compared", "https://groomersguide.example/dematting", 2, -19, -18],
+    ["Toyota Hiace brake pad replacement cost", "https://carcosts.example/hiace-brakes", 2, -2, -1],
+    [
+      "80th birthday cake ideas: passionfruit sponge",
+      "https://recipes.example/passionfruit-sponge",
+      3,
+      -9,
+      -1
+    ],
+    [
+      "Clothing labels for aged care: iron-on name tags",
+      "https://namelabels.example/aged-care",
+      2,
+      -1,
+      0
+    ],
+    ["Flights Brisbane to Darwin", "https://flights.example/bne-drw", 4, -12, 0],
+    ["Australia Post: parcel prices to the NT", "https://post.example/parcel-nt", 2, -1, 0],
+    ["Darwin share houses for rent", "https://rentals.example/darwin-share", 6, -70, -45],
+    [
+      "Cat vaccination schedule: adult boosters",
+      "https://vetinfo.example/cat-boosters",
+      2,
+      -10,
+      -8
+    ],
+    [
+      "Business activity statement: due dates for sole traders",
+      "https://tax.example/bas-dates",
+      3,
+      -16,
+      -4
+    ],
+    [
+      "Northside social netball: winter comp fixtures",
+      "https://netball.example/northside-fixtures",
+      9,
+      -230,
+      -170
+    ],
+    [
+      "Netball knee injuries: ACL recovery",
+      "https://sportsmed.example/acl-recovery",
+      4,
+      -175,
+      -150
+    ],
+    ["Knee physio exercises at home", "https://sportsmed.example/knee-exercises", 3, -40, -5]
+  ],
+  "searches": [
+    "oatmeal shampoo for dogs with itchy skin",
+    "cavoodle full groom how long",
+    "hiace service brisbane north",
+    "passionfruit sponge recipe",
+    "iron on name labels clothes",
+    "cheap flights brisbane darwin december",
+    "post boots to darwin cost",
+    ["netball comp northside", -200],
+    ["acl or meniscus knee netball", -170]
+  ],
+  "documents": [
+    [
+      "Documents/Suds on Wheels",
+      "Price list 2026.txt",
+      "Suds on Wheels price list 2026. Small dog wash and tidy $75. Medium full groom $95. Large full groom $120. Dematting $20 per 15 minutes. Oatmeal shampoo for sensitive skin, no charge. Travel within 15 km free.",
+      -60
+    ],
+    [
+      "Documents/Suds on Wheels",
+      "Client notes.txt",
+      "Biscuit (Dot Fairweather): westie, 11, sensitive skin, oatmeal shampoo only, nervous of the dryer. Milo and Pip (Tash Nguyen): cavoodles, mat behind the ears, two hours for both. Rex (the Pattersons): staffy, nails only.",
+      -14
+    ],
+    [
+      "Documents/Suds on Wheels",
+      "Invoice INV-0412 Tash Nguyen.txt",
+      "Invoice INV-0412. Suds on Wheels, Bronwyn Kelly. To Tash Nguyen. Full groom x2 (Milo, Pip) $190. Dematting 30 min $40. Total $230. Due in 14 days.",
+      -21
+    ],
+    [
+      "Documents/Mum",
+      "Mum 80th ideas.txt",
+      "Mum's 80th. Passionfruit sponge (me). Photo board of Dad and the caravan trips. Ask the home about her soft food. Kerry-Anne doing lunch. Jayden to ring.",
+      -9
+    ],
+    {
+      "folder": "Downloads",
+      "name": "Wattle Grove care plan review form.pdf",
+      "text": "# Wattle Grove Aged Care\nResident care plan review: family form\nPlease fill in this form and bring it to the review meeting with an up to date medication list from the resident's GP.\nResident | June Doherty\nRoom | 14, Banksia wing\nReview | Wednesday, 11am, family room\nFamily member completing form | Bronwyn Kelly (daughter)\nFirst contact | Bronwyn Kelly, 0491 570 156\nSecond contact | Kerry-Anne Pike (daughter), 0491 570 737\n# How has Mum seemed since the last review?\nHappy most days. More tired after lunch. Says her walker is hard to turn in the bathroom.\n# Meals\nStill finding meat hard to chew. Could she have the soft food option at lunch and tea? She loves custard and passionfruit.\n# Things we would like talked about\n- Soft food at mealtimes.\n- Cardigans going missing in the laundry. We will label everything.\n- Day outing for her 80th birthday lunch on the Sunday. Pick-up 11.30am, back by 4pm.\n- Hearing aid batteries: who changes them and how often.\n# Outings\nPlease give the front desk 48 hours notice of any day outing so the medication pack can be made up.\nSigned: B. Kelly\nOffice use only: received by ________ date ________",
+      "day": -6,
+      "scan": true
+    },
+    {
+      "folder": "Documents/Suds on Wheels",
+      "name": "Bookings this fortnight.xlsx",
+      "text": "Day | Time | Client | Dog(s) | Service | Price | Suburb | Note\nSat | 7:00 | the Pattersons | Rex (staffy) | Nails only | 25 | Chermside | -\nSat | 8:00 | Lou Barnett | Ziggy (kelpie cross) | Large full groom | 120 | Aspley | -\nSat | 10:00 | Priti Shah | Moss (poodle) | Medium full groom | 95 | Geebung | -\nTue | 14:00 | Dot Fairweather | Biscuit (westie) | Small wash and tidy | 75 | Aspley | Oatmeal shampoo. Pick up his ear drops from the vet on the way, Dot has paid\nThu | 8:00 | Tash Nguyen | Milo and Pip (cavoodles) | Medium full groom x2, dematting | 230 | Kedron | Moved from Tue, then Wed. Van at Marty's Thu 8?\nFri | 9:00 | Sandy Webb | Bella (cav) | Small wash and tidy | 75 | Stafford | -\nSat | 7:00 | Lou Barnett | Ziggy | Nails only | 25 | Aspley | -\nSat | 8:00 | (free) | - | - | - | - | Keep for Tash if Thursday falls through\nTotal booked | - | - | - | - | 645 | - | -",
+      "day": -1
+    },
+    {
+      "folder": "Downloads",
+      "name": "Marty quote.jpg",
+      "text": "# Marty's Mechanical\nQuote for: Bron Kelly, Suds on Wheels\nVehicle: Toyota Hiace van, rego 095 SUD\nJob | Price\nLogbook service, 150,000 km | $289\nFront brake pads and machine rotors | $420\nTotal, incl. GST | $709\nBooked: Thursday 8am. Ready by 3pm. Courtesy car not available, sorry.\nPads are down to 2 mm, do not leave it past this month.\nMarty",
+      "day": -2
+    }
+  ],
+  "repos": [],
+  "appTime": {
+    "days": 20,
+    "pattern": [
+      ["06:15", 10, "Messages"],
+      ["12:30", 10, "WhatsApp"],
+      ["18:30", 15, "Messages"],
+      ["19:00", 50, "Numbers"],
+      ["19:50", 20, "Google Chrome"]
+    ]
+  },
+  "mail": [
+    {
+      "day": -2,
+      "hour": 17,
+      "from": "Leanne Coote",
+      "address": "leanne@northsidenetball.example",
+      "to": "Northside Netball players <players@northsidenetball.example>",
+      "subject": "Summer season: fees and team sheets",
+      "text": "Hi ladies,\n\nSummer season starts soon! Please pay your $95 fee by Wednesday and let me know which nights you can play so I can do the team sheets.\n\nCheers,\nLeanne\nNorthside Netball"
+    },
+    {
+      "day": -5,
+      "hour": 9,
+      "from": "PetPro Supplies",
+      "address": "orders@petprosupplies.example",
+      "subject": "Your PetPro order PP-22816",
+      "html": "<html><body><h1>Order confirmed</h1><table><tr><td>Oatmeal shampoo, 5 L</td><td>$58.00</td></tr><tr><td>Slicker brush, large</td><td>$21.50</td></tr><tr><td>Shipping</td><td>$9.95</td></tr><tr><td><b>Total</b></td><td><b>$89.45</b></td></tr></table></body></html>",
+      "attachments": ["PP-22816-tax-invoice.pdf"]
+    },
+    {
+      "day": -4,
+      "hour": 19,
+      "from": "Kerry-Anne Pike",
+      "subject": "Old photos for Mum",
+      "text": "Found the shoebox of photos from Mum's 50th. Scanned the good ones for the slideshow, there's one of you with the perm!"
+    },
+    {
+      "day": -4,
+      "hour": 20,
+      "from": "me",
+      "to": "Kerry-Anne Pike",
+      "subject": "Re: Old photos for Mum",
+      "text": "Oh no not the perm. Love them, thanks KA."
+    },
+    {
+      "day": -1,
+      "hour": 6,
+      "from": "Groomers Monthly",
+      "address": "hello@groomersmonthly.example",
+      "subject": "Summer coats, heat and the van",
+      "text": "Keeping the van cool in summer, de-shedding double coats, and a client form you can copy.",
+      "list": true
+    }
+  ]
+}

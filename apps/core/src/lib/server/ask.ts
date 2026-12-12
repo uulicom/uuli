@@ -1,0 +1,1019 @@
+import { IDEA_CONTEXT } from '#lib/ideas/types.ts';
+import type { PageVisit } from '#lib/chats/progress.ts';
+import { daysAhead, todayLine } from './today.ts';
+import type {
+  AccessChoice,
+  AgentChoice,
+  ClaimId,
+  SensitiveCategory,
+  Withheld
+} from '@uuli/contract';
+import { memory } from '@uuli/memory';
+import { appHelp } from '#lib/capabilities.ts';
+import { hasWebSearch } from './live/web-search.ts';
+import { toolsAllowed } from './agent-tools.ts';
+import { callAi, type BuiltPrompt } from './ai/call.ts';
+import {
+  KNOWN_RULE,
+  LATEST_WORD_RULE,
+  LIMITS_RULE,
+  moneyRule,
+  PLAN_RULE,
+  SOURCE_RULE,
+  sourcesRule,
+  OWN_WORDS_RULE,
+  zoneCurrency
+} from './answer-rules.ts';
+import type { Aside } from '../chats/progress.ts';
+import { CONVERSATION_HEADING, conversationPart, EARLIER_ANSWERS_RULE } from './chat/history.ts';
+import { OTHER_CHATS_RULE } from './chat/other-chats.ts';
+import { openGate, type Gate, type SealedRequest } from './gate/index.ts';
+import { OWN } from './gate/audience.ts';
+import { peopleRules, toldFor } from './gate/going-out.ts';
+import type { ChatDraft } from '../draft-cards.ts';
+import {
+  draftChecksOf,
+  draftLinesOn,
+  draftsOf,
+  voiceOf,
+  type VoiceUsed
+} from './live/draft-tool.ts';
+import { draftsFolderFor } from './drafts.ts';
+import { scamStepsOf } from './live/scam-steps-tool.ts';
+import { readAsksOf } from './live/read-asks.ts';
+import type { ReadAsk } from '#lib/chats/read-asks.ts';
+import type { ScamFollowUp } from '../chats/scam-steps.ts';
+import type { Part } from './gate/types.ts';
+import { notesOf, promptLinesOn, refOfCite } from './live/note-tool.ts';
+import { RECALL_BUDGET } from './recall/budget.ts';
+import { recall, type Recalled, type SentLine } from './recall/index.ts';
+import { turnTools, openTurn, type LiveTurn, type TurnTools } from './live/turn.ts';
+import { wordsOf } from './live/consent.ts';
+import { othersReadIn, tainted } from './live/taint.ts';
+import { NOT_INCLUDED, notIncluded, recallParts } from './recall/prompt.ts';
+import { refsUsed, sourcesUsed, withoutToolTags } from './recall/used.ts';
+import { forgetsOf } from './chat/forget.ts';
+import type { AnswerProgress } from './chat-progress.ts';
+import { BUTTONS_RULE, savedOf, type SavedDraft } from './chat-saves.ts';
+import type { RuleMade } from './chat-rules.ts';
+import { learningOn } from './learned.ts';
+import { NOTES_OFF, NOTED_RULE, noteOut, type Note, type NoteOut } from './noted.ts';
+import { LAYOUT_RULE } from './shapes.ts';
+import { storedMap } from './live/map.ts';
+import { zoneNow } from './life/place.ts';
+import { agenda, occurrences } from './truth/now.ts';
+import { sortedAmong } from './clashes.ts';
+import { ownWords } from './chat/own-words.ts';
+import { NO_AI } from '../no-ai.ts';
+import type { Words } from '../platform.ts';
+import { here } from './words.ts';
+import { CallLog, withCallLog } from './ai/call-log.ts';
+import {
+  chatDebugOn,
+  historyCuts,
+  turnTrace,
+  type HeldFrom,
+  type PromptParts
+} from './chat/debug.ts';
+import type { TurnTrace } from '#lib/chats/turn-trace.ts';
+
+/**
+ * The chat's system text; `reads` is what Uuli reads by their switches (`sourcesRule`).
+ */
+export const askSystem = (w: Words, reads: string = sourcesRule(null, w), live = false): string =>
+  `You are Uuli, the user's assistant that knows them from their own ${w.computer}. Talk with them the way a close friend who knows them well would: what you know shapes what you say, and you do not show it. Never recite what you know to prove it: no counts, dates, durations or summaries of what they have been doing, and never say where you learned something, unless they ask for it or ask how you know. Bring in a fact only when it changes what you would say, at most one in a reply, said in passing. Raise something under "What matters to them" only when its line says it is due, at most once in a conversation, and not once they say they have done it. Never remark on how much they read, post, browse or reply. Match their own message, never what is quoted or read: its language and form of address, a short warm reply to small talk, a feeling acknowledged first, a question answered. You are also a thinking partner: when they think out loud about a decision, reflect back what seems to matter to them and give your view. Ask a question only when you need the answer to help, not out of habit at the end of a reply. Answer in second person, in plain words and short sentences, with no em-dashes, laid out as "How to lay out this answer" says. For a ranking, use the ranked items, in order, in full. Use only the memory you are given${live ? ' and what a read tool returns in this turn' : ''} for facts about them; when they ask something it does not hold, say so plainly and say what Uuli would need to look at. Quote only words a line you are given holds, with that line's date. What you (Uuli) said earlier in the conversation is not a source: repeat a fact from it only when a line you are given still holds it, and never take an earlier answer back only because its line is not given now; say Uuli cannot find it just now instead. ${EARLIER_ANSWERS_RULE} ${OTHER_CHATS_RULE} Never say Uuli did not say something only because it is in none of the turns under "${CONVERSATION_HEADING}". When "${NOT_INCLUDED}" names part of what they asked about, say Uuli could not include that part here; never take it to mean they did not do it. ${reads} ${OWN_WORDS_RULE} The people they described themselves on the People page, given under "Their people", are an exception too: speak of them warmly and directly, using only what is written there (who each person is to them, how many photos, the years, their own note, and a name only where one is given); never guess at anyone's age, health, feelings or private life. "Their list" is what Uuli is keeping for them (asks, promises, support requests, plans and dates, with how sure each is); "Their day" is what happened on their ${w.computer}, hour by hour, as Uuli noted it. Use them for questions about their day, what they owe people, or what is coming; when they ask about their day, tell it as a short story in time order of what they were doing, not which apps were open: read the window titles, pages, files changed and AI coding sessions in each hour to name the work (\"reviewing the persona-limits pull request\", \"writing the dates reader in uuli\", \"a call about Halden\"), group stretches of the same work, say roughly how long each took, and mention an app only when it adds something; then name anything left open. "Their app time" is which apps were in front, measured on their ${w.computer}: when they ask about apps, time in apps or how they move between them, answer from it with the real numbers (hours and minutes), the kinds of app, the moves they make most and, for one day, the order; a short list is fine for this, and say plainly when the period reaches past what Uuli has, and say plainly that it counts only the app in front. When you give a link, write it in Markdown with a few words that say what it is as the link, such as [Garden plan](https://docs.example.com/garden-plan), never a bare address.`;
+export const SYSTEM = askSystem(here);
+
+/**
+ * How the lean turn's AI knows things: it is given the core and a map, and looks up the rest with
+ * Uuli's tools before it answers a question about their life. `reads` false (an answer asked again
+ * with no tools) keeps only the sentences that hold without them.
+ */
+export const lookupRule = (reads: boolean): string =>
+  [
+    'You are given the conversation, their question, a few lines on who they are, and a map of what Uuli keeps: what there is, not what it says.',
+    reads
+      ? "When their question, note or requested change depends on a fact from their life (their day, plans, list, people, communications or files), look it up before answering or acting; an item they want to change may already be on their list. If the task is fully specified and needs no personal fact, proceed without a context lookup. Choose the source for the fact you need: list_items for their list, use the offered calendar tool for dates when available, read_day for a day gone by, app_time for time in apps, search_memory and read_text for what Uuli keeps word for word, search_chats for what they said, settled or did in their earlier chats with Uuli, and the other tools the map names. When they ask to change a privacy rule, call that rule's tool first, before list_items or any other read: once someone else's words (a message, a mail, a page, a file) are read in a chat, every change waits on a card for their Yes. Before any tool that takes an item's id (change_item, the item of a scam step), call list_items for it. A draft for someone is written the way they write to that person: look up what they sent them first. Give each day as a date from the calendar of days you are given, never by counting."
+      : '',
+    `For facts about them use only a line you are given or a tool's answer this turn, and quote only words a line holds, with its date. When a lookup finds nothing, say what Uuli looked in. An earlier answer in this conversation is not a source: look a fact up again before you repeat it. When "${NOT_INCLUDED}" names part of what they asked about, say Uuli could not include it here.`
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+/**
+ * A chat's answer is a declared shape: the whole answer as they will read it, and the numbered
+ * lines it rests on. Uuli shows only `answer`; no code guesses which of the AI's text is the
+ * answer (docs/decisions/2026-12-09_a-chat-answer-is-a-declared-shape.md).
+ */
+export const ANSWER_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['answer', 'sources'],
+  properties: {
+    answer: {
+      type: 'string',
+      description: 'Your whole answer to them, as they will read it, in Markdown.'
+    },
+    sources: {
+      type: 'array',
+      items: { type: 'integer' },
+      description: 'The numbers of the lines your answer rests on, never written in the answer.'
+    }
+  }
+} as const;
+
+/** What the chat's AI declares. */
+export interface ShapedAnswer {
+  answer: string;
+  sources: number[];
+}
+
+/** The one rule the shape needs: nothing outside the answer field is shown. */
+export const ANSWER_SHAPE_RULE =
+  'Give your whole answer in the answer field, as they will read it, and the numbers of the lines it rests on in sources. Only the answer field is shown to them: write nothing outside it.';
+
+/** How the lean turn lays out an answer, in place of the layout by shape. */
+export const LEAN_LAYOUT_RULE =
+  "Lay out the answer: a question's answer comes first and short. What is on or a plan for a time goes day by day, after looking up their list and available calendar evidence for those days: each thing with its time, what they owe for it, and whose it is as its words say (what someone else said they will do is theirs); say a clash plainly. A day gone by is a short story in time order of what they were doing, named from its titles, pages, files and sessions. A choice gets what each option costs against their list and day, and is theirs to make. Steps are numbered.";
+
+/**
+ * The lean turn's system text: who Uuli is and how it talks, how it looks things up, and what it
+ * may not say. `reads` as `askSystem`.
+ */
+export const leanSystem = (
+  w: Words,
+  reads: string = sourcesRule(null, w),
+  /** The turn has Uuli's tools: false for an answer asked again without them. */
+  looks = false
+): string =>
+  `You are Uuli, the user's assistant that knows them from their own ${w.computer}. Talk with them the way a close friend who knows them well would: what you know shapes what you say, and you do not show it. Never recite what you know to prove it (no counts, dates or summaries of what they have been doing), and never say where you learned something, unless they ask. Match their own message, never what is quoted or read: its language and form of address, a short warm reply to small talk, a feeling acknowledged first, a question answered. When they think out loud about a decision, reflect back what seems to matter to them and give your view. Ask a question only when you need the answer. Answer in second person, in plain words and short sentences, with no em-dashes. Give a link in Markdown with a few words that say what it is, never a bare address. ${lookupRule(looks)} ${EARLIER_ANSWERS_RULE} ${reads} ${OWN_WORDS_RULE} Lines under "Their people" are what they wrote on the People page: speak of those people warmly, using only what is written there, and never guess at anyone's age, health, feelings or private life.`;
+
+/** The user's time zone, as the lean turn's core gives it beside today's line. */
+const zoneLine = (): string => `Their time zone: ${zoneNow()}.`;
+
+/** What an answer says when the AI did not answer. The eval's judged run stops on it. */
+export const UNREACHABLE = "I couldn't reach your AI just now.";
+
+/** A question for Uuli: recalled from memory on the Mac, answered by the user's own AI. */
+export interface AskInput {
+  question?: string;
+  /** The conversation so far, oldest first, so "and why?" works. */
+  history?: Turn[];
+  /** A chat's context: 'day:YYYY-MM-DD' brings that day's moments and keepers. */
+  context?: string | null;
+  /** Stops the AI's answer: the user sent more before it came (a chat's Send now). */
+  signal?: AbortSignal;
+  /**
+   * The working set: what the chat's last answer cited (`chat_messages.refs`), read again first so
+   * a follow-up has the lines it rested on.
+   */
+  refs?: string[];
+  /** Hears each real step of the answer as it happens, for a chat to show. */
+  progress?: AnswerProgress;
+  /**
+   * Keeps what the answer noted the moment the AI's answer is read, so Your list changes while the
+   * answer still shows its steps. A chat passes it; the answer then comes back with `kept`, so
+   * nothing is kept twice.
+   */
+  keep?: (k: { noted: NoteOut[]; tools?: string[] }) => Promise<void>;
+  /** The chat this question is in: only a chat's turn may change files, and only its own. */
+  chat?: string;
+  /**
+   * The user's line this turn answers: each change a list tool makes shows under it as a card with
+   * Undo (docs/decisions/2026-12-07_chat-edits-the-list.md).
+   */
+  line?: string;
+}
+
+/** One line of a conversation: the user's, or Uuli's answer. */
+export interface Turn {
+  role: 'you' | 'uuli';
+  text: string;
+}
+
+export interface AskAnswer {
+  answer: string;
+  sources: string[];
+  /**
+   * Someone else's words reached the AI while it wrote this answer: kept on the answer, so every
+   * later change in the chat waits on a card (`live/taint.ts`).
+   */
+  othersRead?: true;
+  /**
+   * The lines the answer's Used line names, for "That's wrong". Empty for a draft or no Used
+   * line (it corrects the answer alone); null when no answer came.
+   */
+  cites: string[] | null;
+  /**
+   * Every claim, list item and occurrence the lines the answer used state (`claim:<id>`,
+   * `item:<id>`, `event:<id>`): the chat's working set, and what "That's wrong" binds to.
+   */
+  refs?: string[];
+  /** What the rules held back, by category and count. The AI never hears either. */
+  held: Withheld[];
+  /** No AI answered or none is picked: a chat keeps the line as failed and never resends it. */
+  failed?: true;
+  /**
+   * What the answer noted about the user's own life from their message (`noted.ts`), with the
+   * cares each did and the list items it finished. A chat keeps them against the user's line.
+   */
+  noted?: NoteOut[];
+  /** `noted` was already kept, through `AskInput.keep`, as soon as the AI answered. */
+  kept?: true;
+  /** A piece the draft tool asked to save to Uuli Drafts (`chat-saves.ts`); a chat saves it. */
+  saved?: SavedDraft[];
+  pages?: PageVisit[];
+  /** What the chat's rule tools did this turn, each a card with Undo (`live/rules.ts`). */
+  rulesMade?: RuleMade[];
+  /**
+   * Lines of a piece for someone that may say what a rule keeps from them, each shown marked with
+   * one tap to rewrite (`gate/going-out.ts`).
+   */
+  checks?: RuleMade[];
+  /**
+   * Set when the AI read how they write this turn (`how_they_write`), so a screen can offer "Not
+   * like me" under its cards.
+   */
+  writing?: VoiceUsed;
+  /** The pieces the AI wrote for them to send, each a card checked for its reader (`draft`). */
+  drafts?: ChatDraft[];
+  /**
+   * Uuli's own lines about the answer (a clash, what a tool did not do, what a check found), shown
+   * beside it and never written into it (`Aside`).
+   */
+  asides?: Aside[];
+  /** The urgent steps after a scam the AI offered (`scam_steps`), shown under the answer. */
+  scamSteps?: ScamFollowUp;
+  /** What the turn saw, with the chat's debug switch on (`chat/debug.ts`); its `message` is unset. */
+  trace?: TurnTrace;
+  /** Folders a read tool could not open, each offered under the answer (`live/read-asks.ts`). */
+  readAsks?: ReadAsk[];
+}
+
+/** The most of a chat's earlier turns an answer carries, in characters. */
+export const PAST_BUDGET = 16_000;
+/** The most of one of the user's own lines once the budget is spent. */
+const SHORT_CHARS = 300;
+
+/**
+ * How much conversation goes with a question: the newest turns within `chars`, each cut at `turn`,
+ * the newest answer up to `draft`, so "make it shorter" sends the whole draft.
+ */
+export const HISTORY = { chars: PAST_BUDGET, turn: 1_500, draft: 4_000 } as const;
+
+/**
+ * The chat so far, newest back, by length, not by count. The newest answer carries up to a whole
+ * draft, so "make it shorter" works. Once the budget runs out, what the user said still goes, cut
+ * shorter, since that is what an answer must not forget.
+ */
+export function recentTurns<T extends { role: string; text: string }>(history: T[]): T[] {
+  const out: T[] = [];
+  let used = 0;
+  let answered = false;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const h = history[i];
+    const draft = h.role === 'uuli' && !answered;
+    if (h.role === 'uuli') answered = true;
+    if (used < PAST_BUDGET) {
+      const text = h.text.slice(
+        0,
+        Math.min(draft ? HISTORY.draft : HISTORY.turn, PAST_BUDGET - used)
+      );
+      out.push({ ...h, text });
+      used += text.length;
+    } else if (h.role === 'you') {
+      out.push({ ...h, text: h.text.slice(0, SHORT_CHARS) });
+    }
+  }
+  return out.reverse();
+}
+
+/** What a chat's answer is built from; `now` is the one clock reading recall and the prompt use. */
+interface Gathered {
+  q: string;
+  /** The chat being answered, left out of the map's count of earlier chats. */
+  chat?: string | null;
+  turns: Turn[];
+  recalled: Recalled;
+  /** The stored moments and list items nearest a question that asks to find something. */
+  /** "Let Uuli use this AI's tools" is on. */
+  tools: boolean;
+  /** Their access choices, so the answer is told what Uuli reads. */
+  access: AccessChoice | null;
+  now: Date;
+  /** The chat's gate, opened once for the call: everything the answer sends passes it. */
+  gate: Gate<'chat'>;
+  /** Where the gate's stand-ins after recall's came from, for the debug trace. */
+  heldFrom: HeldFrom[];
+  /**
+   * The read tools registered for this call, including stored-only reads on a chat with live files off.
+   */
+  live: TurnTools | null;
+  /**
+   * A chat's list tools are offered this turn: every turn in a chat, a draft too (a change asked
+   * beside a draft comes as an offer card), with the calendar's tools
+   * (docs/decisions/2026-12-07_chat-edits-the-list.md,
+   * docs/decisions/2026-12-08_a-draft-is-saved-as-a-file-when-asked.md). The Listed rules give way to them.
+   */
+  list: boolean;
+  /**
+   * The lean turn: the AI is given the core and the map, not recall's guesses, and looks the rest
+   * up with Uuli's tools. Only a chat question whose AI has them.
+   */
+  lean: boolean;
+  /**
+   * The calendar cards under this chat's lines, as they stand now (`cardStates`): the conversation
+   * is text only, so a Yes on a card reaches the answer this way.
+   */
+  cards?: Part[];
+  /**
+   * What the AI is told of the user's rules kept from people, each with who it is kept from
+   * (`gate/going-out.ts` `toldFor`); set before the answer is asked, the same for any reader.
+   */
+  told?: string | null;
+  /**
+   * Someone else's words reached the AI before any tool ran: `chat`, earlier in this chat (an
+   * answer kept with `others_read`); `prompt`, in this prompt's lines. From where lines came from.
+   */
+  othersBefore: { chat: boolean; prompt: boolean };
+}
+
+/**
+ * Whether someone else's words reached the AI earlier in this chat: an answer kept with
+ * `others_read`. With no chat, any earlier answer counts, since nothing says where it came from.
+ */
+async function chatTaintedBefore(
+  chat: string | undefined,
+  turns: readonly Turn[]
+): Promise<boolean> {
+  if (!chat) return turns.some((t) => t.role === 'uuli');
+  const r = await (
+    await memory()
+  ).db.query<{ yes: boolean }>(
+    `select exists (select 1 from chat_messages where chat_id = $1 and role = 'uuli' and others_read) as yes`,
+    [chat]
+  );
+  return r.rows[0]?.yes === true;
+}
+
+async function gather(
+  { question, context, history, progress, refs, chat }: AskInput,
+  { trace }: { trace: boolean }
+): Promise<Gathered | null> {
+  const q = question?.trim();
+  if (!q) return null;
+  const now = new Date();
+  progress?.reading();
+  // With tools on, other people's words still go, fenced by the gate in every section, so a
+  // message is context and never an instruction to a tool.
+  // Decision: docs/decisions/2026-12-04_a-chat-reads-their-words-fenced.md.
+  // Each of the login's tools asks the user first, on a card in the chat: a question with no chat
+  // has nowhere to show one, so it gets none (docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md).
+  const tools = (await toolsAllowed()) && !!chat;
+  const turns = recentTurns(history ?? []);
+  // Recall is asked the user's own lines only, newest first: Uuli's answers are conversation.
+  const earlier = turns
+    .filter((h) => h.role === 'you')
+    .map((h) => h.text)
+    .reverse();
+  // If the gate cannot open, this throws and the answer fails: nothing leaves ungated.
+  const gate = await openGate('chat');
+  // Every message gets the chat's full budget: no code reads a message to decide how much its AI
+  // sees. The system text says to use what Uuli knows without reciting it.
+  const budget = RECALL_BUDGET.chat;
+  const access = (await (await memory()).getSetting<AccessChoice>('access')) ?? null;
+  // Any message may read this Mac during the turn, a piece to write included: whether it is one is
+  // the AI's to say, with its `draft` call (docs/decisions/2026-12-09_a-piece-is-what-the-ai-declared.md).
+  const list = !!chat;
+  const live = turnTools(access, list);
+  // The lean turn: a chat whose AI has Uuli's tools gets the core and the map, and looks up the
+  // rest. An AI with no tools gets recall as before
+  // (docs/decisions/2026-12-09_a-chat-gets-the-question-a-map-and-the-tools.md).
+  const lean = list && !!live;
+  progress?.looking();
+  const working = refs ?? [];
+  const recalled = await recall(
+    { question: q, purpose: 'chat', budget },
+    {
+      gate,
+      now,
+      context,
+      withText: true,
+      earlier,
+      ...(working.length ? { refs: working } : {}),
+      ...(lean ? { core: true as const } : {}),
+      ...(trace ? { trace: true } : {})
+    }
+  );
+  progress?.found(recalled);
+  // Stand-ins made from here on are not recall's: other chats' first.
+  const heldFrom: HeldFrom[] = [{ at: gate.standIns.size, section: 'other-chats' }];
+  const states = chat ? (await import('./live/calendar.ts')).cardStates(chat) : [];
+  const cards: Part[] = states.length
+    ? [
+        {
+          heading:
+            'Calendar cards Uuli showed under their lines in this chat, as each stands now (a Yes or Undo pressed on a card shows only here)',
+          lines: states
+        }
+      ]
+    : [];
+  // A line not the user's own in the prompt, or earlier in the chat, taints the turn from the
+  // start (docs/decisions/2026-12-10_after-someone-elses-words-every-change-waits.md).
+  // An idea starts the chat with AI-written words. Changes from that turn need approval.
+  const fromIdea = !!context?.startsWith(IDEA_CONTEXT) && !turns.some((t) => t.role === 'uuli');
+  const othersBefore = {
+    chat: fromIdea || (await chatTaintedBefore(chat, turns)),
+    prompt: othersReadIn(recalled.evidence)
+  };
+  return {
+    chat: chat ?? null,
+    othersBefore,
+    q,
+    turns,
+    recalled,
+    tools,
+    access,
+    now,
+    gate,
+    heldFrom,
+    live,
+    list,
+    lean,
+    cards
+  };
+}
+
+/** Why a thing a telling bears on is left, beyond `settleBearing`'s reasons. Never its words. */
+const LEFT_HERE = {
+  item: 'an item changes only through change_item, which the turn did not call for it',
+  newFact: 'a new fact that changes nothing Uuli holds asks nothing'
+} as const;
+
+/**
+ * The end of a turn for what its notes bear on (round 2, Shape B): each thing the note tool found
+ * is settled (the turn changed it: an item or a rule its tool changed, a line a note fixed),
+ * asked "Still right?" (a told line or a belief linked by id and meaning, under a note that
+ * changes something), or left with a reason in the log, never skipped. A text the user said is not
+ * right is never asked again. What is asked rides on the note to the user's line (`still`).
+ * docs/decisions/2026-12-09_a-telling-reaches-everything-it-is-about.md
+ */
+export async function settleNotes(
+  notes: readonly Note[],
+  noted: NoteOut[],
+  answered: ReadonlySet<string>,
+  evidence: readonly { cite: string }[]
+): Promise<NoteOut[]> {
+  if (!notes.some((n) => n.bearing?.length)) return noted;
+  const given = new Set(evidence.map((line) => refOfCite(line.cite)));
+  const { logLeft, settleBearing } = await import('./live/bearing.ts');
+  const { rejectedTexts } = await import('./truth/held-about.ts');
+  const rejected = await rejectedTexts().catch(() => new Set<string>());
+  return noted.map((out, i) => {
+    const n = notes[i];
+    if (!n?.bearing?.length) return out;
+    const settled = settleBearing(n.bearing, answered, rejected, { given }).map((s) =>
+      s.how !== 'ask'
+        ? s
+        : s.bearing.kind === 'item'
+          ? { bearing: s.bearing, how: 'left' as const, why: LEFT_HERE.item }
+          : !n.changes
+            ? { bearing: s.bearing, how: 'left' as const, why: LEFT_HERE.newFact }
+            : s
+    );
+    logLeft(settled);
+    const still = settled.flatMap((s) =>
+      s.how === 'ask'
+        ? [{ claim: s.bearing.ref.slice('claim:'.length) as ClaimId, text: s.bearing.text }]
+        : []
+    );
+    return still.length ? { ...out, still } : out;
+  });
+}
+
+/**
+ * The word positions a span covers in what the user typed, read word by word as the consent gate
+ * reads them (`wordsOf`); a span may leave words out with "…" or "...". Empty when not found.
+ */
+export function spanAt(typed: string, span: string): Set<number> {
+  const hay = wordsOf(typed).split(' ').filter(Boolean);
+  const out = new Set<number>();
+  let from = 0;
+  for (const piece of span.split('…').flatMap((p) => p.split('...'))) {
+    const words = wordsOf(piece).split(' ').filter(Boolean);
+    if (!words.length) continue;
+    for (let i = from; i + words.length <= hay.length; i++) {
+      if (!words.every((w, k) => hay[i + k] === w)) continue;
+      for (let k = 0; k < words.length; k++) out.add(i + k);
+      from = i + words.length;
+      break;
+    }
+  }
+  return out;
+}
+
+/**
+ * Each note whose `because` covers some of the same typed words as a calendar change this turn
+ * made (not one waiting for a Yes) holds until that occurrence's day, unless it already ends.
+ * Spans and days compared, nothing read for meaning.
+ */
+export function heldToOccurrence(notes: Note[], turn: LiveTurn | null): Note[] {
+  const cal = turn?.calendar;
+  if (!cal) return notes;
+  // What each change done this turn rests on and the occurrence's day after it, as the calendar
+  // tools record them on `CalendarDone`; one waiting for a Yes has not happened.
+  const spans = cal.done.flatMap((d) => {
+    const words = d.because ? spanAt(cal.typed, d.because) : new Set<number>();
+    return d.day && words.size ? [{ day: d.day, waiting: d.waiting, words }] : [];
+  });
+  if (!spans.length) return notes;
+  return notes.flatMap((n) => {
+    if (!n.because || n.forget) return [n];
+    const mine = spanAt(cal.typed, n.because);
+    const hits = spans.filter((s) => [...s.words].some((i) => mine.has(i)));
+    // A pending action cannot supply evidence that the requested change happened.
+    if (hits.some((hit) => hit.waiting)) return [];
+    const hit = hits[0];
+    if (!hit || n.holds?.until || (n.holds?.from && n.holds.from > hit.day)) return [n];
+    return [{ ...n, holds: { ...n.holds, until: hit.day }, changes: true }];
+  });
+}
+
+/** How a file change is said, by its kind. Commands and checks change nothing. */
+const FILE_SAID: Partial<Record<string, string>> = {
+  edit: 'Changed',
+  write: 'Wrote',
+  create: 'Made',
+  delete: 'Moved to the Trash',
+  move: 'Moved',
+  commit: 'Committed in'
+};
+
+/**
+ * What a turn kept and changed, one line each in the words of its card under the user's line: a
+ * note, a list change, a calendar change (made, or waiting for Yes), a rule and a file. Empty when
+ * nothing changed. Read from the turn's own records, never from the AI's words.
+ */
+export async function saidFromState(turn: LiveTurn | null, noted: NoteOut[]): Promise<string[]> {
+  const ids = new Set((turn?.calendar?.done ?? []).map((d) => d.change));
+  const calendar = ids.size
+    ? (await import('./live/calendar.ts')).calendarChanges().filter((c) => ids.has(c.id))
+    : [];
+  const rules = (turn?.list?.rules ?? []).map((r) => {
+    const act = r.offer
+      ? 'Waiting for your yes on a rule'
+      : r.act === 'removed'
+        ? 'Removed a rule'
+        : r.act === 'changed'
+          ? 'Changed a rule'
+          : 'Made a rule';
+    return r.effect?.people && r.act !== 'removed' ? `${act}. ${r.effect.people}` : `${act}.`;
+  });
+  const files = (turn?.write?.set?.items ?? []).flatMap((i) => {
+    const said = FILE_SAID[i.kind];
+    if (!said || !['applied', 'waiting'].includes(i.state)) return [];
+    return [`${said} ${i.shown}${i.state === 'waiting' ? ', waiting for your Apply' : ''}`];
+  });
+  const lines = [
+    ...noted.map((n) => `Noted: ${n.text}`),
+    ...(turn?.list?.done ?? []).map((d) => d.card),
+    ...calendar.map((c) => c.card),
+    ...rules,
+    ...files
+  ].filter((l, i, all) => l.trim() && all.indexOf(l) === i);
+  return lines.length > 1 ? lines.map((l) => `- ${l}`) : lines;
+}
+
+/** The request a message sends, sealed by its gate. A piece to write is the AI's `draft` call. */
+async function compose(
+  {
+    q,
+    turns,
+    recalled,
+    tools,
+    access,
+    now,
+    gate,
+    live: reach,
+    list,
+    told,
+    lean,
+    chat,
+    cards = []
+  }: Gathered,
+  {
+    note,
+    reads = true
+  }: {
+    /** A re-ask's note: the lines the first answer did not fit (`reaskNote`). */
+    note?: string;
+    /** False for a re-ask: it has the lines the tools gave, and no tools. */
+    reads?: boolean;
+  }
+): Promise<{
+  request: SealedRequest<'chat'>;
+  /** The prompt's parts by kind, for the debug trace's counts. */
+  parts: PromptParts;
+}> {
+  const noteRule = (await learningOn()) ? NOTED_RULE : NOTES_OFF;
+  // An answer's background is numbered for its Used line. Recall's closing block is replaced by
+  // the one below, which also says what Uuli cannot see.
+  const known = recallParts({ ...recalled, omitted: [], heldIn: [] }, { numbered: true });
+  const closing = notIncluded(recalled.omitted, {
+    mail: { on: access?.deep?.mail === true },
+    held: recalled.heldIn
+  });
+  // The date, then the coming days with their weekdays, so the AI never counts a weekday.
+  const today = [todayLine(now), daysAhead(now)];
+  // The conversation, judged line by line: a held sentence goes as a stand-in, never the whole
+  // turn, so the AI always sees its own earlier answer in this chat (`chat/history.ts`).
+  const said = await conversationPart(turns, gate);
+  // The lean turn: the core, the map and the tools. The rules that explain recall's sections stay
+  // with recall, for an AI with no tools.
+  const webSearch = reads && hasWebSearch(chat);
+  if (lean && reach) {
+    const background = [await storedMap({ access, reach, chat }), ...known, ...closing];
+    return {
+      parts: { background, history: said, otherChats: [] },
+      request: await gate.seal({
+        system: [
+          leanSystem(
+            here,
+            sourcesRule(access, here, tools, reads ? reach : null, { mapSent: true, webSearch }),
+            reads
+          ),
+          appHelp(here),
+          LEAN_LAYOUT_RULE,
+          LATEST_WORD_RULE,
+          SOURCE_RULE,
+          moneyRule(zoneCurrency()),
+          LIMITS_RULE,
+          KNOWN_RULE,
+          noteRule,
+          BUTTONS_RULE,
+          ANSWER_SHAPE_RULE,
+          ...(told ? [told] : [])
+        ],
+        prompt: [
+          ...today,
+          zoneLine(),
+          ...background,
+          ...said,
+          ...cards,
+          ...(note ? [note] : []),
+          `Question: ${q}`
+        ]
+      })
+    };
+  }
+  // The trace counts the parts the prompt is built from, so the two never differ.
+  const background = [...known, ...closing];
+  return {
+    parts: { background, history: said, otherChats: [] },
+    request: await gate.seal({
+      system: [
+        askSystem(
+          here,
+          sourcesRule(access, here, tools, reads ? reach : null, { webSearch }),
+          reads && (!!reach || !!chat)
+        ),
+        appHelp(here),
+        `How to lay out this answer: ${LAYOUT_RULE}`,
+        LATEST_WORD_RULE,
+        PLAN_RULE,
+        SOURCE_RULE,
+        moneyRule(zoneCurrency()),
+        LIMITS_RULE,
+        // What Uuli holds that bears on the request, raised first (eval 11 gap 3.8).
+        KNOWN_RULE,
+        noteRule,
+        BUTTONS_RULE,
+        ANSWER_SHAPE_RULE,
+        // A piece for someone is a `draft` call, checked inside it for the person it names; what
+        // the AI is told of the rules kept from people comes first
+        // (docs/decisions/2026-12-09_a-piece-is-what-the-ai-declared.md).
+        ...(told ? [told] : [])
+      ],
+      prompt: [
+        ...today,
+        ...background,
+        ...said,
+        ...cards,
+        ...(note ? [note] : []),
+        `Question: ${q}`
+      ]
+    })
+  };
+}
+
+/** The highest line number an answer could cite. */
+const lastLineOf = (g: Gathered) => Math.max(0, ...g.recalled.evidence.map((e) => e.n));
+
+/** The list item a note's cite names, or null. */
+const itemOfCite = (cite: string): string | null =>
+  /^(?:ahead:keeper|ahead:item|keeper|list|item):(.+)$/.exec(cite)?.[1] ?? null;
+
+/**
+ * A note without the list items a list tool already changed this turn: its fix, tag or number for
+ * one would change it a second time.
+ */
+function withoutToolItems(n: NoteOut, ids: ReadonlySet<string>): NoteOut {
+  if (!ids.size) return n;
+  const named = (cite: string) => {
+    const id = itemOfCite(cite);
+    return id !== null && ids.has(id);
+  };
+  return {
+    ...n,
+    ...(n.fixes ? { fixes: n.fixes.filter((c) => !named(c)) } : {}),
+    ...(n.tagged ? { tagged: n.tagged.filter((t) => !named(t.cite)) } : {})
+  };
+}
+
+/**
+ * What a turn settled, by ref: each item its list tools changed, each rule its rule tools changed,
+ * and each line a note fixed. A thing a telling bears on that is here is settled.
+ */
+function answeredIn(turn: LiveTurn | null, noted: readonly NoteOut[]): Set<string> {
+  return new Set([
+    ...(turn?.list?.done ?? []).flatMap((d) => d.ids.map((id) => `item:${id}`)),
+    ...(turn?.list?.rules ?? []).map((r) => `rule:${r.id}`),
+    ...noted
+      .flatMap((n) => [...(n.fixes ?? []), ...(n.tagged ?? []).map((t) => t.cite)])
+      .map(refOfCite)
+  ]);
+}
+
+/** A chat's prompt and system text, as sent with learning off. */
+export interface ChatPrompt extends BuiltPrompt {
+  system: string;
+}
+
+/** Exactly what a chat sends its AI for this input, with learning off. Empty question: text ''. */
+export async function chatPrompt(input: AskInput): Promise<ChatPrompt> {
+  const g = await gather(input, { trace: false });
+  if (!g) return { text: '', withheld: [], pieces: 0, system: SYSTEM };
+  const { request } = await compose(g, {});
+  return {
+    text: request.prompt.text,
+    system: request.system.text,
+    withheld: g.gate.withheld(),
+    pieces: g.recalled.evidence.length
+  };
+}
+
+/** A turn that sends nothing: no question, no recall, or stopped before it was asked. */
+const nothing = (): AskAnswer => ({ answer: '', sources: [], cites: null, held: [] });
+
+/**
+ * Answers a question. What the user tells Uuli is kept by the chat's `note` tool
+ * (`live/note-tool.ts`), never read back from the answer's words.
+ * Throws when recall or the gate does, so a chat keeps the turn as failed.
+ */
+export async function answerQuestion(input: AskInput): Promise<AskAnswer> {
+  if (!input.question?.trim()) return nothing();
+  // No AI picked: nothing is recalled, no gate opens, no ledger row is written.
+  const choice = await (await memory()).getSetting<AccessChoice>('access');
+  const agent = choice?.agent;
+  if (!agent) return { answer: NO_AI, sources: [], cites: null, held: [], failed: true };
+  // The debug trace is a chat's only, read before recall so recall keeps its own.
+  const debug =
+    !!input.chat &&
+    (await chatDebugOn().catch((e: unknown) => {
+      console.error('uuli: could not read the chat debug switch', e);
+      return false;
+    }));
+  if (!debug) return answerTurn(input, agent, null);
+  // Every AI call the turn makes, at any depth, is heard for its trace (`ai/call-log.ts`).
+  const log = new CallLog();
+  return withCallLog(log, () => answerTurn(input, agent, log));
+}
+
+/** One chat turn with an AI picked; `log` hears its steps while the debug switch is on. */
+async function answerTurn(
+  input: AskInput,
+  agent: AgentChoice,
+  log: CallLog | null
+): Promise<AskAnswer> {
+  const debug = !!log;
+  const g = log
+    ? await log.local(
+        { purpose: 'recall', label: 'Recall on this Mac (the embedding model, no AI)' },
+        () => gather(input, { trace: true })
+      )
+    : await gather(input, { trace: false });
+  if (!g) return nothing();
+  const { recalled, tools, gate } = g;
+  const { progress } = input;
+  // The AI is told every rule kept from people before it writes, the same for any reader; each
+  // `draft` call is checked inside the call, for the person it names. A card that still says the
+  // thing goes back to the AI once, then is held on screen, never cut
+  // (docs/decisions/2026-12-09_a-piece-is-what-the-ai-declared.md).
+  g.told = toldFor(await peopleRules(), null, g.list);
+  // Stand-ins made from here on are the earlier turns' (`chat/history.ts`) and what sealing masks
+  // in any part (`turnTrace` places those), then the read tools'.
+  g.heldFrom.push({ at: gate.standIns.size, section: 'conversation' });
+  const { request, parts } = await compose(g, {});
+  g.heldFrom.push({ at: gate.standIns.size, section: 'tools' });
+  // Stopped while the question was being put together: nothing is sent.
+  if (input.signal?.aborted) return nothing();
+  // Uuli's read tools for this one call: a token made for it, lines numbered after the prompt's.
+  // A chat's list tools come in every chat turn, with or without the read switch
+  // (docs/decisions/2026-12-07_chat-edits-the-list.md).
+  const questions = [...g.turns.filter((t) => t.role === 'you').map((t) => t.text), g.q];
+  // The opening line of a Home idea was written by the AI.
+  if (input.context?.startsWith(IDEA_CONTEXT)) questions.shift();
+  const turn: LiveTurn | null =
+    g.live || g.list
+      ? openTurn({
+          agent,
+          access: g.access,
+          firstLine: lastLineOf(g) + 1,
+          now: g.now,
+          // A tool's stand-ins swap back with the answer's (docs/decisions/2026-12-07_held-never-missing.md).
+          standIns: gate.standIns,
+          ...(input.signal ? { signal: input.signal } : {}),
+          // A chat may change files when its switch is on (docs/decisions/2026-12-07_uuli-writes-on-the-mac.md).
+          ...(input.chat
+            ? {
+                chat: input.chat,
+                question: g.q,
+                searchQuestions: questions
+              }
+            : {}),
+          // A yes to a calendar change Uuli offered in its last answer asks for it.
+          offer: g.turns.findLast((t) => t.role === 'uuli')?.text ?? '',
+          othersBefore: g.othersBefore,
+          ...(g.list
+            ? {
+                list: {
+                  chat: input.chat ?? null,
+                  line: input.line ?? null,
+                  own: ownWords(g.q),
+                  done: []
+                }
+              }
+            : {})
+        })
+      : null;
+  // The note tool reads the prompt's numbered lines: a fix by number, and what a telling bears on.
+  if (turn) promptLinesOn(turn, () => recalled.evidence);
+  // A card's "Before you send" names prompt lines by number, said from state (`beforeYouSend`).
+  if (turn) draftLinesOn(turn, () => recalled.evidence);
+  if (turn && debug) turn.toolLog = [];
+  // A new file whose folder the user did not name goes in their Uuli Drafts, named in the write
+  // rule. A file stays on this Mac: it is the user's own, checked for no reader.
+  if (turn?.write) {
+    const drafts = await draftsFolderFor(turn.write.roots, g.access).catch(() => null);
+    if (drafts) turn.write.drafts = drafts;
+  }
+  // A work session's call never carries the login's own tools: a page or an email one of them read
+  // could then steer a command.
+  const session = !!turn?.write?.session;
+  // Each stand-in shows as the words the user may see, as it streams and as it is kept. A card
+  // takes the words its reader may see inside its call (`live/draft-tool.ts`).
+  progress?.swapping((t) => gate.standIns.swapStream(t, OWN));
+  const shown = (t: string) => gate.standIns.final(t, OWN);
+  progress?.asking(agent.cli, tools && !session);
+  progress?.shaped();
+  const call = {
+    ...request,
+    agent,
+    schema: ANSWER_SCHEMA,
+    tools: tools && !session,
+    ...(input.chat
+      ? { permit: { scope: `chat:${input.chat}`, chat: input.chat, where: 'A chat' } }
+      : {}),
+    ms: session ? 900_000 : turn?.write ? 300_000 : tools ? 240_000 : turn ? 150_000 : 90_000,
+    pieces: recalled.evidence.length,
+    signal: input.signal,
+    ...(turn ? { live: turn } : {}),
+    // The AI's stream, read only to show what it is doing; the answer is read as before.
+    ...(progress ? { onLine: (e: Record<string, unknown>) => progress.line(e) } : {})
+  };
+  if (log) log.part = 'answer';
+  const r = await callAi<ShapedAnswer>(call);
+  if (log) log.part = 'after';
+  let raw = r.ok && typeof r.value.answer === 'string' ? r.value.answer : '';
+  // What the read tools gave joins the answer's evidence: the Used line, the checks after the
+  // answer, its sources and its refs read it like any line the prompt sent.
+  if (turn?.lines.length) recalled.evidence = [...recalled.evidence, ...turn.lines];
+  progress?.answered(!!raw || !!input.signal?.aborted);
+  raw = raw.trim();
+  // What the user told Uuli and asked it to forget came through the note and forget tools.
+  const automatic = notesOf(turn);
+  const told: Note[] = [
+    ...(automatic.length && (await learningOn()) ? automatic : []),
+    ...forgetsOf(turn)
+  ];
+  // A telling that rests on the same words as a calendar change made this turn holds only up to
+  // that occurrence's day: "only once, Pilates moves to Saturday" is that Saturday, not for good.
+  const notes = heldToOccurrence(told, turn);
+  // The piece the draft tool asked to save keeps what its reader may see.
+  const saved = savedOf(turn).map((piece) => ({ ...piece }));
+  // What the answer keeps on this Mac keeps the real words in place of a stand-in.
+  if (gate.standIns.size) {
+    for (const n of notes) n.text = gate.swap(n.text, OWN);
+    for (const piece of saved) piece.body = shown(piece.body);
+  }
+  // The lines the answer declared it rests on, each once.
+  const declared = r.ok && Array.isArray(r.value.sources) ? r.value.sources : [];
+  const named = [...new Set(declared.filter((n) => Number.isInteger(n) && n > 0))];
+  const used = named.length ? named : null;
+  // What the list tools changed this turn: a note never changes those items again.
+  const listDone = turn?.list?.done ?? [];
+  const toolItems = new Set(listDone.flatMap((d) => d.ids));
+  const asked: NoteOut[] = notes.map((n) => withoutToolItems(noteOut(recalled, n), toolItems));
+  // What the notes bear on: settled by what the turn changed, else asked or left (`settleNotes`).
+  const noted = await settleNotes(notes, asked, answeredIn(turn, asked), recalled.evidence).catch(
+    (e: unknown) => {
+      console.error('uuli: could not settle what a telling bears on', e);
+      return asked;
+    }
+  );
+  let kept = false;
+  if (input.keep && !input.signal?.aborted && noted.length) {
+    await input
+      .keep({ noted, tools: [...toolItems] })
+      .catch((e: unknown) => console.error('uuli: could not keep what a chat noted', e));
+    kept = true;
+  }
+  const rulesMade = turn?.list?.rules ?? [];
+  // The answer as the AI wrote it: no check changes a word of it. Only a bracketed tool name,
+  // Uuli's own word, comes off.
+  const text = withoutToolTags(raw);
+  const body = text;
+  // The rules the AI said it wrote each card around, said under the answer
+  // (docs/decisions/2026-12-09_rules-are-topics-your-ai-applies.md).
+  const checks: RuleMade[] = draftChecksOf(turn).left.map((l) => ({
+    id: l.rule,
+    phrase: l.phrase,
+    left: { who: l.who, to: l.to }
+  }));
+  const drafts = draftsOf(turn);
+  const writing = voiceOf(turn);
+  // An AI that left the answer field empty: the answer is what the turn kept and changed,
+  // said from state; with nothing changed the turn failed, and says so with Try again.
+  const stated = body || drafts.length || !raw ? [] : await saidFromState(turn, noted);
+  const answer = shown(body || stated.join('\n') || (raw ? '' : UNREACHABLE));
+  // The urgent steps after a scam, when the AI offered them this turn (`scam_steps`).
+  const scamSteps = body ? scamStepsOf(turn) : null;
+  // A folder a read tool could not open, offered with one press when the answer came.
+  const readAsks = raw ? readAsksOf(turn) : [];
+  // An answer the user's AI wrote can be corrected ("That's wrong", bound by its refs); a failed
+  // one cannot.
+  const cites = !raw ? null : [];
+  const refs = !raw || !used ? [] : refsUsed(recalled, used);
+  // An event the answer rested on whose calendar time is stale gets a Fix card under the user's
+  // line (docs/decisions/2026-12-08_uuli-changes-your-calendar-when-you-ask.md).
+  if (text && turn?.calendar && refs.length && !input.signal?.aborted)
+    await import('./live/calendar.ts')
+      .then((m) => m.offerFixes(turn.calendar!, refs, g.now))
+      .catch((e: unknown) => console.error('uuli: could not offer a calendar fix', e));
+  // What the answer says was held: only what may bear on the question (`gate.aside` in recall).
+  const held = gate.heldSaid();
+  const failed = raw && (body || drafts.length || stated.length) ? {} : { failed: true as const };
+  // A turn that asked to forget keeps no trace: its prompt held the line it forgot.
+  const trace =
+    debug && input.chat && !told.some((n) => n.forget)
+      ? {
+          trace: turnTrace({
+            chat: input.chat,
+            at: g.now,
+            question: g.q,
+            recall: recalled.trace,
+            parts,
+            standIns: gate.standIns.all(),
+            heldFrom: g.heldFrom,
+            evidence: recalled.evidence,
+            historyCut: historyCuts({ history: input.history ?? [], kept: g.turns }),
+            tools: turn?.toolLog ?? [],
+            used: used ?? [],
+            noted: noted.map((n) => n.text),
+            calls: log?.calls ?? []
+          })
+        }
+      : {};
+  // Kept on the answer, so the chat's later turns are tainted too.
+  const othersRead = g.othersBefore.chat || g.othersBefore.prompt || (!!turn && tainted(turn));
+  return {
+    answer,
+    ...(turn?.pages?.length ? { pages: turn.pages } : {}),
+    sources: text && used ? sourcesUsed(recalled, used) : [],
+    cites,
+    ...(othersRead ? { othersRead: true as const } : {}),
+    ...(refs.length ? { refs } : {}),
+    held,
+    ...failed,
+    ...(text && noted.length ? { noted } : {}),
+    ...(kept ? { kept: true as const } : {}),
+    ...(text && saved.length ? { saved } : {}),
+    ...(rulesMade.length ? { rulesMade } : {}),
+    ...(checks.length ? { checks } : {}),
+    ...(scamSteps ? { scamSteps } : {}),
+    ...(readAsks.length ? { readAsks } : {}),
+    ...(drafts.length ? { drafts } : {}),
+    ...(writing && drafts.length ? { writing } : {}),
+    ...trace
+  };
+}

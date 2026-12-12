@@ -1,0 +1,33 @@
+import { json } from '@sveltejs/kit';
+import { memory } from '@uuli/memory';
+import { shownChats } from '#lib/server/chat-privacy.ts';
+import { createChat, deleteChat, listChats } from '#lib/server/chats.ts';
+
+/** How long a chat with no line yet is kept, so one open in another window is not taken. */
+const EMPTY_KEPT = '10 minutes';
+
+/**
+ * Every chat, newest first. The list shows one with no line yet only while it is open. A private
+ * chat comes as "Private chat, <day>" with no last line (`chat-privacy.ts`): its real title is
+ * only in the chat itself.
+ */
+export async function GET() {
+  return json({ chats: await shownChats(await listChats()) });
+}
+
+/**
+ * A new chat: { title?, context? }. The first line is sent separately, so the page can show it at
+ * once. Chats left with no line go first, so leaving a new chat empty leaves nothing behind.
+ */
+export async function POST({ request }) {
+  const body = (await request.json().catch(() => ({}))) as { title?: string; context?: string };
+  const empty = await (
+    await memory()
+  ).db.query<{ id: string }>(
+    `select id from chats c where updated_at < now() - $1::interval
+       and not exists (select 1 from chat_messages m where m.chat_id = c.id)`,
+    [EMPTY_KEPT]
+  );
+  for (const { id } of empty.rows) await deleteChat(id);
+  return json({ chat: await createChat(body) });
+}

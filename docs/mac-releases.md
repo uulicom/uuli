@@ -1,0 +1,57 @@
+# Release Uuli for Mac
+
+Every push to `main` starts **Mac installer draft**. It runs in four steps, each a job of its own (`docs/decisions/2026-12-12_a-release-is-built-and-signed-in-separate-jobs.md`):
+
+1. **build** stages the server and compiles the shell for Apple silicon. It holds no signing secret.
+2. **sign** signs, bundles, notarizes and packages what the build made. The repository’s existing `release` environment requires its reviewer to approve this job in Actions.
+3. **verify** opens the finished disk image and runs the checks that run the app’s own code. It holds no secret.
+4. **draft** attaches the DMG and its SHA-256 checksum to a GitHub draft.
+
+A maintainer publishes the draft from Releases when ready.
+
+The first draft is `v0.0.1`. Every merge refreshes that draft with the latest main commit, installer, checksum and cumulative GitHub release notes. Add your own notes outside the generated section to keep them on later builds. Publishing `v0.0.1` makes the next merge start `v0.0.2`. Builds are serialized. When several merges land together, one build can include them all. You can run the workflow again on main to refresh the current draft after configuring signing.
+
+## Give the build access to the models
+
+1. In **uulicom/uuli → Settings → Environments**, create an environment named `models`.
+2. Under its **Deployment branches and tags**, choose **Selected branches and tags** and add `main`.
+3. Add the environment secret `MODELS_READ_TOKEN` there. Use a fine-grained GitHub token owned by uulicom, with repository access limited to **uuli-models** and **Contents: Read-only**. If the organization requires approval, have an owner approve it.
+4. Remove `MODELS_READ_TOKEN` from the `release` environment if it is there. The signing job does not use it.
+
+The build job runs in `models`, so the signing secrets in `release` are out of its reach. Uuli’s default workflow token can write the draft in its own repository but cannot download these private model releases.
+
+The build downloads only the files `packages/models/shipping.json` names and checks each against the size and SHA-256 pinned there. It never downloads the test voice (`docs/decisions/2026-12-12_a-release-fetches-only-the-models-it-names.md`). For a new models release, change the tag, sizes and hashes in that file in a pull request.
+
+`models` has no reviewer, so the build starts on every merge and the reviewer of `release` approves the signing. To approve before the build as well, add a required reviewer to `models`; each run then asks twice.
+
+## Sign as New Altitude
+
+1. Sign in to Apple Developer under the **New Altitude organization team**. Its Account Holder can issue a **Developer ID Application** certificate. If the team already has a valid exportable identity and its private key, use that identity. Otherwise, on the signing Mac open **Keychain Access → Certificate Assistant → Request a Certificate From a Certificate Authority**. Save the request to disk. In **Certificates, Identifiers & Profiles → Certificates → +**, select **Developer ID Application**, upload the request and download the certificate. Double-click it on the Mac that generated the request. [Apple’s certificate instructions](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) and [certificate signing request instructions](https://developer.apple.com/help/account/certificates/create-a-certificate-signing-request/).
+2. In **Keychain Access → login → My Certificates**, expand the identity to confirm the private key is present. Select the identity, choose **File → Export Items**, save it as **Personal Information Exchange (.p12)** and set an export password. Run `security find-identity -v -p codesigning` to see the complete identity name. [GitHub’s macOS signing guide](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications).
+3. In **developer.apple.com/account → Membership details**, copy the organization’s Team ID. In **App Store Connect → Users and Access → Integrations → App Store Connect API → Team Keys**, generate a Developer-role key named **Uuli Release Notarization**. Copy its Key ID and the team’s Issuer ID and download its private key once. [Apple’s Team ID instructions](https://developer.apple.com/help/account/manage-your-team/locate-your-team-id/) and [team API key instructions](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/).
+4. Set the following in the same GitHub **release** environment. Keep the certificate, private key and passwords out of the repository, issues and PRs.
+
+| Kind     | Name                         | Value                                                                                   |
+| -------- | ---------------------------- | --------------------------------------------------------------------------------------- |
+| Variable | `APPLE_TEAM_ID`              | New Altitude’s ten-character Team ID. Verify the existing value.                        |
+| Variable | `APPLE_SIGNING_IDENTITY`     | Full identity name from Keychain, including the Team ID in parentheses                  |
+| Secret   | `APPLE_CERTIFICATE_BASE64`   | Base64 of the exported .p12, including its private key                                  |
+| Secret   | `APPLE_CERTIFICATE_PASSWORD` | Password chosen when exporting the .p12                                                 |
+| Secret   | `APPLE_API_KEY`              | Raw contents of the team key’s downloaded .p8 file, including its PEM header and footer |
+| Secret   | `APPLE_API_KEY_ID`           | Key ID for Uuli Release Notarization                                                    |
+| Secret   | `APPLE_API_ISSUER`           | Issuer ID shown on the Team Keys page                                                   |
+
+On a Mac signed in to the GitHub CLI, send the certificate directly to the secret. To upload the raw API key, run `gh secret set APPLE_API_KEY --env release --repo uulicom/uuli < /path/to/AuthKey_KEYID.p8`. For each remaining secret, the corresponding `gh secret set NAME --env release --repo uulicom/uuli` command prompts for the value.
+
+```sh
+base64 -i "$HOME/Downloads/New-Altitude-Developer-ID.p12" |
+  gh secret set APPLE_CERTIFICATE_BASE64 --env release --repo uulicom/uuli
+```
+
+Before anything is signed, `apps/desktop/scripts/check-bundle.ts` fails the run if the bundle holds a voice file the manifest does not list, a `.env` file, a key or certificate, or a database’s data.
+
+With only the model token set, the workflow produces an ad-hoc test build and labels its draft accordingly. Gatekeeper can block that build on another Mac. Once the Apple credentials are present, the workflow imports the identity into a temporary runner keychain, signs and notarizes the app, signs and notarizes the final DMG, staples the tickets and checks Gatekeeper. An incomplete signing configuration or rejected submission fails the build. [Apple’s notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
+
+## Publish
+
+Open the draft in **Releases**. Check the commit, the signing status in the notes, and the version. Download both assets and run `shasum -a 256 -c SHA256SUMS-*.txt` beside them. Open the DMG on a clean Apple silicon Mac, drag Uuli into Applications and launch it there. Add the release notes and click **Publish release** when the team is ready.

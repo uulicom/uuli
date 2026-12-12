@@ -1,0 +1,24 @@
+# Who someone is lives in one place
+
+Decision (2026-12-09, @joshxpierce, the durable fixes plan, P4): who a person is to the user is kept in one place, the person's `person.relation` slot, and every source writes it and every reader reads it through one function. Nothing reads a sentence to find a relationship.
+
+What holds:
+
+1. **Three sources write the slot** (`writeRelations` and `setRelation` in `apps/core/src/lib/server/truth/`). Each write is a claim through `truth/apply.ts`, past the door and with Undo. The same word again from the same source changes nothing.
+   - What the user told Uuli, from the chat's note tool's `relation` field (`{ who, is, kind, group }`), never from a pattern over their words.
+   - The People page, on every save.
+   - What the reveal's AI read from their words (`2026-12-08_who-someone-is-read-from-their-words.md`), kept tentative.
+2. **One order of trust** (`RELATION_TRUST`). What they told Uuli and the People page rank together, the newest word of each counting. When the two name different kinds, no role is named anywhere (`unsure`), and the People page asks "Which is right?" with both words. When they agree, the told word is named: it is the user's own and says more.
+3. **The kind is a field, never read from a word** (amended 2026-12-09, round 2, 5D). The AI that hears a telling or reads their lines fills `kind`, one of the People page's seven (`RELATION_KINDS`: partner, child, parent, sibling, family, friend, colleague), in any language, beside the word it keeps ("cousin", kind `family`). The People page's word is its kind. A telling and the page agree when their kinds are the same. A relation kept with no kind (told before kinds, or a reading that gave none) keeps its words and is shown as written: it agrees with the page only in the same words, so "brother" against "sibling" asks once. No word list maps a word to a kind, and no code reads a message for a shared home or two homes: the reveal's AI reads their lines, and is told never to infer a partner. The reveal's reading counts only when the user has said nothing about the person, and a "Not right" on it ends it.
+4. **One reader** (`openRoles`, `roleOf`). The namer (`people.ts` `roles`, `nameSpeaker`), so every exit's labels, drafts and the MCP server; the People page's lines (`sphereLines`); Memory's card (`heldRelations`); the reveal's people lines; the unsettled-role cue; What matters, by the role's kind. A property test checks they agree.
+5. **One matcher** ties a name to a person (`life/match-names.ts`): the whole name; a one-word name only when exactly one known person has that first name. Surnames that differ never match. Known people are their Memory nodes, the People page, the people in their chats and the people a relation was told about. A one-word name (a contact saved as "Sam", a telling about "Sam") is the People-page person with that first name when only one has it. A number or an address is never a name.
+6. **"Who is Rafi?" is answered from the slot.** A chat's question that names a known person gets one line, "Rafi is the user's cousin.", in any language, since the name is matched, not the words around it. Only on an exit that carries names as the user noted them, and through its gate.
+7. **A relation carries its group** (amended 2026-12-09, `2026-12-09_a-telling-reaches-everything-it-is-about.md`): family, work, clients, friends or none (`RELATION_GROUPS`), kept in the same slot value when the telling says it, and read with the role (`roleOf`'s `group`). A rule's groups are read against it. A group the contract does not name is not kept.
+8. **Who someone is is a guarded category.** A relation a rule holds now is named by no reader.
+9. **Relations told before the slot are not read again** (amended 2026-12-09, round 2, 5D). The once step that read old told lines with patterns is gone. Those lines stay as the user's own told lines, shown as written; a relation reaches the slot when they tell it again or set it on the People page.
+
+Why: who a person is had three sources read in three places. The People page went to the namer, told lines were read by a pattern that knew "Sam is my brother" only at the start of a line in English, and the reveal's reading was read only by the reveal. "Rafi's my cousin" said in any other form left the relation empty, so "Who is Rafi?" could not be answered.
+
+Replaces: `2026-12-08_who-someone-is-by-the-order-of-trust.md`. A new "Sam's not my brother" is not read: the note tool has no field for it. What Matters' `household` (someone they live with) is no longer formed: no message is read for a shared home.
+
+Code: `apps/core/src/lib/server/truth/relation.ts`, `truth/slots.ts`, `people.ts`, `reveal/relations.ts`, `live/note-tool.ts`, `routes/api/people`; tests `apps/core/test/people-roles.property.test.ts`, `who-and-asks.property.test.ts`.

@@ -1,0 +1,130 @@
+// The core's server hooks.
+//
+// In the Mac app (UULI_APP=1) the server quits when the app does: on SIGTERM,
+// once adapter-node has closed the HTTP server, and when the app's stdin pipe
+// closes, which happens however the app ends, Force Quit included. The shell
+// side of this is apps/desktop/CLAUDE.md. Under `vite dev` neither applies.
+//
+// Every request needs the Uuli window's key, from the shell's first line on stdin or made here
+// (`lib/server/sign-in.ts`); the server serves nothing until it knows it.
+import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
+import { memory } from '@uuli/memory';
+import { startAbilities } from '#lib/server/abilities/run.ts';
+import { primeOwnSetup } from '#lib/server/agent-tools.ts';
+import { foreignHost } from '#lib/server/local-only.ts';
+import { lock, startSignIn } from '#lib/server/sign-in.ts';
+import { whileCommandsRun } from '#lib/server/live/guard.ts';
+import { prune } from '#lib/server/live/journal.ts';
+import { useSavedEmbedder } from '#lib/server/embedder.ts';
+import { forgetOneTimeCodes } from '#lib/server/codes.ts';
+import { releaseHeld } from '#lib/server/ready/index.ts';
+import { startWatcher } from '#lib/server/watch/sweep.ts';
+import { answering, watchStalls } from '#lib/server/timing.ts';
+import { isScratchCopy } from '#lib/server/homes.ts';
+import { memorySecrets, trashFiles, useSecretStore } from '@uuli/platform';
+
+// A scratch copy keeps its secrets in this process: it never reads or writes the Mac's Keychain,
+// so no key of the owner's (an ElevenLabs key and its voices) shows in an invented person's copy.
+if (isScratchCopy()) useSecretStore(memorySecrets());
+
+if (process.env.UULI_APP === '1') {
+  process.on('sveltekit:shutdown', () => process.exit(0));
+  process.stdin.on('close', () => process.exit(0)).resume();
+}
+
+// The window's key, before any request is served: in the app the shell's first line on stdin.
+await startSignIn();
+
+// No request outlives the server, so a ledger row still open as it starts will never get an
+// answer, and it now reads "No answer". The server waits for this before it starts its clocks or
+// serves a request, so no request it sends is caught by it. It runs with the clocks stopped too.
+try {
+  await (await memory()).finishOpenEgress();
+} catch (e) {
+  console.error('uuli: could not mark the requests cut off when Uuli last stopped', e);
+}
+
+// The model Uuli reads meaning with: the saved choice, before anything embeds.
+try {
+  await useSavedEmbedder();
+} catch (e) {
+  console.error('uuli: could not read which embedding model to use', e);
+}
+
+// A reply held for Undo when Uuli stopped has no timer now: it is ready again, never sent unseen,
+// and one handed to Messages then is marked unknown, never sent twice.
+try {
+  await releaseHeld();
+} catch (e) {
+  console.error('uuli: could not release the replies held when Uuli last stopped', e);
+}
+
+// Sign-in codes kept before the door knew them go: list items, the day, the writing corpus and
+// the log's text. Only counts are logged.
+void forgetOneTimeCodes()
+  .then((n) => {
+    const total = n.keepers + n.moments + n.writing + n.events;
+    if (total) console.log(`uuli: took out ${total} one-time codes kept before`, n);
+  })
+  .catch((e: unknown) => console.error('uuli: could not take out one-time codes', e));
+
+// Every stall of the server's thread is written to the timing log, in a run or not, so a
+// regression shows (docs/decisions/2026-12-08_the-server-never-holds-its-thread.md).
+watchStalls();
+
+// The server's clocks. The watcher's read nothing until the user turns
+// collection on, and nothing during a breather. The abilities' read only Uuli's own list,
+// so they run through a breather too. UULI_NO_WATCH=1 keeps both stopped.
+if (process.env.UULI_NO_WATCH !== '1') {
+  startWatcher();
+  startAbilities();
+}
+
+// What a chat's changes keep for Undo goes after 30 days: at start and once a day. The file as it
+// was before a delete goes to the Trash instead (docs/decisions/2026-12-07_uuli-writes-on-the-mac.md).
+const g = globalThis as unknown as { uuliPruneClock?: ReturnType<typeof setInterval> };
+if (!g.uuliPruneClock) {
+  const pruneChanges = () => void prune((paths) => trashFiles(paths));
+  pruneChanges();
+  g.uuliPruneClock = setInterval(pruneChanges, 86_400_000);
+  g.uuliPruneClock.unref();
+}
+
+// Development only: with UULI_STAND_IN_AI=1 every call to the AI app goes to a
+// stand-in that streams invented steps, for screenshots on a scratch server. Nothing is sent.
+if (process.env.UULI_STAND_IN_AI === '1' && import.meta.env?.DEV)
+  (await import('#lib/server/ai/stand-in.ts')).useStandInAi();
+
+// What the AI app the user picked can leave out of a call, read now so Settings and the first call
+// do not wait for it. An answer is kept for the life of the process, but a read that failed only
+// for ten minutes (`OWN_SETUP_RETRY_MS`): the next use after that reads again. It runs with the
+// clocks stopped too: Settings needs it either way.
+void primeOwnSetup().catch((e: unknown) => console.error('uuli: own setup check failed', e));
+
+// Every error a request hits that no route caught goes to the server's log with its stack, and
+// with the request it came from, so a "500" on screen always leaves a trace in server.log.
+export const handleError: HandleServerError = ({ kind, error, event }) => {
+  // A page that is not there, or a request a route refused on purpose (`error(...)`), is not a
+  // failure: only what code threw is.
+  if (kind !== 'unknown') return;
+  const stack = error instanceof Error ? (error.stack ?? error.message) : String(error);
+  console.error(`uuli: ${event.request.method} ${event.url.pathname} failed (${kind})\n${stack}`);
+};
+
+// A request addressed to any name but this Mac's is refused before any route runs, and so is one
+// without the Uuli window's key (`sign-in.ts`). While a work session's command runs, only pages
+// opened before it are answered (docs/decisions/2026-12-07_uuli-writes-on-the-mac.md).
+import { heardOn } from '#lib/server/live/turn.ts';
+
+export const handle: Handle = async ({ event, resolve }) => {
+  heardOn(event.url);
+  const refused = foreignHost(event.request) ?? lock(event) ?? whileCommandsRun(event);
+  if (refused) return refused;
+  // A stall names the routes it held up (`timing.ts`), by route, never the address asked.
+  const done = answering(event.route?.id ?? 'page');
+  try {
+    return await resolve(event);
+  } finally {
+    done();
+  }
+};

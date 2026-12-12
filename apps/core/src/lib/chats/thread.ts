@@ -1,0 +1,406 @@
+// A chat's lines and the requests that change them, plain TypeScript so a test can drive them;
+// `store.svelte.ts` holds the page's state. Uuli answers one turn at a time per chat; the server
+// keeps the turns and the page reads its lines back after each send.
+import type { Withheld } from '@uuli/contract';
+import { Refused, send } from '#lib/api.ts';
+import { itemSaves, type ItemSave } from '#lib/keepers/nudge.ts';
+import type { Learned as LessonLearned } from '#lib/lessons/learned.ts';
+import { unlearn } from '#lib/lessons/requests.ts';
+import { heldName } from '#lib/held.ts';
+// A type only: erased at build, so the page loads nothing from the server.
+import type { MarkDone } from '#lib/server/corrections.ts';
+import { plural } from '#lib/settings/words.ts';
+import { NOT_SENT, runSend, SEND_NOW_WAITS } from '#lib/ui/undo.ts';
+import type { ProgressView, Trail } from './progress.ts';
+
+export interface ChatRow {
+  id: string;
+  title: string;
+  context: string | null;
+  updated_at: string;
+  last?: string | null;
+  count?: number;
+  /** When it was archived (`folders.svelte.ts`); null or missing for a chat in the list. */
+  archived_at?: string | null;
+  /** The folder it is in, if any. */
+  folder_id?: string | null;
+  /** Shown as "Private chat, <day>" in lists: a rule covers it or the user marked it. */
+  private?: boolean;
+  /** The user's own choice from the menu: true private, false show its title, null by the rules. */
+  title_private?: boolean | null;
+}
+
+export interface Line {
+  id: string;
+  role: 'you' | 'uuli';
+  text: string;
+  sources?: string[] | null;
+  /**
+   * What an answer rested on, for "That's wrong". Empty when it names none; null where there is no answer to
+   * correct (no answer came back, the user's lines, older answers). `lineActions` reads it.
+   */
+  cites?: string[] | null;
+  /** What the rules held back from an answer, by category and count. Null on the user's lines. */
+  held?: Withheld[] | null;
+  /** The Never say rules an answer made when asked to keep something private, for their Undo. */
+  rules?: { id: string; phrase: string }[] | null;
+  /** Sent while Uuli was answering: it waits for the next turn. */
+  queued?: boolean;
+  /** The emoji Uuli put on one of your lines, picked on this computer. */
+  reaction?: string | null;
+  /** What Uuli kept from one of your lines: each shows as "Noted" with Undo. */
+  noted?:
+    | {
+        id: string;
+        text: string;
+        /** A list tool made it: it shows as a change to Your list, not as "Noted". */
+        tool?: string;
+        /** Where the tool's card says the change is, when not Your list ("Your buckets"). */
+        where?: string;
+        /** The user's own words the list change rests on: "because you said: …" on its card. */
+        because?: string;
+        /** The button's word on a card that waits for a yes ("Move", "Join", "Do it"). */
+        act?: string;
+        /** A calendar change (`CalendarCard.svelte`): Undo, or Yes and Not now while it waits. */
+        calendar?: string;
+        waiting?: boolean;
+        items?: { id: string; title?: string }[];
+        /** "Did you mean X or Y?": the note named no line Uuli could bind, so it asks. */
+        asking?: { claim: string; options: { ref: string; label: string }[] };
+        /** What the pick (or "Neither") did, said under the note once it was answered. */
+        picked?: string;
+        /**
+         * "Still right?": the told lines and beliefs the note bears on that the turn left open,
+         * every one, each while it still asks.
+         */
+        stillRight?: { claim: string; text: string }[];
+        /** A line the user asked Uuli to forget: it shows "Forgot", and Undo brings it back. */
+        forgot?: boolean;
+        /** A later word of theirs replaced what this note kept: it shows as replaced. */
+        replaced?: boolean;
+      }[]
+    | null;
+  /** The steps an answer took, folded under it. */
+  trail?: Trail | null;
+  /** Keeps a line's place on the page when the server's copy replaces the page's own. */
+  key?: string;
+  /**
+   * On the user's line, the words shown when the core refused it (page copy only). On Uuli's line,
+   * true for a turn Uuli could not answer. `lineActions` reads it.
+   */
+  failed?: string | boolean;
+}
+
+/** The part of the page's chat state a send changes. */
+export interface Thread {
+  /** Chats waiting on an answer. */
+  thinking: Record<string, boolean>;
+  /** Chats that answered while not on screen. */
+  unread: Record<string, boolean>;
+  /** Lines per chat, once opened or sent to. */
+  lines: Record<string, Line[]>;
+  /** The chat on screen. */
+  open: string | null;
+  /** What the answer each chat is making is doing, while a page watches it. */
+  progress?: Record<string, Progress>;
+  /** Each opened chat's real title, shown only inside it: a private chat's list title is neutral. */
+  titles?: Record<string, string>;
+}
+
+/** The answer being made, as last heard, and when it was heard (`performance.now()`). */
+export type Progress = ProgressView & { heard: number };
+
+/** What a chat line offers under it, in the order the row shows them. */
+export type LineAction = 'copy' | 'remember' | 'note' | 'wrong';
+
+/**
+ * What a chat line offers. Only an answer from the user's AI offers anything: Copy, Remember this,
+ * and That's wrong when its cites are a list, even empty. A failed line is not an answer, so it
+ * offers nothing (Remember this would keep it as a to-do).
+ */
+export function lineActions(l: Pick<Line, 'role' | 'cites' | 'failed'>): LineAction[] {
+  if (l.role !== 'uuli' || l.failed) return [];
+  return Array.isArray(l.cites) ? ['copy', 'remember', 'wrong'] : ['copy', 'remember'];
+}
+
+/** What the rules held back from an answer, by category and count only; null when nothing. */
+export function heldLine(held: Line['held']): string | null {
+  const said = (held ?? [])
+    .filter((h) => h.count > 0)
+    .map((h, i) => {
+      const under = `under ${heldName(h.category)}`;
+      return i ? `${h.count} ${under}` : `${plural(h.count, 'item', 'items')} held ${under}`;
+    });
+  if (said.length < 2) return said[0] ?? null;
+  return `${said.slice(0, -1).join(', ')} and ${said.at(-1)}`;
+}
+
+/**
+ * The held line as said under an answer. Only secrets and messages written to steer an AI are
+ * held now, and neither has a switch: secrets say why they never go, so a count is never a mystery.
+ */
+export function heldLink(held: Line['held']): string | null {
+  const line = heldLine(held);
+  if (!line) return null;
+  return (held ?? []).some((h) => h.count > 0 && h.category === 'credentials')
+    ? `${line}. Uuli never sends a password, a key or a code to get in somewhere to your AI.`
+    : `${line}.`;
+}
+
+/** The one-tap Mark done under a corrected answer: its words, and the list's own Done save. */
+export interface DoneButton {
+  label: string;
+  save: ItemSave;
+}
+
+/**
+ * The Mark done "That's wrong" brings when the truth route offers an item the user's words say
+ * is done. It closes through the list's own Done, with its Undo. A held item has no title.
+ */
+export function doneButton(res: { offer?: MarkDone | null }): DoneButton | null {
+  if (!res.offer) return null;
+  const label = res.offer.title === null ? 'Mark it done' : `Mark done: ${res.offer.title}`;
+  return { label, save: itemSaves.done(res.offer.id) };
+}
+
+const chatPath = (id: string) => `/api/chats/${encodeURIComponent(id)}`;
+const keyOf = (l: Line) => l.key ?? l.id;
+
+/** A new chat. Throws when the core refuses, so nothing opens. */
+export function createChat(title: string, context?: string): Promise<ChatRow> {
+  return send<{ chat: ChatRow }>('/api/chats', 'POST', { title, context }).then((j) => j.chat);
+}
+
+/** Lines the page sent that the server may not have yet, by chat. */
+const sending = new Map<string, Set<string>>();
+
+/**
+ * The server's lines in place of the page's, each keeping its key so nothing plays in again. A
+ * line on its way stays at the end; a refused line the server lacks keeps its place.
+ */
+function merge(id: string, prev: Line[], next: Line[], queued: Set<string>): Line[] {
+  const locals = prev.filter((l) => l.id.startsWith('local-'));
+  const out = next.map((m): Line => {
+    const line: Line = { ...m, queued: queued.has(m.id) };
+    const had = prev.find((p) => p.id === m.id);
+    if (had) return { ...line, key: keyOf(had), ...(had.failed ? { failed: had.failed } : {}) };
+    if (m.role !== 'you') return line;
+    // A line on its way before one already refused, so a line sent again takes the new copy.
+    const i = [
+      locals.findIndex((l) => l.text === m.text && !l.failed),
+      locals.findIndex((l) => l.text === m.text)
+    ].find((at) => at >= 0);
+    if (i === undefined) return line;
+    const [l] = locals.splice(i, 1);
+    sending.get(id)?.delete(l.id);
+    return { ...line, key: keyOf(l), ...(l.failed ? { failed: l.failed } : {}) };
+  });
+  for (const l of locals.filter((x) => x.failed)) {
+    const before = prev
+      .slice(0, prev.indexOf(l))
+      .findLast((p) => out.some((o) => keyOf(o) === keyOf(p)));
+    out.splice(before ? out.findIndex((o) => keyOf(o) === keyOf(before)) + 1 : 0, 0, l);
+  }
+  return [...out, ...locals.filter((l) => !l.failed && sending.get(id)?.has(l.id))];
+}
+
+/**
+ * Takes the chat as the server has it: its lines, which wait their turn, and whether Uuli is
+ * answering. False when the core did not answer, and the page keeps what it shows. Never throws.
+ */
+export async function refresh(state: Thread, id: string): Promise<boolean> {
+  try {
+    const r = await fetch(chatPath(id));
+    if (!r.ok) return false;
+    const j = (await r.json()) as {
+      chat?: { title?: string };
+      messages: Line[];
+      thinking?: boolean;
+      queued?: string[];
+    };
+    state.lines[id] = merge(id, state.lines[id] ?? [], j.messages, new Set(j.queued ?? []));
+    if (state.titles && j.chat?.title) state.titles[id] = j.chat.title;
+    if (j.thinking || sending.get(id)?.size) state.thinking[id] = true;
+    else {
+      delete state.thinking[id];
+      delete state.progress?.[id];
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Puts the user's line in chat `id` and asks for the answer. While Uuli answers it waits its
+ * turn; with `now` it and all that waited join the answer being written. A refused line stays
+ * with its failure under it and is never resent on its own. Never throws, so `thinking` clears.
+ */
+export async function sendLine(state: Thread, id: string, text: string, now = false) {
+  const busy = !!state.thinking[id];
+  const line: Line = {
+    id: `local-${crypto.randomUUID()}`,
+    role: 'you',
+    text,
+    queued: busy && !now
+  };
+  const lines = state.lines[id] ?? [];
+  state.lines[id] = [...(now ? lines.map((l) => ({ ...l, queued: false })) : lines), line];
+  if (!sending.has(id)) sending.set(id, new Set());
+  sending.get(id)!.add(line.id);
+  state.thinking[id] = true;
+  const said = await runSend(
+    () => send<{ reply?: Line }>(chatPath(id), 'POST', { text, now }),
+    (failed) => {
+      // By key: a look meanwhile may have put the server's copy in its place.
+      state.lines[id] = (state.lines[id] ?? []).map((l) =>
+        keyOf(l) === line.id ? { ...l, queued: false, failed } : l
+      );
+    }
+  );
+  sending.get(id)?.delete(line.id);
+  if (!(await refresh(state, id))) {
+    // The look after the answer failed: show the answer once (every line of a turn brings the
+    // same one); a later look replaces it by id.
+    const reply = said?.value.reply;
+    const shown = state.lines[id] ?? [];
+    if (reply && !shown.some((l) => l.id === reply.id)) state.lines[id] = [...shown, reply];
+    if (!sending.get(id)?.size) {
+      delete state.thinking[id];
+      delete state.progress?.[id];
+    }
+  }
+  // An answer or a failure line landed in a chat not on screen: its dot says to look.
+  if (state.open !== id) state.unread[id] = true;
+}
+
+/**
+ * Try again on chat `id`'s last answer, `answer`, which went wrong: the core answers its lines
+ * again and keeps nothing twice. The chat shows Uuli thinking until the answer is in. False when
+ * the core refused (it is answering, or that answer is not the last one that went wrong). Never
+ * throws, so `thinking` clears.
+ */
+export async function tryAgainLine(state: Thread, id: string, answer: string): Promise<boolean> {
+  state.thinking[id] = true;
+  state.lines[id] = (state.lines[id] ?? []).filter((l) => l.id !== answer);
+  // Thinking until the answer is in, whatever a look meanwhile says.
+  if (!sending.has(id)) sending.set(id, new Set());
+  sending.get(id)!.add(answer);
+  let ok = true;
+  try {
+    await send(chatPath(id), 'POST', { again: answer });
+  } catch {
+    ok = false;
+  }
+  sending.get(id)?.delete(answer);
+  if (!(await refresh(state, id)) && !sending.get(id)?.size) {
+    delete state.thinking[id];
+    delete state.progress?.[id];
+  }
+  if (state.open !== id) state.unread[id] = true;
+  return ok;
+}
+
+/**
+ * The user's answer to "Let Uuli read <folder>?" under `answer`. On Yes the core adds the folder
+ * and, when the answer is the chat's last line, asks it again: the page shows it thinking until
+ * the new answer is in. Throws when the core refuses; `message` when Uuli cannot add the folder.
+ */
+export async function answerReadFolder(
+  state: Thread,
+  id: string,
+  answer: string,
+  path: string,
+  yes: boolean
+): Promise<{ ok: boolean; again?: boolean; message?: string }> {
+  const asking = yes && state.lines[id]?.at(-1)?.id === answer;
+  if (asking) {
+    state.thinking[id] = true;
+    if (!sending.has(id)) sending.set(id, new Set());
+    sending.get(id)!.add(answer);
+  }
+  try {
+    return await send<{ ok: boolean; again?: boolean; message?: string }>(chatPath(id), 'POST', {
+      readFolder: { answer, path, yes }
+    });
+  } finally {
+    if (asking) sending.get(id)?.delete(answer);
+    if (!(await refresh(state, id)) && !sending.get(id)?.size) {
+      delete state.thinking[id];
+      delete state.progress?.[id];
+    }
+  }
+}
+
+/**
+ * "Send now": what waits joins the answer being written. Throws when the core refuses; false when
+ * nothing waited or the answer was already in.
+ */
+export async function joinNow(id: string): Promise<boolean> {
+  return (await send<{ ok: boolean }>(chatPath(id), 'POST', { sendNow: true })).ok;
+}
+
+/**
+ * Send now on chat `id`'s waiting lines, then a look. On a refusal `fail` says the lines still
+ * wait (`SEND_NOW_WAITS`) when the look shows them waiting, else that it did not send. Never throws.
+ */
+export async function sendWaitingNow(state: Thread, id: string, fail: (line: string) => void) {
+  state.lines[id] = (state.lines[id] ?? []).map((l) => ({ ...l, queued: false }));
+  let refused = false;
+  try {
+    await joinNow(id);
+  } catch {
+    // Not `runSend`: which words to show depends on the look below.
+    refused = true;
+  }
+  const looked = await refresh(state, id);
+  if (!refused) return;
+  const waits = looked && (state.lines[id] ?? []).some((l) => l.queued);
+  fail(waits ? SEND_NOW_WAITS : NOT_SENT);
+}
+
+/**
+ * Takes Uuli's reaction off line `line` and answers the lesson it taught, if any. Throws when the
+ * core refuses or the line had no reaction to take, so the page puts it back and says so.
+ */
+export async function takeBack(id: string, line: string): Promise<{ learned?: LessonLearned }> {
+  const path = chatPath(id);
+  const j = await send<{ ok: boolean; learned?: LessonLearned }>(path, 'POST', { takeBack: line });
+  if (!j.ok) throw new Refused(path, 200);
+  return j.learned ? { learned: j.learned } : {};
+}
+
+/** The reaction goes back on its line. Throws when the core refuses. */
+export async function putBack(id: string, line: string, emoji: string): Promise<void> {
+  const path = chatPath(id);
+  const j = await send<{ ok: boolean }>(path, 'POST', { restore: { line, emoji } });
+  if (!j.ok) throw new Refused(path, 200);
+}
+
+/** Shows `reaction` (none when null) on line `line` of chat `id` on the page. */
+export function showReaction(state: Thread, id: string, line: string, reaction: string | null) {
+  state.lines[id] = (state.lines[id] ?? []).map((l) => (l.id === line ? { ...l, reaction } : l));
+}
+
+/**
+ * Undo of a reaction taken back: the reaction goes back on its line first, and the lesson the
+ * take-back taught (`lesson`, its id) goes only once that took. When the core refuses the lesson's
+ * step, the reaction comes off again. If the core refuses that too, the reaction stays on and the
+ * lesson is kept. Throws on any refusal, so the toast says "That did not undo.".
+ */
+export async function undoTakeBack(
+  state: Thread,
+  id: string,
+  line: string,
+  emoji: string,
+  lesson?: string
+): Promise<void> {
+  await putBack(id, line, emoji);
+  if (lesson && !(await unlearn(lesson))) {
+    // Taking it off again teaches the same lesson, which is kept: nothing new to say. If the core
+    // refuses that too, the reaction is back on its line, and the page shows it so.
+    await takeBack(id, line).catch(() => showReaction(state, id, line, emoji));
+    throw new Error('/api/lessons: refused');
+  }
+  showReaction(state, id, line, emoji);
+}

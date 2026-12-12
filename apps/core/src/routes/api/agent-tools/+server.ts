@@ -1,0 +1,85 @@
+import { error, json } from '@sveltejs/kit';
+import type { AccessChoice, AgentChoice, AgentCli } from '@uuli/contract';
+import { detectAgents } from '@uuli/funnel';
+import { memory } from '@uuli/memory';
+import {
+  agentFromPick,
+  isPick,
+  OWN_SETUP_RETRY_MS,
+  ownSetupNow,
+  toolsCanAsk,
+  toolServers
+} from '#lib/server/agent-tools.ts';
+import { NO_HOME, readHome } from '#lib/server/homes.ts';
+import type { OwnSetupRead } from '#lib/settings/words.ts';
+
+/**
+ * Whether the saved AI's calls may leave its own setup out. `available` is `null` while Uuli is
+ * still reading what the installed app can do (the read is never waited on, so the screen asks
+ * again), `false` when the app has no way to, and `'failed'` when the read gave no answer, with
+ * the minutes a failed read is kept before a use of the app reads again.
+ */
+function ownSetup(agent: AgentChoice, access: AccessChoice) {
+  const answer = ownSetupNow(agent);
+  const read: OwnSetupRead =
+    answer === 'failed'
+      ? { available: 'failed', retryMinutes: Math.round(OWN_SETUP_RETRY_MS / 60_000) }
+      : { available: answer === 'checking' ? null : answer !== null };
+  return { cli: agent.cli, on: access.agentOwnSetup === true, ...read };
+}
+
+/**
+ * Your AI's tools: whether they are on, and the MCP servers a login has. ?cli=claude&dir=...
+ * asks about a login the access screen is showing; without it, the saved one. `ownSetup` is
+ * always about the saved AI, and `null` with none picked; `picked` says whether one is. `canAsk`
+ * is false for an AI that cannot stop to ask before a tool runs (Codex): there the switch does
+ * nothing (docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md).
+ */
+export async function GET({ url }) {
+  const access = await (await memory()).getSetting<AccessChoice>('access');
+  const cli = (url.searchParams.get('cli') as AgentCli | null) ?? access?.agent?.cli;
+  const dir = url.searchParams.has('cli')
+    ? url.searchParams.get('dir') || undefined
+    : access?.agent?.profileDir;
+  return json({
+    picked: !!access?.agent,
+    on: !!access?.agentTools,
+    servers: cli ? toolServers({ cli, profileDir: dir }) : [],
+    canAsk: cli ? toolsCanAsk(cli) : true,
+    ownSetup: access?.agent ? ownSetup(access.agent, access) : null
+  });
+}
+
+/**
+ * { on?, ownSetup?, agent? }: turn the login's tools on or off for chats and the list's Change
+ * box, whether Uuli's calls load the AI app's own setup, and which AI Uuli answers with ("Uuli
+ * answers with": `null` for None, or `{ cli, profileDir }` of an AI this Mac has). Only the fields
+ * given change, and a refused field changes nothing.
+ */
+export async function POST({ request }) {
+  const body = (await request.json()) as { on?: unknown; ownSetup?: unknown; agent?: unknown };
+  for (const field of ['on', 'ownSetup'] as const)
+    if (body[field] !== undefined && typeof body[field] !== 'boolean')
+      error(400, `${field}: not true or false`);
+  // The shape first, so a request that could never be an AI starts no AI app to look.
+  let picked: { agent: AgentChoice | null } | undefined;
+  if (body.agent !== undefined) {
+    if (body.agent !== null && !isPick(body.agent))
+      error(400, 'agent: not None or { cli, profileDir }');
+    // Looked for in the home this copy reads, so a sandbox never takes a real login.
+    const agents = body.agent === null ? [] : await detectAgents({ home: readHome() ?? NO_HOME });
+    const answer = agentFromPick(body.agent, agents);
+    if ('refused' in answer) error(400, answer.refused);
+    picked = answer;
+  }
+  const mem = await memory();
+  const access = (await mem.getSetting<AccessChoice>('access')) ?? { sources: {}, folders: [] };
+  const next: AccessChoice = { ...access };
+  if (typeof body.on === 'boolean') next.agentTools = body.on;
+  if (typeof body.ownSetup === 'boolean') next.agentOwnSetup = body.ownSetup;
+  // None leaves the tools switch as stored: no tool runs without an AI (`toolsAllowed`).
+  if (picked?.agent) next.agent = picked.agent;
+  else if (picked) delete next.agent;
+  await mem.setSetting('access', next);
+  return json({ ok: true });
+}

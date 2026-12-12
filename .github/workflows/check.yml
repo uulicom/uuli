@@ -1,0 +1,49 @@
+name: Check
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      TURBO_SCM_BASE: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # --affected compares with the base commit, so the history must be here.
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      # The weights are untracked. The models' tests need them, and the fetch script is the one
+      # file that names the models and their precision, so its hash keys the cache.
+      - id: models
+        uses: actions/cache@v6
+        with:
+          path: packages/models/assets
+          key: models-${{ hashFiles('packages/models/scripts/fetch-models.mjs') }}
+
+      # CI fetches the public models from Hugging Face; it has no access to the private releases.
+      - if: steps.models.outputs.cache-hit != 'true'
+        run: npm run fetch-public -w @uuli/models
+
+      - run: npm run format:check
+
+      # One package's tasks at a time, so at most one node --test runs. Core's tests run at
+      # node's default concurrency (cores minus one, 2 on this runner), and two test files at
+      # the largest measured peak, about 1.75 GB each, fit in the runner's 7 GB.
+      - run: npx turbo run check-types test --affected --concurrency=1

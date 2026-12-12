@@ -1,0 +1,13 @@
+# Uuli suggests what it could do next
+
+Decision (2026-12-10, @joshxpierce): after a first run's reveal, and then at most once every 20 hours when Home opens, Uuli asks the user's own AI for up to six ideas: things Uuli could help them get done next, given who they are. It is a new exit, purpose `ideas`, with its own gate and ledger row, recorded first.
+
+- **What goes.** What the Mirror hears (the summary, the reveal's lines as they stand with guesses marked, what they told Uuli, the cares their AI may hear), plus: the parts of their life by id and name, the next 60 days ahead (calendar titles only while the Calendar switch is on), their open list's titles by id with no one else's words, what Uuli can do with their switches as they are now, and the ideas they set aside, by title. Every line is numbered. Names go as the Mirror's do, labels put back by `withContactNames`.
+- **What code keeps.** The AI decides what is worth doing. Code keeps an idea only when it can check it: a start kind Uuli has, a chat's first line, at least one line number it was given, switch names exactly as listed, bucket and item ids it was given. A fact over 12 characters, minutes outside 1 to 600 and a button over four words are dropped. An idea set aside, or the same title twice, is dropped. Six at most. No word of an idea is read for its meaning.
+- **What it never does.** An idea starts something; it never sends, posts, books or buys. A chat started from an idea opens on words the AI wrote, so its first turn counts as someone else's words: every change in that turn waits on a card (`2026-12-10_after-someone-elses-words-every-change-waits.md`). An idea that needs "Let Uuli open files when you ask" or "Let Uuli change files when you ask" says so on the card, and its Start turns that switch on, with Undo.
+- **The answers.** Not for me and Already sorted set it aside for good, with Undo. Next idea only moves on: the idea shows again on the next visit. Not now (`later`), where a screen offers it, hides it a week. Starting it counts as set aside. An idea whose reveal line the user since replaced leaves Home.
+- **Forget.** A look reads in the Mirror's turn and writes only if no Forget ran since. Forget on any source drops the ideas with the summary; the ones set aside stay set aside.
+
+Why: the reveal tells people who they are and then left them on a summary. The step after "Uuli knows me" is "Uuli can do this for me", said once, about their own things.
+
+Code: `apps/core/src/lib/server/ideas.ts`, `routes/api/ideas/+server.ts`, the `life.buckets` job in `lib/server/pipeline.ts`; test `apps/core/test/ideas.test.ts`.

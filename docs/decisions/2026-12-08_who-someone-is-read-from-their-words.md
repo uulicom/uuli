@@ -1,0 +1,16 @@
+# Who someone is, read from their words, and never asked when a line says it
+
+Decision (2026-12-08, @joshxpierce, eval 14 gap 3.7 and ruling 3): who a person is to the user is read by the reveal's AI from the lines it already sees, in any language, never by an English word list in code, and never asked about when a line states it.
+
+- **Read from their words.** Under each person's tag ([P1]) the reveal sees their recent lines. The line must explicitly state how the identified contact and user are related. A greeting, household nickname or sign-off alone cannot establish that. Narration prefers the person’s name. An unambiguous Contacts name linked by a phone number or email takes priority over a chat nickname. With name sharing off, the personal reveal uses a contact number with the role as context, and restores the name on the Mac. A friend's line about their own family is about theirs. The AI names what a line states in a "people" list: the tag, what the person is in a few plain words, and the words that say it, copied.
+- **Code checks the words.** A reading is kept only when its words are in a line given under that person from the cited speaker (the gate's labels for names split the quote), and it is bound to the person by the tag's id, never by name. A question or a tag that is not a person's is dropped.
+- A label shared by several person records cannot carry a relationship from one record to the others. The reveal can use a role the user confirmed for an identified person, or leave the label neutral.
+- **Kept tentative.** Each reading is a `person.relation` claim of the reveal's, `tentative`, in the person's one relation slot (`2026-12-09_who-someone-is-lives-in-one-place.md`). Memory's card on the person shows it with the words and "Yes, that's right", which keeps it as the user's own word with Undo. The user's word, and "Not right", outrank it: once they have spoken, a later run never forms it again. The next reveal's people line carries what Uuli holds, so a relationship read once is not asked.
+- **Never asked.** The reveal never asks who someone is to the user. With no word, it says what they do together. A basic it is unsure of may still be a question, never a relationship.
+- **"becoming"** may say one thing ended and another began, each with its own dates, never that one took the other's place, unless the user's own words say so.
+- **The Mirror stays on the Mirror** (ruling 3): its lines play in the reveal and fill the Mirror, and are never Memory nodes under What Uuli worked out.
+- **Gone:** the kin and relationship word lists for messages ("my cousin Dana", "Thanks Mum") in `life/relations.ts`. Plain signs of a shared home or two homes stay, as guards against calling someone a partner.
+
+Why: eval 14 asked Fatou "Is it Ibou who calls you maman?" about her son, asked Arjun whether Kavya is "the person you're marrying", guessed Ray's daughter a sibling, and invented "crochet took its place" for Jodie. A word list read only English and only "my cousin Dana"; the AI already sees the words.
+
+Code: `apps/core/src/lib/server/truth/relation.ts`, `reveal/relations.ts`, `reveal/write.ts`, `reveal/packs.ts`, `life/relations.ts`, `pipeline.ts`, `lib/memory/PersonRelation.svelte`, `routes/api/people/relation`. Tests: `apps/core/test/people-read.test.ts`, `profile-basics.test.ts`, `roles-by-trust.test.ts`.

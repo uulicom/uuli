@@ -1,0 +1,37 @@
+# Weekly update pull requests, grouped so each ecosystem opens one at a time.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      npm:
+        patterns: ['*']
+    # TypeScript 7.0 is outside SvelteKit's supported range, and the app runs Node 24.
+    ignore:
+      - dependency-name: typescript
+        versions: ['7.0.x']
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+  - package-ecosystem: cargo
+    directory: /apps/desktop/src-tauri
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      cargo:
+        patterns: ['*']
+    # Pinned to the versions Tauri builds with (Cargo.toml says why).
+    ignore:
+      - dependency-name: getrandom
+      - dependency-name: windows-sys
+      - dependency-name: windows
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']

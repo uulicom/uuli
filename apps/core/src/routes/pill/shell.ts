@@ -1,0 +1,108 @@
+// The pill's page and the desktop shell (apps/desktop/src-tauri/src/pill.rs). The page asks the
+// shell to size, drag, mark and hand the keys back; the shell tells the page what is in front, where
+// the pointer is and where the pill sits, by calling `window.__uuliPill`. In a browser, with no
+// shell, every ask answers nothing and the page stays open, so it can still be looked at.
+import type { Box } from '#lib/screen/geometry.ts';
+
+/** The app in front. `own` is Uuli itself: there is no other app to ask about. */
+export interface Front {
+  app: string;
+  bundle: string;
+  own: boolean;
+}
+
+/** What the shell saw in the app in front when the user asked. */
+export interface Seen {
+  pid?: number;
+  app?: string;
+  bundle?: string;
+  window?: string;
+  selection?: string;
+  field?: string;
+}
+
+export type Edge = 'top' | 'right' | 'bottom' | 'left';
+
+/** A region the user marked, in points from the main screen's top left. */
+export type Region = Box & { display: number };
+
+/** What the shell calls on the page. */
+export interface PillHooks {
+  front(front: Front | null): void;
+  hover(over: boolean): void;
+  anchor(edge: Edge, slot: number): void;
+  region(region: Region | null): void;
+  open(): void;
+  /** A press landed somewhere else: the person went back to their work. */
+  away(): void;
+}
+
+interface Bridge {
+  invoke(command: string, args?: Record<string, unknown>): Promise<unknown>;
+}
+
+function bridge(): Bridge | undefined {
+  return (globalThis as { __TAURI_INTERNALS__?: Bridge }).__TAURI_INTERNALS__;
+}
+
+/** True when the page runs in the shell's pill window. */
+export const inShell = (): boolean => !!bridge();
+
+/** Asks the shell; null when there is no shell or it refuses. */
+export async function shell<T = unknown>(
+  command: string,
+  args?: Record<string, unknown>
+): Promise<T | null> {
+  const b = bridge();
+  if (!b) return null;
+  try {
+    return (await b.invoke(command, args)) as T;
+  } catch (e) {
+    console.error(`The shell refused ${command}`, e);
+    return null;
+  }
+}
+
+/** Lets the shell call the page. Returns the undo. */
+export function listen(hooks: PillHooks): () => void {
+  const w = globalThis as { __uuliPill?: PillHooks };
+  w.__uuliPill = hooks;
+  return () => {
+    if (w.__uuliPill === hooks) delete w.__uuliPill;
+  };
+}
+
+/** How far the pointer moves with the button down before a press becomes a drag. */
+export const DRAG_AFTER = 5;
+
+/** Whether a press that moved this far is a drag. */
+export function isDrag(from: { x: number; y: number }, to: { x: number; y: number }): boolean {
+  return Math.hypot(to.x - from.x, to.y - from.y) >= DRAG_AFTER;
+}
+
+/**
+ * Whether the pill stays open with the pointer away: something of the user's is in it that they
+ * have not dealt with yet. An empty pill closes, and so does one whose answer is `settled`: put
+ * in, copied, or left behind by a press somewhere else.
+ */
+export function staysOpen(s: {
+  typing: boolean;
+  text: string;
+  busy: boolean;
+  listening: boolean;
+  result: boolean;
+  note: boolean;
+  looks: number;
+  asking: boolean;
+  settled: boolean;
+}): boolean {
+  return (
+    s.typing ||
+    s.text.trim() !== '' ||
+    s.busy ||
+    s.listening ||
+    ((s.result || s.note) && !s.settled) ||
+    s.looks > 0 ||
+    s.asking
+  );
+}

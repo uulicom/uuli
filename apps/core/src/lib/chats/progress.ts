@@ -1,0 +1,111 @@
+// What a chat shows while Uuli answers (docs/decisions/2026-12-05_a-chat-shows-what-uuli-is-doing.md):
+// the real steps of the answer, each as it happens, and the answer as the AI writes it. Shared by
+// the server, which builds them (`lib/server/chat-progress.ts`), and the page, which shows them.
+
+import type { ReadAsk } from './read-asks.ts';
+
+/** Uuli appends this text block to a local tool result when it has created an approval card.
+ * Both CLI streams carry the content, including versions that drop MCP metadata. */
+export const APPROVAL_RECEIPT = 'Uuli is waiting for your approval.';
+
+/** One real step of an answer. Its words carry counts, plain dates and the user's own words only. */
+export interface Step {
+  kind:
+    | 'read'
+    | 'memory'
+    | 'voice'
+    | 'ask'
+    | 'think'
+    | 'tool'
+    | 'search'
+    | 'command'
+    | 'write'
+    | 'check';
+  /** What Uuli or the AI is doing, in the present tense: "Checking your Google Calendar for Dec 5 to 7". */
+  text: string;
+  /** What it found or how it ended: "6 events", "3 list items and 2 messages". */
+  detail?: string;
+  /** When it started and ended, in milliseconds since the answer started. */
+  at: number;
+  end?: number;
+  failed?: boolean;
+  /** A tool step: the service it used and what it did there, for the folded line. */
+  done?: string;
+}
+
+/** The answer being made, as the page gets it. */
+export interface ProgressView {
+  steps: Step[];
+  /** The answer so far, as the AI writes it, with Uuli's own control lines held back. */
+  draft: string;
+  /** How long the answer has taken, when this view was made. */
+  ms: number;
+}
+
+/**
+ * A line of Uuli's own about an answer: a clash, what a day holds, what a tool did or did not do,
+ * what a check found. Shown beside the answer (`Asides.svelte`), never written into it, and never
+ * sent to an AI as part of the answer. `sentence` is the line of the answer it is about, as the
+ * answer shows it, when it is about one.
+ */
+export interface Aside {
+  text: string;
+  sentence?: string;
+}
+
+/** What is kept under an answer once it is in: the steps and one line that sums them up. */
+export interface PageVisit {
+  host: string | null;
+  outcome: 'fetched' | 'cached' | 'unavailable';
+}
+
+export interface Trail {
+  pages?: PageVisit[];
+  steps: Step[];
+  ms: number;
+  /** "Checked your Google Calendar and read 4 things in memory". */
+  summary: string;
+  /** Uuli's own lines about the answer, shown beside it (`Asides.svelte`). */
+  asides?: Aside[];
+  /** Folders a read tool could not open, each offered under the answer (`read-asks.ts`). */
+  readAsks?: ReadAsk[];
+}
+
+/** Seconds as a person says them: "12 s", "1 min 4 s". */
+export function took(ms: number): string {
+  const s = Math.max(1, Math.round(ms / 1000));
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  return s % 60 ? `${m} min ${s % 60} s` : `${m} min`;
+}
+
+/** Each display row represents one activity across the turn, including calls with different queries. */
+export interface ActivityRow extends Step {
+  key: string;
+  count: number;
+  failures: number;
+}
+
+export const ACTIVITY_PAGE = 3;
+
+export function activityRows(steps: readonly Step[]): ActivityRow[] {
+  const rows = new Map<string, ActivityRow>();
+  for (const step of steps) {
+    const key = step.kind + ':' + (step.done ?? step.text);
+    const previous = rows.get(key);
+    // A slower call in the group may still be running after a later one has finished.
+    const display =
+      previous && previous.end === undefined && step.end !== undefined ? previous : step;
+    rows.delete(key);
+    rows.set(key, {
+      ...display,
+      key,
+      count: (previous?.count ?? 0) + 1,
+      failures: (previous?.failures ?? 0) + (step.failed ? 1 : 0)
+    });
+  }
+  // Most recent last, with active groups kept in view.
+  return [...rows.values()].sort(
+    (a, b) => Number(a.end === undefined) - Number(b.end === undefined)
+  );
+}

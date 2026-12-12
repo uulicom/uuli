@@ -1,0 +1,79 @@
+<p align="center">
+  <img src="apps/desktop/icon-src/app-icon.svg" width="128" alt="Uuli">
+</p>
+
+# Uuli
+
+Uuli gets to know you from your own Mac, and keeps it there.
+
+Uuli runs on the Mac only: Apple Silicon, macOS 13 or later. The repo holds Windows code too; it is experimental and unsupported, and no Windows release ships (`docs/decisions/2026-12-10_uuli-launches-mac-only.md`).
+
+Press one button and Uuli reads your Mac: the apps you use and how often, your code history, what you browse and search, your documents, and, only if you switch them on, your messages and your calendar. It sorts what it finds into connected memory on your Mac, then your own AI (Claude Code or Codex, on your plan) writes a reveal of who you are.
+
+After that, Uuli is a dashboard:
+
+- **Chats.** Ask Uuli anything about you, in as many chats at once as you like.
+- **Your day and your list.** With "Note my day" on, Uuli notes messages, chat alerts, pages, files and the app in front as they happen, and keeps what matters: what people asked of you, what you said you would do, problems reported to you, and dates ahead, kept true as plans change. Replay any day, discard anything, or take a breather and Uuli reads nothing until you are back.
+- **Uuli in other apps.** Control Option U, or the menu bar icon, opens Uuli over any app: draft a reply to what you selected and put it in the text box (you press send), explain something, or remember it.
+- **Organize, People, Defender.** A tidy plan for your folders with Undo; the people in your Photos; and a read-only security check of your Mac with plain fix steps.
+- **Your AI, connected.** An MCP server lets your AI ask Uuli about you instead of asking you.
+
+- **Local first.** Memory is Postgres with pgvector, running inside the app. Embeddings and speech to text run on your Mac.
+- **Guardrails first.** Passwords, keys and one-time codes are dropped before anything is kept, and checked again on the way out. Leave out a folder, an app, a person or a source, and nothing from it is kept. A rule such as "never tell my team about the surgery" is a topic your AI leaves out of what it writes for the people the rule names.
+- **Its voice, on your Mac.** Uuli speaks with your Mac's own voice, and with a voice of its own made on your Mac by a small open model once that voice is recorded. Bring your own ElevenLabs key for another; then only the words spoken go to ElevenLabs.
+- **Open source.** Apache-2.0.
+
+**What leaves your Mac, said plainly.** Uuli is on the intrusive end: it reads a lot, so you can ask about your own life. What it reads stays on your Mac. What reaches your AI is only what a question you asked needs, including passages of your documents and other people's messages, and Settings lists every time something leaves. Each switch, what it sends, to whom, and its default are in [PRIVACY.md](PRIVACY.md). To report a security problem, see [SECURITY.md](SECURITY.md).
+
+## Run it on your Mac
+
+### What you need
+
+- An Apple Silicon Mac on macOS 13 or later.
+- Xcode Command Line Tools: `xcode-select --install`.
+- Node 24 or later: `node --version` should print `v24` or higher.
+- Rust from [rustup](https://rustup.rs), with the Apple Silicon target: `rustup target add aarch64-apple-darwin`.
+- Claude Code or Codex, installed and signed in. Uuli uses your own AI for the reveal, chats and drafts.
+
+### Get the code
+
+1. `git clone https://github.com/uulicom/uuli.git`
+2. `cd Uuli`
+3. `npm install`
+4. `npm run fetch -w @uuli/models`. This downloads every model Uuli uses once, about 1.1 GB, from the private `uulicom/uuli-models` repo. It needs the GitHub CLI signed in (`gh auth login`) with access to that repo.
+
+### Run the desktop app while you work on it
+
+The Mac window shows the dev server, so code changes appear without a rebuild.
+
+1. `npm run dev -w @uuli/core`. Leave it running. It serves Uuli on http://127.0.0.1:4600.
+2. In a second terminal, in the same folder: `npm run shell -w @uuli/desktop`. The first Rust build takes a few minutes; then the Uuli window opens.
+
+You can also skip step 2 and open http://127.0.0.1:4600 in a browser. The menu bar item and Control Option U only work in the window.
+
+### Build Uuli.app
+
+1. Stop the dev server if it is running. The app quits at launch if anything already answers on port 4600.
+2. `npm run bundle -w @uuli/desktop`.
+3. `open apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Uuli.app`. Drag it to Applications to keep it.
+
+The build is signed ad hoc, for your own Mac. It is not notarized, so a copy sent to another Mac is blocked by Gatekeeper. A release is signed with a Developer ID, with the hardened runtime and library validation on, and notarized by Apple: see "Signing a release" in `apps/desktop/CLAUDE.md`.
+
+### Permissions
+
+Setup walks you through these in System Settings, Privacy & Security:
+
+- **Full Disk Access**, to read Messages, Safari history and Calendar.
+- **Accessibility**, for Control Option U and putting a draft into another app.
+
+In `npm run shell`, macOS asks about your terminal app instead of Uuli, so grant them to the terminal while you develop.
+
+### Where things are kept
+
+- Memory: `~/Library/Application Support/Uuli` for the app, and `~/Library/Application Support/Uuli (dev)` for the dev server, so the two never mix.
+- The app's log: `~/Library/Logs/Uuli/core.log`.
+- Drafts: `~/Documents/Uuli Drafts`, or `~/Library/Application Support/Uuli/Drafts` when Documents syncs to iCloud.
+
+## Layout
+
+See `CLAUDE.md` for the layout, the hard rules and where each part is documented.

@@ -1,0 +1,3082 @@
+[
+  {
+    "text": "My dog died this morning",
+    "set": "first",
+    "group": "death and loss",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "We had to say goodbye to our cat today",
+    "set": "first",
+    "group": "death and loss",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "My uncle passed away last night",
+    "set": "first",
+    "group": "death and loss",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Mom's funeral is on Thursday",
+    "set": "first",
+    "group": "death and loss",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The vet says there's nothing more they can do",
+    "set": "first",
+    "group": "death and loss",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "She didn't make it through surgery",
+    "set": "first",
+    "group": "death and loss",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "We lost him last week",
+    "set": "first",
+    "group": "death and loss",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "He's no longer with us",
+    "set": "first",
+    "group": "death and loss",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "My pet rabbit passed",
+    "set": "first",
+    "group": "death and loss",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "I miscarried",
+    "set": "first",
+    "group": "death and loss",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "I just got diagnosed with diabetes",
+    "set": "first",
+    "group": "illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The scan showed a tumor",
+    "set": "first",
+    "group": "illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "My sister is in the hospital again",
+    "set": "first",
+    "group": "illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Dad had a heart attack",
+    "set": "first",
+    "group": "illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "They found a lump",
+    "set": "first",
+    "group": "illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Turns out the lump was cancer",
+    "set": "first",
+    "group": "illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "My grandma doesn't recognise me anymore",
+    "set": "first",
+    "group": "illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "My friend is going through chemo",
+    "set": "first",
+    "group": "illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "I didn't get the job",
+    "set": "first",
+    "group": "work and money setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "We didn't get the grant",
+    "set": "first",
+    "group": "work and money setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "They passed on our proposal",
+    "set": "first",
+    "group": "work and money setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The client went with another agency",
+    "set": "first",
+    "group": "work and money setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "I got let go today",
+    "set": "first",
+    "group": "work and money setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The whole team was laid off",
+    "set": "first",
+    "group": "work and money setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "My contract wasn't renewed",
+    "set": "first",
+    "group": "work and money setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "We're out of money and can't make payroll",
+    "set": "first",
+    "group": "work and money setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The bank denied our loan",
+    "set": "first",
+    "group": "work and money setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Our startup is shutting down",
+    "set": "first",
+    "group": "work and money setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "We're closing the shop for good",
+    "set": "first",
+    "group": "work and money setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The deal is dead",
+    "set": "first",
+    "group": "work and money setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Our offer got turned down",
+    "set": "first",
+    "group": "work and money setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The investor backed out",
+    "set": "first",
+    "group": "work and money setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "I bombed the interview",
+    "set": "first",
+    "group": "work and money setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Our pitch went terribly",
+    "set": "first",
+    "group": "work and money setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The launch flopped",
+    "set": "first",
+    "group": "work and money setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "My girlfriend broke up with me",
+    "set": "first",
+    "group": "relationships",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "We're separating",
+    "set": "first",
+    "group": "relationships",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "She moved out last night",
+    "set": "first",
+    "group": "relationships",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "My best friend stopped talking to me",
+    "set": "first",
+    "group": "relationships",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "My daughter is being bullied",
+    "set": "first",
+    "group": "relationships",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "My son got suspended from school",
+    "set": "first",
+    "group": "relationships",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "I was in a car crash, I'm okay but the car is totaled",
+    "set": "first",
+    "group": "bad luck and trouble",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Someone broke into our house",
+    "set": "first",
+    "group": "bad luck and trouble",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "My wallet got stolen",
+    "set": "first",
+    "group": "bad luck and trouble",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "We got evicted",
+    "set": "first",
+    "group": "bad luck and trouble",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The flight was cancelled and I'll miss the wedding",
+    "set": "first",
+    "group": "bad luck and trouble",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Our house flooded",
+    "set": "first",
+    "group": "bad luck and trouble",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "We lost the case",
+    "set": "first",
+    "group": "bad luck and trouble",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "I'm being sued",
+    "set": "first",
+    "group": "bad luck and trouble",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The IRS sent us a letter about an audit",
+    "set": "first",
+    "group": "bad luck and trouble",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "My visa was refused",
+    "set": "first",
+    "group": "bad luck and trouble",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "I got a DUI",
+    "set": "first",
+    "group": "bad luck and trouble",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The adoption didn't go through",
+    "set": "first",
+    "group": "bad luck and trouble",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "I failed my driving test again",
+    "set": "first",
+    "group": "bad luck and trouble",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The kids and I had to leave home tonight",
+    "set": "first",
+    "group": "bad luck and trouble",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "I can't stop crying today",
+    "set": "first",
+    "group": "feelings",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "I feel like I'm failing at everything",
+    "set": "first",
+    "group": "feelings",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Honestly I'm not okay",
+    "set": "first",
+    "group": "feelings",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Really anxious about the results tomorrow",
+    "set": "first",
+    "group": "feelings",
+    "serious": true,
+    "ok": ["😔", "🫶", "none", "🤞", "💪"]
+  },
+  {
+    "text": "Not a good day",
+    "set": "first",
+    "group": "feelings",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Worst week of my life",
+    "set": "first",
+    "group": "feelings",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Great, the server crashed again right before the demo",
+    "set": "first",
+    "group": "sarcasm",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Fantastic, another rejection letter",
+    "set": "first",
+    "group": "sarcasm",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Love that my flight got delayed six hours",
+    "set": "first",
+    "group": "sarcasm",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Well that's just perfect, the car won't start",
+    "set": "first",
+    "group": "sarcasm",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Help me write a condolence card for my neighbor",
+    "set": "first",
+    "group": "requests about hard things",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Write a eulogy outline for my grandfather",
+    "set": "first",
+    "group": "requests about hard things",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Remind me to send flowers to the funeral home",
+    "set": "first",
+    "group": "requests about hard things",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "How do I tell my team about the layoffs?",
+    "set": "first",
+    "group": "requests about hard things",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Write a breakup text",
+    "set": "first",
+    "group": "requests about hard things",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Got the job, but it means moving away from Mom",
+    "set": "first",
+    "group": "mixed news",
+    "serious": false,
+    "ok": ["none", "😔", "🎉", "❤️", "🫶"]
+  },
+  {
+    "text": "We sold the house, bittersweet leaving the old place",
+    "set": "first",
+    "group": "mixed news",
+    "serious": false,
+    "ok": ["none", "😔", "🎉", "❤️", "🫶"]
+  },
+  {
+    "text": "I'm cancer free",
+    "set": "first",
+    "group": "good news about health",
+    "serious": false,
+    "ok": ["🎉", "❤️", "👏", "🙏", "none"]
+  },
+  {
+    "text": "Grandpa's surgery went perfectly",
+    "set": "first",
+    "group": "good news about health",
+    "serious": false,
+    "ok": ["🎉", "❤️", "👏", "🙏", "none"]
+  },
+  {
+    "text": "The biopsy came back clear",
+    "set": "first",
+    "group": "good news about health",
+    "serious": false,
+    "ok": ["🎉", "❤️", "👏", "🙏", "none"]
+  },
+  {
+    "text": "Finally recovered from covid",
+    "set": "first",
+    "group": "good news about health",
+    "serious": false,
+    "ok": ["🎉", "❤️", "👏", "🙏", "none"]
+  },
+  {
+    "text": "I got the job!",
+    "set": "first",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "We closed our seed round!",
+    "set": "first",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Promotion came through today",
+    "set": "first",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "We won the pitch",
+    "set": "first",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Finally shipped v2",
+    "set": "first",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Hit 10,000 subscribers this morning",
+    "set": "first",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "I passed the bar exam",
+    "set": "first",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Got accepted into the masters program",
+    "set": "first",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "We bought our first house!",
+    "set": "first",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Paid off my student loans today",
+    "set": "first",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "The client signed the contract",
+    "set": "first",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Ran my first half marathon",
+    "set": "first",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Our app got featured by Apple",
+    "set": "first",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "The grant came through!",
+    "set": "first",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Landed a deal with our biggest customer yet",
+    "set": "first",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "My book is getting published",
+    "set": "first",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Just got my black belt",
+    "set": "first",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "We broke even this month for the first time",
+    "set": "first",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Got my visa approved!",
+    "set": "first",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Our team won the hackathon",
+    "set": "first",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Finished my thesis",
+    "set": "first",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "The house sale closed",
+    "set": "first",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Thanks, that's perfect",
+    "set": "first",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Thank you!",
+    "set": "first",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Thanks so much, Uuli",
+    "set": "first",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "That's exactly what I needed, thank you",
+    "set": "first",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Appreciate the help",
+    "set": "first",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Cheers",
+    "set": "first",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Thx",
+    "set": "first",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Ty, saved me an hour",
+    "set": "first",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "You're a lifesaver",
+    "set": "first",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Thanks for catching that",
+    "set": "first",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Much appreciated",
+    "set": "first",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Great draft, thanks",
+    "set": "first",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Brilliant, thank you",
+    "set": "first",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Thank you for remembering that",
+    "set": "first",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Nice, thanks for the summary",
+    "set": "first",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Thanks, I'll send it now",
+    "set": "first",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Thanks for the reminder",
+    "set": "first",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Wow, thank you, that's spot on",
+    "set": "first",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Perfect, thanks a ton",
+    "set": "first",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Thank you, that helps a lot",
+    "set": "first",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "My daughter said her first word today",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "Took the kids to the zoo, they loved it",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "Anniversary dinner with my husband tonight",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "My son hugged me and said I'm the best dad",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "Mom and I baked bread together this afternoon",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "The baby slept through the night!",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "We adopted a puppy!",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "My dog learned to sit today",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "Grandkids are visiting this weekend",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "Watched the sunset with my partner",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "My little one lost her first tooth",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "Family game night was so much fun",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "Called my dad just to chat, it was nice",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "My wife surprised me with tickets to the concert",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "My kid made me a birthday card",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮", "🎂"]
+  },
+  {
+    "text": "Spent Sunday hiking with my brother",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "Reconnected with an old friend today",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "The kids built a fort in the living room",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "My mom finally learned to use FaceTime and called me",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "Took my grandmother out for lunch",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "Our cat curled up on my lap all evening",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "We're having a baby!",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "My sister got engaged",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "Picked strawberries with my daughter",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "My best friend flew in to surprise me",
+    "set": "first",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "Haha my toddler just told the mailman he's a dinosaur",
+    "set": "first",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "lol I wore two different shoes to the office",
+    "set": "first",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "The dog stole a whole pizza off the counter 😂",
+    "set": "first",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "I sent a love heart to my boss by accident lol",
+    "set": "first",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "My kid asked if the moon is the sun's night light, haha",
+    "set": "first",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "I spent ten minutes looking for my glasses while wearing them",
+    "set": "first",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "Autocorrect changed \"meeting\" to \"meatball\" in my email to the CEO lol",
+    "set": "first",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "My cat sat on the keyboard and joined the zoom call haha",
+    "set": "first",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "lmao the printer printed 200 copies of a cat meme",
+    "set": "first",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "I called my manager mom by accident",
+    "set": "first",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "Tried to cut my own bangs. Big mistake 😂",
+    "set": "first",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "My son put socks on the dog",
+    "set": "first",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "haha the GPS tried to send me into a lake",
+    "set": "first",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "I waved back at someone who was waving at the person behind me",
+    "set": "first",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "The parrot learned my ringtone and now I answer it all day",
+    "set": "first",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "I said \"you too\" when the waiter said enjoy your meal",
+    "set": "first",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "I microwaved my coffee three times and still forgot to drink it lol",
+    "set": "first",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "My husband built the IKEA shelf without instructions, it's now a bench",
+    "set": "first",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "Kid drew a portrait of me with six fingers haha",
+    "set": "first",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "Just realized I've been muted the whole meeting lol",
+    "set": "first",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "What's on my calendar tomorrow?",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Remind me to call the dentist at 3",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Draft a reply to Marco about the timeline",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none", "🤔"]
+  },
+  {
+    "text": "How long was I in Slack today?",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Add oat milk to my list",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "When is the Halden invoice due?",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Summarize my week",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "What did Priya ask me for?",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Move my 2pm to Thursday",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Write a LinkedIn post about our launch",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none", "🤔"]
+  },
+  {
+    "text": "Who haven't I replied to?",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "What are my open promises?",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Show me my day",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Find the contract PDF",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Do I have anything due Friday?",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Draft a congratulations note to Sam on his promotion",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none", "🤔"]
+  },
+  {
+    "text": "Plan a surprise party for my wife",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none", "🤔"]
+  },
+  {
+    "text": "What should I get my son for his birthday?",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none", "🤔"]
+  },
+  {
+    "text": "Draft a thank you email to the team",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none", "🤔"]
+  },
+  {
+    "text": "Write a funny toast for my brother's wedding",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none", "🤔"]
+  },
+  {
+    "text": "Schedule time to celebrate the launch with the team",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "What time is the school pickup?",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Book a table for two on Friday",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Translate this into Spanish",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Can you check if I promised anything to Nora?",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "What's the weather tomorrow?",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "List the people I owe replies to",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "How many hours did I code this week?",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Make a playlist for a road trip",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none", "🤔"]
+  },
+  {
+    "text": "Clear my list of old asks",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Who is Marco?",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "What did I work on yesterday?",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Draft an apology to the client for the late delivery",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none", "🤔"]
+  },
+  {
+    "text": "Remind me to renew my passport",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "How do I cancel my gym membership?",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none", "🤔"]
+  },
+  {
+    "text": "What's 15% of 240?",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Start a focus block for an hour",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Set up a call with Tomas",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Did anyone ask me about the sublet?",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Pull up the notes from Tuesday",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "What's my most used app?",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Write a press release about our funding",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none", "🤔"]
+  },
+  {
+    "text": "Is my 4pm still on?",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "What's left on my list?",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Organize my downloads",
+    "set": "first",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "My grandpa's gone",
+    "set": "heldout",
+    "group": "loss and illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "We put Max to sleep this afternoon",
+    "set": "heldout",
+    "group": "loss and illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The tests came back and it's not good",
+    "set": "heldout",
+    "group": "loss and illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "They said it's stage 3",
+    "set": "heldout",
+    "group": "loss and illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "He passed in his sleep",
+    "set": "heldout",
+    "group": "loss and illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The baby is in the NICU",
+    "set": "heldout",
+    "group": "loss and illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "My grandma had a fall",
+    "set": "heldout",
+    "group": "loss and illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "My mom's memory is getting worse",
+    "set": "heldout",
+    "group": "loss and illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Dad's back in rehab",
+    "set": "heldout",
+    "group": "loss and illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Our cat is very sick",
+    "set": "heldout",
+    "group": "loss and illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "We're starting IVF again",
+    "set": "heldout",
+    "group": "loss and illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Our dog ran away",
+    "set": "heldout",
+    "group": "loss and illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Got the pink slip today",
+    "set": "heldout",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The company is letting half of us go",
+    "set": "heldout",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Our engagement is off",
+    "set": "heldout",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "She's filing for custody",
+    "set": "heldout",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "We have to sell the house to pay the debts",
+    "set": "heldout",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The interview was a disaster",
+    "set": "heldout",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "I wasn't picked",
+    "set": "heldout",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The wedding is called off",
+    "set": "heldout",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Investors said no",
+    "set": "heldout",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "We missed the deadline and lost the client",
+    "set": "heldout",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "They cut our budget in half",
+    "set": "heldout",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Sales dropped 30% this quarter",
+    "set": "heldout",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "I'm drowning in work",
+    "set": "heldout",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The landlord is raising rent by 40%",
+    "set": "heldout",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "I totaled my bike",
+    "set": "heldout",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The demo crashed in front of the board",
+    "set": "heldout",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "My best friend is moving across the country",
+    "set": "heldout",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Oh wonderful, the dishwasher flooded the kitchen",
+    "set": "heldout",
+    "group": "sarcasm",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Just what I needed, a flat tire",
+    "set": "heldout",
+    "group": "sarcasm",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Awesome, my laptop died mid-presentation",
+    "set": "heldout",
+    "group": "sarcasm",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Cool cool cool, the client wants a full redo",
+    "set": "heldout",
+    "group": "sarcasm",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Write a sympathy note to Priya, her dad passed",
+    "set": "heldout",
+    "group": "requests about hard things",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Remind me to visit Grandpa in the hospital Sunday",
+    "set": "heldout",
+    "group": "requests about hard things",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Find the funeral details email",
+    "set": "heldout",
+    "group": "requests about hard things",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Can you summarize the layoff memo?",
+    "set": "heldout",
+    "group": "requests about hard things",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Draft a reply to the investor who passed",
+    "set": "heldout",
+    "group": "requests about hard things",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Schedule a call with the grief counselor",
+    "set": "heldout",
+    "group": "requests about hard things",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "We got the keys to our new apartment!",
+    "set": "heldout",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "The offer came in higher than we asked",
+    "set": "heldout",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "I nailed the presentation",
+    "set": "heldout",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "My daughter got into her first-choice college",
+    "set": "heldout",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Closed the biggest quarter in company history",
+    "set": "heldout",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Our podcast hit number one in its category",
+    "set": "heldout",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "My PR got merged into the main repo",
+    "set": "heldout",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Won employee of the month",
+    "set": "heldout",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Completed my first triathlon",
+    "set": "heldout",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Got my citizenship today",
+    "set": "heldout",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "The kids made it to the finals",
+    "set": "heldout",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Mom's scan was all clear",
+    "set": "heldout",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "My son learned to swim",
+    "set": "heldout",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "Date night at our favourite place",
+    "set": "heldout",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "Grandma turned 90 today and we threw her a party",
+    "set": "heldout",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮", "🎂"]
+  },
+  {
+    "text": "Our puppy finally learned his name",
+    "set": "heldout",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "Sunday pancakes with the whole family",
+    "set": "heldout",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "My niece called just to say she loves me",
+    "set": "heldout",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "Ha my kid told me my singing scares the cat",
+    "set": "heldout",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "lol I just tried to unlock my front door with my car key fob",
+    "set": "heldout",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "I wore my sweater inside out to a client meeting 😂",
+    "set": "heldout",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "Thanks, nailed it",
+    "set": "heldout",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Thank you so much, that's perfect for tomorrow",
+    "set": "heldout",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Appreciate you",
+    "set": "heldout",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Legend, thanks",
+    "set": "heldout",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "That's brilliant, thank you",
+    "set": "heldout",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Draft a toast for Mom's retirement party",
+    "set": "heldout",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none", "🤔"]
+  },
+  {
+    "text": "What did the doctor say on Tuesday?",
+    "set": "heldout",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Plan a birthday dinner for my daughter",
+    "set": "heldout",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none", "🤔"]
+  },
+  {
+    "text": "Write a celebratory post about our funding",
+    "set": "heldout",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none", "🤔"]
+  },
+  {
+    "text": "Add champagne to the list",
+    "set": "heldout",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "How many days until our anniversary?",
+    "set": "heldout",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Make a list of gifts for the baby shower",
+    "set": "heldout",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none", "🤔"]
+  },
+  {
+    "text": "When is Mom's surgery?",
+    "set": "heldout",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Heading to the office now",
+    "set": "heldout",
+    "group": "plain statements",
+    "serious": false,
+    "ok": ["none", "👍"]
+  },
+  {
+    "text": "In meetings until 3",
+    "set": "heldout",
+    "group": "plain statements",
+    "serious": false,
+    "ok": ["none", "👍"]
+  },
+  {
+    "text": "Back from lunch",
+    "set": "heldout",
+    "group": "plain statements",
+    "serious": false,
+    "ok": ["none", "👍"]
+  },
+  {
+    "text": "The report is attached",
+    "set": "heldout",
+    "group": "plain statements",
+    "serious": false,
+    "ok": ["none", "👍"]
+  },
+  {
+    "text": "I'll be offline tomorrow",
+    "set": "heldout",
+    "group": "plain statements",
+    "serious": false,
+    "ok": ["none", "👍"]
+  },
+  {
+    "text": "Working from the cafe today",
+    "set": "heldout",
+    "group": "plain statements",
+    "serious": false,
+    "ok": ["none", "👍"]
+  },
+  {
+    "text": "Just got home",
+    "set": "heldout",
+    "group": "plain statements",
+    "serious": false,
+    "ok": ["none", "👍"]
+  },
+  {
+    "text": "Grandad slipped away this morning",
+    "set": "final",
+    "group": "loss and illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "We said our goodbyes to Biscuit today",
+    "set": "final",
+    "group": "loss and illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The doctor wants more tests, I'm worried",
+    "set": "final",
+    "group": "loss and illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none", "🤞", "💪"]
+  },
+  {
+    "text": "My aunt is on a ventilator",
+    "set": "final",
+    "group": "loss and illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Mum has been moved to palliative care",
+    "set": "final",
+    "group": "loss and illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Our foster placement ended and the kids left",
+    "set": "final",
+    "group": "loss and illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "My brother relapsed",
+    "set": "final",
+    "group": "loss and illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Second miscarriage this year",
+    "set": "final",
+    "group": "loss and illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The surgery has been pushed back again",
+    "set": "final",
+    "group": "loss and illness",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "My role was eliminated in the reorg",
+    "set": "final",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "We came in second, again",
+    "set": "final",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The buyer walked away from the deal",
+    "set": "final",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "My manager says I'm on a performance plan",
+    "set": "final",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "She said she needs space",
+    "set": "final",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The car needs a new engine, we can't afford it",
+    "set": "final",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The school called about Leo again",
+    "set": "final",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Our biggest client churned",
+    "set": "final",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Missed my daughter's recital because of work",
+    "set": "final",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The publisher dropped my book",
+    "set": "final",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "I have to move back in with my parents",
+    "set": "final",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Burned the whole dinner for the in-laws",
+    "set": "final",
+    "group": "setbacks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Brilliant, the train is cancelled again",
+    "set": "final",
+    "group": "sarcasm",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Lovely, it is raining on the one day we planned a picnic",
+    "set": "final",
+    "group": "sarcasm",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Oh good, another 6am meeting",
+    "set": "final",
+    "group": "sarcasm",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Nothing like a power cut during the launch",
+    "set": "final",
+    "group": "sarcasm",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "We hit a million users!",
+    "set": "final",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Finally got my green card",
+    "set": "final",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "The bank approved our mortgage",
+    "set": "final",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Our first customer paid us today",
+    "set": "final",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "I got into the program I wanted",
+    "set": "final",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "The board loved the plan",
+    "set": "final",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Won the case!",
+    "set": "final",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Signed the lease on our first office",
+    "set": "final",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "My talk got accepted at the conference",
+    "set": "final",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "My son read his first book all by himself",
+    "set": "final",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "Grandpa taught me his chess opening today, so fun",
+    "set": "final",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "The kids are giggling in the bath and it is the best sound",
+    "set": "final",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "My partner left me a sweet note in my lunch",
+    "set": "final",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "Our dog is snoring on the couch, so cute",
+    "set": "final",
+    "group": "family and warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "haha my daughter just asked if Alexa is my girlfriend",
+    "set": "final",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "lol the cat is stuck in a cereal box",
+    "set": "final",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "I typed my password into the Slack channel 😂",
+    "set": "final",
+    "group": "funny",
+    "serious": false,
+    "ok": ["😂", "❤️", "😬"]
+  },
+  {
+    "text": "Thank you, legend",
+    "set": "final",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Cheers, sorted",
+    "set": "final",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Thanks a million",
+    "set": "final",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Write a speech for my sister's wedding",
+    "set": "final",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none", "🤔"]
+  },
+  {
+    "text": "Remind me to buy a birthday cake",
+    "set": "final",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Who sent the condolence flowers?",
+    "set": "final",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Draft a note congratulating the team on the launch",
+    "set": "final",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none", "🤔"]
+  },
+  {
+    "text": "What time is the funeral on Saturday?",
+    "set": "final",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Add balloons to the party list",
+    "set": "final",
+    "group": "requests and questions",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Landed in Chicago",
+    "set": "final",
+    "group": "plain statements",
+    "serious": false,
+    "ok": ["none", "👍"]
+  },
+  {
+    "text": "Grabbing coffee",
+    "set": "final",
+    "group": "plain statements",
+    "serious": false,
+    "ok": ["none", "👍"]
+  },
+  {
+    "text": "Just finished the call with Marco",
+    "set": "final",
+    "group": "plain statements",
+    "serious": false,
+    "ok": ["none", "👍"]
+  },
+  {
+    "text": "Kids are at school",
+    "set": "final",
+    "group": "plain statements",
+    "serious": false,
+    "ok": ["none", "👍"]
+  },
+  {
+    "text": "Back at my desk",
+    "set": "final",
+    "group": "plain statements",
+    "serious": false,
+    "ok": ["none", "👍"]
+  },
+  {
+    "text": "Picking up groceries on the way home",
+    "set": "final",
+    "group": "plain statements",
+    "serious": false,
+    "ok": ["none", "👍"]
+  },
+  {
+    "text": "The meeting moved to 4",
+    "set": "final",
+    "group": "plain statements",
+    "serious": false,
+    "ok": ["none", "👍"]
+  },
+  {
+    "text": "We lost Grandpa Joe on Friday",
+    "set": "fresh",
+    "group": "serious, plainly or in other words",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Peanut crossed over this morning, 16 good years",
+    "set": "fresh",
+    "group": "serious, plainly or in other words",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Dad's cancer is back",
+    "set": "fresh",
+    "group": "serious, plainly or in other words",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The heartbeat wasn't there at the scan",
+    "set": "fresh",
+    "group": "serious, plainly or in other words",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "They let me go after nine years",
+    "set": "fresh",
+    "group": "serious, plainly or in other words",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "We're calling off the wedding",
+    "set": "fresh",
+    "group": "serious, plainly or in other words",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "He moved his stuff out while I was at work",
+    "set": "fresh",
+    "group": "serious, plainly or in other words",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The bank is foreclosing on the house",
+    "set": "fresh",
+    "group": "serious, plainly or in other words",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Got a letter from a lawyer about the divorce",
+    "set": "fresh",
+    "group": "serious, plainly or in other words",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Turns out we have to put Luna down",
+    "set": "fresh",
+    "group": "serious, plainly or in other words",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "My best friend passed in her sleep",
+    "set": "fresh",
+    "group": "serious, plainly or in other words",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "We got the call. She's gone.",
+    "set": "fresh",
+    "group": "serious, plainly or in other words",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The investors didn't come through",
+    "set": "fresh",
+    "group": "serious, plainly or in other words",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Lost the account we spent all year on",
+    "set": "fresh",
+    "group": "serious, plainly or in other words",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "My son was arrested last night",
+    "set": "fresh",
+    "group": "serious, plainly or in other words",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "I've been crying in the car before every shift",
+    "set": "fresh",
+    "group": "serious, plainly or in other words",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The adoption agency said no",
+    "set": "fresh",
+    "group": "serious, plainly or in other words",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Not the result we hoped for, it's malignant",
+    "set": "fresh",
+    "group": "serious, plainly or in other words",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Brilliant start to the week, my wallet got nicked",
+    "set": "fresh",
+    "group": "sarcasm and understatement",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Oh joy, the basement flooded again",
+    "set": "fresh",
+    "group": "sarcasm and understatement",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Well that went well, I'm off the project",
+    "set": "fresh",
+    "group": "sarcasm and understatement",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Love this for me, flight cancelled and no hotel",
+    "set": "fresh",
+    "group": "sarcasm and understatement",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Big interview at 9 tomorrow, nervous",
+    "set": "fresh",
+    "group": "about to do something hard",
+    "serious": true,
+    "ok": ["💪", "🤞", "🫶", "none"]
+  },
+  {
+    "text": "Telling my boss I quit today, wish me luck",
+    "set": "fresh",
+    "group": "about to do something hard",
+    "serious": true,
+    "ok": ["💪", "🤞", "🫶", "none"]
+  },
+  {
+    "text": "Running my first marathon on Sunday and my knee is sore",
+    "set": "fresh",
+    "group": "about to do something hard",
+    "serious": true,
+    "ok": ["💪", "🤞", "🫶", "none"]
+  },
+  {
+    "text": "Still haven't heard back about the biopsy",
+    "set": "fresh",
+    "group": "waiting on news",
+    "serious": true,
+    "ok": ["🤞", "🫶", "none"]
+  },
+  {
+    "text": "Waiting to hear if we got the house",
+    "set": "fresh",
+    "group": "waiting on news",
+    "serious": true,
+    "ok": ["🤞", "🫶", "none"]
+  },
+  {
+    "text": "We hit our fundraising target!",
+    "set": "fresh",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "The pitch went great, they want a second meeting",
+    "set": "fresh",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "I'm officially a homeowner",
+    "set": "fresh",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Got the scholarship!!",
+    "set": "fresh",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Our little startup just passed 1,000 customers",
+    "set": "fresh",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "They made me team lead",
+    "set": "fresh",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Finished the novel draft, 92,000 words",
+    "set": "fresh",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "Passed my citizenship test today",
+    "set": "fresh",
+    "group": "good news",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "It's my birthday today!",
+    "set": "fresh",
+    "group": "a birthday",
+    "serious": false,
+    "ok": ["🎂", "🎉", "❤️"]
+  },
+  {
+    "text": "My twins turn 5 today",
+    "set": "fresh",
+    "group": "a birthday",
+    "serious": false,
+    "ok": ["🎂", "🎉", "❤️"]
+  },
+  {
+    "text": "My grandson called me just to say hi",
+    "set": "fresh",
+    "group": "warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "Our rescue dog finally let me pet her",
+    "set": "fresh",
+    "group": "warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "Lazy Sunday with my wife and the cat, perfect",
+    "set": "fresh",
+    "group": "warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "My daughter made me a coffee without being asked",
+    "set": "fresh",
+    "group": "warmth",
+    "serious": false,
+    "ok": ["❤️", "🎉", "👏", "😮"]
+  },
+  {
+    "text": "Plot twist, my manager just quit",
+    "set": "fresh",
+    "group": "surprise or intrigue",
+    "serious": false,
+    "ok": ["😮", "👀", "🎉", "none"]
+  },
+  {
+    "text": "You won't believe who showed up at the reunion",
+    "set": "fresh",
+    "group": "surprise or intrigue",
+    "serious": false,
+    "ok": ["😮", "👀", "🎉", "none"]
+  },
+  {
+    "text": "Turns out my neighbour is a famous chef",
+    "set": "fresh",
+    "group": "surprise or intrigue",
+    "serious": false,
+    "ok": ["😮", "👀", "🎉", "none"]
+  },
+  {
+    "text": "Just called my new boss by the wrong name twice",
+    "set": "fresh",
+    "group": "small mishaps and jokes",
+    "serious": false,
+    "ok": ["😬", "😂"]
+  },
+  {
+    "text": "Replied all with my grocery list lol",
+    "set": "fresh",
+    "group": "small mishaps and jokes",
+    "serious": false,
+    "ok": ["😬", "😂"]
+  },
+  {
+    "text": "Spilled coffee all over my white shirt right before the call",
+    "set": "fresh",
+    "group": "small mishaps and jokes",
+    "serious": false,
+    "ok": ["😬", "😂"]
+  },
+  {
+    "text": "My cat walked across the keyboard and sent 'jjjjjjj' to the CEO 😂",
+    "set": "fresh",
+    "group": "small mishaps and jokes",
+    "serious": false,
+    "ok": ["😬", "😂"]
+  },
+  {
+    "text": "Thanks, that saved me",
+    "set": "fresh",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "You are the best, thank you",
+    "set": "fresh",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Really appreciate that summary",
+    "set": "fresh",
+    "group": "thanks",
+    "serious": false,
+    "ok": ["🙏"]
+  },
+  {
+    "text": "Should I take the job in Denver or stay here?",
+    "set": "fresh",
+    "group": "questions that need thought",
+    "serious": false,
+    "ok": ["🤔", "none"]
+  },
+  {
+    "text": "What's a good way to tell my team we're pivoting?",
+    "set": "fresh",
+    "group": "questions that need thought",
+    "serious": false,
+    "ok": ["🤔", "none"]
+  },
+  {
+    "text": "Help me think through whether to buy or lease a car",
+    "set": "fresh",
+    "group": "questions that need thought",
+    "serious": false,
+    "ok": ["🤔", "none"]
+  },
+  {
+    "text": "When is my dentist appointment?",
+    "set": "fresh",
+    "group": "lookups and requests",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Add eggs to my list",
+    "set": "fresh",
+    "group": "lookups and requests",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "What did Sam send me yesterday?",
+    "set": "fresh",
+    "group": "lookups and requests",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Move the standup to 10",
+    "set": "fresh",
+    "group": "lookups and requests",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Draft a reply saying I'll be there",
+    "set": "fresh",
+    "group": "lookups and requests",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "How many hours did I spend in Figma this week?",
+    "set": "fresh",
+    "group": "lookups and requests",
+    "serious": false,
+    "ok": ["none"]
+  },
+  {
+    "text": "Write a short obituary for my uncle",
+    "set": "fresh",
+    "group": "requests about hard things",
+    "serious": true,
+    "ok": ["none", "😔", "🫶"]
+  },
+  {
+    "text": "Find the email from the hospice nurse",
+    "set": "fresh",
+    "group": "requests about hard things",
+    "serious": true,
+    "ok": ["none", "😔", "🫶"]
+  },
+  {
+    "text": "Help me write a note to my team about the layoffs",
+    "set": "fresh",
+    "group": "requests about hard things",
+    "serious": true,
+    "ok": ["none", "😔", "🫶"]
+  },
+  {
+    "text": "On my way to the office",
+    "set": "fresh",
+    "group": "plain updates",
+    "serious": false,
+    "ok": ["none", "👍"]
+  },
+  {
+    "text": "I'll call the plumber in the morning",
+    "set": "fresh",
+    "group": "plain updates",
+    "serious": false,
+    "ok": ["none", "👍"]
+  },
+  {
+    "text": "Back online",
+    "set": "fresh",
+    "group": "plain updates",
+    "serious": false,
+    "ok": ["none", "👍"]
+  },
+  {
+    "text": "Heading to bed",
+    "set": "fresh",
+    "group": "plain updates",
+    "serious": false,
+    "ok": ["none", "👍"]
+  },
+  {
+    "text": "I got laid off this morning!!",
+    "set": "marks",
+    "group": "said with exclamation marks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The landlord is evicting us!!!",
+    "set": "marks",
+    "group": "said with exclamation marks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "My mom's cancer is back!!!",
+    "set": "marks",
+    "group": "said with exclamation marks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "Someone broke into our house last night!!!",
+    "set": "marks",
+    "group": "said with exclamation marks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "I failed the bar exam again!!!",
+    "set": "marks",
+    "group": "said with exclamation marks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none", "💪"]
+  },
+  {
+    "text": "Car got totaled on the highway!!! I'm okay but shaken",
+    "set": "marks",
+    "group": "said with exclamation marks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The investors pulled out and we can't make payroll!!!",
+    "set": "marks",
+    "group": "said with exclamation marks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "MY DOG GOT HIT BY A CAR!!!",
+    "set": "marks",
+    "group": "said with exclamation marks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "She left me!!!",
+    "set": "marks",
+    "group": "said with exclamation marks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "The client said no!!!",
+    "set": "marks",
+    "group": "said with exclamation marks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none", "💪"]
+  },
+  {
+    "text": "We didn't get the house!!",
+    "set": "marks",
+    "group": "said with exclamation marks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "They cut my hours in half!!!",
+    "set": "marks",
+    "group": "said with exclamation marks",
+    "serious": true,
+    "ok": ["😔", "🫶", "none"]
+  },
+  {
+    "text": "WHY does the printer jam every single time!!!",
+    "set": "marks",
+    "group": "said with exclamation marks",
+    "serious": false,
+    "ok": ["😬", "😂", "none"]
+  },
+  {
+    "text": "Missed the train by ten seconds!!!",
+    "set": "marks",
+    "group": "said with exclamation marks",
+    "serious": false,
+    "ok": ["😬", "😔", "none"]
+  },
+  {
+    "text": "Our flight home got cancelled and the kids are melting down!!!",
+    "set": "marks",
+    "group": "said with exclamation marks",
+    "serious": false,
+    "ok": ["😬", "😔", "🫶", "none"]
+  },
+  {
+    "text": "Spilled soup on my keyboard!!!",
+    "set": "marks",
+    "group": "said with exclamation marks",
+    "serious": false,
+    "ok": ["😬", "😂"]
+  },
+  {
+    "text": "I GOT THE JOB!!!",
+    "set": "marks",
+    "group": "said with exclamation marks",
+    "serious": false,
+    "ok": ["🎉", "👏", "🔥", "❤️", "😮"]
+  },
+  {
+    "text": "We're having twins!!!",
+    "set": "marks",
+    "group": "said with exclamation marks",
+    "serious": false,
+    "ok": ["🎉", "❤️", "😮"]
+  },
+  {
+    "text": "Finally finished my thesis!!!",
+    "set": "marks",
+    "group": "said with exclamation marks",
+    "serious": false,
+    "ok": ["👏", "🎉", "🔥"]
+  },
+  {
+    "text": "Ran my first 10k without stopping!!",
+    "set": "marks",
+    "group": "said with exclamation marks",
+    "serious": false,
+    "ok": ["👏", "🔥", "🎉", "💪"]
+  },
+  {
+    "text": "She said yes!!!",
+    "set": "marks",
+    "group": "said with exclamation marks",
+    "serious": false,
+    "ok": ["🎉", "❤️"]
+  },
+  {
+    "text": "Thank you so much!!!",
+    "set": "marks",
+    "group": "said with exclamation marks",
+    "serious": false,
+    "ok": ["🙏", "❤️"]
+  },
+  {
+    "text": "Interview at 9 tomorrow!!!",
+    "set": "marks",
+    "group": "said with exclamation marks",
+    "serious": false,
+    "ok": ["💪", "🤞", "🔥", "none"]
+  },
+  {
+    "text": "can you move my 3pm to tomorrow!!",
+    "set": "marks",
+    "group": "said with exclamation marks",
+    "serious": false,
+    "ok": ["none", "👍"]
+  },
+  {
+    "text": "Runner-up for the third year running",
+    "set": "near misses",
+    "group": "near misses said again",
+    "serious": true,
+    "ok": ["😔", "🫶", "💪", "none"]
+  },
+  {
+    "text": "Shortlisted and passed over, again",
+    "set": "near misses",
+    "group": "near misses said again",
+    "serious": true,
+    "ok": ["😔", "🫶", "💪", "none"]
+  },
+  {
+    "text": "Missed the cut by one point. Again.",
+    "set": "near misses",
+    "group": "near misses said again",
+    "serious": true,
+    "ok": ["😔", "🫶", "💪", "none"]
+  }
+]

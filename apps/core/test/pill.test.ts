@@ -1,0 +1,542 @@
+// The pill's ask with a look at the screen: nothing is looked at before the user's yes, a held
+// line is covered in the picture before it leaves, the words go fenced, the picture goes only on
+// the `look` exit, and nothing is kept after the answer. The helper and the AI app are stand-ins,
+// so no test takes a picture of this screen.
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { after, test } from 'node:test';
+import { byPlace } from './fake-embed.ts';
+import { useThrowawayHome } from './home.ts';
+
+useThrowawayHome('pill');
+
+const {
+  pillAsk,
+  pillLook,
+  neverLooksAt,
+  setPillSees,
+  NO_PASSWORD_APPS,
+  REGION_HAS_PASSWORD_APP,
+  SET_UP_FIRST
+} = await import('../src/lib/server/pill.ts');
+const { useLookRunner, useLookClock, getLook, dropLook, sweepLeftovers, SENT_LONG_SIDE } =
+  await import('../src/lib/server/screen/look.ts');
+const { PICTURE_RULE, PICTURE_NOT_READY, useProcessRunner, insertInto, pillInsert } =
+  await import('../src/lib/server/overlay.ts');
+const { openGate } = await import('../src/lib/server/gate/index.ts');
+const { memory } = await import('@uuli/memory');
+(await import('@uuli/models')).useEmbedder(byPlace);
+const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
+const { fakeCli } = await import('./fake-cli.ts');
+
+// A made-up key, in two pieces so no scanner takes it for a real one.
+const KEY = 'ghp' + '_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8';
+const LINES = [
+  {
+    text: 'Imani: are we still on for the pears on Thursday?',
+    box: { x: 40, y: 100, width: 900, height: 36 }
+  },
+  { text: `deploy key ${KEY}`, box: { x: 40, y: 160, width: 900, height: 36 } },
+  { text: 'You: let me check the van', box: { x: 40, y: 220, width: 600, height: 36 } }
+];
+
+type Req = Record<string, unknown>;
+
+/** A stand-in helper: a 1200 by 800 point window on a Retina screen, with `lines` read in it. */
+type OnScreen = { bundle: string; app: string };
+const NOTES_WINDOW: OnScreen = { bundle: 'com.example.notes', app: 'Notes' };
+
+/**
+ * `windows` is whose windows the helper finds in the look's place before any picture; `after` is
+ * what it finds as the picture is taken (`null`: it does not say).
+ */
+function helper({
+  lines = LINES,
+  finish = true,
+  why = '',
+  windows = [NOTES_WINDOW],
+  after = windows
+}: {
+  lines?: typeof LINES;
+  finish?: boolean;
+  why?: string;
+  windows?: OnScreen[] | null;
+  after?: OnScreen[] | null;
+} = {}) {
+  const asked: Req[] = [];
+  useLookRunner(async (req) => {
+    asked.push(req);
+    if (req.do === 'finish') {
+      if (!finish) return { ok: false, why: 'failed' };
+      writeFileSync(String(req.out), 'png');
+      return { ok: true, pixels: { width: SENT_LONG_SIDE, height: 1045 } };
+    }
+    if (why) return { ok: false, why };
+    if (req.do === 'windows') return { ok: true, ...(windows ? { windows } : {}) };
+    writeFileSync(String(req.out), 'png');
+    return {
+      ok: true,
+      ...(after ? { windows: after } : {}),
+      kind: req.do,
+      origin: req.do === 'region' ? { x: 300, y: 200 } : { x: 120, y: 60 },
+      size: { width: 1200, height: 800 },
+      pixels: { width: 2400, height: 1600 },
+      lines
+    };
+  });
+  return asked;
+}
+
+async function setUp({ sees = true } = {}) {
+  const mem = await memory();
+  await mem.db.exec('delete from egress');
+  await mem.setSetting('access', {
+    sources: {},
+    folders: [],
+    agent: { cli: 'claude' },
+    ...(sees ? { pillSees: true } : {})
+  });
+  const fake = fakeCli(() => ({ value: { text: 'Thursday works. I will bring the van.' } }));
+  useCliRunner(fake.runner);
+  return { mem, fake };
+}
+
+after(() => {
+  useLookRunner(null);
+  useLookClock(null);
+  useProcessRunner(null);
+});
+
+const NOTES = { pid: 412, app: 'Notes', bundle: 'com.example.notes' };
+
+test('nothing is looked at until the user says yes to looking', async () => {
+  await setUp({ sees: false });
+  const asked = helper();
+  assert.deepEqual(await pillLook(NOTES), { need: 'switch' });
+  assert.deepEqual(asked, []);
+});
+
+test('before setup the pill saves no switch and takes no look, so setup starts from nothing', async () => {
+  const mem = await memory();
+  await mem.db.query(`delete from settings where key = 'access'`);
+  const asked = helper();
+  assert.equal(await setPillSees(true), false);
+  assert.equal(await mem.getSetting('access'), null);
+  assert.deepEqual(await pillLook(NOTES), { error: SET_UP_FIRST });
+  assert.deepEqual(asked, []);
+});
+
+test('Uuli takes no picture of a password app or of System Settings', async () => {
+  await setUp();
+  const asked = helper();
+  for (const bundle of [
+    'com.1password.1password',
+    'com.apple.Passwords',
+    'com.apple.systempreferences'
+  ])
+    assert.deepEqual(await pillLook({ pid: 9, app: 'Vault', bundle }), { error: NO_PASSWORD_APPS });
+  assert.deepEqual(asked, []);
+  assert.equal(neverLooksAt('com.example.notes'), false);
+  assert.equal(neverLooksAt(undefined), false);
+});
+
+const RECT = { x: 300, y: 200, width: 640, height: 400 };
+const VAULT: OnScreen = { bundle: 'com.1password.1password', app: 'Vault' };
+const took = (asked: Req[]) => asked.some((r) => r.do === 'region' || r.do === 'window');
+
+test('a region with a password app’s window in it is not pictured, whatever app is in front', async () => {
+  await setUp();
+  for (const inside of [
+    VAULT,
+    { bundle: 'com.apple.keychainaccess', app: 'Keychain Access' },
+    { bundle: 'com.apple.systempreferences', app: 'System Settings' },
+    // An app the secrets check names, by its name alone.
+    { bundle: 'com.example.safe', app: 'Passwords' }
+  ]) {
+    const asked = helper({ windows: [NOTES_WINDOW, inside] });
+    assert.deepEqual(await pillLook(NOTES, RECT), { error: REGION_HAS_PASSWORD_APP });
+    assert.deepEqual(asked, [{ do: 'windows', rect: RECT }], 'asked whose windows, took nothing');
+  }
+});
+
+test('a password app’s window that came into the region as the picture was taken ends the look, and the picture is removed', async () => {
+  await setUp();
+  const asked = helper({ windows: [NOTES_WINDOW], after: [NOTES_WINDOW, VAULT] });
+  assert.deepEqual(await pillLook(NOTES, RECT), { error: REGION_HAS_PASSWORD_APP });
+  assert.ok(took(asked));
+  const dir = dirname(String(asked.find((r) => r.do === 'region')?.out));
+  assert.ok(dir && !existsSync(dir), 'nothing of it is left');
+});
+
+test('when the helper cannot say whose windows are there, nothing is pictured', async () => {
+  await setUp();
+  const before = helper({ windows: null });
+  assert.ok('error' in (await pillLook(NOTES, RECT)));
+  assert.ok(!took(before));
+  // It listed them before but not with the picture: the picture is not used.
+  helper({ windows: [NOTES_WINDOW], after: null });
+  assert.ok('error' in (await pillLook(NOTES, RECT)));
+});
+
+test('a window’s picture is judged by the app the helper found, not the one the page named', async () => {
+  await setUp();
+  const asked = helper({ windows: [VAULT] });
+  assert.deepEqual(await pillLook(NOTES), { error: NO_PASSWORD_APPS });
+  assert.ok(!took(asked));
+});
+
+test("a look is of the app's front window, or of the region marked, and says where it is on the screen", async () => {
+  await setUp();
+  const asked = helper();
+  const window = await pillLook(NOTES);
+  assert.ok('look' in window);
+  // First whose window it is, then the picture.
+  assert.deepEqual(asked[0], { do: 'windows', pid: 412 });
+  assert.equal(asked[1].do, 'window');
+  assert.equal(asked[1].pid, 412);
+  assert.deepEqual(window.look.origin, { x: 120, y: 60 });
+  assert.deepEqual(window.look.size, { width: 1200, height: 800 });
+  assert.deepEqual(window.look.pixels, { width: 2400, height: 1600 });
+  assert.equal(window.look.lines, 3);
+  // The page never holds the words or the file.
+  assert.deepEqual(Object.keys(window.look).sort(), [
+    'id',
+    'kind',
+    'lines',
+    'origin',
+    'pixels',
+    'size'
+  ]);
+
+  const rect = { x: 300, y: 200, width: 640, height: 400 };
+  const region = await pillLook({ app: 'Notes', bundle: 'com.example.notes' }, rect);
+  assert.ok('look' in region);
+  assert.deepEqual(asked[2], { do: 'windows', rect });
+  assert.equal(asked[3].do, 'region');
+  assert.deepEqual(asked[3].rect, rect);
+  assert.equal(region.look.kind, 'region');
+});
+
+test('macOS saying no reads as what to do about it, and a missing window as that', async () => {
+  await setUp();
+  helper({ why: 'denied' });
+  const denied = await pillLook(NOTES);
+  assert.ok('error' in denied && /Screen & System Audio Recording/.test(denied.error));
+  helper({ why: 'no-window' });
+  const none = await pillLook(NOTES);
+  assert.ok('error' in none && /could not find a window/.test(none.error));
+  // With no process to look at and no region, nothing is asked of the helper.
+  const asked = helper();
+  assert.ok('error' in (await pillLook({ app: 'Notes' })));
+  assert.deepEqual(asked, []);
+});
+
+test('the secrets check holds the made-up key, so the test below means what it says', async () => {
+  await setUp();
+  const gate = await openGate('look');
+  const { kept } = await gate.sift(LINES.map((l) => ({ text: l.text })));
+  assert.deepEqual(
+    kept.map((l) => l.text),
+    [LINES[0].text, LINES[2].text]
+  );
+});
+
+test('an ask with a look sends the picture with the held line covered, the words fenced, on its own ledger row, and keeps nothing', async () => {
+  const { mem, fake } = await setUp();
+  const asked = helper();
+  const got = await pillLook(NOTES);
+  assert.ok('look' in got);
+  const id = got.look.id;
+  const dir = getLook(id)?.dir ?? '';
+  assert.ok(existsSync(dir));
+
+  const answer = await pillAsk('draft', NOTES, undefined, [id]);
+  assert.deepEqual(answer, { text: 'Thursday works. I will bring the van.' });
+
+  // The held line's box, and only it, was covered before the picture was sealed.
+  const finish = asked.find((r) => r.do === 'finish');
+  assert.deepEqual(finish?.cover, [LINES[1].box]);
+  assert.equal(finish?.longSide, SENT_LONG_SIDE);
+
+  // Claude got one user turn as stream JSON: the picture, then the prompt.
+  const run = fake.runs[0];
+  assert.ok(run.args.includes('--input-format'));
+  const turn = JSON.parse(run.input ?? '') as {
+    message: {
+      content: { type: string; text?: string; source?: { media_type: string; data: string } }[];
+    };
+  };
+  const [picture, words] = turn.message.content;
+  assert.equal(picture.type, 'image');
+  assert.equal(picture.source?.media_type, 'image/png');
+  assert.equal(Buffer.from(picture.source?.data ?? '', 'base64').toString(), 'png');
+  const prompt = words.text ?? '';
+  assert.match(prompt, /The words Uuli read in picture 1:/);
+  // The words on the screen go only inside a fence, as every found text does.
+  assert.match(
+    prompt,
+    /<(their_words_[0-9a-f]+)>[^<]*are we still on for the pears on Thursday\?[^<]*<\/\1>/
+  );
+  assert.equal(prompt.split('pears on Thursday').length, 2, 'and nowhere outside it');
+  assert.ok(!prompt.includes(KEY), 'the key never leaves');
+  assert.ok(!JSON.stringify(run.args).includes(KEY));
+  assert.match(prompt, /reply to the conversation in the picture/);
+  const system = run.args[run.args.indexOf('--system-prompt') + 1];
+  assert.ok(system.includes(PICTURE_RULE));
+  assert.match(system, /Uuli held back one line/);
+
+  // Its own row in What left this Mac, counting what was held.
+  const [row] = await mem.egress({ limit: 1 });
+  assert.equal(row.purpose, 'look');
+  assert.deepEqual(row.withheld, [{ category: 'credentials', count: 1 }]);
+
+  // Used once, then gone, pictures and all.
+  assert.equal(getLook(id), null);
+  assert.ok(!existsSync(dir));
+});
+
+test('a picture that cannot be made ready ends the ask: nothing uncovered is sent in its place', async () => {
+  const { fake } = await setUp();
+  helper({ finish: false });
+  const got = await pillLook(NOTES);
+  assert.ok('look' in got);
+  assert.deepEqual(await pillAsk('explain', NOTES, undefined, [got.look.id]), {
+    error: PICTURE_NOT_READY
+  });
+  assert.equal(fake.runs.length, 0);
+  assert.equal(getLook(got.look.id), null);
+});
+
+test('a look taken before the switch was turned off is not sent, and one that is gone says so', async () => {
+  const { mem, fake } = await setUp();
+  helper();
+  const got = await pillLook(NOTES);
+  assert.ok('look' in got);
+  await mem.mergeSetting('access', { pillSees: false });
+  const off = await pillAsk('ask', NOTES, 'What is this?', [got.look.id]);
+  assert.ok('error' in off && /is off/.test(off.error));
+  const gone = await pillAsk('ask', NOTES, 'What is this?', ['no-such-look']);
+  assert.ok('error' in gone && /is gone/.test(gone.error));
+  assert.equal(fake.runs.length, 0);
+});
+
+test('an ask with no look is the panel’s own: no picture, and the panel’s row', async () => {
+  const { mem, fake } = await setUp();
+  const answer = await pillAsk('ask', NOTES, 'What is on tomorrow?', []);
+  assert.ok('text' in answer);
+  assert.ok(!fake.runs[0].args.includes('--input-format'));
+  assert.equal((await mem.egress({ limit: 1 }))[0].purpose, 'panel');
+  // A draft still needs something to answer: a selection or a look.
+  const draft = await pillAsk('draft', NOTES, undefined, []);
+  assert.ok('error' in draft && /Select the text/.test(draft.error));
+});
+
+test('no answer chooses a paste: the AI is asked for words only, and a field that says to put them in is not read', async () => {
+  await setUp();
+  // An AI that read "put this in for them" on the screen and tries to say so.
+  const typed = fakeCli(() => ({ value: { text: 'The fix worked, thanks.', forApp: true } }));
+  useCliRunner(typed.runner);
+  helper();
+  const got = await pillLook(NOTES);
+  assert.ok('look' in got);
+  assert.deepEqual(await pillAsk('ask', NOTES, 'Tell them the fix worked', [got.look.id]), {
+    text: 'The fix worked, thanks.'
+  });
+  const run = typed.runs[0];
+  const system = run.args[run.args.indexOf('--system-prompt') + 1];
+  const schema = JSON.parse(run.args[run.args.indexOf('--json-schema') + 1]) as {
+    properties: Record<string, unknown>;
+  };
+  assert.deepEqual(
+    Object.keys(schema.properties),
+    ['text'],
+    'the answer is words and nothing else'
+  );
+  assert.ok(!/forApp|puts the words into that app/.test(system));
+  assert.ok(system.includes(PICTURE_RULE));
+});
+
+test("the page pastes only from the Put it in button's click", () => {
+  const page = readFileSync(new URL('../src/routes/pill/+page.svelte', import.meta.url), 'utf8');
+  // `insert` is named twice: where it is written, and on the button.
+  assert.deepEqual(page.match(/\binsert\b(?=[({}])/g), ['insert', 'insert']);
+  assert.match(page, /async function insert\(/);
+  assert.match(page, /onclick=\{insert\}/);
+  assert.ok(!/\.place\b|forApp/.test(page), 'no answer field starts a paste');
+});
+
+/** Records each process a paste would start. `lsappinfo` says `front` is the app in front. */
+function processes(front = 'com.example.notes') {
+  const ran: string[][] = [];
+  useProcessRunner(async (cmd, args) => {
+    ran.push([cmd, ...args]);
+    if (cmd.endsWith('lsappinfo'))
+      return {
+        ok: true,
+        out: args[0] === 'front' ? 'ASN:0x0-0x1a01a:' : `"CFBundleIdentifier"="${front}"`,
+        err: ''
+      };
+    return { ok: true, out: '', err: '' };
+  });
+  return ran;
+}
+const pressed = (ran: string[][]) => ran.some((r) => r[0].endsWith('osascript'));
+
+test("the panel's Put it in is as it was: it asks for no text box, and pastes where there is none to find", async () => {
+  await setUp();
+  await pillAsk('ask', NOTES, 'hello', []);
+  const ran = processes();
+  const asked: Req[] = [];
+  useLookRunner(async (req) => {
+    asked.push(req);
+    return { ok: true, box: 'none' };
+  });
+  assert.equal(await insertInto('com.example.notes', 'On my way'), 'pasted');
+  assert.ok(pressed(ran));
+  assert.deepEqual(asked, [], 'the panel never asks the screen helper');
+  assert.ok(!ran.some((r) => r[0].endsWith('lsappinfo')), 'nor which app is in front');
+});
+
+test("the pill's Put it in pastes only into a text box: with none, or when macOS cannot say, no key is pressed", async () => {
+  await setUp();
+  await pillAsk('ask', NOTES, 'hello', []);
+  for (const answer of [
+    { ok: true, box: 'none' },
+    { ok: false, why: 'denied' }
+  ]) {
+    const ran = processes();
+    useLookRunner(async () => answer);
+    assert.equal(await pillInsert('com.example.notes', 'On my way'), 'not-a-text-box');
+    assert.ok(!pressed(ran), 'no key pressed');
+    assert.ok(
+      ran.some((r) => r[0].endsWith('pbcopy')),
+      'the draft is on the clipboard'
+    );
+  }
+  for (const box of ['already', 'focused']) {
+    const ran = processes();
+    useLookRunner(async (req) => (req.do === 'box' ? { ok: true, box } : { ok: false }));
+    assert.equal(await pillInsert('com.example.notes', 'On my way'), 'pasted');
+    assert.ok(pressed(ran));
+  }
+  useProcessRunner(null);
+});
+
+test("the pill's Put it in does nothing once another app is in front: no clipboard, no key", async () => {
+  await setUp();
+  await pillAsk('ask', NOTES, 'hello', []);
+  const ran = processes('com.example.mail');
+  useLookRunner(async () => ({ ok: true, box: 'already' }));
+  assert.equal(await pillInsert('com.example.notes', 'On my way'), 'moved-on');
+  assert.deepEqual(
+    ran.map((r) => r[0]),
+    ['/usr/bin/lsappinfo', '/usr/bin/lsappinfo'],
+    'only the look at which app is in front'
+  );
+  // When macOS does not say which app is in front, nothing is pasted either.
+  useProcessRunner(async () => ({ ok: false, out: '', err: '' }));
+  assert.equal(await pillInsert('com.example.notes', 'On my way'), 'moved-on');
+  useProcessRunner(null);
+});
+
+/** A clock the test moves: `to(t)` sets the time and runs every timer that has come due. */
+function fakeClock(start = 1_000_000) {
+  let t = start;
+  let timers: { at: number; run: () => void }[] = [];
+  useLookClock({
+    now: () => t,
+    after: (ms, run) => {
+      const timer = { at: t + ms, run };
+      timers.push(timer);
+      return timer;
+    },
+    cancel: (timer) => {
+      timers = timers.filter((x) => x !== timer);
+    }
+  });
+  return {
+    to(next: number) {
+      t = next;
+      const due = timers.filter((x) => x.at <= t);
+      timers = timers.filter((x) => x.at > t);
+      for (const x of due) x.run();
+    },
+    waiting: () => timers.length,
+    start
+  };
+}
+const FIVE_MINUTES = 5 * 60_000;
+
+test('a look ends five minutes after it was taken, on a timer, with nothing asking for it', async () => {
+  await setUp();
+  helper();
+  const clock = fakeClock();
+  const got = await pillLook(NOTES);
+  assert.ok('look' in got);
+  const dir = getLook(got.look.id)?.dir ?? '';
+  assert.ok(existsSync(dir));
+  assert.equal(clock.waiting(), 1, 'its timer is set as it is taken');
+
+  clock.to(clock.start + FIVE_MINUTES - 1);
+  assert.ok(existsSync(dir), 'still there a moment before');
+  clock.to(clock.start + FIVE_MINUTES);
+  assert.ok(!existsSync(dir), 'the picture is removed when the time is up');
+  // Gone for good, whatever time a reader gives.
+  assert.equal(getLook(got.look.id, clock.start), null);
+  const late = await pillAsk('explain', NOTES, undefined, [got.look.id]);
+  assert.ok('error' in late && /is gone/.test(late.error));
+  useLookClock(null);
+});
+
+test('an ask takes its look off the timer and removes it itself; a look taken back leaves no timer', async () => {
+  const { fake } = await setUp();
+  helper();
+  const clock = fakeClock();
+  const got = await pillLook(NOTES);
+  assert.ok('look' in got);
+  const dir = getLook(got.look.id)?.dir ?? '';
+  let during = true;
+  useCliRunner(
+    fakeCli(() => {
+      // The answer is slow, and the five minutes pass while the AI is still writing it.
+      assert.equal(clock.waiting(), 0, 'the ask holds the look, not the timer');
+      clock.to(clock.start + FIVE_MINUTES + 1);
+      during = existsSync(dir);
+      return { value: { text: 'It is a list of pears.' } };
+    }).runner
+  );
+  assert.deepEqual(await pillAsk('explain', NOTES, undefined, [got.look.id]), {
+    text: 'It is a list of pears.'
+  });
+  assert.equal(during, true, 'the picture was not pulled from under its own ask');
+  assert.ok(!existsSync(dir), 'and it went with the answer');
+
+  const again = await pillLook(NOTES);
+  assert.ok('look' in again);
+  assert.equal(clock.waiting(), 1);
+  dropLook(again.look.id);
+  assert.equal(clock.waiting(), 0);
+  useLookClock(null);
+  void fake;
+});
+
+test('a picture left behind by a core that stopped is removed once it is five minutes old', () => {
+  const old = mkdtempSync(join(tmpdir(), 'uuli-look-'));
+  const fresh = mkdtempSync(join(tmpdir(), 'uuli-look-'));
+  writeFileSync(join(old, 'taken.png'), 'png');
+  const now = Date.now();
+  const then = new Date(now - FIVE_MINUTES - 1000);
+  utimesSync(old, then, then);
+  sweepLeftovers(now);
+  assert.ok(!existsSync(old));
+  assert.ok(existsSync(fresh), 'one still inside its five minutes is left alone');
+  rmSync(fresh, { recursive: true, force: true });
+});
+
+test('only the look exit can seal a picture', async () => {
+  await setUp();
+  const panel = await openGate('panel');
+  assert.throws(() => panel.picture({ path: '/tmp/x.png', bytes: 1 }), /carries no picture/);
+});

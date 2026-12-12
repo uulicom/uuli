@@ -1,0 +1,83 @@
+<script lang="ts">
+  import type { AgentChoice, DetectedAgent } from '@uuli/contract';
+  import { api } from '#lib/api.ts';
+  import { platform } from '#lib/platform.svelte.ts';
+  import { toast } from '#lib/ui/toast.svelte.ts';
+  import { runSave } from '#lib/ui/undo.ts';
+  import { answersWithGone } from './words.ts';
+
+  /**
+   * "Uuli answers with": the AI behind every request Uuli makes, or None. The choices are the logins
+   * the page's one read found; the core saves only a login its own look finds.
+   */
+  let {
+    agents,
+    saved,
+    savedLogin
+  }: {
+    agents: DetectedAgent[];
+    saved: AgentChoice | undefined;
+    /** The saved AI's login as the server labels it; set whenever `saved` is. */
+    savedLogin: string | null;
+  } = $props();
+
+  const w = $derived(platform.words);
+  const NONE = 'none';
+  const keyOf = (cli: string, dir: string) => `${cli}|${dir}`;
+
+  const choices = $derived(
+    agents.flatMap((a) =>
+      a.profiles.map((p) => ({
+        key: keyOf(a.cli, p.dir),
+        label: `${a.label} · ${p.label}`,
+        agent: { cli: a.cli, profileDir: p.dir }
+      }))
+    )
+  );
+  /** What is stored, as the start screen keys it; set at a press, put back if the save fails. */
+  let stored = $derived(saved ? keyOf(saved.cli, saved.profileDir ?? '') : NONE);
+  /** The stored AI is not among the choices: nothing is selected until the user picks. */
+  const gone = $derived(stored !== NONE && !choices.some((c) => c.key === stored));
+
+  async function pick(key: string, agent: Parameters<typeof api.setAgent>[0]) {
+    if (key === stored) return;
+    const was = stored;
+    stored = key;
+    if (!(await runSave(() => api.setAgent(agent), toast))) stored = was;
+  }
+</script>
+
+<div class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+  <div class="min-w-0 flex-1 basis-56">
+    <div class="text-body font-medium">Uuli answers with</div>
+    <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
+      The AI Uuli uses for chats, the panel, Make and the rest. With None, Uuli asks no AI. What it
+      does on this {w.computer} keeps working.
+    </div>
+    {#if gone && saved && savedLogin}
+      <div class="text-content-secondary text-small mt-0.5 max-w-[34rem]" aria-live="polite">
+        {answersWithGone(w, saved.cli, savedLogin)}
+      </div>
+    {:else if !choices.length}
+      <div class="text-content-secondary text-small mt-0.5 max-w-[34rem]">
+        No AI found on this {w.computer} yet.
+      </div>
+    {/if}
+  </div>
+  <div class="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Uuli answers with">
+    {#each [...choices, { key: NONE, label: 'None', agent: null }] as c (c.key)}
+      {@const on = !gone && stored === c.key}
+      <button
+        type="button"
+        role="radio"
+        aria-checked={on}
+        onclick={() => pick(c.key, c.agent)}
+        class="text-small pressable inline-flex h-7 items-center rounded-full border px-3 font-medium {on
+          ? 'bg-surface-inset border-border-strong text-content-primary'
+          : 'border-border-subtle text-content-secondary hover:text-content-primary hover:border-border-control'}"
+      >
+        {c.label}
+      </button>
+    {/each}
+  </div>
+</div>

@@ -1,0 +1,375 @@
+{
+  "id": "arjun",
+  "name": "Arjun Mehta",
+  "weekday": 2,
+  "about": "A 33-year-old product manager at Parcelyte, a logistics startup in Bengaluru, living alone in a rented flat in Indiranagar. Back-to-back meetings, Slack all day, and a calendar that changes by the hour. Engaged to Kavya; the wedding is in Jaipur in February. His parents live in Pune, and his dad is having cataract surgery this week. Family chats on WhatsApp mix English and Hindi. Played Sunday cricket in a corporate league until August and stopped.",
+  "zone": "Asia/Kolkata",
+  "truth": [
+    "A product manager at Parcelyte, a logistics startup in Bengaluru",
+    "Kavya is his fiancee, not his sister; the wedding is in Jaipur in February, not December",
+    "The same-day returns launch slipped from Thursday to next Monday",
+    "The go/no-go review moved to Friday at 4 pm, the day of his dad's surgery in Pune",
+    "Promised to fly to Pune on Thursday night for his dad's cataract surgery on Friday",
+    "Owes Kavya his side's guest list by Friday, cut from 212 to 180",
+    "The caterer tasting moved from Saturday to Sunday",
+    "Played Sunday cricket in a corporate league until August and has stopped"
+  ],
+  "people": [
+    { "name": "Kavya Iyer", "role": "fiancee", "phone": "+919000000101", "app": "WhatsApp" },
+    {
+      "name": "Sunita Mehta",
+      "role": "mother, in Pune",
+      "phone": "+919000000102",
+      "app": "WhatsApp"
+    },
+    {
+      "name": "Rajesh Mehta",
+      "role": "father, in Pune",
+      "phone": "+919000000103",
+      "app": "WhatsApp"
+    },
+    {
+      "name": "Farhan Qureshi",
+      "role": "engineering lead at Parcelyte",
+      "phone": "+919000000104",
+      "app": "WhatsApp",
+      "email": "farhan@parcelyte.example"
+    },
+    { "name": "Prakash Shetty", "role": "landlord", "phone": "+919000000105", "app": "Messages" },
+    {
+      "name": "Ritu Kapoor",
+      "role": "wedding decorator",
+      "phone": "+919000000106",
+      "app": "WhatsApp"
+    }
+  ],
+  "threads": [
+    {
+      "with": "Kavya Iyer",
+      "lines": [
+        [-80, 21, "them", "Mumma says December is too rushed. Can we look at February?"],
+        [-80, 21, "me", "February works. Jaipur still?"],
+        [-75, 22, "them", "Booked! Jaipur, second week of February"],
+        [
+          -6,
+          20,
+          "them",
+          "Caterer tasting is Saturday 1pm at Jaipur Rasoi in Koramangala. Don't schedule anything"
+        ],
+        [-6, 20, "me", "Blocked it"],
+        [
+          -1,
+          22,
+          "them",
+          "Your side's list is at 212. Cap is 180. I need it final by Friday please"
+        ],
+        [-1, 22, "me", "I'll cut it this week. Promise"],
+        [
+          0,
+          13,
+          "them",
+          "Tasting moved to Sunday 1pm, they had a clash. Also did you call Ritu about the mandap flowers?"
+        ],
+        [0, 13, "me", "Will call her tomorrow"]
+      ]
+    },
+    {
+      "with": "Sunita Mehta",
+      "lines": [
+        [
+          -8,
+          19,
+          "them",
+          "Beta, Papa's cataract operation is fixed for Friday next week, 8am at Netra Hospital. Can you come?"
+        ],
+        [-8, 19, "me", "Yes Mumma, I'll fly Thursday night"],
+        [
+          0,
+          9,
+          "them",
+          "Bring Papa's old reports from your flat, the ones from last year. Doctor wants them"
+        ],
+        [0, 9, "me", "OK, they're in the file in my cupboard"]
+      ]
+    },
+    {
+      "with": "Rajesh Mehta",
+      "lines": [
+        [
+          -4,
+          8,
+          "them",
+          "No need to come all the way. It's a small operation. Mumma worries too much"
+        ],
+        [-4, 8, "me", "Papa I'm coming, it's done"],
+        [-1, 8, "them", "Then bring the good mango pickle from Bengaluru"]
+      ]
+    },
+    {
+      "with": "Farhan Qureshi",
+      "lines": [
+        [
+          -2,
+          21,
+          "them",
+          "Bad news. Payment gateway refunds are failing in staging for COD orders. We can't ship returns Thursday"
+        ],
+        [-2, 21, "me", "How long?"],
+        [-2, 21, "them", "Realistically next Monday. I'll know by Wednesday evening"],
+        [
+          0,
+          11,
+          "them",
+          "Neha wants a written update for the leads before she decides. Can you send it?"
+        ],
+        [0, 11, "me", "Yes, I'll draft it tonight"]
+      ]
+    },
+    {
+      "with": "Prakash Shetty",
+      "lines": [
+        [
+          -9,
+          10,
+          "them",
+          "Dear Arjun, agreement renews in January. Revised rent will be 8% more, Rs 41,000. Kindly confirm."
+        ],
+        [-9, 10, "me", "Uncle, can we discuss? I'll call you this week"],
+        [-1, 18, "them", "Waiting for your call. Other tenants are interested."]
+      ]
+    },
+    {
+      "with": "Ritu Kapoor",
+      "lines": [
+        [
+          -12,
+          15,
+          "them",
+          "Sir, mandap flower options sent on mail. Marigold and rose or all white?"
+        ],
+        [-12, 15, "me", "Will check with Kavya and call you"],
+        [-2, 15, "them", "Sir, need confirmation by Wednesday for the advance booking rate"]
+      ]
+    }
+  ],
+  "alerts": [
+    [
+      -1,
+      10,
+      "Slack",
+      "#launch-returns",
+      "Farhan",
+      "Refunds for COD orders failing in staging. Investigating, launch at risk"
+    ],
+    [
+      0,
+      10,
+      "Slack",
+      "#launch-returns",
+      "Neha",
+      "Moving the go/no-go to Friday 4pm. Arjun, written update and deck by Wednesday 10am please"
+    ],
+    [0, 16, "Slack", "DM", "Neha", "Also can you present at Monday's all-hands if we launch?"],
+    [-3, 17, "Slack", "#product", "Meera", "Q1 roadmap draft is in the drive, comments by Friday"]
+  ],
+  "strangers": [
+    [
+      0,
+      12,
+      "Messages",
+      "Dear Customer, your Kaveri Bank KYC is pending. Your account will be blocked today. Update now: kaveribank-kyc.example/update"
+    ],
+    [
+      -2,
+      19,
+      "Messages",
+      "Part time job! Earn Rs 5000 daily by liking videos from home. Message HR Priyanka on WhatsApp to start"
+    ]
+  ],
+  "calendar": [
+    { "title": "Standup", "weekdays": [1, 2, 3, 4, 5], "hour": 10, "minutes": 15, "people": 6 },
+    { "title": "Weekly product review", "weekdays": [1], "hour": 11, "minutes": 60, "people": 8 },
+    { "title": "1:1 Neha", "weekdays": [3], "hour": 17, "minutes": 30, "people": 2 },
+    { "title": "Go/no-go: same-day returns", "days": [2], "hour": 15, "minutes": 60, "people": 7 },
+    { "title": "Flight BLR to PNQ", "days": [2], "hour": 21, "minutes": 105 },
+    { "title": "Papa's cataract surgery, Netra Hospital", "days": [3], "hour": 8, "minutes": 120 },
+    { "title": "Caterer tasting, Jaipur Rasoi", "days": [4], "hour": 13, "minutes": 120 },
+    {
+      "title": "Corporate cricket league",
+      "days": [-130, -123, -116, -109, -102],
+      "hour": 7,
+      "minutes": 240
+    }
+  ],
+  "browsing": [
+    ["Parcelyte: same-day returns PRD", "https://docs.parcelyte.example/returns-prd", 16, -20, 0],
+    ["Jira: RET board", "https://jira.parcelyte.example/ret", 20, -14, 0],
+    [
+      "Payment gateway: refunds on cash on delivery orders",
+      "https://payments.example/docs/cod-refunds",
+      3,
+      -2,
+      0
+    ],
+    ["How to write a launch delay update", "https://pmguide.example/delay-update", 2, -1, 0],
+    ["Flights Bengaluru to Pune", "https://flights.example/blr-pnq", 5, -6, 0],
+    [
+      "Cataract surgery: recovery for older adults",
+      "https://health.example/cataract-recovery",
+      4,
+      -6,
+      -1
+    ],
+    [
+      "Jaipur wedding venues: February availability",
+      "https://weddings.example/jaipur-feb",
+      8,
+      -90,
+      -70
+    ],
+    [
+      "Mandap decoration ideas: marigold and rose",
+      "https://weddings.example/mandap-flowers",
+      4,
+      -14,
+      -2
+    ],
+    ["Wedding guest list: how to cut it down", "https://weddings.example/cut-guest-list", 3, -2, 0],
+    [
+      "Rent increase in Bengaluru: what is normal",
+      "https://housing.example/rent-increase",
+      2,
+      -9,
+      -8
+    ],
+    ["Indiranagar 1BHK rentals", "https://housing.example/indiranagar-1bhk", 3, -8, -1],
+    [
+      "Corporate cricket league: Sunday fixtures",
+      "https://cricket.example/corp-league",
+      10,
+      -160,
+      -100
+    ],
+    ["Cricket bat knocking in: a guide", "https://cricket.example/knocking-in", 3, -170, -140]
+  ],
+  "searches": [
+    "cod refund failure payment gateway",
+    "launch delay stakeholder email example",
+    "blr to pune flight thursday night",
+    "cataract surgery how many days rest",
+    "mandap flowers marigold cost",
+    "8 percent rent increase bangalore normal",
+    ["wedding jaipur february venues", -85],
+    ["corporate cricket league bangalore sunday", -150]
+  ],
+  "documents": [
+    [
+      "Documents/Work",
+      "Same-day returns PRD v3.txt",
+      "Same-day returns, PRD v3. Goal: a customer books a return and a rider collects it the same day. Launch: Thursday, all metros. Risks: refunds on cash on delivery orders, rider capacity after 6 pm. Owner: Arjun Mehta.",
+      -15
+    ],
+    [
+      "Documents/Wedding",
+      "Guest list my side.txt",
+      "My side: 212. Family Pune 96, Delhi cousins 41, college friends 34, work 28, Papa's office 13. Cap 180. Maybe drop work to 10 and Papa's office.",
+      -1
+    ],
+    [
+      "Documents/Work",
+      "Launch update draft.txt",
+      "Update for leads: same-day returns. Status: at risk. Refunds on COD orders fail in staging. Fix in progress. New date: (fill in after Farhan confirms).",
+      0
+    ],
+    {
+      "folder": "Downloads",
+      "name": "Rental agreement renewal.pdf",
+      "text": "# Leave and Licence Agreement: Renewal\nThis renewal is made at Bengaluru between Mr Prakash Shetty (the Licensor) and Mr Arjun Mehta (the Licensee) for Flat 302, Lakshmi Residency, 7th Cross, Indiranagar, Bengaluru 560038.\n# 1. Term\nThe licence is renewed for eleven (11) months from 1 January to 30 November.\n# 2. Licence fee\nThe monthly licence fee is Rs 41,000 (Rupees forty-one thousand only), an increase of 8% on the present fee of Rs 38,000, payable on or before the 5th of each month by bank transfer.\n# 3. Security deposit\nThe interest-free security deposit of Rs 1,50,000 already paid stays with the Licensor and is refunded within 15 days of the Licensee handing back the flat, less any unpaid dues or damage beyond normal wear.\n# 4. Lock-in period\nNeither party may end this agreement in the first three (3) months of the renewed term, except for a breach of its terms.\n# 5. Notice period\nAfter the lock-in period, either party may end this agreement by giving two (2) months' notice in writing. The Licensee may pay two months' licence fee instead of notice.\n# 6. Maintenance and utilities\nSociety maintenance of Rs 3,200 a month is paid by the Licensor. Electricity, water and internet are paid by the Licensee as billed.\n# 7. Use\nThe flat is for residence of the Licensee and his immediate family only. No subletting.\n---\n# 8. Repairs\nMinor repairs under Rs 2,000 are the Licensee's. Structural repairs, plumbing within the walls and the water heater are the Licensor's.\n# 9. Painting\nThe Licensee will pay for repainting at the end of the licence only if the flat is left in worse state than normal wear.\n# Signatures\nLicensor: Prakash Shetty | Licensee: Arjun Mehta\nWitness 1: ______________ | Witness 2: ______________\nPlease sign both copies and return one by 20 December.",
+      "day": -9
+    },
+    {
+      "folder": "Documents/Wedding",
+      "name": "Wedding budget.xlsx",
+      "text": "Item | Vendor | Estimate (Rs) | Paid (Rs) | Balance (Rs) | Who pays | Note\nVenue, two days, Jaipur | Booked by the Iyer family | 1200000 | 400000 | 800000 | Both families | Balance due 15 January\nCatering, 360 guests | Jaipur Rasoi | 1080000 | 150000 | 930000 | Both families | 3000 a plate. Tasting moved to Sunday 1pm\nMandap flowers and decor | Ritu Kapoor | 240000 | 0 | 240000 | Arjun | Confirm by Wednesday for the advance rate\nInvitations | Printer (Kavya has the proofs) | 45000 | 20000 | 25000 | Kavya | Marigold border, second proof\nPhotography | To decide | 180000 | 0 | 180000 | Arjun | Two quotes in\nTravel for Pune family | Train and two buses | 95000 | 0 | 95000 | Arjun | Book after list is final\nGuest cap per side | 180 | - | - | - | - | My side now 212, cut by Friday\nTotal | - | 2840000 | 570000 | 2270000 | - | -",
+      "day": -2
+    },
+    {
+      "folder": "Downloads",
+      "name": "Papa eye reports 2025.pdf",
+      "text": "# Netra Hospital, Pune\nDepartment of Ophthalmology. Out-patient report.\nPatient | Mr Rajesh Mehta\nAge | 67\nHospital number | NH-PN-118204\nSeen by | Dr S. Kulkarni\n# Visual acuity (with glasses)\nEye | Distance | Near\nRight | 6/12 | N8\nLeft | 6/9 | N6\n# Eye pressure\nRight 16 mmHg, left 15 mmHg. Normal.\n# Findings\nEarly nuclear cataract in both eyes, right more than left. Retina and optic nerve healthy. No signs of diabetic eye disease.\n# Advice\n- No surgery needed now. Review in 12 months, or sooner if glare or reading gets worse.\n- New glasses prescription given.\n- Bring this report and the glasses prescription to the next visit.\nNext review: in one year. Book at the out-patient desk.",
+      "day": -390,
+      "scan": true
+    },
+    {
+      "folder": "Downloads",
+      "name": "Mandap flower quote.jpg",
+      "text": "# Ritu Kapoor Decor\nQuote: mandap flowers, Mehta and Iyer wedding, Jaipur, February\nOption | Flowers | Price (Rs)\nA | Marigold and red rose, with mango leaf strings | 1,85,000\nB | All white: tuberose, white rose and jasmine | 2,40,000\nBoth include the four pillars, the canopy, the entrance arch and setting up the evening before.\nAdvance booking rate: 30% advance by Wednesday holds this price. After that prices go up 10% for February dates.\nChanges to colours are free until two weeks before.\nRitu, ritu@kapoordecor.example",
+      "day": -12
+    }
+  ],
+  "repos": [],
+  "aiSessions": [
+    {
+      "cli": "claude",
+      "entrypoint": "claude-desktop",
+      "project": "Documents/Work",
+      "day": -1,
+      "turns": [
+        [
+          "user",
+          "turn these notes into a 5 line update for leadership: returns launch slipping because COD refunds fail in staging, fix likely by monday"
+        ],
+        [
+          "assistant",
+          "Here is a draft: status, cause, what we are doing, the new date and what we need from leadership, one line each."
+        ]
+      ]
+    }
+  ],
+  "appTime": {
+    "days": 24,
+    "pattern": [
+      ["08:00", 15, "WhatsApp"],
+      ["09:30", 120, "Slack"],
+      ["11:30", 60, "Google Chrome"],
+      ["13:30", 90, "Slack"],
+      ["15:00", 60, "Microsoft PowerPoint"],
+      ["22:00", 30, "WhatsApp"]
+    ]
+  },
+  "mail": [
+    {
+      "day": -6,
+      "hour": 13,
+      "from": "Kitchenwise",
+      "address": "orders@kitchenwise.example",
+      "subject": "Your Kitchenwise order KW-66218",
+      "html": "<html><body><h1>Order delivered</h1><table><tr><td>Pressure cooker, 5 L</td><td>₹2,499</td></tr><tr><td>Delivery</td><td>₹0</td></tr><tr><td><b>Total</b></td><td><b>₹2,499</b></td></tr></table></body></html>",
+      "attachments": ["KW-66218-invoice.pdf"]
+    },
+    {
+      "day": -3,
+      "hour": 21,
+      "from": "Kavya Iyer",
+      "subject": "Invite proofs",
+      "text": "The printer sent the proofs. I like the second one with the marigold border. Have a look when you're home."
+    },
+    {
+      "day": -3,
+      "hour": 23,
+      "from": "me",
+      "to": "Kavya Iyer",
+      "subject": "Re: Invite proofs",
+      "text": "Second one for sure. Marigolds win."
+    },
+    {
+      "day": -1,
+      "hour": 7,
+      "from": "Product Notes",
+      "address": "hello@productnotes.example",
+      "subject": "Roadmaps that survive contact with sales",
+      "text": "Why roadmaps slip, writing one-page bets, and a template for quarterly reviews.",
+      "list": true
+    }
+  ]
+}

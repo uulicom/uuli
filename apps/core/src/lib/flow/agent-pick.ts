@@ -1,0 +1,41 @@
+import type { AccessChoice, AgentChoice, DetectedAgent } from '@uuli/contract';
+
+/** The start screen's key for No AI: Uuli writes the reveal itself and nothing leaves. */
+export const NO_AI = 'none';
+
+/** The start screen's key for one login, "cli|profileDir"; the CLI's own folder is "". */
+export const loginKey = (cli: string, dir: string | undefined) => `${cli}|${dir ?? ''}`;
+
+/** A repeat run keeps the model saved for the selected login. */
+export function pickedAgent(key: string, saved?: AgentChoice): AgentChoice | undefined {
+  if (key === NO_AI) return undefined;
+  if (saved && key === loginKey(saved.cli, saved.profileDir)) return saved;
+  const at = key.indexOf('|');
+  const cli = key.slice(0, at);
+  const dir = key.slice(at + 1);
+  return { cli: cli as AgentChoice['cli'], profileDir: dir || undefined };
+}
+
+/** The AIs the start screen offers: an app found on this computer with a login to pick. */
+export const offeredAgents = <T extends DetectedAgent>(agents: T[]) =>
+  agents.filter((a) => a.path && a.profiles.length);
+
+/**
+ * The AI the start screen opens with: what they just picked, else what Settings holds, None
+ * included. Only a first run starts on the first AI found, so Run again never hands the summary
+ * to an AI they turned off. A gone login keeps its key, so nothing shows as picked.
+ */
+export function preselectAgent({
+  saved,
+  resume,
+  agents
+}: {
+  saved: AccessChoice | null;
+  resume: AccessChoice | null;
+  agents: DetectedAgent[];
+}): string {
+  const made = resume ?? saved;
+  if (made) return made.agent ? loginKey(made.agent.cli, made.agent.profileDir) : NO_AI;
+  const first = offeredAgents(agents)[0];
+  return first ? loginKey(first.cli, first.profiles[0].dir) : NO_AI;
+}

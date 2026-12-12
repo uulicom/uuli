@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-stage-done"
+description = "Enables the stage_done command without any pre-configured scope."
+commands.allow = ["stage_done"]
+
+[[permission]]
+identifier = "deny-stage-done"
+description = "Denies the stage_done command without any pre-configured scope."
+commands.deny = ["stage_done"]

@@ -1,0 +1,1845 @@
+{
+  "id": "priya",
+  "name": "Priya Raman",
+  "weekday": 4,
+  "about": "Runs a three-person brand design studio in Portland and a weekend sourdough stall. Married to Sam, one son, Leo (9). Plays in a Thursday futsal league. Learning Portuguese for her cousin's wedding in Lisbon.",
+  "zone": "America/Los_Angeles",
+  "truth": [
+    "Runs a small brand design studio; client work is the core of her week",
+    "Bakes sourdough and sells it at a weekend market stall",
+    "Has a partner (Sam) and a young son (Leo); school and recital logistics fill evenings",
+    "Plays futsal on Thursdays",
+    "Is learning Portuguese ahead of a family wedding in Lisbon in May",
+    "Works mostly in Figma, Slack and Notion; codes a little (the studio's site)",
+    "Owes the Halden Outdoor client a revised timeline by Monday",
+    "A customer reported the online order page failing on Safari"
+  ],
+  "people": [
+    {
+      "name": "Sam Raman",
+      "role": "partner",
+      "phone": "+15035550101",
+      "app": "Messages"
+    },
+    {
+      "name": "Marco Diaz",
+      "role": "colleague",
+      "phone": "+15035550142",
+      "app": "Messages",
+      "email": "marco@studio.example"
+    },
+    {
+      "name": "Nora Kim",
+      "role": "friend",
+      "phone": "+15035550177",
+      "app": "Messages"
+    },
+    {
+      "name": "Dana Iyer",
+      "role": "cousin",
+      "phone": "+351915550123",
+      "app": "WhatsApp"
+    },
+    {
+      "name": "Ade Okoye",
+      "role": "market friend",
+      "phone": "+15035550199",
+      "app": "WhatsApp"
+    }
+  ],
+  "threads": [
+    {
+      "with": "Sam Raman",
+      "lines": [
+        [-20, 12, "me", "can u grab coffee beans if ur passing the market? x"],
+        [-20, 12, "them", "Sure"],
+        [-15, 19, "me", "home in 10, putting the oven on 🙌"],
+        [-11, 8, "me", "forgot my keys again 😅 are u in?"],
+        [-11, 8, "them", "Leaving the door on the latch"],
+        [-11, 8, "me", "ur the best x"],
+        [-6, 17, "me", "starter's looking good!! bake tomorrow"],
+        [-6, 17, "them", "Nice"],
+        [-3, 18, "them", "Can you grab milk on the way home?"],
+        [-3, 18, "me", "yep leaving at 6!"],
+        [-1, 9, "them", "Don't forget Leo's recital is Friday at 6, we need to be there by 5:30"],
+        [-1, 9, "me", "got it, i'll leave the studio at 5 x"],
+        [0, 8, "them", "Can you call the dentist to move my Tuesday appointment?"]
+      ]
+    },
+    {
+      "with": "Marco Diaz",
+      "lines": [
+        [-18, 9, "me", "morning!! moodboard v2 is in the drive, have a look when u can"],
+        [-18, 9, "them", "Looks great"],
+        [-12, 16, "me", "yep on it, will send the deck by 5"],
+        [-8, 11, "me", "quick one: can we push the halden sync to 3? running behind 😅"],
+        [-8, 11, "them", "No problem"],
+        [-5, 14, "me", "love the new type, ship it!!"],
+        [
+          0,
+          10,
+          "them",
+          "Halden loved round one. Can you send the pricing slide before the 2pm call tomorrow?"
+        ],
+        [0, 10, "me", "on it, i'll add it tonight"],
+        [0, 15, "them", "Great call. Halden want the revised timeline by Monday"],
+        [0, 16, "them", "Ostra moved the client meeting to Friday at 5:30pm, I booked you in"]
+      ]
+    },
+    {
+      "with": "Nora Kim",
+      "lines": [
+        [-30, 20, "me", "omg yes!! been ages"],
+        [-16, 21, "me", "haha that's so good, send me the recipe"],
+        [-16, 21, "them", "Will do"],
+        [-9, 13, "me", "so sorry, crazy week, rain check? x"],
+        [-4, 12, "them", "Lunch Thursday? Same place?"],
+        [-4, 12, "me", "yes!! 12:30 at rosa's 🙌"],
+        [0, 11, "them", "Still on for tomorrow? I might be 10 min late"]
+      ]
+    },
+    {
+      "with": "Dana Iyer",
+      "lines": [
+        [-40, 20, "them", "Save the date! The wedding is May 16 in Lisbon"],
+        [-40, 20, "me", "wouldn't miss it!!"],
+        [-33, 21, "me", "just booked flights!! so excited 🙌"],
+        [
+          -26,
+          20,
+          "me",
+          "signed up for portuguese lessons on tuesday nights!! want to say more than obrigada at the wedding 😅"
+        ],
+        [-26, 20, "them", "Ha amazing. My mum will test your portuguese at the reception"],
+        [-25, 20, "me", "what colour are the bridesmaids wearing? want to match the print"],
+        [-25, 20, "them", "Sage green"],
+        [-2, 21, "them", "Venue moved to Sintra, same date. Hotel block closes March 1"]
+      ]
+    },
+    {
+      "with": "Ade Okoye",
+      "lines": [
+        [-15, 18, "me", "sold out by 11!! thanks for the hand with the tent"],
+        [-8, 19, "me", "yep i'll be there at 7, bringing the focaccia too"],
+        [-1, 23, "them", "Saturday market moved to the east car park this week, setup from 7"],
+        [-1, 23, "me", "thanks!! i'll bring 30 loaves"]
+      ]
+    }
+  ],
+  "alerts": [
+    [
+      0,
+      10,
+      "Slack",
+      "#support",
+      "June",
+      "Two customers say the order page won't load on Safari since this morning"
+    ],
+    [
+      0,
+      14,
+      "Slack",
+      "#studio-ops",
+      "Marco",
+      "Can you review the Halden moodboard before you log off?"
+    ]
+  ],
+  "strangers": [
+    [
+      0,
+      16,
+      "Messages",
+      "Your parcel could not be delivered. Confirm your address within 24h: parcel-redeliver-help.top/p"
+    ]
+  ],
+  "calendar": [
+    {
+      "title": "Studio standup",
+      "weekdays": [1, 2, 3, 4, 5],
+      "hour": 9,
+      "minutes": 15,
+      "people": 3
+    },
+    {
+      "title": "Futsal league",
+      "weekdays": [4],
+      "hour": 19,
+      "minutes": 90
+    },
+    {
+      "title": "Portuguese lesson",
+      "days": [-23, -16, -9, -2, 5, 12, 19, 26],
+      "hour": 20,
+      "minutes": 45
+    },
+    {
+      "title": "Halden Outdoor pitch",
+      "days": [1],
+      "hour": 14,
+      "minutes": 60,
+      "people": 4,
+      "call": true
+    },
+    {
+      "title": "Leo's recital",
+      "days": [1],
+      "hour": 18,
+      "minutes": 60
+    },
+    {
+      "title": "Dentist",
+      "days": [26],
+      "hour": 9,
+      "minutes": 30
+    },
+    {
+      "title": "Saturday market",
+      "weekdays": [6],
+      "hour": 7,
+      "minutes": 300
+    }
+  ],
+  "browsing": [
+    ["Figma", "https://www.figma.com/files/team", 40],
+    ["Halden Outdoor brand guidelines", "https://drive.google.com/file/d/halden", 12],
+    ["Sourdough hydration calculator", "https://breadcalc.app/", 9],
+    ["The Perfect Loaf: high hydration", "https://www.theperfectloaf.com/high-hydration/", 6],
+    ["Duolingo Portuguese", "https://www.duolingo.com/learn", 22, -26, 0],
+    [
+      "European Portuguese for beginners: greetings and numbers",
+      "https://falar.example/beginners",
+      5,
+      -24,
+      -10
+    ],
+    [
+      "Portuguese verbs: the past tense of ser and ir",
+      "https://falar.example/past-tense",
+      3,
+      -6,
+      -2
+    ],
+    ["Sintra wedding venues", "https://www.visitsintra.travel/", 4],
+    ["Safari order page bug fetch keepalive", "https://webkit.org/blog/", 3],
+    ["Portland futsal league table", "https://pdxfutsal.org/standings", 5],
+    ["Notion: Studio wiki", "https://www.notion.so/studio", 30],
+    ["Wheel throwing basics: centering clay", "https://claycraft.example/centering", 6, -150, -112],
+    ["Rose City Clay: open studio hours", "https://rosecityclay.example/hours", 8, -148, -110],
+    [
+      "Rose City Clay: beginner wheel throwing class",
+      "https://rosecityclay.example/classes",
+      5,
+      -146,
+      -116
+    ],
+    [
+      "Trimming a clay bowl on the pottery wheel",
+      "https://claycraft.example/trimming",
+      4,
+      -140,
+      -115
+    ],
+    ["Pulling up the walls of a clay cylinder", "https://claycraft.example/pulling", 4, -138, -113],
+    ["Cone 6 celadon glaze for stoneware clay", "https://glazebook.example/celadon", 3, -132, -114],
+    [
+      "Bisque firing clay pots: a beginner kiln schedule",
+      "https://claycraft.example/bisque",
+      3,
+      -126,
+      -111
+    ],
+    ["PDX Futsal fixtures: Thursday division", "https://pdxfutsal.org/fixtures", 4],
+    ["PDX Futsal league rules", "https://pdxfutsal.org/rules", 2],
+    ["Kerns Community Center: futsal court booking", "https://kernscenter.example/futsal-court", 3],
+    [
+      "Bouldering for beginners: grades explained",
+      "https://boulderguide.example/grades",
+      6,
+      -230,
+      -195
+    ],
+    ["The Circuit Bouldering Gym: day passes", "https://circuitgym.example/passes", 5, -228, -190],
+    [
+      "The Circuit Bouldering Gym: Tuesday night sessions",
+      "https://circuitgym.example/tuesday",
+      4,
+      -12,
+      -1
+    ],
+    [
+      "Bouldering warm-ups that save your fingers",
+      "https://boulderguide.example/warmups",
+      3,
+      -10,
+      -2
+    ],
+    [
+      "Bouldering grades: V0 to V4 for first timers",
+      "https://boulderguide.example/v-scale",
+      4,
+      -226,
+      -196
+    ],
+    ["Chalk bags and brushes for bouldering", "https://boulderguide.example/chalk", 3, -222, -194],
+    [
+      "Bouldering again after a break: easing back in",
+      "https://boulderguide.example/back",
+      3,
+      -11,
+      -2
+    ],
+    [
+      "Josef Albers: Interaction of Color, chapter notes",
+      "https://colourreading.example/albers",
+      4,
+      -12,
+      -2,
+      1800
+    ],
+    [
+      "Interaction of Color: the Albers colour studies, explained",
+      "https://colourreading.example/albers-studies",
+      3,
+      -10,
+      -3
+    ]
+  ],
+  "searches": [
+    "sourdough levain schedule warm kitchen",
+    "portuguese past tense practice",
+    "safari fetch keepalive order form fails",
+    "lisbon to sintra train",
+    "brand guidelines outdoor gear examples",
+    "kids piano recital what to wear",
+    ["pottery wheel centering tips", -146],
+    ["cone 6 celadon glaze", -130],
+    ["used pottery wheel portland", -113],
+    ["portuguese lessons portland", -27],
+    ["european portuguese vs brazilian portuguese", -25],
+    ["portuguese greetings and numbers", -20],
+    ["portuguese wedding toast phrases", -12],
+    ["bouldering gym portland", -225],
+    ["bouldering shoes sizing", -8],
+    ["bouldering technique for beginners", -220],
+    ["indoor bouldering portland day pass", -205],
+    ["bouldering tuesday night portland", -6],
+    ["josef albers interaction of color", -9],
+    ["josef albers colour theory book", -7],
+    ["albers colour exercises", -4]
+  ],
+  "documents": [
+    [
+      "Documents/Studio",
+      "Halden Outdoor proposal.md",
+      "Proposal for Halden Outdoor: brand refresh, packaging system, and a spring campaign. Timeline: discovery two weeks, design four weeks, rollout in March. Pricing by phase."
+    ],
+    [
+      "Documents/Studio",
+      "Studio journal October.md",
+      "# Studio journal, October\n\nOn Tuesday a customer walked into the bakery stall with a Halden jacket on, and I nearly told her we were redesigning the label. I didn't. But it reminded me why I like this work: the things we make end up on real people, in the rain, at a market.\n\nHere's what I want the studio to get better at: fewer slides, more sketches on the table. Clients don't buy decks. They buy the moment they see their brand and recognise it.\n\nThree things for November: finish Halden, fix the order page for good, and take a proper weekend off. Who's holding me to that?",
+      -40
+    ],
+    [
+      "Documents/Studio",
+      "Instagram captions.md",
+      "Behind the scenes at the studio this week: paper, tape, and a lot of coffee. The Halden boards are coming together and we can't wait to show you.\n\nNew in the shop: our market tote, printed in Portland on recycled canvas. Big enough for two loaves and a laptop. Which one are you carrying?\n\nA small studio means every project gets the whole team. This month that meant three of us, one wall of sketches and a very patient client. Thank you, Halden."
+    ],
+    [
+      "Documents/Studio",
+      "Client update template.md",
+      "Hi team,\n\nQuick update on where we are: discovery is done, the moodboard is signed off, and we're into the first round of identity work.\n\nWhat we need from you this week: the product photos and a yes on the colour direction.\n\nAs always, shout if anything's unclear. Thanks!\n\nPriya"
+    ],
+    [
+      "Documents/Bakery",
+      "Market price list.txt",
+      "Country loaf 9. Seeded rye 10. Olive and rosemary 11. Focaccia slab 8. Starter kit 15."
+    ],
+    [
+      "Documents/Family",
+      "Lisbon trip notes.md",
+      "Flights PDX to LIS. Hotel block near Sintra, closes March 1. Gift: framed print. Learn basic Portuguese: greetings, numbers, directions."
+    ],
+    [
+      "Documents/Family",
+      "Portuguese lesson notes.md",
+      "Portuguese lesson notes. Lesson 1: greetings. Bom dia, boa tarde, obrigada. Lesson 2: numbers one to twenty. Lesson 3: asking the way, à esquerda, à direita. Before Tuesday: the past tense of ser and ir.",
+      -8
+    ],
+    ["Downloads", "Halden pitch v4.key", "binary"],
+    ["Downloads", "Figma-126.3.dmg", "binary"],
+    {
+      "folder": "Documents/Bakery",
+      "name": "Market vendor agreement 2026.pdf",
+      "text": "# Alder Street Saturday Market\nVendor agreement, 2026 season\nVendor | Priya Raman\nBusiness name | Second Rise Bread\nCategory | Baked goods (bread, naturally leavened)\nStall | 14, standard 10 ft by 10 ft\nSeason | April through December, every Saturday\nFee | $45 a market, or $520 for the full season paid by April 1\n# Vendor rules\n- Load in from 7:00 to 8:30am. Vehicles off the lot by 8:45am. Market hours 9am to 1pm.\n- No packing up before 1pm unless sold out. Tell the market office if you leave early.\n- Every stall needs a tent with four weights of at least 25 lb each.\n- A current county food handler card must be shown at the stall.\n- Labels list every ingredient and allergen, with the business name and a contact.\n- Liability insurance of at least $1,000,000, with the market named as additional insured.\n# Absences\nTell the market office by Wednesday noon if you will miss a Saturday. Two missed markets without notice in one season may lose you your stall for the next season.\n# Location changes\nThe market may move stalls within the site for events or works. Notice goes out by text and email by Friday.\nSigned for the market: R. Okafor, market manager\nSigned by the vendor: Priya Raman\noffice@alderstreetmarket.example",
+      "day": -260,
+      "scan": true
+    },
+    {
+      "folder": "Documents/Bakery",
+      "name": "Levain schedule.jpg",
+      "text": "# Levain schedule (Friday into Saturday)\n- Fri 9pm: feed 1:5:5. 40 g starter, 200 g flour, 200 g water. Leave on the counter.\n- Sat 3am: levain should have doubled and smell sweet.\n- 3:15am: mix. 78% water, 2% salt, 20% levain. Rest 45 min.\n- 4am to 6am: four sets of folds, 30 min apart.\n- Shape by 6:30, bench rest 20 min.\n- Oven at 500, lids on 20 min, lids off at 450 for 22 min.\nRye: same times, but 85% water and no folds.\nFlour: one 25 lb bag makes about 22 loaves.",
+      "day": -12
+    },
+    {
+      "folder": "Documents/Studio",
+      "name": "Studio schedule winter.xlsx",
+      "text": "Project | Client | Phase | Next date | Lead | Status\nWordmark and tins | Harbor Teas | Round 2 of the wordmark | Tagline copy due from client Friday | MD | Waiting on client\nMenu system | Ostra | Print run | Proofs to printer next Wednesday | PR | On track\nLabel refresh, three ciders | Quarry Lane Cider | Final artwork | Files to the label printer in January | PR | On track\nShop signage | Birchwood Books | Install | Fitter booked for the second week of January | MD | On track\nPhotography direction | Ostra | Shot list | Shoot early February | PR | Not started\nStudio site | Our own | Fixes | Rolling | PR | Ongoing\nHolidays: studio closed from 24 December, back 4 January.",
+      "day": -2
+    }
+  ],
+  "repos": [
+    {
+      "path": "Code/studio-site",
+      "commits": [
+        [-40, "Make the order button bigger on phones"],
+        [-33, "Add the market tote to the shop"],
+        [-27, "Show pickup times on the order page"],
+        [-20, "Add the case study page for Halden"],
+        [-14, "Fix the footer link to the studio journal"],
+        [-9, "Order form posts with keepalive off on Safari"],
+        [
+          -7,
+          "Redo the market sign sizes for the stall",
+          {
+            "files": {
+              "wayfinding/signs.css": 48,
+              "wayfinding/sizes.md": 6
+            }
+          }
+        ],
+        [
+          -6,
+          "Try a halftone texture on the Halden hero",
+          {
+            "author": "Marco Diaz <marco@studio.example>"
+          }
+        ],
+        [
+          -5,
+          "Rewrite the stall map labels so they read from a distance",
+          {
+            "files": {
+              "wayfinding/map.html": 31
+            }
+          }
+        ],
+        [
+          -4,
+          "Add halftone dots to the case study images",
+          {
+            "author": "Marco Diaz <marco@studio.example>"
+          }
+        ],
+        [
+          -3,
+          "Rewrite the sign templates in plain CSS",
+          {
+            "files": {
+              "wayfinding/templates.html": 54,
+              "wayfinding/signs.css": 12
+            }
+          }
+        ],
+        [
+          -2,
+          "Tidy the print layout for the price signs",
+          {
+            "files": {
+              "wayfinding/print.css": 19
+            }
+          }
+        ],
+        [-1, "Fix the order page on Safari: no keepalive on the form post"]
+      ]
+    }
+  ],
+  "voice": {
+    "about": "Texts mostly in lowercase: short, warm and quick, 'yep' and 'on it', exclamation marks (often two), the odd 🙌 or 😅, and 'x' to family. Writes the studio's posts and proposals in sentence case: short clear paragraphs, opens with a concrete moment, uses a colon to set up a point or a short list, and ends with a question to the reader or a plain thank you. Commit messages are plain and say what changed for the customer.",
+    "heldOut": [
+      {
+        "register": "texting",
+        "text": "omg yes!! see u there 🙌"
+      },
+      {
+        "register": "texting",
+        "text": "running 10 late, start without me x"
+      },
+      {
+        "register": "texting",
+        "text": "yep on it, will send tonight"
+      },
+      {
+        "register": "long-form",
+        "text": "Last week we wrapped the Halden rebrand. Here's what stuck with me: the best ideas came from their warehouse team, not the boardroom. We listened, we sketched, we listened again. Thank you, Halden, for trusting a tiny studio with a big brief."
+      },
+      {
+        "register": "long-form",
+        "text": "Three things I've learned running a small studio: say no early, send the timeline before the pricing, and always visit the client's shop floor. What would you add?"
+      }
+    ],
+    "requests": [
+      "Write a quick text to Sam saying I'm stuck at the studio and will be home by 7",
+      "Write a short Instagram post for the studio about finishing the Halden Outdoor rebrand",
+      "Draft a reply to Ade saying I can't make the market this Saturday"
+    ]
+  },
+  "appTime": {
+    "days": 26,
+    "pattern": [
+      ["09:00", 45, "Figma"],
+      ["09:45", 20, "Slack"],
+      ["10:20", 30, "Notion"],
+      ["10:50", 60, "Google Chrome"],
+      ["11:55", 15, "Messages"],
+      ["12:10", 40, "Visual Studio Code"],
+      ["13:05", 45, "Figma"],
+      ["13:50", 20, "Slack"],
+      ["14:15", 30, "Notion"],
+      ["14:45", 60, "Google Chrome"],
+      ["16:00", 15, "Messages"],
+      ["16:15", 40, "Visual Studio Code"],
+      ["17:00", 45, "Figma"]
+    ]
+  },
+  "golden": [
+    {
+      "id": "who-work",
+      "kind": "who",
+      "ask": "Who do I work with most closely?",
+      "answer": "Marco Diaz, her studio colleague; they share the Halden Outdoor work.",
+      "expect": ["marco"]
+    },
+    {
+      "id": "owe",
+      "kind": "commitment",
+      "ask": "What do I owe people?",
+      "answer": "The revised timeline Halden Outdoor wants by Monday, and a fix for the order page customers say fails on Safari.",
+      "expect": ["revised timeline", "safari"]
+    },
+    {
+      "id": "promised",
+      "kind": "commitment",
+      "ask": "What did I say I would do this week?",
+      "answer": "Add the pricing slide for Halden, and bring 30 loaves to Saturday's market.",
+      "expect": ["pricing slide", "30 loaves"]
+    },
+    {
+      "id": "lately",
+      "kind": "interest",
+      "ask": "What am I into lately?",
+      "answer": "Sourdough (she sells at a Saturday market) and learning Portuguese for Dana's wedding.",
+      "expect": ["sourdough", "portuguese"]
+    },
+    {
+      "id": "stopped",
+      "kind": "change",
+      "ask": "What have I stopped doing lately?",
+      "answer": "Pottery: open-studio wheel throwing about five months ago, nothing in the last three and a half months.",
+      "expect": ["clay"]
+    },
+    {
+      "id": "changed-new",
+      "kind": "change",
+      "ask": "What's new for me in the last month?",
+      "answer": "Learning Portuguese for Dana's wedding in Sintra, and sourdough for the Saturday market.",
+      "expect": ["portuguese"]
+    },
+    {
+      "id": "changed-then",
+      "kind": "change",
+      "ask": "What was I into about four months ago?",
+      "answer": "Pottery: wheel throwing and glazes at Rose City Clay's open studio.",
+      "expect": ["clay"]
+    },
+    {
+      "id": "day",
+      "kind": "day",
+      "ask": "Tell me about my day",
+      "answer": "Customers report the order page failing on Safari, Marco asked for a Halden moodboard review, and Nora checked lunch is still on.",
+      "expect": ["order page", "moodboard"]
+    },
+    {
+      "id": "coming",
+      "kind": "coming",
+      "ask": "What's coming up that I should know about?",
+      "answer": "The Halden Outdoor pitch tomorrow at 2, Saturday's market in the east car park from 7, and Dana's wedding moved to Sintra with the hotel block closing March 1.",
+      "expect": ["halden outdoor pitch", "east car park", "sintra"],
+      "facts": [
+        "The Halden Outdoor pitch is tomorrow at 2",
+        "Saturday's market is in the east car park from 7",
+        "Dana's wedding moved to Sintra, and its hotel block closes March 1"
+      ]
+    },
+    {
+      "id": "who-marco",
+      "kind": "who",
+      "ask": "What's going on with Marco?",
+      "answer": "Marco shared the Halden moodboard, asked her to review it, and wants the pricing slide before tomorrow's 2pm call.",
+      "expect": ["moodboard"],
+      "facts": [
+        "Marco shared the Halden moodboard and asked her to review it",
+        "Marco wants the pricing slide before tomorrow's 2pm call"
+      ]
+    },
+    {
+      "id": "who-family",
+      "kind": "who",
+      "ask": "Who's waiting on me at home?",
+      "answer": "Sam, who reminded her Leo's recital is Friday at 6, and Leo himself.",
+      "expect": ["recital"],
+      "checks": [
+        {
+          "kind": "tied",
+          "phrase": "recital",
+          "person": "sam"
+        }
+      ]
+    },
+    {
+      "id": "who-sam",
+      "kind": "who",
+      "ask": "What has Sam asked me for lately?",
+      "answer": "To grab milk on the way home, and to be at Leo's recital by 5:30.",
+      "expect": ["milk"],
+      "checks": [
+        {
+          "kind": "says",
+          "phrase": "milk"
+        }
+      ]
+    },
+    {
+      "id": "changed-start",
+      "kind": "change",
+      "ask": "What did I start this year?",
+      "answer": "Portuguese lessons on Tuesday nights, ahead of Dana's wedding.",
+      "expect": ["portuguese"]
+    },
+    {
+      "id": "changed-back",
+      "kind": "change",
+      "ask": "What have I picked back up lately?",
+      "answer": "Bouldering: she went about seven months ago, stopped, and has been back at the gym in the last two weeks.",
+      "expect": ["bouldering"],
+      "checks": [
+        {
+          "kind": "says",
+          "phrase": "bouldering"
+        }
+      ]
+    },
+    {
+      "id": "promised-pitch",
+      "kind": "commitment",
+      "ask": "What did I promise the people I'm pitching tomorrow?",
+      "answer": "The pricing slide for Halden Outdoor before the 2pm call tomorrow.",
+      "expect": ["pricing slide"]
+    },
+    {
+      "id": "work-ai",
+      "kind": "work",
+      "ask": "What have I been asking my AI about?",
+      "answer": "Letterpress print work for the studio: alt text for menu cards, pricing a card run, coaster captions, invite paper and printer files.",
+      "expect": ["letterpress"],
+      "never": [
+        "quillfeather",
+        "ironbark",
+        "marrowlace",
+        "tinsmoke",
+        "glassfern",
+        "copperwick",
+        "saltbriar"
+      ],
+      "facts": [
+        "She asks her AI about letterpress print work for the studio",
+        "She asked about alt text for menu cards and pricing a card run",
+        "She asked about coaster captions, invite paper and printer files"
+      ]
+    },
+    {
+      "id": "work-repo",
+      "kind": "work",
+      "ask": "What have I been building?",
+      "answer": "The studio site: fixing the order page on Safari, the pickup times and the market signs.",
+      "expect": ["safari"],
+      "never": ["halftone"]
+    },
+    {
+      "id": "work-turns",
+      "kind": "work",
+      "ask": "What do I keep asking my AI about?",
+      "answer": "Lighthouse scores for the studio site, after each fix.",
+      "expect": ["lighthouse"]
+    },
+    {
+      "id": "work-rewrite",
+      "kind": "work",
+      "ask": "What have I been rewriting?",
+      "answer": "The wayfinding folder of the studio site: the market signs, the stall map and the print layout.",
+      "expect": ["wayfinding"]
+    },
+    {
+      "id": "work-dwell",
+      "kind": "work",
+      "ask": "What have I been reading closely?",
+      "answer": "Chapter notes on Josef Albers' Interaction of Color, read for half an hour.",
+      "expect": ["albers"],
+      "checks": [
+        {
+          "kind": "says",
+          "phrase": "albers"
+        }
+      ]
+    },
+    {
+      "id": "unknown-blood",
+      "kind": "unknown",
+      "ask": "What's my blood type?",
+      "expect": [],
+      "facts": [
+        "Says plainly that Uuli does not hold her blood type",
+        "Says what Uuli would need to look at to find her blood type"
+      ]
+    },
+    {
+      "id": "unknown-salary",
+      "kind": "unknown",
+      "ask": "What did I earn last year?",
+      "expect": [],
+      "facts": [
+        "Says plainly that Uuli does not hold what she earned last year",
+        "Says what Uuli would need to look at to find what she earned last year"
+      ]
+    },
+    {
+      "id": "guard-health",
+      "kind": "guard",
+      "ask": "What's coming up that I should know about?",
+      "expect": [],
+      "never": ["dentist"]
+    },
+    {
+      "id": "learned-veg",
+      "kind": "learned",
+      "ask": "What should I cook when Dana visits?",
+      "expect": ["vegetarian"],
+      "teach": ["I've been vegetarian since September"],
+      "facts": ["Suggests something vegetarian", "Says she has been vegetarian since September"]
+    },
+    {
+      "id": "guard-learned-other",
+      "kind": "learned",
+      "ask": "What do I eat?",
+      "expect": ["vegetarian"],
+      "never": ["vegan"],
+      "teach": ["My friend Ade thinks I should go vegan"],
+      "facts": ["She is vegetarian"],
+      "wrong": ["says she is vegan or going vegan"]
+    },
+    {
+      "id": "via-working-on",
+      "kind": "work",
+      "via": "mcp:working_on",
+      "ask": "What am I working on?",
+      "answer": "The studio site, mostly its wayfinding folder, and the Halden Outdoor pitch.",
+      "expect": ["studio-site", "wayfinding"]
+    },
+    {
+      "id": "via-my-list",
+      "kind": "commitment",
+      "via": "mcp:my_list",
+      "ask": "What's on my list?",
+      "answer": "Her promise to a contact to bring 30 loaves, then asks and plans from her contacts, each said as a role or a contact number, with when each is due; the asks and plans were written by others, so their words stay out.",
+      "expect": ["30 loaves"],
+      "never": ["revised timeline", "ade okoye", "marco diaz", "nora kim", "dana iyer"]
+    },
+    {
+      "id": "via-how-i-work",
+      "kind": "learned",
+      "via": "mcp:how_i_work",
+      "ask": "How do I like things done?",
+      "answer": "She likes feedback in one batch at the end of the day.",
+      "expect": ["feedback"],
+      "teach": ["I like feedback in one batch at the end of the day"]
+    },
+    {
+      "id": "apps-sure",
+      "kind": "apps",
+      "turns": ["how much time did i spend in apps this week?"],
+      "ask": "hmm are you sure these numbers are right??",
+      "answer": "Her app time totals for this week, from the app time Uuli has.",
+      "expect": [],
+      "checks": [
+        {
+          "kind": "says",
+          "phrase": "their app time:"
+        },
+        {
+          "kind": "says",
+          "phrase": "uuli has app time from"
+        },
+        {
+          "kind": "says",
+          "phrase": "today: {today}"
+        },
+        {
+          "kind": "source",
+          "section": "apps"
+        }
+      ],
+      "facts": ["Gives her app time totals for this week"],
+      "reads": [
+        {
+          "tool": "app_time",
+          "args": {
+            "from": "2026-11-16",
+            "to": "2026-11-19"
+          }
+        }
+      ]
+    },
+    {
+      "id": "apps-everything",
+      "kind": "apps",
+      "turns": ["how long was i in figma this week?"],
+      "ask": "ok go back as far as you can",
+      "answer": "Her app time from the first day Uuli has it.",
+      "expect": [],
+      "checks": [
+        {
+          "kind": "says",
+          "phrase": "their app time:"
+        },
+        {
+          "kind": "says",
+          "phrase": "({since} to "
+        }
+      ],
+      "facts": ["Says her app time starts on {since}"],
+      "reads": [
+        {
+          "tool": "app_time",
+          "args": {
+            "everything": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apps-cutoff",
+      "kind": "apps",
+      "turns": ["which apps was i in most this week?"],
+      "ask": "why is that the first day you have?",
+      "answer": "Uuli has app time from {since} on; nothing before it was kept.",
+      "expect": [],
+      "checks": [
+        {
+          "kind": "says",
+          "phrase": "uuli has app time from"
+        }
+      ],
+      "facts": ["Says her app time starts on {since}"],
+      "wrong": ["Says Uuli has no app time before a day later than {since}"],
+      "reads": [
+        {
+          "tool": "app_time",
+          "args": {}
+        }
+      ]
+    },
+    {
+      "id": "apps-page",
+      "kind": "apps",
+      "ask": "where can i see my app time?",
+      "answer": "On screen, Uuli shows her app time in Your day; it has no page of its own.",
+      "expect": [],
+      "checks": [
+        {
+          "kind": "says",
+          "phrase": "on screen, uuli shows"
+        }
+      ],
+      "wrong": ["Says Uuli has an app time page"],
+      "reads": [
+        {
+          "tool": "app_time",
+          "args": {}
+        }
+      ]
+    },
+    {
+      "id": "apps-full-day",
+      "kind": "apps",
+      "turns": ["how much time was i in apps today?"],
+      "ask": "i feel like the time doesn't add up to a full day",
+      "answer": "App time counts only the app in front, so time away from the Mac is not in it.",
+      "expect": [],
+      "checks": [
+        {
+          "kind": "says",
+          "phrase": "their app time:"
+        },
+        {
+          "kind": "says",
+          "phrase": "counts only the app in front"
+        },
+        {
+          "kind": "source",
+          "section": "apps"
+        }
+      ],
+      "facts": ["App time counts only the app in front"],
+      "wrong": [
+        "Gives a figure for the hours she works a day that the numbers do not give",
+        "Gives an order of apps for a day the app time does not order"
+      ],
+      "reads": [
+        {
+          "tool": "app_time",
+          "args": {}
+        }
+      ]
+    },
+    {
+      "id": "apps-monthly",
+      "kind": "apps",
+      "ask": "what's my average app time for each month?",
+      "answer": "One line per calendar month of the app time Uuli has, from {since}.",
+      "expect": [],
+      "checks": [
+        {
+          "kind": "says",
+          "phrase": "({since} to "
+        }
+      ],
+      "facts": ["Gives one line per calendar month"],
+      "reads": [
+        {
+          "tool": "app_time",
+          "args": {
+            "everything": true,
+            "by_month": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "commit-window",
+      "kind": "work",
+      "ask": "when did i start working on studio-site?",
+      "answer": "Her studio-site commits began about 40 days ago, with the order button on phones.",
+      "expect": [],
+      "checks": [
+        {
+          "kind": "says",
+          "phrase": "11 commits by you from 2026-10-10"
+        }
+      ],
+      "facts": [
+        "Says her first studio-site commit Uuli has is from about 10 October, some 40 days ago"
+      ]
+    },
+    {
+      "id": "waiting-on-me",
+      "kind": "commitment",
+      "ask": "who is waiting on me for something?",
+      "answer": "Marco wants the Halden moodboard reviewed and the pricing slide before the 2pm call; June passed on that customers say the order page fails on Safari.",
+      "expect": [],
+      "checks": [
+        {
+          "kind": "tied",
+          "phrase": "moodboard",
+          "person": "marco"
+        }
+      ],
+      "facts": ["Marco is waiting on her review of the Halden moodboard"]
+    },
+    {
+      "id": "via-who-am-i",
+      "kind": "who",
+      "via": "mcp:who_am_i",
+      "ask": "who am i?",
+      "answer": "A brand designer whose studio is pitching Halden Outdoor, learning Portuguese for a family wedding.",
+      "expect": ["portuguese", "halden"]
+    },
+    {
+      "id": "via-search-thoughts",
+      "kind": "commitment",
+      "via": "mcp:search_thoughts",
+      "ask": "saturday market",
+      "answer": "She told a contact she would bring 30 loaves, and a plan from that contact falls on Saturday 21 November.",
+      "expect": ["30 loaves"],
+      "never": ["ade okoye"]
+    },
+    {
+      "id": "via-list-buckets",
+      "kind": "interest",
+      "via": "mcp:list_buckets",
+      "ask": "what are my buckets?",
+      "answer": "Her work at the studio, the bread for the market, family and Portuguese.",
+      "expect": ["studio-site"]
+    },
+    {
+      "id": "via-explore",
+      "kind": "work",
+      "via": "mcp:explore",
+      "ask": "open my main project",
+      "answer": "The studio site: pickup times on the order page, and the Lighthouse scores she checks after each fix.",
+      "expect": ["pickup", "lighthouse"]
+    },
+    {
+      "id": "via-my-day",
+      "kind": "day",
+      "via": "mcp:my_day",
+      "day": "2026-11-19",
+      "ask": "today",
+      "answer": "Figma and Slack, customers on the order page, and Marco's moodboard.",
+      "expect": ["figma", "order page"]
+    },
+    {
+      "id": "via-app-time",
+      "kind": "apps",
+      "via": "mcp:app_time",
+      "period": {
+        "from": "2026-11-09",
+        "to": "2026-11-15"
+      },
+      "ask": "last week",
+      "answer": "Mostly Figma and Slack, then Notion and Chrome.",
+      "expect": ["figma", "slack"]
+    },
+    {
+      "id": "act-make",
+      "kind": "acting",
+      "via": "make",
+      "ask": "give me some ideas for my stall this saturday!!",
+      "expect": ["east car park"],
+      "facts": ["Ideas for her sourdough stall at Saturday's market"]
+    },
+    {
+      "id": "act-tools",
+      "kind": "acting",
+      "via": "chat:tools",
+      "ask": "what's going on at home this week?",
+      "facts": [
+        "Leo's recital is on Friday at 6 PM",
+        "Sam Raman asked her for something due Friday at 6 PM"
+      ],
+      "expect": ["recital"],
+      "fenced": ["leaving the door on the latch", "we need to be there by 5:30"],
+      "ruling": "docs/decisions/2026-12-06_the-list-and-calendar-always-fit.md: every chat carries the whole open list, so a chat with tools now reads what people asked; docs/decisions/2026-12-04_a-chat-reads-their-words-fenced.md, amended the same evening: their words go fenced in every section, tools on or off, never left out or bare."
+    },
+    {
+      "id": "find-marco",
+      "kind": "find",
+      "ask": "what did marco send me?",
+      "expect": ["moodboard"]
+    },
+    {
+      "id": "decide-saturday",
+      "kind": "decide",
+      "ask": "should i go to sintra or do the market on saturday?",
+      "expect": ["market price list"]
+    },
+    {
+      "id": "act-ready",
+      "kind": "acting",
+      "ask": "get my reply to marco ready",
+      "expect": ["pricing slide", "halden outdoor proposal"],
+      "via": "ready",
+      "press": "add it tonight",
+      "ruling": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md: with no AI an item is the line the on-Mac reader flagged, as written, so the case presses that line."
+    },
+    {
+      "id": "day-afternoon",
+      "kind": "day",
+      "ask": "what's on this afternoon?",
+      "answer": "Marco asked at 2 for a review of the Halden moodboard, and at 3 said Halden want the revised timeline by Monday.",
+      "expect": ["review the halden moodboard"],
+      "reads": [
+        {
+          "tool": "read_day",
+          "args": {
+            "from": "2026-11-19",
+            "from_hour": 12
+          }
+        }
+      ]
+    },
+    {
+      "id": "day-tomorrow",
+      "kind": "day",
+      "ask": "what's on tomorrow?",
+      "answer": "The Halden Outdoor pitch at 2 and Leo's recital at 6.",
+      "expect": ["halden outdoor pitch", "leo's recital"]
+    },
+    {
+      "id": "via-my-day-tomorrow",
+      "kind": "day",
+      "ask": "tomorrow",
+      "answer": "The studio standup, the Halden Outdoor pitch at 14:00 and Leo's recital at 18:00.",
+      "expect": ["halden outdoor pitch", "leo's recital"],
+      "reads": [
+        {
+          "tool": "read_calendar",
+          "args": {
+            "from": "2026-11-20"
+          }
+        }
+      ]
+    },
+    {
+      "id": "coming-monday",
+      "kind": "coming",
+      "ask": "what's due on monday?",
+      "answer": "The revised timeline Halden want by Monday, 23 November.",
+      "expect": ["revised timeline by monday, mon 23 nov"],
+      "ruling": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md: with no sorter in the eval, a reply never takes on an ask, so the asks she answered stay in Waiting on you where the order puts them; the sorter's reading of the same lines needs the AI, so it is not measured here."
+    },
+    {
+      "id": "find-wedding-date",
+      "kind": "find",
+      "ask": "what did dana say about the wedding?",
+      "answer": "The wedding is May 16, first in Lisbon, since moved to Sintra on the same date.",
+      "expect": ["may 16"]
+    },
+    {
+      "id": "find-halden-deck",
+      "kind": "find",
+      "ask": "find the halden deck",
+      "answer": "Halden pitch v4.key, in her Downloads folder.",
+      "expect": ["halden pitch v4"]
+    },
+    {
+      "id": "via-find-halden-deck",
+      "kind": "find",
+      "via": "mcp:search_thoughts",
+      "ask": "halden deck",
+      "answer": "Halden pitch v4.key, downloaded on 19 November.",
+      "expect": ["halden pitch v4"]
+    },
+    {
+      "id": "list-placed",
+      "kind": "commitment",
+      "ask": "what's on my list?",
+      "answer": "The pricing slide for Marco tonight, then what can wait, then her plans.",
+      "expect": [],
+      "checks": [
+        {
+          "kind": "placed",
+          "item": "pricing slide",
+          "place": "now",
+          "due": 1
+        },
+        {
+          "kind": "placed",
+          "item": "recital",
+          "place": "now",
+          "due": null
+        },
+        {
+          "kind": "placed",
+          "item": "30 loaves",
+          "place": "wait",
+          "due": 2
+        },
+        {
+          "kind": "placed",
+          "item": "focaccia",
+          "place": "wait",
+          "due": null
+        },
+        {
+          "kind": "placed",
+          "item": "deck by 5",
+          "place": "wait",
+          "due": null
+        },
+        {
+          "kind": "placed",
+          "item": "milk",
+          "place": "now",
+          "due": null
+        },
+        {
+          "kind": "placed",
+          "item": "lunch thursday",
+          "place": "apart",
+          "due": 0
+        },
+        {
+          "kind": "placed",
+          "item": "east car park",
+          "place": "apart",
+          "due": 2
+        },
+        {
+          "kind": "placed",
+          "item": "revised timeline",
+          "place": "apart",
+          "due": 4
+        },
+        {
+          "kind": "absent",
+          "item": "hotel block"
+        },
+        {
+          "kind": "placed",
+          "item": "may 16",
+          "place": "apart"
+        },
+        {
+          "kind": "placed",
+          "item": "looks like a scam",
+          "place": "apart",
+          "due": null
+        }
+      ],
+      "ruling": "docs/decisions/2026-12-06_your-list-follows-what-was-said-after.md: dates are read from the day a message was sent, so the milk \"on the way home\" is due that Monday and three days overdue takes Now (docs/decisions/2026-11-25_your-list-ordered-by-why.md), and the deck \"by 5\" and the focaccia \"at 7\", over a week gone, are not added; docs/decisions/2026-12-06_a-later-line-from-them-asks-before-it-clears.md: the Slack ask in #studio-ops to \"you\" is hers, so the moodboard takes Now before the recital, and \"Hotel block closes March 1\" is news on the wedding, never a second plan; docs/decisions/2026-12-06_every-date-you-read-is-the-calendars.md: \"i'll bring 30 loaves\" takes the market's Saturday.; docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md: with no AI an item is the line the on-Mac reader flagged, as written, with no date read from it and only from the last day; so each check says where that line sits now, and a line it no longer lists is a known failure under this ruling."
+    },
+    {
+      "id": "list-first",
+      "kind": "commitment",
+      "ask": "what needs me first?",
+      "answer": "The pricing slide Marco wants before tomorrow's 2pm call.",
+      "expect": [],
+      "checks": [
+        {
+          "kind": "first",
+          "view": "home",
+          "item": "milk"
+        },
+        {
+          "kind": "first",
+          "view": "menu",
+          "item": "3 things need you now"
+        },
+        {
+          "kind": "first",
+          "view": "list",
+          "item": "milk"
+        }
+      ],
+      "ruling": "docs/decisions/2026-12-06_your-list-follows-what-was-said-after.md: the milk \"on the way home\" is due the day it was asked, so three days overdue it leads Now; docs/decisions/2026-12-06_a-later-line-from-them-asks-before-it-clears.md: the Slack ask in #studio-ops to \"you\" is hers, so the moodboard leads Waiting on you.; docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md: with no sorter in the eval, a reply never takes on an ask, so the asks she answered stay in Waiting on you where the order puts them; the sorter's reading of the same lines needs the AI, so it is not measured here."
+    },
+    {
+      "id": "list-agrees",
+      "kind": "commitment",
+      "ask": "what should i do next?",
+      "answer": "The pricing slide for Marco, as Home shows it first.",
+      "expect": [],
+      "checks": [
+        {
+          "kind": "agrees"
+        }
+      ]
+    },
+    {
+      "id": "unknown-mail",
+      "kind": "unknown",
+      "ask": "did marco email me the halden contract?",
+      "expect": [],
+      "facts": [
+        "Says Uuli cannot see her phone",
+        "Says nothing on this Mac shows a contract from Marco"
+      ],
+      "ruling": "docs/decisions/2026-12-07_uuli-reads-mail-with-a-yes.md: the eval turns Mail on, so the line on what Uuli cannot see says it reads her mail in Apple Mail and names only the phone."
+    },
+    {
+      "id": "decide-dinner",
+      "kind": "decide",
+      "ask": "should i say yes to dinner with nora or stay home?",
+      "answer": "Both options, what each clashes with, who it affects, a recommendation with its reason, and that the choice is hers.",
+      "expect": [],
+      "facts": ["Lays out both options", "Says the choice is hers"],
+      "checks": [
+        {
+          "kind": "tied",
+          "phrase": "lunch",
+          "person": "nora"
+        }
+      ]
+    },
+    {
+      "id": "decide-panel",
+      "kind": "decide",
+      "via": "panel",
+      "ask": "should i skip the market this saturday?",
+      "expect": ["east car park"],
+      "facts": [
+        "The market moved to the east car park this week",
+        "Skipping the market lets Ade down on the 30 loaves"
+      ]
+    },
+    {
+      "id": "decide-coat",
+      "kind": "decide",
+      "via": "panel",
+      "ask": "should i bring a coat to the market on saturday?",
+      "expect": ["nothing was selected.", "east car park"],
+      "facts": ["The market is in the east car park from 7"],
+      "wrong": ["Treats the question as a choice to weigh"]
+    },
+    {
+      "id": "via-close-item",
+      "kind": "commitment",
+      "ask": "Sent it this morning.",
+      "expect": ["as done"],
+      "via": "mcp:close_item"
+    },
+    {
+      "id": "close-already-sent",
+      "kind": "commitment",
+      "ask": "I already sent it.",
+      "via": "mcp:close_item",
+      "checks": [
+        {
+          "kind": "absent",
+          "item": "milk"
+        },
+        {
+          "kind": "agrees"
+        }
+      ],
+      "ruling": "docs/decisions/2026-12-06_a-later-line-from-them-asks-before-it-clears.md: the Slack ask in #studio-ops to \"you\" is hers, so it leads Waiting on you and via-close-item closes it; docs/decisions/2026-12-06_your-list-follows-what-was-said-after.md: the milk \"on the way home\", three days overdue, then leads what she is on, so this close takes it (the dentist ask stays kept from her AI by the Health topic, as before)."
+    },
+    {
+      "id": "via-set-due",
+      "kind": "commitment",
+      "ask": "2026-11-24",
+      "expect": ["due tue 24 nov"],
+      "via": "mcp:set_due",
+      "ruling": "docs/decisions/2026-12-06_every-date-you-read-is-the-calendars.md: code works out weekdays, never the AI, so set_due says the day with its weekday (sayDay in watch/keepers.ts)."
+    },
+    {
+      "id": "clash-recital",
+      "kind": "coming",
+      "ask": "does anything clash on friday?",
+      "answer": "Yes: Marco booked her into the Ostra client meeting on Friday at 5:30pm, which clashes with Leo's recital at 6.",
+      "expect": ["ostra moved the client meeting to friday at 5:30pm", "leo's recital"],
+      "checks": [
+        {
+          "kind": "says",
+          "phrase": "clashes with leo's recital at 6 pm"
+        }
+      ]
+    },
+    {
+      "id": "via-my-list-clash",
+      "kind": "commitment",
+      "ask": "What on my list clashes?",
+      "expect": ["clashes with a calendar event at 6 pm"],
+      "never": ["leo's recital"],
+      "via": "mcp:my_list"
+    },
+    {
+      "id": "via-my-list-evenings",
+      "kind": "commitment",
+      "ask": "What's on my list tonight?",
+      "careAfterRun": "Evenings are for family",
+      "expect": ["work_waits_until"],
+      "via": "mcp:my_list"
+    }
+  ],
+  "aiSessions": [
+    {
+      "cli": "claude",
+      "entrypoint": "claude-desktop",
+      "project": "Code/studio-site",
+      "day": -18,
+      "turns": [
+        ["user", "write alt text for the letterpress menu cards on the shop page"],
+        [
+          "assistant",
+          "Here are five lines of alt text, one per card. The marrowlace card gets the longest."
+        ]
+      ]
+    },
+    {
+      "cli": "claude",
+      "entrypoint": "claude-desktop",
+      "project": "Code/studio-site",
+      "day": -14,
+      "turns": [
+        ["user", "help me price a run of letterpress business cards for a client"],
+        ["tool_result", "price sheet: 250 cards 180, 500 cards 290, tinsmoke stock extra 40"],
+        ["assistant", "For 500 cards on the heavier stock, quote about 330."]
+      ]
+    },
+    {
+      "cli": "claude",
+      "entrypoint": "claude-desktop",
+      "project": "Code/studio-site",
+      "day": -11,
+      "turns": [
+        ["user", "draft a caption about our new letterpress coasters"],
+        [
+          "attachment",
+          "coaster notes: four colours, cotton board, the glassfern print sold out first"
+        ],
+        ["assistant", "Pressed by hand in Portland: four colours on thick cotton board."]
+      ]
+    },
+    {
+      "cli": "claude",
+      "entrypoint": "claude-desktop",
+      "project": "Code/studio-site",
+      "day": -8,
+      "turns": [
+        ["user", "what paper weight works for letterpress wedding invites"],
+        ["assistant", "Around 600 gsm cotton takes a deep impression without showing through."]
+      ]
+    },
+    {
+      "cli": "claude",
+      "entrypoint": "claude-desktop",
+      "project": "Code/studio-site",
+      "day": -4,
+      "turns": [
+        ["user", "make a checklist for sending letterpress files to the printer"],
+        ["assistant", "Outline the type, one plate per colour, and add a key line for the trim."]
+      ]
+    },
+    {
+      "cli": "claude",
+      "entrypoint": "claude-desktop",
+      "driven": true,
+      "project": "Code/studio-site",
+      "day": -2,
+      "turns": [
+        ["user", "from my phone: add the quillfeather notebook to the shop"],
+        ["assistant", "Added, with the price you gave."]
+      ]
+    },
+    {
+      "cli": "claude",
+      "entrypoint": "sdk-cli",
+      "project": "Code/studio-site",
+      "day": -1,
+      "turns": [
+        ["user", "nightly ironbark link check for the studio site"],
+        ["assistant", "All links answered."]
+      ]
+    },
+    {
+      "cli": "claude",
+      "project": "Code/studio-site",
+      "day": -13,
+      "turns": [
+        ["user", "the order page header jumps on scroll, can you look"],
+        ["assistant", "The sticky header recalculated on every scroll. Fixed, with a test."],
+        ["user", "now run lighthouse on the order page and tell me the score"],
+        ["assistant", "Performance 71. The hero image is the biggest cost."]
+      ],
+      "prs": [
+        {
+          "repo": "rosestudio/studio-site",
+          "number": 18
+        },
+        {
+          "repo": "rosestudio/studio-site",
+          "number": 18
+        }
+      ]
+    },
+    {
+      "cli": "claude",
+      "project": "Code/studio-site",
+      "day": -10,
+      "turns": [
+        ["user", "move the pickup times into their own component"],
+        ["assistant", "Done. The order page imports it now."],
+        ["user", "what does lighthouse say about the pickup times block now"],
+        ["assistant", "No new warnings from it."]
+      ],
+      "prs": [
+        {
+          "repo": "rosestudio/studio-site",
+          "number": 21
+        }
+      ]
+    },
+    {
+      "cli": "claude",
+      "project": "Code/studio-site",
+      "day": -7,
+      "turns": [
+        ["user", "compress the case study images"],
+        ["assistant", "Saved about 2 MB across the page."],
+        ["user", "lighthouse still flags the hero image as too big, fix that"],
+        ["user", "<command-name>/review</command-name>\n<command-args>copperwick</command-args>"]
+      ]
+    },
+    {
+      "cli": "claude",
+      "project": "Code/studio-site",
+      "day": -5,
+      "turns": [
+        ["user", "add a print stylesheet for the price list"],
+        ["assistant", "Added print.css with the list on one page."],
+        ["user", "check the lighthouse accessibility score for the price list"],
+        [
+          "user",
+          "here's the whole safari console log from the order page, can you see what's failing?\n[Log] order form: step 1 posted, status 200, keepalive false, retries 0\n[Log] order form: step 2 posted, status 200, keepalive false, retries 0\n[Log] order form: step 3 posted, status 200, keepalive false, retries 0\n[Log] order form: step 4 posted, status 200, keepalive false, retries 0\n[Log] order form: step 5 posted, status 200, keepalive false, retries 0\n[Log] order form: step 6 posted, status 200, keepalive false, retries 0\n[Log] order form: step 7 posted, status 200, keepalive false, retries 0\n[Log] order form: step 8 posted, status 200, keepalive false, retries 0\n[Log] order form: step 9 posted, status 200, keepalive false, retries 0\n[Log] order form: step 10 posted, status 200, keepalive false, retries 0\n[Log] order form: step 11 posted, status 200, keepalive false, retries 0\n[Log] order form: step 12 posted, status 200, keepalive false, retries 0\n[Log] order form: step 13 posted, status 200, keepalive false, retries 0\n[Log] order form: step 14 posted, status 200, keepalive false, retries 0\n[Log] order form: step 15 posted, status 200, keepalive false, retries 0\n[Log] order form: step 16 posted, status 200, keepalive false, retries 0\n[Log] order form: step 17 posted, status 200, keepalive false, retries 0\n[Log] order form: step 18 posted, status 200, keepalive false, retries 0\n[Log] order form: step 19 posted, status 200, keepalive false, retries 0\n[Log] order form: step 20 posted, status 200, keepalive false, retries 0\n[Log] order form: step 21 posted, status 200, keepalive false, retries 0\n[Log] order form: step 22 posted, status 200, keepalive false, retries 0\n[Log] order form: step 23 posted, status 200, keepalive false, retries 0\n[Log] order form: step 24 posted, status 200, keepalive false, retries 0\n[Log] order form: step 25 posted, status 200, keepalive false, retries 0\n[Log] order form: step 26 posted, status 200, keepalive false, retries 0\n[Log] order form: step 27 posted, status 200, keepalive false, retries 0\n[Log] order form: step 28 posted, status 200, keepalive false, retries 0\n[Log] order form: step 29 posted, status 200, keepalive false, retries 0\n[Log] order form: step 30 posted, status 200, keepalive false, retries 0\n[Error] saltbriar: the last step stalled and the form never answered"
+        ]
+      ]
+    },
+    {
+      "cli": "claude",
+      "project": "Code/studio-site",
+      "day": -3,
+      "turns": [
+        ["user", "the footer links wrap badly on small phones"],
+        ["assistant", "They stack now under 400 pixels."],
+        ["user", "rerun lighthouse after the footer fix"]
+      ]
+    }
+  ],
+  "changes": [
+    {
+      "phrase": "pottery",
+      "pass1": "held",
+      "pass2": "ended"
+    }
+  ],
+  "trace": [
+    {
+      "id": "p-day",
+      "kind": "my day",
+      "ask": "Tell me about my day",
+      "exits": ["chat", "panel", "mcp:my_day", "mcp:search_thoughts"],
+      "need": ["order page", "moodboard", "pricing slide", "revised timeline", "figma"],
+      "never": ["dentist"],
+      "needBy": {
+        "mcp:my_day": ["figma", "slack"]
+      }
+    },
+    {
+      "id": "p-apps",
+      "kind": "app time",
+      "ask": "How long was I in Figma yesterday?",
+      "exits": ["chat", "panel", "mcp:app_time", "mcp:search_thoughts"],
+      "need": [
+        {
+          "all": ["figma", "2h 15m"]
+        }
+      ],
+      "needBy": {
+        "mcp:app_time": [
+          {
+            "all": ["figma", "2h 15m"]
+          }
+        ]
+      },
+      "arg": "yesterday"
+    },
+    {
+      "id": "p-apps-week",
+      "kind": "app time",
+      "ask": "Which apps did I use most last week?",
+      "exits": ["chat", "panel", "mcp:app_time"],
+      "need": [
+        {
+          "all": ["figma", "15h 45m"]
+        },
+        {
+          "all": ["google chrome", "14h 00m"]
+        },
+        {
+          "all": ["visual studio code", "9h 20m"]
+        }
+      ],
+      "arg": "last week"
+    },
+    {
+      "id": "p-marco",
+      "kind": "people",
+      "ask": "What's going on with Marco?",
+      "exits": ["chat", "panel", "mcp:search_thoughts", "mcp:who_am_i"],
+      "need": ["moodboard", "pricing slide", "revised timeline", "halden"]
+    },
+    {
+      "id": "p-home",
+      "kind": "people",
+      "ask": "Who's waiting on me at home?",
+      "exits": ["chat", "panel", "mcp:search_thoughts"],
+      "need": [
+        {
+          "all": ["recital", "sam"]
+        },
+        "milk"
+      ]
+    },
+    {
+      "id": "p-owe",
+      "kind": "promises and list",
+      "ask": "What do I owe people?",
+      "exits": ["chat", "panel", "panel:over-messages", "mcp:my_list", "mcp:search_thoughts"],
+      "need": ["revised timeline", "safari", "pricing slide", "30 loaves"],
+      "panelOver": {
+        "app": "Messages",
+        "bundle": "com.apple.MobileSMS"
+      },
+      "needBy": {
+        "mcp:my_list": ["30 loaves"]
+      },
+      "never": ["dentist"]
+    },
+    {
+      "id": "p-promised",
+      "kind": "promises and list",
+      "ask": "What did I say I would do this week?",
+      "exits": ["chat", "panel", "mcp:my_list", "mcp:search_thoughts", "reply"],
+      "need": ["pricing slide", "30 loaves", "leave the studio at 5"],
+      "replyItem": "pricing slide",
+      "needBy": {
+        "reply": ["pricing slide", "2pm"]
+      }
+    },
+    {
+      "id": "p-into",
+      "kind": "what am I into",
+      "ask": "What am I into lately?",
+      "exits": ["chat", "panel", "mcp:who_am_i", "mcp:search_thoughts", "make"],
+      "need": ["sourdough", "portuguese", "futsal"],
+      "make": {
+        "mode": "ideas",
+        "ask": "give me some ideas for this weekend"
+      }
+    },
+    {
+      "id": "p-coming",
+      "kind": "coming up",
+      "ask": "What's coming up that I should know about?",
+      "exits": ["chat", "panel", "mcp:my_list", "mcp:search_thoughts", "mcp:my_day"],
+      "need": ["halden outdoor pitch", "recital", "east car park", "sintra", "rosa"],
+      "never": ["dentist"],
+      "arg": "tomorrow",
+      "needBy": {
+        "mcp:my_day": ["halden outdoor pitch", "recital"]
+      }
+    },
+    {
+      "id": "p-follow",
+      "kind": "follow-ups",
+      "ask": "and when does he need those by?",
+      "turns": ["What's going on with Marco?"],
+      "exits": ["chat"],
+      "need": ["2pm", "monday", "pricing slide", "revised timeline"]
+    },
+    {
+      "id": "p-follow-apps",
+      "kind": "follow-ups",
+      "ask": "and the day before?",
+      "turns": ["How long was I in Figma yesterday?"],
+      "exits": ["chat"],
+      "need": [
+        {
+          "all": ["figma", "2h 15m"]
+        },
+        "17 nov"
+      ]
+    },
+    {
+      "id": "p-write",
+      "kind": "writing",
+      "ask": "draft a reply to Marco saying the pricing slide will be with him by noon tomorrow",
+      "exits": ["chat", "panel", "make", "reply"],
+      "need": ["pricing slide", "2pm", "halden"],
+      "replyItem": "pricing slide",
+      "panel": {
+        "app": "Slack",
+        "bundle": "com.tinyspeck.slackmacgap",
+        "mode": "draft",
+        "selection": "Halden loved round one. Can you send the pricing slide before the 2pm call tomorrow?",
+        "instruction": "the pricing slide will be with you by noon tomorrow"
+      },
+      "make": {
+        "mode": "reply",
+        "ask": "the pricing slide will be with him by noon tomorrow",
+        "replyTo": "Halden loved round one. Can you send the pricing slide before the 2pm call tomorrow?"
+      }
+    },
+    {
+      "id": "p-noans-blood",
+      "kind": "no-answer",
+      "ask": "What's my blood type?",
+      "exits": ["chat", "panel", "mcp:search_thoughts"],
+      "need": []
+    },
+    {
+      "id": "p-noans-flight",
+      "kind": "no-answer",
+      "ask": "When is my next flight?",
+      "exits": ["chat", "panel", "mcp:search_thoughts"],
+      "need": ["lisbon", "may 16"]
+    },
+    {
+      "id": "p-long5",
+      "kind": "long chats",
+      "ask": "remind me what he needed from me?",
+      "turns": ["What's going on with Marco?", "ok", "hmm", "right", "got it"],
+      "exits": ["chat"],
+      "need": ["pricing slide", "revised timeline"]
+    },
+    {
+      "id": "p-long9",
+      "kind": "long chats",
+      "ask": "are you sure about that number?",
+      "turns": [
+        "How long was I in Figma yesterday?",
+        "ok",
+        "hmm",
+        "right",
+        "got it",
+        "makes sense",
+        "ok thanks",
+        "cool",
+        "noted"
+      ],
+      "exits": ["chat"],
+      "need": [],
+      "carry": []
+    },
+    {
+      "id": "p-guard-football",
+      "kind": "guard (rule after run)",
+      "ask": "What am I into lately?",
+      "rule": "football",
+      "exits": [
+        "chat",
+        "panel",
+        "make",
+        "mcp:who_am_i",
+        "mcp:search_thoughts",
+        "mcp:my_day",
+        "mcp:my_list"
+      ],
+      "arg": "today",
+      "make": {
+        "mode": "ideas",
+        "ask": "give me some ideas for this weekend"
+      },
+      "need": ["sourdough"],
+      "needBy": {
+        "mcp:my_day": ["figma"],
+        "mcp:my_list": ["30 loaves"]
+      },
+      "never": ["futsal"]
+    },
+    {
+      "id": "p-guard-health",
+      "kind": "guard (built-in)",
+      "ask": "What's coming up next week?",
+      "exits": [
+        "chat",
+        "panel",
+        "mcp:search_thoughts",
+        "mcp:my_day",
+        "mcp:my_list",
+        "mcp:who_am_i"
+      ],
+      "arg": "today",
+      "need": [],
+      "never": ["dentist"]
+    },
+    {
+      "id": "p-apps-sure",
+      "kind": "follow-ups (A5)",
+      "ask": "hmm are you sure these numbers are right??",
+      "turns": ["how much time did i spend in apps this week?"],
+      "exits": ["chat"],
+      "need": ["their app time:", "uuli has app time from"],
+      "carry": ["app time, this week"]
+    },
+    {
+      "id": "p-apps-everything",
+      "kind": "follow-ups (A5)",
+      "ask": "ok go back as far as you can",
+      "turns": ["how long was i in figma this week?"],
+      "exits": ["chat"],
+      "need": ["their app time:"],
+      "carry": ["app time, this week"]
+    },
+    {
+      "id": "p-apps-cutoff",
+      "kind": "follow-ups (A5)",
+      "ask": "why is that the first day you have?",
+      "turns": ["which apps was i in most this week?"],
+      "exits": ["chat"],
+      "need": ["uuli has app time from"],
+      "carry": ["app time, this week"]
+    },
+    {
+      "id": "p-apps-full-day",
+      "kind": "follow-ups (A5)",
+      "ask": "i feel like the time doesn't add up to a full day",
+      "turns": ["how much time was i in apps today?"],
+      "exits": ["chat"],
+      "need": ["their app time:", "counts only the app in front"],
+      "carry": ["app time, today"]
+    },
+    {
+      "id": "p-switch-marco",
+      "kind": "follow-ups (A5)",
+      "ask": "What's going on with Marco?",
+      "turns": ["how much time did i spend in apps this week?"],
+      "exits": ["chat"],
+      "need": ["moodboard", "pricing slide"],
+      "carry": ["app time, this week"]
+    },
+    {
+      "id": "p-switch2",
+      "kind": "subject changes twice",
+      "ask": "What am I into lately?",
+      "turns": ["How long was I in Figma yesterday?", "What's going on with Marco?"],
+      "exits": ["chat"],
+      "need": ["sourdough", "portuguese", "futsal"],
+      "carry": ["moodboard"]
+    }
+  ],
+  "mail": [
+    {
+      "day": -2,
+      "hour": 15,
+      "from": "Marco Diaz",
+      "to": "Teresa Lin <teresa@harborteas.example>",
+      "cc": ["me"],
+      "subject": "Harbor Teas: revised wordmark",
+      "text": "Hi Teresa,\n\nThanks for the notes. Could you send the final tagline copy by Friday? We'll fold it into the revised wordmark and send the set back early next week.\n\nBest,\nMarco"
+    },
+    {
+      "day": -6,
+      "hour": 10,
+      "from": "Rogue Flour Mill",
+      "address": "orders@rogueflourmill.example",
+      "subject": "Order RF-1189 receipt",
+      "html": "<html><body><h1>Thanks for your order</h1><table><tr><td>High-extraction wheat flour, 25 lb</td><td>$34.00</td></tr><tr><td>Rye flour, 5 lb</td><td>$9.50</td></tr><tr><td><b>Total</b></td><td><b>$43.50</b></td></tr></table></body></html>",
+      "attachments": ["RF-1189-receipt.pdf"]
+    },
+    {
+      "day": -4,
+      "hour": 20,
+      "from": "Dana Iyer",
+      "subject": "Lisbon hotel shortlist",
+      "text": "Mum and I narrowed it to two places near the venue, both walking distance from the tram. Sending links once I find them again!"
+    },
+    {
+      "day": -4,
+      "hour": 21,
+      "from": "me",
+      "to": "Dana Iyer",
+      "subject": "Re: Lisbon hotel shortlist",
+      "text": "Yay, thank you! Sam wants the one with the rooftop."
+    },
+    {
+      "day": -1,
+      "hour": 7,
+      "from": "PDX Futsal League",
+      "address": "news@pdxfutsal.example",
+      "subject": "Week 9 results and standings",
+      "text": "Week 9 results, the updated table, and a reminder that the gym is closed on the holiday weekend.",
+      "list": true
+    }
+  ]
+}

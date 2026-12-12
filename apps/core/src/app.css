@@ -1,0 +1,828 @@
+@import 'tailwindcss';
+
+/*
+ * Uuli's look (docs/design-2026-11-20.md). A dark, calm Mac window: a
+ * deep window ground that holds the sidebar, a lifted sheet that holds the screen, neutral ink
+ * for everything ordinary, and one warm accent (from the elephant gradient) for what needs the person.
+ * Red is for overdue and scams only. Colour is a signal here, never decoration.
+ */
+
+/* The window is dark, always. `.dark` is on `<html>` so a `dark:` variant agrees. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * THE TOKENS. `@theme static`, not plain `@theme`: Tailwind prunes a theme variable no utility
+ * references, and the diagrams read colour tokens from script (`getComputedStyle`), so `static`
+ * emits every one.
+ */
+@theme static {
+  /* Grounds, darkest to lightest: window, sunken, page (the sheet), card, inset, hover. */
+  --color-surface-window: #0a0c11;
+  --color-surface-sunken: #0c0e14;
+  --color-surface-sunken-hover: #10131a;
+  --color-surface-page: #11141b;
+  --color-surface-card: #171b24;
+  --color-surface-card-hover: #1e232e;
+  --color-surface-inset: #202531;
+  --color-surface-well: #202531;
+  --color-surface-inverted: #f3f4f7;
+
+  /* Ink. Muted is the floor for text a person must read (4.9:1 on the page). */
+  --color-content-primary: #f3f4f7;
+  --color-content-secondary: #abb0bc;
+  --color-content-muted: #7f8594;
+  --color-content-inverted: #11141b;
+  --color-content-disabled: #4a505c;
+
+  --color-action-primary: #f3f4f7;
+  --color-action-primary-label: #11141b;
+  --color-action-primary-hover: #ffffff;
+  --color-action-secondary-label: #f3f4f7;
+  --color-action-quiet-label: #abb0bc;
+
+  --color-border-subtle: color-mix(in srgb, #ffffff 8%, transparent);
+  --color-border-control: color-mix(in srgb, #ffffff 17%, transparent);
+  --color-border-strong: color-mix(in srgb, #ffffff 34%, transparent);
+
+  /*
+   * The one accent: the warm end of the gradient. It marks what needs the person (a count, a due date
+   * today, the place they are) and the switch that is on. Never a whole surface.
+   */
+  --color-accent: #ff9a62;
+  --color-accent-label: #ffb48a;
+  --color-accent-surface: color-mix(in srgb, #ff9a62 13%, transparent);
+  --color-accent-line: color-mix(in srgb, #ff9a62 42%, transparent);
+  --color-focus-ring: #ffb48a;
+
+  --color-status-busy: #8cb3e7;
+  --color-status-danger: #f0718a;
+  --color-status-danger-label: #ff8fa3;
+  --color-status-danger-surface: color-mix(in srgb, #f0718a 14%, transparent);
+  --color-status-success: #3ecf8e;
+  --color-status-success-label: #62dba3;
+  --color-status-success-surface: color-mix(in srgb, #3ecf8e 13%, transparent);
+  --color-status-caution: #f2c14e;
+  --color-status-caution-label: #f5cf74;
+  --color-status-caution-surface: color-mix(in srgb, #f2c14e 13%, transparent);
+
+  --color-content-accent: #ff4d9e;
+  /* Links wear the accent: the warm accent connects them to the mark. */
+  --color-content-link: #ffb48a;
+
+  /* Code in an answer or a draft: the palette's own hues, so code reads as Uuli's. */
+  --color-code-keyword: var(--color-band-4);
+  --color-code-string: var(--color-status-success-label);
+  --color-code-number: var(--color-status-caution-label);
+  --color-code-name: var(--color-status-busy);
+  --color-code-type: var(--color-accent-label);
+  --color-code-comment: var(--color-content-muted);
+  --color-code-added: var(--color-status-success-label);
+  --color-code-removed: var(--color-status-danger-label);
+
+  /* The coverage marks the reveal's tags read. */
+  --color-coverage-covered-surface: #1b3428;
+  --color-coverage-light-surface: #44361c;
+  --color-coverage-none-surface: #692f39;
+
+  --color-ink-900: #11141b;
+
+  /* Older names some first-run parts still read; each points at a token above. */
+  --color-canvas: var(--color-surface-page);
+  --color-surface-raised: var(--color-surface-card-hover);
+  --color-line: var(--color-border-subtle);
+  --color-ink: var(--color-content-primary);
+  --color-ink-muted: var(--color-content-secondary);
+  --color-focus: var(--color-focus-ring);
+
+  --color-provider-claude: #e89676;
+  --color-provider-codex: #c5dbfa;
+
+  /* The elephant gradient, from gold to violet. */
+  --color-band-1: #ffd633;
+  --color-band-2: #ff8a45;
+  --color-band-3: #ff4d9e;
+  --color-band-4: #d95ce0;
+
+  /* Radii: 6 for chips and small controls, 8 controls, 12 rows and cards, 16 panels, 24 sheets. */
+  --radius-4: 4px;
+  --radius-6: 6px;
+  --radius-8: 8px;
+  --radius-12: 12px;
+  --radius-16: 16px;
+  --radius-24: 24px;
+  --radius-10: 10px;
+  --radius-14: 14px;
+  --radius-20: 20px;
+
+  /*
+   * THE TYPE SCALE the dashboard uses, by job. Nothing a person reads is under 12 px.
+   *   display  the greeting               30 / 36
+   *   title    a screen's name            22 / 28
+   *   heading  a section                  16 / 22
+   *   reading  an answer, a quote         15 / 24
+   *   body     the default                14 / 20
+   *   small    supporting lines           13 / 18
+   *   caption  times, sources, counts     12 / 16
+   */
+  --text-display: 1.875rem;
+  --text-display--line-height: 2.25rem;
+  --text-display--letter-spacing: -0.022em;
+  --text-title: 1.375rem;
+  --text-title--line-height: 1.75rem;
+  --text-title--letter-spacing: -0.018em;
+  --text-heading: 1rem;
+  --text-heading--line-height: 1.375rem;
+  --text-heading--letter-spacing: -0.008em;
+  --text-reading: 0.9375rem;
+  --text-reading--line-height: 1.5rem;
+  --text-body: 0.875rem;
+  --text-body--line-height: 1.25rem;
+  --text-small: 0.8125rem;
+  --text-small--line-height: 1.125rem;
+  --text-caption: 0.75rem;
+  --text-caption--line-height: 1rem;
+
+  /* The older numbered levels, which the first run, the reveal, People and the map still use. */
+  --text-level-1: 2.5rem;
+  --text-level-2: 1.75rem;
+  --text-level-2--line-height: 2.25rem;
+  --text-level-2--letter-spacing: -0.015em;
+  --text-level-3: 1.25rem;
+  --text-level-3--line-height: 1.5rem;
+  --text-level-3--letter-spacing: -0.015em;
+  --text-level-4: 1rem;
+  --text-level-4--line-height: 1.5rem;
+  --text-level-5: 0.875rem;
+  --text-level-5--line-height: 1.5rem;
+  --text-level-6: 0.75rem;
+  --text-level-6--line-height: 1rem;
+  --text-level-7: 0.625rem;
+  --text-level-7--line-height: 0.75rem;
+  --text-level-8: 0.5rem;
+  --text-level-8--line-height: 0.75rem;
+
+  --ease-out-soft: cubic-bezier(0.2, 0.8, 0.3, 1);
+  /* A thing landing: it runs a hair past its place and settles. For ticks, thumbs, counts. */
+  --ease-spring: cubic-bezier(0.3, 1.5, 0.5, 1);
+
+  /*
+   * Two faces. Text is the Mac's own (San Francisco): it is drawn for 12 to 15 px, its numbers
+   * line up, and it makes Uuli feel like part of the Mac. Display is Plus Jakarta Sans,
+   * self-hosted as a variable font: the warm, round voice of the greeting and each screen's name.
+   */
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+  --font-display: 'Plus Jakarta Sans Variable', -apple-system, system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+/*
+ * Elevation, the contract's dark values. Declared as plain properties and read through
+ * hand-written utilities, as `apps/personas` does: with the token in `@theme`, Tailwind would
+ * inline the value into the utility.
+ */
+:root {
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.3), 0 1px 3px rgb(0 0 0 / 0.36);
+  --shadow-2: 0 2px 4px rgb(0 0 0 / 0.34), 0 4px 10px rgb(0 0 0 / 0.42);
+  --shadow-3: 0 4px 8px rgb(0 0 0 / 0.4), 0 12px 28px rgb(0 0 0 / 0.52);
+}
+
+@utility shadow-1 {
+  box-shadow: var(--shadow-1);
+}
+@utility shadow-2 {
+  box-shadow: var(--shadow-2);
+}
+@utility shadow-3 {
+  box-shadow: var(--shadow-3);
+}
+
+/*
+ * Motion durations, in a plain `:root` (not `@theme`, which would prune them: `--motion-*` is no
+ * Tailwind namespace). Every tier is zeroed under reduced motion below, the token itself
+ * (`scripts/check-motion-reduced.mjs`).
+ */
+:root {
+  --motion-instant: 0ms;
+  --motion-fast: 150ms;
+  --motion-base: 250ms;
+  --motion-slow: 400ms;
+  --motion-ambient: 900ms;
+  /* The gap between one thing and the next when a few arrive in turn (`in-turn`). */
+  --motion-step: 45ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0ms;
+    --motion-base: 0ms;
+    --motion-slow: 0ms;
+    --motion-ambient: 0ms;
+    --motion-step: 0ms;
+  }
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+/* The window never scrolls. */
+html,
+body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+body {
+  margin: 0;
+  background: var(--color-surface-window);
+  color: var(--color-content-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  /* Desktop convention: chrome is not selectable text. */
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+  color-scheme: dark;
+}
+
+/*
+ * The landing's entrance: the words rise in after the elephant starts drawing. An animation, not a
+ * transition, so it runs once when the element is created. Reduced motion needs no rule here:
+ * the duration token is already 0ms.
+ */
+@keyframes uuli-rise {
+  from {
+    opacity: 0;
+    translate: 0 0.75rem;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@utility rise-in {
+  animation: uuli-rise var(--motion-ambient) var(--ease-out-soft) both;
+}
+
+/*
+ * The run's progress bar glows. The shared `Meter` clips
+ * its fill inside the track, so the track lets it out here, and the glow is drawn from the
+ * fill itself: a tight pink halo and a wide orange one, breathing slowly. The breath takes
+ * the ambient duration token, so reduced motion (which zeroes it) holds the glow still.
+ */
+.meter-glow [role='progressbar'] {
+  overflow: visible;
+}
+
+.meter-glow [role='progressbar'] > div {
+  filter: drop-shadow(0 0 4px color-mix(in oklab, var(--color-band-3) 90%, transparent))
+    drop-shadow(0 0 12px color-mix(in oklab, var(--color-band-2) 70%, transparent))
+    drop-shadow(0 0 26px color-mix(in oklab, var(--color-band-4) 45%, transparent));
+  animation: uuli-meter-breathe calc(var(--motion-ambient) * 2) ease-in-out infinite alternate;
+}
+
+@keyframes uuli-meter-breathe {
+  to {
+    filter: drop-shadow(0 0 6px color-mix(in oklab, var(--color-band-3) 100%, transparent))
+      drop-shadow(0 0 18px color-mix(in oklab, var(--color-band-2) 85%, transparent))
+      drop-shadow(0 0 36px color-mix(in oklab, var(--color-band-4) 60%, transparent));
+  }
+}
+
+/*
+ * Base rules sit in Tailwind's base layer, so a utility on an element always wins over them.
+ */
+@layer base {
+  /* Screen names and the greeting speak in the display face; everything else is the Mac's own. */
+  h1,
+  h2 {
+    font-family: var(--font-display);
+  }
+
+  /*
+   * Every control shows where the keyboard is. One rule, so no button is ever left without it.
+   */
+  :where(a, button, input, select, textarea, summary, [tabindex], [role='button']):focus-visible {
+    outline: 2px solid var(--color-focus-ring);
+    outline-offset: 2px;
+  }
+
+  :where(input, textarea, select) {
+    font: inherit;
+    color: inherit;
+  }
+
+  :where(button):disabled {
+    cursor: not-allowed;
+  }
+
+  /* Scrolling regions: a thin thumb that stays out of the way. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--color-content-primary) 16%, transparent) transparent;
+  }
+}
+
+/*
+ * Markdown on screen (`renderMarkdown` in lib/ui/markdown.ts): Uuli's chat answers and drafts.
+ * The reading column's own scale: a section heading at `heading`, tables and code on the inset
+ * surface with a hairline, a quote with an accent rule, list markers muted.
+ */
+@layer components {
+  .markdown > :first-child {
+    margin-block-start: 0;
+  }
+  .markdown > :last-child {
+    margin-block-end: 0;
+  }
+  .markdown :where(p, ul, ol, pre, blockquote, .markdown-table) {
+    margin-block: 0.6em;
+  }
+  .markdown h3 {
+    font-size: var(--text-heading);
+    line-height: var(--text-heading--line-height);
+    letter-spacing: var(--text-heading--letter-spacing);
+    font-weight: 600;
+    margin-block: 1.1em 0.35em;
+  }
+  .markdown h4 {
+    font-weight: 600;
+    margin-block: 0.9em 0.25em;
+  }
+  .markdown :where(ul, ol) {
+    padding-inline-start: 1.3em;
+  }
+  .markdown ul {
+    list-style: disc;
+  }
+  .markdown ol {
+    list-style: decimal;
+  }
+  .markdown :where(ul, ol) :where(ul, ol) {
+    margin-block: 0.2em;
+  }
+  .markdown ul ul {
+    list-style: circle;
+  }
+  .markdown li {
+    margin-block: 0.2em;
+  }
+  .markdown li::marker {
+    color: var(--color-content-muted);
+  }
+  .markdown strong {
+    font-weight: 600;
+  }
+  .markdown a {
+    color: var(--color-accent-label);
+    text-decoration: underline;
+    text-decoration-color: var(--color-accent-line);
+    text-underline-offset: 2px;
+  }
+  /* A page link's address beside its words: where the link goes, quieter than the words. */
+  .markdown .link-address {
+    color: var(--color-content-muted);
+    font-size: 0.88em;
+    overflow-wrap: anywhere;
+  }
+  .markdown code {
+    font-family: var(--font-mono);
+    font-size: 0.88em;
+    background: var(--color-surface-inset);
+    border-radius: var(--radius-4);
+    padding-inline: 0.35em;
+    padding-block: 0.08em;
+  }
+  .markdown pre {
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--radius-10);
+    padding-inline: 0.9em;
+    padding-block: 0.75em;
+    overflow-x: auto;
+  }
+  .markdown pre code {
+    background: none;
+    padding: 0;
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+  }
+  /*
+   * A code block or table wider than the column scrolls inside its box, and a shadow at the edge
+   * shows there is more (the Mac hides scrollbars until you scroll). The covers scroll with the
+   * content and the shadows stay put, so a shadow shows only where something is hidden.
+   */
+  .markdown :where(pre, .markdown-table) {
+    --edge-start: left;
+    --edge-end: right;
+    --edge-shadow: color-mix(in srgb, var(--color-surface-window) 85%, transparent);
+    background:
+      linear-gradient(to var(--edge-end), var(--color-surface-inset) 40%, transparent)
+        var(--edge-start) / 2rem 100% no-repeat local,
+      linear-gradient(to var(--edge-start), var(--color-surface-inset) 40%, transparent)
+        var(--edge-end) / 2rem 100% no-repeat local,
+      radial-gradient(farthest-side at var(--edge-start) center, var(--edge-shadow), transparent)
+        var(--edge-start) / 0.75rem 100% no-repeat scroll,
+      radial-gradient(farthest-side at var(--edge-end) center, var(--edge-shadow), transparent)
+        var(--edge-end) / 0.75rem 100% no-repeat scroll,
+      var(--color-surface-inset);
+  }
+  .markdown :where(pre, .markdown-table):dir(rtl) {
+    --edge-start: right;
+    --edge-end: left;
+  }
+  /* A row's hover actions (OrderRow): on the row's hover colour, with the words under their
+     start fading out. */
+  .row-actions {
+    background: linear-gradient(
+      to var(--edge-end, right),
+      transparent,
+      var(--color-surface-card-hover) 2rem
+    );
+  }
+  .row-actions:dir(rtl) {
+    --edge-end: left;
+  }
+  /* Code coloured by highlight.js's names (`renderMarkdown`): a few hues, never loud. */
+  .markdown :where(.hljs-keyword, .hljs-selector-tag) {
+    color: var(--color-code-keyword);
+  }
+  .markdown :where(.hljs-string, .hljs-regexp, .hljs-template-tag, .hljs-symbol) {
+    color: var(--color-code-string);
+  }
+  .markdown :where(.hljs-number, .hljs-literal, .hljs-bullet) {
+    color: var(--color-code-number);
+  }
+  .markdown :where(.hljs-title, .hljs-section, .hljs-name, .hljs-selector-id) {
+    color: var(--color-code-name);
+  }
+  .markdown :where(.hljs-type, .hljs-built_in, .hljs-attr, .hljs-attribute, .hljs-selector-class) {
+    color: var(--color-code-type);
+  }
+  .markdown :where(.hljs-comment, .hljs-quote, .hljs-meta) {
+    color: var(--color-code-comment);
+    font-style: italic;
+  }
+  .markdown .hljs-addition {
+    color: var(--color-code-added);
+  }
+  .markdown .hljs-deletion {
+    color: var(--color-code-removed);
+  }
+  .markdown .hljs-emphasis {
+    font-style: italic;
+  }
+  .markdown .hljs-strong {
+    font-weight: 600;
+  }
+  .markdown blockquote {
+    border-inline-start: 2px solid var(--color-accent-line);
+    padding-inline-start: 0.8em;
+    color: var(--color-content-secondary);
+  }
+  .markdown hr {
+    border: 0;
+    border-block-start: 1px solid var(--color-border-subtle);
+    margin-block: 1em;
+  }
+  .markdown-table {
+    overflow-x: auto;
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--radius-10);
+  }
+  .markdown table {
+    inline-size: 100%;
+    border-collapse: collapse;
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+    font-variant-numeric: tabular-nums;
+  }
+  .markdown th {
+    text-align: start;
+    font-weight: 600;
+    font-size: var(--text-small);
+    color: var(--color-content-secondary);
+    background: var(--color-surface-inset);
+  }
+  .markdown :where(th, td) {
+    padding-inline: 0.75em;
+    padding-block: 0.45em;
+    border-block-end: 1px solid var(--color-border-subtle);
+    vertical-align: top;
+  }
+  .markdown tr:last-child td {
+    border-block-end: 0;
+  }
+}
+
+/* Words a person may want to copy: their messages, Uuli's answers, file names. */
+@utility copyable {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+/*
+ * THE RECIPES every dashboard screen is built from. A card is a quiet raised surface with a
+ * hairline; a row is one line in a list that lights on hover; a field is where words go.
+ */
+@utility card {
+  background: var(--color-surface-card);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-14);
+}
+
+@utility row {
+  border-radius: var(--radius-10);
+  transition: background-color var(--motion-fast) var(--ease-out-soft);
+  &:hover,
+  &:focus-within {
+    background: var(--color-surface-card-hover);
+  }
+}
+
+/*
+ * A row's action that waits for a hover: hidden only where a pointer can hover, so a touch screen
+ * always shows it. The element reveals itself with its group's `group-hover:opacity-100` and
+ * `group-focus-within:opacity-100`. Not a `@custom-variant`: Tailwind writes a custom variant's
+ * rules after `group-hover:`, so a hide under one would win over the reveal; a utility comes first.
+ */
+@utility hide-until-hover {
+  @media (hover: hover) {
+    opacity: 0%;
+  }
+}
+
+@utility field {
+  background: var(--color-surface-sunken);
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-10);
+  color: var(--color-content-primary);
+  transition:
+    border-color var(--motion-fast) var(--ease-out-soft),
+    background-color var(--motion-fast) var(--ease-out-soft);
+  &::placeholder {
+    color: var(--color-content-muted);
+  }
+  &:hover {
+    border-color: var(--color-border-strong);
+  }
+  &:focus-visible {
+    outline: none;
+    border-color: var(--color-accent-line);
+    box-shadow: 0 0 0 3px var(--color-accent-surface);
+  }
+}
+
+/* A screen arriving: its content settles in, quickly. Zeroed by the motion tokens. */
+@keyframes uuli-settle {
+  from {
+    opacity: 0;
+    translate: 0 0.375rem;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@utility settle-in {
+  animation: uuli-settle var(--motion-base) var(--ease-out-soft) both;
+}
+
+/* Uuli thinking: three dots that breathe in turn. Still under reduced motion. */
+@keyframes uuli-think {
+  0%,
+  80%,
+  100% {
+    opacity: 0.25;
+  }
+  40% {
+    opacity: 1;
+  }
+}
+
+@utility think-dot {
+  animation: uuli-think calc(var(--motion-ambient) * 1.4) ease-in-out infinite;
+}
+
+/*
+ * MOTION AND TOUCH (docs/design-2026-11-20.md "Motion and
+ * interaction"). Motion here says what happened: a thing you pressed gives, a thing that moved
+ * is seen moving, a thing that changed marks itself once. Every recipe runs on the motion
+ * tokens, so a person who asked for less motion gets none of it.
+ */
+
+/* A control you can feel: it gives a little under the pointer and comes back. */
+@utility pressable {
+  transition-property: color, background-color, border-color, opacity, box-shadow, scale;
+  transition-duration: var(--motion-fast);
+  transition-timing-function: var(--ease-out-soft);
+  &:active:not(:disabled) {
+    scale: 0.96;
+    transition-duration: calc(var(--motion-fast) * 0.4);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    &:active:not(:disabled) {
+      scale: none;
+    }
+  }
+}
+
+/* A card that opens something: it lifts a hair toward you on hover and sits back on press. */
+@utility liftable {
+  transition-property: background-color, border-color, box-shadow, translate;
+  transition-duration: var(--motion-fast);
+  transition-timing-function: var(--ease-out-soft);
+  &:hover {
+    translate: 0 -1px;
+    box-shadow: var(--shadow-2);
+  }
+  &:active {
+    translate: 0 0;
+    box-shadow: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    &:hover {
+      translate: none;
+    }
+  }
+}
+
+/* Something small appearing where you just acted: a tick, a count, a badge. */
+@keyframes uuli-pop {
+  from {
+    opacity: 0;
+    scale: 0.5;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+@utility pop-in {
+  animation: uuli-pop var(--motion-base) var(--ease-spring) both;
+}
+
+/* A reaction slapped on: it comes in big and close, lands a touch small with a little twist,
+   overshoots once, and settles. */
+@keyframes uuli-slap {
+  0% {
+    opacity: 0;
+    scale: 2.2;
+    rotate: -14deg;
+  }
+  45% {
+    opacity: 1;
+    scale: 0.82;
+    rotate: 5deg;
+  }
+  70% {
+    scale: 1.1;
+    rotate: -2deg;
+  }
+  100% {
+    opacity: 1;
+    scale: 1;
+    rotate: 0deg;
+  }
+}
+
+@utility slap-in {
+  animation: uuli-slap var(--motion-slow) cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+
+/* A number that just changed says so once. Re-run it by keying the element on the number. */
+@keyframes uuli-bump {
+  from {
+    scale: 1.35;
+    color: var(--color-accent-label);
+  }
+  to {
+    scale: 1;
+  }
+}
+
+@utility bump {
+  display: inline-block;
+  animation: uuli-bump var(--motion-slow) var(--ease-out-soft);
+}
+
+/* A thing that just landed or changed wears the accent for a moment, then lets go of it. */
+@keyframes uuli-arrive {
+  from {
+    box-shadow:
+      0 0 0 1px var(--color-accent-line),
+      0 0 24px -4px var(--color-accent-line);
+  }
+  to {
+    box-shadow:
+      0 0 0 1px transparent,
+      0 0 24px -4px transparent;
+  }
+}
+
+@utility arrive {
+  animation: uuli-arrive var(--motion-ambient) var(--ease-out-soft);
+}
+
+/* A few things arriving in turn: set `--i` to each one's place in the line. */
+@utility in-turn {
+  animation: uuli-settle var(--motion-base) var(--ease-out-soft) both;
+  animation-delay: calc(var(--i, 0) * var(--motion-step));
+}
+
+/* A tick drawing itself: put it on the path, whose length is about 20 units. */
+@keyframes uuli-draw {
+  from {
+    stroke-dashoffset: 22;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@utility draw-in {
+  stroke-dasharray: 22;
+  animation: uuli-draw var(--motion-base) var(--ease-out-soft) both;
+}
+
+/* One ring leaving a thing that just finished or just let go: Done, a breather. */
+@keyframes uuli-ring {
+  from {
+    opacity: 0.55;
+    scale: 1;
+  }
+  to {
+    opacity: 0;
+    scale: var(--ring-reach, 2.6);
+  }
+}
+
+@utility ring-out {
+  animation: uuli-ring var(--motion-slow) var(--ease-out-soft) both;
+  @media (prefers-reduced-motion: reduce) {
+    display: none;
+  }
+}
+
+/* Words arriving as they are said: a soft rise, a little slower than a screen settling. */
+@utility speak-in {
+  animation: uuli-settle var(--motion-slow) var(--ease-out-soft) both;
+}
+
+/*
+ * Things along a line arriving from its start, so a timeline reads as the day being replayed:
+ * set `--at` to each one's place on the line, 0 to 100. Fade only: these are placed by offsets.
+ */
+@keyframes uuli-appear {
+  from {
+    opacity: 0;
+  }
+}
+
+@utility sweep-in {
+  animation: uuli-appear var(--motion-base) var(--ease-out-soft) both;
+  animation-delay: calc(var(--at, 0) * var(--motion-step) / 7);
+}
+
+/* A bar filling to its size from its start: a meter, a share of an hour. */
+@keyframes uuli-grow {
+  from {
+    inline-size: 0;
+  }
+}
+
+@utility grow-in {
+  animation: uuli-grow var(--motion-slow) var(--ease-out-soft) both;
+}
+
+@media print {
+  body:has(.print-document) *:has(.print-document) {
+    display: contents !important;
+  }
+  body:has(.print-document) *:not(:has(.print-document), .print-document, .print-document *) {
+    display: none !important;
+  }
+  body:has(.print-document),
+  .print-document {
+    display: block;
+    overflow: visible;
+    block-size: auto;
+    color: CanvasText;
+    background: Canvas;
+  }
+  .print-document [role='status'] {
+    display: none;
+  }
+  .print-document tr {
+    break-inside: avoid;
+  }
+  .print-document td {
+    min-inline-size: 3ch;
+    padding-block: 0.4em;
+  }
+}

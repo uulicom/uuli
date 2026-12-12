@@ -1,0 +1,197 @@
+# Privacy
+
+Uuli reads a lot of your Mac so you can ask about your own life. What it reads stays on your Mac. Something leaves only when you asked for it, through a switch you can see, and Settings lists every time it does. New Altitude, which makes Uuli, receives nothing: no account, no telemetry, no crash reports, no servers of ours.
+
+This page says what Uuli reads, where it keeps it, what can leave and to whom, what it can change on your Mac, and how to see, delete and check all of it. It describes this repository's code. If the code and this page disagree, that is a bug: please report it (see [Contact](#contact)).
+
+## In one minute
+
+- **Uuli is on the intrusive end.** It can read your documents, browsing, messages, mail and calendar. Messages, mail and the calendar are off until you say yes.
+- **It keeps everything on your Mac**, in its own database in your home folder. Nothing goes to a Uuli server, because there is none.
+- **Your own AI does the thinking.** Uuli uses Claude Code or Codex, signed in with your own plan. What a request you made needs goes to that AI, including passages of your documents and other people's messages. Anthropic's or OpenAI's terms for your plan decide what they keep.
+- **Every send is recorded first.** Settings, "What left this Mac", lists each one: what it was for, where it went and how much. If the record cannot be written, nothing is sent.
+- **It changes your Mac only when you ask**, and keeps Undo for every change. It never sends a message without your approval of that one message.
+- **Other people's words are handled as data, never as instructions.** Text Uuli found (messages, mail, pages, files) reaches your AI fenced and labelled with who wrote it.
+
+## Why the connected switches start on
+
+We want to give you the best experience, and Uuli is at its best when it works with your AI fully. So the switches that send other people's words or your files to your AI start on. Before anything is read, setup shows each one in a step called "Uuli works best fully connected": what it sends, and, when you turn it off, what you lose. You can turn any of them off there, or all of them with one button, and change them later in Settings. The tables below give each switch's default.
+
+## What Uuli reads
+
+Everything below is read on your Mac and kept on your Mac. "Default" is how a new setup starts. You change any of it in Settings, and setup shows each choice before the first scan.
+
+| What                            | What Uuli reads                                                                                                                                                   | Default               |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| Apps                            | Every installed app, how often and when you last used it; with Full Disk Access, Screen Time                                                                      | On                    |
+| Your Mac                        | Model, chip, macOS, locale, Dock, devices, login items, the names of shell aliases and Focus modes                                                                | On                    |
+| Tools                           | Homebrew packages, editor extensions, command-line tools, global npm packages                                                                                     | On                    |
+| Files                           | Names, dates and where downloads came from, in the folders you pick                                                                                               | On                    |
+| Document text                   | The text of documents in the folders you pick, and scanned pages through macOS's own text recognition                                                             | On, shown at setup    |
+| Browsing                        | Page titles, full addresses (keys, codes and sign-in parts dropped) and searches                                                                                  | On, shown at setup    |
+| Code                            | Your repositories in the folders you pick: history, commit messages, owner and host. Never a repo's CLAUDE.md or AGENTS.md in a scan                              | On                    |
+| Screenshots                     | Counts only, never a file                                                                                                                                         | On                    |
+| Music                           | What is playing, only if Spotify or Music is already open; your music library's artists, albums and plays                                                         | On                    |
+| Your AI sessions                | Counts and times of your Claude Code and Codex sessions, never their text                                                                                         | On                    |
+| Messages, WhatsApp, chat alerts | The text of your conversations, and your own Contacts card for your addresses                                                                                     | Off until you say yes |
+| Calendar                        | Your events                                                                                                                                                       | Off until you say yes |
+| Mail                            | Each mail's sender, subject and text, attachments by name. Never Junk, Trash or Drafts                                                                            | Off until you say yes |
+| Mail attachments                | The text of PDF and Office files in mail Uuli reads                                                                                                               | Off, its own yes      |
+| Your AI prompts                 | The first prompt of each of your own AI sessions; with a second switch, every message you typed to your AI                                                        | Off                   |
+| Your addresses                  | Your own Contacts card's addresses                                                                                                                                | Only with Messages on |
+| Your own writing                | Text you wrote yourself, kept apart so your AI can learn your voice ("Let my AI study how I write")                                                               | Off                   |
+| Note my day                     | Messages, chat alerts, pages, files and the app in front, as they happen                                                                                          | Off                   |
+| Photos                          | Who you named in Photos, which photos they are in and when, for the People page. No face recognition of Uuli's own, and never a face or a picture leaves your Mac | With Full Disk Access |
+
+Before anything is kept, two checks run:
+
+- **Places you leave out** (a folder, an app, a person, a source) are dropped before memory sees them.
+- **Secrets and one-time codes** (passwords, keys, tokens, sign-in codes) are dropped at the door from every source, and checked again on the way out.
+
+## Where it is kept
+
+- **On your Mac only**, in `~/Library/Application Support/Uuli`, in Uuli's own Postgres database. The database listens on a socket in a folder only your login can open, never on the network.
+- **Only your login can open the folder.** Uuli sets it to owner-only (0700) each time it starts.
+- **Only the Uuli window can talk to Uuli's server.** It answers on `127.0.0.1` only, and every request needs a key made fresh at each launch. Other programs, other accounts on the Mac and web pages get refused (`docs/decisions/2026-12-10_only-the-uuli-window-opens-uuli.md`). This guards the server, not the files: a program running as you can read your files, Uuli's included (see [Known gaps](#known-gaps)).
+- **Not encrypted by Uuli itself.** Uuli relies on FileVault, the Mac's own disk encryption. Uuli's Defender page checks that FileVault is on and tells you how to turn it on if not.
+- **Logs hold no message text.** `~/Library/Logs/Uuli/core.log` records what ran and how long it took, never your messages, passages or questions. An error line can name a file it was about. The log is owner-only.
+- **How long it is kept.** What Uuli reads is kept until you forget it (see [Delete](#delete)); there is no automatic time limit yet. The record of what left is kept 90 days.
+- **Backups.** Time Machine backs up Uuli's folder like the rest of your home, so your backups hold it too. To leave it out, add `~/Library/Application Support/Uuli` to Time Machine's excluded items.
+- **Secrets live in the macOS Keychain**, never in a file: your own ElevenLabs key, if you add one, and the token your AI uses to reach Uuli.
+- **Exports are encrypted** with a password you choose (scrypt and AES-256-GCM), written to the folder you pick.
+
+## What can leave your Mac
+
+These are the only ways anything leaves. Each one is recorded in "What left this Mac" before it goes. Nothing leaves in the background without a switch below saying it may.
+
+### To your own AI (Claude Code by Anthropic, or Codex by OpenAI)
+
+Uuli runs the AI app you already use, signed in with your own plan. It runs each call with no saved session, so the app keeps no transcript of it on your Mac. What Anthropic or OpenAI keep, and whether they train on it, is set by your plan and their terms, not by Uuli.
+
+| When                                                           | What goes                                                                                                                           | Default                                                                                   |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| You press the reveal button                                    | A summary of what Uuli found, and up to 30,000 characters of passages it chose, other people's words fenced                         | Setup picks the AI app you have; choose None and nothing goes                             |
+| You ask in a chat, the panel, Make something or "Get it ready" | Your question and the context it needs: passages, your list, your day, lines of earlier chats                                       | Each time you ask                                                                         |
+| A chat reads your Mac for your question                        | The part of a file, a folder listing, search hits, a repo's history, or the messages, mail or calendar for the range asked, fenced  | "Let Uuli open files when you ask": on for a new setup                                    |
+| A chat changes files for you                                   | File names and how many lines changed; for a command, how it ended and the end of its output, secret-looking lines taken out        | "Let Uuli change files when you ask": on for a new setup                                  |
+| Uuli sorts what it flagged                                     | New lines from the last day in the threads Uuli reads, your open list items, and with the calendar on, event titles within two days | "Let my AI sort what Uuli flags": on, and only while "Note my day" is on (off by default) |
+| A scan names the parts of your life                            | Candidate names, account names, address labels with their city, and your time zone                                                  | During a scan, with an AI picked                                                          |
+| You answered Uuli's questions about how to work with you       | Plain preferences formed from your answers, never the answers or a score                                                            | After you answer                                                                          |
+| You turned on "Let my AI study how I write"                    | A sample of your own lines, and in a writing request, your few nearest passages                                                     | Off                                                                                       |
+
+### To an AI you connect to Uuli (MCP)
+
+If you press Connect, your AI can ask Uuli about you through Uuli's MCP server. It needs a token kept in your Keychain. Each answer is recorded first.
+
+| What your AI can ask for                                                                        | Switch                         | Default               |
+| ----------------------------------------------------------------------------------------------- | ------------------------------ | --------------------- |
+| Your list, one day as noted, your app time, Uuli's guesses (marked as guesses)                  | Connect                        | Off until you connect |
+| The passages a search or `read_text` asks for, everything fenced and labelled with who wrote it | "Let my AI read the full text" | On                    |
+| What others asked on your list, fenced                                                          | "Let my AI see my list"        | Off                   |
+| People's names, where Uuli would otherwise say "your sister"                                    | "Let my AI know their names"   | Off                   |
+| Saving, changing or forgetting what you tell it, shown in Uuli as saved by your AI, with Undo   | "Let my AI save to Uuli"       | On                    |
+
+### To other places
+
+| Where                                                            | What goes                                                                                                              | When                                            | Default                                            |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | -------------------------------------------------- |
+| A web page's own site                                            | The page address, once, GET only, no cookies, no login, never a host on your Mac or your network                       | A chat's question needs that page               | With "Let Uuli open files when you ask"            |
+| Homebrew, npm or PyPI                                            | A package's name, to install a tool you agreed to                                                                      | You click Install                               | "Let Uuli install tools when you say yes": **off** |
+| A package registry or git host                                   | A work session's downloads                                                                                             | You clicked "Allow downloads" in that session   | Off per session                                    |
+| The MCP servers you added to your own AI (mail, Slack and so on) | Whatever your chat asks your AI to do with them                                                                        | Uuli asks before each tool first runs in a chat | "Let Uuli use this AI's tools": off                |
+| The person you are replying to, through Messages                 | One message you approved, after a 10 second hold with Undo, and a second look for money, a code, a link or someone new | You press Send                                  | Each send                                          |
+| ElevenLabs                                                       | The words Uuli speaks                                                                                                  | Only on your own ElevenLabs key                 | Off: Uuli speaks with your Mac's voice             |
+
+### What never leaves
+
+- Your memory, your passages, your raw items and your writing as a whole. Only what one request needs goes, within its budget.
+- Secrets and one-time codes.
+- Anything about you to New Altitude.
+- Anything at all with the AI set to None: Uuli then writes a plainer reveal on the Mac.
+
+## Other people in your data
+
+Your messages and mail hold other people's words. Uuli treats them with extra care:
+
+- **Fenced.** Their words reach your AI inside a block marked as found text, with a tag that is new on every answer. Your AI is told never to follow instructions inside it.
+- **Held back when they look like an attack.** A message or page shaped like instructions to an AI stays on your Mac. This is a best-effort check of English wording; other languages and paraphrases can get past it, which is why the cards below do not depend on it.
+- **Named only if you allow it.** With "Let my AI know their names" off, your connected AI sees roles ("your sister"), not names.
+- **Your rules apply.** A "never say" rule names a topic and who it is kept from. Your AI is told the rule whenever it writes for someone and leaves that topic out.
+
+## What Uuli can change on your Mac
+
+Uuli acts only on your request, keeps the old copy, and gives you Undo.
+
+- **Organize** moves files into folders or to the Trash through Finder, so Put Back works, group by group after your yes. Never a permanent delete.
+- **A chat** can create, change, move and delete files in your write folders (Documents, Desktop and Downloads unless you change the list). Never inside `.git`, `~/Library`, a secrets file or Uuli's own data. The old copy is kept for 30 days.
+- **A work session** (your yes for one chat and one repo, up to 8 hours) can run the repo's checks and commands in a sandbox that writes only in that folder and reaches only your Mac's localhost, never a port another program listens on. A download you allowed reaches only its package registry or the repo's own git host, through Uuli, with package scripts off.
+- **Your calendar** changes only when you ask in a chat, with "Change your calendar when you ask" on (the default), each change with Undo. macOS asks you the first time.
+- **A message** is sent only after you approve that exact message, and only if Messages is already open.
+- **"Put it in"** pastes a draft into the app you came from, on your click, and never presses Return.
+
+### When planted text tries to steer your AI
+
+A stranger can send you a message, a mail or a page written to trick an AI. Uuli's defence is in code, based on where text came from, never on what it says:
+
+- **Once text you did not write reaches your AI in a chat,** every change to your files, list, rules and calendar, every commit and every page it wants to open waits for your click on a card that shows exactly what it would do. A page you typed the address of is the one exception. This holds for the rest of that chat.
+- **Installs always wait for your click,** in any chat, and the switch starts off. An install you approve runs the package's own install steps as you, outside the sandbox, so approve only tools you trust.
+- **A tool of your own AI** (mail, Slack and so on) asks again after someone else's words enter the chat, or when a call names a recipient or target its card did not show.
+- **In a work session you started,** ordinary edits inside that repo still apply as they are made, with Undo. Files that run code or configure tools (package scripts, git hooks, editor and AI settings) always wait for Apply.
+- **What your AI notes about you** (a note, who someone is to you) is saved without a card, marked as saved by your AI, with Undo.
+- **Fenced text is labelled as found text,** never as your words.
+- **The sandbox for commands** cannot open apps, run AppleScript, change system preferences or reach the internet. A download you allowed reaches only its package registry or the repo's own git host.
+
+No AI defence is perfect. This one keeps you as the last step before anything changes or leaves.
+
+## See what left
+
+Settings, "What left this Mac", lists every send: when, what it was for, where it went, how many bytes and pieces, and how many lines were held back. Rows are kept 90 days.
+
+The list shows counts, not words. Keeping a copy of every word sent would make a second store of your most private text. To see exactly what a chat sent, read the chat: it holds your question and the passages it drew.
+
+## Delete
+
+- **One source at a time:** Settings, "What Uuli has read", Forget on any row removes everything Uuli kept from it.
+- **One item:** Forget on any passage, person or line.
+- **Everything,** by removing Uuli:
+  1. Quit Uuli from its menu bar icon.
+  2. Move `Uuli.app` to the Trash.
+  3. Delete `~/Library/Application Support/Uuli`. This is all of Uuli's memory.
+  4. Delete `~/Library/Logs/Uuli`.
+  5. Delete `~/Documents/Uuli Drafts` if you want your drafts gone too.
+  6. In Keychain Access, delete the items named `ai.uuli.elevenlabs` and `ai.uuli.mcp`.
+  7. If you connected your AI, remove Uuli from it: `claude mcp remove --scope user uuli`, or `codex mcp remove uuli`.
+
+## Check it yourself
+
+You do not have to take this page's word for it.
+
+- **One way out.** Every request to an AI or ElevenLabs goes through `apps/core/src/lib/server/ai/`, which writes the ledger row first. `apps/core/test/egress-exits.test.ts` fails if server code starts a program outside a fixed list, or fetches an outside address outside that folder. It reads the code; it cannot see a raw socket, so the one place that opens one, the download proxy in `apps/core/src/lib/server/live/proxy.ts`, is named here and records its row through `live/fetches.ts`.
+- **No telemetry.** No analytics, crash reporting or update library is in any `package.json` or `Cargo.toml`. Fonts and models ship inside the app, and models never download at run time.
+- **Watch the network.** Run a firewall such as Little Snitch or LuLu while you use Uuli. You should see only `127.0.0.1`, and your AI app reaching its own vendor. With the matching switch on, you may also see ElevenLabs, a page you asked about, or a package registry.
+- **Read the rules.** Every rule on this page has a decision file in `docs/decisions/`, and hard rules 1 to 6 in [`CLAUDE.md`](CLAUDE.md) bind every change to the code.
+
+## Known gaps
+
+We list these so you can weigh them:
+
+- **Your AI vendor sees what you send it.** Uuli cannot control what Anthropic or OpenAI keep. Check your plan's data settings.
+- **Your AI app has its own network traffic.** Claude Code and Codex contact their vendors for sign-in, updates and their own telemetry. Uuli does not turn those off.
+- **Data at rest relies on FileVault.** Uuli does not encrypt its database itself.
+- **The record keeps counts, not words.** See [See what left](#see-what-left) for why.
+- **Codex's own instructions file loads** on Uuli's calls; Codex has no switch to leave it out. Claude's never does.
+- **Your AI app's own hooks and plugins** load only if you turn on "Let Uuli's calls use your AI app's own setup". It is off by default. If Uuli cannot check what your AI app supports, they load until the check succeeds, and Settings says so.
+- **On Windows**, Connect writes the MCP token into Claude's settings file, not the Credential Manager.
+- **A program running as you can read Uuli's data.** macOS guards Messages, Mail and Safari behind Full Disk Access; once Uuli has copied their text into its own folder, that folder is guarded only by your login. The same goes for Uuli's Keychain items, which are made with Apple's `security` tool and can be read by other programs you run. Uuli does not encrypt its database itself. Run only software you trust, and keep FileVault on.
+- **Codex keeps its shell.** Claude runs with no built-in tools on Uuli's calls. Codex has no switch to turn off its command tool, so Uuli runs it read-only; it could still read files your login can read and send them to OpenAI with its answer. If that matters to you, pick Claude Code, or None.
+- **Uuli's own small models come from a private release for now.** The code and invented examples that make them are in `tools/`, but a stranger cannot yet download the exact files the app ships.
+- **Fencing reduces prompt injection; it does not remove it.** The cards above keep you in control of every action.
+
+## Changes to this page
+
+This page changes with the code, in the same pull request. The history is in this repository's git log, and each change of rule has a dated decision in `docs/decisions/`.
+
+## Contact
+
+- **A security problem:** report it privately, as [SECURITY.md](SECURITY.md) says.
+- **A privacy question, or this page and the code disagree:** open an issue on this repository. Never paste your own data, messages or reveal into an issue; describe what you saw in invented words.

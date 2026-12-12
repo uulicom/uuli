@@ -1,0 +1,301 @@
+// A chat shows what Uuli is doing while it answers (2026-12-05): real steps only, from Uuli's own
+// work and the AI app's stream, and the answer as it is written with Uuli's control lines (Noted,
+// Bucket, Used and cited line numbers) never on screen. A stand-in AI streams as each app does.
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import type { AccessChoice } from '@uuli/contract';
+import { useEmbedder } from '@uuli/models';
+import { claudeStream, codexStream, fakeCli, type FakeAnswer, type FakeTool } from './fake-cli.ts';
+
+const root = mkdtempSync(join(tmpdir(), 'uuli-chat-progress-'));
+const keepHome = process.env.HOME;
+process.env.HOME = join(root, 'home');
+process.env.UULI_HOME = join(root, 'uuli');
+process.env.UULI_NO_WATCH = '1';
+mkdirSync(process.env.HOME, { recursive: true });
+mkdirSync(process.env.UULI_HOME, { recursive: true });
+after(() => {
+  process.env.HOME = keepHome;
+  rmSync(root, { recursive: true, force: true });
+});
+
+const SAME = Array.from({ length: 384 }, (_, i) => (i === 0 ? 1 : 0));
+before(() => useEmbedder(async (texts) => texts.map(() => SAME)));
+after(() => useEmbedder(null));
+
+const { memory } = await import('@uuli/memory');
+const { rulesFor } = await import('@uuli/funnel');
+const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
+const { createChat, getChat, say, watchAnswer } = await import('../src/lib/server/chats.ts');
+const { AnswerProgress, countWords, shownDraft, toolWords } =
+  await import('../src/lib/server/chat-progress.ts');
+const { withoutToolTags } = await import('../src/lib/server/recall/used.ts');
+
+/** What the stand-in AI answers next. */
+let next: FakeAnswer = { text: '' };
+const fake = fakeCli((run) =>
+  run.args.includes('-p') || run.args[0] === 'exec' ? next : { stdout: '' }
+);
+
+before(async () => {
+  useCliRunner(fake.runner);
+  (await import('@uuli/models')).useReactor(async () => null);
+});
+after(() => useCliRunner(null));
+
+async function useAgent(cli: 'claude' | 'codex') {
+  const agent = { cli, profileDir: join(root, `login-${cli}`) };
+  mkdirSync(agent.profileDir, { recursive: true });
+  await (
+    await memory()
+  ).setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+}
+
+/** An answer with a read tool's name in it, which never shows. */
+const ANSWER = [
+  'Saturday is open until **4 pm** [read_calendar], then dinner at Rosa’s.',
+  '',
+  '- Pack the tent'
+].join('\n');
+
+const TOOL_NAME = /\[read_calendar\]/;
+
+const CALENDAR: FakeTool = {
+  name: 'mcp__claude_ai_Google_Calendar__list_events',
+  input: {
+    calendarId: 'primary',
+    timeMin: '2026-12-05T00:00:00Z',
+    timeMax: '2026-12-08T00:00:00Z'
+  },
+  result: JSON.stringify({ events: [{ summary: 'Dinner' }, { summary: 'Run' }] })
+};
+
+test('the answer shows as written, as it is kept, but a tool name', () => {
+  // Once whole, what showed is the answer Uuli keeps (`withoutToolTags`).
+  assert.equal(shownDraft(ANSWER), withoutToolTags(ANSWER));
+  assert.doesNotMatch(shownDraft(ANSWER), TOOL_NAME);
+  // No line of the AI's is read as a control line: every word of it shows.
+  assert.equal(shownDraft('Done.\nUsed: 10'), 'Done.\nUsed: 10');
+  assert.equal(shownDraft('Use the side gate'), 'Use the side gate');
+});
+
+test('a tool call is said in plain words: its service, plain dates and only the user’s own words', () => {
+  const question = 'Put guest post authoring on my calendar Friday';
+  const say = rulesFor('say', []);
+  const p = new AnswerProgress(question, say);
+  const quote = (t: string) => (p as unknown as { quote: (t: string) => string | null }).quote(t);
+  assert.equal(
+    toolWords(CALENDAR.name, CALENDAR.input, quote).text,
+    'Checking your Google Calendar for Dec 5 to 7'
+  );
+  const add = 'mcp__claude_ai_Google_Calendar__create_event';
+  assert.equal(
+    toolWords(
+      add,
+      { summary: 'Guest post authoring', start: { dateTime: '2026-12-11T10:00:00' } },
+      quote
+    ).text,
+    'Adding “Guest post authoring” to your Google Calendar on Dec 11'
+  );
+  // A title the user did not write shows as "something".
+  assert.equal(
+    toolWords(add, { summary: 'Call with Marco about the lease' }, quote).text,
+    'Adding something to your Google Calendar'
+  );
+  // A search the AI wrote itself is named by its service only.
+  assert.equal(
+    toolWords('mcp__gmail__search_gmail_messages', { query: 'from:marco invoice' }, quote).text,
+    'Searching your Gmail'
+  );
+  // One server with several services: the tool names which.
+  assert.equal(toolWords('mcp__gmail__get_events', {}, quote).text, 'Checking your calendar');
+  assert.equal(toolWords('mcp__plaud__transcribe', {}, quote).text, 'Using Plaud: transcribe');
+  // The user's own words the secret check holds do not show.
+  const held = new AnswerProgress('Put wifi password: orchard42 on my calendar', say);
+  const heldQuote = (t: string) =>
+    (held as unknown as { quote: (t: string) => string | null }).quote(t);
+  assert.equal(
+    toolWords(add, { summary: 'wifi password: orchard42' }, heldQuote).text,
+    'Adding something to your Google Calendar'
+  );
+  // With the rules unreadable, nothing of the question shows.
+  const blind = new AnswerProgress(question, null);
+  assert.equal(
+    (blind as unknown as { quote: (t: string) => string | null }).quote('Guest post authoring'),
+    null
+  );
+});
+
+test('what a tool gave back is counted, never read', () => {
+  assert.equal(countWords([{ type: 'text', text: CALENDAR.result }]), '2 events');
+  assert.equal(countWords('[]'), 'nothing found');
+  assert.equal(countWords('[{"a":1}]'), '1 result');
+  assert.equal(countWords([{ type: 'text', text: 'Marco wrote: see you at 6' }]), null);
+});
+
+/** Says one line in a new chat and gathers every view of its answer a page would hear. */
+async function watchSay(text: string) {
+  const { id } = await createChat({});
+  const views: { steps: { kind: string; text: string; detail?: string }[]; draft: string }[] = [];
+  let ended = false;
+  const reply = say(id, text);
+  for (let i = 0; i < 200; i++) {
+    if (watchAnswer(id, (v) => (v ? views.push(v) : (ended = true)))) break;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  const answer = await reply;
+  const stored = (await getChat(id))!.messages.find((m) => m.role === 'uuli')!;
+  return { answer, stored, views, ended: () => ended };
+}
+
+test('Claude: each real step shows as it happens, and the answer as it is written', async () => {
+  await useAgent('claude');
+  next = {
+    text: ANSWER,
+    stream: claudeStream({ think: true, tools: [CALENDAR], text: ANSWER, piece: 9, sources: [] }),
+    pace: 90
+  };
+  const { answer, stored, views, ended } = await watchSay('What do I have this weekend?');
+  assert.ok(answer?.reply.text.startsWith('Saturday is open until **4 pm**'), answer?.reply.text);
+  assert.ok(ended(), 'the page hears that the answer is in');
+  const kinds = [...new Set(views.flatMap((v) => v.steps.map((s) => s.kind)))];
+  assert.deepEqual(kinds, ['read', 'memory', 'ask', 'think', 'tool', 'write']);
+  const last = views.at(-1)!;
+  const tool = last.steps.find((s) => s.kind === 'tool')!;
+  assert.equal(tool.text, 'Checking your Google Calendar for Dec 5 to 7');
+  assert.equal(tool.detail, '2 events');
+  assert.ok(views.filter((v) => v.draft).length > 3, 'the answer shows as it is written');
+  for (const v of views) assert.doesNotMatch(v.draft, TOOL_NAME);
+  // Folded under the answer once it is in.
+  assert.equal(stored.trail?.summary.startsWith('Checked your Google Calendar'), true);
+  assert.ok(stored.trail!.steps.every((s) => s.end !== undefined));
+  // The AI was asked for its stream.
+  assert.ok(fake.runs.at(-1)!.args.includes('stream-json'));
+});
+
+test('Codex: its tool calls and its answer show, from exec --json', async () => {
+  await useAgent('codex');
+  next = { text: ANSWER, stream: codexStream({ tools: [CALENDAR], text: ANSWER }), pace: 90 };
+  const { answer, stored, views } = await watchSay('What do I have this weekend?');
+  assert.ok(answer?.reply.text.startsWith('Saturday is open'));
+  assert.ok(fake.runs.at(-1)!.args.includes('--json'));
+  const steps = stored.trail!.steps;
+  assert.deepEqual(
+    steps.map((s) => s.kind),
+    ['read', 'memory', 'ask', 'think', 'tool', 'write']
+  );
+  assert.equal(steps[2].text, 'Asking Codex');
+  assert.equal(steps[4].detail, '2 events');
+  for (const v of views) assert.doesNotMatch(v.draft, TOOL_NAME);
+});
+
+test('lines of a stream Uuli cannot read are skipped: the answer stands, with Uuli’s own steps', async () => {
+  await useAgent('claude');
+  next = {
+    text: 'Nothing on Saturday.',
+    stream: [
+      { type: 'stream_event', event: { type: 'content_block_delta', index: 3 } },
+      { what: 1 },
+      // The answer is read from the turn's own messages (`turnText`), as Claude prints them.
+      { type: 'assistant', message: { content: [{ type: 'text', text: 'Nothing on Saturday.' }] } }
+    ]
+  };
+  const { answer, stored } = await watchSay('Anything on Saturday?');
+  assert.equal(answer?.reply.text, 'Nothing on Saturday.');
+  assert.deepEqual(
+    stored.trail!.steps.map((s) => s.kind),
+    ['read', 'memory', 'ask', 'write']
+  );
+});
+
+test('a pending approval in either CLI has its own trail, even when the requested change returned an error', async () => {
+  const { APPROVAL_RECEIPT } = await import('../src/lib/chats/progress.ts');
+  for (const cli of ['claude', 'codex']) {
+    const p = new AnswerProgress('Move lunch', rulesFor('say', []));
+    const tool = 'move_event';
+    if (cli === 'claude') {
+      p.line({
+        type: 'assistant',
+        message: {
+          content: [{ type: 'tool_use', id: 't', name: 'mcp__uuli-local__' + tool, input: {} }]
+        }
+      });
+      p.line({
+        type: 'user',
+        message: {
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: 't',
+              is_error: true,
+              content: [
+                { type: 'text', text: 'The event is unchanged.' },
+                { type: 'text', text: APPROVAL_RECEIPT }
+              ]
+            }
+          ]
+        }
+      });
+    } else {
+      p.line({
+        type: 'item.completed',
+        item: {
+          id: 't',
+          type: 'mcp_tool_call',
+          server: 'uuli-local',
+          tool,
+          status: 'failed',
+          result: { isError: true, _meta: { 'uuli/outcome': 'waiting' }, content: [] }
+        }
+      });
+    }
+    const trail = p.finish();
+    const step = trail.steps.find((s) => s.kind === 'tool');
+    assert.equal(step?.text, 'Waiting for your approval', cli);
+    assert.equal(step?.failed, undefined, cli);
+    assert.match(trail.summary, /asked for your approval/i);
+    assert.doesNotMatch(trail.summary, /moved an event/i);
+  }
+});
+
+test('an AI that gives nothing back says so on its step', async () => {
+  await useAgent('claude');
+  next = { code: 1 };
+  const { stored } = await watchSay('Anything on Sunday?');
+  const ask = stored.trail!.steps.find((s) => s.kind === 'ask')!;
+  assert.equal(ask.failed, true);
+});
+
+test('activity groups keep counts across intervening steps and keep overlapping calls visible', async () => {
+  const { activityRows, ACTIVITY_PAGE } = await import('../src/lib/chats/progress.ts');
+  const msg = {
+    kind: 'tool' as const,
+    text: 'Searching your messages',
+    done: 'searched your messages'
+  };
+  const steps = [
+    { kind: 'read' as const, text: 'Reading', at: 0, end: 1 },
+    { ...msg, at: 1 },
+    {
+      kind: 'tool' as const,
+      text: 'Searching memory',
+      done: 'searched your memory',
+      at: 2,
+      end: 3
+    },
+    { ...msg, text: 'Searching your messages for a date', at: 3, end: 5, failed: true },
+    { kind: 'write' as const, text: 'Writing', at: 6, end: 7 }
+  ];
+  const visible = activityRows(steps).slice(-ACTIVITY_PAGE);
+  assert.deepEqual(
+    visible.map((r) => r.kind),
+    ['tool', 'write', 'tool']
+  );
+  assert.equal(visible[2].count, 2);
+  assert.equal(visible[2].end, undefined);
+  assert.equal(visible[2].failures, 1);
+  assert.equal(toolWords('mcp__uuli-lookups__search_messages', {}, () => null).done, msg.done);
+});

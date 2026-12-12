@@ -1,0 +1,3 @@
+# Attention ranks the reveal, and the reveal comes in chapters
+
+Decision (2026-11-19, @joshxpierce): agreement between sources makes a claim true, but share of attention decides what matters. The summary gives every ranked line its measured share (of browsing, commits, app launches, plays, and of all topics), and the AI ranks by it; anything under about 2% of its measure is a detail, never a chapter lead or the headline. Single file names no longer reach the AI. The reveal is as broad as the person: chapters, one per side of them (usually 5 to 8, 20 to 35 observations), with "What's on your mind" built from their own searches clustered on their own. The script speaks only each chapter's highlights; the rest is explored.

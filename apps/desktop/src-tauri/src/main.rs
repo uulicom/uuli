@@ -1,0 +1,474 @@
+//! Uuli for the Mac. A Tauri shell that runs the core server (Node, as a
+//! sidecar) and shows it in a window. What it does, step by step, is in
+//! `apps/desktop/CLAUDE.md`.
+
+// A release build on Windows is a windowed app, so it opens no console window of its own.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod env;
+mod menu;
+mod overlay;
+#[cfg(target_os = "macos")]
+mod pill;
+mod server;
+#[cfg(target_os = "macos")]
+mod window_controls;
+
+use std::env::consts::EXE_SUFFIX;
+use std::path::PathBuf;
+use std::thread;
+
+use tauri::image::Image;
+use tauri::tray::TrayIconBuilder;
+use tauri::webview::NewWindowResponse;
+use tauri::window::Color;
+use tauri::{
+    AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent, Wry,
+};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+use server::Server;
+
+const MAIN: &str = "main";
+const LOADING: &str = "loading";
+/// The page colour, so an unpainted frame is dark (#12161f).
+const BACKGROUND: Color = Color(0x12, 0x16, 0x1f, 0xff);
+
+fn main() {
+    let builder = tauri::Builder::<Wry>::default();
+    // A second Uuli on Windows brings the running one's window forward and quits, before it
+    // starts anything of its own (apps/desktop/CLAUDE.md, step 1). macOS keeps one copy of an
+    // app opened from the Finder itself. First, so no other plugin sets up in the copy that quits.
+    #[cfg(windows)]
+    let builder = if env::one_instance(env::port()) {
+        builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show(app)
+        }))
+    } else {
+        builder
+    };
+    let builder = builder.plugin(tauri_plugin_dialog::init()).plugin(
+        tauri_plugin_global_shortcut::Builder::new()
+            .with_handler(|app, _shortcut, event| {
+                if event.state() == ShortcutState::Pressed {
+                    ask(app);
+                }
+            })
+            .build(),
+    );
+    // The silent notice for a promise due soon, posted from Rust by the menu thread
+    // (src/menu.rs). No capability grants the page the plugin's commands.
+    #[cfg(target_os = "macos")]
+    let builder = builder.plugin(tauri_plugin_notification::init());
+    let builder = builder
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let quitting = handle.clone();
+            server::on_quit_signal(move || quitting.exit(0));
+            tray(&handle)?;
+            // Registered here, not by the plugin's builder: there a shortcut another program
+            // holds fails the plugin, and with it the whole app.
+            if let Err(e) = handle.global_shortcut().register(overlay::SHORTCUT) {
+                say(&format!(
+                    "the panel shortcut could not be registered ({e}); the menu bar item still works"
+                ));
+            }
+            thread::spawn(move || start(&handle));
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Closing Uuli hides it. The core keeps running, so its MCP
+            // server still answers the owner's AI.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == MAIN {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        });
+    // "Put it in" on Windows: the shell pastes, because only the program in front may bring
+    // another window forward (src/overlay/win32.rs).
+    #[cfg(windows)]
+    let builder = builder.invoke_handler(tauri::generate_handler![overlay::win32::paste_draft]);
+    // The pill's page and the stage ask the shell to place, drag and mark (src/pill.rs).
+    #[cfg(target_os = "macos")]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        pill::pill_ready,
+        pill::pill_size,
+        pill::pill_drag,
+        pill::pill_pick,
+        pill::pill_release,
+        pill::pill_keys,
+        pill::pill_cloak,
+        pill::pill_seen,
+        pill::stage_done
+    ]);
+    // A failure here is logged, not a panic: a windowed app's panic message goes nowhere.
+    let app = match builder.build(tauri::generate_context!()) {
+        Ok(app) => app,
+        Err(e) => {
+            say(&format!("Uuli could not start: {e}"));
+            std::process::exit(1);
+        }
+    };
+
+    app.run(|app, event| match event {
+        // The last window closed. The menu bar item keeps the app alive.
+        RunEvent::ExitRequested {
+            code: None, api, ..
+        } => api.prevent_exit(),
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen {
+            has_visible_windows: false,
+            ..
+        } => show(app),
+        // Windows go first, so the wait for Node never shows a spinning wheel.
+        RunEvent::Exit => {
+            for window in app.webview_windows().values() {
+                let _ = window.hide();
+            }
+            say("quitting");
+            server::stop();
+        }
+        _ => {}
+    });
+}
+
+/// Runs on its own thread: picks the server, starts it, and opens the window.
+fn start(app: &AppHandle) {
+    // Development: open a server that already runs, such as vite dev. Its key
+    // is the one that core made and kept in its data folder, which
+    // `npm run shell` passes as UULI_KEY (scripts/shell.ts).
+    if let Ok(url) = std::env::var("UULI_SERVER_URL") {
+        match Url::parse(&url) {
+            Ok(url) => {
+                say(&format!(
+                    "UULI_SERVER_URL is set, opening {url} without Node"
+                ));
+                match std::env::var("UULI_KEY") {
+                    Ok(key) if server::is_key(&key) => server::set_key(key),
+                    _ => say(
+                        "UULI_KEY is not a key, so the core will refuse the window: start the core first, then the shell",
+                    ),
+                }
+                overlay::set_server(&url);
+                open_main(app, &url);
+                #[cfg(target_os = "macos")]
+                pill::open(app, &url);
+                if let Some(port) = url.port_or_known_default() {
+                    menu::start(app.clone(), port);
+                }
+            }
+            Err(e) => fail(app, &format!("UULI_SERVER_URL is not a URL: {e}")),
+        }
+        return;
+    }
+
+    let port = env::port();
+    if server::port_taken(port) {
+        alert(
+            app,
+            MessageDialogKind::Info,
+            &format!(
+                "Uuli is already running.\n\nSomething already answers on port {port}. Quit it, then open Uuli again."
+            ),
+        );
+        app.exit(0);
+        return;
+    }
+    let Some(node) = node_binary() else {
+        return fail(app, "Uuli cannot find its copy of Node. Reinstall Uuli.");
+    };
+    let Some(resources) = resources(app) else {
+        return fail(app, "Uuli cannot find its core server. Reinstall Uuli.");
+    };
+
+    // A new key for this launch: the windows sign in with it, and Node gets it
+    // on its stdin.
+    match server::new_key() {
+        Ok(key) => server::set_key(key),
+        Err(e) => return fail(app, &format!("Uuli could not make its key: {e}")),
+    }
+
+    show_loading(app);
+    let server = Server {
+        node,
+        code: resources.join("server"),
+        resources,
+        port,
+        path: env::login_path(),
+        home: env::uuli_home(),
+        log: env::log_file(),
+    };
+    let Ok(url) = Url::parse(&server.url()) else {
+        return fail(app, "Uuli built a bad URL for its server.");
+    };
+    overlay::set_server(&url);
+    say(&format!(
+        "starting the core on {url}, log in {}",
+        server.log.display()
+    ));
+    // The menu's lines start once the core first answers, so the first ask
+    // finds it awake.
+    let on_ready = || {
+        open_main(app, &url);
+        #[cfg(target_os = "macos")]
+        pill::open(app, &url);
+        menu::start(app.clone(), port);
+    };
+    if let Err(message) = server.supervise(on_ready) {
+        fail(app, &message);
+    }
+}
+
+/// Node sits beside the shell: `Contents/MacOS/node` on the Mac, `node.exe`
+/// beside `uuli.exe` on Windows. A debug build without the bundle falls back
+/// to the copy the stage script leaves in `binaries/`, named for the target
+/// the way Tauri names a sidecar.
+fn node_binary() -> Option<PathBuf> {
+    let beside = std::env::current_exe()
+        .ok()?
+        .parent()?
+        .join(format!("node{EXE_SUFFIX}"));
+    if beside.is_file() {
+        return Some(beside);
+    }
+    dev_path(&format!(
+        "binaries/node-{}{EXE_SUFFIX}",
+        env!("TAURI_ENV_TARGET_TRIPLE")
+    ))
+}
+
+/// The folder that holds `server/`: `Contents/Resources` in the app. A debug
+/// build without the bundle falls back to `apps/desktop/stage`.
+fn resources(app: &AppHandle) -> Option<PathBuf> {
+    let has_server = |dir: &PathBuf| dir.join("server").join(server::ENTRY).is_file();
+    if let Ok(dir) = app.path().resource_dir() {
+        if has_server(&dir) {
+            return Some(dir);
+        }
+    }
+    dev_path("../stage").filter(has_server)
+}
+
+/// Debug builds only, so a release never carries the builder's source folder.
+#[cfg(debug_assertions)]
+fn dev_path(relative: &str) -> Option<PathBuf> {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(relative)
+        .canonicalize()
+        .ok()
+}
+
+#[cfg(not(debug_assertions))]
+fn dev_path(_relative: &str) -> Option<PathBuf> {
+    None
+}
+
+/// The small dark window that says "Uuli is waking up".
+fn show_loading(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(LOADING) {
+        let _ = window.show();
+        return;
+    }
+    let builder = WebviewWindowBuilder::new(app, LOADING, WebviewUrl::App("index.html".into()))
+        .title("Uuli")
+        .inner_size(360.0, 200.0)
+        .resizable(false)
+        .center()
+        .background_color(BACKGROUND);
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true);
+    let _ = builder.build();
+}
+
+/// Opens the core in the main window, or reloads it after a restart, each
+/// time through the core's sign-in, so the window holds this launch's key.
+fn open_main(app: &AppHandle, url: &Url) {
+    let home = server::sign_in(url, "/", None);
+    if let Some(window) = app.get_webview_window(MAIN) {
+        say("the core restarted, reloading the window");
+        let _ = window.navigate(home);
+        return;
+    }
+    let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(home))
+        .title("Uuli")
+        .inner_size(1280.0, 820.0)
+        .min_inner_size(860.0, 620.0)
+        .center()
+        .background_color(BACKGROUND);
+    let builder = keep_on_core(builder, url);
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true);
+    let built = builder.build();
+    if let Some(loading) = app.get_webview_window(LOADING) {
+        let _ = loading.close();
+    }
+    match built {
+        Ok(window) => {
+            install_window_controls(&window);
+            say(&format!("opened the window on {url}"));
+        }
+        Err(e) => fail(app, &format!("Uuli could not open its window: {e}")),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn install_window_controls(window: &WebviewWindow) {
+    window_controls::install(window);
+}
+
+#[cfg(not(target_os = "macos"))]
+fn install_window_controls(_window: &WebviewWindow) {}
+
+/// The guard on both of the core's windows, the main one and the panel: the
+/// core's own origin stays in the window, and every other link and every new
+/// window goes to the default browser.
+fn keep_on_core<'a>(
+    builder: WebviewWindowBuilder<'a, Wry, AppHandle>,
+    home: &Url,
+) -> WebviewWindowBuilder<'a, Wry, AppHandle> {
+    let home = home.clone();
+    builder
+        .on_navigation(move |to| stay_or_open(&home, to))
+        .on_new_window(|to, _| {
+            open_in_browser(&to);
+            NewWindowResponse::Deny
+        })
+}
+
+/// The core's own origin stays in the window. Links anywhere else open in the
+/// default browser. Other schemes (about:, data:, blob:) stay put.
+fn stay_or_open(home: &Url, to: &Url) -> bool {
+    match to.scheme() {
+        "http" | "https" if to.origin() == home.origin() => true,
+        "http" | "https" | "mailto" | "tel" => {
+            open_in_browser(to);
+            false
+        }
+        _ => true,
+    }
+}
+
+/// Hands the link to the system: `/usr/bin/open` on the Mac, waited for on a
+/// thread of its own so the window never waits; `ShellExecuteExW` on Windows.
+fn open_in_browser(url: &Url) {
+    if !matches!(url.scheme(), "http" | "https" | "mailto" | "tel") {
+        return;
+    }
+    let url = url.to_string();
+    thread::spawn(move || {
+        if let Err(e) = open::that_detached(&url) {
+            say(&format!("could not open a link in the browser: {e}"));
+        }
+    });
+}
+
+/// Brings the main window forward, or the loading window while it starts.
+fn show(app: &AppHandle) {
+    let window = app
+        .get_webview_window(MAIN)
+        .or_else(|| app.get_webview_window(LOADING));
+    if let Some(window) = window {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// The menu bar item "Ask Uuli about this app" and Control Option U. On the Mac they open the
+/// pill's line; with the pill switched off, and everywhere else, the panel.
+fn ask(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    if pill::ask(app) {
+        return;
+    }
+    let app = app.clone();
+    thread::spawn(move || overlay::open(&app));
+}
+
+/// The menu bar item. Its menu (`menu.rs`) starts with no brief lines; the
+/// menu thread adds them once the core answers.
+fn tray(app: &AppHandle) -> tauri::Result<()> {
+    // "Open Uuli when I log in" is on by default, once (docs/decisions/2026-12-10_switches-that-send-nothing-start-on.md).
+    let home = env::uuli_home();
+    let set = server::private_dir(&home)
+        .map_err(|e| e.to_string())
+        .and_then(|()| menu::login::on_by_default(&home.join("login-item-set")));
+    if let Err(why) = set {
+        say(&format!("the login item was not turned on: {why}"));
+    }
+    let menu = menu::build(app, &[], menu::login::status())?;
+    TrayIconBuilder::with_id(menu::TRAY)
+        .icon(tray_image(app)?)
+        .icon_as_template(cfg!(target_os = "macos"))
+        .tooltip("Uuli")
+        .menu(&menu)
+        .build(app)?;
+    // The menu thread replaces the menu with `set_menu`. Tauri keeps menu
+    // handlers in one list for the whole app that `set_menu` leaves alone, so
+    // this one handler serves every menu the thread builds.
+    app.on_menu_event(|app, event| match event.id().as_ref() {
+        id if id.starts_with(menu::LINE) => show(app),
+        menu::ASK => ask(app),
+        #[cfg(target_os = "macos")]
+        menu::PILL => {
+            pill::toggle(app);
+            menu::rebuild(app);
+        }
+        menu::OPEN => show(app),
+        menu::LOGIN => {
+            let app = app.clone();
+            thread::spawn(move || menu::toggle_login(&app));
+        }
+        menu::QUIT => app.exit(0),
+        _ => {}
+    });
+    Ok(())
+}
+
+/// The menu bar picture. On the Mac, the Uuli mark as a template the system colours for a light
+/// or dark bar: 27 by 15 points inside the 18 point height the tray draws at, in the pixels of
+/// the main display. Elsewhere, the app icon.
+fn tray_image(app: &AppHandle) -> tauri::Result<Image<'static>> {
+    let bytes: &[u8] = if cfg!(not(target_os = "macos")) {
+        include_bytes!("../icons/32x32.png")
+    } else if app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .is_some_and(|m| m.scale_factor() < 1.5)
+    {
+        include_bytes!("../icons/tray.png")
+    } else {
+        include_bytes!("../icons/tray@2x.png")
+    };
+    Image::from_bytes(bytes)
+}
+
+/// One line of the shell's own, to stderr and the log.
+fn say(line: &str) {
+    eprintln!("uuli: {line}");
+    server::note(&env::log_file(), line);
+}
+
+/// Shows a message. Only call it off the main thread: it waits for OK.
+fn alert(app: &AppHandle, kind: MessageDialogKind, message: &str) {
+    app.dialog()
+        .message(message)
+        .title("Uuli")
+        .kind(kind)
+        .blocking_show();
+}
+
+fn fail(app: &AppHandle, message: &str) {
+    say(message);
+    alert(app, MessageDialogKind::Error, message);
+    app.exit(1);
+}

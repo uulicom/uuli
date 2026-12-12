@@ -1,0 +1,888 @@
+[
+  {
+    "text": "hey Uuli, what do I have going on this weekend?",
+    "shape": "agenda",
+    "act": false,
+    "when": "this_weekend",
+    "lang": "en"
+  },
+  {
+    "text": "anything I'm forgetting for tomorrow?",
+    "shape": "agenda",
+    "act": false,
+    "when": "tomorrow",
+    "lang": "en"
+  },
+  { "text": "what's on tonight", "shape": "agenda", "act": false, "when": "tonight", "lang": "en" },
+  {
+    "text": "is anything due before friday",
+    "shape": "agenda",
+    "act": false,
+    "when": "friday",
+    "lang": "en"
+  },
+  {
+    "text": "what does next week look like for me",
+    "shape": "agenda",
+    "act": false,
+    "when": "next_week",
+    "lang": "en"
+  },
+  { "text": "who is Robin Vale?", "shape": "answer", "act": false, "when": "none", "lang": "en" },
+  {
+    "text": "did Kit ever reply about the barbecue",
+    "shape": "answer",
+    "act": false,
+    "when": "none",
+    "lang": "en"
+  },
+  {
+    "text": "can you check my email for the ferry tickets",
+    "shape": "answer",
+    "act": true,
+    "when": "none",
+    "lang": "en"
+  },
+  {
+    "text": "look in my calendar, am I free Thursday at 3?",
+    "shape": "answer",
+    "act": true,
+    "when": "thursday",
+    "lang": "en"
+  },
+  {
+    "text": "add the lantern walk to my calendar for Saturday at 6",
+    "shape": "do",
+    "act": true,
+    "when": "saturday",
+    "lang": "en"
+  },
+  {
+    "text": "remind me to call the vet tomorrow morning",
+    "shape": "do",
+    "act": true,
+    "when": "tomorrow",
+    "lang": "en"
+  },
+  {
+    "text": "reply to Dana that Sunday works",
+    "shape": "do",
+    "act": true,
+    "when": "sunday",
+    "lang": "en"
+  },
+  {
+    "text": "write a reply to Ines saying we'd love to come",
+    "shape": "draft",
+    "act": false,
+    "when": "none",
+    "lang": "en"
+  },
+  {
+    "text": "draft a short post about the bakery's new hours",
+    "shape": "draft",
+    "act": false,
+    "when": "none",
+    "lang": "en"
+  },
+  {
+    "text": "what do I owe people right now",
+    "shape": "list",
+    "act": false,
+    "when": "none",
+    "lang": "en"
+  },
+  {
+    "text": "which messages have I not answered",
+    "shape": "list",
+    "act": false,
+    "when": "none",
+    "lang": "en"
+  },
+  {
+    "text": "my top 10 apps this month",
+    "shape": "list",
+    "act": false,
+    "when": "none",
+    "lang": "en"
+  },
+  {
+    "text": "how do I move my photos to the new drive?",
+    "shape": "steps",
+    "act": false,
+    "when": "none",
+    "lang": "en"
+  },
+  {
+    "text": "should I take the call with the Halden team or push it?",
+    "shape": "decision",
+    "act": false,
+    "when": "none",
+    "lang": "en"
+  },
+  {
+    "text": "is it worth driving up for the market on Saturday",
+    "shape": "decision",
+    "act": false,
+    "when": "saturday",
+    "lang": "en"
+  },
+  {
+    "text": "catch me up on the thread with Marco",
+    "shape": "summary",
+    "act": false,
+    "when": "none",
+    "lang": "en"
+  },
+  { "text": "how was my day?", "shape": "story", "act": false, "when": "past", "lang": "en" },
+  {
+    "text": "what did I get done last week",
+    "shape": "story",
+    "act": false,
+    "when": "past",
+    "lang": "en"
+  },
+  {
+    "text": "ugh, so tired, tomorrow is huge",
+    "shape": "talk",
+    "act": false,
+    "when": "tomorrow",
+    "lang": "en"
+  },
+  { "text": "morning!", "shape": "talk", "act": false, "when": "none", "lang": "en" },
+  { "text": "we got the apartment!!", "shape": "talk", "act": false, "when": "none", "lang": "en" },
+  {
+    "text": "anything coming up I should know about?",
+    "shape": "agenda",
+    "act": false,
+    "when": "coming_days",
+    "lang": "en"
+  },
+  { "text": "what am I into lately", "shape": "list", "act": false, "when": "past", "lang": "en" },
+  {
+    "text": "¿qué tengo este fin de semana?",
+    "shape": "agenda",
+    "act": false,
+    "when": "this_weekend",
+    "lang": "es"
+  },
+  {
+    "text": "algo pendiente para mañana?",
+    "shape": "agenda",
+    "act": false,
+    "when": "tomorrow",
+    "lang": "es"
+  },
+  {
+    "text": "¿quién es Lucía Ferrer?",
+    "shape": "answer",
+    "act": false,
+    "when": "none",
+    "lang": "es"
+  },
+  {
+    "text": "mira en mi correo si llegó la factura del dentista",
+    "shape": "answer",
+    "act": true,
+    "when": "none",
+    "lang": "es"
+  },
+  {
+    "text": "apúntame la reunión con Tomás el martes a las 10",
+    "shape": "do",
+    "act": true,
+    "when": "tuesday",
+    "lang": "es"
+  },
+  {
+    "text": "recuérdame comprar pan esta noche",
+    "shape": "do",
+    "act": true,
+    "when": "tonight",
+    "lang": "es"
+  },
+  {
+    "text": "escríbeme una respuesta para Elena diciendo que sí vamos",
+    "shape": "draft",
+    "act": false,
+    "when": "none",
+    "lang": "es"
+  },
+  {
+    "text": "¿a quién le debo una respuesta?",
+    "shape": "list",
+    "act": false,
+    "when": "none",
+    "lang": "es"
+  },
+  {
+    "text": "¿cómo exporto mis contactos?",
+    "shape": "steps",
+    "act": false,
+    "when": "none",
+    "lang": "es"
+  },
+  {
+    "text": "¿me conviene aceptar el trabajo en Valencia?",
+    "shape": "decision",
+    "act": false,
+    "when": "none",
+    "lang": "es"
+  },
+  {
+    "text": "resúmeme la conversación con Pablo sobre el alquiler",
+    "shape": "summary",
+    "act": false,
+    "when": "none",
+    "lang": "es"
+  },
+  { "text": "¿qué tal fue mi día?", "shape": "story", "act": false, "when": "past", "lang": "es" },
+  {
+    "text": "buenos días!! hoy estoy a tope",
+    "shape": "talk",
+    "act": false,
+    "when": "today",
+    "lang": "es"
+  },
+  {
+    "text": "¿qué hay la semana que viene?",
+    "shape": "agenda",
+    "act": false,
+    "when": "next_week",
+    "lang": "es"
+  },
+  {
+    "text": "contesta a Marta que el sábado nos viene bien",
+    "shape": "do",
+    "act": true,
+    "when": "saturday",
+    "lang": "es"
+  },
+  {
+    "text": "¿cuándo es la cita del pediatra?",
+    "shape": "answer",
+    "act": false,
+    "when": "none",
+    "lang": "es"
+  },
+  { "text": "qué hice ayer?", "shape": "story", "act": false, "when": "past", "lang": "es" },
+  {
+    "text": "mis 5 canciones más escuchadas",
+    "shape": "list",
+    "act": false,
+    "when": "none",
+    "lang": "es"
+  },
+  {
+    "text": "qu'est-ce que j'ai ce week-end ?",
+    "shape": "agenda",
+    "act": false,
+    "when": "this_weekend",
+    "lang": "fr"
+  },
+  {
+    "text": "j'ai quelque chose de prévu demain soir ?",
+    "shape": "agenda",
+    "act": false,
+    "when": "tomorrow",
+    "lang": "fr"
+  },
+  {
+    "text": "c'est qui, Hugo Marchand ?",
+    "shape": "answer",
+    "act": false,
+    "when": "none",
+    "lang": "fr"
+  },
+  {
+    "text": "regarde dans mes mails si la mairie a répondu",
+    "shape": "answer",
+    "act": true,
+    "when": "none",
+    "lang": "fr"
+  },
+  {
+    "text": "ajoute le dîner chez Claire jeudi à 20h",
+    "shape": "do",
+    "act": true,
+    "when": "thursday",
+    "lang": "fr"
+  },
+  {
+    "text": "rappelle-moi d'appeler le plombier lundi",
+    "shape": "do",
+    "act": true,
+    "when": "monday",
+    "lang": "fr"
+  },
+  {
+    "text": "écris une réponse à Sophie pour dire qu'on sera en retard",
+    "shape": "draft",
+    "act": false,
+    "when": "none",
+    "lang": "fr"
+  },
+  {
+    "text": "qu'est-ce que je dois encore aux gens ?",
+    "shape": "list",
+    "act": false,
+    "when": "none",
+    "lang": "fr"
+  },
+  {
+    "text": "comment je change le mot de passe du wifi ?",
+    "shape": "steps",
+    "act": false,
+    "when": "none",
+    "lang": "fr"
+  },
+  {
+    "text": "tu penses que je devrais garder la voiture ou la vendre ?",
+    "shape": "decision",
+    "act": false,
+    "when": "none",
+    "lang": "fr"
+  },
+  {
+    "text": "fais-moi le point sur la discussion avec Antoine",
+    "shape": "summary",
+    "act": false,
+    "when": "none",
+    "lang": "fr"
+  },
+  {
+    "text": "raconte-moi ma journée",
+    "shape": "story",
+    "act": false,
+    "when": "past",
+    "lang": "fr"
+  },
+  {
+    "text": "je suis crevée ce soir",
+    "shape": "talk",
+    "act": false,
+    "when": "tonight",
+    "lang": "fr"
+  },
+  {
+    "text": "quoi de prévu dans les prochains jours ?",
+    "shape": "agenda",
+    "act": false,
+    "when": "coming_days",
+    "lang": "fr"
+  },
+  {
+    "text": "envoie à Julien le lien du restaurant",
+    "shape": "do",
+    "act": true,
+    "when": "none",
+    "lang": "fr"
+  },
+  {
+    "text": "à quelle heure est le cours de piano samedi ?",
+    "shape": "answer",
+    "act": false,
+    "when": "saturday",
+    "lang": "fr"
+  },
+  { "text": "bonjour !", "shape": "talk", "act": false, "when": "none", "lang": "fr" },
+  {
+    "text": "quels messages sont restés sans réponse ?",
+    "shape": "list",
+    "act": false,
+    "when": "none",
+    "lang": "fr"
+  },
+  {
+    "text": "was steht am Wochenende an?",
+    "shape": "agenda",
+    "act": false,
+    "when": "this_weekend",
+    "lang": "de"
+  },
+  {
+    "text": "hab ich morgen irgendwas?",
+    "shape": "agenda",
+    "act": false,
+    "when": "tomorrow",
+    "lang": "de"
+  },
+  { "text": "wer ist Jonas Weber?", "shape": "answer", "act": false, "when": "none", "lang": "de" },
+  {
+    "text": "schau mal in meinen Mails, ob die Bestätigung vom Hotel da ist",
+    "shape": "answer",
+    "act": true,
+    "when": "none",
+    "lang": "de"
+  },
+  {
+    "text": "trag den Elternabend am Mittwoch um 19 Uhr ein",
+    "shape": "do",
+    "act": true,
+    "when": "wednesday",
+    "lang": "de"
+  },
+  {
+    "text": "erinnere mich heute Abend an den Müll",
+    "shape": "do",
+    "act": true,
+    "when": "tonight",
+    "lang": "de"
+  },
+  {
+    "text": "schreib eine Antwort an Lena, dass wir gerne kommen",
+    "shape": "draft",
+    "act": false,
+    "when": "none",
+    "lang": "de"
+  },
+  {
+    "text": "wem schulde ich noch eine Antwort?",
+    "shape": "list",
+    "act": false,
+    "when": "none",
+    "lang": "de"
+  },
+  {
+    "text": "wie richte ich den neuen Drucker ein?",
+    "shape": "steps",
+    "act": false,
+    "when": "none",
+    "lang": "de"
+  },
+  {
+    "text": "soll ich das Angebot von der Agentur annehmen?",
+    "shape": "decision",
+    "act": false,
+    "when": "none",
+    "lang": "de"
+  },
+  {
+    "text": "fass mir den Chat mit Felix zusammen",
+    "shape": "summary",
+    "act": false,
+    "when": "none",
+    "lang": "de"
+  },
+  { "text": "wie war mein Tag?", "shape": "story", "act": false, "when": "past", "lang": "de" },
+  { "text": "puh, langer Tag heute", "shape": "talk", "act": false, "when": "today", "lang": "de" },
+  {
+    "text": "was ist nächste Woche los?",
+    "shape": "agenda",
+    "act": false,
+    "when": "next_week",
+    "lang": "de"
+  },
+  { "text": "sag Anna ab für Freitag", "shape": "do", "act": true, "when": "friday", "lang": "de" },
+  {
+    "text": "wann ist der Zahnarzttermin?",
+    "shape": "answer",
+    "act": false,
+    "when": "none",
+    "lang": "de"
+  },
+  {
+    "text": "was habe ich letzte Woche geschafft?",
+    "shape": "story",
+    "act": false,
+    "when": "past",
+    "lang": "de"
+  },
+  { "text": "meine Top 5 Podcasts", "shape": "list", "act": false, "when": "none", "lang": "de" },
+  {
+    "text": "o que eu tenho neste fim de semana?",
+    "shape": "agenda",
+    "act": false,
+    "when": "this_weekend",
+    "lang": "pt"
+  },
+  {
+    "text": "tem alguma coisa pra amanhã?",
+    "shape": "agenda",
+    "act": false,
+    "when": "tomorrow",
+    "lang": "pt"
+  },
+  {
+    "text": "quem é a Beatriz Lima?",
+    "shape": "answer",
+    "act": false,
+    "when": "none",
+    "lang": "pt"
+  },
+  {
+    "text": "dá uma olhada no meu email pra ver se o boleto chegou",
+    "shape": "answer",
+    "act": true,
+    "when": "none",
+    "lang": "pt"
+  },
+  {
+    "text": "marca a consulta com o Dr. Nuno na sexta às 9",
+    "shape": "do",
+    "act": true,
+    "when": "friday",
+    "lang": "pt"
+  },
+  {
+    "text": "me lembra de regar as plantas hoje à noite",
+    "shape": "do",
+    "act": true,
+    "when": "tonight",
+    "lang": "pt"
+  },
+  {
+    "text": "escreve uma resposta pra Carla dizendo que topo",
+    "shape": "draft",
+    "act": false,
+    "when": "none",
+    "lang": "pt"
+  },
+  {
+    "text": "o que eu ainda devo pras pessoas?",
+    "shape": "list",
+    "act": false,
+    "when": "none",
+    "lang": "pt"
+  },
+  {
+    "text": "como faço backup do celular?",
+    "shape": "steps",
+    "act": false,
+    "when": "none",
+    "lang": "pt"
+  },
+  {
+    "text": "vale a pena ir ao show no domingo?",
+    "shape": "decision",
+    "act": false,
+    "when": "sunday",
+    "lang": "pt"
+  },
+  {
+    "text": "me resume a conversa com o Rafael sobre a viagem",
+    "shape": "summary",
+    "act": false,
+    "when": "none",
+    "lang": "pt"
+  },
+  { "text": "como foi meu dia?", "shape": "story", "act": false, "when": "past", "lang": "pt" },
+  {
+    "text": "bom dia!! hoje vai ser corrido",
+    "shape": "talk",
+    "act": false,
+    "when": "today",
+    "lang": "pt"
+  },
+  {
+    "text": "o que vem por aí nos próximos dias?",
+    "shape": "agenda",
+    "act": false,
+    "when": "coming_days",
+    "lang": "pt"
+  },
+  {
+    "text": "responde pro Gabriel que sábado não dá",
+    "shape": "do",
+    "act": true,
+    "when": "saturday",
+    "lang": "pt"
+  },
+  {
+    "text": "quando é a reunião de pais?",
+    "shape": "answer",
+    "act": false,
+    "when": "none",
+    "lang": "pt"
+  },
+  {
+    "text": "quais mensagens ficaram sem resposta?",
+    "shape": "list",
+    "act": false,
+    "when": "none",
+    "lang": "pt"
+  },
+  {
+    "text": "cosa ho questo fine settimana?",
+    "shape": "agenda",
+    "act": false,
+    "when": "this_weekend",
+    "lang": "it"
+  },
+  {
+    "text": "ho qualcosa domani?",
+    "shape": "agenda",
+    "act": false,
+    "when": "tomorrow",
+    "lang": "it"
+  },
+  { "text": "chi è Matteo Ricci?", "shape": "answer", "act": false, "when": "none", "lang": "it" },
+  {
+    "text": "controlla nella mia posta se è arrivato il biglietto del treno",
+    "shape": "answer",
+    "act": true,
+    "when": "none",
+    "lang": "it"
+  },
+  {
+    "text": "segna la cena da Giulia giovedì alle 20",
+    "shape": "do",
+    "act": true,
+    "when": "thursday",
+    "lang": "it"
+  },
+  {
+    "text": "ricordami di chiamare la nonna stasera",
+    "shape": "do",
+    "act": true,
+    "when": "tonight",
+    "lang": "it"
+  },
+  {
+    "text": "scrivi una risposta a Chiara per dire che ci saremo",
+    "shape": "draft",
+    "act": false,
+    "when": "none",
+    "lang": "it"
+  },
+  {
+    "text": "a chi devo ancora rispondere?",
+    "shape": "list",
+    "act": false,
+    "when": "none",
+    "lang": "it"
+  },
+  {
+    "text": "come si collega la stampante al wifi?",
+    "shape": "steps",
+    "act": false,
+    "when": "none",
+    "lang": "it"
+  },
+  {
+    "text": "secondo te conviene prendere il volo di venerdì o di sabato?",
+    "shape": "decision",
+    "act": false,
+    "when": "none",
+    "lang": "it"
+  },
+  {
+    "text": "riassumimi la chat con Davide",
+    "shape": "summary",
+    "act": false,
+    "when": "none",
+    "lang": "it"
+  },
+  {
+    "text": "com'è andata la mia giornata?",
+    "shape": "story",
+    "act": false,
+    "when": "past",
+    "lang": "it"
+  },
+  { "text": "che stanchezza oggi", "shape": "talk", "act": false, "when": "today", "lang": "it" },
+  {
+    "text": "cosa c'è la settimana prossima?",
+    "shape": "agenda",
+    "act": false,
+    "when": "next_week",
+    "lang": "it"
+  },
+  {
+    "text": "manda a Luca l'indirizzo del ristorante",
+    "shape": "do",
+    "act": true,
+    "when": "none",
+    "lang": "it"
+  },
+  {
+    "text": "quando scade l'assicurazione della macchina?",
+    "shape": "answer",
+    "act": false,
+    "when": "none",
+    "lang": "it"
+  },
+  { "text": "le mie 5 app più usate", "shape": "list", "act": false, "when": "none", "lang": "it" },
+  { "text": "ciao!", "shape": "talk", "act": false, "when": "none", "lang": "it" },
+  {
+    "text": "今週末の予定は？",
+    "shape": "agenda",
+    "act": false,
+    "when": "this_weekend",
+    "lang": "ja"
+  },
+  {
+    "text": "明日なにかあったっけ？",
+    "shape": "agenda",
+    "act": false,
+    "when": "tomorrow",
+    "lang": "ja"
+  },
+  {
+    "text": "佐藤ゆいって誰だっけ？",
+    "shape": "answer",
+    "act": false,
+    "when": "none",
+    "lang": "ja"
+  },
+  {
+    "text": "メールで歯医者の予約確認が来てるか見て",
+    "shape": "answer",
+    "act": true,
+    "when": "none",
+    "lang": "ja"
+  },
+  {
+    "text": "金曜の19時に田中さんとの飲み会をカレンダーに入れて",
+    "shape": "do",
+    "act": true,
+    "when": "friday",
+    "lang": "ja"
+  },
+  {
+    "text": "今夜ゴミ出しをリマインドして",
+    "shape": "do",
+    "act": true,
+    "when": "tonight",
+    "lang": "ja"
+  },
+  {
+    "text": "山本さんに「喜んで参加します」と返信の下書きを書いて",
+    "shape": "draft",
+    "act": false,
+    "when": "none",
+    "lang": "ja"
+  },
+  {
+    "text": "まだ返事してないメッセージは？",
+    "shape": "list",
+    "act": false,
+    "when": "none",
+    "lang": "ja"
+  },
+  {
+    "text": "Wi-Fiのパスワードってどうやって変えるの？",
+    "shape": "steps",
+    "act": false,
+    "when": "none",
+    "lang": "ja"
+  },
+  {
+    "text": "新しい仕事のオファー、受けたほうがいいかな？",
+    "shape": "decision",
+    "act": false,
+    "when": "none",
+    "lang": "ja"
+  },
+  {
+    "text": "鈴木さんとのやりとりをまとめて",
+    "shape": "summary",
+    "act": false,
+    "when": "none",
+    "lang": "ja"
+  },
+  {
+    "text": "今日はどんな一日だった？",
+    "shape": "story",
+    "act": false,
+    "when": "past",
+    "lang": "ja"
+  },
+  { "text": "おはよう！", "shape": "talk", "act": false, "when": "none", "lang": "ja" },
+  {
+    "text": "来週の予定を教えて",
+    "shape": "agenda",
+    "act": false,
+    "when": "next_week",
+    "lang": "ja"
+  },
+  {
+    "text": "誕生日会はいつだっけ？",
+    "shape": "answer",
+    "act": false,
+    "when": "none",
+    "lang": "ja"
+  },
+  { "text": "先週なにしたっけ？", "shape": "story", "act": false, "when": "past", "lang": "ja" },
+  {
+    "text": "よく聴いてるアーティストのトップ5",
+    "shape": "list",
+    "act": false,
+    "when": "none",
+    "lang": "ja"
+  },
+  {
+    "text": "はあ、明日は大変な日だ",
+    "shape": "talk",
+    "act": false,
+    "when": "tomorrow",
+    "lang": "ja"
+  },
+  {
+    "text": "这个周末我有什么安排？",
+    "shape": "agenda",
+    "act": false,
+    "when": "this_weekend",
+    "lang": "zh"
+  },
+  { "text": "明天有什么事吗？", "shape": "agenda", "act": false, "when": "tomorrow", "lang": "zh" },
+  { "text": "林小雨是谁？", "shape": "answer", "act": false, "when": "none", "lang": "zh" },
+  {
+    "text": "帮我看看邮箱里有没有机票确认",
+    "shape": "answer",
+    "act": true,
+    "when": "none",
+    "lang": "zh"
+  },
+  {
+    "text": "把周四晚上七点和王磊吃饭加到日历里",
+    "shape": "do",
+    "act": true,
+    "when": "thursday",
+    "lang": "zh"
+  },
+  { "text": "今晚提醒我交电费", "shape": "do", "act": true, "when": "tonight", "lang": "zh" },
+  {
+    "text": "帮我写一条回复给陈静，说我们会去",
+    "shape": "draft",
+    "act": false,
+    "when": "none",
+    "lang": "zh"
+  },
+  { "text": "我还欠谁回复？", "shape": "list", "act": false, "when": "none", "lang": "zh" },
+  {
+    "text": "怎么把照片备份到新硬盘？",
+    "shape": "steps",
+    "act": false,
+    "when": "none",
+    "lang": "zh"
+  },
+  {
+    "text": "你觉得我该不该换工作？",
+    "shape": "decision",
+    "act": false,
+    "when": "none",
+    "lang": "zh"
+  },
+  {
+    "text": "总结一下我和张伟的聊天",
+    "shape": "summary",
+    "act": false,
+    "when": "none",
+    "lang": "zh"
+  },
+  { "text": "我今天过得怎么样？", "shape": "story", "act": false, "when": "past", "lang": "zh" },
+  { "text": "早上好！", "shape": "talk", "act": false, "when": "none", "lang": "zh" },
+  {
+    "text": "下周有什么安排？",
+    "shape": "agenda",
+    "act": false,
+    "when": "next_week",
+    "lang": "zh"
+  },
+  { "text": "回复刘洋说周六可以", "shape": "do", "act": true, "when": "saturday", "lang": "zh" },
+  { "text": "家长会是什么时候？", "shape": "answer", "act": false, "when": "none", "lang": "zh" },
+  { "text": "我上周做了什么？", "shape": "story", "act": false, "when": "past", "lang": "zh" },
+  { "text": "我最常用的五个应用", "shape": "list", "act": false, "when": "none", "lang": "zh" },
+  { "text": "好累啊，今天太忙了", "shape": "talk", "act": false, "when": "today", "lang": "zh" }
+]

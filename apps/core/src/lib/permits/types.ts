@@ -1,0 +1,29 @@
+// A card that asks the user before one of their AI's own tools runs, as the server makes it
+// (`lib/server/ai/permits.ts`) and the page shows it (`PermitCard.svelte`).
+// docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md
+
+/** One field of what the tool would be sent, its value as text. */
+export interface PermitField {
+  name: string;
+  value: string;
+}
+
+/** A tool waiting for the user's answer. */
+export interface PermitAsk {
+  id: string;
+  /** Sent back with the answer, so only a page that was shown the card can answer it. */
+  code: string;
+  /** The chat it is for; null for Make something or a Change. */
+  chat: string | null;
+  /** Where the call came from: "A chat", "Make something", "A change on your list". */
+  where: string;
+  /** The connected service, as the user's AI app names it. */
+  server: string;
+  tool: string;
+  /** Exactly what the tool would be sent, field by field. */
+  fields: PermitField[];
+  /** The input was longer than a card carries, and the rest is not shown. */
+  cut?: true;
+  /** When the card stops waiting and counts as no, in ms since 1970. */
+  until: number;
+}

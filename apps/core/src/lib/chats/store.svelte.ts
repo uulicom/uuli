@@ -1,0 +1,240 @@
+// Chats on the page: many at once. Switching chats never cancels an answer, and a chat that
+// answered while you were elsewhere shows a dot. Within one chat Uuli answers one turn at a time:
+// what is sent while it answers waits its turn, unless the user sends it now, and then it joins the
+// answer being written. The server keeps the turns; the page shows them.
+import { sayChoice } from '#lib/truth/fix.ts';
+import { pickedLine } from '#lib/truth/asking.ts';
+import { goto } from '$app/navigation';
+import { api } from '#lib/api.ts';
+import { learnedLine } from '#lib/lessons/learned.ts';
+import { toast } from '#lib/ui/toast.svelte.ts';
+import { runSave } from '#lib/ui/undo.ts';
+import {
+  answerReadFolder,
+  createChat,
+  refresh,
+  sendLine,
+  sendWaitingNow,
+  showReaction,
+  takeBack,
+  tryAgainLine,
+  undoTakeBack,
+  type ChatRow,
+  type Line,
+  type Progress,
+  type Thread
+} from './thread.ts';
+import type { ProgressView } from './progress.ts';
+
+export type { ChatRow, Line, Progress };
+
+export const chats = $state<
+  Thread & {
+    list: ChatRow[];
+    progress: Record<string, Progress>;
+    titles: Record<string, string>;
+  }
+>({
+  list: [],
+  thinking: {},
+  unread: {},
+  lines: {},
+  open: null,
+  progress: {},
+  titles: {}
+});
+
+export async function loadChats() {
+  const r = await fetch('/api/chats');
+  if (r.ok) chats.list = ((await r.json()) as { chats: ChatRow[] }).chats;
+}
+
+/**
+ * Hears what the answer a chat is making is doing: its real steps and the answer as the AI writes
+ * it, from `/api/chats/<id>/progress`. Best effort: when the stream fails, the chat waits for its
+ * answer. Returns the way to stop listening.
+ */
+export function followAnswer(id: string): () => void {
+  let source: EventSource | null = null;
+  let stopped = false;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const again = async () => {
+    source?.close();
+    source = null;
+    await refresh(chats, id);
+    // Sent but not yet answering on the server, or the stream dropped: listen again shortly.
+    if (!stopped && chats.thinking[id]) retry = setTimeout(connect, 400);
+  };
+  const connect = () => {
+    if (stopped || typeof EventSource === 'undefined') return;
+    const s = new EventSource(`/api/chats/${id}/progress`);
+    source = s;
+    s.onmessage = (e: MessageEvent<string>) => {
+      try {
+        chats.progress[id] = { ...(JSON.parse(e.data) as ProgressView), heard: performance.now() };
+      } catch {
+        // A message it cannot read: the next one says it all again.
+      }
+    };
+    s.addEventListener('end', () => void again());
+    s.onerror = () => {
+      if (s.readyState === EventSource.CLOSED) void again();
+    };
+  };
+  connect();
+  return () => {
+    stopped = true;
+    clearTimeout(retry);
+    source?.close();
+  };
+}
+
+export async function openChat(id: string) {
+  chats.open = id;
+  delete chats.unread[id];
+  await refresh(chats, id);
+}
+
+/**
+ * Sends a line and keeps going while the user does something else. While Uuli is answering it
+ * waits its turn; with `now` it joins the answer being written, and so does all that waited.
+ */
+export async function send(id: string, text: string, now = false) {
+  // Uuli's reaction is read on this computer as the line is saved, well before the answer: look
+  // for it shortly, and once more in case the model was still waking up.
+  for (const ms of [400, 1500]) setTimeout(() => void refresh(chats, id), ms);
+  await sendLine(chats, id, text, now);
+  void loadChats();
+}
+
+/**
+ * "Send now" on what waits: it joins the answer being written, and one answer comes for all of it.
+ * A refused one looks at the chat again. When that look shows lines still waiting, they show
+ * waiting and the toast says they send after this answer. When nothing waits, or the look fails,
+ * the lines show not queued and the toast says it did not send; Send now adds no failure to them.
+ * A line whose own send was refused keeps its failure.
+ */
+export async function sendNow(id: string) {
+  await sendWaitingNow(chats, id, toast);
+}
+
+/**
+ * A new chat with a first line (and a context, for "tell me about my day"), then open it. A chat
+ * the core refuses to make says so in a toast and answers null.
+ */
+export async function startChat(text: string, context?: string) {
+  const made = await runSave(() => createChat(text, context), toast);
+  if (!made) return null;
+  // No line yet: the list shows it only while it is open, and the core keeps it from its first line.
+  const chat = { ...made.value, count: 0 };
+  chats.list = [chat, ...chats.list];
+  chats.lines[chat.id] = [];
+  await goto(`/chats/${chat.id}`);
+  if (text.trim()) void send(chat.id, text);
+  return chat.id;
+}
+
+/** Throws when the core refuses, so the chat stays in the list and the page can say so. */
+export async function removeChat(id: string) {
+  await api.deleteChat(id);
+  chats.list = chats.list.filter((c) => c.id !== id);
+  delete chats.lines[id];
+  delete chats.progress[id];
+}
+
+/**
+ * Takes Uuli's reaction off one of your lines. Uuli learns not to react to a message like it, and
+ * says so with Undo, which puts the reaction back and only then forgets the lesson. A refused
+ * take-back puts the reaction back and says it did not save. A refused Undo says it did not undo;
+ * if the core refuses both the lesson's step and taking the reaction off again, the reaction stays
+ * on and the lesson is kept.
+ */
+export async function takeBackReaction(id: string, line: Line) {
+  const emoji = line.reaction;
+  if (!emoji) return;
+  showReaction(chats, id, line.id, null);
+  const taken = await runSave(() => takeBack(id, line.id), toast);
+  if (!taken) {
+    showReaction(chats, id, line.id, emoji);
+    return;
+  }
+  const lesson = taken.value.learned;
+  toast(lesson ? learnedLine(lesson) : 'Reaction removed.', () =>
+    undoTakeBack(chats, id, line.id, emoji, lesson?.id)
+  );
+}
+
+/**
+ * "Did you mean X or Y?" under a note: the pick binds the note to that line by id (`ref` null is
+ * "Neither"), and the question gives way to a line that says what the pick did (`pickedLine`),
+ * which stays. The note's own Undo takes the pick back too.
+ */
+export async function answerAsking(id: string, line: Line, claim: string, ref: string | null) {
+  const was = line.noted ?? null;
+  const set = (noted: Line['noted']) =>
+    (chats.lines[id] = (chats.lines[id] ?? []).map((l) =>
+      l.id === line.id ? { ...l, noted } : l
+    ));
+  const option = (was ?? [])
+    .find((n) => n.asking?.claim === claim)
+    ?.asking?.options.find((o) => o.ref === ref);
+  const picked = pickedLine(option ?? null);
+  set(
+    (was ?? []).map((n) => (n.asking?.claim === claim ? { ...n, asking: undefined, picked } : n))
+  );
+  const done = await sayChoice(line.id, claim, ref);
+  if (!done) {
+    set(was);
+    toast('That did not save. Try again.');
+  }
+}
+
+/**
+ * Try again on an answer that went wrong. While it answers, the page follows it as any answer;
+ * a refusal says so in a toast.
+ */
+export async function tryAgain(id: string, answer: string) {
+  if (!(await tryAgainLine(chats, id, answer))) toast('That did not go through. Try again.');
+}
+
+/**
+ * "Let Uuli read <folder>?" under an answer: Yes adds the folder and asks again, No leaves it.
+ * False when it did not go through; the card stays as it was.
+ */
+export async function readFolder(id: string, answer: string, path: string, yes: boolean) {
+  try {
+    const r = await answerReadFolder(chats, id, answer, path, yes);
+    if (!r.ok) toast(r.message ?? 'That did not save. Try again.');
+    return r.ok;
+  } catch {
+    toast('That did not save. Try again.');
+    return false;
+  }
+}
+
+/** The chat's lines read again, after an Undo the core decides how to show. */
+export const readAgain = (id: string) => refresh(chats, id);
+
+/**
+ * Undo on what Uuli noted from your line: it forgets it, and a care it marked done is as it was.
+ * The line stops showing it at once; it comes back when the server could not forget it.
+ */
+export async function forgetNote(id: string, line: Line, note: string) {
+  const was = line.noted ?? null;
+  const set = (noted: Line['noted']) =>
+    (chats.lines[id] = (chats.lines[id] ?? []).map((l) =>
+      l.id === line.id ? { ...l, noted } : l
+    ));
+  set((was ?? []).filter((n) => n.id !== note));
+  const r = await fetch(`/api/chats/${id}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ unnote: { line: line.id, id: note } })
+  }).catch(() => null);
+  const ok = r?.ok && ((await r.json()) as { ok: boolean }).ok;
+  if (ok) toast('Forgotten.');
+  else {
+    set(was);
+    toast('That did not save. Try again.');
+  }
+}

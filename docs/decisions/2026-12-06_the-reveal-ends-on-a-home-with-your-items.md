@@ -1,0 +1,7 @@
+# The reveal ends on a Home with your items
+
+Decision (2026-12-06, @joshxpierce: fewest clicks from install to something useful): the reveal's main button is "Go Home". Home shows what Uuli found from before it started ("Before Uuli started") as a list after Now, so a new user lands on items, and its answer line says how many there are. What matters asks on Home, one card at a time. The ask box is focused when Home opens and offers up to three example asks made from the user's own items ("Draft a reply to Sam"), a reply only where one fits: never for a call or a booking, whose help is the plan its own Get it ready makes. Pressed, or typed as "reply to Sam", it writes a reply on that item, never a plan; a reply with more words, or a post, opens Make something with the words and starts it. Every Home row owed a person offers Get it ready, so a reply never needs Your list. Home's off line reads "Uuli is off. Turn it on to keep your list current." Your list's header counts the catch-up instead of saying nothing waits. The chat list shows Select all, Search and New folder from five chats.
+
+Why: in the ease-of-use review of 6 December a new user took 13 clicks to reach a first item, landed on "Nothing waiting on you" above four real items, and met a review page of "That's wrong" buttons before Home.
+
+Code: `apps/core/src/lib/keepers/home-lines.ts`, `routes/(app)/home/+page.svelte`, `lib/flow/RevealScreen.svelte`, `lib/keepers/OrderRow.svelte`, `lib/shell/ChatList.svelte`; tests in `test/home-lines.test.ts`.

@@ -1,0 +1,50 @@
+{
+  "name": "@uuli/core",
+  "private": true,
+  "license": "Apache-2.0",
+  "version": "0.0.1",
+  "type": "module",
+  "imports": {
+    "#lib/*": "./src/lib/*"
+  },
+  "scripts": {
+    "dev": "vite dev",
+    "build": "vite build",
+    "preview": "vite preview",
+    "prepare": "svelte-kit sync || echo ''",
+    "check-types": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "lint": "prettier --check . --ignore-path ../../.prettierignore",
+    "test": "node --experimental-test-module-mocks --test \"test/*.test.ts\"",
+    "eval": "node scripts/eval.ts",
+    "eval:say": "node scripts/eval-say.ts",
+    "eval:sort": "node scripts/eval-sort.ts",
+    "check:reactions": "node ../../tools/reactions/safety.ts"
+  },
+  "dependencies": {
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@uuli/contract": "*",
+    "@uuli/funnel": "*",
+    "@uuli/memory": "*",
+    "@uuli/models": "*",
+    "@uuli/platform": "*",
+    "@uuli/topics": "*",
+    "fflate": "^0.8.4",
+    "highlight.js": "^11.12.0",
+    "pdf-lib": "^1.17.1",
+    "pdfkit": "^0.21.0",
+    "smol-toml": "^1.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-node": "^6.0.7",
+    "@sveltejs/kit": "^3.5.1",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/pdfkit": "^0.17.7",
+    "svelte": "^5.60.2",
+    "svelte-check": "^4.7.9",
+    "tailwindcss": "^4.3.3",
+    "vite": "^8.4.1"
+  }
+}

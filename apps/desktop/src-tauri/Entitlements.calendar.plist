@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+	The calendar helper (Resources/server/bin/uuli-calendar) in a release build. It is the program that
+	calls EventKit, so it carries the calendar entitlement the hardened runtime asks for, and nothing else.
+	docs/decisions/2026-12-10_uuli-is-signed-and-notarized-for-release.md
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.personal-information.calendars</key>
+	<true/>
+</dict>
+</plist>

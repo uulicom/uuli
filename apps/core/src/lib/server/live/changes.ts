@@ -1,0 +1,680 @@
+// A turn's changes as one change set: in ask mode each change waits, with its new text, until the
+// user presses Apply in Uuli's page with a one-time code no tool answer carries; in a work session
+// each applies as it is made. Either way every applied change is a journal step with Undo, and the
+// card shows each file's diff. docs/decisions/2026-12-07_uuli-writes-on-the-mac.md
+import { createHash, randomBytes } from 'node:crypto';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync
+} from 'node:fs';
+import { join, relative } from 'node:path';
+import type { AccessChoice } from '@uuli/contract';
+import { undoCommit } from './commit.ts';
+import { counts, shownDiff, type DiffLine } from './diff.ts';
+import {
+  applyFile,
+  applyMove,
+  changesDir,
+  image,
+  keepImage,
+  newId,
+  recordUndo,
+  steps,
+  undoFile,
+  type StepState
+} from './journal.ts';
+import { readHome } from '../homes.ts';
+import { shown } from './scope.ts';
+import { sessionOf } from './session.ts';
+import { restoreSnapshot } from './snapshot.ts';
+import { checkWrite, secondLook, WRITE_REFUSED, writeRoots } from './write-scope.ts';
+
+/** How long a change waits for Apply before it is dropped. */
+export const WAIT_MS = 24 * 60 * 60_000;
+
+export type ItemKind =
+  'edit' | 'write' | 'create' | 'delete' | 'move' | 'command' | 'check' | 'commit';
+
+export type ItemState = 'waiting' | 'applied' | 'skipped' | 'undone' | 'discarded' | 'failed';
+
+/** One file's change, one command or one commit in a set. */
+export interface Item {
+  id: string;
+  kind: ItemKind;
+  /** The file, or a command's folder, as a real path and as the user would write it. */
+  path: string;
+  shown: string;
+  to?: string;
+  toShown?: string;
+  /** The write root it is in. */
+  root: string;
+  state: ItemState;
+  /** Why it waits for Apply, in Uuli's words. */
+  why?: string;
+  /** What happened when it was applied or undone, in Uuli's words. */
+  note?: string;
+  added: number;
+  removed: number;
+  /** The file's hash when the change was first made; null when there was no file. */
+  base?: string | null;
+  /** The new text while it waits; null for a delete. Dropped once applied. */
+  text?: string | null;
+  /** The journal steps that made it, in order. */
+  steps?: string[];
+  /** The hash Uuli left, for the diff once applied. */
+  last?: string | null;
+  /** The file held the user's own uncommitted changes before Uuli touched it. */
+  dirty?: boolean;
+  command?: string;
+  code?: number | null;
+  seconds?: number;
+  timedOut?: boolean;
+  changed?: string[];
+  sha?: string;
+  /** The file is not text: no line counts and no diff. */
+  binary?: true;
+  /** The folder (real path) the user has not yet said Yes to: it waits for that, then for Apply. */
+  folder?: string;
+  /** The hash of the new bytes while a file that is not text waits (kept with the images). */
+  blob?: string;
+  /** A document Uuli made: its kind, size and pages, and the hash of the Markdown it came from. */
+  doc?: { name: string; bytes: number; pages?: number; detail?: string; source: string };
+}
+
+export interface ChangeSet {
+  id: string;
+  chat: string;
+  /** The answer it belongs to, once the answer is saved. */
+  message: string | null;
+  at: string;
+  mode: 'ask' | 'session';
+  /** The work session's folder, in a session. */
+  folder?: string;
+  items: Item[];
+  /** The hash of the page's one-time Apply code, once the page asked for one. */
+  code?: string;
+}
+
+const dir = () => join(changesDir(), 'sets');
+const cache = new Map<string, ChangeSet>();
+
+export function saveSet(set: ChangeSet): void {
+  cache.set(set.id, set);
+  mkdirSync(dir(), { recursive: true, mode: 0o700 });
+  writeFileSync(join(dir(), `${set.id}.json`), JSON.stringify(set), { mode: 0o600 });
+}
+
+/** A change that waited past `WAIT_MS` is dropped, its new text with it. */
+function aged(set: ChangeSet, now = Date.now()): ChangeSet {
+  if (Date.parse(set.at) + WAIT_MS > now) return set;
+  let changed = false;
+  for (const i of set.items)
+    if (i.state === 'waiting') {
+      i.state = 'discarded';
+      i.note = 'It waited a day, so Uuli dropped it.';
+      delete i.text;
+      delete i.blob;
+      changed = true;
+    }
+  if (changed) saveSet(set);
+  return set;
+}
+
+export function getSet(id: string): ChangeSet | null {
+  if (!/^c[0-9a-z]+$/.test(id)) return null;
+  const hit = cache.get(id);
+  if (hit) return aged(hit);
+  try {
+    const set = JSON.parse(readFileSync(join(dir(), `${id}.json`), 'utf8')) as ChangeSet;
+    cache.set(id, set);
+    return aged(set);
+  } catch {
+    return null;
+  }
+}
+
+/** Every set with a change in it, of every chat, newest first: Settings' "What Uuli changed". */
+export function allSets(): ChangeSet[] {
+  if (!existsSync(dir())) return [];
+  const out: ChangeSet[] = [];
+  for (const f of readdirSync(dir())) {
+    if (!f.endsWith('.json')) continue;
+    const set = getSet(f.slice(0, -5));
+    if (set?.items.length) out.push(set);
+  }
+  return out.sort((a, b) => b.at.localeCompare(a.at));
+}
+
+/** Every set of a chat, oldest first. */
+export function setsOf(chat: string): ChangeSet[] {
+  if (!existsSync(dir())) return [];
+  const out: ChangeSet[] = [];
+  for (const f of readdirSync(dir())) {
+    if (!f.endsWith('.json')) continue;
+    const set = getSet(f.slice(0, -5));
+    if (set && set.chat === chat && set.items.length) out.push(set);
+  }
+  return out.sort((a, b) => a.at.localeCompare(b.at));
+}
+
+export function newSet(chat: string, mode: ChangeSet['mode'], folder?: string): ChangeSet {
+  const set: ChangeSet = {
+    id: newId('c'),
+    chat,
+    message: null,
+    at: new Date().toISOString(),
+    mode,
+    ...(folder ? { folder } : {}),
+    items: []
+  };
+  return set;
+}
+
+/** Ties the chat's sets that have no answer yet to the answer just saved. */
+export function linkSets(chat: string, message: string): void {
+  for (const set of setsOf(chat))
+    if (!set.message) {
+      set.message = message;
+      saveSet(set);
+    }
+}
+
+const hash = (s: string) => createHash('sha256').update(s).digest('hex');
+
+/**
+ * The codes given out and not yet spent, in this process only. Held on globalThis so a code
+ * reload in development keeps them.
+ */
+const given: Map<string, string> = ((
+  globalThis as { uuliApplyCodes?: Map<string, string> }
+).uuliApplyCodes ??= new Map());
+
+/**
+ * The one-time Apply code for the page; the set keeps only its hash. Every read of the chat's work
+ * gets the same code until an Apply or Discard spends it. A second read (the chat reading again,
+ * another window) used to make a new code and leave the page holding a dead one, so its Apply did
+ * nothing until the card read again.
+ */
+export function codeFor(set: ChangeSet): string {
+  const had = given.get(set.id);
+  if (had && set.code && hash(had) === set.code) return had;
+  const code = randomBytes(18).toString('base64url');
+  given.set(set.id, code);
+  set.code = hash(code);
+  saveSet(set);
+  return code;
+}
+
+const codeOk = (set: ChangeSet, code: unknown) =>
+  typeof code === 'string' && !!set.code && hash(code) === set.code;
+
+/** What a waiting change makes a file read as, in this turn: its text, gone, or nothing waiting. */
+export function overlay(
+  set: ChangeSet | null,
+  path: string
+): { text: string } | { gone: true } | null {
+  if (!set) return null;
+  for (const i of [...set.items].reverse()) {
+    if (i.state !== 'waiting') continue;
+    if (i.kind === 'move' && i.path === path) return { gone: true };
+    if (i.kind === 'move' && i.to === path && i.base) {
+      const was = image(i.base);
+      return was ? { text: was.toString('utf8') } : null;
+    }
+    if (i.path === path) {
+      // A document reads as the Markdown it came from.
+      if (i.blob) {
+        const src = i.doc ? image(i.doc.source) : null;
+        return src ? { text: src.toString('utf8') } : null;
+      }
+      return i.text === null || i.text === undefined ? { gone: true } : { text: i.text };
+    }
+  }
+  return null;
+}
+
+/** The diff a card shows for one file item. */
+export function diffOf(set: ChangeSet, item: Item): DiffLine[] {
+  if (!['edit', 'write', 'create', 'delete'].includes(item.kind) || item.binary) return [];
+  const read = (h: string | null | undefined) => (h ? (image(h)?.toString('utf8') ?? null) : null);
+  const before = read(item.base);
+  const after = item.state === 'waiting' ? (item.text ?? null) : read(item.last);
+  return shownDiff(before, after);
+}
+
+/** Records a waiting change of one file, merged with what waits for it already in this set. */
+export function wait(
+  set: ChangeSet,
+  c: {
+    kind: 'edit' | 'write' | 'create' | 'delete';
+    path: string;
+    shown: string;
+    root: string;
+    base: string | null;
+    baseText: string | null;
+    text: string | null;
+    why?: string | null;
+    /** New bytes for a file that is not text, in place of `text`. */
+    bytes?: Buffer;
+    /** The file was or will be no text file: no line counts. */
+    binary?: boolean;
+    doc?: Item['doc'];
+    folder?: string;
+  }
+): Item {
+  if (c.baseText !== null) keepImage(Buffer.from(c.baseText, 'utf8'));
+  const item = c.bytes || c.binary ? waitBinary(set, c) : waitText(set, c);
+  if (c.folder) {
+    item.folder = c.folder;
+    saveSet(set);
+  }
+  return item;
+}
+
+function waitText(set: ChangeSet, c: Parameters<typeof wait>[1]): Item {
+  const had = set.items.find(
+    (i) => i.state === 'waiting' && i.path === c.path && i.kind !== 'move'
+  );
+  const { added, removed } = counts(
+    had ? (had.base ? (image(had.base)?.toString('utf8') ?? null) : null) : c.baseText,
+    c.text
+  );
+  if (had) {
+    had.text = c.text;
+    had.added = added;
+    had.removed = removed;
+    had.kind = c.text === null ? 'delete' : had.kind === 'create' ? 'create' : c.kind;
+    if (c.why && !had.why) had.why = c.why;
+    saveSet(set);
+    return had;
+  }
+  const item: Item = {
+    id: newId('i'),
+    kind: c.kind,
+    path: c.path,
+    shown: c.shown,
+    root: c.root,
+    state: 'waiting',
+    added,
+    removed,
+    base: c.base,
+    text: c.text,
+    ...(c.why ? { why: c.why } : {})
+  };
+  set.items.push(item);
+  saveSet(set);
+  return item;
+}
+
+/** A waiting change of a file that is not text: its bytes kept by hash, no line counts. */
+function waitBinary(set: ChangeSet, c: Parameters<typeof wait>[1]): Item {
+  const blob = c.bytes ? keepImage(c.bytes) : undefined;
+  const had = set.items.find(
+    (i) => i.state === 'waiting' && i.path === c.path && i.kind !== 'move'
+  );
+  const fields = {
+    added: 0,
+    removed: 0,
+    binary: true as const,
+    ...(blob ? { blob } : {}),
+    ...(c.doc ? { doc: c.doc } : {})
+  };
+  if (had) {
+    delete had.text;
+    delete had.blob;
+    delete had.doc;
+    Object.assign(had, fields, {
+      kind: !blob ? 'delete' : had.kind === 'create' ? 'create' : c.kind
+    });
+    if (!blob) had.text = null;
+    if (c.why && !had.why) had.why = c.why;
+    saveSet(set);
+    return had;
+  }
+  const item: Item = {
+    id: newId('i'),
+    kind: c.kind,
+    path: c.path,
+    shown: c.shown,
+    root: c.root,
+    state: 'waiting',
+    base: c.base,
+    ...(blob ? {} : { text: null }),
+    ...fields,
+    ...(c.why ? { why: c.why } : {})
+  };
+  set.items.push(item);
+  saveSet(set);
+  return item;
+}
+
+/** Records one applied file step in a session set, merged with the file's item if it has one. */
+export function applied(
+  set: ChangeSet,
+  c: {
+    kind: 'edit' | 'write' | 'create' | 'delete';
+    path: string;
+    shown: string;
+    root: string;
+    step: StepState | { id: string; before: string | null; after: string | null };
+    dirty?: boolean;
+    why?: string | null;
+    binary?: boolean;
+    doc?: Item['doc'];
+  }
+): Item {
+  const had = set.items.find(
+    (i) =>
+      i.state === 'applied' &&
+      i.path === c.path &&
+      ['edit', 'write', 'create', 'delete'].includes(i.kind)
+  );
+  const read = (h: string | null | undefined) => (h ? (image(h)?.toString('utf8') ?? null) : null);
+  if (had) {
+    had.steps = [...(had.steps ?? []), c.step.id];
+    had.last = c.step.after;
+    if (c.binary || had.binary) {
+      had.binary = true;
+      if (c.doc) had.doc = c.doc;
+      if (c.step.after === null) had.kind = 'delete';
+      saveSet(set);
+      return had;
+    }
+    const n = counts(read(had.base), read(c.step.after));
+    had.added = n.added;
+    had.removed = n.removed;
+    if (c.step.after === null) had.kind = 'delete';
+    saveSet(set);
+    return had;
+  }
+  const n = c.binary ? { added: 0, removed: 0 } : counts(read(c.step.before), read(c.step.after));
+  const item: Item = {
+    id: newId('i'),
+    kind: c.kind,
+    path: c.path,
+    shown: c.shown,
+    root: c.root,
+    state: 'applied',
+    added: n.added,
+    removed: n.removed,
+    base: c.step.before,
+    last: c.step.after,
+    steps: [c.step.id],
+    ...(c.dirty ? { dirty: true } : {}),
+    ...(c.why ? { why: c.why } : {}),
+    ...(c.binary ? { binary: true as const } : {}),
+    ...(c.doc ? { doc: c.doc } : {})
+  };
+  set.items.push(item);
+  saveSet(set);
+  return item;
+}
+
+/** Adds an item that is not a file change (a command, a check, a commit, a move). */
+export function addItem(set: ChangeSet, item: Omit<Item, 'id'>): Item {
+  const i = { id: newId('i'), ...item };
+  set.items.push(i);
+  saveSet(set);
+  return i;
+}
+
+export const SET_WORDS = {
+  code: 'That Apply came without its code, so Uuli changed nothing.',
+  none: 'Nothing here waits for Apply.'
+} as const;
+
+/** Applies what waits in a set, or only the items named, on the page's click with its code. */
+export function applySet(
+  set: ChangeSet,
+  code: unknown,
+  access: AccessChoice | null,
+  only?: string[]
+): { ok: boolean; message?: string; applied: number; skipped: number } {
+  if (!codeOk(set, code)) return { ok: false, message: SET_WORDS.code, applied: 0, skipped: 0 };
+  // The code is spent: the next Apply needs a new one from the page.
+  delete set.code;
+  given.delete(set.id);
+  const roots = writeRoots(access, sessionOf(set.chat)?.folder ?? null);
+  let n = 0;
+  let skipped = 0;
+  for (const i of set.items) {
+    if (i.state !== 'waiting' || (only && !only.includes(i.id))) continue;
+    // A change in a folder the user has not said Yes to stays waiting for that.
+    if (i.folder) continue;
+    // A move, a delete and a file that is not text take any kind of file; a text change, text only.
+    // A move takes any size too: it is a rename.
+    const any = i.kind === 'move' ? 'move' : !!i.binary || i.kind === 'delete';
+    const c = checkWrite(i.shown, access, roots, any);
+    const c2 = i.to ? checkWrite(i.toShown ?? i.to, access, roots, any) : null;
+    if (!c.ok || (c2 && !c2.ok)) {
+      i.state = 'skipped';
+      i.note =
+        WRITE_REFUSED[!c.ok ? c.why : (c2 as { ok: false; why: keyof typeof WRITE_REFUSED }).why];
+      skipped++;
+      continue;
+    }
+    const bytes = i.blob ? image(i.blob) : null;
+    if (i.blob && !bytes) {
+      i.state = 'skipped';
+      i.note = 'What Uuli made for this is no longer kept, so nothing changed.';
+      skipped++;
+      continue;
+    }
+    const r =
+      i.kind === 'move'
+        ? applyMove({ set: set.id, chat: set.chat, from: i.path, to: i.to! })
+        : applyFile({
+            set: set.id,
+            chat: set.chat,
+            kind: i.kind as 'edit' | 'write' | 'create' | 'delete',
+            path: i.path,
+            text: bytes ?? i.text ?? null,
+            expect: i.base ?? null
+          });
+    if (r.ok) {
+      i.state = 'applied';
+      i.steps = [r.step.id];
+      i.last = r.step.after;
+      delete i.text;
+      delete i.blob;
+      n++;
+    } else {
+      i.state = 'skipped';
+      i.note = r.message;
+      skipped++;
+    }
+  }
+  saveSet(set);
+  return {
+    ok: n + skipped > 0,
+    ...(n + skipped ? {} : { message: SET_WORDS.none }),
+    applied: n,
+    skipped
+  };
+}
+
+/** The folders a set's waiting changes wait for the user's Yes to, as real paths. */
+export const foldersAsked = (set: ChangeSet): string[] => [
+  ...new Set(set.items.filter((i) => i.state === 'waiting' && i.folder).map((i) => i.folder!))
+];
+
+/**
+ * The user's answer to "Let Uuli save in <folder>?" under a set. Yes: the changes waiting for it
+ * now wait only for Apply (the route adds the folder first). No: they are dropped.
+ */
+export function answerFolder(set: ChangeSet, folder: string, yes: boolean): number {
+  let n = 0;
+  for (const i of set.items)
+    if (i.state === 'waiting' && i.folder === folder) {
+      n++;
+      delete i.folder;
+      if (!yes) {
+        i.state = 'discarded';
+        delete i.text;
+        delete i.blob;
+      }
+    }
+  saveSet(set);
+  return n;
+}
+
+/** Drops what waits in a set, on the page's click with its code. */
+export function discardSet(set: ChangeSet, code: unknown): { ok: boolean; message?: string } {
+  if (!codeOk(set, code)) return { ok: false, message: SET_WORDS.code };
+  delete set.code;
+  given.delete(set.id);
+  for (const i of set.items)
+    if (i.state === 'waiting') {
+      i.state = 'discarded';
+      delete i.text;
+      delete i.blob;
+    }
+  saveSet(set);
+  return { ok: true };
+}
+
+/** Undoes one item: each of its steps, newest first. */
+export async function undoItem(
+  set: ChangeSet,
+  item: Item
+): Promise<{ ok: boolean; message?: string }> {
+  if (item.state !== 'applied') return { ok: false, message: 'That change is not applied.' };
+  const byId = new Map(steps().map((s) => [s.id, s]));
+  for (const id of [...(item.steps ?? [])].reverse()) {
+    const s = byId.get(id);
+    if (!s || s.undone || !s.done) continue;
+    if (s.kind === 'commit') {
+      const r = await undoCommit(s);
+      if (!r.ok) return finish(set, item, false, r.message);
+    } else if (s.kind === 'command') {
+      if (!s.snapshot) continue;
+      const back = await restoreSnapshot(s.snapshot);
+      if (!back) return finish(set, item, false, 'The folder as it was is no longer kept.');
+      recordUndo(s.id, true);
+    } else {
+      const r = undoFile(s);
+      if (!r.ok) return finish(set, item, false, r.message);
+    }
+  }
+  return finish(set, item, true);
+}
+
+function finish(set: ChangeSet, item: Item, ok: boolean, message?: string) {
+  if (ok) {
+    item.state = 'undone';
+    delete item.note;
+  } else item.note = message;
+  saveSet(set);
+  return ok ? { ok } : { ok, message };
+}
+
+/** Undoes every applied item of a set, newest first. */
+export async function undoSet(set: ChangeSet): Promise<{ undone: number; left: string[] }> {
+  let undone = 0;
+  const left: string[] = [];
+  for (const i of [...set.items].reverse()) {
+    if (i.state !== 'applied') continue;
+    const r = await undoItem(set, i);
+    if (r.ok) undone++;
+    else left.push(`${i.shown}: ${r.message}`);
+  }
+  return { undone, left };
+}
+
+/** The files a session's sets changed and still hold, relative to the repo, for a commit. */
+export function sessionFiles(chat: string, folder: string): { files: string[]; dirty: string[] } {
+  const files = new Set<string>();
+  const dirty = new Set<string>();
+  for (const set of setsOf(chat)) {
+    if (set.folder !== folder) continue;
+    for (const i of set.items) {
+      if (i.state !== 'applied') continue;
+      if (i.kind === 'command' || i.kind === 'check') {
+        for (const f of i.changed ?? []) files.add(f);
+        continue;
+      }
+      if (i.kind === 'commit') {
+        files.clear();
+        dirty.clear();
+        continue;
+      }
+      for (const p of [i.path, i.to]) {
+        if (!p) continue;
+        const rel = relative(folder, p);
+        if (rel.startsWith('..')) continue;
+        files.add(rel);
+        if (i.dirty) dirty.add(rel);
+      }
+    }
+  }
+  return { files: [...files], dirty: [...dirty] };
+}
+
+/** Kinds of file that run, install or lead elsewhere when opened: only shown in Finder, never opened. */
+const NEVER_OPEN =
+  /\.(app|command|sh|bash|zsh|csh|fish|tool|terminal|workflow|action|scpt|scptd|applescript|pkg|mpkg|dmg|jar|webloc|inetloc|fileloc|url|prefpane|kext|plugin|bundle|framework|dylib|osax|service|shortcut|mobileconfig|ps1|bat|cmd|exe|msi)$/i;
+
+/**
+ * What the card may offer for an applied file: open it in its default app and show it in Finder,
+ * only show it, or nothing (gone, a link, a folder, not applied). Opening is only ever the user's
+ * click on the card (rule 4); a file that runs or installs when opened is only shown.
+ */
+export function openTarget(item: Item): { path: string; open: boolean } | null {
+  if (item.state !== 'applied' || !['edit', 'write', 'create', 'move'].includes(item.kind))
+    return null;
+  const path = item.to ?? item.path;
+  let info;
+  try {
+    info = lstatSync(path);
+  } catch {
+    return null;
+  }
+  if (!info.isFile()) return null;
+  const runs =
+    NEVER_OPEN.test(path) ||
+    (info.mode & 0o111) !== 0 ||
+    secondLook(relative(item.root, path), null, null, false) !== null;
+  return { path, open: !runs };
+}
+
+/** The most of a document's Markdown the card shows. */
+const SOURCE_SHOWN = 200_000;
+
+/**
+ * A set as the page shows it: no new text or hashes, each file item with its diff, and a document
+ * with the Markdown it came from.
+ */
+export function setView(set: ChangeSet) {
+  return {
+    id: set.id,
+    message: set.message,
+    at: set.at,
+    mode: set.mode,
+    // "Let Uuli save in <folder>?": the folders its waiting changes need the user's Yes to.
+    asks: foldersAsked(set).map((path) => ({ path, shown: shown(path, readHome()) })),
+    items: set.items.map((i) => {
+      const { text: _t, base: _b, last: _l, steps: _s, blob: _o, doc, ...rest } = i;
+      const source = doc ? image(doc.source)?.toString('utf8').slice(0, SOURCE_SHOWN) : undefined;
+      return {
+        ...rest,
+        ...(doc
+          ? {
+              doc: {
+                name: doc.name,
+                bytes: doc.bytes,
+                ...(doc.pages ? { pages: doc.pages } : {}),
+                ...(doc.detail ? { detail: doc.detail } : {})
+              },
+              ...(source !== undefined ? { source } : {})
+            }
+          : {}),
+        opens: ((t) => (t ? (t.open ? 'open' : 'show') : null))(openTarget(i)),
+        diff: diffOf(set, i)
+      };
+    })
+  };
+}

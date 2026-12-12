@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+	The Node sidecar (Contents/MacOS/node) in a release build. scripts/sign.ts signs it with this file
+	before Tauri bundles, and Tauri copies it in without signing it again.
+	Not allow-unsigned-executable-memory: Node 24 runs JavaScript and WebAssembly under the hardened
+	runtime with allow-jit alone (checked 10 Dec 2026, Node 24.22.1).
+	Not disable-library-validation: every native module and library in the app is signed by the same team.
+	docs/decisions/2026-12-10_uuli-is-signed-and-notarized-for-release.md
+-->
+<plist version="1.0">
+<dict>
+	<!-- V8 compiles JavaScript and WebAssembly to machine code at run time. Without it Node stops at start. -->
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+</dict>
+</plist>

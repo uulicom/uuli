@@ -1,0 +1,231 @@
+// Looking after many chats (2026-12-05): archive and bring back, folders, and deletes that say
+// exactly how many chats went. On a temp memory, with invented chats.
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, beforeEach, test } from 'node:test';
+
+const root = mkdtempSync(join(tmpdir(), 'uuli-chat-folders-'));
+const keepHome = process.env.HOME;
+process.env.HOME = join(root, 'home');
+process.env.UULI_HOME = join(root, 'uuli');
+process.env.UULI_NO_WATCH = '1';
+mkdirSync(process.env.HOME, { recursive: true });
+mkdirSync(process.env.UULI_HOME, { recursive: true });
+after(() => {
+  process.env.HOME = keepHome;
+  rmSync(root, { recursive: true, force: true });
+});
+
+const { memory } = await import('@uuli/memory');
+const { createChat, getChat, listChats } = await import('../src/lib/server/chats.ts');
+const {
+  archiveChats,
+  createFolder,
+  deleteChats,
+  deleteFolder,
+  listFolders,
+  moveChats,
+  renameFolder,
+  unarchiveChats
+} = await import('../src/lib/server/chat-folders.ts');
+
+const db = (await memory()).db;
+
+/** An invented chat with two lines in it. */
+async function chat(title: string): Promise<string> {
+  const c = await createChat({ title });
+  for (const [role, text] of [
+    ['you', `About ${title}`],
+    ['uuli', 'Here is a thought.']
+  ])
+    await db.query(`insert into chat_messages (id, chat_id, role, text) values ($1, $2, $3, $4)`, [
+      crypto.randomUUID(),
+      c.id,
+      role,
+      text
+    ]);
+  return c.id;
+}
+
+const messages = async () =>
+  (await db.query<{ n: number }>(`select count(*)::int as n from chat_messages`)).rows[0].n;
+const row = async (id: string) => (await listChats()).find((c) => c.id === id);
+
+beforeEach(async () => {
+  await db.query(`delete from chats`);
+  await db.query(`delete from chat_folders`);
+});
+
+test('archiving tucks chats away and bringing them back restores them', async () => {
+  const a = await chat('Sourdough starter');
+  const b = await chat('Bike route to the lake');
+  const c = await chat('Gift ideas');
+
+  assert.equal(await archiveChats([a, b]), 2);
+  // Archiving again changes nothing, and says so.
+  assert.equal(await archiveChats([a]), 0);
+  assert.ok((await row(a))?.archived_at);
+  assert.ok((await row(b))?.archived_at);
+  assert.equal((await row(c))?.archived_at, null);
+  // An archived chat is still listed (so search finds it) and still opens with its lines.
+  assert.equal((await listChats()).length, 3);
+  assert.equal((await getChat(a))?.messages.length, 2);
+
+  assert.equal(await unarchiveChats([a, b, c]), 2);
+  assert.equal((await row(a))?.archived_at, null);
+});
+
+test('ids that are not chats, repeats and junk change nothing', async () => {
+  const a = await chat('Sourdough starter');
+  assert.equal(await archiveChats([a, a, 'no-such-chat', 7, null]), 1);
+  assert.equal(await archiveChats('not a list'), 0);
+  assert.deepEqual(await deleteChats([], []), { chats: 0, folders: 0 });
+  assert.equal((await listChats()).length, 1);
+});
+
+test('folders are made in order, renamed, and count the chats they show', async () => {
+  const recipes = await createFolder('  Recipes  ');
+  const trips = await createFolder('Trips');
+  assert.ok(recipes && trips);
+  assert.equal(recipes.name, 'Recipes');
+  assert.equal(await createFolder('   '), null);
+  assert.equal(await createFolder(undefined), null);
+
+  const a = await chat('Sourdough starter');
+  const b = await chat('Lentil soup');
+  const c = await chat('Bike route to the lake');
+  assert.equal(await moveChats([a, b], recipes.id), 2);
+  assert.equal(await moveChats([c], trips.id), 1);
+  assert.equal(await moveChats([c], 'no-such-folder'), null);
+  assert.equal((await row(a))?.folder_id, recipes.id);
+
+  assert.deepEqual(
+    (await listFolders()).map((f) => [f.name, f.count]),
+    [
+      ['Recipes', 2],
+      ['Trips', 1]
+    ]
+  );
+
+  assert.equal(await renameFolder(recipes.id, 'Cooking'), true);
+  assert.equal(await renameFolder(recipes.id, ''), false);
+  assert.equal(await renameFolder('no-such-folder', 'Nope'), false);
+  assert.equal((await listFolders())[0].name, 'Cooking');
+
+  // An archived chat keeps its folder for when it comes back, and is not counted meanwhile.
+  await archiveChats([a]);
+  assert.equal((await listFolders())[0].count, 1);
+  await unarchiveChats([a]);
+  assert.equal((await row(a))?.folder_id, recipes.id);
+  assert.equal((await listFolders())[0].count, 2);
+
+  // Out of any folder.
+  assert.equal(await moveChats([a], null), 1);
+  assert.equal((await row(a))?.folder_id, null);
+});
+
+test('moving an archived chat into a folder brings it back', async () => {
+  const f = await createFolder('Trips');
+  const a = await chat('Bike route to the lake');
+  await archiveChats([a]);
+  assert.equal(await moveChats([a], f!.id), 1);
+  const now = await row(a);
+  assert.equal(now?.archived_at, null);
+  assert.equal(now?.folder_id, f!.id);
+});
+
+test('deleting many chats deletes exactly those, with their messages, and says how many', async () => {
+  const ids = [];
+  for (const t of ['One', 'Two', 'Three', 'Four', 'Five']) ids.push(await chat(t));
+  assert.equal(await messages(), 10);
+
+  const r = await deleteChats([ids[0], ids[1], ids[2], 'no-such-chat']);
+  assert.deepEqual(r, { chats: 3, folders: 0 });
+  assert.deepEqual((await listChats()).map((c) => c.title).sort(), ['Five', 'Four']);
+  assert.equal(await messages(), 4);
+  assert.equal(await getChat(ids[0]), null);
+});
+
+test('deleting a folder sends its chats back to the list unless told to delete them', async () => {
+  const keep = await createFolder('Recipes');
+  const a = await chat('Sourdough starter');
+  const b = await chat('Lentil soup');
+  await moveChats([a, b], keep!.id);
+
+  assert.deepEqual(await deleteFolder(keep!.id), { ok: true, deleted: 0, released: 2 });
+  assert.equal((await listFolders()).length, 0);
+  assert.equal((await listChats()).length, 2);
+  assert.equal((await row(a))?.folder_id, null);
+  assert.equal(await messages(), 4);
+
+  const gone = await createFolder('Trips');
+  const c = await chat('Bike route to the lake');
+  const old = await chat('Last year at the coast');
+  await moveChats([a, c, old], gone!.id);
+  await archiveChats([old]);
+
+  // Only the chats the folder shows are deleted: the archived one stays in the archive.
+  assert.deepEqual(await deleteFolder(gone!.id, { chats: 'delete' }), {
+    ok: true,
+    deleted: 2,
+    released: 0
+  });
+  assert.deepEqual((await listChats()).map((x) => x.title).sort(), [
+    'Last year at the coast',
+    'Lentil soup'
+  ]);
+  const kept = await row(old);
+  assert.ok(kept?.archived_at);
+  assert.equal(kept?.folder_id, null);
+  assert.equal(await messages(), 4);
+
+  assert.deepEqual(await deleteFolder('no-such-folder'), { ok: false, deleted: 0, released: 0 });
+});
+
+test('folders deleted with chats: the chats named go, the rest go back to the list', async () => {
+  const f = await createFolder('Recipes');
+  const g = await createFolder('Trips');
+  const a = await chat('Sourdough starter');
+  const b = await chat('Lentil soup');
+  const c = await chat('Bike route to the lake');
+  const d = await chat('Gift ideas');
+  await moveChats([a, b], f!.id);
+  await moveChats([c], g!.id);
+
+  const r = await deleteChats([a, d], [f!.id]);
+  assert.deepEqual(r, { chats: 2, folders: 1 });
+  assert.deepEqual(
+    (await listFolders()).map((x) => x.name),
+    ['Trips']
+  );
+  assert.equal((await row(b))?.folder_id, null);
+  assert.equal((await row(c))?.folder_id, g!.id);
+  assert.equal(await messages(), 4);
+});
+
+test('a reset of what Uuli gathered keeps chats and their folders', async () => {
+  const f = await createFolder('Recipes');
+  const a = await chat('Sourdough starter');
+  await moveChats([a], f!.id);
+  await (await memory()).resetGathered();
+  assert.equal((await listFolders()).length, 1);
+  assert.equal((await row(a))?.folder_id, f!.id);
+});
+
+// A new chat left without a line stayed in the list for good.
+test('a new chat clears chats left with no line, and keeps one just opened', async () => {
+  const { POST } = await import('../src/routes/api/chats/+server.ts');
+  const kept = await chat('Kept');
+  const left = (await createChat({})).id;
+  await db.query(`update chats set updated_at = now() - interval '1 hour' where id = $1`, [left]);
+  const fresh = (await createChat({})).id;
+  const r = await POST({
+    request: new Request('http://x/api/chats', { method: 'POST', body: '{}' })
+  } as never);
+  const made = ((await r.json()) as { chat: { id: string } }).chat.id;
+  const ids = (await listChats()).map((c) => c.id).sort();
+  assert.deepEqual(ids, [kept, fresh, made].sort(), 'only the old empty chat went');
+  assert.equal((await row(made))?.count, 0);
+});

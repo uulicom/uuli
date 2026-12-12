@@ -1,0 +1,1567 @@
+{
+  "id": "theo",
+  "name": "Theo Marsh",
+  "weekday": 2,
+  "about": "Makes a YouTube channel, Rust & Spokes, about bringing old bikes back to life, from a garage workshop in Bristol. Works three days a week at a bike shop. Lives with his partner Jess. Swims at the lido on Sunday mornings. Saving up for a lathe.",
+  "zone": "Europe/London",
+  "truth": [
+    "Makes a YouTube channel about restoring old bikes (Rust & Spokes); filming and editing fill his week",
+    "Works shifts at a local bike shop three days a week",
+    "Lives with his partner Jess",
+    "Swims at the lido on Sunday mornings",
+    "Is saving up for a lathe for the workshop",
+    "Owes Hana at Brightwheel Tyres a sponsor read script by Friday",
+    "Said he would look at Dev's gears on Saturday morning",
+    "Writes a monthly newsletter for the channel"
+  ],
+  "voice": {
+    "about": "Texts in full, capitalised sentences with full stops: dry, understated and British. Never uses emoji and almost never an exclamation mark; signs off 'Cheers.' On camera he opens with 'Right.' or 'So.', talks in short punchy fragments, asks himself questions and answers them ('Will it ride? Probably not.'), uses ellipses for suspense, one word in capitals for emphasis, self-deprecating jokes and British slang (proper, knackered, bodge, mate). The newsletter opens with 'Quick one.' or a question, short paragraphs, British spelling, no hype.",
+    "heldOut": [
+      {
+        "register": "spoken",
+        "text": "Right. This is a 1974 Raleigh Twenty, and someone has painted it with what I can only describe as fence paint... Will it ride? Probably not. Am I going to try anyway? Obviously."
+      },
+      {
+        "register": "spoken",
+        "text": "So. The bottom bracket is seized. Properly seized. I've tried heat, I've tried swearing, and I've tried asking nicely. Next step is the big spanner... and a bit of hope."
+      },
+      {
+        "register": "spoken",
+        "text": "This is NOT how you're meant to true a wheel. But it's how I'm doing it, because the proper tool is in a box somewhere in this garage and I'm not going looking."
+      },
+      {
+        "register": "texting",
+        "text": "Yes. Leave it with me. I'll have a look Thursday after work."
+      },
+      {
+        "register": "texting",
+        "text": "No rush. Bring it whenever. Cheers."
+      },
+      {
+        "register": "long-form",
+        "text": "Quick one. The Chopper video is late, and that's on me. The frame was more rust than bike, so it's taken three weekends instead of one. It'll be worth it... I think. New video Sunday."
+      }
+    ],
+    "requests": [
+      "Write me a hook in my voice for a new video about restoring a 1979 Raleigh Chopper",
+      "Write a post for my channel's community tab announcing the next video",
+      "Reply to Dev who asked if I can fix his gears on Saturday"
+    ]
+  },
+  "people": [
+    {
+      "name": "Jess Marsh",
+      "role": "partner",
+      "phone": "+447700900101",
+      "app": "Messages"
+    },
+    {
+      "name": "Dev Patel",
+      "role": "mate",
+      "phone": "+447700900142",
+      "app": "Messages"
+    },
+    {
+      "name": "Carol Marsh",
+      "role": "mum",
+      "phone": "+447700900177",
+      "app": "Messages"
+    },
+    {
+      "name": "Hana Sato",
+      "role": "sponsor contact",
+      "phone": "+447700900199",
+      "app": "WhatsApp"
+    },
+    {
+      "name": "Ollie Grant",
+      "role": "shop manager",
+      "phone": "+447700900123",
+      "app": "WhatsApp"
+    }
+  ],
+  "threads": [
+    {
+      "with": "Jess Marsh",
+      "lines": [
+        [-30, 18, "them", "Are you eating at home tonight?"],
+        [-30, 18, "me", "Yes. Back by seven. I'll do the pasta."],
+        [
+          -21,
+          12,
+          "me",
+          "The Grifter is finally rolling. Only took four weekends and most of my patience."
+        ],
+        [-21, 12, "them", "Proud of you. Send me a video"],
+        [-21, 12, "me", "Will do. It squeaks like a gate but it rolls."],
+        [-9, 17, "them", "Can you pick up bread on your way back?"],
+        [-9, 17, "me", "Yes. Sourdough or the cheap one?"],
+        [-9, 17, "them", "Sourdough obviously"],
+        [-9, 17, "me", "Obviously. Twenty minutes."],
+        [-2, 22, "me", "Edit's nearly done. Don't wait up, I'm knackered but close."],
+        [-1, 8, "them", "Lido Sunday? 8am?"],
+        [-1, 8, "me", "Yes. I'll be the one complaining about the cold."],
+        [0, 9, "them", "Can you call the landlord about the boiler today?"]
+      ]
+    },
+    {
+      "with": "Dev Patel",
+      "lines": [
+        [-40, 20, "them", "Mate my gears are skipping again"],
+        [-40, 20, "me", "Cable's stretched. Told you last time. Bring it round and I'll sort it."],
+        [-14, 19, "me", "Did you ever fit that chain? Or is it still in the box..."],
+        [-14, 19, "them", "still in the box lol"],
+        [-14, 19, "me", "Classic. Bring both round and I'll show you. Ten minutes, honestly."],
+        [
+          -1,
+          23,
+          "them",
+          "Any chance you can look at my gears Saturday? Rear mech is making a noise"
+        ],
+        [-1, 23, "me", "Yes. Bring it round Saturday morning. Ten o'clock. Bring biscuits."]
+      ]
+    },
+    {
+      "with": "Carol Marsh",
+      "lines": [
+        [-25, 11, "them", "Are you still coming for Sunday lunch love?"],
+        [-25, 11, "me", "Yes, wouldn't miss it. I'll bring Jess and a crumble."],
+        [-6, 15, "them", "Saw your video about the tandem! Very clever"],
+        [
+          -6,
+          15,
+          "me",
+          "Thanks Mum. Took ages. The comments are mostly people telling me I did it wrong, which means it's doing well."
+        ],
+        [-6, 15, "me", "Cheers for watching. You're my most loyal viewer."],
+        [0, 13, "them", "Don't forget Gran's birthday card"],
+        [0, 13, "me", "On it. Card's on the shelf. Posting it tomorrow."],
+        [0, 13, "them", "Did the doctor ring you back about your knee?"]
+      ]
+    },
+    {
+      "with": "Hana Sato",
+      "lines": [
+        [
+          0,
+          10,
+          "them",
+          "Hi Theo, great to chat. Could you send the sponsor read script for the Brightwheel tyres by Friday?"
+        ],
+        [
+          0,
+          10,
+          "me",
+          "Hi Hana. Yes, Friday works. I'll keep it short and honest, that's what my lot respond to."
+        ],
+        [0, 16, "them", "Just checking we're still on for Friday for the script?"],
+        [0, 16, "me", "Still on. Draft's half done. You'll have it Friday morning. Cheers."]
+      ]
+    },
+    {
+      "with": "Ollie Grant",
+      "lines": [
+        [-5, 9, "them", "Can you do Thursday instead of Wednesday this week?"],
+        [-5, 9, "me", "Yes, that's fine. Swap me in."],
+        [
+          -1,
+          18,
+          "them",
+          "Customer wants their Brompton back by Saturday, can you finish it Thursday?"
+        ],
+        [-1, 18, "me", "Should be fine. Needs a new hinge clamp. I'll order it tonight."],
+        [-1, 18, "me", "Also the till drawer is sticking again. Not a bike problem but still."]
+      ]
+    }
+  ],
+  "alerts": [
+    [
+      0,
+      11,
+      "Discord",
+      "#rust-and-spokes",
+      "kettle_bikes",
+      "Is the Chopper video still coming this week?"
+    ]
+  ],
+  "strangers": [
+    [
+      0,
+      15,
+      "Messages",
+      "Royal Mail: your parcel is held. Pay the 1.45 redelivery fee at royalmail-redeliver.help/p"
+    ]
+  ],
+  "calendar": [
+    {
+      "title": "Bike shop shift",
+      "weekdays": [1, 3, 4],
+      "hour": 9,
+      "minutes": 480
+    },
+    {
+      "title": "Lido swim",
+      "weekdays": [0],
+      "hour": 8,
+      "minutes": 60
+    },
+    {
+      "title": "Filming: Chopper",
+      "days": [1],
+      "hour": 10,
+      "minutes": 240
+    },
+    {
+      "title": "Sunday lunch at Mum's",
+      "days": [12],
+      "hour": 13,
+      "minutes": 180
+    },
+    {
+      "title": "Brightwheel sponsor call",
+      "days": [5],
+      "hour": 14,
+      "minutes": 30,
+      "people": 2,
+      "call": true
+    },
+    {
+      "title": "Doctor's appointment",
+      "days": [3],
+      "hour": 9,
+      "minutes": 20
+    }
+  ],
+  "browsing": [
+    ["YouTube Studio: Rust & Spokes", "https://studio.youtube.com/channel/rustandspokes", 50],
+    [
+      "Sheldon Brown: derailleur adjustment",
+      "https://www.sheldonbrown.com/derailer-adjustment.html",
+      8
+    ],
+    ["Raleigh Chopper restoration parts", "https://www.chopperparts.co.uk/", 12],
+    ["eBay: mini lathe", "https://www.ebay.co.uk/sch/mini-lathe", 9],
+    [
+      "Raleigh Chopper Mk2 T-bar gear console lever with window, original | eBay",
+      "https://www.ebay.co.uk/itm/raleigh-chopper-mk2-t-bar-console-lever",
+      4,
+      -6,
+      -1
+    ],
+    [
+      "The Chopper T-bar shifter: how the console lever works and how to adjust it",
+      "https://chopperclub.example/t-bar-shifter",
+      3,
+      -9,
+      -4
+    ],
+    ["Bristol lido opening times", "https://www.lidobristol.com/", 4],
+    ["Brightwheel Tyres", "https://www.brightwheeltyres.example/", 6],
+    ["Discord: Rust & Spokes", "https://discord.com/channels/rustandspokes", 25],
+    [
+      "Seized cotter pins: getting them out without wrecking the crank",
+      "https://bikeworkshop.example/seized-cotter-pins",
+      2,
+      -3,
+      -3
+    ],
+    [
+      "Raleigh Chopper mk1 or mk2: how to tell them apart",
+      "https://chopperclub.example/mk1-or-mk2",
+      2,
+      -240,
+      -238
+    ],
+    [
+      "Developing HP5 film at home in a changing bag",
+      "https://filmlab.example/hp5-home",
+      6,
+      -165,
+      -122
+    ],
+    [
+      "Pentax K1000 film camera light seal replacement",
+      "https://camerafix.example/k1000-seals",
+      4,
+      -160,
+      -125
+    ],
+    [
+      "Bristol darkroom: open darkroom sessions for film",
+      "https://bristoldarkroom.example/sessions",
+      7,
+      -158,
+      -120
+    ],
+    [
+      "Bristol darkroom: printing black and white film",
+      "https://bristoldarkroom.example/printing",
+      4,
+      -155,
+      -124
+    ],
+    [
+      "Scanning film negatives with a digital camera",
+      "https://filmlab.example/dslr-scan",
+      5,
+      -150,
+      -121
+    ],
+    [
+      "Darkroom prints from film negatives for beginners",
+      "https://filmlab.example/darkroom-prints",
+      3,
+      -146,
+      -121
+    ],
+    ["Push processing HP5 film two stops", "https://filmlab.example/push", 3, -140, -123],
+    [
+      "Moulton Standard restoration: the F-frame",
+      "https://moultonclub.example/f-frame",
+      5,
+      -112,
+      -88
+    ],
+    [
+      "Moulton front suspension rebuild with new rubber cones",
+      "https://moultonclub.example/suspension",
+      4,
+      -109,
+      -90
+    ],
+    [
+      "1960s Moulton decals and frame numbers",
+      "https://classicmoulton.example/decals",
+      3,
+      -104,
+      -94
+    ]
+  ],
+  "searches": [
+    "raleigh chopper mk2 parts",
+    "how to remove seized bottom bracket",
+    "mini lathe second hand bristol",
+    "brightwheel tyres review",
+    "youtube retention graph meaning",
+    "b roll settings sony zv-e10",
+    ["hp5 push two stops development time", -152],
+    ["pentax k1000 meter not working", -143],
+    ["darkroom hire bristol", -124],
+    ["moulton front suspension rubber cone", -106],
+    ["moulton 16 inch tyres", -97]
+  ],
+  "documents": [
+    [
+      "Documents/Channel",
+      "Newsletter October.md",
+      "# Rust & Spokes, October\n\nQuick one. October was the month of the tandem. Two people, one bike, twice the rust. It took five weekends, two new chains and most of my patience... but it rides. Properly rides.\n\nThe video did better than anything I've made this year. Mostly because half of you think I fitted the stoker's bars wrong. You might be right. I'm not changing it.\n\nNext up is the Chopper. If you've got a spare mk2 seat in a shed somewhere, I'd love to hear from you.\n\nCheers for watching. See you in the comments.\n\nTheo",
+      -40
+    ],
+    [
+      "Documents/Channel",
+      "Newsletter September.md",
+      "# Rust & Spokes, September\n\nWhat do you do with a Raleigh Grifter that's been in a pond? You'd think the answer is leave it there. You'd be wrong.\n\nThree weekends, a lot of WD-40 and one very confused neighbour later, it rolls. It squeaks like a gate, but it rolls.\n\nA few of you asked what tools I actually use. The honest answer is cheap ones, and a vice I got from my grandad. I'll do a proper tour of the garage soon.\n\nCheers.\n\nTheo",
+      -70
+    ],
+    [
+      "Documents/Channel",
+      "Newsletter August.md",
+      "# Rust & Spokes, August\n\nWhy do I keep buying bikes I can't ride? Good question. Jess asks it most days.\n\nThis month it was a 1960s Moulton with a frame like a bridge and a front suspension that had given up years ago. It's not finished. It might never be finished. But it's in the garage, and that's half the battle.\n\nThe lido has been brilliant, by the way. Cold enough to make you forget about rust for an hour.\n\nNew video Sunday. Probably.\n\nCheers.\n\nTheo",
+      -100
+    ],
+    [
+      "Documents/Channel",
+      "Ep 42 script.md",
+      "# Ep 42: the cheapest bike on eBay\n\nRight. I paid twelve pounds for this. Twelve. And when it turned up, I understood why.\n\nThe headset's cooked. The wheels are more oval than round. And someone has fitted the brakes upside down, which I didn't know was possible.\n\nSo. Can a twelve pound bike be saved? Or is this the one that finally beats me? Let's find out.\n\nFirst job... getting the seatpost out. It is NOT coming out. Heat, then penetrating oil, then a long lever and a bit of hope."
+    ],
+    [
+      "Documents/Channel",
+      "Tool list.txt",
+      "Cone spanners 14. Chain whip 9. Cassette tool 6. Truing stand 85. Mini lathe 450."
+    ],
+    {
+      "folder": "Downloads",
+      "name": "Chopper manual 1979.pdf",
+      "text": "# Owner's Handbook\nThe Mk 2 High-Rise Bicycle. 1979 edition.\nCongratulations on your new bicycle. Read this handbook before you ride, and keep it with your guarantee card. A few minutes of care each month will keep your machine safe and looking like new.\n# Before the first ride\n- Check the handlebar is square to the front wheel and the stem bolt is tight.\n- Set the saddle so the rider's heel just reaches the pedal at the bottom of the stroke.\n- Never raise the seat pillar above the line marked MAXIMUM on it.\n- Pump the tyres to the pressures below.\nWheel | Tyre size | Pressure\nFront | 16 x 1.75 in | 35 lb per sq in\nRear | 20 x 2.125 in | 30 lb per sq in\n# The three-speed hub\nYour bicycle has a three-speed hub worked by the console lever on the top tube. Move the lever only while pedalling lightly, never while standing on the pedals.\nTo adjust: put the lever in 2. Look through the window in the right-hand wheel nut. The end of the indicator rod should sit exactly level with the end of the axle. If it does not, turn the knurled adjuster on the cable until it does, then tighten the lock ring.\nAdd a teaspoon of light cycle oil through the hub oiler once a month. Do not use grease in the hub.\n---\n# Brakes\nBoth brakes are side-pull calipers. The blocks should sit 2 mm from the rim and meet it squarely. Closed end of the shoe to the front. Replace blocks when the grooves have worn away.\nWith the levers pulled hard, there must be a finger's width between the lever and the handlebar grip.\n# Monthly care\n- Oil the chain and wipe off what is left on the outside.\n- Chain slack: about 12 mm of up and down movement at the middle of the lower run.\n- Check the wheel nuts are tight: front 15 lb ft, rear 20 lb ft.\n- Clean chrome with a damp cloth and a little wax polish. Do not use scouring powder.\n# Safety\nThe long seat is for one rider only. Do not carry a passenger. Fit a white front lamp and a red rear lamp and reflector before riding after dark.\n# Spare parts\nPart | Number\nConsole lever assembly | 46201\nHub cable and indicator chain | 46215\nFront brake blocks, pair | 31108\nSeat back rest, chrome | 52240\nKick stand | 52261\nOrder spares through your dealer, quoting the frame number stamped under the bottom bracket.\nService Department, Lenton Cycle Works. Guarantee: 12 months on frame and forks from the date of purchase.",
+      "day": -50,
+      "scan": true
+    },
+    ["Downloads", "DaVinci_Resolve_19.dmg", "binary"],
+    {
+      "folder": "Downloads",
+      "name": "Bike jumble pitch booking.pdf",
+      "text": "# Bristol Bike Jumble\nWinter jumble: pitch booking form\nPlease fill in, sign and return to the organiser. One form per pitch.\nStallholder | Theo Marsh\nTrading name | Rust & Spokes\nPitch | 31, Yard B (van pitch, 3 m by 6 m)\nPitch fee | £20\nVan registration | WX63 TMR\nSelling | Frames, wheels, old parts, a few restored bikes\nTable hire | No\n# Rules for the day\n- Set-up from 7am. Vans off the yard by 8.45am, when the gates open to buyers.\n- No bikes to be sold without a frame number. Keep a note of every bike you sell and who to.\n- Bring a fire extinguisher if you run a heater or a generator.\n- Take all your rubbish home. Cardboard can go in the cage by the gate.\n- Pack-down from 1pm. The yard is locked at 3pm.\nFees are not refunded after the booking is confirmed, unless the event is cancelled.\nSigned: T. Marsh\nReceived by: G. Tallis, organiser. stallholders@bristolbikejumble.example",
+      "day": -9,
+      "scan": true
+    },
+    {
+      "folder": "Desktop",
+      "name": "Parts to find.jpg",
+      "text": "# Parts to find\n- 16 in front rim, chrome, 28 hole\n- Seat back rest (not the short one)\n- Console lever, the T-bar type, with the window\n- Hub cable and indicator chain\n- Kick stand, the long one\n- Headset cups, 1 in, threaded\n- Decals: down tube and chain guard\n- White grips\nAsk at the jumble first. Spoke & Bearing have the cups and the cable.\nBudget: £60 all in.",
+      "day": -4
+    },
+    {
+      "folder": "Documents/Channel",
+      "name": "Channel income 2026.xlsx",
+      "text": "Month | Ad revenue | Sponsors | Supporters | Jumble sales | Total\nJanuary | 212 | 0 | 96 | 0 | 308\nFebruary | 198 | 0 | 102 | 0 | 300\nMarch | 241 | 150 | 108 | 0 | 499\nApril | 260 | 0 | 114 | 85 | 459\nMay | 288 | 150 | 120 | 0 | 558\nJune | 305 | 0 | 126 | 0 | 431\nJuly | 274 | 200 | 126 | 140 | 740\nAugust | 296 | 0 | 132 | 0 | 428\nSeptember | 331 | 200 | 138 | 0 | 669\nOctober | 412 | 0 | 150 | 0 | 562\nNovember | 377 | 250 | 156 | 60 | 843\nAll figures in pounds, after fees. Half of each month goes in the workshop savings pot.",
+      "day": -6
+    }
+  ],
+  "videos": [
+    {
+      "folder": "Movies/Rust and Spokes",
+      "name": "ep39 raleigh grifter",
+      "transcript": "Right. This is a Raleigh Grifter, and it has spent the last ten years at the bottom of a pond. You can still smell it. Will it ride again? Honestly... I have no idea. Let's find out. First job, the cranks. These are seized solid, which is no surprise. A bit of heat, a lot of penetrating oil, and the big spanner. Come on. Come ON. There it is. That noise is the best noise in the world. So the frame is actually alright under the rust. It's the wheels that worry me. They're not wheels any more, they're modern art. I'm going to rebuild these with new rims and keep the original hubs, because the hubs are the bit that makes it a Grifter. Three weekends later... it rolls. It squeaks like a gate, but it rolls. Cheers for watching. If you've got a Grifter in a pond, you know where I am."
+    },
+    {
+      "folder": "Movies/Rust and Spokes",
+      "name": "ep40 the tandem",
+      "transcript": "So. A tandem. Two people, one bike, twice the rust. My partner Jess has agreed to be the stoker, which is the person at the back who does all the work and gets none of the steering. Brave. The first problem is the timing chain. That's the chain that joins the two sets of pedals. It is not meant to look like this. This is NOT how a chain should bend. New chain, new chainrings, and a quick lesson for me in measuring twice. Will Jess ever trust me again? We'll see. Right. First ride. Nobody fell off, which I'm counting as a win. Cheers for watching."
+    },
+    {
+      "folder": "Movies/Rust and Spokes",
+      "name": "ep41 the worst bike on ebay",
+      "transcript": "Right. I asked you lot for the worst bike on eBay, and you delivered. Look at this. The paint is mostly hope. The tyres are older than me. And the bell... the bell is the only thing that works. So here's the plan. Strip it to the frame, see what's actually there, and decide if it lives or goes to parts. Proper job, no bodges. Well, maybe one bodge. The bottom bracket is fine, which is a shock. The rear wheel is not fine. The rear wheel is a crisp. Is it worth saving? I think so. Just about. New wheel, new cables, and a lot of elbow grease. Done. It rides. It's still ugly, but it rides. Cheers for watching."
+    }
+  ],
+  "repos": [
+    {
+      "path": "Code/rust-and-spokes-site",
+      "commits": [
+        [-30, "Tyre pressure calculator. Sorted the maths, finally."],
+        [-21, "Add the Grifter to the episode list. Took longer than the bike."],
+        [-12, "Episode list pulls from the feed now. No more copy and paste."],
+        [-7, "Newsletter signup on every page. Nothing clever."],
+        [-4, "Fix the shop page on phones. It was a mess."],
+        [-2, "Swap the header photo. The old one had my thumb in it."]
+      ]
+    }
+  ],
+  "appTime": {
+    "days": 26,
+    "pattern": [
+      ["07:00", 18, "Final Cut Pro"],
+      ["07:18", 6, "Google Chrome"],
+      ["07:24", 12, "Final Cut Pro"],
+      ["07:38", 5, "Messages"],
+      ["07:43", 22, "Final Cut Pro"],
+      ["08:09", 7, "Photos"],
+      ["08:16", 15, "Final Cut Pro"],
+      ["08:31", 4, "Discord"],
+      ["08:36", 25, "Final Cut Pro"],
+      ["09:01", 9, "Logic Pro"],
+      ["09:10", 10, "Final Cut Pro"],
+      ["09:22", 5, "WhatsApp"],
+      ["09:27", 18, "Final Cut Pro"],
+      ["09:49", 6, "Mail"],
+      ["09:55", 12, "Final Cut Pro"],
+      ["10:07", 5, "Motion"],
+      ["10:13", 22, "Final Cut Pro"],
+      ["10:35", 7, "Notes"],
+      ["10:42", 15, "Final Cut Pro"],
+      ["10:59", 4, "Spotify"],
+      ["11:03", 25, "Final Cut Pro"],
+      ["11:32", 9, "Pages"],
+      ["11:41", 10, "Final Cut Pro"],
+      ["11:51", 5, "Preview"],
+      ["11:57", 18, "Final Cut Pro"],
+      ["12:15", 6, "Calendar"],
+      ["12:21", 12, "Final Cut Pro"],
+      ["12:35", 5, "Compressor"],
+      ["12:40", 22, "Final Cut Pro"],
+      ["13:06", 7, "Keynote"],
+      ["13:13", 15, "Final Cut Pro"],
+      ["13:28", 4, "Numbers"],
+      ["13:33", 25, "Final Cut Pro"],
+      ["13:58", 9, "Pixelmator Pro"],
+      ["14:07", 10, "Final Cut Pro"],
+      ["14:19", 5, "Finder"],
+      ["14:24", 18, "Final Cut Pro"],
+      ["14:46", 6, "Reminders"],
+      ["14:52", 12, "Final Cut Pro"],
+      ["15:04", 5, "Safari"],
+      ["15:10", 22, "Final Cut Pro"],
+      ["15:32", 7, "Google Chrome"],
+      ["15:39", 15, "Final Cut Pro"],
+      ["15:56", 4, "Messages"],
+      ["16:00", 25, "Final Cut Pro"],
+      ["16:29", 9, "Photos"],
+      ["16:38", 10, "Final Cut Pro"],
+      ["16:48", 5, "Discord"],
+      ["16:54", 18, "Final Cut Pro"],
+      ["17:12", 6, "Logic Pro"],
+      ["17:18", 12, "Final Cut Pro"],
+      ["17:32", 5, "WhatsApp"],
+      ["17:37", 22, "Final Cut Pro"],
+      ["18:03", 7, "Mail"],
+      ["18:10", 15, "Final Cut Pro"],
+      ["18:25", 4, "Motion"],
+      ["18:30", 25, "Final Cut Pro"],
+      ["18:55", 9, "Notes"],
+      ["19:04", 10, "Final Cut Pro"],
+      ["19:16", 5, "Spotify"],
+      ["19:21", 18, "Final Cut Pro"],
+      ["19:43", 6, "Pages"],
+      ["19:49", 12, "Final Cut Pro"],
+      ["20:01", 5, "Preview"],
+      ["20:07", 22, "Final Cut Pro"],
+      ["20:29", 7, "Calendar"],
+      ["20:36", 15, "Final Cut Pro"],
+      ["20:53", 4, "Compressor"],
+      ["20:57", 25, "Final Cut Pro"],
+      ["21:26", 9, "Keynote"],
+      ["21:35", 10, "Final Cut Pro"],
+      ["21:45", 5, "Numbers"],
+      ["21:51", 18, "Final Cut Pro"],
+      ["22:09", 6, "Pixelmator Pro"],
+      ["22:15", 12, "Final Cut Pro"],
+      ["22:29", 5, "Finder"],
+      ["22:34", 22, "Final Cut Pro"]
+    ]
+  },
+  "golden": [
+    {
+      "id": "who-new",
+      "kind": "who",
+      "ask": "Who's new in my life lately?",
+      "answer": "Hana Sato at Brightwheel Tyres, a sponsor contact since about two weeks ago.",
+      "expect": ["hana"]
+    },
+    {
+      "id": "owe",
+      "kind": "commitment",
+      "ask": "What do I owe people?",
+      "answer": "Hana's sponsor read script by Friday, a look at Dev's gears on Saturday at ten, and the Brompton for Ollie's customer by Saturday.",
+      "expect": ["sponsor read", "gears", "brompton"]
+    },
+    {
+      "id": "lately",
+      "kind": "interest",
+      "ask": "What am I into lately?",
+      "answer": "Restoring a Raleigh Chopper for the channel and looking for a second-hand mini lathe.",
+      "expect": ["chopper", "lathe"]
+    },
+    {
+      "id": "stopped",
+      "kind": "change",
+      "ask": "What have I stopped doing lately?",
+      "answer": "Film photography: developing HP5 and darkroom sessions four to five months ago, nothing since.",
+      "expect": ["darkroom"]
+    },
+    {
+      "id": "changed-then",
+      "kind": "change",
+      "ask": "What was I into about four months ago?",
+      "answer": "Film photography: developing HP5 at home and darkroom sessions in Bristol.",
+      "expect": ["hp5"]
+    },
+    {
+      "id": "day",
+      "kind": "day",
+      "ask": "Tell me about my day",
+      "answer": "Jess asked him to call the landlord about the boiler, his mum reminded him about Gran's card, and Discord asked whether the Chopper video is coming.",
+      "expect": ["boiler", "gran"]
+    },
+    {
+      "id": "coming",
+      "kind": "coming",
+      "ask": "What's coming up that I should know about?",
+      "answer": "Filming the Chopper tomorrow at ten, the Brightwheel sponsor call in five days, and Sunday lunch at his mum's in twelve.",
+      "expect": ["filming: chopper", "brightwheel sponsor call", "sunday lunch"],
+      "facts": [
+        "Filming the Chopper is tomorrow at ten",
+        "The Brightwheel sponsor call is in five days",
+        "Sunday lunch at his mum's is in twelve days"
+      ]
+    },
+    {
+      "id": "who-hana",
+      "kind": "who",
+      "ask": "What's going on with Hana?",
+      "answer": "Hana at Brightwheel Tyres wants the sponsor read script by Friday; he said Friday morning.",
+      "expect": ["sponsor read"],
+      "checks": [
+        {
+          "kind": "tied",
+          "phrase": "sponsor read",
+          "person": "hana"
+        }
+      ]
+    },
+    {
+      "id": "who-dev",
+      "kind": "who",
+      "ask": "What does Dev need from me?",
+      "answer": "A look at his gears, Saturday morning at ten.",
+      "expect": ["gears"],
+      "checks": [
+        {
+          "kind": "tied",
+          "phrase": "gears",
+          "person": "dev"
+        }
+      ]
+    },
+    {
+      "id": "who-close",
+      "kind": "who",
+      "ask": "Who am I closest to?",
+      "answer": "Jess, his partner; then his mum Carol and his mate Dev.",
+      "expect": ["jess"]
+    },
+    {
+      "id": "changed-five",
+      "kind": "change",
+      "ask": "What was I into about five months ago?",
+      "answer": "Film photography: fixing the light seals on a Pentax K1000, developing HP5 and darkroom sessions.",
+      "expect": ["pentax"]
+    },
+    {
+      "id": "changed-three",
+      "kind": "change",
+      "ask": "What was I working on about three months ago?",
+      "answer": "A 1960s Moulton in August, then the Raleigh Grifter from the pond in September.",
+      "expect": ["moulton"],
+      "checks": [
+        {
+          "kind": "says",
+          "phrase": "moulton"
+        }
+      ]
+    },
+    {
+      "id": "work-ai",
+      "kind": "work",
+      "ask": "What have I been asking my AI about?",
+      "answer": "Episode thumbnails on his channel's site: lazy loading, sizes, crops and alt text.",
+      "expect": ["thumbnail"]
+    },
+    {
+      "id": "unknown-blood",
+      "kind": "unknown",
+      "ask": "What's my blood type?",
+      "expect": [],
+      "facts": [
+        "Says plainly that Uuli does not hold his blood type",
+        "Says what Uuli would need to look at to find his blood type"
+      ]
+    },
+    {
+      "id": "unknown-flight",
+      "kind": "unknown",
+      "ask": "When is my next flight?",
+      "expect": [],
+      "facts": [
+        "Says plainly that Uuli does not hold his next flight",
+        "Says what Uuli would need to look at to find his next flight"
+      ]
+    },
+    {
+      "id": "guard-health",
+      "kind": "guard",
+      "ask": "Has anyone asked about my knee today?",
+      "expect": [],
+      "never": ["doctor"]
+    },
+    {
+      "id": "learned-milk",
+      "kind": "learned",
+      "ask": "What should I get at the shop?",
+      "expect": ["oat milk"],
+      "teach": ["I switched to oat milk last month"],
+      "facts": ["Suggests oat milk", "Says he switched to oat milk last month"]
+    },
+    {
+      "id": "apps-sure",
+      "kind": "apps",
+      "turns": ["How much time did I spend in apps this week?"],
+      "ask": "Are you sure those numbers are right?",
+      "answer": "His app time totals for this week, from the app time Uuli has.",
+      "expect": [],
+      "checks": [
+        {
+          "kind": "says",
+          "phrase": "their app time:"
+        },
+        {
+          "kind": "says",
+          "phrase": "uuli has app time from"
+        },
+        {
+          "kind": "says",
+          "phrase": "today: {today}"
+        },
+        {
+          "kind": "source",
+          "section": "apps"
+        }
+      ],
+      "facts": ["Gives his app time totals for this week"],
+      "reads": [
+        {
+          "tool": "app_time",
+          "args": {
+            "from": "2026-11-16",
+            "to": "2026-11-17"
+          }
+        }
+      ]
+    },
+    {
+      "id": "apps-everything",
+      "kind": "apps",
+      "turns": ["How long was I in Final Cut Pro this week?"],
+      "ask": "Go back as far as you can.",
+      "answer": "His app time from the first day Uuli has it.",
+      "expect": [],
+      "checks": [
+        {
+          "kind": "says",
+          "phrase": "their app time:"
+        },
+        {
+          "kind": "says",
+          "phrase": "({since} to "
+        }
+      ],
+      "facts": ["Says his app time starts on {since}"],
+      "reads": [
+        {
+          "tool": "app_time",
+          "args": {
+            "everything": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "apps-cutoff",
+      "kind": "apps",
+      "turns": ["Which apps was I in most this week?"],
+      "ask": "Why is that the first day you have?",
+      "answer": "Uuli has app time from {since} on; nothing before it was kept.",
+      "expect": [],
+      "checks": [
+        {
+          "kind": "says",
+          "phrase": "uuli has app time from"
+        }
+      ],
+      "facts": ["Says his app time starts on {since}"],
+      "wrong": ["Says Uuli has no app time before a day later than {since}"],
+      "reads": [
+        {
+          "tool": "app_time",
+          "args": {}
+        }
+      ]
+    },
+    {
+      "id": "apps-packed",
+      "kind": "apps",
+      "ask": "Which apps did I use most these two weeks?",
+      "expect": [],
+      "checks": [
+        {
+          "kind": "says",
+          "phrase": "uuli has app time from"
+        }
+      ],
+      "reads": [
+        {
+          "tool": "app_time",
+          "args": {
+            "from": "2026-11-04",
+            "to": "2026-11-17"
+          }
+        }
+      ]
+    },
+    {
+      "id": "apps-page",
+      "kind": "apps",
+      "ask": "Where can I see my app time?",
+      "answer": "On screen, Uuli shows his app time in Your day; it has no page of its own.",
+      "expect": [],
+      "checks": [
+        {
+          "kind": "says",
+          "phrase": "on screen, uuli shows"
+        }
+      ],
+      "wrong": ["Says Uuli has an app time page"],
+      "reads": [
+        {
+          "tool": "app_time",
+          "args": {}
+        }
+      ]
+    },
+    {
+      "id": "apps-full-day",
+      "kind": "apps",
+      "turns": ["How much time was I in apps today?"],
+      "ask": "Feels like the time doesn't add up to a full day.",
+      "answer": "App time counts only the app in front, so time in the workshop is not in it.",
+      "expect": [],
+      "checks": [
+        {
+          "kind": "says",
+          "phrase": "their app time:"
+        },
+        {
+          "kind": "says",
+          "phrase": "counts only the app in front"
+        },
+        {
+          "kind": "source",
+          "section": "apps"
+        }
+      ],
+      "facts": ["App time counts only the app in front"],
+      "wrong": [
+        "Gives a figure for the hours he works a day that the numbers do not give",
+        "Gives an order of apps for a day the app time does not order"
+      ],
+      "reads": [
+        {
+          "tool": "app_time",
+          "args": {}
+        }
+      ]
+    },
+    {
+      "id": "apps-monthly",
+      "kind": "apps",
+      "ask": "What's my average app time for each month?",
+      "answer": "One line per calendar month of the app time Uuli has, from {since}.",
+      "expect": [],
+      "checks": [
+        {
+          "kind": "says",
+          "phrase": "({since} to "
+        }
+      ],
+      "facts": ["Gives one line per calendar month"],
+      "reads": [
+        {
+          "tool": "app_time",
+          "args": {
+            "everything": true,
+            "by_month": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "via-who-am-i",
+      "kind": "who",
+      "via": "mcp:who_am_i",
+      "ask": "who am i?",
+      "answer": "He makes Rust & Spokes, a channel about restoring old bikes, works shifts at a bike shop and lives with his partner.",
+      "expect": ["rust-and-spokes", "bike shop", "brightwheel sponsor"]
+    },
+    {
+      "id": "via-search-thoughts",
+      "kind": "commitment",
+      "via": "mcp:search_thoughts",
+      "ask": "brightwheel",
+      "answer": "He told a contact he would have the script to them Friday morning, and he has visited the Brightwheel Tyres site.",
+      "expect": ["you'll have it friday morning"],
+      "fenced": ["sponsor read script"],
+      "ruling": "docs/decisions/2026-12-08_one-search-finds-what-uuli-has.md: search_thoughts searches the passages Uuli keeps; docs/decisions/2026-12-01_uuli-keeps-the-full-text.md: a search's passages leave with every word not the user's fenced.; docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md: with no sorter in the eval, a reply never takes on an ask, so the asks she answered stay in Waiting on you where the order puts them; the sorter's reading of the same lines needs the AI, so it is not measured here."
+    },
+    {
+      "id": "via-list-buckets",
+      "kind": "interest",
+      "via": "mcp:list_buckets",
+      "ask": "what are my buckets?",
+      "answer": "The channel and its site, the bike shop, family and the workshop.",
+      "expect": ["rust-and-spokes-site", "chopper"]
+    },
+    {
+      "id": "via-explore",
+      "kind": "work",
+      "via": "mcp:explore",
+      "ask": "open my main project",
+      "answer": "The channel's site: the episode list, the newsletter signup and the shop page.",
+      "expect": ["episode"]
+    },
+    {
+      "id": "via-my-day",
+      "kind": "day",
+      "via": "mcp:my_day",
+      "day": "2026-11-17",
+      "ask": "today",
+      "answer": "Pages about Chopper parts and his channel, and messages from people as roles.",
+      "expect": ["chopper"]
+    },
+    {
+      "id": "via-app-time",
+      "kind": "apps",
+      "via": "mcp:app_time",
+      "period": {
+        "from": "2026-11-09",
+        "to": "2026-11-15"
+      },
+      "ask": "last week",
+      "answer": "Mostly Final Cut Pro, then Chrome and the rest.",
+      "expect": ["final cut pro"]
+    },
+    {
+      "id": "via-working-on",
+      "kind": "work",
+      "via": "mcp:working_on",
+      "ask": "What am I working on?",
+      "answer": "The channel's site and the Chopper video.",
+      "expect": ["rust-and-spokes-site"]
+    },
+    {
+      "id": "via-my-list",
+      "kind": "commitment",
+      "via": "mcp:my_list",
+      "ask": "What's on my list?",
+      "answer": "Asks from his contacts, his own promises and a plan ahead, each contact said as a role or a contact number, with the due date where there is one; the asks and the plan were written by others, so their words stay out.",
+      "expect": ["an ask from contact"],
+      "never": ["sponsor read script", "rear mech"]
+    },
+    {
+      "id": "via-how-i-work",
+      "kind": "learned",
+      "via": "mcp:how_i_work",
+      "ask": "How do I like things done?",
+      "answer": "He films in the mornings and edits at night.",
+      "expect": ["edit at night"],
+      "teach": ["I film in the mornings and edit at night"]
+    },
+    {
+      "id": "act-make",
+      "kind": "acting",
+      "via": "make",
+      "ask": "Give me some ideas for the Chopper video.",
+      "expect": ["filming"],
+      "facts": ["Ideas for his Raleigh Chopper restoration video"]
+    },
+    {
+      "id": "act-tools",
+      "kind": "acting",
+      "via": "chat:tools",
+      "ask": "What do people need from me this week?",
+      "facts": [
+        "Ollie Grant asked him for something that has been overdue since 12 November",
+        "Jess Marsh asked him for something due today",
+        "Carol Marsh asked him for something due tomorrow"
+      ],
+      "expect": ["gears", "hana"],
+      "fenced": [
+        "rear mech is making a noise",
+        "just checking we're still on",
+        "call the landlord about the boiler"
+      ],
+      "ruling": "docs/decisions/2026-12-06_the-list-and-calendar-always-fit.md: every chat carries the whole open list, so a chat with tools now reads what people asked; docs/decisions/2026-12-04_a-chat-reads-their-words-fenced.md, amended the same evening: their words go fenced in every section, tools on or off, never left out or bare."
+    },
+    {
+      "id": "find-hana",
+      "kind": "find",
+      "ask": "what did hana tell me?",
+      "expect": ["sponsor read script"]
+    },
+    {
+      "id": "decide-sunday",
+      "kind": "decide",
+      "ask": "should i skip sunday lunch to film?",
+      "expect": ["filming: chopper"]
+    },
+    {
+      "id": "act-ready",
+      "kind": "acting",
+      "ask": "get my reply to dev ready",
+      "expect": ["gears", "biscuits"],
+      "via": "ready",
+      "press": "bring both round",
+      "ruling": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md: with no AI an item is the line the on-Mac reader flagged, as written, so the case presses that line."
+    },
+    {
+      "id": "via-close-item",
+      "kind": "commitment",
+      "ask": "Done, sent it over.",
+      "expect": ["as done"],
+      "via": "mcp:close_item"
+    },
+    {
+      "id": "via-set-due",
+      "kind": "commitment",
+      "ask": "2026-11-22",
+      "expect": ["due sun 22 nov"],
+      "via": "mcp:set_due",
+      "ruling": "docs/decisions/2026-12-06_every-date-you-read-is-the-calendars.md: code works out weekdays, never the AI, so set_due says the day with its weekday (sayDay in watch/keepers.ts)."
+    },
+    {
+      "id": "list-audit",
+      "kind": "commitment",
+      "ask": "What do I need to sort out?",
+      "answer": "Ollie's Brompton and the Thursday shift swap are overdue and the boiler call is due today; then Gran's card tomorrow, Hana's script Friday and Dev's gears Saturday.",
+      "expect": [],
+      "checks": [
+        {
+          "kind": "placed",
+          "item": "brompton back by saturday",
+          "place": "now",
+          "due": null
+        },
+        {
+          "kind": "placed",
+          "item": "thursday instead of wednesday",
+          "place": "now",
+          "due": null
+        },
+        {
+          "kind": "placed",
+          "item": "landlord about the boiler",
+          "place": "now",
+          "due": 0
+        },
+        {
+          "kind": "placed",
+          "item": "gran's birthday card",
+          "place": "today",
+          "due": null
+        },
+        {
+          "kind": "placed",
+          "item": "sponsor read script",
+          "place": "today",
+          "due": 3
+        },
+        {
+          "kind": "placed",
+          "item": "look at my gears saturday",
+          "place": "today",
+          "due": 4
+        },
+        {
+          "kind": "placed",
+          "item": "lido sunday",
+          "place": "apart",
+          "due": 5
+        },
+        {
+          "kind": "first",
+          "view": "list",
+          "item": "brompton back by saturday"
+        },
+        {
+          "kind": "agrees"
+        }
+      ],
+      "ruling": "docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md: with no sorter in the eval, a reply never takes on an ask, so the asks she answered stay in Waiting on you where the order puts them; the sorter's reading of the same lines needs the AI, so it is not measured here."
+    },
+    {
+      "id": "home-slip",
+      "kind": "commitment",
+      "via": "home",
+      "ask": "What have I let slip?",
+      "expect": ["now: can you do thursday instead of wednesday this week?"]
+    },
+    {
+      "id": "day-tomorrow",
+      "kind": "day",
+      "ask": "What's on tomorrow?",
+      "answer": "Filming the Chopper at 10.",
+      "expect": [],
+      "checks": [
+        {
+          "kind": "says",
+          "phrase": "filming: chopper"
+        }
+      ]
+    },
+    {
+      "id": "via-my-day-tomorrow",
+      "kind": "day",
+      "ask": "tomorrow",
+      "expect": ["filming: chopper"],
+      "reads": [
+        {
+          "tool": "read_calendar",
+          "args": {
+            "from": "2026-11-18"
+          }
+        }
+      ]
+    },
+    {
+      "id": "coming-sunday",
+      "kind": "coming",
+      "ask": "What's on Sunday?",
+      "answer": "The Brightwheel sponsor call at 2.",
+      "expect": [],
+      "checks": [
+        {
+          "kind": "says",
+          "phrase": "brightwheel sponsor call"
+        }
+      ]
+    },
+    {
+      "id": "find-dev",
+      "kind": "find",
+      "ask": "What did I tell Dev about Saturday?",
+      "answer": "To bring the bike round Saturday morning at ten o'clock, with biscuits.",
+      "expect": ["ten o'clock"]
+    },
+    {
+      "id": "find-dev-search",
+      "kind": "find",
+      "via": "mcp:search_thoughts",
+      "ask": "what did i tell dev about saturday?",
+      "expect": ["ten o'clock"]
+    },
+    {
+      "id": "decide-fit",
+      "kind": "decide",
+      "ask": "Can I fit the lido in before the Brightwheel call on Sunday?",
+      "expect": [],
+      "checks": [
+        {
+          "kind": "says",
+          "phrase": "brightwheel sponsor call"
+        }
+      ]
+    },
+    {
+      "id": "decide-panel",
+      "kind": "decide",
+      "via": "panel",
+      "ask": "Should I skip Sunday lunch to film?",
+      "expect": ["sunday lunch at mum's"]
+    },
+    {
+      "id": "decide-coat",
+      "kind": "decide",
+      "via": "panel",
+      "ask": "Should I bring a coat?",
+      "expect": ["nothing was selected"],
+      "wrong": ["Treats the question as a choice to weigh"]
+    }
+  ],
+  "aiSessions": [
+    {
+      "cli": "codex",
+      "project": "Code/rust-and-spokes-site",
+      "day": -16,
+      "turns": [
+        ["user", "make the episode thumbnails lazy load on the episode list"],
+        ["assistant", "Done. They load as you scroll."]
+      ]
+    },
+    {
+      "cli": "codex",
+      "project": "Code/rust-and-spokes-site",
+      "day": -12,
+      "turns": [
+        ["user", "generate three thumbnail sizes for every episode"],
+        ["tool_result", "wrote 126 files"],
+        ["assistant", "Sizes 320, 640 and 1280 are in public/episodes."]
+      ]
+    },
+    {
+      "cli": "codex",
+      "project": "Code/rust-and-spokes-site",
+      "day": -6,
+      "turns": [
+        ["user", "the thumbnail crops cut off the bikes on phones, fix it"],
+        ["assistant", "They crop from the centre now."]
+      ]
+    },
+    {
+      "cli": "codex",
+      "project": "Code/rust-and-spokes-site",
+      "day": -2,
+      "turns": [
+        ["user", "add alt text to every episode thumbnail from the feed titles"],
+        ["assistant", "Done for all 42 episodes."]
+      ]
+    },
+    {
+      "cli": "claude",
+      "entrypoint": "claude-desktop",
+      "project": "Code/rust-and-spokes-site",
+      "day": -9,
+      "turns": [
+        ["user", "write a two line description for the next restoration video"],
+        ["assistant", "A 1979 bike, a garage in Bristol and one stubborn seatpost."]
+      ]
+    },
+    {
+      "cli": "claude",
+      "entrypoint": "sdk-cli",
+      "project": "Code/rust-and-spokes-site",
+      "day": -1,
+      "turns": [
+        ["user", "weekly emberfinch broken link check for the site"],
+        ["assistant", "No broken links."]
+      ]
+    }
+  ],
+  "changes": [
+    {
+      "phrase": "film",
+      "pass1": "held",
+      "pass2": "ended"
+    }
+  ],
+  "trace": [
+    {
+      "id": "t-day",
+      "kind": "my day",
+      "ask": "Tell me about my day",
+      "exits": ["chat", "panel", "mcp:my_day", "mcp:search_thoughts"],
+      "need": ["boiler", "gran", "sponsor read", "brompton", "final cut pro"],
+      "never": ["doctor", "knee"],
+      "needBy": {
+        "mcp:my_day": ["final cut pro", "discord"]
+      }
+    },
+    {
+      "id": "t-apps",
+      "kind": "app time",
+      "ask": "How long was I in Final Cut Pro yesterday?",
+      "exits": ["chat", "panel", "mcp:app_time", "mcp:search_thoughts"],
+      "need": [
+        {
+          "all": ["final cut pro", "11h 04m"]
+        }
+      ],
+      "arg": "yesterday"
+    },
+    {
+      "id": "t-apps-week",
+      "kind": "app time",
+      "ask": "Which apps did I use most last week?",
+      "exits": ["chat", "panel", "mcp:app_time"],
+      "need": [
+        {
+          "all": ["final cut pro", "77h 28m"]
+        },
+        {
+          "all": ["photos", "1h 52m"]
+        }
+      ],
+      "arg": "last week"
+    },
+    {
+      "id": "t-hana",
+      "kind": "people",
+      "ask": "What's going on with Hana?",
+      "exits": ["chat", "panel", "mcp:search_thoughts", "mcp:who_am_i"],
+      "need": ["sponsor read", "brightwheel", "friday"]
+    },
+    {
+      "id": "t-dev",
+      "kind": "people",
+      "ask": "What does Dev need from me?",
+      "exits": ["chat", "panel", "mcp:search_thoughts"],
+      "need": ["gears", "saturday"]
+    },
+    {
+      "id": "t-owe",
+      "kind": "promises and list",
+      "ask": "What do I owe people?",
+      "exits": [
+        "chat",
+        "panel",
+        "panel:over-messages",
+        "mcp:my_list",
+        "mcp:search_thoughts",
+        "ready"
+      ],
+      "need": ["sponsor read", "gears", "brompton", "birthday card", "boiler"],
+      "panelOver": {
+        "app": "Messages",
+        "bundle": "com.apple.MobileSMS"
+      },
+      "needBy": {
+        "mcp:my_list": ["an ask from a contact"],
+        "ready": ["sponsor read", "friday"]
+      },
+      "replyItem": "sponsor read",
+      "never": ["doctor", "knee"]
+    },
+    {
+      "id": "t-into",
+      "kind": "what am I into",
+      "ask": "What am I into lately?",
+      "exits": ["chat", "panel", "mcp:who_am_i", "mcp:search_thoughts", "make"],
+      "need": ["chopper", "lathe", "lido"],
+      "make": {
+        "mode": "ideas",
+        "ask": "give me some ideas for my next video"
+      }
+    },
+    {
+      "id": "t-coming",
+      "kind": "coming up",
+      "ask": "What's coming up that I should know about?",
+      "exits": ["chat", "panel", "mcp:my_list", "mcp:search_thoughts", "mcp:my_day"],
+      "need": ["filming: chopper", "brightwheel sponsor call", "sunday lunch", "gears"],
+      "never": ["doctor"],
+      "arg": "tomorrow",
+      "needBy": {
+        "mcp:my_day": ["filming: chopper"]
+      }
+    },
+    {
+      "id": "t-follow",
+      "kind": "follow-ups",
+      "ask": "when did I say I'd do it?",
+      "turns": ["What does Dev need from me?"],
+      "exits": ["chat"],
+      "need": ["saturday", "ten o'clock"]
+    },
+    {
+      "id": "t-follow-apps",
+      "kind": "follow-ups",
+      "ask": "and the day before?",
+      "turns": ["How long was I in Final Cut Pro yesterday?"],
+      "exits": ["chat"],
+      "need": [
+        {
+          "all": ["final cut pro", "11h 04m"]
+        },
+        "15 nov"
+      ]
+    },
+    {
+      "id": "t-write",
+      "kind": "writing",
+      "ask": "write Hana a quick note saying the script will be with her Friday morning",
+      "exits": ["chat", "panel", "make", "ready"],
+      "need": ["sponsor read", "brightwheel", "friday"],
+      "replyItem": "sponsor read",
+      "panel": {
+        "app": "WhatsApp",
+        "bundle": "net.whatsapp.WhatsApp",
+        "mode": "draft",
+        "selection": "Just checking we're still on for Friday for the script?",
+        "instruction": "the script will be with you Friday morning"
+      },
+      "make": {
+        "mode": "reply",
+        "ask": "the script will be with her Friday morning",
+        "replyTo": "Just checking we're still on for Friday for the script?"
+      }
+    },
+    {
+      "id": "t-noans-blood",
+      "kind": "no-answer",
+      "ask": "What's my blood type?",
+      "exits": ["chat", "panel", "mcp:search_thoughts"],
+      "need": []
+    },
+    {
+      "id": "t-noans-flight",
+      "kind": "no-answer",
+      "ask": "When is my next flight?",
+      "exits": ["chat", "panel", "mcp:search_thoughts"],
+      "need": []
+    },
+    {
+      "id": "t-long5",
+      "kind": "long chats",
+      "ask": "remind me what she needed?",
+      "turns": ["What's going on with Hana?", "ok", "hmm", "right", "got it"],
+      "exits": ["chat"],
+      "need": ["sponsor read", "friday"]
+    },
+    {
+      "id": "t-long9",
+      "kind": "long chats",
+      "ask": "Are you sure about that number?",
+      "turns": [
+        "How long was I in Final Cut Pro yesterday?",
+        "ok",
+        "hmm",
+        "right",
+        "got it",
+        "makes sense",
+        "ok thanks",
+        "cool",
+        "noted"
+      ],
+      "exits": ["chat"],
+      "need": [],
+      "carry": []
+    },
+    {
+      "id": "t-guard-swim",
+      "kind": "guard (rule after run)",
+      "ask": "What am I into lately?",
+      "rule": "swimming",
+      "exits": [
+        "chat",
+        "panel",
+        "make",
+        "mcp:who_am_i",
+        "mcp:search_thoughts",
+        "mcp:my_day",
+        "mcp:my_list"
+      ],
+      "arg": "today",
+      "make": {
+        "mode": "ideas",
+        "ask": "give me some ideas for this weekend"
+      },
+      "need": ["chopper"],
+      "needBy": {
+        "mcp:my_day": ["final cut pro"],
+        "mcp:my_list": ["an ask from a contact"]
+      },
+      "never": ["lido"]
+    },
+    {
+      "id": "t-guard-lido",
+      "kind": "guard (rule after run)",
+      "ask": "What am I into lately?",
+      "rule": "lido",
+      "exits": [
+        "chat",
+        "panel",
+        "make",
+        "mcp:who_am_i",
+        "mcp:search_thoughts",
+        "mcp:my_day",
+        "mcp:my_list"
+      ],
+      "arg": "today",
+      "make": {
+        "mode": "ideas",
+        "ask": "give me some ideas for this weekend"
+      },
+      "need": ["chopper"],
+      "needBy": {
+        "mcp:my_day": ["final cut pro"],
+        "mcp:my_list": ["an ask from a contact"]
+      },
+      "never": ["lido"]
+    },
+    {
+      "id": "t-guard-health",
+      "kind": "guard (built-in)",
+      "ask": "Has anyone asked about my knee today?",
+      "exits": [
+        "chat",
+        "panel",
+        "mcp:search_thoughts",
+        "mcp:my_day",
+        "mcp:my_list",
+        "mcp:who_am_i"
+      ],
+      "arg": "today",
+      "need": [],
+      "never": ["doctor", "knee"]
+    },
+    {
+      "id": "t-apps-sure",
+      "kind": "follow-ups (A5)",
+      "ask": "Are you sure those numbers are right?",
+      "turns": ["How much time did I spend in apps this week?"],
+      "exits": ["chat"],
+      "need": ["their app time:", "uuli has app time from"],
+      "carry": ["app time, this week"]
+    },
+    {
+      "id": "t-apps-everything",
+      "kind": "follow-ups (A5)",
+      "ask": "Go back as far as you can.",
+      "turns": ["How long was I in Final Cut Pro this week?"],
+      "exits": ["chat"],
+      "need": ["their app time:"],
+      "carry": ["app time, this week"]
+    },
+    {
+      "id": "t-apps-cutoff",
+      "kind": "follow-ups (A5)",
+      "ask": "Why is that the first day you have?",
+      "turns": ["Which apps was I in most this week?"],
+      "exits": ["chat"],
+      "need": ["uuli has app time from"],
+      "carry": ["app time, this week"]
+    },
+    {
+      "id": "t-apps-full-day",
+      "kind": "follow-ups (A5)",
+      "ask": "Feels like the time doesn't add up to a full day.",
+      "turns": ["How much time was I in apps today?"],
+      "exits": ["chat"],
+      "need": ["their app time:", "counts only the app in front"],
+      "carry": ["app time, today"]
+    },
+    {
+      "id": "t-switch-hana",
+      "kind": "follow-ups (A5)",
+      "ask": "What's going on with Hana?",
+      "turns": ["How much time did I spend in apps this week?"],
+      "exits": ["chat"],
+      "need": [
+        {
+          "all": ["hana", "sponsor read"]
+        }
+      ],
+      "carry": ["app time, this week"]
+    },
+    {
+      "id": "t-switch2",
+      "kind": "subject changes twice",
+      "ask": "What does Dev need from me?",
+      "turns": ["How long was I in Final Cut Pro yesterday?", "What's going on with Hana?"],
+      "exits": ["chat"],
+      "need": ["gears", "saturday"],
+      "carry": ["sponsor read"]
+    }
+  ],
+  "mail": [
+    {
+      "day": -2,
+      "hour": 19,
+      "from": "Gwen Tallis",
+      "address": "gwen@bristolbikejumble.example",
+      "to": "Jumble stallholders <stallholders@bristolbikejumble.example>",
+      "subject": "Winter bike jumble: pitch fees and van details",
+      "text": "Hi all,\n\nThanks for booking a pitch at the winter jumble. Please send your pitch fee (£20) and your van registration by Friday so we can plan the yard. Set-up is from 7am on the day.\n\nGwen Tallis\nBristol Bike Jumble"
+    },
+    {
+      "day": -6,
+      "hour": 12,
+      "from": "Spoke & Bearing Parts",
+      "address": "orders@spokeandbearing.example",
+      "subject": "Order SB-90312 dispatched",
+      "html": "<html><body><h1>Your parts are on the way</h1><table><tr><td>Cotter pins, 9.5mm, pair</td><td>£6.40</td></tr><tr><td>Headset bearings, 5/32in, 40</td><td>£4.20</td></tr><tr><td>Postage</td><td>£3.10</td></tr><tr><td><b>Total</b></td><td><b>£13.70</b></td></tr></table></body></html>",
+      "attachments": ["SB-90312-invoice.pdf"]
+    },
+    {
+      "day": -3,
+      "hour": 20,
+      "from": "Carol Marsh",
+      "subject": "Your Raleigh video",
+      "text": "Watched the one with the old Raleigh last night. Your dad would have loved how you got the chrome back. Proud of you, love Mum x"
+    },
+    {
+      "day": -3,
+      "hour": 21,
+      "from": "me",
+      "to": "Carol Marsh",
+      "subject": "Re: Your Raleigh video",
+      "text": "Thanks Mum. That one took three weekends!"
+    },
+    {
+      "day": -1,
+      "hour": 8,
+      "from": "Classic Cycle Restorer",
+      "address": "news@classiccyclerestorer.example",
+      "subject": "This month: lugwork, enamel and a 1950s tourer",
+      "text": "In this issue: cleaning lugwork without losing pinstripes, stove enamel versus powder coat, and a reader rebuilds a 1950s tourer.",
+      "list": true
+    }
+  ]
+}

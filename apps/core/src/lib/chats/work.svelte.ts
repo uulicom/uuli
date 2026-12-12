@@ -1,0 +1,115 @@
+// What a chat changed and may change, as the page shows it. Each answer's change sets come with
+// the answer, in the chat read (`/api/chats/<id>`, each message's `sets`), so a card draws from the
+// read that gave its answer. The work session and the repos offered for one come from
+// `/api/chats/<id>/work`. One chat shows at a time.
+// docs/decisions/2026-12-07_uuli-writes-on-the-mac.md
+import { chats } from './store.svelte.ts';
+
+export interface WorkDiffLine {
+  op: ' ' | '+' | '-' | '…';
+  text: string;
+}
+
+export interface WorkItem {
+  id: string;
+  kind: 'edit' | 'write' | 'create' | 'delete' | 'move' | 'command' | 'check' | 'commit';
+  shown: string;
+  toShown?: string;
+  state: 'waiting' | 'applied' | 'skipped' | 'undone' | 'discarded' | 'failed';
+  why?: string;
+  note?: string;
+  added: number;
+  removed: number;
+  command?: string;
+  code?: number | null;
+  seconds?: number;
+  timedOut?: boolean;
+  changed?: string[];
+  sha?: string;
+  /** The file is not text: no line counts and no diff. */
+  binary?: boolean;
+  /** A document Uuli made, and the Markdown it came from. */
+  doc?: { name: string; bytes: number; pages?: number; detail?: string };
+  source?: string;
+  /** What the card may offer: open the file and show it in Finder, only show it, or nothing. */
+  opens?: 'open' | 'show' | null;
+  /** The folder this change waits for the user's Yes to, before Apply. */
+  folder?: string;
+  diff: WorkDiffLine[];
+}
+
+export interface WorkSet {
+  id: string;
+  message: string | null;
+  at: string;
+  mode: 'ask' | 'session';
+  code?: string;
+  /** "Let Uuli save in <folder>?": the folders its changes wait for a Yes to. */
+  asks?: { path: string; shown: string }[];
+  items: WorkItem[];
+}
+
+export interface WorkSession {
+  folder: string;
+  ends: string;
+  checks: string[];
+  commitsFine: string | null;
+  /** When the user allowed package downloads in this session, and whether the switch allows them. */
+  fetchesFine: string | null;
+  fetches: boolean;
+  commands: boolean;
+  toCommit: number;
+  theirs: boolean;
+}
+
+export interface WorkView {
+  session: WorkSession | null;
+  offers: { path: string; shown: string }[];
+}
+
+class Work {
+  chat = $state('');
+  view = $state<WorkView | null>(null);
+  /** The chat whose last read of its work failed: its bar says so, with Try again. */
+  failed = $state<string | null>(null);
+  #asked = 0;
+
+  /**
+   * Reads the chat's work session and offers again. Only the last read asked for lands, so an older
+   * answer that arrives late never replaces a newer one. A failed read keeps what it had and says so
+   * (`failed`).
+   */
+  async load(chat: string): Promise<void> {
+    const n = ++this.#asked;
+    let v: WorkView | null = null;
+    try {
+      const r = await fetch(`/api/chats/${encodeURIComponent(chat)}/work`);
+      if (r.ok) v = (await r.json()) as WorkView;
+    } catch (e) {
+      console.error('uuli: could not read what this chat changed', e);
+    }
+    if (n !== this.#asked) return;
+    if (!v) {
+      this.failed = chat;
+      return;
+    }
+    this.take(chat, v);
+  }
+
+  /** The work view a change gave back: no second read. */
+  take(chat: string, v: WorkView): void {
+    ++this.#asked;
+    this.chat = chat;
+    this.view = v;
+    this.failed = null;
+  }
+
+  /** The sets an answer made, as the chat read gave them with the answer. */
+  setsFor(chat: string, message: string): WorkSet[] {
+    const line = chats.lines[chat]?.find((l) => l.id === message) as
+      { sets?: WorkSet[] } | undefined;
+    return line?.sets ?? [];
+  }
+}
+
+export const work = new Work();

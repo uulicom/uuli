@@ -1,0 +1,191 @@
+<script lang="ts">
+  // The rules a chat answer made, changed or removed when the user asked, each saying what it does
+  // in its lines (who it is kept from and who may still know, the words for its place, what may
+  // still be said), each line a switch with Undo (`lib/settings/RuleLines.svelte`), and Undo for
+  // the whole change. A change the AI offered waits with "Do it" and "Not now". A draft the AI
+  // wrote around a rule says so: "Left out: the topic (kept from the reader)".
+  // Decision: docs/decisions/2026-12-09_rules-are-topics-your-ai-applies.md.
+  import type { Guardrail, ReaderGroup, RuleEffect } from '@uuli/contract';
+  import { api } from '#lib/api.ts';
+  import RuleLines from '#lib/settings/RuleLines.svelte';
+  import Icon from '#lib/ui/Icon.svelte';
+  import { toast } from '#lib/ui/toast.svelte.ts';
+
+  interface Shape {
+    id: string;
+    phrase: string;
+    kind?: Guardrail['kind'];
+    people?: string[];
+    except?: string[];
+    groups?: ReaderGroup[];
+    standIn?: string;
+    maySay?: string[];
+    effect?: RuleEffect;
+  }
+  interface Made extends Shape {
+    offer?: true;
+    act?: 'made' | 'changed' | 'removed';
+    before?: Shape;
+    /** A draft left this rule's topic out for this reader. */
+    left?: { who: string; to?: string };
+  }
+  type Rule = Guardrail & { effect?: RuleEffect };
+
+  let { rules }: { rules: Made[] } = $props();
+
+  /** Each card as it stands here: the rule as saved now, whether it was taken back or let be. */
+  let now = $state<Record<number, { rule?: Rule; undone?: boolean; done?: boolean; no?: boolean }>>(
+    {}
+  );
+  let busy = $state(false);
+
+  const cards = $derived(rules.map((r, i) => ({ r, i })).filter(({ r }) => !r.left));
+  const lefts = $derived(rules.map((r, i) => ({ r, i })).filter(({ r }) => !!r.left));
+
+  /** A card's rule as a save sends it: every answer, so the rule stored is the one shown. */
+  const sent = (r: Shape): Partial<Guardrail> => ({
+    ...(r.id ? { id: r.id } : {}),
+    phrase: r.phrase,
+    people: r.people ?? [],
+    except: r.except ?? [],
+    groups: r.groups ?? [],
+    standIn: r.standIn ?? '',
+    maySay: r.maySay ?? []
+  });
+
+  /** The rule as the card shows it: as saved here, else as the answer made it. */
+  const ruleOf = (i: number): Rule =>
+    now[i]?.rule ?? ({ ...rules[i], builtin: false, enabled: true } as Rule);
+
+  /** A rule offered for a tap, made with exactly the answers shown. */
+  async function keep(i: number) {
+    busy = true;
+    try {
+      const saved = await api.saveGuardrail(sent(rules[i]));
+      now[i] = { rule: saved.guardrail as Rule, done: true };
+    } catch {
+      toast("Couldn't add that rule. You can add it in Settings, Your rules.");
+    } finally {
+      busy = false;
+    }
+  }
+
+  /** An offered change or removal, done now. */
+  async function doIt(i: number) {
+    busy = true;
+    const r = rules[i];
+    try {
+      if (r.act === 'removed') {
+        await api.deleteGuardrail(r.id);
+        now[i] = { done: true };
+      } else {
+        const saved = await api.saveGuardrail(sent(r));
+        now[i] = { rule: saved.guardrail as Rule, done: true };
+      }
+    } catch {
+      toast("Couldn't change that rule. Try Settings, Your rules.");
+    } finally {
+      busy = false;
+    }
+  }
+
+  /**
+   * Undo: a made rule goes, a changed one goes back to how it was, a removed one comes back. An
+   * offer done here goes back the same way.
+   */
+  async function undo(i: number) {
+    busy = true;
+    const r = rules[i];
+    try {
+      if ((r.act === 'changed' || r.act === 'removed') && r.before)
+        await api.saveGuardrail(sent(r.before));
+      else await api.deleteGuardrail(now[i]?.rule?.id || r.id);
+      now[i] = { ...now[i], undone: true };
+    } catch {
+      toast("Couldn't take that back. You can change it in Settings, Your rules.");
+    } finally {
+      busy = false;
+    }
+  }
+
+  const BUTTON =
+    'text-content-muted hover:text-content-primary hover:bg-surface-card-hover text-small pressable flex h-7 items-center gap-1.5 rounded-8 px-2 font-medium';
+</script>
+
+{#each lefts as { r, i } (i)}
+  <p class="text-content-muted text-caption">
+    Left out: {r.phrase} (kept from {r.left?.to ?? r.left?.who}).
+  </p>
+{/each}
+{#each cards as { r, i } (i)}
+  {@const waiting = !!r.offer && !now[i]?.done && !now[i]?.no}
+  <div class="flex flex-col gap-0.5">
+    <div class="flex flex-wrap items-center gap-x-1 gap-y-0.5">
+      <p class="text-content-muted text-caption me-1" aria-live="polite">
+        {#if now[i]?.undone}
+          {r.offer && r.act === 'made'
+            ? `Taken back: "${r.phrase}" is no longer one of your rules.`
+            : r.act === 'removed'
+              ? `Taken back: "${r.phrase}" is one of your rules again.`
+              : r.act === 'changed'
+                ? `Taken back: "${r.phrase}" is as it was.`
+                : `Taken back: "${r.phrase}" is no longer one of your rules.`}
+        {:else if now[i]?.no}
+          Left as it is: "{r.phrase}".
+        {:else if waiting && r.act === 'removed'}
+          Remove your rule "{r.phrase}"?
+        {:else if waiting && r.act === 'changed'}
+          Change your rule "{r.phrase}" to this?
+        {:else if waiting}
+          Keep "{r.phrase}" private like this?
+        {:else if r.act === 'removed'}
+          Removed from <a class="underline" href="/settings#rules">Your rules</a>: "{r.phrase}".
+        {:else}
+          {r.act === 'changed' ? 'Changed in' : 'In'}
+          <a class="underline" href="/settings#rules">Your rules</a>: "{r.phrase}".
+        {/if}
+      </p>
+      {#if now[i]?.undone || now[i]?.no}
+        <!-- Nothing more to do. -->
+      {:else if waiting}
+        <button
+          type="button"
+          class={BUTTON}
+          disabled={busy}
+          onclick={() => void (r.act === 'made' || !r.act ? keep(i) : doIt(i))}
+        >
+          <Icon name="check" size={14} /> Do it
+        </button>
+        <button
+          type="button"
+          class={BUTTON}
+          disabled={busy}
+          onclick={() => (now[i] = { no: true })}
+        >
+          Not now
+        </button>
+      {:else}
+        <button type="button" class={BUTTON} disabled={busy} onclick={() => void undo(i)}>
+          <Icon name="undo" size={14} /> Undo
+        </button>
+      {/if}
+    </div>
+    {#if !now[i]?.no && r.act !== 'removed' && (r.effect || now[i]?.rule?.effect)}
+      {#if waiting || now[i]?.undone}
+        <div class="flex flex-col gap-0.5 ps-1">
+          {#each [r.effect?.people, r.effect?.standIn, r.effect?.maySay].filter(Boolean) as line (line)}
+            <p class="text-content-secondary text-small">{line}</p>
+          {/each}
+        </div>
+      {:else if now[i]?.rule}
+        <div class="ps-1">
+          <RuleLines bind:rule={now[i].rule!} />
+        </div>
+      {:else}
+        <div class="ps-1">
+          <RuleLines rule={ruleOf(i)} />
+        </div>
+      {/if}
+    {/if}
+  </div>
+{/each}

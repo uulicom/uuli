@@ -1,0 +1,3 @@
+# Uuli may move and trash files, only by an approved plan, with undo
+
+Decision (2026-11-19, @joshxpierce): Uuli can help clean up. It proposes a cleanup plan in groups (what the files are, their size, the suggested action); the person approves each group; only then does Uuli move files into folders or to the Trash through Finder, so Put Back still works. Every action is journaled and can be undone from Uuli. Uuli never deletes permanently, never touches files outside the everyday folders the person picked, and never acts without that approval. Drafts Uuli writes for the person land in a Uuli Drafts folder, are written as journaled steps the user can undo, and stay on this Mac (`2026-11-23_uuli-acts-for-you.md`), and are never sent.

@@ -1,0 +1,203 @@
+/*
+ * The draw-in's timing, as the brand kit gives it, on one 5.6 s clock: the body draws from the
+ * trunk tip, then the l and the i, then the eye springs out and lands. Each part stays hidden
+ * until its turn. `uuli-mark-fade` lets the finished mark go before the next round.
+ */
+@keyframes uuli-mark-body {
+  0% {
+    stroke-dashoffset: 386.4;
+  }
+  1.19% {
+    stroke-dashoffset: 381;
+  }
+  1.786% {
+    stroke-dashoffset: 377.9;
+  }
+  2.381% {
+    stroke-dashoffset: 374.2;
+  }
+  2.976% {
+    stroke-dashoffset: 369.5;
+  }
+  3.571% {
+    stroke-dashoffset: 363.5;
+  }
+  4.167% {
+    stroke-dashoffset: 355.8;
+  }
+  16.071% {
+    stroke-dashoffset: 173.8;
+  }
+  16.667% {
+    stroke-dashoffset: 164.2;
+  }
+  18.452% {
+    stroke-dashoffset: 132.9;
+  }
+  24.405% {
+    stroke-dashoffset: 27.2;
+  }
+  25% {
+    stroke-dashoffset: 17;
+  }
+  25.595% {
+    stroke-dashoffset: 8.1;
+  }
+  26.225%,
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes uuli-mark-li {
+  0% {
+    stroke-dashoffset: 106.5;
+  }
+  25% {
+    stroke-dashoffset: 100.2;
+  }
+  25.595% {
+    stroke-dashoffset: 91.6;
+  }
+  28.571% {
+    stroke-dashoffset: 41.6;
+  }
+  29.167% {
+    stroke-dashoffset: 32.8;
+  }
+  29.762% {
+    stroke-dashoffset: 25.7;
+  }
+  30.357% {
+    stroke-dashoffset: 20.3;
+  }
+  30.952% {
+    stroke-dashoffset: 16.1;
+  }
+  32.143% {
+    stroke-dashoffset: 10.2;
+  }
+  33.333% {
+    stroke-dashoffset: 6.1;
+  }
+  35.714%,
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes uuli-mark-eye {
+  0%,
+  35.296% {
+    transform: translate(118px, 33px) scale(0.55);
+  }
+  35.594% {
+    transform: translate(118px, 30.55px) scale(0.61);
+  }
+  35.892% {
+    transform: translate(118px, 27.22px) scale(0.76);
+  }
+  36.189% {
+    transform: translate(118px, 23.65px) scale(0.91);
+  }
+  36.487% {
+    transform: translate(118px, 20.36px) scale(1);
+  }
+  36.784% {
+    transform: translate(118px, 17.69px) scale(1);
+  }
+  37.082% {
+    transform: translate(118px, 15.79px) scale(1);
+  }
+  37.38% {
+    transform: translate(118px, 14.69px) scale(1);
+  }
+  37.677% {
+    transform: translate(118px, 14.31px) scale(1);
+  }
+  37.975% {
+    transform: translate(118px, 14.5px) scale(1);
+  }
+  38.273% {
+    transform: translate(118px, 15.07px) scale(1);
+  }
+  39.165% {
+    transform: translate(118px, 17.45px) scale(1);
+  }
+  39.463% {
+    transform: translate(118px, 18.07px) scale(1);
+  }
+  39.761% {
+    transform: translate(118px, 18.52px) scale(1);
+  }
+  40.058% {
+    transform: translate(118px, 18.77px) scale(1);
+  }
+  40.356% {
+    transform: translate(118px, 18.86px) scale(1);
+  }
+  40.654% {
+    transform: translate(118px, 18.82px) scale(1);
+  }
+  41.249% {
+    transform: translate(118px, 18.5px) scale(1);
+  }
+  42.142% {
+    transform: translate(118px, 17.98px) scale(1);
+  }
+  42.737% {
+    transform: translate(118px, 17.82px) scale(1);
+  }
+  43.63% {
+    transform: translate(118px, 17.84px) scale(1);
+  }
+  45.118% {
+    transform: translate(118px, 18.03px) scale(1);
+  }
+  45.415%,
+  100% {
+    transform: translate(118px, 18px) scale(1);
+  }
+}
+
+/* Stepped: each part appears whole at its start, never fading in. */
+@keyframes uuli-mark-show-body {
+  0% {
+    opacity: 0;
+  }
+  0.595%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes uuli-mark-show-li {
+  0% {
+    opacity: 0;
+  }
+  25%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes uuli-mark-show-eye {
+  0% {
+    opacity: 0;
+  }
+  35.594%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes uuli-mark-fade {
+  0%,
+  89.286% {
+    opacity: 1;
+  }
+  98.214%,
+  100% {
+    opacity: 0;
+  }
+}

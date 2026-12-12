@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Uuli</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #12161f;
+        color: #f3efe6;
+        font:
+          15px/1.4 ui-sans-serif,
+          system-ui,
+          sans-serif;
+        -webkit-user-select: none;
+        user-select: none;
+        cursor: default;
+      }
+      main {
+        height: 100%;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        text-align: center;
+        gap: 6px;
+      }
+      p {
+        margin: 0;
+      }
+      .muted {
+        color: #9a9fb0;
+        font-size: 13px;
+      }
+      /* The Uuli mark drawing itself in while the wait lasts; the still mark for reduced motion. */
+      .mark {
+        width: 96px;
+        margin-block-end: 14px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <picture>
+        <source media="(prefers-reduced-motion: reduce)" srcset="uuli-mark.svg" />
+        <img class="mark" src="uuli-drawin.svg" alt="" />
+      </picture>
+      <p>Uuli is waking up</p>
+      <p class="muted">The first start can take a minute.</p>
+    </main>
+  </body>
+</html>

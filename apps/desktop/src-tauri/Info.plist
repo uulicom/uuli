@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Tauri merges this into the app's Info.plist. These words appear in macOS's prompts. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Uuli listens only while you hold to talk, and hears you on this Mac.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Uuli reads file names and dates here and, unless you turn it off at setup, the text of your documents, so you can ask about them. It keeps what it reads on this Mac. A passage reaches your AI when you ask, when you run your reveal, or when an AI you connected asks Uuli, and Settings lists each time one leaves. Uuli changes a file only when you ask, with Undo.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Uuli reads file names and dates here and, unless you turn it off at setup, the text of your documents, so you can ask about them. It keeps what it reads on this Mac. A passage reaches your AI when you ask, when you run your reveal, or when an AI you connected asks Uuli, and Settings lists each time one leaves. Uuli changes a file only when you ask, with Undo.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Uuli reads file names, dates and where downloads came from and, unless you turn it off at setup, the text of your documents, so you can ask about them. It keeps what it reads on this Mac. A passage reaches your AI when you ask, when you run your reveal, or when an AI you connected asks Uuli, and Settings lists each time one leaves. Uuli changes a file only when you ask, with Undo.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Uuli asks apps that are already open what you are doing, like the song playing. It moves files to the Trash through Finder so Put Back works, pastes a draft when you click Put it in, and sends a message through Messages only after you approve that one send. It never opens an app to do this.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Uuli reads your events to know your days, and adds, moves, renames or removes one only when you ask in a chat, with Undo. It keeps your calendar on this Mac. An event's title reaches your AI to answer you, write your reveal, sort your list or answer an AI you connected, and Settings lists each time one leaves.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Uuli reads your events to know your days, and adds, moves, renames or removes one only when you ask in a chat, with Undo. It keeps your calendar on this Mac. An event's title reaches your AI to answer you, write your reveal, sort your list or answer an AI you connected, and Settings lists each time one leaves.</string>
+</dict>
+</plist>

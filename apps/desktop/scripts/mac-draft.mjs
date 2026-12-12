@@ -1,0 +1,138 @@
+// Plan the patch from published Mac releases. Drafts never consume a version.
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
+
+export function releasePlan(releases) {
+  const published = releases
+    .filter((r) => !r.draft && /^v\d+\.\d+\.\d+$/.test(r.tag_name))
+    .map((release) => ({ release, parts: release.tag_name.slice(1).split('.').map(Number) }))
+    .sort((a, b) => b.parts[0] - a.parts[0] || b.parts[1] - a.parts[1] || b.parts[2] - a.parts[2]);
+  const latest = published[0];
+  const [major, minor, patch] = latest?.parts ?? [0, 0, 0];
+  const version = `${major}.${minor}.${patch + 1}`;
+  const tag = 'v' + version;
+  return {
+    version,
+    tag,
+    previous: latest?.release,
+    draft: releases.find((r) => r.draft && r.tag_name === tag)
+  };
+}
+
+const start = '<!-- uuli-installer -->';
+const end = '<!-- /uuli-installer -->';
+
+export function buildNotes(body, notes) {
+  const block = start + '\n' + notes.trim() + '\n' + end;
+  const from = body.indexOf(start),
+    to = body.indexOf(end, from);
+  if (from >= 0 && to >= from) return body.slice(0, from) + block + body.slice(to + end.length);
+  return (body.trimEnd() + '\n\n' + block).trim();
+}
+
+function gh(args) {
+  return execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }).trim();
+}
+const api = (...args) => JSON.parse(gh(['api', ...args]));
+const repo = process.env.GH_REPO;
+const releasesUrl = `repos/${repo}/releases`;
+const plan = () => releasePlan(api('--paginate', '--slurp', releasesUrl + '?per_page=100').flat());
+const output = (name, value) => appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${value}\n`);
+
+function attach() {
+  const { version, tag, previous, draft } = plan();
+  const sha = process.env.BUILD_SHA;
+  if (version !== process.env.VERSION) {
+    // Publishing can happen while the Mac is building. Rebuild for the new patch if needed.
+    const publishedSha = api(`repos/${repo}/commits/${previous.tag_name}`).sha;
+    output('rebuild', publishedSha !== sha);
+    return;
+  }
+  // A retry of only the upload job can carry an older build than the current draft.
+  if (draft && draft.target_commitish !== sha) {
+    const comparison = api(`repos/${repo}/compare/${draft.target_commitish}...${sha}`);
+    if (comparison.status === 'behind') return;
+    if (!['ahead', 'identical'].includes(comparison.status))
+      throw new Error('The draft and the build are on different histories.');
+  }
+  const files = readdirSync('dist');
+  const dmg = files.find((name) => name.endsWith('.dmg'));
+  const checksum = files.find((name) => name.startsWith('SHA256SUMS-'));
+  if (!dmg || !checksum) throw new Error('The verified image and checksum are both required.');
+  const generated = api(
+    '-X',
+    'POST',
+    releasesUrl + '/generate-notes',
+    '-f',
+    'tag_name=' + tag,
+    '-f',
+    'target_commitish=' + sha,
+    ...(previous ? ['-f', 'previous_tag_name=' + previous.tag_name] : [])
+  );
+  const notes = readFileSync('dist/notes.md', 'utf8') + '\n' + generated.body;
+  if (!draft) {
+    const refs = api(`repos/${repo}/git/matching-refs/tags/${tag}`);
+    if (refs.some((r) => r.ref === 'refs/tags/' + tag)) throw new Error(tag + ' already exists.');
+    gh([
+      'release',
+      'create',
+      tag,
+      'dist/' + dmg,
+      'dist/' + checksum,
+      '--draft',
+      '--target',
+      sha,
+      '--title',
+      'Uuli ' + version,
+      '--notes',
+      buildNotes('', notes)
+    ]);
+    return;
+  }
+
+  // New files have build-specific names. Keep the working installer until both uploads succeed.
+  function stillDraft() {
+    const current = api(releasesUrl + '/' + draft.id);
+    if (!current.draft) {
+      output('rebuild', current.target_commitish !== sha);
+      return null;
+    }
+    return current;
+  }
+  for (const file of [dmg, checksum]) {
+    const current = stillDraft();
+    if (!current) return;
+    if (!current.assets.some((a) => a.name === file && a.state === 'uploaded'))
+      gh(['release', 'upload', tag, 'dist/' + file, '--clobber']);
+  }
+  const current = stillDraft();
+  if (!current) return;
+  api(
+    '-X',
+    'PATCH',
+    releasesUrl + '/' + draft.id,
+    '-f',
+    'target_commitish=' + sha,
+    '-f',
+    'body=' + buildNotes(current.body || '', notes)
+  );
+  for (const asset of current.assets) {
+    if (asset.name === dmg || asset.name === checksum) continue;
+    if (!/^Uuli-\d+\.\d+\.\d+-macOS-arm64-\d+-\d+\.dmg$|^SHA256SUMS-\d+-\d+\.txt$/.test(asset.name))
+      continue;
+    if (!stillDraft()) return;
+    gh(['api', '-X', 'DELETE', releasesUrl + '/assets/' + asset.id]);
+  }
+}
+
+if (import.meta.main) {
+  if (process.argv[2] === 'plan') {
+    const { version, previous } = plan();
+    const sha = gh(['api', `repos/${repo}/commits/main`, '--jq', '.sha']);
+    const released = previous && api(`repos/${repo}/commits/${previous.tag_name}`).sha === sha;
+    output('build', !released);
+    output('version', version);
+    output('sha', sha);
+  } else if (process.argv[2] === 'attach') attach();
+  else throw new Error('Use plan or attach.');
+}

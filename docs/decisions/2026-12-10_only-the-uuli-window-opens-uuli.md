@@ -1,0 +1,20 @@
+# Only the Uuli window opens Uuli, and no other program can get into its Node
+
+Decision (2026-12-10, @joshxpierce, the security pass): every request to the core needs a key the Uuli window holds as a cookie, made new at each launch. The MCP endpoints keep their own tokens instead. Node starts with a cleaned environment and `--disable-sigusr1`.
+
+Why: the core's Host check (`local-only.ts`) stops a web page that points a name at this Mac, but nothing stopped another program, or another account on the Mac, from calling any of the routes: read all of memory, change the rules, or send a message as the user through `/api/ready`. Under `vite dev`, SvelteKit checks no origin, so any web page could post to the API. And Node took the shell's whole environment and listened for SIGUSR1, so another program of the same user could load code into it (`NODE_OPTIONS`, even set for every app with `launchctl setenv`) or open its inspector with `kill -USR1` and use Uuli's macOS permissions: Full Disk Access, Messages, the calendar.
+
+## The key
+
+1. **One key per launch.** The shell makes 32 bytes from the system's random source at each launch and gives them to Node, as hex, as the first line on Node's stdin. Not in an environment variable: `ps -E` shows a process's starting environment to every program of the same user, even after the process deletes the variable (measured on this Mac, 10 Dec 2026). The core waits up to 10 seconds for the line before it serves anything; with none, it refuses every request. A Node restart keeps the launch's key.
+2. **The windows sign in.** The main window and the panel open `/sign-in?key=<key>&to=<path>`. A right key gets a 303 to `to` with the cookie `uuli_key_<port>` (HttpOnly, SameSite=Strict, Path=/, no expiry, so WebKit keeps it in memory only). `to` must be a path on the same server; anything else goes to `/`. The panel signs in each time it opens, so it never depends on sharing the main window's cookies; its context stays in the fragment, which a browser keeps across the redirect (checked in WebKit and Chromium). The shell's own requests (`/api/health`, `/api/menu`, `/api/notify`) send the same cookie.
+3. **Everything else is refused.** In `hooks.server.ts`, after the Host check: a request without the cookie gets a 401, pages and `__data.json` included. A page load gets one line, "Open Uuli from its window." Left open: `/mcp` (the user's AI, its own token), `/mcp/local` (a chat's tools, a per-turn token), `/mcp/ask` (Claude Code's permission prompt, a per-call token), the sign-in, and `/_app/immutable/`. Keys and cookies are compared in constant time.
+4. **Development keeps the lock.** With no shell (`npm run dev -w @uuli/core`, a scratch copy, the blind tools), the core makes its own key per process, keeps it in `sign-in-key` (0600) in its data folder, and prints a sign-in link in the terminal. `npm run shell` reads that file and passes it to the dev shell as `UULI_KEY`; start the core first, and the shell again after the core restarts. The file protects against other accounts and web pages, not against programs of the same user: development only, the app writes no file.
+
+## Node's environment
+
+1. **The Mac: an allowlist.** Node starts from an empty environment with `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `LANG`, every `LC_*`, `TZ`, `__CF_USER_TEXT_ENCODING`, the proxy variables in both cases, the four `XDG_*` folders, and what the shell sets itself (the table in `apps/desktop/CLAUDE.md`). An app opened from the Finder had little more than this already. Dropped among others: every `NODE_*`, `DYLD_*`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and any other `UULI_*`.
+2. **Windows: every `NODE_*` removed.** Windows programs need much of the environment, so it stays, less the variables that change what Node loads or trusts.
+3. **No inspector on a signal.** Node runs with `--disable-sigusr1` (Node 24 has it since 23.7) on both systems.
+
+Code: `apps/core/src/lib/server/sign-in.ts`, `apps/core/src/hooks.server.ts`, `apps/desktop/src-tauri/src/server.rs`; tests in `apps/core/test/sign-in.test.ts`, `apps/core/test/server-start.test.ts` and `server.rs`.

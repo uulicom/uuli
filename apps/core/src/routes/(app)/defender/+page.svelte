@@ -1,0 +1,295 @@
+<script lang="ts">
+  import { dateWords } from '@uuli/contract';
+  import { ms } from '#lib/ui/motion.ts';
+  import { slide } from 'svelte/transition';
+  import { onMount } from 'svelte';
+  import KeeperRow from '#lib/keepers/KeeperRow.svelte';
+  import type { KeeperView } from '#lib/keepers/types.ts';
+  import Button from '#lib/ui/Button.svelte';
+  import Icon from '#lib/ui/Icon.svelte';
+  import Page from '#lib/ui/Page.svelte';
+  import Section from '#lib/ui/Section.svelte';
+  import { platform } from '#lib/platform.svelte.ts';
+
+  /**
+   * Defender: how safe this Mac is today, and messages that look like scams. Read-only: Uuli
+   * explains and opens the right setting; the user flips the switch.
+   */
+  type Level = 'good' | 'warn' | 'bad' | 'info';
+  interface Finding {
+    id: string;
+    area: 'protection' | 'exposure' | 'secrets' | 'software';
+    level: Level;
+    title: string;
+    detail: string;
+    why?: string;
+    fix?: string[];
+    pane?: string;
+    items?: string[];
+  }
+  interface Report {
+    at: string;
+    findings: Finding[];
+    score: Record<Level, number>;
+  }
+
+  let report = $state<Report | null>(null);
+  let loading = $state(true);
+  let open = $state<Record<string, boolean>>({});
+  let scams = $state<KeeperView[]>([]);
+  /** The checks read how macOS is set up; elsewhere the screen says why and runs none. */
+  const off = platform.why('defender');
+  /** The computer's own words: "this Mac", "this PC". */
+  const w = $derived(platform.words);
+
+  async function load(fresh = false) {
+    loading = true;
+    const [r, k] = await Promise.all([
+      off ? null : fetch(`/api/defender${fresh ? '?fresh=1' : ''}`),
+      fetch('/api/keepers')
+    ]);
+    if (r?.ok) report = await r.json();
+    if (k.ok)
+      scams = ((await k.json()) as { keepers: KeeperView[] }).keepers.filter(
+        (x) => x.kind === 'scam'
+      );
+    loading = false;
+    // Things to fix open by default.
+    for (const f of report?.findings ?? []) if (f.level === 'bad') open[f.id] = true;
+  }
+
+  onMount(() => void load());
+
+  async function pane(url: string) {
+    await fetch('/api/defender', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ pane: url })
+    });
+  }
+
+  const AREA_WORDS: Record<Finding['area'], string> = {
+    protection: 'Built-in protection',
+    exposure: 'Open to the network',
+    secrets: 'Keys and passwords',
+    // Read once: the table is loaded before any screen draws.
+    software: `What runs on this ${platform.words.computer}`
+  };
+  const AREA_ORDER: Finding['area'][] = ['protection', 'exposure', 'secrets', 'software'];
+  const ORDER: Record<Level, number> = { bad: 0, warn: 1, info: 2, good: 3 };
+  /** The summary bar and its legend, most serious first. */
+  const LEVELS: { id: Level; words: string; fill: string }[] = [
+    { id: 'bad', words: 'to fix first', fill: 'bg-status-danger' },
+    { id: 'warn', words: 'worth fixing', fill: 'bg-status-caution' },
+    { id: 'info', words: 'good to know', fill: 'bg-content-disabled' },
+    { id: 'good', words: 'good', fill: 'bg-status-success' }
+  ];
+  const TINT: Record<Level, string> = {
+    bad: 'bg-status-danger-surface text-status-danger-label',
+    warn: 'bg-status-caution-surface text-status-caution-label',
+    info: 'bg-surface-inset text-content-secondary',
+    good: 'bg-status-success-surface text-status-success-label'
+  };
+
+  const byArea = (x: Finding, y: Finding) =>
+    ORDER[x.level] - ORDER[y.level] || AREA_ORDER.indexOf(x.area) - AREA_ORDER.indexOf(y.area);
+  const findings = $derived(report?.findings ?? []);
+  const attention = $derived(
+    findings.filter((f) => f.level === 'bad' || f.level === 'warn').sort(byArea)
+  );
+  const notes = $derived(findings.filter((f) => f.level === 'info').sort(byArea));
+  const good = $derived(findings.filter((f) => f.level === 'good').sort(byArea));
+  const total = $derived(report ? LEVELS.reduce((n, l) => n + report!.score[l.id], 0) : 0);
+
+  const verdict = $derived.by(() => {
+    if (!report) return '';
+    const { bad, warn } = report.score;
+    if (bad)
+      return `${bad} thing${bad === 1 ? '' : 's'} to fix first, and ${warn} more worth a look.`;
+    if (warn)
+      return `Nothing urgent. ${warn} thing${warn === 1 ? '' : 's'} would make this ${w.computer} safer.`;
+    return `This ${w.computer} looks well looked after.`;
+  });
+</script>
+
+{#snippet actions()}
+  <Button
+    size="sm"
+    variant="secondary"
+    busy={loading}
+    disabled={!!off}
+    title={off}
+    onclick={() => load(true)}
+  >
+    {#if !loading}<Icon name="refresh" size={14} />{/if}
+    Check again
+  </Button>
+{/snippet}
+
+{#snippet finding(f: Finding, i: number)}
+  <article class="card in-turn overflow-hidden" style:--i={Math.min(i, 8)}>
+    <button
+      type="button"
+      class="hover:bg-surface-card-hover ease-out-soft flex w-full items-start gap-3 px-4 py-3 text-start transition-colors duration-(--motion-fast)"
+      aria-expanded={!!open[f.id]}
+      onclick={() => (open[f.id] = !open[f.id])}
+    >
+      <span class="grid size-8 shrink-0 place-items-center rounded-full {TINT[f.level]}">
+        <Icon name={f.level === 'info' ? 'info' : 'alert'} size={16} />
+      </span>
+      <span class="min-w-0 flex-1">
+        <span class="text-body block font-semibold">{f.title}</span>
+        <span class="text-content-muted text-small mt-0.5 block">{f.detail}</span>
+      </span>
+      <span class="text-content-muted text-caption mt-2 hidden shrink-0 md:block">
+        {AREA_WORDS[f.area]}
+      </span>
+      <Icon
+        name="chevron-right"
+        size={16}
+        class="text-content-muted mt-2 ease-out-soft transition-[rotate] duration-(--motion-fast) {open[
+          f.id
+        ]
+          ? 'rotate-90'
+          : 'rtl:rotate-180'}"
+      />
+    </button>
+    {#if open[f.id]}
+      <div
+        class="flex flex-col gap-3 pe-4 pt-1 pb-4 ps-[3.75rem]"
+        transition:slide={{ duration: ms(200) }}
+      >
+        {#if f.why}<p class="text-content-secondary text-body max-w-[40rem]">{f.why}</p>{/if}
+        {#if f.items?.length}
+          <ul
+            class="bg-surface-sunken border-border-subtle text-content-secondary text-small flex max-h-56 flex-col gap-1 overflow-y-auto rounded-10 border px-3 py-2"
+          >
+            {#each f.items.slice(0, 30) as it, i (i)}
+              <li class="copyable truncate" title={it}>{it}</li>
+            {/each}
+          </ul>
+        {/if}
+        {#if f.fix?.length}
+          <ol class="flex max-w-[40rem] flex-col gap-1.5">
+            {#each f.fix as step, i (i)}
+              <li class="text-body flex items-start gap-2.5">
+                <span
+                  class="bg-surface-inset text-content-secondary text-caption mt-px grid size-5 shrink-0 place-items-center rounded-full font-semibold tabular-nums"
+                  aria-hidden="true"
+                >
+                  {i + 1}
+                </span>
+                <span class="min-w-0">{step}</span>
+              </li>
+            {/each}
+          </ol>
+        {/if}
+        {#if f.pane}
+          <div>
+            <Button size="sm" onclick={() => pane(f.pane!)}>
+              Open {w.settingsApp}
+              <Icon name="external" size={14} />
+            </Button>
+          </div>
+        {/if}
+      </div>
+    {/if}
+  </article>
+{/snippet}
+
+<Page
+  title="Defender"
+  width="mid"
+  lede={off
+    ? `${off}: its checks look at how macOS is set up.`
+    : `${loading && !report ? `Checking this ${w.computer}…` : verdict} Uuli only looks; you decide what to change.`}
+  {actions}
+>
+  {#if !report && loading && !off}
+    <p class="text-content-muted text-body flex items-center gap-2.5" aria-live="polite">
+      <span
+        class="size-3.5 animate-spin rounded-full border-2 border-current border-e-transparent"
+        aria-hidden="true"
+      ></span>
+      Checking this {w.computer}…
+    </p>
+  {/if}
+
+  {#if report}
+    <div class="card settle-in flex flex-col gap-3 px-4 py-3.5">
+      <div class="grow-in flex h-2 gap-0.5 overflow-hidden rounded-full" aria-hidden="true">
+        {#each LEVELS as l (l.id)}
+          {#if report.score[l.id]}
+            <span class="h-full {l.fill}" style:flex-grow={report.score[l.id]}></span>
+          {/if}
+        {/each}
+      </div>
+      <ul class="flex flex-wrap gap-x-6 gap-y-1.5" aria-label="How the {total} checks split">
+        {#each LEVELS as l (l.id)}
+          <li
+            class="text-small flex items-center gap-2 {report.score[l.id]
+              ? 'text-content-secondary'
+              : 'text-content-muted'}"
+          >
+            <span class="size-2 shrink-0 rounded-full {l.fill}" aria-hidden="true"></span>
+            <span>
+              <span
+                class="font-semibold tabular-nums {report.score[l.id]
+                  ? 'text-content-primary'
+                  : ''}"
+              >
+                {report.score[l.id]}
+              </span>
+              {l.words}
+            </span>
+          </li>
+        {/each}
+      </ul>
+    </div>
+  {/if}
+
+  {#if scams.length}
+    <Section
+      title="Messages that look like scams"
+      count={scams.length}
+      about="Pressure plus a link, a request for a code, or a brand's name inside someone else's web address. Don't tap the link; if it might be real, go to the company's own site yourself."
+    >
+      {#each scams as k (k.id)}<KeeperRow {k} />{/each}
+    </Section>
+  {/if}
+
+  {#if report}
+    {#if attention.length}
+      <Section title="Worth your attention" count={attention.length}>
+        {#each attention as f, i (f.id)}{@render finding(f, i)}{/each}
+      </Section>
+    {/if}
+
+    {#if notes.length}
+      <Section title="Good to know" count={notes.length}>
+        {#each notes as f, i (f.id)}{@render finding(f, i + attention.length)}{/each}
+      </Section>
+    {/if}
+
+    {#if good.length}
+      <Section title="Already good" count={good.length}>
+        <ul class="card settle-in grid grid-cols-1 gap-x-2 p-1.5 md:grid-cols-2">
+          {#each good as f (f.id)}
+            <li class="flex items-start gap-2.5 px-2.5 py-2">
+              <Icon name="check" size={16} stroke={2} class="text-status-success-label mt-0.5" />
+              <span class="min-w-0">
+                <span class="text-body block">{f.title}</span>
+                <span class="text-content-muted text-small block">{f.detail}</span>
+              </span>
+            </li>
+          {/each}
+        </ul>
+      </Section>
+    {/if}
+
+    <p class="text-content-muted text-caption">
+      Checked {dateWords(report.at)}. Uuli never reads a password, key or token; it names the file
+      and counts.
+    </p>
+  {/if}
+</Page>

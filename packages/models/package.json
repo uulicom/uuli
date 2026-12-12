@@ -1,0 +1,23 @@
+{
+  "name": "@uuli/models",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./scale": "./src/scale.ts"
+  },
+  "scripts": {
+    "fetch": "node scripts/fetch-release.mjs",
+    "fetch-shipping": "node scripts/fetch-release.mjs --shipping",
+    "fetch-public": "node scripts/fetch-models.mjs",
+    "fetch-voice": "node scripts/fetch-voice.mjs",
+    "split-weights": "node scripts/split-weights.mjs",
+    "check-types": "tsc -p tsconfig.json",
+    "lint": "prettier --check . --ignore-path ../../.prettierignore",
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "@huggingface/transformers": "4.3.2"
+  }
+}

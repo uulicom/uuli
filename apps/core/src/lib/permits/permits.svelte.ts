@@ -1,0 +1,46 @@
+// The tools waiting for the user's yes, heard from `/api/permits` while the dashboard is open. A
+// chat shows its own in the chat; the rest show over whatever screen is open (`PermitLayer`).
+// docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md
+import { send } from '#lib/api.ts';
+import type { PermitAsk } from './types.ts';
+
+export const permits = $state<{ asks: PermitAsk[]; shownIn: string | null }>({
+  asks: [],
+  // The chat whose page is open, which shows that chat's cards itself.
+  shownIn: null
+});
+
+/** Listens for waiting tools; returns the way to stop. Best effort: a dropped stream reconnects. */
+export function followPermits(): () => void {
+  let source: EventSource | null = null;
+  let stopped = false;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const connect = () => {
+    if (stopped || typeof EventSource === 'undefined') return;
+    const s = new EventSource('/api/permits');
+    source = s;
+    s.onmessage = (e: MessageEvent<string>) => {
+      try {
+        permits.asks = JSON.parse(e.data) as PermitAsk[];
+      } catch {
+        // A message it cannot read: the next one says it all again.
+      }
+    };
+    s.onerror = () => {
+      if (s.readyState !== EventSource.CLOSED) return;
+      retry = setTimeout(connect, 1_000);
+    };
+  };
+  connect();
+  return () => {
+    stopped = true;
+    clearTimeout(retry);
+    source?.close();
+  };
+}
+
+/** The user's answer to one card. Throws when the core refuses, so the card can say so. */
+export async function answer(ask: PermitAsk, allow: boolean): Promise<void> {
+  await send(`/api/permits/${encodeURIComponent(ask.id)}`, 'POST', { allow, code: ask.code });
+  permits.asks = permits.asks.filter((a) => a.id !== ask.id);
+}

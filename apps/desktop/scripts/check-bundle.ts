@@ -1,0 +1,222 @@
+// Checks what a release of Uuli carries, before anything is signed or published. Any problem
+// fails the release, one line each.
+//
+//   node apps/desktop/scripts/check-bundle.ts --server apps/desktop/stage/server
+//   node apps/desktop/scripts/check-bundle.ts --app <Uuli.app> [--version x.y.z]
+//
+// What it refuses:
+// - Any voice, audio or .safetensors file that packages/models/shipping.json does not list under
+//   speechFiles with the same SHA-256. The test voice is a real person's, lent for testing only,
+//   so it can never ship, whatever its name.
+// - Models not fetched by `npm run fetch-shipping -w @uuli/models` from the tag shipping.json names.
+// - Pocket TTS programs for other systems.
+// - Secrets and data: .env files, certificates, keys and keychains (by name, and any file that
+//   opens as a private key), a Postgres or PGlite data folder, anything from a Uuli home folder,
+//   a .git folder, and a link that leads out of the bundle.
+// - A release missing a piece it needs: the core, Postgres, each model, the helpers, the licences.
+// With --app: also Node and the shell, and the version in Info.plist.
+// Signatures are not checked here: scripts/sign.ts does that. Node built-ins only.
+import { execFileSync } from 'node:child_process';
+import {
+  closeSync,
+  existsSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+  readdirSync,
+  realpathSync
+} from 'node:fs';
+import { basename, extname, join, relative, sep } from 'node:path';
+import {
+  SHIP_TARGET,
+  readManifest,
+  sha256,
+  type ShippingManifest
+} from '../../../packages/models/scripts/shipping.ts';
+
+const AUDIO = new Set([
+  '.wav',
+  '.mp3',
+  '.m4a',
+  '.aac',
+  '.flac',
+  '.ogg',
+  '.opus',
+  '.aif',
+  '.aiff',
+  '.caf'
+]);
+const KEYS =
+  /\.(p12|pfx|p8|keychain|keychain-db|mobileprovision)$|^(id_rsa|id_ed25519|id_ecdsa|id_dsa)$/i;
+const ENV = /^\.env(\..+)?$/;
+const ENV_OK = new Set(['.env.example', '.env.sample', '.env.template']);
+const MODELS = 'packages/models/assets';
+
+/** The pieces a release cannot go without, as paths under the server folder. */
+export const NEEDED = [
+  'apps/core/build/index.js',
+  `packages/postgres/assets/${SHIP_TARGET}/bin/postgres`,
+  `packages/postgres/assets/${SHIP_TARGET}/bin/initdb`,
+  `${MODELS}/Xenova/bge-small-en-v1.5`,
+  `${MODELS}/Xenova/multilingual-e5-small`,
+  `${MODELS}/onnx-community/whisper-base.en`,
+  `${MODELS}/uuli/reactions`,
+  `${MODELS}/uuli/moments`,
+  `${MODELS}/uuli/heads`,
+  `${MODELS}/pocket-tts/${SHIP_TARGET}/pocket-tts`,
+  `${MODELS}/pocket-tts/model/model.safetensors`,
+  'bin/uuli-calendar',
+  'bin/uuli-read-scan',
+  'licenses/LICENSE',
+  'licenses/NOTICE'
+];
+
+/** Every file and link under `dir`, links not followed. */
+function walk(dir: string): { files: string[]; links: string[] } {
+  const files: string[] = [];
+  const links: string[] = [];
+  const todo = [dir];
+  while (todo.length) {
+    const here = todo.pop()!;
+    for (const name of readdirSync(here)) {
+      const path = join(here, name);
+      const st = lstatSync(path);
+      if (st.isSymbolicLink()) links.push(path);
+      else if (st.isDirectory()) todo.push(path);
+      else files.push(path);
+    }
+  }
+  return { files: files.sort(), links: links.sort() };
+}
+
+/** Whether a file opens as a private key, whatever it is named. */
+function opensAsPrivateKey(path: string): boolean {
+  const head = Buffer.alloc(128);
+  const fd = openSync(path, 'r');
+  try {
+    const read = readSync(fd, head, 0, head.length, 0);
+    return /-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(head.subarray(0, read).toString('latin1'));
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The problems with a staged server folder, one line each. None means it may ship. */
+export async function checkServer(server: string, m: ShippingManifest): Promise<string[]> {
+  const problems: string[] = [];
+  if (!existsSync(server)) return [`no server folder at ${server}`];
+  const root = realpathSync(server);
+  const { files, links } = walk(root);
+
+  for (const link of links) {
+    const rel = relative(root, link).split(sep).join('/');
+    let target: string;
+    try {
+      target = realpathSync(link);
+    } catch {
+      problems.push(`a link that leads nowhere: ${rel}`);
+      continue;
+    }
+    if (target !== root && !target.startsWith(root + sep))
+      problems.push(`a link that leads out of the bundle: ${rel}`);
+  }
+
+  for (const file of files) {
+    const rel = relative(root, file).split(sep).join('/');
+    const parts = rel.split('/');
+    const name = basename(file);
+    const ext = extname(name).toLowerCase();
+
+    const speech =
+      AUDIO.has(ext) ||
+      ext === '.safetensors' ||
+      parts.slice(0, -1).includes('voices') ||
+      /voice-testing/i.test(rel);
+    if (speech) {
+      const want = rel.startsWith(MODELS + '/')
+        ? m.speechFiles[rel.slice(MODELS.length + 1)]
+        : undefined;
+      if (!want) problems.push(`a voice or audio file that shipping.json does not list: ${rel}`);
+      else if ((await sha256(file)) !== want)
+        problems.push(`not the file shipping.json lists: ${rel}`);
+    }
+
+    if (ENV.test(name) && !ENV_OK.has(name)) problems.push(`a .env file: ${rel}`);
+    if (KEYS.test(name) || opensAsPrivateKey(file))
+      problems.push(`a key, certificate or keychain: ${rel}`);
+    if (name === 'PG_VERSION' || name === 'postmaster.pid')
+      problems.push(`a database's data: ${rel}`);
+    if (parts.includes('Application Support') || parts.includes('Uuli (dev)'))
+      problems.push(`a file from a Uuli home folder: ${rel}`);
+    if (parts.includes('.git')) problems.push(`a git folder: ${rel}`);
+    if (
+      rel.startsWith(`${MODELS}/pocket-tts/`) &&
+      parts.length > 5 &&
+      /^(darwin|linux|win32)-/.test(parts[4]) &&
+      parts[4] !== SHIP_TARGET
+    )
+      problems.push(`a Pocket TTS program for another system: ${rel}`);
+  }
+
+  const stamp = join(root, MODELS, 'RELEASE.json');
+  if (!existsSync(stamp)) problems.push(`missing: ${MODELS}/RELEASE.json`);
+  else {
+    let r: { tag?: string; files?: string[] } = {};
+    try {
+      r = JSON.parse(readFileSync(stamp, 'utf8'));
+    } catch {
+      problems.push(`${MODELS}/RELEASE.json is not JSON`);
+    }
+    const got = [...(r.files ?? [])].sort();
+    const want = m.assets.map((a) => a.name).sort();
+    if (r.tag !== m.tag) problems.push(`the models are from ${r.tag}, not ${m.tag}`);
+    for (const f of got) if (m.never.includes(f)) problems.push(`the models include ${f}`);
+    if (got.join(',') !== want.join(','))
+      problems.push(`the models were unpacked from ${got.join(', ')}, not ${want.join(', ')}`);
+  }
+
+  for (const piece of NEEDED)
+    if (!existsSync(join(root, piece))) problems.push(`missing: ${piece}`);
+  return problems;
+}
+
+/** The problems with the app around the server: its two programs and its version. */
+export function checkApp(app: string, version?: string): string[] {
+  const problems: string[] = [];
+  const contents = join(app, 'Contents');
+  const info = join(contents, 'Info.plist');
+  if (!existsSync(info)) return ['missing: Contents/Info.plist'];
+  const plist = (key: string) =>
+    execFileSync('plutil', ['-extract', key, 'raw', '-o', '-', info], { encoding: 'utf8' }).trim();
+  for (const name of ['node', plist('CFBundleExecutable')])
+    if (!existsSync(join(contents, 'MacOS', name)))
+      problems.push(`missing: Contents/MacOS/${name}`);
+  const said = plist('CFBundleShortVersionString');
+  if (version && said !== version) problems.push(`Info.plist says ${said}, not ${version}`);
+  return problems;
+}
+
+async function main(): Promise<void> {
+  const args = process.argv.slice(2);
+  const flag = (name: string) => {
+    const at = args.indexOf(name);
+    return at >= 0 ? args[at + 1] : undefined;
+  };
+  const app = flag('--app');
+  const server = app ? join(app, 'Contents', 'Resources', 'server') : flag('--server');
+  if (!server) {
+    console.error('check-bundle: give --server <dir> or --app <Uuli.app>');
+    process.exit(1);
+  }
+  const problems = await checkServer(server, readManifest());
+  if (app) problems.push(...checkApp(app, flag('--version')));
+  if (problems.length) {
+    for (const line of problems) console.error(`check-bundle: ${line}`);
+    console.error(`check-bundle: ${problems.length} problems. This build must not ship.`);
+    process.exit(1);
+  }
+  console.log(`check-bundle: ${server} holds nothing it must not carry, and nothing is missing.`);
+}
+
+if (import.meta.main) await main();

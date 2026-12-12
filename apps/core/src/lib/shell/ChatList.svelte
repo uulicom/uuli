@@ -1,0 +1,882 @@
+<script lang="ts">
+  import { page } from '$app/state';
+  import type { Snippet } from 'svelte';
+  import { flip } from 'svelte/animate';
+  import { SvelteSet } from 'svelte/reactivity';
+  import {
+    archiveChats,
+    chatsWord,
+    createFolder,
+    deleteChats,
+    deleteFolder,
+    folders,
+    loadFolders,
+    moveChats,
+    renameFolder,
+    setChatPrivate,
+    unarchiveChats,
+    type ChatFolder
+  } from '#lib/chats/folders.svelte.ts';
+  import { chats, loadChats, startChat, type ChatRow } from '#lib/chats/store.svelte.ts';
+  import { platform } from '#lib/platform.svelte.ts';
+  import Confirm from '#lib/ui/Confirm.svelte';
+  import Icon, { type IconName } from '#lib/ui/Icon.svelte';
+  import { FLIP, land } from '#lib/ui/motion.ts';
+  import { palette } from './palette.svelte.ts';
+
+  /**
+   * Your chats in the sidebar.
+   * Pointing at the list, or reaching it with the keyboard, shows a column of checkboxes at the
+   * start of the rows and one beside "Chats" that picks them all. With anything picked the
+   * column stays and a bar says how many, with Archive, Move, Delete and Clear. Shift with a
+   * click picks a run of rows; Escape clears. Folders sit above loose chats, each with a count;
+   * the Archive sits at the end, closed, and the search field finds what is in it. Delete always
+   * asks first and says exactly how many chats will go.
+   */
+  let { hereMark }: { hereMark: Snippet } = $props();
+
+  const keys = $derived(platform.shortcut);
+
+  $effect(() => {
+    void loadChats();
+    void loadFolders();
+  });
+
+  // What is picked. A folder is picked with the chats in it; unpick one of them and it stays behind.
+  const picked = new SvelteSet<string>();
+  const pickedFolders = new SvelteSet<string>();
+  /** The row last clicked: Shift with a click picks from it to the row clicked. */
+  let anchor = $state<string | null>(null);
+
+  /** How many chats before the list offers its tools. */
+  const TOOLS_FROM = 5;
+
+  let query = $state('');
+  let searching = $state(false);
+  const q = $derived(query.trim().toLowerCase());
+  const titleOf = (c: ChatRow) => c.title || 'New chat';
+
+  /**
+   * Chats found by what was said in them, not only their titles (`/api/chats/search`), each with
+   * the line that matched. A private chat is found too: its title stays neutral, the line shows
+   * because the user searched for it.
+   */
+  let saidIn = $state.raw(new Map<string, string | null>());
+  $effect(() => {
+    const words = q;
+    if (words.length < 2) {
+      saidIn = new Map();
+      return;
+    }
+    const ctl = new AbortController();
+    const wait = setTimeout(async () => {
+      const r = await fetch(`/api/chats/search?q=${encodeURIComponent(words)}`, {
+        signal: ctl.signal
+      }).catch(() => null);
+      if (!r?.ok || ctl.signal.aborted) return;
+      const got = (await r.json().catch(() => null)) as {
+        chats?: { id: string; snippet?: string }[];
+      } | null;
+      if (!ctl.signal.aborted)
+        saidIn = new Map((got?.chats ?? []).map((c) => [c.id, c.snippet ?? null]));
+    }, 200);
+    return () => {
+      clearTimeout(wait);
+      ctl.abort();
+    };
+  });
+  const match = (c: ChatRow) => !q || titleOf(c).toLowerCase().includes(q) || saidIn.has(c.id);
+
+  // Which folders are closed is a per-viewer convenience, kept in local storage when it is there.
+  const CLOSED = 'uuli-chat-folders-closed';
+  function stored(): string[] {
+    try {
+      const v: unknown = JSON.parse(localStorage.getItem(CLOSED) ?? '[]');
+      return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+  const closed = new SvelteSet<string>(stored());
+  let archiveOpen = $state(false);
+  function fold(id: string) {
+    if (closed.has(id)) closed.delete(id);
+    else closed.add(id);
+    try {
+      localStorage.setItem(CLOSED, JSON.stringify([...closed]));
+    } catch {
+      // No storage: it lasts until the window closes.
+    }
+  }
+
+  const known = $derived(new Set(folders.list.map((f) => f.id)));
+  /** A chat with no line yet shows only while it is open: leaving it empty leaves no row behind. */
+  const current = $derived(
+    chats.list.filter(
+      (c) => !c.archived_at && (c.count !== 0 || page.url.pathname === `/chats/${c.id}`)
+    )
+  );
+  /** The chats a folder shows: the ones in it that are not archived. */
+  const inside = (id: string) => current.filter((c) => c.folder_id === id);
+  const shown = $derived(current.filter(match));
+  const loose = $derived(shown.filter((c) => !c.folder_id || !known.has(c.folder_id)));
+  const archived = $derived(chats.list.filter((c) => c.archived_at));
+  const archivedShown = $derived(archived.filter(match));
+  /** Folders with their rows. A search shows only folders that hold a match, opened. */
+  const filed = $derived(
+    folders.list
+      .map((f) => ({ f, rows: shown.filter((c) => c.folder_id === f.id) }))
+      .filter((x) => !q || x.rows.length)
+  );
+  const isOpen = (id: string) => !!q || !closed.has(id);
+  const showArchive = $derived(!!q || archiveOpen);
+  /** The chat rows on screen, top to bottom, for picking a run. */
+  const visible = $derived(
+    [
+      ...filed.flatMap((x) => (isOpen(x.f.id) ? x.rows : [])),
+      ...loose,
+      ...(showArchive ? archivedShown : [])
+    ].map((c) => c.id)
+  );
+
+  // What was picked and is gone (deleted here or elsewhere) is not picked any more.
+  $effect(() => {
+    const ids = new Set(chats.list.map((c) => c.id));
+    for (const id of [...picked]) if (!ids.has(id)) picked.delete(id);
+    for (const id of [...pickedFolders]) if (!known.has(id)) pickedFolders.delete(id);
+  });
+
+  const chosen = $derived(chats.list.filter((c) => picked.has(c.id)));
+  const chosenFolders = $derived(folders.list.filter((f) => pickedFolders.has(f.id)));
+  const selecting = $derived(chosen.length > 0 || chosenFolders.length > 0);
+  /**
+   * Select all, Search and New folder wait until there are chats to sort: five or more, or a
+   * folder already. While hidden, rows show no checkbox either; each row's menu still archives and
+   * deletes.
+   */
+  const tools = $derived(
+    chats.list.length >= TOOLS_FROM || folders.list.length > 0 || searching || selecting
+  );
+  const allArchived = $derived(chosen.length > 0 && chosen.every((c) => c.archived_at));
+  const allOn = $derived(shown.length > 0 && shown.every((c) => picked.has(c.id)));
+  const foldersWord = (n: number) => `${n} ${n === 1 ? 'folder' : 'folders'}`;
+  const said = $derived(
+    [
+      ...(chosen.length || !chosenFolders.length ? [chatsWord(chosen.length)] : []),
+      ...(chosenFolders.length ? [foldersWord(chosenFolders.length)] : [])
+    ].join(', ') + ' selected'
+  );
+
+  function toggle(id: string, e: MouseEvent & { currentTarget: HTMLInputElement }) {
+    const a = anchor ? visible.indexOf(anchor) : -1;
+    const b = visible.indexOf(id);
+    if (e.shiftKey && a >= 0 && b >= 0 && a !== b)
+      for (const v of visible.slice(Math.min(a, b), Math.max(a, b) + 1)) picked.add(v);
+    else if (picked.has(id)) picked.delete(id);
+    else picked.add(id);
+    anchor = id;
+    // The box shows what is picked, whatever the click alone would have made it.
+    e.currentTarget.checked = picked.has(id);
+  }
+  function toggleFolder(f: ChatFolder) {
+    const rows = inside(f.id);
+    if (pickedFolders.has(f.id)) {
+      pickedFolders.delete(f.id);
+      for (const c of rows) picked.delete(c.id);
+    } else {
+      pickedFolders.add(f.id);
+      for (const c of rows) picked.add(c.id);
+    }
+  }
+  function toggleAll() {
+    if (allOn) for (const c of shown) picked.delete(c.id);
+    else for (const c of shown) picked.add(c.id);
+  }
+  function clear() {
+    picked.clear();
+    pickedFolders.clear();
+    anchor = null;
+  }
+
+  // Naming a folder where it will sit: a new one at the top of the folders, or one being renamed.
+  let naming = $state<{ id: string; text: string; then?: string[] } | null>(null);
+  let list = $state<HTMLElement | undefined>();
+  function newFolder(then?: string[]) {
+    naming = { id: 'new', text: '', then };
+    list?.scrollTo({ top: 0 });
+  }
+  async function named() {
+    const n = naming;
+    if (!n) return;
+    naming = null;
+    const name = n.text.replace(/\s+/g, ' ').trim();
+    if (!name) return;
+    if (n.id !== 'new') return void renameFolder(n.id, name);
+    const f = await createFolder(name);
+    if (f && n.then?.length) {
+      await moveChats(n.then, f.id);
+      clear();
+    }
+  }
+  function nameKey(e: KeyboardEvent) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void named();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      naming = null;
+    }
+  }
+  const focusNow = (node: HTMLInputElement) => {
+    node.focus();
+    node.select();
+  };
+
+  // The small menu on a row's dots and on the bar's Move: one list of things to do.
+  type Item =
+    | { head: string }
+    | {
+        label: string;
+        icon?: IconName;
+        danger?: boolean;
+        on?: boolean;
+        run: () => unknown;
+      };
+  let menu = $state<{
+    kind: 'chat' | 'folder' | 'move';
+    id?: string;
+    from: HTMLElement;
+    start: number;
+    top: number;
+  } | null>(null);
+  function openMenu(e: MouseEvent, kind: 'chat' | 'folder' | 'move', id?: string) {
+    const from = e.currentTarget as HTMLElement;
+    const r = from.getBoundingClientRect();
+    const rtl = getComputedStyle(from).direction === 'rtl';
+    menu = { kind, id, from, start: rtl ? window.innerWidth - r.right : r.left, top: r.bottom + 4 };
+  }
+  function closeMenu(refocus = true) {
+    const from = menu?.from;
+    menu = null;
+    if (refocus) from?.focus();
+  }
+  const moveItems = (ids: string[], at: string | null | undefined, done: () => void): Item[] => [
+    { head: 'Move to' },
+    ...folders.list.map((f): Item => ({
+      label: f.name,
+      icon: 'folder',
+      on: at === f.id,
+      run: async () => {
+        await moveChats(ids, f.id);
+        done();
+      }
+    })),
+    { label: 'New folder…', icon: 'folder-plus', run: () => newFolder(ids) },
+    ...(at !== null
+      ? [
+          {
+            label: 'No folder',
+            icon: 'x',
+            run: async () => {
+              await moveChats(ids, null);
+              done();
+            }
+          } satisfies Item
+        ]
+      : [])
+  ];
+  const items = $derived.by<Item[]>(() => {
+    const m = menu;
+    if (!m) return [];
+    if (m.kind === 'move')
+      return moveItems(
+        chosen.map((c) => c.id),
+        chosen.some((c) => c.folder_id) ? undefined : null,
+        clear
+      );
+    if (m.kind === 'folder') {
+      const f = folders.list.find((x) => x.id === m.id);
+      if (!f) return [];
+      return [
+        { label: 'Rename', icon: 'pencil', run: () => (naming = { id: f.id, text: f.name }) },
+        {
+          label: 'Delete folder…',
+          icon: 'trash',
+          danger: true,
+          run: () => (ask = { kind: 'folder', id: f.id, withChats: false })
+        }
+      ];
+    }
+    const c = chats.list.find((x) => x.id === m.id);
+    if (!c) return [];
+    return [
+      c.archived_at
+        ? { label: 'Bring back', icon: 'undo', run: () => unarchiveChats([c.id]) }
+        : { label: 'Archive', icon: 'archive', run: () => archiveChats([c.id]) },
+      ...moveItems([c.id], c.archived_at ? undefined : (c.folder_id ?? null), () => {}),
+      { head: '' },
+      // A private chat shows "Private chat, <day>" in lists; its title only inside it.
+      c.private
+        ? { label: 'Show title', icon: 'eye', run: () => setChatPrivate(c.id, false) }
+        : { label: 'Make private', icon: 'lock', run: () => setChatPrivate(c.id, true) },
+      {
+        label: 'Delete…',
+        icon: 'trash',
+        danger: true,
+        run: () => (ask = { kind: 'chats', ids: [c.id], folderIds: [] })
+      }
+    ];
+  });
+  /** Keeps the menu on screen, and starts the keyboard on its first line. */
+  function place(node: HTMLElement) {
+    const r = node.getBoundingClientRect();
+    const over = r.bottom - (window.innerHeight - 8);
+    if (over > 0) node.style.insetBlockStart = `${Math.max(8, r.top - over)}px`;
+    node.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+  }
+  function menuKey(e: KeyboardEvent) {
+    const rows = [
+      ...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('[role="menuitem"]')
+    ];
+    const at = rows.indexOf(document.activeElement as HTMLElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      rows[(at + (e.key === 'ArrowDown' ? 1 : rows.length - 1)) % rows.length]?.focus();
+    } else if (e.key === 'Home' || e.key === 'End') {
+      e.preventDefault();
+      rows[e.key === 'Home' ? 0 : rows.length - 1]?.focus();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMenu();
+    } else if (e.key === 'Tab') closeMenu(false);
+  }
+
+  // The question before a delete: exactly how many chats, and what happens to a folder's chats.
+  let ask = $state<
+    | { kind: 'chats'; ids: string[]; folderIds: string[] }
+    | { kind: 'folder'; id: string; withChats: boolean }
+    | null
+  >(null);
+  let busy = $state(false);
+  const asked = $derived.by(() => {
+    const a = ask;
+    if (!a) return null;
+    if (a.kind === 'folder') {
+      const name = folders.list.find((f) => f.id === a.id)?.name ?? 'this folder';
+      const n = inside(a.id).length;
+      return a.withChats && n
+        ? {
+            title: `Delete the folder ${name} and its ${chatsWord(n)}? This cannot be undone.`,
+            confirm: `Delete folder and ${chatsWord(n)}`,
+            notes: [
+              `${chatsWord(n)} will be deleted, with every message in ${n === 1 ? 'it' : 'them'}.`
+            ],
+            n
+          }
+        : {
+            title: `Delete the folder ${name}? No chats will be deleted.`,
+            confirm: 'Delete folder',
+            notes: [
+              n
+                ? `Its ${chatsWord(n)} ${n === 1 ? 'goes' : 'go'} back to your chats.`
+                : 'It has no chats in it.'
+            ],
+            n
+          };
+    }
+    const ids = new Set(a.ids);
+    const n = a.ids.length;
+    const gone = folders.list.filter((f) => a.folderIds.includes(f.id));
+    const k = gone.length;
+    const notes = gone.map((f) => {
+      const rows = inside(f.id);
+      const del = rows.filter((c) => ids.has(c.id)).length;
+      const rest = rows.length - del;
+      if (!rows.length) return `${f.name}: the folder is deleted. It has no chats in it.`;
+      if (!rest)
+        return `${f.name}: the folder and ${rows.length === 1 ? 'its 1 chat' : `all ${rows.length} of its chats`} are deleted.`;
+      return `${f.name}: the folder and ${del} of its ${chatsWord(rows.length)} are deleted. The other ${rest} ${rest === 1 ? 'goes' : 'go'} back to your chats.`;
+    });
+    const old = archived.filter((c) => ids.has(c.id)).length;
+    if (old)
+      notes.push(`${old} of the ${chatsWord(n)} ${old === 1 ? 'is' : 'are'} in the Archive.`);
+    const what = [...(n ? [chatsWord(n)] : []), ...(k ? [foldersWord(k)] : [])].join(' and ');
+    return {
+      title: n
+        ? `Delete ${what}? This cannot be undone.`
+        : `Delete ${what}? No chats will be deleted.`,
+      confirm: `Delete ${what}`,
+      notes: n ? [...notes, 'Every message in a deleted chat goes with it.'] : notes,
+      n: 0
+    };
+  });
+  async function confirmed() {
+    const a = ask;
+    if (!a || busy) return;
+    busy = true;
+    try {
+      if (a.kind === 'folder') await deleteFolder(a.id, a.withChats);
+      else {
+        await deleteChats(a.ids, a.folderIds);
+        clear();
+      }
+    } finally {
+      busy = false;
+      ask = null;
+    }
+  }
+
+  function escape(e: KeyboardEvent) {
+    if (e.key === 'Escape' && selecting && !ask && !menu && !naming && !palette.open) clear();
+  }
+
+  const indeterminate = (node: HTMLInputElement, on: boolean) => {
+    node.indeterminate = on;
+    return { update: (v: boolean) => (node.indeterminate = v) };
+  };
+
+  // The checkbox column: where a pointer can hover, hidden until the list is pointed at, reached by
+  // keyboard, or in use; on a touch screen always there, with the rows moved aside for it.
+  const PICK =
+    'ease-out-soft absolute inset-y-0 start-0.5 z-10 my-auto flex size-6 items-center justify-center hide-until-hover transition-opacity duration-(--motion-fast) group-hover/chats:opacity-100 group-has-[:focus-visible]/chats:opacity-100 group-data-[selecting=true]/chats:opacity-100';
+  const SHIFT =
+    'ease-out-soft ps-7 [@media(hover:hover)]:ps-2.5 transition-[padding] duration-(--motion-fast) group-hover/chats:ps-7 group-has-[:focus-visible]/chats:ps-7 group-data-[selecting=true]/chats:ps-7';
+  /** Rows move aside for the checkbox column only while the list offers it. */
+  const shift = $derived(tools ? SHIFT : 'ps-2.5');
+  const BOX = 'accent-(--color-accent) size-3.5';
+  const DOTS =
+    'text-content-muted hover:text-content-primary hover:bg-surface-card-hover pressable me-0.5 size-6 shrink-0 items-center justify-center rounded-6';
+  const HEAD_BUTTON =
+    'text-content-muted hover:text-content-primary hover:bg-surface-card pressable flex size-6 items-center justify-center rounded-6';
+  const BAR_BUTTON =
+    'pressable text-caption flex h-7 min-w-0 flex-1 items-center justify-center gap-1 rounded-8 px-1.5 font-medium disabled:opacity-45';
+</script>
+
+<svelte:window onkeydown={escape} />
+
+{#snippet row(c: ChatRow)}
+  {@const on = page.url.pathname === `/chats/${c.id}`}
+  {@const sel = picked.has(c.id)}
+  {@const menuOpen = menu?.kind === 'chat' && menu.id === c.id}
+  {@const said =
+    q && (c.private || !titleOf(c).toLowerCase().includes(q)) ? saidIn.get(c.id) : null}
+  <div
+    class="group/row relative isolate flex {said
+      ? 'min-h-7.5 py-1'
+      : 'h-7.5'} items-center rounded-8 {on
+      ? 'text-content-primary'
+      : sel
+        ? 'text-content-primary bg-surface-card'
+        : 'text-content-secondary hover:text-content-primary hover:bg-surface-card'}"
+  >
+    {#if on}{@render hereMark()}{/if}
+    {#if tools}
+      <label class={PICK}>
+        <input
+          type="checkbox"
+          class={BOX}
+          checked={sel}
+          aria-label="Select {titleOf(c)}"
+          onclick={(e) => toggle(c.id, e)}
+        />
+      </label>
+    {/if}
+    <a
+      href="/chats/{c.id}"
+      class="text-small pressable flex h-full min-w-0 flex-1 items-center gap-2 rounded-8 pe-2 {shift}"
+      aria-current={on ? 'page' : undefined}
+    >
+      {#if said}
+        <span class="flex min-w-0 flex-1 flex-col">
+          <span class="truncate">{titleOf(c)}</span>
+          <span class="text-content-muted text-caption line-clamp-2 font-normal">{said}</span>
+        </span>
+      {:else}
+        <span class="min-w-0 flex-1 truncate">{titleOf(c)}</span>
+      {/if}
+      {#if chats.thinking[c.id]}
+        <span class="flex gap-0.5" role="status" aria-label="Uuli is answering">
+          {#each [0, 1, 2] as d (d)}
+            <span
+              class="think-dot bg-accent size-1 rounded-full"
+              style:animation-delay="{d * 160}ms"
+            ></span>
+          {/each}
+        </span>
+      {:else if chats.unread[c.id]}
+        <span
+          class="bg-accent pop-in size-1.5 shrink-0 rounded-full"
+          role="status"
+          aria-label="New answer"
+        ></span>
+      {/if}
+    </a>
+    <button
+      type="button"
+      class="{DOTS} {menuOpen
+        ? 'flex'
+        : 'hidden group-hover/row:flex group-has-[:focus-visible]/row:flex'}"
+      aria-label="More for {titleOf(c)}"
+      aria-haspopup="menu"
+      aria-expanded={menuOpen}
+      onclick={(e) => openMenu(e, 'chat', c.id)}
+    >
+      <Icon name="dots" size={15} stroke={2.4} />
+    </button>
+  </div>
+{/snippet}
+
+{#snippet nameField(label: string)}
+  {#if naming}
+    <div class="flex h-7.5 items-center gap-2 ps-2.5 pe-1">
+      <Icon name="folder" size={15} class="text-content-muted" />
+      <input
+        bind:value={naming.text}
+        use:focusNow
+        maxlength="60"
+        aria-label={label}
+        placeholder="Folder name"
+        class="text-small border-border-control bg-surface-card placeholder:text-content-muted h-6.5 min-w-0 flex-1 rounded-6 border px-1.5 outline-none focus:border-(--color-accent-line)"
+        onkeydown={nameKey}
+        onblur={() => void named()}
+      />
+    </div>
+  {/if}
+{/snippet}
+
+<div
+  class="group/chats flex min-h-0 flex-1 flex-col gap-0.5 select-none"
+  data-selecting={selecting}
+  role="group"
+  aria-label="Chats"
+>
+  <div class="relative flex items-center gap-0.5 pe-1 pb-1">
+    {#if tools}
+      <label class={PICK}>
+        <input
+          type="checkbox"
+          class={BOX}
+          checked={allOn}
+          use:indeterminate={!allOn && chosen.length > 0}
+          disabled={!shown.length}
+          aria-label={q ? 'Select every chat found' : 'Select all chats'}
+          onchange={toggleAll}
+        />
+      </label>
+    {/if}
+    <h2 class="text-content-muted text-caption min-w-0 flex-1 font-sans font-medium {shift}">
+      Chats
+    </h2>
+    {#if tools}
+      <button
+        type="button"
+        class={HEAD_BUTTON}
+        aria-label="Search chats"
+        aria-pressed={searching}
+        title="Search chats, the Archive too"
+        onclick={() => {
+          searching = !searching;
+          if (!searching) query = '';
+        }}
+      >
+        <Icon name="search" size={14} />
+      </button>
+      <button
+        type="button"
+        class={HEAD_BUTTON}
+        aria-label="New folder"
+        title="New folder"
+        onclick={() => newFolder()}
+      >
+        <Icon name="folder-plus" size={15} />
+      </button>
+    {/if}
+    <button
+      type="button"
+      class={HEAD_BUTTON}
+      aria-label="New chat"
+      aria-keyshortcuts={keys.aria('N')}
+      title="New chat ({keys.label('N')})"
+      onclick={() => startChat('')}
+    >
+      <Icon name="plus" size={15} />
+    </button>
+  </div>
+
+  {#if searching}
+    <div class="px-1 pb-1" in:land>
+      <input
+        type="search"
+        bind:value={query}
+        use:focusNow
+        aria-label="Search chats"
+        placeholder="Search chats"
+        class="text-small border-border-subtle bg-surface-card placeholder:text-content-muted h-7 w-full rounded-8 border px-2 outline-none select-text focus:border-(--color-accent-line)"
+        onkeydown={(e) => {
+          if (e.key !== 'Escape') return;
+          e.preventDefault();
+          e.stopPropagation();
+          searching = false;
+          query = '';
+        }}
+      />
+    </div>
+  {/if}
+
+  <!-- Said aloud as the selection changes; the bar below is the same words to see. -->
+  <p class="sr-only" aria-live="polite">{selecting ? said : ''}</p>
+  {#if selecting}
+    <div
+      class="bg-surface-card border-border-subtle mb-1 flex flex-col gap-1 rounded-10 border p-1"
+      role="toolbar"
+      aria-label="Selected chats"
+      in:land
+    >
+      <div class="flex items-center gap-1 ps-1.5">
+        <span class="text-caption text-content-primary min-w-0 flex-1 truncate font-medium">
+          {said}
+        </span>
+        <button
+          type="button"
+          class="text-content-muted hover:text-content-primary hover:bg-surface-card-hover pressable text-caption rounded-6 px-1.5 py-0.5 font-medium"
+          aria-keyshortcuts="Escape"
+          onclick={clear}
+        >
+          Clear
+        </button>
+      </div>
+      <div class="flex gap-0.5">
+        {#if allArchived}
+          <button
+            type="button"
+            class="{BAR_BUTTON} text-content-secondary hover:text-content-primary hover:bg-surface-card-hover"
+            onclick={async () => {
+              await unarchiveChats(chosen.map((c) => c.id));
+              clear();
+            }}
+          >
+            <span class="truncate">Bring back</span>
+          </button>
+        {:else}
+          <button
+            type="button"
+            class="{BAR_BUTTON} text-content-secondary hover:text-content-primary hover:bg-surface-card-hover"
+            disabled={!chosen.some((c) => !c.archived_at)}
+            onclick={async () => {
+              await archiveChats(chosen.filter((c) => !c.archived_at).map((c) => c.id));
+              clear();
+            }}
+          >
+            <span class="truncate">Archive</span>
+          </button>
+        {/if}
+        <button
+          type="button"
+          class="{BAR_BUTTON} text-content-secondary hover:text-content-primary hover:bg-surface-card-hover"
+          disabled={!chosen.length}
+          aria-label="Move to folder…"
+          aria-haspopup="menu"
+          aria-expanded={menu?.kind === 'move'}
+          onclick={(e) => openMenu(e, 'move')}
+        >
+          <span class="truncate">Move…</span>
+        </button>
+        <button
+          type="button"
+          class="{BAR_BUTTON} text-content-secondary hover:text-status-danger-label hover:bg-status-danger-surface"
+          aria-haspopup="dialog"
+          onclick={() =>
+            (ask = {
+              kind: 'chats',
+              ids: chosen.map((c) => c.id),
+              folderIds: chosenFolders.map((f) => f.id)
+            })}
+        >
+          <span class="truncate">Delete</span>
+        </button>
+      </div>
+    </div>
+  {/if}
+
+  <!-- `relative`: what is hidden for screen readers inside a row stays inside the scrolling list. -->
+  <ul
+    bind:this={list}
+    class="relative -me-1.5 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pe-1.5"
+  >
+    {#if naming?.id === 'new'}
+      <li>{@render nameField('Name the new folder')}</li>
+    {/if}
+    {#each filed as { f, rows } (f.id)}
+      {@const open = isOpen(f.id)}
+      {@const count = inside(f.id).length}
+      {@const menuOpen = menu?.kind === 'folder' && menu.id === f.id}
+      <li animate:flip={FLIP} in:land>
+        {#if naming?.id === f.id}
+          {@render nameField(`Rename ${f.name}`)}
+        {:else}
+          <div
+            class="group/row text-content-secondary hover:text-content-primary hover:bg-surface-card relative flex h-7.5 items-center rounded-8"
+          >
+            <label class={PICK}>
+              <input
+                type="checkbox"
+                class={BOX}
+                checked={pickedFolders.has(f.id)}
+                aria-label="Select the folder {f.name} and its {chatsWord(count)}"
+                onchange={() => toggleFolder(f)}
+              />
+            </label>
+            <button
+              type="button"
+              class="text-small pressable flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-8 pe-2 text-start font-medium {shift}"
+              aria-expanded={open}
+              onclick={() => fold(f.id)}
+            >
+              <Icon
+                name="chevron-right"
+                size={13}
+                class="ease-out-soft transition-[rotate] duration-(--motion-fast) {open
+                  ? 'rotate-90'
+                  : ''}"
+              />
+              <span class="min-w-0 flex-1 truncate">{f.name}</span>
+              <span class="text-content-muted text-caption font-normal">
+                {count}<span class="sr-only"> {count === 1 ? 'chat' : 'chats'}</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              class="{DOTS} {menuOpen
+                ? 'flex'
+                : 'hidden group-hover/row:flex group-has-[:focus-visible]/row:flex'}"
+              aria-label="More for the folder {f.name}"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              onclick={(e) => openMenu(e, 'folder', f.id)}
+            >
+              <Icon name="dots" size={15} stroke={2.4} />
+            </button>
+          </div>
+        {/if}
+        {#if open && rows.length}
+          <ul class="border-border-subtle ms-3 mt-0.5 flex flex-col gap-0.5 border-s ps-1">
+            {#each rows as c (c.id)}
+              <li animate:flip={FLIP} in:land>{@render row(c)}</li>
+            {/each}
+          </ul>
+        {/if}
+      </li>
+    {/each}
+    {#each loose as c (c.id)}
+      <li animate:flip={FLIP} in:land>{@render row(c)}</li>
+    {/each}
+    {#if q && !visible.length}
+      <li class="text-content-muted text-small px-2.5 py-1">No chat holds those words.</li>
+    {:else if !chats.list.length && !folders.list.length && !naming}
+      <li class="text-content-muted text-small px-2.5 py-1">Nothing yet. Ask Uuli anything.</li>
+    {/if}
+    {#if q ? archivedShown.length : archived.length}
+      <li class="mt-1">
+        <button
+          type="button"
+          class="text-small text-content-muted hover:text-content-primary hover:bg-surface-card pressable flex h-7.5 w-full items-center gap-1.5 rounded-8 pe-2 text-start font-medium {shift}"
+          aria-expanded={showArchive}
+          onclick={() => (archiveOpen = !archiveOpen)}
+        >
+          <Icon
+            name="chevron-right"
+            size={13}
+            class="ease-out-soft transition-[rotate] duration-(--motion-fast) {showArchive
+              ? 'rotate-90'
+              : ''}"
+          />
+          <Icon name="archive" size={14} />
+          <span class="min-w-0 flex-1 truncate">Archive</span>
+          <span class="text-caption font-normal">
+            {q ? archivedShown.length : archived.length}<span class="sr-only"> archived</span>
+          </span>
+        </button>
+        {#if showArchive}
+          <ul class="border-border-subtle ms-3 mt-0.5 flex flex-col gap-0.5 border-s ps-1">
+            {#each archivedShown as c (c.id)}
+              <li animate:flip={FLIP} in:land>{@render row(c)}</li>
+            {/each}
+          </ul>
+        {/if}
+      </li>
+    {/if}
+  </ul>
+</div>
+
+{#if menu}
+  <div class="fixed inset-0 z-[55]">
+    <button
+      type="button"
+      class="absolute inset-0 cursor-default"
+      aria-label="Close the menu"
+      tabindex="-1"
+      onclick={() => closeMenu()}
+    ></button>
+    <div
+      role="menu"
+      tabindex="-1"
+      aria-label={menu.kind === 'move' ? 'Move to folder' : 'More'}
+      class="bg-surface-card border-border-control shadow-3 absolute flex max-h-[60vh] w-52 flex-col overflow-y-auto rounded-10 border p-1"
+      style:inset-inline-start="{menu.start}px"
+      style:inset-block-start="{menu.top}px"
+      use:place
+      onkeydown={menuKey}
+      in:land={{ duration: 120 }}
+    >
+      {#each items as it, i (i)}
+        {#if 'head' in it}
+          {#if it.head}
+            <p class="text-content-muted text-caption px-2 pt-1.5 pb-0.5 font-medium">{it.head}</p>
+          {:else}
+            <hr class="border-border-subtle mx-1 my-1" />
+          {/if}
+        {:else}
+          <button
+            type="button"
+            role="menuitem"
+            class="text-small flex h-7.5 shrink-0 items-center gap-2 rounded-6 px-2 text-start outline-none {it.danger
+              ? 'text-content-secondary hover:text-status-danger-label hover:bg-status-danger-surface focus-visible:text-status-danger-label focus-visible:bg-status-danger-surface'
+              : 'text-content-secondary hover:text-content-primary hover:bg-surface-card-hover focus-visible:text-content-primary focus-visible:bg-surface-card-hover'}"
+            onclick={() => {
+              closeMenu(false);
+              void it.run();
+            }}
+          >
+            {#if it.icon}<Icon name={it.icon} size={15} />{/if}
+            <span class="min-w-0 flex-1 truncate">{it.label}</span>
+            {#if it.on}
+              <Icon name="check" size={14} class="text-accent-label" /><span class="sr-only">
+                It is here now
+              </span>
+            {/if}
+          </button>
+        {/if}
+      {/each}
+    </div>
+  </div>
+{/if}
+
+{#if ask && asked}
+  <Confirm
+    title={asked.title}
+    confirm={asked.confirm}
+    {busy}
+    onconfirm={confirmed}
+    oncancel={() => (ask = null)}
+  >
+    {#each asked.notes as note (note)}<p>{note}</p>{/each}
+    {#if ask.kind === 'folder' && asked.n}
+      <label class="text-content-primary flex items-center gap-2">
+        <input type="checkbox" class={BOX} bind:checked={ask.withChats} />
+        Also delete its {chatsWord(asked.n)}
+      </label>
+    {/if}
+  </Confirm>
+{/if}

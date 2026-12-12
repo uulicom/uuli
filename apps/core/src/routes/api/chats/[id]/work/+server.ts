@@ -1,0 +1,131 @@
+import { error, json } from '@sveltejs/kit';
+import type { AccessChoice } from '@uuli/contract';
+import { memory } from '@uuli/memory';
+import { getChat } from '#lib/server/chats.ts';
+import { readHome } from '#lib/server/homes.ts';
+import { boxMissing } from '#lib/server/live/box.ts';
+import { addItem, newSet, saveSet, sessionFiles } from '#lib/server/live/changes.ts';
+import { commitFiles, COMMIT_WORDS } from '#lib/server/live/commit.ts';
+import { installsOn } from '#lib/server/live/installs.ts';
+import { shown } from '#lib/server/live/scope.ts';
+import {
+  clearOffers,
+  offersOf,
+  sessionOf,
+  setCommitsFine,
+  setFetchesFine,
+  startSession,
+  stopSession
+} from '#lib/server/live/session.ts';
+
+/**
+ * A chat's work (docs/decisions/2026-12-07_uuli-writes-on-the-mac.md): its work session and the
+ * repos offered for one. Each answer's change sets, with their one-time Apply codes, come with the
+ * answer in the chat read (`/api/chats/<id>`), never from here.
+ */
+async function viewOf(chat: string) {
+  const session = sessionOf(chat);
+  const home = readHome();
+  const access = session ? await (await memory()).getSetting<AccessChoice>('access') : null;
+  const ready = session ? sessionFiles(chat, session.folder) : null;
+  return {
+    session: session && {
+      folder: session.shown,
+      ends: session.ends,
+      checks: session.checks.map((c) => c.name),
+      commitsFine: session.commitsFine,
+      // Package downloads in this session, and whether the switch allows them at all.
+      fetchesFine: session.fetchesFine ?? null,
+      fetches: installsOn(access),
+      commands: boxMissing() === null,
+      toCommit: ready?.files.length ?? 0,
+      theirs: (ready?.dirty.length ?? 0) > 0
+    },
+    offers: offersOf(chat).map((p) => ({ path: p, shown: shown(p, home) }))
+  };
+}
+
+/** The chat's work session and offers. */
+export async function GET({ params }) {
+  if (!(await getChat(params.id))) error(404);
+  return json(await viewOf(params.id));
+}
+
+/**
+ * { start: folder }: a work session in that repo for this chat, on the user's click.
+ * { stop: true }: ends it. { commitsFine: boolean }: the standing yes for commits, on or off. { fetchesFine: boolean }: package downloads in the session.
+ * { notNow: true }: drops the offers. { commit: message }: commits what Uuli changed in the
+ * session, on the user's click. Every answer carries the work as it is after the click (`view`), so
+ * the bar needs no second read.
+ */
+export async function POST({ params, request }) {
+  if (!(await getChat(params.id))) error(404);
+  const body = (await request.json()) as Record<string, unknown>;
+  const done = await change(params.id, body);
+  return json({ ...done, view: await viewOf(params.id) });
+}
+
+/** What a click on the bar does, and its answer. */
+async function change(
+  chat: string,
+  body: Record<string, unknown>
+): Promise<{ ok: boolean; message?: string; [k: string]: unknown }> {
+  if (typeof body.start === 'string') {
+    const access = await (await memory()).getSetting<AccessChoice>('access');
+    if (access?.liveWrites !== true)
+      return { ok: false, message: 'Turn on "Let Uuli change files when you ask" first.' };
+    const r = startSession(chat, body.start, access);
+    if (!r.ok) return r;
+    clearOffers(chat);
+    return { ok: true };
+  }
+  if (body.stop === true) return { ok: stopSession(chat) };
+  if (body.notNow === true) {
+    clearOffers(chat);
+    return { ok: true };
+  }
+  if (typeof body.commitsFine === 'boolean')
+    return { ok: !!setCommitsFine(chat, body.commitsFine) };
+  // Package downloads in this session, on the user's click
+  // (docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md).
+  if (typeof body.fetchesFine === 'boolean') {
+    const access = await (await memory()).getSetting<AccessChoice>('access');
+    if (body.fetchesFine && !installsOn(access))
+      return {
+        ok: false,
+        message: 'Turn on "Let Uuli install tools when you say yes" first.'
+      };
+    return { ok: !!setFetchesFine(chat, body.fetchesFine) };
+  }
+  if (typeof body.commit === 'string') {
+    const s = sessionOf(chat);
+    if (!s) return { ok: false, message: 'There is no work session in this chat.' };
+    const { files, dirty } = sessionFiles(chat, s.folder);
+    if (dirty.length) return { ok: false, message: COMMIT_WORDS.theirs };
+    const set = newSet(chat, 'session', s.folder);
+    saveSet(set);
+    const r = await commitFiles({
+      repo: s.folder,
+      files,
+      message: body.commit,
+      set: set.id,
+      chat
+    });
+    if (!r.ok) return r;
+    addItem(set, {
+      kind: 'commit',
+      path: s.folder,
+      shown: s.shown,
+      root: s.folder,
+      state: 'applied',
+      added: 0,
+      removed: 0,
+      sha: r.sha,
+      command: body.commit.split('\n')[0]?.slice(0, 120) ?? '',
+      changed: files,
+      steps: [r.step]
+    });
+    return { ok: true, sha: r.sha, files: r.files };
+  }
+  error(400, 'start, stop, notNow, commitsFine, fetchesFine or commit');
+}

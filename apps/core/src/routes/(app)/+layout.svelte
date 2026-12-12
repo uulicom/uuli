@@ -1,0 +1,126 @@
+<script lang="ts">
+  import { afterNavigate } from '$app/navigation';
+  import { tick } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
+  import { fade } from 'svelte/transition';
+  import { startChat } from '#lib/chats/store.svelte.ts';
+  import { refreshKept } from '#lib/keepers/store.svelte.ts';
+  import { platform } from '#lib/platform.svelte.ts';
+  import PermitLayer from '#lib/permits/PermitLayer.svelte';
+  import Palette from '#lib/shell/Palette.svelte';
+  import { palette } from '#lib/shell/palette.svelte.ts';
+  import Sidebar from '#lib/shell/Sidebar.svelte';
+  import { pollWatch } from '#lib/shell/watch.svelte.ts';
+  import Icon from '#lib/ui/Icon.svelte';
+  import { ms } from '#lib/ui/motion.ts';
+  import Toasts from '#lib/ui/Toasts.svelte';
+
+  /**
+   * The dashboard's shell: the sidebar on the window's ground, and each screen on a lifted sheet.
+   */
+  let { children } = $props();
+
+  $effect(() => pollWatch());
+
+  // The list's count stays true as you move around, and every 20 s with the watcher's poll.
+  $effect(() => {
+    void refreshKept();
+    const t = setInterval(() => void refreshKept(), 20_000);
+    return () => clearInterval(t);
+  });
+  afterNavigate(() => {
+    void refreshKept();
+    menu = false;
+  });
+
+  // Below 640 px (Tailwind's `sm`, which the classes below use) the sidebar folds away and the
+  // menu button opens it over the page. Choosing a screen, Escape or a tap outside closes it, and
+  // widening the window past phone width does too, so the sheet is never left inert beside it.
+  const phone = new MediaQuery('(width < 40rem)');
+  let menu = $state(false);
+  let menuButton = $state<HTMLButtonElement | undefined>();
+  $effect(() => {
+    if (!phone.current) menu = false;
+  });
+  async function openMenu() {
+    menu = true;
+    await tick();
+    document.querySelector<HTMLElement>('#sidebar a')?.focus();
+  }
+  function closeMenu() {
+    menu = false;
+    menuButton?.focus();
+  }
+
+  function keys(e: KeyboardEvent) {
+    // Command K's own Escape closes only Command K, which it marks by preventing the default.
+    if (e.key === 'Escape' && menu && !e.defaultPrevented) {
+      e.preventDefault();
+      closeMenu();
+      return;
+    }
+    // Command K on the Mac, Ctrl+K on Windows and Linux.
+    if (!platform.shortcut.held(e)) return;
+    if (e.key === 'k') {
+      e.preventDefault();
+      palette.open = !palette.open;
+    } else if (e.key === 'n') {
+      e.preventDefault();
+      palette.open = false;
+      void startChat('');
+    }
+  }
+</script>
+
+<svelte:window onkeydown={keys} />
+
+<a
+  href="#screen"
+  class="bg-action-primary text-action-primary-label text-small fixed start-3 top-12 z-[70] -translate-y-24 rounded-8 px-3 py-1.5 font-semibold focus:translate-y-0"
+>
+  Skip to the screen
+</a>
+
+<!-- At phone width the sidebar folds away; this button brings it back. -->
+<button
+  bind:this={menuButton}
+  type="button"
+  class="bg-surface-page text-content-secondary hover:text-content-primary hover:bg-surface-card pressable fixed start-1.5 top-1.5 z-50 flex size-8 items-center justify-center rounded-8 sm:hidden"
+  aria-label="Menu"
+  aria-expanded={menu}
+  aria-controls="sidebar"
+  onclick={openMenu}
+>
+  <Icon name="menu" />
+</button>
+{#if menu}
+  <!-- A tap anywhere outside the open sidebar closes it, as outside Command K. -->
+  <button
+    type="button"
+    class="bg-surface-window/70 fixed inset-0 z-40 cursor-default"
+    aria-label="Close the menu"
+    tabindex="-1"
+    onclick={closeMenu}
+    transition:fade={{ duration: ms(120) }}
+  ></button>
+{/if}
+<div class="flex h-full">
+  <Sidebar open={menu} />
+  <div class="relative h-full min-w-0 flex-1 py-1.5 pe-1.5 max-sm:p-0" inert={menu}>
+    <div
+      class="bg-surface-page border-border-subtle absolute inset-y-1.5 start-0 end-1.5 -z-10 rounded-14 border max-sm:inset-0 max-sm:rounded-none max-sm:border-0"
+      aria-hidden="true"
+    ></div>
+    <div
+      id="screen"
+      class="relative h-full overflow-hidden rounded-14 max-sm:rounded-none"
+      tabindex="-1"
+    >
+      {@render children()}
+    </div>
+  </div>
+</div>
+
+<Palette />
+<PermitLayer />
+<Toasts />

@@ -1,0 +1,15 @@
+# The server never holds its thread
+
+Decision (2026-12-08, @joshxpierce): "We need to get anything that's on the main thread that is blocking onto a worker thread so that the app always stays and feels responsive." Nothing on the server's thread holds it for 100 ms or more (`STALL_MS`), in a run or in everyday use, and the window draws nothing while nobody can see it.
+
+Why: a heavy run on 8 Dec held the server's thread nine times, 22 seconds in all, and the window froze while the reveal played. Measured on an invented person scaled to a heavy user (54,000 passages), the worst was the topic linkage (9 seconds on 34,000 bodies), then the reveal's packs, the guard over every body, the user's own "my cousin Dana" lines read once per conversation, the small models run on the server's thread, and the watcher's date reading. Separately, the orb drew about a million sprites a second while hidden, which kept the window's GPU process busy.
+
+What holds:
+
+- CPU work that takes a whole set at once runs on a worker thread, a worker per job type, with the same work on the calling thread only if the worker cannot start. Typed arrays and shared memory go across, never a large set by clone. Now: the topic clustering (`@uuli/topics` `clusterVectors`), the embedding model, and the reaction, moment and heads models and Whisper (`@uuli/models` `model-worker.ts`).
+- The scan runs on a worker of its own (`scan-thread.ts`). Where it cannot (under `node --test`, or when the worker cannot start), it runs on the server's thread, so a scanner's loop over thousands of rows gives the thread back every 15 ms too (`breathe` in `packages/funnel/src/util/breathe.ts`, used by the browser scanner).
+- Work that must stay with the database (PGlite cannot be shared between threads, and a second PGlite on the same folder corrupts it) gives the thread back every 15 ms (`breathe`), or reads what it needs once instead of once per item.
+- What a run never waits on (reading passages for meaning, the parts of the user's life) waits for the reveal to finish playing when the screen started the run, at most 10 minutes; the watcher reads no passages for meaning while a reveal plays.
+- The server writes a `stall` line to the timing log whenever its thread was held 100 ms or more, in a run or not, with the CPU the thread spent in it and the routes it was answering. `apps/core/test/stall-budget.test.ts` holds a whole run on thousands of invented pages, searches and documents to no stall: the thread busy on its own work for 100 ms (a Mac busy with other work does not count). It runs on Uuli's own Postgres where that is built. PGlite runs its SQL on the server's thread, so a database statement there can still hold it; on a quiet Mac a PGlite run stays under 75 ms.
+
+Code: `packages/topics/src/cluster.ts`, `packages/funnel/src/scanners/browser.ts`, `packages/models/src/model-worker.ts` and `pair.ts`, `apps/core/src/lib/server/after-run.ts`, `timing.ts` `watchStalls`, `reveal/packs.ts` `momentLinesInTurns`, `topics-stage.ts`, `life/relations.ts`, `processors/commitments.ts`.
