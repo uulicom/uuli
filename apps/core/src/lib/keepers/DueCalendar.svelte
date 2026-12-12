@@ -2,7 +2,17 @@
   import { Calendar, Popover } from 'bits-ui';
   import { parseDate, type DateValue } from '@internationalized/date';
   import { tick, untrack } from 'svelte';
-  import { dayOf, dueDay, dueFrom, type Due } from '@uuli/contract';
+  import {
+    dateWords,
+    dayOf,
+    dueDay,
+    dueFrom,
+    MONTHS,
+    WEEKDAYS,
+    weekdayOf,
+    type Day,
+    type Due
+  } from '@uuli/contract';
   import Icon from '#lib/ui/Icon.svelte';
   import { calendarDue, fieldValue } from './custom-due.ts';
   import { kept } from './store.svelte.ts';
@@ -33,13 +43,10 @@
   let selected = $state.raw<DateValue | undefined>(start);
   let page = $state.raw<DateValue>(start ?? untrack(() => today));
   let year = $state<number | null>(null);
-  const format = new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    weekday: 'short',
-    timeZone: 'UTC'
-  });
-  const short = (day: DateValue) => format.format(day.toDate('UTC'));
+  function short(day: DateValue) {
+    const date = day.toString() as Day;
+    return `${WEEKDAYS[weekdayOf(date)].slice(0, 3)}, ${dateWords(date, now)}`;
+  }
   const quick = $derived([
     { label: 'Today', day: today },
     { label: 'Tomorrow', day: today.add({ days: 1 }) },
@@ -174,7 +181,7 @@
               year = null;
             }}
           >
-            {month.toDate('UTC').toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' })}
+            {MONTHS[month.month - 1].slice(0, 3)}
           </button>
         {/each}
       </div>
