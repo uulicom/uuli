@@ -838,6 +838,9 @@ export async function handleMcp(request: Request): Promise<Response> {
   if (!token || !sameToken(auth.replace(/^Bearer\s+/i, ''), token)) {
     return new Response('unauthorized', { status: 401 });
   }
+  const access = await mem.getSetting<import('@uuli/contract').AccessChoice>('access');
+  if (!access?.agent && access?.aiReadsText === false)
+    return new Response('Private mode', { status: 403 });
   const server = buildServer(mem);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,

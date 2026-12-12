@@ -7,7 +7,28 @@ import type { Words } from '#lib/platform.ts';
 import { nextDeep } from '#lib/switches.ts';
 import { pickedAgent, preselectAgent } from './agent-pick.ts';
 
-/** What Uuli reads unless the user changes it: everything but messages and the calendar. */
+export const PRIVACY_MODES = [
+  {
+    id: 'private',
+    title: 'Private',
+    detail: 'Keep your memory and reveal on this Mac. Skip AI connections.'
+  },
+  {
+    id: 'balanced',
+    title: 'Balanced',
+    detail:
+      'Keep your reveal local. Ask your AI using your current question, selected text and local counts.'
+  },
+  {
+    id: 'connected',
+    title: 'Fully connected',
+    detail:
+      'Let your AI use saved passages and names, open files on request and sort new messages. Review each choice before scanning.'
+  }
+] as const;
+export type PrivacyMode = (typeof PRIVACY_MODES)[number]['id'];
+
+/** Start with metadata. The user can opt into each deeper read. */
 export const ON_BY_DEFAULT: SourceKind[] = [
   'apps',
   'system',
@@ -33,15 +54,18 @@ export function quickChoice({
   can,
   answer,
   fullDisk,
-  agentKey
+  agentKey,
+  mode
 }: {
   data: Pick<SourcesAnswer, 'sources' | 'folders' | 'agents' | 'saved'>;
   can: (id: FeatureId) => boolean;
   answer: ReadsAnswer;
   fullDisk: boolean;
   agentKey?: string;
+  mode?: PrivacyMode;
 }): AccessChoice {
   const saved = data.saved;
+  const full = mode === 'connected';
   // A switch saved before any choice of what to read (Full Disk Access, an AI pick) leaves a saved
   // choice with no sources or folders: the defaults still stand for those.
   const sources: Partial<Record<SourceKind, boolean>> = {};
@@ -54,22 +78,24 @@ export function quickChoice({
     messages: said('messages'),
     calendar: said('calendar'),
     fullDisk,
-    ...(can('browser') ? {} : { searches: false }),
-    aiPrompts: can('agents') && (saved ? !!saved.deep?.aiPrompts : true),
-    mail: can('mail') && (saved ? !!saved.deep?.mail : true)
+    documents: saved?.deep?.documents ?? false,
+    searches: can('browser') && !!saved?.deep?.searches,
+    aiPrompts: can('agents') && !!saved?.deep?.aiPrompts,
+    mail: can('mail') && !!saved?.deep?.mail
   });
   const key = agentKey ?? preselectAgent({ saved, resume: null, agents: data.agents });
-  const agent = pickedAgent(key, saved?.agent);
+  const agent = mode === 'private' ? undefined : pickedAgent(key, saved?.agent);
   return {
     sources: { ...sources, messages: deep.messages, calendar: deep.calendar, mail: deep.mail },
     folders: saved?.folders ?? data.folders.map((f) => f.path),
     agent,
     deep,
     agentTools: !!agent && !!saved?.agentTools,
-    // On for a new setup; an older one keeps its answer, or is asked once in a chat.
-    liveReads: saved ? saved.liveReads : true,
-    // The same for "Let Uuli change files when you ask" (2026-12-07).
-    liveWrites: saved ? saved.liveWrites : true,
+    aiReadsText: mode ? full && !!agent : saved?.aiReadsText,
+    aiSaves: mode ? false : saved?.aiSaves,
+    liveReads: mode ? full && !!agent : saved?.liveReads,
+    liveWrites: mode ? false : saved?.liveWrites,
+    liveCalendar: mode ? false : saved?.liveCalendar,
     // "Let Uuli install tools when you say yes" starts off; an older setup keeps only a yes it gave
     // (docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md).
     liveInstalls: saved?.liveInstalls === true
@@ -92,9 +118,7 @@ const READ_WORDS: [SourceKind, string][] = [
 ];
 
 /**
- * The one sentence over "Read my Mac": what it reads, and what leaves. With an AI picked, a short
- * summary goes to it (hard rule 1), so the sentence never says that nothing leaves; with messages
- * or mail picked, so do new lines for the list, until the user turns that off.
+ * What this scan reads and whether the reveal uses the selected AI.
  */
 export function readsLine(
   choice: AccessChoice,
@@ -108,20 +132,16 @@ export function readsLine(
     );
   const what = words.length ? `your ${listed(words)}` : 'what you picked';
   const reads = `Uuli will read ${what} on this ${w.computer}.`;
-  if (!choice.agent) return `${reads} Nothing leaves it.`;
+  if (!choice.agent) return reads + ' Your reveal stays on this Mac.';
   const ai = agents.find((a) => a.cli === choice.agent?.cli)?.label ?? 'your AI';
-  const summary = `${reads} It is kept here. To write about you, ${ai} gets a summary and passages from it, other people's messages included`;
-  // Noting the day starts with messages or mail, and with it the AI reading new lines for the
-  // list, on by default (docs/decisions/2026-12-08_one-path-into-your-list.md).
-  if (!choice.sources.messages && !choice.sources.mail)
-    return `${summary}. Settings lists everything that leaves.`;
-  const incoming =
-    choice.sources.messages && choice.sources.mail
-      ? 'messages and mail'
-      : choice.sources.mail
-        ? 'mail'
-        : 'messages';
-  return `${summary}, and new lines from your ${incoming} as they arrive, to keep your list. You can turn that off in Settings, which lists everything that leaves.`;
+  return (
+    reads +
+    (choice.aiReadsText === false
+      ? ' Your reveal stays here. In chat, ' + ai + ' gets your current question and counts.'
+      : ' For the reveal, ' +
+        ai +
+        ' can receive a summary and original passages. Review sharing before the scan.')
+  );
 }
 
 /** The question's words for what this computer can read: "messages and calendar". */
@@ -142,7 +162,7 @@ export interface ConnectedPicks {
   names: boolean;
   /** "Let my AI read the full text" (`aiReadsText`). */
   text: boolean;
-  /** "Let Uuli open files when you ask" and "change files" (`liveReads`, `liveWrites`). */
+  /** Read only. File changes are a separate permission. */
   files: boolean;
   /** "Let my AI sort what Uuli flags". */
   sort: boolean;
@@ -153,7 +173,7 @@ export function connectedPicks(choice: AccessChoice, sort = true, names = true):
   return {
     names,
     text: choice.aiReadsText !== false,
-    files: choice.liveReads !== false && choice.liveWrites !== false,
+    files: choice.liveReads === true,
     sort
   };
 }
@@ -175,8 +195,11 @@ export function withConnected(
   return {
     ...choice,
     aiReadsText: picks.text,
-    liveReads: picks.files,
-    liveWrites: picks.files,
+    liveReads: picks.text && picks.files,
+    liveWrites: picks.text && picks.files && choice.liveWrites === true,
+    liveCalendar: false,
+    aiSaves: false,
+    agentTools: picks.text && choice.agentTools === true,
     connectedChosen: now.toISOString()
   };
 }

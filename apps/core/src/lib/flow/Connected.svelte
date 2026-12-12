@@ -45,7 +45,11 @@
   // Sorting reads new lines only when messages or mail are read.
   const sorts = $derived(!!choice.sources.messages || !!choice.sources.mail);
   // The screen starts from the choice it was opened with; the picks are the user's from there.
-  let picks = $state<ConnectedPicks>(untrack(() => connectedPicks(choice, true, shareNames)));
+  let picks = $state<ConnectedPicks>(
+    untrack(() =>
+      connectedPicks(choice, choice.aiReadsText === true, choice.aiReadsText === true && shareNames)
+    )
+  );
 
   const rows = $derived.by(() => {
     const all: Row[] = [
@@ -63,9 +67,9 @@
       },
       {
         key: 'files',
-        title: 'Chats open and change files when you ask',
-        on: 'A chat can read your files, and change them in Documents, Desktop and Downloads, with Undo.',
-        off: 'A chat can\'t look in a file or make one. "Sum up the lease" or "tidy my Downloads" won\'t work.'
+        title: 'Open files when you ask',
+        on: 'Your AI can read files on this Mac during a chat. Changes need separate permission.',
+        off: 'Chats cannot open files on your Mac.'
       }
     ];
     if (sorts)
@@ -75,7 +79,7 @@
         on: `As messages arrive, ${ai} reads the new lines to keep your list current.`,
         off: 'Your list fills only from what you add. Asks and promises in your messages go unnoticed.'
       });
-    return all;
+    return picks.text ? all : all.slice(0, 1);
   });
 
   const left = $derived(
@@ -86,15 +90,15 @@
   );
 
   function done(p: ConnectedPicks) {
-    ondone(withConnected(choice, p, new Date()), sorts ? p.sort : null, p.names);
+    ondone(withConnected(choice, p, new Date()), sorts && p.text && p.sort, p.text && p.names);
   }
 </script>
 
 <div class="mx-auto flex w-full max-w-[36rem] flex-col items-center gap-5 pb-10 text-center">
   <h1 class="text-level-2 font-bold tracking-tight">Choose what your AI can use</h1>
   <p class="text-content-secondary text-body">
-    Review what {ai} can see and do. These choices start on. You can change them in Settings. Learning
-    from chats and studying your writing have separate controls.
+    Review what {ai} can see and do. You can change them in Settings. Learning from chats and studying
+    your writing have separate controls.
   </p>
   <p class="text-small text-content-secondary" aria-live="polite">{left.words}</p>
 
