@@ -85,7 +85,7 @@ const NAMED = {
   // From the app on the Mac; on Windows only the site icon a browser saved (apps/core agent-icon.ts).
   'agent-icon': { label: "Your AI's icon, from this computer", on: MAC_AND_WINDOWS },
   defender: { label: 'Defender', on: MAC },
-  'system-voice': { label: 'Spoken replies in the system voice', on: MAC_AND_WINDOWS },
+  'system-voice': { label: 'Spoken replies in the system voice', on: ['win32'] },
   // Kyutai's Pocket TTS program, bundled for each system it is built for (2026-12-04).
   'uuli-voice': { label: "Uuli's own voice, made on this computer", on: EVERYWHERE },
   secrets: { label: 'Keeping your key in the system keychain', on: MAC_AND_WINDOWS },

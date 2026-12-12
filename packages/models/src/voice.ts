@@ -5,10 +5,9 @@
 //   model/english.yaml            the model's config, naming the two files beside it
 //   model/model.safetensors       the English model with voice copying (CC BY 4.0, Kyutai)
 //   model/tokenizer.json
-//   voices/uuli.safetensors       Uuli's voice: a lent test voice for now, never in a build by default
+//   voices/uuli.safetensors       Uuli's approved voice
 //
-// Without all of them there is no Uuli voice, never an error: the voice falls back to the
-// computer's own.
+// Without all of them there is no Uuli voice, never an error: the text remains available.
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { assetsDir } from './index.ts';

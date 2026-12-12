@@ -63,8 +63,7 @@ jobs:
           echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix flex)/bin" >> "$GITHUB_PATH"
           npm ci
-      # By name, each file checked against the SHA-256 in packages/models/shipping.json. The test
-      # voice is never downloaded.
+      # By name, each file checked against the SHA-256 in packages/models/shipping.json.
       - name: Fetch the models a release ships
         env:
           GH_TOKEN: ${{ secrets.MODELS_READ_TOKEN }}

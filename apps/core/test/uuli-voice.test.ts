@@ -58,11 +58,21 @@ test("Uuli's own voice hears the name respelled and the breaks; ElevenLabs gets 
     sayable('Hi, Uuli here.', { provider: 'uuli', nameAs: 'Oo-lee' }),
     'Hi, Oo-lee here.'
   );
-  assert.equal(sayable('Hi, Uuli here', { provider: 'mac' }), 'Hi, Oolee here');
+  assert.equal(sayable('Hi, Uuli here', { provider: 'uuli' }), 'Hi, Oolee here.');
   assert.equal(sayable('Hi, Uuli here', { provider: 'elevenlabs' }), 'Hi, Uuli here');
 });
 
 test("the greeting's cache key names Uuli's own voice apart from the others", () => {
   assert.match(voiceKey({ provider: 'uuli' }), /^uuli-/);
-  assert.equal(voiceKey({ provider: 'mac', macVoice: 'Ava' }), 'mac-Ava');
+  assert.match(voiceKey({ provider: 'elevenlabs' }), /^eleven-v2-/);
+});
+
+test('fresh profiles and retired system voice settings select local speech', async () => {
+  const { useThrowawayHome } = await import('./home.ts');
+  useThrowawayHome('voice-default');
+  const { memory } = await import('@uuli/memory');
+  const { voiceChoice } = await import('../src/lib/server/voice.ts');
+  assert.equal((await voiceChoice()).provider, 'uuli');
+  await (await memory()).setSetting('voice', { provider: 'mac', nameAs: 'Ooh-lee' });
+  assert.deepEqual(await voiceChoice(), { provider: 'uuli', nameAs: 'Ooh-lee' });
 });

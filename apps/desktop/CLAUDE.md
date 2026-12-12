@@ -257,7 +257,7 @@ window on `http://127.0.0.1:*` (dev on 4600 and the app on its port).
   checks any Uuli.app, the Node run included. Tests in `test/sign.test.ts`.
 - `scripts/check-bundle.ts`. What a release must not carry, checked before anything is signed:
   `--server <stage>` or `--app <Uuli.app> [--version x.y.z]`. It fails on a voice, audio or
-  `.safetensors` file that `packages/models/shipping.json` does not list by hash (the test voice),
+  `.safetensors` file that `packages/models/shipping.json` does not list by hash,
   models not fetched by `fetch-shipping`, a `.env` file, a key or certificate, a database's data, a
   `.git` folder, a link out of the bundle, or a missing piece
   (`docs/decisions/2026-12-12_a-release-fetches-only-the-models-it-names.md`). Tests in

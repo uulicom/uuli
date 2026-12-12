@@ -297,16 +297,11 @@ function stageCore(): void {
   );
 }
 
-/**
- * The voice folder a person's lent voice sits in, relative to the models' assets. It is a real
- * person's voice, lent for testing only, so the app leaves it out unless the build says
- * `UULI_TEST_VOICE=1`, and a build with it says so. Without it Uuli speaks with the Mac's voice.
- */
-export const TEST_VOICE_DIR = join('pocket-tts', 'voices');
+const voiceDir = join('pocket-tts', 'voices');
+const voiceFile = join(voiceDir, 'uuli.safetensors');
 
-/** Whether a path under the models' assets is staged. */
-export function stagesModelFile(relativePath: string, testVoice: boolean): boolean {
-  return testVoice || !(relativePath + sep).startsWith(TEST_VOICE_DIR + sep);
+export function stagesModelFile(relativePath: string): boolean {
+  return !relativePath.startsWith(voiceDir + sep) || relativePath === voiceFile;
 }
 
 /** The bundled models, at <resources>/server/packages/models/assets. */
@@ -316,14 +311,11 @@ function stageModels(): void {
     console.log('No packages/models/assets yet; the app ships without bundled models.');
     return;
   }
-  const testVoice = process.env.UULI_TEST_VOICE === '1';
-  if (testVoice)
-    console.log('UULI_TEST_VOICE=1: this build carries the lent test voice. Never give it out.');
   // Worktrees can share these weights through links. The bundler needs the files themselves.
   cpSync(from, join(STAGE, 'packages', 'models', 'assets'), {
     recursive: true,
     dereference: true,
-    filter: (src) => stagesModelFile(relative(from, src), testVoice)
+    filter: (src) => stagesModelFile(relative(from, src))
   });
 }
 

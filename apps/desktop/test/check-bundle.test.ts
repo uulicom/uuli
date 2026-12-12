@@ -19,6 +19,7 @@ const manifest: ShippingManifest = {
   ],
   never: ['voice-testing-only.tar'],
   speechFiles: {
+    'pocket-tts/voices/uuli.safetensors': createHash('sha256').update('x').digest('hex'),
     'pocket-tts/model/model.safetensors': createHash('sha256').update(MODEL_TEXT).digest('hex')
   }
 };
@@ -56,14 +57,18 @@ test('a clean bundle passes', async () => {
   assert.deepEqual(await check(), []);
 });
 
-test('the test voice fails it, in its own folder or under any name', async () => {
+test('an unapproved voice fails at the approved path and under any other name', async () => {
   put(`${MODELS}/pocket-tts/voices/uuli.safetensors`, 'a voice');
   put('node_modules/somewhere/renamed.safetensors', 'a voice');
   put(`${MODELS}/pocket-tts/voices/notes.txt`, 'beside a voice');
   put('apps/core/build/greeting.wav', 'a clip');
   const problems = await check();
   assert.equal(problems.length, 4);
-  for (const line of problems) assert.match(line, /^a voice or audio file that shipping\.json/);
+  for (const line of problems)
+    assert.match(
+      line,
+      /^(a voice or audio file that shipping\.json|not the file shipping\.json lists: .*voices\/uuli\.safetensors)/
+    );
 });
 
 test('a voice put in place of the listed speech model fails it', async () => {

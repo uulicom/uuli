@@ -194,10 +194,42 @@ test('the tracked shipping.json pins every file and never names the test voice',
   const manifest = readManifest();
   const names = shippingNames(manifest);
   assert.ok(manifest.never.includes('voice-testing-only.tar'));
-  assert.ok(!names.some((name) => /voice/i.test(name)));
+  assert.deepEqual(
+    names.filter((name) => /voice/i.test(name)),
+    ['uuli-voice-7ebb3578.tar']
+  );
   for (const asset of manifest.assets) assert.ok(asset.bytes > 0);
   for (const [path, hash] of Object.entries(manifest.speechFiles)) {
-    assert.ok(!path.split('/').includes('voices'));
+    if (path.split('/').includes('voices'))
+      assert.equal(path, 'pocket-tts/voices/uuli.safetensors');
     assert.match(hash, /^[0-9a-f]{64}$/);
   }
+});
+
+test('only the pinned voice in its own archive is accepted', async () => {
+  const path = 'pocket-tts/voices/uuli.safetensors';
+  const name = 'uuli-voice-12345678.tar';
+  const input = join(work, 'approved');
+  mkdirSync(dirname(join(input, path)), { recursive: true });
+  writeFileSync(join(input, path), 'approved');
+  const file = join(release, name);
+  execFileSync('tar', ['-cf', file, '-C', input, path], {
+    env: { ...process.env, COPYFILE_DISABLE: '1' }
+  });
+  const m = fakeRelease();
+  m.assets.push({
+    name,
+    holds: 'voice',
+    bytes: statSync(file).size,
+    sha256: createHash('sha256').update(readFileSync(file)).digest('hex')
+  });
+  m.speechFiles[path] = '0'.repeat(64);
+  await assert.rejects(
+    fetchShipping({ manifest: m, download: downloader(), assets }),
+    /Unexpected Pocket TTS voice/
+  );
+  assert.equal(existsSync(assets), false);
+  m.speechFiles[path] = createHash('sha256').update('approved').digest('hex');
+  await fetchShipping({ manifest: m, download: downloader(), assets });
+  assert.equal(readFileSync(join(assets, path), 'utf8'), 'approved');
 });

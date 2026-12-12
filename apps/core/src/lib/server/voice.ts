@@ -1,22 +1,10 @@
-// Uuli's voice: Uuli's own by default, made on this computer by the bundled Pocket TTS program
-// (docs/decisions/2026-12-04_uuli-speaks-with-its-own-voice.md); the system's own; or ElevenLabs
-// on the user's own key from their Keychain. The app never ships or uses New Altitude's key. If
-// Uuli's own voice fails, the system voice speaks. Where the platform has neither (Linux), the
-// voice is off and says why.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+// Uuli uses the bundled Pocket TTS voice unless the user selects ElevenLabs.
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { memory } from '@uuli/memory';
 import { uuliVoiceFiles } from '@uuli/models';
-import {
-  available,
-  isUnavailable,
-  speakToFile,
-  speakWithModel,
-  systemVoices,
-  type SystemVoice,
-  type Unavailable
-} from '@uuli/platform';
+import { available, isUnavailable, speakWithModel, type Unavailable } from '@uuli/platform';
 import { elevenSpeech, elevenVoiceList, type ElevenVoice } from './ai/eleven.ts';
 import { markedPrivate } from './chat-privacy.ts';
 import { openGate } from './gate/index.ts';
@@ -31,19 +19,11 @@ export const DEFAULT_ELEVEN_VOICE = '56bWURjYFHyYyVf490Dp';
 
 export interface VoiceChoice {
   /** `uuli`: Uuli's own voice, made on this computer. */
-  provider: 'uuli' | 'mac' | 'elevenlabs';
-  /** The Mac voice's name as `say -v` knows it: "Ava (Premium)". */
-  macVoice?: string;
+  provider: 'uuli' | 'elevenlabs';
   elevenVoiceId?: string;
   elevenVoiceName?: string;
-  /** How the Mac's voice and Uuli's own say "Uuli", as a spelling they read right ("Oolee" by default). */
+  /** How Uuli says "Uuli", as a spelling they read right ("Oolee" by default). */
   nameAs?: string;
-}
-
-/** The Mac's voices in the user's language family, best first; none off the Mac. */
-export async function macVoices(): Promise<SystemVoice[]> {
-  const voices = await systemVoices();
-  return isUnavailable(voices) ? [] : voices;
 }
 
 /** The user's ElevenLabs key, or null when there is none or no keychain to keep it in. */
@@ -61,19 +41,11 @@ export function hasUuliVoice(): boolean {
   return available('uuli-voice') && uuliVoiceFiles() !== null;
 }
 
-/**
- * What Uuli speaks with: the saved choice; with none, Uuli's own voice where it is bundled, else
- * ElevenLabs if the user's own key is in their Keychain, else the computer's voice.
- */
+// A legacy Mac voice setting or a missing key returns to local speech.
 export async function voiceChoice(): Promise<VoiceChoice> {
   const saved = await (await memory()).getSetting<VoiceChoice>('voice');
-  if (saved?.provider === 'uuli' && hasUuliVoice()) return saved;
   if (saved?.provider === 'elevenlabs' && (await hasElevenKey())) return saved;
-  if (saved?.provider === 'mac') return saved;
-  if (!saved && hasUuliVoice()) return { provider: 'uuli' };
-  if (!saved && (await hasElevenKey())) return { provider: 'elevenlabs' };
-  const best = (await macVoices())[0];
-  return { provider: 'mac', macVoice: saved?.macVoice ?? best?.name ?? 'Samantha' };
+  return { provider: 'uuli', ...(saved?.nameAs ? { nameAs: saved.nameAs } : {}) };
 }
 
 export async function saveVoice(choice: VoiceChoice) {
@@ -92,21 +64,14 @@ export async function elevenVoices(): Promise<ElevenVoice[] | null> {
   return key ? elevenVoiceList(key) : null;
 }
 
-/**
- * How names are said, for the Mac's voices, which spell "Uuli" out. A respelling, since Premium
- * voices ignore phoneme codes; only the words sent to the voice change, never the captions.
- */
 export const DEFAULT_NAME_AS = 'Oolee';
 
-/**
- * The text as the chosen voice should read it: the name respelled for the Mac's voice and Uuli's
- * own, and for Uuli's own, breaks where a long run has none (`pace`).
- */
+/** Respell Uuli and add natural pauses for the bundled model. */
 export function sayable(text: string, c: VoiceChoice): string {
   if (c.provider === 'elevenlabs') return text;
   const as = c.nameAs?.trim() || DEFAULT_NAME_AS;
   const named = text.replace(/\bUuli\b/gi, as);
-  return c.provider === 'uuli' ? pace(named) : named;
+  return pace(named);
 }
 
 /** The most chats whose titles are read for what Uuli may not say aloud. */
@@ -192,44 +157,29 @@ export async function speak(
   opts: { checked?: boolean } = {}
 ): Promise<{ audio: Buffer; type: string } | null | Unavailable> {
   const c = choice ?? (await voiceChoice());
+  if (c.provider !== 'elevenlabs' && !hasUuliVoice())
+    return { unavailable: true, reason: 'This copy is missing the local voice.' };
   const cut = text.slice(0, 1200);
   const words = (opts.checked ? cut : await speakable(cut)).trim();
   if (!words) return null;
-  if (c.provider === 'uuli') {
-    const audio = await speakOwn(words, c);
-    if (audio) return { audio, type: 'audio/wav' };
-    // Not bundled here, or the program failed: this computer speaks instead.
+  if (c.provider === 'elevenlabs') {
+    const key = await elevenKey();
+    if (key) {
+      const sealed = await (await openGate('speech')).sealValue(words);
+      const audio = sealed.text.trim()
+        ? await elevenSpeech(key, c.elevenVoiceId ?? DEFAULT_ELEVEN_VOICE, sealed)
+        : null;
+      if (audio) return { audio, type: 'audio/mpeg' };
+    }
   }
-  const key = c.provider === 'elevenlabs' ? await elevenKey() : null;
-  if (key) {
-    // Only what the speech gate keeps goes to ElevenLabs. When it holds every line, the system
-    // voice speaks instead, since those words never leave.
-    const sealed = await (await openGate('speech')).sealValue(words);
-    const audio = sealed.text.trim()
-      ? await elevenSpeech(key, c.elevenVoiceId ?? DEFAULT_ELEVEN_VOICE, sealed)
-      : null;
-    if (audio) return { audio, type: 'audio/mpeg' };
-    // ElevenLabs failed: the system voice speaks, so Uuli is never silent.
-  }
-  const dir = mkdtempSync(join(tmpdir(), 'uuli-say-'));
-  try {
-    const input = join(dir, 'words.txt');
-    const output = join(dir, 'voice.wav');
-    writeFileSync(input, sayable(words, { ...c, provider: 'mac' }));
-    const voice = c.macVoice ?? (await macVoices())[0]?.name ?? 'Samantha';
-    const made = await speakToFile({ voice, textFile: input, wavFile: output });
-    if (isUnavailable(made)) return made;
-    if (!made) return null;
-    return { audio: withLeadIn(readFileSync(output)), type: 'audio/wav' };
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  const audio = await speakOwn(words, { provider: 'uuli', nameAs: c.nameAs });
+  return audio ? { audio, type: 'audio/wav' } : null;
 }
 
-/** A key for caching speech made once (the greeting): changes when the voice does. */
+/** Skip old greetings cached with the former system fallback. */
 export function voiceKey(c: VoiceChoice): string {
-  if (c.provider === 'uuli') return `uuli-${uuliVoiceFiles()?.version ?? 'none'}`;
+  const version = uuliVoiceFiles()?.version ?? 'none';
   return c.provider === 'elevenlabs'
-    ? `eleven-${c.elevenVoiceId ?? DEFAULT_ELEVEN_VOICE}`
-    : `mac-${c.macVoice ?? 'default'}`;
+    ? 'eleven-v2-' + (c.elevenVoiceId ?? DEFAULT_ELEVEN_VOICE) + '-' + version
+    : 'uuli-v2-' + version;
 }

@@ -6,7 +6,7 @@
 //   npm run fetch -w @uuli/models -- --force            again, even when that release is there
 //   npm run fetch-shipping -w @uuli/models              only what a release ships (--shipping)
 // A release build fetches with --shipping: the files shipping.json names, each checked against the
-// SHA-256 pinned there, into an empty assets folder. It never downloads the test voice
+// SHA-256 pinned there, into an empty assets folder. It checks the approved voice
 // (scripts/shipping.ts).
 // It needs the GitHub CLI signed in with access to the repo (`gh auth login`). The app never runs
 // this: it bundles what is in assets, and nothing is downloaded at run time.
@@ -95,7 +95,14 @@ if (args.includes('--shipping')) {
 
 const tag = asked || gh(['release', 'view', '--repo', REPO, '--json', 'tagName', '-q', '.tagName']);
 const stamp = join(assets, 'RELEASE.json');
-if (!force && existsSync(stamp) && JSON.parse(readFileSync(stamp, 'utf8')).tag === tag) {
+const manifest = readManifest();
+const voice = tag === manifest.tag && manifest.assets.find((a) => a.name.startsWith('uuli-voice-'));
+if (
+  !force &&
+  (!voice || existsSync(join(assets, 'pocket-tts', 'voices', 'uuli.safetensors'))) &&
+  existsSync(stamp) &&
+  JSON.parse(readFileSync(stamp, 'utf8')).tag === tag
+) {
   console.log(`The models of ${tag} are already in ${assets}. Add --force to fetch them again.`);
   process.exit(0);
 }
@@ -112,6 +119,12 @@ const sums = readFileSync(join(into, 'SHA256SUMS'), 'utf8')
   .filter((parts) => parts.length === 2);
 if (sums.length === 0) stop([`${tag} has no SHA256SUMS to check its files against.`]);
 
+// This asset was added after the original release checksums were written.
+if (voice) {
+  const listed = sums.find(([, name]) => name === voice.name);
+  if (listed && listed[0] !== voice.sha256) stop(['Unapproved voice archive checksum.']);
+  if (!listed) sums.push([voice.sha256, voice.name]);
+}
 console.log('Checking each file...');
 for (const [want, name] of sums) {
   const got = await sha256(join(into, name));

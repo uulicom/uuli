@@ -13,8 +13,7 @@
 //   1. Open https://huggingface.co/kyutai/pocket-tts signed in, and accept the terms.
 //   2. Sign this computer in: `uvx hf auth login` (a read token), or set HF_TOKEN.
 //
-// Uuli's voice itself (voices/uuli.safetensors) is not fetched by this script: it is a lent test
-// voice for now, and the app leaves it out of every build unless UULI_TEST_VOICE=1.
+// The release fetch supplies the approved voice separately.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {

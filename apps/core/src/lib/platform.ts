@@ -121,6 +121,9 @@ export function reasonOff(table: Capabilities | null, id: FeatureId): string | u
 export function asMac(table: Capabilities): Capabilities {
   const features = { ...table.features };
   for (const id of Object.keys(features) as FeatureId[])
-    features[id] = { available: true, label: features[id].label };
+    features[id] =
+      id === 'system-voice'
+        ? { available: false, reason: 'Not available on macOS yet', label: features[id].label }
+        : { available: true, label: features[id].label };
   return { os: 'darwin', machine: 'Mac', features };
 }

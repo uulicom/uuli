@@ -20,7 +20,7 @@ After that, Uuli is a dashboard:
 
 - **Local first.** Memory is Postgres with pgvector, running inside the app. Embeddings and speech to text run on your Mac.
 - **Guardrails first.** Passwords, keys and one-time codes are dropped before anything is kept, and checked again on the way out. Leave out a folder, an app, a person or a source, and nothing from it is kept. A rule such as "never tell my team about the surgery" is a topic your AI leaves out of what it writes for the people the rule names.
-- **Its voice, on your Mac.** Uuli speaks with your Mac's own voice, and with a voice of its own made on your Mac by a small open model once that voice is recorded. Bring your own ElevenLabs key for another; then only the words spoken go to ElevenLabs.
+- **Its voice, on your Mac.** Uuli uses its bundled Pocket TTS voice by default. You can select ElevenLabs with your own key. Only then do the words spoken go to ElevenLabs.
 - **Open source.** Apache-2.0.
 
 **What leaves your Mac, said plainly.** Uuli is on the intrusive end: it reads a lot, so you can ask about your own life. What it reads stays on your Mac. What reaches your AI is only what a question you asked needs, including passages of your documents and other people's messages, and Settings lists every time something leaves. Each switch, what it sends, to whom, and its default are in [PRIVACY.md](PRIVACY.md). To report a security problem, see [SECURITY.md](SECURITY.md).

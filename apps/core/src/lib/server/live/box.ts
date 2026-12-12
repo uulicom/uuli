@@ -178,7 +178,6 @@ const NEVER_RUN = [
   '/usr/bin/automator',
   '/usr/bin/shortcuts',
   '/usr/bin/afplay',
-  '/usr/bin/say',
   '/usr/bin/launchctl',
   '/bin/launchctl',
   '/usr/bin/lsappinfo',
