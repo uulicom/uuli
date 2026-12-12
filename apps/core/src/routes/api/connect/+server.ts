@@ -1,9 +1,12 @@
+import { join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { readHome, NO_HOME } from '#lib/server/homes.ts';
 import { error, json } from '@sveltejs/kit';
 import type { AgentChoice } from '@uuli/contract';
 import { isSandboxed, os, pathList, spawnTool, type Os } from '@uuli/platform';
-import { mcpToken, TOKEN_ACCOUNT, TOKEN_SERVICE } from '#lib/server/mcp.ts';
+import { connectedToken, mcpToken, TOKEN_ACCOUNT, TOKEN_SERVICE } from '#lib/server/mcp.ts';
 import { agentEnv, ForeignProfileError, ownProfileDir } from '#lib/server/agent-env.ts';
-import { uuliKeyInFile } from '#lib/server/agent-tools.ts';
+import { claudeServers, uuliKeyInFile } from '#lib/server/agent-tools.ts';
 
 type ConnectRunner = (
   cmd: string,
@@ -14,15 +17,9 @@ type ConnectRunner = (
 
 let standIn: ConnectRunner | null = null;
 
-/** For tests: every `claude mcp` and `codex mcp` command goes to `runner`. `null` takes it away. */
+/** For tests: every setup command and probe goes to `runner`. `null` takes it away. */
 export function _useConnectRunner(runner: ConnectRunner | null): void {
   standIn = runner;
-}
-
-/** A 400 before any AI app starts, for a config folder that is not this login's own. */
-function refuseForeign(agent: AgentChoice): void {
-  if (agent.profileDir && !ownProfileDir(agent.profileDir))
-    error(400, new ForeignProfileError().message);
 }
 
 /** In a sandbox with no stand-in this throws, so no test or hand check changes a real AI app's setup. */
@@ -30,15 +27,20 @@ function run(cmd: string, args: string[], env: NodeJS.ProcessEnv, input?: string
   if (standIn) return standIn(cmd, args, env, input);
   if (isSandboxed()) throw new Error('No AI app setup in a sandbox: call _useConnectRunner first');
   return new Promise<{ ok: boolean; out: string }>((resolve) => {
-    const child = spawnTool(cmd, args, { env, timeout: 20_000 });
+    const child = spawnTool(cmd, args, { env, timeout: 20_000, killSignal: 'SIGKILL' });
     let out = '';
     let err = '';
-    child.stdout?.on('data', (d) => (out += d));
-    child.stderr?.on('data', (d) => (err += d));
+    child.stdout?.on('data', (d) => {
+      if (out.length < 1024 * 1024) out += d;
+    });
+    child.stderr?.on('data', (d) => {
+      if (err.length < 16384) err += d;
+    });
     // A missing CLI fires `error` and may never close; the first answer wins.
-    child.on('error', () => resolve({ ok: false, out: `${out}${err}`.trim() }));
-    child.on('close', (code) => resolve({ ok: code === 0, out: `${out}${err}`.trim() }));
-    if (input !== undefined) child.stdin?.end(input);
+    child.on('error', () => resolve({ ok: false, out: out.trim() || err.trim() }));
+    child.on('close', (code) => resolve({ ok: code === 0, out: out.trim() || err.trim() }));
+    child.stdin?.on('error', () => {});
+    child.stdin?.end(input);
   });
 }
 
@@ -81,59 +83,187 @@ export function _claudeAddArgs(
   };
 }
 
-/**
- * Whether Uuli is already in this agent's MCP list, and whether a Claude login's settings file
- * still holds Uuli's key from before it moved to the Keychain (Connect again takes it out).
- */
-export async function GET({ url }) {
-  const agent: AgentChoice = {
-    cli: url.searchParams.get('cli') === 'codex' ? 'codex' : 'claude',
-    profileDir: url.searchParams.get('profile') || undefined
-  };
-  refuseForeign(agent);
-  const env = agentEnv(agent, await pathList());
-  const r = await run(agent.cli, ['mcp', 'list'], env);
-  return json({ connected: /\buuli\b/.test(r.out), keyInFile: uuliKeyInFile(agent) });
+type Client = AgentChoice | { cli: 'grok'; profileDir: string };
+
+function client(cli: unknown, dir: unknown): Client {
+  if (
+    (cli !== 'claude' && cli !== 'codex' && !(cli === 'grok' && os === 'darwin')) ||
+    (dir !== undefined && typeof dir !== 'string')
+  )
+    error(400, 'Unknown AI profile.');
+  const home = readHome() ?? NO_HOME;
+  const standard = join(home, '.' + cli);
+  const profileDir = dir || standard;
+  if ((cli === 'grok' && profileDir !== standard) || !ownProfileDir(profileDir))
+    error(400, new ForeignProfileError().message);
+  return { cli, profileDir };
 }
 
-/**
- * The Connect button: adds Uuli's MCP server to the user's AI, at user scope. Claude gets what
- * `_claudeAddArgs` gives for this system; Codex reads it from an environment variable.
- * The click is the user's approval for this one change.
- */
-export async function POST({ request, url }) {
-  const asked = (await request.json()) as Record<string, unknown> | null;
-  const cli = asked?.cli;
-  const dir = asked?.profileDir;
-  if ((cli !== 'claude' && cli !== 'codex') || (dir !== undefined && typeof dir !== 'string'))
-    error(400, 'agent: not { cli, profileDir }');
-  const agent: AgentChoice = { cli, profileDir: dir || undefined };
-  refuseForeign(agent);
-  const env = agentEnv(agent, await pathList());
-  const endpoint = `${url.origin}/mcp`;
-  // Made or moved into the system's keychain now, so the helper finds it on Claude's first
-  // connection.
-  const token = await mcpToken();
-  if (agent.cli === 'claude') {
-    await run('claude', ['mcp', 'remove', '--scope', 'user', 'uuli'], env);
-    const add = _claudeAddArgs(os, endpoint, token);
-    const r = await run('claude', add.args, env, add.input);
-    return json({
-      ok: r.ok,
-      message: r.ok ? 'Uuli is connected to Claude Code.' : r.out.slice(0, 400)
-    });
+function parse(out: string) {
+  try {
+    return JSON.parse(out);
+  } catch {
+    return null;
   }
-  env.UULI_MCP_TOKEN = token;
-  await run('codex', ['mcp', 'remove', 'uuli'], env);
-  const r = await run(
-    'codex',
-    ['mcp', 'add', 'uuli', '--url', endpoint, '--bearer-token-env-var', 'UULI_MCP_TOKEN'],
+}
+
+async function signedIn(agent: Client, env: NodeJS.ProcessEnv) {
+  const cli = agent.cli;
+  if (cli === 'grok') return existsSync(join(agent.profileDir, 'auth.json')) || !!env.XAI_API_KEY;
+  const status = await run(
+    cli,
+    cli === 'claude' ? ['auth', 'status', '--json'] : ['login', 'status'],
     env
   );
+  return (
+    status.ok &&
+    (cli === 'claude' ? parse(status.out)?.loggedIn === true : /^Logged in\b/im.test(status.out))
+  );
+}
+
+function bridgeArgs(url: URL) {
+  return ['--disable-sigusr1', join(process.cwd(), 'mcp-bridge.mjs'), url.port || '80'];
+}
+
+async function healthy(agent: Client, env: NodeJS.ProcessEnv, url: URL): Promise<boolean> {
+  const cli = agent.cli;
+  const endpoint = url.origin + '/mcp';
+  if (agent.cli === 'claude') {
+    const server = claudeServers(agent).uuli as
+      { type?: string; url?: string; headersHelper?: string } | undefined;
+    if (
+      server?.type !== 'http' ||
+      server.url !== endpoint ||
+      (os !== 'win32' && server.headersHelper !== HEADERS_HELPER)
+    )
+      return false;
+    const r = await run(cli, ['mcp', 'get', 'uuli'], env);
+    return (
+      r.ok &&
+      /^\s*Scope: User\b/im.test(r.out) &&
+      /^\s*Status:\s*(?:[✔✓]\s*)?Connected\s*$/im.test(r.out) &&
+      r.out.split('\n').some((line) => line.trim() === 'URL: ' + endpoint)
+    );
+  }
+
+  const registration = await run(
+    cli,
+    cli === 'codex' ? ['mcp', 'get', 'uuli', '--json'] : ['mcp', 'list', '--json'],
+    env
+  );
+  if (!registration.ok) return false;
+  const data = parse(registration.out);
+  const server =
+    cli === 'codex'
+      ? data
+      : Array.isArray(data) && data.find((s) => s?.name === 'uuli' && s.scope === 'user');
+  if (server?.name !== 'uuli' || server.enabled !== true) return false;
+  const transport = cli === 'codex' ? server.transport : server;
+  if (os !== 'darwin') {
+    return (
+      transport?.url === endpoint &&
+      transport.bearer_token_env_var === 'UULI_MCP_TOKEN' &&
+      !!env.UULI_MCP_TOKEN &&
+      env.UULI_MCP_TOKEN === (await connectedToken())
+    );
+  }
+  const args = bridgeArgs(url);
+  if (
+    transport?.command !== process.execPath ||
+    Object.keys(transport.env ?? {}).length > 0 ||
+    transport.env_vars?.length ||
+    JSON.stringify(transport.args) !== JSON.stringify(args) ||
+    (cli === 'codex' &&
+      (transport.type !== 'stdio' || server.enabled_tools != null || server.disabled_tools?.length))
+  )
+    return false;
+  // Never execute a command or arguments taken from a settings file.
+  const probe = await run(
+    process.execPath,
+    args,
+    env,
+    JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) + '\n'
+  );
+  const result = parse(probe.out);
+  return (
+    probe.ok &&
+    result?.id === 1 &&
+    Array.isArray(result.result?.tools) &&
+    result.result.tools.some((t: { name?: string }) => t.name === 'who_am_i')
+  );
+}
+
+function signInMessage(agent: Client) {
+  if (agent.profileDir !== join(readHome() ?? NO_HOME, '.' + agent.cli))
+    return 'Sign in to this profile in your AI app, then try again.';
+  const cmd = agent.cli === 'claude' ? 'claude auth login' : agent.cli + ' login';
+  return 'Sign in to this profile in Terminal with “' + cmd + '”, then try again.';
+}
+
+export async function GET({ url }) {
+  const agent = client(url.searchParams.get('cli'), url.searchParams.get('profile') || undefined);
+  const env = agentEnv(agent, await pathList());
+  const ready = await signedIn(agent, env);
   return json({
-    ok: r.ok,
-    message: r.ok
-      ? 'Uuli is connected to Codex. Codex reads the token from UULI_MCP_TOKEN in its environment.'
-      : r.out.slice(0, 400)
+    connected: ready && (await healthy(agent, env, url)),
+    keyInFile: agent.cli === 'claude' && uuliKeyInFile(agent),
+    message: ready ? undefined : signInMessage(agent)
+  });
+}
+
+/** Only the Connect click may change a user-scope registration. */
+export async function POST({ request, url }) {
+  const asked = (await request.json()) as Record<string, unknown> | null;
+  const agent = client(asked?.cli, asked?.profileDir);
+  if (url.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(url.hostname))
+    error(400, 'Connect from Uuli on this computer.');
+  const env = agentEnv(agent, await pathList());
+  if (!(await signedIn(agent, env))) return json({ ok: false, message: signInMessage(agent) });
+  const endpoint = url.origin + '/mcp';
+  const token = await mcpToken();
+  const failed = () =>
+    json({ ok: false, message: 'Could not save the connection. Check the profile and try again.' });
+  if (agent.cli === 'claude') {
+    const previous = claudeServers(agent).uuli;
+    if (previous && !uuliKeyInFile(agent) && (await healthy(agent, env, url)))
+      return json({ ok: true, message: 'Uuli is connected to Claude Code.' });
+    const add = _claudeAddArgs(os, endpoint, token);
+    if (previous && !(await run('claude', ['mcp', 'remove', '--scope', 'user', 'uuli'], env)).ok)
+      return failed();
+    const added = await run('claude', add.args, env, add.input);
+    if (!added.ok) {
+      if (previous)
+        await run(
+          'claude',
+          ['mcp', 'add-json', '--scope', 'user', 'uuli', '-'],
+          env,
+          JSON.stringify(previous)
+        );
+      return failed();
+    }
+  } else {
+    const args =
+      os === 'darwin'
+        ? [
+            'mcp',
+            'add',
+            ...(agent.cli === 'grok' ? ['--scope', 'user'] : []),
+            'uuli',
+            '--',
+            process.execPath,
+            ...bridgeArgs(url)
+          ]
+        : ['mcp', 'add', 'uuli', '--url', endpoint, '--bearer-token-env-var', 'UULI_MCP_TOKEN'];
+    if (!(await run(agent.cli, args, env)).ok) return failed();
+  }
+  const ok = await healthy(agent, env, url);
+  const name = { claude: 'Claude Code', codex: 'Codex', grok: 'Grok Build' }[agent.cli];
+  return json({
+    ok,
+    message: ok
+      ? 'Uuli is connected to ' + name + '.'
+      : os !== 'darwin' && agent.cli === 'codex'
+        ? 'Set UULI_MCP_TOKEN in the environment Codex starts with, then reconnect.'
+        : 'Saved, but ' + name + ' could not reach Uuli. Check Keychain access and try again.'
   });
 }

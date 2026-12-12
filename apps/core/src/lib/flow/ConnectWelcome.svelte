@@ -1,7 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import type { DetectedAgent } from '@uuli/contract';
-  import { api } from '#lib/api.ts';
+  import { api, type WelcomeAgent } from '#lib/api.ts';
   import UuliDraw from '#lib/brand/UuliDraw.svelte';
   import { platform } from '#lib/platform.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
@@ -28,7 +27,7 @@
     oncontinue: (key: string) => void;
   } = $props();
 
-  let profiles = $state<{ agent: DetectedAgent; dir: string; key: string }[]>([]);
+  let profiles = $state<{ agent: WelcomeAgent; dir: string; key: string; setup?: string }[]>([]);
   let connections = $state<Record<string, boolean>>({});
   let primaryKey = $state(NO_AI);
   let busy = $state('');
@@ -71,25 +70,32 @@
   }
   const colors = $derived(new Map(profiles.map((p, i) => [p.key, wireColor(i, profiles.length)])));
   const connectedCount = $derived(profiles.filter((p) => connections[p.key]).length);
-  const chosen = $derived(profiles.find((p) => p.key === primaryKey && connections[p.key]));
+  const grokConnected = $derived(
+    profiles.some((p) => p.agent.cli === 'grok' && connections[p.key])
+  );
+  const chosen = $derived(
+    profiles.find((p) => p.agent.cli !== 'grok' && p.key === primaryKey && connections[p.key])
+  );
   const pause = (duration: number) => new Promise<void>((done) => setTimeout(done, duration));
 
   async function discover() {
     loading = true;
     loadFailed = false;
     try {
+      message = '';
       const found = offeredAgents(await findProfiles());
       const detected = found.flatMap((agent) =>
-        agent.profiles.map(({ dir, connected, primary, transcriptBytes = 0 }, order) => {
+        agent.profiles.map(({ dir, setup, connected, primary, transcriptBytes = 0 }, order) => {
           const key = loginKey(agent.cli, dir);
-          connections[key] = connected;
-          return { agent, dir, key, order, transcriptBytes, primary: connected && primary };
+          connections[key] = connections[key] || connected;
+          return { agent, dir, key, setup, order, transcriptBytes, primary: connected && primary };
         })
       );
       profiles = detected.sort(
         (a, b) => b.transcriptBytes - a.transcriptBytes || a.order - b.order
       );
-      primaryKey = initialKey ?? detected.find((p) => p.primary)?.key ?? NO_AI;
+      if (primaryKey === NO_AI)
+        primaryKey = initialKey ?? detected.find((p) => p.primary)?.key ?? NO_AI;
       page = Math.max(0, Math.floor(profiles.findIndex((p) => p.key === initialKey) / pageSize));
     } catch {
       loadFailed = true;
@@ -125,12 +131,12 @@
     });
   });
 
-  async function connect(agent: DetectedAgent, dir: string) {
+  async function connect(agent: WelcomeAgent, dir: string) {
     if (busy || phase) return;
     const key = loginKey(agent.cli, dir);
     message = '';
     if (connections[key]) {
-      primaryKey = key;
+      if (agent.cli !== 'grok') primaryKey = key;
       return;
     }
     busy = key;
@@ -145,7 +151,7 @@
       }
       zap = key;
       connections[key] = true;
-      primaryKey = key;
+      if (agent.cli !== 'grok') primaryKey = key;
       message = result.message;
       await pause(ms(500));
     } catch {
@@ -166,8 +172,8 @@
     <header class="rise-in text-center" bind:clientWidth={width}>
       <h1 id="connect-title">Connect your AI</h1>
       <p class="text-reading text-content-secondary mx-auto mt-3 max-w-[31rem]">
-        Choose a profile on your {platform.words.computer} to connect it to Uuli. You can connect several
-        and choose one as Uuli’s primary AI.
+        Connect an AI to give it access to Uuli’s context. Choose Claude Code or Codex as Uuli’s
+        primary AI.
       </p>
     </header>
 
@@ -283,10 +289,10 @@
 
     {#if picking}
       <div class="deck" bind:this={deck}>
-        {#each visible as { agent, dir, key }, i (key)}
+        {#each visible as { agent, dir, key, setup }, i (key)}
           {@const node = orbit.nodes[i]}
           {@const linked = connections[key]}
-          {@const selected = linked && primaryKey === key}
+          {@const selected = linked && chosen?.key === key}
           <button
             type="button"
             class="station"
@@ -296,15 +302,19 @@
             style:inset-inline-start="{node.x}px"
             style:inset-block-start="{node.y}px"
             style:inline-size="{orbit.card}px"
-            disabled={!!busy || !!phase}
+            disabled={!!busy || !!phase || loading || (linked && agent.cli === 'grok')}
             aria-busy={busy === key}
             title={dir}
-            aria-label="{linked
-              ? selected
-                ? 'Uuli’s primary AI'
-                : 'Set as Uuli’s primary AI'
-              : 'Connect'}: {agent.label}, {dir}"
-            onclick={() => connect(agent, dir)}
+            aria-label="{setup
+              ? 'Check sign-in'
+              : linked && agent.cli === 'grok'
+                ? 'Connected'
+                : linked
+                  ? selected
+                    ? 'Uuli’s primary AI'
+                    : 'Set as Uuli’s primary AI'
+                  : 'Connect'}: {agent.label}, {dir}"
+            onclick={() => (setup ? discover() : connect(agent, dir))}
           >
             {#if selected}
               <span class="primary-tag">
@@ -313,14 +323,19 @@
             {/if}
             <span class="identity">
               <span class="emblem" aria-hidden="true">
-                <span class="glyph" style:--symbol={'url(/' + agent.cli + '-mark.svg)'}></span>
+                {#if agent.cli === 'grok'}G{:else}<span
+                    class="glyph"
+                    style:--symbol={'url(/' + agent.cli + '-mark.svg)'}
+                  ></span>{/if}
               </span>
               <span class="name">{agent.label}</span>
             </span>
-            <span class="folder">{dir}</span>
+            <span class="folder">
+              {setup ? 'Terminal · ' + setup : agent.cli === 'grok' ? 'Context only' : dir}
+            </span>
             <span class="card-state">
               <Icon name={linked ? 'check' : 'plus'} size={13} stroke={2.25} />
-              {#if linked && !selected}
+              {#if setup}Retry after sign-in{:else if linked && !selected && agent.cli !== 'grok'}
                 <span class="connected-label">Connected</span><span class="primary-action">
                   Make primary
                 </span>
@@ -344,7 +359,7 @@
             Try again
           </button>
         {:else if !profiles.length}
-          No Claude Code or Codex profiles found. You can connect one later in Settings.
+          No supported AI apps found. You can connect one later in Settings.
         {:else if message}
           {message}
         {/if}
@@ -364,7 +379,7 @@
         disabled={!!busy || !!phase}
         onclick={() => oncontinue(NO_AI)}
       >
-        Continue without AI
+        {grokConnected ? 'Continue without a primary AI' : 'Continue without AI'}
       </Button>
     </footer>
   {/if}

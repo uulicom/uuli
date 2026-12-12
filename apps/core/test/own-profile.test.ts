@@ -20,26 +20,32 @@ mkdirSync(mine);
 const elsewhere = join(dir, 'shared', 'x');
 mkdirSync(elsewhere, { recursive: true });
 
-test('the welcome lights only the profile configured for this Uuli endpoint', async () => {
-  await import('./no-codex-system-files.ts');
-  const { uuliConfigured } = await import('../src/lib/server/agent-tools.ts');
+test('an entry in the profile is insufficient when Claude cannot reach Uuli', async () => {
   const endpoint = 'http://127.0.0.1:4600/mcp';
-  const claude = { cli: 'claude' as const, profileDir: mine };
-  const codex = { cli: 'codex' as const, profileDir: join(home, '.codex-work') };
-  mkdirSync(codex.profileDir);
-  assert.equal(uuliConfigured(claude, endpoint), false);
-  writeFileSync(
-    join(mine, '.claude.json'),
-    JSON.stringify({ mcpServers: { uuli: { url: endpoint } } })
-  );
-  assert.equal(uuliConfigured(claude, endpoint), true);
-  assert.equal(uuliConfigured(claude, 'http://127.0.0.1:4601/mcp'), false);
-  const config = join(codex.profileDir, 'config.toml');
-  const server = `[mcp_servers.uuli]\nurl = "${endpoint}"\n`;
-  writeFileSync(config, server);
-  assert.equal(uuliConfigured(codex, endpoint), true);
-  writeFileSync(config, server + 'enabled = false\n');
-  assert.equal(uuliConfigured(codex, endpoint), false);
+  const { _claudeAddArgs } = await import('../src/routes/api/connect/+server.ts');
+  const server = JSON.parse(_claudeAddArgs('darwin', endpoint, '').input!);
+  writeFileSync(join(mine, '.claude.json'), JSON.stringify({ mcpServers: { uuli: server } }));
+  let response = 'Status: ✘ Failed to connect';
+  _useConnectRunner(async (_cmd, args) => ({
+    ok: true,
+    out:
+      args[0] === 'auth'
+        ? '{"loggedIn":true}'
+        : 'uuli:\n Scope: User config\n URL: ' + endpoint + '\n ' + response
+  }));
+  try {
+    const connected = async (port: number) => {
+      const url = new URL('http://127.0.0.1:' + port + '/api/connect?cli=claude');
+      url.searchParams.set('profile', mine);
+      return (await (await GET({ url } as never)).json()).connected;
+    };
+    assert.equal(await connected(4600), false);
+    response = 'Status: ✔ Connected';
+    assert.equal(await connected(4600), true);
+    assert.equal(await connected(4601), false);
+  } finally {
+    _useConnectRunner(null);
+  }
 });
 
 test('a folder in the login home that only this login can write is its own', () => {

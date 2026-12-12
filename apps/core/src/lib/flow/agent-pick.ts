@@ -13,11 +13,12 @@ export function pickedAgent(key: string, saved?: AgentChoice): AgentChoice | und
   const at = key.indexOf('|');
   const cli = key.slice(0, at);
   const dir = key.slice(at + 1);
-  return { cli: cli as AgentChoice['cli'], profileDir: dir || undefined };
+  if (cli !== 'claude' && cli !== 'codex') return undefined;
+  return { cli, profileDir: dir || undefined };
 }
 
 /** The AIs the start screen offers: an app found on this computer with a login to pick. */
-export const offeredAgents = <T extends DetectedAgent>(agents: T[]) =>
+export const offeredAgents = <T extends Pick<DetectedAgent, 'profiles' | 'path'>>(agents: T[]) =>
   agents.filter((a) => a.path && a.profiles.length);
 
 /**

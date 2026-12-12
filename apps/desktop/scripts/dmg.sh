@@ -30,6 +30,8 @@ mkdir "$mount"
 hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$output"
 mounted=true
 test "$(readlink "$mount/Applications")" = /Applications
+# The extension belongs to Finder. Its hide_extensions attribute breaks strict signing.
+test "$(plutil -extract CFBundleDisplayName raw "$mount/Uuli.app/Contents/Info.plist")" = Uuli
 test -s "$mount/.DS_Store"
 test -s "$mount/.background.tiff"
 codesign --verify --deep --strict "$mount/Uuli.app"

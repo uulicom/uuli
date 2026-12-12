@@ -285,6 +285,7 @@ function stageWorkspace(name: string, from: string): void {
 function stageCore(): void {
   const core = join(STAGE, 'apps', 'core');
   cpSync(join(ROOT, 'apps', 'core', 'build'), join(core, 'build'), { recursive: true });
+  copyFileSync(join(ROOT, 'apps', 'core', 'mcp-bridge.mjs'), join(core, 'mcp-bridge.mjs'));
   const pkg = readJson(join(ROOT, 'apps', 'core', 'package.json'));
   writeFileSync(
     join(core, 'package.json'),

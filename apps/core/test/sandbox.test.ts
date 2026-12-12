@@ -363,12 +363,18 @@ async function child(out: string): Promise<void> {
   await site('runCli', () =>
     runCli({ cli: 'claude', agent: claude, args: ['-p'], input: 'hi', cwd: home, ms: 1 })
   );
-  // The route reads only `url` from the request, as the route tests give it.
-  await site('connect', () =>
-    connect.GET({ url: new URL('http://127.0.0.1/api/connect?cli=claude') } as Parameters<
-      typeof connect.GET
-    >[0])
-  );
+  // Supply an owned profile so the sandbox guard is reached after profile validation.
+  mkdirSync(join(home, '.claude'), { recursive: true });
+  process.env.UULI_SCAN_HOME = home;
+  try {
+    await site('connect', () =>
+      connect.GET({ url: new URL('http://127.0.0.1/api/connect?cli=claude') } as Parameters<
+        typeof connect.GET
+      >[0])
+    );
+  } finally {
+    delete process.env.UULI_SCAN_HOME;
+  }
   await site('overlay', () => {
     (globalThis as { uuliPanelApp?: string }).uuliPanelApp = 'com.apple.Terminal';
     return insertInto('com.apple.Terminal', 'a draft');

@@ -81,7 +81,7 @@ Uuli runs the AI app you already use, signed in with your own plan. It runs each
 
 ### To an AI you connect to Uuli (MCP)
 
-If you press Connect, your AI can ask Uuli about you through Uuli's MCP server. It needs a token kept in your Keychain. Each answer is recorded first.
+If you press Connect, Claude Code, Codex or Grok Build can ask Uuli about you through Uuli's MCP server. Each answer is recorded first and can reach that app's provider. On Mac, Claude Code uses a header helper. Codex and Grok Build start a small program bundled with Uuli. Both methods read the key from your Keychain when needed. Grok Build can request context. Uuli checks for its sign-in file without reading the credentials, skips its conversation history and keeps Claude Code and Codex as the choices for writing your reveal and replies.
 
 | What your AI can ask for                                                                        | Switch                         | Default               |
 | ----------------------------------------------------------------------------------------------- | ------------------------------ | --------------------- |
@@ -160,7 +160,7 @@ The list shows counts, not words. Keeping a copy of every word sent would make a
   4. Delete `~/Library/Logs/Uuli`.
   5. Delete `~/Documents/Uuli Drafts` if you want your drafts gone too.
   6. In Keychain Access, delete the items named `ai.uuli.elevenlabs` and `ai.uuli.mcp`.
-  7. If you connected your AI, remove Uuli from it: `claude mcp remove --scope user uuli`, or `codex mcp remove uuli`.
+  7. If you connected your AI, remove Uuli from it: `claude mcp remove --scope user uuli`, `codex mcp remove uuli` or `grok mcp remove uuli`.
 
 ## Check it yourself
 

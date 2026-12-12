@@ -27,9 +27,11 @@ export interface SourceInfo {
   needsPrompt: boolean;
 }
 
-type WelcomeAgent = Omit<DetectedAgent, 'profiles'> & {
+export type WelcomeAgent = Omit<DetectedAgent, 'profiles' | 'cli'> & {
+  cli: DetectedAgent['cli'] | 'grok';
   profiles: (DetectedAgent['profiles'][number] & {
     connected: boolean;
+    setup?: string;
     primary: boolean;
     transcriptBytes: number;
   })[];
@@ -219,10 +221,10 @@ export const api = {
     }>(`/api/search?q=${encodeURIComponent(q)}`),
   /** `keyInFile`: the AI app's settings file still holds Uuli's key, so Connect should run again. */
   connected: (cli: string, profile?: string) =>
-    get<{ connected: boolean; keyInFile: boolean }>(
+    get<{ connected: boolean; keyInFile: boolean; message?: string }>(
       `/api/connect?cli=${cli}${profile ? `&profile=${encodeURIComponent(profile)}` : ''}`
     ),
-  connect: (agent: AccessChoice['agent']) =>
+  connect: (agent: { cli: WelcomeAgent['cli']; profileDir?: string }) =>
     send<{ ok: boolean; message: string }>('/api/connect', 'POST', agent),
   /** Whether Uuli learns from chats, and the rows of What you told Uuli. */
   learned: () => get<{ on: boolean; rows: ToldRow[] }>('/api/learned'),

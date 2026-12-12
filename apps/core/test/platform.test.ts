@@ -645,6 +645,15 @@ describe('what each screen says on each computer', () => {
       found[0].profiles,
       [
         {
+          dir: join(scanHome, '.claude'),
+          label: join(scanHome, '.claude'),
+          account: null,
+          connected: false,
+          primary: false,
+          transcriptBytes: 0,
+          setup: 'claude auth login'
+        },
+        {
           dir: work,
           label: work,
           account: null,
@@ -653,7 +662,7 @@ describe('what each screen says on each computer', () => {
           primary: true
         }
       ],
-      'a default folder that does not exist gets no card'
+      'a missing default gets a setup card, never a connected one'
     );
     // A scratch copy offers only its own home's folders, never the ones HOME points at.
     mkdirSync(join(scanHome, 'Downloads'));
