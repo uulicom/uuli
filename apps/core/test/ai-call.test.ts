@@ -17,6 +17,7 @@ import { emptyMemory, useThrowawayHome } from './home.ts';
 // A home with no real AI logins in it and a login shell that only leaves a marker, set before
 // anything is imported: no case may read the developer's own settings or start their shell.
 const root = useThrowawayHome('ai-call');
+delete process.env.XAI_API_KEY;
 const home = process.env.HOME!;
 const marker = join(root, 'login-shell-ran');
 mkdirSync(join(home, '.codex'), { recursive: true });
@@ -1402,4 +1403,120 @@ test('a call that leaves user settings out gives back only their sign-in part', 
   const off = install(() => ({ text: 'ok' }));
   await callAi({ ...(await ask('sort')), agent });
   assert.ok(!calls(off)[0].args.includes('--settings'));
+});
+
+test('Grok streams a chat and returns a structured reveal in fresh, private runs', async () => {
+  const profileDir = join(home, '.grok');
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(
+    join(profileDir, 'auth.json'),
+    JSON.stringify({ fixture: { expires_at: '2099-01-01T00:00:00Z' } })
+  );
+  writeFileSync(join(profileDir, 'config.toml'), '[mcp_servers.untrusted]');
+  const agent: AgentChoice = { cli: 'grok', profileDir };
+  const turn = await_turn.openTurn({
+    agent,
+    access: { sources: {}, folders: [], liveReads: true },
+    firstLine: 1,
+    now: new Date()
+  })!;
+  const folders: string[] = [];
+  const emitted: unknown[] = [];
+  useCliRunner(async (run) => {
+    const ok = (stdout: string) => ({ stdout, code: 0, stderr: '', timedOut: false });
+    if (run.args[0] === '--version') return ok('grok 1.0.77 (build)');
+    assert.equal(run.cli, 'grok');
+    assert.equal((await rows()).at(-1)?.ok, null);
+    assert.equal(run.input, '');
+    assert.ok(holds(run.args, ['--tools', 'todo_write']));
+    assert.ok(holds(run.args, ['--permission-mode', 'dontAsk']));
+    assert.ok(holds(run.args, ['--sandbox', 'uuli']));
+    assert.equal(run.args.join(' ').includes('Sort this.'), false);
+    const dir = run.env!.GROK_HOME;
+    folders.push(dir);
+    assert.notEqual(dir, profileDir);
+    assert.ok(!readFileSync(join(dir, 'config.toml'), 'utf8').includes('untrusted'));
+    const file = after1(run.args, '--prompt-file')!;
+    const definition = after1(run.args, '--agent')!;
+    const live = !run.args.includes('--json-schema');
+    const settings = readFileSync(definition, 'utf8');
+    assert.equal(settings.includes(turn.token), live);
+    assert.equal(settings.includes('uuli-local'), live);
+    assert.equal(run.args.join(' ').includes(turn.token), false);
+    assert.equal(holds(run.args, ['--allow', 'MCPTool(uuli-local__*)']), live);
+    assert.equal(settings.includes('untrusted'), false);
+    for (const path of [file, definition]) assert.equal(statSync(path).mode & 0o777, 0o600);
+    assert.equal(readFileSync(file, 'utf8'), 'Sort this.');
+    assert.match(readFileSync(definition, 'utf8'), /You sort\./);
+    const events = run.args.includes('--json-schema')
+      ? [{ type: 'result', result: '{"answer":"ready"}', is_error: false }]
+      : [
+          { type: 'assistant', message: { content: [{ type: 'text', text: 'Ready.' }] } },
+          { type: 'result', is_error: false, result: 'Ready.' }
+        ];
+    const lines = events.map((e) => JSON.stringify(e));
+    for (const line of lines) run.onLine?.(line);
+    return ok(lines.join('\n'));
+  });
+  const chat = await callAi({
+    ...(await ask('chat')),
+    agent,
+    live: turn,
+    onLine: (e) => emitted.push(e)
+  });
+  assert.equal(chat.ok && chat.value, 'Ready.');
+  assert.equal(emitted.length, 2);
+  const reveal = await callAi({
+    ...(await ask('reveal')),
+    agent,
+    schema: { type: 'object', properties: { answer: { type: 'string' } } }
+  });
+  assert.deepEqual(reveal.ok && reveal.value, { answer: 'ready' });
+  assert.equal(new Set(folders).size, 2);
+  assert.ok(folders.every((path) => !existsSync(path)));
+  assert.equal(readFileSync(join(profileDir, 'config.toml'), 'utf8'), '[mcp_servers.untrusted]');
+});
+
+test('a Grok version without prompt files cannot receive the prompt', async () => {
+  const profileDir = join(home, '.grok');
+  mkdirSync(profileDir, { recursive: true });
+  let runs = 0;
+  useCliRunner(async (run) => {
+    runs++;
+    assert.deepEqual(run.args, ['--version']);
+    return { stdout: 'grok 1.0.76', stderr: '', code: 0, timedOut: false };
+  });
+  const out = await callAi({ ...(await ask('chat')), agent: { cli: 'grok', profileDir } });
+  assert.equal(out.ok, false);
+  assert.equal(runs, 1);
+});
+
+test('Grok rechecks the expiration after one shared renewal, including a false success', async () => {
+  const { grokReady } = await import('../src/lib/server/grok-login.ts');
+  const profile = mkdtempSync(join(root, 'expired-'));
+  const auth = join(profile, 'auth.json');
+  const save = (expires_at: string) =>
+    writeFileSync(auth, JSON.stringify({ test: { expires_at } }));
+  save('2001-01-01T00:00:00Z');
+  let calls = 0;
+  const renew = async (args: string[]) => {
+    calls++;
+    assert.deepEqual(args, ['models', '--leader-socket', join(profile, 'leader.sock')]);
+  };
+  assert.deepEqual(
+    await Promise.all([grokReady(profile, 1000, renew), grokReady(profile, 1000, renew)]),
+    [false, false]
+  );
+  assert.equal(calls, 1);
+  assert.ok(await grokReady(profile, 1000, async () => save('2099-01-01T00:00:00Z')));
+});
+
+test('a linked Docker socket stays on the Grok sandbox deny list without changing the real home', async () => {
+  const { grokSocketHome } = await import('../src/lib/server/ai/grok.ts');
+  const { symlinkSync, readlinkSync } = await import('node:fs');
+  const fake = mkdtempSync(join(root, 'grok-home-'));
+  const socket = join(fake, 'socket');
+  symlinkSync('engine/docker.sock', socket);
+  grokSocketHome(fake, socket);
+  assert.equal(readlinkSync(join(fake, '.docker', 'run')), join(fake, 'engine'));
 });

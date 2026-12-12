@@ -17,7 +17,7 @@ import { SHAPED_TOOL, answerSoFar, turnSteps, turnText } from './ai/turn-text.ts
 /** How often the page hears of a change at most, so a fast stream is not one message per word. */
 const EVERY_MS = 80;
 
-const AI_NAME: Record<AgentCli, string> = { claude: 'Claude', codex: 'Codex' };
+const AI_NAME: Record<AgentCli, string> = { claude: 'Claude', codex: 'Codex', grok: 'Grok Build' };
 
 /**
  * One answer's steps as they happen. `ask.ts` calls it at each of Uuli's own steps, and `line`

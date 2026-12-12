@@ -317,3 +317,40 @@ test("a session's label says its day in words", async () => {
     done();
   }
 });
+
+test('Grok reads interactive prompts only, respecting first and all turn choices', async () => {
+  const { home: h, cleanup: done } = tempHome();
+  try {
+    const dir = join(h, '.grok', 'sessions', encodeURIComponent(join(h, 'kiln')));
+    mkdirSync(dir, { recursive: true });
+    const entry = {
+      timestamp: NOW.toISOString(),
+      session_id: '00000000-0000-4000-8000-000000000001',
+      is_bash: false
+    };
+    const log = [
+      { ...entry, is_bash: true, prompt: 'do not read shell commands' },
+      { ...entry, prompt: 'Pick a glaze' },
+      { ...entry, prompt: 'Check the colour' },
+      { ...entry, timestamp: new Date(+NOW + DAY).toISOString(), prompt: 'Future' },
+      { ...entry, prompt: '/compact' }
+    ];
+    session(dir, 'prompt_history.jsonl', log.map(line));
+    session(dir, 'chat_history.jsonl', [line({ ...entry, prompt: 'tool or agent output' })]);
+    const ctx = ctxFor(h, [], NOW, { aiPrompts: true });
+    const first = await readPrompts(ctx);
+    assert.deepEqual(
+      first.items.map((i) => i.body),
+      ['Pick a glaze']
+    );
+    assert.equal(first.items[0].key, 'grok:' + entry.session_id);
+    const { readTurns, TURN_SEP } = await import('../src/scanners/prompts.ts');
+    const all = await readTurns(ctx);
+    assert.deepEqual(
+      all.items.map((i) => i.body),
+      ['Pick a glaze' + TURN_SEP + 'Check the colour']
+    );
+  } finally {
+    done();
+  }
+});

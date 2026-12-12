@@ -40,10 +40,7 @@ export class ForeignProfileError extends Error {
  * The environment for `agent`'s CLI. Throws `ForeignProfileError` for a profile folder that is not
  * `ownProfileDir`. A saved pick is a detected login, so this stops only a request that named one.
  */
-export function agentEnv(
-  agent: AgentChoice | { cli: 'grok'; profileDir?: string },
-  path: string
-): NodeJS.ProcessEnv {
+export function agentEnv(agent: AgentChoice, path: string): NodeJS.ProcessEnv {
   if (agent.profileDir && !ownProfileDir(agent.profileDir)) throw new ForeignProfileError();
   // Windows spells the variable `Path`; a second spelling beside PATH would leave the child
   // with two values and the tool lookup reading the old one.
@@ -51,6 +48,12 @@ export function agentEnv(
   for (const [k, v] of Object.entries(process.env)) if (k.toUpperCase() !== 'PATH') env[k] = v;
   env.PATH = path;
   if (agent.cli === 'grok') {
+    for (const key of Object.keys(env)) {
+      if (!['HOME', 'PATH', 'USER', 'LANG', 'LC_ALL', 'TMPDIR', 'XAI_API_KEY'].includes(key))
+        delete env[key];
+    }
+    env.GROK_MEMORY = env.GROK_SUBAGENTS = env.GROK_WORKFLOWS = env.GROK_WEB_FETCH = '0';
+    env.GROK_TELEMETRY_TRACE_UPLOAD = 'false';
     env.GROK_HOME = join(readHome() ?? NO_HOME, '.grok');
     env.GROK_TELEMETRY_ENABLED = 'false';
     for (const source of ['CLAUDE', 'CURSOR'])

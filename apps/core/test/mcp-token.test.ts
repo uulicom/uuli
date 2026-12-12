@@ -214,7 +214,11 @@ for (const cli of ['codex', 'grok']) {
     async () => {
       const profile = join(dir, 'home', '.' + cli);
       mkdirSync(profile, { recursive: true });
-      if (cli === 'grok') writeFileSync(join(profile, 'auth.json'), '{}');
+      if (cli === 'grok')
+        writeFileSync(
+          join(profile, 'auth.json'),
+          JSON.stringify({ fixture: { expires_at: '2099-01-01T00:00:00Z' } })
+        );
       const url = new URL('http://127.0.0.1:4700/api/connect?cli=' + cli);
       const token = await mcpToken();
       const connected = async () => (await (await GET({ url } as never)).json()).connected;
@@ -240,6 +244,7 @@ for (const cli of ['codex', 'grok']) {
         }
         assert.equal(cmd, cli);
         if (cli === 'grok') {
+          if (args[0] === '--version') return { ok: true, out: 'grok 1.0.77' };
           assert.equal(env.GROK_HOME, profile);
           assert.equal(env.GROK_CLAUDE_MCPS_ENABLED, 'false');
         }

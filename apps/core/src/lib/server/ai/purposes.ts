@@ -100,7 +100,7 @@ export function purposeLabel(purpose: string): string {
   return purpose;
 }
 
-const AI_APPS: Record<string, string> = { claude: 'Claude', codex: 'Codex' };
+const AI_APPS: Record<string, string> = { claude: 'Claude', codex: 'Codex', grok: 'Grok Build' };
 
 /** Where an install or a download went: a package's name to its registry. */
 const REGISTRIES: Record<string, string> = {

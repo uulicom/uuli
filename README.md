@@ -8,7 +8,7 @@ Uuli gets to know you from your own Mac, and keeps it there.
 
 Uuli runs on the Mac only: Apple Silicon, macOS 13 or later. The repo holds Windows code too; it is experimental and unsupported, and no Windows release ships (`docs/decisions/2026-12-10_uuli-launches-mac-only.md`).
 
-Press one button and Uuli reads your Mac: the apps you use and how often, your code history, what you browse and search, your documents, and, only if you switch them on, your messages and your calendar. It sorts what it finds into connected memory on your Mac, then your own AI (Claude Code or Codex, on your plan) writes a reveal of who you are.
+Press one button and Uuli reads your Mac: the apps you use and how often, your code history, what you browse and search, your documents, and, only if you switch them on, your messages and your calendar. It sorts what it finds into connected memory on your Mac, then your own AI (Claude Code, Codex or Grok Build, on your plan) writes a reveal of who you are.
 
 After that, Uuli is a dashboard:
 
@@ -33,7 +33,7 @@ After that, Uuli is a dashboard:
 - Xcode Command Line Tools: `xcode-select --install`.
 - Node 24 or later: `node --version` should print `v24` or higher.
 - Rust from [rustup](https://rustup.rs), with the Apple Silicon target: `rustup target add aarch64-apple-darwin`.
-- Claude Code or Codex, installed and signed in. Uuli uses your own AI for the reveal, chats and drafts.
+- Claude Code, Codex or Grok Build 1.0.77 or later, installed and signed in. Uuli uses your own AI for the reveal, chats and drafts.
 
 ### Get the code
 

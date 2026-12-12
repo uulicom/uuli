@@ -1,4 +1,4 @@
-// Finds the Claude Code and Codex CLIs, their versions and their profiles,
+// Finds the Claude Code, Codex and Grok Build CLIs, their versions and their profiles,
 // and which account each profile is signed in to. Never reads a credential
 // file; the CLIs answer for themselves. Never logs an account. In a sandbox the
 // CLIs are found and their profiles listed, but never started (`runTool`).
@@ -17,12 +17,17 @@ import {
 import { run } from './util/exec.ts';
 import { exists, list } from './util/fs.ts';
 
-const LABELS: Record<AgentCli, string> = { claude: 'Claude Code', codex: 'Codex' };
+const LABELS: Record<AgentCli, string> = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  grok: 'Grok Build'
+};
 
 /** Entries that mark a folder as a real profile. */
 const PROFILE_MARKERS: Record<AgentCli, string[]> = {
   claude: ['settings.json', 'projects', '.claude.json'],
-  codex: ['config.toml', 'sessions']
+  codex: ['config.toml', 'sessions'],
+  grok: ['auth.json', 'sessions']
 };
 
 /** "2.1.328 (Claude Code)" or "codex-cli 0.167.0" gives the version number. */
@@ -39,7 +44,7 @@ export function profileLabel(dir: string, cli: AgentCli, isDefault: boolean): st
 
 /** Where the CLI keeps its login when CLAUDE_CONFIG_DIR or CODEX_HOME is not set. */
 export function defaultProfileDir(home: string, cli: AgentCli): string {
-  return join(home, cli === 'claude' ? '.claude' : '.codex');
+  return join(home, '.' + cli);
 }
 
 /**
@@ -56,7 +61,8 @@ export function profileLabelFor(agent: AgentChoice, home = homedir()): string {
 export async function findProfiles(home: string, cli: AgentCli): Promise<string[]> {
   const r = await list(home);
   if (!r.ok) return [];
-  const prefix = cli === 'claude' ? /^\.claude(?:$|[-_.])/ : /^\.codex(?:$|[-_.])/;
+  const prefix =
+    cli === 'grok' ? /^\.grok$/ : cli === 'claude' ? /^\.claude(?:$|[-_.])/ : /^\.codex(?:$|[-_.])/;
   const out: string[] = [];
   for (const e of r.entries) {
     if (!e.isDirectory() || !prefix.test(e.name)) continue;
@@ -125,7 +131,7 @@ export function accountEnv(
 ): NodeJS.ProcessEnv {
   const elsewhere = home !== homedir();
   const env: NodeJS.ProcessEnv = { ...base, PATH: path, ...(elsewhere ? { HOME: home } : {}) };
-  const key = cli === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME';
+  const key = cli === 'grok' ? 'GROK_HOME' : cli === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME';
   if (isDefault && !elsewhere) delete env[key];
   else env[key] = dir;
   return env;
@@ -139,6 +145,7 @@ async function account(
   path: string,
   home: string
 ): Promise<string | null> {
+  if (cli === 'grok') return null;
   const env = accountEnv(cli, dir, isDefault, path, home);
   if (cli === 'claude') {
     const r = await runTool(bin, ['auth', 'status', '--json'], { env, timeoutMs: 15_000 });
@@ -156,12 +163,13 @@ export async function detectAgents(
   // The CLIs run with the folders they were found in, as this reader always gave them.
   const path = dirsOnPath.join(delimiterOf(os));
   const clis: AgentCli[] = ['claude', 'codex'];
+  if (os === 'darwin') clis.push('grok');
   const found = await Promise.all(
     clis.map(async (cli): Promise<DetectedAgent | null> => {
       const bin = findTool(cli, dirsOnPath);
       const defaultDir = defaultProfileDir(home, cli);
       const dirs = await findProfiles(home, cli);
-      if (!bin && dirs.length === 0) return null;
+      if (!bin && (cli === 'grok' || dirs.length === 0)) return null;
       const env = { ...process.env, PATH: path };
       // The welcome needs the folders only. Leave both apps asleep until the user connects.
       const probe = opts.foldersOnly ? null : bin;

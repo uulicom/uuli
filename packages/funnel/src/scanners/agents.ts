@@ -1,4 +1,4 @@
-// Agents: Claude Code and Codex activity, from file names and modified times.
+// Agents: Claude Code, Codex and Grok Build activity, from file names and modified times.
 // The counts never open a session file; only the AI prompts switch lets
 // `prompts.ts` read what the user typed in them. Never a CLAUDE.md, MEMORY.md,
 // any "memory" folder or ~/.codex/memories.
@@ -102,7 +102,7 @@ export const agentsScanner: Scanner = {
   kind: 'agents',
   label: 'AI agents',
   reads:
-    'How many Claude Code and Codex sessions you ran, per project and per hour, from file dates. With AI prompts on, the first thing you typed in each session, read on this Mac only.',
+    'How many Claude Code, Codex and Grok Build sessions you ran, per project and per hour, from file dates. With AI prompts on, the first thing you typed in each session, read on this Mac only.',
   async run(ctx: ScanContext): Promise<RawItem[]> {
     const cutoff = ctx.now.getTime() - 30 * DAY_MS;
     const items: RawItem[] = [];
@@ -236,6 +236,25 @@ export const agentsScanner: Scanner = {
         weight: recent.length,
         facts: { sessions30d: recent.length },
         tokens: ['codex']
+      });
+    }
+
+    // Each Grok session has several logs. Count just one file per session, without opening it.
+    const grokFiles = (
+      await sessionFiles(join(ctx.home, '.grok', 'sessions'), 0, 2, missed)
+    ).filter((f) => basename(f.path) === 'chat_history.jsonl');
+    if (grokFiles.length) {
+      const recent = grokFiles.filter((f) => f.mtime >= cutoff && f.mtime <= ctx.now.getTime());
+      for (const f of recent) addHour(f);
+      items.push({
+        source: 'agents',
+        kind: 'agent',
+        key: 'grok',
+        label: 'Grok Build',
+        text: fmt(recent.length) + ' Grok Build sessions in the last 30 days.',
+        weight: recent.length,
+        facts: { sessions30d: recent.length },
+        tokens: ['grok']
       });
     }
 

@@ -4,7 +4,11 @@ import type { AgentCli, DeepChoice } from '@uuli/contract';
 import type { Words } from '#lib/platform.ts';
 
 /** Each AI app's own name, for a line about one this computer may no longer have. */
-export const AI_NAME: Record<AgentCli, string> = { claude: 'Claude Code', codex: 'Codex' };
+export const AI_NAME: Record<AgentCli, string> = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  grok: 'Grok Build'
+};
 
 /**
  * "Uuli answers with" when the saved AI is not among those found: its app is gone, or its login

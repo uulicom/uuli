@@ -547,7 +547,7 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
       type: 'stage',
       stage: 'think',
       message: choice.agent
-        ? `Asking ${choice.agent.cli === 'claude' ? 'Claude' : 'Codex'} to put it together`
+        ? `Asking ${choice.agent.cli === 'claude' ? 'Claude' : choice.agent.cli === 'grok' ? 'Grok Build' : 'Codex'} to put it together`
         : 'Putting it together'
     });
     // The reveal as the person sees it, from what the AI wrote (or Uuli's own when it could not).

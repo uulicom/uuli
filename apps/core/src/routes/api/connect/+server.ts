@@ -1,5 +1,5 @@
+import { grokReady, grokSupported } from '#lib/server/grok-login.ts';
 import { join } from 'node:path';
-import { existsSync } from 'node:fs';
 import { readHome, NO_HOME } from '#lib/server/homes.ts';
 import { error, json } from '@sveltejs/kit';
 import type { AgentChoice } from '@uuli/contract';
@@ -83,7 +83,7 @@ export function _claudeAddArgs(
   };
 }
 
-type Client = AgentChoice | { cli: 'grok'; profileDir: string };
+type Client = AgentChoice & { profileDir: string };
 
 function client(cli: unknown, dir: unknown): Client {
   if (
@@ -109,7 +109,10 @@ function parse(out: string) {
 
 async function signedIn(agent: Client, env: NodeJS.ProcessEnv) {
   const cli = agent.cli;
-  if (cli === 'grok') return existsSync(join(agent.profileDir, 'auth.json')) || !!env.XAI_API_KEY;
+  if (cli === 'grok')
+    return grokReady(agent.profileDir, 0, async (args) => {
+      await run('grok', args, env);
+    });
   const status = await run(
     cli,
     cli === 'claude' ? ['auth', 'status', '--json'] : ['login', 'status'],
@@ -218,6 +221,14 @@ export async function POST({ request, url }) {
   if (url.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(url.hostname))
     error(400, 'Connect from Uuli on this computer.');
   const env = agentEnv(agent, await pathList());
+  if (agent.cli === 'grok') {
+    const version = await run('grok', ['--version'], env);
+    if (!version.ok || !grokSupported(version.out))
+      return json({
+        ok: false,
+        message: 'Update Grok Build to version 1.0.77 or later and try again.'
+      });
+  }
   if (!(await signedIn(agent, env))) return json({ ok: false, message: signInMessage(agent) });
   const endpoint = url.origin + '/mcp';
   const token = await mcpToken();
