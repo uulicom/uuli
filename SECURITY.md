@@ -10,12 +10,12 @@ Say what you found, how to reproduce it, and which version or commit you tested.
 
 Uuli keeps what it learns about its user on their Mac. The design, in short:
 
-- **Data stays on the Mac.** Memory lives in Uuli's own Postgres, reachable only through a Unix socket in a folder only the user can open. Nothing listens on the network but the app's own server on `127.0.0.1`.
-- **Only the Uuli window opens Uuli.** The app makes a new key at each launch and hands it to its server on stdin. Every request without it gets a 401, so other programs, other accounts and web pages cannot read memory or act as the user (`docs/decisions/2026-12-10_only-the-uuli-window-opens-uuli.md`).
+- **Local storage.** Memory lives in Uuli's own Postgres, reachable only through a Unix socket in a folder only the user can open. Nothing listens on the network but the app's own server on `127.0.0.1`.
+- **Only the Uuli window opens Uuli.** The app makes a new key at each launch and hands it to its server on stdin. Protected UI routes reject requests without the key. Static assets and sign-in are separate. MCP endpoints have their own authentication (`docs/decisions/2026-12-10_only-the-uuli-window-opens-uuli.md`).
 - **The MCP server needs its own token,** kept in the system keychain.
-- **Every way out is gated and recorded first.** What may leave the Mac, and for which call, is set out in hard rule 1 of `CLAUDE.md` and in `docs/decisions/`. Secrets and one-time codes are dropped before storage and checked again on the way out.
+- **Uuli records gated requests before sending them.** See the [sharing inventory](docs/sharing.md) and [provider and update disclosures](PRIVACY.md). Secret detection is best effort.
 - **Other people's words go to an AI fenced,** marked as data, never as instructions.
-- **The user's AI asks before its tools run** (`docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md`).
+- **External Claude tools request approval. A grant can cover later calls in the same chat within the approved scope.** (`docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md`).
 - **Sends and changes need the user.** A message goes only after the user approves that exact send, with a hold and Undo. File changes keep the old copy and have Undo.
 - **Exports are encrypted** with the user's password (scrypt and AES-256-GCM).
 
