@@ -14,7 +14,7 @@ cleanup() {
 trap cleanup EXIT
 rsvg-convert --width 660 --height 400 "$installer/background.svg" > "$art/background.png"
 rsvg-convert --width 1320 --height 800 "$installer/background.svg" > "$art/background@2x.png"
-dmgbuild -s "$installer/layout.py" -D "app=$app" -D "background=$art/background.png" "Install Uuli" "$output"
+dmgbuild -s "$installer/layout.py" -D "app=$app" -D "background=$art/background.png" "Uuli Installer" "$output"
 if [[ -n "${APPLE_SIGNING_IDENTITY:-}" && "$APPLE_SIGNING_IDENTITY" != "-" ]]; then
   codesign --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$output"
   codesign --verify --strict "$output"
