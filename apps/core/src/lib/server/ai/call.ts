@@ -25,7 +25,7 @@ import { callLog, claudeSteps, codexSteps, usageTokens, type Heard } from './cal
 import type { SealedPicture, SealedText } from '../gate/index.ts';
 import { ANYONE } from '../gate/audience.ts';
 import { scrubTokens } from '../gate/stand-ins.ts';
-import { isLiveScratchCopy } from '../homes.ts';
+import { desktopDev, isLiveScratchCopy } from '../homes.ts';
 import { closeTurn, localUrl, type LiveTurn } from '../live/turn.ts';
 import { ownerNames } from '../owner.ts';
 import { writeRuleFor } from '../live/writes.ts';
@@ -172,7 +172,7 @@ export async function callAi<T = string>(req: AiRequest): Promise<AiResult<T>> {
     throw new Error(`A call for ${asked.purpose} may not use the AI's tools`);
   // A scratch copy runs on the developer's login: its MCP servers and claude.ai connectors are
   // the developer's, so they are never offered there, whatever the tools switch says.
-  const borrowed = isLiveScratchCopy();
+  const borrowed = desktopDev() || isLiveScratchCopy();
   // Only an app that can stop to ask gets tools, and only on a call that can show the user a card
   // (docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md).
   const tools = asksTools && !borrowed && toolsCanAsk(asked.agent.cli) && !!asked.permit;
@@ -365,7 +365,7 @@ async function ownSetupArgs(
   // With the login's tools, Claude loads none of its user settings: an allow rule, a permission
   // mode or a hook there would let a tool run without the user's card.
   if (tools && agent.cli === 'claude') return noUser();
-  const scratch = agent.cli === 'claude' && isLiveScratchCopy();
+  const scratch = agent.cli === 'claude' && (desktopDev() || isLiveScratchCopy());
   if (tools) return scratch ? noUser() : [];
   const access = await (await memory()).getSetting<AccessChoice>('access');
   if (access?.agentOwnSetup === true) return scratch ? noUser() : [];

@@ -6,7 +6,7 @@ import { acceptAiChange, aiChanges, undoAiChange } from '#lib/server/mcp-writes.
 import { mattersMore } from '#lib/server/lessons/actions.ts';
 import { editKeeper } from '#lib/server/watch/edit.ts';
 import { listRows } from '#lib/server/truth/list.ts';
-import { ACTIONS, answer, type Action } from '#lib/server/watch/keepers.ts';
+import { ACTIONS, answer, editTask, type Action } from '#lib/server/watch/keepers.ts';
 import { joinItems } from '#lib/server/watch/path.ts';
 
 /**
@@ -31,7 +31,8 @@ export async function GET({ url }) {
 export async function POST({ request }) {
   const body = (await request.json()) as {
     id?: string;
-    action?: Action | 'say' | 'undo-ai' | 'keep-ai' | 'matters-more' | 'join';
+    action?:
+      Action | 'edit-task' | 'handoff' | 'say' | 'undo-ai' | 'keep-ai' | 'matters-more' | 'join';
     text?: string;
     /** For `join`: the item already on the list that `id`, just added, joins. */
     into?: string;
@@ -43,7 +44,13 @@ export async function POST({ request }) {
   if (body.reason !== undefined && !reason) return json({ ok: false }, { status: 400 });
   let said: object = { ok: true };
   // "Tell Uuli what changed", in plain words.
-  if (body.action === 'say') said = await editKeeper(body.id, body.text ?? '');
+  if (body.action === 'edit-task' || body.action === 'handoff') {
+    if (typeof body.text !== 'string' || (body.due != null && typeof body.due !== 'string'))
+      return json({ ok: false }, { status: 400 });
+    const undo = await editTask((await memory()).db, body.id, body.action, body.text, body.due);
+    if (!undo) return json({ ok: false }, { status: 409 });
+    said = { ok: true, undo };
+  } else if (body.action === 'say') said = await editKeeper(body.id, body.text ?? '');
   else if (body.action === 'undo-ai') said = await undoAiChange(body.id);
   else if (body.action === 'matters-more') said = await mattersMore(body.id);
   else if (body.action === 'keep-ai') await acceptAiChange(body.id);

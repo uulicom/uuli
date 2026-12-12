@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { missingLink, fillLink } from './release-link.ts';
   import { slide } from 'svelte/transition';
   import { filledOnHome } from '#lib/keepers/home-page.svelte.ts';
   import { refreshKept } from '#lib/keepers/store.svelte.ts';
@@ -9,6 +10,8 @@
   import { runUndo } from '#lib/ui/undo.ts';
   import {
     approveSend,
+    versions,
+    rememberVersion,
     dismissReady,
     getReady,
     keepEdit,
@@ -28,11 +31,32 @@
    * for them to send themselves. Nothing goes without that yes. A checklist shows with tick boxes;
    * an edit is kept on Done editing, so it survives the card closing.
    */
-  let { r, closes }: { r: Ready; closes: string } = $props();
+  let { r, closes, inList = false }: { r: Ready; closes: string; inList?: boolean } = $props();
 
   // svelte-ignore state_referenced_locally -- the words start as the draft and are then theirs
   let text = $state(r.text);
+  let reviewing = $state(false);
   let editing = $state(false);
+  let instruction = $state('');
+  const alternatives = $derived([...new Set([...(versions[r.id] ?? []), r.text])]);
+  async function changeWords(words: string) {
+    if (busy || !words.trim() || words === text) return;
+    busy = true;
+    checked = false;
+    const before = text;
+    if (await keepEdit(r.id, words)) {
+      rememberVersion(r.id, before);
+      rememberVersion(r.id, words);
+      text = words;
+      ticked = {};
+      said = '';
+    } else said = 'Uuli could not save that version.';
+    busy = false;
+  }
+  function revise(change: string) {
+    if (!change.trim() || busy || holding || over || editing) return;
+    void getReady(r.item_id, false, { revision: { id: r.id, instruction: change.trim() } });
+  }
   let checked = $state(false);
   let busy = $state(false);
   let said = $state('');
@@ -41,6 +65,7 @@
   let ticked = $state<Record<number, boolean>>({});
 
   const to = $derived(r.to_name ?? 'them');
+  const needsLink = $derived(missingLink(text));
   const sends = $derived(r.channel === 'messages');
   const holding = $derived(r.status === 'sending' || r.status === 'going');
   const over = $derived(r.status === 'sent' || r.status === 'failed');
@@ -76,18 +101,21 @@
   async function send() {
     busy = true;
     said = '';
+    reviewing = false;
     const a = await approveSend(r.id, text, checked);
     busy = false;
     editing = false;
     if (!a.ok)
       said =
-        a.why === 'unchecked'
-          ? 'Tick "I checked this" first.'
-          : a.why === 'empty'
-            ? 'There is nothing to send.'
-            : a.why === 'said-already'
-              ? `You already sent ${to} these words. Nothing went out.`
-              : 'That did not work. Nothing went out.';
+        a.why === 'missing-link'
+          ? 'Replace the missing link before sending.'
+          : a.why === 'unchecked'
+            ? 'Tick "I checked this" first.'
+            : a.why === 'empty'
+              ? 'There is nothing to send.'
+              : a.why === 'said-already'
+                ? `You already sent ${to} these words. Nothing went out.`
+                : 'That did not work. Nothing went out.';
   }
 
   /** Edit, or Done editing: the edit is kept with Uuli, so it is there when the card opens again. */
@@ -96,10 +124,26 @@
       editing = true;
       return;
     }
+    checked = false;
+    if (!text.trim()) {
+      said = 'Enter some text first.';
+      return;
+    }
+    if (text.trim() !== r.text.trim()) {
+      const previous = r.text;
+      busy = true;
+      const ok = await keepEdit(r.id, text);
+      busy = false;
+      if (!ok) {
+        said = 'Uuli could not keep your edit. Copy it before you leave this page.';
+        return;
+      }
+      rememberVersion(r.id, previous);
+      rememberVersion(r.id, text);
+      ticked = {};
+    }
     editing = false;
     said = '';
-    if (text.trim() && text.trim() !== r.text.trim() && !(await keepEdit(r.id, text)))
-      said = 'Uuli could not keep your edit. Copy it before you leave this page.';
   }
 
   async function copy() {
@@ -114,24 +158,51 @@
 </script>
 
 <div
+  class:assistant={inList}
   class="border-accent-line bg-surface-card flex flex-col gap-2.5 rounded-12 border px-3.5 py-3"
   role="group"
   aria-label={`${shapeLabel(r.shape, sends, r.app)}, ready`}
   transition:slide={{ duration: ms(200) }}
 >
+  {#if inList}
+    <div class="text-small flex items-center gap-2 font-semibold">
+      <Icon name="sparkle" class="text-status-busy" size={17} />{r.shape === 'reply'
+        ? 'Draft for ' + to
+        : shapeLabel(r.shape, sends, r.app)}
+      {#if alternatives.length > 1 && !reviewing && !editing && !holding && !over}
+        <select
+          class="bg-surface-inset text-caption ms-auto max-w-28 rounded-6 p-1"
+          aria-label="Draft version"
+          disabled={busy}
+          value={text}
+          onchange={(e) => changeWords(e.currentTarget.value)}
+        >
+          {#each alternatives as words, i}<option value={words}>Version {i + 1}</option>{/each}
+        </select>
+      {/if}
+    </div>
+  {/if}
   <!-- Exactly what will happen: where, to whom, and what it closes. -->
-  <p class="text-small flex flex-wrap items-center gap-x-1.5 gap-y-1">
-    <span class="text-accent-label font-semibold">{shapeLabel(r.shape, sends, r.app)}</span>
-    <span class="text-content-muted" aria-hidden="true">·</span>
-    <span class="text-content-secondary">{r.shape === 'reply' ? 'to' : 'with'} {to}</span>
-    <span class="text-content-muted" aria-hidden="true">·</span>
-    <span class="text-content-secondary min-w-0 truncate">closes: {closes}</span>
-  </p>
-
+  {#if inList}
+    {#if sends}<p class="text-caption text-content-secondary">
+        Messages · {r.to_handle ?? to} · Sending closes this task.
+      </p>{/if}
+  {:else}
+    <p class="text-small flex flex-wrap items-center gap-x-1.5 gap-y-1">
+      <span class="text-accent-label font-semibold">{shapeLabel(r.shape, sends, r.app)}</span>
+      <span class="text-content-muted" aria-hidden="true">·</span>
+      <span class="text-content-secondary">{r.shape === 'reply' ? 'to' : 'with'} {to}</span>
+      <span class="text-content-muted" aria-hidden="true">·</span>
+      <span class="text-content-secondary min-w-0 truncate">closes: {closes}</span>
+    </p>
+  {/if}
   {#if editing && !holding && !over}
     <!-- svelte-ignore a11y_autofocus -- the box opens because the person asked to change the words -->
     <textarea
+      maxlength="4000"
+      disabled={busy}
       bind:value={text}
+      oninput={() => (checked = false)}
       autofocus
       rows="3"
       aria-label="The words"
@@ -161,13 +232,87 @@
     <p class="copyable text-body whitespace-pre-wrap">{text}</p>
   {:else}
     <p
-      class="copyable bg-accent-surface text-body ms-auto w-fit max-w-full rounded-12 rounded-se-4 px-3 py-1.5 whitespace-pre-wrap"
+      class="copyable text-body whitespace-pre-wrap {inList
+        ? 'bg-surface-page border-border-control rounded-10 border p-3'
+        : 'bg-accent-surface ms-auto w-fit max-w-full rounded-12 rounded-se-4 px-3 py-1.5'}"
     >
       {text}
     </p>
   {/if}
 
-  {#if r.note && !over && !edited}
+  {#if inList && r.status === 'ready' && !editing && !reviewing && !outdated}
+    <div class="flex flex-wrap gap-1.5">
+      {#each r.shape === 'reply' ? ['Shorter', 'Warmer', 'More direct'] : ['Fewer steps', 'More detail'] as change}
+        <button
+          type="button"
+          class="border-border-control text-caption hover:bg-surface-inset rounded-full border px-2.5 py-1"
+          disabled={busy}
+          onclick={() => revise(change)}
+        >
+          {change}
+        </button>
+      {/each}
+    </div>
+    <form
+      class="field flex h-10 items-center gap-2 ps-3 pe-1"
+      onsubmit={(e) => {
+        e.preventDefault();
+        revise(instruction);
+      }}
+    >
+      <input
+        class="text-small min-w-0 flex-1 bg-transparent outline-none"
+        maxlength="500"
+        aria-label="Ask Uuli for a change"
+        placeholder="Ask Uuli for a change…"
+        bind:value={instruction}
+      />
+      <button
+        type="submit"
+        class="bg-status-busy text-content-inverted grid size-7 place-content-center rounded-8 disabled:opacity-50"
+        aria-label="Revise draft"
+        disabled={busy || !instruction.trim()}
+      >
+        <Icon name="send" size={15} />
+      </button>
+    </form>
+  {/if}
+  {#if needsLink && r.status === 'ready' && !editing && !outdated}
+    <div
+      class="bg-status-caution-surface text-small flex flex-col items-start gap-2 rounded-10 p-3"
+    >
+      {#if r.releasePages?.length}
+        <p class="font-semibold">
+          {r.releasePages.length === 1
+            ? 'Found the GitHub releases page'
+            : 'Choose a GitHub releases page'}
+        </p>
+        <p class="text-content-secondary">
+          Check that the build is published and {to === 'them' ? 'the recipient' : to} has access before
+          sending.
+        </p>
+        {#each r.releasePages as url (url)}
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            onclick={() => {
+              checked = false;
+              reviewing = false;
+              text = fillLink(text, url);
+              editing = true;
+              said = '';
+            }}
+          >
+            Insert {url.split('/').slice(3, 5).join('/')} releases link
+          </Button>
+        {/each}
+      {:else}
+        <p>Replace the missing link before sending.</p>
+      {/if}
+    </div>
+  {/if}
+  {#if r.note && !over && !edited && !(needsLink && r.releasePages?.length)}
     <p class="text-content-muted text-caption">{r.note}</p>
   {/if}
   {#if r.stale && r.status === 'ready'}
@@ -236,30 +381,63 @@
       </div>
     {/if}
     <div class="flex flex-wrap items-center gap-x-1.5 gap-y-1.5">
-      <!-- Words written before the item changed are not offered to send: Get it ready again, or edit. -->
-      {#if sends && !outdated}
+      {#if reviewing && inList && sends && !outdated}
+        <p class="text-small w-full font-semibold">
+          Send this message to {to}
+          {r.to_handle ? '(' + r.to_handle + ')' : ''}?
+        </p>
+        <p class="text-caption text-content-secondary w-full">
+          You’ll have 10 seconds to undo. Sending marks “{closes}” done.
+        </p>
         <Button
           size="sm"
           variant={lead}
-          {busy}
-          disabled={!text.trim() || (r.checks.length > 0 && !checked)}
+          disabled={busy || needsLink || !text.trim() || (r.checks.length > 0 && !checked)}
           onclick={send}
         >
-          Send in Messages
+          Approve send
         </Button>
-      {:else if !outdated}
-        <Button size="sm" variant={lead} disabled={!text.trim()} onclick={copy}>
-          <Icon name="copy" size={14} /> Copy
+        <Button size="sm" variant="secondary" onclick={() => (reviewing = false)}>Cancel</Button>
+      {:else}
+        <!-- Words written before the item changed are not offered to send: Get it ready again, or edit. -->
+        {#if sends && !outdated}
+          <Button
+            size="sm"
+            variant={lead}
+            {busy}
+            disabled={editing ||
+              needsLink ||
+              busy ||
+              !text.trim() ||
+              (r.checks.length > 0 && !checked)}
+            onclick={() => {
+              if (inList) reviewing = true;
+              else return send();
+            }}
+          >
+            Send in Messages
+          </Button>
+        {:else if !outdated}
+          <Button size="sm" variant={lead} disabled={!text.trim()} onclick={copy}>
+            <Icon name="copy" size={14} /> Copy
+          </Button>
+        {/if}
+        <Button size="sm" variant="secondary" disabled={busy} onclick={toggleEdit}>
+          {editing ? 'Done editing' : 'Edit'}
         </Button>
+        {#if sends && !outdated}
+          <Button size="sm" variant="quiet" disabled={!text.trim()} onclick={copy}>Copy</Button>
+        {/if}
+        <Button size="sm" variant="quiet" onclick={() => dismissReady(r.id)}>Not now</Button>
       {/if}
-      <Button size="sm" variant="secondary" onclick={toggleEdit}>
-        {editing ? 'Done editing' : 'Edit'}
-      </Button>
-      {#if sends && !outdated}
-        <Button size="sm" variant="quiet" disabled={!text.trim()} onclick={copy}>Copy</Button>
-      {/if}
-      <Button size="sm" variant="quiet" onclick={() => dismissReady(r.id)}>Not now</Button>
     </div>
     {#if said}<p class="text-content-secondary text-small" role="alert">{said}</p>{/if}
   {/if}
 </div>
+
+<style>
+  .assistant {
+    background: color-mix(in srgb, var(--color-status-busy) 8%, var(--color-surface-card));
+    border-color: color-mix(in srgb, var(--color-status-busy) 28%, transparent);
+  }
+</style>

@@ -20,12 +20,12 @@ import { forgetOneTimeCodes } from '#lib/server/codes.ts';
 import { releaseHeld } from '#lib/server/ready/index.ts';
 import { startWatcher } from '#lib/server/watch/sweep.ts';
 import { answering, watchStalls } from '#lib/server/timing.ts';
-import { isScratchCopy } from '#lib/server/homes.ts';
+import { desktopDev, isScratchCopy } from '#lib/server/homes.ts';
 import { memorySecrets, trashFiles, useSecretStore } from '@uuli/platform';
 
 // A scratch copy keeps its secrets in this process: it never reads or writes the Mac's Keychain,
 // so no key of the owner's (an ElevenLabs key and its voices) shows in an invented person's copy.
-if (isScratchCopy()) useSecretStore(memorySecrets());
+if (desktopDev() || isScratchCopy()) useSecretStore(memorySecrets());
 
 if (process.env.UULI_APP === '1') {
   process.on('sveltekit:shutdown', () => process.exit(0));

@@ -22,11 +22,21 @@
 
   $effect(() => pollWatch());
 
-  // The list's count stays true as you move around, and every 20 s with the watcher's poll.
+  // Refresh the sidebar, Home and list as soon as sorting finishes. Poll as a fallback
+  // for a sleeping window, a lost stream or a change made by a different screen.
   $effect(() => {
     void refreshKept();
     const t = setInterval(() => void refreshKept(), 20_000);
-    return () => clearInterval(t);
+    const events =
+      typeof EventSource === 'undefined' ? null : new EventSource('/api/keepers/events');
+    const refresh = () => void refreshKept();
+    if (events) events.onmessage = refresh;
+    window.addEventListener('focus', refresh);
+    return () => {
+      clearInterval(t);
+      events?.close();
+      window.removeEventListener('focus', refresh);
+    };
   });
   afterNavigate(() => {
     void refreshKept();
@@ -113,7 +123,7 @@
     ></div>
     <div
       id="screen"
-      class="relative h-full overflow-hidden rounded-14 max-sm:rounded-none"
+      class="relative h-full overflow-hidden rounded-14 outline-none max-sm:rounded-none"
       tabindex="-1"
     >
       {@render children()}

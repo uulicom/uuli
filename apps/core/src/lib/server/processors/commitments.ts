@@ -2,6 +2,8 @@
 // with sorting on and by the reader on this Mac with it off. Every call refreshes against the
 // calendar, so past plans retire. A message older than the cut-off (a day before Uuli first read
 // Messages) makes nothing: a live list, not an inbox of old chores.
+import { listUpdated } from '../watch/list-events.ts';
+import { revealPlaying } from '../after-run.ts';
 import { type AccessChoice, type AgentChoice, DAY_MS, type UuliEvent } from '@uuli/contract';
 import type { Msg } from '@uuli/funnel';
 import { readAsks } from '@uuli/models';
@@ -82,9 +84,12 @@ export async function sortLines(
   const sorted = new Map<Msg, SorterResult>();
   const byConv = new Map<string, Msg[]>();
   for (const m of opts.context)
-    byConv.set(m.conversation, [...(byConv.get(m.conversation) ?? []), m]);
+    byConv.set(placeKey(m.app, m.conversation), [
+      ...(byConv.get(placeKey(m.app, m.conversation)) ?? []),
+      m
+    ]);
   const before = (m: Msg) =>
-    (byConv.get(m.conversation) ?? []).filter((b) => b.at < m.at).slice(-2);
+    (byConv.get(placeKey(m.app, m.conversation)) ?? []).filter((b) => b.at < m.at).slice(-2);
   // Oldest first, so a later line can say it is about the job an earlier one brings (`same_as`).
   const inputs: SortInput[] = [];
   for (const msg of [...lines].sort((a, b) => timeOf(a) - timeOf(b)))
@@ -290,6 +295,7 @@ async function run(events: LoggedEvent[], now: Date): Promise<void> {
   // The calendar as it stands, a move a message settled in counted, never the raw read alone:
   // the list and "Your calendar" read one time (2026-12-08_the-list-and-the-calendar-read-one-time.md).
   await refresh(db, await calendarForList(db, now), now);
+  if (events.some((e) => e.kind === 'message' || e.kind === 'alert')) listUpdated();
 }
 
 /** Log events as the list reads them: messages and mail, never bulk, a mail as one line. */
@@ -342,10 +348,31 @@ async function readLines(
     now
   );
   const agent = opts.aiSort ? (await mem.getSetting<AccessChoice>('access'))?.agent : undefined;
+  // Interactive reveals need message passages, but the list can wait for playback.
+  // Store only event IDs. The normal retry path rechecks access and skips discarded moments.
+  if (agent && lastDay.length && opts.tries === undefined && revealPlaying()) {
+    await waitForSort(lastDay.map(eventIdOf), 0);
+    return;
+  }
+  // A quick read can split two consecutive texts. Supply recent preceding lines from
+  // the same allowed place as context only. Never present them as new work a second time.
+  let context = opts.context ?? [];
+  if (agent && lastDay.length && !opts.context) {
+    const places = new Set(lastDay.map((m) => placeKey(m.app, m.conversation)));
+    const ids = new Set(lastDay.map(eventIdOf));
+    const from = new Date(now.getTime() - 120_000);
+    const recent = await linesBack(db, [], {
+      conversations: [...new Set(lastDay.map((m) => m.conversation))],
+      from
+    });
+    context = recent.filter(
+      (m) => places.has(placeKey(m.app, m.conversation)) && !ids.has(eventIdOf(m))
+    );
+  }
   const read = agent
     ? await sortLines(lastDay, {
         agent,
-        context: [...(opts.context ?? []), ...lastDay].sort((x, y) => x.at.localeCompare(y.at)),
+        context: [...context, ...lastDay].sort((x, y) => x.at.localeCompare(y.at)),
         now,
         tries: opts.tries ?? 0
       })
@@ -361,7 +388,7 @@ async function readLines(
   );
 }
 
-/** Puts lines a failed sort call read back in the queue for the next sweep (`retrySorts`). */
+/** Queues deferred or failed lines by event ID for the next available turn (`retrySorts`). */
 async function waitForSort(ids: string[], tries: number): Promise<void> {
   const mem = await memory();
   const queued = (await mem.getSetting<RetryBatch[]>(RETRY_SETTING)) ?? [];
@@ -379,6 +406,7 @@ const BEFORE_MS = DAY_MS;
  * discarded since is not read again. Waits while Uuli is not noting the day.
  */
 export async function retrySorts(now = new Date()): Promise<void> {
+  if (revealPlaying()) return;
   const mem = await memory();
   if (!((await mem.getSetting<RetryBatch[]>(RETRY_SETTING)) ?? []).length) return;
   const watch = await collectingState(now);
@@ -386,19 +414,28 @@ export async function retrySorts(now = new Date()): Promise<void> {
   await inLogTurn(async () => {
     // Read in the log's turn, so a batch a processor adds meanwhile is never lost.
     const queued = (await mem.getSetting<RetryBatch[]>(RETRY_SETTING)) ?? [];
-    await mem.setSetting(RETRY_SETTING, []);
     for (const batch of queued) {
-      const lines = await linesBack(mem.db, batch.ids);
-      if (!lines.length) continue;
-      const first = Math.min(...lines.map((m) => new Date(m.at).getTime()));
-      const ids = new Set(lines.map((m) => m.id));
-      const before = (
-        await linesBack(mem.db, [], {
-          conversations: [...new Set(lines.map((m) => m.conversation))],
-          from: new Date(first - BEFORE_MS)
-        })
-      ).filter((m) => !ids.has(m.id));
-      await readLines(lines, now, { aiSort: watch.aiSort, tries: batch.tries, context: before });
+      if (revealPlaying()) return;
+      const access = await mem.getSetting<AccessChoice>('access');
+      const allowed = (m: Msg) =>
+        (m.app === 'Mail' ? access?.deep?.mail : access?.deep?.messages) === true;
+      const lines = (await linesBack(mem.db, batch.ids)).filter(allowed);
+      if (lines.length) {
+        const first = Math.min(...lines.map((m) => new Date(m.at).getTime()));
+        const ids = new Set(lines.map((m) => m.id));
+        const before = (
+          await linesBack(mem.db, [], {
+            conversations: [...new Set(lines.map((m) => m.conversation))],
+            from: new Date(first - BEFORE_MS)
+          })
+        ).filter((m) => allowed(m) && !ids.has(m.id));
+        await readLines(lines, now, { aiSort: watch.aiSort, tries: batch.tries, context: before });
+        listUpdated();
+      }
+      // Remove only the finished batch. An interrupted app keeps the rest, including any
+      // smaller retry batches appended by sortLines while this turn owns the log.
+      const remaining = (await mem.getSetting<RetryBatch[]>(RETRY_SETTING)) ?? [];
+      await mem.setSetting(RETRY_SETTING, remaining.slice(1));
     }
   });
 }

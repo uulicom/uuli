@@ -21,7 +21,13 @@
   } from '#lib/chats/store.svelte.ts';
   import { reportError } from '#lib/report-error.ts';
   import { MEANING } from '#lib/chats/reactions.ts';
-  import { ACTIVITY_PAGE, activityRows, took, type ActivityRow } from '#lib/chats/progress.ts';
+  import {
+    ACTIVITY_PAGE,
+    activityRows,
+    liveActivityRows,
+    took,
+    type ActivityRow
+  } from '#lib/chats/progress.ts';
   import {
     doneButton,
     heldLink,
@@ -99,9 +105,14 @@
    * writes it. Once the answer is in, the steps fold into one line under it.
    */
   const progress = $derived(thinking ? chats.progress[id] : undefined);
-  const liveRows = $derived(activityRows(progress?.steps ?? []).slice(-ACTIVITY_PAGE));
+  const liveRows = $derived(liveActivityRows(progress?.steps ?? []));
   let earlierSteps = $state<Record<string, number>>({});
-  const current = $derived(progress?.steps.findLast((s) => s.end === undefined));
+  const current = $derived(liveRows.at(-1));
+  const tucked = $derived(
+    lines.at(-1)?.role === 'you' &&
+      !lines.at(-1)?.failed &&
+      !permits.asks.some((a) => a.chat === id)
+  );
   /** The clock for "so far", ticking while Uuli answers. */
   let clock = $state(0);
   /** The answers whose steps are open. */
@@ -770,7 +781,7 @@
   </header>
 
   <div bind:this={scroller} class="min-h-0 flex-1 overflow-y-auto px-6 py-6 md:px-9">
-    <div class="mx-auto flex min-h-full max-w-[44rem] flex-col gap-5">
+    <div class="@container mx-auto flex min-h-full max-w-[44rem] flex-col gap-5">
       {#each lines as l, li (l.key ?? l.id)}
         <!-- One line that cannot be shown never takes the chat with it: it shows plainly, and the
              error goes to the server's log. -->
@@ -793,7 +804,7 @@
                  the row starts below the badge, which hangs past a short bubble; a Noted line
                  already clears it. -->
               <div
-                class="ease-out-soft hide-until-hover -me-2 flex items-center gap-0.5 transition-opacity duration-(--motion-fast) group-focus-within:opacity-100 group-hover:opacity-100 {l.reaction &&
+                class="ease-out-soft hide-until-hover relative -me-2 flex items-center gap-0.5 transition-opacity duration-(--motion-fast) group-focus-within:opacity-100 group-hover:opacity-100 {l.reaction &&
                 !l.noted?.length
                   ? 'mt-3'
                   : ''}"
@@ -1051,7 +1062,7 @@
         {#if progress?.steps.length}
           <!-- What Uuli is really doing: each step as it happens, then the answer as the AI writes
                it. Screen readers hear the step under way, not every word. -->
-          <div class="flex flex-col gap-3" in:land={{ duration: 200 }}>
+          <div class:tucked class="flex flex-col gap-3" in:land={{ duration: 200 }}>
             <ol class="text-content-secondary text-small flex flex-col gap-1">
               {#each liveRows as s (s.key)}
                 {@render stepRow(s, true)}
@@ -1070,6 +1081,7 @@
           </div>
         {:else}
           <div
+            class:tucked
             class="text-content-secondary text-small flex items-center gap-2.5"
             role="status"
             in:land={{ duration: 200 }}
@@ -1189,3 +1201,20 @@
     </p>
   </div>
 </main>
+
+<style>
+  .tucked {
+    margin-block-start: -1rem;
+  }
+  /* On a wide chat the activity can sit beside the bubble's hover actions. Keep the draft full width. */
+  @container (min-width: 38rem) {
+    .tucked {
+      margin-block-start: -2.25rem;
+    }
+    .tucked > ol,
+    .tucked[role='status'] {
+      margin-inline-end: 21rem;
+      overflow-wrap: anywhere;
+    }
+  }
+</style>

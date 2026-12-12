@@ -1,13 +1,15 @@
 // The watcher (docs/decisions/2026-11-19_uuli-notes-the-day-with-a-breather.md): while on, it
-// reads each source into the log
-// every two minutes (the app in front every 20 seconds), and the processors turn that into moments
+// reads all sources every two minutes, changed Mac inboxes every three seconds and the front app
+// every 20 seconds. The processors turn that into moments
 // and keepers. A breather reads nothing; on resume the cursors jump to now, so the gap is never
 // read. Off the Mac each reader checks the platform's capability table.
 import { DEEP_SWITCHES, type AccessChoice, type DeepChoice, type SourceKind } from '@uuli/contract';
 import { rulesFor } from '@uuli/funnel';
 import { memory } from '@uuli/memory';
 import { AI_READS, nextDeep, type AiReads } from '#lib/switches.ts';
-import { available } from '@uuli/platform';
+import { readHome } from '../homes.ts';
+import { changedInboxes, inboxStamps, INBOX_MS, type Stamps } from './inbox.ts';
+import { available, os } from '@uuli/platform';
 import { revealPlaying } from '../after-run.ts';
 import { commitments, retrySorts } from '../processors/commitments.ts';
 import { PROCESSORS } from '../processors/index.ts';
@@ -36,6 +38,10 @@ const g = globalThis as unknown as {
     sweep?: ReturnType<typeof setInterval>;
     front?: ReturnType<typeof setInterval>;
     running?: boolean;
+    checking?: boolean;
+    fullPending?: boolean;
+    stamps?: Stamps;
+    inboxTick?: () => void;
     tick?: () => void;
     frontTick?: () => void;
   };
@@ -75,6 +81,7 @@ export async function setWatch(
       ? new Date(now.getTime() + minutes * 60_000).toISOString()
       : '9999-12-31T00:00:00.000Z';
   }
+  if (g.uuliWatch) g.uuliWatch.stamps = undefined;
   await saveState(s);
   if (action === 'on' || action === 'resume') void sweepNow({ now });
   return s;
@@ -115,10 +122,61 @@ export async function rules() {
 // ---------------------------------------------------------------------------
 // The sweep
 
+// Use exactly the normal readers, access checks, cursors and processor order for early reads.
+async function readInbox(source: typeof messagesSource | typeof mailSource, now: Date) {
+  const readers = PROCESSORS.filter(
+    (p): p is CoreProcessor => 'run' in p && p.listens.includes('message')
+  );
+  const from = await messagesFrom(readers, now, source.id);
+  return readSource(source, { now, processors: PROCESSORS, from: from ?? undefined });
+}
+
+export async function checkInboxes() {
+  const state = g.uuliWatch;
+  if (
+    !state?.stamps ||
+    !Object.keys(state.stamps).length ||
+    state.running ||
+    state.checking ||
+    revealPlaying()
+  )
+    return;
+  state.checking = true;
+  try {
+    const previous = state.stamps;
+    const s = await watchState();
+    const mem = await memory();
+    const current = await inboxStamps(readHome(), s, await mem.getSetting<AccessChoice>('access'));
+    if (state.stamps !== previous) return;
+    state.stamps = current;
+    for (const id of changedInboxes(previous, current)) {
+      if (state.stamps !== current || state.fullPending) break;
+      const fresh = await watchState();
+      if (!fresh.on || fresh.pausedUntil !== null) break;
+      const access = await mem.getSetting<AccessChoice>('access');
+      if (access?.deep?.[id] !== true) continue;
+      const source = id === 'messages' ? messagesSource : mailSource;
+      await readInbox(source, new Date());
+    }
+  } catch (e) {
+    console.error('uuli: early inbox check failed', e);
+  } finally {
+    state.checking = false;
+    if (state.fullPending) {
+      state.fullPending = false;
+      state.tick?.();
+    }
+  }
+}
+
 /** One sweep: each source read into the log, the processors after each. No-op while one runs. */
 export async function sweepNow(opts: { now?: Date } = {}): Promise<WatchState['last'] | null> {
   g.uuliWatch ??= {};
   if (g.uuliWatch.running) return null;
+  if (g.uuliWatch.checking) {
+    g.uuliWatch.fullPending = true;
+    return null;
+  }
   // Set before the first await: the persona eval waits on it right after turning the watcher on.
   g.uuliWatch.running = true;
   const now = opts.now ?? new Date();
@@ -129,6 +187,7 @@ export async function sweepNow(opts: { now?: Date } = {}): Promise<WatchState['l
     if (s.on && s.pausedUntil && new Date(s.pausedUntil) <= now)
       s = await setWatch('resume', undefined, { now });
     if (!collecting(s, now)) {
+      g.uuliWatch.stamps = undefined;
       stopFileNotices();
       // A breather reads nothing new, but a new item still gets the rules' read. Never the AI's:
       // nothing leaves in a breather.
@@ -140,15 +199,15 @@ export async function sweepNow(opts: { now?: Date } = {}): Promise<WatchState['l
       (await mem.db.query<{ n: number }>('select count(*)::int as n from keepers')).rows[0]?.n ?? 0;
     const before = await keepers();
 
-    // Every processor that reads message text, so the read starts early enough for each.
-    const readers = PROCESSORS.filter(
-      (p): p is CoreProcessor => 'run' in p && p.listens.includes('message')
-    );
-    const from = await messagesFrom(readers, now);
+    if (os === 'darwin')
+      g.uuliWatch.stamps = await inboxStamps(
+        readHome(),
+        s,
+        await mem.getSetting<AccessChoice>('access')
+      );
+    const messages = await readInbox(messagesSource, now);
+    const mail = await readInbox(mailSource, now);
     const read = { now, processors: PROCESSORS };
-    const messages = await readSource(messagesSource, { ...read, from: from ?? undefined });
-    const mailFrom = await messagesFrom(readers, now, mailSource.id);
-    const mail = await readSource(mailSource, { ...read, from: mailFrom ?? undefined });
     const visits = await readSource(visitsSource, read);
     const files = await readSource(filesSource, read);
     await readSource(agentsSource, read);
@@ -228,6 +287,8 @@ export async function setReads(change: {
     mail: change.mail,
     ...(change.ai ? AI_READS[change.ai] : {})
   });
+  if (g.uuliWatch && (deep.messages !== was || deep.mail !== wasMail))
+    g.uuliWatch.stamps = undefined;
   await mem.setSetting('access', {
     ...access,
     sources: {
@@ -242,7 +303,7 @@ export async function setReads(change: {
   // yes has no cursor yet, so its first read looks back (`mailSource`: 90 days).
   if (deep.messages && !was) await jumpSource(messagesSource, { now: new Date() });
   if (deep.mail && !wasMail) await jumpSource(mailSource, { now: new Date() });
-  if ((deep.messages && !was) || (deep.mail && !wasMail) || change.calendar) void sweepNow();
+  if (deep.messages !== was || deep.mail !== wasMail || change.calendar) void sweepNow();
 }
 
 /** One sample of the app in front; a failure is stored as a gap in app time. */
@@ -264,8 +325,10 @@ export async function sampleFrontOnce(sample: () => Promise<void> = sampleFront)
 export function startWatcher() {
   g.uuliWatch ??= {};
   g.uuliWatch.tick = () => void sweepNow();
+  g.uuliWatch.inboxTick = () => void checkInboxes();
   g.uuliWatch.frontTick = () => void sampleFrontOnce();
   if (g.uuliWatch.sweep) return;
+  if (os === 'darwin') setInterval(() => g.uuliWatch?.inboxTick?.(), INBOX_MS).unref();
   g.uuliWatch.sweep = setInterval(() => g.uuliWatch?.tick?.(), SWEEP_MS);
   if (available('watch-front-app'))
     g.uuliWatch.front = setInterval(() => g.uuliWatch?.frontTick?.(), FRONT_MS);

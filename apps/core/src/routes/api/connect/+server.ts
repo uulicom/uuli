@@ -1,6 +1,7 @@
 import { grokReady, grokSupported } from '#lib/server/grok-login.ts';
 import { join } from 'node:path';
-import { readHome, NO_HOME } from '#lib/server/homes.ts';
+import { memory } from '@uuli/memory';
+import { desktopDev, readHome, NO_HOME } from '#lib/server/homes.ts';
 import { error, json } from '@sveltejs/kit';
 import type { AgentChoice } from '@uuli/contract';
 import { isSandboxed, os, pathList, spawnTool, type Os } from '@uuli/platform';
@@ -203,9 +204,19 @@ function signInMessage(agent: Client) {
   return 'Sign in to this profile in Terminal with “' + cmd + '”, then try again.';
 }
 
+// A Dev selection belongs to this database only. Never add, remove or probe the
+// installed app's user-wide MCP registration when choosing an AI for Dev.
+function devPick(agent: Client) {
+  return 'dev-ai:' + agent.cli + ':' + agent.profileDir;
+}
+
 export async function GET({ url }) {
   const agent = client(url.searchParams.get('cli'), url.searchParams.get('profile') || undefined);
   const env = agentEnv(agent, await pathList());
+  if (desktopDev()) {
+    const picked = await (await memory()).getSetting<boolean>(devPick(agent));
+    return json({ connected: !!picked && (await signedIn(agent, env)), keyInFile: false });
+  }
   const ready = await signedIn(agent, env);
   return json({
     connected: ready && (await healthy(agent, env, url)),
@@ -230,6 +241,13 @@ export async function POST({ request, url }) {
       });
   }
   if (!(await signedIn(agent, env))) return json({ ok: false, message: signInMessage(agent) });
+  if (desktopDev()) {
+    await (await memory()).setSetting(devPick(agent), true);
+    return json({
+      ok: true,
+      message: 'Ready for Uuli Dev. Your regular Uuli connection is unchanged.'
+    });
+  }
   const endpoint = url.origin + '/mcp';
   const token = await mcpToken();
   const failed = () =>

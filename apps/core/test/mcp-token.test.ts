@@ -312,3 +312,52 @@ test('signed-out profiles get instructions before any registration changes', asy
     _useConnectRunner(null);
   }
 });
+
+test('Dev checks all three sign-ins without touching the installed MCP registrations', async () => {
+  const { handleMcp } = await import('../src/lib/server/mcp.ts');
+  const before = process.env.VITE_UULI_DESKTOP_DEV;
+  const calls: string[] = [];
+  const normalToken = await mcpToken();
+  process.env.VITE_UULI_DESKTOP_DEV = 'daily';
+  _useConnectRunner(async (cmd, args) => {
+    calls.push([cmd, ...args].join(' '));
+    if (args[0] === 'auth') return { ok: true, out: '{"loggedIn":true}' };
+    if (args[0] === 'login') return { ok: true, out: 'Logged in using ChatGPT' };
+    if (args[0] === '--version') return { ok: true, out: 'grok 1.0.77' };
+    throw new Error('Dev tried to manage an external connection');
+  });
+  try {
+    for (const cli of ['claude', 'codex', 'grok']) {
+      const profileDir = join(dir, 'home', '.' + cli);
+      mkdirSync(profileDir, { recursive: true });
+      if (cli === 'grok')
+        writeFileSync(
+          join(profileDir, 'auth.json'),
+          JSON.stringify({ fixture: { expires_at: '2099-01-01T00:00:00Z' } })
+        );
+      const url = new URL('http://127.0.0.1:4610/api/connect?cli=' + cli);
+      const connected = async () => (await (await GET({ url } as never)).json()).connected;
+      assert.equal(await connected(), false);
+      const request = new Request(url, {
+        method: 'POST',
+        body: JSON.stringify({ cli, profileDir })
+      });
+      assert.equal((await (await POST({ request, url } as never)).json()).ok, true);
+      assert.equal(await connected(), true);
+    }
+    assert.equal(
+      calls.some((line) => line.includes('mcp')),
+      false
+    );
+    const denied = await handleMcp(
+      new Request('http://127.0.0.1:4610/mcp', {
+        headers: { authorization: 'Bearer ' + normalToken }
+      })
+    );
+    assert.equal(denied.status, 403);
+  } finally {
+    _useConnectRunner(null);
+    if (before === undefined) delete process.env.VITE_UULI_DESKTOP_DEV;
+    else process.env.VITE_UULI_DESKTOP_DEV = before;
+  }
+});

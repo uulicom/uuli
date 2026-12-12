@@ -15,6 +15,7 @@ import { approve, dismiss, noteCopied, saveEdit, undo } from './requests.ts';
 export interface Ready {
   id: string;
   item_id: string;
+  releasePages?: string[];
   /** `messages`: Uuli can send it, on a yes. `copy`: the person sends it themselves. */
   channel: 'messages' | 'copy';
   app: string | null;
@@ -64,6 +65,12 @@ export async function refreshReady() {
   }
 }
 
+// Keep alternatives only in this session. The chosen text stays in the existing draft.
+export const versions = $state<Record<string, string[]>>({});
+export function rememberVersion(id: string, text: string) {
+  const all = versions[id] ?? [];
+  if (!all.includes(text)) versions[id] = [...all, text].slice(-12);
+}
 const WHY: Record<string, string> = {
   'no-item': 'This is no longer open on your list.',
   'no-ai': NO_AI,
@@ -75,7 +82,11 @@ const WHY: Record<string, string> = {
  * "Get it ready": the person's AI writes what this item needs, picked by the job. With `reply`, the
  * person asked for a reply to its person, so a reply is what comes back. It can take a minute.
  */
-export async function getReady(item: string, reply = false) {
+export async function getReady(
+  item: string,
+  reply = false,
+  options?: { plan: true; checklist?: boolean } | { revision: { id: string; instruction: string } }
+) {
   if (ready.working[item]) return;
   ready.working[item] = true;
   if (reply) ready.asked[item] = true;
@@ -85,12 +96,17 @@ export async function getReady(item: string, reply = false) {
     const r = await fetch('/api/ready', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(reply ? { item, reply } : { item })
+      body: JSON.stringify(reply ? { item, reply } : { item, ...options })
     });
     const j = (await r.json()) as
       { ok: true; ready: Ready } | { ok: false; why: string; category?: string };
-    if (j.ok) ready.list = [j.ready, ...ready.list.filter((x) => x.item_id !== item)];
-    else ready.said[item] = j.why === 'held' ? heldReady(j.category) : (WHY[j.why] ?? WHY.failed);
+    if (j.ok) {
+      const prior = readyFor(item);
+      if (prior && prior.id === j.ready.id) rememberVersion(prior.id, prior.text);
+      rememberVersion(j.ready.id, j.ready.text);
+      ready.list = [j.ready, ...ready.list.filter((x) => x.item_id !== item)];
+      if (prior?.id === j.ready.id) await refreshReady();
+    } else ready.said[item] = j.why === 'held' ? heldReady(j.category) : (WHY[j.why] ?? WHY.failed);
   } catch {
     ready.said[item] = WHY.failed;
   } finally {

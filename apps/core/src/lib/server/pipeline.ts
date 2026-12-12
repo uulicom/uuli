@@ -28,6 +28,7 @@ import { revealAppTime } from './apptime/context.ts';
 import { applyRules, projectItems } from './processors/items.ts';
 import { projectThings } from './processors/things.ts';
 import { inRunTurn } from './run-turn.ts';
+import { retrySorts } from './processors/commitments.ts';
 import { afterReveal, afterRunState, hold, played, type AfterRunState } from './after-run.ts';
 import { embedPassages, EMBED_PER_RUN, EMBED_RUN_MS } from './passages/embed.ts';
 import { keepScanPassages } from './passages/keep.ts';
@@ -108,7 +109,10 @@ export function startRun(
     now: { message: 'Getting ready', since: Date.now() },
     after: () => afterRunState(state.id)
   };
-  if (opts.holdAfterRun) hold(state.id);
+  if (opts.holdAfterRun) {
+    hold(state.id);
+    afterReveal(state.id, 'commitments.sort', () => retrySorts());
+  }
   g.uuliRuns!.set(state.id, state);
   g.uuliCurrent = state.id;
   void inRunTurn(() => execute(state, choice, opts.now ?? new Date()));
@@ -338,6 +342,9 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
           },
           // 2. Guard: the door applies the built-in categories and the user's own store rules
           // before anything reaches the log.
+          onProcessing: () => {
+            state.now.detail = 'Preparing your list and message history';
+          },
           onDoor: () => {
             if (fastReveal && choice.agent)
               fast = writeFast(choice.agent, early.topics?.stage.topics ?? []).catch((e) => {

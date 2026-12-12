@@ -5,6 +5,7 @@
   import { platform } from '#lib/platform.svelte.ts';
   import { installTitleBar } from '#lib/shell/title-bar.ts';
 
+  const devProfile = import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV;
   let { children } = $props();
 
   onMount(() => {
@@ -14,4 +15,25 @@
 
 <div class="relative h-full">
   {@render children()}
+  {#if devProfile}
+    <div class="dev-flag">Uuli Dev · {devProfile === 'fresh' ? 'Fresh start' : 'Local'}</div>
+  {/if}
 </div>
+
+<style>
+  .dev-flag {
+    position: fixed;
+    z-index: 9999;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #64f6d0;
+    color: #082720;
+    border-radius: 0 0 9px 9px;
+    padding: 3px 12px 4px;
+    font: 750 11px/14px system-ui;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    pointer-events: none;
+  }
+</style>

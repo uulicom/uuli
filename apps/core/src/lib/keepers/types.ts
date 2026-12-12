@@ -166,6 +166,8 @@ export interface KeeperView {
 
 /** One line of an item's history, as `KeeperView.history` carries it. */
 export interface HistoryLine {
+  /** A follow-up belongs to the current handoff and never replaces the deadline. */
+  checkIn?: Due | null;
   at: string;
   change: string;
   doubt?: 'day' | 'done';

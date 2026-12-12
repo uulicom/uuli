@@ -2,6 +2,7 @@
 // table, while the watcher collects. The door has already guarded each event.
 import { DAY_MS, type JsonValue, type UuliEvent } from '@uuli/contract';
 import { memory, type LoggedEvent } from '@uuli/memory';
+import { excerpt } from '../watch/excerpt.ts';
 import { calendarEvent } from '../sources/calendar.ts';
 import { THEIR_WORDS_DAYS } from '../retention.ts';
 import { readBeforeUpdate } from '../sources/floors.ts';
@@ -88,7 +89,7 @@ function messageMoment(e: LoggedEvent, b: Batch): Projected | null {
       app: m.app,
       kind: e.kind,
       title: `${who}${m.fromMe && m.conversationName ? ` to ${m.conversationName}` : where}`,
-      detail: m.text.slice(0, 2000),
+      detail: excerpt(m.text, 2000),
       who: m.fromMe ? null : (m.sender ?? null),
       conversation: m.conversation,
       fromMe: m.fromMe,

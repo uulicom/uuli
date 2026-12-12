@@ -18,15 +18,22 @@ export const kept = $state<{
   loaded: boolean;
 }>({ open: [], ordered: null, loaded: false });
 
+// An older poll must never overwrite a more recent sort or edit.
+let requested = 0,
+  applied = 0;
+
 /**
  * Reads the list and its order as one snapshot, so a card never shows where it just left. A failed
  * read keeps what was shown: a list that could not be read is not an empty one.
  */
 export async function refreshKept() {
+  const version = ++requested;
   try {
     const r = await fetch('/api/keepers/order');
     if (!r.ok) return;
     const { open, ordered } = (await r.json()) as Snapshot;
+    if (version < applied) return;
+    applied = version;
     kept.open = open;
     kept.ordered = ordered;
     kept.loaded = true;

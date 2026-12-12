@@ -369,3 +369,32 @@ describe('an item and its calendar event', () => {
     assert.equal((await row('k-scope')).waiting_on, null, 'Undo puts it back as it was');
   });
 });
+
+test('A handoff keeps the task deadline, even when changing just the check-in and undoing it', async () => {
+  const { editTask } = await import('../src/lib/server/watch/keepers.ts');
+  const { checkIn } = await import('../src/lib/keepers/list-board.ts');
+  const { listRow } = await import('../src/lib/server/truth/list.ts');
+  const id = 'k-handoff';
+  await item(id, { kind: 'remember', due_day: '2030-03-08', committed: true });
+  const first = await editTask(await db(), id, 'handoff', 'Alex', '2030-03-02');
+  assert.ok(first);
+  const read = async () => {
+    const k = await listRow(id);
+    assert.ok(k);
+    assert.equal(k.due_day, '2030-03-08');
+    assert.equal(k.waiting_on, 'Alex');
+    return checkIn(k);
+  };
+  assert.deepEqual(await read(), { day: '2030-03-02' });
+  const second = await editTask(await db(), id, 'handoff', 'Alex', '2030-03-06');
+  assert.ok(second);
+  assert.deepEqual(await read(), { day: '2030-03-06' });
+  assert.equal(await takeBack(await db(), second), true);
+  assert.deepEqual(await read(), { day: '2030-03-02' });
+  await answer(await db(), id, 'mine');
+  assert.equal((await row(id)).waiting_on, null);
+  await editTask(await db(), id, 'edit-task', 'Return the books', '2030-03-10');
+  const renamed = await listRow(id);
+  assert.equal(renamed?.title, 'Return the books');
+  assert.equal(renamed?.due_day, '2030-03-10');
+});

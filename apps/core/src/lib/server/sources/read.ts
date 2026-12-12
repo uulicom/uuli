@@ -66,9 +66,11 @@ type ReadOptions = {
   now: Date;
   /** What runs over the log after the read. Passed in, so this file imports no processor. */
   processors: (Processor | CoreProcessor)[];
+  /** The scanner can use admitted rows while processors build the list and passages. */
+  onRead?: (read: Read) => void;
 };
 
-type Read = { admitted: number; phase: ReadPhase; events: UuliEvent[]; missed: Missed[] };
+export type Read = { admitted: number; phase: ReadPhase; events: UuliEvent[]; missed: Missed[] };
 
 const SETTING = 'sources';
 
@@ -153,9 +155,15 @@ export async function readSource(
   const finished = new Date();
   await noteRead(kind, finished);
   await noteGaps(kind, finished.toISOString(), missed);
+  const result: Read = {
+    admitted: read.admitted,
+    phase: missed.length ? 'partial' : 'done',
+    events: read.written,
+    missed
+  };
+  opts.onRead?.(result);
   await runProcessors(opts.processors, { now: opts.now, unreturned });
-  const phase = missed.length ? 'partial' : 'done';
-  return { admitted: read.admitted, phase, events: read.written, missed };
+  return result;
 }
 
 /** Moves a source's cursor to the present. A source with no cursor keeps none. */

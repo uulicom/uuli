@@ -90,6 +90,7 @@ static GONE: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
 static SIGNAL_PIPE: AtomicI32 = AtomicI32::new(-1);
 
 pub struct Server {
+    pub dev: bool,
     pub node: PathBuf,
     /// The staged server folder, `<resources>/server`.
     pub code: PathBuf,
@@ -182,12 +183,21 @@ impl Server {
         #[cfg(windows)]
         windows::no_console(&mut command);
         clean_env(&mut command);
+        let entry = if self.dev {
+            command.env("UULI_NO_WATCH", "1").env(
+                "VITE_UULI_DESKTOP_DEV",
+                if self.port == 4611 { "fresh" } else { "daily" },
+            );
+            self.code.join("apps/desktop/scripts/dev-server.mjs")
+        } else {
+            self.code.join(ENTRY)
+        };
         let mut child = command
             // No inspector on SIGUSR1 (on Windows, on its remote request): no
             // other program of this user can attach to Node and borrow
             // Uuli's permissions.
             .arg("--disable-sigusr1")
-            .arg(self.code.join(ENTRY))
+            .arg(entry)
             .current_dir(self.code.join(CWD))
             .env("PORT", &port)
             .env("UULI_PORT", &port)

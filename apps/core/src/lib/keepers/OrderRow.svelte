@@ -143,7 +143,7 @@
 })}
   <!-- While it saves, the picker stays in view, dimmed, and takes no second press. -->
   <fieldset disabled={busy} class="min-w-0 transition-opacity" class:opacity-45={busy}>
-    <DuePicker {...p} />
+    <DuePicker item={k} {busy} {...p} />
   </fieldset>
 {/snippet}
 

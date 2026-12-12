@@ -56,6 +56,10 @@ import { readableNow } from '../folder-access.ts';
 /** The sources read directly, the fast way: no Spotlight walk, no document text, no model. */
 export const FAST_SOURCES: SourceKind[] = ['browser', 'git', 'agents', 'calendar'];
 
+// Only the measured subject recurs. Examples under it have no spread of their own.
+export type EvidenceLine = BlockLine & { scope?: 'subject' | 'context'; person?: string };
+type ScanLine = Pick<EvidenceLine, 'text' | 'scope'> & { pack: string };
+
 export interface Pack {
   id: string;
   /** Whether its lines cleared `PATTERN_BAR`, or are moments: dated, only a moment or a question. */
@@ -63,7 +67,7 @@ export interface Pack {
   /** What the chapter written from it is about. */
   angle: string;
   /** Its lines as the gate kept them; a passage goes as the gate's passage part. */
-  lines: BlockLine[];
+  lines: EvidenceLine[];
   /** How long it reads, their words inline. */
   chars: number;
 }
@@ -536,7 +540,7 @@ export function momentLines(
   cites: Cites,
   topics: Topic[] = [],
   owners: Owners = new Map()
-): { pack: string; text: string }[] {
+): ScanLine[] {
   const parts = momentParts(all, now, cites, topics, owners);
   for (;;) {
     const r = parts.next();
@@ -550,7 +554,7 @@ export function momentLines(
  */
 export async function momentLinesInTurns(
   ...args: Parameters<typeof momentLines>
-): Promise<{ pack: string; text: string }[]> {
+): Promise<ScanLine[]> {
   const parts = momentParts(...args);
   for (;;) {
     const r = parts.next();
@@ -566,10 +570,11 @@ function* momentParts(
   cites: Cites,
   topics: Topic[] = [],
   owners: Owners = new Map()
-): Generator<void, { pack: string; text: string }[]> {
+): Generator<void, ScanLine[]> {
   const moments = all.filter((m) => !isNoisePage(m));
-  const lines: { pack: string; text: string }[] = [];
-  const add = (pack: string, text: string) => lines.push({ pack, text });
+  const lines: ScanLine[] = [];
+  const add = (pack: string, text: string, scope?: EvidenceLine['scope']) =>
+    lines.push({ pack, text, ...(scope ? { scope } : {}) });
   const tagged = (tag: string) => (tag ? ` ${tag}` : '');
   const byKind = (k: string) => moments.filter((m) => m.kind === k);
   const nowAt = new Date(now);
@@ -640,7 +645,8 @@ function* momentParts(
       `### ${repo}${owner}${tag}: ${cs.length} commits in ${weeks} weeks, from ${when(cs[0].at)} to ${when(cs[cs.length - 1].at)}` +
         (agentN
           ? `, ${agentN} of them made with an AI agent; ${late} of the user's own between midnight and 5am, and ${agentLate} of the agent's, which are the agent's hours, not the user's`
-          : `, ${late} between midnight and 5am`)
+          : `, ${late} between midnight and 5am`),
+      'subject'
     );
     for (const c of acrossWeeks(cs, 5).reverse())
       add('work', `- ${when(c.at)}: "${clip(c.text, 110)}"${c.agent ? ' (with an AI agent)' : ''}`);
@@ -675,12 +681,13 @@ function* momentParts(
       .sort((a, b) => b.n - a.n)
       .slice(0, 14)
       .map((e) => `"${clip(e.x.text, 60)}"`);
-    add('seasons', `- ${monthWords(d)}: ${sample.join(', ')}`);
+    add('seasons', `- ${monthWords(d)}: ${sample.join(', ')}`, 'context');
   }
   for (const q of goneQuiet(moments, now))
     add(
       'seasons',
-      `- Gone quiet${tagged(cites.tag('Q', [activityOf(q.word)]))}: "${q.word}" filled ${q.n} pages and searches, the last on ${when(q.last)}, and nothing since: something they used to do, or finished. That is when they last looked, not when they stopped.`
+      `- Gone quiet${tagged(cites.tag('Q', [activityOf(q.word)]))}: "${q.word}" filled ${q.n} pages and searches, the last on ${when(q.last)}, and nothing since: something they used to do, or finished. That is when they last looked, not when they stopped.`,
+      'context'
     );
 
   yield;
@@ -693,10 +700,15 @@ function* momentParts(
     weeks: new Set(ownNights.map((x) => weekOf(x.at))).size,
     sources: new Set(ownNights.map((x) => x.source)).size
   };
-  if (isPattern(nights))
+  if (isPattern(nights)) {
+    add(
+      'night',
+      `Activity after midnight across ${nights.weeks} weeks in the last 120 days, excluding agent commits.`,
+      'subject'
+    );
     for (const x of acrossWeeks(ownNights, 45))
       add('night', `- ${when(x.at)} ${x.kind}: "${clip(x.text, 110)}"${seen(x, nowAt)}`);
-  else
+  } else
     for (const x of acrossWeeks(ownNights, 3))
       moment(x.at, `after midnight, one ${x.kind}: "${clip(x.text, 110)}"`);
 
@@ -708,13 +720,14 @@ function* momentParts(
   );
   const steady = ranked.filter((x) => isPattern(lineSpread(x, spread))).slice(0, STEADY);
   for (const x of steady)
-    add('steady', `- ${x.kind}: "${clip(x.text, 110)}", ${often(x)}${seen(x, nowAt)}`);
+    add('steady', `- ${x.kind}: "${clip(x.text, 110)}", ${often(x)}${seen(x, nowAt)}`, 'subject');
   for (const w of steadyWords(browsed, STEADY_WORDS)) {
     const sources = spread.get(w.word)?.sources ?? 1;
     if (!isPattern({ weeks: w.weeks, sources })) continue;
     add(
       'steady',
-      `- The word "${w.word}": in ${w.items} pages and searches across at least ${w.weeks} weeks, ${dateWords(dayOf(w.first), nowAt)} to ${dateWords(dayOf(w.last), nowAt)}${sources > 1 ? `, and in ${sources} kinds of source` : ''}`
+      `- The word "${w.word}": in ${w.items} pages and searches across at least ${w.weeks} weeks, ${dateWords(dayOf(w.first), nowAt)} to ${dateWords(dayOf(w.last), nowAt)}${sources > 1 ? `, and in ${sources} kinds of source` : ''}`,
+      'context'
     );
   }
   const shortRuns = ranked
@@ -744,11 +757,11 @@ function* momentParts(
   if (strong.length) {
     const top = topicsAcrossKinds(strong, TOPIC_LINES);
     for (const line of topicsSummary(
-      top,
+      top.map((t) => ({ ...t, examples: [] })),
       nowAt,
       topics.reduce((sum, t) => sum + t.weight, 0)
     ).split('\n'))
-      if (line.startsWith('- id ')) add('topics', line);
+      if (line.startsWith('- id ')) add('topics', line, 'context');
   }
 
   yield;
@@ -843,14 +856,13 @@ export async function buildPacks(
   // Short tags for what a line stands for, so a truth can say what it is about by id.
   const cites = new Cites();
   const tagged = (tag: string) => (tag ? ` ${tag}` : '');
-  const lines: {
-    pack: string;
-    text: string;
+  const lines: (ScanLine & {
     passage?: PassagePart;
     who?: string;
     sampleKey?: string;
-  }[] = [];
-  const add = (pack: string, text: string) => lines.push({ pack, text });
+  })[] = [];
+  const add = (pack: string, text: string, scope?: EvidenceLine['scope']) =>
+    lines.push({ pack, text, ...(scope ? { scope } : {}) });
   /** A passage, judged as the gate judges it when it seals it; `who`, the person tag it is under. */
   const addPassage = (
     pack: string,
@@ -892,7 +904,7 @@ export async function buildPacks(
   // 1 to 4: what the scan's moments show, built in plain code.
   const owners = ownersOf(items);
   for (const l of await momentLinesInTurns(moments, Date.now(), cites, opts.topics ?? [], owners))
-    add(l.pack, l.text);
+    add(l.pack, l.text, l.scope);
 
   // Give quieter sources their own dated examples. A file or event must belong to this scan.
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -967,7 +979,10 @@ export async function buildPacks(
     const tag = cites.tag('P', p.persons);
     add(
       pack,
-      `### ${role}${tagged(tag)}: in ${p.apps.join(' and ')}; ${p.share}% of every message the user sent anyone; they talked on ${p.days} of the last 90 days across ${p.weeks} distinct weeks; the user's first message of the day went here on ${p.firsts} days and the user's last on ${p.lasts}; the user's median reply ${reply}; ${p.night} messages late at night; ${p.mine} of ${p.n} written by the user${said ? `; ${said}` : ''}`
+      `### ${role}${tagged(tag)}: in ${p.apps.join(' and ')}; ${p.share}% of every message the user sent anyone; they talked on ${p.days} of the last 90 days across ${p.weeks} distinct weeks; the user's first message of the day went here on ${p.firsts} days and the user's last on ${p.lasts}; the user's median reply ${reply}; ${p.night} messages late at night; ${p.mine} of ${p.n} written by the user${said ? `; ${said}` : ''}`,
+      label !== 'a contact' && held?.from !== 'reveal' && !held?.unsure && !cue?.unsure
+        ? 'subject'
+        : 'context'
     );
     const who = tag.replace(/[[\]]/g, '') || undefined;
     const rows = await samplePassages(
@@ -998,7 +1013,8 @@ export async function buildPacks(
     const pack = isPattern({ weeks: gch.weeks, sources: 1 }) ? 'people' : 'moments';
     add(
       pack,
-      `### Group chat [G${index + 1}] with ${gch.voices.map((v) => speak(v) ?? 'someone').join(', ')}: ${gch.n} messages across ${gch.weeks} distinct weeks in 90 days`
+      `### Group chat [G${index + 1}] with ${gch.voices.map((v) => speak(v) ?? 'someone').join(', ')}: ${gch.n} messages across ${gch.weeks} distinct weeks in 90 days`,
+      'context'
     );
     const rows = await samplePassages(
       mem.db,
@@ -1035,10 +1051,15 @@ export async function buildPacks(
     seen.add(line.sampleKey);
     return true;
   });
-  const linesOf = (pack: string): BlockLine[] =>
+  const linesOf = (pack: string): EvidenceLine[] =>
     kept
       .filter((l) => l.pack === pack)
-      .map((l) => (l.passage ? { text: l.text, passage: l.passage } : { text: l.text }));
+      .map(({ text, passage, scope, who }) => ({
+        ...(who ? { person: who } : {}),
+        text,
+        ...(passage ? { passage } : {}),
+        ...(scope ? { scope } : {})
+      }));
   const size = (ls: BlockLine[]) => ls.reduce((n, l) => n + l.text.length, 0);
   const packs: Pack[] = (
     [
