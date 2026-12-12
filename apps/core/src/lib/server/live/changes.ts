@@ -423,8 +423,9 @@ export function addItem(set: ChangeSet, item: Omit<Item, 'id'>): Item {
 }
 
 export const SET_WORDS = {
-  code: 'That Apply came without its code, so Uuli changed nothing.',
-  none: 'Nothing here waits for Apply.'
+  othersRead: 'Uuli read content from other sources in this chat. Please review before approving.',
+  code: 'Uuli could not verify your approval. No files changed.',
+  none: 'No changes are waiting for approval.'
 } as const;
 
 /** Applies what waits in a set, or only the items named, on the page's click with its code. */
@@ -658,6 +659,11 @@ export function setView(set: ChangeSet) {
     asks: foldersAsked(set).map((path) => ({ path, shown: shown(path, readHome()) })),
     items: set.items.map((i) => {
       const { text: _t, base: _b, last: _l, steps: _s, blob: _o, doc, ...rest } = i;
+      // A pending card from an earlier version keeps its original explanation on disk.
+      if (rest.why?.includes('your Apply'))
+        rest.why = rest.why.startsWith("Someone else's words")
+          ? SET_WORDS.othersRead
+          : rest.why.replace('your Apply', 'your approval');
       const source = doc ? image(doc.source)?.toString('utf8').slice(0, SOURCE_SHOWN) : undefined;
       return {
         ...rest,

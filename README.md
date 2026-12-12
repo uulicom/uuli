@@ -77,3 +77,9 @@ In `npm run shell`, macOS asks about your terminal app instead of Uuli, so grant
 ## Layout
 
 See `CLAUDE.md` for the layout, the hard rules and where each part is documented.
+
+## Review chat actions
+
+[Open the chat action lab](https://supreme-dollop-jkynqyr.pages.github.io/) with your repository access. Search for a card, try its different states and switch to Compact to check a narrow layout. Copy link points to the selected example. Propose a change opens a GitHub issue for you to edit before submitting. Please use fictional details.
+
+The lab simulates actions with sample data. To preview your edits, run `python3 -m http.server 4770 --bind 127.0.0.1 --directory apps/chat-lab/site` and open [the local lab](http://127.0.0.1:4770/).

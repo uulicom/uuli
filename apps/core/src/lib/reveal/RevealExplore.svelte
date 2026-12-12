@@ -11,7 +11,7 @@
   /**
    * One chapter, opened: everything Uuli found on this side of the person,
    * said or not, each with the same proof the played reveal showed. It keeps
-   * the summary's frame (the small mark in the corner, who on the left, what on
+   * the chapter frame (the small mark in the corner, who on the left, what on
    * the right) so opening a chapter reads as leaning in, not as leaving.
    *
    * The left column is the chapter and the list of what is inside; the right
@@ -62,7 +62,7 @@
         stroke-linejoin="round"
       />
     </svg>
-    All chapters
+    Go Home
   </button>
 
   {#key chapter.id}
@@ -129,7 +129,7 @@
     padding: 0 clamp(2rem, 4vw, 4rem) 4.75rem;
   }
 
-  /* Beside the small mark, where the summary says whose picture this is. */
+  /* Beside the small mark. */
   .back {
     position: absolute;
     inset-block-start: calc(var(--mark-top) + var(--mark-size) / 2 - 1.125rem);

@@ -334,8 +334,8 @@ test('an answer that read someone else’s words says so, and a later turn in th
        values ('curlew-1', 'chat-curlew', 'uuli', 'Ines asked about the hide.', true)`
     );
     const tainted = await answerQuestion({ question: asked, chat: 'chat-curlew' });
-    assert.match(wrote, /Waiting for the user's Apply/);
-    assert.match(wrote, /Someone else's words/);
+    assert.match(wrote, /Waiting for the user's approval/);
+    assert.match(wrote, /Uuli read content from other sources in this chat/);
     assert.equal(tainted.othersRead, true, 'the answer keeps it for the next turn');
     // A new chat that read nothing of anyone else's: the same words act at once.
     const clean = await answerQuestion({ question: asked, chat: 'chat-curlew-new' });

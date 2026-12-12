@@ -1,7 +1,8 @@
 <script lang="ts">
+  import ActionCard from '#lib/chats/ActionCard.svelte';
   import { send } from '#lib/api.ts';
   import { readAgain } from '#lib/chats/store.svelte.ts';
-  import Icon from '#lib/ui/Icon.svelte';
+
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { runSave } from '#lib/ui/undo.ts';
 
@@ -55,31 +56,29 @@
   }
 </script>
 
-<p
-  class="text-caption bg-surface-card border-border-subtle ms-auto flex w-fit max-w-[92%] flex-wrap items-center gap-1.5 rounded-10 border px-2.5 py-1 {spaced
-    ? 'mt-2'
-    : ''}"
+<ActionCard
+  icon="list"
+  label={note.where ?? 'Your list'}
+  title={note.text}
+  class="ms-auto w-full max-w-[92%] {spaced ? 'mt-2' : ''}"
 >
-  <span class="text-accent-label flex"><Icon name="calendar" size={12} stroke={2.2} /></span>
-  <span class="text-content-muted">{note.where ?? 'Your list'}</span>
-  <span aria-hidden="true" class="text-content-muted">·</span>
-  <span class="text-content-primary break-words">{note.text}</span>
-  <span aria-hidden="true" class="text-content-muted">·</span>
-  <button
-    type="button"
-    class="text-accent-label pressable rounded-4 font-medium hover:underline"
-    disabled={busy}
-    aria-label="{note.act ?? 'Move'}: {note.text}"
-    onclick={() => void act('move')}
-  >
-    {note.act ?? 'Move'}
-  </button>
-  <button
-    type="button"
-    class="text-content-muted pressable rounded-4 hover:underline"
-    disabled={busy}
-    onclick={() => void act('no')}
-  >
-    Not now
-  </button>
-</p>
+  <div class="action-footer">
+    <button
+      type="button"
+      class="action-primary pressable"
+      disabled={busy}
+      aria-label="{note.act ?? 'Move'}: {note.text}"
+      onclick={() => void act('move')}
+    >
+      {note.act ?? 'Move'}
+    </button>
+    <button
+      type="button"
+      class="text-content-muted pressable rounded-4 hover:underline"
+      disabled={busy}
+      onclick={() => void act('no')}
+    >
+      Not now
+    </button>
+  </div>
+</ActionCard>

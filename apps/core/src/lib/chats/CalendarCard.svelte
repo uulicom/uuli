@@ -1,7 +1,8 @@
 <script lang="ts">
+  import ActionCard from '#lib/chats/ActionCard.svelte';
   import { send } from '#lib/api.ts';
   import { readAgain } from '#lib/chats/store.svelte.ts';
-  import Icon from '#lib/ui/Icon.svelte';
+
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { runSave } from '#lib/ui/undo.ts';
 
@@ -50,28 +51,35 @@
       { [what]: note.calendar },
       what === 'yes' ? `Changed on ${where}.` : what === 'undo' ? 'Undone.' : 'Left as it is.'
     );
+  const actions: Record<string, string> = {
+    add_event: 'Add to calendar',
+    add_to_calendar: 'Add to calendar',
+    move_event: 'Move event',
+    rename_event: 'Rename event',
+    remove_event: 'Remove event',
+    fix: 'Update calendar'
+  };
+  const action = $derived(actions[note.tool ?? ''] ?? 'Update calendar');
 </script>
 
-<div
-  class="text-caption bg-surface-card border-border-subtle ms-auto flex w-fit max-w-[92%] flex-col gap-1 rounded-10 border px-2.5 py-1 {spaced
-    ? 'mt-2'
-    : ''}"
+<ActionCard
+  icon={note.waiting ? 'calendar' : 'check'}
+  label={note.waiting ? 'Calendar · Your review' : 'Calendar · Done'}
+  title={note.text}
+  meta={note.on}
+  tone={note.waiting ? (note.tool === 'remove_event' ? 'danger' : 'review') : 'done'}
+  class="ms-auto w-full max-w-[92%] {spaced ? 'mt-2' : ''}"
 >
-  <p class="flex flex-wrap items-center gap-1.5">
-    <span class="text-accent-label flex">
-      <Icon name={note.waiting ? 'calendar' : 'check'} size={12} stroke={2.2} />
-    </span>
-    <span class="text-content-primary">{note.text}</span>
-    <span aria-hidden="true" class="text-content-muted">·</span>
+  <div class="action-footer">
     {#if note.waiting}
       <button
         type="button"
-        class="text-accent-label pressable rounded-4 font-medium hover:underline"
+        class="action-primary pressable"
         disabled={busy}
-        aria-label="Yes: {note.text}"
+        aria-label="{action}: {note.text}"
         onclick={() => void act('yes')}
       >
-        {note.tool === 'fix' ? 'Fix' : 'Yes'}
+        {action}
       </button>
       <button
         type="button"
@@ -92,5 +100,5 @@
         Undo
       </button>
     {/if}
-  </p>
-</div>
+  </div>
+</ActionCard>

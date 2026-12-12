@@ -920,7 +920,7 @@ function registerCalendar(server: McpServer, turn: LiveTurn, cal: CalendarTurn):
 const SESSION_ON = (turn: LiveTurn) =>
   turn.write?.session
     ? ` A work session is on for ${turn.write.session.shown}: a change there applies at once, with Undo.`
-    : " A change made with because, the user's own words this turn asking for it, is made at once with Undo; any other waits for their Apply. The tool's answer says which, and why.";
+    : " A change made with because, the user's own words this turn asking for it, is made at once with Undo; any other waits for their approval. The tool's answer says which, and why.";
 
 /**
  * The write tools: in every turn that may write, change, write, move and delete; in a work

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ActionCard from '#lib/chats/ActionCard.svelte';
   // One draft under a chat answer, as a card of its own: who it is for, the words with their line
   // breaks, and a Copy that takes only them, so nothing Uuli says to the user goes out with it.
   // The card is the AI's `draft` call (`lib/draft-cards.ts`). A draft is never held: the AI leaves
@@ -98,19 +99,16 @@
     <span class="shrink-0 font-medium">Show</span>
   </button>
 {:else}
-  <section class="card flex flex-col gap-1.5 px-3.5 pt-2.5 pb-2" aria-label={heading}>
-    <p class="text-content-muted text-caption flex items-center justify-between gap-3 font-medium">
-      {heading}{older ? ', earlier version' : ''}
-      {#if older}
-        <button
-          type="button"
-          class="pressable hover:text-content-primary"
-          onclick={() => (opened = false)}
-        >
-          Hide
-        </button>
-      {/if}
-    </p>
+  <ActionCard icon="pencil" label={older ? 'Earlier draft' : 'Draft'} title={heading}>
+    {#if older}
+      <button
+        type="button"
+        class="pressable hover:text-content-primary"
+        onclick={() => (opened = false)}
+      >
+        Hide
+      </button>
+    {/if}
     <!-- renderMarkdown escapes everything first, so a draft can never run HTML. -->
     {#if editing}
       <textarea
@@ -118,20 +116,17 @@
         aria-label="Draft text"
         maxlength={DRAFT_CHARS}
         bind:value={words}></textarea>
-      <div class="flex gap-3">
-        <button disabled={busy || !words.trim()} onclick={keep}>Save edit</button><button
-          disabled={busy}
-          onclick={() => (editing = false)}
-        >
-          Cancel
-        </button>
+      <div class="action-footer">
+        <button class="action-primary" disabled={busy || !words.trim()} onclick={keep}>
+          Save edit
+        </button><button disabled={busy} onclick={() => (editing = false)}> Cancel </button>
       </div>
       {#if issue}<p role="alert">{issue}</p>{/if}
     {:else}
-      <div class="markdown text-reading copyable break-words">
+      <div class="action-detail markdown text-reading copyable break-words">
         {@html renderMarkdown(draft.text)}
       </div>
-      <div class="-ms-2 flex flex-wrap">
+      <div class="action-footer">
         <button
           type="button"
           class="text-content-muted hover:text-content-primary hover:bg-surface-card-hover text-small pressable flex h-7 items-center gap-1.5 rounded-8 px-2 font-medium"
@@ -140,7 +135,7 @@
           <Icon name={copied ? 'check' : 'copy'} size={14} />
           {copied ? 'Copied' : 'Copy'}
         </button>
-        <button type="button" class="pressable text-small px-2" onclick={edit}>Edit</button>
+        <button type="button" class="action-primary pressable" onclick={edit}>Edit</button>
         <VoiceFeedback />
       </div>
     {/if}
@@ -154,5 +149,5 @@
         </a>
       </p>
     {/if}
-  </section>
+  </ActionCard>
 {/if}

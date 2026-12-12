@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ActionCard from '#lib/chats/ActionCard.svelte';
   // The card of urgent steps after acting on a scam, under the answer that made it: the AI's own
   // steps, in its words. A step already on Your list says so, by its item's id as the item stands
   // now; any other has Add, which puts it on the list for today with Undo (`/api/scam-steps`). A
@@ -87,11 +88,12 @@
 {#if offer.replaced}
   <p class="text-content-muted text-caption">These steps were updated below.</p>
 {:else}
-  <section
-    class="border-status-danger flex flex-col gap-1.5 rounded-8 border-s-2 ps-3"
-    aria-label="Steps to take now"
+  <ActionCard
+    icon="shield"
+    label="Defender"
+    title="Steps to take today"
+    meta="Choose which steps to add to your list."
   >
-    <p class="text-small font-semibold">Do these today. Add each to your list:</p>
     <ul class="flex flex-col gap-1">
       {#each offer.steps as step, i (i)}
         {@const state = onList(i)}
@@ -125,5 +127,5 @@
         </li>
       {/each}
     </ul>
-  </section>
+  </ActionCard>
 {/if}

@@ -1,6 +1,7 @@
 <script lang="ts">
+  import ActionCard from '#lib/chats/ActionCard.svelte';
   import Button from '#lib/ui/Button.svelte';
-  import Icon from '#lib/ui/Icon.svelte';
+
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { answer } from './permits.svelte.ts';
   import type { PermitAsk } from './types.ts';
@@ -39,24 +40,16 @@
   }
 </script>
 
-<div
-  class="card border-accent-line flex flex-col gap-2 border px-3.5 py-3"
-  role="group"
-  aria-label="Your AI asks to use a tool"
+<ActionCard
+  icon="key"
+  label={ask.chat ? 'Permission for this chat' : 'One-time permission'}
+  title={`Allow ${ask.tool} on ${ask.server}?`}
+  meta={minutes > 0 ? `Automatically declines in ${minutes} min` : 'Permission expired'}
 >
-  <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-    <Icon name="key" size={14} />
-    <p class="text-small font-semibold">
-      Your AI wants to use {ask.tool} on {ask.server}
-    </p>
-    <span class="text-content-muted text-caption ms-auto">
-      {minutes > 0 ? `Counts as no in ${minutes} min` : 'Counts as no now'}
-    </span>
-  </div>
   {#if where}<p class="text-content-muted text-caption">From: {ask.where}</p>{/if}
   {#if ask.fields.length}
     <p class="text-content-muted text-caption">What it would send:</p>
-    <dl class="text-caption flex flex-col gap-1.5">
+    <dl class="action-detail text-small flex flex-col gap-1.5">
       {#each ask.fields as f (f.name)}
         {@const long = f.value.length > SHORT}
         <div class="flex flex-col gap-0.5">
@@ -93,10 +86,10 @@
     Allow it only if it is what you asked for. Words from messages or pages can try to steer your
     AI.
   </p>
-  <div class="flex flex-wrap gap-2">
+  <div class="action-footer">
     <Button size="sm" disabled={busy} onclick={() => void reply(true)}>{allowWords}</Button>
     <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
       Not now
     </Button>
   </div>
-</div>
+</ActionCard>

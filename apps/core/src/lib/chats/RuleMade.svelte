@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ActionCard from '#lib/chats/ActionCard.svelte';
   // The rules a chat answer made, changed or removed when the user asked, each saying what it does
   // in its lines (who it is kept from and who may still know, the words for its place, what may
   // still be said), each line a switch with Undo (`lib/settings/RuleLines.svelte`), and Undo for
@@ -119,9 +120,20 @@
 {/each}
 {#each cards as { r, i } (i)}
   {@const waiting = !!r.offer && !now[i]?.done && !now[i]?.no}
-  <div class="flex flex-col gap-0.5">
-    <div class="flex flex-wrap items-center gap-x-1 gap-y-0.5">
-      <p class="text-content-muted text-caption me-1" aria-live="polite">
+  <ActionCard
+    icon="shield"
+    label="Privacy rule"
+    title={waiting
+      ? r.act === 'removed'
+        ? 'Remove this rule?'
+        : r.act === 'changed'
+          ? 'Change this rule?'
+          : 'Save this rule?'
+      : 'Your rules'}
+    tone={waiting ? (r.act === 'removed' ? 'danger' : 'review') : 'neutral'}
+  >
+    <div class="action-footer">
+      <p class="text-content-secondary text-small w-full" aria-live="polite">
         {#if now[i]?.undone}
           {r.offer && r.act === 'made'
             ? `Taken back: "${r.phrase}" is no longer one of your rules.`
@@ -150,11 +162,11 @@
       {:else if waiting}
         <button
           type="button"
-          class={BUTTON}
+          class="action-primary pressable"
           disabled={busy}
           onclick={() => void (r.act === 'made' || !r.act ? keep(i) : doIt(i))}
         >
-          <Icon name="check" size={14} /> Do it
+          {r.act === 'removed' ? 'Remove rule' : r.act === 'changed' ? 'Update rule' : 'Save rule'}
         </button>
         <button
           type="button"
@@ -187,5 +199,5 @@
         </div>
       {/if}
     {/if}
-  </div>
+  </ActionCard>
 {/each}

@@ -94,7 +94,7 @@
     reveal={lab.reveal}
     voice={silent ? silentVoice() : elevenVoice()}
     onanswer={(text) => void saveFocus(text)}
-    onexplore={() => {}}
+    onfinish={() => (playing = false)}
     onhelp={() => {}}
   />
   <button type="button" class="back" onclick={() => (playing = false)}>Back to the lab</button>

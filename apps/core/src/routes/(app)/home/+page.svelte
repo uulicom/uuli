@@ -1,4 +1,11 @@
 <script lang="ts">
+  import type { Reveal } from '@uuli/contract';
+  import RevealRoast from '#lib/reveal/RevealRoast.svelte';
+  import { roastFor, type RoastId } from '#lib/reveal/roast.ts';
+  let roast = $state<RoastId>();
+  let roastDialog: HTMLDialogElement;
+  let roasting = $state(false);
+
   import { onMount } from 'svelte';
   import { flip } from 'svelte/animate';
   import { fade, slide } from 'svelte/transition';
@@ -113,7 +120,11 @@
     void (async () => {
       const r = await fetch('/api/reveal');
       if (!r.ok) return;
-      const got = ((await r.json()) as { reveal?: { name?: string } | null }).reveal;
+      const { reveal: got, lines = {} } = (await r.json()) as {
+        reveal?: Reveal | null;
+        lines?: Record<string, unknown>;
+      };
+      if (got) roast = roastFor(got.observations.filter((o) => !Object.hasOwn(lines, o.id)));
       firstName = got?.name ?? '';
       hasReveal = !!got;
     })();
@@ -553,6 +564,18 @@
         aria-label="Uuli's read"
       >
         <a href="/?reveal" class="hover:text-content-primary">See what Uuli knows</a>
+        {#if roast}
+          <button
+            type="button"
+            class="hover:text-content-primary"
+            onclick={() => {
+              roasting = true;
+              roastDialog.showModal();
+            }}
+          >
+            Roast me
+          </button>
+        {/if}
         <a href="/?again" class="hover:text-content-primary">
           Read my {platform.words.computer} again
         </a>
@@ -560,3 +583,12 @@
     {/if}
   </div>
 </main>
+
+<dialog
+  bind:this={roastDialog}
+  aria-label="Roast me"
+  onclose={() => (roasting = false)}
+  class="m-auto h-full w-full max-w-none max-h-none bg-surface-page text-content-primary"
+>
+  {#if roast && roasting}<RevealRoast id={roast} onhome={() => roastDialog.close()} />{/if}
+</dialog>

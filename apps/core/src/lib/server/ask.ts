@@ -540,13 +540,13 @@ export function heldToOccurrence(notes: Note[], turn: LiveTurn | null): Note[] {
 }
 
 /** How a file change is said, by its kind. Commands and checks change nothing. */
-const FILE_SAID: Partial<Record<string, string>> = {
-  edit: 'Changed',
-  write: 'Wrote',
-  create: 'Made',
-  delete: 'Moved to the Trash',
-  move: 'Moved',
-  commit: 'Committed in'
+const FILE_SAID: Partial<Record<string, { done: string; pending: string }>> = {
+  edit: { done: 'Changed', pending: 'Edit' },
+  write: { done: 'Wrote', pending: 'Replace' },
+  create: { done: 'Made', pending: 'Save' },
+  delete: { done: 'Moved to the Trash', pending: 'Move to Trash' },
+  move: { done: 'Moved', pending: 'Move' },
+  commit: { done: 'Committed in', pending: 'Commit in' }
 };
 
 /**
@@ -572,7 +572,11 @@ export async function saidFromState(turn: LiveTurn | null, noted: NoteOut[]): Pr
   const files = (turn?.write?.set?.items ?? []).flatMap((i) => {
     const said = FILE_SAID[i.kind];
     if (!said || !['applied', 'waiting'].includes(i.state)) return [];
-    return [`${said} ${i.shown}${i.state === 'waiting' ? ', waiting for your Apply' : ''}`];
+    return [
+      i.state === 'waiting'
+        ? `${said.pending} ${i.shown} (pending approval)`
+        : `${said.done} ${i.shown}`
+    ];
   });
   const lines = [
     ...noted.map((n) => `Noted: ${n.text}`),

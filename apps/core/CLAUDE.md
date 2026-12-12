@@ -36,7 +36,7 @@ Decision: `docs/decisions/2026-12-05_the-uuli-mark-moves-only-where-it-means-som
 - `lib/reveal/` is the player. A reveal with `chapters` plays a title card per chapter and speaks only highlights; any chapter opens to all its observations with receipts (`chapters.ts`, `RevealChapter.svelte`, `RevealExplore.svelte`, `RevealProgress.svelte`).
 - Attention is always words ("about a fifth of your attention"), never a percentage.
 - A reveal without chapters still plays: `/dev/reveal?fixture=classic`; `?explore=2.3` opens a chapter.
-- Every reveal ends with Go Home and Continue to Roast Me on its summary. The roast card uses only fixed copy picked by evidence source. Share on X opens its draft on click (`docs/decisions/2026-12-10_share-a-roast-after-the-reveal.md`).
+- Finishing or skipping a reveal opens Home. Roast me is optional there, next to replay. The roast card uses only fixed copy picked by evidence source. Share on X opens its draft on click (`docs/decisions/2026-12-10_share-a-roast-after-the-reveal.md`).
 - `lib/flow/RevealScreen.svelte` mounts it with the ElevenLabs voice (`lib/voice/eleven.ts`). Captions always; sound only after the user picks it. An answer to the reveal's question becomes a care through `addCare` (`answerCare` in `lib/reveal/answer-care.ts`): typed words on any reveal, a pick from its choices only on a run's first reveal, never Yes or Not quite, and never words already a care.
 - An observation's sources are pills joined to a short seal ("Both agree"); the counted sentences are in Explore and for screen readers.
 
@@ -259,7 +259,6 @@ Decision: `docs/decisions/2026-12-04_uuli-finds-the-parts-of-your-life.md`. The 
   - `BucketCard`: the kind glyph as a button, the name and the line about it edited in place, what it holds (each removable), Add, uses as chips, buckets inside it as folded cards, Move…, Delete for one the user made, and How Uuli knows grouped by source with Put back, Make it its own bucket and Move to.
   - `AddPicker`: search over `/api/buckets/options`, grouped, adds on click or Enter and stays open. `NewBucket`: the bucket being made, first in the grid; the empty state's tile. `BucketGlyph`.
   - `drag.svelte.ts`: pointer events with a movement threshold and a keyboard path. A thing dropped on another card is `transfer`, a source is `move`, a whole bucket is `nest` or `merge` by where it lands; the page gives the rules through `dropsOn`.
-- The reveal's summary has a "Your buckets" card (`lib/reveal/buckets.ts`): "naming…" until the run's suggestion is ready, then one row per bucket.
 - `/buckets?fixture=1` (also `new`, `friends`, `long`, `naming`, `empty`) and `/dev/reveal?buckets=fixture` show invented buckets only, in development; the fixture mocks options, create, add, remove, transfer and delete.
 
 ## Your data

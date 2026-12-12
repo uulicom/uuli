@@ -8,7 +8,6 @@
   import { liveFace, type PeopleData, type RevealPeople } from '#lib/people/types.ts';
   import { answerCare } from '#lib/reveal/answer-care.ts';
   import RevealPlayer from '#lib/reveal/RevealPlayer.svelte';
-  import { revealBuckets, type RevealBuckets } from '#lib/reveal/buckets.ts';
   import { elevenVoice } from '#lib/voice/eleven.ts';
 
   let {
@@ -49,43 +48,15 @@
       // No people is a reveal without the scene, never an error on the stage.
     }
   });
-
-  // The parts of their life, named by their AI while the reveal plays: the summary's
-  // card shows them, and looks again every few seconds while they are still being named.
-  let buckets = $state<RevealBuckets | undefined>(undefined);
-  onMount(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let tries = 0;
-    // A run's reveal waits for this run's suggestion: one made before it is shown as naming.
-    const since = Date.now() - 5 * 60_000;
-    const look = async () => {
-      try {
-        const r = await fetch('/api/buckets');
-        if (!r.ok) return;
-        const j = await r.json();
-        const stale = first && !(j.at && Date.parse(j.at) > since);
-        buckets = revealBuckets({ ...j, naming: j.naming || stale });
-        if (buckets.naming && tries++ < 80) timer = setTimeout(look, 3000);
-      } catch {
-        // No buckets is a summary without the card.
-      }
-    };
-    void look();
-    return () => clearTimeout(timer);
-  });
 </script>
 
 <RevealPlayer
   {reveal}
   voice={elevenVoice()}
-  onexplore={() => goto('/home')}
-  onconnect={() => goto('/settings#connect')}
+  onfinish={() => void goto('/home', { replaceState: true })}
   onhelp={() => (helping = true)}
   onanswer={(text) => void answered(text)}
   {people}
-  onpeople={() => goto('/people')}
-  {buckets}
-  onbuckets={() => goto('/buckets')}
   onplayed={first ? () => void api.revealPlayed().catch(() => {}) : undefined}
 />
 

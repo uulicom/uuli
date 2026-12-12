@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ActionCard from '#lib/chats/ActionCard.svelte';
   import { send } from '#lib/api.ts';
   import Button from '#lib/ui/Button.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
@@ -29,21 +30,23 @@
 </script>
 
 {#if show}
-  <div
-    class="card mx-auto mb-2 flex w-full max-w-[44rem] flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3"
+  <ActionCard
+    icon="pencil"
+    label="Permission requested"
+    title="Let Uuli change files when you ask?"
+    class="mx-auto mb-2 w-full max-w-[44rem]"
   >
     <p class="text-small min-w-0 flex-1">
-      Uuli can now change files when you ask: in folders you add, what you ask for at once and
-      anything else after your Apply, and in a repo you start a work session in. Everything has
-      Undo.
+      This lets Uuli change files in folders you allow. When a change needs your approval, you can
+      review it here first. You can undo changes.
     </p>
-    <div class="flex shrink-0 gap-2">
+    <div class="action-footer">
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void answer(false)}>
         Not now
       </Button>
-      <Button variant="secondary" size="sm" disabled={busy} onclick={() => void answer(true)}>
+      <Button variant="primary" size="sm" disabled={busy} onclick={() => void answer(true)}>
         Let Uuli change files
       </Button>
     </div>
-  </div>
+  </ActionCard>
 {/if}
