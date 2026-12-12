@@ -4,7 +4,7 @@
 
 # Uuli
 
-Uuli gets to know you from your own Mac, and keeps it there.
+Uuli builds your personal memory on your Mac.
 
 Uuli runs on the Mac only: Apple Silicon, macOS 13 or later. The repo holds Windows code too; it is experimental and unsupported, and no Windows release ships (`docs/decisions/2026-12-10_uuli-launches-mac-only.md`).
 
@@ -19,11 +19,13 @@ After that, Uuli is a dashboard:
 - **Your AI, connected.** Claude Code, Codex and Grok Build on Mac can ask Uuli for context through MCP. Choose Connect for each profile you want to use. If you connected Codex before, reconnect once in Settings and restart Codex.
 
 - **Local first.** Memory is Postgres with pgvector, running inside the app. Embeddings and speech to text run on your Mac.
-- **Guardrails first.** Passwords, keys and one-time codes are dropped before anything is kept, and checked again on the way out. Leave out a folder, an app, a person or a source, and nothing from it is kept. A rule such as "never tell my team about the surgery" is a topic your AI leaves out of what it writes for the people the rule names.
+- **Guardrails first.** Uuli screens for recognizable passwords, keys and one-time codes before storage and sharing. Filters can miss secrets. Leave out a folder, an app, a person or a source, and nothing from it is kept. A rule such as "never tell my team about the surgery" is a topic your AI leaves out of what it writes for the people the rule names.
 - **Its voice, on your Mac.** Uuli uses its bundled Pocket TTS voice by default. You can select ElevenLabs with your own key. Only then do the words spoken go to ElevenLabs.
 - **Open source.** Apache-2.0.
 
-**What leaves your Mac, said plainly.** Uuli is on the intrusive end: it reads a lot, so you can ask about your own life. What it reads stays on your Mac. What reaches your AI is only what a question you asked needs, including passages of your documents and other people's messages, and Settings lists every time something leaves. Each switch, what it sends, to whom, and its default are in [PRIVACY.md](PRIVACY.md). To report a security problem, see [SECURITY.md](SECURITY.md).
+**What leaves your Mac.** Your memory database lives on your Mac. Uuli sends no analytics or crash reports to New Altitude. You choose whether to connect an AI. Depending on your choices, a provider can receive passages, names, window images you request and background requests such as sorting messages or suggesting next steps. Private skips the AI connection. The Mac updater can still contact GitHub.
+
+Review [privacy settings and destinations](PRIVACY.md), the [generated sharing inventory](docs/sharing.md) and [how to report a security problem](SECURITY.md).
 
 ## Run it on your Mac
 

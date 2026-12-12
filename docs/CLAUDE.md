@@ -4,3 +4,5 @@
 - `design-2026-11-20.md`: the dashboard's design contract: who it is for, the eight principles, the system (colour, type, space, components in `apps/core/src/lib/ui/`), the shell and what each screen is. Read it before building or changing a screen.
 
 - `mac-releases.md`. Building the Mac installer on main, setting up the Apple identity and publishing a draft.
+
+- `sharing.md`. Generated sharing inventory for the privacy page.
