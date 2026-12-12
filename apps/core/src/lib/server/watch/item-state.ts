@@ -7,6 +7,7 @@
 // history line and the user's word through the truth layer, holds the Undo, and gives back the
 // rows before and after (`ItemCols`, the form old Undo cards keep) and what is linked to the item.
 // The one reader is `sectionOf` in `#lib/keepers/item-state.ts`.
+import { excerpt } from './excerpt.ts';
 import {
   type ClaimBound,
   type ClaimId,
@@ -23,6 +24,7 @@ import { SAID_NO, type Reason } from '#lib/keepers/types.ts';
 import { answerOf, dueOfRow, statusOf } from '#lib/keepers/item-state.ts';
 import { judge } from '../core/door.ts';
 import { apply as truthApply, type NewClaim, type TruthOp } from '../truth/apply.ts';
+import { listRow } from '../truth/list.ts';
 import { copyBefore, holdUndo } from '../undo.ts';
 import { YOU } from '../you.ts';
 import { pinsOf } from './pins.ts';
@@ -172,6 +174,7 @@ export interface ChangeBy {
   aiChange?: AiChange;
   /** Lines the caller adds to the history before the writer's own (what someone wrote). */
   before?: HistoryLine[];
+  checkIn?: Due | null;
   /** Lines the caller adds after, when the change wrote any (the user's note with a no). */
   then?: HistoryLine[];
   /** The user looked at the item's date just now (Another day, It moved). */
@@ -227,7 +230,7 @@ const ANSWER_SAID: Record<Exclude<ItemAnswer, 'none'>, string> = {
 };
 
 const sameDue = (a: Due | null, b: Due | null) => JSON.stringify(a) === JSON.stringify(b);
-const cut = (t: string, n = 120) => (t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t);
+const cut = (t: string, n = 120) => (t.length > n ? `${excerpt(t, n - 1).trimEnd()}…` : t);
 
 /** A holder as the row keeps it: null for the user, '' for someone not named, else the name. */
 function heldBy(h: string): string | null {
@@ -252,9 +255,17 @@ export async function applyChange(
   const k = r.rows[0];
   if (!k) return null;
   const after = change.after;
+  // An earlier Still on can keep a stored done row open on every screen. In that
+  // case Done is a real change, including its settling claim and the user's Undo.
+  const stillOpen =
+    k.status === 'done' &&
+    after.status === 'done' &&
+    by.who === 'you' &&
+    !!by.truth &&
+    (await listRow(id, { now: by.now }))?.status === 'open';
   // A closed item is changed only by a change that opens it, or by a caller that says it checked
   // (`closedOk`): a new caller that skips its own check can never move, rename or answer one.
-  if (statusOf(k.status) !== 'open' && after.status !== 'open' && !by.closedOk) {
+  if (statusOf(k.status) !== 'open' && after.status !== 'open' && !by.closedOk && !stillOpen) {
     const as = (await colsOf([id], db)).get(id)!;
     return {
       id,
@@ -318,7 +329,10 @@ export async function applyChange(
   const status: ItemStatus | undefined = after.status;
   // A passed item reads as done, but "past" only means its time went by unclosed: the user's Done
   // on it is a real change, stored as done with its history line.
-  if (status && (status !== statusOf(k.status) || (status === 'done' && k.status === 'past'))) {
+  if (
+    status &&
+    (status !== statusOf(k.status) || stillOpen || (status === 'done' && k.status === 'past'))
+  ) {
     if (status === 'open') {
       set.status = 'open';
       set.reason = null;
@@ -348,10 +362,19 @@ export async function applyChange(
     if (!passes) held.push('holder');
     else if (to !== (k.waiting_on ?? null)) {
       set.waiting_on = to;
-      line('holder', waitLine(to, by.how), { status: true });
+      line('holder', waitLine(to, by.how), { status: true, checkIn: null });
       said.push(to === null ? 'yours to do' : `waiting on ${to || 'them'}`);
       changed.push('holder');
     }
+  }
+
+  if (by.checkIn !== undefined && !held.includes('holder')) {
+    history.push({
+      at,
+      status: true,
+      checkIn: by.checkIn,
+      change: by.checkIn ? 'Check in ' + sayWhen(by.checkIn, by.now) : 'No check-in scheduled'
+    });
   }
 
   const was = dueOfRow(k);
@@ -388,7 +411,7 @@ export async function applyChange(
     }
   }
 
-  const title = after.title?.replace(/\s+/g, ' ').trim().slice(0, 200);
+  const title = after.title && excerpt(after.title.replace(/\s+/g, ' ').trim(), 200);
   if (title && title !== k.title) {
     if (pins.title) kept.push('title');
     else if (by.who !== 'them' && (await judge(YOU, { title })).action === 'drop')
@@ -474,7 +497,14 @@ export async function applyChange(
       `evidence = (select jsonb_agg(distinct e) from jsonb_array_elements(evidence || $${params.length}::jsonb) e)`
     );
   }
-  await db.query(`update keepers set ${assigns.join(', ')} where id = $1`, params);
+  // Do not overwrite a dismissal or another close that won while a reply was sending.
+  const guard = set.status === 'done' && !by.closedOk;
+  if (guard) params.push(k.status);
+  const saved = await db.query(
+    `update keepers set ${assigns.join(', ')} where id = $1${guard ? ` and status = $${params.length}` : ''}`,
+    params
+  );
+  if (guard && saved.affectedRows === 0) return null;
 
   const done = ops.length
     ? await truthApply(by.truth!.action, ops, { now: by.now }).catch((e: unknown) => {

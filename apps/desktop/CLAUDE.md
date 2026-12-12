@@ -11,6 +11,14 @@ in the Rust and is named below. Linux is neither
 built nor tested; its data and log folders (`src/env.rs`) and an empty panel
 capture (`src/overlay.rs`) are in place.
 
+## Uuli Dev on a Mac
+
+- Run `npm run dev:install -w @uuli/desktop` from the checkout you want to work in. It builds a debug shell with the identifier `ai.uuli.desktop.dev` and signs it locally. Open **Uuli Dev** in Spotlight or run `npm run dev:open -w @uuli/desktop`. Quit Dev and repeat the install after moving the checkout or changing Rust, the app bundle or Node. Svelte edits reload in place.
+- Daily Dev uses port 4610, a database in `~/Library/Application Support/Uuli Dev`, and `~/Library/Logs/Uuli Dev/core.log`. It leaves both the installed app's `Uuli` and the older browser workflow's `Uuli (dev)` data alone. Run `npm run dev:fresh -w @uuli/desktop` to test onboarding on port 4611 with a new system temporary folder on each launch. The OS may retain temporary files after quit. Keep just one Fresh Start window open.
+- Look for the mint **Uuli Dev** label and DEV Dock badge. Closing the Dev window quits that copy. Installed Uuli keeps the login item, global shortcut, menu bar and pill. Daily Dev runs the watcher and abilities while open. It follows its own source permissions, pause setting and AI sorting choice. When both copies are running, each can use your AI plan to sort the same messages. Fresh Start keeps the background clocks off. Explicit reads, AI requests and actions in either profile can still use this Mac and your provider plan.
+- The debug shell starts Vite from this checkout. It gives the server a random sign-in key on stdin just like the installed app. Each window has its own port-specific cookie. Keep the launcher changes present when switching branches.
+- Dev's Connect checks the selected Claude Code, Codex or Grok Build login and stores the choice in the Dev database. Dev can ask that AI using its own context and per-turn tools. Dev refuses inbound `/mcp` and never replaces the user-wide `uuli` registration. Use the signed app or an isolated test server to test inbound MCP. Dev keeps Uuli secrets in process memory.
+
 ## What the shell does
 
 1. On Windows, first: when another Uuli runs, the dev shell included, a second one

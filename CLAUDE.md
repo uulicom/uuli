@@ -85,6 +85,9 @@ npm run fetch-shipping -w @uuli/models # a release build's models: the files shi
 npm run fetch-public -w @uuli/models   # the public models only, from Hugging Face (CI, or making a new models release)
 npm run fetch-voice -w @uuli/models    # the voice engine from Kyutai (making a new models release); needs Kyutai's terms on Hugging Face
 npm run build-postgres -w @uuli/postgres  # once: Postgres and pgvector into packages/postgres/assets (about 3 minutes)
+npm run dev:install -w @uuli/desktop   # Mac: install Uuli Dev from this checkout, beside Uuli
+npm run dev:open -w @uuli/desktop      # daily Dev profile on 4610, also in Spotlight
+npm run dev:fresh -w @uuli/desktop     # test onboarding with an empty temporary profile on 4611
 npm run dev -w @uuli/core              # the app in a browser: open the sign-in link it prints
 npm run shell -w @uuli/desktop         # the Mac window around the dev server (start the core first)
 npm run bundle -w @uuli/desktop        # Uuli.app
@@ -96,7 +99,7 @@ npm run eval:sort -w @uuli/core        # the list's sorter on invented lines, pe
 npm run check-types && npm run format:check
 ```
 
-Data: `~/Library/Application Support/Uuli` (the app) or `Uuli (dev)` (development). Logs: `~/Library/Logs/Uuli/core.log`.
+Data: `~/Library/Application Support/Uuli` (installed), `Uuli Dev` (Mac launcher) or `Uuli (dev)` (browser). See `apps/desktop/CLAUDE.md` for Dev isolation. Logs: `~/Library/Logs/Uuli/core.log` or `~/Library/Logs/Uuli Dev/core.log`.
 
 ## Context files
 

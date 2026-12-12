@@ -94,11 +94,15 @@ export function activityRows(steps: readonly Step[]): ActivityRow[] {
     const key = step.kind + ':' + (step.done ?? step.text);
     const previous = rows.get(key);
     // A slower call in the group may still be running after a later one has finished.
-    const display =
-      previous && previous.end === undefined && step.end !== undefined ? previous : step;
+    // Keep its position too. A completed repeat must not jump ahead of a newer active tool.
+    if (previous && previous.end === undefined && step.end !== undefined) {
+      previous.count++;
+      if (step.failed) previous.failures++;
+      continue;
+    }
     rows.delete(key);
     rows.set(key, {
-      ...display,
+      ...step,
       key,
       count: (previous?.count ?? 0) + 1,
       failures: (previous?.failures ?? 0) + (step.failed ? 1 : 0)
@@ -108,4 +112,22 @@ export function activityRows(steps: readonly Step[]): ActivityRow[] {
   return [...rows.values()].sort(
     (a, b) => Number(a.end === undefined) - Number(b.end === undefined)
   );
+}
+
+/** Only while waiting for an answer. Between tool results and the next stream event there
+ * can be no open step. Show that wait without reopening a tool or changing the saved trail. */
+export function liveActivityRows(steps: readonly Step[]): ActivityRow[] {
+  const rows = activityRows(steps);
+  const last = rows.at(-1);
+  if (last && last.end !== undefined) {
+    rows.push({
+      kind: 'ask',
+      key: 'pending',
+      text: 'Waiting for the next step',
+      at: last.end,
+      count: 1,
+      failures: 0
+    });
+  }
+  return rows.slice(-ACTIVITY_PAGE);
 }

@@ -80,6 +80,11 @@ test('get it ready, approve, hold, send: the ledger first, then the item closes'
       why: 'copy-only'
     });
 
+    assert.deepEqual(
+      await ready.approveSend(p.ready.id, 'Here is [Halden releases link]', true, NOW),
+      { ok: false, why: 'missing-link' }
+    );
+    assert.equal(sent.length, 0);
     // Approve with an edit, then Undo inside the hold: nothing goes.
     const a = await ready.approveSend(p.ready.id, 'Here are the photos! Coffee soon?', false, NOW);
     assert.ok(a.ok);
@@ -110,7 +115,8 @@ test('get it ready, approve, hold, send: the ledger first, then the item closes'
     assert.equal(sent.length, 1);
 
     // Money needs the user's second look.
-    await mem.db.query(`update keepers set status = 'open' where id = 'n1'`);
+    const { answer } = await import('../src/lib/server/watch/keepers.ts');
+    await answer(mem.db, 'n1', 'reopen');
     const again = await ready.prepareReply('n1', NOW);
     assert.ok(again.ok);
     assert.deepEqual(await ready.approveSend(again.ready.id, 'I owe you $20', false, NOW), {
@@ -1102,6 +1108,194 @@ test('Get it ready reads the lines the item came from, and what Memory holds abo
   } finally {
     await s.mem.db.query(`delete from keepers where id in ('g1', 'g2')`);
     await s.mem.db.query(`delete from passages where id like 'msg:r%'`);
+    s.done();
+  }
+});
+
+test('A revision stays on its own draft. A personal plan can only be copied.', async () => {
+  const s = await setup();
+  try {
+    await s.item('revision-1');
+    await s.item('revision-2');
+    const original = await s.ready.prepareReply('revision-1', NOW, { reply: true });
+    assert.ok(original.ok);
+    const revision = { id: original.ready.id, instruction: 'Lead with Friday.' };
+    const wrong = await s.ready.prepareReply('revision-2', NOW, { revision });
+    assert.equal(wrong.ok, false);
+    assert.equal(s.cli.runs.length, 1);
+    const revised = await s.ready.prepareReply('revision-1', NOW, { revision });
+    assert.ok(revised.ok);
+    assert.equal(revised.ready.id, original.ready.id);
+    assert.equal(revised.ready.status, 'ready');
+    assert.equal(revised.ready.to_name, original.ready.to_name);
+    assert.match(JSON.stringify(s.cli.runs.at(-1)), /Lead with Friday/);
+    const plan = await s.ready.prepareReply('revision-2', NOW, { plan: true });
+    assert.ok(plan.ok);
+    assert.equal(plan.ready.shape, 'plan');
+    assert.equal(plan.ready.channel, 'copy');
+  } finally {
+    s.done();
+  }
+});
+
+test('a release link comes from the selected repository, including when reopening a draft', async () => {
+  const { mkdirSync, writeFileSync, realpathSync } = await import('node:fs');
+  const { githubProject, releasePages } = await import('#lib/server/ready/repositories.ts');
+  const { fillLink, missingLink } = await import('#lib/ready/release-link.ts');
+  const s = await setup();
+  const old = process.env.UULI_SCAN_HOME;
+  const home = realpathSync(process.env.HOME!);
+  process.env.UULI_SCAN_HOME = home;
+  const root = join(home, 'projects');
+  const picked = { ...s.access, folders: [root], sources: { git: true } };
+  const request = 'Send the latest Halden build';
+  const url = 'https://github.com/toy-tools/halden/releases';
+  const placeholder = 'Here it is [Halden releases link]';
+  try {
+    assert.equal(githubProject('https://user:secret@github.com/team/app.git'), null);
+    assert.equal(githubProject('https://github.com.example.org/team/app.git'), null);
+    assert.equal(githubProject('https://github.com/team/app?query'), null);
+    assert.equal(
+      githubProject('https://github.com/team/app.git\nhttps://github.com/team/other.git'),
+      null
+    );
+    assert.equal(missingLink('[link](https://example.invalid)'), false);
+    assert.equal(fillLink(placeholder, url), 'Here it is ' + url);
+    const add = async (name: string, owner: string) => {
+      const path = join(root, name);
+      mkdirSync(join(path, '.git'), { recursive: true });
+      writeFileSync(
+        join(path, '.git', 'config'),
+        '[remote "origin"]\n url = git@github.com:' + owner + '/halden.git\n'
+      );
+      await s.mem.db.query(
+        "insert into nodes (id,type,source,kind,key,label,facts) values($1,'item','git','repo',$2,'Halden',$3::jsonb)",
+        ['dev:' + name, path, JSON.stringify({ owner, host: 'github.com' })]
+      );
+    };
+    await add('halden', 'toy-tools');
+    await add('platform', 'retired');
+    await s.mem.setSetting('access', picked);
+    assert.deepEqual(await releasePages(request), [url]);
+    assert.deepEqual(await releasePages('Prepare Halden slides'), []);
+    await s.item('release-item', { detail: request });
+    const p = await s.ready.prepareReply('release-item', NOW, { reply: true });
+    assert.ok(p.ok);
+    const input = s.cli.runs.at(-1)?.input ?? '';
+    assert.ok(input.includes(url));
+    assert.ok(!input.includes(root) && !input.includes('retired/halden'));
+    await s.ready.editReady(p.ready.id, placeholder);
+    assert.deepEqual(
+      (await s.ready.readyList(NOW)).find((r) => r.id === p.ready.id)?.releasePages,
+      [url]
+    );
+    const edit = await s.ready.prepareReply('release-item', NOW, {
+      revision: { id: p.ready.id, instruction: 'Include the releases link.' }
+    });
+    assert.ok(edit.ok);
+    assert.ok(s.cli.runs.at(-1)?.input?.includes(url));
+    for (const disabled of [
+      { ...picked, sources: {} },
+      { ...picked, folders: [] },
+      { ...picked, titlesOnly: [root] }
+    ]) {
+      await s.mem.setSetting('access', disabled);
+      assert.deepEqual(await releasePages(request), []);
+    }
+    await s.mem.setSetting('access', picked);
+    await add('other/halden', 'second-team');
+    assert.equal((await releasePages(request)).length, 2);
+    assert.deepEqual(await releasePages('Send the toy-tools/halden release'), [url]);
+    await s.mem.db.query("update nodes set hidden=true where id='dev:other/halden'");
+    assert.deepEqual(await releasePages(request), [url]);
+    writeFileSync(
+      join(root, 'halden', '.git', 'config'),
+      '[remote "origin"]\n url = https://github.com/other/halden.git\n'
+    );
+    assert.deepEqual(await releasePages(request), []);
+  } finally {
+    if (old === undefined) delete process.env.UULI_SCAN_HOME;
+    else process.env.UULI_SCAN_HOME = old;
+    await s.mem.setSetting('access', s.access);
+    s.done();
+  }
+});
+test('an approved send settles an earlier Still on and moves the task to History', async () => {
+  const { answer } = await import('../src/lib/server/watch/keepers.ts');
+  const { listRows } = await import('../src/lib/server/truth/list.ts');
+  const s = await setup();
+  try {
+    const id = 'confirmed-send';
+    const { ready, sent } = await messagesReply(s, id);
+    await answer(s.mem.db, id, 'confirm');
+    const now = new Date();
+    assert.ok((await s.ready.approveSend(ready.id, undefined, true, now)).ok);
+    assert.equal(await s.ready.sendNow(ready.id, now), 'sent');
+    assert.equal(sent.length, 1);
+    assert.ok(!(await listRows({ status: 'open' })).some((k) => k.id === id));
+    assert.equal((await listRows({ status: 'done' })).find((k) => k.id === id)?.status, 'done');
+    await answer(s.mem.db, id, 'reopen');
+    await s.ready.releaseHeld();
+    assert.ok((await listRows({ status: 'open' })).some((k) => k.id === id));
+    assert.equal(sent.length, 1);
+  } finally {
+    s.ready.useSender(null);
+    s.done();
+  }
+});
+
+test('Mark done settles a visible task even when its stored row is done, with Undo', async () => {
+  const { answer } = await import('../src/lib/server/watch/keepers.ts');
+  const { listRow } = await import('../src/lib/server/truth/list.ts');
+  const { takeBack } = await import('../src/lib/server/undo.ts');
+  const s = await setup();
+  try {
+    const id = 'done-under-open';
+    await s.item(id);
+    await answer(s.mem.db, id, 'confirm');
+    await s.mem.db.query("update keepers set status='done' where id=$1", [id]);
+    assert.equal((await listRow(id))?.status, 'open');
+    const undo = await answer(s.mem.db, id, 'done');
+    const closed = await listRow(id);
+    assert.equal(closed?.status, 'done');
+    await answer(s.mem.db, id, 'done');
+    assert.deepEqual((await listRow(id))?.history, closed?.history);
+    assert.ok(undo && (await takeBack(s.mem.db, undo)));
+    assert.equal((await listRow(id))?.status, 'open');
+  } finally {
+    s.done();
+  }
+});
+
+test('startup fixes only old sent replies with a stale open decision, without sending again', async () => {
+  const { answer } = await import('../src/lib/server/watch/keepers.ts');
+  const { listRow } = await import('../src/lib/server/truth/list.ts');
+  const s = await setup();
+  try {
+    for (const id of ['old-send', 'later-confirm']) {
+      const { ready, sent } = await messagesReply(s, id);
+      if (id === 'old-send') await answer(s.mem.db, id, 'confirm');
+      const at = new Date(Date.now() + (id === 'old-send' ? 1000 : -1000)).toISOString();
+      await s.mem.db.query(
+        "update ready set status='sent', result='sent', sent_at=$2 where id=$1",
+        [ready.id, at]
+      );
+      if (id === 'later-confirm') await answer(s.mem.db, id, 'confirm');
+      const history = [{ at, change: 'You sent a reply in Messages through Uuli' }];
+      await s.mem.db.query("update keepers set status='done', history=$2::jsonb where id=$1", [
+        id,
+        JSON.stringify(history)
+      ]);
+      assert.equal((await listRow(id))?.status, 'open');
+      await s.ready.releaseHeld();
+      await s.ready.releaseHeld();
+      const k = await listRow(id);
+      assert.equal(k?.status, id === 'old-send' ? 'done' : 'open');
+      assert.deepEqual(k?.history, history);
+      assert.deepEqual(sent, []);
+    }
+  } finally {
+    s.ready.useSender(null);
     s.done();
   }
 });

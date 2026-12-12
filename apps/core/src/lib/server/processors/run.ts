@@ -146,7 +146,11 @@ export async function runProcessors(
             });
         });
       } catch (e) {
-        console.error(`uuli: processor ${p.id} failed`, e);
+        // Database errors can carry the entire message in the query parameters.
+        const code = e && typeof e === 'object' && 'code' in e ? e.code : null;
+        const reason =
+          typeof code === 'string' && /^[A-Z0-9_]{1,40}$/.test(code) ? code : 'unknown';
+        console.error(`uuli: processor ${p.id} failed (${reason})`);
       }
     }
     await timed('processor.prune-and-strip', async () => {

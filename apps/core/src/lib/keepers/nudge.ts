@@ -178,14 +178,19 @@ export const itemSaves = {
    * there changes it and says which. One the door
    * kept out, or that did not save, answers `rememberThis`'s line and no Undo: nothing was kept.
    */
-  remember: (body: {
-    text: string;
-    app?: string;
-    typed: boolean;
-    kind?: 'note' | 'item';
-  }): ItemSave => ({
+  remember: (
+    body: {
+      text: string;
+      app?: string;
+      typed: boolean;
+      context?: string;
+      due?: string;
+      kind?: 'note' | 'item';
+    },
+    onAdded?: (id: string) => void
+  ): ItemSave => ({
     save: async () => {
-      const r = await rememberThis(body);
+      const r = await rememberThis(body, onAdded);
       if (!r.ok) return { undo: null, line: r.message };
       if (r.already) return { undo: null, line: SAVED_LINE.already, already: true };
       // "Same as …?" shows under the box with its Join, so the toast only says it was added.
@@ -236,9 +241,14 @@ export async function addFromBox(
   typed: string,
   view: SaveView,
   /** Shows "Same as …? Join" when the new item may be one already listed. */
-  onSame?: (same: SameAs) => void
+  onSame?: (same: SameAs) => void,
+  fields?: { context?: string; due?: string },
+  onAdded?: (id: string) => void
 ): Promise<string> {
-  const saved = await saveItem(itemSaves.remember({ text: typed, typed: true }), view);
+  const saved = await saveItem(
+    itemSaves.remember({ text: typed, typed: true, ...fields }, onAdded),
+    view
+  );
   if (saved?.same) onSame?.(saved.same);
   return saved?.undo || saved?.already ? '' : typed;
 }

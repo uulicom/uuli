@@ -105,7 +105,12 @@ function msg(id: string, text: string, o: Partial<Msg> = {}): Msg {
 beforeEach(async () => {
   await mem.db.query(`delete from keepers`);
   await mem.db.query(`delete from claims`).catch(() => undefined);
-  await mem.setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+  await mem.setSetting('access', {
+    sources: {},
+    folders: [],
+    agent,
+    deep: { documents: false, searches: false, aiPrompts: false, fullDisk: false, messages: true }
+  } satisfies AccessChoice);
   await mem.setSetting('watch', { on: true, pausedUntil: null, aiSort: false });
 });
 
@@ -764,4 +769,64 @@ test("the Add box: a yes with a new time takes the AI's title for the job too, s
   assert.ok(r.undo);
   await takeBack(mem.db, r.undo!);
   assert.equal((await rows())[0].title, "Help set up tables for Leila's dinner, Saturday 3pm");
+});
+
+test('a message cut through an emoji keeps its list change and valid history', async () => {
+  await item('k:boats', { title: 'Bring the oars' });
+  for (const n of [159, 158]) {
+    const text = 'a'.repeat(n) + '🛶 on Sunday';
+    const line = {
+      id: 'boat-' + n,
+      text,
+      at: MON.toISOString(),
+      fromMe: true,
+      who: null,
+      source: 'message' as const
+    };
+    await attach(mem.db, 'k:boats', line, { title: 'Bring the oars ' + n }, MON);
+    const [row] = await rows();
+    assert.equal(row.title, 'Bring the oars ' + n);
+    assert.ok(row.evidence.includes(line.id));
+    assert.ok(
+      row.history.some((h) => h.change.includes('a'.repeat(n) + (n === 158 ? '🛶' : '') + '"'))
+    );
+  }
+});
+
+test('an interactive reveal queues commitment IDs and sorting waits for playback', async () => {
+  const { hold, played, afterReveal } = await import('#lib/server/after-run.ts');
+  const { commitments } = await import('#lib/server/processors/commitments.ts');
+  const ask = msg('m-playback', 'Can you return the blue canoe?');
+  await logged(ask);
+  await saveState({ on: true, pausedUntil: null, aiSort: true });
+  await mem.setSetting('sort-retry', []);
+  const fake = install(() => ({
+    value: { items: [{ n: 0, keep: true, kind: 'ask', title: 'Return the canoe' }] }
+  }));
+  hold('fixture');
+  let work: Promise<void> | undefined;
+  try {
+    afterReveal('fixture', 'commitments.sort', () => (work = retrySorts(MON)));
+    const events = await mem.events({ kinds: ['message'] });
+    await commitments.run(
+      events.filter((e) => e.id === 'messages:m-playback'),
+      MON
+    );
+    await retrySorts(MON);
+    assert.equal(fake.runs.length, 0);
+    assert.deepEqual(await mem.getSetting('sort-retry'), [
+      { ids: ['messages:m-playback'], tries: 0 }
+    ]);
+  } finally {
+    played('fixture');
+    await work;
+  }
+  assert.equal(fake.runs.length, 1);
+  assert.equal((await rows())[0]?.title, 'Return the canoe');
+  assert.deepEqual(await mem.getSetting('sort-retry'), []);
+  await mem.setSetting('sort-retry', [{ ids: ['messages:m-playback'], tries: 0 }]);
+  await mem.setSetting('access', { agent, folders: [], sources: {} });
+  await retrySorts(MON);
+  assert.equal(fake.runs.length, 1, 'a queued line cannot go to the AI after losing access');
+  assert.deepEqual(await mem.getSetting('sort-retry'), []);
 });

@@ -706,6 +706,60 @@ describe('the scan as a source', () => {
     });
   }
 
+  test('Messages and topics get the admitted rows while a slow list processor is still working', async () => {
+    const text = 'Bring the blue kayaks to the boathouse on Sunday.';
+    chatDb([{ row: 1, at: daysBack(1), text }]);
+    const on = choice({ messages: true }, true);
+    await (await memory()).setSetting('access', on);
+    const release = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    let finished = false;
+    const slow: CoreProcessor = {
+      id: 'test.slow',
+      listens: ['message'],
+      active: async () => true,
+      async run() {
+        started.resolve();
+        await release.promise;
+        finished = true;
+      }
+    };
+    PROCESSORS.unshift(slow);
+    const timeout = setTimeout(() => {
+      started.resolve();
+      release.resolve();
+    }, 5000);
+    let reported = false;
+    let waiting = false;
+    try {
+      await scanAll(on, {
+        now: NOW,
+        scanners: {},
+        onProgress(p) {
+          if (p.source === 'messages' && p.phase === 'done') reported = true;
+        },
+        async beforeDoor(bodies) {
+          await started.promise;
+          assert.ok(reported);
+          assert.ok(bodies.some((b) => b.body === text));
+          assert.equal(finished, false);
+        },
+        onProcessing() {
+          waiting = true;
+          release.resolve();
+        },
+        onDoor() {
+          assert.equal(finished, true);
+          assert.ok(waiting);
+        }
+      });
+    } finally {
+      clearTimeout(timeout);
+      release.resolve();
+      PROCESSORS.splice(PROCESSORS.indexOf(slow), 1);
+    }
+  });
+
   test('the scan keeps its 90 days of messages, and the read after it reaches a year back', async () => {
     const Q = 'The lighthouse tour moved to the second Saturday';
     const R = 'Bring the green kayak paddles back to the boathouse';

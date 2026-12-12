@@ -4,7 +4,7 @@
 </script>
 
 <script lang="ts">
-  import { dateWords, dayOf, dueDay, dueFrom, dueStart, dueWords } from '@uuli/contract';
+  import { dateWords, dayOf, dueDay, dueFrom, dueWords } from '@uuli/contract';
   import { slide } from 'svelte/transition';
   import { LOOK } from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
@@ -13,7 +13,7 @@
   import Unavailable from '#lib/ui/Unavailable.svelte';
   import { platform } from '#lib/platform.svelte.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
-  import { fieldTime, fieldValue } from './custom-due.ts';
+  import DuePicker from './DuePicker.svelte';
   import { holderOf } from './item-state.ts';
   import { itemSaves, LOOKS_DONE, saveItem, type ItemSave } from './nudge.ts';
   import type { ListPlaced } from './order-types.ts';
@@ -62,7 +62,7 @@
      */
     filled?: boolean;
     /**
-     * The new-date box under "Still on?" is open. A page that keeps one picker open at a time
+     * The date picker for "Still on?" is open. A page that keeps one picker open at a time
      * binds it; left unbound, the row opens and closes it itself.
      */
     moving?: boolean;
@@ -71,7 +71,6 @@
   } = $props();
 
   let open = $state(false);
-  let newDate = $state('');
   let busy = $state(false);
   /** What Add to Calendar last said: kept under the row, so a press never looks like nothing. */
   let calendarSaid = $state<string | null>(null);
@@ -89,19 +88,12 @@
     const [date, month] = dateWords(dueDay(due)).split(' ');
     return { month, date };
   });
-  /** What Save would move it to; null while the field holds no time. */
-  const movedTo = $derived(fieldTime(newDate));
   const lead = $derived(k.kind === 'plan' ? planLine(k) : '');
 
   /** Every change saves as Home's rows do, so its words and its Undo have one home. */
   async function save(change: ItemSave) {
     const view = { reload: () => onchange?.(), toast, busy: (on: boolean) => (busy = on) };
     if (await saveItem(change, view)) moving = false;
-  }
-
-  function startMove() {
-    moving = true;
-    newDate = fieldValue(due ? dueStart(due) : new Date());
   }
 </script>
 
@@ -265,70 +257,51 @@
           <span class="font-semibold">Still on for {dateWords(due)}?</span>
         {/if}
       </span>
-      {#if moving}
-        <input
-          type="datetime-local"
-          bind:value={newDate}
-          class="field text-small h-7 px-2"
-          aria-label="New date and time"
-        />
+      <div class="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
-          class="text-small pressable bg-action-primary text-action-primary-label h-7 rounded-8 px-2.5 font-semibold disabled:opacity-45"
-          disabled={!movedTo}
-          onclick={() => movedTo && save(itemSaves.move(k.id, movedTo.toISOString()))}
+          class="text-small pressable h-7 rounded-8 px-3 {LOOK[filled ? 'primary' : 'secondary']}"
+          onclick={() =>
+            save(doubt?.kind === 'done' ? itemSaves.done(k.id) : itemSaves.confirm(k.id))}
         >
-          Save
+          {doubt?.kind === 'done'
+            ? LOOKS_DONE.yes
+            : doubt && due
+              ? `Yes, ${dateWords(dueDay(due))}`
+              : doubt
+                ? 'Keep it'
+                : 'Yes'}
         </button>
+        {#if doubt?.kind === 'done'}
+          <button
+            type="button"
+            class="text-small pressable border-border-control hover:bg-surface-card-hover h-7 rounded-8 border px-2.5 font-medium"
+            onclick={() => save(itemSaves.confirm(k.id))}
+          >
+            {LOOKS_DONE.no}
+          </button>
+        {:else}
+          <DuePicker
+            item={k}
+            required
+            {busy}
+            bind:open={moving}
+            newDate={{ due }}
+            label="New date"
+            onpick={(to) => to && save(itemSaves.move(k.id, to))}
+            triggerClass="text-small pressable border-border-control hover:bg-surface-card-hover h-7 rounded-8 border px-2.5 font-medium"
+          >
+            {doubt ? (due ? 'Another day' : 'Set a date') : 'It moved'}
+          </DuePicker>
+        {/if}
         <button
           type="button"
-          class="pressable text-small text-content-secondary hover:text-content-primary h-7 px-1.5"
-          onclick={() => (moving = false)}
+          class="text-small pressable text-content-secondary hover:text-content-primary h-7 rounded-8 px-2 font-medium"
+          onclick={() => save(itemSaves.forget(k.id))}
         >
-          Cancel
+          Forget it
         </button>
-      {:else}
-        <div class="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            class="text-small pressable h-7 rounded-8 px-3 {LOOK[filled ? 'primary' : 'secondary']}"
-            onclick={() =>
-              save(doubt?.kind === 'done' ? itemSaves.done(k.id) : itemSaves.confirm(k.id))}
-          >
-            {doubt?.kind === 'done'
-              ? LOOKS_DONE.yes
-              : doubt && due
-                ? `Yes, ${dateWords(dueDay(due))}`
-                : doubt
-                  ? 'Keep it'
-                  : 'Yes'}
-          </button>
-          {#if doubt?.kind === 'done'}
-            <button
-              type="button"
-              class="text-small pressable border-border-control hover:bg-surface-card-hover h-7 rounded-8 border px-2.5 font-medium"
-              onclick={() => save(itemSaves.confirm(k.id))}
-            >
-              {LOOKS_DONE.no}
-            </button>
-          {:else}
-            <button
-              type="button"
-              class="text-small pressable border-border-control hover:bg-surface-card-hover h-7 rounded-8 border px-2.5 font-medium"
-              onclick={startMove}
-            >
-              {doubt ? (due ? 'Another day' : 'Set a date') : 'It moved'}
-            </button>
-          {/if}
-          <button
-            type="button"
-            class="text-small pressable text-content-secondary hover:text-content-primary h-7 rounded-8 px-2 font-medium"
-            onclick={() => save(itemSaves.forget(k.id))}
-          >
-            Forget it
-          </button>
-        </div>
-      {/if}
+      </div>
     </div>
   {/if}
 

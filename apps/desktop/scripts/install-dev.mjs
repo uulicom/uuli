@@ -1,0 +1,71 @@
+// Install the actual debug shell with its own Mac identity. The checkout stays live.
+// Only replace a launcher that this script made, and keep it safe until signing succeeds.
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+if (process.platform !== 'darwin') throw new Error('Uuli Dev requires macOS.');
+const desktop = fileURLToPath(new URL('..', import.meta.url));
+const tauri = join(desktop, 'src-tauri');
+const apps = join(homedir(), 'Applications');
+const name = 'Uuli Dev';
+const id = 'ai.uuli.desktop.dev';
+const app = join(apps, name + '.app');
+const run = (file, args, opts = {}) =>
+  execFileSync(file, args, { cwd: tauri, stdio: 'inherit', ...opts });
+if (existsSync(app)) {
+  const current = execFileSync(
+    '/usr/bin/plutil',
+    ['-extract', 'CFBundleIdentifier', 'raw', join(app, 'Contents/Info.plist')],
+    { encoding: 'utf8' }
+  ).trim();
+  if (current !== id) throw new Error('Another app occupies ' + app);
+}
+run('cargo', ['build', '--locked'], {
+  env: { ...process.env, TAURI_CONFIG: JSON.stringify({ identifier: id, productName: name }) }
+});
+const metadata = JSON.parse(
+  execFileSync('cargo', ['metadata', '--format-version', '1', '--no-deps'], {
+    cwd: tauri,
+    encoding: 'utf8'
+  })
+);
+mkdirSync(apps, { recursive: true });
+const stage = mkdtempSync(join(apps, '.uuli-dev-'));
+const bundle = join(stage, name + '.app');
+const contents = join(bundle, 'Contents');
+const executable = join(contents, 'MacOS');
+const resources = join(contents, 'Resources');
+mkdirSync(executable, { recursive: true });
+mkdirSync(resources);
+copyFileSync(resolve(metadata.target_directory, 'debug/uuli'), join(executable, name));
+copyFileSync(process.execPath, join(executable, 'node'));
+copyFileSync(join(tauri, 'icons/icon.icns'), join(resources, 'icon.icns'));
+const plist = join(contents, 'Info.plist');
+copyFileSync(join(tauri, 'Info.plist'), plist);
+for (const [key, value] of Object.entries({
+  CFBundleIdentifier: id,
+  CFBundleExecutable: name,
+  CFBundleDisplayName: name,
+  CFBundleName: name,
+  CFBundleIconFile: 'icon.icns',
+  CFBundlePackageType: 'APPL',
+  CFBundleVersion: '1',
+  CFBundleShortVersionString: '0.0.1',
+  LSMinimumSystemVersion: '13.0'
+}))
+  run('/usr/bin/plutil', ['-insert', key, '-string', value, plist]);
+run('/usr/bin/codesign', ['--force', '--sign', '-', bundle]);
+run('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle]);
+const previous = join(stage, 'previous.app');
+if (existsSync(app)) renameSync(app, previous);
+try {
+  renameSync(bundle, app);
+} catch (error) {
+  if (existsSync(previous)) renameSync(previous, app);
+  throw error;
+}
+rmSync(stage, { recursive: true });
+console.log('Installed ' + app + '. Open it from Spotlight or Finder.');

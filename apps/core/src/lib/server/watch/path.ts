@@ -26,6 +26,7 @@
 // and the title and date are worked out again from it, the latest line winning. What the user set
 // themselves (a date they gave, words they typed or a rename) is pinned (`pinsOf`): a later line
 // from someone else cannot undo it, and the history says what they said instead.
+import { excerpt } from './excerpt.ts';
 import {
   DAY_MS,
   dayOf,
@@ -151,7 +152,7 @@ export async function apply(
 const howSaid = (line: ListLine) =>
   line.source === 'box'
     ? 'you said so in Your list'
-    : `${line.fromMe ? 'you' : whoSaid(line)} said "${line.text.slice(0, 160)}"`;
+    : `${line.fromMe ? 'you' : whoSaid(line)} said "${excerpt(line.text, 160)}"`;
 
 /**
  * A line joins an item: its id goes into the evidence, its words into the history, and what it
@@ -173,7 +174,7 @@ export async function attach(
   const seen = k.evidence.includes(line.id);
   const wrote = seen
     ? []
-    : [{ at: line.at, change: `${whoSaid(line)} wrote: "${line.text.slice(0, 160)}"` }];
+    : [{ at: line.at, change: `${whoSaid(line)} wrote: "${excerpt(line.text, 160)}"` }];
   // A day the AI was unsure of asks on the card before Uuli plans on it.
   const asked = said.doubt
     ? [
@@ -203,7 +204,7 @@ export async function attach(
   if (said.answer && said.answer !== 'none' && line.fromMe) after.answer = said.answer;
   const done = await applyChange(
     db,
-    { item: id, after, because: line.text.slice(0, 600) },
+    { item: id, after, because: excerpt(line.text, 600) },
     {
       who: line.fromMe ? 'you' : 'them',
       name: whoSaid(line),
@@ -252,7 +253,7 @@ async function closeFrom(
   const r = await db.query<Keeper>(`select * from keepers where id = $1 and ${OPEN}`, [id]);
   const k = r.rows[0];
   if (!k) return null;
-  const said = `"${line.text.slice(0, 160)}"`;
+  const said = `"${excerpt(line.text, 160)}"`;
   if (line.fromMe) {
     await beside('a done', () =>
       itemSaid(db, k.id, line, {
@@ -262,7 +263,7 @@ async function closeFrom(
     );
     await applyChange(
       db,
-      { item: k.id, after: { status }, because: line.text.slice(0, 600) },
+      { item: k.id, after: { status }, because: excerpt(line.text, 600) },
       {
         who: 'you',
         how: `you said ${said}`,
@@ -574,7 +575,7 @@ const nowSaid = (said: string) =>
 
 /** A short title for Uuli's line. */
 const shortTitle = (title: string) =>
-  title.length > 60 ? `${title.slice(0, 59).trimEnd()}…` : title;
+  title.length > 60 ? `${excerpt(title, 59).trimEnd()}…` : title;
 
 /**
  * Who has a typed item and where the user stands, as the line says after it ("that's mine now",
@@ -894,8 +895,8 @@ export async function mergeInto(
       due && 'day' in due ? due.day : null,
       [keep, other],
       JSON.stringify([
-        { at, change: `You said "${o.title.slice(0, 120)}" is the same thing: one item now` },
-        ...(title ? [{ at, change: `Now: ${title.slice(0, 200)} (your words)` }] : [])
+        { at, change: `You said "${excerpt(o.title, 120)}" is the same thing: one item now` },
+        ...(title ? [{ at, change: `Now: ${excerpt(title, 200)} (your words)` }] : [])
       ]),
       title
     ]
@@ -906,7 +907,7 @@ export async function mergeInto(
     [
       other,
       JSON.stringify([
-        { at, change: `The same thing as "${(title ?? k.title).slice(0, 120)}": one item now` }
+        { at, change: `The same thing as "${excerpt(title ?? k.title, 120)}": one item now` }
       ])
     ]
   );

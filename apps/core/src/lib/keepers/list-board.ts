@@ -1,0 +1,134 @@
+import { dayOf, daysBetween, dueDay, dueFrom, dueStart, monthWords } from '@uuli/contract';
+import { canReady, owesReply } from '#lib/ready/lines.ts';
+import type { ListPlaced } from './order-types.ts';
+import { isWaiting, type KeeperView } from './types.ts';
+import type { ListView } from './views.ts';
+
+export const tabs = {
+  mine: 'My tasks',
+  requests: 'Requests',
+  waiting: 'Waiting',
+  dates: 'Dates',
+  history: 'History'
+} as const;
+export type Tab = keyof typeof tabs;
+export const tabKeys = Object.keys(tabs) as Tab[];
+export type Row = { k: KeeperView; p?: ListPlaced; home: Tab; group: string };
+export const deadline = (k: KeeperView) => dueFrom(k.due, k.due_day);
+export const checkIn = (k: KeeperView) =>
+  k.waiting_on == null
+    ? null
+    : (k.history.findLast((h) => h.checkIn !== undefined)?.checkIn ?? null);
+export const offer = (k: KeeperView) => {
+  if (!['open', 'maybe-changed'].includes(k.status) || k.unsure) return '';
+  if (canReady(k)) return owesReply(k) ? 'Draft a reply' : 'Get it ready';
+  if (k.kind === 'remember' || k.kind === 'promise' || k.kind === 'ask' || k.kind === 'support')
+    return 'Make a plan';
+  return '';
+};
+// Keep proactive suggestions specific. A personal task can still ask for a plan in detail.
+export const suggestion = (k: KeeperView) => (canReady(k) || k.about?.job ? offer(k) : '');
+const time = (k: KeeperView) => {
+  const d = deadline(k);
+  return d ? dueStart(d).getTime() : Infinity;
+};
+export function board(view: ListView<KeeperView>, closed: KeeperView[], now: Date) {
+  const rows: Record<Tab, Row[]> = { mine: [], requests: [], waiting: [], dates: [], history: [] };
+  const { sections: s } = view;
+  const today = dayOf(now);
+  const groupFor = (k: KeeperView) => {
+    const d = deadline(k);
+    if (!d) return 'No date';
+    const days = daysBetween(today, dueDay(d));
+    return days < 0 ? 'Overdue' : days === 0 ? 'Today' : days <= 7 ? 'Next 7 days' : 'Later';
+  };
+  const calendar: Row[] = [];
+  for (const section of [
+    'on-it',
+    'waiting',
+    'unsure',
+    'theirs',
+    'dates',
+    'catchup',
+    'older',
+    'scam'
+  ] as const) {
+    for (const { k, p } of s[section]) {
+      const home: Tab =
+        section === 'dates' || (section === 'catchup' && k.kind === 'plan')
+          ? 'dates'
+          : section === 'theirs'
+            ? 'waiting'
+            : section === 'on-it' || (section === 'catchup' && !isWaiting(k))
+              ? 'mine'
+              : 'requests';
+      const group =
+        section === 'scam'
+          ? 'Possible scams'
+          : section === 'unsure'
+            ? 'Is this yours?'
+            : section === 'older'
+              ? 'Older requests'
+              : section === 'catchup'
+                ? 'Before Uuli started'
+                : home === 'mine'
+                  ? groupFor(k)
+                  : home === 'waiting'
+                    ? 'Waiting on someone'
+                    : 'Needs your answer';
+      const row = { k, p, home, group };
+      if (home !== 'dates') rows[home].push(row);
+      if (home === 'dates' || (deadline(k) && section !== 'scam' && section !== 'unsure'))
+        calendar.push(row);
+    }
+  }
+  const priority = ['Overdue', 'Today', 'Next 7 days', 'Later', 'No date', 'Before Uuli started'];
+  rows.mine.sort(
+    (a, b) => priority.indexOf(a.group) - priority.indexOf(b.group) || time(a.k) - time(b.k)
+  );
+  const follow = (k: KeeperView) => {
+    const d = checkIn(k);
+    return d ? dueStart(d).getTime() : Infinity;
+  };
+  rows.waiting.sort((a, b) => follow(a.k) - follow(b.k));
+  for (const row of calendar.sort((a, b) => time(a.k) - time(b.k))) {
+    const d = deadline(row.k);
+    const group =
+      row.home === 'dates' && row.k.ask_again
+        ? 'Still on?'
+        : d
+          ? monthWords(dueStart(d))
+          : 'No date yet';
+    rows.dates.push({ ...row, group });
+  }
+  for (const k of closed)
+    rows.history.push({
+      k,
+      home: 'history',
+      group: k.status === 'dismissed' ? 'Dismissed' : k.status === 'past' ? 'Past' : 'Completed'
+    });
+  return rows;
+}
+
+export function matching(
+  rows: Record<Tab, Row[]>,
+  tab: Tab,
+  query: string,
+  help: boolean,
+  canHelp: (k: KeeperView) => boolean
+) {
+  const term = query.trim().toLowerCase();
+  const source = term
+    ? tabKeys.flatMap((key) =>
+        rows[key].filter((row) => row.home === key).map((row) => ({ ...row, group: tabs[key] }))
+      )
+    : rows[tab];
+  return source.filter(
+    ({ k }) =>
+      (!help || canHelp(k)) &&
+      (!term ||
+        [k.title, k.who, k.app, k.detail, k.waiting_on, k.reply].some((v) =>
+          v?.toLowerCase().includes(term)
+        ))
+  );
+}

@@ -262,6 +262,7 @@
     // Read again, so the note goes only once the settings file no longer holds the key.
     check(cli, dir);
   }
+  const devProfile = import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV;
 </script>
 
 {#snippet heading(title: string, about: string)}
@@ -318,11 +319,13 @@
       <section id="connect" class="flex scroll-mt-6 flex-col gap-3" aria-label="Your AI">
         {@render heading(
           'Your AI',
-          'What the AI login you picked for Uuli may use, and which AI may ask Uuli about you.'
+          devProfile
+            ? 'Choose the AI that answers in Uuli Dev.'
+            : 'What the AI login you picked for Uuli may use, and which AI may ask Uuli about you.'
         )}
         <div class="card divide-border-subtle divide-y">
           {#if agentsLoaded}<AnswersWith {agents} {saved} {savedLogin} />{/if}
-          <AgentTools save />
+          {#if !devProfile}<AgentTools save />{/if}
           <LiveReads bind:checked={liveReads} save />
           <LiveWrites readsOn={liveReads} save />
           <LiveInstalls />
@@ -334,9 +337,14 @@
         <div class="mt-3">
           <h3 class="text-body font-semibold">Connect your AI</h3>
           <p class="text-content-muted text-small mt-0.5 max-w-[38rem]">
-            Connect your agent to Uuli's local MCP server so it can look up your work, commitments
-            and preferences. Your agent can check your sharing rules before writing for someone
-            else.
+            {#if devProfile}
+              Dev uses your existing sign-in. Other AI sessions can only ask the installed Uuli for
+              context.
+            {:else}
+              Connect your agent to Uuli's local MCP server so it can look up your work, commitments
+              and preferences. Your agent can check your sharing rules before writing for someone
+              else.
+            {/if}
           </p>
         </div>
         {#if clients.length}

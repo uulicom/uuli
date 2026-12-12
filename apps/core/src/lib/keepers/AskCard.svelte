@@ -3,6 +3,7 @@
   import { send } from '#lib/api.ts';
   import { slide } from 'svelte/transition';
   import MattersMore from '#lib/lessons/MattersMore.svelte';
+  import ListHelp from './ListHelp.svelte';
   import GetReady from '#lib/ready/GetReady.svelte';
   import { readyFor } from '#lib/ready/ready.svelte.ts';
   import ReadyFor from '#lib/ready/ReadyFor.svelte';
@@ -45,6 +46,8 @@
     k,
     why = '',
     brief = false,
+    inList = false,
+    handoff,
     filled,
     committing = $bindable(false),
     placed,
@@ -55,6 +58,8 @@
     why?: string;
     /** On Home the card stays short: Uuli's read is left to Your list. */
     brief?: boolean;
+    inList?: boolean;
+    handoff?: () => void;
     /**
      * Whether "I'll do it" is the filled button. A page that holds the one filled button in view
      * says; left out, it is filled unless a draft is ready for this item.
@@ -146,7 +151,7 @@
   /** The time zones to pick from, by city, and the one picked. */
   const zones = $derived(askWhere ? Intl.supportedValuesOf('timeZone') : []);
   let zone = $state('');
-  /** Another day: the picker is open under the question. */
+  /** Another day: the date picker is open. */
   let otherDay = $state(false);
 
   const where = (to: string) =>
@@ -161,8 +166,9 @@
 </script>
 
 <article class="card flex gap-3 px-4 py-3.5" aria-busy={busy}>
-  <Avatar name={k.who} />
+  {#if !inList}<Avatar name={k.who} />{/if}
   <div class="flex min-w-0 flex-1 flex-col gap-2">
+    {#if inList}<h2 class="text-title font-bold">{k.title}</h2>{/if}
     <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
       <p class="text-content-muted text-small min-w-0 flex-1">
         {#if youAdded(k)}
@@ -191,7 +197,7 @@
     </div>
 
     <div class="flex flex-col gap-1">
-      {#if reworded || !their}
+      {#if !inList && (reworded || !their)}
         <h3 class="text-body font-sans font-semibold">{k.title}</h3>
       {/if}
       {#if their}
@@ -248,14 +254,6 @@
               Keep it
             </button>
           </div>
-        {:else if otherDay}
-          <DuePicker
-            onpick={(to) => {
-              otherDay = false;
-              if (to) void saveItem(itemSaves.move(k.id, to), view);
-            }}
-            asked={due}
-          />
         {:else}
           <div class="flex flex-wrap gap-2">
             <button
@@ -266,14 +264,20 @@
             >
               That's right
             </button>
-            <button
-              type="button"
-              class="text-content-secondary hover:text-content-primary hover:bg-surface-card-hover pressable text-small h-7.5 rounded-8 px-2.5 font-medium"
-              disabled={busy}
-              onclick={() => (otherDay = true)}
+            <DuePicker
+              item={k}
+              bind:open={otherDay}
+              required
+              {busy}
+              newDate={{ due }}
+              label="Another day"
+              triggerClass="text-content-secondary hover:text-content-primary hover:bg-surface-card-hover pressable text-small h-7.5 rounded-8 px-2.5 font-medium"
+              onpick={async (to) => {
+                if (to && (await saveItem(itemSaves.move(k.id, to), view))) otherDay = false;
+              }}
             >
               Another day
-            </button>
+            </DuePicker>
           </div>
         {/if}
       </div>
@@ -304,7 +308,7 @@
     <CalendarDiffers {k} {onchange} />
     {#if why}<p class="text-content-muted text-small">{why}</p>{/if}
     {#if !brief}<Read {k} {placed} />{/if}
-    <ReadyFor {k} />
+    {#if inList}<ListHelp {k} />{:else}<ReadyFor {k} />{/if}
 
     {#if committing}
       <div
@@ -312,7 +316,7 @@
         in:slide={{ duration: ms(200) }}
       >
         <p class="text-small font-semibold">When will you do it?</p>
-        <DuePicker onpick={commit} asked={due} worked={worked?.due ?? null} />
+        <DuePicker item={k} {busy} onpick={commit} asked={due} worked={worked?.due ?? null} />
         <button
           type="button"
           class="text-content-muted hover:text-content-primary pressable text-small w-fit rounded-6"
@@ -352,7 +356,7 @@
             class="text-content-secondary hover:text-content-primary hover:bg-surface-card-hover pressable text-small h-7.5 rounded-8 px-2.5 font-medium"
             title="You have done your part for now and wait on them"
             disabled={busy}
-            onclick={() => saveItem(itemSaves.wait(k.id), view)}
+            onclick={() => (handoff ? handoff() : saveItem(itemSaves.wait(k.id), view))}
           >
             Waiting on {k.who && !youAdded(k) ? k.who.split(/\s+/)[0] : 'them'}
           </button>
@@ -381,7 +385,7 @@
             {c.label}
           </button>
         {/each}
-        <GetReady {k} />
+        {#if !inList}<GetReady {k} />{/if}
         {#if !brief}<MattersMore id={k.id} {onchange} />{/if}
       </TellUuli>
     {/if}

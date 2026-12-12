@@ -107,6 +107,17 @@ Tauri 2.12.5
   https://github.com/tauri-apps/tauri
 
 
+Date picker
+===========
+
+Bits UI and its helpers (including Floating UI, runed and svelte-toolbelt)
+  MIT License. Package versions, notices and terms in licenses/calendar.txt.
+  https://github.com/huntabyte/bits-ui
+
+@internationalized/date and @swc/helpers
+  Apache License, Version 2.0. See licenses/calendar.txt.
+
+
 Fonts
 =====
 

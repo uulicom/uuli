@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   PAST_TIME,
+  calendarDue,
   choiceStands,
   customDue,
   customMin,
@@ -106,4 +107,27 @@ test('a refused quick choice says to pick a time after now', () => {
   assert.equal(customNote('', NOW, true), PAST_TIME);
   assert.equal(customNote(field(9, 0), NOW, true), PAST_TIME);
   assert.equal(customNote('', NOW), null);
+});
+
+test('All day keeps the chosen local day, even late tonight', () => {
+  const late = new Date(2026, 10, 24, 23, 59, 30);
+  assert.equal(calendarDue('2026-11-24', null, late), '2026-11-24');
+  assert.equal(calendarDue('2026-11-23', null, late), null);
+  assert.equal(calendarDue('2026-11-24', '23:59', late), null);
+  assert.equal(calendarDue('2026-11-25', '00:00', late), new Date(2026, 10, 25).toISOString());
+  assert.equal(calendarDue('2026-11-25', '', late), null);
+  assert.equal(calendarDue('2026-02-29', null, late), null);
+});
+
+test('A time skipped in spring cannot silently become a later deadline', () => {
+  const zone = process.env.TZ;
+  try {
+    process.env.TZ = 'America/Los_Angeles';
+    const before = new Date(2026, 2, 7);
+    assert.equal(calendarDue('2026-03-08', '02:30', before), null);
+    assert.equal(calendarDue('2026-03-08', '03:30', before), '2026-03-08T10:30:00.000Z');
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
 });

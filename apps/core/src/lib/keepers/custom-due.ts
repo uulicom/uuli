@@ -82,3 +82,12 @@ export function customNote(value: string, now: Date, refused = false): string | 
   const at = fieldTime(value);
   return at && tooEarly(at, now) ? PAST_TIME : null;
 }
+
+/** Keep a local day intact. A clock change can skip a minute that looks valid on paper. */
+export function calendarDue(day: string, time: string | null, now: Date): string | null {
+  if (!isDay(day)) return null;
+  if (time === null) return choiceStands(day, now) ? day : null;
+  const local = day + 'T' + time;
+  const instant = customDue(local, now);
+  return instant && fieldValue(new Date(instant)) === local ? instant : null;
+}

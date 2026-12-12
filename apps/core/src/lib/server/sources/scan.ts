@@ -32,7 +32,7 @@ import { chatReadNotes, chatReads } from './chat-reads.ts';
 import { noteGaps } from './gaps.ts';
 import { mailSource } from './mail.ts';
 import { messageOf, messagesSource } from './messages.ts';
-import { noteRead, readSource } from './read.ts';
+import { noteRead, readSource, type Read } from './read.ts';
 import { mark, timed } from '../timing.ts';
 
 /** How far back the scan re-reads Messages: the messages scanner's own window. */
@@ -74,6 +74,8 @@ export async function scanAll(
     onProgress(p: ScanProgress): void;
     /** Called once, when the scanners are done and what they found goes through the door. */
     onDoor?(): void;
+    /** Scanners and topics are done, but the list and passages are still being prepared. */
+    onProcessing?(): void;
     scanners?: ScanOptions['scanners'];
     beforeDoor?: (bodies: RawItem[]) => Promise<void>;
   }
@@ -89,10 +91,11 @@ export async function scanAll(
   // The log's messages are read while the other scanners run: only the messages scanner waits on
   // them. A failed read fails that scanner, never the run.
   let logged: LoggedMessages | undefined;
-  const reading = choice.deep?.messages
+  const feed = choice.deep?.messages ? loggedMessages(now) : undefined;
+  const reading = feed
     ? timed(
         'scan.messages-from-log',
-        () => loggedMessages(now),
+        () => feed.ready,
         (m) => ({ messages: m.messages.length })
       ).then((m) => {
         logged = m;
@@ -112,29 +115,38 @@ export async function scanAll(
       ).then(() => undefined)
     : undefined;
   mailing?.catch((e) => console.error('uuli: reading mail failed', e));
-  const both = Promise.all([reading, mailing].map((p) => p?.catch(() => {})));
-  // A page or site the user forgot stays out of everything the scan feeds (`item-marks.ts`).
-  const scanned = await runScanOffThread(
-    choice,
-    (reported) => {
-      const p = logged ? fedBy(logged, reported) : reported;
-      phases.set(p.source, p.phase);
-      if (p.phase === 'done' || p.phase === 'partial') doneAt.set(p.source, new Date());
-      if (p.missed) missed.set(p.source, p.missed);
-      opts.onProgress(p);
-    },
-    {
-      home: readHome() ?? NO_HOME,
-      now,
-      messages: reading?.then((m) => m.messages),
-      scanners: opts.scanners
+  let pending = true;
+  const both = Promise.all([reading, feed?.finished, mailing].map((p) => p?.catch(() => {}))).then(
+    () => {
+      pending = false;
     }
-  ).then(withoutForgotten);
-  // The read never outlives the scan, even when no messages scanner waited on it.
-  await both;
-  mark('scan.scanners', { ms: Date.now() - scanStart, items: scanned.length });
-  // No step of its own on the run screen: it stays on the scan's step while this runs.
-  await opts.beforeDoor?.(scanned.filter(isBodyItem));
+  );
+  // A page or site the user forgot stays out of everything the scan feeds (`item-marks.ts`).
+  let scanned: RawItem[];
+  try {
+    scanned = await runScanOffThread(
+      choice,
+      (reported) => {
+        const p = logged ? fedBy(logged, reported) : reported;
+        phases.set(p.source, p.phase);
+        if (p.phase === 'done' || p.phase === 'partial') doneAt.set(p.source, new Date());
+        if (p.missed) missed.set(p.source, p.missed);
+        opts.onProgress(p);
+      },
+      {
+        home: readHome() ?? NO_HOME,
+        now,
+        messages: reading?.then((m) => m.messages),
+        scanners: opts.scanners
+      }
+    ).then(withoutForgotten);
+    mark('scan.scanners', { ms: Date.now() - scanStart, items: scanned.length });
+    // Topic discovery only needs the scanner output. The reveal still needs processed passages.
+    await opts.beforeDoor?.(scanned.filter(isBodyItem));
+    if (pending && (feed || mailing)) opts.onProcessing?.();
+  } finally {
+    await both;
+  }
   opts.onDoor?.();
   const admitted: Record<string, number> = {};
   const withheld = new Map<string, number>();
@@ -218,9 +230,22 @@ type LoggedMessages = { messages: Msg[]; phase: Phase; missed: Missed[]; notes: 
  * Reads the messages source from the scan's window and returns it with text: new rows are logged,
  * logged ones get their text back, a breather's stay out. A first read reaches a year back.
  */
-async function loggedMessages(now: Date): Promise<LoggedMessages> {
+function loggedMessages(now: Date) {
   const from = new Date(now.getTime() - MESSAGE_DAYS * DAY_MS);
-  const read = await readSource(messagesSource, { now, from, processors: PROCESSORS });
+  // The scanner's timeout covers the read. Sorting a day's commitments can take much longer.
+  const rows = Promise.withResolvers<Read>();
+  const finished = readSource(messagesSource, {
+    now,
+    from,
+    processors: PROCESSORS,
+    onRead: rows.resolve
+  });
+  // A failed source returns before onRead. Always settle the scanner's input.
+  void finished.then(rows.resolve, rows.reject);
+  return { ready: rows.promise.then((read) => scanMessages(read, now)), finished };
+}
+
+async function scanMessages(read: Read, now: Date): Promise<LoggedMessages> {
   mark('scan.messages-read', { events: read.events.length });
   const messages = read.events
     .filter((e) => e.kind === 'message' || e.kind === 'alert')

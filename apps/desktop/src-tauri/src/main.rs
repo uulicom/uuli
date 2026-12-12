@@ -36,6 +36,13 @@ const LOADING: &str = "loading";
 /// The page colour, so an unpainted frame is dark (#12161f).
 const BACKGROUND: Color = Color(0x12, 0x16, 0x1f, 0xff);
 
+// Only the locally built Mac launcher has this identifier. Release builds always use
+// the bundled server, even if the environment of the calling shell is different.
+fn desktop_dev(app: &AppHandle) -> bool {
+    cfg!(all(target_os = "macos", debug_assertions))
+        && app.config().identifier == "ai.uuli.desktop.dev"
+}
+
 fn main() {
     let builder = tauri::Builder::<Wry>::default();
     // A second Uuli on Windows brings the running one's window forward and quits, before it
@@ -67,6 +74,10 @@ fn main() {
             let handle = app.handle().clone();
             let quitting = handle.clone();
             server::on_quit_signal(move || quitting.exit(0));
+            if desktop_dev(&handle) {
+                thread::spawn(move || start(&handle));
+                return Ok(());
+            }
             tray(&handle)?;
             // Registered here, not by the plugin's builder: there a shortcut another program
             // holds fails the plugin, and with it the whole app.
@@ -82,7 +93,7 @@ fn main() {
             // Closing Uuli hides it. The core keeps running, so its MCP
             // server still answers the owner's AI.
             if let WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == MAIN {
+                if window.label() == MAIN && !desktop_dev(window.app_handle()) {
                     api.prevent_close();
                     let _ = window.hide();
                 }
@@ -118,7 +129,7 @@ fn main() {
         // The last window closed. The menu bar item keeps the app alive.
         RunEvent::ExitRequested {
             code: None, api, ..
-        } => api.prevent_exit(),
+        } if !desktop_dev(app) => api.prevent_exit(),
         #[cfg(target_os = "macos")]
         RunEvent::Reopen {
             has_visible_windows: false,
@@ -141,7 +152,9 @@ fn start(app: &AppHandle) {
     // Development: open a server that already runs, such as vite dev. Its key
     // is the one that core made and kept in its data folder, which
     // `npm run shell` passes as UULI_KEY (scripts/shell.ts).
-    if let Ok(url) = std::env::var("UULI_SERVER_URL") {
+    let dev = desktop_dev(app);
+    let fresh = dev && std::env::args_os().any(|arg| arg == "--fresh");
+    if let Some(url) = std::env::var("UULI_SERVER_URL").ok().filter(|_| !dev) {
         match Url::parse(&url) {
             Ok(url) => {
                 say(&format!(
@@ -166,7 +179,13 @@ fn start(app: &AppHandle) {
         return;
     }
 
-    let port = env::port();
+    let port = if fresh {
+        4611
+    } else if dev {
+        4610
+    } else {
+        env::port()
+    };
     if server::port_taken(port) {
         alert(
             app,
@@ -181,7 +200,12 @@ fn start(app: &AppHandle) {
     let Some(node) = node_binary() else {
         return fail(app, "Uuli cannot find its copy of Node. Reinstall Uuli.");
     };
-    let Some(resources) = resources(app) else {
+    let paths = if dev {
+        dev_path("../../..").map(|repo| (repo.clone(), repo))
+    } else {
+        resources(app).map(|dir| (dir.join("server"), dir))
+    };
+    let Some((code, resources)) = paths else {
         return fail(app, "Uuli cannot find its core server. Reinstall Uuli.");
     };
 
@@ -192,15 +216,34 @@ fn start(app: &AppHandle) {
         Err(e) => return fail(app, &format!("Uuli could not make its key: {e}")),
     }
 
+    let (home, log) = if dev {
+        let home = if fresh {
+            let Ok(id) = server::new_key() else {
+                return fail(app, "Cannot create a fresh Dev profile.");
+            };
+            std::env::temp_dir().join(format!("uuli-dev-{id}"))
+        } else {
+            env::home().join("Library/Application Support/Uuli Dev")
+        };
+        let log = env::home().join("Library/Logs/Uuli Dev").join(if fresh {
+            "fresh.log"
+        } else {
+            "core.log"
+        });
+        (home, log)
+    } else {
+        (env::uuli_home(), env::log_file())
+    };
     show_loading(app);
     let server = Server {
+        dev,
         node,
-        code: resources.join("server"),
+        code,
         resources,
         port,
         path: env::login_path(),
-        home: env::uuli_home(),
-        log: env::log_file(),
+        home,
+        log,
     };
     let Ok(url) = Url::parse(&server.url()) else {
         return fail(app, "Uuli built a bad URL for its server.");
@@ -214,6 +257,9 @@ fn start(app: &AppHandle) {
     // finds it awake.
     let on_ready = || {
         open_main(app, &url);
+        if dev {
+            return;
+        }
         #[cfg(target_os = "macos")]
         pill::open(app, &url);
         menu::start(app.clone(), port);
@@ -296,7 +342,7 @@ fn open_main(app: &AppHandle, url: &Url) {
         return;
     }
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(home))
-        .title("Uuli")
+        .title(if desktop_dev(app) { "Uuli Dev" } else { "Uuli" })
         .inner_size(1280.0, 820.0)
         .min_inner_size(860.0, 620.0)
         .center()
@@ -312,6 +358,10 @@ fn open_main(app: &AppHandle, url: &Url) {
     }
     match built {
         Ok(window) => {
+            #[cfg(target_os = "macos")]
+            if desktop_dev(app) {
+                let _ = window.set_badge_label(Some("DEV".into()));
+            }
             install_window_controls(&window);
             say(&format!("opened the window on {url}"));
         }

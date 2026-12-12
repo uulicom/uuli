@@ -6,6 +6,13 @@ import { resolve, sep } from 'node:path';
 import type { AccessChoice, SourceKind } from '@uuli/contract';
 import { isSandboxed } from '@uuli/platform';
 
+/** The separate Mac launcher starts Vite with its own home, never the release server. */
+export function desktopDev() {
+  return (
+    process.env.VITE_UULI_DESKTOP_DEV === 'daily' || process.env.VITE_UULI_DESKTOP_DEV === 'fresh'
+  );
+}
+
 /** The home folder to read, or null when this copy must read none. */
 export function readHome(env: NodeJS.ProcessEnv = process.env): string | null {
   if (env.UULI_SCAN_HOME) return env.UULI_SCAN_HOME;

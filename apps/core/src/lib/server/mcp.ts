@@ -1,3 +1,4 @@
+import { desktopDev } from './homes.ts';
 import { keptFrom } from './recall/past.ts';
 import { roomOf } from './recall/prompt.ts';
 import { passageBudget } from './recall/budget.ts';
@@ -824,6 +825,8 @@ function localOrigin(origin: string): boolean {
 
 /** Handle one MCP request. Stateless: a fresh server and transport per request. */
 export async function handleMcp(request: Request): Promise<Response> {
+  // A normal agent always talks to installed Uuli. Dev's own turns have a separate live server.
+  if (desktopDev()) return new Response('Dev only accepts its own turns.', { status: 403 });
   // A web page in a browser sends an Origin; Uuli's MCP clients do not. Refuse pages.
   const origin = request.headers.get('origin');
   if (origin && !localOrigin(origin)) {

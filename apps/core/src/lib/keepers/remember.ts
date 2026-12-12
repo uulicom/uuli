@@ -49,15 +49,19 @@ export function heldLine(held: string): string {
  * Uuli kept it out, or, when the app could not be reached or answered with an error, that it did
  * not save. A failure is a value, not a throw, so no button can stay silent.
  */
-export async function rememberThis(body: {
-  text: string;
-  app?: string;
-  context?: string;
-  /** The person typed `text` themselves; picked text (a message, a selection, an answer) did not. */
-  typed: boolean;
-  /** The person chose Keep as a note: kept as something they told Uuli, not a list item. */
-  kind?: 'note' | 'item';
-}): Promise<Remembered> {
+export async function rememberThis(
+  body: {
+    text: string;
+    app?: string;
+    context?: string;
+    due?: string;
+    /** The person typed `text` themselves; picked text (a message, a selection, an answer) did not. */
+    typed: boolean;
+    /** The person chose Keep as a note: kept as something they told Uuli, not a list item. */
+    kind?: 'note' | 'item';
+  },
+  onAdded?: (id: string) => void
+): Promise<Remembered> {
   type Answer =
     | {
         ok: true;
@@ -83,6 +87,7 @@ export async function rememberThis(body: {
     // Unreachable, or an answer that is not JSON: either way nothing is known to be kept.
     return { ok: false, message: CORRECTION_NOT_SAVED };
   }
+  if (answer.ok && answer.id) onAdded?.(answer.id);
   if (answer.ok)
     return {
       ok: true,

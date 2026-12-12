@@ -8,6 +8,7 @@
 // on the Mac reads a yes, a done, a date or who a line is for from the words.
 // docs/decisions/2026-12-09_the-sorter-gives-the-day-and-the-mac-checks-it.md,
 // docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md
+import { excerpt } from './excerpt.ts';
 import {
   DAY_MS,
   dueDay,
@@ -531,7 +532,7 @@ export async function sortWithAgent(
     if (from?.at && !due) due = from.at;
     else if (from?.at && due && dueDay(due) !== dueDay(from.at))
       doubt = {
-        line: `Your AI read ${sayDay(due, opts.now)}, but "${from.title.slice(0, 80)}" is ${sayDay(from.at, opts.now)}. Which day is it?`
+        line: `Your AI read ${sayDay(due, opts.now)}, but "${excerpt(from.title, 80)}" is ${sayDay(from.at, opts.now)}. Which day is it?`
       };
     // A time on the sender's own clock: put on the user's, or asked about.
     if (due && it.their_clock && typeof it.due === 'string') {

@@ -1,3 +1,4 @@
+import { readDue } from '@uuli/contract';
 import { json } from '@sveltejs/kit';
 import { memory } from '@uuli/memory';
 import { keepTold } from '#lib/server/you-told.ts';
@@ -41,8 +42,10 @@ export async function POST({ request }) {
   // Your list's Add box goes through the one path in, as saying it in chat would: the item it is
   // about changes, or a new one is kept in the words as typed, with the date they give
   // (docs/decisions/2026-12-08_one-path-into-your-list.md).
-  if (typed && body.app === undefined && body.due === undefined) return json(await addTyped(text));
-  return json(
-    await remember(db, text, { app: body.app, context: body.context, due: body.due, typed })
-  );
+  if (typed && body.app === undefined && body.due === undefined && body.context === undefined)
+    return json(await addTyped(text));
+  const due =
+    body.due === undefined ? undefined : typeof body.due === 'string' ? readDue(body.due) : null;
+  if (due === null || due === 'none') return json({ ok: false }, { status: 400 });
+  return json(await remember(db, text, { app: body.app, context: body.context, due, typed }));
 }

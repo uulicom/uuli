@@ -465,3 +465,161 @@ test('a crowded last week leaves room for old, middle and new work and prompts',
     if (name === 'asked') assert.ok(out.every((l) => /\[M\d+\]$/.test(l)));
   }
 });
+
+test('a single remark in a recurring group never reaches the opening, choices or close', async () => {
+  const { writerEvidence } = await import('#lib/server/reveal/writer-evidence.ts');
+  const { bookends, PORTRAIT_SYSTEM } = await import('#lib/server/reveal/write.ts');
+  const quote = 'Try a blue kite at the picnic';
+  const packs = lines();
+  const input = writerEvidence({
+    profile: ['99% code'],
+    packs: [
+      {
+        id: 'work',
+        kind: 'pattern',
+        angle: 'Projects',
+        lines: packs.filter((l) => l.pack === 'work'),
+        chars: 1
+      },
+      {
+        id: 'steady',
+        kind: 'pattern',
+        angle: 'Interests',
+        lines: packs.filter((l) => l.pack === 'steady'),
+        chars: 1
+      },
+      {
+        id: 'people',
+        kind: 'pattern',
+        angle: 'People',
+        chars: 1,
+        lines: [
+          { text: '### Group chat [G1] across nine weeks', scope: 'context' },
+          {
+            text: quote,
+            passage: { head: '1 Oct, user', passage: quote, mine: true, message: true }
+          },
+          { text: '### Ari [P1] across five weeks', scope: 'subject' }
+        ]
+      },
+      {
+        id: 'night',
+        kind: 'pattern',
+        angle: 'Rhythms',
+        chars: 1,
+        lines: [
+          { text: 'Active late across five weeks', scope: 'subject' },
+          ...Array.from({ length: 50 }, () => ({ text: 'One quiet evening' }))
+        ]
+      }
+    ],
+    chars: 1,
+    withheld: [],
+    ms: { scan: 0, build: 0 },
+    scanned: 0,
+    cites: {},
+    momentTags: []
+  });
+  assert.doesNotMatch(PORTRAIT_SYSTEM, /This Mac mostly shows your work/);
+  const story = JSON.stringify(packsParts(input.portrait));
+  assert.doesNotMatch(story, /kite|99% code|One quiet evening/);
+  assert.doesNotMatch(JSON.stringify(packsParts(input.roles)), /kite/);
+  assert.match(story, /Ari.*Sourdough.*Active late.*lantern/is);
+  assert.equal(input.portrait.packs.find((p) => p.id === 'night')?.lines.length, 1);
+  assert.equal(input.refs.get(1), 'context');
+  assert.ok(!input.leads.has(1));
+  assert.match(PORTRAIT_SYSTEM, /No spoken timelines/);
+  assert.doesNotMatch(PORTRAIT_SYSTEM, /Say when with the dates|each with its own dates/);
+  const [person, interest] = [...input.leads];
+  const o = {
+    open: 'You fly kites.',
+    lead: 1,
+    close: 'See you soon.',
+    suggestions: [
+      { ref: 1, text: 'Fly a kite' },
+      { ref: person, text: 'See Ari' },
+      { ref: interest, text: 'Make bread' },
+      { ref: interest, text: 'Bake again' }
+    ]
+  };
+  assert.equal(bookends(o, input.leads).opener, null);
+  assert.deepEqual(
+    bookends({ ...o, lead: person, open: 'You stay in touch with Ari.' }, input.leads).focus
+      .options,
+    ['Make bread']
+  );
+  assert.equal(bookends(o, new Set()).opener, null);
+});
+
+test('one anecdote cannot borrow confidence from a project or be recycled in the Mirror', async () => {
+  const { checkClaims } = await import('#lib/server/reveal/write.ts');
+  const claim = (subject: string, ...refs: number[]) => ({
+    spoken: subject,
+    subject,
+    confidence: 'high' as const,
+    because: refs.map((ref) => ({
+      ref,
+      source: ref === 3 ? ('git' as const) : ('messages' as const),
+      when: '1 Oct',
+      detail: subject
+    }))
+  });
+  const chapters = [
+    {
+      id: 'people',
+      title: 'Kites',
+      opener: 'You fly kites.',
+      opener_rests_on: [1],
+      truths: [
+        claim('Love of kites', 1, 2),
+        claim('Teaching with examples', 2, 3),
+        claim('Unknown', 99)
+      ]
+    },
+    {
+      id: 'work',
+      title: 'Projects',
+      opener: 'You make tools.',
+      opener_rests_on: [2],
+      truths: [claim('Repurposed advice', 2, 3), claim('Making tools', 3)]
+    },
+    {
+      id: 'mirror',
+      title: 'Mirror',
+      opener: 'A pattern',
+      opener_rests_on: [1],
+      truths: [
+        claim('Wind and code', 3, 5),
+        claim('One project twice', 3, 3),
+        claim('Helping others', 3, 4)
+      ]
+    }
+  ];
+  const checked = checkClaims(
+    {
+      chapters,
+      headline: [{ sentence: 'Kites', rests_on: ['people-1', 'work-2'] }],
+      focus: { ask: 'Next?', options: [] },
+      close: 'Bye.'
+    },
+    new Set(),
+    new Set(),
+    new Map([
+      [1, 'context'],
+      [2, 'example'],
+      [3, 'subject'],
+      [4, 'subject'],
+      [5, 'example']
+    ])
+  );
+  assert.deepEqual(
+    checked.chapters.flatMap((c) => c.truths.map((t) => [t.subject, t.confidence])),
+    [
+      ['Teaching with examples', 'medium'],
+      ['Making tools', 'high'],
+      ['Helping others', 'high']
+    ]
+  );
+  assert.doesNotMatch(checked.chapters[0].opener, /kite/);
+  assert.deepEqual(checked.headline, []);
+});

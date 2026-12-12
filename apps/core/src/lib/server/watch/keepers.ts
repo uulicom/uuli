@@ -1,5 +1,6 @@
 // Keepers: the list Uuli keeps for the user, one row per thing, kept true over time. Why each
 // rule is here: docs/decisions/2026-11-19_dates-uuli-keeps-stay-true.md.
+import { excerpt } from './excerpt.ts';
 import { beside, itemFound, itemSaid } from '../truth/formed.ts';
 import { apply } from '../truth/apply.ts';
 import type { ItemAnswer, ItemState } from '@uuli/contract';
@@ -33,6 +34,8 @@ import { copyBefore, holdUndo } from '../undo.ts';
 import type { ItemRead } from '../reads/rules.ts';
 import { standing } from '../truth/now.ts';
 import { logYou } from '../you.ts';
+import { judge } from '../core/door.ts';
+import { YOU } from '../you.ts';
 import { applyChange, type ChangeBy } from './item-state.ts';
 import { eventsFor, linkEvent, type StandingEvent } from '../truth/linked-event.ts';
 import { subjectWords, type Aim, type Candidate, type KeeperKind } from './extract.ts';
@@ -109,6 +112,8 @@ export interface Keeper {
  * day it is, or whether it is done already.
  */
 export interface HistoryLine {
+  /** A follow-up belongs to the current handoff and never replaces the deadline. */
+  checkIn?: Due | null;
   at: string;
   change: string;
   doubt?: 'day' | 'done';
@@ -278,7 +283,7 @@ export async function keep(
     if (open.rows[0]) {
       await heard(db, open.rows[0].id, c.msg.id, {
         at: c.msg.at,
-        change: `Another like it: "${c.msg.text.slice(0, 160)}"`
+        change: `Another like it: "${excerpt(c.msg.text, 160)}"`
       });
       return open.rows[0].id;
     }
@@ -299,12 +304,13 @@ export async function keep(
 
   const id = `k:${c.msg.id}:${kind}`;
   // The user's own message: its words are the reply, and the line before it is what was asked.
-  let detail: string | null = c.msg.text.slice(0, 600);
+  let detail: string | null = excerpt(c.msg.text, 600);
   let who: string | null = c.msg.fromMe ? null : (c.msg.sender ?? c.msg.conversationName ?? null);
   if (c.msg.fromMe) {
     // Read from the log, so a promise read late still shows what it answered.
     const before = await lineBefore(db, c.msg);
-    detail = before ? ((await lineText(db, before.id))?.slice(0, 600) ?? null) : null;
+    detail = before ? await lineText(db, before.id) : null;
+    if (detail) detail = excerpt(detail, 600);
     who = before?.who ?? c.msg.conversationName ?? null;
   }
   const mine = c.msg.fromMe && (kind === 'promise' || kind === 'remember');
@@ -313,7 +319,7 @@ export async function keep(
   // joined by a guess (docs/decisions/2026-12-09_your-list-item-has-one-state.md, part 9).
   const like = kind === 'scam' ? null : await nearItem(db, title, who).catch(() => null);
   const offered: HistoryLine[] = like
-    ? [{ at: c.msg.at, change: `Maybe the same as "${like.title.slice(0, 80)}"`, same: like.id }]
+    ? [{ at: c.msg.at, change: `Maybe the same as "${excerpt(like.title, 80)}"`, same: like.id }]
     : [];
   const added = await addItem(db, {
     id,
@@ -329,7 +335,7 @@ export async function keep(
     found: c.msg.at,
     sorter: sorted ? 'ai' : 'rules',
     committed: mine,
-    reply: mine ? c.msg.text.slice(0, 600) : null,
+    reply: mine ? excerpt(c.msg.text, 600) : null,
     reply_at: mine ? c.msg.at : null,
     ask_again: doubted.length > 0,
     title_by: titleBy,
@@ -360,7 +366,7 @@ export async function keep(
   if (Object.keys(after).length)
     await applyChange(
       db,
-      { item: id, after, because: c.msg.text.slice(0, 600) },
+      { item: id, after, because: excerpt(c.msg.text, 600) },
       {
         who: c.msg.fromMe ? 'you' : 'them',
         name: c.msg.sender ?? c.msg.conversationName ?? 'They',
@@ -421,10 +427,10 @@ async function replied(
     ...(!done && sorted?.due ? { due: sorted.due } : {}),
     ...(!done && sorted?.holder ? { holder: sorted.holder } : {})
   };
-  const said = `"${c.msg.text.slice(0, 160)}"`;
+  const said = `"${excerpt(c.msg.text, 160)}"`;
   const applied = await applyChange(
     db,
-    { item: ask.id, after, because: c.msg.text.slice(0, 600) },
+    { item: ask.id, after, because: excerpt(c.msg.text, 600) },
     {
       who: 'you',
       how: 'in the conversation',
@@ -443,7 +449,7 @@ async function replied(
   // The reply's own bookkeeping: the first reply is the one "That wasn't about this" unlinks.
   if (!ask.committed)
     await heard(db, ask.id, c.msg.id, null, {
-      reply: c.msg.text.slice(0, 600),
+      reply: excerpt(c.msg.text, 600),
       at: c.msg.at,
       id: c.msg.id,
       confirmed: !!applied?.changed.length && (done || answer === 'yes')
@@ -634,7 +640,7 @@ export async function noticeChanges(db: Db, lines: { msg: Msg; read: AskRead }[]
         [
           k.id,
           JSON.stringify([
-            { at: m.at, change: `${who} may have changed it: "${m.text.slice(0, 160)}"` }
+            { at: m.at, change: `${who} may have changed it: "${excerpt(m.text, 160)}"` }
           ]),
           JSON.stringify([m.id])
         ]
@@ -902,7 +908,7 @@ export async function refresh(db: Db, events: StandingEvent[], now = new Date())
   for (const k of bare.rows) {
     const at = new Date(k.found).toISOString();
     const before = await lineBefore(db, { conversation: k.conversation!, at });
-    const text = before ? ((await lineText(db, before.id))?.slice(0, 600) ?? '') : '';
+    const text = before ? excerpt((await lineText(db, before.id)) ?? '', 600) : '';
     await db.query(`update keepers set detail = $2 where id = $1 and detail is null`, [k.id, text]);
   }
 }
@@ -951,6 +957,52 @@ const clearable = (action: 'clear-catchup' | 'clear-older') =>
  * else when it was found. An item changed this week is never "Older".
  */
 const CHANGED_AT = `greatest(found, (select max((h->>'at')::timestamptz) from jsonb_array_elements(history) h))`;
+
+/** Save the fields the user chose together, including an Undo for a check-in alone. */
+export async function editTask(
+  db: Db,
+  id: string,
+  action: 'edit-task' | 'handoff',
+  text: string,
+  due?: string | null
+) {
+  const name = text.trim();
+  const handoff = action === 'handoff';
+  if (
+    !name ||
+    name.length > (handoff ? 60 : 200) ||
+    (handoff && name === 'you') ||
+    (await judge(YOU, { title: name })).action === 'drop'
+  )
+    return null;
+  const date = due === undefined ? undefined : dueSent(due);
+  const copy = await copyBefore(db, [{ table: 'keepers', where: 'id = $1', params: [id] }]);
+  const done = await applyChange(
+    db,
+    {
+      item: id,
+      because: '',
+      after: handoff
+        ? { holder: name }
+        : { title: name, ...(date !== undefined ? { due: date } : {}) }
+    },
+    {
+      who: 'you',
+      how: 'on your list',
+      now: new Date(),
+      truth: { action: 'list-press' },
+      undo: false,
+      ...(handoff ? { checkIn: date ?? null } : {})
+    }
+  );
+  if (
+    !done ||
+    done.held.length ||
+    (!done.changed.length && (!handoff || done.before.status !== 'open'))
+  )
+    return null;
+  return holdUndo(db, copy, {}, [done.truth]);
+}
 
 /** Apply the user's answer to an item; returns its Undo (`holdUndo`), or null for no change. */
 export async function answer(
@@ -1237,10 +1289,10 @@ export async function remember(
 ): Promise<
   { ok: true; id: string; undo: string | null; already?: true } | { ok: false; held: string }
 > {
-  const detail = opts.context?.slice(0, 2000) ?? null;
+  const detail = opts.context == null ? null : excerpt(opts.context, 2000);
   const app = opts.app ?? null;
   const due: Due | null = typeof opts.due === 'string' ? { at: opts.due } : (opts.due ?? null);
-  const title = (opts.title?.trim() || text).slice(0, 200);
+  const title = excerpt(opts.title?.trim() || text, 200);
   // The event holds the whole line, not just the title, so the door judges every word.
   const logged = await logYou('remember', { text, app, context: detail, due: opts.due ?? null });
   if (!logged.id) return { ok: false, held: logged.withheld[0]?.category ?? 'custom' };

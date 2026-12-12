@@ -1,104 +1,109 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
+  import { innerWidth } from 'svelte/reactivity/window';
+  import { Popover } from 'bits-ui';
   import type { Due } from '@uuli/contract';
   import Chip from '#lib/ui/Chip.svelte';
-  import { choiceStands, customDue, customMin, customNote } from './custom-due.ts';
-  import { dueChoices } from './types.ts';
+  import Icon from '#lib/ui/Icon.svelte';
+  import { choiceStands, PAST_TIME } from './custom-due.ts';
+  import { DUE, dueChoices, type KeeperView } from './types.ts';
+  import DueCalendar from './DueCalendar.svelte';
 
-  /**
-   * Pick when something is due: the quick choices people use, or any day and minute on the
-   * calendar control beside them. No words are read for a day
-   * (docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md). Calls `onpick` with an
-   * ISO time, a day (YYYY-MM-DD) for a due with no time, or null for no date. `asked` is the ask's
-   * own due, which I'll do it offers first. `worked` is a due Uuli worked out in a chat, offered as
-   * a choice. `newDate` is the item's due as it is now, which New date does not offer.
-   */
   let {
+    item,
     onpick,
-    label = 'When?',
+    label = DUE + ' date',
     asked = null,
     worked = null,
-    newDate
+    newDate,
+    required = false,
+    busy = false,
+    open = $bindable(false),
+    children,
+    triggerClass
   }: {
+    item: Pick<KeeperView, 'id' | 'title'>;
     onpick: (iso: string | null) => void;
     label?: string;
     asked?: Due | null;
     worked?: Due | null;
     newDate?: { due: Due | null };
+    required?: boolean;
+    busy?: boolean;
+    open?: boolean;
+    children?: Snippet;
+    triggerClass?: string;
   } = $props();
 
-  /** The calendar control's value, as the control writes it ("2026-12-12T07:00"). */
-  let custom = $state('');
-  /**
-   * When the person last opened or pressed the picker. Every check reads it, so a press refreshes
-   * all of them, with no timer.
-   */
+  // Keep the exact time requested or agreed in chat available when accepting a request.
   let now = $state(new Date());
-  /** A quick choice had passed when it was pressed. Cleared by the next pick that stands. */
   let refused = $state(false);
   const choices = $derived(dueChoices(now, { asked, worked, newDate }));
-  /** What Set would set: the control's date and time, when it is still ahead. */
-  const due = $derived(customDue(custom, now));
-  /** Why a press set nothing, or why Set is disabled. */
-  const note = $derived(customNote(custom, now, refused));
-
-  /** A quick choice is asked again as it is pressed: it was worked out when the picker opened. */
   function choose(iso: string | null) {
     now = new Date();
     refused = !choiceStands(iso, now);
-    if (!refused) onpick(iso);
-  }
-
-  /** Set checks the time again as it is pressed: one picked ahead may have passed since. */
-  function set() {
-    now = new Date();
-    const pick = customDue(custom, now);
-    if (pick) {
-      refused = false;
-      onpick(pick);
-    }
+    if (!refused && !busy) onpick(iso);
   }
 </script>
 
-<div class="flex flex-wrap items-center gap-1.5" role="group" aria-label={label}>
-  {#each choices as c (c.label)}
-    <Chip onclick={() => choose(c.iso)}>{c.label}</Chip>
-  {/each}
-  <span class="flex items-center gap-1.5">
-    <!-- Any day and any minute, from the system's own date and time picker. -->
-    <input
-      type="datetime-local"
-      min={customMin(now)}
-      bind:value={custom}
-      onfocus={() => (now = new Date())}
-      oninput={() => {
-        now = new Date();
-        refused = false;
-      }}
-      onkeydown={(e) => {
-        if (e.key === 'Enter' && !e.isComposing) {
-          e.preventDefault();
-          set();
-        }
-      }}
-      aria-label="Pick a day and time"
-      class="field text-small h-7 px-2"
-    />
-    {#if custom}
-      <!-- The pop-in sits on a wrapper: its animation holds opacity, so on the button it would
-           hide that Set is disabled. -->
-      <span class="pop-in inline-flex">
-        <button
-          type="button"
-          disabled={!due}
-          class="bg-action-primary text-action-primary-label pressable text-small h-7 rounded-8 px-2.5 font-semibold disabled:opacity-45"
-          onclick={set}
+{#snippet calendar()}
+  <DueCalendar
+    {item}
+    {label}
+    {busy}
+    {onpick}
+    current={newDate?.due ?? null}
+    clearable={!required && (!newDate || !!newDate.due)}
+  />
+{/snippet}
+
+{#snippet button()}
+  <Popover.Root bind:open>
+    <Popover.Trigger
+      type="button"
+      disabled={busy}
+      class={triggerClass ??
+        'pressable text-small border-border-control hover:bg-surface-card-hover inline-flex h-7 items-center gap-1.5 rounded-full border px-3 font-medium'}
+    >
+      {#if children}{@render children()}{:else}<Icon name="calendar" size={14} />Pick a date{/if}
+    </Popover.Trigger>
+    <Popover.Portal>
+      {@const title = label + ' for ' + item.title}
+      {@const panel =
+        'bg-surface-card text-content-primary border-border-control z-50 w-[21rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-16 border shadow-xl'}
+      {#if (innerWidth.current ?? 0) < 800}
+        <Popover.ContentStatic
+          aria-label={title}
+          class="{panel} fixed inset-0 m-auto h-fit max-h-[calc(100dvh-1.5rem)]"
         >
-          Set
-        </button>
-      </span>
-    {/if}
-  </span>
-  {#if note}
-    <p class="text-content-muted text-caption basis-full" role="status">{note}</p>
-  {/if}
-</div>
+          {@render calendar()}
+        </Popover.ContentStatic>
+      {:else}
+        <Popover.Content
+          aria-label={title}
+          side="left"
+          sideOffset={10}
+          collisionPadding={12}
+          class={panel}
+          style="max-block-size: min(calc(100dvh - 1.5rem), var(--bits-popover-content-available-height));"
+        >
+          {@render calendar()}
+        </Popover.Content>
+      {/if}
+    </Popover.Portal>
+  </Popover.Root>
+{/snippet}
+
+{#if children}
+  {@render button()}
+{:else}
+  <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label={label}>
+    {#each choices as c (c.label)}
+      <Chip onclick={() => choose(c.iso)}>{c.label}</Chip>
+    {/each}
+    {@render button()}
+    {#if refused}<p class="text-content-muted text-caption basis-full" role="status">
+        {PAST_TIME}
+      </p>{/if}
+  </div>
+{/if}

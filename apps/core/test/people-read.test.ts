@@ -8,35 +8,32 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { beforeEach, test } from 'node:test';
-import type { BlockLine } from '../src/lib/server/recall/prompt.ts';
 import { useThrowawayHome } from './home.ts';
 
 const dir = useThrowawayHome('people-read', { tmp: true });
 
 const { standInAgent } = await import('./stand-in-agent.ts');
-// The stand-in answers the opener with a line, and the portrait with one chapter of each kind, a
-// Mirror line, and two readings: one its lines state, one they do not.
+// Only the relationship reader gets the direct quote. The story keeps dates in its receipts.
 const { agent, sent } = standInAgent(
   join(dir, 'agent'),
-  `input.includes('first ten seconds')
-    ? { open: 'Hello.' }
-    : {
-        chapters: [
-          { id: 'people', title: 'Your people', opener: 'Your boy first.', opener_rests_on: [1],
-            truths: [{ spoken: 'Your son Oumar keeps you on your toes.', confidence: 'high',
-              about: ['P1'], because: [{ source: 'messages', when: '2 Dec', detail: 'ski money' }] }] },
-          { id: 'mirror', title: 'Mirror', opener: 'Underneath it all.', opener_rests_on: [1],
-            truths: [{ spoken: 'You put other people first, even when it costs you.', confidence: 'medium',
-              rests_on: ['people-1'], because: [{ source: 'messages', when: '2 Dec', detail: 'ski money' }] }] }
-        ],
-        focus: { ask: 'What next?', options: ['Keep Sunday free'] },
-        close: 'That is you.',
+  `input.includes('Je suis ton fils')
+    ? {
         people: [
           { speaker: 'contact', basis: 'explicit', person: 'P1', is: 'son', said: 'Je suis ton fils et je serai là demain' },
           { speaker: 'contact', basis: 'explicit', person: 'P2', is: 'sister', said: 'you are like a sister to me' },
           { speaker: 'contact', basis: 'explicit', person: 'P9', is: 'cousin', said: 'Je suis ton fils et je serai là demain' }
         ]
-      }`
+      }
+    : {open:'You start the day with a familiar voice.', lead:1, suggestions:[], ask:'Which morning would you keep free?', close:'There is room for that call.',
+        chapters: [
+          { id: 'people', title: 'Your people', opener: 'There is a rhythm to it.', opener_rests_on: [1],
+            truths: [{ spoken: 'You and Oumar make time for each other.', confidence: 'high',
+              about: ['P1'], because: [{ ref:1, source: 'messages', when: '2 Dec', detail: 'ski money' }] }] },
+          { id: 'mirror', title: 'Mirror', opener: 'Underneath it all.', opener_rests_on: [1],
+            truths: [{ spoken: 'You put other people first, even when it costs you.', confidence: 'medium',
+              rests_on: ['people-1'], because: [{ref:1, source:'messages', when:'2 Dec', detail:'regular contact'}, {ref:2, source:'browser', when:'November', detail:'weekly volunteering'}] }] }
+        ],
+}`
 );
 
 const { memory } = await import('@uuli/memory');
@@ -167,7 +164,6 @@ test('a reading is tentative until the user says yes, and their word is never fo
 });
 
 test('the reveal reads who a person is from their line, and the Mirror stays off Memory', async () => {
-  const line = (text: string, who?: string): BlockLine => ({ text, ...(who ? { who } : {}) });
   const passage = 'Je suis ton fils et je serai là demain';
   const written = await writeReveal(agent, {
     profile: ['A made-up Mac'],
@@ -177,8 +173,13 @@ test('the reveal reads who a person is from their line, and the Mirror stays off
         kind: 'pattern',
         angle: 'The people they talk with one to one',
         lines: [
-          line('### contact 1 [P1]: in WhatsApp; 40% of every message the user sent anyone'),
-          line(`- they wrote: ${passage}`)
+          { text: '### contact 1 [P1]: in WhatsApp across four weeks', scope: 'subject' },
+          {
+            text: passage,
+            person: 'P1',
+            passage: { passage, mine: false, message: true, head: 'contact' }
+          },
+          { text: 'Weekly volunteering across four weeks', scope: 'subject' }
         ],
         chars: 200
       }
@@ -196,7 +197,18 @@ test('the reveal reads who a person is from their line, and the Mirror stays off
   });
   assert.ok(written);
   assert.deepEqual(written.relations, [{ persons: [OUMAR], is: 'son', said: passage }]);
-  assert.equal(sent().length, 2, 'the opener and the portrait, one call each');
+  assert.equal(sent().length, 2, 'one storyteller and one relationship reader');
+  const story = sent().find((s) => s.includes('Eligible lead refs'))!;
+  assert.match(story, /subject 1/);
+  assert.ok(!story.includes(passage));
+  assert.ok(sent().some((s) => s.includes(passage) && s.includes('[P1]')));
+  const script = written.reveal.script;
+  assert.equal(script[0].text, 'You start the day with a familiar voice.');
+  assert.equal(script[1].text, 'There is a rhythm to it.');
+  assert.equal(script.at(-2)?.text, 'Which morning would you keep free?');
+  assert.equal(script.at(-1)?.text, 'There is room for that call.');
+  assert.ok(script.every((b) => !b.text.includes('2 Dec')));
+  assert.match(written.reveal.observations[0].evidence[0].detail, /2 Dec/);
   // The Mirror line plays in the reveal and goes to the Mirror, never to What Uuli worked out.
   const mirror = written.reveal.observations.filter((o) => o.chapterId === 'mirror');
   assert.equal(mirror.length, 1);

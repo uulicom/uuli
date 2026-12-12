@@ -299,3 +299,31 @@ test('activity groups keep counts across intervening steps and keep overlapping 
   assert.equal(visible[2].failures, 1);
   assert.equal(toolWords('mcp__uuli-lookups__search_messages', {}, () => null).done, msg.done);
 });
+
+test('the newest running activity stays last through overlapping calls and a gap between tools', async () => {
+  const { liveActivityRows, activityRows } = await import('../src/lib/chats/progress.ts');
+  const tool = (name: string, at: number, end?: number) => ({
+    kind: 'tool' as const,
+    text: name,
+    done: name,
+    at,
+    end
+  });
+  const steps = [tool('A', 0), tool('B', 1), tool('C', 2), tool('D', 3), tool('A', 4, 5)];
+  const shown = () => liveActivityRows(steps).map((r) => r.text);
+  assert.deepEqual(shown(), ['B', 'C', 'D']);
+  steps.push(tool('B', 6));
+  assert.deepEqual(shown(), ['C', 'D', 'B']);
+  assert.equal(liveActivityRows(steps).at(-1)?.count, 2);
+  steps[5].end = 7;
+  assert.deepEqual(shown(), ['B', 'C', 'D']);
+  for (const s of steps) s.end ??= 8;
+  const waiting = liveActivityRows(steps);
+  assert.equal(waiting.length, 3);
+  assert.equal(waiting.at(-1)?.key, 'pending');
+  assert.equal(waiting.at(-1)?.end, undefined);
+  assert.ok(activityRows(steps).every((r) => r.end !== undefined));
+  steps.push(tool('A', 9));
+  assert.deepEqual(shown(), ['D', 'B', 'A']);
+  assert.equal(liveActivityRows(steps).at(-1)?.count, 3);
+});

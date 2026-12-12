@@ -6,6 +6,9 @@
   "type": "module",
   "scripts": {
     "shell": "node scripts/shell.ts",
+    "dev:install": "node scripts/install-dev.mjs",
+    "dev:open": "open \"$HOME/Applications/Uuli Dev.app\"",
+    "dev:fresh": "open -n \"$HOME/Applications/Uuli Dev.app\" --args --fresh",
     "stage": "node scripts/stage.ts --smoke",
     "bundle": "node scripts/stage.ts && node scripts/sign.ts",
     "verify": "node scripts/sign.ts --verify",

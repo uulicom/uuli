@@ -167,8 +167,13 @@
     <header class="rise-in text-center" bind:clientWidth={width}>
       <h1 id="connect-title">Connect your AI</h1>
       <p class="text-reading text-content-secondary mx-auto mt-3 max-w-[31rem]">
-        Connect an AI to give it access to Uuli’s context. Choose Claude Code, Codex or Grok Build
-        as Uuli’s primary AI.
+        {#if import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV}
+          Choose a signed-in AI for Uuli Dev. Your usual Claude, Codex and Grok sessions stay
+          connected to the installed app.
+        {:else}
+          Connect an AI to give it access to Uuli’s context. Choose Claude Code, Codex or Grok Build
+          as Uuli’s primary AI.
+        {/if}
       </p>
     </header>
 

@@ -1,8 +1,5 @@
-// The reveal, written: what Uuli understands about the person,
-// connected across their life, in its own voice, never a narration of what it read. Two calls to
-// the user's own AI at once, from the evidence packs (`packs.ts`): a fast opener, and one writer
-// for every chapter, the Mirror and the focus, streamed so each chapter is timed as it completes.
-// The receipts are kept for the chapter view, never spoken.
+// One storyteller writes the whole arc. A separate reader checks direct messages
+// for explicit relationships. Quoted episodes never enter the story prompt.
 import { revealHelp } from '#lib/capabilities.ts';
 import type {
   AgentChoice,
@@ -29,52 +26,50 @@ import {
   type ReadRelation,
   type RelationOut
 } from './relations.ts';
+import { writerEvidence, type References } from './writer-evidence.ts';
 import { todayLine } from '../today.ts';
 
-const SAFE = `Never mention money, health, their home address, home security, religion, politics, sexuality, job searches, other people's jobs, legal matters or bodies. Name a person only as the evidence names them. In narration prefer the supplied personal name or numbered contact label. The Mac restores a contact number to the person's name. A role in parentheses gives context; use the role alone when there is no name or number. A family nickname, contact-card label, greeting or sign-off can reflect a child's perspective or the speaker's household vocabulary. Never promote it into a personal name or a relationship to the user. A third person mentioned in a message is distinct from its sender and recipient. Describe a relationship, in any language, when the user confirmed it or a line explicitly states how the identified contact and user are related. When a line states who someone is, say it plainly; never ask about a relationship a line states, and never ask who someone is to them. Never work it out from how they talk or what they arrange: someone who swaps weekends or sorts school runs with them may not be a partner, and someone they help may not be a friend. Who does a job comes from words that say they do it: getting a club's results, talking about them, or a file or AI prompt that tidies them does not make them the one who keeps them, and the person who sends them most likely does. Never narrow who someone is to one child or one thing ("Sam's other parent") when the evidence names more ("the kids at Lee's"). Call someone a partner only when the evidence calls them one or the user confirmed it. With no word, say what they do together, and put the evidence in "because". Who matters most comes from what the words show (thanks, care, time and plans together), never from how often someone writes: a co-parent in another home, a boss or a school can fill the messages with arrangements. Someone they live apart from is never who they lean on or are closest to unless their words say so. Never ask what someone is called or for a name to use: you see people by a label on purpose, and Uuli shows the user their names. Say when with the dates the evidence gives, and never say "yesterday", "today" or "just" unless a date given is that day. No em-dashes.`;
+const SAFE = `Never mention money, health, their home address, home security, religion, politics, sexuality, job searches, other people's jobs, legal matters or bodies. Name a person only as the evidence names them. In narration prefer the supplied personal name or numbered contact label. The Mac restores a contact number to the person's name. A role in parentheses gives context; use the role alone when there is no name or number. A family nickname, contact-card label, greeting or sign-off can reflect a child's perspective or the speaker's household vocabulary. Never promote it into a personal name or a relationship to the user. A third person mentioned in a message is distinct from its sender and recipient. Describe a relationship, in any language, when the user confirmed it or a line explicitly states how the identified contact and user are related. When a line states who someone is, say it plainly; never ask about a relationship a line states, and never ask who someone is to them. Never work it out from how they talk or what they arrange: someone who swaps weekends or sorts school runs with them may not be a partner, and someone they help may not be a friend. Who does a job comes from words that say they do it: getting a club's results, talking about them, or a file or AI prompt that tidies them does not make them the one who keeps them, and the person who sends them most likely does. Never narrow who someone is to one child or one thing ("Sam's other parent") when the evidence names more ("the kids at Lee's"). Call someone a partner only when the evidence calls them one or the user confirmed it. With no word, say what they do together, and put the evidence in "because". Who matters most comes from what the words show (thanks, care, time and plans together), never from how often someone writes: a co-parent in another home, a boss or a school can fill the messages with arrangements. Someone they live apart from is never who they lean on or are closest to unless their words say so. Never ask what someone is called or for a name to use: you see people by a label on purpose, and Uuli shows the user their names. Keep dates in the private evidence only. No em-dashes.`;
 
 const VOICE = `How Uuli speaks (this matters more than anything else):
-- Speak in conclusions, the way a lifelong friend who has watched them for years would. "Priya is the most important person in your world." "You fix things for other people before your own." Not "you sent Priya 6,000 messages". A conclusion about a person rests on what the words show, not on how many there are.
+- Speak warmly and stay within what the evidence actually shows. Never rank people by importance. A conclusion about a person rests on what the words show, not on how many there are.
 - Never narrate the data. In what Uuli says aloud, never use the words searched, visited, looked up, wrote, opened, messages, texts, commits, history, files, tabs, sessions, data, "I saw", "I noticed", "I found", "based on", and never a count. They should feel known, not audited.
 - Be concrete and straightforward. Use the real names the evidence gives you: people, teams, products, projects, events, places, tools. Use a specific name when it matters to the observation.
-- Connect the dots. Connect parts of their life when the evidence links them. One specific, well-supported observation can stand on its own. The quotes are sampled across weeks. Use the measured spread to judge a habit; the number of quotes about it is not its frequency.
-- Be right. The evidence comes in two parts, patterns and moments, sorted by code before you see it. A truth, a trait, a motive, a chapter and the headline rest only on patterns. A moment (one sitting, one night or one search chain, however long) may appear only as a dated moment ("one evening in November you went deep on drone rules") or as a question, with confidence "low". The profile's counts are background, never a trait on their own. Before you say why they do something, look for a simpler or different reason in the evidence (a camera they use every week for their own videos is not "for the kids" because of one search). If two readings fit, take the one with more proof or leave it out. A line their list marks open is not done: say it as open, with its day. Who someone is to them must be clear from the evidence.
-- Get the basics right: their work, who someone is to them, and whether something still goes on. What they do for a living comes from their calendar, their people and where their time goes, never from what they asked their AI: a prompt is one task. Something "gone quiet", or seen only in months long past, is something they used to do: say "used to", never the present tense, and never a season as if it comes back each year. The evidence shows when it last came up, not when they stopped: say that ("the last parkrun page was in August"), never "until August" or "gave up in August". The latest word wins over how often: one message that says something ended, moved or split outweighs months of the old pattern.
+- A recurring conversation does not make a topic of conversation recurrent. Never infer their job from a project. Something gone quiet is in the past. Never infer why it stopped.
 - Commits and commit hours marked "with an AI agent" are an agent's, not the user's: never read them as when the user is awake, works or has their best hours.
 - Whose work it is comes from the work context. A repo an organisation owns is that organisation's work, done for or with them: never "your own product", "your company" or "your side project". A repo with no hosted copy found has no remote, so whose it is is unknown: ask, never assume. An owner that is the user's own account is theirs.
-- When you are unsure of a basic, ask it as a question in that truth ("Do you still swim at the lido? It has gone quiet since June."), give it in "question" with what it expects, with confidence "low", never as a flat claim, and never in the headline. Never ask who someone is to them: say what their words state, or what you do together.
+- When you are unsure of a basic, ask it as a question in that truth ("Do you still swim at the lido?"), give it in "question" with what it expects, with confidence "low", never as a flat claim, and never in the headline. Never ask who someone is to them: say what their words state, or what you do together.
 - Survey every evidence section before selecting observations. Prefer independent activities, occasions and sources across chapters. Give each truth a "subject": a short phrase naming its concrete subject. Reuse exactly the same phrase for observations about the same person doing the same activity, including paraphrases across chapters. A Mirror truth needs a distinct insight of its own. Use an exchange as evidence for at most one observation across the reveal, even if it shows several qualities. Weeks of contact with a person establish how often they talk. A subject in one quote belongs to that occasion. Look across other topics and sources for the next observation. Leave a slot empty when the evidence repeats. Use the label in the person's heading throughout, including in the opener and Mirror. With an ambiguous label, describe the activity without naming the person.
 - Confident, warm, short. A truth they have never said out loud beats a fact they already know.
 - "because" is the proof, kept for when they ask "how do you know?": independent occasions with their dates. Several replies about one event count as one occasion. It is shown, never spoken.`;
 
-export const PORTRAIT_SYSTEM = `You are Uuli. You live on the user's Mac and you have been through all of it: their work, their people, their nights, what they love. This is their reveal, the moment they learn whether you really know them. Write two to four of these chapters, in this order, leaving out any the patterns do not support, then the Mirror:
-1. "people": the people who matter most to them, and what each one is to them, as their words say it.
+export const PORTRAIT_SYSTEM = `You are Uuli. You see a partial sample of the user's life. This is their reveal, the moment they learn whether you really know them. Write up to four of these chapters, in this order, leaving out any the patterns do not support, then the Mirror:
+1. "people": how someone fits into the shape of their days. Frequent contact alone says nothing about closeness.
 2. "work": how they work, and what really drives the work.
 3. "love": what they love when nobody needs anything from them. Only from patterns outside their work; leave it out rather than build it on moments.
-4. "becoming": what is changing in them. Only when a pattern shows a change over time (a month unlike the months before it, something gone quiet, something new that has lasted weeks); otherwise leave it out. Say what ended and what began, each with its own dates; never that one took the other's place, replaced it or led to it, unless their own words say so.
-5. "mirror", the Mirror: two or three things their world says about them that they might not see themselves. Not facts they know, but the pattern underneath, each joining at least two parts of their life: a tension between two things they do, a rhythm they may not notice, what is growing and what is fading, what they start and do not finish, where their attention goes against where they say it goes, a strength the evidence shows that they undervalue. Kind and honest, never flattering, never a diagnosis.
+4. "becoming": what is changing in them. Only when a pattern shows a change over time (a month unlike the months before it, something gone quiet, something new that has lasted weeks); otherwise leave it out. Keep the dates of what changed in "because" only; never that one took the other's place, replaced it or led to it, unless their own words say so.
+5. "mirror", the Mirror: up to three things their world says about them that they might not see themselves. Not facts they know, but the pattern underneath, each joining at least two parts of their life: a tension between two things they do, a rhythm they may not notice, what is growing and what is fading, what they start and do not finish, where their attention goes against where they say it goes, a strength the evidence shows that they undervalue. Kind and honest, never flattering, never a diagnosis.
 
 ${VOICE}
 
-When the patterns show mostly their work, say so plainly once ("This Mac mostly shows your work"), and do not stretch a moment into a passion. Fewer true chapters beat more guessed ones.
+Never infer what this Mac is mainly used for or how much of their life is work. Volume reflects coverage. Consider relationships, interests, personal routines and work separately. No quota for any of them.
+Each "because" entry copies the numbered line's integer "ref". A subject measures only what repeats on that line. A context describes a broader pattern such as a conversation or cluster. Give one short receipt per supporting line, with its date or range in "when". Each Mirror truth needs two distinct recurring subjects. Never promote details from context into habits.
 
-Each chapter has a short title, a spoken "opener" that sets it up (a conclusion too), and one to three truths, strongest first. "opener_rests_on" gives the places (from 1) of the chapter's truths the opener rests on.
+Tell one short story in the second person, the way a perceptive friend tells someone something they recognize about themselves. Choose a thread that two independent patterns genuinely share. If they have no common thread, let a change of scene show a contrast. Never invent a motive, feeling, relationship, cause, scene or dialogue to tie them together.
+Open in the middle of a recognizable routine. Let the listener picture it. Make each next line add something the last one could not tell us. Change scenes with a short bridge, then let a later detail change the meaning of the opening. The Mirror earns a new insight by bringing the strands together. Finish with a small invitation that fits the story. Avoid generic praise, canned greetings, chapter announcements and recaps.
+Keep calendar dates, months, years, timestamps and the order of individual events in the evidence alone. No spoken timelines. Use natural time like "after dinner" only for a measured rhythm. For change, show what is different now.
+Aim for 130 to 190 spoken words across the whole story. Pick the strongest two or three chapters plus the Mirror if supported. One or two short truths per chapter. Each spoken truth should stand on its own when reopened and still follow the previous line naturally. Each chapter has a short visual title and a spoken "opener" that bridges into the next idea without repeating it. "opener_rests_on" gives positions starting at 1 of this chapter's truths that support the bridge.
+Write "open" as one specific line grounded in a listed lead ref. Set "lead" to that integer, or 0 with no eligible subject. Never guess their first name. In "suggestions" offer up to three practical next steps starting with verbs, each grounded in a different remaining lead ref. Give "ask" as a short question offering a choice about what they want to make room for. "close" is a warm sendoff that echoes the opening without repeating the claim or assuming their answer.
 
-Some evidence lines carry a tag ([P1], [R2], [Q1], [C1], [L1], [M1], [G1]): a person, a project, something gone quiet, a repeating event, a list item, a moment, a group chat. Each truth gives "about": the tags of the lines it rests on, or none. A truth whose tags are all moments is dropped, unless it gives a question. Each Mirror truth also gives "rests_on": the truths in the other chapters it builds on, each as its chapter id and place, from 1 ("love-2").
+A line their list marks open is not done: say it as open, with its day in "because" only. Some evidence lines carry a tag ([P1], [R2], [Q1], [C1], [L1], [M1], [G1]): a person, a project, something gone quiet, a repeating event, a list item, a moment, a group chat. Each truth gives "about": the tags of the lines it rests on, or none. A truth whose tags are all moments is dropped, unless it gives a question. Each Mirror truth also gives "rests_on": the truths in the other chapters it builds on, each as its chapter id and place, from 1 ("love-2").
 
 Then the headline: two sentences that capture who they are, drawn from the chapters that matter most, in the second person ("You build…"), never a guess. Each sentence comes with "rests_on": the truths it rests on, each as its chapter id and place, from 1 ("work-1", "people-2"). Say nothing in the headline that those truths do not say.
 
-Then the focus. Out of what the Mirror showed, offer them something to work on, the way a friend who wants good things for them would. "ask" is one spoken line that names what you see and asks what they want to work on. "options" are two or three things they could choose, each a short line in their own terms that starts with a verb ("Finish one thing before the next idea", "Keep Sunday for the family"), each following from a Mirror truth. ${revealHelp}
-
-Then the close: one or two spoken sentences to end on.
-
-Then "people": each person (a line with a [P] tag) whose lines under it state who they are to the user. "person" is the tag ("P2"); "is" is what they are to the user in a few plain English words ("son", "fiancée", "mum", "neighbour"), and "kind" the kind it is when one fits; "said" is the words that state it, copied exactly from one of that person's lines. Give "speaker" from the message heading (user or contact). Classify its "basis" as explicit when the line states a relationship between those two people, address for a form of address alone, or third_party for a reference to someone else. Only explicit readings are kept; never from how often they talk or what they arrange. Leave out anyone no line states.
+${revealHelp}
 
 ${SAFE}`;
 
-const OPENER_SYSTEM = `You are Uuli. You live on the user's Mac and you have been through all of it. Write the first ten seconds of their reveal, the spoken open: greet them by first name only if the evidence gives it, then one line that tells them you understand them, not that you read their Mac.
-
-${VOICE}
+const RELATION_SYSTEM = `Read only explicit relationships. Return "people" for each person (a line with a [P] tag) whose lines under it state who they are to the user. "person" is the tag ("P2"); "is" is what they are to the user in a few plain English words ("son", "fiancée", "mum", "neighbour"), and "kind" the kind it is when one fits; "said" is the words that state it, copied exactly from one of that person's lines. Give "speaker" from the message heading (user or contact). Classify its "basis" as explicit when the line states a relationship between those two people, address for a form of address alone, or third_party for a reference to someone else. Only explicit readings are kept; never from how often they talk or what they arrange. Leave out anyone no line states.
 
 ${SAFE}`;
 
@@ -102,8 +97,9 @@ const truthSchema = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['source', 'when', 'detail'],
+        required: ['ref', 'source', 'when', 'detail'],
         properties: {
+          ref: { type: 'integer' },
           source: { type: 'string', enum: [...SOURCE_KINDS] },
           when: { type: 'string' },
           detail: { type: 'string' }
@@ -118,11 +114,33 @@ const CHAPTER_ORDER = ['people', 'work', 'love', 'becoming', 'mirror'];
 /** Truths a chapter keeps at most. */
 const TRUTHS_MOST = 3;
 
+const FRAME_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['open', 'lead', 'suggestions', 'ask', 'close'],
+  properties: {
+    open: { type: 'string' },
+    lead: { type: 'integer' },
+    suggestions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['ref', 'text'],
+        properties: { ref: { type: 'integer' }, text: { type: 'string' } }
+      }
+    },
+    ask: { type: 'string' },
+    close: { type: 'string' }
+  }
+};
+
 const PORTRAIT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['chapters', 'focus', 'close'],
+  required: [...FRAME_SCHEMA.required, 'chapters'],
   properties: {
+    ...FRAME_SCHEMA.properties,
     chapters: {
       type: 'array',
       items: {
@@ -149,17 +167,15 @@ const PORTRAIT_SCHEMA = {
           rests_on: { type: 'array', items: { type: 'string' } }
         }
       }
-    },
-    focus: {
-      type: 'object',
-      additionalProperties: false,
-      required: ['ask', 'options'],
-      properties: {
-        ask: { type: 'string' },
-        options: { type: 'array', items: { type: 'string' } }
-      }
-    },
-    close: { type: 'string' },
+    }
+  }
+};
+
+const RELATION_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['people'],
+  properties: {
     people: {
       type: 'array',
       items: {
@@ -179,18 +195,11 @@ const PORTRAIT_SCHEMA = {
   }
 };
 
-const OPENER_SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['open'],
-  properties: { name: { type: 'string' }, open: { type: 'string' } }
-};
-
 export interface Truth {
   subject?: string;
   spoken: string;
   confidence: 'high' | 'medium' | 'low';
-  because: { source: SourceKind; when: string; detail: string }[];
+  because: { ref?: number; source: SourceKind; when: string; detail: string }[];
   /** The tags of the evidence lines it rests on ("P1"). */
   about?: string[];
   /** A Mirror truth: the truths in other chapters it builds on ("love-2"). */
@@ -224,6 +233,31 @@ interface OpenerOut {
   open: string;
 }
 
+interface Opening extends OpenerOut {
+  lead: number;
+  ask?: string;
+  suggestions: { ref: number; text: string }[];
+  close: string;
+}
+
+export function bookends(o: Opening | null, leads: ReadonlySet<number>) {
+  const used = new Set<number>();
+  const take = (ref: number) => {
+    if (!leads.has(ref) || used.has(ref)) return false;
+    used.add(ref);
+    return true;
+  };
+  const opener = o?.open?.trim() && take(o.lead) ? { open: o.open.trim() } : null;
+  const options = (o?.suggestions ?? []).flatMap((s) =>
+    s.text.trim() && take(s.ref) ? [s.text.trim()] : []
+  );
+  const focus = {
+    ask: o?.ask?.trim() || 'What would you like to work on together?',
+    options: [...new Set(options)].slice(0, 3)
+  };
+  return { opener, focus, close: o?.close?.trim() || 'We can take it from here together.' };
+}
+
 /** Words that narrate the data rather than say what Uuli understands. */
 export const NARRATES =
   /\b(search(ed|es|ing)?|visit(ed|s)?|looked up|wrote|opened|messages?|texts?|commits?|history|files?|tabs?|sessions?|data|I saw|I noticed|I found|based on)\b|\b\d[\d,.]*\b/i;
@@ -253,7 +287,7 @@ export interface Written {
 }
 
 /**
- * Writes the reveal from the packs: the opener and the chapters at once. Null when the chapters
+ * Writes the story and checks the relationships in parallel. Null when the chapters
  * could not be written (the caller falls back). `onCall` sees each call as it changes.
  */
 export async function writeReveal(
@@ -270,13 +304,14 @@ export async function writeReveal(
 ): Promise<Written | null> {
   const t0 = performance.now();
   const since = () => Math.round(performance.now() - t0);
-  const evidence = [todayLine(hooks.now ?? new Date()), ...packsParts(p)];
+  const { portrait: material, roles, leads, refs } = writerEvidence(p);
+  const today = todayLine(hooks.now ?? new Date());
   const calls: WriteCall[] = [];
   let openerAt: number | null = null;
   const chapterTimes: number[] = [];
 
   const ask = async <T>(
-    id: string,
+    id: 'relationships' | 'portrait',
     system: string,
     schema: Record<string, unknown>,
     effort: 'low' | 'medium',
@@ -286,7 +321,7 @@ export async function writeReveal(
     const call: WriteCall = {
       id,
       effort,
-      promptChars: p.chars,
+      promptChars: id === 'relationships' ? roles.chars : material.chars,
       sentAt: since(),
       firstTextAt: null,
       doneAt: null,
@@ -297,13 +332,19 @@ export async function writeReveal(
     hooks.onCall?.(call);
     // Each call seals the packs on its own gate; what building them held counts on the first.
     const gate = await openGate('reveal', { heldBefore: calls.length === 1 ? p.withheld : [] });
-    const request = await gate.seal({ system: [system], prompt: evidence });
+    const request = await gate.seal({
+      system: [system],
+      prompt:
+        id === 'relationships'
+          ? packsParts(roles)
+          : [today, 'Eligible lead refs: ' + [...leads].join(', '), ...packsParts(material)]
+    });
     const r = await callAi<T>({
       ...request,
       agent,
       schema,
       effort: agent.cli === 'claude' ? effort : undefined,
-      ms: 300_000,
+      ms: id === 'relationships' ? 45_000 : 300_000,
       onLine: (e) => {
         const d = (e.event as { delta?: { partial_json?: string } } | undefined)?.delta;
         if (!d?.partial_json) return;
@@ -319,19 +360,16 @@ export async function writeReveal(
     return r.ok ? r.value : null;
   };
 
-  const opener = ask<OpenerOut>('opener', OPENER_SYSTEM, OPENER_SCHEMA, 'low').then((o) => {
-    openerAt = since();
-    hooks.onOpener?.();
-    return o;
-  });
-  // One writer for every chapter, so each fact is said once and the chapters agree; the stream
-  // says when each chapter is whole.
-  const portrait = ask<PortraitOut>(
+  const portrait = ask<Omit<PortraitOut, 'focus' | 'people'> & Opening>(
     'portrait',
     PORTRAIT_SYSTEM,
     PORTRAIT_SCHEMA,
     'low',
     (partial) => {
+      if (openerAt === null && partial.includes('"chapters"')) {
+        openerAt = since();
+        hooks.onOpener?.();
+      }
       const n = closedChapters(partial);
       while (chapterTimes.length < n) {
         chapterTimes.push(since());
@@ -339,22 +377,40 @@ export async function writeReveal(
       }
     }
   );
-  const [o, written] = await Promise.all([opener, portrait]);
+  const readings = roles.chars
+    ? ask<{ people: RelationOut[] }>('relationships', RELATION_SYSTEM, RELATION_SCHEMA, 'low')
+    : null;
+  const [written, rolesRead] = await Promise.all([portrait, readings]);
   if (!written?.chapters?.length) return null;
-  const pr = checkClaims(written, new Set(p.momentTags), new Set(p.openTags ?? []));
-  const relations = checkRelations(written.people, p.cites, p.heard ?? {}, hooks.diagnostics);
+  if (openerAt === null) {
+    openerAt = since();
+    hooks.onOpener?.();
+  }
+  const ends = bookends(written, leads);
+  const pr = checkClaims(
+    {
+      chapters: written.chapters,
+      headline: written.headline,
+      focus: ends.focus,
+      close: ends.close
+    },
+    new Set(p.momentTags),
+    new Set(p.openTags ?? []),
+    refs
+  );
+  const relations = checkRelations(rolesRead?.people, p.cites, p.heard ?? {}, hooks.diagnostics);
   hooks.diagnostics?.record({
     step: 'writer',
     proposed: written.chapters.reduce((n, c) => n + c.truths.length, 0),
     kept: pr.chapters.reduce((n, c) => n + c.truths.length, 0),
-    proposedRoles: written.people?.length ?? 0,
+    proposedRoles: rolesRead?.people?.length ?? 0,
     acceptedRoles: relations.length
   });
   if (!pr.chapters.length) return null;
   // The AI sees people as "contact N"; the user's own screen shows who each one is. The Mirror's
   // insights are named as they are kept (`applyLook`).
   const reveal = renderRevealNames(
-    assemble(o, pr, p.cites),
+    assemble(ends.opener, pr, p.cites),
     await revealContactNames(),
     'packs',
     hooks.diagnostics
@@ -390,7 +446,8 @@ export function askOf(t: Pick<Truth, 'question'>): RevealAsk | undefined {
 export function checkClaims(
   pr: PortraitOut,
   momentTags: ReadonlySet<string>,
-  openTags: ReadonlySet<string> = new Set()
+  openTags: ReadonlySet<string> = new Set(),
+  refs?: References
 ): PortraitOut {
   const tagOf = (t: string) => t.replace(/[[\]\s]/g, '').toUpperCase();
   const onMoments = (t: Truth) =>
@@ -405,13 +462,38 @@ export function checkClaims(
   const placed = new Map<string, string>();
   const kept: ChapterOut[] = [];
   const subjects = new Set<string>();
+  const usedExamples = new Set<number>();
+  const solid = new Set<string>();
   for (const id of CHAPTER_ORDER) {
     const c = pr.chapters.find((x) => x.id === id);
     if (!c) continue;
     const truths: Truth[] = [];
     c.truths.forEach((t, i) => {
       if (truths.length >= TRUTHS_MOST) return;
-      if (onMoments(t) && !askOf(t)) return;
+      const receipts = new Set(t.because.map((b) => b.ref));
+      const citesMoment = (t.about ?? []).some((a) => momentTags.has(tagOf(a)));
+      const examples: number[] = [];
+      let recurring = 0;
+      let questionOnly = onMoments(t);
+      if (refs) {
+        for (const ref of receipts) {
+          if (ref === undefined || !refs.has(ref)) return;
+          if (refs.get(ref) === 'example') examples.push(ref);
+          else if (refs.get(ref) === 'subject') recurring++;
+        }
+        if (examples.some((ref) => usedExamples.has(ref))) return;
+        // A conversation heading and a quote from it do not corroborate one another.
+        if (!receipts.size || (!recurring && examples.length)) questionOnly = true;
+        if (
+          id === 'mirror' &&
+          (recurring < 2 ||
+            examples.length ||
+            citesMoment ||
+            t.rests_on?.some((key) => !solid.has(key)))
+        )
+          return;
+      }
+      if (questionOnly && !askOf(t)) return;
       const subject = t.subject
         ?.normalize('NFKC')
         .toLowerCase()
@@ -419,7 +501,17 @@ export function checkClaims(
         .trim();
       if (subject && subjects.has(subject)) return;
       if (subject) subjects.add(subject);
-      truths.push(marked(onMoments(t) ? { ...t, confidence: 'low' } : t));
+      for (const ref of examples) usedExamples.add(ref);
+      const weak = examples.length > 0 || citesMoment;
+      if ((!refs || recurring > 0) && !questionOnly && !weak && !askOf(t) && t.confidence !== 'low')
+        solid.add(id + '-' + (i + 1));
+      const confidence =
+        questionOnly || askOf(t)
+          ? 'low'
+          : t.confidence === 'high' && (weak || (refs && recurring < 1))
+            ? 'medium'
+            : t.confidence;
+      truths.push(marked({ ...t, confidence }));
       placed.set(`${id}-${i + 1}`, `${id}-${truths.length}`);
     });
     if (!truths.length) continue;
@@ -427,7 +519,23 @@ export function checkClaims(
       const to = placed.get(`${id}-${n}`);
       return to ? [Number(to.slice(id.length + 1))] : [];
     });
-    kept.push({ ...c, opener_rests_on: [...new Set(opener)], truths });
+    const supported =
+      c.opener_rests_on?.length && c.opener_rests_on.every((n) => solid.has(id + '-' + n));
+    const title =
+      {
+        people: 'Your people',
+        work: 'Your work',
+        love: 'Your interests',
+        becoming: 'What is changing',
+        mirror: 'The Mirror'
+      }[id] ?? c.title;
+    kept.push({
+      ...c,
+      ...(refs && !supported
+        ? { title, opener: '', opener_rests_on: [] }
+        : { opener_rests_on: [...new Set(opener)] }),
+      truths
+    });
   }
   const follow = (ids: string[] = []) => [
     ...new Set(
@@ -443,6 +551,7 @@ export function checkClaims(
   }));
   // A sentence that rested on truths, none of them kept, goes; one that cited none stays.
   const headline = pr.headline?.flatMap((h) => {
+    if (refs && (!h.rests_on?.length || h.rests_on.some((key) => !solid.has(key)))) return [];
     const rests = follow(h.rests_on);
     return rests.length || !h.rests_on?.length ? [{ ...h, rests_on: rests }] : [];
   });
@@ -561,7 +670,7 @@ export function assemble(
       observationIds: ids,
       restsOn: cited.length ? [...new Set(cited)] : ids
     });
-    beat({ kind: 'chapter', chapterId: id, text: opener });
+    if (opener.trim()) beat({ kind: 'chapter', chapterId: id, text: opener });
     truths.forEach((t, i) =>
       beat({ kind: 'observation', chapterId: id, observationId: ids[i], text: t.spoken })
     );

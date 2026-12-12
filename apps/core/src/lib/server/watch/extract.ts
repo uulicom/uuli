@@ -5,6 +5,7 @@
 // own line promises something, and the link check (`../scams.ts`) whether it looks like a scam.
 // Nothing here reads a yes, a done, a date or who a line is for from its words.
 // docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md
+import { excerpt } from './excerpt.ts';
 import type { Msg } from '@uuli/funnel';
 import { readAsk, type AskRead } from '@uuli/models';
 import { esc } from '../owner.ts';
@@ -41,7 +42,7 @@ export interface Candidate {
   check?: true;
 }
 
-const trim = (s: string, n = 140) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
+const trim = (s: string, n = 140) => (s.length > n ? excerpt(s, n - 1).trimEnd() + '…' : s);
 
 /** A line as a candidate of the kind the user's AI or the reader on the Mac gave it. */
 export function lineAs(msg: Msg, kind: KeeperKind, why: string): Candidate {

@@ -6,6 +6,7 @@ Why: Bron's first sort call ran past its 120 seconds while preparing. The next c
 
 ## How
 
+- During an interactive reveal, the Messages scanner can use rows once the door admits them. The renderer still waits for passages. AI sorting for Your list waits for playback to finish, using the same queue with zero failures. The queue keeps only IDs and attempt counts. Each batch checks current source access and stays queued until its turn finishes.
 - A failed batch's lines are not kept by the rules and not read by the rules after it. Their log event ids wait in a setting with how many calls failed on them. No words are kept there.
 - Each sweep, before anything else, Uuli sends them again: their text from the day's moments, with the earlier lines of their conversations from the last day for the AI to read before each. A line the user discarded since has no moment and is not read again.
 - Each try sends half as many lines a call as the last: 40, then 20, then 10. Each call opens its own gate and writes its own row in What left this Mac first, purpose `sort`, as before.

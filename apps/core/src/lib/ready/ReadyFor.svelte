@@ -13,13 +13,13 @@
    * Uuli's AI at work (it can take a minute), then the reply ready for their yes, or one line
    * saying why there is none.
    */
-  let { k }: { k: KeeperView } = $props();
+  let { k, inList = false }: { k: KeeperView; inList?: boolean } = $props();
 
   // A draft still waiting for a yes is dropped once the user answered the ask themselves; one on
   // its way or gone still shows how it went.
   const r = $derived.by(() => {
     const x = readyFor(k.id);
-    return x && x.status === 'ready' && answered(k) ? undefined : x;
+    return x && x.status === 'ready' && x.shape === 'reply' && answered(k) ? undefined : x;
   });
 </script>
 
@@ -39,9 +39,10 @@
   </p>
 {:else if r}
   {#key r.id}
-    <ReadyCard {r} closes={k.title} />
+    <ReadyCard {r} closes={k.title} {inList} />
   {/key}
-{:else if ready.said[k.id]}
+{/if}
+{#if !ready.working[k.id] && ready.said[k.id]}
   {@const said = ready.said[k.id]}
   <p class="text-content-secondary text-small" role="alert">
     {#if said === NO_AI}<LinkLine
