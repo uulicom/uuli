@@ -4,7 +4,7 @@
   import { slide } from 'svelte/transition';
   import { onMount } from 'svelte';
   import KeeperRow from '#lib/keepers/KeeperRow.svelte';
-  import type { KeeperView } from '#lib/keepers/types.ts';
+  import { kept, refreshKept } from '#lib/keepers/store.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import Page from '#lib/ui/Page.svelte';
@@ -36,7 +36,7 @@
   let report = $state<Report | null>(null);
   let loading = $state(true);
   let open = $state<Record<string, boolean>>({});
-  let scams = $state<KeeperView[]>([]);
+  const scams = $derived(kept.open.filter((k) => k.kind === 'scam'));
   /** The checks read how macOS is set up; elsewhere the screen says why and runs none. */
   const off = platform.why('defender');
   /** The computer's own words: "this Mac", "this PC". */
@@ -44,15 +44,12 @@
 
   async function load(fresh = false) {
     loading = true;
-    const [r, k] = await Promise.all([
+    const [r] = await Promise.all([
       off ? null : fetch(`/api/defender${fresh ? '?fresh=1' : ''}`),
-      fetch('/api/keepers')
+      // The dashboard loads the list on navigation. Check again refreshes it too.
+      fresh ? refreshKept() : null
     ]);
     if (r?.ok) report = await r.json();
-    if (k.ok)
-      scams = ((await k.json()) as { keepers: KeeperView[] }).keepers.filter(
-        (x) => x.kind === 'scam'
-      );
     loading = false;
     // Things to fix open by default.
     for (const f of report?.findings ?? []) if (f.level === 'bad') open[f.id] = true;
@@ -254,7 +251,7 @@
       count={scams.length}
       about="Pressure plus a link, a request for a code, or a brand's name inside someone else's web address. Don't tap the link; if it might be real, go to the company's own site yourself."
     >
-      {#each scams as k (k.id)}<KeeperRow {k} />{/each}
+      {#each scams as k (k.id)}<KeeperRow {k} onchange={refreshKept} />{/each}
     </Section>
   {/if}
 
