@@ -8,6 +8,7 @@
 // Every request needs the Uuli window's key, from the shell's first line on stdin or made here
 // (`lib/server/sign-in.ts`); the server serves nothing until it knows it.
 import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
+import { updateGate } from '#lib/server/updates.ts';
 import { memory } from '@uuli/memory';
 import { startAbilities } from '#lib/server/abilities/run.ts';
 import { primeOwnSetup } from '#lib/server/agent-tools.ts';
@@ -121,10 +122,15 @@ export const handle: Handle = async ({ event, resolve }) => {
   const refused = foreignHost(event.request) ?? lock(event) ?? whileCommandsRun(event);
   if (refused) return refused;
   // A stall names the routes it held up (`timing.ts`), by route, never the address asked.
+  const write = event.request.method !== 'GET' && event.url.pathname !== '/api/updates';
+  if (write && Date.now() < updateGate.restartingUntil)
+    return new Response('Restarting Uuli', { status: 503 });
+  if (write) updateGate.writes++;
   const done = answering(event.route?.id ?? 'page');
   try {
     return await resolve(event);
   } finally {
+    if (write) updateGate.writes--;
     done();
   }
 };

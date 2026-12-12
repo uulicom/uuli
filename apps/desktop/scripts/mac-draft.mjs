@@ -39,6 +39,19 @@ const releasesUrl = `repos/${repo}/releases`;
 const plan = () => releasePlan(api('--paginate', '--slurp', releasesUrl + '?per_page=100').flat());
 const output = (name, value) => appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${value}\n`);
 
+// latest.json is a stable URL. Upload it only once the archive it names exists.
+export function assetsFor(files, version) {
+  const dmg = files.find((name) => name.endsWith('.dmg'));
+  const checksum = files.find((name) => name.startsWith('SHA256SUMS-'));
+  if (!dmg?.startsWith('Uuli-' + version + '-macOS-arm64-') || !checksum)
+    throw Error('Missing Mac installer or checksum');
+  const archive = dmg.slice(0, -4) + '.app.tar.gz';
+  const ordered = [dmg, checksum, archive, archive + '.sig', 'latest.json'];
+  if (ordered.some((name) => !files.includes(name)))
+    throw Error('Only a complete signed updater can enter the release draft');
+  return ordered;
+}
+
 function attach() {
   const { version, tag, previous, draft } = plan();
   const sha = process.env.BUILD_SHA;
@@ -55,10 +68,7 @@ function attach() {
     if (!['ahead', 'identical'].includes(comparison.status))
       throw new Error('The draft and the build are on different histories.');
   }
-  const files = readdirSync('dist');
-  const dmg = files.find((name) => name.endsWith('.dmg'));
-  const checksum = files.find((name) => name.startsWith('SHA256SUMS-'));
-  if (!dmg || !checksum) throw new Error('The verified image and checksum are both required.');
+  const assets = assetsFor(readdirSync('dist'), version);
   const generated = api(
     '-X',
     'POST',
@@ -77,8 +87,7 @@ function attach() {
       'release',
       'create',
       tag,
-      'dist/' + dmg,
-      'dist/' + checksum,
+      ...assets.map((name) => 'dist/' + name),
       '--draft',
       '--target',
       sha,
@@ -90,7 +99,7 @@ function attach() {
     return;
   }
 
-  // New files have build-specific names. Keep the working installer until both uploads succeed.
+  // New files have build-specific names. Keep the working installer until every upload succeeds.
   function stillDraft() {
     const current = api(releasesUrl + '/' + draft.id);
     if (!current.draft) {
@@ -99,10 +108,13 @@ function attach() {
     }
     return current;
   }
-  for (const file of [dmg, checksum]) {
+  for (const file of assets) {
     const current = stillDraft();
     if (!current) return;
-    if (!current.assets.some((a) => a.name === file && a.state === 'uploaded'))
+    if (
+      file === 'latest.json' ||
+      !current.assets.some((a) => a.name === file && a.state === 'uploaded')
+    )
       gh(['release', 'upload', tag, 'dist/' + file, '--clobber']);
   }
   const current = stillDraft();
@@ -117,8 +129,12 @@ function attach() {
     'body=' + buildNotes(current.body || '', notes)
   );
   for (const asset of current.assets) {
-    if (asset.name === dmg || asset.name === checksum) continue;
-    if (!/^Uuli-\d+\.\d+\.\d+-macOS-arm64-\d+-\d+\.dmg$|^SHA256SUMS-\d+-\d+\.txt$/.test(asset.name))
+    if (assets.includes(asset.name)) continue;
+    if (
+      !/^Uuli-\d+\.\d+\.\d+-macOS-arm64-\d+-\d+\.(?:dmg|app\.tar\.gz(?:\.sig)?)$|^SHA256SUMS-\d+-\d+\.txt$/.test(
+        asset.name
+      )
+    )
       continue;
     if (!stillDraft()) return;
     gh(['api', '-X', 'DELETE', releasesUrl + '/assets/' + asset.id]);

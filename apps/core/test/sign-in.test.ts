@@ -11,7 +11,8 @@ import { useThrowawayHome } from './home.ts';
 
 useThrowawayHome('sign-in');
 
-const { keyFrom, lock, onThisServer, startSignIn } = await import('../src/lib/server/sign-in.ts');
+const { fromShell, keyFrom, lock, onThisServer, startSignIn } =
+  await import('../src/lib/server/sign-in.ts');
 
 // This file's process is the app: the shell's key arrives on a stdin of the test's own.
 const KEY = randomBytes(32).toString('hex');
@@ -137,4 +138,14 @@ test('the shell key is the first line on stdin, and only a key', async () => {
   const got = keyFrom(ended, 5_000);
   ended.end();
   assert.equal(await got, null, 'stdin closed first');
+});
+
+test('the signed-in window alone cannot report a verified update', () => {
+  const event = ev('/api/updates', { cookie: KEY, method: 'POST' });
+  assert.equal(lock(event), null);
+  assert.equal(fromShell(event.request), false);
+  event.request.headers.set('x-uuli-shell', 'wrong');
+  assert.equal(fromShell(event.request), false);
+  event.request.headers.set('x-uuli-shell', KEY);
+  assert.equal(fromShell(event.request), true);
 });

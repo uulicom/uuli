@@ -286,6 +286,10 @@ Decisions for the first run: `docs/decisions/2026-12-06_the-first-run-reads-with
   - `/memory?fixture=1` (also `loose` and `empty`) shows an invented person with that noise in the data, in development (`lib/memory/fixture.ts`).
 - **Places**: The Mirror (`/mirror`) sits under Memory, Make (`/make`) under Home (`Place.under`: the sidebar draws it indented on a line from Home, with no icon), and Your buckets (`/buckets`) has its own row (`lib/shell/places.ts`). Old `/memory#mirror` and `#make` links redirect.
 
+## Software updates
+
+The settings panel and banner share `src/lib/settings/updates.svelte.ts`. The shell posts through `/api/updates` with the window cookie and the launch key. `src/lib/server/updates.ts` holds release choices in memory. Only the automatic check preference and local hour are saved.
+
 ## Tests
 
 - `npm test -w @uuli/core` runs every file in `test/` at once. Run whole files only, never a filter (`test/home.ts`).

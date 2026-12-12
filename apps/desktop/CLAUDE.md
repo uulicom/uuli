@@ -352,6 +352,12 @@ The workflow (`.github/workflows/mac-draft.yml`) has a job to build, a job to si
 
 `installer/layout.py` sets the Finder window and the positions of the app and Applications shortcut. `installer/background.svg` supplies its artwork at two scales. `scripts/dmg.sh` packages the verified app, signs and notarizes the image when configured, and mounts the result for verification. `scripts/import-release-certificate.sh` imports the release identity on the hosted runner. The workflow, credentials and manual publishing steps are in [Mac releases](../../docs/mac-releases.md).
 
+## Mac updates
+
+The installed shell checks the public latest release through `src/update.rs`. Debug builds and copies on the disk image skip it. The Mac draft job runs `scripts/mac-update.mjs` with the release environment's `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` after Apple notarization. The matching public key is in `tauri.conf.json`. Keep the same key across releases. An app without this updater needs a one-time install from the DMG.
+
+Before publishing, check the tag matches the version in `latest.json` prefixed with v, and the archive, signature, DMG and checksums are all present. An unpublished draft or private repository cannot serve the anonymous feed. Test a higher version on a disposable Mac profile, including Not now, restart, version, saved data and AI connections.
+
 ## Signing a release
 
 A release is signed with a Developer ID, then notarized and stapled

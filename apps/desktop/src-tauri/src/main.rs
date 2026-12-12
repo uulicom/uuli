@@ -12,6 +12,8 @@ mod overlay;
 mod pill;
 mod server;
 #[cfg(target_os = "macos")]
+mod update;
+#[cfg(target_os = "macos")]
 mod window_controls;
 
 use std::env::consts::EXE_SUFFIX;
@@ -117,6 +119,8 @@ fn main() {
         pill::stage_done
     ]);
     // A failure here is logged, not a panic: a windowed app's panic message goes nowhere.
+    #[cfg(target_os = "macos")]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     let app = match builder.build(tauri::generate_context!()) {
         Ok(app) => app,
         Err(e) => {
@@ -263,6 +267,8 @@ fn start(app: &AppHandle) {
         #[cfg(target_os = "macos")]
         pill::open(app, &url);
         menu::start(app.clone(), port);
+        #[cfg(target_os = "macos")]
+        update::watch(app.clone(), port);
     };
     if let Err(message) = server.supervise(on_ready) {
         fail(app, &message);

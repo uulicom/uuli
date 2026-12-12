@@ -784,6 +784,8 @@ const g = globalThis as unknown as {
 const timers = () => (g.uuliSends ??= new Map());
 /** The sends handed to the app and not yet back, so a start never calls one of them unknown. */
 const sending = () => (g.uuliSending ??= new Set());
+let activeSends = 0;
+export const sendsPending = () => timers().size > 0 || activeSends > 0;
 
 export type Approve =
   /** `learns`: the line the user's edit will teach once the reply goes, for the card to show. */
@@ -884,6 +886,16 @@ export async function undoSend(id: string): Promise<boolean> {
 
 /** Sends a held reply whose time came: the ledger row first (no row, no send), then Messages. */
 export async function sendNow(id: string, now = new Date()): Promise<ReadyStatus> {
+  // Include the database checks between the Undo timer and the handoff to Messages.
+  activeSends++;
+  try {
+    return await finishSend(id, now);
+  } finally {
+    activeSends--;
+  }
+}
+
+async function finishSend(id: string, now: Date): Promise<ReadyStatus> {
   clearTimeout(timers().get(id));
   timers().delete(id);
   const db = (await memory()).db;
