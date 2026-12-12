@@ -293,10 +293,9 @@ export interface Gate<E extends Exit = Exit> {
   readonly exit: E;
   /** The exit's calendar policy and the Calendar switch, read once when the gate opened. */
   readonly calendar: boolean;
-  /**
-   * Whether passages others wrote may leave here: the exit's `passages` policy and, for 'switch',
-   * "Let my AI read the full text", read once when the gate opened. The user's own always may.
-   */
+  /** When false, only the current request and aggregate counts may go to the AI. */
+  readonly fullText: boolean;
+  /** Whether this exit can also include passages by other people. */
   readonly passages: boolean;
   /** Keeps the lines the rules let out and counts the rest. Sources call it before they pick. */
   keep<T extends OutboundLine>(lines: T[]): Promise<T[]>;
@@ -309,7 +308,12 @@ export interface Gate<E extends Exit = Exit> {
    * heading), people named, others' words fenced or left out, and `heldLine` added once whenever
    * this gate has held anything.
    */
-  seal(req: { system: Part[]; prompt: Part[] }): Promise<SealedRequest<E>>;
+  seal(req: {
+    system: Part[];
+    prompt: Part[];
+    currentQuestion?: string;
+    answerShape?: string;
+  }): Promise<SealedRequest<E>>;
   /**
    * An answer as it leaves. An object in an array is one record, judged and dropped whole; a held
    * string drops its element. Elsewhere strings are judged line by line. Invites are fenced apart.
@@ -429,8 +433,25 @@ export async function openGate<E extends Exit>(
       return count > 0 ? [{ category: w.category, count }] : [];
     });
   };
-  const passagesOpen =
-    policy.passages === 'fence' || (policy.passages === 'switch' && access?.aiReadsText !== false);
+  const fullText = access?.aiReadsText !== false;
+  const passagesOpen = fullText && policy.passages !== 'own';
+
+  // A plain string in a normal request can contain an entire saved message. Start fresh.
+  async function overview() {
+    const { rows } = await mem.db.query<{ docs: number; messages: number; days: number }>(
+      "select count(*) filter (where kind='doc')::int docs, count(*) filter (where kind='message')::int messages, count(distinct at::date)::int days from passages"
+    );
+    const { docs, messages, days } = rows[0];
+    return (
+      'Full text is turned off. Uuli holds ' +
+      docs +
+      ' document passages and ' +
+      messages +
+      ' message passages across ' +
+      days +
+      ' days. Only counts are available.'
+    );
+  }
   // A line is judged once per gate, so a line kept by a source and sealed again counts once.
   const verdicts = new Map<string, Verdict>();
   // The rule that held each held line, by the same key, for its stand-in.
@@ -640,6 +661,7 @@ export async function openGate<E extends Exit>(
   const gate: Gate<E> = {
     exit,
     calendar: policy.calendar && calendarOn(access),
+    fullText,
     passages: passagesOpen,
     async keep(lines) {
       return (await gate.sift(lines)).kept;
@@ -656,6 +678,22 @@ export async function openGate<E extends Exit>(
       };
     },
     async seal(req) {
+      if (!fullText) {
+        const direct = exit === 'chat' || exit === 'panel';
+        const question = direct ? req.currentQuestion : undefined;
+        const system = question
+          ? [
+              'Answer only from the current question and local counts. Explain when more context is needed. You have no history or tools.',
+              req.answerShape
+            ]
+              .filter(Boolean)
+              .join(' ')
+          : '';
+        return {
+          system: new Sealed(gate, system),
+          prompt: new Sealed(gate, question ? (await overview()) + '\n\nQuestion: ' + question : '')
+        };
+      }
       const prompt = await render(req.prompt);
       const system = [await render(req.system)];
       system.push(...fenceRules());
@@ -669,6 +707,11 @@ export async function openGate<E extends Exit>(
       };
     },
     async sealValue(value) {
+      if (
+        (exit.startsWith('mcp:') || exit.startsWith('live:')) &&
+        (!fullText || (await mem.getSetting<AccessChoice>('access'))?.aiReadsText === false)
+      )
+        return new Sealed(gate, await overview());
       const v = await sealed(value, 'top');
       const said = v === GONE ? '' : typeof v === 'string' ? v : JSON.stringify(v, null, 2);
       await namer.saved();
