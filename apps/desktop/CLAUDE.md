@@ -201,7 +201,8 @@ window on `http://127.0.0.1:*` (dev on 4600 and the app on its port).
 - `src-tauri/src/server/windows.rs`. Stopping Node on Windows, the job
   object, Ctrl+C in the console.
 - `src-tauri/src/env.rs`. Port, home, log path, PATH, for each platform.
-- `src-tauri/src/window_controls.rs`. Centred window buttons, instant zoom.
+- `src-tauri/src/window_controls.rs`. Centred window buttons, instant window resizing.
+- `src-tauri/src/page_zoom.rs`. The Mac View menu changes the main window's WebKit page zoom. Command + or = zooms in, Command - zooms out and Command 0 restores actual size. Dev and installed Uuli use the same menu. The pill, stage and panel keep their own size.
 - `src-tauri/src/overlay.rs`, `src-tauri/src/overlay/`. The panel: on the Mac
   in `overlay.rs`; on Windows `win32.rs` (capture, paste), `uia.rs` (UI
   Automation) and `clipboard.rs`. Its live tests take the clipboard or the

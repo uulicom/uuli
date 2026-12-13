@@ -9,6 +9,8 @@ mod env;
 mod menu;
 mod overlay;
 #[cfg(target_os = "macos")]
+mod page_zoom;
+#[cfg(target_os = "macos")]
 mod pill;
 mod server;
 #[cfg(target_os = "macos")]
@@ -76,6 +78,10 @@ fn main() {
     let builder = builder
         .setup(|app| {
             let handle = app.handle().clone();
+            #[cfg(target_os = "macos")]
+            if let Err(e) = page_zoom::install(&handle) {
+                say(&format!("could not add zoom controls: {e}"));
+            }
             let quitting = handle.clone();
             server::on_quit_signal(move || quitting.exit(0));
             if desktop_dev(&handle) {
