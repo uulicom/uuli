@@ -4,10 +4,11 @@
   import { api, type SourcesAnswer } from '#lib/api.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
+  import SetupInfo from './SetupInfo.svelte';
   import { quickChoice, readsLine, type PrivacyMode, type ReadsAnswer } from './read-my-mac.ts';
 
   /**
-   * One sentence of what Uuli will read and one button. The defaults stand in for the 41 controls
+   * The scan introduction and a summary of the current choices. The defaults stand in for the 41 controls
    * of the access screen, which "Choose what it reads" opens as it was, starting from this choice.
    */
   let {
@@ -60,18 +61,23 @@
       Uuli could not look around: {error}
     </p>
   {:else}
-    <p class="text-content-secondary text-body min-h-[3lh]" aria-live="polite">{line}</p>
+    <div class="text-content-secondary text-body max-w-[30rem] text-balance">
+      Uuli will spend the next few minutes learning about you from your computer, and share what it
+      found.
+      {#if choice}
+        <span class="inline-flex align-middle">
+          <SetupInfo title="What Uuli will read and share">
+            <p>{line}</p>
+            <p>
+              Document contents, browser searches, Mail and AI prompts are optional. Review them
+              under “Choose what it reads”.
+            </p>
+          </SetupInfo>
+        </span>
+      {/if}
+    </div>
   {/if}
   <div class="flex flex-col items-center gap-2 pt-1">
-    {#if answer?.yes}
-      <p class="text-small text-content-secondary">
-        Note my day will start after the scan. You can pause it in Settings. AI sharing is separate.
-      </p>
-    {/if}
-    <p class="text-small text-content-secondary">
-      Document contents, browser searches, Mail and AI prompts are optional. Customize what Uuli
-      reads below.
-    </p>
     <Button size="lg" disabled={!choice} onclick={() => choice && onstart(choice)}>
       Read my {w.computer}
     </Button>
@@ -79,4 +85,9 @@
       Choose what it reads
     </Button>
   </div>
+  {#if answer?.yes}
+    <p class="text-small text-content-muted max-w-[28rem] text-balance">
+      Note my day will start after the scan. You can pause it in Settings. AI sharing is separate.
+    </p>
+  {/if}
 </div>

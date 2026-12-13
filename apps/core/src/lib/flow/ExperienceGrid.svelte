@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { Popover } from 'bits-ui';
+  import SetupInfo from './SetupInfo.svelte';
   import { PRIVACY_MODES, type PrivacyMode } from './read-my-mac.ts';
   import Icon from '#lib/ui/Icon.svelte';
 
@@ -31,46 +31,18 @@
 </script>
 
 {#snippet info(title: string, description: string)}
-  <Popover.Root>
-    <Popover.Trigger
-      type="button"
-      aria-label={'About ' + title}
-      class="pressable text-content-muted hover:text-content-primary hover:bg-surface-card-hover inline-grid size-6 shrink-0 place-items-center rounded-full"
+  <SetupInfo {title}>
+    <p>{description}</p>
+    <p>If you connect an AI, its provider may keep what it receives.</p>
+    <a
+      class="text-content-link font-medium underline underline-offset-2"
+      href="https://uuli.com/zero-data-retention-for-ai"
+      target="_blank"
+      rel="noopener noreferrer"
     >
-      <Icon name="info" size={15} />
-    </Popover.Trigger>
-    <Popover.Portal>
-      <Popover.Content
-        aria-label={title}
-        side="bottom"
-        sideOffset={6}
-        collisionPadding={12}
-        class="bg-surface-card text-content-secondary border-border-control text-small z-50 grid w-[20rem] max-w-[calc(100vw-1.5rem)] gap-2 overflow-y-auto rounded-16 border p-4 text-start font-normal shadow-xl"
-        style="max-block-size: var(--bits-popover-content-available-height);"
-      >
-        <div class="text-content-primary flex items-center justify-between gap-2">
-          <strong class="text-body">{title}</strong>
-          <Popover.Close
-            type="button"
-            aria-label="Close"
-            class="pressable hover:bg-surface-card-hover grid size-6 place-items-center rounded-full"
-          >
-            <Icon name="x" size={14} />
-          </Popover.Close>
-        </div>
-        <p>{description}</p>
-        <p>If you connect an AI, its provider may keep what it receives.</p>
-        <a
-          class="text-content-link font-medium underline underline-offset-2"
-          href="https://uuli.com/zero-data-retention-for-ai"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Zero data retention options by provider
-        </a>
-      </Popover.Content>
-    </Popover.Portal>
-  </Popover.Root>
+      Zero data retention options by provider
+    </a>
+  </SetupInfo>
 {/snippet}
 
 <section class="compare" class:rise-in={!returning} class:returning aria-labelledby="privacy-title">
