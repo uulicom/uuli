@@ -455,7 +455,13 @@ describe('the tools', () => {
       because: 'take the pottery class off this week'
     });
     closeTurn(turn);
-    for (const t of [a, b, r, x]) assert.equal(t.error, false, t.text);
+    for (const t of [a, b, r]) assert.equal(t.error, false, t.text);
+    assert.equal(x.error, true, 'Waiting for confirmation cannot count as done');
+    assert.match(x.text, /Not changed yet/);
+    assert.ok((await onCalendar()).includes(`Pottery class ${at(POTTERY)}`));
+    const waiting = (await cards()).find((c) => c.waiting);
+    assert.ok(waiting?.calendar);
+    assert.ok((await cal.confirmChange(waiting.calendar)).ok);
     const morning = new Date(FOOTBALL);
     morning.setHours(7, 15);
     const shown = await onCalendar();

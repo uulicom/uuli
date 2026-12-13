@@ -139,9 +139,9 @@ Your messages and mail hold other people's words. Uuli treats them with extra ca
 Uuli acts only on your request, keeps the old copy, and gives you Undo.
 
 - **Organize** moves files into folders or to the Trash through Finder, so Put Back works, group by group after your yes. Never a permanent delete.
-- **A chat** can create, change, move and delete files in your write folders (Documents, Desktop and Downloads unless you change the list). Never inside `.git`, `~/Library`, a secrets file or Uuli's own data. The old copy is kept for 30 days.
-- **A work session** (your yes for one chat and one repo, up to 8 hours) can run the repo's checks and commands in a sandbox that writes only in that folder and reaches only your Mac's localhost, never a port another program listens on. A download you allowed reaches only its package registry or the repo's own git host, through Uuli, with package scripts off.
-- **Your calendar** changes only when you ask in a chat, with "Change your calendar when you ask" on, each change with Undo. macOS asks you the first time.
+- **A chat** can create, change, move and delete files in your write folders (Documents, Desktop and Downloads unless you change the list). Never inside `.git`, `~/Library`, a secrets file or Uuli's own data. The old copy is kept for 30 days. Creating and editing files have separate shortcuts, both off by default. File tools wait for Apply on every move or deletion.
+- **A work session** (your yes for one chat and one repo, up to 8 hours) needs a separate click on Allow checks and commands. These can change or delete files in the repo without the file review cards. They run in a sandbox that writes only in that folder and reaches only your Mac's localhost, never a port another program listens on. A download you allowed reaches only its package registry or the repo's own git host, through Uuli, with package scripts off.
+- **Your calendar** changes only when you ask in a chat, with "Change your calendar when you ask" on, each change with Undo. Removing an event also needs a click on its card. macOS asks you the first time.
 - **A message** is sent only after you approve that exact message, and only if Messages is already open.
 - **"Put it in"** pastes a draft into the app you came from, on your click, and never presses Return.
 
@@ -152,7 +152,7 @@ A stranger can send you a message, a mail or a page written to trick an AI. Uuli
 - **Once text you did not write reaches your AI in a chat,** every change to your files, list, rules and calendar, every commit and every page it wants to open waits for your click on a card that shows exactly what it would do. A page you typed the address of is the one exception. This holds for the rest of that chat.
 - **Installs always wait for your click,** in any chat, and the switch starts off. An install you approve runs the package's own install steps as you, outside the sandbox, so approve only tools you trust.
 - **A tool of your own AI** (mail, Slack and so on) asks again after someone else's words enter the chat, or when a call names a recipient or target its card did not show.
-- **In a work session you started,** ordinary edits inside that repo still apply as they are made, with Undo. Files that run code or configure tools (package scripts, git hooks, editor and AI settings) always wait for Apply.
+- **In a work session you started,** ordinary file edits inside that repo can apply directly with Undo if you have enabled the editing shortcut and the chat contains no outside text. Files that run code or configure tools (package scripts, git hooks, editor and AI settings) always wait for Apply.
 - **What your AI notes about you** (a note, who someone is to you) is saved without a card, marked as saved by your AI, with Undo.
 - **Fenced text is labelled as found text,** never as your words.
 - **The sandbox for commands** cannot open apps, run AppleScript, change system preferences or reach the internet. A download you allowed reaches only its package registry or the repo's own git host.

@@ -787,7 +787,7 @@ async function change(
     ...(call.because !== undefined ? { because: call.because } : {}),
     ...(call.said ? { said: call.said } : {})
   });
-  const asked = verdict.act === 'act';
+  const asked = tool !== 'remove_event' && verdict.act === 'act';
   const made = await newChange(
     { source: tool, plan, title, now: asked, chat: t.chat, line: t.line },
     now
@@ -800,7 +800,19 @@ async function change(
     ...(verdict.because ? { because: verdict.because } : {}),
     day: dayOfPlan(made.change.plan)
   });
-  if (!asked) return { waiting: true, heading: '', lines: [], notes: [waits(whyWaiting(verdict))] };
+  if (!asked)
+    return {
+      waiting: true,
+      heading: '',
+      lines: [],
+      notes: [
+        waits(
+          tool === 'remove_event'
+            ? 'Confirm the removal on the calendar card.'
+            : whyWaiting(verdict)
+        )
+      ]
+    };
   return doneLine(made.change);
 }
 

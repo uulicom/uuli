@@ -154,7 +154,7 @@ test('with the switch off, a chat is sent as before: no server, and told it cann
 const systemOf = (run: CliRun) => run.args[run.args.indexOf('--system-prompt') + 1] ?? '';
 
 test('a piece asked for as a file is a draft card and is saved with the write tools, in Uuli Drafts', async () => {
-  await (await memory()).mergeSetting('access', { liveWrites: true });
+  await (await memory()).mergeSetting('access', { liveWrites: true, autoCreateFiles: true });
   let wrote = '';
   let carded = '';
   const piece = '# Wrenfield 2.4 release notes\n\n- Webhook retries now back off with jitter.\n';
@@ -312,7 +312,7 @@ test('a name search reads "-", "_" and spaces alike', async () => {
 // someone else's words reached the AI, the answer keeps it, and every later change in the chat
 // waits, even one the user's own words ask for. A chat that read none still acts at once.
 test('an answer that read someone else’s words says so, and a later turn in that chat waits for Apply', async () => {
-  await (await memory()).mergeSetting('access', { liveWrites: true });
+  await (await memory()).mergeSetting('access', { liveWrites: true, autoCreateFiles: true });
   const mem = await memory();
   const asked = 'Write a note called curlew.md in my Documents saying curlews at dusk';
   let wrote = '';

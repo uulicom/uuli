@@ -907,7 +907,7 @@ function registerCalendar(server: McpServer, turn: LiveTurn, cal: CalendarTurn):
     'remove_event' satisfies LiveTool,
     {
       title: 'Take an event off their calendar',
-      description: `Takes one event off the user's calendar; Uuli keeps it whole, so Undo puts it back. For a repeating event, this occurrence only. ${once}`,
+      description: `Offers to remove one event. Only a click on its card removes it. Undo puts it back. For a repeating event, this occurrence only.`,
       inputSchema: { id, ...BECAUSE_SAID }
     },
     (a) =>
@@ -918,9 +918,10 @@ function registerCalendar(server: McpServer, turn: LiveTurn, cal: CalendarTurn):
 }
 
 const SESSION_ON = (turn: LiveTurn) =>
-  turn.write?.session
-    ? ` A work session is on for ${turn.write.session.shown}: a change there applies at once, with Undo.`
-    : " A change made with because, the user's own words this turn asking for it, is made at once with Undo; any other waits for their approval. The tool's answer says which, and why.";
+  (turn.write?.session
+    ? ` A work session is on for ${turn.write.session.shown}. Checks and commands require separate approval for this session.`
+    : '') +
+  " File changes wait for Apply unless an eligible create or edit has the user's matching shortcut. Moves and deletions always wait. The tool's answer says which, and why.";
 
 /**
  * The write tools: in every turn that may write, change, write, move and delete; in a work
@@ -1085,7 +1086,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
       {
         title: 'Offer a work session',
         description:
-          'Shows the user a "Let Uuli work here" button above the chat box for one repo (a folder with git). Call it when they ask for work in a repo that needs a session: running its tests, checks or commands, committing, or changes applied as made. Only their click starts the session; then ask again.',
+          'Shows the user a "Let Uuli work here" button above the chat box for one repo (a folder with git). Call it when they ask for work in a repo that needs a session: running its tests, checks or commands, committing, or changes inside the repo. Only their click starts the session; then ask again.',
         inputSchema: { path: z.string().describe('The repo, such as "~/code/app"') }
       },
       ({ path }) => answer(turn, 'offer_work_session', async () => offerSession(turn, path))

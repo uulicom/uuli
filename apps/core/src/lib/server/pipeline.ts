@@ -240,6 +240,8 @@ export function accessAfterRun(choice: AccessChoice, saved: AccessChoice | null)
     liveCalendar: saved?.liveCalendar ?? choice.liveCalendar,
     pillSees: saved?.pillSees ?? choice.pillSees,
     agentOwnSetup: saved?.agentOwnSetup ?? choice.agentOwnSetup,
+    autoCreateFiles: saved?.autoCreateFiles,
+    autoEditFiles: saved?.autoEditFiles,
     writeFolders: saved?.writeFolders,
     writeDefaults: saved?.writeDefaults,
     titlesOnly: saved?.titlesOnly ?? choice.titlesOnly,

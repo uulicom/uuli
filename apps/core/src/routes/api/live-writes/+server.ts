@@ -18,6 +18,8 @@ export async function GET() {
     asked: access?.liveWrites !== undefined,
     reads: access?.liveReads === true,
     picked: !!access?.agent,
+    create: access?.autoCreateFiles === true,
+    edit: access?.autoEditFiles === true,
     folders: writeFoldersOf(access).map((f) => ({ ...f, shown: shown(f.path, home) }))
   });
 }
@@ -27,8 +29,21 @@ export async function GET() {
  * changes, refused in plain words where it may not be added. { remove: path }: take one away.
  */
 export async function POST({ request }) {
-  const body = (await request.json()) as { on?: unknown; add?: unknown; remove?: unknown };
+  const body = (await request.json()) as {
+    on?: unknown;
+    add?: unknown;
+    remove?: unknown;
+    action?: unknown;
+    allow?: unknown;
+  };
   const mem = await memory();
+  if (body.action !== undefined) {
+    if ((body.action !== 'create' && body.action !== 'edit') || typeof body.allow !== 'boolean')
+      error(400, 'Choose create or edit');
+    const key = body.action === 'create' ? 'autoCreateFiles' : 'autoEditFiles';
+    await mem.mergeSetting('access', { [key]: body.allow });
+    return json({ ok: true });
+  }
   if (typeof body.on === 'boolean') {
     await mem.mergeSetting('access', { liveWrites: body.on });
     return json({ ok: true });
