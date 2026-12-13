@@ -1,3 +1,4 @@
+import { installationChoices } from '#lib/server/ai/provider-install.ts';
 import { existsSync } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import { join, sep } from 'node:path';
@@ -98,7 +99,7 @@ export async function GET(event?: { url: URL }) {
         return { ...agent, profiles };
       })
     );
-    return json(clients);
+    return json(access?.privateMode ? clients : installationChoices(clients));
   }
   // A scratch copy offers only folders inside its own home, never this Mac's.
   const scratch = isScratchCopy();

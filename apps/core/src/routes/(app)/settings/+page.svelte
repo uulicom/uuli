@@ -4,6 +4,7 @@
   import { findSettings, sectionFor } from '#lib/settings/catalog.ts';
   import Overview from '#lib/settings/Overview.svelte';
   import { AGENT_CONTEXT } from '#lib/agent-context.ts';
+  import ProviderInstall from '#lib/flow/ProviderInstall.svelte';
   import SignInProgress from '#lib/flow/SignInProgress.svelte';
   import { ProviderConnection } from '#lib/flow/provider-connection.svelte.ts';
   import { platform } from '#lib/platform.svelte.ts';
@@ -106,6 +107,8 @@
     Record<string, { connected?: boolean; keyNote?: boolean; busy?: boolean; message?: string }>
   >({});
   /** Set once the AI logins have been looked for, so "none found" is not said too early. */
+  let provider = $state<WelcomeAgent>();
+  let installing = $state(false);
   let clients = $state<WelcomeAgent[]>([]);
   let privateMode = $state(false);
   async function leavePrivate() {
@@ -214,7 +217,9 @@
       agents = s.agents.filter((a) => a.path);
       saved = s.saved?.agent;
       savedLogin = s.savedLogin;
-      clients = (await api.detectedAgents()).filter((a) => a.path && a.profiles.length);
+      clients = (await api.detectedAgents()).filter(
+        (a) => a.install || (a.path && a.profiles.length)
+      );
       for (const client of clients) {
         const agent = agents.find((a) => a.cli === client.cli);
         for (const profile of client.profiles)
@@ -224,7 +229,7 @@
       for (const a of clients)
         for (const p of a.profiles) {
           status[`${a.cli}|${p.dir}`] = {};
-          if (!p.setup) check(a.cli, p.dir);
+          if (!a.install && !p.setup) check(a.cli, p.dir);
         }
     } catch {
       failed = true;
@@ -516,6 +521,14 @@
                 {/if}
               </p>
             </div>
+            <ProviderInstall
+              bind:provider
+              bind:busy={installing}
+              refresh={loadClients}
+              ready={(agent) => {
+                if (!privateMode && !failed) void connect(agent.cli, agent.profiles[0].dir);
+              }}
+            />
             {#if clients.length}
               <ul class="card divide-border-subtle divide-y">
                 {#each clients as a (a.cli)}
@@ -525,10 +538,21 @@
                       <div class="min-w-0 flex-1 basis-40">
                         <div class="text-body font-medium">{a.label}</div>
                         <div class="text-content-muted text-small mt-0.5 truncate">
-                          {p.label}{p.account ? ` · ${p.account}` : ''}
+                          {a.install ? 'Not installed' : p.label}{p.account
+                            ? ` · ${p.account}`
+                            : ''}
                         </div>
                       </div>
-                      {#if p.setup && platform.os !== 'darwin'}
+                      {#if a.install}
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={installing || Object.values(status).some((s) => s.busy)}
+                          onclick={() => (provider = a)}
+                        >
+                          {a.installing ? 'Continue setup' : 'Install'}
+                        </Button>
+                      {:else if p.setup && platform.os !== 'darwin'}
                         <span class="text-small">Run <code>{p.setup}</code> in Terminal.</span>
                         <Button size="sm" variant="secondary" onclick={loadClients}>Retry</Button>
                       {:else}
@@ -543,7 +567,7 @@
                           size="sm"
                           variant={s.connected ? 'quiet' : 'secondary'}
                           busy={s.busy}
-                          disabled={Object.values(status).some((s) => s.busy)}
+                          disabled={installing || Object.values(status).some((s) => s.busy)}
                           onclick={() => connect(a.cli, p.dir)}
                         >
                           {s.connected ? 'Reconnect' : p.setup ? 'Sign in' : 'Connect'}

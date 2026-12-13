@@ -1,3 +1,4 @@
+import { installationProgress, installProvider } from '#lib/server/ai/provider-install.ts';
 import { grokReady, grokSupported } from '#lib/server/grok-login.ts';
 import { homedir } from 'node:os';
 import { mkdir, lstat } from 'node:fs/promises';
@@ -331,10 +332,18 @@ export async function POST({ request, url }) {
       request.headers.get('content-type')?.split(';')[0] !== 'application/json'
     )
       error(403, 'Use Connect on this Mac.');
+    if (asked?.action === 'install') {
+      const cli = asked.cli;
+      if (cli !== 'claude' && cli !== 'codex' && cli !== 'grok') error(400, 'Unknown provider.');
+      return json(installProvider(cli));
+    }
     if (asked?.action === 'progress' || asked?.action === 'cancel')
-      return json(loginProgress(asked.id, asked.action === 'cancel'), {
-        headers: { 'cache-control': 'no-store' }
-      });
+      return json(
+        installationProgress(asked.id) ?? loginProgress(asked.id, asked.action === 'cancel'),
+        {
+          headers: { 'cache-control': 'no-store' }
+        }
+      );
     if (asked?.action !== undefined) error(400, 'Unknown setup action.');
   }
   const agent = interactive

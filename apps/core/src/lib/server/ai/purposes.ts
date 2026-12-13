@@ -115,6 +115,7 @@ const REGISTRIES: Record<string, string> = {
 
 /** Where a ledger row went, in words. An unknown destination reads as it was stored. */
 export function toLabel(to: string, profile: string | null): string {
+  if (to.startsWith('installer:')) return 'To the ' + AI_APPS[to.slice(10)] + ' installer';
   if (to.startsWith('login:')) return 'To ' + AI_APPS[to.slice(6)];
   if (to === 'mcp') return 'To an AI you connected';
   if (to === 'elevenlabs') return 'To ElevenLabs';

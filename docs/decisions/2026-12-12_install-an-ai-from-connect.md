@@ -1,0 +1,3 @@
+Decision (2026-12-12, owner): On a Mac, Connect your AI and Settings may install a missing Claude Code, Codex or Grok Build command-line tool after the user confirms that provider.
+
+A new user may not have a package manager. Uuli downloads the provider’s installer over HTTPS, checks the pinned SHA-256 before running it as the current user, and checks for the tool again. The vendor’s installer downloads its software and may set up the shell. The install ledger names the provider and carries no account details. Sign-in stays with the provider and requires the same live connection check as an existing tool. Private mode blocks both.

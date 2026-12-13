@@ -54,6 +54,8 @@ With only the model token set, the workflow produces an ad-hoc test build and la
 
 ## Launch readiness
 
+- [ ] Check the SHA-256 of each official Mac installer against `apps/core/src/lib/server/ai/provider-install.ts`. Review any changed script and its download sources before updating a pin in a pull request. On a clean Mac without npm, install Claude Code, Codex and Grok Build from the picker. Verify browser sign-in, cancellation, retry and detection after relaunch.
+
 - [ ] Publish and verify the three onboarding pages before launch. Open each link from a clean install and confirm it opens in the default browser without changing the selected mode.
   - [Privacy Policy](https://uuli.com/privacy-policy)
   - [Terms of Service](https://uuli.com/terms-of-service)
