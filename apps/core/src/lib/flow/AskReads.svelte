@@ -10,13 +10,18 @@
    * (hard rule 2). A yes asks for Full Disk Access right then, because that is when it is needed;
    * the person can go on without it.
    */
-  let { onanswer }: { onanswer: (yes: boolean) => void } = $props();
+  let {
+    onanswer,
+    detail = $bindable()
+  }: {
+    onanswer: (yes: boolean) => void;
+    detail: 'disk' | 'skip' | null;
+  } = $props();
 
   const w = $derived(platform.words);
   const what = $derived(readsAsked((id) => platform.can(id)));
-  let confirmingSkip = $state(false);
-  /** The yes was given and Full Disk Access is still off. */
-  let needsDisk = $state(false);
+  const confirmingSkip = $derived(detail === 'skip');
+  const needsDisk = $derived(detail === 'disk');
   let checking = $state(false);
 
   async function granted(): Promise<boolean> {
@@ -29,12 +34,12 @@
   }
 
   async function yes() {
-    confirmingSkip = false;
+    detail = null;
     checking = true;
     const ok = await granted();
     checking = false;
     if (ok) onanswer(true);
-    else needsDisk = true;
+    else detail = 'disk';
   }
 
   async function lookAgain() {
@@ -68,7 +73,7 @@
         variant="secondary"
         disabled={checking}
         aria-expanded={confirmingSkip}
-        onclick={() => (confirmingSkip = !confirmingSkip)}
+        onclick={() => (detail = confirmingSkip ? null : 'skip')}
       >
         Not now
       </Button>

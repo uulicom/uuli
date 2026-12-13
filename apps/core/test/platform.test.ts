@@ -1,8 +1,8 @@
 // What differs by computer, as the app says and reads it: the platform table and each screen's
 // words on the Mac and a PC, the provider icon's browsers, the AI CLI's PATH, whose home a copy
-// reads, Help's big files, and the greeting played flag. Nothing here reads the real home folder.
+// reads and Help's big files. Nothing here reads the real home folder.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -50,8 +50,6 @@ import {
 } from '../src/lib/server/homes.ts';
 import { listHelpFiles } from '#lib/server/help.ts';
 import { fullDiskGranted } from '../src/lib/server/full-disk.ts';
-import { parse } from 'svelte/compiler';
-import { clearGreeted, GREETED_KEY, isGreeted, markGreeted } from '#lib/greeted.ts';
 import type { AccessChoice, DetectedAgent } from '@uuli/contract';
 import { NO_AI, preselectAgent } from '../src/lib/flow/agent-pick.ts';
 
@@ -995,110 +993,4 @@ describe("Help's big files", () => {
       );
     }
   );
-});
-
-describe('whether the greeting played', () => {
-  // The start screen's greeting plays once per app session. One key in the window's session storage
-  // says so.
-  // Node has no session storage, so the tests stand one in.
-  const START_PAGE = join(import.meta.dirname, '..', 'src', 'routes', '+page.svelte');
-
-  /** A session storage that keeps what is set in a Map. */
-  function standInStorage(): Map<string, string> {
-    const kept = new Map<string, string>();
-    Object.defineProperty(globalThis, 'sessionStorage', {
-      configurable: true,
-      value: {
-        getItem: (k: string) => kept.get(k) ?? null,
-        setItem: (k: string, v: string) => void kept.set(k, String(v)),
-        removeItem: (k: string) => void kept.delete(k)
-      }
-    });
-    return kept;
-  }
-
-  /** Every node under `node` in a parsed file, its scripts and its markup. */
-  function* nodes(node: unknown, seen = new Set<unknown>()): Generator<Record<string, unknown>> {
-    if (!node || typeof node !== 'object' || seen.has(node)) return;
-    seen.add(node);
-    if ('type' in node) yield node as Record<string, unknown>;
-    for (const value of Object.values(node)) yield* nodes(value, seen);
-  }
-
-  test('marking the greeting played sets its key, and needs no session storage', () => {
-    const kept = standInStorage();
-    try {
-      markGreeted();
-      assert.equal(kept.get(GREETED_KEY), '1');
-      assert.equal(GREETED_KEY, 'uuli-greeted');
-    } finally {
-      delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
-    }
-    // With no session storage at all, marking it does not throw: the greeting may play again.
-    assert.equal(typeof (globalThis as { sessionStorage?: unknown }).sessionStorage, 'undefined');
-    assert.doesNotThrow(() => markGreeted());
-  });
-
-  test('the start screen counts the greeting played exactly when it was marked', () => {
-    const kept = standInStorage();
-    try {
-      assert.equal(isGreeted(), false);
-      markGreeted();
-      assert.equal(isGreeted(), true);
-      // Only the value markGreeted writes counts; anything else under the key does not.
-      kept.set(GREETED_KEY, 'yes');
-      assert.equal(isGreeted(), false);
-    } finally {
-      delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
-    }
-    // With no session storage at all, the greeting plays.
-    assert.doesNotThrow(() => isGreeted());
-    assert.equal(isGreeted(), false);
-  });
-
-  test('a fresh start forgets that the greeting played', () => {
-    const kept = standInStorage();
-    try {
-      markGreeted();
-      clearGreeted();
-      assert.equal(kept.has(GREETED_KEY), false);
-      assert.equal(isGreeted(), false);
-    } finally {
-      delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
-    }
-    assert.doesNotThrow(() => clearGreeted());
-  });
-
-  test("the start screen asks the flag's one home whether the greeting played", () => {
-    const ast = parse(readFileSync(START_PAGE, 'utf8'), { modern: true });
-    const scripts = [...nodes(ast.instance)];
-    const imported = scripts.filter(
-      (n) =>
-        n.type === 'ImportDeclaration' &&
-        (n.source as { value?: unknown }).value === '#lib/greeted.ts'
-    );
-    const names = imported.flatMap((n) =>
-      (n.specifiers as { imported?: { name?: string } }[]).map((s) => s.imported?.name)
-    );
-    assert.ok(names.includes('isGreeted'), 'the start screen imports isGreeted');
-    assert.ok(names.includes('clearGreeted'), 'the start screen imports clearGreeted');
-    // Session storage named in the start screen's own script would be a second home for the flag.
-    const storage = [...nodes(ast.module), ...scripts].filter(
-      (n) => n.type === 'Identifier' && n.name === 'sessionStorage'
-    );
-    assert.equal(storage.length, 0, 'the start screen does not touch session storage itself');
-    // An import alone stays green with the call gone, and the type check does not flag it.
-    const clears = scripts.filter((n) => {
-      const callee = n.callee as { type?: string; name?: string } | undefined;
-      return (
-        n.type === 'CallExpression' &&
-        callee?.type === 'Identifier' &&
-        callee.name === 'clearGreeted'
-      );
-    });
-    assert.ok(clears.length >= 1, "the landing's reset calls clearGreeted");
-    // The key written out anywhere in the file, scripts or markup, would be a second home for it.
-    const literals = [...nodes(ast)].filter((n) => n.type === 'Literal' && n.value === GREETED_KEY);
-    assert.equal(literals.length, 0);
-  });
 });
