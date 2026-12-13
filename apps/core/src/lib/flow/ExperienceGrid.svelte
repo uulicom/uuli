@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Popover } from 'bits-ui';
   import { PRIVACY_MODES, type PrivacyMode } from './read-my-mac.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import Icon from '#lib/ui/Icon.svelte';
@@ -10,12 +11,67 @@
   }: { preview?: PrivacyMode; oncontinue: (choice: PrivacyMode) => void } = $props();
   const selected = $derived(PRIVACY_MODES.find((item) => item.id === preview));
   const features = [
-    { label: 'Connect your AI', connected: true, balanced: true, private: false },
-    { label: 'Chat with your AI', connected: true, balanced: true, private: false },
+    {
+      label: 'Connect your AI',
+      help: 'Choose an AI account to use with Uuli. Your mode controls what Uuli can send. Private keeps AI connections off.',
+      connected: true,
+      balanced: true,
+      private: false
+    },
+    {
+      label: 'Chat with your AI',
+      help: 'Ask a question or get help with a draft. Balanced sends your question, text you select and counts. Fully connected can also include relevant passages from your memory.',
+      connected: true,
+      balanced: true,
+      private: false
+    },
     { label: 'AI uses saved passages', connected: true, balanced: false, private: false },
     { label: 'Search your memory', connected: true, balanced: true, private: true }
   ] as const;
 </script>
+
+{#snippet info(title: string, description: string)}
+  <Popover.Root>
+    <Popover.Trigger
+      type="button"
+      aria-label={'About ' + title}
+      class="pressable text-content-muted hover:text-content-primary hover:bg-surface-card-hover inline-grid size-6 shrink-0 place-items-center rounded-full"
+    >
+      <Icon name="info" size={15} />
+    </Popover.Trigger>
+    <Popover.Portal>
+      <Popover.Content
+        aria-label={title}
+        side="bottom"
+        sideOffset={6}
+        collisionPadding={12}
+        class="bg-surface-card text-content-secondary border-border-control text-small z-50 grid w-[20rem] max-w-[calc(100vw-1.5rem)] gap-2 overflow-y-auto rounded-16 border p-4 text-start font-normal shadow-xl"
+        style="max-block-size: var(--bits-popover-content-available-height);"
+      >
+        <div class="text-content-primary flex items-center justify-between gap-2">
+          <strong class="text-body">{title}</strong>
+          <Popover.Close
+            type="button"
+            aria-label="Close"
+            class="pressable hover:bg-surface-card-hover grid size-6 place-items-center rounded-full"
+          >
+            <Icon name="x" size={14} />
+          </Popover.Close>
+        </div>
+        <p>{description}</p>
+        <p>If you connect an AI, its provider may keep what it receives.</p>
+        <a
+          class="text-content-link font-medium underline underline-offset-2"
+          href="https://uuli.com/zero-data-retention-for-ai"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Zero data retention options by provider
+        </a>
+      </Popover.Content>
+    </Popover.Portal>
+  </Popover.Root>
+{/snippet}
 
 <section class="compare rise-in" aria-labelledby="privacy-title">
   <header>
@@ -25,7 +81,6 @@
       <strong class="text-content-primary">
         Uuli stores your memory on this {platform.words.computer} in every mode.
       </strong>
-      <br />If you connect an AI, its provider may keep what it receives.
     </p>
   </header>
   <div class="sheet">
@@ -60,7 +115,15 @@
       <tbody>
         {#each features as row}
           <tr>
-            <th scope="row">{row.label}</th>
+            <th scope="row">
+              {#if 'help' in row}
+                <span class="inline-flex items-center gap-1">
+                  {row.label}{@render info(row.label, row.help)}
+                </span>
+              {:else}
+                {row.label}
+              {/if}
+            </th>
             {#each PRIVACY_MODES as item}
               <td class:chosen={preview === item.id}>
                 <label for={'mode-' + item.id} class="answer" class:yes={row[item.id]}>
@@ -75,9 +138,17 @@
           <th scope="row">Your reveal</th>
           {#each PRIVACY_MODES as item}
             <td class:chosen={preview === item.id}>
-              <label for={'mode-' + item.id}>
-                {item.id === 'connected' ? 'Written by your AI' : 'Built locally by Uuli'}
-              </label>
+              {#if item.id === 'connected'}
+                <div class="reveal">
+                  <label for={'mode-' + item.id}>Written by your AI</label>
+                  {@render info(
+                    'Written by your AI',
+                    'Your AI turns a summary and relevant passages into a portrait of your work and interests. In Balanced and Private, Uuli builds this reveal locally.'
+                  )}
+                </div>
+              {:else}
+                <label for={'mode-' + item.id}>Built locally by Uuli</label>
+              {/if}
             </td>
           {/each}
         </tr>
@@ -117,9 +188,25 @@
         size={16}
       />
     </button>
-    <p class="text-content-muted text-small">
-      Review access before scanning. File and calendar changes start off in every mode.
-    </p>
+    <nav aria-label="Legal" class="text-content-muted text-small flex items-center gap-3">
+      <a
+        class="hover:text-content-primary underline underline-offset-2"
+        href="https://uuli.com/privacy-policy"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        Privacy Policy
+      </a>
+      <span aria-hidden="true">·</span>
+      <a
+        class="hover:text-content-primary underline underline-offset-2"
+        href="https://uuli.com/terms-of-service"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        Terms of Service
+      </a>
+    </nav>
   </footer>
 </section>
 
@@ -208,6 +295,14 @@
   td {
     color: var(--color-content-secondary);
   }
+  .reveal {
+    display: flex;
+    align-items: center;
+    padding-inline-end: 0.4rem;
+  }
+  .reveal label {
+    padding-inline-end: 0.25rem;
+  }
   .answer {
     display: flex;
     align-items: center;
@@ -271,6 +366,14 @@
     label {
       padding: 0.5rem;
       overflow-wrap: anywhere;
+    }
+    .reveal {
+      flex-direction: column;
+      padding: 0;
+      text-align: center;
+    }
+    .reveal label {
+      padding: 0.5rem 0.5rem 0;
     }
     .benefit {
       text-align: center;
