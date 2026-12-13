@@ -354,7 +354,7 @@ run it beside the dev server.
 
 ## Finder installer and draft releases
 
-The workflow (`.github/workflows/mac-draft.yml`) has a job to build, a job to sign and a job to verify. The build job holds no signing secret, and the signing job runs nothing the build made (`docs/decisions/2026-12-12_a-release-is-built-and-signed-in-separate-jobs.md`).
+Each installer draft includes a checksummed model inventory tied to its source commit. The workflow (`.github/workflows/mac-draft.yml`) has a job to build, a job to sign and a job to verify. The build job holds no signing secret, and the signing job runs nothing the build made (`docs/decisions/2026-12-12_a-release-is-built-and-signed-in-separate-jobs.md`).
 
 `installer/layout.py` sets the Finder window and the positions of the app and Applications shortcut. `installer/background.svg` supplies its artwork at two scales. `scripts/dmg.sh` packages the verified app, signs and notarizes the image when configured, and mounts the result for verification. `scripts/import-release-certificate.sh` imports the release identity on the hosted runner. The workflow, credentials and manual publishing steps are in [Mac releases](../../docs/mac-releases.md).
 

@@ -77,8 +77,45 @@ export async function runCli(run: CliRun): Promise<CliOut> {
 /** How long a stopped process gets to end before it is ended outright, and then how long its pipes get to close. */
 export const STOP_GRACE_MS = 5_000;
 
+// Keep sign-in and runtime files available while protecting stored conversations,
+// personal memory and persistent startup instructions from provider subprocesses.
+const history = [
+  'sessions',
+  'archived_sessions',
+  'history.jsonl',
+  'projects',
+  'memories',
+  'shell_snapshots'
+];
+const protectedFiles = [
+  'config.toml',
+  'settings.json',
+  'hooks',
+  'hooks.json',
+  'rules',
+  'skills',
+  'plugins',
+  'AGENTS.md',
+  'CLAUDE.md'
+];
+function profileRestrictions(profile: string) {
+  const files = [...history, ...protectedFiles];
+  return {
+    args: files.flatMap((file, i) => ['-D', 'SENSITIVE' + i + '=' + join(profile, file)]),
+    policy: files.map(
+      (_, i) =>
+        '(deny ' +
+        (i < history.length ? 'file-read* ' : '') +
+        'file-write* (subpath (param "SENSITIVE' +
+        i +
+        '")))'
+    )
+  };
+}
+
 /** The outer Mac sandbox follows child processes, including a command the CLI starts. */
 export function codexBox(home: string, profile: string, folder: string) {
+  const restrictions = profileRestrictions(profile);
   const policy = [
     '(version 1)',
     '(allow default)',
@@ -87,6 +124,7 @@ export function codexBox(home: string, profile: string, folder: string) {
     '(allow file-read-metadata (literal "/Users") (subpath (param "HOME")))',
     '(allow file-read* (subpath (param "NODE")) (subpath (param "BIN")) (subpath (param "TOOLS")) (subpath (param "PROFILE")))',
     '(allow file-write* (subpath (param "PROFILE")))',
+    ...restrictions.policy,
     '(deny file-read* file-write* (regex #"/uuli-ai-[^/]+(/|$)"))',
     '(allow file-read* file-write* (subpath (param "CALL")))'
   ].join('\n');
@@ -95,6 +133,7 @@ export function codexBox(home: string, profile: string, folder: string) {
     'HOME=' + home,
     '-D',
     'PROFILE=' + profile,
+    ...restrictions.args,
     '-D',
     'NODE=' + join(home, '.nvm/versions/node'),
     '-D',
@@ -105,6 +144,38 @@ export function codexBox(home: string, profile: string, folder: string) {
     'CALL=' + folder,
     '-p',
     policy
+  ];
+}
+
+/** Claude's native install and Keychain sign-in need their own runtime paths.
+ * Keep private Mac stores and other providers out of a normal prompt process. */
+export function claudeBox(home: string, profile: string, folder: string) {
+  const restrictions = profileRestrictions(profile);
+  const blocked = [
+    '.ssh',
+    '.aws',
+    '.codex',
+    '.grok',
+    'Library/Messages',
+    'Library/Mail',
+    'Library/Calendars',
+    'Library/Application Support/Uuli',
+    'Pictures/Photos Library.photoslibrary'
+  ];
+  return [
+    ...restrictions.args,
+    ...blocked.flatMap((file, i) => ['-D', 'BLOCK' + i + '=' + join(home, file)]),
+    '-D',
+    'CALL=' + folder,
+    '-p',
+    [
+      '(version 1)',
+      '(allow default)',
+      ...blocked.map((_, i) => '(deny file-read* file-write* (subpath (param "BLOCK' + i + '")))'),
+      ...restrictions.policy,
+      '(deny file-read* file-write* (regex #"/uuli-ai-[^/]+(/|$)"))',
+      '(allow file-read* file-write* (subpath (param "CALL")))'
+    ].join('\n')
   ];
 }
 
@@ -122,6 +193,19 @@ function spawnCli(run: CliRun, env: NodeJS.ProcessEnv): Promise<CliOut> {
       if (!tool) throw new Error('Codex is not installed.');
       file = '/usr/bin/sandbox-exec';
       args = [...codexBox(home, profile, realpathSync(run.cwd)), tool.file, ...args];
+    }
+    if (
+      process.platform === 'darwin' &&
+      run.cli === 'claude' &&
+      args[0] === '-p' &&
+      args.includes('--strict-mcp-config')
+    ) {
+      const home = realpathSync(homedir());
+      const profile = realpathSync(env.CLAUDE_CONFIG_DIR ?? join(home, '.claude'));
+      const tool = findTool('claude', (env.PATH ?? '').split(':'));
+      if (!tool) throw new Error('Claude is not installed.');
+      file = '/usr/bin/sandbox-exec';
+      args = [...claudeBox(home, profile, realpathSync(run.cwd)), tool.file, ...args];
     }
     const child = spawnTool(file, args, {
       cwd: run.cwd,

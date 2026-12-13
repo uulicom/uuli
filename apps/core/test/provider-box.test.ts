@@ -4,7 +4,7 @@ import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { useThrowawayHome } from './home.ts';
-import { codexBox } from '../src/lib/server/ai/run.ts';
+import { codexBox, claudeBox } from '../src/lib/server/ai/run.ts';
 import { callEnv } from '../src/lib/server/agent-env.ts';
 
 const root = realpathSync(useThrowawayHome('provider-box'));
@@ -60,5 +60,34 @@ test(
     const refused = read(privateFile);
     assert.notEqual(refused.status, 0);
     assert.equal(refused.stdout, '');
+  }
+);
+
+test(
+  'prompt subprocesses cannot read session history or rewrite provider startup settings',
+  { skip: process.platform !== 'darwin' },
+  () => {
+    const home = join(root, 'login');
+    for (const [name, box, config] of [
+      ['claude', claudeBox, 'settings.json'],
+      ['codex', codexBox, 'config.toml']
+    ] as const) {
+      const folder = join(root, 'uuli-ai-' + name);
+      const profile = join(home, '.' + name);
+      mkdirSync(folder, { recursive: true });
+      mkdirSync(profile, { recursive: true });
+      const history = join(profile, 'history.jsonl');
+      const settings = join(profile, config);
+      writeFileSync(history, 'synthetic chat');
+      writeFileSync(settings, 'fixture');
+      const run = (...cmd: string[]) =>
+        spawnSync('/usr/bin/sandbox-exec', [...box(home, profile, folder), ...cmd], {
+          encoding: 'utf8'
+        });
+      assert.equal(run('/bin/cat', settings).stdout, 'fixture');
+      assert.notEqual(run('/bin/cat', history).status, 0);
+      assert.notEqual(run('/usr/bin/touch', settings).status, 0);
+      assert.equal(run('/usr/bin/touch', join(folder, 'output')).status, 0);
+    }
   }
 );

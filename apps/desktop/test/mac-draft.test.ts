@@ -40,6 +40,7 @@ test('attach the feed last and never publish a partial draft or mix different bu
   const assets = [
     base + '.dmg',
     'SHA256SUMS-42-1.txt',
+    base + '.models.json',
     base + '.app.tar.gz',
     base + '.app.tar.gz.sig',
     'latest.json'
@@ -54,7 +55,7 @@ test('attach the feed last and never publish a partial draft or mix different bu
     );
   assert.throws(() => assetsFor(assets, '0.0.3'));
   assert.throws(() =>
-    assetsFor([...assets.slice(0, 3), base + '-other.app.tar.gz.sig', 'latest.json'], '0.0.2')
+    assetsFor([...assets.slice(0, 4), base + '-other.app.tar.gz.sig', 'latest.json'], '0.0.2')
   );
 });
 

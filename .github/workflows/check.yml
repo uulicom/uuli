@@ -16,13 +16,13 @@ jobs:
     env:
       TURBO_SCM_BASE: ${{ github.event.pull_request.base.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # --affected compares with the base commit, so the history must be here.
           fetch-depth: 0
           filter: blob:none
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
           cache: npm
@@ -32,7 +32,7 @@ jobs:
       # The weights are untracked. The models' tests need them, and the fetch script is the one
       # file that names the models and their precision, so its hash keys the cache.
       - id: models
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: packages/models/assets
           key: models-${{ hashFiles('packages/models/scripts/fetch-models.mjs') }}
