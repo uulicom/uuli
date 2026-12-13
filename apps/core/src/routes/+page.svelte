@@ -129,8 +129,7 @@
     else if (screen === 'access') screen = 'ready';
     else if (screen === 'connect') screen = pickedOn;
     // Private skips the AI picker. Its first step can be Ask or Ready, depending on platform.
-    if (screen === 'landing' && mode === 'private')
-      mode = preview === 'private' ? undefined : preview;
+    if (screen === 'landing' && mode === 'private') mode = undefined;
   }
 
   function choosePrivacy(next: PrivacyMode) {
@@ -141,7 +140,7 @@
   }
 
   function begin(key: string) {
-    if (key === NO_AI) mode = 'private';
+    if (key === NO_AI && mode !== 'private') return;
     agentKey = key;
     firstRun = true;
     answer = null;
