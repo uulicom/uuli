@@ -93,11 +93,13 @@ export interface AccessChoice {
    * "Let Uuli change files when you ask": a chat the user started may change and create files of
    * any kind, make documents, and move and delete files in the write folders (`writeFolders`; until
    * `writeDefaults`, Documents, Desktop and Downloads too), each change waiting for Apply, and in a work
-   * session also run the repo's checks and commands in a box. Needs `liveReads`. A new setup
-   * writes true; absent, an older setup is asked once. False: no write tool is offered.
+   * session optionally run the repo's checks and commands in a box. Needs `liveReads`. Off by default; absent, an older setup is asked once. False: no write tool is offered.
    * docs/decisions/2026-12-07_uuli-writes-on-the-mac.md
    */
   liveWrites?: boolean;
+  /** Independent shortcuts for eligible changes in permitted folders. Otherwise show Apply. */
+  autoCreateFiles?: boolean;
+  autoEditFiles?: boolean;
   /**
    * "Let Uuli install tools when you say yes", under the write switch: a chat's AI may ask to
    * install a tool through Homebrew, npm, pipx, pip or uv, and a work session's package commands

@@ -29,6 +29,8 @@ export interface Session {
   checks: { name: string; command: string; pin: string }[];
   /** A standing yes for commits in this session, as a click set it; null until then, or after they took it back. */
   commitsFine: string | null;
+  /** Checks and commands need a separate yes, bound to this session id. */
+  commandsFine?: boolean;
   /**
    * When the user allowed package downloads in this session (the "Allow downloads" click); null or
    * absent until then.
@@ -111,6 +113,16 @@ export function stopSession(chat: string, now = Date.now()): boolean {
     })
   );
   return stopped;
+}
+
+export function setCommandsFine(chat:string, id:string, fine:boolean, now=Date.now()):boolean{
+ let changed=false;
+ save(all().map(s=>{
+   if(s.chat!==chat || s.id!==id || !live(s,now)) return s;
+   changed=true;
+   return {...s,commandsFine:fine,...(!fine?{fetchesFine:null}:{})};
+ }));
+ return changed;
 }
 
 /** Keeps or takes back the standing yes for commits in the chat's session. */

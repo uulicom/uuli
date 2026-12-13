@@ -24,6 +24,8 @@
   }: { checked?: boolean; readsOn?: boolean; save?: boolean; compact?: boolean } = $props();
 
   type Folder = { path: string; shown: string; kind: 'code' | 'everyday' };
+  let create=$state(false);
+  let edit=$state(false);
   let failed = $state(false);
   let folders = $state<Folder[]>([]);
   let adding = $state('');
@@ -36,7 +38,9 @@
     try {
       const r = await fetch('/api/live-writes');
       if (!r.ok) throw new Error(`live writes: ${r.status}`);
-      const j = (await r.json()) as { on: boolean; folders: Folder[] };
+      const j = (await r.json()) as { on: boolean; folders: Folder[]; create:boolean;edit:boolean };
+      create=j.create;
+      edit=j.edit;
       checked = j.on;
       folders = j.folders;
       failed = false;
@@ -52,6 +56,15 @@
   async function changed(on: boolean) {
     if (save && !(await runSave(() => send('/api/live-writes', 'POST', { on }), toast)))
       checked = !on;
+  }
+
+  async function remember(action:'create'|'edit', allow:boolean){
+    busy=true;
+    if(!await runSave(()=>send('/api/live-writes','POST',{action,allow}),toast)){
+      if(action==='create') create=!allow;
+      else edit=!allow;
+    }
+    busy=false;
   }
 
   async function add(e: SubmitEvent) {
@@ -76,9 +89,7 @@
       await load();
   }
 
-  const MORE = $derived(
-    `Try asking Uuli to fix a typo in your notes. It can make a change you ask for right away. If the chat includes content from another source, Uuli will ask you to review the change first. In a work session, Uuli can also run local checks and commands without internet access and commit when you say so. You can undo changes under the answer or in What Uuli changed.`
-  );
+  const MORE='Review changes in chat. Turn on a shortcut for changes you regularly ask for. You can undo changes under the answer or in What Uuli changed. Work sessions ask separately before running checks and commands.';
 </script>
 
 {#if compact}
@@ -120,6 +131,18 @@
       <Toggle bind:checked disabled={failed} label={writeSwitch} onchange={changed} />
     </div>
     {#if checked && !failed}
+      {#if save}
+        <div class="bg-surface-inset/50 flex flex-col gap-2 rounded-12 px-3 py-2">
+          <div class="text-small font-medium">Skip Apply for changes I request</div>
+          <p class="text-caption text-content-muted">Only in allowed folders and work sessions. Moves, deletions and sensitive files always wait for review.</p>
+          <div class="text-small flex items-center justify-between gap-3">Create new files
+            <Toggle bind:checked={create} disabled={busy} label="Create new files without Apply" onchange={(v)=>remember('create',v)}/>
+          </div>
+          <div class="text-small flex items-center justify-between gap-3">Edit existing files
+            <Toggle bind:checked={edit} disabled={busy} label="Edit existing files without Apply" onchange={(v)=>remember('edit',v)}/>
+          </div>
+        </div>
+      {/if}
       <ul class="flex flex-col gap-1">
         {#each folders as f (f.path)}
           <li class="text-small flex items-center gap-2">
