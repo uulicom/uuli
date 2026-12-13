@@ -33,17 +33,17 @@
     background:
       radial-gradient(
         ellipse 50% 65% at 11% 25%,
-        color-mix(in srgb, var(--color-band-2) 12%, transparent),
+        color-mix(in srgb, var(--color-band-4) 16%, transparent),
         transparent
       ),
       radial-gradient(
         ellipse 46% 70% at 90% 68%,
-        color-mix(in srgb, var(--color-band-4) 12%, transparent),
+        color-mix(in srgb, var(--color-band-3) 10%, transparent),
         transparent
       ),
       radial-gradient(
         ellipse 40% 35% at 50% 0%,
-        color-mix(in srgb, var(--color-band-3) 10%, transparent),
+        color-mix(in srgb, var(--color-band-2) 9%, transparent),
         transparent
       );
   }
@@ -51,13 +51,16 @@
     fill: var(--color-content-secondary);
     mask-image: radial-gradient(ellipse, transparent 23%, black 72%);
   }
+  svg > circle:nth-child(9n + 1) {
+    fill: var(--color-band-1);
+  }
   ellipse {
     fill: none;
     stroke: var(--color-content-secondary);
     opacity: 0.12;
   }
   g circle {
-    fill: var(--color-accent-label);
+    fill: var(--color-band-1);
     opacity: 0.6;
   }
 </style>

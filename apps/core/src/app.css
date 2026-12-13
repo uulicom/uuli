@@ -3,7 +3,7 @@
 /*
  * Uuli's look (docs/design-2026-11-20.md). A dark, calm Mac window: a
  * deep window ground that holds the sidebar, a lifted sheet that holds the screen, neutral ink
- * for everything ordinary, and one warm accent (from the elephant gradient) for what needs the person.
+ * for everything ordinary, and a violet accent for what needs the person.
  * Red is for overdue and scams only. Colour is a signal here, never decoration.
  */
 
@@ -27,14 +27,14 @@
   --color-surface-well: #202531;
   --color-surface-inverted: #f3f4f7;
 
-  /* Ink. Muted is the floor for text a person must read (4.9:1 on the page). */
+  /* Ink. Muted is the floor for text a person must read (at least 4.5:1 on the page). */
   --color-content-primary: #f3f4f7;
-  --color-content-secondary: #abb0bc;
-  --color-content-muted: #7f8594;
+  --color-content-secondary: #b8b8cb;
+  --color-content-muted: #979aae;
   --color-content-inverted: #11141b;
   --color-content-disabled: #4a505c;
 
-  --color-action-primary: #f3f4f7;
+  --color-action-primary: #e2dcef;
   --color-action-primary-label: #11141b;
   --color-action-primary-hover: #ffffff;
   --color-action-secondary-label: #f3f4f7;
@@ -45,14 +45,14 @@
   --color-border-strong: color-mix(in srgb, #ffffff 34%, transparent);
 
   /*
-   * The one accent: the warm end of the gradient. It marks what needs the person (a count, a due date
+   * Violet marks what needs the person (a count, a due date
    * today, the place they are) and the switch that is on. Never a whole surface.
    */
-  --color-accent: #ff9a62;
-  --color-accent-label: #ffb48a;
-  --color-accent-surface: color-mix(in srgb, #ff9a62 13%, transparent);
-  --color-accent-line: color-mix(in srgb, #ff9a62 42%, transparent);
-  --color-focus-ring: #ffb48a;
+  --color-accent: #9877ed;
+  --color-accent-label: #b196ed;
+  --color-accent-surface: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  --color-accent-line: color-mix(in srgb, var(--color-accent) 46%, transparent);
+  --color-focus-ring: #ffa4d7;
 
   --color-status-busy: #8cb3e7;
   --color-status-danger: #f0718a;
@@ -66,11 +66,10 @@
   --color-status-caution-surface: color-mix(in srgb, #f2c14e 13%, transparent);
 
   --color-content-accent: #ff4d9e;
-  /* Links wear the accent: the warm accent connects them to the mark. */
-  --color-content-link: #ffb48a;
+  --color-content-link: var(--color-accent-label);
 
   /* Code in an answer or a draft: the palette's own hues, so code reads as Uuli's. */
-  --color-code-keyword: var(--color-band-4);
+  --color-code-keyword: var(--color-accent);
   --color-code-string: var(--color-status-success-label);
   --color-code-number: var(--color-status-caution-label);
   --color-code-name: var(--color-status-busy);
@@ -97,11 +96,13 @@
   --color-provider-claude: #e89676;
   --color-provider-codex: #c5dbfa;
 
-  /* The elephant gradient, from gold to violet. */
+  /* Keep the original mark. UI gradients run through pink to violet. */
+  --color-mark-orange: #ff8a45;
+  --color-mark-orchid: #d95ce0;
   --color-band-1: #ffd633;
-  --color-band-2: #ff8a45;
+  --color-band-2: #ff92ca;
   --color-band-3: #ff4d9e;
-  --color-band-4: #d95ce0;
+  --color-band-4: #8052cd;
 
   /* Radii: 6 for chips and small controls, 8 controls, 12 rows and cards, 16 panels, 24 sheets. */
   --radius-4: 4px;
@@ -270,7 +271,7 @@ body {
 /*
  * The run's progress bar glows. The shared `Meter` clips
  * its fill inside the track, so the track lets it out here, and the glow is drawn from the
- * fill itself: a tight pink halo and a wide orange one, breathing slowly. The breath takes
+ * fill itself: a tight pink halo and a wide violet one, breathing slowly. The breath takes
  * the ambient duration token, so reduced motion (which zeroes it) holds the glow still.
  */
 .meter-glow [role='progressbar'] {
@@ -279,16 +280,16 @@ body {
 
 .meter-glow [role='progressbar'] > div {
   filter: drop-shadow(0 0 4px color-mix(in oklab, var(--color-band-3) 90%, transparent))
-    drop-shadow(0 0 12px color-mix(in oklab, var(--color-band-2) 70%, transparent))
-    drop-shadow(0 0 26px color-mix(in oklab, var(--color-band-4) 45%, transparent));
+    drop-shadow(0 0 12px color-mix(in oklab, var(--color-band-4) 70%, transparent))
+    drop-shadow(0 0 26px color-mix(in oklab, var(--color-band-2) 45%, transparent));
   animation: uuli-meter-breathe calc(var(--motion-ambient) * 2) ease-in-out infinite alternate;
 }
 
 @keyframes uuli-meter-breathe {
   to {
     filter: drop-shadow(0 0 6px color-mix(in oklab, var(--color-band-3) 100%, transparent))
-      drop-shadow(0 0 18px color-mix(in oklab, var(--color-band-2) 85%, transparent))
-      drop-shadow(0 0 36px color-mix(in oklab, var(--color-band-4) 60%, transparent));
+      drop-shadow(0 0 18px color-mix(in oklab, var(--color-band-4) 85%, transparent))
+      drop-shadow(0 0 36px color-mix(in oklab, var(--color-band-2) 60%, transparent));
   }
 }
 

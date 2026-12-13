@@ -65,13 +65,13 @@
     stop-color: var(--color-band-1);
   }
   .band-2 {
-    stop-color: var(--color-band-2);
+    stop-color: var(--color-mark-orange);
   }
   .band-3 {
     stop-color: var(--color-band-3);
   }
   .band-4 {
-    stop-color: var(--color-band-4);
+    stop-color: var(--color-mark-orchid);
   }
 
   path {
@@ -87,7 +87,7 @@
   }
   /* The eye sits where the gradient is a tenth of the way from pink to violet. */
   .eye {
-    fill: color-mix(in srgb, var(--color-band-3) 90.4%, var(--color-band-4));
+    fill: color-mix(in srgb, var(--color-band-3) 90.4%, var(--color-mark-orchid));
     transform: translate(118px, 18px);
   }
 
