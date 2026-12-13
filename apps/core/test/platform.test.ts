@@ -329,14 +329,14 @@ describe('what each screen says on each computer', () => {
     assert.equal(PHASE_LOOK.skipped.mark, 'dot');
   });
 
-  test('a reveal that fell back says Uuli wrote it on its own because the AI could not be reached', () => {
+  test('a failed AI reveal explains why the local version is shorter', () => {
     assert.equal(
       fellBackLine(wordsFor('Mac')),
-      'Your AI could not be reached, so Uuli wrote this reveal on its own, on this Mac.'
+      'Your AI couldn’t finish the reveal. Uuli made a shorter version on this Mac.'
     );
     assert.equal(
       fellBackLine(wordsFor('PC')),
-      'Your AI could not be reached, so Uuli wrote this reveal on its own, on this PC.'
+      'Your AI couldn’t finish the reveal. Uuli made a shorter version on this PC.'
     );
   });
 

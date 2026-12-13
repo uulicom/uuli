@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { fellBackLine } from '#lib/flow/run-words.ts';
+  import { platform } from '#lib/platform.svelte.ts';
+
   /**
    * The calm before: nothing plays, nothing speaks, until the person chooses
    * how they want it. Sound is never the default, because the listener may be
@@ -6,12 +9,14 @@
    */
   let {
     name = undefined,
+    fellBack = false,
     about,
     hasVoice,
     onchoose,
     onshort = undefined
   }: {
     name?: string;
+    fellBack?: boolean;
     /** How long it runs, in words: "About a minute". */
     about: string;
     /** No voice was given: one way in, and it is silent. */
@@ -27,7 +32,13 @@
     {name ? `${name}, this is for you` : 'This is for you'}
   </p>
   <h1 class="rv-a-rise" style:--d="1050ms">Uuli is ready.</h1>
-  <p class="sub rv-a-rise" style:--d="1250ms">{about}. Every word is on screen.</p>
+  {#if fellBack}
+    <p class="sub fallback rv-a-rise" style:--d="1250ms" role="status">
+      {fellBackLine(platform.words)}
+    </p>
+  {:else}
+    <p class="sub rv-a-rise" style:--d="1250ms">{about}. Every word is on screen.</p>
+  {/if}
   <div class="choices rv-a-rise" style:--d="1500ms">
     {#if hasVoice}
       <button type="button" class="primary" onclick={() => onchoose(true)}>
@@ -99,6 +110,10 @@
     font-size: var(--text-level-3);
     color: var(--color-content-secondary);
   }
+  .fallback {
+    max-inline-size: min(32rem, 90%);
+    text-wrap: balance;
+  }
   .choices {
     display: flex;
     gap: 0.75rem;
@@ -144,6 +159,19 @@
     font-size: var(--text-body);
     font-weight: 600;
     color: var(--color-content-secondary);
+  }
+  @media (max-height: 42rem) {
+    .gate {
+      padding-block-start: calc(var(--mark-top) + var(--mark-size) - 1rem);
+      overflow-y: auto;
+    }
+    .choices {
+      margin-block-start: 1rem;
+    }
+    .short {
+      flex-shrink: 0;
+      margin-block-start: 0.35rem;
+    }
   }
   .short:hover {
     color: var(--color-content-primary);

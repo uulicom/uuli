@@ -33,9 +33,9 @@ export const PHASE_LOOK = {
   error: { mark: 'dot', tone: 'bg-status-danger', words: said }
 } satisfies Record<ScanProgress['phase'], PhaseLook>;
 
-/** The line a reveal carries when the AI the user picked could not be reached, so Uuli wrote it. */
+/** Only a failed AI reveal gets this line. A local reveal by choice keeps the usual introduction. */
 export const fellBackLine = (w: Words): string =>
-  `Your AI could not be reached, so Uuli wrote this reveal on its own, on this ${w.computer}.`;
+  `Your AI couldn’t finish the reveal. Uuli made a shorter version on this ${w.computer}.`;
 
 /** The Memory map's lede: every thing Uuli keeps (`graph().kept`), not the few hundred drawn. */
 export function keptLine(g: { kept: number; buckets: number }, w: Words): string {
