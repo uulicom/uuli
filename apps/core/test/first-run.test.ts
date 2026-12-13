@@ -13,6 +13,7 @@ import {
   readsAsked,
   readsLine
 } from '../src/lib/flow/read-my-mac.ts';
+import { connectionQueue } from '../src/lib/flow/agent-pick.ts';
 import { noteAfterRun } from '../src/lib/server/note-after-run.ts';
 
 test('setup previews each mode and its sharing scope in experience order', () => {
@@ -22,6 +23,23 @@ test('setup previews each mode and its sharing scope in experience order', () =>
   );
   assert.equal(new Set(PRIVACY_MODES.map((m) => m.example)).size, 3);
   for (const mode of PRIVACY_MODES) assert.ok(mode.shared && mode.benefit);
+});
+
+test('Connect all keeps the matching order across pages and leaves sign-in and installation to the user', () => {
+  const profiles = Array.from({ length: 9 }, (_, index) => ({ key: String(index), agent: {} }));
+  const cards = [
+    ...profiles,
+    profiles[0],
+    { key: 'install', agent: { install: true } },
+    { key: 'busy', agent: { installing: 'pending' } },
+    { key: 'login', agent: {}, setup: 'login' }
+  ];
+  const todo = connectionQueue(cards, { '0': true, '2': true });
+  assert.deepEqual(
+    todo.map((p) => p.key),
+    ['1', '3', '4', '5', '6', '7', '8']
+  );
+  assert.deepEqual(connectionQueue(cards.slice(7), {}), [profiles[7], profiles[8], profiles[0]]);
 });
 
 const source = (kind: string) => ({ kind, label: kind, reads: '', needsPrompt: false });
