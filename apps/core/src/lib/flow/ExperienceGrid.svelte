@@ -89,7 +89,11 @@
         <tr>
           <th scope="col" class="choose">Choose a mode</th>
           {#each PRIVACY_MODES as item (item.id)}
-            <th scope="col" class:chosen={preview === item.id}>
+            <th
+              scope="col"
+              class:featured={item.id === 'connected'}
+              class:chosen={preview === item.id}
+            >
               <label>
                 <span class="flex items-center gap-2">
                   <input
@@ -125,7 +129,7 @@
               {/if}
             </th>
             {#each PRIVACY_MODES as item}
-              <td class:chosen={preview === item.id}>
+              <td class:featured={item.id === 'connected'} class:chosen={preview === item.id}>
                 <label for={'mode-' + item.id} class="answer" class:yes={row[item.id]}>
                   <Icon name={row[item.id] ? 'check' : 'x'} size={15} stroke={2.2} />
                   {row[item.id] ? 'Yes' : 'No'}
@@ -137,7 +141,7 @@
         <tr>
           <th scope="row">Your reveal</th>
           {#each PRIVACY_MODES as item}
-            <td class:chosen={preview === item.id}>
+            <td class:featured={item.id === 'connected'} class:chosen={preview === item.id}>
               {#if item.id === 'connected'}
                 <div class="reveal">
                   <label for={'mode-' + item.id}>Written by your AI</label>
@@ -155,7 +159,7 @@
         <tr>
           <th scope="row">What your AI receives</th>
           {#each PRIVACY_MODES as item}
-            <td class:chosen={preview === item.id}>
+            <td class:featured={item.id === 'connected'} class:chosen={preview === item.id}>
               <label for={'mode-' + item.id}>{item.shared}</label>
             </td>
           {/each}
@@ -166,7 +170,7 @@
             promise for Friday?”
           </th>
           {#each PRIVACY_MODES as item}
-            <td class:chosen={preview === item.id}>
+            <td class:featured={item.id === 'connected'} class:chosen={preview === item.id}>
               <label for={'mode-' + item.id}>{item.example}</label>
             </td>
           {/each}
@@ -279,7 +283,7 @@
     margin-block-start: 0.15rem;
   }
   .highlight {
-    color: var(--color-accent-label);
+    color: var(--color-band-2);
   }
   tbody :is(td, th) {
     border-block-start: 1px solid var(--color-border-subtle);
@@ -318,15 +322,57 @@
   .sample td {
     color: var(--color-content-primary);
   }
+  .featured {
+    background-image: linear-gradient(
+      105deg,
+      color-mix(in srgb, var(--color-band-4) 12%, transparent),
+      color-mix(in srgb, var(--color-band-4) 4%, transparent)
+    );
+  }
+  thead th.featured {
+    background-image: linear-gradient(
+      110deg,
+      color-mix(in srgb, var(--color-band-4) 24%, transparent),
+      color-mix(in srgb, var(--color-band-3) 8%, transparent)
+    );
+  }
+  thead th:is(.featured, .chosen) {
+    position: relative;
+  }
+  thead th:is(.featured, .chosen)::before {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    inset-block-start: 0;
+    block-size: 3px;
+    background: var(--color-accent);
+    pointer-events: none;
+  }
+  thead th.featured::before {
+    background: linear-gradient(
+      90deg,
+      var(--color-band-1),
+      var(--color-band-2) 40%,
+      var(--color-band-4)
+    );
+  }
+  table:has(.chosen) .featured:not(.chosen) {
+    background-image: none;
+  }
+  table:has(.chosen) .featured:not(.chosen)::before {
+    content: none;
+  }
   .chosen {
-    background: var(--color-accent-surface);
+    background-color: var(--color-accent-surface);
+    box-shadow:
+      inset 1px 0 var(--color-accent-line),
+      inset -1px 0 var(--color-accent-line);
   }
   thead th.chosen {
-    box-shadow: inset 0 2px var(--color-accent);
+    background-color: color-mix(in srgb, var(--color-accent) 20%, var(--color-surface-card));
   }
-  td:hover,
-  thead th:has(label):hover {
-    background-color: var(--color-surface-card-hover);
+  :is(td, thead th:has(label)):not(.chosen):hover {
+    background-color: color-mix(in srgb, var(--color-accent) 10%, var(--color-surface-card));
   }
   @media (max-height: 800px) and (min-width: 701px) {
     .compare {

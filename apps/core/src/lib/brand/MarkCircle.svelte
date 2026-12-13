@@ -50,12 +50,12 @@
     stop-color: var(--color-band-1);
   }
   .band-2 {
-    stop-color: var(--color-band-2);
+    stop-color: var(--color-mark-orange);
   }
   .band-3 {
     stop-color: var(--color-band-3);
   }
   .band-4 {
-    stop-color: var(--color-band-4);
+    stop-color: var(--color-mark-orchid);
   }
 </style>
