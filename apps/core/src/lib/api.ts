@@ -27,6 +27,14 @@ export interface SourceInfo {
   needsPrompt: boolean;
 }
 
+export interface ProviderProgress {
+  ok: boolean;
+  message: string;
+  pending?: string;
+  signInUrl?: string;
+  signedOut?: boolean;
+}
+
 export type WelcomeAgent = Omit<DetectedAgent, 'profiles'> & {
   profiles: (DetectedAgent['profiles'][number] & {
     connected: boolean;
@@ -223,8 +231,10 @@ export const api = {
     get<{ connected: boolean; keyInFile: boolean; message?: string }>(
       `/api/connect?cli=${cli}${profile ? `&profile=${encodeURIComponent(profile)}` : ''}`
     ),
-  connect: (agent: { cli: WelcomeAgent['cli']; profileDir?: string }) =>
-    send<{ ok: boolean; message: string }>('/api/connect', 'POST', agent),
+  connect: (agent: { cli: WelcomeAgent['cli']; profileDir?: string; interactive?: boolean }) =>
+    send<ProviderProgress>('/api/connect', 'POST', agent),
+  providerProgress: (id: string, action: 'progress' | 'cancel' = 'progress') =>
+    send<ProviderProgress>('/api/connect', 'POST', { action, id }),
   /** Whether Uuli learns from chats, and the rows of What you told Uuli. */
   learned: () =>
     get<{ mode: 'manual' | 'automatic' | 'ask'; on: boolean; rows: ToldRow[] }>('/api/learned'),

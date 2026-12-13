@@ -1,4 +1,8 @@
 import { grokReady, grokSupported } from '#lib/server/grok-login.ts';
+import { homedir } from 'node:os';
+import { mkdir, lstat } from 'node:fs/promises';
+import { detectAgents } from '@uuli/funnel';
+import { startLogin, loginProgress, type LoginWatch } from '#lib/server/provider-login.ts';
 import { join } from 'node:path';
 import { memory } from '@uuli/memory';
 import { desktopDev, readHome, NO_HOME } from '#lib/server/homes.ts';
@@ -13,7 +17,8 @@ type ConnectRunner = (
   cmd: string,
   args: string[],
   env: NodeJS.ProcessEnv,
-  input?: string
+  input?: string,
+  watch?: LoginWatch
 ) => Promise<{ ok: boolean; out: string }>;
 
 let standIn: ConnectRunner | null = null;
@@ -24,17 +29,31 @@ export function _useConnectRunner(runner: ConnectRunner | null): void {
 }
 
 /** In a sandbox with no stand-in this throws, so no test or hand check changes a real AI app's setup. */
-function run(cmd: string, args: string[], env: NodeJS.ProcessEnv, input?: string) {
-  if (standIn) return standIn(cmd, args, env, input);
+function run(
+  cmd: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  input?: string,
+  watch?: LoginWatch
+) {
+  if (standIn) return standIn(cmd, args, env, input, watch);
   if (isSandboxed()) throw new Error('No AI app setup in a sandbox: call _useConnectRunner first');
   return new Promise<{ ok: boolean; out: string }>((resolve) => {
-    const child = spawnTool(cmd, args, { env, timeout: 20_000, killSignal: 'SIGKILL' });
+    const child = spawnTool(cmd, args, {
+      env,
+      timeout: watch ? 0 : 20_000,
+      signal: watch?.signal,
+      killSignal: 'SIGKILL',
+      ...(watch ? { cwd: homedir() } : {})
+    });
     let out = '';
     let err = '';
     child.stdout?.on('data', (d) => {
+      if (watch) return watch.output('stdout', String(d));
       if (out.length < 1024 * 1024) out += d;
     });
     child.stderr?.on('data', (d) => {
+      if (watch) return watch.output('stderr', String(d));
       if (err.length < 16384) err += d;
     });
     // A missing CLI fires `error` and may never close; the first answer wins.
@@ -108,7 +127,7 @@ function parse(out: string) {
   }
 }
 
-async function signedIn(agent: Client, env: NodeJS.ProcessEnv) {
+async function signInStatus(agent: Client, env: NodeJS.ProcessEnv) {
   const cli = agent.cli;
   if (cli === 'grok')
     return grokReady(agent.profileDir, 0, async (args) => {
@@ -119,10 +138,62 @@ async function signedIn(agent: Client, env: NodeJS.ProcessEnv) {
     cli === 'claude' ? ['auth', 'status', '--json'] : ['login', 'status'],
     env
   );
-  return (
-    status.ok &&
-    (cli === 'claude' ? parse(status.out)?.loggedIn === true : /^Logged in\b/im.test(status.out))
-  );
+  if (cli === 'claude') {
+    const loggedIn = parse(status.out)?.loggedIn;
+    if (loggedIn === false) return false;
+    return status.ok && loggedIn === true ? true : null;
+  }
+  if (/^Not logged in\b/im.test(status.out)) return false;
+  return status.ok && /^Logged in\b/im.test(status.out) ? true : null;
+}
+
+async function signedIn(agent: Client, env: NodeJS.ProcessEnv) {
+  return (await signInStatus(agent, env)) === true;
+}
+
+async function interactiveClient(cli: unknown, dir: unknown) {
+  const home = readHome();
+  if (!home || (!standIn && (home !== homedir() || isSandboxed())))
+    error(403, 'Sign in on your Mac.');
+  if (cli !== 'claude' && cli !== 'codex' && cli !== 'grok') error(400, 'Unknown AI app.');
+  const standard = join(home, '.' + cli);
+  if (typeof dir !== 'string' || !dir) error(400, 'Choose a profile.');
+  if (dir === standard) {
+    try {
+      await mkdir(standard, { mode: 0o700 });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST')
+        error(400, 'Could not create the profile.');
+    }
+  }
+  const agent = client(cli, dir);
+  if (!(await lstat(agent.profileDir)).isDirectory()) error(400, 'Choose a profile folder.');
+  if (agent.profileDir !== standard) {
+    const agents = await detectAgents({ home, foldersOnly: true });
+    if (!agents.some((a) => a.cli === cli && a.profiles.some((p) => p.dir === agent.profileDir)))
+      error(400, 'Choose a listed profile.');
+  }
+  return agent;
+}
+
+function login(agent: Client, env: NodeJS.ProcessEnv) {
+  const { cli, profileDir } = agent;
+  // Provider sign-in gets no Uuli key, API key, inherited login or shell startup options.
+  const clean: NodeJS.ProcessEnv = {};
+  for (const key of [
+    'HOME',
+    'USER',
+    'PATH',
+    'TMPDIR',
+    'LANG',
+    'LC_ALL',
+    cli === 'claude' ? 'CLAUDE_CONFIG_DIR' : cli === 'codex' ? 'CODEX_HOME' : 'GROK_HOME'
+  ]) {
+    if (env[key]) clean[key] = env[key];
+  }
+  const args =
+    cli === 'claude' ? ['auth', 'login'] : cli === 'codex' ? ['login'] : ['login', '--oauth'];
+  return startLogin(cli, profileDir, (watch) => run(cli, args, clean, undefined, watch));
 }
 
 function bridgeArgs(url: URL) {
@@ -230,7 +301,11 @@ export async function GET({ url }) {
   return json({
     connected: ready && (await healthy(agent, env, url)),
     keyInFile: agent.cli === 'claude' && uuliKeyInFile(agent),
-    message: ready ? undefined : signInMessage(agent)
+    message: ready
+      ? undefined
+      : os === 'darwin'
+        ? 'Choose Connect to check this profile and sign in.'
+        : signInMessage(agent)
   });
 }
 
@@ -246,9 +321,25 @@ export async function POST({ request, url }) {
       { status: 403 }
     );
   const asked = (await request.json()) as Record<string, unknown> | null;
-  const agent = client(asked?.cli, asked?.profileDir);
   if (url.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(url.hostname))
     error(400, 'Connect from Uuli on this computer.');
+  const interactive = asked?.interactive === true;
+  if (interactive || asked?.action !== undefined) {
+    if (
+      (os !== 'darwin' && !standIn) ||
+      request.headers.get('origin') !== url.origin ||
+      request.headers.get('content-type')?.split(';')[0] !== 'application/json'
+    )
+      error(403, 'Use Connect on this Mac.');
+    if (asked?.action === 'progress' || asked?.action === 'cancel')
+      return json(loginProgress(asked.id, asked.action === 'cancel'), {
+        headers: { 'cache-control': 'no-store' }
+      });
+    if (asked?.action !== undefined) error(400, 'Unknown setup action.');
+  }
+  const agent = interactive
+    ? await interactiveClient(asked?.cli, asked?.profileDir)
+    : client(asked?.cli, asked?.profileDir);
   const env = agentEnv(agent, await pathList());
   if (agent.cli === 'grok') {
     const version = await run('grok', ['--version'], env);
@@ -258,7 +349,22 @@ export async function POST({ request, url }) {
         message: 'Update Grok Build to version 1.0.77 or later and try again.'
       });
   }
-  if (!(await signedIn(agent, env))) return json({ ok: false, message: signInMessage(agent) });
+  const status = await signInStatus(agent, env);
+  if (status === null)
+    return json({
+      ok: false,
+      message:
+        'Uuli couldn’t check this profile. Check that the AI app is up to date and try again.'
+    });
+  if (!status)
+    return json(
+      interactive
+        ? login(agent, env)
+        : { ok: false, signedOut: true, message: signInMessage(agent) },
+      {
+        headers: { 'cache-control': 'no-store' }
+      }
+    );
   if (desktopDev()) {
     await (await memory()).setSetting(devPick(agent), true);
     return json({

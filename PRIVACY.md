@@ -98,6 +98,8 @@ Uuli runs the AI app you already use, signed in with your own plan. It runs each
 
 ### To an AI you connect to Uuli (MCP)
 
+Choosing a signed-out profile starts the provider’s sign-in process in your browser. The provider handles your credentials. Uuli records the provider and outcome in “What left this Mac” without the sign-in link or profile path. Uuli checks the selected profile again before connecting it. Private mode blocks this action.
+
 If you press Connect, Claude Code, Codex or Grok Build can ask Uuli about you through Uuli's MCP server. Each answer is recorded first and can reach that app's provider. On Mac, Claude Code uses a header helper. Codex and Grok Build start a small program bundled with Uuli. Both methods read the key from your Keychain when needed. Grok Build can write the reveal and replies. Uuli checks the login expiration and asks Grok to renew a stale session. Each request runs in a temporary profile with Grok’s personal hooks and external servers disabled. When prompt reading is enabled, Uuli uses Grok’s interactive prompt log and skips shell commands, tool outputs and replies.
 
 | What your AI can ask for                                                                        | Switch                         | Default               |

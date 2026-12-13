@@ -30,6 +30,7 @@ export const AI_PURPOSES = {
   'voice-list': { label: 'Listing your ElevenLabs voices', tools: false },
   // Not calls to an AI: a package's name to its registry, on the user's yes
   // (docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md).
+  'provider-login': { label: 'Signing in to your AI', tools: false },
   install: { label: 'A tool you approved, installed', tools: false },
   fetch: { label: 'Packages a work session downloaded, with your yes', tools: false },
   // A page's address to its own site, when a chat asked to read it
@@ -51,7 +52,7 @@ export type LedgerPurpose = Exit;
 /** What a call to the user's AI may be for. ElevenLabs' purposes are not calls to an AI app. */
 export type AiPurpose = Exclude<
   keyof typeof AI_PURPOSES,
-  'speech' | 'voice-list' | 'send' | 'install' | 'fetch' | 'page' | 'roast'
+  'speech' | 'voice-list' | 'send' | 'provider-login' | 'install' | 'fetch' | 'page' | 'roast'
 >;
 
 /**
@@ -114,6 +115,7 @@ const REGISTRIES: Record<string, string> = {
 
 /** Where a ledger row went, in words. An unknown destination reads as it was stored. */
 export function toLabel(to: string, profile: string | null): string {
+  if (to.startsWith('login:')) return 'To ' + AI_APPS[to.slice(6)];
   if (to === 'mcp') return 'To an AI you connected';
   if (to === 'elevenlabs') return 'To ElevenLabs';
   if (to === 'messages') return 'To the person, in Messages';

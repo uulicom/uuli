@@ -176,6 +176,10 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
     unitOnly:
       'a send carries one message the user approved to its person, through an app the eval never runs; test/ready.test.ts checks its ledger row'
   },
+  'provider-login': {
+    unitOnly:
+      'Only the provider handles sign-in. test/provider-login.test.ts checks the command and ledger with a stand-in.'
+  },
   install: {
     unitOnly:
       "an install sends a package's name to its registry, which no eval does; test/installs.test.ts checks its ledger row with a stand-in runner"

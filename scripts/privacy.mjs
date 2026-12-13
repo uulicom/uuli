@@ -6,6 +6,7 @@ const destinations = {
   'voice-list': 'ElevenLabs',
   send: 'Message recipient',
   roast: 'X composer',
+  'provider-login': 'AI sign-in provider',
   install: 'Package registry',
   fetch: 'Registry or git host',
   page: 'Page host'
