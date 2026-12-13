@@ -2021,3 +2021,11 @@ describe('a refused request throws so its line shows', () => {
     assert.deepEqual(shown, []);
   });
 });
+
+test('a held question shows a local warning and leaves the chat ready', async () => {
+  const t = thread('c1');
+  chatCore(422);
+  await sendLine(t, 'c1', 'A held question');
+  assert.match(String(shownLines(t, 'c1')[0].failed), /Nothing was sent to your AI/);
+  assert.deepEqual(t.thinking, {});
+});

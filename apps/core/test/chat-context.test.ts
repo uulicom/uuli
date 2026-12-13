@@ -252,14 +252,20 @@ describe('what a chat sends its AI and keeps of a turn', () => {
   test("an earlier turn with a secret is a stand-in, so the answer counts nothing held on its line; the user's rule holds nothing", async () => {
     const { id } = await createChat({});
     await say(id, 'I play futsal on Tuesdays');
-    await say(id, 'The side gate code is 2580');
+    // A preexisting local line, saved before direct input screening.
+    await db.query("insert into chat_messages (id,chat_id,role,text) values ($1,$2,'you',$3)", [
+      crypto.randomUUID(),
+      id,
+      'The side gate code is 2580'
+    ]);
     await neverSay('futsal');
 
     const said = await say(id, 'What else do I do?');
 
-    assert.match(asked[2], /They said: I play futsal on Tuesdays/);
-    assert.match(asked[2], /They said: \[private note P\d-[A-Z2-9]{4}\]/);
-    assert.doesNotMatch(asked[2], /2580/);
+    assert.equal(asked.length, 2);
+    assert.match(asked[1], /They said: I play futsal on Tuesdays/);
+    assert.match(asked[1], /They said: \[private note P\d-[A-Z2-9]{4}\]/);
+    assert.doesNotMatch(asked[1], /2580/);
     assert.deepEqual(said?.reply.held, []);
     assert.equal(said?.reply.failed, false);
   });

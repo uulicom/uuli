@@ -1,3 +1,5 @@
+import { sensitiveInput } from './direct-input.ts';
+import { INPUT_WARNING } from '../input-warning.ts';
 // The floating panel over other apps: drafts, explanations and answers about what the user
 // selected, and "Put it in". On the Mac `insertInto` pastes; on Windows the shell does
 // (routes/panel/paste.ts). It never presses Return: the user sends it themselves.
@@ -302,6 +304,8 @@ export async function overlayAsk(
   /** The pill's looks at the screen (`pill.ts`): a draft or an explanation may be of a picture. */
   looks: Look[] = []
 ): Promise<{ text: string; note?: string; left?: OutLeft[] } | { error: string }> {
+  if (sensitiveInput(instruction, ctx.selection, mode === 'draft' ? ctx.field : undefined))
+    return { error: INPUT_WARNING };
   g.uuliPanelApp = ctx.bundle ?? null;
   const choice = await (await memory()).getSetting<AccessChoice>('access');
   if (!choice?.agent) return { error: NO_AI };

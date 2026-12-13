@@ -1,3 +1,4 @@
+import { INPUT_WARNING } from '../input-warning.ts';
 // A chat's lines and the requests that change them, plain TypeScript so a test can drive them;
 // `store.svelte.ts` holds the page's state. Uuli answers one turn at a time per chat; the server
 // keeps the turns and the page reads its lines back after each send.
@@ -249,12 +250,22 @@ export async function sendLine(state: Thread, id: string, text: string, now = fa
   if (!sending.has(id)) sending.set(id, new Set());
   sending.get(id)!.add(line.id);
   state.thinking[id] = true;
+  let sensitive = false;
   const said = await runSend(
-    () => send<{ reply?: Line }>(chatPath(id), 'POST', { text, now }),
+    async () => {
+      try {
+        return await send<{ reply?: Line }>(chatPath(id), 'POST', { text, now });
+      } catch (e) {
+        sensitive = e instanceof Refused && e.status === 422;
+        throw e;
+      }
+    },
     (failed) => {
       // By key: a look meanwhile may have put the server's copy in its place.
       state.lines[id] = (state.lines[id] ?? []).map((l) =>
-        keyOf(l) === line.id ? { ...l, queued: false, failed } : l
+        keyOf(l) === line.id
+          ? { ...l, queued: false, failed: sensitive ? INPUT_WARNING : failed }
+          : l
       );
     }
   );

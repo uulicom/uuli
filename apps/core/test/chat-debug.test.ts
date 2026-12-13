@@ -721,7 +721,7 @@ describe('the chat debug trace, beside what the gate held', () => {
     assert.ok(said);
     const trace = (await (await getTrace(id, said.reply.id)).json()) as TurnTrace;
     // The search leaves a held line out whole and says one line was held: no stand-in to trace.
-    assert.match(found, /held back one line/);
+    assert.match(found, /1 line was left out: .*password or a one-time code/);
     assert.doesNotMatch(found, /2580/);
     assert.deepEqual(trace.held, [], JSON.stringify(trace.held));
     assert.doesNotMatch(answerCall(trace)?.prompt ?? '', /2580/);
