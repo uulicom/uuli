@@ -117,7 +117,7 @@ const REGISTRIES: Record<string, string> = {
 export function toLabel(to: string, profile: string | null): string {
   if (to.startsWith('installer:')) return 'To the ' + AI_APPS[to.slice(10)] + ' installer';
   if (to.startsWith('login:')) return 'To ' + AI_APPS[to.slice(6)];
-  if (to === 'mcp') return 'To an AI you connected';
+  if (to === 'mcp') return profile ? 'To ' + profile : 'To an AI you connected';
   if (to === 'elevenlabs') return 'To ElevenLabs';
   if (to === 'messages') return 'To the person, in Messages';
   if (to.startsWith('web:')) return `To ${to.slice(4)}, the page's own site`;

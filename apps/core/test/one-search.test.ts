@@ -1,3 +1,4 @@
+import { mcpToken } from './mcp-fixture.ts';
 // One search for a chat's search_memory and ⌘K (docs/decisions/2026-12-08_one-search-finds-what-uuli-has.md):
 // words, word starts and meaning together, over passages, Memory's nodes and the list. A question
 // asked in other words than the page used still finds it, first, before the rest of what recall
@@ -174,7 +175,7 @@ test('a connected client discovers context tools and opens the same prefix hits 
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { StreamableHTTPClientTransport } =
     await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
-  const { handleMcp, mcpToken } = await import('../src/lib/server/mcp.ts');
+  const { handleMcp } = await import('../src/lib/server/mcp.ts');
   const mem = await memory();
   await mem.upsertNodes([
     {

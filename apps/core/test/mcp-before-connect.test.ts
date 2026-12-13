@@ -1,3 +1,4 @@
+import { mcpToken } from './mcp-fixture.ts';
 // The MCP endpoint answers nothing until the user presses Connect: a request from a program the
 // user never set up makes no token and gets a 401 (PRIVACY.md, "To an AI you connect to Uuli").
 import assert from 'node:assert/strict';
@@ -7,9 +8,8 @@ import { useThrowawayHome } from './home.ts';
 useThrowawayHome('mcp-before-connect');
 
 const { readSecret } = await import('../src/lib/server/secrets.ts');
-const { handleMcp, mcpToken, TOKEN_SERVICE, TOKEN_ACCOUNT } =
-  await import('../src/lib/server/mcp.ts');
-const TOKEN = { service: TOKEN_SERVICE, account: TOKEN_ACCOUNT };
+const { handleMcp } = await import('../src/lib/server/mcp.ts');
+const TOKEN = { service: 'ai.uuli.mcp', account: 'uuli' };
 
 const INITIALIZE = {
   jsonrpc: '2.0',

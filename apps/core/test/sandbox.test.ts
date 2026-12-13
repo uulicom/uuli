@@ -295,7 +295,7 @@ async function child(out: string): Promise<void> {
   const { readHome } = await import('../src/lib/server/homes.ts');
   const { ownerNames } = await import('../src/lib/server/owner.ts');
   const { readSecret, saveSecret } = await import('../src/lib/server/secrets.ts');
-  const { TOKEN_ACCOUNT, TOKEN_SERVICE } = await import('../src/lib/server/mcp.ts');
+
   const { agentEnv, ForeignProfileError } = await import('../src/lib/server/agent-env.ts');
   const { agentIcon, faviconFiles } = await import('../src/lib/server/agent-icon.ts');
   const { toolServers } = await import('../src/lib/server/agent-tools.ts');
@@ -356,7 +356,7 @@ async function child(out: string): Promise<void> {
     return {
       claude: await refusal(callAi({ ...ask, agent: claude })),
       codex: await refusal(callAi({ ...ask, agent: { cli: 'codex' } })),
-      token: await readSecret({ service: TOKEN_SERVICE, account: TOKEN_ACCOUNT }),
+      token: await readSecret({ service: 'ai.uuli.mcp', account: 'uuli' }),
       key: (await saveSecret(key, 'k-test')) === true ? await readSecret(key) : 'not saved'
     };
   });

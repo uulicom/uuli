@@ -1,6 +1,6 @@
 import { error, json } from '@sveltejs/kit';
 import { dayOf } from '@uuli/contract';
-import { handleMcp, mcpToken } from '#lib/server/mcp.ts';
+import { handleMcp } from '#lib/server/mcp.ts';
 
 /**
  * Development only: a full MCP round trip through the real handler, with the
@@ -8,7 +8,12 @@ import { handleMcp, mcpToken } from '#lib/server/mcp.ts';
  */
 export async function GET({ url }) {
   if (!import.meta.env.DEV) error(404);
-  const token = await mcpToken();
+  const { grants, TOKEN_SERVICE } = await import('#lib/server/mcp-grants.ts');
+  const grant = (await grants()).find((g) => g.level !== 'pending');
+  if (!grant) error(403, 'Connect a profile first.');
+  const { readSecret } = await import('#lib/server/secrets.ts');
+  const token = await readSecret({ service: TOKEN_SERVICE, account: 'uuli-' + grant.id });
+  if (typeof token !== 'string') error(403, 'No connection.');
   const call = async (
     method: string,
     params: unknown,
