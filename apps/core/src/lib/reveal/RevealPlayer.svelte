@@ -512,6 +512,7 @@
     <div class="layer" style={place('gate')} out:fade={{ duration: 350 }}>
       <RevealGate
         name={reveal.name}
+        fellBack={reveal.fellBack}
         {about}
         hasVoice={!!voice}
         onchoose={choose}
