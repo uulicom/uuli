@@ -78,6 +78,17 @@ export function watchCliRuns(watch: ((run: WatchedRun) => void) | null): void {
 export async function runCli(run: CliRun): Promise<CliOut> {
   // Stopped before it started: nothing runs.
   if (run.signal?.aborted) return { code: null, stdout: '', stderr: 'stopped', timedOut: false };
+  // Grok installs its own Mac sandbox. A second sandbox makes macOS reject the first.
+  if (run.cli === 'grok' && run.args[0] === '--prompt-file') {
+    const sandbox = run.args.indexOf('--sandbox');
+    if (
+      sandbox < 0 ||
+      run.args[sandbox + 1] !== 'uuli' ||
+      run.env?.HOME !== run.cwd ||
+      run.env?.GROK_HOME !== join(run.cwd, '.grok')
+    )
+      throw new Error('Grok requires an isolated prompt.');
+  }
   watcher?.(run);
   if (standIn) return standIn(run);
   if (isSandboxed()) throw new NoAiInSandbox();
@@ -92,7 +103,7 @@ export const STOP_GRACE_MS = 5_000;
 // Each prompt gets its own HOME, caches and temp files. Never copy a credential.
 // Path-bound keyrings keep their original profile identity under the same file restrictions.
 export function turnHome(
-  cli: AgentCli,
+  cli: Exclude<AgentCli, 'grok'>,
   home: string,
   profile: string,
   folder: string,
@@ -102,7 +113,6 @@ export function turnHome(
   env.TMPDIR = folder;
   env.HOME = folder;
   env.XDG_CACHE_HOME = join(folder, '.cache');
-  if (cli === 'grok') return; // grokTurn already prepared its strict profile.
   if (cli === 'claude') {
     if (setup) env.HOME = home;
     if (setup || env.CLAUDE_CONFIG_DIR) return;
@@ -166,7 +176,7 @@ export function turnHome(
 
 // Restrict the whole process tree, including Claude calls with approved external tools.
 export function providerBox(
-  cli: AgentCli,
+  cli: Exclude<AgentCli, 'grok'>,
   home: string,
   profile: string,
   folder: string,
@@ -201,7 +211,7 @@ export function providerBox(
       allow(join(home, '.claude.json'));
       allow(join(profile, 'settings.json'));
     }
-  } else allow(join(profile, 'auth.json'));
+  }
   if (setup) for (const dir of ['plugins', 'hooks', 'skills']) allow(join(profile, dir), 'subpath');
   for (const image of images) allow(image);
   rules.push('(deny file-read* file-write* (regex #"/uuli-ai-[^/]+(/|$)"))');
@@ -213,8 +223,11 @@ function spawnCli(run: CliRun, env: NodeJS.ProcessEnv): Promise<CliOut> {
   return new Promise((resolve, reject) => {
     let file: string = run.cli;
     let args = run.args;
-    const prompt = { claude: '-p', codex: 'exec', grok: '--prompt-file' }[run.cli];
-    if (process.platform === 'darwin' && args[0] === prompt) {
+    if (
+      process.platform === 'darwin' &&
+      run.cli !== 'grok' &&
+      args[0] === (run.cli === 'claude' ? '-p' : 'exec')
+    ) {
       const home = realpathSync(homedir());
       const profile = realpathSync(run.agent.profileDir ?? join(home, '.' + run.cli));
       if (!ownProfileDir(profile, home) || profile === home)
