@@ -83,7 +83,7 @@
   });
 </script>
 
-<div class="mx-auto flex w-full max-w-[36rem] flex-col items-center gap-5 pb-10 text-center">
+<div class="mx-auto flex w-full max-w-[36rem] flex-col items-center gap-5 text-center">
   <h1 class="text-level-2 font-bold tracking-tight">Let Uuli see your files</h1>
   <p class="text-content-secondary text-body">
     Your Documents, Desktop and Downloads show Uuli what you work on. {w.system} asks before any app reads
