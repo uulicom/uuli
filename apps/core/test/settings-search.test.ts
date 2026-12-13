@@ -76,5 +76,10 @@ test('a reveal preserves settings-only choices without restoring a removed agent
   };
   const choice = { sources: {}, folders: [] };
   const saved = accessAfterRun(choice, { ...choice, ...prefs, agent: { cli: 'codex' } });
-  assert.deepEqual(JSON.parse(JSON.stringify(saved)), { ...choice, ...prefs });
+  assert.deepEqual(JSON.parse(JSON.stringify(saved)), { ...choice, ...prefs, photos: false });
+  assert.equal(accessAfterRun(choice, { ...choice, photos: true }).photos, true);
+  assert.equal(
+    accessAfterRun({ ...choice, photos: false }, { ...choice, photos: true }).photos,
+    false
+  );
 });
