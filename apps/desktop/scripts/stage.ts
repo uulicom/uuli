@@ -465,7 +465,7 @@ function size(dir: string): string {
 }
 
 /** Start the staged core on a spare port and home, and wait for it to answer. */
-async function smoke(): Promise<void> {
+async function smoke(withPostgres: boolean): Promise<void> {
   const port = 4690;
   // Another server on the port would answer for the stage (seen 10 Dec 2026).
   const taken = await fetch(`http://127.0.0.1:${port}/`, {
@@ -578,5 +578,5 @@ if (import.meta.main) {
   console.log(
     `Staged the server in ${STAGE}: ${size(STAGE)}, ${copied.size} packages, ${ws.size} workspace packages.`
   );
-  if (process.argv.includes('--smoke')) await smoke();
+  if (process.argv.includes('--smoke')) await smoke(withPostgres);
 }
