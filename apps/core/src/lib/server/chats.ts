@@ -236,6 +236,10 @@ function tell(l: Live, view: ProgressView | null): void {
   }
 }
 
+// Order inserts per chat. Release the next insert as soon as the line is queued,
+// so Send now never has to wait for the AI to finish.
+const inserts = new Map<string, Promise<void>>();
+
 /**
  * Adds the user's line and resolves with the answer that covers it. With Uuli already answering,
  * the line waits for the next turn, or with `now` joins the turn being answered. Two chats can
@@ -246,33 +250,41 @@ export async function say(
   text: string,
   opts: { now?: boolean } = {}
 ): Promise<Said | null> {
-  const db = (await memory()).db;
-  const found = await getChat(id);
-  if (!found) return null;
-  const { chat, messages } = found;
-  const line = randomUUID();
-  await db.query(`insert into chat_messages (id, chat_id, role, text) values ($1, $2, 'you', $3)`, [
-    line,
-    id,
-    text
-  ]);
-  // A chat named "New chat" takes its first line as its name.
-  if (!messages.length && (chat.title === 'New chat' || !chat.title))
-    await db.query(`update chats set title = $2 where id = $1`, [id, titleOf(text)]);
-  // Uuli's reaction, picked on the Mac; the page picks it up on its next look.
-  void reactToLine(id, line, text);
-  return new Promise((done) => {
-    const w: Waiting = { line, text, done };
-    const l = live.get(id);
-    if (!l) {
-      live.set(id, { asking: [w], queued: [], stop: null, progress: null, watching: new Set() });
-      void answerTurns(id, chat.context);
-    } else if (opts.now && l.stop) {
-      l.asking.push(...l.queued, w);
-      l.queued = [];
-      l.stop.abort();
-    } else l.queued.push(w);
-  });
+  const previous = inserts.get(id);
+  const turn = Promise.withResolvers<void>();
+  inserts.set(id, turn.promise);
+  try {
+    await previous;
+    const db = (await memory()).db;
+    const found = await getChat(id);
+    if (!found) return null;
+    const { chat, messages } = found;
+    const line = randomUUID();
+    await db.query(
+      `insert into chat_messages (id, chat_id, role, text) values ($1, $2, 'you', $3)`,
+      [line, id, text]
+    );
+    // A chat named "New chat" takes its first line as its name.
+    if (!messages.length && (chat.title === 'New chat' || !chat.title))
+      await db.query(`update chats set title = $2 where id = $1`, [id, titleOf(text)]);
+    // Uuli's reaction, picked on the Mac; the page picks it up on its next look.
+    void reactToLine(id, line, text);
+    return new Promise<Said | null>((done) => {
+      const w: Waiting = { line, text, done };
+      const l = live.get(id);
+      if (!l) {
+        live.set(id, { asking: [w], queued: [], stop: null, progress: null, watching: new Set() });
+        void answerTurns(id, chat.context);
+      } else if (opts.now && l.stop) {
+        l.asking.push(...l.queued, w);
+        l.queued = [];
+        l.stop.abort();
+      } else l.queued.push(w);
+    });
+  } finally {
+    turn.resolve();
+    if (inserts.get(id) === turn.promise) inserts.delete(id);
+  }
 }
 
 /**
