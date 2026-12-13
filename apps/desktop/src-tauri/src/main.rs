@@ -19,6 +19,8 @@ mod update;
 mod vault;
 #[cfg(target_os = "macos")]
 mod window_controls;
+#[cfg(target_os = "macos")]
+mod window_frame;
 
 use std::env::consts::EXE_SUFFIX;
 use std::path::PathBuf;
@@ -103,6 +105,10 @@ fn main() {
             // Closing Uuli hides it. The core keeps running, so its MCP
             // server still answers the owner's AI.
             if let WindowEvent::CloseRequested { api, .. } = event {
+                #[cfg(target_os = "macos")]
+                if window.label() == MAIN {
+                    window_frame::save(window.app_handle());
+                }
                 if window.label() == MAIN && !desktop_dev(window.app_handle()) {
                     api.prevent_close();
                     let _ = window.hide();
@@ -149,6 +155,8 @@ fn main() {
         } => show(app),
         // Windows go first, so the wait for Node never shows a spinning wheel.
         RunEvent::Exit => {
+            #[cfg(target_os = "macos")]
+            window_frame::save(app);
             for window in app.webview_windows().values() {
                 let _ = window.hide();
             }
@@ -363,9 +371,13 @@ fn show_loading(app: &AppHandle) {
         .background_color(BACKGROUND);
     #[cfg(target_os = "macos")]
     let builder = builder
+        .visible(false)
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true);
-    let _ = builder.build();
+    if let Ok(_loading) = builder.build() {
+        #[cfg(target_os = "macos")]
+        window_frame::show(&_loading, true);
+    }
 }
 
 /// Opens the core in the main window, or reloads it after a restart, each
@@ -386,12 +398,10 @@ fn open_main(app: &AppHandle, url: &Url) {
     let builder = keep_on_core(builder, url);
     #[cfg(target_os = "macos")]
     let builder = builder
+        .visible(false)
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true);
     let built = builder.build();
-    if let Some(loading) = app.get_webview_window(LOADING) {
-        let _ = loading.close();
-    }
     match built {
         Ok(window) => {
             #[cfg(target_os = "macos")]
@@ -399,6 +409,11 @@ fn open_main(app: &AppHandle, url: &Url) {
                 let _ = window.set_badge_label(Some("DEV".into()));
             }
             install_window_controls(&window);
+            #[cfg(target_os = "macos")]
+            window_frame::show(&window, false);
+            if let Some(loading) = app.get_webview_window(LOADING) {
+                let _ = loading.close();
+            }
             say(&format!("opened the window on {url}"));
         }
         Err(e) => fail(app, &format!("Uuli could not open its window: {e}")),
