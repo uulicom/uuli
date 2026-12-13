@@ -372,7 +372,9 @@
     {:else if pickingAI || (at >= 0 && mode !== 'private')}
       {#if pickingAI}
         <div class="flex items-center gap-3">
-          <Button variant="quiet" onclick={() => (mode = undefined)}>Back to privacy choices</Button>
+          <Button variant="quiet" onclick={() => (mode = undefined)}>
+            Back to privacy choices
+          </Button>
           <span class="text-content-secondary text-small" role="status">
             {PRIVACY_MODES.find((item) => item.id === mode)?.title}
           </span>
