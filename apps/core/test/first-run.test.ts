@@ -4,8 +4,17 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { AccessChoice, RunEvent } from '@uuli/contract';
 import type { FeatureId } from '@uuli/platform';
-import { quickChoice, readsAsked, readsLine } from '../src/lib/flow/read-my-mac.ts';
+import { PRIVACY_MODES, quickChoice, readsAsked, readsLine } from '../src/lib/flow/read-my-mac.ts';
 import { noteAfterRun } from '../src/lib/server/note-after-run.ts';
+
+test('setup previews each mode and its sharing scope in experience order', () => {
+  assert.deepEqual(
+    PRIVACY_MODES.map((m) => m.id),
+    ['connected', 'balanced', 'private']
+  );
+  assert.equal(new Set(PRIVACY_MODES.map((m) => m.example)).size, 3);
+  for (const mode of PRIVACY_MODES) assert.ok(mode.shared && mode.benefit);
+});
 
 const source = (kind: string) => ({ kind, label: kind, reads: '', needsPrompt: false });
 const DATA = {
