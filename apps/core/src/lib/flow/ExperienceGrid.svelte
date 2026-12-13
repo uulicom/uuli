@@ -352,19 +352,16 @@
       color-mix(in srgb, var(--color-band-3) 8%, transparent)
     );
   }
-  thead th:is(.featured, .chosen) {
+  thead th.featured {
     position: relative;
   }
-  thead th:is(.featured, .chosen)::before {
+  thead th.featured::before {
     content: '';
     position: absolute;
     inset-inline: 0;
     inset-block-start: 0;
     block-size: 3px;
-    background: var(--color-accent);
     pointer-events: none;
-  }
-  thead th.featured::before {
     background: linear-gradient(
       90deg,
       var(--color-band-1),
@@ -380,9 +377,6 @@
   }
   .chosen {
     background-color: var(--color-accent-surface);
-    box-shadow:
-      inset 1px 0 var(--color-accent-line),
-      inset -1px 0 var(--color-accent-line);
   }
   thead th.chosen {
     background-color: color-mix(in srgb, var(--color-accent) 16%, var(--color-surface-card));
