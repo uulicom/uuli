@@ -105,6 +105,7 @@ const chatList = async (now: Date) =>
   (await keepersContext(await openGate('chat'), true, now)).rows.map(withTheirWords).join('\n');
 
 test('an item’s title is fenced as whoever wrote it, never as the person it is with', async () => {
+  await mem.setSetting('access', { aiReadsText: true, sources: {}, folders: [] });
   const { slottedParts } = await import('#lib/server/recall/prompt.ts');
   const { titleWords } = await import('#lib/server/watch/context.ts');
   const base = { who: 'Gus Pine', title: 'Yes, the boat trip is Thursday at 9' };
