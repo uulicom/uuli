@@ -9,6 +9,7 @@
 // (`lib/server/sign-in.ts`); the server serves nothing until it knows it.
 import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
 import { updateGate } from '#lib/server/updates.ts';
+import { maintainMemory, expireText } from '#lib/server/expire.ts';
 import { memory } from '@uuli/memory';
 import { startAbilities } from '#lib/server/abilities/run.ts';
 import { primeOwnSetup } from '#lib/server/agent-tools.ts';
@@ -35,6 +36,9 @@ if (process.env.UULI_APP === '1') {
 
 // The window's key, before any request is served: in the app the shell's first line on stdin.
 await startSignIn();
+// A development reload is still the same process. Honor a pending reset only on restart.
+const g = globalThis as unknown as { uuliPruneClock?: ReturnType<typeof setInterval> };
+if (!g.uuliPruneClock) await maintainMemory();
 
 // No request outlives the server, so a ledger row still open as it starts will never get an
 // answer, and it now reads "No answer". The server waits for this before it starts its clocks or
@@ -83,11 +87,13 @@ if (process.env.UULI_NO_WATCH !== '1') {
 
 // What a chat's changes keep for Undo goes after 30 days: at start and once a day. The file as it
 // was before a delete goes to the Trash instead (docs/decisions/2026-12-07_uuli-writes-on-the-mac.md).
-const g = globalThis as unknown as { uuliPruneClock?: ReturnType<typeof setInterval> };
 if (!g.uuliPruneClock) {
   const pruneChanges = () => void prune((paths) => trashFiles(paths));
   pruneChanges();
-  g.uuliPruneClock = setInterval(pruneChanges, 86_400_000);
+  g.uuliPruneClock = setInterval(() => {
+    pruneChanges();
+    void expireText().catch(() => console.error('uuli: could not expire old source text'));
+  }, 86_400_000);
   g.uuliPruneClock.unref();
 }
 

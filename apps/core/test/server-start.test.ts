@@ -60,6 +60,17 @@ test('a reply held for Undo when Uuli stopped is ready again once the server sta
   ]);
 });
 
+test('a hot reload does not consume a reset scheduled for the next start', async () => {
+  const mem = await memory();
+  await mem.setSetting('clear-memory-on-start', true);
+  try {
+    await import(new URL('../src/hooks.server.ts?reload', import.meta.url).href);
+    assert.equal(await mem.getSetting('clear-memory-on-start'), true);
+  } finally {
+    await mem.setSetting('clear-memory-on-start', false);
+  }
+});
+
 test('the server still starts when the ledger cannot be written, and says why in the log', async () => {
   const errors = mock.method(console, 'error', () => {});
   await (await memory()).close();

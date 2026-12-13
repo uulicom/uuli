@@ -1176,7 +1176,7 @@ export class Memory {
    * never runs again; the sources' and processors' cursors and `forgotten-at` go
    * with the rest. Returns how many nodes were removed.
    */
-  async resetGathered(): Promise<number> {
+  async resetGathered(options: { personal?: boolean } = {}): Promise<number> {
     const r = await this.db.query<{ n: number }>(`select count(*)::int as n from nodes`);
     await this.db.transaction(async (tx) => {
       await tx.query(`delete from edges`);
@@ -1202,6 +1202,18 @@ export class Memory {
       // go too.
       await tx.query(`delete from answers`);
       await tx.query(`delete from cares where by = 'questions'`);
+      // A confirmed personal reset also removes chats and choices, stopping collection.
+      // Keep exclusions, the disclosure ledger, migration markers and text age limits.
+      if (options.personal) {
+        await tx.query('delete from chats');
+        await tx.query('delete from chat_folders');
+        await tx.query('delete from lessons');
+        await tx.query('delete from cares');
+        await tx.query(
+          `delete from settings where key not in ('once','text-retention','item-privacy')`
+        );
+        return;
+      }
       // Kept: choices the user made and what they told Uuli (access, the MCP token, who their
       // people are, the watcher's switches, the voice, the writing switch and their corrections,
       // whether Uuli learns from chats, the embedding model), not what Uuli gathered. A token not yet
@@ -1209,7 +1221,7 @@ export class Memory {
       // matches nothing. The model stays: stored vectors are its, and a server started without it
       // reads questions with the other model.
       await tx.query(
-        `delete from settings where key not in ('access', 'mcp-token', 'people', 'watch', 'voice', 'writing-choice', 'learn-chats', 'once', 'embedder')`
+        `delete from settings where key not in ('access', 'mcp-token', 'people', 'watch', 'voice', 'writing-choice', 'learn-chats', 'once', 'embedder', 'text-retention')`
       );
     });
     return r.rows[0].n;

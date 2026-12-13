@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Retention from './Retention.svelte';
   import Button from '#lib/ui/Button.svelte';
 
   /**
@@ -117,6 +118,8 @@
     restorePassword = '';
   }
 </script>
+
+<Retention />
 
 <div class="card flex flex-col gap-2 px-4 py-3">
   <div class="text-body font-medium">Bring your Open Brain</div>
