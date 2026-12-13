@@ -124,6 +124,12 @@
     else if (screen === 'connect') screen = pickedOn;
   }
 
+  function choosePrivacy(next: PrivacyMode) {
+    greeting?.pause();
+    mode = next;
+    if (next === 'private') begin(NO_AI);
+  }
+
   function begin(key: string) {
     if (key === NO_AI) mode = 'private';
     agentKey = key;
@@ -350,10 +356,7 @@
           <button
             type="button"
             class="card pressable hover:bg-surface-card-hover flex items-center gap-4 px-5 py-4 text-start"
-            onclick={() => {
-              mode = item.id;
-              if (mode === 'private') begin(NO_AI);
-            }}
+            onclickcapture={() => choosePrivacy(item.id)}
           >
             <span class="flex-1">
               <strong class="text-body block">{item.title}</strong>
@@ -367,9 +370,14 @@
         </p>
       </section>
     {:else if pickingAI || (at >= 0 && mode !== 'private')}
-      {#if pickingAI}<Button variant="quiet" onclick={() => (mode = undefined)}>
-          Back to privacy choices
-        </Button>{/if}
+      {#if pickingAI}
+        <div class="flex items-center gap-3">
+          <Button variant="quiet" onclick={() => (mode = undefined)}>Back to privacy choices</Button>
+          <span class="text-content-secondary text-small" role="status">
+            {PRIVACY_MODES.find((item) => item.id === mode)?.title}
+          </span>
+        </div>
+      {/if}
       <ConnectWelcome
         picking={pickingAI}
         working={screen === 'run' && !held}
