@@ -102,7 +102,15 @@ const viaAi =
 const viaValue =
   (
     exit: Exit,
-    to: 'mcp' | 'elevenlabs' | 'messages' | 'npm' | 'homebrew' | 'pypi' | `web:${string}`
+    to:
+      | 'login:claude'
+      | 'mcp'
+      | 'elevenlabs'
+      | 'messages'
+      | 'npm'
+      | 'homebrew'
+      | 'pypi'
+      | `web:${string}`
   ): Builder =>
   async (lines) => {
     const gate = await openGate(exit);
@@ -162,6 +170,7 @@ export const BUILDERS = {
   roast: viaValue('roast', 'web:x.com'),
   'voice-list': viaValue('voice-list', 'elevenlabs'),
   // A package's name to its registry (docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md).
+  'provider-login': viaValue('provider-login', 'login:claude'),
   install: viaValue('install', 'homebrew'),
   fetch: viaValue('fetch', 'npm'),
   page: viaValue('page', 'web:trains.example'),

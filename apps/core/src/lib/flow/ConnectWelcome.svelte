@@ -10,6 +10,10 @@
   import { profileOrbit, wireColor } from './profile-orbit.ts';
   import { loginKey, NO_AI, offeredAgents } from './agent-pick.ts';
 
+  import SignInProgress from '#lib/flow/SignInProgress.svelte';
+  import { ProviderConnection } from '#lib/flow/provider-connection.svelte.ts';
+  const connection = new ProviderConnection();
+
   let {
     comparing = false,
     picking = true,
@@ -135,6 +139,10 @@
     return () => observer.disconnect();
   });
 
+  $effect(() => {
+    if (picking) return connection.cancel;
+  });
+
   async function connect(agent: WelcomeAgent, dir: string) {
     if (busy || phase) return;
     const key = loginKey(agent.cli, dir);
@@ -146,9 +154,10 @@
     busy = key;
     try {
       const [result] = await Promise.all([
-        addConnection({ cli: agent.cli, profileDir: dir }),
+        connection.connect(agent.cli, dir, addConnection),
         pause(ms(520))
       ]);
+      if (!picking) return;
       if (!result.ok) {
         message = result.message || `Could not connect to ${agent.label}. Try again.`;
         return;
@@ -179,11 +188,11 @@
       <h1 id="connect-title">Connect your AI</h1>
       <p class="text-reading text-content-secondary mx-auto mt-3 max-w-[31rem]">
         {#if import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV}
-          Choose a signed-in AI for Uuli Dev. Your usual Claude, Codex and Grok sessions stay
-          connected to the installed app.
+          Choose an AI for Uuli Dev. Sign in through your browser if needed. Your usual Uuli
+          connections stay the same.
         {:else}
           Connect an AI to give it access to Uuli’s context. Choose Claude Code, Codex or Grok Build
-          as Uuli’s primary AI.
+          as Uuli’s primary AI. Sign in through your browser if needed.
         {/if}
       </p>
     </header>
@@ -313,14 +322,14 @@
             disabled={!!busy || !!phase || loading}
             aria-busy={busy === key}
             title={dir}
-            aria-label="{setup
-              ? 'Check sign-in'
+            aria-label="{setup && !linked
+              ? 'Sign in'
               : linked
                 ? selected
                   ? 'Uuli’s primary AI'
                   : 'Set as Uuli’s primary AI'
                 : 'Connect'}: {agent.label}, {dir}"
-            onclick={() => (setup ? discover() : connect(agent, dir))}
+            onclick={() => connect(agent, dir)}
           >
             {#if selected}
               <span class="primary-tag">
@@ -337,11 +346,12 @@
               <span class="name">{agent.label}</span>
             </span>
             <span class="folder">
-              {setup ? 'Terminal · ' + setup : dir}
+              {dir}
             </span>
             <span class="card-state">
               <Icon name={linked ? 'check' : 'plus'} size={13} stroke={2.25} />
-              {#if setup}Retry after sign-in{:else if linked && !selected}
+              {#if busy === key && connection.waiting}Signing in…{:else if setup && !linked && busy !== key}Sign
+                in{:else if linked && !selected}
                 <span class="connected-label">Connected</span><span class="primary-action">
                   Make primary
                 </span>
@@ -370,6 +380,7 @@
           {message}
         {/if}
       </div>
+      <SignInProgress {connection} />
       {#if notice}<p class="text-small text-content-secondary">{notice}</p>{/if}
       {#if chosen}
         {#if !visible.some((p) => p.key === chosen.key)}

@@ -4,9 +4,11 @@
   import { findSettings, sectionFor } from '#lib/settings/catalog.ts';
   import Overview from '#lib/settings/Overview.svelte';
   import { AGENT_CONTEXT } from '#lib/agent-context.ts';
+  import SignInProgress from '#lib/flow/SignInProgress.svelte';
+  import { ProviderConnection } from '#lib/flow/provider-connection.svelte.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import type { AgentChoice, DetectedAgent, Guardrail, ReaderGroup } from '@uuli/contract';
-  import { tick } from 'svelte';
+  import { tick, onDestroy } from 'svelte';
   import { flip } from 'svelte/animate';
   import { api, READ_FAILED, saveRule, type WelcomeAgent } from '#lib/api.ts';
   import Updates from '#lib/settings/Updates.svelte';
@@ -49,6 +51,8 @@
   import WritingStudy from '#lib/settings/WritingStudy.svelte';
 
   /** The computer's own words: "this Mac", "this PC". */
+  const connection = new ProviderConnection();
+  onDestroy(connection.cancel);
   const w = $derived(platform.words);
 
   const CATEGORY_WORDS: Record<string, string> = {
@@ -299,12 +303,12 @@
   async function connect(cli: WelcomeAgent['cli'], dir: string) {
     const key = `${cli}|${dir}`;
     status[key] = { ...status[key], busy: true, message: '' };
-    const done = await runSave(() => api.connect({ cli, profileDir: dir }), toast);
+    const done = await runSave(() => connection.connect(cli, dir), toast);
     status[key] = done
       ? { connected: done.value.ok, busy: false, message: done.value.message }
       : { ...status[key], busy: false };
     // Read again, so the note goes only once the settings file no longer holds the key.
-    check(cli, dir);
+    if (done?.value.ok) check(cli, dir);
   }
   const devProfile = import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV;
 </script>
@@ -524,7 +528,7 @@
                           {p.label}{p.account ? ` · ${p.account}` : ''}
                         </div>
                       </div>
-                      {#if p.setup}
+                      {#if p.setup && platform.os !== 'darwin'}
                         <span class="text-small">Run <code>{p.setup}</code> in Terminal.</span>
                         <Button size="sm" variant="secondary" onclick={loadClients}>Retry</Button>
                       {:else}
@@ -539,11 +543,13 @@
                           size="sm"
                           variant={s.connected ? 'quiet' : 'secondary'}
                           busy={s.busy}
+                          disabled={Object.values(status).some((s) => s.busy)}
                           onclick={() => connect(a.cli, p.dir)}
                         >
-                          {s.connected ? 'Reconnect' : 'Connect'}
+                          {s.connected ? 'Reconnect' : p.setup ? 'Sign in' : 'Connect'}
                         </Button>
                       {/if}
+                      {#if s.busy}<SignInProgress {connection} />{/if}
                       {#if s.message}
                         <p class="text-content-secondary text-small w-full">{s.message}</p>
                       {/if}
