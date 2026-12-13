@@ -4,7 +4,15 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { AccessChoice, RunEvent } from '@uuli/contract';
 import type { FeatureId } from '@uuli/platform';
-import { PRIVACY_MODES, quickChoice, readsAsked, readsLine } from '../src/lib/flow/read-my-mac.ts';
+import {
+  withRead,
+  withContent,
+  withSource,
+  PRIVACY_MODES,
+  quickChoice,
+  readsAsked,
+  readsLine
+} from '../src/lib/flow/read-my-mac.ts';
 import { noteAfterRun } from '../src/lib/server/note-after-run.ts';
 
 test('setup previews each mode and its sharing scope in experience order', () => {
@@ -128,6 +136,79 @@ describe('quickChoice', () => {
     assert.equal(c.deep?.aiTurns, true);
     assert.equal(c.deep?.messages, true);
     assert.equal(c.deep?.calendar, true);
+  });
+});
+
+describe('choosing scan contents', () => {
+  const initial = quickChoice({
+    data: DATA,
+    can: MAC,
+    answer: { yes: false },
+    fullDisk: true,
+    mode: 'connected',
+    agentKey: 'claude|/home/ada/.claude'
+  });
+
+  test('one action adds only document text, browser history and first prompts', () => {
+    const more = withContent(initial, true);
+    assert.deepEqual(more, {
+      ...initial,
+      deep: { ...initial.deep, documents: true, searches: true, aiPrompts: true }
+    });
+    assert.deepEqual(withContent(more, false), initial);
+    assert.equal(more.deep?.messages, false);
+    assert.equal(more.deep?.calendar, false);
+    assert.equal(more.deep?.mail, false);
+    assert.equal(more.deep?.aiTurns, false);
+    assert.equal(more.deep?.mailAttachments, false);
+    assert.equal(more.agent?.profileDir, '/home/ada/.claude');
+    assert.equal(more.liveWrites, false);
+  });
+
+  test('individual choices survive the shortcut and never restore attachment permission', () => {
+    const yes = withRead(initial, 'messages', true);
+    const mail = withRead(yes, 'mail', true);
+    const more = withContent(mail, true);
+    assert.equal(more.sources.mail, true);
+    assert.equal(more.sources.messages, true);
+    assert.equal(more.sources.calendar, false);
+    const prior = { ...more, deep: { ...more.deep!, mailAttachments: true } };
+    const off = withRead(prior, 'mail', false);
+    assert.equal(off.sources.mail, false);
+    assert.equal(off.deep?.mailAttachments, false);
+    assert.deepEqual(withRead(off, 'mail', true), more);
+  });
+
+  test('switching off a source clears its content and any separate consent for all prompts', () => {
+    const more = withContent(initial, true);
+    const all = { ...more, deep: { ...more.deep!, aiTurns: true } };
+    const off = withSource(all, 'agents', false);
+    assert.equal(off.deep?.aiPrompts, false);
+    assert.equal(off.deep?.aiTurns, false);
+    assert.deepEqual(withContent(off, true), off);
+    const dormant = { ...all, sources: { ...all.sources, agents: false } };
+    assert.deepEqual(withRead(dormant, 'aiPrompts', true), more);
+    assert.equal(withSource(off, 'agents', true).deep?.aiPrompts, false);
+    assert.deepEqual(withRead(off, 'aiPrompts', true), more);
+    assert.equal(withSource(more, 'files', false).deep?.documents, false);
+    assert.equal(withSource(more, 'browser', false).deep?.searches, false);
+  });
+
+  test('local AI session history never connects an AI in Private', () => {
+    const local = quickChoice({
+      data: DATA,
+      can: MAC,
+      answer: { yes: true },
+      fullDisk: false,
+      mode: 'private'
+    });
+    const more = withContent(local, true);
+    assert.equal(more.privateMode, true);
+    assert.equal(more.agent, undefined);
+    assert.equal(more.aiReadsText, false);
+    assert.equal(more.sources.messages, true);
+    assert.equal(more.sources.calendar, true);
+    assert.equal(more.deep?.fullDisk, false);
   });
 });
 
