@@ -1,6 +1,19 @@
 <script lang="ts">
   import PhotosChoice from '#lib/people/PhotosChoice.svelte';
   let savingPhotos = $state(false);
+  let cached = $state(false);
+  async function removePreviews() {
+    savingPhotos = true;
+    try {
+      const done = await runSave(() => post({ deletePreviews: true }), toast);
+      if (done) {
+        cached = false;
+        toast('Face previews deleted. Your photos are unchanged.');
+      }
+    } finally {
+      savingPhotos = false;
+    }
+  }
   async function allowPhotos(photos: boolean) {
     savingPhotos = true;
     try {
@@ -46,7 +59,7 @@
   /** Photos is read only on the Mac; elsewhere the screen says why instead of an empty list. */
   const off = pretend ? undefined : platform.why('people');
 
-  type Fetched = PeopleData & { same: SamePair[]; unsure?: UnsurePerson[] };
+  type Fetched = PeopleData & { cached?: boolean; same: SamePair[]; unsure?: UnsurePerson[] };
 
   async function fetchPeople(): Promise<Fetched | null> {
     const r = await fetch('/api/people');
@@ -65,6 +78,7 @@
     // Fetched off the Mac too: the "Same person?" pairs come from messages, not Photos.
     const got = await fetchPeople();
     data = got ?? { access: 'off', people: [], shareNames: false };
+    cached = got?.cached === true;
     same = got?.same ?? [];
     unsure = got?.unsure ?? [];
     load += 1;
@@ -198,6 +212,17 @@
         disabled={savingPhotos}
         onchange={allowPhotos}
       />
+      {#if data.access === 'off' && cached}
+        <div class="card flex flex-wrap items-center gap-3 px-4 py-3">
+          <p class="text-small text-content-secondary min-w-0 flex-1 basis-52">
+            Photos access is off. Delete saved face previews from Uuli? Your originals, notes and
+            earlier summaries stay.
+          </p>
+          <Button size="sm" variant="secondary" disabled={savingPhotos} onclick={removePreviews}>
+            Delete previews
+          </Button>
+        </div>
+      {/if}
     </div>{/if}
   <div class="min-h-0 flex-1">
     {#if off}

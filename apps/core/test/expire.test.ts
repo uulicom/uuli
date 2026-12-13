@@ -62,14 +62,18 @@ test('reset is cancellable and happens once before collection', async () => {
   );
   await mem.setSetting('watch', { on: true });
   assert.equal((await send({ action: 'reset' })).status, 400);
+  const { keepPreview, previewGeneration, hasPreviews } = await import('#lib/server/face-cache.ts');
+  keepPreview('00000000-0000-0000-0000-000000000003', Buffer.from('fixture'), previewGeneration());
   const reset = { action: 'reset', confirm: 'DELETE' };
   await send(reset);
   assert.equal((await retention()).pending, true);
   await send({ action: 'cancel' });
   await maintainMemory();
+  assert.equal(hasPreviews(), true);
   assert.equal((await mem.db.query('select id from chats')).rows.length, 1);
   await send(reset);
   await maintainMemory();
+  assert.equal(hasPreviews(), false);
   assert.equal((await retention()).pending, false);
   assert.equal(await mem.getSetting('watch'), null);
   for (const table of ['chats', 'chat_messages', 'passages', 'events'])
