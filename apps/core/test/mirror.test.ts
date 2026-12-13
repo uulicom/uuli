@@ -79,6 +79,7 @@ function section(prompt: string, heading: string): string {
 }
 
 test('a Mirror insight keeps its id and its correction across looks', async () => {
+  await (await memory()).setSetting('access', { aiReadsText: true, sources: {}, folders: [] });
   const [a, b, c, d] = [
     'You plan trips you never take',
     'You fix other people’s tools first',
@@ -147,6 +148,7 @@ describe('a Mirror look and a Forget', () => {
   before(() => models.useEmbedder(byPlace));
 
   const ACCESS: AccessChoice = {
+    aiReadsText: true,
     sources: { files: true },
     folders: [],
     agent,
