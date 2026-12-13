@@ -113,17 +113,31 @@
   let installing = $state(false);
   let clients = $state<WelcomeAgent[]>([]);
   let privateMode = $state(false);
-  async function leavePrivate() {
+  let fullText = $state(false);
+  let switching = $state(false);
+  async function setPrivate(enter: boolean) {
+    if (switching) return;
+    switching = true;
     try {
       const res = await fetch('/api/private-mode', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ leavePrivate: true })
+        body: JSON.stringify(enter ? { enterPrivate: true } : { leavePrivate: true })
       });
       if (!res.ok) throw Error();
-      await loadClients();
+      privateMode = enter;
+      profileRevision++;
+      if (enter) {
+        connection.cancel();
+        saved = undefined;
+        savedLogin = null;
+        status = {};
+        toast('Private mode is on. AI sharing has stopped.');
+      } else await loadClients();
     } catch {
       toast('Could not change your mode. Try again.');
+    } finally {
+      switching = false;
     }
   }
   let agentsLoaded = $state(false);
@@ -495,21 +509,33 @@
               mode lets you pick an AI. Nothing connects until you choose one.
             </p>
             <div>
-              <Button variant="secondary" onclick={leavePrivate}>Leave Private mode</Button>
+              <Button variant="secondary" disabled={switching} onclick={() => setPrivate(false)}>
+                Leave Private mode
+              </Button>
             </div>
           </section>
         {:else}
           <section class="grid gap-3">
-            <h2 class="text-heading font-semibold">Your AI</h2>
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <h2 class="text-heading font-semibold">Your AI</h2>
+              <Button variant="secondary" disabled={switching} onclick={() => setPrivate(true)}>
+                Switch to Private mode
+              </Button>
+            </div>
+            <p class="text-small text-content-muted">
+              Stops AI sharing and cancels active requests. Your memory and sign-ins stay here. You
+              choose what to reconnect later.
+            </p>
             <div id="primary" tabindex="-1" class="card">
               {#if failed}<p class="p-4">
                   {READ_FAILED} <button class="underline" onclick={loadClients}>Retry</button>
                 </p>
-              {:else if agentsLoaded}<AnswersWith {agents} {saved} {savedLogin} />{:else}<p
-                  class="text-content-muted p-4"
-                >
-                  Checking accounts…
-                </p>{/if}
+              {:else if agentsLoaded}<AnswersWith
+                  {agents}
+                  {saved}
+                  {savedLogin}
+                  onpick={() => profileRevision++}
+                />{:else}<p class="text-content-muted p-4">Checking accounts…</p>{/if}
             </div>
           </section>
           <section id="profiles" tabindex="-1" class="grid gap-3">
@@ -626,16 +652,13 @@
             <h2 class="text-heading font-semibold">Sharing & tools</h2>
             <div id="names" tabindex="-1"><AiKnowsNames /></div>
             <div id="list" tabindex="-1"><AiSeesList /></div>
-            <div id="access" tabindex="-1"><AiAccess /></div>
+            <div id="access" tabindex="-1"><AiAccess ontext={(value) => (fullText = value)} /></div>
             <div id="tools" tabindex="-1" class="card divide-border-subtle divide-y">
               {#if !devProfile}<AgentTools save />{/if}<OwnSetup />
             </div>
           </section>
         {/if}
-        {#if !devProfile}{#key profileRevision}<ProfileGrants
-              {privateMode}
-              refresh={loadClients}
-            />{/key}{/if}
+        {#key profileRevision}<ProfileGrants {fullText} {privateMode} refresh={loadClients} />{/key}
       {:else if section === 'actions'}
         <section class="grid gap-3">
           <h2 class="text-heading font-semibold">Files, installs & calendar</h2>

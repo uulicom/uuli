@@ -47,3 +47,78 @@ test('Private survives a repeat scan, blocks connection and leaves only on a sep
   });
   assert.equal((await leave(event({ leavePrivate: true }))).status, 400);
 });
+
+test('a profile limit applies independently to incoming lookups and outgoing chat, with a global ceiling', async () => {
+  const {
+    provision,
+    changeGrant,
+    profileId,
+    caller,
+    grantFor,
+    profilesForSettings,
+    fullTextAllowed,
+    sharingSignal
+  } = await import('#lib/server/mcp-grants.ts');
+  const { openGate } = await import('#lib/server/gate/index.ts');
+  const { POST: change } = await import('../src/routes/api/mcp-profiles/+server.ts');
+  const mem = await memory();
+  const work = { cli: 'claude' as const, profileDir: '/fixture/work' };
+  const personal = { cli: 'claude' as const, profileDir: '/fixture/personal' };
+  const access = {
+    agent: personal,
+    aiReadsText: true,
+    aiSaves: true,
+    agentTools: true,
+    sources: { messages: true },
+    folders: [],
+    photos: true
+  };
+  await mem.setSetting('access', access);
+  for (const agent of [work, personal]) {
+    await provision(agent);
+    await changeGrant(profileId(agent), 'read');
+  }
+  const set = (id: string, fullText: unknown) =>
+    change({
+      url,
+      request: new Request(url, {
+        method: 'POST',
+        headers: { origin: url.origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ id, fullText })
+      })
+    } as never);
+  await assert.rejects(set(profileId(work), 'false'), { status: 400 });
+  await assert.rejects(set('unknown', true), { status: 404 });
+  assert.equal((await set(profileId(work), false)).status, 200);
+  assert.equal(await fullTextAllowed(access, work), false);
+  assert.equal(await fullTextAllowed(access, personal), true);
+  const incoming = async (agent: typeof personal) =>
+    caller.run(
+      (await grantFor(profileId(agent)))!,
+      async () => (await openGate('mcp:read_text')).fullText
+    );
+  assert.deepEqual(await Promise.all([incoming(work), incoming(personal)]), [false, true]);
+  assert.equal((await openGate('chat')).fullText, true);
+  await mem.mergeSetting('access', { agent: work });
+  assert.equal((await openGate('chat')).fullText, false);
+  await mem.mergeSetting('access', { aiReadsText: false });
+  assert.equal(await incoming(personal), false);
+  await mem.mergeSetting('access', { aiReadsText: true });
+  const signal = sharingSignal();
+  assert.equal((await leave(event({ enterPrivate: true }))).status, 200);
+  assert.equal(signal.aborted, true);
+  const saved = await mem.getSetting<typeof access & { privateMode: boolean }>('access');
+  assert.equal(saved?.privateMode, true);
+  assert.equal(saved?.agent, null);
+  assert.equal(saved?.aiSaves, false);
+  assert.equal(saved?.photos, true);
+  assert.equal(saved?.sources.messages, true);
+  await assert.rejects(set(profileId(work), true), { status: 403 });
+  assert.equal((await leave(event({ leavePrivate: true }))).status, 200);
+  assert.ok((await profilesForSettings()).every((g) => g.level === 'pending'));
+  assert.equal((await openGate('chat')).fullText, false);
+  await mem.mergeSetting('access', { agent: personal, aiReadsText: true });
+  assert.equal(await fullTextAllowed(access, work), false);
+  assert.equal((await set(profileId(work), true)).status, 200);
+  assert.equal(await fullTextAllowed(access, work), true);
+});

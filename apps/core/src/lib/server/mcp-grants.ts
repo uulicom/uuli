@@ -1,3 +1,7 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { join } from 'node:path';
+import { readHome, NO_HOME } from './homes.ts';
+import type { AccessChoice } from '@uuli/contract';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { basename } from 'node:path';
 import type { AgentChoice } from '@uuli/contract';
@@ -74,4 +78,53 @@ export async function authenticate(token: string) {
   const a = Buffer.from(token),
     b = Buffer.from(saved);
   return a.length === b.length && timingSafeEqual(a, b) ? grant : null;
+}
+
+export const caller = new AsyncLocalStorage<Grant>();
+function profileOf(agent: AgentChoice) {
+  return {
+    cli: agent.cli,
+    profileDir: agent.profileDir || join(readHome() ?? NO_HOME, '.' + agent.cli)
+  };
+}
+
+// A narrower limit survives disconnect and reconnect. Existing profiles inherit the global switch.
+async function profileText(id: string) {
+  const limit = await (await memory()).getSetting<boolean>('profile-text:' + id);
+  return limit === null || limit === true;
+}
+
+export async function fullTextAllowed(access?: AccessChoice | null, agent = access?.agent) {
+  if (access?.privateMode || access?.aiReadsText !== true) return false;
+  const id = caller.getStore()?.id ?? (agent && profileId(profileOf(agent)));
+  return id ? profileText(id) : true;
+}
+
+export async function profilesForSettings() {
+  const access = await (await memory()).getSetting<AccessChoice>('access');
+  const agent = access?.agent && profileOf(access.agent);
+  const primary = agent && profileId(agent);
+  const rows: (Grant | { id: string; label: string; level: 'local' })[] = await grants();
+  if (agent && primary && !rows.some((row) => row.id === primary))
+    rows.push({
+      id: primary,
+      label: agent.cli + ' · ' + basename(agent.profileDir),
+      level: 'local'
+    });
+  return Promise.all(
+    rows.map(async (row) => ({
+      ...row,
+      primary: row.id === primary,
+      fullText: await profileText(row.id)
+    }))
+  );
+}
+
+let sharing = new AbortController();
+export function sharingSignal() {
+  return sharing.signal;
+}
+export function stopSharing() {
+  sharing.abort();
+  sharing = new AbortController();
 }

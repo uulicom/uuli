@@ -18,6 +18,7 @@
     text: string;
   }
 
+  let { ontext }: { ontext?: (allowed: boolean) => void } = $props();
   let saves = $state(false);
   let readsText = $state(false);
   let changes = $state<Change[]>([]);
@@ -40,6 +41,7 @@
     if (a) {
       saves = a.saves;
       readsText = a.readsText;
+      ontext?.(readsText);
     }
     if (t) changes = t.changes;
     if (p) kept = p;
@@ -51,7 +53,10 @@
 
   async function set(field: 'saves' | 'readsText', on: boolean) {
     const saved = await runSave(() => send('/api/ai-access', 'POST', { [field]: on }), toast);
-    if (saved) return;
+    if (saved) {
+      if (field === 'readsText') ontext?.(on);
+      return;
+    }
     if (field === 'saves') saves = !on;
     else readsText = !on;
   }

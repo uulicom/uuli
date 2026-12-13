@@ -1,3 +1,4 @@
+import { fullTextAllowed } from '../mcp-grants.ts';
 // The gate on every way out. Each call that sends what Uuli knows off the Mac opens one gate for
 // its exit: sources pass `keep`, and what leaves passes `seal` (an AI request) or `sealValue` (an
 // MCP answer), which judge every data line again, name people per the exit's policy, fence every
@@ -434,7 +435,7 @@ export async function openGate<E extends Exit>(
       return count > 0 ? [{ category: w.category, count }] : [];
     });
   };
-  const fullText = access?.aiReadsText === true;
+  const fullText = await fullTextAllowed(access);
   const passagesOpen = fullText && policy.passages !== 'own';
 
   // A plain string in a normal request can contain an entire saved message. Start fresh.
@@ -710,7 +711,7 @@ export async function openGate<E extends Exit>(
     async sealValue(value) {
       if (
         (exit.startsWith('mcp:') || exit.startsWith('live:')) &&
-        (!fullText || (await mem.getSetting<AccessChoice>('access'))?.aiReadsText !== true)
+        (!fullText || !(await fullTextAllowed(await mem.getSetting<AccessChoice>('access'))))
       )
         return new Sealed(gate, await overview());
       const v = await sealed(value, 'top');

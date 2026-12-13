@@ -103,6 +103,10 @@ If a provider is missing, **Install and connect** downloads its official Mac ins
 
 Choosing a signed-out profile starts the provider’s sign-in process in your browser. The provider handles your credentials. Uuli records the provider and outcome in “What left this Mac” without the sign-in link or profile path. Uuli checks the selected profile again before connecting it. Private mode blocks this action.
 
+In Settings, Your AI, the overall full-text switch sets the maximum for all profiles. Profiles inherit that switch until you limit one under Profile access. Its limit applies when it answers in Uuli and when it asks Uuli for data. Disconnecting and reconnecting keeps that limit.
+
+Switch to Private mode stops new requests and asks active AI and cloud voice requests to stop. It cannot recall anything already sent. Local memory, local source choices and provider sign-ins stay. Leaving Private requires choosing an AI and allowing incoming access again.
+
 Each profile has a separate Keychain token. Reconnect older profiles once. Under Settings, you can allow changes or disconnect a profile independently. This stops access from that AI app to Uuli. It does not sign you out of your provider.
 
 After you allow reading for a connected profile in Settings, Claude Code, Codex or Grok Build can ask Uuli about you through Uuli's MCP server. Each answer is recorded first and can reach that app's provider. On Mac, Claude Code uses a header helper. Codex and Grok Build start a small program bundled with Uuli. Both methods read the key from your Keychain when needed. Grok Build can write the reveal and replies. Uuli checks the login expiration and asks Grok to renew a stale session. Each request runs in a temporary profile with Grok’s personal hooks and external servers disabled. When prompt reading is enabled, Uuli uses Grok’s interactive prompt log and skips shell commands, tool outputs and replies.

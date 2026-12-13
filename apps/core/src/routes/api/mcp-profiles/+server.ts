@@ -1,10 +1,10 @@
 import { error, json } from '@sveltejs/kit';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
-import { changeGrant, grants } from '#lib/server/mcp-grants.ts';
+import { changeGrant, profilesForSettings } from '#lib/server/mcp-grants.ts';
 
 export async function GET() {
-  return json(await grants(), { headers: { 'cache-control': 'no-store' } });
+  return json(await profilesForSettings(), { headers: { 'cache-control': 'no-store' } });
 }
 
 export async function POST({ request, url }) {
@@ -13,7 +13,16 @@ export async function POST({ request, url }) {
     request.headers.get('content-type')?.split(';')[0] !== 'application/json'
   )
     error(403, 'Use Settings.');
-  const { id, level } = (await request.json()) ?? {};
+  const { id, level, fullText } = (await request.json()) ?? {};
+  if (fullText !== undefined) {
+    if (typeof fullText !== 'boolean' || level !== undefined || typeof id !== 'string')
+      error(400, 'Choose one permission.');
+    const mem = await memory();
+    if ((await mem.getSetting<AccessChoice>('access'))?.privateMode) error(403, 'Private mode');
+    if (!(await profilesForSettings()).some((row) => row.id === id)) error(404, 'Unknown profile.');
+    await mem.setSetting('profile-text:' + id, fullText);
+    return GET();
+  }
   if (typeof id !== 'string' || !['read', 'changes', 'revoke'].includes(level))
     error(400, 'Choose a profile and permission.');
   if (

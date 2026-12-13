@@ -81,7 +81,9 @@ export async function runCli(run: CliRun): Promise<CliOut> {
   watcher?.(run);
   if (standIn) return standIn(run);
   if (isSandboxed()) throw new NoAiInSandbox();
-  return spawnCli(run, { ...callEnv(run.agent, await pathList()), ...run.env });
+  const path = await pathList();
+  if (run.signal?.aborted) return { code: null, stdout: '', stderr: 'stopped', timedOut: false };
+  return spawnCli(run, { ...callEnv(run.agent, path), ...run.env });
 }
 
 /** How long a stopped process gets to end before it is ended outright, and then how long its pipes get to close. */

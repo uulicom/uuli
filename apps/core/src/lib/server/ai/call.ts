@@ -1,3 +1,4 @@
+import { fullTextAllowed, sharingSignal } from '../mcp-grants.ts';
 import { grokTurn } from './grok.ts';
 import { LOOKUP_RULE } from '#lib/agent-context.ts';
 // The one way Uuli asks the user's AI app something. It writes the ledger row before anything
@@ -154,6 +155,7 @@ function mapStrings<T>(v: T, f: (s: string) => string): T {
  * have them, no stand-in app in a test).
  */
 export async function callAi<T = string>(req: AiRequest): Promise<AiResult<T>> {
+  const sharing = sharingSignal();
   const gate = req.system.gate;
   if (gate !== req.prompt.gate)
     throw new Error("A request's system text and prompt were sealed by different gates");
@@ -164,7 +166,7 @@ export async function callAi<T = string>(req: AiRequest): Promise<AiResult<T>> {
     if (req.live) closeTurn(req.live);
     return { ok: false, why: 'failed', ledgerId: null };
   }
-  const restricted = !gate.fullText || access?.aiReadsText !== true;
+  const restricted = !gate.fullText || !(await fullTextAllowed(access, req.agent));
   if (
     restricted &&
     (gate.fullText ||
@@ -179,6 +181,7 @@ export async function callAi<T = string>(req: AiRequest): Promise<AiResult<T>> {
   }
   const asked: Asked = {
     ...req,
+    signal: req.signal ? AbortSignal.any([sharing, req.signal]) : sharing,
     purpose: gate.exit,
     system: req.system.text,
     prompt: req.prompt.text,
@@ -254,9 +257,17 @@ export async function callAi<T = string>(req: AiRequest): Promise<AiResult<T>> {
     pieces: asked.pieces ?? null
   };
   // The turn's token answers only while this call runs.
-  const r = await recorded({ ...start, gate }, () =>
-    send<T>({ ...asked, model }, system, schema, tools, clock)
-  ).finally(() => live && closeTurn(live));
+  const r = await recorded({ ...start, gate }, async () => {
+    const latest = await (await memory()).getSetting<AccessChoice>('access');
+    if (
+      asked.signal?.aborted ||
+      latest?.privateMode ||
+      typeof latest?.aiReadsText !== 'boolean' ||
+      (gate.fullText && !(await fullTextAllowed(latest, asked.agent)))
+    )
+      return { ok: false as const, why: 'failed' as const, tokens: null };
+    return send<T>({ ...asked, model }, system, schema, tools, clock);
+  }).finally(() => live && closeTurn(live));
   const since = (t?: number) => (t === undefined ? null : Math.round(t - clock.start));
   const res = clock.result as
     | {

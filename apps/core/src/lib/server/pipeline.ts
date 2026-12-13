@@ -1,3 +1,4 @@
+import { fullTextAllowed } from './mcp-grants.ts';
 import { noteAfterRun } from './note-after-run.ts';
 // The one button: scan, guard, check what changed, understand, connect, think, reveal. The scan
 // writes what changed to the log; memory's items and things are rebuilt from it. Each step streams
@@ -287,8 +288,14 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
     const access = accessAfterRun(requested, saved);
     const choice = access.privateMode ? access : requested;
     await mem.startRun(state.id, choice);
-    await mem.setSetting('access', access);
-    const revealAgent = access.aiReadsText !== true ? null : choice.agent;
+    // A switch to Private while the scan was starting always wins.
+    await mem.db.query(
+      `insert into settings (key,value) values ('access',$1::jsonb)
+      on conflict (key) do update set value=excluded.value
+      where settings.value->>'privateMode' is distinct from 'true' or excluded.value->>'privateMode'='true'`,
+      [JSON.stringify(access)]
+    );
+    const revealAgent = (await fullTextAllowed(access, choice.agent)) ? choice.agent : null;
     mark('setup.done', { agent: choice.agent?.cli ?? 'local', memory: memoryEngine() ?? null });
 
     // What the scan read; the fast reveal's stats read it too. No grand total: each source counts

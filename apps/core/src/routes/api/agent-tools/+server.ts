@@ -76,12 +76,17 @@ export async function POST({ request }) {
     picked = answer;
   }
   const access = (await mem.getSetting<AccessChoice>('access')) ?? { sources: {}, folders: [] };
-  const next: AccessChoice = { ...access };
+  if (access.privateMode) error(403, 'Private mode');
+  const next: Partial<AccessChoice> = {};
   if (typeof body.on === 'boolean') next.agentTools = body.on;
   if (typeof body.ownSetup === 'boolean') next.agentOwnSetup = body.ownSetup;
   // None leaves the tools switch as stored: no tool runs without an AI (`toolsAllowed`).
   if (picked?.agent) next.agent = picked.agent;
-  else if (picked) delete next.agent;
-  await mem.setSetting('access', next);
+  if (picked && !picked.agent) {
+    await mem.db.query(
+      `update settings set value=(value - 'agent') || $1::jsonb where key='access'`,
+      [JSON.stringify(next)]
+    );
+  } else await mem.mergeSetting('access', next);
   return json({ ok: true });
 }

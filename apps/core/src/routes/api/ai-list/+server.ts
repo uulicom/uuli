@@ -16,7 +16,6 @@ export async function POST({ request }) {
   const body = (await request.json()) as { on?: unknown };
   if (typeof body.on !== 'boolean') error(400, 'on: not true or false');
   const mem = await memory();
-  const access = (await mem.getSetting<AccessChoice>('access')) ?? { sources: {}, folders: [] };
-  await mem.setSetting('access', { ...access, aiSeesList: body.on });
+  await mem.mergeSetting('access', { aiSeesList: body.on });
   return json({ ok: true });
 }
