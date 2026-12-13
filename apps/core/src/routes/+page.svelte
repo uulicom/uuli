@@ -81,6 +81,7 @@
 
   /** Whether this visit is a first run, which asks about messages and the calendar, or a run again. */
   let mode = $state<PrivacyMode>();
+  let preview = $state<PrivacyMode>();
   let firstRun = $state(false);
   /** This first run asks about Desktop, Documents and Downloads: macOS has not been asked yet. */
   let asksFolders = $state(false);
@@ -127,6 +128,7 @@
 
   function choosePrivacy(next: PrivacyMode) {
     greeting?.pause();
+    preview = next;
     mode = next;
     if (next === 'private') begin(NO_AI);
   }
@@ -277,6 +279,7 @@
       return;
     }
     mode = undefined;
+    preview = undefined;
     hasReveal = false;
     // The reset forgets the core swap's mark too, so the next start is a first run's.
     rebuilt = null;
@@ -343,32 +346,87 @@
 
     {#if pickingAI && !mode}
       <section
-        class="mx-auto flex w-full max-w-[32rem] flex-col gap-3"
+        class="mx-auto flex w-full max-w-[61rem] flex-col gap-5"
         aria-labelledby="privacy-title"
       >
-        <div class="mb-3 flex flex-col items-center gap-4 text-center">
-          <UuliDraw width={112} />
+        <div class="flex flex-col items-center gap-3 text-center">
+          <UuliDraw width={98} />
           <h1 id="privacy-title" class="text-level-2 font-bold">How should Uuli work for you?</h1>
-          <p class="text-content-secondary text-body">
-            Choose a starting point. You can customize what Uuli reads before your first scan.
+          <p class="text-body text-content-secondary max-w-[38rem]">
+            <strong class="text-content-primary">
+              Uuli stores your memory on this {w.computer} in every mode.
+            </strong>
+            If you connect an AI, its provider may keep what it receives.
           </p>
         </div>
-        {#each PRIVACY_MODES as item}
+        <fieldset class="min-w-0">
+          <legend class="text-content-secondary text-body mb-3 w-full text-center">
+            For example, imagine you ask <strong class="text-content-primary">
+              “What did I promise for Friday?”
+            </strong>
+          </legend>
+          <div class="grid gap-3 md:grid-cols-3">
+            {#each PRIVACY_MODES as item (item.id)}
+              <label
+                class="card hover:bg-surface-card-hover grid cursor-pointer gap-3 rounded-16 p-4 md:row-span-4 md:grid-rows-subgrid {preview ===
+                item.id
+                  ? 'ring-accent ring-2'
+                  : ''}"
+              >
+                <span>
+                  <span class="flex items-center gap-2">
+                    <Icon name={item.icon} size={18} />
+                    <strong class="text-title flex-1">{item.title}</strong>
+                    <input
+                      type="radio"
+                      name="privacy"
+                      value={item.id}
+                      aria-label={item.title}
+                      checked={preview === item.id}
+                      onchangecapture={() => (preview = item.id)}
+                      class="accent-accent size-4"
+                    />
+                  </span>
+                  <span
+                    class="text-small mt-1.5 block font-medium {item.id === 'connected'
+                      ? 'text-accent-label'
+                      : 'text-content-secondary'}"
+                  >
+                    {item.benefit}
+                  </span>
+                </span>
+                <span class="text-body text-content-secondary">{item.detail}</span>
+                <span class="text-body bg-surface-inset rounded-12 p-3">{item.example}</span>
+                <span class="text-small text-content-secondary flex items-start gap-2">
+                  <Icon
+                    name={item.id === 'private' ? 'lock' : 'arrow-right'}
+                    size={15}
+                    class="mt-0.5 shrink-0"
+                  />
+                  {item.shared}
+                </span>
+              </label>
+            {/each}
+          </div>
+        </fieldset>
+        <div class="flex flex-col items-center gap-2 text-center">
           <button
             type="button"
-            class="card pressable hover:bg-surface-card-hover flex items-center gap-4 px-5 py-4 text-start"
-            onclickcapture={() => choosePrivacy(item.id)}
+            class="pressable bg-action-primary text-action-primary-label hover:bg-action-primary-hover text-reading inline-flex h-11 items-center gap-2 rounded-12 px-6 font-semibold disabled:opacity-45"
+            disabled={!preview}
+            onclickcapture={() => {
+              if (preview) choosePrivacy(preview);
+            }}
           >
-            <span class="flex-1">
-              <strong class="text-body block">{item.title}</strong>
-              <span class="text-small text-content-secondary mt-1 block">{item.detail}</span>
-            </span>
-            <Icon name="chevron-right" size={18} />
+            {preview
+              ? 'Continue with ' + PRIVACY_MODES.find((item) => item.id === preview)?.title
+              : 'Choose a mode to continue'}
+            <Icon name="arrow-right" size={16} />
           </button>
-        {/each}
-        <p class="text-content-muted text-small text-center">
-          File and calendar changes start off in every mode.
-        </p>
+          <p class="text-content-muted text-small">
+            Review access before scanning. File and calendar changes start off in every mode.
+          </p>
+        </div>
       </section>
     {:else if pickingAI || (at >= 0 && mode !== 'private')}
       {#if pickingAI}
