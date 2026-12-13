@@ -1,7 +1,7 @@
 import { realpathSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-// The shell starts with monitoring off. Only the verified daily profile may resume it.
+// The shell starts with monitoring off. Enable it only after verifying the profile and its data folder.
 export function configureDev(env, support, temp) {
   const profile = env.VITE_UULI_DESKTOP_DEV;
   const port = profile === 'fresh' ? 4611 : 4610;
@@ -22,6 +22,6 @@ export function configureDev(env, support, temp) {
     if (existsSync(dir) && realpathSync(dir) === home)
       throw new Error('Dev needs a separate profile.');
   }
-  if (profile === 'daily') env.UULI_NO_WATCH = '0';
+  env.UULI_NO_WATCH = '0';
   return { profile, port };
 }

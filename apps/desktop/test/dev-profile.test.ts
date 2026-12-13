@@ -21,7 +21,7 @@ const launch = {
   UULI_PORT: '4610'
 };
 
-test('daily Dev starts monitoring and Fresh Start stays quiet', () => {
+test('daily Dev and Fresh Start both enable monitoring in their own profiles', () => {
   const env = { ...launch };
   assert.deepEqual(configureDev(env, support, temp), { profile: 'daily', port: 4610 });
   assert.equal(env.UULI_NO_WATCH, '0');
@@ -32,7 +32,7 @@ test('daily Dev starts monitoring and Fresh Start stays quiet', () => {
     UULI_PORT: '4611'
   };
   assert.deepEqual(configureDev(scratch, support, temp), { profile: 'fresh', port: 4611 });
-  assert.equal(scratch.UULI_NO_WATCH, '1');
+  assert.equal(scratch.UULI_NO_WATCH, '0');
 });
 
 test('a mismatched profile fails before monitoring can start', () => {
@@ -42,7 +42,9 @@ test('a mismatched profile fails before monitoring can start', () => {
     { UULI_PORT: '4611' },
     { UULI_APP: '0' },
     { VITE_UULI_DESKTOP_DEV: 'unknown' },
-    { VITE_UULI_DESKTOP_DEV: 'fresh', UULI_PORT: '4611' }
+    { VITE_UULI_DESKTOP_DEV: 'fresh', UULI_PORT: '4611' },
+    { VITE_UULI_DESKTOP_DEV: 'fresh', UULI_PORT: '4611', UULI_HOME: installed },
+    { VITE_UULI_DESKTOP_DEV: 'fresh', UULI_HOME: fresh }
   ]) {
     const env = { ...launch, ...change };
     assert.throws(() => configureDev(env, support, temp));
