@@ -51,7 +51,12 @@ async function useAgent(cli: 'claude' | 'codex') {
   mkdirSync(agent.profileDir, { recursive: true });
   await (
     await memory()
-  ).setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+  ).setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent
+  } satisfies AccessChoice);
 }
 
 /** An answer with a read tool's name in it, which never shows. */
