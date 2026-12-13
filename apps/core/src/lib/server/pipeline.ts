@@ -363,7 +363,7 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
           onDoor: () => {
             if (fastReveal && revealAgent)
               fast = writeFast(revealAgent, early.topics?.stage.topics ?? []).catch((e) => {
-                console.error('uuli: the fast reveal failed', e);
+                console.error('uuli: run failed');
                 return null;
               });
             mark('door.start');
@@ -534,11 +534,11 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
     findings.sphere = await timed('findings.sphere', () => sphereLines(revealGate)).catch(() => []);
     // Whose role is unsettled (the People page and what they told disagree), so none is named.
     findings.relations = await unsettledRoles().catch((e) => {
-      console.error('uuli: reading whose role is unsettled failed', e);
+      console.error('uuli: run failed');
       return undefined;
     });
     findings.appTime = await revealAppTime(revealGate, now).catch((e) => {
-      console.error('uuli: app time for the reveal failed', e);
+      console.error('uuli: run failed');
       return undefined;
     });
     // Real passages per topic, in their own words and from their people, as parts for the
@@ -548,7 +548,7 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
       () => revealPassages(topics, revealGate, diagnostics),
       (p) => ({ parts: p.length })
     ).catch((e): Part[] => {
-      console.error('uuli: the reveal passages failed', e);
+      console.error('uuli: run failed');
       return [];
     });
     findings.withheld = joinWithheld(findings.withheld, revealGate.withheld());
@@ -718,7 +718,7 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
     // id, a line the user already corrected is dropped, and the headline and chapter openers rest
     // on the lines they cite (`formReveal`).
     reveal = await formReveal(reveal, handles, now).catch((e: unknown) => {
-      console.error('uuli: could not write the reveal as claims', e);
+      console.error('uuli: run failed');
       return reveal;
     });
     // The fast reveal's Mirror chapter becomes the Mirror's look once its lines have claims: each
@@ -726,20 +726,18 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
     // hides it until it is written again (`onLines`).
     if (written)
       await applyLook(onLines(written.mirror, reveal), now.toISOString()).catch((e: unknown) =>
-        console.error('uuli: could not keep the Mirror look', e)
+        console.error('uuli: run failed')
       );
     // Who each person is to the user, as their words state it: tentative until the user says yes.
     if (written?.relations.length)
       await keepRelations(written.relations, now).catch((e: unknown) =>
-        console.error('uuli: could not keep who the reveal read people are', e)
+        console.error('uuli: run failed')
       );
     // A belief this run did not write again, whose list item moved since it was said, is written
     // again: one AI call at most, held, its ledger row first. The lines this run wrote already
     // read the list as it stands.
     const wroteNow = new Set<string>(reveal.observations.flatMap((o) => o.claimId ?? []));
-    await queueMovedBeliefs(now, wroteNow).catch((e: unknown) =>
-      console.error('uuli: could not queue the beliefs whose list items moved', e)
-    );
+    await queueMovedBeliefs(now, wroteNow).catch((e: unknown) => console.error('uuli: run failed'));
     await mem.saveReveal(randomUUID(), state.id, reveal);
     diagnostics?.saved(
       written ? 'packs' : asked ? 'summary' : shownEarly ? 'early-summary' : 'local',
@@ -760,11 +758,11 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
     if (!shownEarly && !written) emit(state, { type: 'reveal', reveal });
   } catch (e) {
     diagnostics?.record({ step: 'failed' });
-    console.error('uuli: run failed', e);
-    await mem.finishRun(state.id, 'failed', { error: String(e) }).catch(() => {});
+    console.error('uuli: run failed');
+    await mem.finishRun(state.id, 'failed', { error: 'run failed' }).catch(() => {});
     // No reveal will play: what the run held starts now.
     played(state.id);
-    emit(state, { type: 'error', message: e instanceof Error ? e.message : String(e) });
+    emit(state, { type: 'error', message: 'Uuli couldn’t finish the scan. Try again.' });
   } finally {
     clearInterval(heartbeat);
     endTrace();

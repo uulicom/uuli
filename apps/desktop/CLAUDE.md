@@ -415,7 +415,7 @@ notarize it.
 ## Logs
 
 - `~/Library/Logs/Uuli/core.log` (Windows: `%LOCALAPPDATA%\Uuli\Logs\core.log`):
-  Node's output and the shell's `uuli:` lines.
+  Fixed core diagnostic categories and the shell's own lifecycle lines.
 - The shell also prints its `uuli:` lines to stderr.
 
 ## Pinned versions

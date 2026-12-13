@@ -11,7 +11,7 @@
 
 use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -150,7 +150,7 @@ impl Server {
                     mark_gone();
                     return Err(format!(
                         "Uuli did not wake up within 90 seconds.\n\n{}",
-                        self.log_tail()
+                        self.log_location()
                     ));
                 }
             };
@@ -165,7 +165,7 @@ impl Server {
             if restarts.len() >= MAX_RESTARTS {
                 return Err(format!(
                     "Uuli's core stopped {MAX_RESTARTS} times in 10 minutes, so Uuli gave up.\n\n{}",
-                    self.log_tail()
+                    self.log_location()
                 ));
             }
             let delay = BACKOFF[restarts.len().min(BACKOFF.len() - 1)];
@@ -228,9 +228,13 @@ impl Server {
             // A pipe the shell holds open. It closes when the shell dies by
             // any means, so the server can treat its end as "quit".
             .stdin(Stdio::piped())
-            .stdout(log.try_clone()?)
-            .stderr(log)
+            // Third-party code and database clients may write private data to either stream.
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()?;
+        if let Some(errors) = child.stderr.take() {
+            std::thread::spawn(move || diagnostics(errors, log));
+        }
         // The key first, before the job object takes stdin on Windows. The
         // core waits for this line before it serves anything.
         if let (Some(stdin), Some(key)) = (child.stdin.as_mut(), key()) {
@@ -254,12 +258,8 @@ impl Server {
         Ok(child)
     }
 
-    fn log_tail(&self) -> String {
-        format!(
-            "The last lines of {}:\n\n{}",
-            self.log.display(),
-            tail(&self.log, 12)
-        )
+    fn log_location(&self) -> String {
+        format!("Diagnostics: {}", self.log.display())
     }
 }
 
@@ -553,21 +553,49 @@ pub fn note(path: &Path, line: &str) {
     }
 }
 
-/// The last `count` lines of the log, each cut to 200 characters.
-fn tail(path: &Path, count: usize) -> String {
-    let Ok(mut file) = File::open(path) else {
-        return "(the log is empty)".to_string();
-    };
-    let len = file.metadata().map_or(0, |m| m.len());
-    let _ = file.seek(SeekFrom::Start(len.saturating_sub(8192)));
-    let mut bytes = Vec::new();
-    let _ = file.read_to_end(&mut bytes);
-    let text = String::from_utf8_lossy(&bytes);
-    let lines: Vec<String> = text
-        .lines()
-        .map(|l| l.chars().take(200).collect())
-        .collect();
-    lines[lines.len().saturating_sub(count)..].join("\n")
+/// Only fixed categories may reach disk. Bound even an unterminated provider error.
+fn diagnostics(mut stream: impl Read, mut log: impl Write) {
+    let mut buf = [0u8; 4096];
+    let mut line = Vec::with_capacity(64);
+    loop {
+        let n = match stream.read(&mut buf) {
+            Ok(0) => return,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => return,
+        };
+        for &b in &buf[..n] {
+            if b != b'\n' {
+                if line.len() < 64 {
+                    line.push(b);
+                }
+                continue;
+            }
+            let category = match line.as_slice() {
+                b"uuli: provider failed" => "provider failed",
+                b"uuli: provider timeout" => "provider timeout",
+                b"uuli: ledger failed" => "ledger failed",
+                b"uuli: run failed" => "run failed",
+                b"uuli: request failed" => "request failed",
+                b"uuli: startup failed" => "startup failed",
+                _ => {
+                    line.clear();
+                    continue;
+                }
+            };
+            let _ = writeln!(log, "uuli: {category}");
+            line.clear();
+        }
+    }
+}
+
+#[test]
+fn diagnostics_drop_unknown_and_multiline_output() {
+    let mut input = vec![b'x'; 65536];
+    input.extend_from_slice(b"\nuuli: provider failed: private message\nquery params: secret\nuuli: ledger failed\nuuli: request failed\nprivate path");
+    let mut out = Vec::new();
+    diagnostics(input.as_slice(), &mut out);
+    assert_eq!(out, b"uuli: ledger failed\nuuli: request failed\n");
 }
 
 #[cfg(test)]

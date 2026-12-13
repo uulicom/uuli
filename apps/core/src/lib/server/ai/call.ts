@@ -691,7 +691,7 @@ async function send<T>(
   } catch (e) {
     if (e instanceof NoAiInSandbox) throw e;
     // The app is missing or would not start: the caller treats it as no answer.
-    console.error(`uuli: ${req.agent.cli} could not be asked (${req.purpose}): ${String(e)}`);
+    console.error('uuli: provider failed');
     return { ok: false, why: 'failed', tokens: null };
   } finally {
     // Every card the call still shows counts as no, and its token answers nothing more.
@@ -722,13 +722,11 @@ export function claudeTurn(prompt: string, pictures: { path: string }[]): string
 /** How a run that did not end well ended, or null when it exited cleanly. */
 function exited(out: CliOut, req: Asked): Sent<never> | null {
   if (out.timedOut) {
-    console.error(`uuli: ${req.agent.cli} ran past ${req.ms} ms (${req.purpose})`);
+    console.error('uuli: provider timeout');
     return { ok: false, why: 'timeout', tokens: null };
   }
   if (out.code !== 0) {
-    console.error(
-      `uuli: ${req.agent.cli} exited ${out.code} (${req.purpose}): ${out.stderr.slice(-300)}`
-    );
+    console.error('uuli: provider failed');
     return { ok: false, why: 'failed', tokens: null };
   }
   return null;
