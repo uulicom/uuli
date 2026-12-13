@@ -1443,6 +1443,14 @@ test('Grok streams a chat and returns a structured reveal in fresh, private runs
     assert.ok(holds(run.args, ['--sandbox', 'uuli']));
     assert.equal(run.args.join(' ').includes('Sort this.'), false);
     const dir = run.env!.GROK_HOME;
+    const policy = readFileSync(join(dir, 'sandbox.toml'), 'utf8');
+    assert.match(policy, /extends = "strict"/);
+    assert.ok(
+      policy.includes(
+        JSON.stringify(process.env.XAI_API_KEY ? [] : [join(profileDir, 'auth.json')])
+      )
+    );
+    assert.equal(run.env!.HOME, run.cwd);
     folders.push(dir);
     assert.notEqual(dir, profileDir);
     assert.ok(!readFileSync(join(dir, 'config.toml'), 'utf8').includes('untrusted'));

@@ -11,7 +11,7 @@ import {
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { useThrowawayHome } from './home.ts';
-import { providerBox, turnHome } from '../src/lib/server/ai/run.ts';
+import { providerBox, turnHome, runCli } from '../src/lib/server/ai/run.ts';
 import { callEnv } from '../src/lib/server/agent-env.ts';
 
 const root = realpathSync(useThrowawayHome('provider-box'));
@@ -81,8 +81,7 @@ test(
     const home = join(root, 'login');
     for (const [name, config] of [
       ['claude', 'settings.json'],
-      ['codex', 'config.toml'],
-      ['grok', 'config.toml']
+      ['codex', 'config.toml']
     ] as const) {
       const folder = join(root, 'uuli-ai-' + name);
       const profile = join(home, '.' + name);
@@ -111,7 +110,7 @@ test(
 
 test('a prompt has disposable settings while the selected sign-in stays in place', () => {
   const home = join(root, 'login');
-  for (const cli of ['codex', 'claude', 'grok'] as const) {
+  for (const cli of ['codex', 'claude'] as const) {
     const profile = join(home, '.' + cli);
     mkdirSync(profile, { recursive: true });
     const folder = mkdtempSync(join(root, 'uuli-ai-'));
@@ -151,4 +150,20 @@ test('a prompt has disposable settings while the selected sign-in stays in place
       assert.equal(env.CODEX_SQLITE_HOME, folder);
     }
   }
+});
+
+test('Grok requires its own strict sandbox and a disposable profile before startup', async () => {
+  const run = {
+    cli: 'grok' as const,
+    agent: { cli: 'grok' as const },
+    args: ['--prompt-file', 'fixture'],
+    input: '',
+    cwd: root,
+    ms: 1
+  };
+  await assert.rejects(runCli(run), /isolated prompt/);
+  await assert.rejects(
+    runCli({ ...run, args: [...run.args, '--sandbox', 'uuli'] }),
+    /isolated prompt/
+  );
 });
