@@ -10,11 +10,17 @@
 //!   (`background_color` in `main.rs`), so an unpainted frame is dark.
 
 use std::ffi::c_void;
+use std::ptr::NonNull;
+
+use block2::RcBlock;
 
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{sel, MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{NSTitlebarSeparatorStyle, NSToolbar, NSWindow, NSWindowToolbarStyle};
-use objc2_foundation::{ns_string, NSRect};
+use objc2_app_kit::{
+    NSTitlebarSeparatorStyle, NSToolbar, NSWindow, NSWindowDidEnterFullScreenNotification,
+    NSWindowDidExitFullScreenNotification, NSWindowStyleMask, NSWindowToolbarStyle,
+};
+use objc2_foundation::{ns_string, NSNotification, NSNotificationCenter, NSOperationQueue, NSRect};
 use tauri::{Runtime, WebviewWindow};
 
 /// Installs the title bar and the instant zoom on `window`, on the main thread.
@@ -30,16 +36,64 @@ pub fn install<R: Runtime>(window: &WebviewWindow<R>) {
         // SAFETY: Tauri hands out the live NSWindow of a window that exists for the duration of
         // this main-thread closure.
         let window = unsafe { &*(ptr as *const NSWindow) };
-        if window.toolbar().is_none() {
-            let toolbar =
-                NSToolbar::initWithIdentifier(NSToolbar::alloc(mtm), ns_string!("uuli-title-bar"));
-            window.setToolbar(Some(&toolbar));
-            window.setToolbarStyle(NSWindowToolbarStyle::UnifiedCompact);
-            window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
-        }
+        install_toolbar(window, mtm);
         // SAFETY: the live window's NSWindow, on the main thread.
         unsafe { instant_zoom(ptr) };
     });
+}
+
+// The empty toolbar centres the window buttons but takes a blank row in full screen.
+fn toolbar(window: &NSWindow, mtm: MainThreadMarker, full_screen: bool) {
+    if full_screen {
+        window.setToolbar(None);
+    } else if window.toolbar().is_none() {
+        let toolbar =
+            NSToolbar::initWithIdentifier(NSToolbar::alloc(mtm), ns_string!("uuli-title-bar"));
+        window.setToolbar(Some(&toolbar));
+        window.setToolbarStyle(NSWindowToolbarStyle::UnifiedCompact);
+        window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
+    }
+}
+
+fn install_toolbar(window: &NSWindow, mtm: MainThreadMarker) {
+    toolbar(
+        window,
+        mtm,
+        window.styleMask().contains(NSWindowStyleMask::FullScreen),
+    );
+    let center = NSNotificationCenter::defaultCenter();
+    let queue = NSOperationQueue::mainQueue();
+    // Listen only for completed transitions so a cancelled animation leaves the toolbar alone.
+    // SAFETY: AppKit's notification names are constants available on every supported Mac.
+    let transitions = unsafe {
+        [
+            (NSWindowDidEnterFullScreenNotification, true),
+            (NSWindowDidExitFullScreenNotification, false),
+        ]
+    };
+    for (name, full_screen) in transitions {
+        let change = RcBlock::new(move |note: NonNull<NSNotification>| {
+            let Some(mtm) = MainThreadMarker::new() else {
+                return;
+            };
+            // SAFETY: the notification lives for the callback and names the observed window.
+            if let Some(object) = unsafe { note.as_ref() }.object() {
+                if let Some(window) = object.downcast_ref::<NSWindow>() {
+                    toolbar(window, mtm, full_screen);
+                }
+            }
+        });
+        // SAFETY: only this main window, on the main queue. The centre keeps both observers
+        // for the app's lifetime. Neither block retains the window.
+        unsafe {
+            let _ = center.addObserverForName_object_queue_usingBlock(
+                Some(name),
+                Some(window),
+                Some(&queue),
+                &change,
+            );
+        }
+    }
 }
 
 /// Makes this window's zoom (double-clicking the title bar) instant instead of animated.
