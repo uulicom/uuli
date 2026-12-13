@@ -60,11 +60,13 @@ Before anything is kept, two checks run:
 - **On your Mac only**, in `~/Library/Application Support/Uuli`, in Uuli's own Postgres database. The database listens on a socket in a folder only your login can open, never on the network.
 - **Only your login can open the folder.** Uuli sets it to owner-only (0700) each time it starts.
 - **Only the Uuli window can talk to Uuli's server.** It answers on `127.0.0.1` only, and every request needs a key made fresh at each launch. Other programs, other accounts on the Mac and web pages get refused (`docs/decisions/2026-12-10_only-the-uuli-window-opens-uuli.md`). This guards the server, not the files: a program running as you can read your files, Uuli's included (see [Known gaps](#known-gaps)).
-- **Not encrypted by Uuli itself.** Uuli relies on FileVault, the Mac's own disk encryption. Uuli's Defender page checks that FileVault is on and tells you how to turn it on if not.
+- **New profiles in the installed Mac app** use an AES-256 encrypted disk image (`Memory.sparsebundle`). Uuli opens it with your login Keychain and tries to eject it on quit. After a crash or if files are busy it can stay open. Until you opt in, existing profiles and development builds still rely on FileVault. Keep FileVault on for logs and other files outside the image.
+- **Existing Mac profiles** can opt in under Settings, Your data. Quit and reopen, then choose a backup password. Uuli compares a reopened password-protected copy and a reopened Keychain-protected copy to the original before switching and removing the old folder. The backup remains under `~/Library/Application Support/Uuli Backups`. To recover files, open its `Memory.sparsebundle` with the backup password and look in Data. Keep that password and a separate copy of the backup safe. A crash during cleanup can leave a Uuli Migration folder beside Uuli.
+- **Optional launch lock.** After encryption you can ask for Touch ID or your Mac password when Uuli launches. Closing a window leaves the app running. The launch lock is a privacy screen. Software running under your login can change this setting.
 - **Logs hold no message text.** `~/Library/Logs/Uuli/core.log` records what ran and how long it took, never your messages, passages or questions. An error line can name a file it was about. The log is owner-only.
 - **How long it is kept.** What Uuli reads is kept until you forget it (see [Delete](#delete)); there is no automatic time limit yet. The record of what left is kept 90 days.
-- **Backups.** Time Machine backs up Uuli's folder like the rest of your home, so your backups hold it too. To leave it out, add `~/Library/Application Support/Uuli` to Time Machine's excluded items.
-- **Secrets live in the macOS Keychain**, never in a file: your own ElevenLabs key, if you add one, and the token your AI uses to reach Uuli.
+- **Backups.** Keep your login Keychain and Uuli folder together. If the memory key is lost, the image cannot be recovered. Save a separate password-protected export of what you need. Time Machine backs up Uuli's folder like the rest of your home, so your backups hold it too. To leave it out, add `~/Library/Application Support/Uuli` to Time Machine's excluded items.
+- **Secrets live in the macOS Keychain**, including the new memory key, your own ElevenLabs key, if you add one, and the token your AI uses to reach Uuli.
 - **Exports are encrypted** with a password you choose (scrypt and AES-256-GCM), written to the folder you pick.
 
 ## What can leave your Mac
@@ -170,10 +172,10 @@ The list shows counts, not words. Keeping a copy of every word sent would make a
 - **Everything,** by removing Uuli:
   1. Quit Uuli from its menu bar icon.
   2. Move `Uuli.app` to the Trash.
-  3. Delete `~/Library/Application Support/Uuli`. This is all of Uuli's memory.
+  3. Delete `~/Library/Application Support/Uuli`. Also remove the separate Uuli Backups folder and any Uuli Migration folders if you want those copies gone.
   4. Delete `~/Library/Logs/Uuli`.
   5. Delete `~/Documents/Uuli Drafts` if you want your drafts gone too.
-  6. In Keychain Access, delete the items named `ai.uuli.elevenlabs` and `ai.uuli.mcp`.
+  6. In Keychain Access, delete `ai.uuli.elevenlabs` and `ai.uuli.mcp`. Delete the matching `ai.uuli.memory` item only when you no longer need the encrypted image or any backups of it.
   7. If you connected your AI, remove Uuli from it: `claude mcp remove --scope user uuli`, `codex mcp remove uuli` or `grok mcp remove uuli`.
 
 ## Check it yourself
@@ -191,12 +193,12 @@ We list these so you can weigh them:
 
 - **Your AI vendor sees what you send it.** Uuli cannot control what Anthropic or OpenAI keep. Check your plan's data settings.
 - **Your AI app has its own network traffic.** Each AI app contacts its provider. Uuli disables Grok telemetry and automatic updates during its own Grok requests.
-- **Data at rest relies on FileVault.** Uuli does not encrypt its database itself.
+- **Existing profiles rely on FileVault.** The encrypted disk image is for new profiles in the installed Mac app. It opens automatically at launch.
 - **The record keeps counts, not words.** See [See what left](#see-what-left) for why.
 - **Codex's own instructions file loads** on Uuli's calls; Codex has no switch to leave it out. Claude's never does.
 - **Your AI app's own hooks and plugins** load only if you turn on "Let Uuli's calls use your AI app's own setup". It is off by default. Requests needing the isolation check stop if Uuli cannot verify support. Settings reports the failed check.
 - **On Windows**, Connect writes the MCP token into Claude's settings file, not the Credential Manager.
-- **A program running as you can read Uuli's data.** macOS guards Messages, Mail and Safari behind Full Disk Access; once Uuli has copied their text into its own folder, that folder is guarded only by your login. The same goes for Uuli's Keychain items, which are made with Apple's `security` tool and can be read by other programs you run. Uuli does not encrypt its database itself. Run only software you trust, and keep FileVault on.
+- **A program running as you can read Uuli's open memory.** Your login guards the mounted folder. Other programs you run may also be able to read Keychain items. Run only software you trust, and keep FileVault on.
 - **Codex keeps its shell.** Claude runs with no built-in tools on Uuli's calls. Codex has no switch to turn off its command tool, so Uuli runs it read-only; on Mac a second sandbox restricts access to home files. Its own profile, software folders and temporary working folder remain accessible. If that matters to you, pick Claude Code, or None.
 - **Uuli's own small models come from a private release for now.** The code and invented examples that make them are in `tools/`, but a stranger cannot yet download the exact files the app ships.
 - **Fencing reduces prompt injection; it does not remove it.** The cards above keep you in control of every action.

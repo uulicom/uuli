@@ -177,6 +177,8 @@ impl Server {
 
     fn spawn(&self) -> io::Result<Child> {
         let log = open_log(&self.log)?;
+        #[cfg(target_os = "macos")]
+        crate::vault::check(&self.home)?;
         private_dir(&self.home)?;
         let port = self.port.to_string();
         let mut command = Command::new(&self.node);
