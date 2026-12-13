@@ -124,7 +124,7 @@ In the installed app `vault.rs` opens a Keychain-protected APFS image for new pr
     that writes.
 
 The main window: `TitleBarStyle::Overlay`, a
-hidden title, the window buttons centred by an empty compact `NSToolbar`,
+hidden title, the window buttons centred by an empty compact `NSToolbar` outside full screen,
 an instant zoom (`src/window_controls.rs`), background `#12161f`, 1280 by 820,
 minimum 860 by 620. The page draws its own title bar under the buttons.
 On Windows the window uses the system's title bar at the same sizes and colour.
