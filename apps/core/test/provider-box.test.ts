@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  readFileSync,
+  readlinkSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  writeFileSync
+} from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { useThrowawayHome } from './home.ts';
-import { codexBox, claudeBox } from '../src/lib/server/ai/run.ts';
+import { providerBox, turnHome } from '../src/lib/server/ai/run.ts';
 import { callEnv } from '../src/lib/server/agent-env.ts';
 
 const root = realpathSync(useThrowawayHome('provider-box'));
@@ -24,7 +31,7 @@ test(
   { skip: process.platform !== 'darwin' },
   () => {
     const home = join(root, 'login');
-    const box = codexBox(home, join(home, '.codex'), join(root, 'uuli-ai-startup'));
+    const box = providerBox('codex', home, join(home, '.codex'), join(root, 'uuli-ai-startup'));
     const run = (...args: string[]) =>
       spawnSync('/usr/bin/sandbox-exec', [...box, ...args], {
         stdio: ['ignore', 'ignore', 'pipe'],
@@ -47,9 +54,13 @@ test(
     mkdirSync(folder);
     mkdirSync(profile);
     const read = (file: string) =>
-      spawnSync('/usr/bin/sandbox-exec', [...codexBox(home, profile, folder), '/bin/cat', file], {
-        encoding: 'utf8'
-      });
+      spawnSync(
+        '/usr/bin/sandbox-exec',
+        [...providerBox('codex', home, profile, folder), '/bin/cat', file],
+        {
+          encoding: 'utf8'
+        }
+      );
     const visible = join(folder, 'in');
     const privateFile = join(home, 'note');
     writeFileSync(visible, 'sample');
@@ -68,9 +79,10 @@ test(
   { skip: process.platform !== 'darwin' },
   () => {
     const home = join(root, 'login');
-    for (const [name, box, config] of [
-      ['claude', claudeBox, 'settings.json'],
-      ['codex', codexBox, 'config.toml']
+    for (const [name, config] of [
+      ['claude', 'settings.json'],
+      ['codex', 'config.toml'],
+      ['grok', 'config.toml']
     ] as const) {
       const folder = join(root, 'uuli-ai-' + name);
       const profile = join(home, '.' + name);
@@ -81,13 +93,62 @@ test(
       writeFileSync(history, 'synthetic chat');
       writeFileSync(settings, 'fixture');
       const run = (...cmd: string[]) =>
-        spawnSync('/usr/bin/sandbox-exec', [...box(home, profile, folder), ...cmd], {
+        spawnSync('/usr/bin/sandbox-exec', [...providerBox(name, home, profile, folder), ...cmd], {
           encoding: 'utf8'
         });
-      assert.equal(run('/bin/cat', settings).stdout, 'fixture');
+      assert.equal(run('/bin/cat', settings).stdout, '');
+      const personal = join(profile, 'arbitrary.txt');
+      writeFileSync(personal, 'private');
+      assert.notEqual(run('/bin/cat', personal).status, 0);
+      assert.notEqual(run('/usr/bin/touch', join(profile, 'new.txt')).status, 0);
+      assert.notEqual(run('/bin/cat', join(home, 'note')).status, 0);
       assert.notEqual(run('/bin/cat', history).status, 0);
       assert.notEqual(run('/usr/bin/touch', settings).status, 0);
       assert.equal(run('/usr/bin/touch', join(folder, 'output')).status, 0);
     }
   }
 );
+
+test('a prompt has disposable settings while the selected sign-in stays in place', () => {
+  const home = join(root, 'login');
+  for (const cli of ['codex', 'claude', 'grok'] as const) {
+    const profile = join(home, '.' + cli);
+    mkdirSync(profile, { recursive: true });
+    const folder = mkdtempSync(join(root, 'uuli-ai-'));
+    const env: NodeJS.ProcessEnv = { HOME: home };
+    if (cli === 'codex') {
+      writeFileSync(
+        join(profile, 'config.toml'),
+        'model="fixture"\ndeveloper_instructions="personal"\n[mcp_servers.work]\ncommand="not-run"'
+      );
+      writeFileSync(join(profile, 'auth.json'), 'fixture');
+    }
+    if (cli === 'claude')
+      writeFileSync(
+        join(home, '.claude.json'),
+        JSON.stringify({ oauthAccount: { accountUuid: 'fixture' }, projects: { private: true } })
+      );
+    turnHome(cli, home, profile, folder, env);
+    assert.equal(env.HOME, folder);
+    assert.equal(env.TMPDIR, cli === 'codex' ? join(folder, 'tmp') : folder);
+    if (cli === 'claude') {
+      assert.equal(env.CLAUDE_CONFIG_DIR, undefined);
+      const account = readFileSync(join(folder, '.claude.json'), 'utf8');
+      assert.match(account, /fixture/);
+      assert.doesNotMatch(account, /projects/);
+      const work = { CLAUDE_CONFIG_DIR: join(home, '.claude-work') };
+      turnHome(cli, home, work.CLAUDE_CONFIG_DIR, folder, work);
+      assert.equal(work.CLAUDE_CONFIG_DIR, join(home, '.claude-work'));
+    }
+    if (cli === 'codex') {
+      assert.equal(readlinkSync(join(env.CODEX_HOME!, 'auth.json')), join(profile, 'auth.json'));
+      const config = readFileSync(join(env.CODEX_HOME!, 'config.toml'), 'utf8');
+      assert.match(config, /fixture/);
+      assert.doesNotMatch(config, /personal|not-run/);
+      writeFileSync(join(profile, 'config.toml'), 'cli_auth_credentials_store="keyring"');
+      turnHome(cli, home, profile, folder, env);
+      assert.equal(env.CODEX_HOME, profile);
+      assert.equal(env.CODEX_SQLITE_HOME, folder);
+    }
+  }
+});

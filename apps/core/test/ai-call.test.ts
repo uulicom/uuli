@@ -1005,7 +1005,7 @@ test("a scratch copy's Claude calls load none of the login's user settings and s
   const own = install(() => ({ text: 'ok' }));
   await callAi({ ...(await ask('sort')), agent: login('claude') });
   const args = own.runs[0].args;
-  assert.ok(!args.includes('--setting-sources'));
+  assert.ok(args.includes('--setting-sources'));
   assert.ok(!(after1(args, '--system-prompt') ?? '').includes(NOT_THEIR_LOGIN_RULE));
 });
 
@@ -1408,11 +1408,11 @@ test('a call that leaves user settings out gives back only their sign-in part', 
   await callAi({ ...(await ask('chat')), agent, tools: true, ...ASKS });
   assert.ok(!calls(plain)[0].args.includes('--settings'));
 
-  // A call that loads the user's settings itself gets no second copy.
+  // Ordinary calls also keep the sign-in helper while excluding the rest of user settings.
   settings({ apiKeyHelper: '/usr/local/bin/work-key' });
   const off = install(() => ({ text: 'ok' }));
   await callAi({ ...(await ask('sort')), agent });
-  assert.ok(!calls(off)[0].args.includes('--settings'));
+  assert.ok(calls(off)[0].args.includes('--settings'));
 });
 
 test('Grok streams a chat and returns a structured reveal in fresh, private runs', async () => {
