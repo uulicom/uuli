@@ -1,3 +1,4 @@
+import { sharingSignal } from '../mcp-grants.ts';
 // ElevenLabs, with the user's own key: the spoken words and the voice list. Each request goes out
 // inside `recorded` with its own time limit. The words arrive sealed by the speech gate. The key
 // comes from the caller (Keychain) and is sent only as a header, never written to a row.
@@ -40,6 +41,7 @@ export async function elevenSpeech(
   words: SealedText<'speech'>,
   ms = SPEECH_MS
 ): Promise<Buffer | null> {
+  const signal = AbortSignal.any([sharingSignal(), AbortSignal.timeout(ms)]);
   if ((await (await memory()).getSetting<AccessChoice>('access'))?.privateMode) return null;
   const r = await recorded(
     {
@@ -72,7 +74,7 @@ export async function elevenSpeech(
                 use_speaker_boost: true
               }
             }),
-            signal: AbortSignal.timeout(ms)
+            signal
           }
         );
         return res.ok ? Buffer.from(await res.arrayBuffer()) : null;
@@ -83,6 +85,7 @@ export async function elevenSpeech(
 
 /** The voices in the user's own ElevenLabs account, or null as `elevenSpeech` gives null. */
 export async function elevenVoiceList(key: string, ms = VOICES_MS): Promise<ElevenVoice[] | null> {
+  const signal = AbortSignal.any([sharingSignal(), AbortSignal.timeout(ms)]);
   if ((await (await memory()).getSetting<AccessChoice>('access'))?.privateMode) return null;
   const r = await recorded(
     {
@@ -98,7 +101,7 @@ export async function elevenVoiceList(key: string, ms = VOICES_MS): Promise<Elev
       outcome(async () => {
         const res = await fetch('https://api.elevenlabs.io/v1/voices', {
           headers: { 'xi-api-key': key },
-          signal: AbortSignal.timeout(ms)
+          signal
         });
         if (!res.ok) return null;
         const j = (await res.json()) as VoicesBody;

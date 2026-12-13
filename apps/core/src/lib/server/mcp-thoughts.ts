@@ -1,3 +1,4 @@
+import { fullTextAllowed } from './mcp-grants.ts';
 // What the user's connected AI may save to Uuli over MCP
 // (docs/decisions/2026-12-01_your-ai-saves-to-uuli.md): a thought the user tells their AI becomes
 // something they told Uuli, the user's claim in the truth layer, the same as a chat's Noted line. Their AI may also
@@ -46,7 +47,7 @@ export async function aiSaves(): Promise<boolean> {
 /** Whether "Let my AI read the full text" is on. Absent counts as off. */
 export async function aiReadsText(): Promise<boolean> {
   const access = await (await memory()).getSetting<AccessChoice>('access');
-  return access?.aiReadsText === true;
+  return fullTextAllowed(access);
 }
 
 /** One change the user's AI made, kept for Undo. */

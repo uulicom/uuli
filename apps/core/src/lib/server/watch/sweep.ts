@@ -289,8 +289,7 @@ export async function setReads(change: {
   });
   if (g.uuliWatch && (deep.messages !== was || deep.mail !== wasMail))
     g.uuliWatch.stamps = undefined;
-  await mem.setSetting('access', {
-    ...access,
+  await mem.mergeSetting('access', {
     sources: {
       ...access.sources,
       messages: deep.messages,

@@ -24,6 +24,6 @@ export async function POST({ request }) {
   const access = (await mem.getSetting<AccessChoice>('access')) ?? { sources: {}, folders: [] };
   // An access with no deep choices never said yes, so each stays off (hard rule 2).
   const deep = nextDeep(access.deep ?? NONE_SAID, { mailAttachments: body.on });
-  await mem.setSetting('access', { ...access, deep });
+  await mem.mergeSetting('access', { deep });
   return json({ on: deep.mailAttachments === true, mail: deep.mail === true });
 }

@@ -13,12 +13,14 @@
   let {
     agents,
     saved,
-    savedLogin
+    savedLogin,
+    onpick
   }: {
     agents: DetectedAgent[];
     saved: AgentChoice | undefined;
     /** The saved AI's login as the server labels it; set whenever `saved` is. */
     savedLogin: string | null;
+    onpick?: () => void;
   } = $props();
 
   const w = $derived(platform.words);
@@ -44,6 +46,7 @@
     const was = stored;
     stored = key;
     if (!(await runSave(() => api.setAgent(agent), toast))) stored = was;
+    else onpick?.();
   }
 </script>
 
