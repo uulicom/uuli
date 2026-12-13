@@ -14,6 +14,8 @@ export async function GET() {
 /** { saves?, readsText? }: turn either on or off. Only the fields given change. */
 export async function POST({ request }) {
   const body = (await request.json()) as { saves?: unknown; readsText?: unknown };
+  if ((await (await memory()).getSetting<AccessChoice>('access'))?.privateMode)
+    error(403, 'Leave Private mode in Settings before using AI.');
   const fields: Partial<AccessChoice> = {};
   if (body.saves !== undefined) {
     if (typeof body.saves !== 'boolean') error(400, 'saves: not true or false');

@@ -6,7 +6,7 @@ This page says what Uuli reads, where it keeps it, what can leave and to whom, w
 
 ## In one minute
 
-- **Choose your starting point.** All three modes store memory locally. Fully connected lets your AI use passages and names, Balanced shares your current question, selected text and counts, and Private skips the AI connection. You can review each permission before scanning.
+- **Choose your starting point.** All three modes store memory locally. Fully connected lets your AI use passages and names, Balanced shares your current question, selected text and counts, and Private skips the AI connection. You can review each permission before scanning. In Private, Uuli builds your reveal locally. External AI connections, AI chat, cloud speech and AI access to Uuli stay off until you leave Private mode in Settings. On-device models still power local features such as search.
 - **Storage is local.** Processing can involve a provider you choose.
 - **Your own AI does the thinking.** Uuli uses Claude Code, Codex or Grok Build, signed in with your own plan. What a request you made needs goes to that AI, including passages of your documents and other people's messages. Anthropic's, OpenAI's or xAI's terms for your plan decide what they keep.
 - **Review AI requests.** Settings, “What left this Mac”, records requests made through Uuli’s sharing controls before they go. Update traffic and your provider’s own connections are separate.

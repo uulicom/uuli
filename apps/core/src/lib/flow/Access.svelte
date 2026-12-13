@@ -75,7 +75,7 @@
    * The choice this screen opened with. Its deep switches this screen does not show (every
    * message typed to your AI) are saved back as they were.
    */
-  let saved: AccessChoice | null = null;
+  let saved = $state.raw<AccessChoice | null>(null);
   /** A deeper read that cannot work here stays off, whatever was saved or is the default. */
   const deepWorks = (key: keyof typeof deep) => {
     const needs = deepNeeds(key);
@@ -166,14 +166,16 @@
       agentTools = !!saved?.agentTools;
       liveReads = saved?.liveReads ?? false;
       liveWrites = saved?.liveWrites ?? false;
-      agentKey = preselectAgent({ saved: data.saved, resume, agents: data.agents });
+      agentKey = saved?.privateMode
+        ? NO_AI
+        : preselectAgent({ saved: data.saved, resume, agents: data.agents });
     } catch (e) {
       error = String(e);
     }
   });
 
   function choice(): AccessChoice {
-    const agent = pickedAgent(agentKey, saved?.agent);
+    const agent = saved?.privateMode ? undefined : pickedAgent(agentKey, saved?.agent);
     return {
       sources: {
         ...sources,
@@ -185,6 +187,7 @@
         .filter(([, on]) => on)
         .map(([p]) => p),
       agent,
+      ...(saved?.privateMode ? { privateMode: true } : {}),
       aiReadsText: saved?.aiReadsText,
       aiSaves: saved?.aiSaves,
       liveCalendar: saved?.liveCalendar,
@@ -199,9 +202,9 @@
   const places = $derived(Object.values(folders).filter(Boolean).length);
   const kept = $derived(guards.filter((g) => guardOn[g.id]).length);
   const writer = $derived(
-    provider === 'none'
-      ? `Uuli writes your reveal itself, and nothing leaves this ${w.computer}.`
-      : `${data?.agents.find((a) => a.cli === provider)?.label ?? 'Your AI'} writes your reveal from a short summary.`
+    provider === 'none' || saved?.aiReadsText === false
+      ? `Uuli builds your reveal on this ${w.computer}.`
+      : `${data?.agents.find((a) => a.cli === provider)?.label ?? 'Your AI'} can use a summary and original passages for your reveal.`
   );
 
   async function start() {
@@ -223,8 +226,9 @@
   <header class="flex flex-col items-center gap-1 text-center">
     <h1 class="text-level-2 font-bold">What may Uuli look at?</h1>
     <p class="text-content-secondary text-body">
-      What Uuli reads stays on this {w.computer}. Your AI gets a short summary for your reveal, and
-      later only what a question you ask needs.
+      Uuli stores memory on this {w.computer}. {saved?.privateMode
+        ? 'Private mode keeps external AI off.'
+        : 'Review what you share before scanning.'}
     </p>
   </header>
 
@@ -248,130 +252,138 @@
     <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <!-- Left: who writes it, where to look, how deep. -->
       <div class="flex flex-col gap-4">
-        <section class="card in-turn p-4" style:--i="0">
-          <h2 class="text-content-secondary text-small mb-2 font-sans font-semibold">
-            Uuli’s primary AI
-          </h2>
-          <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Uuli’s primary AI">
-            {#each offeredAgents(data.agents) as a (a.cli)}
+        {#if saved?.privateMode}
+          <section class="card p-4">
+            <h2 class="text-body font-semibold">Private mode</h2>
+            <p class="text-small text-content-secondary">
+              AI connections and chat are off. Uuli builds your reveal locally.
+            </p>
+          </section>
+        {:else}
+          <section class="card in-turn p-4" style:--i="0">
+            <h2 class="text-content-secondary text-small mb-2 font-sans font-semibold">
+              Uuli’s primary AI
+            </h2>
+            <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Uuli’s primary AI">
+              {#each offeredAgents(data.agents) as a (a.cli)}
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={provider === a.cli}
+                  onclick={() => pickProvider(a.cli)}
+                  class="pressable border-border-control relative flex items-center gap-2 rounded-12 border px-3 py-2 {provider ===
+                  a.cli
+                    ? ''
+                    : 'hover:bg-surface-card-hover hover:border-border-strong'}"
+                >
+                  {#if provider === a.cli}
+                    <span
+                      class="bg-accent-surface border-accent-line pointer-events-none absolute -inset-px rounded-12 border"
+                      in:glideTo={{ key: 'access-ai' }}
+                      out:glideFrom={{ key: 'access-ai' }}
+                    ></span>
+                  {/if}
+                  {#if iconFailed[a.cli]}
+                    <span
+                      class="bg-surface-inset text-caption relative grid size-6 place-items-center rounded-4 font-bold"
+                    >
+                      {a.label[0]}
+                    </span>
+                  {:else}
+                    <img
+                      src={`/api/agent-icon?cli=${a.cli}`}
+                      alt=""
+                      class="relative size-6 rounded-4"
+                      onerror={() => (iconFailed[a.cli] = true)}
+                    />
+                  {/if}
+                  <span class="text-body relative font-semibold">{a.label}</span>
+                  {#if a.profiles.length > 1}
+                    <span
+                      class="text-content-muted text-caption relative"
+                      title="{a.profiles.length} logins"
+                    >
+                      {a.profiles.length}
+                    </span>
+                  {/if}
+                </button>
+              {/each}
               <button
                 type="button"
                 role="radio"
-                aria-checked={provider === a.cli}
-                onclick={() => pickProvider(a.cli)}
+                aria-checked={provider === 'none'}
+                onclick={() => pickProvider('none')}
+                title="Uuli writes a plainer reveal itself, and nothing leaves this {w.computer}"
                 class="pressable border-border-control relative flex items-center gap-2 rounded-12 border px-3 py-2 {provider ===
-                a.cli
+                'none'
                   ? ''
                   : 'hover:bg-surface-card-hover hover:border-border-strong'}"
               >
-                {#if provider === a.cli}
+                {#if provider === 'none'}
                   <span
                     class="bg-accent-surface border-accent-line pointer-events-none absolute -inset-px rounded-12 border"
                     in:glideTo={{ key: 'access-ai' }}
                     out:glideFrom={{ key: 'access-ai' }}
                   ></span>
                 {/if}
-                {#if iconFailed[a.cli]}
-                  <span
-                    class="bg-surface-inset text-caption relative grid size-6 place-items-center rounded-4 font-bold"
-                  >
-                    {a.label[0]}
-                  </span>
-                {:else}
-                  <img
-                    src={`/api/agent-icon?cli=${a.cli}`}
-                    alt=""
-                    class="relative size-6 rounded-4"
-                    onerror={() => (iconFailed[a.cli] = true)}
-                  />
-                {/if}
-                <span class="text-body relative font-semibold">{a.label}</span>
-                {#if a.profiles.length > 1}
-                  <span
-                    class="text-content-muted text-caption relative"
-                    title="{a.profiles.length} logins"
-                  >
-                    {a.profiles.length}
-                  </span>
-                {/if}
-              </button>
-            {/each}
-            <button
-              type="button"
-              role="radio"
-              aria-checked={provider === 'none'}
-              onclick={() => pickProvider('none')}
-              title="Uuli writes a plainer reveal itself, and nothing leaves this {w.computer}"
-              class="pressable border-border-control relative flex items-center gap-2 rounded-12 border px-3 py-2 {provider ===
-              'none'
-                ? ''
-                : 'hover:bg-surface-card-hover hover:border-border-strong'}"
-            >
-              {#if provider === 'none'}
                 <span
-                  class="bg-accent-surface border-accent-line pointer-events-none absolute -inset-px rounded-12 border"
-                  in:glideTo={{ key: 'access-ai' }}
-                  out:glideFrom={{ key: 'access-ai' }}
-                ></span>
-              {/if}
-              <span
-                class="bg-surface-inset text-content-secondary relative grid size-6 place-items-center rounded-4"
-              >
-                <Icon name="lock" size={14} />
-              </span>
-              <span class="text-body relative font-semibold">No AI</span>
-            </button>
-          </div>
-          {#each data.agents.filter((a) => a.cli === provider && a.profiles.length > 1) as a (a.cli)}
-            <div
-              class="settle-in mt-2 flex flex-wrap gap-1.5"
-              role="radiogroup"
-              aria-label="{a.label} login"
-            >
-              {#each a.profiles as p (p.dir)}
-                {@const on = agentKey === loginKey(a.cli, p.dir)}
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  title={p.account ?? 'Not signed in'}
-                  onclick={() => (agentKey = loginKey(a.cli, p.dir))}
-                  class="text-small pressable border-border-subtle relative flex h-7 items-center rounded-full border px-3 font-medium {on
-                    ? 'text-content-primary'
-                    : 'text-content-secondary hover:text-content-primary hover:border-border-control'}"
+                  class="bg-surface-inset text-content-secondary relative grid size-6 place-items-center rounded-4"
                 >
-                  {#if on}
-                    <span
-                      class="bg-surface-inset border-border-strong pointer-events-none absolute -inset-px rounded-full border"
-                      in:glideTo={{ key: 'access-login' }}
-                      out:glideFrom={{ key: 'access-login' }}
-                    ></span>
-                  {/if}
-                  <span class="relative">{p.label}</span>
-                </button>
-              {/each}
+                  <Icon name="lock" size={14} />
+                </span>
+                <span class="text-body relative font-semibold">No AI</span>
+              </button>
             </div>
-          {/each}
-          {#if agentKey !== NO_AI}
-            <div class="mt-2">
-              <AgentTools
-                compact
-                cli={agentKey.split('|')[0]}
-                dir={pickedAgent(agentKey)?.profileDir}
-                bind:checked={agentTools}
-              />
-            </div>
-            <div class="mt-2">
-              <LiveReads compact bind:checked={liveReads} />
-            </div>
-            {#if liveReads}
-              <div class="mt-2">
-                <LiveWrites compact bind:checked={liveWrites} />
+            {#each data.agents.filter((a) => a.cli === provider && a.profiles.length > 1) as a (a.cli)}
+              <div
+                class="settle-in mt-2 flex flex-wrap gap-1.5"
+                role="radiogroup"
+                aria-label="{a.label} login"
+              >
+                {#each a.profiles as p (p.dir)}
+                  {@const on = agentKey === loginKey(a.cli, p.dir)}
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    title={p.account ?? 'Not signed in'}
+                    onclick={() => (agentKey = loginKey(a.cli, p.dir))}
+                    class="text-small pressable border-border-subtle relative flex h-7 items-center rounded-full border px-3 font-medium {on
+                      ? 'text-content-primary'
+                      : 'text-content-secondary hover:text-content-primary hover:border-border-control'}"
+                  >
+                    {#if on}
+                      <span
+                        class="bg-surface-inset border-border-strong pointer-events-none absolute -inset-px rounded-full border"
+                        in:glideTo={{ key: 'access-login' }}
+                        out:glideFrom={{ key: 'access-login' }}
+                      ></span>
+                    {/if}
+                    <span class="relative">{p.label}</span>
+                  </button>
+                {/each}
               </div>
+            {/each}
+            {#if agentKey !== NO_AI}
+              <div class="mt-2">
+                <AgentTools
+                  compact
+                  cli={agentKey.split('|')[0]}
+                  dir={pickedAgent(agentKey)?.profileDir}
+                  bind:checked={agentTools}
+                />
+              </div>
+              <div class="mt-2">
+                <LiveReads compact bind:checked={liveReads} />
+              </div>
+              {#if liveReads}
+                <div class="mt-2">
+                  <LiveWrites compact bind:checked={liveWrites} />
+                </div>
+              {/if}
             {/if}
-          {/if}
-        </section>
-
+          </section>
+        {/if}
         <section class="card in-turn p-4" style:--i="1">
           <h2 class="text-content-secondary text-small mb-2 font-sans font-semibold">Places</h2>
           <div class="flex flex-wrap gap-2">

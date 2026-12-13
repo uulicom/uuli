@@ -1,6 +1,8 @@
 // ElevenLabs, with the user's own key: the spoken words and the voice list. Each request goes out
 // inside `recorded` with its own time limit. The words arrive sealed by the speech gate. The key
 // comes from the caller (Keychain) and is sent only as a header, never written to a row.
+import { memory } from '@uuli/memory';
+import type { AccessChoice } from '@uuli/contract';
 import { openGate, type SealedText } from '../gate/index.ts';
 import { recorded } from './ledger.ts';
 
@@ -38,6 +40,7 @@ export async function elevenSpeech(
   words: SealedText<'speech'>,
   ms = SPEECH_MS
 ): Promise<Buffer | null> {
+  if ((await (await memory()).getSetting<AccessChoice>('access'))?.privateMode) return null;
   const r = await recorded(
     {
       gate: words.gate,
@@ -80,6 +83,7 @@ export async function elevenSpeech(
 
 /** The voices in the user's own ElevenLabs account, or null as `elevenSpeech` gives null. */
 export async function elevenVoiceList(key: string, ms = VOICES_MS): Promise<ElevenVoice[] | null> {
+  if ((await (await memory()).getSetting<AccessChoice>('access'))?.privateMode) return null;
   const r = await recorded(
     {
       gate: await openGate('voice-list'),

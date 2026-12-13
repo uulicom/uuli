@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { memory } from '@uuli/memory';
 import { desktopDev, readHome, NO_HOME } from '#lib/server/homes.ts';
 import { error, json } from '@sveltejs/kit';
-import type { AgentChoice } from '@uuli/contract';
+import type { AgentChoice, AccessChoice } from '@uuli/contract';
 import { isSandboxed, os, pathList, spawnTool, type Os } from '@uuli/platform';
 import { connectedToken, mcpToken, TOKEN_ACCOUNT, TOKEN_SERVICE } from '#lib/server/mcp.ts';
 import { agentEnv, ForeignProfileError, ownProfileDir } from '#lib/server/agent-env.ts';
@@ -211,6 +211,15 @@ function devPick(agent: Client) {
 }
 
 export async function GET({ url }) {
+  if ((await (await memory()).getSetting<AccessChoice>('access'))?.privateMode)
+    return json(
+      {
+        ok: false,
+        connected: false,
+        message: 'Leave Private mode in Settings to connect your AI.'
+      },
+      { status: 403 }
+    );
   const agent = client(url.searchParams.get('cli'), url.searchParams.get('profile') || undefined);
   const env = agentEnv(agent, await pathList());
   if (desktopDev()) {
@@ -227,6 +236,15 @@ export async function GET({ url }) {
 
 /** Only the Connect click may change a user-scope registration. */
 export async function POST({ request, url }) {
+  if ((await (await memory()).getSetting<AccessChoice>('access'))?.privateMode)
+    return json(
+      {
+        ok: false,
+        connected: false,
+        message: 'Leave Private mode in Settings to connect your AI.'
+      },
+      { status: 403 }
+    );
   const asked = (await request.json()) as Record<string, unknown> | null;
   const agent = client(asked?.cli, asked?.profileDir);
   if (url.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(url.hostname))

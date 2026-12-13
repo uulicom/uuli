@@ -6,6 +6,8 @@
   import { fly } from 'svelte/transition';
   import { api, followRun } from '#lib/api.ts';
   import { clearGreeted, isGreeted, markGreeted } from '#lib/greeted.ts';
+  import ExperienceGrid from '#lib/flow/ExperienceGrid.svelte';
+  import SetupSky from '#lib/flow/SetupSky.svelte';
   import Access from '#lib/flow/Access.svelte';
   import AskFolders from '#lib/flow/AskFolders.svelte';
   import ConnectWelcome from '#lib/flow/ConnectWelcome.svelte';
@@ -302,10 +304,13 @@
 {#if screen === 'reveal' && reveal}
   <RevealScreen {reveal} first={fresh} />
 {:else if checked}
+  <SetupSky />
   <main
+    class:steps={at >= 0}
     bind:this={onboarding}
-    class="flex h-full flex-col items-center overflow-y-auto px-6 {screen === 'landing'
-      ? 'justify-center-safe py-12'
+    class="setup relative flex h-full flex-col items-center overflow-y-auto px-3 sm:px-6 {screen ===
+    'landing'
+      ? 'justify-center-safe pt-11 pb-8'
       : 'pt-[clamp(5.5rem,15vh,8rem)] pb-6'}"
   >
     {#if at >= 0}
@@ -325,6 +330,7 @@
             Back
           </button>
         {/if}
+        <span class="text-small text-content-secondary hidden sm:inline">{PATH_WORDS[screen]}</span>
         <ol class="flex items-center gap-1.5 ps-1" aria-label="Step {at + 1} of {PATH.length}">
           {#each PATH as p, i (p)}
             <li
@@ -345,89 +351,7 @@
     {/if}
 
     {#if pickingAI && !mode}
-      <section
-        class="mx-auto flex w-full max-w-[61rem] flex-col gap-5"
-        aria-labelledby="privacy-title"
-      >
-        <div class="flex flex-col items-center gap-3 text-center">
-          <UuliDraw width={98} />
-          <h1 id="privacy-title" class="text-level-2 font-bold">How should Uuli work for you?</h1>
-          <p class="text-body text-content-secondary max-w-[38rem]">
-            <strong class="text-content-primary">
-              Uuli stores your memory on this {w.computer} in every mode.
-            </strong>
-            If you connect an AI, its provider may keep what it receives.
-          </p>
-        </div>
-        <fieldset class="min-w-0">
-          <legend class="text-content-secondary text-body mb-3 w-full text-center">
-            For example, imagine you ask <strong class="text-content-primary">
-              “What did I promise for Friday?”
-            </strong>
-          </legend>
-          <div class="grid gap-3 md:grid-cols-3">
-            {#each PRIVACY_MODES as item (item.id)}
-              <label
-                class="card hover:bg-surface-card-hover grid cursor-pointer gap-3 rounded-16 p-4 md:row-span-4 md:grid-rows-subgrid {preview ===
-                item.id
-                  ? 'ring-accent ring-2'
-                  : ''}"
-              >
-                <span>
-                  <span class="flex items-center gap-2">
-                    <Icon name={item.icon} size={18} />
-                    <strong class="text-title flex-1">{item.title}</strong>
-                    <input
-                      type="radio"
-                      name="privacy"
-                      value={item.id}
-                      aria-label={item.title}
-                      checked={preview === item.id}
-                      onchangecapture={() => (preview = item.id)}
-                      class="accent-accent size-4"
-                    />
-                  </span>
-                  <span
-                    class="text-small mt-1.5 block font-medium {item.id === 'connected'
-                      ? 'text-accent-label'
-                      : 'text-content-secondary'}"
-                  >
-                    {item.benefit}
-                  </span>
-                </span>
-                <span class="text-body text-content-secondary">{item.detail}</span>
-                <span class="text-body bg-surface-inset rounded-12 p-3">{item.example}</span>
-                <span class="text-small text-content-secondary flex items-start gap-2">
-                  <Icon
-                    name={item.id === 'private' ? 'lock' : 'arrow-right'}
-                    size={15}
-                    class="mt-0.5 shrink-0"
-                  />
-                  {item.shared}
-                </span>
-              </label>
-            {/each}
-          </div>
-        </fieldset>
-        <div class="flex flex-col items-center gap-2 text-center">
-          <button
-            type="button"
-            class="pressable bg-action-primary text-action-primary-label hover:bg-action-primary-hover text-reading inline-flex h-11 items-center gap-2 rounded-12 px-6 font-semibold disabled:opacity-45"
-            disabled={!preview}
-            onclickcapture={() => {
-              if (preview) choosePrivacy(preview);
-            }}
-          >
-            {preview
-              ? 'Continue with ' + PRIVACY_MODES.find((item) => item.id === preview)?.title
-              : 'Choose a mode to continue'}
-            <Icon name="arrow-right" size={16} />
-          </button>
-          <p class="text-content-muted text-small">
-            Review access before scanning. File and calendar changes start off in every mode.
-          </p>
-        </div>
-      </section>
+      <ExperienceGrid bind:preview oncontinue={choosePrivacy} />
     {:else if pickingAI || (at >= 0 && mode !== 'private')}
       {#if pickingAI}
         <div class="flex items-center gap-3">
@@ -573,3 +497,14 @@
 {/if}
 
 <Toasts />
+
+<style>
+  .steps :global(h1.text-level-2) {
+    font-size: clamp(1.65rem, 3.4vw, 2.6rem);
+    line-height: 1.1;
+    letter-spacing: -0.04em;
+  }
+  .steps :global(.card) {
+    background-color: color-mix(in srgb, var(--color-surface-card) 91%, transparent);
+  }
+</style>
