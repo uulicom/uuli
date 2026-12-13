@@ -6,7 +6,8 @@
   import { fly } from 'svelte/transition';
   import { api, followRun, saveSwitches } from '#lib/api.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
-  import { clearGreeted, isGreeted, markGreeted } from '#lib/greeted.ts';
+  import { narrate } from '#lib/flow/setup-voice.ts';
+  import type { SetupStep } from '#lib/flow/setup-script.ts';
   import ExperienceGrid from '#lib/flow/ExperienceGrid.svelte';
   import SetupSky from '#lib/flow/SetupSky.svelte';
   import Access from '#lib/flow/Access.svelte';
@@ -62,25 +63,9 @@
   const REBUILT_LINE =
     'Uuli remembers in a new way now. Continue to rebuild what it knows. Your list, chats and days are kept.';
   let error = $state('');
-  let greeting: HTMLAudioElement | null = null;
-  $effect(() => {
-    if (screen !== 'landing') greeting?.pause();
-  });
-  function greet() {
-    if (isGreeted()) return;
-    const audio = new Audio('/api/greeting');
-    greeting = audio;
-    const start = () => audio.play().then(markGreeted);
-    start().catch(() => {
-      const once = () => {
-        window.removeEventListener('pointerdown', once);
-        window.removeEventListener('keydown', once);
-        void start().catch(() => {});
-      };
-      window.addEventListener('pointerdown', once);
-      window.addEventListener('keydown', once);
-    });
-  }
+  let muted = $state(false);
+  let askDetail = $state<'disk' | 'skip' | null>(null);
+  let allowing = $state(false);
 
   /** Whether this visit is a first run, which asks about messages and the calendar, or a run again. */
   let mode = $state<PrivacyMode>();
@@ -125,7 +110,24 @@
     if (step !== 'reveal') onboarding?.scrollTo(0, 0);
   });
 
+  const narration = $derived.by((): SetupStep | null => {
+    if (!checked || screen === 'reveal') return null;
+    if (comparing) return 'compare';
+    if (choosingAI) return 'profiles';
+    if (screen === 'landing') return null;
+    if (screen === 'ask') return askDetail ?? (platform.can('calendar') ? 'ask' : 'alerts');
+    if (screen === 'folders' && allowing) return 'files';
+    if (screen === 'ready' && firstRun && mode === 'connected') return 'more';
+    return screen;
+  });
+
+  $effect(() => {
+    if (!muted && narration) return narrate(narration);
+  });
+
   function back() {
+    askDetail = null;
+    allowing = false;
     if (screen === 'ask') screen = 'landing';
     else if (screen === 'folders') screen = askReads ? 'ask' : 'landing';
     else if (screen === 'ready')
@@ -137,7 +139,6 @@
   }
 
   function choosePrivacy(next: PrivacyMode) {
-    greeting?.pause();
     preview = next;
     mode = next;
     if (next === 'private') begin(NO_AI);
@@ -206,7 +207,6 @@
       hasReveal = false;
     }
     checked = true;
-    if (!hasReveal) greet();
   });
 
   function chooseAccess(choice: AccessChoice, on: 'ready' | 'access') {
@@ -302,9 +302,7 @@
     agentKey = undefined;
     events = [];
     resetNote = `Forgot ${j.removed ?? 0} things. Fresh start.`;
-    // A fresh start greets you again, as a first launch does.
-    clearGreeted();
-    greet();
+    muted = false;
   }
 
   async function showLast() {
@@ -323,13 +321,13 @@
     bind:this={onboarding}
     class="setup relative flex h-full flex-col items-center justify-center-safe overflow-y-auto px-3 sm:px-6"
   >
-    {#if at >= 0 || choosingAI}
+    {#if at >= 0 || pickingAI}
       <nav
-        class="setup-progress bg-surface-window/80 fixed z-50 flex h-8 items-center gap-2 rounded-full ps-1 pe-3.5 backdrop-blur-md"
+        class="setup-progress bg-surface-window/80 fixed z-50 flex h-8 items-center gap-2 rounded-full px-1 backdrop-blur-md"
         aria-label="Getting started"
         in:fly={{ x: -8, duration: ms(240) }}
       >
-        {#if screen !== 'run'}
+        {#if !comparing && screen !== 'run'}
           <button
             type="button"
             class="text-content-secondary hover:text-content-primary hover:bg-surface-card-hover pressable text-small flex h-7.5 items-center gap-1 rounded-8 ps-1.5 pe-2.5 font-medium"
@@ -343,8 +341,10 @@
             Back
           </button>
         {/if}
-        {#if choosingAI}
-          <span class="text-content-secondary text-small" role="status">
+        {#if comparing}
+          <span class="text-content-secondary text-small ps-2.5" role="status">Choose a mode</span>
+        {:else if choosingAI}
+          <span class="step-label text-content-secondary text-small" role="status">
             {PRIVACY_MODES.find((item) => item.id === mode)?.title}
           </span>
         {:else}
@@ -363,10 +363,19 @@
               </li>
             {/each}
           </ol>
-          <span class="text-content-secondary text-small" aria-hidden="true">
+          <span class="step-label text-content-secondary text-small" aria-hidden="true">
             {PATH_WORDS[screen]}
           </span>
         {/if}
+        <button
+          type="button"
+          class="pressable text-content-secondary hover:bg-surface-card-hover hover:text-content-primary inline-flex size-7 items-center justify-center rounded-full"
+          aria-label={muted ? 'Unmute onboarding voice' : 'Mute onboarding voice'}
+          title={muted ? 'Unmute onboarding voice' : 'Mute onboarding voice'}
+          onclick={() => (muted = !muted)}
+        >
+          <Icon name={muted ? 'speaker-off' : 'speaker'} size={16} />
+        </button>
       </nav>
     {/if}
 
@@ -427,6 +436,7 @@
       {:else if screen === 'ask'}
         <div class="w-full pt-6" in:fly={arrive}>
           <AskReads
+            bind:detail={askDetail}
             onanswer={(yes) => {
               answer = { yes };
               pending = null;
@@ -436,7 +446,7 @@
         </div>
       {:else if screen === 'folders'}
         <div class="w-full pt-6" in:fly={arrive}>
-          <AskFolders ondone={() => (screen = 'ready')} />
+          <AskFolders bind:allowing ondone={() => (screen = 'ready')} />
         </div>
       {:else if screen === 'ready'}
         <div class="w-full pt-6" in:fly={arrive}>
@@ -524,6 +534,11 @@
     scale: var(--title-scale, 1);
     transform-origin: 0 50%;
     white-space: nowrap;
+  }
+  @media (max-width: 40rem) {
+    .setup-progress .step-label {
+      display: none;
+    }
   }
   .setup-progress:dir(rtl) {
     transform-origin: 100% 50%;

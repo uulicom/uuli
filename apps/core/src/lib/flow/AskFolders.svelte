@@ -18,13 +18,11 @@
    * Full Disk Access covers all three in one switch; Allow these folders brings up macOS's own
    * question for each, one at a time; Skip leaves them out until they allow them in Settings.
    */
-  let { ondone }: { ondone: () => void } = $props();
+  let { ondone, allowing = $bindable() }: { ondone: () => void; allowing: boolean } = $props();
 
   const w = $derived(platform.words);
   let rows = $state<FolderRow[]>([]);
   let fullDisk = $state(false);
-  /** Allow these folders was pressed: the rows show where each stands. */
-  let allowing = $state(false);
   /** Back from System Settings without Full Disk Access. */
   let notYet = $state(false);
   let wentToSettings = false;
