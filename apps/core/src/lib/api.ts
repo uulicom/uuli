@@ -202,9 +202,9 @@ export const api = {
   correct: (c: AnswerCorrection) =>
     send<{ ok: boolean; offer?: MarkDone | null }>('/api/truth', 'POST', c),
   mirror: () => get<{ mirror: MirrorView }>('/api/mirror'),
-  /** With `noteDay`, noting the day starts when the run is done: the first run's one yes. */
+  /** With `noteDay`, noting the day starts when the run is done: a separate choice at setup. */
   startRun: (choice: AccessChoice, opts: { noteDay?: boolean } = {}) =>
-    send<{ id: string }>(`/api/run${opts.noteDay ? '?note=1' : ''}`, 'POST', choice),
+    send<{ id: string }>(`/api/run${opts.noteDay ? '?note=opt-in' : ''}`, 'POST', choice),
   /** The run's reveal stopped playing: the work the run held for it may start. */
   revealPlayed: () => send<{ ok: boolean }>('/api/run/played', 'POST', {}),
   guardrails: () => get<{ builtins: Guardrail[]; rules: Guardrail[] }>('/api/guardrails'),

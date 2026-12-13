@@ -15,7 +15,7 @@ This page says what Uuli reads, where it keeps it, what can leave and to whom, w
 
 ## Before your first scan
 
-No mode is preselected. “Choose what it reads” lets you opt into document contents, browser searches, Mail and AI prompts. Saying yes to Messages and Calendar also starts noting your day after the scan. You can select each source separately instead. Fully connected offers AI sorting of new lines and file reading. File changes, calendar changes, saving through MCP and installs start off. Existing settings survive a repeat scan.
+No mode is preselected. “Choose what it reads” lets you opt into document contents, browser searches, Mail and AI prompts. Saying yes to Messages and Calendar allows a scan. Note my day is a separate switch, off by default. You can select each source separately instead. Fully connected offers AI sorting of new lines and file reading. File changes, calendar changes, saving through MCP and installs start off. Existing settings survive a repeat scan.
 
 ### Memory and writing
 

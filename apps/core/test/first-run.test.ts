@@ -1,5 +1,5 @@
 // The first run in one decision: the choice "Read my Mac" makes, the sentence that says it, and
-// noting the day after the run when the user said yes to messages and the calendar.
+// noting the day after the run only after a separate opt-in.
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { AccessChoice, RunEvent } from '@uuli/contract';
@@ -274,6 +274,27 @@ describe('readsLine', () => {
   });
 });
 
+import { mayNote } from '../src/lib/flow/day-choice.ts';
+test('noting requires a separate opt-in and a selected, permitted source', () => {
+  const choice = {
+    sources: { messages: true, calendar: true },
+    folders: [],
+    deep: {
+      documents: false,
+      searches: false,
+      aiPrompts: false,
+      fullDisk: false,
+      calendar: true,
+      messages: true
+    }
+  };
+  assert.equal(mayNote(choice, false), false);
+  assert.equal(mayNote(choice, true), true);
+  assert.equal(mayNote({ ...choice, sources: {} }, true), false);
+  assert.equal(mayNote({ ...choice, deep: undefined }, true), false);
+  assert.equal(mayNote({ ...choice, sources: { calendar: true } }, true), true);
+  assert.equal(mayNote(null, true), false);
+});
 describe('noteAfterRun', () => {
   const run = () => ({
     done: false,

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import NoteDay from './NoteDay.svelte';
+  import { mayNote } from './day-choice.ts';
   import type { AccessChoice } from '@uuli/contract';
   import { onMount } from 'svelte';
   import { api, type SourcesAnswer } from '#lib/api.ts';
@@ -19,6 +21,8 @@
   } from './read-my-mac.ts';
 
   let {
+    firstRun = false,
+    noteDay = $bindable(false),
     resume,
     answer,
     mode,
@@ -26,6 +30,8 @@
     onstart,
     onchoose
   }: {
+    firstRun?: boolean;
+    noteDay?: boolean;
     resume: AccessChoice | null;
     /** The answer about messages and the calendar; null on a run again, which keeps what was saved. */
     answer: ReadsAnswer;
@@ -150,9 +156,5 @@
       Choose what it reads
     </Button>
   </div>
-  {#if answer?.yes}
-    <p class="text-small text-content-muted max-w-[28rem] text-balance">
-      Note my day will start after the scan. You can pause it in Settings. AI sharing is separate.
-    </p>
-  {/if}
+  {#if firstRun && mayNote(choice, true)}<NoteDay bind:noteDay />{/if}
 </div>
