@@ -53,7 +53,7 @@ Everything below is read on your Mac and kept on your Mac. "Default" is how a ne
 Before anything is kept, two checks run:
 
 - **Places you leave out** (a folder, an app, a person, a source) are dropped before memory sees them.
-- **Secrets and one-time codes** (passwords, keys, tokens, sign-in codes) are screened before storage and checked again on the way out. This is a best-effort filter.
+- **Secrets and one-time codes** (passwords, keys, tokens, sign-in codes) are screened before storage and checked again on the way out. Uuli also checks direct questions, selected text and draft fields before asking your AI. If it detects a credential or access code, it asks you to remove it. This is a best-effort filter.
 
 ## Where it is kept
 

@@ -1,3 +1,5 @@
+import { sensitiveInput } from './direct-input.ts';
+import { INPUT_WARNING } from '../input-warning.ts';
 import { IDEA_CONTEXT } from '#lib/ideas/types.ts';
 import type { PageVisit } from '#lib/chats/progress.ts';
 import { daysAhead, todayLine } from './today.ts';
@@ -787,6 +789,8 @@ const nothing = (): AskAnswer => ({ answer: '', sources: [], cites: null, held: 
  */
 export async function answerQuestion(input: AskInput): Promise<AskAnswer> {
   if (!input.question?.trim()) return nothing();
+  if (sensitiveInput(input.question))
+    return { answer: INPUT_WARNING, sources: [], cites: null, held: [], failed: true };
   // No AI picked: nothing is recalled, no gate opens, no ledger row is written.
   const choice = await (await memory()).getSetting<AccessChoice>('access');
   const agent = choice?.agent;
