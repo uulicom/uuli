@@ -114,6 +114,45 @@ export function quickChoice({
   };
 }
 
+// These three add content to sources that otherwise read basic details. Personal
+// communications always have their own controls, even when adding all three.
+export const CONTENT = ['documents', 'searches', 'aiPrompts'] as const;
+export const PERSONAL = ['messages', 'calendar', 'mail'] as const;
+export type ReadField = (typeof CONTENT)[number] | (typeof PERSONAL)[number];
+export const READ_SOURCE = {
+  documents: 'files',
+  searches: 'browser',
+  aiPrompts: 'agents',
+  messages: 'messages',
+  calendar: 'calendar',
+  mail: 'mail'
+} as const satisfies Record<ReadField, SourceKind>;
+
+/** Update the source and its content permission together. Turning a parent off also
+ * forgets any separate permission for all AI turns or for mail attachments. */
+export function withRead(choice: AccessChoice, field: ReadField, on: boolean): AccessChoice {
+  const source = READ_SOURCE[field];
+  const current = { documents: false, searches: false, ...choice.deep };
+  // A dormant permission must not turn a new yes to first prompts into a yes to every prompt.
+  if (!choice.sources.agents || !current.aiPrompts) current.aiTurns = false;
+  if (!choice.sources.mail || !current.mail) current.mailAttachments = false;
+  const deep = nextDeep(current, { [field]: on });
+  const sources = { ...choice.sources };
+  if (on || source === field) sources[source] = on;
+  return { ...choice, sources, deep };
+}
+
+export function withContent(choice: AccessChoice, on: boolean): AccessChoice {
+  if (on && CONTENT.some((key) => !choice.sources[READ_SOURCE[key]])) return choice;
+  return CONTENT.reduce((next, field) => withRead(next, field, on), choice);
+}
+
+export function withSource(choice: AccessChoice, kind: SourceKind, on: boolean): AccessChoice {
+  const field = CONTENT.find((key) => READ_SOURCE[key] === kind);
+  const next = field && (!on || !choice.sources[kind]) ? withRead(choice, field, false) : choice;
+  return { ...next, sources: { ...next.sources, [kind]: on } };
+}
+
 /** "a, b and c". */
 const listed = (words: string[]) =>
   words.length < 2 ? (words[0] ?? '') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;

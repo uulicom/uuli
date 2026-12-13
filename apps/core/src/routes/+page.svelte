@@ -1,10 +1,11 @@
 <script lang="ts">
   import { platform } from '#lib/platform.svelte.ts';
-  import type { AccessChoice, Reveal, RunEvent } from '@uuli/contract';
+  import type { AccessChoice, Guardrail, Reveal, RunEvent } from '@uuli/contract';
   import { goto } from '$app/navigation';
   import { onMount } from 'svelte';
   import { fly } from 'svelte/transition';
-  import { api, followRun } from '#lib/api.ts';
+  import { api, followRun, saveSwitches } from '#lib/api.ts';
+  import { toast } from '#lib/ui/toast.svelte.ts';
   import { clearGreeted, isGreeted, markGreeted } from '#lib/greeted.ts';
   import ExperienceGrid from '#lib/flow/ExperienceGrid.svelte';
   import SetupSky from '#lib/flow/SetupSky.svelte';
@@ -32,6 +33,9 @@
   type Screen = 'landing' | 'ask' | 'folders' | 'ready' | 'access' | 'connect' | 'run' | 'reveal';
   /** The access choice carries through the optional AI permissions step. */
   let pending = $state<AccessChoice | null>(null);
+  // Draft exclusions travel with the scan choices until the user starts the run.
+  let guards = $state<Guardrail[]>([]);
+  let guardOn = $state<Record<string, boolean>>({});
   let nameChoice = $state<Promise<boolean>>();
   /** Back from AI permissions returns to the screen where the person chose access. */
   let pickedOn = $state<'ready' | 'access'>('ready');
@@ -145,6 +149,8 @@
     firstRun = true;
     answer = null;
     pending = null;
+    guards = [];
+    guardOn = {};
     // Where neither can be read, there is nothing to ask.
     screen = askReads ? 'ask' : 'ready';
   }
@@ -169,6 +175,8 @@
     agentKey = undefined;
     answer = null;
     pending = null;
+    guards = [];
+    guardOn = {};
     screen = 'ready';
   }
   /** How each step's words arrive: a short rise, after the screen changes. */
@@ -233,6 +241,7 @@
     // The first run's yes to messages and the calendar also starts noting the day, once the run is done.
     let id: string;
     try {
+      for (const line of await saveSwitches(guards, guardOn)) toast(line);
       if (names !== undefined) await api.setShareNames(names);
       if (sort !== null) await api.setWatch({ aiSort: sort });
       ({ id } = await api.startRun(choice, { noteDay: firstRun && answer?.yes === true }));
@@ -437,6 +446,7 @@
             </p>
           {/if}
           <ReadMyMac
+            resume={pending}
             mode={firstRun ? mode : undefined}
             {answer}
             {agentKey}
@@ -454,7 +464,14 @@
               The run stopped: {error}
             </p>
           {/if}
-          <Access onstart={(choice) => chooseAccess(choice, 'access')} resume={pending} />
+          {#if pending}
+            <Access
+              onstart={(choice) => chooseAccess(choice, 'access')}
+              bind:choice={pending}
+              bind:guards
+              bind:guardOn
+            />
+          {/if}
         </div>
       {:else if screen === 'connect' && pending?.agent && nameChoice}
         <div class="w-full pt-6" in:fly={arrive}>
