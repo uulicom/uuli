@@ -365,7 +365,7 @@
             Try again
           </button>
         {:else if !profiles.length}
-          No supported AI apps found. You can connect one later in Settings.
+          No supported AI apps found. Go back to choose Private to use Uuli without AI.
         {:else if message}
           {message}
         {/if}
@@ -379,14 +379,6 @@
           Continue with {chosen.agent.label}<Icon name="arrow-right" size={16} />
         </Button>
       {/if}
-      <Button
-        size={chosen ? 'sm' : 'lg'}
-        variant={chosen || profiles.length ? 'quiet' : 'primary'}
-        disabled={!!busy || !!phase}
-        onclick={() => oncontinue(NO_AI)}
-      >
-        Continue without AI
-      </Button>
     </footer>
   {/if}
 </section>
