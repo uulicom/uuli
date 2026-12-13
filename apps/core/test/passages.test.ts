@@ -1,3 +1,4 @@
+import { mcpToken } from './mcp-fixture.ts';
 // The full text: scanned bodies and messages become guarded passages; they are read for meaning on
 // this Mac; recall quotes them through the gate; and the MCP server gives other people's words only
 // fenced, names as written, and only with "Let my AI read the full text" on. Every name is made up.
@@ -37,7 +38,7 @@ const { messagePassage } = await import('../src/lib/server/processors/passages.t
 const { recall } = await import('../src/lib/server/recall/index.ts');
 const { recallParts } = await import('../src/lib/server/recall/prompt.ts');
 const { openGate } = await import('../src/lib/server/gate/index.ts');
-const { handleMcp, mcpToken } = await import('../src/lib/server/mcp.ts');
+const { handleMcp } = await import('../src/lib/server/mcp.ts');
 const { revealPassages } = await import('../src/lib/server/passages/reveal.ts');
 
 /** What a chat would send for `question`: recall's lines, sealed by the chat's gate. */

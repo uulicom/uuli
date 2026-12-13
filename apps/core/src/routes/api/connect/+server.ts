@@ -10,7 +10,14 @@ import { desktopDev, readHome, NO_HOME } from '#lib/server/homes.ts';
 import { error, json } from '@sveltejs/kit';
 import type { AgentChoice, AccessChoice } from '@uuli/contract';
 import { isSandboxed, os, pathList, spawnTool, type Os } from '@uuli/platform';
-import { connectedToken, mcpToken, TOKEN_ACCOUNT, TOKEN_SERVICE } from '#lib/server/mcp.ts';
+import {
+  authenticate,
+  changeGrant,
+  grantFor,
+  profileId,
+  provision,
+  TOKEN_SERVICE
+} from '#lib/server/mcp-grants.ts';
 import { agentEnv, ForeignProfileError, ownProfileDir } from '#lib/server/agent-env.ts';
 import { claudeServers, uuliKeyInFile } from '#lib/server/agent-tools.ts';
 
@@ -69,7 +76,8 @@ function run(
  * What Claude runs on the Mac for each connection to get Uuli's header: it reads the token from
  * the login Keychain, so the token is never in Claude's settings file, its argv or this route's.
  */
-const HEADERS_HELPER = `printf '{"Authorization":"Bearer %s"}' "$(/usr/bin/security find-generic-password -s ${TOKEN_SERVICE} -a ${TOKEN_ACCOUNT} -w)"`;
+const headersHelper = (id: string) =>
+  `printf '{"Authorization":"Bearer %s"}' "$(/usr/bin/security find-generic-password -s ${TOKEN_SERVICE} -a uuli-${id} -w)"`;
 
 /**
  * How Connect adds Uuli to Claude Code on this system. On the Mac, the JSON goes in on stdin with
@@ -81,7 +89,8 @@ const HEADERS_HELPER = `printf '{"Authorization":"Bearer %s"}' "$(/usr/bin/secur
 export function _claudeAddArgs(
   system: Os,
   url: string,
-  token: string
+  token: string,
+  id: string
 ): { args: string[]; input?: string } {
   if (system === 'win32')
     return {
@@ -100,7 +109,7 @@ export function _claudeAddArgs(
     };
   return {
     args: ['mcp', 'add-json', '--scope', 'user', 'uuli', '-'],
-    input: JSON.stringify({ type: 'http', url, headersHelper: HEADERS_HELPER })
+    input: JSON.stringify({ type: 'http', url, headersHelper: headersHelper(id) })
   };
 }
 
@@ -197,8 +206,13 @@ function login(agent: Client, env: NodeJS.ProcessEnv) {
   return startLogin(cli, profileDir, (watch) => run(cli, args, clean, undefined, watch));
 }
 
-function bridgeArgs(url: URL) {
-  return ['--disable-sigusr1', join(process.cwd(), 'mcp-bridge.mjs'), url.port || '80'];
+function bridgeArgs(url: URL, agent: Client) {
+  return [
+    '--disable-sigusr1',
+    join(process.cwd(), 'mcp-bridge.mjs'),
+    profileId(agent),
+    url.port || '80'
+  ];
 }
 
 async function healthy(agent: Client, env: NodeJS.ProcessEnv, url: URL): Promise<boolean> {
@@ -210,7 +224,7 @@ async function healthy(agent: Client, env: NodeJS.ProcessEnv, url: URL): Promise
     if (
       server?.type !== 'http' ||
       server.url !== endpoint ||
-      (os !== 'win32' && server.headersHelper !== HEADERS_HELPER)
+      (os !== 'win32' && server.headersHelper !== headersHelper(profileId(agent)))
     )
       return false;
     const r = await run(cli, ['mcp', 'get', 'uuli'], env);
@@ -240,10 +254,10 @@ async function healthy(agent: Client, env: NodeJS.ProcessEnv, url: URL): Promise
       transport?.url === endpoint &&
       transport.bearer_token_env_var === 'UULI_MCP_TOKEN' &&
       !!env.UULI_MCP_TOKEN &&
-      env.UULI_MCP_TOKEN === (await connectedToken())
+      (await authenticate(env.UULI_MCP_TOKEN))?.id === profileId(agent)
     );
   }
-  const args = bridgeArgs(url);
+  const args = bridgeArgs(url, agent);
   if (
     transport?.command !== process.execPath ||
     Object.keys(transport.env ?? {}).length > 0 ||
@@ -300,7 +314,7 @@ export async function GET({ url }) {
   }
   const ready = await signedIn(agent, env);
   return json({
-    connected: ready && (await healthy(agent, env, url)),
+    connected: ready && !!(await grantFor(profileId(agent))) && (await healthy(agent, env, url)),
     keyInFile: agent.cli === 'claude' && uuliKeyInFile(agent),
     message: ready
       ? undefined
@@ -382,14 +396,17 @@ export async function POST({ request, url }) {
     });
   }
   const endpoint = url.origin + '/mcp';
-  const token = await mcpToken();
+  const id = profileId(agent);
+  const token = await provision(agent);
   const failed = () =>
     json({ ok: false, message: 'Could not save the connection. Check the profile and try again.' });
   if (agent.cli === 'claude') {
     const previous = claudeServers(agent).uuli;
-    if (previous && !uuliKeyInFile(agent) && (await healthy(agent, env, url)))
+    if (previous && !uuliKeyInFile(agent) && (await healthy(agent, env, url))) {
+      if ((await grantFor(id))?.level === 'pending') await changeGrant(id, 'read');
       return json({ ok: true, message: 'Uuli is connected to Claude Code.' });
-    const add = _claudeAddArgs(os, endpoint, token);
+    }
+    const add = _claudeAddArgs(os, endpoint, token, id);
     if (previous && !(await run('claude', ['mcp', 'remove', '--scope', 'user', 'uuli'], env)).ok)
       return failed();
     const added = await run('claude', add.args, env, add.input);
@@ -413,12 +430,13 @@ export async function POST({ request, url }) {
             'uuli',
             '--',
             process.execPath,
-            ...bridgeArgs(url)
+            ...bridgeArgs(url, agent)
           ]
         : ['mcp', 'add', 'uuli', '--url', endpoint, '--bearer-token-env-var', 'UULI_MCP_TOKEN'];
     if (!(await run(agent.cli, args, env)).ok) return failed();
   }
   const ok = await healthy(agent, env, url);
+  if (ok && (await grantFor(id))?.level === 'pending') await changeGrant(id, 'read');
   const name = { claude: 'Claude Code', codex: 'Codex', grok: 'Grok Build' }[agent.cli];
   return json({
     ok,

@@ -4,14 +4,16 @@ import { execFileSync } from 'node:child_process';
 import { request } from 'node:http';
 import { createInterface } from 'node:readline';
 
-const port = Number(process.argv[2]);
+const id = process.argv[2];
+if (!/^[a-f0-9]{32}$/.test(id)) process.exit(1);
+const port = Number(process.argv[3]);
 if (!Number.isInteger(port) || port < 1 || port > 65535) process.exit(1);
 
 /** @param {string} line */
 function forward(line) {
   const token = execFileSync(
     '/usr/bin/security',
-    ['find-generic-password', '-s', 'ai.uuli.mcp', '-a', 'uuli', '-w'],
+    ['find-generic-password', '-s', 'ai.uuli.mcp', '-a', 'uuli-' + id, '-w'],
     { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }
   ).trim();
   if (!token) throw new Error();

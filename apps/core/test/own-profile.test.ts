@@ -23,7 +23,10 @@ mkdirSync(elsewhere, { recursive: true });
 test('an entry in the profile is insufficient when Claude cannot reach Uuli', async () => {
   const endpoint = 'http://127.0.0.1:4600/mcp';
   const { _claudeAddArgs } = await import('../src/routes/api/connect/+server.ts');
-  const server = JSON.parse(_claudeAddArgs('darwin', endpoint, '').input!);
+  const { profileId, provision } = await import('../src/lib/server/mcp-grants.ts');
+  const agent = { cli: 'claude' as const, profileDir: mine };
+  await provision(agent);
+  const server = JSON.parse(_claudeAddArgs('darwin', endpoint, '', profileId(agent)).input!);
   writeFileSync(join(mine, '.claude.json'), JSON.stringify({ mcpServers: { uuli: server } }));
   let response = 'Status: ✘ Failed to connect';
   _useConnectRunner(async (_cmd, args) => ({

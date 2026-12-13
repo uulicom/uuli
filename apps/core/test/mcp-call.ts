@@ -1,3 +1,4 @@
+import { mcpToken } from './mcp-fixture.ts';
 // The MCP server as the connected AI calls it: through the real handler, with the real token.
 // The server is imported on the first call, so a file can import this before it sets its home.
 
@@ -7,7 +8,7 @@ export async function mcpRequest(
   params?: Record<string, unknown>,
   origin?: string
 ): Promise<Response> {
-  const { handleMcp, mcpToken } = await import('../src/lib/server/mcp.ts');
+  const { handleMcp } = await import('../src/lib/server/mcp.ts');
   const headers: Record<string, string> = {
     'content-type': 'application/json',
     accept: 'application/json, text/event-stream',

@@ -1,3 +1,4 @@
+import { mcpToken } from './mcp-fixture.ts';
 // Saving to Uuli over MCP: capture_thought, update_thought, forget_thought,
 // list_thoughts and thought_stats through the real handler. Each write is recorded first, passes
 // the door, lands as the user's claim in the truth layer, and can be undone.
@@ -28,7 +29,7 @@ function wordVector(text: string): number[] {
 before(() => useEmbedder(async (texts) => texts.map(wordVector)));
 after(() => useEmbedder(null));
 
-const { handleMcp, mcpToken } = await import('../src/lib/server/mcp.ts');
+const { handleMcp } = await import('../src/lib/server/mcp.ts');
 const { memory } = await import('@uuli/memory');
 const { thoughtChanges, undoThoughtChange } = await import('../src/lib/server/mcp-thoughts.ts');
 

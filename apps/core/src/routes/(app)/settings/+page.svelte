@@ -34,6 +34,8 @@
   import AnswersWith from '#lib/settings/AnswersWith.svelte';
   import AiKnowsNames from '#lib/settings/AiKnowsNames.svelte';
   import AiSeesList from '#lib/settings/AiSeesList.svelte';
+  import ProfileGrants from '#lib/settings/ProfileGrants.svelte';
+  let profileRevision = $state(0);
   import AiAccess from '#lib/settings/AiAccess.svelte';
   import Vault from '#lib/settings/Vault.svelte';
   import YourData from '#lib/settings/YourData.svelte';
@@ -313,7 +315,10 @@
       ? { connected: done.value.ok, busy: false, message: done.value.message }
       : { ...status[key], busy: false };
     // Read again, so the note goes only once the settings file no longer holds the key.
-    if (done?.value.ok) check(cli, dir);
+    if (done?.value.ok) {
+      profileRevision++;
+      check(cli, dir);
+    }
   }
   const devProfile = import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV;
 </script>
@@ -627,6 +632,10 @@
             </div>
           </section>
         {/if}
+        {#if !devProfile}{#key profileRevision}<ProfileGrants
+              {privateMode}
+              refresh={loadClients}
+            />{/key}{/if}
       {:else if section === 'actions'}
         <section class="grid gap-3">
           <h2 class="text-heading font-semibold">Files, installs & calendar</h2>

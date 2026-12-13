@@ -521,7 +521,8 @@ async function child(
   const { openGate } = await import('../src/lib/server/gate/index.ts');
   const { applyRules } = await import('../src/lib/server/processors/items.ts');
   const { UNREACHABLE } = await import('../src/lib/server/ask.ts');
-  const { handleMcp, mcpToken } = await import('../src/lib/server/mcp.ts');
+  const { mcpToken } = await import('../test/mcp-fixture.ts');
+  const { handleMcp } = await import('../src/lib/server/mcp.ts');
   const { createChat, say } = await import('../src/lib/server/chats.ts');
   const { confirmLearned, setLearning } = await import('../src/lib/server/learned.ts');
   const {
