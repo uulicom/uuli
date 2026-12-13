@@ -256,7 +256,12 @@ test('the ask route answers a body that carries a signal, and hands the AI no si
       const res = await ask(body);
       assert.equal(res.status, 200);
       assert.equal(((await res.json()) as { answer: string }).answer, 'Lunch with Ada at noon.');
-      assert.equal(ai.runs.at(-1)?.signal, undefined);
+      const { sharingSignal } = await import('#lib/server/mcp-grants.ts');
+      assert.equal(
+        ai.runs.at(-1)?.signal,
+        sharingSignal(),
+        'only the server can stop this request'
+      );
     }
     assert.equal(ai.runs.length, 2);
   } finally {
