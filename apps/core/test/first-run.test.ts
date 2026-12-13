@@ -147,6 +147,7 @@ describe('readsLine', () => {
     for (const mode of ['private', 'balanced', 'connected'] as const) {
       const c = quickChoice({ mode, data: DATA, can: MAC, answer: { yes: false }, fullDisk: true });
       assert.equal(!!c.agent, mode !== 'private');
+      assert.equal(c.privateMode === true, mode === 'private');
       assert.equal(c.aiReadsText, mode === 'connected');
       assert.equal(c.liveReads, mode === 'connected');
       assert.equal(c.liveWrites, false);

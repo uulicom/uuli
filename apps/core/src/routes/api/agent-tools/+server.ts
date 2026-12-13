@@ -57,6 +57,9 @@ export async function GET({ url }) {
  * given change, and a refused field changes nothing.
  */
 export async function POST({ request }) {
+  const mem = await memory();
+  if ((await mem.getSetting<AccessChoice>('access'))?.privateMode)
+    error(403, 'Leave Private mode in Settings before using AI.');
   const body = (await request.json()) as { on?: unknown; ownSetup?: unknown; agent?: unknown };
   for (const field of ['on', 'ownSetup'] as const)
     if (body[field] !== undefined && typeof body[field] !== 'boolean')
@@ -72,7 +75,6 @@ export async function POST({ request }) {
     if ('refused' in answer) error(400, answer.refused);
     picked = answer;
   }
-  const mem = await memory();
   const access = (await mem.getSetting<AccessChoice>('access')) ?? { sources: {}, folders: [] };
   const next: AccessChoice = { ...access };
   if (typeof body.on === 'boolean') next.agentTools = body.on;

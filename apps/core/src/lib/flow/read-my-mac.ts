@@ -15,7 +15,7 @@ export const PRIVACY_MODES = [
     benefit: 'Best for personalized answers',
     detail: 'Your AI writes your reveal and answers using the sources you approve.',
     example: '“You promised the team a revised deck by noon. The review is at 2 pm on Friday.”',
-    shared: 'Your AI can receive names, relevant passages and file text you ask it to read.'
+    shared: 'Your request, names, relevant passages and files you ask it to read.'
   },
   {
     id: 'balanced',
@@ -24,8 +24,7 @@ export const PRIVACY_MODES = [
     benefit: 'AI help with text you pick',
     detail: 'Uuli builds your reveal locally. Your AI can help with a question or a selection.',
     example: '“Share the team’s message and I can pull out the deadline and draft a reply.”',
-    shared:
-      'Your AI gets your question, selected text and counts of saved items. Saved passages stay here.'
+    shared: 'Your question, selected text and counts. No automatic sharing of saved passages.'
   },
   {
     id: 'private',
@@ -34,7 +33,7 @@ export const PRIVACY_MODES = [
     benefit: 'Local search without AI',
     detail: 'Uuli builds your reveal locally. Search your memory yourself, without AI chat.',
     example: 'Search for “Friday” and read the matching messages to find what you promised.',
-    shared: 'No external AI connection. Uuli sends no memory or questions to an AI provider.'
+    shared: 'Nothing. Leave Private mode to connect or use an external AI.'
   }
 ] as const;
 export type PrivacyMode = (typeof PRIVACY_MODES)[number]['id'];
@@ -95,11 +94,13 @@ export function quickChoice({
     mail: can('mail') && !!saved?.deep?.mail
   });
   const key = agentKey ?? preselectAgent({ saved, resume: null, agents: data.agents });
-  const agent = mode === 'private' ? undefined : pickedAgent(key, saved?.agent);
+  const privateMode = mode === 'private' || saved?.privateMode === true;
+  const agent = privateMode ? undefined : pickedAgent(key, saved?.agent);
   return {
     sources: { ...sources, messages: deep.messages, calendar: deep.calendar, mail: deep.mail },
     folders: saved?.folders ?? data.folders.map((f) => f.path),
     agent,
+    ...(privateMode ? { privateMode: true } : {}),
     deep,
     agentTools: !!agent && !!saved?.agentTools,
     aiReadsText: mode ? full && !!agent : saved?.aiReadsText,

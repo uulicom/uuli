@@ -227,6 +227,7 @@ export function useFastReveal(on: boolean): void {
 }
 
 export function accessAfterRun(choice: AccessChoice, saved: AccessChoice | null): AccessChoice {
+  const privateMode = saved?.privateMode === true || choice.privateMode === true;
   return {
     ...choice,
     aiSeesList: choice.aiSeesList ?? saved?.aiSeesList,
@@ -241,14 +242,28 @@ export function accessAfterRun(choice: AccessChoice, saved: AccessChoice | null)
     agentOwnSetup: saved?.agentOwnSetup ?? choice.agentOwnSetup,
     writeFolders: saved?.writeFolders,
     writeDefaults: saved?.writeDefaults,
-    titlesOnly: saved?.titlesOnly ?? choice.titlesOnly
+    titlesOnly: saved?.titlesOnly ?? choice.titlesOnly,
+    ...(privateMode
+      ? {
+          privateMode: true,
+          agent: undefined,
+          aiReadsText: false,
+          aiSaves: false,
+          agentTools: false,
+          agentOwnSetup: false,
+          liveReads: false,
+          liveWrites: false,
+          liveInstalls: false,
+          liveCalendar: false
+        }
+      : {})
   };
 }
 
 async function execute(state: RunState, asked: AccessChoice, now: Date): Promise<void> {
   const t0 = Date.now();
   // Full Disk Access as macOS has it now, so a grant since the access screen counts.
-  const choice = withDiskNow(asked);
+  const requested = withDiskNow(asked);
   startTrace(state.id);
   const diagnostics = localRevealDiagnostics(state.id);
   // Proof of life once a second, so a long step never looks stuck.
@@ -262,10 +277,11 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
   }, 1000);
   const mem = await memory();
   try {
-    await mem.startRun(state.id, choice);
     // Only change what setup owns. A rerun must not forget an opt-out set in Settings.
     const saved = await mem.getSetting<AccessChoice>('access');
-    const access = accessAfterRun(choice, saved);
+    const access = accessAfterRun(requested, saved);
+    const choice = access.privateMode ? access : requested;
+    await mem.startRun(state.id, choice);
     await mem.setSetting('access', access);
     const revealAgent = access.aiReadsText === false ? null : choice.agent;
     mark('setup.done', { agent: choice.agent?.cli ?? 'local', memory: memoryEngine() ?? null });

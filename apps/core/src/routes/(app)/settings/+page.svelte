@@ -103,6 +103,20 @@
   >({});
   /** Set once the AI logins have been looked for, so "none found" is not said too early. */
   let clients = $state<WelcomeAgent[]>([]);
+  let privateMode = $state(false);
+  async function leavePrivate() {
+    try {
+      const res = await fetch('/api/private-mode', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ leavePrivate: true })
+      });
+      if (!res.ok) throw Error();
+      await loadClients();
+    } catch {
+      toast('Could not change your mode. Try again.');
+    }
+  }
   let agentsLoaded = $state(false);
   let liveReads = $state(true);
   /** The AI Uuli answers with, as stored when the logins were looked for. */
@@ -188,6 +202,11 @@
     failed = false;
     try {
       const s = await api.sources();
+      privateMode = s.saved?.privateMode === true;
+      if (privateMode) {
+        agentsLoaded = true;
+        return;
+      }
       agents = s.agents.filter((a) => a.path);
       saved = s.saved?.agent;
       savedLogin = s.savedLogin;
@@ -454,117 +473,130 @@
           <ReadSources />
         </section>
       {:else if section === 'connect'}
-        <section class="grid gap-3">
-          <h2 class="text-heading font-semibold">Your AI</h2>
-          <div id="primary" tabindex="-1" class="card">
-            {#if failed}<p class="p-4">
-                {READ_FAILED} <button class="underline" onclick={loadClients}>Retry</button>
+        {#if privateMode}
+          <section class="grid gap-3">
+            <h2 class="text-heading font-semibold">Private mode</h2>
+            <p class="text-content-secondary max-w-[36rem]">
+              Uuli uses local memory and search. AI connections and chat are off. Leaving Private
+              mode lets you pick an AI. Nothing connects until you choose one.
+            </p>
+            <div>
+              <Button variant="secondary" onclick={leavePrivate}>Leave Private mode</Button>
+            </div>
+          </section>
+        {:else}
+          <section class="grid gap-3">
+            <h2 class="text-heading font-semibold">Your AI</h2>
+            <div id="primary" tabindex="-1" class="card">
+              {#if failed}<p class="p-4">
+                  {READ_FAILED} <button class="underline" onclick={loadClients}>Retry</button>
+                </p>
+              {:else if agentsLoaded}<AnswersWith {agents} {saved} {savedLogin} />{:else}<p
+                  class="text-content-muted p-4"
+                >
+                  Checking accounts…
+                </p>{/if}
+            </div>
+          </section>
+          <section id="profiles" tabindex="-1" class="grid gap-3">
+            <div class="mt-3">
+              <h3 class="text-body font-semibold">Connect your AI</h3>
+              <p class="text-content-muted text-small mt-0.5 max-w-[38rem]">
+                {#if devProfile}
+                  Dev uses your existing sign-in. Other AI sessions can only ask the installed Uuli
+                  for context.
+                {:else}
+                  Connect your agent to Uuli's local MCP server so it can look up your work,
+                  commitments and preferences. Your agent can check your sharing rules before
+                  writing for someone else.
+                {/if}
               </p>
-            {:else if agentsLoaded}<AnswersWith {agents} {saved} {savedLogin} />{:else}<p
-                class="text-content-muted p-4"
-              >
-                Checking accounts…
-              </p>{/if}
-          </div>
-        </section>
-        <section id="profiles" tabindex="-1" class="grid gap-3">
-          <div class="mt-3">
-            <h3 class="text-body font-semibold">Connect your AI</h3>
-            <p class="text-content-muted text-small mt-0.5 max-w-[38rem]">
-              {#if devProfile}
-                Dev uses your existing sign-in. Other AI sessions can only ask the installed Uuli
-                for context.
-              {:else}
-                Connect your agent to Uuli's local MCP server so it can look up your work,
-                commitments and preferences. Your agent can check your sharing rules before writing
-                for someone else.
-              {/if}
-            </p>
-          </div>
-          {#if clients.length}
-            <ul class="card divide-border-subtle divide-y">
-              {#each clients as a (a.cli)}
-                {#each a.profiles as p (p.dir)}
-                  {@const s = status[`${a.cli}|${p.dir}`] ?? {}}
-                  <li class="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
-                    <div class="min-w-0 flex-1 basis-40">
-                      <div class="text-body font-medium">{a.label}</div>
-                      <div class="text-content-muted text-small mt-0.5 truncate">
-                        {p.label}{p.account ? ` · ${p.account}` : ''}
+            </div>
+            {#if clients.length}
+              <ul class="card divide-border-subtle divide-y">
+                {#each clients as a (a.cli)}
+                  {#each a.profiles as p (p.dir)}
+                    {@const s = status[`${a.cli}|${p.dir}`] ?? {}}
+                    <li class="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
+                      <div class="min-w-0 flex-1 basis-40">
+                        <div class="text-body font-medium">{a.label}</div>
+                        <div class="text-content-muted text-small mt-0.5 truncate">
+                          {p.label}{p.account ? ` · ${p.account}` : ''}
+                        </div>
                       </div>
-                    </div>
-                    {#if p.setup}
-                      <span class="text-small">Run <code>{p.setup}</code> in Terminal.</span>
-                      <Button size="sm" variant="secondary" onclick={loadClients}>Retry</Button>
-                    {:else}
-                      {#if s.connected}
-                        <span
-                          class="text-status-success-label text-small flex shrink-0 items-center gap-1.5 font-medium"
+                      {#if p.setup}
+                        <span class="text-small">Run <code>{p.setup}</code> in Terminal.</span>
+                        <Button size="sm" variant="secondary" onclick={loadClients}>Retry</Button>
+                      {:else}
+                        {#if s.connected}
+                          <span
+                            class="text-status-success-label text-small flex shrink-0 items-center gap-1.5 font-medium"
+                          >
+                            <Icon name="check" size={14} stroke={2.2} /> Connected
+                          </span>
+                        {/if}
+                        <Button
+                          size="sm"
+                          variant={s.connected ? 'quiet' : 'secondary'}
+                          busy={s.busy}
+                          onclick={() => connect(a.cli, p.dir)}
                         >
-                          <Icon name="check" size={14} stroke={2.2} /> Connected
-                        </span>
+                          {s.connected ? 'Reconnect' : 'Connect'}
+                        </Button>
                       {/if}
-                      <Button
-                        size="sm"
-                        variant={s.connected ? 'quiet' : 'secondary'}
-                        busy={s.busy}
-                        onclick={() => connect(a.cli, p.dir)}
-                      >
-                        {s.connected ? 'Reconnect' : 'Connect'}
-                      </Button>
-                    {/if}
-                    {#if s.message}
-                      <p class="text-content-secondary text-small w-full">{s.message}</p>
-                    {/if}
-                    {#if s.keyNote}
-                      <p class="text-content-secondary text-small w-full">
-                        Press Connect again so your AI app stops keeping Uuli's key in its settings
-                        file.
-                      </p>
-                    {/if}
-                  </li>
+                      {#if s.message}
+                        <p class="text-content-secondary text-small w-full">{s.message}</p>
+                      {/if}
+                      {#if s.keyNote}
+                        <p class="text-content-secondary text-small w-full">
+                          Press Connect again so your AI app stops keeping Uuli's key in its
+                          settings file.
+                        </p>
+                      {/if}
+                    </li>
+                  {/each}
                 {/each}
-              {/each}
-            </ul>
-          {:else if agentsLoaded}
-            <Empty icon="chat" title="No AI found on this {w.computer} yet.">
-              Install and sign in to one, then come back here to connect it.
-            </Empty>
-          {/if}
-          <details class="text-small">
-            <summary class="text-content-secondary cursor-pointer">
-              Instructions for your agent
-            </summary>
-            <p class="text-content-muted mt-2">
-              Add this to the project instructions your agent reads, such as AGENTS.md for Codex or
-              CLAUDE.md for Claude Code.
-            </p>
-            <pre
-              class="text-content-secondary my-2 whitespace-pre-wrap select-all">{AGENT_CONTEXT}</pre>
-            <Button
-              variant="quiet"
-              onclick={async () => {
-                try {
-                  await navigator.clipboard.writeText(AGENT_CONTEXT);
-                  toast('Agent instructions copied.');
-                } catch {
-                  toast('Select the instructions above to copy them.');
-                }
-              }}
-            >
-              Copy instructions
-            </Button>
-          </details>
-        </section>
-        <section class="grid gap-3">
-          <h2 class="text-heading font-semibold">Sharing & tools</h2>
-          <div id="names" tabindex="-1"><AiKnowsNames /></div>
-          <div id="list" tabindex="-1"><AiSeesList /></div>
-          <div id="access" tabindex="-1"><AiAccess /></div>
-          <div id="tools" tabindex="-1" class="card divide-border-subtle divide-y">
-            {#if !devProfile}<AgentTools save />{/if}<OwnSetup />
-          </div>
-        </section>
+              </ul>
+            {:else if agentsLoaded}
+              <Empty icon="chat" title="No AI found on this {w.computer} yet.">
+                Install and sign in to one, then come back here to connect it.
+              </Empty>
+            {/if}
+            <details class="text-small">
+              <summary class="text-content-secondary cursor-pointer">
+                Instructions for your agent
+              </summary>
+              <p class="text-content-muted mt-2">
+                Add this to the project instructions your agent reads, such as AGENTS.md for Codex
+                or CLAUDE.md for Claude Code.
+              </p>
+              <pre
+                class="text-content-secondary my-2 whitespace-pre-wrap select-all">{AGENT_CONTEXT}</pre>
+              <Button
+                variant="quiet"
+                onclick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(AGENT_CONTEXT);
+                    toast('Agent instructions copied.');
+                  } catch {
+                    toast('Select the instructions above to copy them.');
+                  }
+                }}
+              >
+                Copy instructions
+              </Button>
+            </details>
+          </section>
+          <section class="grid gap-3">
+            <h2 class="text-heading font-semibold">Sharing & tools</h2>
+            <div id="names" tabindex="-1"><AiKnowsNames /></div>
+            <div id="list" tabindex="-1"><AiSeesList /></div>
+            <div id="access" tabindex="-1"><AiAccess /></div>
+            <div id="tools" tabindex="-1" class="card divide-border-subtle divide-y">
+              {#if !devProfile}<AgentTools save />{/if}<OwnSetup />
+            </div>
+          </section>
+        {/if}
       {:else if section === 'actions'}
         <section class="grid gap-3">
           <h2 class="text-heading font-semibold">Files, installs & calendar</h2>

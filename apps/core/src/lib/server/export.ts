@@ -187,8 +187,11 @@ export async function restoreExport(
   // Only the settings an export writes come back: an edited file cannot set a token or a path.
   for (const [k, v] of Object.entries(body.settings ?? {})) {
     if (!SETTINGS.includes(k)) continue;
-    if (k === 'access') await mem.mergeSetting('access', v as Record<string, unknown>);
-    else await mem.setSetting(k, v);
+    if (k === 'access') {
+      // An older export cannot silently reconnect an AI after the user chose Private.
+      if ((await mem.getSetting<{ privateMode?: boolean }>('access'))?.privateMode) continue;
+      await mem.mergeSetting('access', v as Record<string, unknown>);
+    } else await mem.setSetting(k, v);
   }
   // Restored claims and rules get their vectors again, made on this Mac.
   for (const table of ['claims', 'guardrails']) {

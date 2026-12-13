@@ -39,6 +39,8 @@ export const SOURCE_KINDS: readonly SourceKind[] = [
 
 /** What the user ticked on the access screen. */
 export interface AccessChoice {
+  /** Local memory and search only. An explicit Settings action is needed to allow external AI. */
+  privateMode?: boolean;
   sources: Partial<Record<SourceKind, boolean>>;
   /** Absolute folder paths the `files` and `git` scanners may read (names only). */
   folders: string[];
