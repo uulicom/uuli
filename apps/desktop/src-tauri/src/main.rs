@@ -14,6 +14,8 @@ mod server;
 #[cfg(target_os = "macos")]
 mod update;
 #[cfg(target_os = "macos")]
+mod vault;
+#[cfg(target_os = "macos")]
 mod window_controls;
 
 use std::env::consts::EXE_SUFFIX;
@@ -146,6 +148,8 @@ fn main() {
             }
             say("quitting");
             server::stop();
+            #[cfg(target_os = "macos")]
+            vault::close();
         }
         _ => {}
     });
@@ -239,6 +243,26 @@ fn start(app: &AppHandle) {
         (env::uuli_home(), env::log_file())
     };
     show_loading(app);
+    #[cfg(target_os = "macos")]
+    let home = if dev {
+        home
+    } else {
+        if !vault::allow_launch(&home) {
+            return fail(
+                app,
+                "Uuli stayed locked. Open it again and use Touch ID or your Mac password.",
+            );
+        }
+        match vault::migrate_if_requested(&home) {
+            Ok(Some(message)) => alert(app, MessageDialogKind::Info, message),
+            Ok(None) => (),
+            Err(message) => return fail(app, message),
+        }
+        match vault::open(&home) {
+            Ok(path) => path,
+            Err(message) => return fail(app, message),
+        }
+    };
     let server = Server {
         dev,
         node,
