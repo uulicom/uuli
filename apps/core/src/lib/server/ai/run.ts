@@ -2,11 +2,19 @@
 // read of what the installed app can do, comes through `runCli`, so a test can stand in for the
 // process with `useCliRunner` and no test can start a real one.
 import type { AgentChoice, AgentCli } from '@uuli/contract';
-import { realpathSync } from 'node:fs';
+import {
+  realpathSync,
+  mkdirSync,
+  readFileSync,
+  lstatSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { findTool, isSandboxed, pathList, spawnTool } from '@uuli/platform';
-import { callEnv } from '../agent-env.ts';
+import { parse, stringify, type TomlTable } from 'smol-toml';
+import { callEnv, ownProfileDir } from '../agent-env.ts';
 
 export interface CliRun {
   cli: AgentCli;
@@ -15,6 +23,8 @@ export interface CliRun {
   args: string[];
   /** Written to the process's stdin. */
   input: string;
+  ownSetup?: boolean;
+  images?: string[];
   cwd: string;
   /** How long the process may run before it is stopped. */
   ms: number;
@@ -77,135 +87,155 @@ export async function runCli(run: CliRun): Promise<CliOut> {
 /** How long a stopped process gets to end before it is ended outright, and then how long its pipes get to close. */
 export const STOP_GRACE_MS = 5_000;
 
-// Keep sign-in and runtime files available while protecting stored conversations,
-// personal memory and persistent startup instructions from provider subprocesses.
-const history = [
-  'sessions',
-  'archived_sessions',
-  'history.jsonl',
-  'projects',
-  'memories',
-  'shell_snapshots'
-];
-const protectedFiles = [
-  'config.toml',
-  'settings.json',
-  'hooks',
-  'hooks.json',
-  'rules',
-  'skills',
-  'plugins',
-  'AGENTS.md',
-  'CLAUDE.md'
-];
-function profileRestrictions(profile: string) {
-  const files = [...history, ...protectedFiles];
-  return {
-    args: files.flatMap((file, i) => ['-D', 'SENSITIVE' + i + '=' + join(profile, file)]),
-    policy: files.map(
-      (_, i) =>
-        '(deny ' +
-        (i < history.length ? 'file-read* ' : '') +
-        'file-write* (subpath (param "SENSITIVE' +
-        i +
-        '")))'
-    )
-  };
+// Each prompt gets its own HOME, caches and temp files. Never copy a credential.
+// Path-bound keyrings keep their original profile identity under the same file restrictions.
+export function turnHome(
+  cli: AgentCli,
+  home: string,
+  profile: string,
+  folder: string,
+  env: NodeJS.ProcessEnv,
+  setup = false
+) {
+  env.TMPDIR = folder;
+  env.HOME = folder;
+  env.XDG_CACHE_HOME = join(folder, '.cache');
+  if (cli === 'grok') return; // grokTurn already prepared its strict profile.
+  if (cli === 'claude') {
+    if (setup) env.HOME = home;
+    if (setup || env.CLAUDE_CONFIG_DIR) return;
+    // The default login must leave CLAUDE_CONFIG_DIR unset for Keychain.
+    mkdirSync(join(folder, '.claude'), { mode: 0o700 });
+    let account;
+    try {
+      const config = JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8'));
+      account = config?.oauthAccount;
+    } catch {
+      return;
+    }
+    if (account)
+      writeFileSync(
+        join(folder, '.claude.json'),
+        JSON.stringify({ oauthAccount: account, hasCompletedOnboarding: true }),
+        { mode: 0o600, flag: 'wx' }
+      );
+    return;
+  }
+  // Codex refuses to create helpers inside TMPDIR. Keep its temp area beside its profile.
+  env.TMPDIR = join(folder, 'tmp');
+  mkdirSync(env.TMPDIR, { mode: 0o700, recursive: true });
+  env.CODEX_SQLITE_HOME = folder;
+  let config: TomlTable = {};
+  try {
+    config = parse(readFileSync(join(profile, 'config.toml'), 'utf8'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  if (
+    setup ||
+    (config.cli_auth_credentials_store && config.cli_auth_credentials_store !== 'file')
+  ) {
+    env.CODEX_HOME = profile;
+    return;
+  }
+  const dir = join(folder, '.codex');
+  mkdirSync(dir, { mode: 0o700 });
+  env.CODEX_HOME = dir;
+  const auth = join(profile, 'auth.json');
+  const info = lstatSync(auth, { throwIfNoEntry: false });
+  if (info) {
+    if (!info.isFile()) throw new Error('Expected a regular sign-in file.');
+    symlinkSync(auth, join(dir, 'auth.json'));
+  }
+  const keys = [
+    'model',
+    'model_provider',
+    'model_providers',
+    'model_reasoning_effort',
+    'service_tier',
+    'forced_login_method',
+    'forced_chatgpt_workspace_id',
+    'chatgpt_base_url',
+    'openai_base_url'
+  ];
+  const kept = Object.fromEntries(Object.entries(config).filter(([key]) => keys.includes(key)));
+  writeFileSync(join(dir, 'config.toml'), stringify(kept), { mode: 0o600, flag: 'wx' });
 }
 
-/** The outer Mac sandbox follows child processes, including a command the CLI starts. */
-export function codexBox(home: string, profile: string, folder: string) {
-  const restrictions = profileRestrictions(profile);
-  const policy = [
+// Restrict the whole process tree, including Claude calls with approved external tools.
+export function providerBox(
+  cli: AgentCli,
+  home: string,
+  profile: string,
+  folder: string,
+  setup = false,
+  images: string[] = [],
+  bound = false
+) {
+  const args: string[] = [];
+  const rules = [
     '(version 1)',
     '(allow default)',
-    '(deny file-read* file-write* (subpath (param "HOME")) (subpath "/Users") (subpath "/Volumes"))',
-    // Node resolves the CLI symlink one ancestor at a time. It needs to stat /Users itself.
-    '(allow file-read-metadata (literal "/Users") (subpath (param "HOME")))',
-    '(allow file-read* (subpath (param "NODE")) (subpath (param "BIN")) (subpath (param "TOOLS")) (subpath (param "PROFILE")))',
-    '(allow file-write* (subpath (param "PROFILE")))',
-    ...restrictions.policy,
-    '(deny file-read* file-write* (regex #"/uuli-ai-[^/]+(/|$)"))',
-    '(allow file-read* file-write* (subpath (param "CALL")))'
-  ].join('\n');
-  return [
-    '-D',
-    'HOME=' + home,
-    '-D',
-    'PROFILE=' + profile,
-    ...restrictions.args,
-    '-D',
-    'NODE=' + join(home, '.nvm/versions/node'),
-    '-D',
-    'BIN=' + join(home, '.local/bin'),
-    '-D',
-    'TOOLS=' + join(home, '.local/share/codex'),
-    '-D',
-    'CALL=' + folder,
-    '-p',
-    policy
+    '(deny file-read* file-write* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders") (subpath (param "HOME")))',
+    '(allow file-read-metadata (literal "/Users") (subpath (param "HOME")) (subpath "/private/var/folders") (subpath "/private/tmp"))'
   ];
-}
-
-/** Claude's native install and Keychain sign-in need their own runtime paths.
- * Keep private Mac stores and other providers out of a normal prompt process. */
-export function claudeBox(home: string, profile: string, folder: string) {
-  const restrictions = profileRestrictions(profile);
-  const blocked = [
-    '.ssh',
-    '.aws',
-    '.codex',
-    '.grok',
-    'Library/Messages',
-    'Library/Mail',
-    'Library/Calendars',
-    'Library/Application Support/Uuli',
-    'Pictures/Photos Library.photoslibrary'
-  ];
-  return [
-    ...restrictions.args,
-    ...blocked.flatMap((file, i) => ['-D', 'BLOCK' + i + '=' + join(home, file)]),
-    '-D',
-    'CALL=' + folder,
-    '-p',
-    [
-      '(version 1)',
-      '(allow default)',
-      ...blocked.map((_, i) => '(deny file-read* file-write* (subpath (param "BLOCK' + i + '")))'),
-      ...restrictions.policy,
-      '(deny file-read* file-write* (regex #"/uuli-ai-[^/]+(/|$)"))',
-      '(allow file-read* file-write* (subpath (param "CALL")))'
-    ].join('\n')
-  ];
+  const allow = (path: string, type = 'literal', op = 'file-read*') => {
+    const key = 'PATH' + args.length;
+    args.push('-D', key + '=' + path);
+    rules.push('(allow ' + op + ' (' + type + ' (param "' + key + '")))');
+  };
+  for (const bin of ['.nvm/versions/node', '.local/bin', '.local/share/' + cli, '.' + cli + '/bin'])
+    allow(join(home, bin), 'subpath');
+  if (cli === 'codex') {
+    allow(join(profile, 'auth.json'), 'literal', 'file-read* file-write*');
+    // Codex rotates its own login with an atomic rename in the same directory.
+    rules.push(
+      '(allow file-read* file-write* (require-all (subpath (param "PROFILE")) (regex #"/[.]auth-[a-zA-Z0-9]+$")))'
+    );
+    if (setup || bound) allow(join(profile, 'config.toml'));
+  } else if (cli === 'claude') {
+    if (bound) allow(join(profile, '.claude.json'));
+    if (setup) {
+      allow(join(home, '.claude.json'));
+      allow(join(profile, 'settings.json'));
+    }
+  } else allow(join(profile, 'auth.json'));
+  if (setup) for (const dir of ['plugins', 'hooks', 'skills']) allow(join(profile, dir), 'subpath');
+  for (const image of images) allow(image);
+  rules.push('(deny file-read* file-write* (regex #"/uuli-ai-[^/]+(/|$)"))');
+  allow(folder, 'subpath', 'file-read* file-write*');
+  return ['-D', 'HOME=' + home, '-D', 'PROFILE=' + profile, ...args, '-p', rules.join('\n')];
 }
 
 function spawnCli(run: CliRun, env: NodeJS.ProcessEnv): Promise<CliOut> {
   return new Promise((resolve, reject) => {
-    // Through the platform, which finds a Windows `.cmd` shim on PATH; elsewhere a plain spawn.
     let file: string = run.cli;
     let args = run.args;
-    if (process.platform === 'darwin' && run.cli === 'codex' && args[0] === 'exec') {
+    const prompt = { claude: '-p', codex: 'exec', grok: '--prompt-file' }[run.cli];
+    if (process.platform === 'darwin' && args[0] === prompt) {
       const home = realpathSync(homedir());
-      const profile = realpathSync(env.CODEX_HOME ?? join(home, '.codex'));
-      if (!profile.startsWith(home + '/') || !/^\.codex[^/]*$/.test(profile.slice(home.length + 1)))
-        throw new Error('Codex needs a private profile.');
-      const tool = findTool('codex', (env.PATH ?? '').split(':'));
-      if (!tool) throw new Error('Codex is not installed.');
+      const profile = realpathSync(run.agent.profileDir ?? join(home, '.' + run.cli));
+      if (!ownProfileDir(profile, home) || profile === home)
+        throw new Error('Invalid provider profile.');
+      const folder = realpathSync(run.cwd);
+      const tool = findTool(run.cli, (env.PATH ?? '').split(':'));
+      if (!tool) throw new Error('AI app is not installed.');
+      const setup = run.ownSetup === true;
+      turnHome(run.cli, home, profile, folder, env, setup);
       file = '/usr/bin/sandbox-exec';
-      args = [...codexBox(home, profile, realpathSync(run.cwd)), tool.file, ...args];
-    }
-    if (
-      process.platform === 'darwin' &&
-      run.cli === 'claude' &&
-      args[0] === '-p' &&
-      args.includes('--strict-mcp-config')
-    ) {
-      const home = realpathSync(homedir());
-      const profile = realpathSync(env.CLAUDE_CONFIG_DIR ?? join(home, '.claude'));
-      const tool = findTool('claude', (env.PATH ?? '').split(':'));
-      if (!tool) throw new Error('Claude is not installed.');
-      file = '/usr/bin/sandbox-exec';
-      args = [...claudeBox(home, profile, realpathSync(run.cwd)), tool.file, ...args];
+      args = [
+        ...providerBox(
+          run.cli,
+          home,
+          profile,
+          folder,
+          setup,
+          run.images?.map((p) => realpathSync(p)),
+          env.CODEX_HOME === profile || !!env.CLAUDE_CONFIG_DIR
+        ),
+        tool.file,
+        ...args
+      ];
     }
     const child = spawnTool(file, args, {
       cwd: run.cwd,

@@ -42,4 +42,4 @@ node packages/models/scripts/provenance.ts /Applications/Uuli.app "$(git rev-par
 
 An exact match produces no output and exits successfully. Check the installer signature separately. The inventory allows file comparison. It does not establish how proprietary models were trained or make private archives public.
 
-On Mac, Codex and ordinary Claude calls restrict access to their profile histories and protect startup settings. Claude calls that explicitly enable external tools use the provider's permissions. Grok runs with a temporary profile. These controls still require trust in the installed provider and the tools you approve.
+Mac prompts run with temporary working files and file restrictions inherited by external tools. Ordinary calls use a disposable home. Named Claude profiles and Codex keyring logins keep their profile identity. Codex can refresh its sign-in file. Enabling provider setup allows additional settings and plugins. These controls still require trust in the installed provider and the tools you approve.

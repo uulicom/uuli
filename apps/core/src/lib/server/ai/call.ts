@@ -390,7 +390,7 @@ async function ownSetupArgs(
   if (live && agent.cli === 'claude') return noUser();
   const flags = await ownSetupFlags(agent);
   if (!flags) throw new Error('Cannot verify AI isolation. Update your AI app and try again.');
-  return [...flags, ...(scratch ? noUser() : [])];
+  return [...flags, ...(agent.cli === 'claude' ? noUser() : [])];
 }
 
 /**
@@ -616,6 +616,7 @@ async function send<T>(
               env: tools
                 ? { CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: String(PERMIT_SERVER_MS) }
                 : { ...CLAUDEAI_CONNECTORS_OFF },
+              ownSetup: !tools && own.length === 0,
               input: pictured ? claudeTurn(req.prompt, req.pictures) : req.prompt,
               cwd,
               ms: req.ms,
@@ -641,6 +642,8 @@ async function send<T>(
     const out = await runCli({
       cli: 'codex',
       agent: req.agent,
+      ownSetup: own.length === 0,
+      images: req.pictures.map((p) => p.path),
       args: [
         'exec',
         '--json',
