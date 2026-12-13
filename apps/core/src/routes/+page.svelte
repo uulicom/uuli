@@ -115,13 +115,14 @@
       (!hasReveal || (import.meta.env.DEV && import.meta.env.VITE_UULI_ONBOARDING === '1'))
   );
   function back() {
-    if (screen === 'ask' && mode === 'private') mode = undefined;
     if (screen === 'ask') screen = 'landing';
     else if (screen === 'folders') screen = askReads ? 'ask' : 'landing';
     else if (screen === 'ready')
       screen = firstRun ? (asksFolders ? 'folders' : askReads ? 'ask' : 'landing') : 'landing';
     else if (screen === 'access') screen = 'ready';
     else if (screen === 'connect') screen = pickedOn;
+    // Private skips the AI picker. Its first step can be Ask or Ready, depending on platform.
+    if (screen === 'landing' && mode === 'private') mode = undefined;
   }
 
   function choosePrivacy(next: PrivacyMode) {
@@ -315,7 +316,7 @@
           <button
             type="button"
             class="text-content-secondary hover:text-content-primary hover:bg-surface-card-hover pressable text-small flex h-7.5 items-center gap-1 rounded-8 ps-1.5 pe-2.5 font-medium"
-            onclick={back}
+            onclickcapture={back}
           >
             <Icon name="chevron-right" size={15} class="rotate-180 rtl:rotate-0" />
             Back
@@ -372,9 +373,13 @@
     {:else if pickingAI || (at >= 0 && mode !== 'private')}
       {#if pickingAI}
         <div class="flex items-center gap-3">
-          <Button variant="quiet" onclick={() => (mode = undefined)}>
+          <button
+            type="button"
+            class="pressable text-small text-content-secondary hover:text-content-primary px-3 py-2"
+            onclickcapture={() => (mode = undefined)}
+          >
             Back to privacy choices
-          </Button>
+          </button>
           <span class="text-content-secondary text-small" role="status">
             {PRIVACY_MODES.find((item) => item.id === mode)?.title}
           </span>
