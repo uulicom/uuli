@@ -63,7 +63,14 @@ export function assetsFor(files, version) {
   if (!dmg?.startsWith('Uuli-' + version + '-macOS-arm64-') || !checksum)
     throw Error('Missing Mac installer or checksum');
   const archive = dmg.slice(0, -4) + '.app.tar.gz';
-  const ordered = [dmg, checksum, archive, archive + '.sig', 'latest.json'];
+  const ordered = [
+    dmg,
+    checksum,
+    dmg.slice(0, -4) + '.models.json',
+    archive,
+    archive + '.sig',
+    'latest.json'
+  ];
   if (ordered.some((name) => !files.includes(name)))
     throw Error('Only a complete signed updater can enter the release draft');
   return ordered;
@@ -174,7 +181,7 @@ function attach() {
   for (const asset of current.assets) {
     if (assets.includes(asset.name)) continue;
     if (
-      !/^Uuli-\d+\.\d+\.\d+-macOS-arm64-\d+-\d+\.(?:dmg|app\.tar\.gz(?:\.sig)?)$|^SHA256SUMS-\d+-\d+\.txt$/.test(
+      !/^Uuli-\d+\.\d+\.\d+-macOS-arm64-\d+-\d+\.(?:dmg|models\.json|app\.tar\.gz(?:\.sig)?)$|^SHA256SUMS-\d+-\d+\.txt$/.test(
         asset.name
       )
     )

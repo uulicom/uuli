@@ -31,3 +31,15 @@ Uuli is supported on the Mac only: Apple Silicon, macOS 13 or later. The Windows
 ## Known gaps
 
 - On Windows (experimental), Connect writes the MCP token into Claude's settings file, not the keychain.
+
+## Check the models in a Mac release
+
+The installer’s `.models.json` lists the source commit, archive tag and hashes, and each bundled model file’s size and SHA-256. From the matching Uuli checkout, with Node 24.2 or later, compare your app to the file from that release.
+
+```sh
+node packages/models/scripts/provenance.ts /Applications/Uuli.app "$(git rev-parse HEAD)" | cmp - Uuli-*.models.json
+```
+
+An exact match produces no output and exits successfully. Check the installer signature separately. The inventory allows file comparison. It does not establish how proprietary models were trained or make private archives public.
+
+On Mac, Codex and ordinary Claude calls restrict access to their profile histories and protect startup settings. Claude calls that explicitly enable external tools use the provider's permissions. Grok runs with a temporary profile. These controls still require trust in the installed provider and the tools you approve.

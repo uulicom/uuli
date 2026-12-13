@@ -21,11 +21,11 @@ jobs:
       sha: ${{ steps.plan.outputs.sha }}
       build: ${{ steps.plan.outputs.build }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
       - id: plan
@@ -47,11 +47,11 @@ jobs:
     outputs:
       sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
           cache: npm
@@ -86,7 +86,7 @@ jobs:
         run: |
           sha=$(node apps/desktop/scripts/handoff.ts pack "$RUNNER_TEMP/built/uuli-built.tar")
           echo "sha256=$sha" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: mac-built
           overwrite: true
@@ -109,17 +109,17 @@ jobs:
       signing: ${{ steps.sign.outputs.signing }}
     steps:
       # The scripts and entitlements come from the commit, never from the build.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: mac-built
           path: ${{ runner.temp }}/built
@@ -135,7 +135,7 @@ jobs:
         run: |
           test "$(uname -m)" = arm64
           brew install librsvg
-          python -m pip install dmgbuild==1.6.7
+          python -m pip install --require-hashes --only-binary=:all: -r apps/desktop/scripts/requirements-dmg.txt
           npm ci --ignore-scripts --no-audit --no-fund -w @uuli/desktop
           config=apps/desktop/src-tauri/tauri.conf.json
           jq --arg version "$VERSION" '.version = $version' "$config" > "$RUNNER_TEMP/tauri.json"
@@ -175,6 +175,7 @@ jobs:
           mkdir -p dist
           build="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           dmg="Uuli-$VERSION-macOS-arm64-$build.dmg"
+          node packages/models/scripts/provenance.ts "$app" "$BUILD_SHA" > "dist/${dmg%.dmg}.models.json"
           bash apps/desktop/scripts/dmg.sh "$app" "dist/$dmg"
           if [[ "$signing" == notarized ]]; then
             COPYFILE_DISABLE=1 tar -czf "dist/${dmg%.dmg}.app.tar.gz" -C "$(dirname "$app")" Uuli.app
@@ -191,7 +192,7 @@ jobs:
       - name: Checksum the release assets
         working-directory: dist
         run: |
-          files=(*.dmg)
+          files=(*.dmg *.models.json)
           if [[ -f latest.json ]]; then files+=(*.app.tar.gz *.sig latest.json); fi
           shasum -a 256 "${files[@]}" > "SHA256SUMS-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.txt"
       - name: Remove the temporary signing credentials
@@ -201,7 +202,7 @@ jobs:
           if [[ -f "$RUNNER_TEMP/uuli-signing.keychain-db" ]]; then
             security delete-keychain "$RUNNER_TEMP/uuli-signing.keychain-db"
           fi
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: mac-installer
           overwrite: true
@@ -219,15 +220,16 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       SIGNING: ${{ needs.sign.outputs.signing }}
+      BUILD_SHA: ${{ needs.plan.outputs.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: mac-installer
           path: dist
@@ -242,6 +244,7 @@ jobs:
             updated="$RUNNER_TEMP/unpacked/Uuli.app"
             xcrun stapler validate "$updated"
             node apps/desktop/scripts/check-bundle.ts --app "$updated" --version "$VERSION"
+            node packages/models/scripts/provenance.ts "$updated" "$BUILD_SHA" | cmp - dist/*.models.json
             node apps/desktop/scripts/sign.ts --verify "$updated" --expect notarized
             xcrun stapler validate "$dmg"
             spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
@@ -251,24 +254,27 @@ jobs:
           hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
           trap 'hdiutil detach "$mount"' EXIT
           node apps/desktop/scripts/check-bundle.ts --app "$mount/Uuli.app" --version "$VERSION"
+          node packages/models/scripts/provenance.ts "$mount/Uuli.app" "$BUILD_SHA" | cmp - dist/*.models.json
           node apps/desktop/scripts/sign.ts --verify "$mount/Uuli.app" --expect "$SIGNING"
 
   draft:
     needs: [plan, sign, verify]
+    # Ad-hoc installers stay in temporary CI artifacts.
+    if: needs.sign.outputs.signing == 'notarized'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     outputs:
       rebuild: ${{ steps.attach.outputs.rebuild }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: mac-installer
           path: dist

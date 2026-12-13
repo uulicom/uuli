@@ -83,7 +83,7 @@ export async function grokTurn(t: Turn, runCli: CliRunner) {
     [
       '[profiles.uuli]',
       'extends = "strict"',
-      'read_only = ' + JSON.stringify(process.env.XAI_API_KEY ? [] : [profile])
+      'read_only = ' + JSON.stringify(process.env.XAI_API_KEY ? [] : [auth])
     ].join('\n')
   );
   const servers = t.live

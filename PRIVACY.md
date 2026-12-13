@@ -209,8 +209,8 @@ We list these so you can weigh them:
 - **Your AI app's own hooks and plugins** load only if you turn on "Let Uuli's calls use your AI app's own setup". It is off by default. Requests needing the isolation check stop if Uuli cannot verify support. Settings reports the failed check.
 - **On Windows**, Connect writes the MCP token into Claude's settings file, not the Credential Manager.
 - **A program running as you can read Uuli's open memory.** Your login guards the mounted folder. Other programs you run may also be able to read Keychain items. Run only software you trust, and keep FileVault on.
-- **Codex keeps its shell.** Claude runs with no built-in tools on Uuli's calls. Codex has no switch to turn off its command tool, so Uuli runs it read-only; on Mac a second sandbox restricts access to home files. Its own profile, software folders and temporary working folder remain accessible. If that matters to you, pick Claude Code, or None.
-- **Uuli's own small models come from a private release for now.** The code and invented examples that make them are in `tools/`, but a stranger cannot yet download the exact files the app ships.
+- **Codex keeps its shell.** Claude runs with no built-in tools on Uuli's calls. Codex has no switch to turn off its command tool, so Uuli runs it read-only; on Mac a second sandbox restricts access to home files. It can still use login files, software folders and the temporary working folder. The Mac sandbox restricts session history and changes to startup settings. If that matters to you, pick Claude Code, or None.
+- **Uuli's own small models come from a private release for now.** The code and invented examples that make them are in `tools/`, and the release inventory lists hashes for the bundled files. The original archives remain private.
 - **Fencing reduces prompt injection; it does not remove it.** The cards above keep you in control of every action.
 
 ## Changes to this page
