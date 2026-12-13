@@ -79,7 +79,7 @@ export function profileOrbit(count: number, width: number, capacity = count) {
   const narrow = width < 620;
   const half = Math.ceil(count / 2);
   const rows = Math.ceil(capacity / (narrow ? 4 : 2));
-  const height = count === 0 ? 238 : narrow ? 166 + rows * 270 : Math.max(324, rows * 146 + 60);
+  const height = count === 0 ? 238 : narrow ? 222 + rows * 270 : Math.max(324, rows * 146 + 60);
   const card = Math.min(narrow ? 204 : 220, narrow ? (width - 16) / 2 : width * 0.265);
   const mark = Math.min(narrow ? 144 : 176, width * 0.25 + (narrow ? 32 : 0));
   const cx = width / 2;

@@ -4,6 +4,7 @@
    * every screen's marks agree and none ships a logo. Add a name here, never an inline path.
    */
   const PATHS = {
+    bolt: 'M13.5 2.5 4.8 13h6.1l-.9 8.5L19.2 10h-6.4l.7-7.5Z',
     home: 'M4 11.2 12 4.5l8 6.7V19a1 1 0 0 1-1 1h-4.2v-5.2H9.2V20H5a1 1 0 0 1-1-1Z',
     list: 'M9.5 6.5H20M9.5 12H20M9.5 17.5H20M3.8 6.4l1.3 1.3 2.3-2.5M3.8 11.9l1.3 1.3 2.3-2.5M4.2 17.5h2.4',
     day: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17ZM12 7.5V12l3 2',

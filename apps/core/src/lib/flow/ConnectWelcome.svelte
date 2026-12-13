@@ -8,7 +8,7 @@
   import Icon from '#lib/ui/Icon.svelte';
   import { ms } from '#lib/ui/motion.ts';
   import { profileOrbit, wireColor } from './profile-orbit.ts';
-  import { loginKey, NO_AI, offeredAgents } from './agent-pick.ts';
+  import { connectionQueue, loginKey, NO_AI, offeredAgents } from './agent-pick.ts';
 
   import ProviderInstall from './ProviderInstall.svelte';
   import SignInProgress from '#lib/flow/SignInProgress.svelte';
@@ -41,6 +41,8 @@
   let provider = $state<WelcomeAgent>();
   let installing = $state(false);
   let installingKey = $state('');
+  let batch = $state(false);
+  let stopping = $state(false);
   let busy = $state('');
   let zap = $state('');
   let loading = $state(true);
@@ -64,7 +66,12 @@
   const visible = $derived(matches.slice(pageStart, pageStart + pageSize));
   const orbit = $derived(profileOrbit(visible.length, width, Math.min(pageSize, matches.length)));
   let phase = $state<'leaving' | 'arriving' | null>(null);
-  const blocked = $derived(!!busy || installing || !!phase);
+  const blocked = $derived(!!busy || batch || installing || !!provider || !!phase);
+  const queue = $derived(connectionQueue(matches, connections));
+  const allLinked = $derived(
+    matches.some((p) => connections[p.key]) &&
+      matches.every((p) => p.agent.install || connections[p.key])
+  );
   let direction = $state(1);
   let deck = $state<HTMLDivElement>();
   async function turnPage(step: number) {
@@ -124,6 +131,7 @@
       // Keep the same cards and in-flight request when someone goes back to compare modes.
       if (!requested) void discover();
     } else {
+      if (batch) stopping = true;
       if (!comparing) enteredSetup = true;
       provider = undefined;
       if (profiles.some((p) => p.agent.installing)) requested = false;
@@ -188,24 +196,62 @@
       primaryKey = key;
       return;
     }
+    await link(agent, dir, key, false);
+  }
+
+  async function connectAll() {
+    if (blocked || loading || !queue.length) return;
+    const pending = queue;
+    batch = true;
+    stopping = false;
+    message = '';
+    let failed = 0;
+    try {
+      for (const [index, profile] of pending.entries()) {
+        if (stopping || !picking) break;
+        page = Math.floor(matches.indexOf(profile) / pageSize);
+        message = `Connecting ${index + 1} of ${pending.length}…`;
+        await link(profile.agent, profile.dir, profile.key, true);
+        if (!connections[profile.key]) failed++;
+      }
+      const signIn = matches.some((p) => p.setup && !p.agent.install && !connections[p.key]);
+      message = stopping
+        ? 'Stopped connecting profiles.'
+        : failed || signIn
+          ? 'Choose a remaining profile to sign in or try again.'
+          : '';
+    } finally {
+      batch = false;
+      stopping = false;
+    }
+  }
+
+  async function link(agent: WelcomeAgent, dir: string, key: string, together: boolean) {
     busy = key;
     try {
       const [result] = await Promise.all([
-        connection.connect(agent.cli, dir, addConnection),
-        pause(ms(520))
+        together
+          ? addConnection({ cli: agent.cli, profileDir: dir, interactive: false })
+          : connection.connect(agent.cli, dir, addConnection),
+        pause(ms(together ? 240 : 520))
       ]);
       if (!picking) return;
       if (!result.ok) {
-        message = result.message || `Could not connect to ${agent.label}. Try again.`;
+        if (result.signedOut) {
+          const card = profiles.find((p) => p.key === key);
+          if (card) card.setup = 'Sign in';
+        }
+        if (!together)
+          message = result.message || `Could not connect to ${agent.label}. Try again.`;
         return;
       }
       zap = key;
       connections[key] = true;
-      primaryKey = key;
-      message = result.message;
+      if (!together || !chosen) primaryKey = key;
+      if (!together) message = result.message;
       await pause(ms(500));
     } catch {
-      message = `Could not connect to ${agent.label}. Try again.`;
+      if (!together) message = `Could not connect to ${agent.label}. Try again.`;
     } finally {
       zap = '';
       busy = '';
@@ -341,6 +387,36 @@
     ></div>
 
     {#if picking}
+      {#if !loading && !loadFailed && (batch || queue.length || allLinked)}
+        <button
+          type="button"
+          class="connect-all pressable"
+          style:inset-block-start={`calc(50% + ${(orbit.mark * MARK_HEIGHT) / MARK_WIDTH / 2 + 12}px)`}
+          disabled={batch ? stopping : blocked || allLinked}
+          title={batch
+            ? 'Finish the current profile and stop'
+            : allLinked
+              ? 'All profiles connected'
+              : `Connect signed-in profiles across all matching pages (${queue.length})`}
+          onclick={() => (batch ? (stopping = true) : connectAll())}
+        >
+          <Icon
+            name={allLinked && !batch ? 'check' : 'bolt'}
+            size={16}
+            stroke={2.2}
+            class="text-band-1"
+          />
+          {batch
+            ? stopping
+              ? 'Stopping…'
+              : 'Stop'
+            : allLinked
+              ? 'Connected'
+              : query
+                ? 'Connect matches'
+                : 'Connect all'}
+        </button>
+      {/if}
       <div class="deck" bind:this={deck}>
         {#each visible as { agent, dir, key, setup }, i (key)}
           {@const node = orbit.nodes[i]}
@@ -517,6 +593,29 @@
         color-mix(in srgb, var(--color-band-4) 5%, transparent),
         transparent 52%
       );
+  }
+  .connect-all {
+    position: absolute;
+    z-index: 1;
+    inset-inline-start: 50%;
+    translate: -50% 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    white-space: nowrap;
+    padding-inline: 0.8rem;
+    min-block-size: 2rem;
+    border-radius: 999px;
+    background: var(--color-surface-card);
+    border: 1px solid var(--color-accent-line);
+    color: var(--color-content-primary);
+    box-shadow: var(--shadow-1);
+    font-size: var(--text-small);
+    font-weight: 600;
+  }
+  .connect-all:enabled:hover {
+    background: var(--color-surface-card-hover);
+    border-color: var(--color-accent);
   }
   .deck {
     position: absolute;

@@ -6,6 +6,22 @@ export const NO_AI = 'none';
 /** The start screen's key for one login, "cli|profileDir"; the CLI's own folder is "". */
 export const loginKey = (cli: string, dir: string | undefined) => `${cli}|${dir ?? ''}`;
 
+type ProfileCard = {
+  key: string;
+  agent: { install?: boolean; installing?: string };
+  setup?: string;
+};
+
+/** One pass through all matching pages. Setup and browser sign-in require a separate click. */
+export function connectionQueue<T extends ProfileCard>(
+  matches: T[],
+  connected: Record<string, boolean>
+) {
+  return matches.filter(
+    ({ key, agent, setup }) => !connected[key] && !agent.install && !agent.installing && !setup
+  );
+}
+
 /** A repeat run keeps the model saved for the selected login. */
 export function pickedAgent(key: string, saved?: AgentChoice): AgentChoice | undefined {
   if (key === NO_AI) return undefined;
