@@ -14,6 +14,7 @@
     title,
     confirm,
     busy = false,
+    danger = true,
     onconfirm,
     oncancel,
     children
@@ -23,6 +24,7 @@
     /** The danger button's words: "Delete 7 chats". */
     confirm: string;
     busy?: boolean;
+    danger?: boolean;
     onconfirm: () => void | Promise<void>;
     oncancel: () => void;
     /** What else the person should know before saying yes. */
@@ -97,8 +99,8 @@
         <Button variant="secondary" onclick={oncancel}>Cancel</Button>
       </span>
       <Button
-        variant="danger"
-        class="text-status-danger-label! bg-status-danger-surface!"
+        variant={danger ? 'danger' : 'primary'}
+        class={danger ? 'text-status-danger-label! bg-status-danger-surface!' : ''}
         {busy}
         onclick={() => void onconfirm()}
       >

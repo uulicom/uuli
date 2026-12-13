@@ -10,6 +10,7 @@
   import { profileOrbit, wireColor } from './profile-orbit.ts';
   import { loginKey, NO_AI, offeredAgents } from './agent-pick.ts';
 
+  import ProviderInstall from './ProviderInstall.svelte';
   import SignInProgress from '#lib/flow/SignInProgress.svelte';
   import { ProviderConnection } from '#lib/flow/provider-connection.svelte.ts';
   const connection = new ProviderConnection();
@@ -37,6 +38,9 @@
   let profiles = $state<{ agent: WelcomeAgent; dir: string; key: string; setup?: string }[]>([]);
   let connections = $state<Record<string, boolean>>({});
   let primaryKey = $state(NO_AI);
+  let provider = $state<WelcomeAgent>();
+  let installing = $state(false);
+  let installingKey = $state('');
   let busy = $state('');
   let zap = $state('');
   let loading = $state(true);
@@ -60,11 +64,12 @@
   const visible = $derived(matches.slice(pageStart, pageStart + pageSize));
   const orbit = $derived(profileOrbit(visible.length, width, Math.min(pageSize, matches.length)));
   let phase = $state<'leaving' | 'arriving' | null>(null);
+  const blocked = $derived(!!busy || installing || !!phase);
   let direction = $state(1);
   let deck = $state<HTMLDivElement>();
   async function turnPage(step: number) {
     const next = page + step;
-    if (phase || busy || next < 0 || next * pageSize >= matches.length) return;
+    if (blocked || next < 0 || next * pageSize >= matches.length) return;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       page = next;
       return;
@@ -84,24 +89,29 @@
   const pause = (duration: number) => new Promise<void>((done) => setTimeout(done, duration));
 
   async function discover() {
+    requested = true;
     loading = true;
     loadFailed = false;
     try {
       message = '';
-      const found = offeredAgents(await findProfiles());
+      const available = await findProfiles();
+      const found = [...offeredAgents(available), ...available.filter((a) => a.install)];
       const detected = found.flatMap((agent) =>
         agent.profiles.map(({ dir, setup, connected, primary, transcriptBytes = 0 }, order) => {
           const key = loginKey(agent.cli, dir);
-          connections[key] = connections[key] || connected;
+          connections[key] = !agent.install && (connections[key] || connected);
           return { agent, dir, key, setup, order, transcriptBytes, primary: connected && primary };
         })
       );
       profiles = detected.sort(
         (a, b) => b.transcriptBytes - a.transcriptBytes || a.order - b.order
       );
+      if (found.some((a) => a.installing)) {
+        message = 'An installation is underway. Select the provider to continue setup.';
+      }
       if (primaryKey === NO_AI)
         primaryKey = initialKey ?? detected.find((p) => p.primary)?.key ?? NO_AI;
-      page = Math.max(0, Math.floor(profiles.findIndex((p) => p.key === initialKey) / pageSize));
+      page = Math.max(0, Math.floor(matches.findIndex((p) => p.key === initialKey) / pageSize));
     } catch {
       loadFailed = true;
     } finally {
@@ -112,11 +122,17 @@
   $effect(() => {
     if (picking) {
       // Keep the same cards and in-flight request when someone goes back to compare modes.
-      if (!requested) {
-        requested = true;
-        void discover();
-      }
-    } else if (!comparing) enteredSetup = true;
+      if (!requested) void discover();
+    } else {
+      if (!comparing) enteredSetup = true;
+      provider = undefined;
+      if (profiles.some((p) => p.agent.installing)) requested = false;
+    }
+  });
+
+  // The installer outlives its card. Rediscover on return even if the progress UI has unmounted.
+  $effect(() => {
+    if (installing) requested = false;
   });
 
   // The layout owns the empty slot. The elephant stays in one coordinate system outside it,
@@ -143,9 +159,30 @@
     if (picking) return connection.cancel;
   });
 
+  function installed(agent: WelcomeAgent) {
+    const dir = agent.profiles[0].dir;
+    const position = profiles.findIndex(
+      (p) => p.agent.cli === agent.cli && p.dir === dir && p.agent.path
+    );
+    if (loadFailed || position < 0) {
+      message = 'Couldn’t find the new profile. Check the installation and try again.';
+      loadFailed = true;
+      return;
+    }
+    search = '';
+    page = Math.floor(position / pageSize);
+    void connect(profiles[position].agent, dir);
+  }
+
   async function connect(agent: WelcomeAgent, dir: string) {
-    if (busy || phase) return;
+    if (blocked) return;
     const key = loginKey(agent.cli, dir);
+    if (agent.install) {
+      message = '';
+      installingKey = key;
+      provider = agent;
+      return;
+    }
     message = '';
     if (connections[key]) {
       primaryKey = key;
@@ -188,11 +225,10 @@
       <h1 id="connect-title">Connect your AI</h1>
       <p class="text-reading text-content-secondary mx-auto mt-3 max-w-[31rem]">
         {#if import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV}
-          Choose an AI for Uuli Dev. Sign in through your browser if needed. Your usual Uuli
-          connections stay the same.
+          Choose or install an AI for Uuli Dev. Sign in through your browser if needed.
         {:else}
-          Connect an AI to give it access to Uuli’s context. Choose Claude Code, Codex or Grok Build
-          as Uuli’s primary AI. Sign in through your browser if needed.
+          Choose or install a provider to connect it to Uuli’s context. Sign in through your browser
+          if needed.
         {/if}
       </p>
     </header>
@@ -206,7 +242,7 @@
             aria-label="Find a profile"
             placeholder="Find a profile or folder"
             value={search}
-            disabled={!!busy || !!phase}
+            disabled={blocked}
             oninput={(e) => {
               search = e.currentTarget.value;
               page = 0;
@@ -223,7 +259,7 @@
             size="sm"
             variant="secondary"
             aria-label="Previous profiles"
-            disabled={!!busy || !!phase || page === 0}
+            disabled={blocked || page === 0}
             onclick={() => turnPage(-1)}
           >
             <Icon name="chevron-right" size={14} class="rotate-180" />
@@ -232,7 +268,7 @@
             size="sm"
             variant="secondary"
             aria-label="Next profiles"
-            disabled={!!busy || !!phase || pageStart + pageSize >= matches.length}
+            disabled={blocked || pageStart + pageSize >= matches.length}
             onclick={() => turnPage(1)}
           >
             <Icon name="chevron-right" size={14} />
@@ -308,6 +344,7 @@
       <div class="deck" bind:this={deck}>
         {#each visible as { agent, dir, key, setup }, i (key)}
           {@const node = orbit.nodes[i]}
+          {@const adding = installing && key === installingKey}
           {@const linked = connections[key]}
           {@const selected = linked && chosen?.key === key}
           <button
@@ -319,16 +356,18 @@
             style:inset-inline-start="{node.x}px"
             style:inset-block-start="{node.y}px"
             style:inline-size="{orbit.card}px"
-            disabled={!!busy || !!phase || loading}
-            aria-busy={busy === key}
-            title={dir}
-            aria-label="{setup && !linked
-              ? 'Sign in'
-              : linked
-                ? selected
-                  ? 'Uuli’s primary AI'
-                  : 'Set as Uuli’s primary AI'
-                : 'Connect'}: {agent.label}, {dir}"
+            disabled={blocked || loading}
+            aria-busy={adding || busy === key}
+            title={agent.install ? 'Install ' + agent.label : dir}
+            aria-label="{agent.install
+              ? 'Install'
+              : setup && !linked
+                ? 'Sign in'
+                : linked
+                  ? selected
+                    ? 'Uuli’s primary AI'
+                    : 'Set as Uuli’s primary AI'
+                  : 'Connect'}: {agent.label}{agent.install ? '' : ', ' + dir}"
             onclick={() => connect(agent, dir)}
           >
             {#if selected}
@@ -346,11 +385,15 @@
               <span class="name">{agent.label}</span>
             </span>
             <span class="folder">
-              {dir}
+              {agent.install
+                ? { claude: 'Anthropic', codex: 'OpenAI', grok: 'xAI' }[agent.cli]
+                : dir}
             </span>
             <span class="card-state">
               <Icon name={linked ? 'check' : 'plus'} size={13} stroke={2.25} />
-              {#if busy === key && connection.waiting}Signing in…{:else if setup && !linked && busy !== key}Sign
+              {#if adding}Installing…{:else if agent.install}{agent.installing
+                  ? 'Continue setup'
+                  : 'Install'}{:else if busy === key && connection.waiting}Signing in…{:else if setup && !linked && busy !== key}Sign
                 in{:else if linked && !selected}
                 <span class="connected-label">Connected</span><span class="primary-action">
                   Make primary
@@ -366,6 +409,7 @@
   </div>
 
   {#if picking}
+    <ProviderInstall bind:provider bind:busy={installing} refresh={discover} ready={installed} />
     <footer class="flex flex-col items-center gap-3 text-center">
       <div class="text-small text-content-secondary max-w-[35rem]" role="status">
         {#if loading}
@@ -386,7 +430,7 @@
         {#if !visible.some((p) => p.key === chosen.key)}
           <p class="text-caption text-content-secondary">Uuli’s primary AI · {chosen.dir}</p>
         {/if}
-        <Button size="lg" disabled={!!busy || !!phase} onclick={() => oncontinue(primaryKey)}>
+        <Button size="lg" disabled={blocked} onclick={() => oncontinue(primaryKey)}>
           Continue with {chosen.agent.label}<Icon name="arrow-right" size={16} />
         </Button>
       {/if}
@@ -758,6 +802,9 @@
     white-space: nowrap;
   }
   .primary-action,
+  .station[aria-busy='true'] .card-state {
+    color: var(--color-accent);
+  }
   .station:is(:hover, :focus) .connected-label {
     display: none;
   }

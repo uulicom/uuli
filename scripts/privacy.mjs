@@ -7,7 +7,7 @@ const destinations = {
   send: 'Message recipient',
   roast: 'X composer',
   'provider-login': 'AI sign-in provider',
-  install: 'Package registry',
+  install: 'Package registry or AI provider',
   fetch: 'Registry or git host',
   page: 'Page host'
 };

@@ -36,6 +36,8 @@ export interface ProviderProgress {
 }
 
 export type WelcomeAgent = Omit<DetectedAgent, 'profiles'> & {
+  install?: boolean;
+  installing?: string;
   profiles: (DetectedAgent['profiles'][number] & {
     connected: boolean;
     setup?: string;
@@ -233,6 +235,8 @@ export const api = {
     ),
   connect: (agent: { cli: WelcomeAgent['cli']; profileDir?: string; interactive?: boolean }) =>
     send<ProviderProgress>('/api/connect', 'POST', agent),
+  installProvider: (cli: WelcomeAgent['cli']) =>
+    send<ProviderProgress>('/api/connect', 'POST', { action: 'install', cli }),
   providerProgress: (id: string, action: 'progress' | 'cancel' = 'progress') =>
     send<ProviderProgress>('/api/connect', 'POST', { action, id }),
   /** Whether Uuli learns from chats, and the rows of What you told Uuli. */
