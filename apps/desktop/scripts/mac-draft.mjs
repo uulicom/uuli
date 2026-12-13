@@ -11,16 +11,33 @@ export function releasePlan(releases) {
   const [major, minor, patch] = latest?.parts ?? [0, 0, 0];
   const version = `${major}.${minor}.${patch + 1}`;
   const tag = 'v' + version;
+  const tagged = releases.find((r) => r.draft && r.tag_name === tag);
+  const recoverable = releases.filter((r) => canRecover(r, version));
+  if (!tagged && recoverable.length > 1)
+    throw new Error(
+      'Multiple untagged installer drafts for ' + version + '. Review them before building.'
+    );
   return {
     version,
     tag,
     previous: latest?.release,
-    draft: releases.find((r) => r.draft && r.tag_name === tag)
+    draft: tagged ?? recoverable[0]
   };
 }
 
 const start = '<!-- uuli-installer -->';
 const end = '<!-- /uuli-installer -->';
+
+// A draft can lose its proposed tag on edit. Only reclaim our generated installer for this patch.
+function canRecover(release, version) {
+  return (
+    release.draft &&
+    /^untagged-[a-f0-9]+$/i.test(release.tag_name) &&
+    release.name === 'Uuli ' + version &&
+    release.body?.includes(start) &&
+    release.body.includes(end)
+  );
+}
 
 export function buildNotes(body, notes) {
   const block = start + '\n' + notes.trim() + '\n' + end;
@@ -52,6 +69,28 @@ export function assetsFor(files, version) {
   return ordered;
 }
 
+// GitHub can replace a draft tag with untagged-* if a PATCH omits tag_name.
+export function patchDraft(draft, tag, sha, body, request = api) {
+  const updated = request(
+    '-X',
+    'PATCH',
+    releasesUrl + '/' + draft.id,
+    '-f',
+    'tag_name=' + tag,
+    '-f',
+    'target_commitish=' + sha,
+    '-f',
+    'body=' + body
+  );
+  if (
+    updated.id !== draft.id ||
+    !updated.draft ||
+    updated.tag_name !== tag ||
+    updated.target_commitish !== sha
+  )
+    throw new Error('GitHub did not keep the expected installer draft for ' + tag);
+}
+
 function attach() {
   const { version, tag, previous, draft } = plan();
   const sha = process.env.BUILD_SHA;
@@ -80,9 +119,11 @@ function attach() {
     ...(previous ? ['-f', 'previous_tag_name=' + previous.tag_name] : [])
   );
   const notes = readFileSync('dist/notes.md', 'utf8') + '\n' + generated.body;
-  if (!draft) {
+  if (draft?.tag_name !== tag) {
     const refs = api(`repos/${repo}/git/matching-refs/tags/${tag}`);
     if (refs.some((r) => r.ref === 'refs/tags/' + tag)) throw new Error(tag + ' already exists.');
+  }
+  if (!draft) {
     gh([
       'release',
       'create',
@@ -100,13 +141,23 @@ function attach() {
   }
 
   // New files have build-specific names. Keep the working installer until every upload succeeds.
-  function stillDraft() {
+  function stillDraft(expectedTag = tag) {
     const current = api(releasesUrl + '/' + draft.id);
     if (!current.draft) {
       output('rebuild', current.target_commitish !== sha);
       return null;
     }
+    if (current.tag_name !== expectedTag)
+      throw new Error('The installer draft tag changed during upload.');
     return current;
+  }
+  if (draft.tag_name !== tag) {
+    // gh release upload resolves the draft by tag. Restore it on the original ID first.
+    const current = stillDraft(draft.tag_name);
+    if (!current) return;
+    if (!canRecover(current, version))
+      throw new Error('The installer draft changed during the build.');
+    patchDraft(current, tag, current.target_commitish, current.body);
   }
   for (const file of assets) {
     const current = stillDraft();
@@ -119,15 +170,7 @@ function attach() {
   }
   const current = stillDraft();
   if (!current) return;
-  api(
-    '-X',
-    'PATCH',
-    releasesUrl + '/' + draft.id,
-    '-f',
-    'target_commitish=' + sha,
-    '-f',
-    'body=' + buildNotes(current.body || '', notes)
-  );
+  patchDraft(current, tag, sha, buildNotes(current.body || '', notes));
   for (const asset of current.assets) {
     if (assets.includes(asset.name)) continue;
     if (

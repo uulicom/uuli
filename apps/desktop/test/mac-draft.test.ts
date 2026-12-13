@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { assetsFor, buildNotes, releasePlan } from '../scripts/mac-draft.mjs';
+import { assetsFor, buildNotes, patchDraft, releasePlan } from '../scripts/mac-draft.mjs';
 
 test('merges reuse one patch draft until its tag is published', () => {
   const releases = [{ tag_name: 'model-weights', draft: false }];
@@ -56,4 +56,51 @@ test('attach the feed last and never publish a partial draft or mix different bu
   assert.throws(() =>
     assetsFor([...assets.slice(0, 3), base + '-other.app.tar.gz.sig', 'latest.json'], '0.0.2')
   );
+});
+
+test('an untagged installer is recovered by version and generated notes only', () => {
+  const draft = {
+    id: 42,
+    tag_name: 'untagged-abc123',
+    draft: true,
+    name: 'Uuli 0.0.1',
+    body: buildNotes('For review', 'Build one')
+  };
+  const unrelated = [
+    { ...draft, name: 'Uuli 0.0.2' },
+    { ...draft, tag_name: 'beta' },
+    { ...draft, draft: false },
+    { ...draft, body: 'Unrelated notes' }
+  ];
+  assert.equal(releasePlan(unrelated).draft, undefined);
+  assert.equal(releasePlan([...unrelated, draft]).draft, draft);
+  const duplicate = { ...draft, id: 43 };
+  assert.throws(() => releasePlan([draft, duplicate]), /Multiple untagged/);
+  const tagged = { ...draft, tag_name: 'v0.0.1' };
+  assert.equal(releasePlan([draft, tagged, duplicate]).draft, tagged);
+  assert.equal(releasePlan([draft, { ...tagged, draft: false }]).draft, undefined);
+});
+
+test('every refresh keeps the proposed tag and verifies the same draft before cleanup', () => {
+  const draft = { id: 42, draft: true, tag_name: 'v0.0.1', target_commitish: 'next' };
+  const notes = buildNotes('Keep this', 'Updated');
+  patchDraft(draft, draft.tag_name, 'next', notes, (...args: string[]) => {
+    assert.equal(args[1], 'PATCH');
+    assert.match(args[2], /\/releases\/42$/);
+    assert.ok(args.includes('tag_name=v0.0.1'));
+    assert.ok(args.includes('target_commitish=next'));
+    assert.ok(args.includes('body=' + notes));
+    return draft;
+  });
+  for (const change of [
+    { tag_name: 'untagged-abc123' },
+    { draft: false },
+    { id: 43 },
+    { target_commitish: 'old' }
+  ]) {
+    assert.throws(
+      () => patchDraft(draft, draft.tag_name, 'next', notes, () => ({ ...draft, ...change })),
+      /expected installer draft/
+    );
+  }
 });
