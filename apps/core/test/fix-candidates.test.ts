@@ -69,7 +69,12 @@ beforeEach(async () => {
   useCliRunner(null);
   useMomentReader(null);
   await mem.setSetting('learn-chats', true);
-  await mem.setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent
+  } satisfies AccessChoice);
 });
 
 /** The lantern workshop, ten days ahead at 6 PM, on the calendar ahead only: no Memory node. */

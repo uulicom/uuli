@@ -77,3 +77,25 @@ test('tools require both profile approval and an explicit access choice, includi
   await changeGrant(profileId(profile), 'revoke');
   assert.equal((await tool()).status, 401);
 });
+
+test('a personal reset invalidates a working grant even when the Keychain survives', async () => {
+  const { memory } = await import('@uuli/memory');
+  const { provision, changeGrant, profileId } = await import('../src/lib/server/mcp-grants.ts');
+  const mem = await memory();
+  const profile = { cli: 'codex' as const, profileDir: '/fixture/second' };
+  const token = await provision(profile);
+  await changeGrant(profileId(profile), 'read');
+  await mem.setSetting('access', { aiReadsText: true, aiSaves: true });
+  const denied = await ask(token, {
+    jsonrpc: '2.0',
+    id: 3,
+    method: 'tools/call',
+    params: { name: 'capture_thought', arguments: { content: 'This must not be saved.' } }
+  });
+  assert.match(await denied.text(), /read-only/);
+  await mem.resetGathered({ personal: true });
+  assert.equal((await ask(token)).status, 401);
+  await mem.setSetting('access', { aiReadsText: true, aiSaves: true });
+  assert.equal((await ask(token)).status, 401);
+  assert.notEqual(await provision(profile), token);
+});

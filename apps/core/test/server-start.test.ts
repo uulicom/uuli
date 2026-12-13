@@ -71,7 +71,7 @@ test('a hot reload does not consume a reset scheduled for the next start', async
   }
 });
 
-test('the server still starts when the ledger cannot be written, and says why in the log', async () => {
+test('the server still starts when the ledger cannot be written, and logs only the error category', async () => {
   const errors = mock.method(console, 'error', () => {});
   await (await memory()).close();
 
@@ -80,11 +80,10 @@ test('the server still starts when the ledger cannot be written, and says why in
   await import(new URL('../src/hooks.server.ts?closed', import.meta.url).href);
 
   const said = errors.mock.calls.map((c) => String(c.arguments[0]));
+  const startup = errors.mock.calls.filter((c) => c.arguments[0] === 'uuli: startup failed');
+  assert.ok(startup.every((c) => c.arguments.length === 1));
   errors.mock.restore();
-  assert.ok(
-    said.includes('uuli: could not mark the requests cut off when Uuli last stopped'),
-    `logged: ${JSON.stringify(said)}`
-  );
+  assert.ok(said.includes('uuli: startup failed'), `logged: ${JSON.stringify(said)}`);
 });
 
 /** The key this process made for itself, with no shell: the hooks keep it in the data folder. */
