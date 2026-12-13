@@ -52,6 +52,13 @@ Before anything is signed, `apps/desktop/scripts/check-bundle.ts` fails the run 
 
 With only the model token set, the workflow produces an ad-hoc test build and labels its draft accordingly. Gatekeeper can block that build on another Mac. Once the Apple credentials are present, the workflow imports the identity into a temporary runner keychain, signs and notarizes the app, signs and notarizes the final DMG, staples the tickets and checks Gatekeeper. An incomplete signing configuration or rejected submission fails the build. [Apple’s notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
 
+## Launch readiness
+
+- [ ] Publish and verify the three onboarding pages before launch. Open each link from a clean install and confirm it opens in the default browser without changing the selected mode.
+  - [Privacy Policy](https://uuli.com/privacy-policy)
+  - [Terms of Service](https://uuli.com/terms-of-service)
+  - [Zero data retention for AI](https://uuli.com/zero-data-retention-for-ai). For each supported provider, explain which accounts and features qualify, how to enable and verify the setting, what exceptions apply and when it is unavailable. Check the guide link in all three info popups.
+
 ## Publish
 
 Open the draft in **Releases**. Check the commit, the signing status in the notes, and the version. Download both assets and run `shasum -a 256 -c SHA256SUMS-*.txt` beside them. Open the DMG on a clean Apple silicon Mac, drag Uuli into Applications and launch it there. Add the release notes and click **Publish release** when the team is ready.
