@@ -1,6 +1,6 @@
 // What left this Mac: every request to an AI or to ElevenLabs goes out inside `recorded`, so its
 // row is written before anything is sent, and nothing is sent without one.
-import type { EgressStart, ToolUse } from '@uuli/contract';
+import type { EgressStart, EgressFinish } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import type { Gate } from '../gate/index.ts';
 
@@ -21,9 +21,7 @@ function startOf(row: GatedRow): EgressStart {
  * cannot be written, `send` is never called. A `send` that throws finishes its row as not
  * answered and rethrows.
  */
-export async function recorded<
-  R extends { ok: boolean; tokens: number | null; toolsUsed?: ToolUse[] | null }
->(
+export async function recorded<R extends Omit<EgressFinish, 'ms'>>(
   row: GatedRow,
   send: () => Promise<R>
 ): Promise<{ ledgerId: string; out: R } | { ledgerId: null; why: 'no-ledger' }> {
@@ -37,11 +35,7 @@ export async function recorded<
     return { ledgerId: null, why: 'no-ledger' };
   }
   const started = Date.now();
-  const finish = async (done: {
-    ok: boolean;
-    tokens: number | null;
-    toolsUsed?: ToolUse[] | null;
-  }) => {
+  const finish = async (done: Omit<EgressFinish, 'ms'>) => {
     try {
       await mem.finishEgress(id, { ...done, ms: Date.now() - started });
     } catch (e) {
@@ -57,6 +51,12 @@ export async function recorded<
     await finish({ ok: false, tokens: null });
     throw e;
   }
-  await finish({ ok: out.ok, tokens: out.tokens, toolsUsed: out.toolsUsed });
+  await finish({
+    ok: out.ok,
+    tokens: out.tokens,
+    inputTokens: out.inputTokens,
+    outputTokens: out.outputTokens,
+    toolsUsed: out.toolsUsed
+  });
   return { ledgerId: id, out };
 }

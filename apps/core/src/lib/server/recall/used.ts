@@ -27,7 +27,7 @@ export const SECTION_SOURCE: Partial<Record<Section, string>> = {
   cares: 'What matters to you',
   buckets: 'Your buckets',
   people: 'Your people, from Photos',
-  list: 'Your list',
+  list: 'Tasks',
   day: 'Your day, as Uuli noted it',
   apps: 'Your app time, from Screen Time and what Uuli noted'
 };

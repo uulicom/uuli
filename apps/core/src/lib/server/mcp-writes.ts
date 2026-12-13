@@ -32,7 +32,7 @@ export interface Prepared {
 
 /** The longest note from the AI kept on an item. */
 const NOTE_MAX = 200;
-/** How long a change stays under "Your AI changed" on Your list. */
+/** How long a change stays under "Your AI changed" in Tasks. */
 export const AI_CHANGE_DAYS = 7;
 
 export const LIST_OFF =
@@ -157,7 +157,7 @@ export async function prepareClose(
   };
   const entry = `Closed by your AI: ${how === 'done' ? 'done' : 'not needed'}${kept ? `. Its note: "${kept}"` : ''}`;
   return {
-    said: `Closed ${id} as ${how === 'done' ? 'done' : 'not needed'}. The user sees it on Your list as closed by their AI, with Undo.`,
+    said: `Closed ${id} as ${how === 'done' ? 'done' : 'not needed'}. The user sees it in Tasks as closed by their AI, with Undo.`,
     write: async () => {
       change.truth = await aiSays(
         id,
@@ -199,7 +199,7 @@ export async function prepareDue(
   const said = due ? `due ${sayDay(due, now)}` : 'no due date';
   const entry = `Your AI set it to ${said}${kept ? `. Its note: "${kept}"` : ''}`;
   return {
-    said: `Set ${id} to ${said}. The user sees it on Your list as changed by their AI, with Undo.`,
+    said: `Set ${id} to ${said}. The user sees it in Tasks as changed by their AI, with Undo.`,
     write: async () => {
       change.truth = await aiSays(id, 'item.due', { due }, `Your AI set it to ${said}.`, now);
       await aiWrites(id, { due }, change, entry, now);

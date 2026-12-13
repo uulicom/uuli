@@ -1,7 +1,7 @@
 <script lang="ts">
   import ActionCard from '#lib/chats/ActionCard.svelte';
   // The card of urgent steps after acting on a scam, under the answer that made it: the AI's own
-  // steps, in its words. A step already on Your list says so, by its item's id as the item stands
+  // steps, in its words. A step already in Tasks says so, by its item's id as the item stands
   // now; any other has Add, which puts it on the list for today with Undo (`/api/scam-steps`). A
   // card a later answer replaced says so and shows no Add.
   // Decision: docs/decisions/2026-12-09_the-scam-card-is-the-ais-own-steps.md.
@@ -78,7 +78,7 @@
       delete undos[i];
       states[id] = 'gone';
     } catch {
-      toast("Couldn't take that back. You can clear it on Your list.");
+      toast("Couldn't take that back. You can clear it in Tasks.");
     } finally {
       busy = -1;
     }

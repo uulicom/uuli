@@ -178,8 +178,21 @@ export interface ToolUse {
   done?: number;
 }
 
+export interface TokenCounts {
+  /** Total reported, including input served from cache. Missing is different from zero. */
+  tokens: number | null;
+  inputTokens?: number;
+  outputTokens?: number;
+}
+
+export interface EgressFinish extends TokenCounts {
+  ok: boolean;
+  ms: number;
+  toolsUsed?: ToolUse[] | null;
+}
+
 /** One request that left the Mac for an AI: how much, never the words. */
-export interface EgressEntry {
+export interface EgressEntry extends TokenCounts {
   id: string;
   /** When it was sent, ISO 8601. */
   at: string;
@@ -194,8 +207,6 @@ export interface EgressEntry {
   tools: boolean;
   /** The size of what was sent. */
   bytes: number;
-  /** What the AI reported it used, when it did. */
-  tokens: number | null;
   withheld: Withheld[];
   /** How many lines the request drew from memory, when it drew any. */
   pieces: number | null;
@@ -210,7 +221,10 @@ export interface EgressEntry {
 }
 
 /** What is known before a request leaves. Tools used are known only after. */
-export type EgressStart = Omit<EgressEntry, 'id' | 'at' | 'ok' | 'ms' | 'tokens' | 'toolsUsed'>;
+export type EgressStart = Omit<
+  EgressEntry,
+  'id' | 'at' | 'ok' | 'ms' | keyof TokenCounts | 'toolsUsed'
+>;
 
 /** An open item on the user's list: an ask, a promise, a plan or a thing to remember. */
 export interface ListItem {

@@ -37,6 +37,14 @@ function ownSetup(agent: AgentChoice, access: AccessChoice) {
  */
 export async function GET({ url }) {
   const access = await (await memory()).getSetting<AccessChoice>('access');
+  // The chat header only needs the selection. Never probe a login or list its tools here.
+  if (url.searchParams.has('selection')) {
+    const privateMode = access?.privateMode === true;
+    return json(
+      { agent: privateMode ? null : (access?.agent?.cli ?? null), privateMode },
+      { headers: { 'cache-control': 'no-store' } }
+    );
+  }
   const cli = (url.searchParams.get('cli') as AgentCli | null) ?? access?.agent?.cli;
   const dir = url.searchParams.has('cli')
     ? url.searchParams.get('dir') || undefined

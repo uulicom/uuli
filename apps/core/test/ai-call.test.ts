@@ -153,7 +153,7 @@ test('a row is written before anything leaves, and nothing leaves without one', 
   }
 });
 
-test('a Claude call records its bytes and tokens, a Codex call its bytes', async () => {
+test('Claude cache counts and Codex turn usage reach the ledger separately from bytes', async () => {
   const strings = {
     ...(await sealedAsk('sort', 's'.repeat(100), 'é'.repeat(50))),
     schema: {},
@@ -174,6 +174,8 @@ test('a Claude call records its bytes and tokens, a Codex call its bytes', async
     (await rows()).map((r) => [r.bytes, r.tokens]),
     [[202, 20]]
   );
+  const [entry] = await mem.egress({ limit: 1 });
+  assert.deepEqual([entry.inputTokens, entry.outputTokens], [15, 5]);
   const args = fake.runs[0].args;
   assert.ok(holds(args, ['--tools', '']));
   assert.ok(args.includes('--strict-mcp-config'));
@@ -186,6 +188,50 @@ test('a Claude call records its bytes and tokens, a Codex call its bytes', async
     (await rows()).map((r) => [r.bytes, r.tokens]),
     [[202, null]]
   );
+  install(() => ({
+    value: {},
+    stream: [
+      {
+        type: 'turn.completed',
+        usage: { input_tokens: 91, cached_input_tokens: 60, output_tokens: 9 }
+      }
+    ]
+  }));
+  const result = await callAi({ ...strings, agent: login('codex') });
+  assert.equal(result.ok && result.tokens, 100);
+  const [row] = await mem.egress({ limit: 1 });
+  assert.deepEqual([row.inputTokens, row.outputTokens, row.tokens], [91, 9, 100]);
+});
+
+test('every dashboard activity from onboarding, chat and background tasks records Codex usage', async () => {
+  const { tokenReport } = await import('#lib/server/ai/usage.ts');
+  const agent = login('codex');
+  const purposes = ['sort', 'ready', 'reveal', 'ideas', 'buckets', 'read', 'chat'] as const;
+  install(() => ({
+    value: {},
+    stream: [
+      { type: 'turn.started' },
+      {
+        type: 'turn.completed',
+        usage: { input_tokens: 47, cached_input_tokens: 17, output_tokens: 3 }
+      }
+    ]
+  }));
+  for (const purpose of purposes) {
+    const answer = await callAi({ ...(await ask(purpose)), schema: {}, agent });
+    assert.ok(answer.ok, purpose);
+  }
+  const report = await tokenReport('7d');
+  const view = report.views.find((v) => v.name === 'Codex')!;
+  assert.equal(view.features.length, purposes.length);
+  for (const f of view.features) {
+    assert.deepEqual(
+      [f.requests, f.reported, f.input, f.output, f.tokens],
+      [1, 1, 47, 3, 50],
+      f.name
+    );
+  }
+  assert.equal(view.totals.tokens, 350);
 });
 
 test('Codex can leave optional fields absent in a structured answer', async () => {
@@ -935,6 +981,21 @@ describe("a chat's read tools (docs/decisions/2026-12-07_a-chat-reads-the-mac-li
     assert.match(table, /"cal"=\{enabled=false\}/, "the login's own servers stay off");
     assert.ok(!run.args.some((a) => a.includes(turn.token)));
     assert.equal(run.env?.UULI_LOCAL_TOKEN, turn.token);
+    const isolated = mkdtempSync(join(root, 'isolated-codex-'));
+    const system = join(root, 'system-codex.toml');
+    writeFileSync(system, '[mcp_servers.team]\ncommand = "true"\n');
+    CODEX_SYSTEM_CONFIG.system = system;
+    try {
+      const args = run.argsForCodexHome!(isolated);
+      const settings = after1(args, '-c') ?? '';
+      assert.doesNotMatch(settings, /"cal"/);
+      assert.match(settings, /"team"=\{enabled=false\}/);
+      assert.match(settings, /"uuli-local"/);
+      assert.match(settings, /"uuli-lookups"/);
+      assert.ok(!args.some((a) => a.includes(turn.token)));
+    } finally {
+      Object.assign(CODEX_SYSTEM_CONFIG, NO_CODEX_SYSTEM_FILES);
+    }
   });
 
   test('with the own setup off, a Claude chat with read tools leaves user settings out, never by --safe-mode', async () => {

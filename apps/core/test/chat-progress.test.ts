@@ -272,6 +272,7 @@ test('an AI that gives nothing back says so on its step', async () => {
   const { stored } = await watchSay('Anything on Sunday?');
   const ask = stored.trail!.steps.find((s) => s.kind === 'ask')!;
   assert.equal(ask.failed, true);
+  assert.equal(ask.provider, 'claude');
 });
 
 test('activity groups keep counts across intervening steps and keep overlapping calls visible', async () => {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import TaskSend from '#lib/ready/TaskSend.svelte';
   import Updates from '#lib/settings/Updates.svelte';
   import { watchUpdates } from '#lib/settings/updates.svelte.ts';
   import { sectionFor } from '#lib/settings/catalog.ts';
@@ -157,3 +158,4 @@
 <Palette />
 <PermitLayer />
 <Toasts />
+<TaskSend />

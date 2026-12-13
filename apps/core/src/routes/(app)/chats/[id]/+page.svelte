@@ -1,7 +1,7 @@
 <script lang="ts">
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import { suggestedPreference } from '#lib/settings/preferences.ts';
-  import { dateWords, isDay } from '@uuli/contract';
+  import { dateWords, isDay, type AgentCli } from '@uuli/contract';
   import { platform } from '#lib/platform.svelte.ts';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
@@ -25,6 +25,7 @@
   import { reportError } from '#lib/report-error.ts';
   import { MEANING } from '#lib/chats/reactions.ts';
   import {
+    AI_NAME,
     ACTIVITY_PAGE,
     activityRows,
     liveActivityRows,
@@ -108,6 +109,34 @@
    * writes it. Once the answer is in, the steps fold into one line under it.
    */
   const progress = $derived(thinking ? chats.progress[id] : undefined);
+  // The current turn knows which AI was asked. Between turns show the next selection.
+  type Selection = { agent: AgentCli | null; privateMode: boolean };
+  let selected = $state<Selection>();
+  const currentAI = $derived(progress?.steps.find((s) => s.provider)?.provider ?? selected?.agent);
+  const providerLabel = $derived(
+    currentAI
+      ? AI_NAME[currentAI]
+      : selected?.privateMode
+        ? 'Private mode'
+        : selected
+          ? 'Choose AI'
+          : 'AI settings'
+  );
+  $effect(() => {
+    void id;
+    let generation = 0;
+    const refreshProvider = async () => {
+      const version = ++generation;
+      const choice = await get<Selection>('/api/agent-tools?selection').catch(() => undefined);
+      if (version === generation) selected = choice;
+    };
+    void refreshProvider();
+    window.addEventListener('focus', refreshProvider);
+    return () => {
+      generation++;
+      window.removeEventListener('focus', refreshProvider);
+    };
+  });
   const liveRows = $derived(liveActivityRows(progress?.steps ?? []));
   let earlierSteps = $state<Record<string, number>>({});
   const current = $derived(liveRows.at(-1));
@@ -177,8 +206,6 @@
   /** The Mark done a correction brought, by answer, until it is pressed and saved. */
   let offers = $state<Record<string, DoneButton>>({});
   let marking = $state(false);
-  /** False once the core says no AI is picked: the line under the box then says so. */
-  let aiPicked = $state(true);
   /** "Show what each chat turn saw (debug)" from Settings: each answer offers its trace. */
   let debugOn = $state(false);
   /** Covered lines the user clicked open, by key: shown until the page is left. */
@@ -188,11 +215,6 @@
   let stillOpen = $state<Record<string, boolean>>({});
 
   onMount(() => {
-    // A failed read keeps the usual line; an answer still says the no-AI line when it applies.
-    api
-      .aiPicked()
-      .then((picked) => (aiPicked = picked))
-      .catch(() => {});
     // A failed read leaves the debug link off: it is a developer's view, never the answer.
     get<{ on: boolean }>('/api/chat-debug')
       .then((j) => (debugOn = j.on))
@@ -521,12 +543,6 @@
 
   /** The day a "tell me about my day" chat is about, when its context names one. */
   const day = $derived(chat?.context?.startsWith('day:') ? chat.context.slice(4) : '');
-  const about = $derived(
-    isDay(day)
-      ? `About your day, ${dateWords(day)}`
-      : `Uuli answers from what it knows about you, on this ${w.computer}.`
-  );
-
   const SUGGEST =
     new Date().getHours() < 12
       ? ["What's on today?", 'What do I owe people?', "What's coming up this week?"]
@@ -620,7 +636,7 @@
         <span class="text-status-success-label flex">
           <Icon name="check" size={16} stroke={2.2} />
         </span>
-        <span class="text-content-muted">{n.where ?? 'Your list'}</span>
+        <span class="text-content-muted">{n.where ?? 'Tasks'}</span>
         <span aria-hidden="true" class="text-content-muted">·</span>
         <span class="text-content-primary">{n.text}</span>
         {#if n.because}
@@ -827,11 +843,22 @@
         <p class="text-content-secondary text-small" role="status">
           What Uuli learned from it stays on What matters, under {TOLD.heading}.
         </p>
-      {:else}
-        <p class="text-content-muted text-small truncate">{about}</p>
+      {:else if isDay(day)}
+        <p class="text-content-muted text-small truncate">About your day, {dateWords(day)}</p>
       {/if}
     </div>
     <div class="flex shrink-0 items-center gap-1">
+      <a
+        href={NO_AI_LINE.href}
+        data-chat-ai
+        class="pressable text-accent-label bg-accent-surface text-small me-1 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 font-medium hover:bg-surface-inset"
+        aria-label={currentAI ? 'Chat AI, ' + providerLabel + '. Open AI settings' : providerLabel}
+        title={currentAI
+          ? 'Chat AI · ' + providerLabel + ' · Open AI settings'
+          : 'Open AI settings'}
+      >
+        <Icon name="sparkle" size={14} />{providerLabel}
+      </a>
       <button
         type="button"
         class="{ICON_BTN} {speakAloud
@@ -858,6 +885,12 @@
         <Icon name="trash" size={17} />
       </button>
     </div>
+    {#if chat?.context?.startsWith('task:')}<a
+        class="pressable text-accent-label text-small shrink-0 font-semibold"
+        href={'/list#item=' + encodeURIComponent(chat.context.slice(5))}
+      >
+        Back to task
+      </a>{/if}
   </header>
   {#if confirming}
     <div data-confirm-delete class="mx-auto my-2 w-full max-w-[44rem] px-4">
@@ -1019,6 +1052,7 @@
                 {/if}
               {/if}
               {#if l.trail?.steps.length}
+                {@const used = l.trail.steps.find((s) => s.provider)?.provider}
                 <!-- What the answer took, folded into one quiet line; it opens to the steps. -->
                 <div>
                   <button
@@ -1037,7 +1071,8 @@
                       <Icon name="chevron-right" size={12} stroke={2} />
                     </span>
                     <span class="text-start">
-                      Activity · {took(l.trail.ms)} · {l.trail.steps.length}
+                      {used ? AI_NAME[used] : 'Activity'} · {took(l.trail.ms)} · {l.trail.steps
+                        .length}
                       {l.trail.steps.length === 1 ? 'step' : 'steps'}
                     </span>
                   </button>
@@ -1386,10 +1421,14 @@
         Uuli is answering. Enter sends your message after this answer; {platform.shortcut.label(
           'Enter'
         )} adds it to this one.
-      {:else if !aiPicked}
+      {:else if selected?.privateMode}
+        AI is off in Private mode. <a class="text-accent-label" href={NO_AI_LINE.href}>
+          Review settings
+        </a>
+      {:else if selected && !currentAI}
         <LinkLine line={NO_AI_LINE} />
       {:else}
-        Answers come from your own AI, with what Uuli knows on this {w.computer}.
+        {currentAI ? AI_NAME[currentAI] : 'Your AI'} answers with context from this {w.computer}.
       {/if}
     </p>
   </div>

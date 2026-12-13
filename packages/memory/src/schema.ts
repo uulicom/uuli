@@ -635,6 +635,26 @@ alter table keepers add column if not exists event_ref text;
 -- (docs/decisions/2026-12-11_an-item-uuli-is-not-sure-of-waits-apart.md) until they say.
 alter table keepers add column if not exists quote text;
 alter table keepers add column if not exists unsure boolean not null default false;
+
+create table if not exists task_details (
+ item_id text primary key references keepers(id) on delete cascade,
+ priority smallint not null default 0 check(priority between -1 and 1),
+ started boolean not null default false
+);
+create table if not exists task_entries (
+ item_id text references keepers(id) on delete cascade,
+ id text not null,
+ note text,
+ created timestamptz not null default now(),
+ primary key(item_id,id)
+);
+create index if not exists ready_task on ready (item_id,created) where id like 'task:%';
+create index if not exists task_thread on passages (conversation, at)
+ where source='messages' and app='Messages' and kind='message';
+
+alter table egress add column if not exists input_tokens integer;
+alter table egress add column if not exists output_tokens integer;
+
 `;
 
 /** A vector as the text a `vector(n)` column takes in a query parameter (`$n::vector`). */

@@ -408,7 +408,7 @@ export async function bearingLines(
           ...(r.theirs ? { theirs: r.theirs } : {}),
           ...(r.refs ? { refs: r.refs } : {}),
           ...(r.mine ? { mine: r.mine } : {}),
-          label: 'Your list'
+          label: 'Tasks'
         });
   }
   if (rules.size) {
@@ -520,7 +520,7 @@ export async function namedItems(
       ...(r.theirs ? { theirs: r.theirs } : {}),
       ...(r.refs ? { refs: r.refs } : {}),
       ...(r.mine ? { mine: r.mine } : {}),
-      label: 'Your list'
+      label: 'Tasks'
     });
   }
   return {

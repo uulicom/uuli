@@ -70,7 +70,9 @@ test('a ledger row keeps counts and never the words', async () => {
       'ok',
       'ms',
       'tools_used',
-      'seq'
+      'seq',
+      'input_tokens',
+      'output_tokens'
     ]
   );
   await m.close();

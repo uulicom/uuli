@@ -54,7 +54,7 @@ const YES_NO: readonly Slot[] = ['event.on', 'event.attending', 'item.status'];
 function sideBy(s: Side): string {
   if (s.source === 'you') return 'You told Uuli';
   if (s.source === 'calendar') return 'Your calendar';
-  if (s.source === 'record') return 'Your list';
+  if (s.source === 'record') return 'Tasks';
   return 'They said';
 }
 
@@ -288,7 +288,7 @@ export async function staleSentItems() {
   const { db } = await memory();
   const old = await db.query<{ item_id: string; sent_at: string }>(
     `select r.item_id, r.sent_at from ready r join keepers k on k.id=r.item_id
-     where r.status='sent' and r.result='sent' and k.status='done'
+     where r.id not like 'task:%' and r.status='sent' and r.result='sent' and k.status='done'
        and k.history->-1->>'change' = 'You sent a reply in Messages through Uuli'
        and k.history->-1->>'at' = to_char(r.sent_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
        and exists (select 1 from claims c where c.subject='item:' || k.id

@@ -19,6 +19,7 @@ import type {
   Rendering,
   TruthChange,
   EgressEntry,
+  EgressFinish,
   EgressStart,
   Guardrail,
   MemoryEdge,
@@ -29,7 +30,6 @@ import type {
   SourceKind,
   Thing,
   ThingKind,
-  ToolUse,
   UuliEvent
 } from '@uuli/contract';
 import { dataDir } from '@uuli/platform';
@@ -766,10 +766,7 @@ export class Memory {
     return ledger.startEgress(this.db, row);
   }
 
-  finishEgress(
-    id: string,
-    done: { ok: boolean; tokens: number | null; ms: number; toolsUsed?: ToolUse[] | null }
-  ): Promise<void> {
+  finishEgress(id: string, done: EgressFinish): Promise<void> {
     return ledger.finishEgress(this.db, id, done);
   }
 

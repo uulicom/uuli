@@ -21,6 +21,8 @@ export interface CliRun {
   agent: AgentChoice;
   /** Any account on the Mac can read argv, so nothing secret goes here (MCP settings go by path). */
   args: string[];
+  /** Rebuild overrides for the settings Codex will actually load in a disposable home. */
+  argsForCodexHome?: (profileDir: string) => string[];
   /** Written to the process's stdin. */
   input: string;
   ownSetup?: boolean;
@@ -114,6 +116,9 @@ export function turnHome(
   env.HOME = folder;
   env.XDG_CACHE_HOME = join(folder, '.cache');
   if (cli === 'claude') {
+    // Claude otherwise opens /tmp/claude-<uid> even with TMPDIR set.
+    // Keep its scratch files in this turn, including with a bound sign-in.
+    env.CLAUDE_CODE_TMPDIR = folder;
     if (setup) env.HOME = home;
     if (setup || env.CLAUDE_CONFIG_DIR) return;
     // The default login must leave CLAUDE_CONFIG_DIR unset for Keychain.
@@ -237,6 +242,15 @@ function spawnCli(run: CliRun, env: NodeJS.ProcessEnv): Promise<CliOut> {
       if (!tool) throw new Error('AI app is not installed.');
       const setup = run.ownSetup === true;
       turnHome(run.cli, home, profile, folder, env, setup);
+      // A bare enabled=false for a server absent from this config fails Codex's
+      // transport validation. Keep disabling system and managed servers by name.
+      if (
+        run.cli === 'codex' &&
+        env.CODEX_HOME &&
+        env.CODEX_HOME !== profile &&
+        run.argsForCodexHome
+      )
+        args = run.argsForCodexHome(env.CODEX_HOME);
       file = '/usr/bin/sandbox-exec';
       args = [
         ...providerBox(

@@ -77,7 +77,7 @@
         key: 'sort',
         title: `${ai} sorts new messages`,
         on: `As messages arrive, ${ai} reads the new lines to keep your list current.`,
-        off: 'Your list fills only from what you add. Asks and promises in your messages go unnoticed.'
+        off: 'Tasks only shows what you add. Asks and promises in your messages go unnoticed.'
       });
     return picks.text ? all : all.slice(0, 1);
   });

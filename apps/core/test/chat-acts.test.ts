@@ -155,7 +155,10 @@ test('the draft tool keeps the piece to save on its own turn, the last call winn
 test("the chat's rules name a button only for an item whose line has it, and never refuse a save", () => {
   assert.match(BUTTONS_RULE, /call draft with save true/);
   assert.match(BUTTONS_RULE, /press Add to Calendar/);
-  assert.match(BUTTONS_RULE, /press Get it ready on that item in Your list/);
+  assert.match(
+    BUTTONS_RULE,
+    /open Chats on that item in Tasks and press Draft a reply or Get it ready/
+  );
   assert.match(BUTTONS_RULE, /Send in Messages/);
   assert.match(BUTTONS_RULE, /Name a button only for an item whose line names it/);
   assert.match(BUTTONS_RULE, /never say it cannot be saved/);

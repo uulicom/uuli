@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { DefenderReport as Report, Finding, Level } from '#lib/server/defender.ts';
   import { dateWords } from '@uuli/contract';
   import { ms } from '#lib/ui/motion.ts';
   import { slide } from 'svelte/transition';
@@ -15,24 +16,6 @@
    * Defender: how safe this Mac is today, and messages that look like scams. Read-only: Uuli
    * explains and opens the right setting; the user flips the switch.
    */
-  type Level = 'good' | 'warn' | 'bad' | 'info';
-  interface Finding {
-    id: string;
-    area: 'protection' | 'exposure' | 'secrets' | 'software';
-    level: Level;
-    title: string;
-    detail: string;
-    why?: string;
-    fix?: string[];
-    pane?: string;
-    items?: string[];
-  }
-  interface Report {
-    at: string;
-    findings: Finding[];
-    score: Record<Level, number>;
-  }
-
   let report = $state<Report | null>(null);
   let loading = $state(true);
   let open = $state<Record<string, boolean>>({});
@@ -123,6 +106,17 @@
   </Button>
 {/snippet}
 
+{#snippet items(names: string[], label: string)}
+  <ul
+    class="text-content-secondary text-small max-h-56 space-y-1.5 overflow-y-auto px-3 py-2"
+    aria-label={label}
+  >
+    {#each names as name}
+      <li class="copyable wrap-anywhere">{name}</li>
+    {/each}
+  </ul>
+{/snippet}
+
 {#snippet finding(f: Finding, i: number)}
   <article class="card in-turn overflow-hidden" style:--i={Math.min(i, 8)}>
     <button
@@ -157,14 +151,31 @@
         transition:slide={{ duration: ms(200) }}
       >
         {#if f.why}<p class="text-content-secondary text-body max-w-[40rem]">{f.why}</p>{/if}
-        {#if f.items?.length}
-          <ul
-            class="bg-surface-sunken border-border-subtle text-content-secondary text-small flex max-h-56 flex-col gap-1 overflow-y-auto rounded-10 border px-3 py-2"
+        {#if f.extensions?.length}
+          <div
+            class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] items-start gap-3"
           >
-            {#each f.items.slice(0, 30) as it, i (i)}
-              <li class="copyable truncate" title={it}>{it}</li>
+            {#each f.extensions as group (group.browser)}
+              <section class="min-w-0 rounded-10 border border-border-subtle bg-surface-sunken">
+                <h3
+                  class="flex items-center gap-2 border-b border-border-subtle px-3 py-2 text-small font-semibold"
+                >
+                  <Icon name="globe" size={15} class="text-accent-label" />
+                  {group.browser}
+                  <span
+                    class="ms-auto rounded-full bg-surface-inset px-2 text-caption text-content-secondary tabular-nums"
+                  >
+                    {group.names.length}
+                  </span>
+                </h3>
+                {@render items(group.names, group.browser)}
+              </section>
             {/each}
-          </ul>
+          </div>
+        {:else if f.items?.length}
+          <div class="bg-surface-sunken border-border-subtle rounded-10 border">
+            {@render items(f.items, f.title)}
+          </div>
         {/if}
         {#if f.fix?.length}
           <ol class="flex max-w-[40rem] flex-col gap-1.5">

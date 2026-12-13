@@ -10,7 +10,10 @@ export async function GET({ url }) {
   if (off) return json(off);
   const fresh = url.searchParams.get('fresh') === '1';
   const last = g.uuliDefender;
-  if (!fresh && last && Date.now() - new Date(last.at).getTime() < 600_000) return json(last);
+  // Dev can keep a flat extension list across a reload.
+  const flat = last?.findings.some((f) => f.id === 'extensions' && f.items);
+  if (!fresh && last && !flat && Date.now() - new Date(last.at).getTime() < 600_000)
+    return json(last);
   g.uuliDefender = await defenderReport();
   return json(g.uuliDefender);
 }

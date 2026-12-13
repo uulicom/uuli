@@ -1,7 +1,7 @@
 <script lang="ts">
   import { dueBucket, dueFrom, dueWords } from '@uuli/contract';
   import MattersMore from '#lib/lessons/MattersMore.svelte';
-  import ListHelp from './ListHelp.svelte';
+
   import { checkIn } from './list-board.ts';
   import Avatar from '#lib/ui/Avatar.svelte';
   import Icon from '#lib/ui/Icon.svelte';
@@ -28,12 +28,17 @@
     WAS_DUE
   } from './types.ts';
 
+  import type { TaskFlags } from './list-board.ts';
   let {
+    flags,
+    update,
     k,
     placed,
     handoff,
     onchange
   }: {
+    flags?: TaskFlags;
+    update: (patch: Partial<TaskFlags>) => Promise<void>;
     k: KeeperView;
     handoff: () => void;
     /** Where the order placed this item: its due group, and the cares Uuli's read shows. */
@@ -93,6 +98,42 @@
     </div>
   {:else}
     <div class="text-small text-content-secondary flex flex-wrap items-center gap-x-3 gap-y-1">
+      {#if !theirs}<Button
+          size="sm"
+          variant="secondary"
+          disabled={busy}
+          onclick={async () => {
+            busy = true;
+            try {
+              await update({ started: !flags?.started });
+            } finally {
+              busy = false;
+            }
+          }}
+        >
+          {flags?.started ? 'Pause' : 'Start'}
+        </Button>{/if}
+      <label class="inline-flex items-center gap-1">
+        Priority
+        <select
+          class="rounded-6 bg-surface-inset text-content-primary py-1 px-1"
+          disabled={busy}
+          value={flags?.priority ?? 0}
+          onchange={async (e) => {
+            const priority = Number(e.currentTarget.value);
+            busy = true;
+            try {
+              await update({ priority });
+            } finally {
+              busy = false;
+            }
+          }}
+        >
+          <option value={1}>High</option><option value={0}>Normal</option><option value={-1}>
+            Low
+          </option>
+        </select>
+      </label>
       <DuePicker
         item={k}
         bind:open={picking}
@@ -128,62 +169,74 @@
   {#if !closed}<SameAs {k} {onchange} />{/if}
   {#if !closed}<CalendarDiffers {k} {onchange} />{/if}
 
-  <details class="border-border-subtle border-y py-3" open={!!added && !!their}>
-    <summary class="text-small text-content-secondary cursor-pointer">
-      <span class="ms-1 inline-flex items-center gap-2 align-middle">
-        {#if k.who}<Avatar name={k.who} size={22} />{k.who}{:else}{origin}{/if}
-        {#if k.app}
-          · {k.app}{/if}
-      </span>
-    </summary>
-    <div class="mt-3 flex flex-col gap-2">
-      <div class="flex flex-col gap-2">
-        {#if their && k.kind !== 'remember' && !added}
-          <div class="flex max-w-[92%] items-start gap-2">
-            <Avatar name={k.who} size={22} />
-            <div class="min-w-0">
+  <section class="border-border-subtle border-y py-3">
+    <h3 class="text-small font-semibold">
+      {added || k.kind === 'remember'
+        ? 'You added this'
+        : k.kind === 'promise'
+          ? 'Your commitment'
+          : 'How this started'}
+      {#if added || k.kind === 'remember'}<span class="text-caption text-content-muted font-normal">
+          · {ago(k.found)}{k.who ? ' · for ' + k.who : ''}
+        </span>{/if}
+    </h3>
+    {#if added || k.kind === 'remember'}
+      {#if their}<p class="text-small copyable mt-2 whitespace-pre-wrap">{their}</p>{/if}
+      {#if !closed}<Read {k} {placed} />{/if}
+    {:else}
+      <div class="mt-3 flex flex-col gap-2">
+        <div class="flex flex-col gap-2">
+          {#if their}
+            <div class="flex max-w-[92%] items-start gap-2">
+              <Avatar name={k.who} size={22} />
+              <div class="min-w-0">
+                <p class="text-content-muted text-caption">
+                  <span class="text-content-secondary font-semibold">{k.who ?? 'They'}</span>
+                  {k.kind === 'support'
+                    ? 'reported a problem'
+                    : k.kind === 'plan'
+                      ? 'suggested'
+                      : 'asked'}{k.app ? ` · ${k.app}` : ''} · {ago(k.found)}
+                </p>
+                <p
+                  class="copyable bg-surface-inset text-body mt-1 w-fit rounded-12 rounded-ss-4 px-3 py-1.5"
+                >
+                  {their}
+                </p>
+              </div>
+            </div>
+          {/if}
+          {#if mine}
+            <div class="ms-auto flex max-w-[92%] flex-col items-end">
               <p class="text-content-muted text-caption">
-                <span class="text-content-secondary font-semibold">{k.who ?? 'They'}</span>
-                {k.kind === 'promise' ? 'said' : 'asked'}{k.app ? ` · ${k.app}` : ''} · {ago(
-                  k.found
-                )}
+                <span class="text-accent-label font-semibold">{origin}</span>{k.kind ===
+                  'promise' && k.who
+                  ? ` · for ${k.who}`
+                  : ''}{k.reply_at ? ` · ${ago(k.reply_at)}` : ''}
               </p>
               <p
-                class="copyable bg-surface-inset text-body mt-1 w-fit rounded-12 rounded-ss-4 px-3 py-1.5"
+                class="copyable bg-accent-surface text-body mt-1 w-fit rounded-12 rounded-se-4 px-3 py-1.5"
               >
-                {their}
+                {mine}
               </p>
             </div>
-          </div>
-        {/if}
-        {#if mine || ((k.kind === 'remember' || added) && their)}
-          <div class="ms-auto flex max-w-[92%] flex-col items-end">
-            <p class="text-content-muted text-caption">
-              <span class="text-accent-label font-semibold">{origin}</span>{added && k.who
-                ? ` · for ${k.who}`
-                : ''}{k.reply_at ? ` · ${ago(k.reply_at)}` : ''}
+          {:else}
+            <p class="text-content-muted text-caption ms-auto">
+              <span class="text-accent-label font-semibold">
+                {itemState.answer === 'yes' && !mine ? 'You took this on' : origin}
+              </span>
             </p>
-            <p
-              class="copyable bg-accent-surface text-body mt-1 w-fit rounded-12 rounded-se-4 px-3 py-1.5"
-            >
-              {mine ?? their}
-            </p>
-          </div>
-        {:else}
-          <p class="text-content-muted text-caption ms-auto">
-            <span class="text-accent-label font-semibold">{origin}</span>
-          </p>
-        {/if}
+          {/if}
+        </div>
+
+        <Source {k} showPlace={!their || !!k.channel} />
+
+        {#if !closed}<Read {k} {placed} />{/if}
       </div>
-
-      <Source {k} />
-
-      {#if !closed}<Read {k} {placed} />{/if}
-    </div>
-  </details>
+    {/if}
+  </section>
   {#if !closed}
-    <ListHelp {k} />
-    <div class="flex flex-wrap gap-2">
+    <div class="flex flex-wrap gap-2 items-center">
       <Button
         variant="secondary"
         size="sm"
@@ -198,7 +251,7 @@
           disabled={busy}
           onclick={() => save(itemSaves.mine(k.id))}
         >
-          Back to My tasks
+          Resume task
         </Button>{/if}
       <Button
         variant="quiet"
@@ -206,31 +259,34 @@
         disabled={busy}
         onclick={() => save(itemSaves.dismiss(k.id))}
       >
-        Dismiss
+        Archive
       </Button>
+      <details class="text-small text-content-secondary">
+        <summary class="cursor-pointer">Correct this task</summary>
+        <TellUuli id={k.id} {onchange}>
+          <MattersMore id={k.id} {onchange} />
+          {#if k.kind !== 'promise' && k.kind !== 'remember' && !theirs}
+            <button
+              type="button"
+              class="text-content-muted hover:text-content-primary hover:bg-surface-card-hover pressable h-7 rounded-8 px-2 font-medium"
+              title="Move back to Requests"
+              onclick={() => save(itemSaves.uncommit(k.id))}
+            >
+              Back to Requests
+            </button>
+          {/if}
+          {#if mine && itemState.answer === 'yes' && !added}
+            <button
+              type="button"
+              class="text-content-muted hover:text-content-primary hover:bg-surface-card-hover pressable h-7 rounded-8 px-2 font-medium"
+              onclick={() => save(itemSaves.unlink(k.id))}
+              title="Move back to Requests. Uuli won't pair that reply with this again"
+            >
+              That wasn't about this
+            </button>
+          {/if}
+        </TellUuli>
+      </details>
     </div>
-    <TellUuli id={k.id} {onchange}>
-      <MattersMore id={k.id} {onchange} />
-      {#if k.kind !== 'promise' && k.kind !== 'remember' && !theirs}
-        <button
-          type="button"
-          class="text-content-muted hover:text-content-primary hover:bg-surface-card-hover pressable h-7 rounded-8 px-2 font-medium"
-          title="Move back to Requests"
-          onclick={() => save(itemSaves.uncommit(k.id))}
-        >
-          Not on it
-        </button>
-      {/if}
-      {#if mine && itemState.answer === 'yes' && !added}
-        <button
-          type="button"
-          class="text-content-muted hover:text-content-primary hover:bg-surface-card-hover pressable h-7 rounded-8 px-2 font-medium"
-          onclick={() => save(itemSaves.unlink(k.id))}
-          title="Move back to Requests. Uuli won't pair that reply with this again"
-        >
-          That wasn't about this
-        </button>
-      {/if}
-    </TellUuli>
   {/if}
 </article>

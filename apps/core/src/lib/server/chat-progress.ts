@@ -7,7 +7,13 @@
 // and a stream it cannot read leaves the answer exactly as it would have been.
 import { MONTHS, type AgentCli, type Guardrail } from '@uuli/contract';
 import { decideText } from '@uuli/funnel';
-import { APPROVAL_RECEIPT, type ProgressView, type Step, type Trail } from '../chats/progress.ts';
+import {
+  AI_NAME,
+  APPROVAL_RECEIPT,
+  type ProgressView,
+  type Step,
+  type Trail
+} from '../chats/progress.ts';
 import { LIVE_SERVER, LOOKUP_SERVER } from './agent-tools.ts';
 import type { Recalled } from './recall/index.ts';
 import { LIVE_TOOLS, type LiveTool } from './ai/purposes.ts';
@@ -16,8 +22,6 @@ import { SHAPED_TOOL, answerSoFar, turnSteps, turnText } from './ai/turn-text.ts
 
 /** How often the page hears of a change at most, so a fast stream is not one message per word. */
 const EVERY_MS = 80;
-
-const AI_NAME: Record<AgentCli, string> = { claude: 'Claude', codex: 'Codex', grok: 'Grok Build' };
 
 /**
  * One answer's steps as they happen. `ask.ts` calls it at each of Uuli's own steps, and `line`
@@ -133,7 +137,8 @@ export class AnswerProgress {
   /** Right before the AI is asked. */
   asking(cli: AgentCli, tools: boolean): void {
     this.safely(() => {
-      this.begin('ask', `Asking ${AI_NAME[cli]}${tools ? ', with your tools on' : ''}`);
+      this.begin('ask', `Asking ${AI_NAME[cli]}${tools ? ', with your tools on' : ''}`).provider =
+        cli;
     });
   }
 

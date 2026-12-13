@@ -2,7 +2,7 @@
 // these as its methods, and they are the only way the `egress` table is written.
 import { randomUUID } from 'node:crypto';
 import type { Db } from './db.ts';
-import type { EgressEntry, EgressStart, ToolUse, Withheld } from '@uuli/contract';
+import type { EgressEntry, EgressFinish, EgressStart, ToolUse, Withheld } from '@uuli/contract';
 
 /** How long a ledger row is kept. Older rows go on the next write. */
 export const EGRESS_KEEP_DAYS = 90;
@@ -27,6 +27,8 @@ interface Row {
   tools: boolean;
   bytes: number;
   tokens: number | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
   withheld: Withheld[];
   pieces: number | null;
   ok: boolean | null;
@@ -46,6 +48,8 @@ function row(r: Row): EgressEntry {
     tools: r.tools,
     bytes: r.bytes,
     tokens: r.tokens,
+    ...(r.input_tokens == null ? {} : { inputTokens: r.input_tokens }),
+    ...(r.output_tokens == null ? {} : { outputTokens: r.output_tokens }),
     withheld: r.withheld,
     pieces: r.pieces,
     ok: r.ok,
@@ -96,19 +100,24 @@ export async function startEgress(db: Db, start: EgressStart): Promise<string> {
  * when the caller knows them, the tools it ran. Without `toolsUsed` the row keeps what its start
  * wrote.
  */
-export async function finishEgress(
-  db: Db,
-  id: string,
-  done: { ok: boolean; tokens: number | null; ms: number; toolsUsed?: ToolUse[] | null }
-): Promise<void> {
+export async function finishEgress(db: Db, id: string, done: EgressFinish): Promise<void> {
   const told = done.toolsUsed !== undefined;
   // A null list is SQL null, not the JSON value null, so the mapper reads it as could not tell.
   const used = done.toolsUsed ? JSON.stringify(done.toolsUsed) : null;
   await db.query(
-    `update egress set ok = $2, tokens = $3, ms = $4,
+    `update egress set ok = $2, tokens = $3, ms = $4, input_tokens=$7, output_tokens=$8,
             tools_used = case when $5 then $6::jsonb else tools_used end
       where id = $1`,
-    [id, done.ok, done.tokens, done.ms, told, used]
+    [
+      id,
+      done.ok,
+      done.tokens,
+      done.ms,
+      told,
+      used,
+      done.inputTokens ?? null,
+      done.outputTokens ?? null
+    ]
   );
 }
 

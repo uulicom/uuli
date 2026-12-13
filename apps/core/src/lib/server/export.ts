@@ -30,6 +30,8 @@ export const MIN_PASSWORD = 8;
 const TABLES: { table: string; where: string }[] = [
   ...EXPORTED_TRUTH,
   { table: 'keepers', where: 'true' },
+  { table: 'task_details', where: 'true' },
+  { table: 'task_entries', where: 'true' },
   { table: 'cares', where: 'true' },
   { table: 'answers', where: 'true' },
   { table: 'lessons', where: 'true' },

@@ -187,7 +187,7 @@ describe('what each screen says on each computer', () => {
 
   test("What Uuli changed says what it lists and where Undo puts a draft, in the computer's words", () => {
     const line = (bin: string) =>
-      `Files Uuli moved, drafts it wrote, and what a chat changed or installed, newest first. Undo puts a change back, moves a draft to the ${bin}, or uninstalls a tool. Changes to Your list are undone there.`;
+      `Files Uuli moved, drafts it wrote, and what a chat changed or installed, newest first. Undo puts a change back, moves a draft to the ${bin}, or uninstalls a tool. Changes to Tasks are undone there.`;
     assert.equal(changedLine(wordsFor('Mac')), line('Trash'));
     assert.equal(changedLine(wordsFor('PC')), line('Recycle Bin'));
   });

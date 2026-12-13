@@ -132,12 +132,17 @@ test('a prompt has disposable settings while the selected sign-in stays in place
     assert.equal(env.TMPDIR, cli === 'codex' ? join(folder, 'tmp') : folder);
     if (cli === 'claude') {
       assert.equal(env.CLAUDE_CONFIG_DIR, undefined);
+      assert.equal(env.CLAUDE_CODE_TMPDIR, folder);
       const account = readFileSync(join(folder, '.claude.json'), 'utf8');
       assert.match(account, /fixture/);
       assert.doesNotMatch(account, /projects/);
-      const work = { CLAUDE_CONFIG_DIR: join(home, '.claude-work') };
+      const work = { CLAUDE_CONFIG_DIR: join(home, '.claude-work'), CLAUDE_CODE_TMPDIR: home };
       turnHome(cli, home, work.CLAUDE_CONFIG_DIR, folder, work);
       assert.equal(work.CLAUDE_CONFIG_DIR, join(home, '.claude-work'));
+      assert.equal(work.CLAUDE_CODE_TMPDIR, folder);
+      turnHome(cli, home, profile, folder, env, true);
+      assert.equal(env.HOME, home);
+      assert.equal(env.CLAUDE_CODE_TMPDIR, folder);
     }
     if (cli === 'codex') {
       assert.equal(readlinkSync(join(env.CODEX_HOME!, 'auth.json')), join(profile, 'auth.json'));

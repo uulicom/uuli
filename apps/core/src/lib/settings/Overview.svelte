@@ -120,7 +120,7 @@
   </div>
 </section>
 <section>
-  {@render group('How Uuli is working', 'day', 'Your list & day')}
+  {@render group('How Uuli is working', 'day', 'Tasks & day')}
   <div class="card divide-border-subtle divide-y overflow-hidden">
     {@render row(
       'primary',

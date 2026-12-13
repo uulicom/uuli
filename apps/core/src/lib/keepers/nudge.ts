@@ -35,18 +35,18 @@ export const ON_IT_LINE = "You're on it.";
 
 /** What each other change says once it is saved. */
 export const SAVED_LINE = {
-  reopened: 'Back on your list.',
-  dismissed: 'Off your list.',
+  reopened: 'Reopened in Tasks.',
+  dismissed: 'Moved to Archive.',
   uncommitted: 'Not yours to do any more.',
   unlinked: 'Your reply is no longer linked to this.',
   confirmed: 'Still on.',
   forgotten: 'Forgotten.',
-  cleared: (n: number) => `Cleared ${n}. They are under "What's done" if you want one back.`,
+  cleared: (n: number) => `Cleared ${n}. You can reopen them in Archive.`,
   remembered: 'On your list.',
   told: 'Uuli will remember this.',
-  added: "Added to You're on it.",
+  added: 'Added to To Do.',
   already: 'That is already on your list.',
-  waiting: 'Moved to Waiting on them.',
+  waiting: 'Marked as waiting.',
   mine: 'Yours again.',
   no: 'The answer is no. It stays until you tell them.',
   joined: 'One item now.',

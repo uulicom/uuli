@@ -3,7 +3,7 @@ import type { IconName } from '../ui/Icon.svelte';
 export const sections = [
   ['overview', 'Overview', 'home', ''],
   ['memory', 'Memory & writing', 'pencil', 'Choose what Uuli remembers and how your drafts sound.'],
-  ['day', 'Your list & day', 'list', 'Keep track of requests, promises and upcoming dates.'],
+  ['day', 'Tasks & day', 'list', 'Keep track of requests, promises and upcoming dates.'],
   [
     'sources',
     'Sources & folders',

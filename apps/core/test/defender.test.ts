@@ -3,7 +3,10 @@
 // real home folder.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { extensionRoots } from '../src/lib/server/defender.ts';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { useThrowawayHome } from './home.ts';
+import { extensionFinding, extensionRoots } from '../src/lib/server/defender.ts';
 
 test("Defender checks each Chromium browser's extensions under the same four names and folders", () => {
   assert.deepEqual(extensionRoots('/Users/ana'), [
@@ -15,4 +18,39 @@ test("Defender checks each Chromium browser's extensions under the same four nam
     },
     { browser: 'Arc', base: '/Users/ana/Library/Application Support/Arc/User Data' }
   ]);
+});
+
+test('Defender groups broad extensions by browser, counting an ID only once across profiles', () => {
+  const home = useThrowawayHome('defender-groups');
+  const [edge, chrome, brave] = extensionRoots(home);
+  function add(
+    browser: { base: string },
+    id: string,
+    name: string,
+    profile = 'Default',
+    wide = true
+  ) {
+    const dir = join(browser.base, profile, 'Extensions', id, '1');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, 'manifest.json'),
+      JSON.stringify({ name, host_permissions: wide ? ['<all_urls>'] : ['https://example.com/*'] })
+    );
+  }
+  assert.equal(extensionFinding(home), undefined);
+  add(brave, 'narrow', 'One site', 'Default', false);
+  assert.equal(extensionFinding(home)?.level, 'good');
+  add(edge, 'common', 'Zebra (Beta)');
+  add(edge, 'common', 'Zebra (Beta)', 'Profile 1');
+  add(edge, 'another', 'Alpine');
+  add(chrome, 'common', 'Zebra (Beta)');
+  const result = extensionFinding(home);
+  assert.match(result!.title, /^3 browser extensions/);
+  assert.deepEqual(result?.extensions, [
+    { browser: 'Microsoft Edge', names: ['Alpine', 'Zebra (Beta)'] },
+    { browser: 'Google Chrome', names: ['Zebra (Beta)'] }
+  ]);
+  assert.ok(!JSON.stringify(result).includes(home));
+  for (let i = 0; i < 32; i++) add(brave, 'ext-' + i, 'Sample ' + i);
+  assert.equal(extensionFinding(home)?.extensions?.[2].names.length, 32);
 });

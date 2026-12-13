@@ -5,11 +5,11 @@ import { isWaiting, type KeeperView } from './types.ts';
 import type { ListView } from './views.ts';
 
 export const tabs = {
-  mine: 'My tasks',
+  mine: 'To Do',
   requests: 'Requests',
   waiting: 'Waiting',
   dates: 'Dates',
-  history: 'History'
+  history: 'Archive'
 } as const;
 export type Tab = keyof typeof tabs;
 export const tabKeys = Object.keys(tabs) as Tab[];
@@ -105,7 +105,7 @@ export function board(view: ListView<KeeperView>, closed: KeeperView[], now: Dat
     rows.history.push({
       k,
       home: 'history',
-      group: k.status === 'dismissed' ? 'Dismissed' : k.status === 'past' ? 'Past' : 'Completed'
+      group: k.status === 'dismissed' ? 'Not Doing' : k.status === 'past' ? 'Past' : 'Completed'
     });
   return rows;
 }
@@ -131,4 +131,52 @@ export function matching(
           v?.toLowerCase().includes(term)
         ))
   );
+}
+
+export const taskTabs = ['requests', 'mine', 'history'] as const;
+export const filters = ['All', 'In progress', 'Waiting', 'Scheduled'] as const;
+export type TaskFilter = (typeof filters)[number];
+export type TaskFlags = { priority: number; started: boolean };
+export type TaskIndex = Record<string, TaskFlags>;
+
+// Waiting and scheduled are views of the same commitments. A due date alone never accepts an ask.
+export function toDo(rows: Record<Tab, Row[]>, flags: TaskIndex, filter: TaskFilter = 'All') {
+  const priority = (r: Row) => flags[r.k.id]?.priority ?? 0;
+  const active = (r: Row) => r.home === 'mine' && !!flags[r.k.id]?.started;
+  const when = (r: Row) => {
+    const check = checkIn(r.k);
+    return Math.min(time(r.k), check ? dueStart(check).getTime() : Infinity);
+  };
+  return [...rows.mine, ...rows.waiting, ...rows.dates.filter((r) => r.home === 'dates')]
+    .filter(
+      (r) =>
+        filter === 'All' ||
+        (filter === 'In progress'
+          ? active(r)
+          : filter === 'Waiting'
+            ? r.home === 'waiting'
+            : isFinite(when(r)))
+    )
+    .sort((a, b) =>
+      filter === 'Scheduled'
+        ? when(a) - when(b)
+        : priority(b) - priority(a) || Number(active(b)) - Number(active(a))
+    )
+    .map((r) => ({
+      ...r,
+      group:
+        filter === 'Scheduled'
+          ? 'By date'
+          : priority(r) > 0
+            ? 'High priority'
+            : priority(r) < 0
+              ? 'Low priority'
+              : active(r)
+                ? 'In progress'
+                : r.home === 'waiting'
+                  ? 'Waiting'
+                  : r.home === 'dates'
+                    ? 'Plans'
+                    : 'Up next'
+    }));
 }

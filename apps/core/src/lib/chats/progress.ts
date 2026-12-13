@@ -2,7 +2,13 @@
 // the real steps of the answer, each as it happens, and the answer as the AI writes it. Shared by
 // the server, which builds them (`lib/server/chat-progress.ts`), and the page, which shows them.
 
+import type { AgentCli } from '@uuli/contract';
 import type { ReadAsk } from './read-asks.ts';
+
+export const AI_NAME = { claude: 'Claude', codex: 'Codex', grok: 'Grok Build' } satisfies Record<
+  AgentCli,
+  string
+>;
 
 /** Uuli appends this text block to a local tool result when it has created an approval card.
  * Both CLI streams carry the content, including versions that drop MCP metadata. */
@@ -10,6 +16,8 @@ export const APPROVAL_RECEIPT = 'Uuli is waiting for your approval.';
 
 /** One real step of an answer. Its words carry counts, plain dates and the user's own words only. */
 export interface Step {
+  /** The AI actually asked for this answer, even if the user later changes providers. */
+  provider?: AgentCli;
   kind:
     | 'read'
     | 'memory'

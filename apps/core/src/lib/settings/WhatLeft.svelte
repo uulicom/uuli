@@ -72,6 +72,9 @@
           : 'Nothing'
       ]
     ];
+    if (r.inputTokens !== undefined) lines.push(['Input tokens', r.inputTokens.toLocaleString()]);
+    if (r.outputTokens !== undefined)
+      lines.push(['Output tokens', r.outputTokens.toLocaleString()]);
     if (r.pieces !== null) lines.push(['Memory drawn on', plural(r.pieces, 'piece', 'pieces')]);
     lines.push(...toolLines(r));
     if (r.model) lines.push(['Model', r.model]);

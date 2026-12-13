@@ -135,7 +135,7 @@
                     <span class="sr-only">{r.who} wrote: </span>{r.text}
                   </p>
                 {:else}
-                  <!-- No message kept: the item's title, as Your list words it. -->
+                  <!-- No message kept: the item's title, as Tasks words it. -->
                   <p class="text-body pt-1 font-semibold break-words">{r.text}</p>
                 {/if}
                 <p class="text-content-muted text-caption">
@@ -156,7 +156,7 @@
         </ul>
         {#if shown.some(onList)}
           <p class="text-content-muted text-caption">
-            Each opens a chat. Your list's Get it ready still drafts one in place.
+            Each opens a chat. You can also draft a reply in Tasks.
           </p>
         {/if}
       </section>

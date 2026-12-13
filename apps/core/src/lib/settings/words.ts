@@ -20,7 +20,7 @@ export function answersWithGone(w: Words, cli: AgentCli, login: string): string 
 
 /** The line under "What Uuli changed". */
 export const changedLine = (w: Words) =>
-  `Files Uuli moved, drafts it wrote, and what a chat changed or installed, newest first. Undo puts a change back, moves a draft to the ${w.trash}, or uninstalls a tool. Changes to Your list are undone there.`;
+  `Files Uuli moved, drafts it wrote, and what a chat changed or installed, newest first. Undo puts a change back, moves a draft to the ${w.trash}, or uninstalls a tool. Changes to Tasks are undone there.`;
 
 /** "What Uuli changed" while it is empty. */
 export const changedEmpty = (w: Words) => ({
