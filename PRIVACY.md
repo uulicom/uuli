@@ -66,7 +66,8 @@ Before anything is kept, two checks run:
 - **Logs hold no message text.** `~/Library/Logs/Uuli/core.log` records what ran and how long it took, never your messages, passages or questions. An error line can name a file it was about. The log is owner-only.
 - **How long it is kept.** By default you decide when to forget. In Settings choose 7, 30, 90 or 365 days separately for Messages, Mail, documents and captions, AI prompts, commits, browser history and pages opened in chat. Uuli clears old passages, writing samples, day entries and event text when you save, at startup and daily. It uses the source date when available, or the date stored for undated passages and writing. Titles, links, summaries, chats and list items can still contain the original words. The record of what left is kept 90 days.
 - **Backups.** Keep your login Keychain and Uuli folder together. If the memory key is lost, the image cannot be recovered. Save a separate password-protected export of what you need. Time Machine backs up Uuli's folder like the rest of your home, so your backups hold it too. To leave it out, add `~/Library/Application Support/Uuli` to Time Machine's excluded items.
-- **Secrets live in the macOS Keychain**, including the new memory key, your own ElevenLabs key, if you add one, and the token your AI uses to reach Uuli.- **Exports are encrypted** with a password you choose (scrypt and AES-256-GCM), written to the folder you pick.
+- **Secrets live in the macOS Keychain**, including the new memory key, your own ElevenLabs key, if you add one, and the token your AI uses to reach Uuli.
+- **Exports are encrypted** with a password you choose (scrypt and AES-256-GCM), written to the folder you pick.
 
 ## What can leave your Mac
 
