@@ -297,10 +297,14 @@ function stageCore(): void {
   );
 }
 
+// Only the two 384-dimensional embedders work with the app's database.
+const evaluationModel = join('Xenova', 'multilingual-e5-base');
 const voiceDir = join('pocket-tts', 'voices');
 const voiceFile = join(voiceDir, 'uuli.safetensors');
 
 export function stagesModelFile(relativePath: string): boolean {
+  if (relativePath === evaluationModel || relativePath.startsWith(evaluationModel + sep))
+    return false;
   return !relativePath.startsWith(voiceDir + sep) || relativePath === voiceFile;
 }
 
@@ -553,24 +557,26 @@ async function smoke(): Promise<void> {
   }
 }
 
-if (!process.argv.includes('--no-build')) run('npm', ['run', 'build', '-w', '@uuli/core']);
-rmSync(join(DESKTOP, 'stage'), { recursive: true, force: true });
-mkdirSync(STAGE, { recursive: true });
-const ws = workspaces();
-const copied = copyDependencies(ws);
-pruneOnnx();
-pruneKoffi();
-for (const [name, dir] of ws) stageWorkspace(name, dir);
-stageCore();
-stageSharpStub();
-stageModels();
-stageLicenses();
-const withPostgres = stagePostgres();
-stageCalendarHelper();
-stageScanHelper();
-stageScreenHelper();
-stageNode();
-console.log(
-  `Staged the server in ${STAGE}: ${size(STAGE)}, ${copied.size} packages, ${ws.size} workspace packages.`
-);
-if (process.argv.includes('--smoke')) await smoke();
+if (import.meta.main) {
+  if (!process.argv.includes('--no-build')) run('npm', ['run', 'build', '-w', '@uuli/core']);
+  rmSync(join(DESKTOP, 'stage'), { recursive: true, force: true });
+  mkdirSync(STAGE, { recursive: true });
+  const ws = workspaces();
+  const copied = copyDependencies(ws);
+  pruneOnnx();
+  pruneKoffi();
+  for (const [name, dir] of ws) stageWorkspace(name, dir);
+  stageCore();
+  stageSharpStub();
+  stageModels();
+  stageLicenses();
+  const withPostgres = stagePostgres();
+  stageCalendarHelper();
+  stageScanHelper();
+  stageScreenHelper();
+  stageNode();
+  console.log(
+    `Staged the server in ${STAGE}: ${size(STAGE)}, ${copied.size} packages, ${ws.size} workspace packages.`
+  );
+  if (process.argv.includes('--smoke')) await smoke();
+}

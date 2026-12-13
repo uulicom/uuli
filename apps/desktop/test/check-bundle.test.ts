@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
+import { stagesModelFile } from '../scripts/stage.ts';
 import { NEEDED, checkApp, checkServer } from '../scripts/check-bundle.ts';
 import { type ShippingManifest } from '../../../packages/models/scripts/shipping.ts';
 
@@ -55,6 +56,16 @@ const check = () => checkServer(server, manifest);
 
 test('a clean bundle passes', async () => {
   assert.deepEqual(await check(), []);
+});
+
+test('the app keeps both supported embedders and leaves out the evaluation model', async () => {
+  const base = 'Xenova/multilingual-e5-base';
+  for (const model of ['Xenova/bge-small-en-v1.5', 'Xenova/multilingual-e5-small', base]) {
+    assert.equal(stagesModelFile(join(model)), model !== base);
+    assert.equal(stagesModelFile(join(model, 'onnx', 'model_quantized.onnx_data')), model !== base);
+  }
+  put(`${MODELS}/${base}/onnx/model_quantized.onnx_data`);
+  assert.deepEqual(await check(), [`an evaluation model: ${MODELS}/${base}`]);
 });
 
 test('an unapproved voice fails at the approved path and under any other name', async () => {
