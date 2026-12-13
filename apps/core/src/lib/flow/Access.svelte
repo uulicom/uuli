@@ -1,4 +1,6 @@
 <script lang="ts">
+  import NoteDay from './NoteDay.svelte';
+  import { mayNote } from './day-choice.ts';
   import type { AccessChoice, Guardrail } from '@uuli/contract';
   import { onMount } from 'svelte';
   import { api, type SourcesAnswer } from '#lib/api.ts';
@@ -25,11 +27,15 @@
   const w = $derived(platform.words);
 
   let {
+    firstRun = false,
+    noteDay = $bindable(false),
     onstart,
     guards = $bindable(),
     guardOn = $bindable(),
     choice = $bindable()
   }: {
+    firstRun?: boolean;
+    noteDay?: boolean;
     onstart: (choice: AccessChoice) => void;
     choice: AccessChoice;
     guards: Guardrail[];
@@ -119,6 +125,9 @@
   const basicCount = $derived(
     data?.sources.filter(sourceTile).filter((s) => choice.sources[s.kind]).length ?? 0
   );
+  $effect(() => {
+    if (firstRun && !mayNote(choice, true)) noteDay = false;
+  });
   const places = $derived(choice.folders.length);
   const kept = $derived(guards.filter((g) => guardOn[g.id]).length);
   const writer = $derived(
@@ -202,6 +211,7 @@
           Messages, calendar and mail
         </h2>
         {#each PERSONAL as key (key)}{@render row(key)}{/each}
+        {#if firstRun && mayNote(choice, true)}<NoteDay bind:noteDay />{/if}
       </section>
     </div>
     <div class="card in-turn divide-border-subtle divide-y px-4">

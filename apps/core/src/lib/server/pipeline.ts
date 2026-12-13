@@ -1,3 +1,4 @@
+import { noteAfterRun } from './note-after-run.ts';
 // The one button: scan, guard, check what changed, understand, connect, think, reveal. The scan
 // writes what changed to the log; memory's items and things are rebuilt from it. Each step streams
 // events to the screen. Only the layer-4 call to the user's own AI leaves the Mac.
@@ -97,7 +98,7 @@ export function forgetRuns(): void {
  */
 export function startRun(
   choice: AccessChoice,
-  opts: { now?: Date; holdAfterRun?: boolean } = {}
+  opts: { now?: Date; holdAfterRun?: boolean; noteDay?: boolean } = {}
 ): RunState {
   const prev = g.uuliCurrent ? g.uuliRuns!.get(g.uuliCurrent) : undefined;
   if (prev && !prev.done) return prev;
@@ -109,6 +110,7 @@ export function startRun(
     now: { message: 'Getting ready', since: Date.now() },
     after: () => afterRunState(state.id)
   };
+  if (opts.noteDay) noteAfterRun(state);
   if (opts.holdAfterRun) {
     hold(state.id);
     afterReveal(state.id, 'commitments.sort', () => retrySorts());

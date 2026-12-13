@@ -41,6 +41,8 @@
   /** Back from AI permissions returns to the screen where the person chose access. */
   let pickedOn = $state<'ready' | 'access'>('ready');
   /** The answer about messages and the calendar; null on a run again, which keeps what was saved. */
+  import { mayNote } from '#lib/flow/day-choice.ts';
+  let noteDay = $state(false);
   let answer = $state<ReadsAnswer>(null);
   let screen = $state<Screen>('landing');
   let onboarding = $state<HTMLElement>();
@@ -148,6 +150,7 @@
     if (key === NO_AI && mode !== 'private') return;
     agentKey = key;
     firstRun = true;
+    noteDay = false;
     answer = null;
     pending = null;
     guards = [];
@@ -174,6 +177,7 @@
   function runAgain() {
     firstRun = false;
     agentKey = undefined;
+    noteDay = false;
     answer = null;
     pending = null;
     guards = [];
@@ -238,13 +242,12 @@
     events = [];
     held = false;
     screen = 'run';
-    // The first run's yes to messages and the calendar also starts noting the day, once the run is done.
     let id: string;
     try {
       for (const line of await saveSwitches(guards, guardOn)) toast(line);
       if (names !== undefined) await api.setShareNames(names);
       if (sort !== null) await api.setWatch({ aiSort: sort });
-      ({ id } = await api.startRun(choice, { noteDay: firstRun && answer?.yes === true }));
+      ({ id } = await api.startRun(choice, { noteDay: firstRun && mayNote(choice, noteDay) }));
     } catch (e) {
       error = e instanceof Error ? e.message : 'Uuli could not start the run.';
       screen = pickedOn;
@@ -438,6 +441,7 @@
           <AskReads
             bind:detail={askDetail}
             onanswer={(yes) => {
+              if (!yes) noteDay = false;
               answer = { yes };
               pending = null;
               void afterAsk();
@@ -456,6 +460,8 @@
             </p>
           {/if}
           <ReadMyMac
+            {firstRun}
+            bind:noteDay
             resume={pending}
             mode={firstRun ? mode : undefined}
             {answer}
@@ -476,6 +482,8 @@
           {/if}
           {#if pending}
             <Access
+              {firstRun}
+              bind:noteDay
               onstart={(choice) => chooseAccess(choice, 'access')}
               bind:choice={pending}
               bind:guards

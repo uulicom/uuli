@@ -15,11 +15,11 @@ export const SETUP_SCRIPT = {
   ask: [
     'Want a hand keeping track of promises?',
     "With your permission, I'll look for requests in messages, and check your calendar for commitments.",
-    'Yes also turns on Note my day. You can pause it in Settings.'
+    'Yes lets me scan them once. You can choose ongoing updates separately.'
   ],
   alerts: [
     'I can spot requests and promises in your chat alerts.',
-    'Choose Yes to include them and turn on Note my day.'
+    'Choose Yes to include them in this scan.'
   ],
   skip: [
     'Without this access, I may miss requests and commitments.',
