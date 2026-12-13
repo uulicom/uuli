@@ -13,6 +13,42 @@ const LOCKED: &str = "Uuli could not unlock memory. Unlock your login Keychain a
 const DISK: &str = "Uuli could not open its encrypted disk. Check free space and restart your Mac. Your memory was not reset.";
 static ACTIVE: Mutex<Option<PathBuf>> = Mutex::new(None);
 
+#[path = "migration.rs"]
+mod migration;
+pub use migration::migrate_if_requested;
+
+#[link(name = "LocalAuthentication", kind = "framework")]
+extern "C" {}
+
+/// Optional window lock before mounting. Runs on the startup thread, never the UI thread.
+/// LAPolicyDeviceOwnerAuthentication permits the Mac password if Touch ID is unavailable.
+pub fn allow_launch(dir: &Path) -> bool {
+    use objc2::{
+        class, msg_send,
+        rc::Retained,
+        runtime::{AnyObject, Bool},
+    };
+    use objc2_foundation::ns_string;
+    match dir.join("require-unlock").try_exists() {
+        Ok(false) => return true,
+        Err(_) => return false,
+        Ok(true) => {}
+    }
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let answer = block2::RcBlock::new(move |success: Bool, _error: *mut AnyObject| {
+        let _ = sender.send(success.as_bool());
+    });
+    // SAFETY: evaluatePolicy:localizedReason:reply: takes an NSInteger, an NSString
+    // and a copied block with the (BOOL, NSError *) reply. No pointer leaves the reply.
+    unsafe {
+        let context: Retained<AnyObject> = msg_send![class!(LAContext), new];
+        let _: () = msg_send![&*context,evaluatePolicy:2isize, localizedReason:ns_string!("Open your Uuli memory"), reply:&*answer];
+        receiver
+            .recv_timeout(std::time::Duration::from_secs(120))
+            .unwrap_or(false)
+    }
+}
+
 fn image(dir: &Path) -> PathBuf {
     dir.join("Memory.sparsebundle")
 }
@@ -202,6 +238,7 @@ mod tests {
         let dir = std::env::temp_dir().join(new_key().unwrap());
         private_dir(&dir).unwrap();
         assert!(!mounted(&dir));
+        assert!(allow_launch(&dir));
         assert!(!legacy(&dir).unwrap());
         fs::write(dir.join("memory-id"), "incomplete").unwrap();
         assert!(open(&dir).is_err());

@@ -60,7 +60,9 @@ Before anything is kept, two checks run:
 - **On your Mac only**, in `~/Library/Application Support/Uuli`, in Uuli's own Postgres database. The database listens on a socket in a folder only your login can open, never on the network.
 - **Only your login can open the folder.** Uuli sets it to owner-only (0700) each time it starts.
 - **Only the Uuli window can talk to Uuli's server.** It answers on `127.0.0.1` only, and every request needs a key made fresh at each launch. Other programs, other accounts on the Mac and web pages get refused (`docs/decisions/2026-12-10_only-the-uuli-window-opens-uuli.md`). This guards the server, not the files: a program running as you can read your files, Uuli's included (see [Known gaps](#known-gaps)).
-- **New profiles in the installed Mac app** use an AES-256 encrypted disk image (`Memory.sparsebundle`). Uuli opens it with your login Keychain and tries to eject it on quit. After a crash or if files are busy it can stay open. Existing profiles and development builds still rely on FileVault. Keep FileVault on for logs and other files outside the image.
+- **New profiles in the installed Mac app** use an AES-256 encrypted disk image (`Memory.sparsebundle`). Uuli opens it with your login Keychain and tries to eject it on quit. After a crash or if files are busy it can stay open. Until you opt in, existing profiles and development builds still rely on FileVault. Keep FileVault on for logs and other files outside the image.
+- **Existing Mac profiles** can opt in under Settings, Your data. Quit and reopen, then choose a backup password. Uuli compares a reopened password-protected copy and a reopened Keychain-protected copy to the original before switching and removing the old folder. The backup remains under `~/Library/Application Support/Uuli Backups`. To recover files, open its `Memory.sparsebundle` with the backup password and look in Data. Keep that password and a separate copy of the backup safe. A crash during cleanup can leave a Uuli Migration folder beside Uuli.
+- **Optional launch lock.** After encryption you can ask for Touch ID or your Mac password when Uuli launches. Closing a window leaves the app running. The launch lock is a privacy screen. Software running under your login can change this setting.
 - **Logs hold no message text.** `~/Library/Logs/Uuli/core.log` records what ran and how long it took, never your messages, passages or questions. An error line can name a file it was about. The log is owner-only.
 - **How long it is kept.** What Uuli reads is kept until you forget it (see [Delete](#delete)); there is no automatic time limit yet. The record of what left is kept 90 days.
 - **Backups.** Keep your login Keychain and Uuli folder together. If the memory key is lost, the image cannot be recovered. Save a separate password-protected export of what you need. Time Machine backs up Uuli's folder like the rest of your home, so your backups hold it too. To leave it out, add `~/Library/Application Support/Uuli` to Time Machine's excluded items.
@@ -170,7 +172,7 @@ The list shows counts, not words. Keeping a copy of every word sent would make a
 - **Everything,** by removing Uuli:
   1. Quit Uuli from its menu bar icon.
   2. Move `Uuli.app` to the Trash.
-  3. Delete `~/Library/Application Support/Uuli`. This is all of Uuli's memory.
+  3. Delete `~/Library/Application Support/Uuli`. Also remove the separate Uuli Backups folder and any Uuli Migration folders if you want those copies gone.
   4. Delete `~/Library/Logs/Uuli`.
   5. Delete `~/Documents/Uuli Drafts` if you want your drafts gone too.
   6. In Keychain Access, delete `ai.uuli.elevenlabs` and `ai.uuli.mcp`. Delete the matching `ai.uuli.memory` item only when you no longer need the encrypted image or any backups of it.

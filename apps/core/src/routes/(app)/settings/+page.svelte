@@ -32,6 +32,7 @@
   import AiKnowsNames from '#lib/settings/AiKnowsNames.svelte';
   import AiSeesList from '#lib/settings/AiSeesList.svelte';
   import AiAccess from '#lib/settings/AiAccess.svelte';
+  import Vault from '#lib/settings/Vault.svelte';
   import YourData from '#lib/settings/YourData.svelte';
   import Reactions from '#lib/settings/Reactions.svelte';
   import Slipping from '#lib/settings/Slipping.svelte';
@@ -733,6 +734,7 @@
             'Your data',
             'Bring in what you kept in Open Brain, or save everything you told Uuli to a file only your password opens.'
           )}
+          <Vault />
           <YourData />
         </section>
       {:else if section === 'activity'}

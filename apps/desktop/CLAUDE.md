@@ -11,6 +11,10 @@ in the Rust and is named below. Linux is neither
 built nor tested; its data and log folders (`src/env.rs`) and an empty panel
 capture (`src/overlay.rs`) are in place.
 
+## Memory on a Mac
+
+In the installed app `vault.rs` opens a Keychain-protected APFS image for new profiles. `migration.rs` runs offline only after an existing user schedules it in Settings and enters a backup password twice. Compare the reopened backup and target with the old profile before swapping folders. Abort on mismatches, links, a live database or mount failure. Optional LocalAuthentication asks at launch only. The ignored Rust tests under `vault::` mount disposable images without using the login Keychain.
+
 ## Uuli Dev on a Mac
 
 - Run `npm run dev:install -w @uuli/desktop` from the checkout you want to work in. It builds a debug shell with the identifier `ai.uuli.desktop.dev` and signs it locally. Open **Uuli Dev** in Spotlight or run `npm run dev:open -w @uuli/desktop`. Quit Dev and repeat the install after moving the checkout or changing Rust, the app bundle or Node. Svelte edits reload in place.

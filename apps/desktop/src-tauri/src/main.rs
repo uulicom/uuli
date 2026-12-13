@@ -247,6 +247,17 @@ fn start(app: &AppHandle) {
     let home = if dev {
         home
     } else {
+        if !vault::allow_launch(&home) {
+            return fail(
+                app,
+                "Uuli stayed locked. Open it again and use Touch ID or your Mac password.",
+            );
+        }
+        match vault::migrate_if_requested(&home) {
+            Ok(Some(message)) => alert(app, MessageDialogKind::Info, message),
+            Ok(None) => (),
+            Err(message) => return fail(app, message),
+        }
         match vault::open(&home) {
             Ok(path) => path,
             Err(message) => return fail(app, message),
