@@ -29,6 +29,7 @@ const today = (now: Date) =>
 
 test('with no AI picked a chat says the no-AI line and cites nothing, though recall would give a belief', async () => {
   const mem = await memory();
+  await mem.setSetting('access', { aiReadsText: true });
   await seedBeliefs([
     {
       id: 'mirror:0123456789abcdef',
@@ -75,6 +76,7 @@ test("with the AI's tools on, every chat carries other people's words from the d
     text.replace(/<(their_words_[0-9a-f]{24})>[^<]*<\/\1>/g, '');
   // Tools on: an AI is chosen and "Let Uuli use this AI's tools" is on.
   await mem.setSetting('access', {
+    aiReadsText: true,
     sources: {},
     folders: [],
     agent: { cli: 'claude' },
@@ -92,7 +94,12 @@ test("with the AI's tools on, every chat carries other people's words from the d
       assert.doesNotMatch(outsideBlocks(prompt), /kiln money|glaze order/);
     }
     // With tools off too, their words go fenced, never as a plain line.
-    await mem.setSetting('access', { sources: {}, folders: [], agent: { cli: 'claude' } });
+    await mem.setSetting('access', {
+      aiReadsText: true,
+      sources: {},
+      folders: [],
+      agent: { cli: 'claude' }
+    });
     const asked = (
       await chatPrompt({ question: 'Tell me about my day with Tobi', context: `day:${today(now)}` })
     ).text;
@@ -120,7 +127,12 @@ test('a chat with an AI shows the day line its answer used, and sends the system
      values ('focus:sources', $1, 'focus', 'Pages', 'focus', 'Pages', 'Shop notes', '', null, false, 30)`,
     [now.toISOString()]
   );
-  await mem.setSetting('access', { sources: {}, folders: [], agent: { cli: 'claude' } });
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent: { cli: 'claude' }
+  });
   try {
     // A day question, not a writing request: the day line it used is the source the chat shows.
     const input = { question: 'What did I do today?', context: `day:${today(now)}`, chat: 'c-day' };
@@ -161,7 +173,12 @@ test("a chat tells its AI what Uuli reads by the user's switches, and that its o
     messages: true,
     calendar: true
   };
-  await mem.setSetting('access', { sources: { files: true }, folders: [], deep });
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: { files: true },
+    folders: [],
+    deep
+  });
   try {
     const built = await chatPrompt({
       question: 'Show me his message.',
@@ -186,6 +203,7 @@ test('a question stopped before it is sent makes no AI call and answers nothing'
   const ai = fakeCli(() => ({ text: 'Lunch with Ada at noon.' }));
   useCliRunner(ai.runner);
   await mem.setSetting('access', {
+    aiReadsText: true,
     sources: {},
     folders: [],
     agent: { cli: 'claude' },
@@ -216,6 +234,7 @@ test('the ask route answers a body that carries a signal, and hands the AI no si
   });
   useCliRunner(ai.runner);
   await mem.setSetting('access', {
+    aiReadsText: true,
     sources: {},
     folders: [],
     agent: { cli: 'claude' },
@@ -254,7 +273,12 @@ test("an earlier turn the secret check holds goes as a stand-in, so the answer's
   const mem = await memory();
   const ai = fakeCli(() => ({ text: 'You bake on Saturdays.' }));
   useCliRunner(ai.runner);
-  await mem.setSetting('access', { sources: {}, folders: [], agent: { cli: 'claude' } });
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent: { cli: 'claude' }
+  });
   try {
     const answer = await answerQuestion({
       question: 'What else do I do?',
@@ -279,7 +303,12 @@ test('an answer keeps its Markdown, bold included', async () => {
   const mem = await memory();
   const ai = fakeCli(() => ({ text: '**Friday** at 6.' }));
   useCliRunner(ai.runner);
-  await mem.setSetting('access', { sources: {}, folders: [], agent: { cli: 'claude' } });
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent: { cli: 'claude' }
+  });
   try {
     const answer = await answerQuestion({ question: 'When is the pottery class?' });
 
@@ -308,7 +337,12 @@ async function askWith(
 ): Promise<Awaited<ReturnType<typeof answerQuestion>>> {
   const mem = await memory();
   useCliRunner(fakeCli((run) => reply(run.input, run.args)).runner);
-  await mem.setSetting('access', { sources: {}, folders: [], agent: { cli: 'claude' } });
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent: { cli: 'claude' }
+  });
   try {
     return await answerQuestion({ question });
   } finally {

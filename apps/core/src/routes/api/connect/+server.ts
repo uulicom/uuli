@@ -12,7 +12,6 @@ import type { AgentChoice, AccessChoice } from '@uuli/contract';
 import { isSandboxed, os, pathList, spawnTool, type Os } from '@uuli/platform';
 import {
   authenticate,
-  changeGrant,
   grantFor,
   profileId,
   provision,
@@ -403,7 +402,6 @@ export async function POST({ request, url }) {
   if (agent.cli === 'claude') {
     const previous = claudeServers(agent).uuli;
     if (previous && !uuliKeyInFile(agent) && (await healthy(agent, env, url))) {
-      if ((await grantFor(id))?.level === 'pending') await changeGrant(id, 'read');
       return json({ ok: true, message: 'Uuli is connected to Claude Code.' });
     }
     const add = _claudeAddArgs(os, endpoint, token, id);
@@ -436,7 +434,6 @@ export async function POST({ request, url }) {
     if (!(await run(agent.cli, args, env)).ok) return failed();
   }
   const ok = await healthy(agent, env, url);
-  if (ok && (await grantFor(id))?.level === 'pending') await changeGrant(id, 'read');
   const name = { claude: 'Claude Code', codex: 'Codex', grok: 'Grok Build' }[agent.cli];
   return json({
     ok,

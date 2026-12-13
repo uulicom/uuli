@@ -36,6 +36,7 @@ const mac = process.platform === 'darwin' && existsSync('/usr/bin/sandbox-exec')
 const CHAT = 'chat-kestrel';
 
 const ACCESS = {
+  aiReadsText: true,
   sources: {},
   folders: [],
   agent: { cli: 'claude' as const },
@@ -61,6 +62,7 @@ let present = true;
 let duringRun: { rows: number; guards: number } | null = null;
 
 beforeEach(async () => {
+  await (await memory()).setSetting('access', ACCESS);
   ran = [];
   present = true;
   duringRun = null;

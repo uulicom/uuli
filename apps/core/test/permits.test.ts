@@ -350,6 +350,7 @@ test('the permit tool streams the decision as one text block holding the JSON', 
 test('a Claude chat with tools runs its card through the asking server, end to end', async () => {
   const mem = await memory();
   await mem.setSetting('access', {
+    aiReadsText: true,
     sources: {},
     folders: [],
     agent: { cli: 'claude' },
@@ -405,6 +406,7 @@ test('a Claude chat with tools runs its card through the asking server, end to e
 test('with Codex as the AI, the tools switch gives no tools', async () => {
   const mem = await memory();
   await mem.setSetting('access', {
+    aiReadsText: true,
     sources: {},
     folders: [],
     agent: { cli: 'codex' },

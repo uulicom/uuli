@@ -103,6 +103,7 @@ test('app_time keeps the typed days, the weekdays given and one app by its name'
 });
 
 test("a chat prompt carries today's date", async () => {
+  await (await memory()).mergeSetting('access', { aiReadsText: true });
   freeze();
   const prompt = await chatPrompt({ question: 'what is on my plate?' });
   assert.equal(prompt.text.split('\n')[0], todayLine(NOW));
@@ -110,7 +111,12 @@ test("a chat prompt carries today's date", async () => {
 
 test("the panel prompt carries today's date", async () => {
   freeze();
-  const access: AccessChoice = { sources: {}, folders: [], agent: { cli: 'claude' } };
+  const access: AccessChoice = {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent: { cli: 'claude' }
+  };
   await (await memory()).setSetting('access', access);
   const fake = fakeCli(() => ({ value: { text: 'It means the pears are ready.' } }));
   useCliRunner(fake.runner);

@@ -68,7 +68,7 @@ export interface AccessChoice {
   /**
    * "Let my AI save to Uuli": the connected AI may save, change and forget what
    * the user tells Uuli over MCP (`capture_thought`, `update_thought`, `forget_thought`), each
-   * through the door, recorded in the ledger and shown in Uuli with Undo. Absent or true: on.
+   * through the door, recorded in the ledger and shown in Uuli with Undo. Only true enables saving.
    */
   aiSaves?: boolean;
   /**
@@ -80,7 +80,7 @@ export interface AccessChoice {
   /**
    * "Let my AI read the full text": the MCP server's search and `read_text`
    * carry the text Uuli kept (documents, pages, messages, prompts), other people's words fenced.
-   * Absent or true: on. False: lines that are not the user's own words leave out their text.
+   * Only true enables full text. With a limited grant, share the current question and counts.
    */
   aiReadsText?: boolean;
   /**

@@ -28,7 +28,7 @@ before(async () => (await import('@uuli/models')).useEmbedder(ownAxes()));
 after(async () => (await import('@uuli/models')).useEmbedder(null));
 
 /** The read switch off: a chat still has its list tools, and nothing else. */
-const ACCESS = { sources: {}, folders: [], agent: { cli: 'claude' as const } };
+const ACCESS = { aiReadsText: true, sources: {}, folders: [], agent: { cli: 'claude' as const } };
 const CHAT = 'chat-orchard';
 const LINE = 'line-orchard';
 

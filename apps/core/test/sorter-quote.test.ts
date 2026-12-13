@@ -9,6 +9,9 @@ import { test } from 'node:test';
 import { namesOff, useThrowawayHome } from './home.ts';
 
 const dir = useThrowawayHome('sorter-quote', { tmp: true, closeMemory: true });
+await (
+  await (await import('@uuli/memory')).memory()
+).setSetting('access', { sources: {}, folders: [], aiReadsText: true });
 
 await import('@uuli/memory');
 const { useCliRunner } = await import('../src/lib/server/ai/run.ts');

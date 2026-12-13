@@ -7,7 +7,7 @@
   import { runSave, runUndo } from '#lib/ui/undo.ts';
 
   /**
-   * "Let my AI save to Uuli" and "Let my AI read the full text". Both on unless turned off, saved
+   * "Let my AI save to Uuli" and "Let my AI read the full text". Both off unless allowed, saved
    * at once; a refused save says so and the switch goes back. Under them, what the AI saved, changed or forgot this week, each
    * with Undo.
    */
@@ -18,8 +18,8 @@
     text: string;
   }
 
-  let saves = $state(true);
-  let readsText = $state(true);
+  let saves = $state(false);
+  let readsText = $state(false);
   let changes = $state<Change[]>([]);
   let kept = $state<{ kept: number; embedded: number } | null>(null);
 

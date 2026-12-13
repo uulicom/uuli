@@ -3,6 +3,9 @@ import { beforeEach, test } from 'node:test';
 import { useThrowawayHome } from './home.ts';
 
 useThrowawayHome('tools-used');
+await (
+  await (await import('@uuli/memory')).memory()
+).setSetting('access', { sources: {}, folders: [], aiReadsText: true });
 
 const { memory } = await import('@uuli/memory');
 const { callAi } = await import('../src/lib/server/ai/call.ts');

@@ -881,6 +881,7 @@ describe('one person across Messages, WhatsApp and Contacts', () => {
   }
 
   const ACCESS: AccessChoice = {
+    aiReadsText: true,
     sources: {},
     folders: [],
     deep: { documents: false, searches: false, aiPrompts: false, fullDisk: false, messages: true }

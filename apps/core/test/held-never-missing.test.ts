@@ -39,6 +39,7 @@ const ahead = (h: number, m = 0) => {
 const WEEKDAY = ahead(9).toLocaleDateString('en-GB', { weekday: 'long' });
 
 const ACCESS = {
+  aiReadsText: true,
   sources: { calendar: true },
   deep: { calendar: true },
   folders: [],

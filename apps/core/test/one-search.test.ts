@@ -14,6 +14,8 @@ import { ownAxes } from './fake-embed.ts';
 import { useThrowawayHome } from './home.ts';
 
 const fixture = useThrowawayHome('one-search', { scan: true, closeMemory: true });
+await (await (await import('@uuli/memory')).memory()).mergeSetting('access', { aiReadsText: true });
+
 before(() => useEmbedder(ownAxes()));
 after(() => useEmbedder(null));
 

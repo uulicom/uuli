@@ -71,6 +71,7 @@ const NOTES_TEXT = [
 
 /** Files with their documents over the notes folder, when chosen; the stand-in AI when asked. */
 const access = (opts: { files: boolean; ai: boolean }): AccessChoice => ({
+  aiReadsText: true,
   sources: { files: opts.files },
   folders: [NOTES],
   agent: opts.ai ? agent : undefined,

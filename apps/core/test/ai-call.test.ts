@@ -79,7 +79,12 @@ async function rows(): Promise<Row[]> {
 }
 
 async function setAccess(extra: Partial<AccessChoice>) {
-  await mem.setSetting('access', { sources: {}, folders: [], ...extra } satisfies AccessChoice);
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    ...extra
+  } satisfies AccessChoice);
 }
 
 /** Whether `args` holds `seq` as consecutive elements. */
@@ -838,7 +843,11 @@ test("with the AI app's own setup off, calls without tools leave it out", async 
   assert.ok(holds(chat.args, [...CLAUDE_NO_USER_SETTINGS]));
 
   // Absent is off: a hook of the user's never sees what Uuli sends unless they turned it on.
-  await mem.setSetting('access', { sources: {}, folders: [] } satisfies AccessChoice);
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: []
+  } satisfies AccessChoice);
   const absent = appWith(true);
   await callAi({ ...(await ask('sort')), agent: login('claude') });
   await callAi({ ...(await ask('sort')), agent: login('codex') });
@@ -1159,6 +1168,7 @@ describe('what the AI may read, chosen on the watch screen', () => {
 
   /** A choice made on the access screen, with documents off so a default would show. */
   const ACCESS: AccessChoice = {
+    aiReadsText: true,
     sources: { agents: true },
     folders: [],
     deep: { documents: false, searches: true, aiPrompts: false, fullDisk: true }
@@ -1310,7 +1320,7 @@ describe('no AI picked', () => {
   test('every place that needs the AI says the same words when none is picked', async () => {
     await (
       await memory()
-    ).setSetting('access', { sources: {}, folders: [] } satisfies AccessChoice);
+    ).setSetting('access', { aiReadsText: true, sources: {}, folders: [] } satisfies AccessChoice);
     await (
       await memory()
     ).db.query(

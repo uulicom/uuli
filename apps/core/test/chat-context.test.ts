@@ -58,7 +58,12 @@ describe('what a chat sends its AI and keeps of a turn', () => {
     useReactor(async () => null);
     const agent = { cli: 'claude' as const, profileDir: join(root, 'profile') };
     mkdirSync(agent.profileDir, { recursive: true });
-    await mem.setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+    await mem.setSetting('access', {
+      aiReadsText: true,
+      sources: {},
+      folders: [],
+      agent
+    } satisfies AccessChoice);
   });
   after(() => useCliRunner(null));
 
@@ -416,7 +421,12 @@ describe('one turn at a time', () => {
     mkdirSync(agent.profileDir, { recursive: true });
     await (
       await memory()
-    ).setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+    ).setSetting('access', {
+      aiReadsText: true,
+      sources: {},
+      folders: [],
+      agent
+    } satisfies AccessChoice);
   });
   after(() => useCliRunner(null));
 

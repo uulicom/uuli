@@ -34,6 +34,7 @@ export async function learnedSeed(
 
 /** An AI chosen, with its tools on or off. */
 export const access = (agentTools: boolean): AccessChoice => ({
+  aiReadsText: true,
   sources: {},
   folders: [],
   agent: { cli: 'claude' },

@@ -51,6 +51,7 @@ const NOTES_TEXT = {
 
 /** Documents on over the notes folder, with the stand-in AI; Messages only when asked. */
 const access = (messages = false): AccessChoice => ({
+  aiReadsText: true,
   sources: {},
   folders: [NOTES],
   agent,

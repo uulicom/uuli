@@ -93,6 +93,7 @@ async function setUp({ sees = true } = {}) {
   const mem = await memory();
   await mem.db.exec('delete from egress');
   await mem.setSetting('access', {
+    aiReadsText: true,
     sources: {},
     folders: [],
     agent: { cli: 'claude' },

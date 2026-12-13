@@ -32,6 +32,7 @@ before(() => useEmbedder(async (texts) => texts.map(wordVector)));
 after(() => useEmbedder(null));
 
 const { memory } = await import('@uuli/memory');
+await (await memory()).mergeSetting('access', { aiReadsText: true });
 const { keepScanPassages, passagesOf } = await import('../src/lib/server/passages/keep.ts');
 const { embedPassages } = await import('../src/lib/server/passages/embed.ts');
 const { messagePassage } = await import('../src/lib/server/processors/passages.ts');

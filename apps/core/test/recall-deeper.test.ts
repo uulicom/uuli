@@ -7,6 +7,12 @@ import { DIM, axis } from './fake-embed.ts';
 
 // App time reads only the history a row keeps.
 useThrowawayHome('recall-deeper', { closeMemory: true });
+import { beforeEach as beforeAiCase } from 'node:test';
+beforeAiCase(async () => {
+  await (
+    await (await import('@uuli/memory')).memory()
+  ).mergeSetting('access', { aiReadsText: true });
+});
 
 // A stand-in for the embedding model. A test pins a text's vector in `pinned`; any other text
 // gets its own direction, past the first ten, which the tests keep for vectors they build.

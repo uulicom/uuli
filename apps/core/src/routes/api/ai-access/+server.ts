@@ -3,12 +3,12 @@ import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 
 /**
- * "Let my AI save to Uuli" and "Let my AI read the full text", both on unless turned off
+ * "Let my AI save to Uuli" and "Let my AI read the full text", both require explicit permission
  * (docs/decisions/2026-12-01_your-ai-saves-to-uuli.md, 2026-12-01_uuli-keeps-the-full-text.md).
  */
 export async function GET() {
   const access = await (await memory()).getSetting<AccessChoice>('access');
-  return json({ saves: access?.aiSaves !== false, readsText: access?.aiReadsText !== false });
+  return json({ saves: access?.aiSaves === true, readsText: access?.aiReadsText === true });
 }
 
 /** { saves?, readsText? }: turn either on or off. Only the fields given change. */

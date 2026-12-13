@@ -8,6 +8,10 @@ import { useThrowawayHome } from './home.ts';
 import { axis } from './fake-embed.ts';
 
 useThrowawayHome('say-only-what-is-backed', { closeMemory: true });
+await (
+  await (await import('@uuli/memory')).memory()
+).setSetting('access', { sources: {}, folders: [], aiReadsText: true });
+
 useEmbedder(async (texts) => texts.map(() => axis(0)));
 
 const { withWeekdays } = await import('../src/lib/server/recall/weekdays.ts');

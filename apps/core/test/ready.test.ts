@@ -28,7 +28,12 @@ test('get it ready, approve, hold, send: the ledger first, then the item closes'
   const { fakeCli } = await import('./fake-cli.ts');
   const ready = await import('../src/lib/server/ready/index.ts');
   const mem = await memory();
-  await mem.setSetting('access', { sources: {}, folders: [], agent: { cli: 'claude' } });
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent: { cli: 'claude' }
+  });
   await mem.db.query(
     `insert into keepers (id, kind, title, detail, who, app, conversation, found, title_by) values
      ('n1', 'promise', 'Send Nora the market photos', 'did you get the photos?', 'Nora', 'Messages', '+15550001111', $1, 'them'),
@@ -138,7 +143,7 @@ async function setup() {
   const { fakeCli } = await import('./fake-cli.ts');
   const ready = await import('../src/lib/server/ready/index.ts');
   const mem = await memory();
-  const access = { sources: {}, folders: [], agent: { cli: 'claude' as const } };
+  const access = { aiReadsText: true, sources: {}, folders: [], agent: { cli: 'claude' as const } };
   await mem.setSetting('access', access);
   const cli = fakeCli(() => ({
     value: { shape: 'reply', audience: 'source', text: 'On it, Friday.', note: 'Short.' }
@@ -254,7 +259,12 @@ test('a reply carries what matters with names kept', async () => {
   const store = await import('../src/lib/server/cares/store.ts');
   const ready = await import('../src/lib/server/ready/index.ts');
   const mem = await memory();
-  await mem.setSetting('access', { sources: {}, folders: [], agent: { cli: 'claude' } });
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent: { cli: 'claude' }
+  });
   await mem.db.query(
     `insert into keepers (id, kind, title, detail, who, app, conversation, found, title_by) values
      ('c9', 'ask', 'Reply to Ines', 'free friday?', 'Ines', 'Slack', 'slack:#ines', $1, 'them')`,

@@ -37,6 +37,7 @@ const userNeverStore = (phrase: string): Guardrail => ({
 
 // "Searches and pages" off and on, with an AI chosen, so the panel and the Change box would ask it.
 const titlesOff: AccessChoice = {
+  aiReadsText: true,
   sources: {},
   folders: [],
   agent: { cli: 'claude' },
@@ -258,6 +259,7 @@ test("the watcher's sweep never notes a secret-looking project; a rule of the us
   await mem.saveGuardrail(userNeverStore('therapy'));
   await mem.saveGuardrail(userNeverStore('quietproject'));
   await mem.setSetting('access', {
+    aiReadsText: true,
     sources: { browser: false, agents: true },
     folders: [],
     deep: { documents: false, searches: false, aiPrompts: false, fullDisk: false, calendar: true }

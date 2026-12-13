@@ -37,6 +37,7 @@ const { agent, sent } = standInAgent(
 );
 
 const { memory } = await import('@uuli/memory');
+await (await memory()).mergeSetting('access', { aiReadsText: true });
 const { writeReveal, notMirror, PORTRAIT_SYSTEM } = await import('#lib/server/reveal/write.ts');
 const { checkRelations, citedIn, heldRelations, keepRelations } =
   await import('#lib/server/reveal/relations.ts');

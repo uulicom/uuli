@@ -161,6 +161,7 @@ test("Make's In progress lists each chat that holds a piece, newest card and ver
 test('a draft Make writes is journaled too', async () => {
   const mem = await memory();
   await mem.setSetting('access', {
+    aiReadsText: true,
     sources: {},
     folders: [],
     agent: { cli: 'claude' }
@@ -280,6 +281,7 @@ async function make(
   await (
     await memory()
   ).setSetting('access', {
+    aiReadsText: true,
     sources: {},
     folders: [],
     agent: { cli },
@@ -353,6 +355,7 @@ const { writeFileSync: writeFile, rmSync: rm } = await import('node:fs');
 
 const access = async (sources: AccessChoice['sources']) =>
   (await memory()).setSetting('access', {
+    aiReadsText: true,
     sources,
     folders: [],
     agent: { cli: 'claude' }
@@ -601,6 +604,7 @@ test("Make says what a line it holds says against the request, from state by id,
   // docs/decisions/2026-12-09_uuli-speaks-only-from-state-or-stays-silent.md
   const mem = await memory();
   await mem.setSetting('access', {
+    aiReadsText: true,
     sources: {},
     folders: [],
     agent: { cli: 'claude' }

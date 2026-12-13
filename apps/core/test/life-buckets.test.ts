@@ -164,7 +164,12 @@ beforeEach(async () => {
   await mem.setSetting('life-made-buckets', null);
   await mem.setSetting('life-member-edits', null);
   await mem.setSetting('zones-seen', null);
-  await mem.setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent
+  } satisfies AccessChoice);
 });
 
 test('names said differently come to one key; their own name is theirs', () => {

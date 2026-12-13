@@ -22,6 +22,7 @@ const { MAP_HEADING, storedMap } = await import('../src/lib/server/live/map.ts')
 const KEPT_WORDS = ['quollbridge', 'marrowfen', 'tindlewick'];
 
 const ACCESS = {
+  aiReadsText: true,
   sources: { messages: true, browser: true },
   folders: [],
   agent: { cli: 'claude' as const },

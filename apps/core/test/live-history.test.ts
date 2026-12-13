@@ -24,6 +24,7 @@ const { toolWords } = await import('../src/lib/server/chat-progress.ts');
 const { sectionOf } = await import('../src/lib/server/recall/prompt.ts');
 
 const ACCESS: AccessChoice = {
+  aiReadsText: true,
   sources: {},
   deep: { documents: false, searches: true, aiPrompts: false, fullDisk: false },
   folders: [],

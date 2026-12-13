@@ -371,6 +371,7 @@ test('with the list let through, my_list fences their words in a tag new every a
   );
   const sealed = async (r: Awaited<ReturnType<typeof myList>>) =>
     (await r.gate.sealValue(r.value)).text;
+  await (await memory()).mergeSetting('access', { aiReadsText: true });
   const first = await myList(NOW, true);
   const sent = await sealed(first);
   const tagOf = (s: string) => /^Text inside <(their_words_[0-9a-f]{24})>/.exec(s)?.[1];
@@ -442,7 +443,7 @@ test('close_item and set_due change the list only with the switch, and Undo puts
   assert.equal(dueOff.said, LIST_OFF);
   assert.equal(dueOff.write, undefined);
 
-  await mem.setSetting('access', { sources: {}, folders: [], aiSeesList: true });
+  await mem.setSetting('access', { aiReadsText: true, sources: {}, folders: [], aiSeesList: true });
   const close = await prepareClose('x1', 'done', 'Sent it from Drive', NOW);
   assert.equal((await status('x1')).status, 'open', 'nothing is written before the ledger row');
   await close.write?.();
@@ -499,7 +500,7 @@ test('close_item and set_due change the list only with the switch, and Undo puts
   assert.ok(kept);
   assert.equal(dueDay(kept), '2026-11-28');
   assert.deepEqual(await undoAiChange('x2', NOW), { ok: false }, 'nothing left to undo');
-  await mem.setSetting('access', { sources: {}, folders: [] });
+  await mem.setSetting('access', { aiReadsText: true, sources: {}, folders: [] });
   await db.query(`delete from keepers where id in ('x1', 'x2')`);
 });
 
@@ -593,7 +594,7 @@ test("my_day carries calendar titles only while the Calendar switch is on, an in
     const off = (await myDay('2026-11-21', NOW)).value;
     assert.doesNotMatch(off.day, /Pottery class|Approve the wire/, 'with the switch off, no title');
     assert.equal(off.invites, undefined);
-    await mem.setSetting('access', { sources: { calendar: true }, folders: [] });
+    await mem.setSetting('access', { aiReadsText: true, sources: { calendar: true }, folders: [] });
     const on = (await myDay('2026-11-21', NOW)).value;
     assert.match(on.day, /calendar: Pottery class/);
     assert.doesNotMatch(
@@ -611,7 +612,7 @@ test("my_day carries calendar titles only while the Calendar switch is on, an in
     );
     assert.doesNotMatch(chat, /Pottery class/, 'a chat carries no calendar title');
   } finally {
-    await mem.setSetting('access', { sources: {}, folders: [] });
+    await mem.setSetting('access', { aiReadsText: true, sources: {}, folders: [] });
     await mem.db.query(`delete from moments where id in ('cal-own', 'cal-invite')`);
   }
 });
@@ -703,7 +704,12 @@ describe('close_item and set_due through the MCP handler', () => {
     assert.match(off, /Let my AI see my list/);
     assert.equal(await statusOf('k1'), 'open');
 
-    await mem.setSetting('access', { sources: {}, folders: [], aiSeesList: true });
+    await mem.setSetting('access', {
+      aiReadsText: true,
+      sources: {},
+      folders: [],
+      aiSeesList: true
+    });
     const before = await rows('mcp:close_item');
     const said = await call('close_item', { id: 'k1', how: 'done', note: 'Sent it' });
     assert.match(said, /^Closed k1 as done/);
@@ -736,7 +742,12 @@ describe('close_item and set_due through the MCP handler', () => {
 
   test('set_due with a date alone keeps that day with no time, and says it as that day', async () => {
     const mem = await memory();
-    await mem.setSetting('access', { sources: {}, folders: [], aiSeesList: true });
+    await mem.setSetting('access', {
+      aiReadsText: true,
+      sources: {},
+      folders: [],
+      aiSeesList: true
+    });
     await mem.db.query(
       `insert into keepers (id, kind, title, who, app, found, title_by)
        values ('k3', 'promise', 'Book the venue', null, 'Messages', now(), 'you')`
@@ -758,7 +769,12 @@ describe('close_item and set_due through the MCP handler', () => {
 
   test('Undo after set_due puts back the day the item was due', async () => {
     const mem = await memory();
-    await mem.setSetting('access', { sources: {}, folders: [], aiSeesList: true });
+    await mem.setSetting('access', {
+      aiReadsText: true,
+      sources: {},
+      folders: [],
+      aiSeesList: true
+    });
     await mem.db.query(
       `insert into keepers (id, kind, title, who, app, found, title_by, due_day)
        values ('k4', 'promise', 'Send the photos', null, 'Messages', now(), 'you', '2026-12-01')`
@@ -788,7 +804,12 @@ describe('close_item and set_due through the MCP handler', () => {
   test("a date the user sets after their AI's change takes away the AI's Undo", async () => {
     const { answer } = await import('../src/lib/server/watch/keepers.ts');
     const mem = await memory();
-    await mem.setSetting('access', { sources: {}, folders: [], aiSeesList: true });
+    await mem.setSetting('access', {
+      aiReadsText: true,
+      sources: {},
+      folders: [],
+      aiSeesList: true
+    });
     await mem.db.query(
       `insert into keepers (id, kind, title, app, found, title_by, due_day) values
        ('k5', 'promise', 'Return the drill', 'Messages', now(), 'you', '2026-12-01'),
@@ -859,7 +880,12 @@ describe('close_item and set_due through the MCP handler', () => {
   test('the AI giving back the same title leaves who wrote it as it was', async () => {
     const { editKeeper } = await import('../src/lib/server/watch/edit.ts');
     const mem = await memory();
-    await mem.setSetting('access', { sources: {}, folders: [], agent: { cli: 'claude' } });
+    await mem.setSetting('access', {
+      aiReadsText: true,
+      sources: {},
+      folders: [],
+      agent: { cli: 'claude' }
+    });
     await mem.db.query(
       `insert into keepers (id, kind, title, app, found, title_by)
        values ('k7', 'promise', 'Fix the gate latch', 'Messages', now(), 'you')`
@@ -875,6 +901,7 @@ describe('close_item and set_due through the MCP handler', () => {
     const { editKeeper, TOOLS_OFF_FOR_ITEM } = await import('../src/lib/server/watch/edit.ts');
     const mem = await memory();
     await mem.setSetting('access', {
+      aiReadsText: true,
       sources: {},
       folders: [],
       agent: { cli: 'claude' },

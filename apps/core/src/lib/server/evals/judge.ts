@@ -27,6 +27,7 @@ export const RUBRIC_VERSION = 4;
  * the user's own setup left out (`--safe-mode`), since it changes and is most of the tokens.
  */
 export const EVAL_ACCESS = {
+  aiReadsText: true,
   agent: { cli: 'claude', model: EVAL_ANSWER_MODEL },
   agentOwnSetup: false
 } as const satisfies Partial<AccessChoice>;

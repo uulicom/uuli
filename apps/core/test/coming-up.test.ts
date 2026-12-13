@@ -49,7 +49,12 @@ beforeEach(async () => {
   await mem.db.query('delete from egress');
   await mem.db.query('delete from keepers');
   await mem.db.query('delete from passages');
-  await mem.setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent
+  } satisfies AccessChoice);
 });
 
 // Friday 4 December 2026, 2:35 pm, local time.
@@ -182,6 +187,7 @@ const systemOf = (args: string[]) => args[args.indexOf('--system-prompt') + 1];
 test("with the tools switch on, a chat that only asks gets the tools, the rule and other people's words fenced", async () => {
   await tomorrowWithRobin(new Date());
   await mem.setSetting('access', {
+    aiReadsText: true,
     sources: {},
     folders: [],
     agent,
@@ -207,6 +213,7 @@ test("with the tools switch on, a chat that only asks gets the tools, the rule a
 test('with the tools switch on, a chat that asks to act gets the tools, the rule and the words fenced', async () => {
   await tomorrowWithRobin(new Date());
   await mem.setSetting('access', {
+    aiReadsText: true,
     sources: {},
     folders: [],
     agent,
@@ -228,6 +235,7 @@ test('with the tools switch on, a chat that asks to act gets the tools, the rule
 
 test('a question with no chat has nowhere to ask before a tool runs, so it gets no tools', async () => {
   await mem.setSetting('access', {
+    aiReadsText: true,
     sources: {},
     folders: [],
     agent,
@@ -245,6 +253,7 @@ test('a question with no chat has nowhere to ask before a tool runs, so it gets 
 /** "Let Uuli use this AI's tools" on, and the question heads answering as given. */
 async function headsSay(read: { shape: string; act: boolean; when: string }): Promise<void> {
   await mem.setSetting('access', {
+    aiReadsText: true,
     sources: {},
     folders: [],
     agent,

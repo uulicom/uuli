@@ -35,7 +35,12 @@ test('Get it ready carries what a chat settled about the item, by id, in the use
   const { readyPrompt } = await import('../src/lib/server/ready/index.ts');
   const { openGate } = await import('../src/lib/server/gate/index.ts');
   const mem = await memory();
-  await mem.setSetting('access', { sources: {}, folders: [], agent: { cli: 'claude' } });
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent: { cli: 'claude' }
+  });
   await mem.db.query(
     `insert into keepers (id, kind, title, detail, who, app, due, found, title_by, committed, reply)
      values ('k-kiln', 'ask', 'Can you help load the kiln at 10 on Sunday?', null, 'Wren', 'WhatsApp',

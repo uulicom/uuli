@@ -106,6 +106,7 @@ beforeEach(async () => {
   await mem.db.query(`delete from keepers`);
   await mem.db.query(`delete from claims`).catch(() => undefined);
   await mem.setSetting('access', {
+    aiReadsText: true,
     sources: {},
     folders: [],
     agent,
@@ -825,7 +826,7 @@ test('an interactive reveal queues commitment IDs and sorting waits for playback
   assert.equal((await rows())[0]?.title, 'Return the canoe');
   assert.deepEqual(await mem.getSetting('sort-retry'), []);
   await mem.setSetting('sort-retry', [{ ids: ['messages:m-playback'], tries: 0 }]);
-  await mem.setSetting('access', { agent, folders: [], sources: {} });
+  await mem.setSetting('access', { aiReadsText: true, agent, folders: [], sources: {} });
   await retrySorts(MON);
   assert.equal(fake.runs.length, 1, 'a queued line cannot go to the AI after losing access');
   assert.deepEqual(await mem.getSetting('sort-retry'), []);

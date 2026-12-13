@@ -344,6 +344,7 @@ async function child(out: string): Promise<void> {
   db.close();
 
   const mem = await memory();
+  await mem.setSetting('access', { sources: {}, folders: [], aiReadsText: true });
   const claude = { cli: 'claude' as const };
 
   // Sealed before the site: opening a gate reads the people's names, which starts its own reader.

@@ -11,7 +11,6 @@ import { useThrowawayHome } from './home.ts';
 import { forAll, rng, seedOf, type Rng } from './property/gen.ts';
 
 useThrowawayHome('reveal-item-asides', { closeMemory: true, scan: true });
-
 const { memory } = await import('@uuli/memory');
 const { asidesOf, daysFrom, evidenceItems, itemAside, listedItems } =
   await import('#lib/server/passages/item-aside.ts');
@@ -260,6 +259,7 @@ test("the reveal's packs: the person's evidence lines carry their item's aside, 
             ('k:rota', 'ask', 'Send the rota', 'heard', 'them', '["imessage:4", "imessage:5"]'::jsonb, true, null, 'done')`,
     [dueDay]
   );
+  await (await memory()).setSetting('access', { aiReadsText: true, sources: {}, folders: [] });
   const packs = await buildPacks({ now });
   const people = packs.packs.find((p) => p.id === 'people');
   assert.ok(people, 'a people pack');

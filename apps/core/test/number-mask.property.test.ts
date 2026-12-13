@@ -9,6 +9,7 @@ import { looksLikeAccessCode, looksLikeOneTimeCode } from '@uuli/funnel';
 import { useThrowawayHome } from './home.ts';
 
 useThrowawayHome('number-mask', { closeMemory: true });
+await (await (await import('@uuli/memory')).memory()).mergeSetting('access', { aiReadsText: true });
 
 const { openGate, theirs } = await import('../src/lib/server/gate/index.ts');
 const { hasToken } = await import('../src/lib/server/gate/stand-ins.ts');

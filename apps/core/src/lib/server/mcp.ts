@@ -783,8 +783,10 @@ export async function handleMcp(request: Request): Promise<Response> {
     (request.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '')
   );
   if (!grant) return new Response('unauthorized', { status: 401 });
-  // During setup the CLI can verify the transport without accessing personal data.
-  if (grant.level === 'pending') {
+  const access = await mem.getSetting<import('@uuli/contract').AccessChoice>('access');
+  if (access?.privateMode) return new Response('Private mode', { status: 403 });
+  // Allow connection checks during setup, but no tools before both decisions.
+  if (grant.level === 'pending' || typeof access?.aiReadsText !== 'boolean') {
     const rpc = await request
       .clone()
       .json()
@@ -792,9 +794,6 @@ export async function handleMcp(request: Request): Promise<Response> {
     if (!['initialize', 'notifications/initialized', 'tools/list', 'ping'].includes(rpc?.method))
       return new Response('Review this profile in Settings.', { status: 403 });
   }
-  const access = await mem.getSetting<import('@uuli/contract').AccessChoice>('access');
-  if (access?.privateMode || (!access?.agent && access?.aiReadsText === false))
-    return new Response('Private mode', { status: 403 });
   const server = buildServer(mem);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
