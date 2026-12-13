@@ -40,7 +40,8 @@ before(() => useEmbedder(ownAxes()));
 after(() => useEmbedder(null));
 
 const DAY = 86_400_000;
-const NOW = Date.now();
+// A sequence of messages a minute apart must stay on one UTC day for the ranking test.
+const NOW = new Date().setUTCHours(12, 0, 0, 0);
 let n = 0;
 
 /** A kept message passage in a one-to-one chat. */
