@@ -1,4 +1,5 @@
 import { AI_NAME as providers } from '../../chats/progress.ts';
+import { addDays, dayOf, HOUR_MS, startOfDay } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import type { AiPurpose } from './purposes.ts';
 
@@ -74,10 +75,9 @@ function add(group: Counts, row: UsageRow) {
 // A day may be shorter or longer than 24 hours when the clocks change.
 export function bucketStarts(period: Period, now: Date) {
   const n = period === '24h' ? 24 : period === '7d' ? 7 : 30;
+  const today = dayOf(now);
   return Array.from({ length: n }, (_, i) =>
-    period === '24h'
-      ? +now - (n - i) * 3600000
-      : +new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1 - n + i)
+    period === '24h' ? +now - (n - i) * HOUR_MS : +startOfDay(addDays(today, 1 - n + i))
   );
 }
 

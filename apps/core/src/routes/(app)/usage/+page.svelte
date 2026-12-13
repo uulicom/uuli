@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { clock, dateWords, dayOf, weekdayOf, WEEKDAYS, HOUR_MS } from '@uuli/contract';
   import { onMount } from 'svelte';
   import { get } from '#lib/api.ts';
   import type { Period, TokenReport } from '#lib/server/ai/usage.ts';
@@ -11,9 +12,8 @@
     notation: 'compact',
     maximumFractionDigits: 1
   });
-  const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
-  const day = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
-  const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
+  const time = (at: number) => clock(new Date(at));
+  const day = (at: number) => dateWords(dayOf(at));
   const fmt = (n: number) => number.format(n);
   const requests = (n: number) => fmt(n) + (n === 1 ? ' request' : ' requests');
   const split = (n: number | null, m: number | null) =>
@@ -70,10 +70,10 @@
     };
   });
   function label(at: number, i: number) {
-    if (period === '7d') return weekday.format(at);
+    if (period === '7d') return WEEKDAYS[weekdayOf(dayOf(at))].slice(0, 3);
     const step = period === '24h' ? (width < 340 ? 8 : width < 580 ? 6 : 3) : width < 480 ? 7 : 4;
     if (i % step) return '';
-    return period === '24h' ? time.format(at) : day.format(at);
+    return period === '24h' ? time(at) : day(at);
   }
   function coverage(b: Counts) {
     return b.requests === b.reported
@@ -188,10 +188,8 @@
             <div class="relative flex h-full">
               {#each view.buckets as b, i}
                 {@const title =
-                  day.format(b.at) +
-                  (period === '24h'
-                    ? ' · ' + time.format(b.at) + ' to ' + time.format(b.at + 3600000)
-                    : '')}
+                  day(b.at) +
+                  (period === '24h' ? ' · ' + time(b.at) + ' to ' + time(b.at + HOUR_MS) : '')}
                 <button
                   class="column relative flex min-w-0 flex-1 justify-center items-end rounded-8"
                   type="button"
@@ -227,8 +225,8 @@
                     '% - 6rem), 100% - 12rem)'}
                 >
                   <strong class="block text-content-primary">
-                    {day.format(bucket.at)}{' '}{#if period === '24h'}
-                      <br />{time.format(bucket.at)} to {time.format(bucket.at + 3600000)}{/if}
+                    {day(bucket.at)}{' '}{#if period === '24h'}
+                      <br />{time(bucket.at)} to {time(bucket.at + HOUR_MS)}{/if}
                   </strong>
                   {details(bucket)}
                 </div>
@@ -310,7 +308,7 @@
                   <div class="min-w-0">
                     <p>{r.feature}</p>
                     <p class="text-caption text-content-secondary">
-                      {r.provider} · {day.format(r.at)}, {time.format(r.at)}
+                      {r.provider} · {dateWords(new Date(r.at))}
                     </p>
                     {#if r.model}<p class="text-caption text-content-muted wrap-anywhere">
                         {r.model}
