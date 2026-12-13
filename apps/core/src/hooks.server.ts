@@ -46,14 +46,14 @@ if (!g.uuliPruneClock) await maintainMemory();
 try {
   await (await memory()).finishOpenEgress();
 } catch (e) {
-  console.error('uuli: could not mark the requests cut off when Uuli last stopped', e);
+  console.error('uuli: startup failed');
 }
 
 // The model Uuli reads meaning with: the saved choice, before anything embeds.
 try {
   await useSavedEmbedder();
 } catch (e) {
-  console.error('uuli: could not read which embedding model to use', e);
+  console.error('uuli: startup failed');
 }
 
 // A reply held for Undo when Uuli stopped has no timer now: it is ready again, never sent unseen,
@@ -61,7 +61,7 @@ try {
 try {
   await releaseHeld();
 } catch (e) {
-  console.error('uuli: could not release the replies held when Uuli last stopped', e);
+  console.error('uuli: startup failed');
 }
 
 // Sign-in codes kept before the door knew them go: list items, the day, the writing corpus and
@@ -71,7 +71,7 @@ void forgetOneTimeCodes()
     const total = n.keepers + n.moments + n.writing + n.events;
     if (total) console.log(`uuli: took out ${total} one-time codes kept before`, n);
   })
-  .catch((e: unknown) => console.error('uuli: could not take out one-time codes', e));
+  .catch((e: unknown) => console.error('uuli: startup failed'));
 
 // Every stall of the server's thread is written to the timing log, in a run or not, so a
 // regression shows (docs/decisions/2026-12-08_the-server-never-holds-its-thread.md).
@@ -106,16 +106,11 @@ if (process.env.UULI_STAND_IN_AI === '1' && import.meta.env?.DEV)
 // do not wait for it. An answer is kept for the life of the process, but a read that failed only
 // for ten minutes (`OWN_SETUP_RETRY_MS`): the next use after that reads again. It runs with the
 // clocks stopped too: Settings needs it either way.
-void primeOwnSetup().catch((e: unknown) => console.error('uuli: own setup check failed', e));
+void primeOwnSetup().catch((e: unknown) => console.error('uuli: startup failed'));
 
-// Every error a request hits that no route caught goes to the server's log with its stack, and
-// with the request it came from, so a "500" on screen always leaves a trace in server.log.
-export const handleError: HandleServerError = ({ kind, error, event }) => {
-  // A page that is not there, or a request a route refused on purpose (`error(...)`), is not a
-  // failure: only what code threw is.
-  if (kind !== 'unknown') return;
-  const stack = error instanceof Error ? (error.stack ?? error.message) : String(error);
-  console.error(`uuli: ${event.request.method} ${event.url.pathname} failed (${kind})\n${stack}`);
+// A request path, exception or stack can contain personal data.
+export const handleError: HandleServerError = ({ kind }) => {
+  if (kind === 'unknown') console.error('uuli: request failed');
 };
 
 // A request addressed to any name but this Mac's is refused before any route runs, and so is one

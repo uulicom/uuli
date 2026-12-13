@@ -33,7 +33,7 @@ export async function recorded<
     mem = await memory();
     id = await mem.startEgress(startOf(row));
   } catch (e) {
-    console.error(`uuli: a request to ${row.to} was not sent, as its record failed: ${String(e)}`);
+    console.error('uuli: ledger failed');
     return { ledgerId: null, why: 'no-ledger' };
   }
   const started = Date.now();
@@ -47,7 +47,7 @@ export async function recorded<
     } catch (e) {
       // The request already went. Its row stays open and is shown as still in flight until the
       // server next starts, which finishes it as not answered, so it then reads "No answer".
-      console.error(`uuli: could not record how a request to ${row.to} ended: ${String(e)}`);
+      console.error('uuli: ledger failed');
     }
   };
   let out: R;
