@@ -1,11 +1,5 @@
 <script lang="ts">
-  import type { Reveal } from '@uuli/contract';
-  import RevealRoast from '#lib/reveal/RevealRoast.svelte';
-  import { roastFor, type RoastId } from '#lib/reveal/roast.ts';
-  let roast = $state<RoastId>();
-  let roastDialog: HTMLDialogElement;
-  let roasting = $state(false);
-
+  import { api } from '#lib/api.ts';
   import { onMount } from 'svelte';
   import { flip } from 'svelte/animate';
   import { fade, slide } from 'svelte/transition';
@@ -62,8 +56,6 @@
    */
   let text = $state('');
   let firstName = $state('');
-  /** Whether there is a reveal to see again; Home's foot links to it and to a fresh read. */
-  let hasReveal = $state(false);
   /** What Uuli wants to check about what matters to you: up to three, asked one at a time. */
   let asks = $state<Care[]>([]);
   /** True once the questions were read, so the next kind is asked only when there are none. */
@@ -117,17 +109,10 @@
 
   onMount(() => {
     void load();
-    void (async () => {
-      const r = await fetch('/api/reveal');
-      if (!r.ok) return;
-      const { reveal: got, lines = {} } = (await r.json()) as {
-        reveal?: Reveal | null;
-        lines?: Record<string, unknown>;
-      };
-      if (got) roast = roastFor(got.observations.filter((o) => !Object.hasOwn(lines, o.id)));
-      firstName = got?.name ?? '';
-      hasReveal = !!got;
-    })();
+    void api
+      .latestReveal()
+      .then(({ reveal }) => (firstName = reveal?.name ?? ''))
+      .catch(() => {});
     // The Breather, Tell's box and a ready reply read the page's one filled button while it shows.
     return lendHome({ page: () => page, pick, draftFor: () => draftFor });
   });
@@ -469,8 +454,8 @@
               class="text-content-secondary hover:text-content-primary text-small flex w-fit items-center gap-1 px-2.5 py-2 font-medium"
             >
               {catchupList.length > MOST
-                ? `All ${catchupList.length} on Your list`
-                : 'Keep or clear them on Your list'}
+                ? `All ${catchupList.length} in Tasks`
+                : 'Keep or clear them in Tasks'}
               <Icon name="arrow-right" size={14} />
             </a>
           </div>
@@ -547,7 +532,7 @@
                     class="text-content-secondary hover:text-content-primary text-small flex w-fit items-center gap-1 px-2.5 py-2 font-medium"
                   >
                     All {shown.length}
-                    {things(shown.length)} on Your list <Icon name="arrow-right" size={14} />
+                    {things(shown.length)} in Tasks <Icon name="arrow-right" size={14} />
                   </a>
                 {/if}
               </div>
@@ -556,39 +541,5 @@
         </section>
       {/if}
     </div>
-
-    <!-- The reveal and a fresh read, kept in reach now that a return opens straight on Home. -->
-    {#if hasReveal}
-      <nav
-        class="text-content-muted text-small flex flex-wrap gap-x-5 gap-y-1 px-1"
-        aria-label="Uuli's read"
-      >
-        <a href="/?reveal" class="hover:text-content-primary">See what Uuli knows</a>
-        {#if roast}
-          <button
-            type="button"
-            class="hover:text-content-primary"
-            onclick={() => {
-              roasting = true;
-              roastDialog.showModal();
-            }}
-          >
-            Roast me
-          </button>
-        {/if}
-        <a href="/?again" class="hover:text-content-primary">
-          Read my {platform.words.computer} again
-        </a>
-      </nav>
-    {/if}
   </div>
 </main>
-
-<dialog
-  bind:this={roastDialog}
-  aria-label="Roast me"
-  onclose={() => (roasting = false)}
-  class="m-auto h-full w-full max-w-none max-h-none bg-surface-page text-content-primary"
->
-  {#if roast && roasting}<RevealRoast id={roast} onhome={() => roastDialog.close()} />{/if}
-</dialog>

@@ -15,7 +15,7 @@ export const FIND_HEADING: Record<FindKind, string> = {
   page: 'Pages',
   message: 'Messages',
   mail: 'Mail',
-  item: 'Your list',
+  item: 'Tasks',
   person: 'People',
   memory: 'Memory'
 };

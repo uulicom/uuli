@@ -36,11 +36,11 @@ export const PLACES: Place[] = [
   },
   {
     href: '/list',
-    label: 'Your list',
+    label: 'Tasks',
     help: 'manage commitments and dates',
     icon: 'list',
     group: 'you',
-    words: ['asks', 'promises', 'to do', 'todo', 'dates', 'waiting']
+    words: ['list', 'requests', 'archive', 'asks', 'promises', 'to do', 'todo', 'dates', 'waiting']
   },
   {
     href: '/today',
@@ -114,6 +114,14 @@ export const PLACES: Place[] = [
     icon: 'shield',
     group: 'mac',
     words: ['security', 'safe', 'scam', 'protection']
+  },
+  {
+    href: '/usage',
+    label: 'Token usage',
+    help: 'see how many tokens each AI request uses',
+    icon: 'usage',
+    group: 'app',
+    words: ['tokens', 'consumption', 'spend', 'usage', 'activity', 'models', 'ai']
   },
   {
     href: '/settings',

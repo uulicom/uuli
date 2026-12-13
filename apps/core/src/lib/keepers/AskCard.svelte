@@ -3,12 +3,12 @@
   import { send } from '#lib/api.ts';
   import { slide } from 'svelte/transition';
   import MattersMore from '#lib/lessons/MattersMore.svelte';
-  import ListHelp from './ListHelp.svelte';
+
   import GetReady from '#lib/ready/GetReady.svelte';
   import { readyFor } from '#lib/ready/ready.svelte.ts';
   import ReadyFor from '#lib/ready/ReadyFor.svelte';
   import Avatar from '#lib/ui/Avatar.svelte';
-  import { LOOK } from '#lib/ui/Button.svelte';
+  import Button, { LOOK } from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import { ms, still } from '#lib/ui/motion.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
@@ -228,7 +228,29 @@
       {/if}
     </div>
 
-    <Source {k} />
+    {#if inList}
+      <div class="mt-1 flex gap-2">
+        <Button
+          size="sm"
+          disabled={busy}
+          onclick={() => saveItem({ ...itemSaves.commit(k.id), line: 'Moved to To Do.' }, view)}
+        >
+          Doing
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={busy}
+          onclick={() => saveItem({ ...itemSaves.dismiss(k.id), line: 'Moved to Archive.' }, view)}
+        >
+          Not Doing
+        </Button>
+      </div>
+      <p class="text-caption text-content-muted">
+        Doing adds this to To Do. Not Doing archives it. Neither sends a reply.
+      </p>
+    {/if}
+    <Source {k} showPlace={!inList || !!k.channel} />
 
     {#if dayDoubt}
       <div class="bg-surface-sunken flex flex-col gap-2 rounded-10 px-3 py-2.5">
@@ -308,9 +330,16 @@
     <CalendarDiffers {k} {onchange} />
     {#if why}<p class="text-content-muted text-small">{why}</p>{/if}
     {#if !brief}<Read {k} {placed} />{/if}
-    {#if inList}<ListHelp {k} />{:else}<ReadyFor {k} />{/if}
+    {#if !inList}<ReadyFor {k} />{/if}
 
-    {#if committing}
+    {#if inList}
+      <TellUuli id={k.id} {onchange} last>
+        <Button size="sm" variant="quiet" disabled={busy} onclick={alreadyDone}>
+          Already done
+        </Button>
+        <MattersMore id={k.id} {onchange} />
+      </TellUuli>
+    {:else if committing}
       <div
         class="bg-surface-sunken flex flex-col gap-2 rounded-10 px-3 py-2.5"
         in:slide={{ duration: ms(200) }}

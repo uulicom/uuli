@@ -7,7 +7,7 @@ import { LOOKUP_RULE } from '#lib/agent-context.ts';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import type { AccessChoice, AgentChoice, ToolUse, Withheld } from '@uuli/contract';
+import type { AccessChoice, AgentChoice, TokenCounts, ToolUse, Withheld } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import {
   CODEX_BUILTINS_OFF,
@@ -22,7 +22,7 @@ import {
   type LiveServer
 } from '../agent-tools.ts';
 import { claudeNoUserSettings, CLAUDEAI_CONNECTORS_OFF, notTheirLoginRule } from '../agent-env.ts';
-import { callLog, claudeSteps, codexSteps, usageTokens, type Heard } from './call-log.ts';
+import { callLog, claudeSteps, codexSteps, tokenCounts, type Heard } from './call-log.ts';
 import type { SealedPicture, SealedText } from '../gate/index.ts';
 import { ANYONE } from '../gate/audience.ts';
 import { scrubTokens } from '../gate/stand-ins.ts';
@@ -129,10 +129,8 @@ export type AiResult<T> =
  * How a call ended. `toolsUsed` is set only when the app's events were read; absent, the ledger
  * row keeps what its start wrote (none with tools off, could not tell with them on).
  */
-type Sent<T> = (
-  | { ok: true; value: T; tokens: number | null }
-  | { ok: false; why: 'failed' | 'timeout' | 'unreadable'; tokens: number | null }
-) & { toolsUsed?: ToolUse[] | null };
+type Answer<T> = { ok: true; value: T } | { ok: false; why: 'failed' | 'timeout' | 'unreadable' };
+type Sent<T> = Answer<T> & TokenCounts & { toolsUsed?: ToolUse[] | null };
 
 /** The exits that put a stand-in's words back themselves, by who the answer is for (`ask.ts`). */
 const SWAPS_ITSELF: ReadonlySet<string> = new Set(['chat']);
@@ -645,37 +643,43 @@ async function send<T>(
           ? turnText(turnSteps(events)) || (req.agent.cli === 'grok' ? result?.result : '')
           : (result as { result?: unknown } | null)?.result;
       const sent = exited(out, req) ?? claudeAnswer<T>(result, text, schema !== null);
-      return stream ? { ...sent, toolsUsed: claudeToolsUsed(out.stdout) } : sent;
+      return {
+        ...sent,
+        ...tokenCounts(result?.usage, req.agent.cli),
+        ...(stream ? { toolsUsed: claudeToolsUsed(out.stdout) } : {})
+      };
     }
     const outPath = join(cwd, 'out.json');
     const schemaPath = join(cwd, 'schema.json');
     if (schema) writeFileSync(schemaPath, schema);
+    const codexArgs = (agent: AgentChoice) => [
+      'exec',
+      '--json',
+      '--skip-git-repo-check',
+      '--sandbox',
+      'read-only',
+      '--ephemeral',
+      // One flag each: `--image` takes every bare word after it as another file.
+      ...req.pictures.flatMap((p) => ['--image', p.path]),
+      '--config',
+      search ? 'web_search="live"' : 'web_search="disabled"',
+      ...CODEX_BUILTINS_OFF,
+      ...CODEX_MEMORY_OFF,
+      ...toolArgs(agent, tools, cwd, live),
+      ...own,
+      ...(req.model ? ['-m', req.model] : []),
+      ...(schema ? ['--output-schema', schemaPath] : []),
+      '-o',
+      outPath,
+      '-'
+    ];
     const out = await runCli({
       cli: 'codex',
       agent: req.agent,
       ownSetup: own.length === 0,
       images: req.pictures.map((p) => p.path),
-      args: [
-        'exec',
-        '--json',
-        '--skip-git-repo-check',
-        '--sandbox',
-        'read-only',
-        '--ephemeral',
-        // One flag each: `--image` takes every bare word after it as another file.
-        ...req.pictures.flatMap((p) => ['--image', p.path]),
-        '--config',
-        search ? 'web_search="live"' : 'web_search="disabled"',
-        ...CODEX_BUILTINS_OFF,
-        ...CODEX_MEMORY_OFF,
-        ...toolArgs(req.agent, tools, cwd, live),
-        ...own,
-        ...(req.model ? ['-m', req.model] : []),
-        ...(schema ? ['--output-schema', schemaPath] : []),
-        '-o',
-        outPath,
-        '-'
-      ],
+      args: codexArgs(req.agent),
+      argsForCodexHome: (profileDir) => codexArgs({ ...req.agent, profileDir }),
       input: `${system}\n\n${req.prompt}`,
       cwd,
       // The turn's token goes in the environment, never in argv, which any account can read.
@@ -701,11 +705,12 @@ async function send<T>(
     const turn = schema === null && readableTurn(events) ? turnText(turnSteps(events)) : null;
     const answer = exited(out, req) ?? codexAnswer<T>(outPath, turn, schema !== null);
     if (answer.ok && req.schema) restoreOptionalFields(answer.value, req.schema);
-    return { ...answer, ...toolsUsed };
+    const final = events.findLast((e) => e.type === 'turn.completed');
+    return { ...answer, ...tokenCounts(final?.usage, 'codex'), ...toolsUsed };
   } catch (e) {
     if (e instanceof NoAiInSandbox) throw e;
-    // The app is missing or would not start: the caller treats it as no answer.
-    console.error('uuli: provider failed');
+    // Keep paths, prompts and provider output out of the Dev log.
+    providerFailure(req.agent.cli, 'startup');
     return { ok: false, why: 'failed', tokens: null };
   } finally {
     // Every card the call still shows counts as no, and its token answers nothing more.
@@ -733,55 +738,71 @@ export function claudeTurn(prompt: string, pictures: { path: string }[]): string
   return `${JSON.stringify({ type: 'user', message: { role: 'user', content } })}\n`;
 }
 
+function providerFailure(
+  cli: AgentChoice['cli'],
+  reason: 'startup' | 'permission' | 'sign-in' | 'arguments' | 'configuration' | 'exit'
+) {
+  if (desktopDev()) console.error('uuli: provider failed', cli, reason);
+  else console.error('uuli: provider failed');
+}
+
 /** How a run that did not end well ended, or null when it exited cleanly. */
-function exited(out: CliOut, req: Asked): Sent<never> | null {
+function exited(out: CliOut, req: Asked): Answer<never> | null {
   if (out.timedOut) {
     console.error('uuli: provider timeout');
-    return { ok: false, why: 'timeout', tokens: null };
+    return { ok: false, why: 'timeout' };
   }
   if (out.code !== 0) {
-    console.error('uuli: provider failed');
-    return { ok: false, why: 'failed', tokens: null };
+    const reason = /invalid transport|Error loading config.toml/i.test(out.stderr)
+      ? 'configuration'
+      : /EPERM|EACCES|operation not permitted|permission denied/i.test(out.stderr)
+        ? 'permission'
+        : /not logged in|sign in|login required|authentication/i.test(out.stderr)
+          ? 'sign-in'
+          : /unknown option|unexpected argument|invalid option/i.test(out.stderr)
+            ? 'arguments'
+            : 'exit';
+    providerFailure(req.agent.cli, reason);
+    return { ok: false, why: 'failed' };
   }
   return null;
 }
 
 /** Codex's answer: the turn's text when it printed one, else the file its `-o` names. */
-function codexAnswer<T>(outPath: string, turn: string | null, structured: boolean): Sent<T> {
-  if (turn) return readAnswer<T>(turn, structured, null);
+function codexAnswer<T>(outPath: string, turn: string | null, structured: boolean): Answer<T> {
+  if (turn) return readAnswer<T>(turn, structured);
   let answer: string;
   try {
     answer = readFileSync(outPath, 'utf8');
   } catch {
-    return { ok: false, why: 'unreadable', tokens: null };
+    return { ok: false, why: 'unreadable' };
   }
-  return readAnswer<T>(answer, structured, null);
+  return readAnswer<T>(answer, structured);
 }
 
 /**
  * Claude's answer: an error from its result line, a structured answer from it, or `text`, the
  * turn's text (`turnText`) when it streamed, else its one message.
  */
-function claudeAnswer<T>(result: unknown, text: unknown, structured: boolean): Sent<T> {
-  if (!result || typeof result !== 'object') return { ok: false, why: 'unreadable', tokens: null };
+function claudeAnswer<T>(result: unknown, text: unknown, structured: boolean): Answer<T> {
+  if (!result || typeof result !== 'object') return { ok: false, why: 'unreadable' };
   const r = result as Record<string, unknown>;
-  const tokens = usageTokens(r.usage);
-  if (r.is_error === true) return { ok: false, why: 'failed', tokens };
+  if (r.is_error === true) return { ok: false, why: 'failed' };
   if (structured && r.structured_output !== undefined && r.structured_output !== null)
-    return { ok: true, value: r.structured_output as T, tokens };
-  if (typeof text !== 'string') return { ok: false, why: 'unreadable', tokens };
-  return readAnswer<T>(text, structured, tokens);
+    return { ok: true, value: r.structured_output as T };
+  if (typeof text !== 'string') return { ok: false, why: 'unreadable' };
+  return readAnswer<T>(text, structured);
 }
 
 /** A text answer as given, or a structured one parsed. */
-function readAnswer<T>(answer: string, structured: boolean, tokens: number | null): Sent<T> {
-  if (!structured) return { ok: true, value: answer.trim() as T, tokens };
+function readAnswer<T>(answer: string, structured: boolean): Answer<T> {
+  if (!structured) return { ok: true, value: answer.trim() as T };
   try {
     const value: unknown = JSON.parse(answer);
-    if (value === null) return { ok: false, why: 'unreadable', tokens };
+    if (value === null) return { ok: false, why: 'unreadable' };
     // The app checked the answer against the schema the caller gave; the caller's T is that shape.
-    return { ok: true, value: value as T, tokens };
+    return { ok: true, value: value as T };
   } catch {
-    return { ok: false, why: 'unreadable', tokens };
+    return { ok: false, why: 'unreadable' };
   }
 }

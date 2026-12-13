@@ -7,7 +7,7 @@
   import { runSave } from '#lib/ui/undo.ts';
 
   /**
-   * "Move this too?" under the user's line: after their Yes moved an event, an item on Your list
+   * "Move this too?" under the user's line: after their Yes moved an event, an item in Tasks
    * that may be about it waits here with Move and Not now. Move moves it with the event, with its
    * own card and Undo; Not now leaves it as it is. A change the consent gate offered rather than
    * made waits here too, its button the offer's own word (`act`: "Move", "Join", "Do it"). So does
@@ -58,7 +58,7 @@
 
 <ActionCard
   icon="list"
-  label={note.where ?? 'Your list'}
+  label={note.where ?? 'Tasks'}
   title={note.text}
   class="ms-auto w-full max-w-[92%] {spaced ? 'mt-2' : ''}"
 >

@@ -7,13 +7,27 @@ const { memory } = await import('@uuli/memory');
 const { accessAfterRun } = await import('#lib/server/pipeline.ts');
 const { POST: leave } = await import('../src/routes/api/private-mode/+server.ts');
 const { POST: connect } = await import('../src/routes/api/connect/+server.ts');
-const { POST: pick } = await import('../src/routes/api/agent-tools/+server.ts');
+const { GET: selected, POST: pick } = await import('../src/routes/api/agent-tools/+server.ts');
 const { POST: share } = await import('../src/routes/api/ai-access/+server.ts');
 const { elevenVoiceList } = await import('#lib/server/ai/eleven.ts');
 const url = new URL('http://localhost:4600/api/connect');
 const event = (body: unknown) => ({
   request: new Request(url, { method: 'POST', body: JSON.stringify(body) }),
   url
+});
+
+test('the chat header gets only the selected AI and respects Private mode', async () => {
+  const mem = await memory();
+  for (const privateMode of [false, true]) {
+    await mem.setSetting('access', {
+      agent: { cli: 'codex', profileDir: '/fixture/login' },
+      privateMode
+    });
+    const response = await selected({
+      url: new URL('http://localhost/api/agent-tools?selection')
+    } as Parameters<typeof selected>[0]);
+    assert.deepEqual(await response.json(), { agent: privateMode ? null : 'codex', privateMode });
+  }
 });
 
 test('Private survives a repeat scan, blocks connection and leaves only on a separate click', async () => {

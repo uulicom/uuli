@@ -69,7 +69,7 @@
       }
       const result = await saveItem(
         {
-          line: handoff ? 'Moved to Waiting.' : 'Task updated.',
+          line: handoff ? 'Waiting on ' + text.trim() + '.' : 'Task updated.',
           save: () =>
             send<{ undo: string }>('/api/keepers', 'POST', {
               id: original.id,
@@ -164,7 +164,7 @@
   <div class="flex justify-end gap-2">
     <Button variant="quiet" type="button" disabled={saving} onclick={close}>Cancel</Button>
     <Button type="submit" disabled={!!disabled} busy={saving}>
-      {handoff ? 'Move to Waiting' : original ? 'Save changes' : 'Add task'}
+      {handoff ? 'Save check-in' : original ? 'Save changes' : 'Add task'}
     </Button>
   </div>
 </form>

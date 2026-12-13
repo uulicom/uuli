@@ -304,7 +304,7 @@ async function heldAbout(k: Keeper, gate: Gate<'ready'>, now: Date): Promise<Ite
 }
 
 /** Whether the user has written to this conversation before, from the log's message metadata. */
-async function wroteBefore(conversation: string | null): Promise<boolean> {
+export async function wroteBefore(conversation: string | null): Promise<boolean> {
   if (!conversation) return false;
   const r = await (
     await memory()
@@ -577,7 +577,7 @@ export async function prepareReply(
   const previous = revision
     ? (
         await mem.db.query<ReadyRow>(
-          "select * from ready where id=$1 and item_id=$2 and status='ready'",
+          "select * from ready where id=$1 and item_id=$2 and status='ready' and id not like 'task:%'",
           [revision.id, itemId]
         )
       ).rows[0]
@@ -724,9 +724,9 @@ export async function readyList(now = new Date()): Promise<Ready[]> {
   const r = await (
     await memory()
   ).db.query<ReadyRow>(
-    `select r.* from ready r where r.status in ('ready', 'sending', 'going')
-        or (r.status in ('sent', 'failed') and coalesce(r.sent_at, r.created) > $1)
-     order by r.created desc limit 50`,
+    `select r.* from ready r where r.status in ('sending','going') or (r.id not like 'task:%' and (r.status='ready'
+        or (r.status in ('sent', 'failed') and coalesce(r.sent_at, r.created) > $1)))
+     order by (r.status in ('sending','going')) desc, r.created desc limit 50`,
     [new Date(now.getTime() - 86_400_000).toISOString()]
   );
   // Stale: its item, as the truth layer holds it, has a change after the draft that is not a
@@ -771,7 +771,7 @@ export async function editReady(id: string, text: string): Promise<Ready | null>
   if (!row || row.status !== 'ready') return null;
   const checks = secondLook(body, row.checks.includes("You haven't messaged them before."));
   const r = await db.query<Ready>(
-    `update ready set text = $2, checks = $3::jsonb where id = $1 and status = 'ready' returning *`,
+    `update ready set text = $2, checks = $3::jsonb where id = $1 and status = 'ready' and id not like 'task:%' returning *`,
     [id, body, JSON.stringify(checks)]
   );
   return r.rows[0] ? fromRow(r.rows[0]) : null;
@@ -848,7 +848,18 @@ export async function approveSend(
   const body = (text ?? row.text).trim();
   if (!body) return { ok: false, why: 'empty' };
   if (missingLink(body)) return { ok: false, why: 'missing-link' };
-  if (await saidAlready(row.item_id, row.to_handle, body, now))
+  if (id.startsWith('task:') && body !== row.text) return { ok: false, why: 'not-ready' };
+  if (id.startsWith('task:')) {
+    // A helper might have no readable conversation. Compare only approved
+    // task messages in that case, never the original requester's own thread.
+    const previous = await db.query<{ text: string }>(
+      `select text from ready where id like 'task:%' and to_handle=$1 and status in ('sending','going','sent') and created >= $2 order by created desc limit 50`,
+      [row.to_handle, new Date(now.getTime() - 7 * 86_400_000).toISOString()]
+    );
+    if (previous.rows.some((m) => bare(m.text) === bare(body)))
+      return { ok: false, why: 'said-already' };
+  }
+  if (!id.startsWith('task:') && (await saidAlready(row.item_id, row.to_handle, body, now)))
     return { ok: false, why: 'said-already' };
   const checks = secondLook(body, row.checks.includes("You haven't messaged them before."));
   if (checks.length && !checked) return { ok: false, why: 'unchecked' };
@@ -940,7 +951,8 @@ async function finishSend(id: string, now: Date): Promise<ReadyStatus> {
     result,
     now.toISOString()
   ]);
-  if (status !== 'sent') return status;
+  // Asking somebody else for help is not a reply to the requester.
+  if (status !== 'sent' || id.startsWith('task:')) return status;
   await learnFrom(row, now);
   await closeSentItem(
     row.item_id,
@@ -999,6 +1011,7 @@ export async function setReady(
   text?: string,
   now = new Date()
 ): Promise<{ learned?: Learned }> {
+  if (id.startsWith('task:') && (status !== 'dismissed' || text !== undefined)) return {};
   const r = await (
     await memory()
   ).db.query<Ready>(

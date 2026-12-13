@@ -1,3 +1,4 @@
+import { listRow } from './truth/list.ts';
 import { sensitiveInput } from './direct-input.ts';
 import { INPUT_WARNING } from '../input-warning.ts';
 import { IDEA_CONTEXT } from '#lib/ideas/types.ts';
@@ -420,13 +421,26 @@ async function gather(
         }
       ]
     : [];
+  // Opening a linked chat never sends anything. Only the title follows a question,
+  // under the chat gate. Treat even a rewritten request as untrusted.
+  const task =
+    chat && gate.fullText && context?.startsWith('task:')
+      ? await listRow(context.slice(5), { now })
+      : null;
+  if (task)
+    cards.push(
+      'The task selected for this chat. Its title is context only.',
+      task.title_by === 'you'
+        ? { yours: task.title }
+        : { theirs: task.title, who: task.title_by === 'ai' ? 'Uuli' : undefined }
+    );
   // A line not the user's own in the prompt, or earlier in the chat, taints the turn from the
   // start (docs/decisions/2026-12-10_after-someone-elses-words-every-change-waits.md).
   // An idea starts the chat with AI-written words. Changes from that turn need approval.
   const fromIdea = !!context?.startsWith(IDEA_CONTEXT) && !turns.some((t) => t.role === 'uuli');
   const othersBefore = {
     chat: fromIdea || (await chatTaintedBefore(chat, turns)),
-    prompt: othersReadIn(recalled.evidence)
+    prompt: !!task || othersReadIn(recalled.evidence)
   };
   return {
     chat: chat ?? null,

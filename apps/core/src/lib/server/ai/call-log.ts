@@ -2,6 +2,7 @@
 // on: each call's words as they went and came back, and the model requests and tool calls inside
 // it. With no log open nothing is heard and nothing changes.
 // docs/decisions/2026-12-09_a-chat-turn-shows-what-it-saw.md
+import type { TokenCounts } from '@uuli/contract';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { CallPart, TracedCall } from '#lib/chats/turn-trace.ts';
 
@@ -72,17 +73,30 @@ export interface Heard {
   event: Record<string, unknown>;
 }
 
-/** Every token Claude reports it used, cache reads and writes included; null when none. */
-export function usageTokens(usage: unknown): number | null {
-  if (!usage || typeof usage !== 'object') return null;
+// Only the provider's final usage counts. A cached subset in Codex is already
+// inside input_tokens. Claude reports cache writes and reads separately.
+export function tokenCounts(usage: unknown, cli: 'claude' | 'grok' | 'codex'): TokenCounts {
+  if (!usage || typeof usage !== 'object') return { tokens: null };
   const u = usage as Record<string, unknown>;
-  const n = (v: unknown) => (typeof v === 'number' ? v : 0);
-  return (
-    n(u.input_tokens) +
-    n(u.output_tokens) +
-    n(u.cache_creation_input_tokens) +
-    n(u.cache_read_input_tokens)
-  );
+  const count = (v: unknown) =>
+    typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= 2147483647 ? v : undefined;
+  const input = count(u.input_tokens) ?? count(u.prompt_tokens);
+  const output = count(u.output_tokens) ?? count(u.completion_tokens);
+  const cache =
+    cli === 'codex'
+      ? 0
+      : (count(u.cache_creation_input_tokens) ?? 0) + (count(u.cache_read_input_tokens) ?? 0);
+  const known = (input ?? 0) + cache + (output ?? 0);
+  const total = count(u.total_tokens);
+  if (known > 2147483647) return { tokens: null };
+  return {
+    tokens:
+      total === undefined && input === undefined && output === undefined && !cache
+        ? null
+        : Math.max(known, total ?? 0),
+    ...(input === undefined && !cache ? {} : { inputTokens: (input ?? 0) + cache }),
+    ...(output === undefined ? {} : { outputTokens: output })
+  };
 }
 
 type Block = Record<string, unknown>;
@@ -178,7 +192,7 @@ export function claudeSteps(heard: readonly Heard[], call: StepsCall): TracedCal
         id = message.id;
       }
       request.ms = Math.round(at - ready);
-      request.tokens = usageTokens(message.usage) ?? request.tokens;
+      request.tokens = tokenCounts(message.usage, 'claude').tokens ?? request.tokens;
       for (const b of blocksOf(event)) {
         if (b.type === 'text' && typeof b.text === 'string') addTo(request, b.text);
         if (b.type === 'thinking' && typeof b.thinking === 'string' && b.thinking)

@@ -123,7 +123,7 @@
 {:else}
   <ActionCard
     icon="refresh"
-    label={onList ? 'Your list' : 'Memory'}
+    label={onList ? 'Tasks' : 'Memory'}
     title="Is this still right?"
     meta={doubt ? 'This may conflict with what you just said.' : undefined}
     class={className}

@@ -54,7 +54,8 @@ export const ready = $state<{
 export { answered, canReady } from './lines.ts';
 
 /** The newest reply for an item that is still worth showing. */
-export const readyFor = (item: string) => ready.list.find((r) => r.item_id === item);
+export const readyFor = (item: string) =>
+  ready.list.find((r) => r.item_id === item && !r.id.startsWith('task:'));
 
 export async function refreshReady() {
   try {
@@ -104,7 +105,10 @@ export async function getReady(
       const prior = readyFor(item);
       if (prior && prior.id === j.ready.id) rememberVersion(prior.id, prior.text);
       rememberVersion(j.ready.id, j.ready.text);
-      ready.list = [j.ready, ...ready.list.filter((x) => x.item_id !== item)];
+      ready.list = [
+        j.ready,
+        ...ready.list.filter((x) => x.item_id !== item || x.id.startsWith('task:'))
+      ];
       if (prior?.id === j.ready.id) await refreshReady();
     } else ready.said[item] = j.why === 'held' ? heldReady(j.category) : (WHY[j.why] ?? WHY.failed);
   } catch {

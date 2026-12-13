@@ -19,7 +19,7 @@
    * around its message on a press, and "Open in <app>" on the user's click. Shows nothing for an
    * item the user added themselves.
    */
-  let { k }: { k: KeeperView } = $props();
+  let { k, showPlace = true }: { k: KeeperView; showPlace?: boolean } = $props();
 
   let open = $state(false);
   let source = $state<ItemSource | null>(null);
@@ -57,7 +57,9 @@
       </p>
     {/if}
     <div class="text-caption text-content-muted flex flex-wrap items-center gap-x-1 gap-y-1">
-      <span class="min-w-0 truncate">From {sourcePlace(k)} · {ago(k.found)}</span>
+      {#if showPlace}<span class="min-w-0 truncate">
+          From {sourcePlace(k)} · {ago(k.found)}
+        </span>{/if}
       <button
         type="button"
         class="pressable hover:text-content-primary hover:bg-surface-card-hover flex h-6 items-center gap-1 rounded-8 px-1.5 font-medium"

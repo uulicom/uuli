@@ -1,12 +1,17 @@
 <script lang="ts">
   import { afterNavigate } from '$app/navigation';
   import { onMount, tick } from 'svelte';
-  import { dateWords, dayOf, dueWords } from '@uuli/contract';
+  import { dateWords, dayOf, dueWords, dueStart } from '@uuli/contract';
   import {
     board,
     deadline,
     checkIn,
     matching,
+    filters,
+    taskTabs,
+    toDo,
+    type TaskFilter,
+    type TaskIndex,
     suggestion,
     tabs,
     tabKeys,
@@ -39,6 +44,26 @@
   import Muted from '#lib/keepers/Muted.svelte';
   import ReadFix from '#lib/keepers/ReadFix.svelte';
 
+  import { flip } from 'svelte/animate';
+  import { fade } from 'svelte/transition';
+  import { ms, FLIP } from '#lib/ui/motion.ts';
+  import { get, send } from '#lib/api.ts';
+  import TaskSpace from '#lib/keepers/TaskSpace.svelte';
+  // Keep unfinished text on this screen only, separate for each item.
+  class TaskDraft {
+    note = $state('');
+    message = $state('');
+    to = $state('');
+    ask = $state('');
+  }
+  const draftsByItem = new Map<string, TaskDraft>();
+  function draftFor(id: string) {
+    let draft = draftsByItem.get(id);
+    if (!draft) draftsByItem.set(id, (draft = new TaskDraft()));
+    return draft;
+  }
+  let flags = $state<TaskIndex>({});
+  let filter = $state<TaskFilter>('All');
   let tab = $state<Tab>('mine');
   let query = $state('');
   let help = $state(false);
@@ -73,7 +98,18 @@
     return r?.status === 'ready' && (r.shape !== 'reply' || !answered(k)) ? r : null;
   };
   const canHelp = (k: KeeperView) => !!suggestion(k) || !!draft(k) || !!ready.working[k.id];
-  const visible = $derived(matching(rows, tab, query, help, canHelp));
+  const total = $derived(
+    rows.mine.length + rows.waiting.length + rows.dates.filter((r) => r.home === 'dates').length
+  );
+  const visible = $derived(
+    matching(
+      query.trim() || tab !== 'mine' ? rows : { ...rows, mine: toDo(rows, flags, filter) },
+      tab,
+      query,
+      help,
+      canHelp
+    )
+  );
   const groups = $derived.by(() => {
     const map = new Map<string, Row[]>();
     for (const row of visible) {
@@ -93,6 +129,7 @@
     ready.list.filter(
       (r) =>
         (r.status === 'sending' || r.status === 'going') &&
+        !r.id.startsWith('task:') &&
         (r.item_id !== current?.k.id || editor || (narrow && !detailOpen))
     )
   );
@@ -110,11 +147,7 @@
   const drafts = $derived(pendingDrafts.length - missing);
   const summary = $derived(
     [
-      dueCount
-        ? dueCount + ' due by today'
-        : rows.mine.length === 1
-          ? '1 task'
-          : rows.mine.length + ' tasks',
+      dueCount ? dueCount + ' due by today' : total === 1 ? '1 task' : total + ' tasks',
       rows.requests.length
         ? rows.requests.length + (rows.requests.length === 1 ? ' request' : ' requests')
         : '',
@@ -133,11 +166,11 @@
     history: 'Completed and dismissed items will appear here.'
   };
   const names: Record<Tab, string> = {
-    mine: 'My task',
+    mine: 'To Do',
     requests: 'Request',
     waiting: 'Waiting',
     dates: 'Plan',
-    history: 'History'
+    history: 'Archive'
   };
   const clearable = $derived(view.sections.catchup.filter((e) => isWaiting(e.k)).length);
   const legacy: Record<string, Tab> = {
@@ -157,12 +190,14 @@
     void disk.check();
     void refreshReady();
     try {
-      const [, history, changes] = await Promise.all([
+      const [, history, changes, index] = await Promise.all([
         refreshKept(),
         fetch('/api/keepers?status=done').then((r) => r.json()),
-        fetch('/api/keepers?status=ai').then((r) => r.json())
+        fetch('/api/keepers?status=ai').then((r) => r.json()),
+        get<TaskIndex>('/api/tasks')
       ]);
       if (stamp !== epoch) return;
+      flags = index;
       closed = history.keepers;
       aiChanged = changes.keepers;
       failed = false;
@@ -183,7 +218,10 @@
   afterNavigate(() => {
     const hash = location.hash.slice(1);
     if (hash.startsWith('item=')) wanted = decodeURIComponent(hash.slice(5));
-    else if (legacy[hash]) switchTab(legacy[hash]);
+    else if (legacy[hash]) {
+      switchTab(legacy[hash]);
+      if (hash === 'dates') filter = 'Scheduled';
+    }
   });
   $effect(() => {
     if (!wanted || !loaded || !kept.loaded) return;
@@ -195,7 +233,8 @@
     }
   });
   function switchTab(t: Tab) {
-    tab = t;
+    tab = t === 'waiting' || t === 'dates' ? 'mine' : t;
+    filter = t === 'waiting' ? 'Waiting' : 'All';
     query = '';
     help = false;
     selected = '';
@@ -267,7 +306,9 @@
     }
   }
   function scheduled(row: Row) {
-    return row.home === 'waiting' && tab !== 'dates' ? checkIn(row.k) : deadline(row.k);
+    const due = deadline(row.k);
+    const check = checkIn(row.k);
+    return check && (!due || dueStart(check) <= dueStart(due)) ? check : due;
   }
   async function changeWhen(k: KeeperView, iso: string | null) {
     if (!busy && (await saveItem(itemSaves.newDate(k.id, iso), actions))) dateFor = '';
@@ -300,9 +341,9 @@
   <header class="border-border-subtle shrink-0 border-b px-6 pt-10 max-sm:px-3">
     <div class="flex flex-wrap items-center gap-3">
       <div class="me-auto">
-        <h1 class="text-title text-[1.875rem] leading-tight font-bold">Your list</h1>
+        <h1 class="text-title text-[1.875rem] leading-tight font-bold">Tasks</h1>
         <p class="text-small text-content-secondary mt-1" aria-live="polite">
-          {kept.loaded ? summary : 'Loading your list…'}
+          {kept.loaded ? summary : 'Loading tasks…'}
         </p>
       </div>
       <label
@@ -310,8 +351,8 @@
       >
         <Icon name="search" size={16} /><input
           type="search"
-          aria-label="Search list"
-          placeholder="Search list"
+          aria-label="Search tasks"
+          placeholder="Search tasks"
           class="text-content-primary min-w-0 w-36 flex-1 bg-transparent outline-none"
           bind:this={search}
           bind:value={query}
@@ -341,10 +382,10 @@
       </button>
     </div>
     <nav
-      aria-label="Parts of your list"
+      aria-label="Tasks"
       class="text-small mt-4 flex items-center gap-5 overflow-x-auto whitespace-nowrap"
     >
-      {#each tabKeys as key}
+      {#each taskTabs as key}
         <button
           type="button"
           class="text-content-secondary hover:text-content-primary flex h-11 items-center gap-1.5 border-b-2 border-transparent font-medium aria-[current=page]:border-accent-label aria-[current=page]:text-content-primary aria-[current=page]:font-semibold"
@@ -352,7 +393,7 @@
           onclick={() => switchTab(key)}
         >
           {tabs[key]}
-          {#if (key !== 'dates' && key !== 'history') || (key === 'history' && aiChanged.length)}
+          {#if key !== 'history' || (key === 'history' && aiChanged.length)}
             <span
               class="text-caption rounded-6 px-1.5 tabular-nums {(key === 'requests' &&
                 rows.requests.length) ||
@@ -360,7 +401,7 @@
                 ? 'bg-accent-surface text-accent-label'
                 : 'bg-surface-inset text-content-secondary'}"
             >
-              {key === 'history' ? aiChanged.length : rows[key].length}
+              {key === 'history' ? aiChanged.length : key === 'mine' ? total : rows[key].length}
             </span>
           {/if}
         </button>
@@ -426,6 +467,23 @@
       aria-label={query.trim() ? 'Search results' : tabs[tab]}
       bind:this={list}
     >
+      {#if tab === 'mine' && !query.trim()}
+        <div class="flex flex-wrap gap-1 pt-3 ps-2" role="group" aria-label="Filter To Do">
+          {#each filters as choice}
+            <button
+              type="button"
+              class="pressable rounded-full px-3 py-1.5 text-caption font-medium text-content-secondary hover:bg-surface-card-hover aria-pressed:bg-accent-surface aria-pressed:text-accent-label"
+              aria-pressed={choice === filter}
+              onclick={() => {
+                switchTab('mine');
+                filter = choice;
+              }}
+            >
+              {choice}
+            </button>
+          {/each}
+        </div>
+      {/if}
       {#if tab === 'requests' && !query.trim()}<Muted tick={closed.length} />{/if}
       {#if tab === 'history' && aiChanged.length && !query.trim()}
         <h2 class="text-small text-content-secondary px-3 pt-5 pb-2 font-semibold">
@@ -495,6 +553,7 @@
               ? 'Waiting on ' + (k.waiting_on || 'someone')
               : k.who || k.app || 'Added by you'}
           <div
+            animate:flip={FLIP}
             data-item={k.id}
             class="task flex min-w-0 items-center gap-2 rounded-12 border border-transparent ps-3 pe-2 hover:bg-surface-card-hover"
             class:chosen={current?.k.id === k.id && !editor}
@@ -536,6 +595,11 @@
                     Just added
                   </span>{/if}
                 <span class="truncate">{person}</span>
+                {#if mine && flags[k.id]?.started && group !== 'In progress'}<span
+                    class="text-status-success-label"
+                  >
+                    · In progress
+                  </span>{/if}
                 {#if label && row.home !== 'history'}<span
                     class="flex shrink-0 items-center gap-1 {label === 'Needs a link'
                       ? 'text-status-caution-label'
@@ -569,7 +633,7 @@
                   {line}
                 </DuePicker>
               {:else}<span class="text-caption max-w-28 {tone}">
-                  {row.home === 'waiting' ? 'Check in ' : ''}{line}
+                  {row.home === 'waiting' && day === checkIn(k) ? 'Check in ' : ''}{line}
                 </span>{/if}
             {/if}
             <button
@@ -590,6 +654,7 @@
           {:else if tab === 'requests' && gap}
             <p class="font-semibold">{gap.title}</p>
             {gap.line}{#if gap.gap}<ReadFix gap={gap.gap} />{/if}
+          {:else if tab === 'mine' && filter !== 'All'}No tasks match this filter.
           {:else}{empty[tab]}{/if}
         </div>
       {/each}
@@ -626,80 +691,105 @@
       {:else if current}
         {@const k = current.k}
         {@const section = current.p?.section}
-        {#key k.id}
-          <div class="text-content-secondary mb-3 flex items-center gap-1">
-            {#if narrow}<button
-                type="button"
-                class="text-small me-1 flex items-center"
-                onclick={() => (detailOpen = false)}
-              >
-                <span class="rotate-180"><Icon name="chevron-right" size={16} /></span>List
-              </button>{/if}
-            <span class="text-caption me-auto truncate font-bold tracking-widest uppercase">
-              {current.home === 'history'
-                ? current.group
-                : section === 'unsure'
-                  ? 'To check'
-                  : section === 'scam'
-                    ? 'Possible scam'
-                    : names[current.home]}
-            </span>
-            {#if current.home !== 'history' && section !== 'scam' && section !== 'unsure'}
+        {#key k.id}<div in:fade={{ duration: ms(150) }}>
+            <div class="text-content-secondary mb-3 flex items-center gap-1">
+              {#if narrow}<button
+                  type="button"
+                  class="text-small me-1 flex items-center"
+                  onclick={() => (detailOpen = false)}
+                >
+                  <span class="rotate-180"><Icon name="chevron-right" size={16} /></span>Tasks
+                </button>{/if}
+              <span class="text-caption me-auto truncate font-bold tracking-widest uppercase">
+                {current.home === 'history'
+                  ? current.group
+                  : section === 'unsure'
+                    ? 'To check'
+                    : section === 'scam'
+                      ? 'Possible scam'
+                      : names[current.home]}
+              </span>
+              {#if current.home !== 'history' && section !== 'scam' && section !== 'unsure'}
+                <button
+                  type="button"
+                  aria-label="Edit task"
+                  title="Edit task"
+                  class="control"
+                  onclick={() => edit('edit')}
+                >
+                  <Icon name="pencil" size={16} />
+                </button>
+              {/if}
               <button
                 type="button"
-                aria-label="Edit task"
-                title="Edit task"
                 class="control"
-                onclick={() => edit('edit')}
+                aria-label="Previous item"
+                disabled={index <= 0}
+                onclick={() => move(index - 1)}
               >
-                <Icon name="pencil" size={16} />
+                <span class="rotate-180"><Icon name="chevron-right" size={16} /></span>
               </button>
+              <button
+                type="button"
+                class="control"
+                aria-label="Next item"
+                disabled={index >= visible.length - 1}
+                onclick={() => move(index + 1)}
+              >
+                <Icon name="chevron-right" size={16} />
+              </button>
+            </div>
+            {#if current.home === 'history' || current.home === 'mine' || current.home === 'waiting'}
+              <CommitCard
+                {k}
+                flags={flags[k.id]}
+                update={async (patch) => {
+                  const id = k.id;
+                  try {
+                    const saved = await send<TaskIndex[string]>('/api/tasks', 'POST', {
+                      id,
+                      ...patch
+                    });
+                    flags[id] = saved;
+                    await tick();
+                    list
+                      ?.querySelector('[aria-current="true"]')
+                      ?.scrollIntoView({ block: 'nearest' });
+                  } catch {
+                    toast('Couldn’t update this task. Try again.');
+                  }
+                }}
+                placed={current.p}
+                onchange={load}
+                handoff={() => edit('handoff')}
+              />
+            {:else if section === 'unsure'}<UnsureCard {k} onchange={load} />
+            {:else if current.home === 'dates' || section === 'scam'}<KeeperRow
+                {k}
+                placed={current.p}
+                onchange={load}
+              />
+            {:else}<AskCard
+                {k}
+                placed={current.p}
+                onchange={load}
+                inList
+                handoff={() => edit('handoff')}
+              />{/if}
+            {#if section !== 'scam' && section !== 'unsure'}
+              <TaskSpace {k} draft={draftFor(k.id)} archived={current.home === 'history'} />
             {/if}
-            <button
-              type="button"
-              class="control"
-              aria-label="Previous item"
-              disabled={index <= 0}
-              onclick={() => move(index - 1)}
-            >
-              <span class="rotate-180"><Icon name="chevron-right" size={16} /></span>
-            </button>
-            <button
-              type="button"
-              class="control"
-              aria-label="Next item"
-              disabled={index >= visible.length - 1}
-              onclick={() => move(index + 1)}
-            >
-              <Icon name="chevron-right" size={16} />
-            </button>
-          </div>
-          {#if current.home === 'history' || current.home === 'mine' || current.home === 'waiting'}
-            <CommitCard {k} placed={current.p} onchange={load} handoff={() => edit('handoff')} />
-          {:else if section === 'unsure'}<UnsureCard {k} onchange={load} />
-          {:else if current.home === 'dates' || section === 'scam'}<KeeperRow
-              {k}
-              placed={current.p}
-              onchange={load}
-            />
-          {:else}<AskCard
-              {k}
-              placed={current.p}
-              onchange={load}
-              inList
-              handoff={() => edit('handoff')}
-            />{/if}
-          {#if k.history.length}
-            <details
-              class="text-caption text-content-secondary border-border-subtle mt-5 border-t pt-3"
-            >
-              <summary class="cursor-pointer font-semibold">Activity</summary>
-              {#each [...k.history].reverse() as h}<p class="mt-2">
-                  {dateWords(dayOf(new Date(h.at)))} · {h.change}
-                </p>{/each}
-            </details>
-          {/if}
-        {/key}
+            {#if k.history.length}
+              <details
+                class="text-caption text-content-secondary border-border-subtle mt-5 border-t pt-3"
+              >
+                <summary class="cursor-pointer font-semibold">Activity</summary>
+                {#each [...k.history].reverse() as h}<p class="mt-2">
+                    {dateWords(dayOf(new Date(h.at)))} · {h.change}
+                  </p>{/each}
+              </details>
+            {/if}
+          </div>{/key}
       {:else}<div
           class="text-small text-content-muted grid h-full place-content-center gap-2 text-center"
         >

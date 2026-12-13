@@ -384,7 +384,7 @@ function changedLine(
     whole: `Item ${id} (${k.title}): ${what}`,
     theirs: [titleOf(k)],
     refs: [`item:${id}`],
-    label: 'Your list'
+    label: 'Tasks'
   };
 }
 
@@ -616,7 +616,7 @@ export async function listItems(_filter: unknown, gate: Gate, now: Date): Promis
       ...(r.theirs ? { theirs: r.theirs } : {}),
       ...(r.refs ? { refs: r.refs } : {}),
       ...(r.mine ? { mine: r.mine } : {}),
-      label: 'Your list'
+      label: 'Tasks'
     })),
     notes
   };
@@ -745,7 +745,7 @@ async function withLineNow(
         whole: `${lead}${line.whole}`,
         ...(line.theirs ? { theirs: line.theirs } : {}),
         refs: line.refs ?? [`item:${id}`],
-        label: 'Your list'
+        label: 'Tasks'
       }
     ]
   };

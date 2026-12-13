@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { board, matching, offer, suggestion } from '#lib/keepers/list-board.ts';
+import { board, matching, offer, suggestion, toDo } from '#lib/keepers/list-board.ts';
 import { SECTIONS, type ListSection } from '#lib/keepers/order-types.ts';
 import type { ListView } from '#lib/keepers/views.ts';
 import type { KeeperView } from '#lib/keepers/types.ts';
@@ -65,4 +65,34 @@ test('a specific offer stands out, generic plans stay available on demand', () =
     [question.id]
   );
   assert.equal(offer({ ...question, unsure: true }), '');
+});
+
+test('a date does not accept a request and filters never double-count work', () => {
+  const rows = arrange({
+    'on-it': [task('a', { due_day: '2026-12-15' }), task('b'), task('c')],
+    waiting: [task('undecided', { due_day: '2026-12-12' })],
+    theirs: [task('helper', { waiting_on: 'Kai', due_day: '2026-12-16' })],
+    dates: [task('trip', { kind: 'plan', due_day: '2026-12-13' })]
+  });
+  const flags = {
+    a: { priority: -1, started: false },
+    b: { priority: 0, started: true },
+    c: { priority: 1, started: false }
+  };
+  assert.deepEqual(
+    toDo(rows, flags).map((r) => r.k.id),
+    ['c', 'b', 'helper', 'trip', 'a']
+  );
+  assert.deepEqual(
+    toDo(rows, flags, 'In progress').map((r) => r.k.id),
+    ['b']
+  );
+  assert.deepEqual(
+    toDo(rows, flags, 'Waiting').map((r) => r.k.id),
+    ['helper']
+  );
+  assert.deepEqual(
+    toDo(rows, flags, 'Scheduled').map((r) => r.k.id),
+    ['trip', 'a', 'helper']
+  );
 });
