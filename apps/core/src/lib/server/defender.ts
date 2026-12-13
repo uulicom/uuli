@@ -23,6 +23,7 @@ export interface Finding {
   pane?: string;
   /** Names of the files or items involved (never their contents). */
   items?: string[];
+  extensions?: { browser: string; names: string[] }[];
 }
 
 // Through the platform's runner, which never starts a Mac path on Windows.
@@ -549,11 +550,19 @@ async function software(home: string): Promise<Finding[]> {
         }
   );
 
-  // Browser extensions that can see every site.
-  const broad: string[] = [];
+  const extensions = extensionFinding(home);
+  if (extensions) out.push(extensions);
+  return out;
+}
+
+// Count an extension once per browser, even when it appears in several profiles.
+export function extensionFinding(home: string): Finding | undefined {
+  const groups: NonNullable<Finding['extensions']> = [];
   let extCount = 0;
+  let broad = 0;
   for (const { browser, base } of extensionRoots(home)) {
     if (!existsSync(base)) continue;
+    const names = new Map<string, string>();
     for (const profile of readdirSync(base).filter(
       (d) => d === 'Default' || d.startsWith('Profile ')
     )) {
@@ -609,34 +618,37 @@ async function software(home: string): Promise<Finding[]> {
               }
             }
           }
-          broad.push(`${name} (${browser})`);
+          names.set(id, typeof name === 'string' && name.trim() ? name : id);
         } catch {
           // A broken manifest is not ours to judge.
         }
       }
     }
+    if (names.size) {
+      broad += names.size;
+      groups.push({ browser, names: [...names.values()].sort((a, b) => a.localeCompare(b)) });
+    }
   }
-  if (extCount)
-    out.push({
-      id: 'extensions',
-      area: 'software',
-      level: broad.length > 3 ? 'warn' : broad.length ? 'info' : 'good',
-      title: broad.length
-        ? `${broad.length} browser extension${broad.length === 1 ? ' can' : 's can'} read every page you visit`
-        : 'No extension can read every page',
-      detail: broad.length
-        ? 'Including pages where you bank, sign in and type passwords.'
-        : `${extCount} extensions checked.`,
-      why: 'Extensions get sold, and the new owner gets everything the old one could see. Keep only the ones you need.',
-      fix: broad.length
-        ? [
-            'Open your browser’s extensions page.',
-            'Remove what you do not use; for the rest, set Site access to "On click".'
-          ]
-        : undefined,
-      items: broad.length ? [...new Set(broad)] : undefined
-    });
-  return out;
+  if (!extCount) return;
+  return {
+    id: 'extensions',
+    area: 'software',
+    level: broad > 3 ? 'warn' : broad ? 'info' : 'good',
+    title: broad
+      ? `${broad} browser extension${broad === 1 ? ' can' : 's can'} read every page you visit`
+      : 'No extension can read every page',
+    detail: broad
+      ? 'Including pages where you bank, sign in and type passwords.'
+      : `${extCount} extensions checked.`,
+    why: 'Extensions get sold, and the new owner gets everything the old one could see. Keep only the ones you need.',
+    fix: broad
+      ? [
+          'Open your browser’s extensions page.',
+          'Remove what you do not use; for the rest, set Site access to "On click".'
+        ]
+      : undefined,
+    extensions: broad ? groups : undefined
+  };
 }
 
 export interface DefenderReport {
