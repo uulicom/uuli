@@ -83,7 +83,8 @@ export function codexBox(home: string, profile: string, folder: string) {
     '(version 1)',
     '(allow default)',
     '(deny file-read* file-write* (subpath (param "HOME")) (subpath "/Users") (subpath "/Volumes"))',
-    '(allow file-read-metadata (subpath (param "HOME")))',
+    // Node resolves the CLI symlink one ancestor at a time. It needs to stat /Users itself.
+    '(allow file-read-metadata (literal "/Users") (subpath (param "HOME")))',
     '(allow file-read* (subpath (param "NODE")) (subpath (param "BIN")) (subpath (param "TOOLS")) (subpath (param "PROFILE")))',
     '(allow file-write* (subpath (param "PROFILE")))',
     '(deny file-read* file-write* (regex #"/uuli-ai-[^/]+(/|$)"))',

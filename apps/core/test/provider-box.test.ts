@@ -20,6 +20,24 @@ test('a provider does not inherit unrelated credentials or process overrides', (
 });
 
 test(
+  'Codex can stat the Users directory for Node startup without listing it or inspecting other homes',
+  { skip: process.platform !== 'darwin' },
+  () => {
+    const home = join(root, 'login');
+    const box = codexBox(home, join(home, '.codex'), join(root, 'uuli-ai-startup'));
+    const run = (...args: string[]) =>
+      spawnSync('/usr/bin/sandbox-exec', [...box, ...args], {
+        stdio: ['ignore', 'ignore', 'pipe'],
+        encoding: 'utf8'
+      });
+    const parent = run('/usr/bin/stat', '-f', '%HT', '/Users');
+    assert.equal(parent.status, 0, parent.stderr);
+    assert.notEqual(run('/bin/ls', '-A', '/Users').status, 0);
+    assert.notEqual(run('/usr/bin/stat', '-f', '%HT', '/Users/Shared').status, 0);
+  }
+);
+
+test(
   'the Mac provider box reads the call but leaves other home files private',
   { skip: process.platform !== 'darwin' },
   () => {
