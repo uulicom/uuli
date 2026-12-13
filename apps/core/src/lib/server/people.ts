@@ -58,9 +58,13 @@ export interface PeopleSettings {
   shareNames: boolean;
 }
 
+export async function photosAllowed() {
+  return (await (await memory()).getSetting<{ photos?: boolean }>('access'))?.photos === true;
+}
+
 /** Rows from the Photos database; null when it cannot be read, or Photos is not on this system. */
 async function sql(query: string): Promise<string[][] | null> {
-  if (!available('people')) return null;
+  if (!available('people') || !(await photosAllowed())) return null;
   const r = await runFile(
     '/usr/bin/sqlite3',
     ['-separator', '\t', `file:${DB}?immutable=1`, query],
@@ -77,7 +81,8 @@ async function sql(query: string): Promise<string[][] | null> {
     .map((l) => l.split('\t'));
 }
 
-export async function peopleAccess(): Promise<'ok' | 'no-library' | 'no-access'> {
+export async function peopleAccess(): Promise<'ok' | 'no-library' | 'no-access' | 'off'> {
+  if (!(await photosAllowed())) return 'off';
   if (!existsSync(LIBRARY)) return 'no-library';
   return (await sql('select 1;')) ? 'ok' : 'no-access';
 }
@@ -111,6 +116,7 @@ export async function readPeople(): Promise<Person[]> {
     const at = new Date((Number(s) + APPLE_EPOCH) * 1000);
     return s && Number.isFinite(at.getTime()) ? dayOf(at) : null;
   };
+  if (!(await photosAllowed())) return [];
   return rows.map(([id, name, photos, first, last]) => ({
     id,
     name,
@@ -191,7 +197,7 @@ async function run(cmd: string, args: string[]): Promise<string | null> {
  * copy of the photo is on this Mac.
  */
 export async function faceImage(id: string): Promise<Buffer | null> {
-  if (!/^[0-9A-F-]{36}$/i.test(id)) return null;
+  if (!(await photosAllowed()) || !/^[0-9A-F-]{36}$/i.test(id)) return null;
   const dir = join(uuliHome(), 'faces');
   const out = join(dir, `${id}-key.jpg`);
   if (existsSync(out)) return readFileSync(out);
@@ -249,7 +255,7 @@ export async function faceImage(id: string): Promise<Buffer | null> {
     const ok =
       cut &&
       (await run('/usr/bin/sips', ['-Z', '256', '-s', 'format', 'jpeg', cropped, '--out', out]));
-    return ok && existsSync(out) ? readFileSync(out) : null;
+    return ok && (await photosAllowed()) && existsSync(out) ? readFileSync(out) : null;
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

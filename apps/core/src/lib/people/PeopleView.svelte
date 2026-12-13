@@ -112,11 +112,14 @@
       <Logo class="w-1/2" label="" />
     </div>
     <p class="rv-eyebrow">Your people</p>
-    {#if data.access === 'no-access'}
+    {#if data.access === 'off'}
+      <h1>Photos access is off.</h1>
+      <p>You can turn it on here to see the people you named in Photos.</p>
+    {:else if data.access === 'no-access'}
       <h1>Uuli can't see your Photos yet.</h1>
       <p>
         Full Disk Access is needed to read who you named in Photos. Open System Settings, then
-        Privacy &amp; Security, then Full Disk Access, and switch Uuli on. Nothing leaves this {w.computer}.
+        Privacy &amp; Security, then Full Disk Access, and switch Uuli on.
       </p>
     {:else if data.access === 'no-library'}
       <h1>There is no Photos library on this {w.computer}.</h1>

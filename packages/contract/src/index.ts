@@ -39,6 +39,8 @@ export const SOURCE_KINDS: readonly SourceKind[] = [
 
 /** What the user ticked on the access screen. */
 export interface AccessChoice {
+  /** Allow Photos people metadata and on-device face previews. Independent of Full Disk Access. */
+  photos?: boolean;
   /** Local memory and search only. An explicit Settings action is needed to allow external AI. */
   privateMode?: boolean;
   sources: Partial<Record<SourceKind, boolean>>;

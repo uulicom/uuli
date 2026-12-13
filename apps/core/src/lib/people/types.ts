@@ -33,7 +33,7 @@ export interface Person {
 }
 
 export interface PeopleData {
-  access: 'ok' | 'no-library' | 'no-access';
+  access: 'off' | 'ok' | 'no-library' | 'no-access';
   people: Person[];
   shareNames: boolean;
 }

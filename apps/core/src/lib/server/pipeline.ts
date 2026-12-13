@@ -232,6 +232,7 @@ export function accessAfterRun(choice: AccessChoice, saved: AccessChoice | null)
   const privateMode = saved?.privateMode === true || choice.privateMode === true;
   return {
     ...choice,
+    photos: choice.photos === undefined ? saved?.photos === true : choice.photos === true,
     aiSeesList: choice.aiSeesList ?? saved?.aiSeesList,
     aiSaves: choice.aiSaves ?? saved?.aiSaves,
     aiReadsText: choice.aiReadsText ?? saved?.aiReadsText,

@@ -114,6 +114,7 @@ beforeEach(async () => {
   for (const g of await mem.guardrails()) if (!g.builtin) await mem.deleteGuardrail(g.id);
   await mem.setSetting('access', {
     aiReadsText: true,
+    photos: true,
     sources: {},
     folders: [],
     agent
@@ -511,6 +512,7 @@ test('the sorter fences every line, the user\'s own after "You:", a forward too,
 async function toolsOn(): Promise<void> {
   await mem.setSetting('access', {
     aiReadsText: true,
+    photos: true,
     sources: {},
     folders: [],
     agent,

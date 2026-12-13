@@ -71,6 +71,7 @@ function line(
 
 beforeEach(async () => {
   const mem = await memory();
+  await mem.mergeSetting('access', { photos: true });
   await mem.db.query('delete from passages');
   await mem.db.query('delete from claims');
   await savePeopleSettings({
