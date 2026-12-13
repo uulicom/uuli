@@ -162,6 +162,10 @@ export async function checkServer(server: string, m: ShippingManifest): Promise<
       problems.push(`a Pocket TTS program for another system: ${rel}`);
   }
 
+  const evaluationModel = `${MODELS}/Xenova/multilingual-e5-base`;
+  if (existsSync(join(root, evaluationModel)))
+    problems.push(`an evaluation model: ${evaluationModel}`);
+
   const stamp = join(root, MODELS, 'RELEASE.json');
   if (!existsSync(stamp)) problems.push(`missing: ${MODELS}/RELEASE.json`);
   else {
