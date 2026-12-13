@@ -9,7 +9,9 @@ Every push to `main` starts **Mac installer draft**. It runs in four steps, each
 
 A maintainer publishes the draft from Releases when ready.
 
-The first draft is `v0.0.1`. Every merge refreshes that draft with the latest main commit, installer, checksum and cumulative GitHub release notes. Add your own notes outside the generated section to keep them on later builds. Publishing `v0.0.1` makes the next merge start `v0.0.2`. Builds are serialized. When several merges land together, one build can include them all. You can run the workflow again on main to refresh the current draft after configuring signing.
+The first draft is `v0.0.1`. Every merge refreshes that draft with the latest main commit, installer, checksum and cumulative GitHub release notes. Add your own notes outside the generated section to keep them on later builds. The upload job includes the proposed tag on every edit and verifies the release ID and tag before removing older assets. If GitHub replaces the tag with an `untagged-*` name, the job can restore a single matching installer draft using its title and generated notes. If several match and none has the intended tag, it stops for review.
+
+Publishing `v0.0.1` makes the next merge start `v0.0.2`. Builds are serialized. When several merges land together, one build can include them all. You can run the workflow again on main to refresh the current draft after configuring signing.
 
 ## Give the build access to the models
 
