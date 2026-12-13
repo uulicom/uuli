@@ -9,21 +9,32 @@ import { pickedAgent, preselectAgent } from './agent-pick.ts';
 
 export const PRIVACY_MODES = [
   {
-    id: 'private',
-    title: 'Private',
-    detail: 'Keep your memory and reveal on this Mac. Skip AI connections.'
+    id: 'connected',
+    title: 'Fully connected',
+    icon: 'sparkle',
+    benefit: 'Best for personalized answers',
+    detail: 'Your AI writes your reveal and answers using the sources you approve.',
+    example: '“You promised the team a revised deck by noon. The review is at 2 pm on Friday.”',
+    shared: 'Your AI can receive names, relevant passages and file text you ask it to read.'
   },
   {
     id: 'balanced',
     title: 'Balanced',
-    detail:
-      'Keep your reveal local. Ask your AI using your current question, selected text and local counts.'
+    icon: 'chat',
+    benefit: 'AI help with text you pick',
+    detail: 'Uuli builds your reveal locally. Your AI can help with a question or a selection.',
+    example: '“Share the team’s message and I can pull out the deadline and draft a reply.”',
+    shared:
+      'Your AI gets your question, selected text and counts of saved items. Saved passages stay here.'
   },
   {
-    id: 'connected',
-    title: 'Fully connected',
-    detail:
-      'Let your AI use saved passages and names, open files on request and sort new messages. Review each choice before scanning.'
+    id: 'private',
+    title: 'Private',
+    icon: 'search',
+    benefit: 'Local search without AI',
+    detail: 'Uuli builds your reveal locally. Search your memory yourself, without AI chat.',
+    example: 'Search for “Friday” and read the matching messages to find what you promised.',
+    shared: 'No external AI connection. Uuli sends no memory or questions to an AI provider.'
   }
 ] as const;
 export type PrivacyMode = (typeof PRIVACY_MODES)[number]['id'];
