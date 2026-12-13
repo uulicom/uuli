@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick, type Snippet } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { api, type WelcomeAgent } from '#lib/api.ts';
   import { MARK_HEIGHT, MARK_WIDTH } from '#lib/brand/mark.ts';
   import UuliDraw from '#lib/brand/UuliDraw.svelte';
@@ -11,7 +11,6 @@
   import { loginKey, NO_AI, offeredAgents } from './agent-pick.ts';
 
   let {
-    back,
     comparing = false,
     picking = true,
     working = false,
@@ -21,7 +20,6 @@
     notice,
     oncontinue
   }: {
-    back?: Snippet;
     comparing?: boolean;
     picking?: boolean;
     working?: boolean;
@@ -120,7 +118,7 @@
   // The layout owns the empty slot. The elephant stays in one coordinate system outside it,
   // so WebKit can reverse its transition from the exact position currently on screen.
   onMount(() => {
-    const container = mark.parentElement!;
+    const container = mark.offsetParent as HTMLElement;
     const place = () => {
       const target = slot.getBoundingClientRect();
       if (!target.width) return;
@@ -132,6 +130,8 @@
     observer.observe(slot);
     observer.observe(welcome);
     observer.observe(container);
+    // A taller question moves the centred group even when the mark is the same size.
+    observer.observe(mark.parentElement!);
     return () => observer.disconnect();
   });
 
@@ -167,7 +167,6 @@
   }
 </script>
 
-{#if picking}{@render back?.()}{/if}
 <section
   bind:this={welcome}
   class="welcome"

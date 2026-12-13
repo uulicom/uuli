@@ -115,6 +115,7 @@
       (!hasReveal || (import.meta.env.DEV && import.meta.env.VITE_UULI_ONBOARDING === '1'))
   );
   const comparing = $derived(pickingAI && !mode);
+  const choosingAI = $derived(pickingAI && !!mode);
   const step = $derived(comparing ? 'compare' : screen);
   $effect(() => {
     if (step !== 'reveal') onboarding?.scrollTo(0, 0);
@@ -312,15 +313,11 @@
   <main
     class:steps={at >= 0}
     bind:this={onboarding}
-    class="setup relative flex h-full flex-col items-center overflow-y-auto px-3 sm:px-6 {screen ===
-    'landing'
-      ? 'justify-center-safe pt-11 pb-8'
-      : 'pt-[clamp(5.5rem,15vh,8rem)] pb-6'}"
+    class="setup relative flex h-full flex-col items-center justify-center-safe overflow-y-auto px-3 sm:px-6"
   >
-    {#if at >= 0}
-      <!-- Where you are in the first run, and the way back. The run itself cannot be stepped out of. -->
+    {#if at >= 0 || choosingAI}
       <nav
-        class="bg-surface-window/80 fixed start-3 top-11 z-50 flex h-9 items-center gap-2 rounded-full ps-1 pe-3.5 backdrop-blur-md"
+        class="setup-progress bg-surface-window/80 fixed z-50 flex h-8 items-center gap-2 rounded-full ps-1 pe-3.5 backdrop-blur-md"
         aria-label="Getting started"
         in:fly={{ x: -8, duration: ms(240) }}
       >
@@ -328,163 +325,158 @@
           <button
             type="button"
             class="text-content-secondary hover:text-content-primary hover:bg-surface-card-hover pressable text-small flex h-7.5 items-center gap-1 rounded-8 ps-1.5 pe-2.5 font-medium"
-            onclickcapture={back}
+            aria-label={choosingAI ? 'Back to privacy choices' : 'Back'}
+            onclickcapture={() => {
+              if (choosingAI) mode = undefined;
+              else back();
+            }}
           >
             <Icon name="chevron-right" size={15} class="rotate-180 rtl:rotate-0" />
             Back
           </button>
         {/if}
-        <span class="text-small text-content-secondary hidden sm:inline">{PATH_WORDS[screen]}</span>
-        <ol class="flex items-center gap-1.5 ps-1" aria-label="Step {at + 1} of {PATH.length}">
-          {#each PATH as p, i (p)}
-            <li
-              class="ease-spring h-1.5 rounded-full transition-[inline-size,background-color] duration-(--motion-base) {i ===
-              at
-                ? 'bg-accent w-5'
-                : i < at
-                  ? 'bg-content-secondary w-1.5'
-                  : 'bg-surface-inset w-1.5'}"
-              aria-current={i === at ? 'step' : undefined}
-            >
-              <span class="sr-only">{PATH_WORDS[p]}</span>
-            </li>
-          {/each}
-        </ol>
-        <span class="text-content-muted text-caption" aria-hidden="true">{PATH_WORDS[screen]}</span>
-      </nav>
-    {/if}
-
-    {#if pickingAI || at >= 0}
-      {#snippet previous()}
-        <div class="flex items-center gap-3">
-          <button
-            type="button"
-            class="pressable text-small text-content-secondary hover:text-content-primary px-3 py-2"
-            onclickcapture={() => (mode = undefined)}
-          >
-            Back to privacy choices
-          </button>
+        {#if choosingAI}
           <span class="text-content-secondary text-small" role="status">
             {PRIVACY_MODES.find((item) => item.id === mode)?.title}
           </span>
-        </div>
-      {/snippet}
-      <ConnectWelcome
-        back={previous}
-        {comparing}
-        picking={pickingAI && !comparing}
-        working={screen === 'run' && !held}
-        initialKey={agentKey}
-        oncontinue={begin}
-        notice={rebuilt ? REBUILT_LINE : undefined}
-      />
-      {#if comparing}
-        <ExperienceGrid bind:preview oncontinue={choosePrivacy} />
-      {/if}
+        {:else}
+          <ol class="flex items-center gap-1.5 ps-1" aria-label="Step {at + 1} of {PATH.length}">
+            {#each PATH as p, i (p)}
+              <li
+                class="ease-spring h-1.5 rounded-full transition-[inline-size,background-color] duration-(--motion-base) {i ===
+                at
+                  ? 'bg-accent w-5'
+                  : i < at
+                    ? 'bg-content-secondary w-1.5'
+                    : 'bg-surface-inset w-1.5'}"
+                aria-current={i === at ? 'step' : undefined}
+              >
+                <span class="sr-only">{PATH_WORDS[p]}</span>
+              </li>
+            {/each}
+          </ol>
+          <span class="text-content-secondary text-small" aria-hidden="true">
+            {PATH_WORDS[screen]}
+          </span>
+        {/if}
+      </nav>
     {/if}
 
-    {#if screen === 'landing'}
-      {#if !pickingAI}
-        <div class="flex flex-col items-center gap-4 text-center">
-          <!-- The first meeting: the mark draws itself in once and stays. It is the name. -->
-          <h1 class="rise-in pb-2"><UuliDraw width={176} /></h1>
-          <p
-            class="rise-in text-level-4 text-content-secondary max-w-[30rem]"
-            style:animation-delay="calc(var(--motion-step) * 3)"
-          >
-            Half second brain, half assistant. Uuli gets to know you from your own {w.computer}, and
-            keeps it there.
-          </p>
-          <div
-            class="rise-in flex flex-wrap justify-center gap-3 pt-4"
-            style:animation-delay="calc(var(--motion-step) * 6)"
-          >
-            <Button size="lg" onclick={() => goto('/home')}>Open Uuli</Button>
-            <Button size="lg" variant="secondary" onclick={showLast}>See what I know</Button>
-            <Button size="lg" variant="quiet" onclick={runAgain}>Run again</Button>
+    <div class="flex w-full shrink-0 flex-col items-center">
+      {#if pickingAI || at >= 0}
+        <ConnectWelcome
+          {comparing}
+          picking={choosingAI}
+          working={screen === 'run' && !held}
+          initialKey={agentKey}
+          oncontinue={begin}
+          notice={rebuilt ? REBUILT_LINE : undefined}
+        />
+        {#if comparing}
+          <ExperienceGrid bind:preview oncontinue={choosePrivacy} />
+        {/if}
+      {/if}
+
+      {#if screen === 'landing'}
+        {#if !pickingAI}
+          <div class="flex flex-col items-center gap-4 text-center">
+            <!-- The first meeting: the mark draws itself in once and stays. It is the name. -->
+            <h1 class="rise-in pb-2"><UuliDraw width={176} /></h1>
+            <p
+              class="rise-in text-level-4 text-content-secondary max-w-[30rem]"
+              style:animation-delay="calc(var(--motion-step) * 3)"
+            >
+              Half second brain, half assistant. Uuli gets to know you from your own {w.computer},
+              and keeps it there.
+            </p>
+            <div
+              class="rise-in flex flex-wrap justify-center gap-3 pt-4"
+              style:animation-delay="calc(var(--motion-step) * 6)"
+            >
+              <Button size="lg" onclick={() => goto('/home')}>Open Uuli</Button>
+              <Button size="lg" variant="secondary" onclick={showLast}>See what I know</Button>
+              <Button size="lg" variant="quiet" onclick={runAgain}>Run again</Button>
+            </div>
           </div>
-        </div>
-      {/if}
-      {#if import.meta.env.DEV}
-        <!-- Development only: start over. A built app never shows this, and its route answers 404. -->
-        <div class="fixed end-4 bottom-4 z-50 flex items-center gap-3">
-          {#if resetNote}
-            <span class="text-content-muted text-caption" aria-live="polite">{resetNote}</span>
-          {/if}
-          <Button
-            size="sm"
-            variant={confirmReset ? 'primary' : 'quiet'}
-            busy={resetting}
-            onclick={reset}
-            class={confirmReset ? 'bg-status-danger-surface! text-status-danger-label!' : ''}
-          >
-            {confirmReset ? 'Click again to forget everything' : 'Reset (dev)'}
-          </Button>
-        </div>
-      {/if}
-    {:else if screen === 'ask'}
-      <div class="w-full pt-6" in:fly={arrive}>
-        <AskReads
-          onanswer={(yes) => {
-            answer = { yes };
-            pending = null;
-            void afterAsk();
-          }}
-        />
-      </div>
-    {:else if screen === 'folders'}
-      <div class="w-full pt-6" in:fly={arrive}>
-        <AskFolders ondone={() => (screen = 'ready')} />
-      </div>
-    {:else if screen === 'ready'}
-      <div class="w-full pt-6" in:fly={arrive}>
-        {#if error}
-          <p class="text-status-danger-label text-body mb-4 text-center" role="alert">
-            The run stopped: {error}
-          </p>
         {/if}
-        <ReadMyMac
-          mode={firstRun ? mode : undefined}
-          {answer}
-          {agentKey}
-          onstart={(choice) => chooseAccess(choice, 'ready')}
-          onchoose={(choice) => {
-            pending = choice;
-            screen = 'access';
-          }}
-        />
-      </div>
-    {:else if screen === 'access'}
-      <div class="w-full pt-6" in:fly={arrive}>
-        {#if error}
-          <p class="text-status-danger-label text-body mb-4 text-center" role="alert">
-            The run stopped: {error}
-          </p>
+        {#if import.meta.env.DEV}
+          <!-- Development only: start over. A built app never shows this, and its route answers 404. -->
+          <div class="fixed end-4 bottom-4 z-50 flex items-center gap-3">
+            {#if resetNote}
+              <span class="text-content-muted text-caption" aria-live="polite">{resetNote}</span>
+            {/if}
+            <Button
+              size="sm"
+              variant={confirmReset ? 'primary' : 'quiet'}
+              busy={resetting}
+              onclick={reset}
+              class={confirmReset ? 'bg-status-danger-surface! text-status-danger-label!' : ''}
+            >
+              {confirmReset ? 'Click again to forget everything' : 'Reset (dev)'}
+            </Button>
+          </div>
         {/if}
-        <Access onstart={(choice) => chooseAccess(choice, 'access')} resume={pending} />
-      </div>
-    {:else if screen === 'connect' && pending?.agent && nameChoice}
-      <div class="w-full pt-6" in:fly={arrive}>
-        {#await nameChoice}
-          <p role="status">Loading your sharing preferences…</p>
-        {:then shareNames}
-          <Connected
-            {shareNames}
-            choice={{ ...pending, agent: pending.agent }}
-            ai={AI_NAME[pending.agent.cli]}
-            ondone={start}
+      {:else if screen === 'ask'}
+        <div class="w-full pt-6" in:fly={arrive}>
+          <AskReads
+            onanswer={(yes) => {
+              answer = { yes };
+              pending = null;
+              void afterAsk();
+            }}
           />
-        {:catch}
-          <p role="alert">Uuli couldn’t read your sharing preferences.</p>
-          <button class="underline" onclick={() => (nameChoice = api.shareNames())}>
-            Try again
-          </button>
-        {/await}
-      </div>
-    {:else if screen === 'run'}
-      <!-- The run takes the height that is left below the step indicator and keeps inside it. -->
-      <div class="flex min-h-0 w-full flex-1 flex-col pt-[min(2rem,3vh)]" in:fly={arrive}>
-        <div class="flex min-h-0 flex-1 justify-center">
+        </div>
+      {:else if screen === 'folders'}
+        <div class="w-full pt-6" in:fly={arrive}>
+          <AskFolders ondone={() => (screen = 'ready')} />
+        </div>
+      {:else if screen === 'ready'}
+        <div class="w-full pt-6" in:fly={arrive}>
+          {#if error}
+            <p class="text-status-danger-label text-body mb-4 text-center" role="alert">
+              The run stopped: {error}
+            </p>
+          {/if}
+          <ReadMyMac
+            mode={firstRun ? mode : undefined}
+            {answer}
+            {agentKey}
+            onstart={(choice) => chooseAccess(choice, 'ready')}
+            onchoose={(choice) => {
+              pending = choice;
+              screen = 'access';
+            }}
+          />
+        </div>
+      {:else if screen === 'access'}
+        <div class="w-full pt-6" in:fly={arrive}>
+          {#if error}
+            <p class="text-status-danger-label text-body mb-4 text-center" role="alert">
+              The run stopped: {error}
+            </p>
+          {/if}
+          <Access onstart={(choice) => chooseAccess(choice, 'access')} resume={pending} />
+        </div>
+      {:else if screen === 'connect' && pending?.agent && nameChoice}
+        <div class="w-full pt-6" in:fly={arrive}>
+          {#await nameChoice}
+            <p role="status">Loading your sharing preferences…</p>
+          {:then shareNames}
+            <Connected
+              {shareNames}
+              choice={{ ...pending, agent: pending.agent }}
+              ai={AI_NAME[pending.agent.cli]}
+              ondone={start}
+            />
+          {:catch}
+            <p role="alert">Uuli couldn’t read your sharing preferences.</p>
+            <button class="underline" onclick={() => (nameChoice = api.shareNames())}>
+              Try again
+            </button>
+          {/await}
+        </div>
+      {:else if screen === 'run'}
+        <div class="flex w-full justify-center pt-[min(2rem,3vh)]" in:fly={arrive}>
           <RunScreen
             {events}
             {activity}
@@ -498,14 +490,28 @@
             }}
           />
         </div>
-      </div>
-    {/if}
+      {/if}
+    </div>
   </main>
 {/if}
 
 <Toasts />
 
 <style>
+  .setup {
+    padding-block: max(2.75rem, calc(44px * var(--title-scale, 1)));
+  }
+  .setup-progress {
+    inset-block-start: calc(20px * var(--title-scale, 1));
+    inset-inline-start: var(--title-inset, 12px);
+    translate: 0 -50%;
+    scale: var(--title-scale, 1);
+    transform-origin: 0 50%;
+    white-space: nowrap;
+  }
+  .setup-progress:dir(rtl) {
+    transform-origin: 100% 50%;
+  }
   .steps :global(h1.text-level-2) {
     font-size: clamp(1.65rem, 3.4vw, 2.6rem);
     line-height: 1.1;

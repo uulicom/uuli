@@ -26,6 +26,21 @@ export function installTitleBar() {
   const shell = (window as Window & { __TAURI_INTERNALS__?: Shell }).__TAURI_INTERNALS__;
   if (shell?.metadata.currentWindow.label !== 'main') return;
 
+  // In WKWebView the resolution query reports the display scale. devicePixelRatio
+  // also includes page zoom. Keep the title controls in Mac points as the page zooms.
+  const retina = window.matchMedia('(resolution: 2dppx)');
+  const style = document.documentElement.style;
+  let scale = 1;
+  function measure() {
+    scale = (retina.matches ? 2 : 1) / window.devicePixelRatio;
+    const full = window.innerHeight >= screen.height * scale - 1;
+    style.setProperty('--title-scale', String(scale));
+    style.setProperty('--title-inset', (full ? 12 : 88) * scale + 'px');
+  }
+  measure();
+  window.addEventListener('resize', measure);
+  retina.addEventListener('change', measure);
+
   function inHeader(event: MouseEvent) {
     const target = event.target;
     return (
@@ -33,7 +48,7 @@ export function installTitleBar() {
       !event.ctrlKey &&
       target instanceof Element &&
       !target.closest(controls) &&
-      (event.clientY < titleBarHeight || !!target.closest('header:has(h1), h1'))
+      (event.clientY < titleBarHeight * scale || !!target.closest('header:has(h1), h1'))
     );
   }
 
@@ -44,7 +59,7 @@ export function installTitleBar() {
     if (event.detail === 2) {
       event.preventDefault();
       secondDown = event;
-    } else if (event.detail === 1 && event.clientY < titleBarHeight) {
+    } else if (event.detail === 1 && event.clientY < titleBarHeight * scale) {
       event.preventDefault();
       void shell.invoke('plugin:window|start_dragging').catch(console.error);
     }
@@ -67,6 +82,10 @@ export function installTitleBar() {
   window.addEventListener('mousedown', down);
   window.addEventListener('mouseup', up);
   return () => {
+    window.removeEventListener('resize', measure);
+    retina.removeEventListener('change', measure);
+    style.removeProperty('--title-inset');
+    style.removeProperty('--title-scale');
     window.removeEventListener('mousedown', down);
     window.removeEventListener('mouseup', up);
   };

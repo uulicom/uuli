@@ -56,7 +56,7 @@
   });
 </script>
 
-<div class="mx-auto flex w-full max-w-[36rem] flex-col items-center gap-5 pb-10 text-center">
+<div class="mx-auto flex w-full max-w-[36rem] flex-col items-center gap-5 text-center">
   {#if !needsDisk}
     <h1 class="text-level-2 font-bold tracking-tight">May Uuli read your {what}?</h1>
     <p class="text-content-secondary text-body">

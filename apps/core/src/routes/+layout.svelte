@@ -36,4 +36,11 @@
     text-transform: uppercase;
     pointer-events: none;
   }
+  :global(.setup:has(.setup-progress)) ~ .dev-flag {
+    inset-inline-start: auto;
+    inset-inline-end: 1rem;
+    transform: none;
+    transform-origin: 100% 0;
+    scale: var(--title-scale, 1);
+  }
 </style>

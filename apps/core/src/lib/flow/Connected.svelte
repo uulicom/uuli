@@ -94,7 +94,7 @@
   }
 </script>
 
-<div class="mx-auto flex w-full max-w-[36rem] flex-col items-center gap-5 pb-10 text-center">
+<div class="mx-auto flex w-full max-w-[36rem] flex-col items-center gap-5 text-center">
   <h1 class="text-level-2 font-bold tracking-tight">Choose what your AI can use</h1>
   <p class="text-content-secondary text-body">
     Review what {ai} can see and do. You can change them in Settings. Learning from chats and studying
