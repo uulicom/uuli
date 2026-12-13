@@ -63,7 +63,7 @@ describe('what a chat sends its AI and keeps of a turn', () => {
   after(() => useCliRunner(null));
 
   beforeEach(async () => {
-    for (const t of ['moments', 'keepers', 'chat_messages', 'chats'])
+    for (const t of ['moments', 'keepers', 'chat_messages', 'chats', 'app_history'])
       await db.query(`delete from ${t}`);
     await db.query(`delete from guardrails where not builtin`);
     reply = () => ({ text: 'Fine.' });
@@ -349,7 +349,9 @@ describe('what a chat sends its AI and keeps of a turn', () => {
     );
   });
 
-  test('recall is asked every user line within the history limit, not the last eight turns', async () => {
+  test('recall is asked every user line within the history limit, not the last eight turns', async (t) => {
+    // Keep the question on a weekday, away from midnight and the weekend boundary.
+    t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 10, 18, 12) });
     const filler = Array.from({ length: 9 }, (_, i) => [
       you(`and item ${i}?`),
       uuli('Noted.')
