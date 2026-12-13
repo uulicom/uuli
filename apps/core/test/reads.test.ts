@@ -51,6 +51,7 @@ test('the AI reads through the read gate: their words fenced, no event title, fi
   const { fakeCli } = await import('./fake-cli.ts');
   const { openGate } = await import('../src/lib/server/gate/index.ts');
   const { memory } = await import('@uuli/memory');
+  await (await memory()).setSetting('access', { aiReadsText: true, sources: {}, folders: [] });
   const { readWithAgent } = await import('../src/lib/server/reads/ai.ts');
   const cli = fakeCli(() => ({
     value: {
@@ -152,7 +153,12 @@ test('reads are kept on items, read again when an item changes, and the AI only 
   assert.equal(await readItems(NOW, { ai: true }), 0, 'nothing changed: nothing read');
 
   // AI sorting on: the AI reads what only the rules read.
-  await mem.setSetting('access', { sources: {}, folders: [], agent: { cli: 'claude' } });
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent: { cli: 'claude' }
+  });
   await mem.setSetting('watch', { on: true, pausedUntil: null, aiSort: true });
   const cli = fakeCli(() => ({
     value: {
@@ -211,7 +217,12 @@ test("the AI read sends the picture's cares through the gate: a held one counted
   const store = await import('../src/lib/server/cares/store.ts');
   const { readItems } = await import('../src/lib/server/reads/index.ts');
   const mem = await memory();
-  await mem.setSetting('access', { sources: {}, folders: [], agent: { cli: 'claude' } });
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent: { cli: 'claude' }
+  });
   await mem.setSetting('watch', { on: true, pausedUntil: null, aiSort: true });
   await mem.db.query(
     `insert into keepers (id, kind, title, detail, who, app, found, title_by) values
@@ -287,7 +298,12 @@ test('an item held or skipped on its last AI read does not lead the next batch',
   const { readItems } = await import('../src/lib/server/reads/index.ts');
   const mem = await memory();
   await mem.db.query(`delete from keepers`);
-  await mem.setSetting('access', { sources: {}, folders: [], agent: { cli: 'claude' } });
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent: { cli: 'claude' }
+  });
   await mem.setSetting('watch', { on: true, pausedUntil: null, aiSort: true });
   const words = 'alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo'.split(' ');
   // Found newest first, so alpha to hotel lead the list.
@@ -325,7 +341,12 @@ test('when the read gate cannot open nothing leaves, and the rules still read', 
   const { fakeCli } = await import('./fake-cli.ts');
   const { readItems } = await import('../src/lib/server/reads/index.ts');
   const mem = await memory();
-  await mem.setSetting('access', { sources: {}, folders: [], agent: { cli: 'claude' } });
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent: { cli: 'claude' }
+  });
   await mem.setSetting('watch', { on: true, pausedUntil: null, aiSort: true });
   await mem.db.query(
     `insert into keepers (id, kind, title, app, found, title_by)

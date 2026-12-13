@@ -58,6 +58,7 @@ export async function sayRule(phrase: string): Promise<void> {
 }
 
 export const access = (calendar: boolean): AccessChoice => ({
+  aiReadsText: true,
   sources: {},
   folders: [],
   agent,

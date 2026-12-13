@@ -160,11 +160,11 @@ export async function callAi<T = string>(req: AiRequest): Promise<AiResult<T>> {
   if (req.pictures?.some((p) => p.gate !== gate))
     throw new Error("A request's picture was sealed by a different gate");
   const access = await (await memory()).getSetting<AccessChoice>('access');
-  if (access?.privateMode) {
+  if (access?.privateMode || typeof access?.aiReadsText !== 'boolean') {
     if (req.live) closeTurn(req.live);
     return { ok: false, why: 'failed', ledgerId: null };
   }
-  const restricted = !gate.fullText || access?.aiReadsText === false;
+  const restricted = !gate.fullText || access?.aiReadsText !== true;
   if (
     restricted &&
     (gate.fullText ||

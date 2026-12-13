@@ -43,6 +43,7 @@ const mem = await memory();
 const agent = { cli: 'claude' as const, profileDir: join(dir, 'profile') };
 mkdirSync(agent.profileDir, { recursive: true });
 const ACCESS = {
+  aiReadsText: true,
   sources: { calendar: true },
   folders: [],
   liveCalendar: true,

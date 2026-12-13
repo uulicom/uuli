@@ -982,7 +982,12 @@ async function buildWorld(one: number[]): Promise<void> {
      ('k:harbor', 'promise', 'Send the harbor survey notes', null, null, null, $1, 'you')`,
     [EVENING.toISOString()]
   );
-  await mem.setSetting('access', { sources: {}, folders: [], agent: { cli: 'claude' } });
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent: { cli: 'claude' }
+  });
   await mem.setSetting('watch', { on: true, pausedUntil: null, aiSort: true });
   await mem.setSetting('summary', SUMMARY);
   // Only the fields who_am_i and recall read of a reveal.

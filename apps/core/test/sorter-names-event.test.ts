@@ -102,7 +102,12 @@ beforeEach(async () => {
 });
 
 test('the sorter names the event by number and the plan is linked to it, under another title', async () => {
-  await mem.setSetting('access', { sources: { calendar: true }, folders: [], agent });
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: { calendar: true },
+    folders: [],
+    agent
+  });
   const ref = await onCalendar();
   const inputs = sorter();
   await sortLines([msg], { agent, context: [msg], now: NOW });
@@ -116,7 +121,12 @@ test('the sorter names the event by number and the plan is linked to it, under a
 });
 
 test('an event number the call was not shown links nothing', async () => {
-  await mem.setSetting('access', { sources: { calendar: true }, folders: [], agent });
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: { calendar: true },
+    folders: [],
+    agent
+  });
   await onCalendar();
   const fake = fakeCli(() => ({
     value: {
@@ -140,9 +150,14 @@ test('an event number the call was not shown links nothing', async () => {
 
 test('with the Calendar switch off, no event title goes to the sorter', async () => {
   // Read while the switch was on, then turned off: what Uuli holds is not sent.
-  await mem.setSetting('access', { sources: { calendar: true }, folders: [], agent });
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: { calendar: true },
+    folders: [],
+    agent
+  });
   await onCalendar();
-  await mem.setSetting('access', { sources: {}, folders: [], agent });
+  await mem.setSetting('access', { aiReadsText: true, sources: {}, folders: [], agent });
   const inputs = sorter();
   await sortLines([msg], { agent, context: [msg], now: NOW });
   assert.ok(inputs[0], 'the line was sorted');

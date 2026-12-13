@@ -127,7 +127,12 @@ describe('the chat debug trace', () => {
     useReactor(async () => null);
     const agent = { cli: 'claude' as const, profileDir: join(root, 'profile') };
     mkdirSync(agent.profileDir, { recursive: true });
-    await mem.setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+    await mem.setSetting('access', {
+      aiReadsText: true,
+      sources: {},
+      folders: [],
+      agent
+    } satisfies AccessChoice);
     for (let i = 0; i < ITEMS; i++)
       await db.query(
         `insert into keepers (id, kind, title, title_by) values ($1, 'promise', $2, 'you')`,

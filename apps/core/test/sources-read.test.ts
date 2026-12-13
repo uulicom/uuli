@@ -412,6 +412,7 @@ describe('the scan as a source', () => {
     sources: Partial<Record<SourceKind, boolean>>,
     messages = false
   ): AccessChoice => ({
+    aiReadsText: true,
     sources,
     folders: [],
     deep: { documents: false, searches: false, aiPrompts: false, fullDisk: false, messages }
@@ -1383,6 +1384,7 @@ describe('the live sources the watcher reads', () => {
     const { PROCESSORS } = await import('../src/lib/server/processors/index.ts');
     const mem = await memory();
     await mem.setSetting('access', {
+      aiReadsText: true,
       sources: {},
       folders: [],
       deep: { documents: false, searches: false, aiPrompts: false, fullDisk: false }

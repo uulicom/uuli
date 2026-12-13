@@ -155,7 +155,12 @@ test('a chat keeps its notes the moment the AI answers, once, and a note changes
   const agent = { cli: 'claude' as const, profileDir: join(root, 'ai-login') };
   mkdirSync(agent.profileDir, { recursive: true });
   await mem.setSetting('learn-chats', true);
-  await mem.setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent
+  } satisfies AccessChoice);
   const fake = fakeCli(async (run) => {
     if (!run.args.includes('-p')) return { stdout: '' };
     await noteThrough(run, "I'll clean the kiln shelves on Sunday.", {

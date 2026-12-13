@@ -188,6 +188,7 @@ test("What your AI hears shows what who_am_i sends, and Undo on That's wrong put
   const { claimById } = await import('../src/lib/server/truth/bind.ts');
   const { standing } = await import('../src/lib/server/truth/now.ts');
   const mem = await memory();
+  await mem.mergeSetting('access', { aiReadsText: true });
   const tennis = async () => (await claimById(claimFor('b:tennis')!))?.status;
   await met();
   // A person Uuli noted: the MCP exit says them as a contact number, so a summary built before
@@ -260,6 +261,7 @@ test("Undo on That's wrong gives a care back its answer, its words, its skips an
   const { memory } = await import('@uuli/memory');
   const store = await import('../src/lib/server/cares/store.ts');
   const mem = await memory();
+  await mem.mergeSetting('access', { aiReadsText: true });
   await met();
   const q = { question: 'q?', evidence: [] };
   await store.syncInferred([
@@ -552,7 +554,7 @@ test("an invite's title shows as someone else's words, with no That's wrong", as
   const mem = await memory();
   await met();
   const access = await mem.getSetting('access');
-  await mem.setSetting('access', { sources: { calendar: true }, folders: [] });
+  await mem.setSetting('access', { aiReadsText: true, sources: { calendar: true }, folders: [] });
   // Two repeating events in the calendar ahead: one the user made, one they were invited to.
   const now = Date.now();
   const day = 86_400_000;

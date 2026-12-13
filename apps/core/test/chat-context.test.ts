@@ -58,7 +58,12 @@ describe('what a chat sends its AI and keeps of a turn', () => {
     useReactor(async () => null);
     const agent = { cli: 'claude' as const, profileDir: join(root, 'profile') };
     mkdirSync(agent.profileDir, { recursive: true });
-    await mem.setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+    await mem.setSetting('access', {
+      aiReadsText: true,
+      sources: {},
+      folders: [],
+      agent
+    } satisfies AccessChoice);
   });
   after(() => useCliRunner(null));
 
@@ -206,7 +211,11 @@ describe('what a chat sends its AI and keeps of a turn', () => {
       const built = await chatPrompt({ question: 'What have I promised people?' });
       // A built-in topic holds nothing: the AI applies it to what it writes for someone.
       assert.match(built.text, /Ring the surgery in the morning/);
-      assert.doesNotMatch(built.text, /4471/);
+      // A random fence name can contain the four digits. Check all prompt content.
+      assert.doesNotMatch(
+        built.text.replace(/their_words_[a-f0-9]{24}/g, ''),
+        /4471|Give Sam the gate code/
+      );
       assert.match(built.system, /Uuli held back one line here\./);
       assert.match(built.system, /Never say it does not exist/);
     } finally {
@@ -416,7 +425,12 @@ describe('one turn at a time', () => {
     mkdirSync(agent.profileDir, { recursive: true });
     await (
       await memory()
-    ).setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+    ).setSetting('access', {
+      aiReadsText: true,
+      sources: {},
+      folders: [],
+      agent
+    } satisfies AccessChoice);
   });
   after(() => useCliRunner(null));
 

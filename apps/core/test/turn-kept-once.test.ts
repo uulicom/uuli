@@ -67,7 +67,12 @@ async function answers(
   const agent = { cli: 'claude' as const, profileDir: join(root, 'ai-login') };
   mkdirSync(agent.profileDir, { recursive: true });
   await mem.setSetting('learn-chats', true);
-  await mem.setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent
+  } satisfies AccessChoice);
   let calls = 0;
   const fake = fakeCli(async (run) => {
     if (!run.args.includes('-p')) return { stdout: '' };

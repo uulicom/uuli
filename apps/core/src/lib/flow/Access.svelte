@@ -122,7 +122,7 @@
   const places = $derived(choice.folders.length);
   const kept = $derived(guards.filter((g) => guardOn[g.id]).length);
   const writer = $derived(
-    !choice.agent || choice.aiReadsText === false
+    !choice.agent || choice.aiReadsText !== true
       ? `Uuli builds your reveal on this ${w.computer}.`
       : `${data?.agents.find((a) => a.cli === choice.agent?.cli)?.label ?? 'Your AI'} can use a summary and relevant passages for your reveal.`
   );

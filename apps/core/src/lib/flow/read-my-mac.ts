@@ -187,7 +187,7 @@ export function readsLine(
   const ai = agents.find((a) => a.cli === choice.agent?.cli)?.label ?? 'your AI';
   return (
     reads +
-    (choice.aiReadsText === false
+    (choice.aiReadsText !== true
       ? ' Your reveal stays here. In chat, ' + ai + ' gets your current question and counts.'
       : ' For the reveal, ' +
         ai +
@@ -223,7 +223,7 @@ export interface ConnectedPicks {
 export function connectedPicks(choice: AccessChoice, sort = true, names = true): ConnectedPicks {
   return {
     names,
-    text: choice.aiReadsText !== false,
+    text: choice.aiReadsText === true,
     files: choice.liveReads === true,
     sort
   };

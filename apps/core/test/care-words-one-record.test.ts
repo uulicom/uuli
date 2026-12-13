@@ -21,6 +21,7 @@ const GUESS = 'You and Tamsin Oyelaran speak about once a fortnight';
 const WORDS = 'Tamsin is my sister and we speak most evenings';
 
 async function found(): Promise<void> {
+  await (await memory()).mergeSetting('access', { aiReadsText: true });
   await store.syncInferred([
     {
       id: 'people:tamsin',

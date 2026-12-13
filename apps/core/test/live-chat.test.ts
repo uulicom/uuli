@@ -36,6 +36,7 @@ before(() => {
 });
 
 const ACCESS = {
+  aiReadsText: true,
   sources: {},
   folders: [],
   agent: { cli: 'claude' as const },
@@ -360,7 +361,7 @@ test('reading a file marks the answer as having read someone else’s words', as
 
 test('the rendered chat names real destinations and distinguishes live access from stored context', async () => {
   const profiles: AccessChoice[] = [
-    { sources: {}, folders: [], agent: ACCESS.agent },
+    { aiReadsText: true, sources: {}, folders: [], agent: ACCESS.agent },
     { ...ACCESS, liveReads: false, liveWrites: false },
     { ...ACCESS, liveReads: true, liveWrites: false },
     { ...ACCESS, liveReads: false, liveWrites: true },

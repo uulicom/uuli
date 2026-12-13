@@ -89,7 +89,13 @@ test('every rule that is on reaches what the AI is told; one switched off never 
 
 test('a chat’s whole request tells the AI every rule', async () => {
   const mem = await memory();
-  await mem.setSetting('access', { sources: {}, deep: {}, folders: [], agent: { cli: 'claude' } });
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    deep: {},
+    folders: [],
+    agent: { cli: 'claude' }
+  });
   await mem.saveGuardrail({ ...ruleOf(rng(1), 1), phrase: 'the Oddmere kiln repair' });
   await mem.saveGuardrail({ ...ruleOf(rng(2), 2), phrase: 'the Hollin Yard sublet hearing' });
   const fake = fakeCli(async () => ({ text: 'To Bram:\n> Hi Bram, Friday works.' }));

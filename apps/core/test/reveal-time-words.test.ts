@@ -31,7 +31,7 @@ const { memory } = await import('@uuli/memory');
 // Memory is opened before any test freezes the clock and closed after the last, so the file exits on
 // its own: without this the run passed every test and then never ended, with a promise pending.
 before(async () => {
-  await memory();
+  await (await memory()).mergeSetting('access', { aiReadsText: true });
 });
 after(async () => (await memory()).close());
 const { useEmbedder } = await import('@uuli/models');
@@ -115,7 +115,7 @@ const agent: AgentChoice = { cli: 'claude', profileDir };
 
 /** A run of the empty made-up home with `agent` at `now`, to its end; the reveal it made. */
 async function runWith(choice: AgentChoice, now: Date) {
-  const run = startRun({ sources: {}, folders: [], agent: choice }, { now });
+  const run = startRun({ aiReadsText: true, sources: {}, folders: [], agent: choice }, { now });
   const events = await new Promise<RunEvent[]>((resolve) => {
     const end = () => resolve(run.events);
     if (run.done) return end();

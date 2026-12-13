@@ -61,6 +61,7 @@ describe('what is said in one chat reaches the next', () => {
     await (
       await memory()
     ).setSetting('access', {
+      aiReadsText: true,
       sources: {},
       folders: [],
       agent

@@ -32,6 +32,7 @@ before(async () => (await import('@uuli/models')).useEmbedder(ownAxes()));
 after(async () => (await import('@uuli/models')).useEmbedder(null));
 
 const ACCESS = {
+  aiReadsText: true,
   sources: { calendar: true },
   deep: { documents: false, searches: false, aiPrompts: false, fullDisk: false, calendar: true },
   folders: [],

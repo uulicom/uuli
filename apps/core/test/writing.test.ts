@@ -400,6 +400,7 @@ describe('the first prompt of each session', () => {
       utimesSync(path, yesterday, yesterday);
     }
     const access: AccessChoice = {
+      aiReadsText: true,
       sources: { agents: true },
       folders: [],
       deep: {
@@ -451,6 +452,7 @@ describe('the writing processor and a Forget during a refresh', () => {
 
   /** Messages on or off; with folders, Documents is on and they are the picked places. */
   const access = (messages: boolean, folders: string[] = []): AccessChoice => ({
+    aiReadsText: true,
     sources: {},
     folders,
     deep: {
@@ -829,6 +831,7 @@ describe('the voice guide and Not like me, around a Forget', () => {
       'We planted the pear trees along the north wall this spring, five of them in a straight row.'
     );
     await mem.setSetting('access', {
+      aiReadsText: true,
       sources: {},
       folders: [NOTES],
       agent,

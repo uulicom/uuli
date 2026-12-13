@@ -40,7 +40,7 @@ before(() => {
 after(() => useEmbedder(null));
 
 /** The read switch off: a chat still has its list tools and the earlier chat tools. */
-const ACCESS = { sources: {}, folders: [], agent: { cli: 'claude' as const } };
+const ACCESS = { aiReadsText: true, sources: {}, folders: [], agent: { cli: 'claude' as const } };
 const NOW = new Date();
 const CURRENT = 'chat-now';
 const LAPTOP = 'chat-laptop';

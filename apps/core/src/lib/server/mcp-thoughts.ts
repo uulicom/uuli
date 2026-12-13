@@ -37,16 +37,16 @@ const SETTING = 'ai-thoughts';
 export const SAVES_OFF =
   'The user turned off "Let my AI save to Uuli". They can turn it on in Uuli\'s Settings, under Your AI.';
 
-/** Whether "Let my AI save to Uuli" is on. Absent counts as on. */
+/** Whether "Let my AI save to Uuli" is on. Absent counts as off. */
 export async function aiSaves(): Promise<boolean> {
   const access = await (await memory()).getSetting<AccessChoice>('access');
-  return access?.aiSaves !== false;
+  return access?.aiSaves === true;
 }
 
-/** Whether "Let my AI read the full text" is on. Absent counts as on. */
+/** Whether "Let my AI read the full text" is on. Absent counts as off. */
 export async function aiReadsText(): Promise<boolean> {
   const access = await (await memory()).getSetting<AccessChoice>('access');
-  return access?.aiReadsText !== false;
+  return access?.aiReadsText === true;
 }
 
 /** One change the user's AI made, kept for Undo. */

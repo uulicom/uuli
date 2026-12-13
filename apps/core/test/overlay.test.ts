@@ -171,7 +171,12 @@ after(() => useCliRunner(null));
 async function panelAi() {
   const mem = await memory();
   await mem.db.exec('delete from keepers; delete from moments; delete from guardrails');
-  await mem.setSetting('access', { sources: {}, folders: [], agent: { cli: 'claude' } });
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent: { cli: 'claude' }
+  });
   const fake = fakeCli(() => ({ value: { text: 'ok' } }));
   useCliRunner(fake.runner);
   return { mem, fake, prompt: (i = 0) => fake.runs[i].input };

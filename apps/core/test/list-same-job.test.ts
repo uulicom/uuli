@@ -124,7 +124,12 @@ async function read(...msgs: Msg[]) {
 beforeEach(async () => {
   for (const t of ['keepers', 'claims', 'moments'])
     await mem.db.query(`delete from ${t}`).catch(() => undefined);
-  await mem.setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent
+  } satisfies AccessChoice);
   await mem.setSetting('watch', { on: true, pausedUntil: null, aiSort: true });
   await mem.setSetting('person-labels', { 'dev rao': 4 });
 });

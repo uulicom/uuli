@@ -50,7 +50,12 @@ beforeEach(async () => {
   await mem.db.query(`delete from nodes where source = 'calendar'`);
   await mem.db.query(`delete from calendar_ahead`);
   await mem.db.query(`delete from claims`);
-  await mem.setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent
+  } satisfies AccessChoice);
 });
 
 // Thursday 3 December 2026, 2 pm, local time.

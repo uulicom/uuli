@@ -98,7 +98,12 @@ beforeEach(async () => {
   await mem.db.query('delete from passages');
   await mem.db.query('delete from keepers');
   await mem.db.query('delete from egress');
-  await mem.setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent
+  } satisfies AccessChoice);
   await mem.setSetting('watch', {
     on: true,
     pausedUntil: null,

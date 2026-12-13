@@ -42,6 +42,7 @@ const { memory } = await import('@uuli/memory');
 const { filledButton } = await import('../src/lib/keepers/filled.ts');
 
 const ACCESS: AccessChoice = {
+  aiReadsText: true,
   sources: { files: true },
   folders: [],
   agent,

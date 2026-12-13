@@ -44,7 +44,12 @@ async function chatWith(reply: (input: string, run: CliRun) => FakeAnswer | Prom
   mkdirSync(agent.profileDir, { recursive: true });
   await (
     await memory()
-  ).setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+  ).setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent
+  } satisfies AccessChoice);
   return createChat({});
 }
 

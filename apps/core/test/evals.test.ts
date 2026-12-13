@@ -363,6 +363,7 @@ async function withFakeAi(
   const mem = await openMemory();
   const profileDir = mkdtempSync(join(tmpdir(), 'uuli-eval-login-'));
   await mem.setSetting('access', {
+    aiReadsText: true,
     sources: {},
     folders: [],
     agent: { cli: 'claude', profileDir }
@@ -1819,6 +1820,7 @@ test('Get it ready is pressed on the item the case names by its title, else the 
   process.env.UULI_HOME ??= mkdtempSync(join(tmpdir(), 'uuli-eval-cases-'));
   const { builtText, readyItem } = await import('../src/lib/server/evals/cases.ts');
   const mem = await openMemory();
+  await mem.mergeSetting('access', { aiReadsText: true });
   const now = new Date('2026-11-19T10:00:00Z');
   await mem.db.query(
     `insert into keepers (id, kind, title, detail, who, app, conversation, found, title_by) values

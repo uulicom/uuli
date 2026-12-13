@@ -321,7 +321,13 @@ describe('noteAfterRun', () => {
 test('"Uuli works best fully connected" starts with the sensitive switches on, and its picks go with the choice', async () => {
   const { connectedPicks, withConnected, NONE_CONNECTED, vendorOf, experienceLeft } =
     await import('../src/lib/flow/read-my-mac.ts');
-  const base = { liveReads: true, sources: {}, folders: [], agent: { cli: 'claude' as const } };
+  const base = {
+    aiReadsText: true,
+    liveReads: true,
+    sources: {},
+    folders: [],
+    agent: { cli: 'claude' as const }
+  };
   assert.deepEqual(connectedPicks(base), { names: true, text: true, files: true, sort: true });
   assert.deepEqual(connectedPicks({ ...base, liveReads: false }), {
     names: true,

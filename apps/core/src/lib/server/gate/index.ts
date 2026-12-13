@@ -434,7 +434,7 @@ export async function openGate<E extends Exit>(
       return count > 0 ? [{ category: w.category, count }] : [];
     });
   };
-  const fullText = access?.aiReadsText !== false;
+  const fullText = access?.aiReadsText === true;
   const passagesOpen = fullText && policy.passages !== 'own';
 
   // A plain string in a normal request can contain an entire saved message. Start fresh.
@@ -710,7 +710,7 @@ export async function openGate<E extends Exit>(
     async sealValue(value) {
       if (
         (exit.startsWith('mcp:') || exit.startsWith('live:')) &&
-        (!fullText || (await mem.getSetting<AccessChoice>('access'))?.aiReadsText === false)
+        (!fullText || (await mem.getSetting<AccessChoice>('access'))?.aiReadsText !== true)
       )
         return new Sealed(gate, await overview());
       const v = await sealed(value, 'top');

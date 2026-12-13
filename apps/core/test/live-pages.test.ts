@@ -29,7 +29,13 @@ const { toolWords } = await import('../src/lib/server/chat-progress.ts');
 before(async () => (await import('@uuli/models')).useEmbedder(ownAxes()));
 after(async () => (await import('@uuli/models')).useEmbedder(null));
 
-const ACCESS = { sources: {}, folders: [], agent: { cli: 'claude' as const }, liveReads: true };
+const ACCESS = {
+  aiReadsText: true,
+  sources: {},
+  folders: [],
+  agent: { cli: 'claude' as const },
+  liveReads: true
+};
 const FERRY = 'https://ferries.example/harbour-line';
 
 before(() => {

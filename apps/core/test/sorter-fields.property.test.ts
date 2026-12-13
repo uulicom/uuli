@@ -113,7 +113,12 @@ function isoDue(r: Rng): string {
 beforeEach(async () => {
   await db.query(`delete from keepers`);
   await db.query(`delete from claims`).catch(() => undefined);
-  await mem.setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent
+  } satisfies AccessChoice);
   await saveState({ on: true, pausedUntil: null, aiSort: true });
 });
 

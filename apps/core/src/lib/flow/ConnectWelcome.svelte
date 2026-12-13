@@ -273,8 +273,8 @@
         {#if import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV}
           Choose or install an AI for Uuli Dev. Sign in through your browser if needed.
         {:else}
-          Choose or install a provider to connect it to Uuli’s context. Sign in through your browser
-          if needed.
+          Choose or install an AI for Uuli. To let an AI app ask Uuli about you, allow reading for
+          its profile in Settings.
         {/if}
       </p>
     </header>

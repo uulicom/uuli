@@ -36,6 +36,7 @@ const { keepTelling } = await import('#lib/server/learned.ts');
 const { topicsDefault, topicsOn } = await import('./topics-on.ts');
 
 const ACCESS: AccessChoice = {
+  aiReadsText: true,
   sources: {},
   folders: [],
   agent,

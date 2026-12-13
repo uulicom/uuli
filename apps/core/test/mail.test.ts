@@ -71,6 +71,7 @@ const deep = (mail: boolean): AccessChoice['deep'] => ({
   mail
 });
 const access = (mail: boolean): AccessChoice => ({
+  aiReadsText: true,
   sources: { mail },
   folders: [],
   agent: { cli: 'claude' },

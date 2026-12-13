@@ -47,6 +47,7 @@ beforeEach(async () => {
 });
 
 const ACCESS: AccessChoice = {
+  aiReadsText: true,
   sources: {},
   folders: [],
   agent,

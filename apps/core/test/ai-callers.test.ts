@@ -112,7 +112,12 @@ beforeEach(async () => {
   await mem.db.query('delete from egress');
   await mem.resetGathered();
   for (const g of await mem.guardrails()) if (!g.builtin) await mem.deleteGuardrail(g.id);
-  await mem.setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent
+  } satisfies AccessChoice);
 });
 
 /** A memory as a run leaves it: a reveal and its summary. */
@@ -505,6 +510,7 @@ test('the sorter fences every line, the user\'s own after "You:", a forward too,
 /** "Let Uuli use this AI's tools" on, with the agent the cases share. */
 async function toolsOn(): Promise<void> {
   await mem.setSetting('access', {
+    aiReadsText: true,
     sources: {},
     folders: [],
     agent,

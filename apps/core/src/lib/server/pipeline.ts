@@ -285,7 +285,7 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
     const choice = access.privateMode ? access : requested;
     await mem.startRun(state.id, choice);
     await mem.setSetting('access', access);
-    const revealAgent = access.aiReadsText === false ? null : choice.agent;
+    const revealAgent = access.aiReadsText !== true ? null : choice.agent;
     mark('setup.done', { agent: choice.agent?.cli ?? 'local', memory: memoryEngine() ?? null });
 
     // What the scan read; the fast reveal's stats read it too. No grand total: each source counts

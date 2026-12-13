@@ -106,7 +106,12 @@ describe('what a fix made in a chat bears on', () => {
     const agent = { cli: 'claude' as const, profileDir: join(root, 'ai-login') };
     mkdirSync(agent.profileDir, { recursive: true });
     await mem.setSetting('learn-chats', true);
-    await mem.setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+    await mem.setSetting('access', {
+      aiReadsText: true,
+      sources: {},
+      folders: [],
+      agent
+    } satisfies AccessChoice);
     // Both about the chapel's ringers by its thing id: the fix bears on the sibling by that id.
     await uuli('You ring handbells with the harbour choir.', [BELLS, CHAPEL]);
     await uuli('Your handbell case is green felt.', [CHAPEL]);

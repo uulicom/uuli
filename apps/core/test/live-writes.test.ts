@@ -95,6 +95,7 @@ before(() => {
 const realRepo = () => realpathSync(repo);
 
 const ACCESS = {
+  aiReadsText: true,
   sources: {},
   folders: [],
   agent: { cli: 'claude' as const },

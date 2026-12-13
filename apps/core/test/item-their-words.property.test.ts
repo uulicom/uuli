@@ -19,7 +19,12 @@ const { theirNewest } = await import('../src/lib/server/truth/sheet.ts');
 useEmbedder(ownAxes());
 const mem = await memory();
 const agent = { cli: 'claude' as const, profileDir: `${dir}/login` };
-await mem.setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+await mem.setSetting('access', {
+  aiReadsText: true,
+  sources: {},
+  folders: [],
+  agent
+} satisfies AccessChoice);
 
 // A chat reads the clock as it is, so the world is laid out from now.
 const NOW = new Date();

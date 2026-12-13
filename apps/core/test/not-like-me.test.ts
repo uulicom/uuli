@@ -18,7 +18,7 @@ const { saveChoice, saveState, writingChoice, writingState } =
 
 test('"Not like me" sends no guide line the secret check holds, and does not store it back', async () => {
   const mem = await memory();
-  await mem.setSetting('access', { sources: {}, folders: [], agent });
+  await mem.setSetting('access', { aiReadsText: true, sources: {}, folders: [], agent });
   await saveChoice({ ...(await writingChoice()), study: true });
   await saveState({
     ...(await writingState()),

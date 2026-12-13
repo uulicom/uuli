@@ -9,6 +9,12 @@ import { call } from './mcp-call.ts';
 import { citeFor, claimFor, nodesAsCalendar, seedBeliefs, type SeedLine } from './claims-seed.ts';
 
 useThrowawayHome('recall', { scan: true, tmp: true });
+import { beforeEach as beforeAiCase } from 'node:test';
+beforeAiCase(async () => {
+  await (
+    await (await import('@uuli/memory')).memory()
+  ).mergeSetting('access', { aiReadsText: true });
+});
 
 // A stand-in for the embedding model. A test pins a text's vector in `pinned`; any other text
 // gets its own direction, past the first ten, which the tests keep for vectors they build.

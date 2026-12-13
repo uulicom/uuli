@@ -90,7 +90,12 @@ test('a chat that tells Uuli what they did: kept, said with its age, and undone'
   mkdirSync(agent.profileDir, { recursive: true });
   const mem = await memory();
   await mem.setSetting('learn-chats', true);
-  await mem.setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent
+  } satisfies AccessChoice);
   after(() => useCliRunner(null));
 
   const added = await addCare('Call my brother every week');

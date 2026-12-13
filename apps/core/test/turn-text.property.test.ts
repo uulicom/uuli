@@ -12,6 +12,9 @@ import { useThrowawayHome } from './home.ts';
 import { forAll, rng, seedOf, type Rng } from './property/gen.ts';
 
 const root = useThrowawayHome('turn-text-property', { closeMemory: true });
+await (
+  await (await import('@uuli/memory')).memory()
+).setSetting('access', { sources: {}, folders: [], aiReadsText: true });
 
 const { callAi } = await import('../src/lib/server/ai/call.ts');
 const { useCliRunner } = await import('../src/lib/server/ai/run.ts');

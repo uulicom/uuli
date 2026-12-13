@@ -288,6 +288,7 @@ describe('every prompt and MCP answer', () => {
       await bind.chatFix('Ines can wait one more day for it', [
         { target, tag: { lines: [], kind: 'day', day } }
       ]);
+      await (await memory()).mergeSetting('access', { aiReadsText: true });
       const p = await prompts('what do I owe Ines');
       assert.ok(p.chatRefs.includes(`item:${ITEM}`), p.chatRefs.join(', '));
       const said = new Date(`${day}T12:00:00`).getDate();
@@ -299,6 +300,7 @@ describe('every prompt and MCP answer', () => {
       await world();
       const mem = await memory();
       await answer(mem.db, ITEM, 'done');
+      await (await memory()).mergeSetting('access', { aiReadsText: true });
       const p = await prompts('what do I owe Ines');
       assert.ok(!p.chatRefs.includes(`item:${ITEM}`), p.chatRefs.join(', '));
       assert.doesNotMatch(p.myList, /metronome|Ines|contact/);
@@ -312,7 +314,12 @@ describe('every prompt and MCP answer', () => {
     test("close_item from the connected AI writes the user's word, and Undo takes it back", async () => {
       await world();
       const mem = await memory();
-      await mem.setSetting('access', { sources: {}, folders: [], aiSeesList: true });
+      await mem.setSetting('access', {
+        aiReadsText: true,
+        sources: {},
+        folders: [],
+        aiSeesList: true
+      });
       const prepared = await prepareClose(ITEM, 'not-needed', undefined, NOW);
       await prepared.write?.();
       const [claim] = await mem.claims({ subjects: [`item:${ITEM}`], slots: ['item.status'] });
@@ -345,6 +352,7 @@ describe('every prompt and MCP answer', () => {
           }
         }
       ]);
+      await (await memory()).mergeSetting('access', { aiReadsText: true });
       const p = await prompts('what do I owe Ines');
       assert.match(p.chatText, /open: .*Ask which stands/);
       assert.match(p.myList, /open: .*Ask which stands/);

@@ -21,6 +21,7 @@ after(() => useEmbedder(null));
 const NOW = new Date();
 beforeEach(async () => {
   await emptyMemory();
+  await (await memory()).mergeSetting('access', { aiReadsText: true });
   const mem = await memory();
   for (const g of await mem.guardrails()) if (!g.builtin) await mem.deleteGuardrail(g.id);
 });

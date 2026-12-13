@@ -38,7 +38,12 @@ beforeEach(async () => {
   await mem.db.query('delete from keepers');
   await mem.db.query('delete from passages');
   await mem.db.query(`delete from nodes where source = 'calendar'`);
-  await mem.setSetting('access', { sources: {}, folders: [], agent } satisfies AccessChoice);
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: {},
+    folders: [],
+    agent
+  } satisfies AccessChoice);
 });
 
 const local = (d: number, h = 0, m = 0) => new Date(2026, 11, d, h, m);

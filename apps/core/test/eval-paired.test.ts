@@ -129,7 +129,7 @@ const none = async () => [];
 
 beforeEach(async () => {
   useCliRunner(null);
-  await mem.setSetting('access', { sources: {}, folders: [] });
+  await mem.setSetting('access', { aiReadsText: true, sources: {}, folders: [] });
 });
 
 test('rejudge refuses a differing setup, and both need safe mode first', async () => {
