@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { Popover } from 'bits-ui';
   import { PRIVACY_MODES, type PrivacyMode } from './read-my-mac.ts';
   import { platform } from '#lib/platform.svelte.ts';
@@ -8,6 +9,7 @@
     preview = $bindable(),
     oncontinue
   }: { preview?: PrivacyMode; oncontinue: (choice: PrivacyMode) => void } = $props();
+  const returning = untrack(() => !!preview);
   const selected = $derived(PRIVACY_MODES.find((item) => item.id === preview));
   const features = [
     {
@@ -72,7 +74,7 @@
   </Popover.Root>
 {/snippet}
 
-<section class="compare rise-in" aria-labelledby="privacy-title">
+<section class="compare" class:rise-in={!returning} class:returning aria-labelledby="privacy-title">
   <header>
     <h1 id="privacy-title">How should Uuli work for you?</h1>
     <p class="text-content-secondary text-body">
@@ -218,6 +220,22 @@
     margin-inline: auto;
     display: grid;
     gap: clamp(0.8rem, 2.5vh, 1.4rem);
+  }
+  .returning > * {
+    animation: compare-in var(--motion-base) var(--ease-out-soft) var(--motion-fast) both;
+  }
+  .returning header {
+    animation-delay: calc(var(--motion-fast) + var(--motion-step));
+  }
+  @keyframes compare-in {
+    from {
+      opacity: 0;
+      translate: 0 0.4rem;
+    }
+    to {
+      opacity: 1;
+      translate: 0 0;
+    }
   }
   header,
   footer {

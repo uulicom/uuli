@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { tick, type Snippet } from 'svelte';
+  import { onMount, tick, type Snippet } from 'svelte';
   import { api, type WelcomeAgent } from '#lib/api.ts';
+  import { MARK_HEIGHT, MARK_WIDTH } from '#lib/brand/mark.ts';
   import UuliDraw from '#lib/brand/UuliDraw.svelte';
   import { platform } from '#lib/platform.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
@@ -44,7 +45,10 @@
   const pageSize = 6;
   let page = $state(0);
   let search = $state('');
+  let welcome: HTMLElement;
+  let slot: HTMLDivElement;
   let mark: HTMLDivElement;
+  let requested = false;
   let enteredSetup = $state(false);
   const query = $derived(search.trim().toLowerCase());
   const matches = $derived(
@@ -104,34 +108,31 @@
   }
 
   $effect(() => {
-    if (picking) void discover();
-    else if (!comparing) enteredSetup = true;
+    if (picking) {
+      // Keep the same cards and in-flight request when someone goes back to compare modes.
+      if (!requested) {
+        requested = true;
+        void discover();
+      }
+    } else if (!comparing) enteredSetup = true;
   });
 
-  // The profile cards can arrive mid-flight. Aim for the new centre from the current position.
-  const place = $derived(
-    comparing ? 'opening' : !picking ? 'docked' : loading ? 'loading' : 'orbit'
-  );
-  $effect.pre(() => {
-    const destination = place;
-    if (!mark || !ms(560)) return;
-    const before = mark.getBoundingClientRect();
-    void tick().then(() => {
-      if (!mark?.isConnected || destination !== place) return;
-      for (const flight of mark.getAnimations()) flight.cancel();
-      const after = mark.getBoundingClientRect();
-      if (!after.width || !before.width) return;
-      const dx = before.x + before.width / 2 - after.x - after.width / 2;
-      const dy = before.y + before.height / 2 - after.y - after.height / 2;
-      if (Math.abs(dx) + Math.abs(dy) + Math.abs(before.width - after.width) < 1) return;
-      mark.animate(
-        [
-          { transform: `translate(${dx}px, ${dy}px) scale(${before.width / after.width})` },
-          { transform: 'none' }
-        ],
-        { duration: destination === 'orbit' ? 380 : 560, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
-      );
-    });
+  // The layout owns the empty slot. The elephant stays in one coordinate system outside it,
+  // so WebKit can reverse its transition from the exact position currently on screen.
+  onMount(() => {
+    const container = mark.parentElement!;
+    const place = () => {
+      const target = slot.getBoundingClientRect();
+      if (!target.width) return;
+      const top = target.top - container.getBoundingClientRect().top + container.scrollTop;
+      mark.style.transform = `translateY(${top}px) scale(${target.width / mark.offsetWidth})`;
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(slot);
+    observer.observe(welcome);
+    observer.observe(container);
+    return () => observer.disconnect();
   });
 
   async function connect(agent: WelcomeAgent, dir: string) {
@@ -168,13 +169,14 @@
 
 {#if picking}{@render back?.()}{/if}
 <section
+  bind:this={welcome}
   class="welcome"
   class:comparing
   class:docked={!picking}
   aria-labelledby={picking ? 'connect-title' : undefined}
 >
   {#if picking}
-    <header class="rise-in text-center" bind:clientWidth={width}>
+    <header class="text-center" bind:clientWidth={width}>
       <h1 id="connect-title">Connect your AI</h1>
       <p class="text-reading text-content-secondary mx-auto mt-3 max-w-[31rem]">
         {#if import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV}
@@ -287,15 +289,12 @@
     {/if}
 
     <div
-      class="mark"
-      bind:this={mark}
+      class="slot"
+      bind:this={slot}
+      style:aspect-ratio={MARK_WIDTH / MARK_HEIGHT}
       style:inline-size={picking ? orbit.mark + 'px' : undefined}
-      class:charging={!!busy && !zap}
-      class:firing={!!zap}
-    >
-      <UuliDraw playing={!enteredSetup || working} loop={working} class="main-mark" />
-      {#if busy}<UuliDraw playing={false} label="" class="charge-light" />{/if}
-    </div>
+      aria-hidden="true"
+    ></div>
 
     {#if picking}
       <div class="deck" bind:this={deck}>
@@ -393,11 +392,31 @@
   {/if}
 </section>
 
+<div class="mark" bind:this={mark} class:charging={!!busy && !zap} class:firing={!!zap}>
+  <UuliDraw playing={!enteredSetup || working} loop={working} class="main-mark" />
+  {#if busy}<UuliDraw playing={false} label="" class="charge-light" />{/if}
+</div>
+
 <style>
   .welcome {
     inline-size: min(100%, 58rem);
     margin-inline: auto;
     padding-block: 1.5rem;
+  }
+  /* The cards open around the elephant. The title appears once the mark has passed it. */
+  .welcome:not(.docked) .sky {
+    animation: welcome-in var(--motion-slow) ease-out both;
+  }
+  .welcome :is(header, nav, footer, .traces) {
+    animation: welcome-in var(--motion-base) var(--ease-out-soft) var(--motion-fast) both;
+  }
+  @keyframes welcome-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
   }
   header h1 {
     font-size: clamp(var(--text-display), 4.5vw, 3.6rem);
@@ -457,6 +476,11 @@
     position: absolute;
     inset: 0;
     pointer-events: none;
+    transition: scale var(--motion-slow) var(--ease-out-soft);
+    scale: 1;
+    @starting-style {
+      scale: 0.94;
+    }
   }
   .deck .station {
     pointer-events: auto;
@@ -535,16 +559,25 @@
   .current.igniting circle {
     animation: light-dot 170ms ease-out var(--arrival) both;
   }
-  .mark,
+  .slot,
   .station {
     position: absolute;
     translate: -50% -50%;
   }
-  .mark {
-    z-index: 1;
+  .slot {
     inset-inline-start: 50%;
     inset-block-start: 50%;
+  }
+  .mark {
+    position: absolute;
+    z-index: 2;
+    inset-inline-start: 50%;
+    inset-block-start: 0;
+    translate: -50% 0;
+    inline-size: 180px;
     pointer-events: none;
+    transform-origin: center top;
+    transition: transform var(--motion-slow) cubic-bezier(0.32, 0, 0.16, 1);
   }
   .welcome.docked {
     position: relative;
@@ -557,7 +590,7 @@
     margin: 0;
     background: none;
   }
-  .docked .mark {
+  .docked .slot {
     position: relative;
     inset: auto;
     translate: none;
@@ -567,7 +600,7 @@
   .welcome.comparing {
     margin-block-end: 0.6rem;
   }
-  .comparing .mark {
+  .comparing .slot {
     inline-size: 180px;
   }
   .mark :global(svg) {

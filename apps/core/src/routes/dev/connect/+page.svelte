@@ -35,7 +35,9 @@
   let finished = $state('');
 </script>
 
-<main class="flex h-full flex-col items-center justify-center-safe overflow-y-auto px-6 py-12">
+<main
+  class="relative flex h-full flex-col items-center justify-center-safe overflow-y-auto px-6 py-12"
+>
   {#key page.url.search}
     <ConnectWelcome
       picking={!finished}
