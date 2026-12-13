@@ -98,6 +98,7 @@ export function quickChoice({
   const agent = privateMode ? undefined : pickedAgent(key, saved?.agent);
   return {
     sources: { ...sources, messages: deep.messages, calendar: deep.calendar, mail: deep.mail },
+    photos: saved?.photos === true,
     folders: saved?.folders ?? data.folders.map((f) => f.path),
     agent,
     ...(privateMode ? { privateMode: true } : {}),

@@ -1,4 +1,15 @@
 <script lang="ts">
+  import PhotosChoice from '#lib/people/PhotosChoice.svelte';
+  let savingPhotos = $state(false);
+  async function allowPhotos(photos: boolean) {
+    savingPhotos = true;
+    try {
+      await runSave(() => post({ photos }), toast);
+      await read();
+    } finally {
+      savingPhotos = false;
+    }
+  }
   import { onMount } from 'svelte';
   import '#lib/reveal/reveal.css';
   import PeopleView from '#lib/people/PeopleView.svelte';
@@ -53,7 +64,7 @@
     }
     // Fetched off the Mac too: the "Same person?" pairs come from messages, not Photos.
     const got = await fetchPeople();
-    data = got ?? { access: 'ok', people: [], shareNames: false };
+    data = got ?? { access: 'off', people: [], shareNames: false };
     same = got?.same ?? [];
     unsure = got?.unsure ?? [];
     load += 1;
@@ -181,6 +192,13 @@
       </ul>
     </section>
   {/if}
+  {#if !off && data && !pretend}<div class="mx-auto w-full max-w-[40rem] px-4">
+      <PhotosChoice
+        enabled={data.access !== 'off'}
+        disabled={savingPhotos}
+        onchange={allowPhotos}
+      />
+    </div>{/if}
   <div class="min-h-0 flex-1">
     {#if off}
       <Page

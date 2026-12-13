@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PhotosChoice from '#lib/people/PhotosChoice.svelte';
   import NoteDay from './NoteDay.svelte';
   import { mayNote } from './day-choice.ts';
   import type { AccessChoice, Guardrail } from '@uuli/contract';
@@ -211,6 +212,10 @@
           Messages, calendar and mail
         </h2>
         {#each PERSONAL as key (key)}{@render row(key)}{/each}
+        {#if platform.can('people')}<PhotosChoice
+            enabled={choice.photos === true}
+            onchange={(photos) => (choice = { ...choice, photos })}
+          />{/if}
         {#if firstRun && mayNote(choice, true)}<NoteDay bind:noteDay />{/if}
       </section>
     </div>

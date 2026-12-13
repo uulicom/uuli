@@ -209,6 +209,7 @@ execFileSync('/usr/bin/sqlite3', [join(db, 'Photos.sqlite'), \`
   insert into ZDETECTEDFACE values (1, 1), (1, 2);\`]);
 const { readPeople, savePeopleSettings, sphereLines } = await import(people);
 const { memory } = await import(memoryUrl);
+await (await memory()).mergeSetting('access',{photos:true});
 await savePeopleSettings({ about: { 'p-dana': { relationship: 'friend' } }, shareNames: false });
 const [dana] = await readPeople();
 const { openGate } = await import(gateModule);
