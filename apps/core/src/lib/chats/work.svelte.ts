@@ -50,8 +50,8 @@ export interface WorkSet {
 }
 
 export interface WorkSession {
-  id:string;
-  commandsFine:boolean;
+  id: string;
+  commandsFine: boolean;
   folder: string;
   ends: string;
   checks: string[];

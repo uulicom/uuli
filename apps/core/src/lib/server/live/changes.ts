@@ -450,7 +450,10 @@ export function applySet(
     // A move takes any size too: it is a rename.
     const any = i.kind === 'move' ? 'move' : !!i.binary || i.kind === 'delete';
     const c = checkWrite(i.shown, access, roots, any);
-    const c2 = i.to ? checkWrite(i.toShown ?? i.to, access, roots, any) : null;
+    // Match the original move check. The destination does not yet exist, so its
+    // file type check needs the current source size (in particular for Keynote).
+    const size = i.to && c.ok ? lstatSync(c.path, { throwIfNoEntry: false })?.size : undefined;
+    const c2 = i.to ? checkWrite(i.toShown ?? i.to, access, roots, any, size) : null;
     if (!c.ok || (c2 && !c2.ok)) {
       i.state = 'skipped';
       i.note =

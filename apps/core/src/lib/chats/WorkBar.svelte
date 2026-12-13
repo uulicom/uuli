@@ -82,15 +82,24 @@
           session.ends
         )}. Moves and deletions wait for Apply.
         {#if session.commands}
-          {session.commandsFine ? 'Checks and commands can change files here.' : 'Checks and commands are off.'}
-          {#if session.commandsFine && session.fetchesFine} Package downloads can reach the internet.{/if}
+          {session.commandsFine
+            ? 'Checks and commands can change files here.'
+            : 'Checks and commands are off.'}
+          {#if session.commandsFine && session.fetchesFine}
+            Package downloads can reach the internet.{/if}
         {/if}
         {session.commitsFine ? 'You said commits are fine.' : 'Commits wait for your word.'}
       </span>
       <div class="action-footer flex flex-wrap gap-2">
         {#if session.commands}
-          <Button variant="secondary" size="sm" disabled={busy} title="Checks and shell commands can read and change files in this repo until the session ends. Downloads need separate approval." onclick={()=>void post({session:session.id,commandsFine:!session.commandsFine})}>
-          {session.commandsFine?'Stop allowing commands':'Allow checks and commands'}
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={busy}
+            title="Checks and shell commands can read and change files in this repo until the session ends. Downloads need separate approval."
+            onclick={() => void post({ session: session.id, commandsFine: !session.commandsFine })}
+          >
+            {session.commandsFine ? 'Stop allowing commands' : 'Allow checks and commands'}
           </Button>
         {/if}
         <!-- Package downloads (npm install, uv sync and the like) for this session only (2026-12-07). -->
@@ -161,7 +170,9 @@
       class="text-small mx-auto mb-2 w-full max-w-[44rem]"
     >
       <p class="min-w-0 flex-1">
-        Let Uuli work in <span class="font-medium">{o.shown}</span> for this chat? Your file review choices apply for up to 8 hours. Checks and commands need a separate click and can change files in this repo. Commits wait for your word.
+        Let Uuli work in <span class="font-medium">{o.shown}</span> for this chat? Your file review choices
+        apply for up to 8 hours. Checks and commands need a separate click and can change files in this
+        repo. Commits wait for your word.
       </p>
       <div class="action-footer flex flex-wrap gap-2">
         <Button

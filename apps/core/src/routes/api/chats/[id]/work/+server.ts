@@ -31,8 +31,8 @@ async function viewOf(chat: string) {
   const ready = session ? sessionFiles(chat, session.folder) : null;
   return {
     session: session && {
-      id:session.id,
-      commandsFine:session.commandsFine===true,
+      id: session.id,
+      commandsFine: session.commandsFine === true,
       folder: session.shown,
       ends: session.ends,
       checks: session.checks.map((c) => c.name),
@@ -87,10 +87,14 @@ async function change(
     clearOffers(chat);
     return { ok: true };
   }
-  if (typeof body.commandsFine==='boolean' && typeof body.session==='string'){
-    const access=await (await memory()).getSetting<AccessChoice>('access');
-    if(body.commandsFine && (access?.liveReads!==true || access.liveWrites!==true || boxMissing())) return {ok:false,message:'File access and a sandbox are required.'};
-    return {ok:setCommandsFine(chat,body.session,body.commandsFine)};
+  if (typeof body.commandsFine === 'boolean' && typeof body.session === 'string') {
+    const access = await (await memory()).getSetting<AccessChoice>('access');
+    if (
+      body.commandsFine &&
+      (access?.liveReads !== true || access.liveWrites !== true || boxMissing())
+    )
+      return { ok: false, message: 'File access and a sandbox are required.' };
+    return { ok: setCommandsFine(chat, body.session, body.commandsFine) };
   }
   if (typeof body.commitsFine === 'boolean')
     return { ok: !!setCommitsFine(chat, body.commitsFine) };

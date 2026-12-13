@@ -115,14 +115,21 @@ export function stopSession(chat: string, now = Date.now()): boolean {
   return stopped;
 }
 
-export function setCommandsFine(chat:string, id:string, fine:boolean, now=Date.now()):boolean{
- let changed=false;
- save(all().map(s=>{
-   if(s.chat!==chat || s.id!==id || !live(s,now)) return s;
-   changed=true;
-   return {...s,commandsFine:fine,...(!fine?{fetchesFine:null}:{})};
- }));
- return changed;
+export function setCommandsFine(
+  chat: string,
+  id: string,
+  fine: boolean,
+  now = Date.now()
+): boolean {
+  let changed = false;
+  save(
+    all().map((s) => {
+      if (s.chat !== chat || s.id !== id || !live(s, now)) return s;
+      changed = true;
+      return { ...s, commandsFine: fine, ...(!fine ? { fetchesFine: null } : {}) };
+    })
+  );
+  return changed;
 }
 
 /** Keeps or takes back the standing yes for commits in the chat's session. */

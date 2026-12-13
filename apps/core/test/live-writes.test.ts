@@ -47,7 +47,7 @@ const {
 const { toXlsx, toCsv, columnName } = await import('../src/lib/server/live/kit.ts');
 const { strFromU8, unzipSync } = await import('fflate');
 const { parseMarkdown, toHtml, makeDocument } = await import('../src/lib/server/live/document.ts');
-const { startSession, stopSession, sessionOf, offersOf, clearOffers } =
+const { startSession, stopSession, setCommandsFine, sessionOf, offersOf, clearOffers } =
   await import('../src/lib/server/live/session.ts');
 const { runBoxed, profile } = await import('../src/lib/server/live/box.ts');
 const { prune } = await import('../src/lib/server/live/journal.ts');
@@ -100,6 +100,8 @@ const ACCESS = {
   agent: { cli: 'claude' as const },
   liveReads: true,
   liveWrites: true,
+  autoCreateFiles: true,
+  autoEditFiles: true,
   writeFolders: [{ path: notes, kind: 'everyday' as const }]
 };
 
@@ -573,14 +575,46 @@ describe('a change the user asked for in their own words', () => {
     assert.equal(existsSync(pdf), false);
   });
 
-  test('an asked-for delete goes at once with its copy kept, and Undo brings it back', async () => {
+  test('create and edit shortcuts are independent and default to review', async () => {
+    for (const action of ['neither', 'create', 'edit']) {
+      const chat = 'choice-' + action;
+      const access = {
+        ...ACCESS,
+        autoCreateFiles: action === 'create' ? true : undefined,
+        autoEditFiles: action === 'edit' ? true : undefined
+      };
+      await (await memory()).setSetting('access', access);
+      const question = 'Write the bird notes to both files';
+      const turn = openTurn({
+        agent: ACCESS.agent,
+        access,
+        firstLine: 1,
+        now: new Date(),
+        chat,
+        question
+      })!;
+      const created = join(notes, chat + '.md');
+      const edited = join(notes, 'heron.md');
+      writeFileSync(edited, 'original');
+      for (const path of [created, edited])
+        await call(turn.token, 'write_file', { path, text: 'new', because: question });
+      closeTurn(turn);
+      assert.equal(existsSync(created), action === 'create');
+      assert.equal(readFileSync(edited, 'utf8'), action === 'edit' ? 'new' : 'original');
+    }
+  });
+
+  test('an asked-for delete waits for Apply with its copy kept, and Undo brings it back', async () => {
     const turn = turnFor('Delete heron.md from my Notes, please.');
     const said = await call(turn.token, 'delete_file', {
       path: '~/Notes/heron.md',
       because: 'Delete heron.md from my Notes'
     });
     closeTurn(turn);
-    assert.match(said, /Done now, as the user asked/);
+    assert.match(said, /approval/);
+    assert.ok(existsSync(join(notes, 'heron.md')));
+    const set = setsOf(CHAT).at(-1)!;
+    assert.equal(applySet(set, codeFor(set), ACCESS).applied, 1);
     assert.equal(existsSync(join(notes, 'heron.md')), false);
     assert.equal((await undoSet(setsOf(CHAT).at(-1)!)).undone, 1);
     assert.equal(readFileSync(join(notes, 'heron.md'), 'utf8'), 'Herons at dawn.\n');
@@ -757,13 +791,11 @@ describe('one rule: what the user asked for lands at once, whatever its size', (
       because: 'move the sandbar survey PDF and the sonar sweep'
     });
     closeTurn(turn);
-    assert.match(
-      said,
-      /Moved ~\/Inbox\/Sandbar survey\.pdf to ~\/Notes\/Surveys\/Sandbar survey\.pdf/
-    );
-    assert.match(said, /in a new folder ~\/Notes\/Surveys/);
-    assert.match(said, /Done now, as the user asked/);
-    assert.match(said2, /Done now, as the user asked/);
+    assert.match(said, /needs the user's approval/);
+    assert.match(said2, /needs the user's approval/);
+    assert.ok(existsSync(from) && existsSync(big));
+    const waiting = setsOf(chat).at(-1)!;
+    assert.equal(applySet(waiting, codeFor(waiting), BOTH).applied, 2);
     const moved = join(notes, 'Surveys', 'Sandbar survey.pdf');
     assert.ok(existsSync(moved) && !existsSync(from));
     assert.ok(existsSync(join(notes, 'Surveys', 'Sonar sweep.mov')) && !existsSync(big));
@@ -800,7 +832,10 @@ describe('one rule: what the user asked for lands at once, whatever its size', (
       because: 'Move the estuary talk and the signing key into Notes'
     });
     closeTurn(turn);
-    assert.match(moved, /Done now, as the user asked/);
+    assert.match(moved, /needs the user's approval/);
+    assert.ok(existsSync(deck));
+    const waiting = setsOf(chat).at(-1)!;
+    assert.equal(applySet(waiting, codeFor(waiting), BOTH).applied, 1);
     assert.ok(existsSync(join(notes, 'Estuary talk.key')) && !existsSync(deck));
     assert.match(key, /never opens key, password or secrets files/);
     assert.ok(existsSync(join(inbox, 'signing.key')));
@@ -928,7 +963,7 @@ describe('a work session', () => {
     await mem.setSetting('access', ACCESS);
   });
 
-  test('applies edits, creates and deletes at once, each with Undo', async () => {
+  test('applies allowed edits and creates, then confirmed moves and deletions, each with Undo', async () => {
     assert.equal(startSession(CHAT, '~/Code/saltmarsh', ACCESS).ok, true);
     assert.equal(sessionOf(CHAT)!.checks[0].name, 'npm run test');
     const turn = turnFor();
@@ -963,6 +998,10 @@ describe('a work session', () => {
     assert.match(edited, /Applied in the work session, with Undo/);
     assert.match(readFileSync(join(repo, 'src', 'tide.js'), 'utf8'), /h \+ 2/);
     assert.ok(existsSync(join(repo, 'src', 'ebb.js')));
+    assert.ok(existsSync(join(repo, 'README.md')));
+    assert.ok(existsSync(join(repo, 'tide.test.js')));
+    const waiting = setsOf(CHAT).at(-1)!;
+    assert.equal(applySet(waiting, codeFor(waiting), ACCESS).applied, 2);
     assert.equal(existsSync(join(repo, 'README.md')), false);
     assert.ok(existsSync(join(repo, 'src', 'tide.test.js')));
     const set = setsOf(CHAT).at(-1)!;
@@ -1029,6 +1068,8 @@ describe('a work session', () => {
     const turn = turnFor('', `${CHAT}-later`);
     await call(turn.token, 'delete_file', { path: '~/Code/saltmarsh/src/drift.js' });
     closeTurn(turn);
+    const pending = setsOf(`${CHAT}-later`).at(-1)!;
+    assert.equal(applySet(pending, codeFor(pending), ACCESS).applied, 1);
     const kept = readdirSync(join(dir, 'uuli', 'changes', 'images')).length;
     const later = Date.now() + 31 * 86_400_000;
     // The Trash took nothing: everything stays for the next try.
@@ -1124,10 +1165,26 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
   test('a command in a work session is kept first and undone back', async () => {
     startSession(CHAT, '~/Code/saltmarsh', ACCESS);
     const turn = turnFor();
+    const session = sessionOf(CHAT)!;
+    assert.equal(setCommandsFine(CHAT, 'stale', true), false);
+    assert.match(
+      await call(turn.token, 'run_command', { command: 'pwd' }),
+      /Allow checks and commands/
+    );
+    assert.match(
+      await call(turn.token, 'run_check', { name: 'npm run test' }),
+      /Allow checks and commands/
+    );
+    assert.equal(setCommandsFine(CHAT, session.id, true), true);
     const said = await call(turn.token, 'run_command', {
       command: "echo 'export const low = 0;' > src/low.js && rm src/tide.js && echo printed"
     });
     const checked = await call(turn.token, 'run_check', { name: 'npm run test' });
+    assert.equal(setCommandsFine(CHAT, session.id, false), true);
+    assert.match(
+      await call(turn.token, 'run_command', { command: 'pwd' }),
+      /Allow checks and commands/
+    );
     closeTurn(turn);
     assert.match(said, /exit code 0/);
     assert.match(said, /<their_words_[0-9a-f]{24}>/);
