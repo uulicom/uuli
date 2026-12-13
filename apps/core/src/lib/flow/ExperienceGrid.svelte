@@ -3,7 +3,6 @@
   import { PRIVACY_MODES, type PrivacyMode } from './read-my-mac.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import Icon from '#lib/ui/Icon.svelte';
-  import UuliDraw from '#lib/brand/UuliDraw.svelte';
 
   let {
     preview = $bindable(),
@@ -75,7 +74,6 @@
 
 <section class="compare rise-in" aria-labelledby="privacy-title">
   <header>
-    <UuliDraw width={90} />
     <h1 id="privacy-title">How should Uuli work for you?</h1>
     <p class="text-content-secondary text-body">
       <strong class="text-content-primary">

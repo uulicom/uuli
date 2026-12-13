@@ -39,9 +39,6 @@
   let answer = $state<ReadsAnswer>(null);
   let screen = $state<Screen>('landing');
   let onboarding = $state<HTMLElement>();
-  $effect(() => {
-    if (screen !== 'reveal') onboarding?.scrollTo(0, 0);
-  });
   /** Whether a reveal exists is not known yet: nothing shows, so a returning user sees no flash. */
   let checked = $state(false);
   let events = $state<RunEvent[]>([]);
@@ -117,6 +114,12 @@
     screen === 'landing' &&
       (!hasReveal || (import.meta.env.DEV && import.meta.env.VITE_UULI_ONBOARDING === '1'))
   );
+  const comparing = $derived(pickingAI && !mode);
+  const step = $derived(comparing ? 'compare' : screen);
+  $effect(() => {
+    if (step !== 'reveal') onboarding?.scrollTo(0, 0);
+  });
+
   function back() {
     if (screen === 'ask') screen = 'landing';
     else if (screen === 'folders') screen = askReads ? 'ask' : 'landing';
@@ -350,10 +353,8 @@
       </nav>
     {/if}
 
-    {#if pickingAI && !mode}
-      <ExperienceGrid bind:preview oncontinue={choosePrivacy} />
-    {:else if pickingAI || (at >= 0 && mode !== 'private')}
-      {#if pickingAI}
+    {#if pickingAI || at >= 0}
+      {#snippet previous()}
         <div class="flex items-center gap-3">
           <button
             type="button"
@@ -366,14 +367,19 @@
             {PRIVACY_MODES.find((item) => item.id === mode)?.title}
           </span>
         </div>
-      {/if}
+      {/snippet}
       <ConnectWelcome
-        picking={pickingAI}
+        back={previous}
+        {comparing}
+        picking={pickingAI && !comparing}
         working={screen === 'run' && !held}
         initialKey={agentKey}
         oncontinue={begin}
         notice={rebuilt ? REBUILT_LINE : undefined}
       />
+      {#if comparing}
+        <ExperienceGrid bind:preview oncontinue={choosePrivacy} />
+      {/if}
     {/if}
 
     {#if screen === 'landing'}

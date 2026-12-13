@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import { api, type WelcomeAgent } from '#lib/api.ts';
   import UuliDraw from '#lib/brand/UuliDraw.svelte';
   import { platform } from '#lib/platform.svelte.ts';
@@ -10,6 +10,8 @@
   import { loginKey, NO_AI, offeredAgents } from './agent-pick.ts';
 
   let {
+    back,
+    comparing = false,
     picking = true,
     working = false,
     initialKey,
@@ -18,6 +20,8 @@
     notice,
     oncontinue
   }: {
+    back?: Snippet;
+    comparing?: boolean;
     picking?: boolean;
     working?: boolean;
     initialKey?: string;
@@ -101,27 +105,31 @@
 
   $effect(() => {
     if (picking) void discover();
-    else enteredSetup = true;
+    else if (!comparing) enteredSetup = true;
   });
 
-  // Measure the same mark on either side of the layout change, including an interrupted glide.
+  // The profile cards can arrive mid-flight. Aim for the new centre from the current position.
+  const place = $derived(
+    comparing ? 'opening' : !picking ? 'docked' : loading ? 'loading' : 'orbit'
+  );
   $effect.pre(() => {
-    const expanded = picking;
+    const destination = place;
     if (!mark || !ms(560)) return;
     const before = mark.getBoundingClientRect();
     void tick().then(() => {
-      if (!mark?.isConnected || expanded !== picking) return;
+      if (!mark?.isConnected || destination !== place) return;
       for (const flight of mark.getAnimations()) flight.cancel();
       const after = mark.getBoundingClientRect();
       if (!after.width || !before.width) return;
       const dx = before.x + before.width / 2 - after.x - after.width / 2;
       const dy = before.y + before.height / 2 - after.y - after.height / 2;
+      if (Math.abs(dx) + Math.abs(dy) + Math.abs(before.width - after.width) < 1) return;
       mark.animate(
         [
           { transform: `translate(${dx}px, ${dy}px) scale(${before.width / after.width})` },
           { transform: 'none' }
         ],
-        { duration: 560, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+        { duration: destination === 'orbit' ? 380 : 560, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
       );
     });
   });
@@ -158,8 +166,10 @@
   }
 </script>
 
+{#if picking}{@render back?.()}{/if}
 <section
   class="welcome"
+  class:comparing
   class:docked={!picking}
   aria-labelledby={picking ? 'connect-title' : undefined}
 >
@@ -531,6 +541,7 @@
     translate: -50% -50%;
   }
   .mark {
+    z-index: 1;
     inset-inline-start: 50%;
     inset-block-start: 50%;
     pointer-events: none;
@@ -552,6 +563,12 @@
     translate: none;
     inline-size: clamp(4rem, 10vh, 6rem);
     margin-inline: auto;
+  }
+  .welcome.comparing {
+    margin-block-end: 0.6rem;
+  }
+  .comparing .mark {
+    inline-size: 180px;
   }
   .mark :global(svg) {
     inline-size: 100%;
