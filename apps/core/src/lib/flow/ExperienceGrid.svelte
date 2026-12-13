@@ -2,7 +2,6 @@
   import { untrack } from 'svelte';
   import { Popover } from 'bits-ui';
   import { PRIVACY_MODES, type PrivacyMode } from './read-my-mac.ts';
-  import { platform } from '#lib/platform.svelte.ts';
   import Icon from '#lib/ui/Icon.svelte';
 
   let {
@@ -79,7 +78,7 @@
     <h1 id="privacy-title">How should Uuli work for you?</h1>
     <p class="text-content-secondary text-body">
       <strong class="text-content-primary">
-        Uuli stores your memory on this {platform.words.computer} in every mode.
+        All modes store your memories on this computer.
       </strong>
     </p>
   </header>
