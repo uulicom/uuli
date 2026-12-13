@@ -63,6 +63,11 @@
     <p class="text-content-secondary text-body min-h-[3lh]" aria-live="polite">{line}</p>
   {/if}
   <div class="flex flex-col items-center gap-2 pt-1">
+    {#if answer?.yes}
+      <p class="text-small text-content-secondary">
+        Note my day will start after the scan. You can pause it in Settings. AI sharing is separate.
+      </p>
+    {/if}
     <p class="text-small text-content-secondary">
       Document contents, browser searches, Mail and AI prompts are optional. Customize what Uuli
       reads below.
