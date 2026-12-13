@@ -215,7 +215,9 @@
         {#if platform.can('people')}<PhotosChoice
             enabled={choice.photos === true}
             onchange={(photos) => (choice = { ...choice, photos })}
-          />{/if}
+          />{#if data?.saved?.photos && !choice.photos}<p class="text-small text-content-muted">
+              After the scan, you can delete saved face previews in Your people.
+            </p>{/if}{/if}
         {#if firstRun && mayNote(choice, true)}<NoteDay bind:noteDay />{/if}
       </section>
     </div>

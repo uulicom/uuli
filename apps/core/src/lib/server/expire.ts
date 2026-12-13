@@ -1,3 +1,4 @@
+import { clearFacePreviews } from './face-cache.ts';
 import { memory } from '@uuli/memory';
 import { validLimit, type Limits, type TextSource } from '#lib/retention.ts';
 import { clearTraces } from './chat/debug.ts';
@@ -111,7 +112,22 @@ export async function maintainMemory() {
   const mem = await memory();
   if ((await mem.getSetting(RESET)) === true) {
     await clearTraces();
+    let retry = false;
+    try {
+      clearFacePreviews();
+    } catch {
+      retry = true;
+    }
     await mem.resetGathered({ personal: true });
+    if (retry) await mem.setSetting('clear-face-previews', true);
+  } else if ((await mem.getSetting('clear-face-previews')) === true) {
+    try {
+      clearFacePreviews();
+      await mem.setSetting('clear-face-previews', false);
+    } catch {
+      // Never prevent startup or restore collection if a cache file is temporarily locked.
+      console.error('uuli: face preview cleanup pending');
+    }
   }
   await expireText();
 }

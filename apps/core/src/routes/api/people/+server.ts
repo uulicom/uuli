@@ -1,3 +1,4 @@
+import { clearFacePreviews, hasPreviews } from '#lib/server/face-cache.ts';
 import { json } from '@sveltejs/kit';
 import { memory, type Memory, type NodeRow } from '@uuli/memory';
 import { unavailable } from '@uuli/platform';
@@ -125,6 +126,11 @@ export async function GET() {
   const off = unavailable('people');
   if (off) return json({ access: 'no-library', people: [], shareNames, same, ...off });
   const access = await peopleAccess();
+  if (access === 'off')
+    return json(
+      { access, people: [], shareNames, same, cached: hasPreviews() },
+      { headers: { 'cache-control': 'no-store' } }
+    );
   if (access !== 'ok') return json({ access, people: [], shareNames, same });
   const [people, namer, roles] = await Promise.all([
     readPeople(),
@@ -208,6 +214,7 @@ async function undoSame(undo: unknown) {
 export async function POST({ request }) {
   const body = (await request.json()) as {
     photos?: unknown;
+    deletePreviews?: unknown;
     id?: string;
     relationship?: string | null;
     note?: string;
@@ -217,6 +224,16 @@ export async function POST({ request }) {
     undo?: unknown;
     keep?: unknown;
   };
+  if ('deletePreviews' in body) {
+    if (body.deletePreviews !== true || 'photos' in body)
+      return json({ ok: false }, { status: 400 });
+    const mem = await memory();
+    if ((await mem.getSetting<{ photos?: boolean }>('access'))?.photos === true)
+      return json({ ok: false }, { status: 409 });
+    clearFacePreviews();
+    await mem.setSetting('clear-face-previews', false);
+    return json({ ok: true });
+  }
   if ('photos' in body) {
     if (typeof body.photos !== 'boolean') return json({ ok: false }, { status: 400 });
     await (await memory()).mergeSetting('access', { photos: body.photos });

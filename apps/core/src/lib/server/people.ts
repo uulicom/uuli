@@ -4,13 +4,14 @@
 // person is to the user lives in one place, the person's relation slot: the People page writes it
 // here (`savePeopleSettings`), and every reader asks it (`roles`, through `truth/relation.ts`)
 // (docs/decisions/2026-12-09_who-someone-is-lives-in-one-place.md).
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { cachedPreview, keepPreview, previewGeneration } from './face-cache.ts';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { NO_HOME, readHome } from './homes.ts';
 import { join } from 'node:path';
 import { dayOf, type Day, type RelationKind } from '@uuli/contract';
 import { identityKey } from '@uuli/funnel';
-import { memory, uuliHome } from '@uuli/memory';
+import { memory } from '@uuli/memory';
 import { available, run as runFile } from '@uuli/platform';
 import type { Gate } from './gate/index.ts';
 import type { OutboundLine } from './gate/types.ts';
@@ -198,9 +199,9 @@ async function run(cmd: string, args: string[]): Promise<string | null> {
  */
 export async function faceImage(id: string): Promise<Buffer | null> {
   if (!(await photosAllowed()) || !/^[0-9A-F-]{36}$/i.test(id)) return null;
-  const dir = join(uuliHome(), 'faces');
-  const out = join(dir, `${id}-key.jpg`);
-  if (existsSync(out)) return readFileSync(out);
+  const started = previewGeneration();
+  const cached = cachedPreview(id);
+  if (cached) return cached;
   const rows = await sql(`
     select a.ZUUID, a.ZDIRECTORY, a.ZFILENAME, f.ZCENTERX, f.ZCENTERY, f.ZSIZE
     from ZPERSON p join ZDETECTEDFACE f on f.Z_PK = p.ZKEYFACE
@@ -209,7 +210,6 @@ export async function faceImage(id: string): Promise<Buffer | null> {
   const row = rows?.[0];
   if (!row) return null;
   const [uuid, directory, filename, cx, cy, size] = row;
-  mkdirSync(dir, { recursive: true });
   const scratch = mkdtempSync(join(tmpdir(), 'uuli-face-'));
   try {
     // The original, rendered upright (rotation applied) at up to 2048 px by Quick Look.
@@ -241,6 +241,7 @@ export async function faceImage(id: string): Promise<Buffer | null> {
     const top = Math.max(0, Math.min(h - side, y));
     // Crop, then resize, as two steps: given both at once, sips shrinks before it crops.
     const cropped = join(scratch, 'crop.png');
+    const out = join(scratch, 'face.jpg');
     const cut = await run('/usr/bin/sips', [
       '-c',
       String(side),
@@ -255,7 +256,9 @@ export async function faceImage(id: string): Promise<Buffer | null> {
     const ok =
       cut &&
       (await run('/usr/bin/sips', ['-Z', '256', '-s', 'format', 'jpeg', cropped, '--out', out]));
-    return ok && (await photosAllowed()) && existsSync(out) ? readFileSync(out) : null;
+    if (!ok || !existsSync(out) || !(await photosAllowed())) return null;
+    const bytes = readFileSync(out);
+    return keepPreview(id, bytes, started) ? bytes : null;
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
