@@ -332,7 +332,7 @@
   thead th.featured {
     background-image: linear-gradient(
       110deg,
-      color-mix(in srgb, var(--color-band-4) 24%, transparent),
+      color-mix(in srgb, var(--color-band-4) 19%, transparent),
       color-mix(in srgb, var(--color-band-3) 8%, transparent)
     );
   }
@@ -369,7 +369,7 @@
       inset -1px 0 var(--color-accent-line);
   }
   thead th.chosen {
-    background-color: color-mix(in srgb, var(--color-accent) 20%, var(--color-surface-card));
+    background-color: color-mix(in srgb, var(--color-accent) 16%, var(--color-surface-card));
   }
   :is(td, thead th:has(label)):not(.chosen):hover {
     background-color: color-mix(in srgb, var(--color-accent) 10%, var(--color-surface-card));

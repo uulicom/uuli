@@ -33,7 +33,7 @@
     background:
       radial-gradient(
         ellipse 50% 65% at 11% 25%,
-        color-mix(in srgb, var(--color-band-4) 19%, transparent),
+        color-mix(in srgb, var(--color-band-4) 16%, transparent),
         transparent
       ),
       radial-gradient(

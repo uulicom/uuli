@@ -34,7 +34,7 @@
   --color-content-inverted: #11141b;
   --color-content-disabled: #4a505c;
 
-  --color-action-primary: #eee9ff;
+  --color-action-primary: #e2dcef;
   --color-action-primary-label: #11141b;
   --color-action-primary-hover: #ffffff;
   --color-action-secondary-label: #f3f4f7;
@@ -48,9 +48,9 @@
    * Violet marks what needs the person (a count, a due date
    * today, the place they are) and the switch that is on. Never a whole surface.
    */
-  --color-accent: #b49aff;
-  --color-accent-label: #d0bfff;
-  --color-accent-surface: color-mix(in srgb, var(--color-accent) 14%, transparent);
+  --color-accent: #9877ed;
+  --color-accent-label: #b196ed;
+  --color-accent-surface: color-mix(in srgb, var(--color-accent) 12%, transparent);
   --color-accent-line: color-mix(in srgb, var(--color-accent) 46%, transparent);
   --color-focus-ring: #ffa4d7;
 
@@ -69,7 +69,7 @@
   --color-content-link: var(--color-accent-label);
 
   /* Code in an answer or a draft: the palette's own hues, so code reads as Uuli's. */
-  --color-code-keyword: var(--color-band-4);
+  --color-code-keyword: var(--color-accent);
   --color-code-string: var(--color-status-success-label);
   --color-code-number: var(--color-status-caution-label);
   --color-code-name: var(--color-status-busy);
@@ -102,7 +102,7 @@
   --color-band-1: #ffd633;
   --color-band-2: #ff92ca;
   --color-band-3: #ff4d9e;
-  --color-band-4: #aa89ff;
+  --color-band-4: #8052cd;
 
   /* Radii: 6 for chips and small controls, 8 controls, 12 rows and cards, 16 panels, 24 sheets. */
   --radius-4: 4px;
