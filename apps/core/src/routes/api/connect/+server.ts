@@ -18,7 +18,7 @@ import {
   TOKEN_SERVICE
 } from '#lib/server/mcp-grants.ts';
 import { agentEnv, ForeignProfileError, ownProfileDir } from '#lib/server/agent-env.ts';
-import { claudeServers, uuliKeyInFile } from '#lib/server/agent-tools.ts';
+import { claudeServers, claudeSessionReady, uuliKeyInFile } from '#lib/server/agent-tools.ts';
 
 type ConnectRunner = (
   cmd: string,
@@ -148,17 +148,22 @@ async function signInStatus(agent: Client, env: NodeJS.ProcessEnv) {
     env
   );
   if (cli === 'claude') {
-    const loggedIn = parse(status.out)?.loggedIn;
+    const { loggedIn, email } = parse(status.out) ?? {};
     if (loggedIn === false) return false;
-    return status.ok && loggedIn === true ? true : null;
+    if (!status.ok || loggedIn !== true) return null;
+    if (
+      os === 'darwin' &&
+      !(await claudeSessionReady(agent, typeof email === 'string' ? email : undefined))
+    )
+      return 'unavailable';
+    return true;
   }
   if (/^Not logged in\b/im.test(status.out)) return false;
   return status.ok && /^Logged in\b/im.test(status.out) ? true : null;
 }
 
-async function signedIn(agent: Client, env: NodeJS.ProcessEnv) {
-  return (await signInStatus(agent, env)) === true;
-}
+const unavailable =
+  'Claude is signed in, but Uuli couldn’t use that sign-in. Check the selected profile or choose another AI.';
 
 async function interactiveClient(cli: unknown, dir: unknown) {
   const home = readHome();
@@ -319,23 +324,32 @@ export async function GET({ url }) {
     );
   const agent = client(url.searchParams.get('cli'), url.searchParams.get('profile') || undefined);
   const env = agentEnv(agent, await pathList());
-  if (desktopDev()) {
-    const picked = await (await memory()).getSetting<boolean>(devPick(agent));
-    return json({ connected: !!picked && (await signedIn(agent, env)), keyInFile: false });
-  }
-  const ready = await signedIn(agent, env);
+  const dev = desktopDev();
+  if (dev && !(await (await memory()).getSetting<boolean>(devPick(agent))))
+    return json({ connected: false, keyInFile: false });
+  const status = await signInStatus(agent, env);
+  const ready = status === true;
+  if (dev)
+    return json({
+      connected: ready,
+      keyInFile: false,
+      ...(status === 'unavailable' ? { message: unavailable } : {})
+    });
   const grant = ready && (await grantFor(profileId(agent)));
   const connected = !!grant && (await healthy(agent, env, url));
   return json({
     connected,
     keyInFile: agent.cli === 'claude' && uuliKeyInFile(agent),
-    message: ready
-      ? grant && !connected
-        ? 'This profile needs a new connection. Choose Connect to repair it.'
-        : undefined
-      : os === 'darwin'
-        ? 'Choose Connect to check this profile and sign in.'
-        : signInMessage(agent)
+    message:
+      status === 'unavailable'
+        ? unavailable
+        : ready
+          ? grant && !connected
+            ? 'This profile needs a new connection. Choose Connect to repair it.'
+            : undefined
+          : os === 'darwin'
+            ? 'Choose Connect to check this profile and sign in.'
+            : signInMessage(agent)
   });
 }
 
@@ -388,6 +402,7 @@ export async function POST({ request, url }) {
       });
   }
   const status = await signInStatus(agent, env);
+  if (status === 'unavailable') return json({ ok: false, connected: false, message: unavailable });
   if (status === null)
     return json({
       ok: false,

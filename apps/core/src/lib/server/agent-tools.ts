@@ -4,7 +4,7 @@
 // it gets none (docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md).
 // Except in an isolated web lookup, built-in tools stay off: Claude's with `--tools ''`, Codex's with `CODEX_BUILTINS_OFF` (whose
 // unified_exec flag Codex may not honour, so a shell is not proven gone).
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AccessChoice, AgentChoice, DetectedAgent } from '@uuli/contract';
@@ -12,6 +12,40 @@ import { memory } from '@uuli/memory';
 import { parse } from 'smol-toml';
 import { runCli, NoAiInSandbox } from './ai/run.ts';
 import { NO_HOME, readHome } from './homes.ts';
+import { CLAUDEAI_CONNECTORS_OFF } from './agent-env.ts';
+
+// Check the selected sign-in where a request actually runs, with no prompt or model call.
+export async function claudeSessionReady(
+  agent: AgentChoice,
+  expectedEmail?: string
+): Promise<boolean> {
+  if (agent.cli !== 'claude') return false;
+  const cwd = mkdtempSync(join(tmpdir(), 'uuli-ai-'));
+  try {
+    const status = await runCli({
+      cli: 'claude',
+      agent,
+      args: ['auth', 'status', '--json'],
+      input: '',
+      env: { ...CLAUDEAI_CONNECTORS_OFF, CLAUDE_CODE_SAFE_MODE: '1' },
+      cwd,
+      ms: 15_000
+    });
+    if (status.code !== 0 || status.timedOut) return false;
+    const result = JSON.parse(status.stdout);
+    if (result?.loggedIn !== true) return false;
+    // Only compare identities in memory. Never return an account name to the caller.
+    return (
+      !expectedEmail ||
+      (typeof result.email === 'string' &&
+        result.email.toLowerCase() === expectedEmail.toLowerCase())
+    );
+  } catch {
+    return false;
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
 
 /**
  * Codex's built-in tools, turned off on every Uuli call. unified_exec may still read on; its flag

@@ -298,6 +298,7 @@ export async function writeReveal(
     now?: Date;
     diagnostics?: RevealDiagnostics;
     onCall?: (c: WriteCall) => void;
+    onFailure?: (reason: string) => void;
     onOpener?: () => void;
     onChapter?: (n: number) => void;
   } = {}
@@ -355,6 +356,7 @@ export async function writeReveal(
     });
     call.doneAt = since();
     call.ok = r.ok;
+    if (!r.ok && id === 'portrait') hooks.onFailure?.(r.why);
     call.tokens = r.ok ? (r.tokens ?? null) : null;
     hooks.onCall?.(call);
     return r.ok ? r.value : null;

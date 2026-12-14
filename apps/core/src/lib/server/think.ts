@@ -671,6 +671,7 @@ export async function agentReveal(
   summary: string,
   opts: {
     onProgress?: (p: WritingProgress) => void;
+    onFailure?: (reason: string) => void;
     /**
      * The reveal as soon as its script is written, before the topics and categories that follow
      * it in the schema: the person starts the reveal while the AI finishes.
@@ -727,12 +728,14 @@ export async function agentReveal(
       }
     }
   });
-  return r.ok
-    ? {
-        reveal: renderRevealNames(r.value, names, 'summary', opts.diagnostics),
-        tokens: r.tokens ?? undefined
-      }
-    : null;
+  if (!r.ok) {
+    opts.onFailure?.(r.why);
+    return null;
+  }
+  return {
+    reveal: renderRevealNames(r.value, names, 'summary', opts.diagnostics),
+    tokens: r.tokens ?? undefined
+  };
 }
 
 /**

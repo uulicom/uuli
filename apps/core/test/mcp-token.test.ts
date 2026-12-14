@@ -15,6 +15,9 @@ const { readSecret, saveSecret, deleteSecret } = await import('../src/lib/server
 const { memorySecrets, secretStore, useSecretStore } = await import('@uuli/platform');
 const { provision, authenticate, profileId, changeGrant, grantFor } =
   await import('../src/lib/server/mcp-grants.ts');
+const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
+const { fakeCli } = await import('./fake-cli.ts');
+const readyClaude = () => useCliRunner(fakeCli(() => ({ stdout: '{"loggedIn":true}' })).runner);
 const { GET, POST, _useConnectRunner, _claudeAddArgs } =
   await import('../src/routes/api/connect/+server.ts');
 const TOKEN = { service: 'ai.uuli.mcp', account: 'uuli' };
@@ -87,6 +90,7 @@ test('Connect gives Claude a helper that reads the Keychain, never the token', a
   const previous = { type: 'http', url: 'http://127.0.0.1:4600/mcp' };
   writeFileSync(file, JSON.stringify({ mcpServers: { uuli: previous } }));
   const runs: { cmd: string; args: string[]; input?: string }[] = [];
+  readyClaude();
   _useConnectRunner(async (cmd, args, _env, input) => {
     runs.push({ cmd, args, input });
     if (args[0] === 'auth') return { ok: true, out: '{"loggedIn":true}' };
@@ -149,6 +153,7 @@ test('Connect gives Claude a helper that reads the Keychain, never the token', a
     );
     assert.equal(await keyInFile({ uuli: { ...old, headersHelper: 'printf {}' } }), false);
   } finally {
+    useCliRunner(null);
     _useConnectRunner(null);
     useSecretStore(boundary);
   }
@@ -300,6 +305,7 @@ test('Dev checks all three sign-ins without touching the installed MCP registrat
   const calls: string[] = [];
   const normalToken = await mcpToken();
   process.env.VITE_UULI_DESKTOP_DEV = 'daily';
+  readyClaude();
   _useConnectRunner(async (cmd, args) => {
     calls.push([cmd, ...args].join(' '));
     if (args[0] === 'auth') return { ok: true, out: '{"loggedIn":true}' };
@@ -337,6 +343,7 @@ test('Dev checks all three sign-ins without touching the installed MCP registrat
     );
     assert.equal(denied.status, 403);
   } finally {
+    useCliRunner(null);
     _useConnectRunner(null);
     if (before === undefined) delete process.env.VITE_UULI_DESKTOP_DEV;
     else process.env.VITE_UULI_DESKTOP_DEV = before;

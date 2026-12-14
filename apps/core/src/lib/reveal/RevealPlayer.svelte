@@ -529,6 +529,7 @@
       <RevealGate
         name={reveal.name}
         fellBack={reveal.fellBack}
+        claudeFailure={reveal.claudeFailure}
         {about}
         hasVoice={!!voice}
         onchoose={choose}

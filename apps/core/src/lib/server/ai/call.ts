@@ -114,6 +114,7 @@ interface Asked extends CallOptions {
   pictures: { path: string; bytes: number }[];
 }
 
+type AiFailure = 'failed' | 'timeout' | 'unreadable' | 'sign-in' | 'limit';
 export type AiResult<T> =
   | {
       ok: true;
@@ -123,13 +124,13 @@ export type AiResult<T> =
       /** The tools its ledger row records, when the app's events were read. */
       toolsUsed?: ToolUse[] | null;
     }
-  | { ok: false; why: 'no-ledger' | 'failed' | 'timeout' | 'unreadable'; ledgerId: string | null };
+  | { ok: false; why: 'no-ledger' | AiFailure; ledgerId: string | null };
 
 /**
  * How a call ended. `toolsUsed` is set only when the app's events were read; absent, the ledger
  * row keeps what its start wrote (none with tools off, could not tell with them on).
  */
-type Answer<T> = { ok: true; value: T } | { ok: false; why: 'failed' | 'timeout' | 'unreadable' };
+type Answer<T> = { ok: true; value: T } | { ok: false; why: AiFailure };
 type Sent<T> = Answer<T> & TokenCounts & { toolsUsed?: ToolUse[] | null };
 
 /** The exits that put a stand-in's words back themselves, by who the answer is for (`ask.ts`). */
@@ -642,7 +643,12 @@ async function send<T>(
         stream && schema === null
           ? turnText(turnSteps(events)) || (req.agent.cli === 'grok' ? result?.result : '')
           : (result as { result?: unknown } | null)?.result;
-      const sent = exited(out, req) ?? claudeAnswer<T>(result, text, schema !== null);
+      const answer = exited(out, req) ?? claudeAnswer<T>(result, text, schema !== null);
+      const issue =
+        req.agent.cli === 'claude' && !answer.ok && !out.timedOut
+          ? claudeFailure(out, events, result)
+          : undefined;
+      const sent: Answer<T> = issue ? { ok: false as const, why: issue } : answer;
       return {
         ...sent,
         ...tokenCounts(result?.usage, req.agent.cli),
@@ -736,6 +742,32 @@ export function claudeTurn(prompt: string, pictures: { path: string }[]): string
     { type: 'text', text: prompt }
   ];
   return `${JSON.stringify({ type: 'user', message: { role: 'user', content } })}\n`;
+}
+
+// Only inspect provider errors on a failed call. Never quote them to the user or persist them.
+function claudeFailure(
+  out: CliOut,
+  events: Record<string, unknown>[],
+  result: Record<string, unknown> | null | undefined
+) {
+  const errors = [out.stderr];
+  if (!events.length && !result && out.code !== 0) errors.push(out.stdout);
+  for (const event of events.length ? events : result ? [result] : []) {
+    if (event.type !== 'error' && event.is_error !== true && !event.error) continue;
+    const detail = event.error as { type?: unknown; message?: unknown } | undefined;
+    for (const field of [event.error, detail?.type, detail?.message, event.message, event.result])
+      if (typeof field === 'string') errors.push(field);
+  }
+  const message = errors.join(' ');
+  if (
+    /authentication[_ ](?:failed|error)|not (?:logged|signed) in|please (?:run )?\/login|login required|invalid (?:api key|oauth token)|oauth token (?:has )?expired|api error:\s*401\b/i.test(
+      message
+    )
+  )
+    return 'sign-in';
+  if (/rate[_ -]limit|usage[_ -]limit|quota[_ -]exceeded|api error:\s*429\b/i.test(message))
+    return 'limit';
+  return undefined;
 }
 
 function providerFailure(

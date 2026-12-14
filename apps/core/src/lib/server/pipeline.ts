@@ -304,6 +304,11 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
 
     // Start writing as soon as the scan has its topics, while the door and projections run.
     let fast: Promise<Written | null> = Promise.resolve(null);
+    let claudeFailure: Reveal['claudeFailure'];
+    const onFailure = (reason: string) => {
+      if (revealAgent?.cli === 'claude' && (reason === 'sign-in' || reason === 'limit'))
+        claudeFailure = reason;
+    };
     const writeFast = async (agent: NonNullable<AccessChoice['agent']>, topics: Topic[]) => {
       const packs = await timed(
         'fast.packs',
@@ -314,6 +319,7 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
         })
       );
       const w = await writeReveal(agent, packs, {
+        onFailure,
         diagnostics,
         now,
         onOpener: () => mark('fast.opener'),
@@ -613,15 +619,18 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
       script: body.script,
       stats: { sources: read.sources, items: read.items, ms: Date.now() - t0, tokens },
       generatedBy: by,
-      ...(revealAgent && by === 'local' ? { fellBack: true as const } : {}),
+      ...(revealAgent && by === 'local'
+        ? { fellBack: true as const, ...(claudeFailure ? { claudeFailure } : {}) }
+        : {}),
       createdAt: new Date().toISOString()
     });
     // Shown as soon as its script is written: the person starts the reveal while
     // the AI names topics and sorts categories, and the run saves everything once it has them.
     let shownEarly: AgentReveal | null = null;
-    const agent = revealAgent;
     // The fast reveal, when it was written, is the reveal; the old way only when it was not.
     const written = await fast;
+    // A larger summary cannot repair an unusable sign-in or a usage limit.
+    const agent = claudeFailure ? null : revealAgent;
     const asked = written
       ? { reveal: written.reveal as AgentReveal, tokens: undefined }
       : agent
@@ -629,6 +638,7 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
             'think.agent-reveal',
             () =>
               agentReveal(agent, summary, {
+                onFailure,
                 diagnostics,
                 withheld: findings.withheld,
                 now,

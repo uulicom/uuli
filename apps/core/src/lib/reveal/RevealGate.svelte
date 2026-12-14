@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Reveal } from '@uuli/contract';
   import { fellBackLine } from '#lib/flow/run-words.ts';
   import { platform } from '#lib/platform.svelte.ts';
 
@@ -10,6 +11,7 @@
   let {
     name = undefined,
     fellBack = false,
+    claudeFailure,
     about,
     hasVoice,
     onchoose,
@@ -17,6 +19,7 @@
   }: {
     name?: string;
     fellBack?: boolean;
+    claudeFailure?: Reveal['claudeFailure'];
     /** How long it runs, in words: "About a minute". */
     about: string;
     /** No voice was given: one way in, and it is silent. */
@@ -34,7 +37,7 @@
   <h1 class="rv-a-rise" style:--d="1050ms">Uuli is ready.</h1>
   {#if fellBack}
     <p class="sub fallback rv-a-rise" style:--d="1250ms" role="status">
-      {fellBackLine(platform.words)}
+      {fellBackLine(platform.words, claudeFailure)}
     </p>
   {:else}
     <p class="sub rv-a-rise" style:--d="1250ms">{about}. Every word is on screen.</p>
