@@ -3,6 +3,7 @@ import { noteAfterRun } from './note-after-run.ts';
 // The one button: scan, guard, check what changed, understand, connect, think, reveal. The scan
 // writes what changed to the log; memory's items and things are rebuilt from it. Each step streams
 // events to the screen. Only the layer-4 call to the user's own AI leaves the Mac.
+import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import {
   BUCKETS,
@@ -20,7 +21,7 @@ import { memory, memoryEngine, type NodeInput } from '@uuli/memory';
 import { embed } from '@uuli/models';
 import { agentReveal, localReveal, summarize, type AgentReveal, type Findings } from './think.ts';
 import { helpKindFrom } from './help.ts';
-import { isLiveScratchCopy, NO_HOME, readHome } from './homes.ts';
+import { desktopDev, isLiveScratchCopy, NO_HOME, readHome } from './homes.ts';
 import { withDiskNow } from './full-disk.ts';
 import { foldersForRun } from './folder-access.ts';
 import { joinWithheld, openGate } from './gate/index.ts';
@@ -309,16 +310,47 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
       if (revealAgent?.cli === 'claude' && (reason === 'sign-in' || reason === 'limit'))
         claudeFailure = reason;
     };
-    const writeFast = async (agent: NonNullable<AccessChoice['agent']>, topics: Topic[]) => {
-      const packs = await timed(
-        'fast.packs',
-        () => buildPacks({ now, topics, diagnostics }),
-        (p) => ({
-          scanned: p.scanned,
-          chars: p.chars
-        })
+    const broad = process.env.UULI_APP === '1' || desktopDev();
+    // The stored choice is JSON. Check it again after the local investigation
+    // in case the user changed sources, profile or permissions during the scan.
+    const stillAllowed = async () => {
+      const current = await mem.getSetting<AccessChoice>('access');
+      return (
+        isDeepStrictEqual(current, JSON.parse(JSON.stringify(access))) &&
+        (await fullTextAllowed(current, choice.agent))
       );
+    };
+    const writeFast = async (
+      agent: NonNullable<AccessChoice['agent']>,
+      topics: Topic[],
+      items: RawItem[]
+    ) => {
+      const study = broad
+        ? await timed(
+            'reveal.investigate',
+            async () => {
+              const { investigate } = await import('./reveal/study.ts');
+              return investigate(access, { stage: '', coverage: [], trails: [] }, now, items);
+            },
+            (s) => ({
+              scanned: s.evidence.portrait.scanned,
+              topics: s.evidence.portrait.packs.length
+            })
+          )
+        : undefined;
+      const packs =
+        study?.evidence.portrait ??
+        (await timed(
+          'fast.packs',
+          () => buildPacks({ now, topics, diagnostics }),
+          (p) => ({
+            scanned: p.scanned,
+            chars: p.chars
+          })
+        ));
+      if (study && (!packs.packs.length || !(await stillAllowed()))) return null;
       const w = await writeReveal(agent, packs, {
+        study,
         onFailure,
         diagnostics,
         now,
@@ -376,9 +408,9 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
           onProcessing: () => {
             state.now.detail = 'Preparing your list and message history';
           },
-          onDoor: () => {
+          onDoor: (items) => {
             if (fastReveal && revealAgent)
-              fast = writeFast(revealAgent, early.topics?.stage.topics ?? []).catch((e) => {
+              fast = writeFast(revealAgent, early.topics?.stage.topics ?? [], items).catch((e) => {
                 console.error('uuli: run failed');
                 return null;
               });
@@ -629,8 +661,11 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
     let shownEarly: AgentReveal | null = null;
     // The fast reveal, when it was written, is the reveal; the old way only when it was not.
     const written = await fast;
-    // A larger summary cannot repair an unusable sign-in or a usage limit.
-    const agent = claudeFailure ? null : revealAgent;
+    // Sending a larger summary to the same unavailable account cannot fix authentication.
+    const agent =
+      claudeFailure || (broad && revealAgent && !written && !(await stillAllowed()))
+        ? null
+        : revealAgent;
     const asked = written
       ? { reveal: written.reveal as AgentReveal, tokens: undefined }
       : agent

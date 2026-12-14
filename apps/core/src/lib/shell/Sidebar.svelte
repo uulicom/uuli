@@ -225,6 +225,22 @@
 
   <div class="flex flex-col gap-0.5">
     {#each group('app') as p (p.href)}{@render place(p)}{/each}
+    {#if import.meta.env.DEV}
+      {#if import.meta.env.VITE_UULI_DESKTOP_DEV}
+        <a
+          href="/?again"
+          class="text-content-secondary text-small hover:text-content-primary px-2.5 py-1.5"
+        >
+          Run reveal again
+        </a>
+      {/if}
+      <a
+        href="/dev/reveal-lab"
+        class="text-content-secondary text-small hover:text-content-primary px-2.5 py-1.5"
+      >
+        Reveal lab
+      </a>
+    {/if}
     <Breather />
   </div>
 </aside>

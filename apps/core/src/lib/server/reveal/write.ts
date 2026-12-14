@@ -1,5 +1,5 @@
 // One storyteller writes the whole arc. A separate reader checks direct messages
-// for explicit relationships. Quoted episodes never enter the story prompt.
+// for explicit relationships. The broader reveal supplies investigated examples.
 import { revealHelp } from '#lib/capabilities.ts';
 import type {
   AgentChoice,
@@ -27,6 +27,7 @@ import {
   type RelationOut
 } from './relations.ts';
 import { writerEvidence, type References } from './writer-evidence.ts';
+import { firstPersonClose, guessesRelationship, NARRATION } from './narration.ts';
 import { todayLine } from '../today.ts';
 
 const SAFE = `Never mention money, health, their home address, home security, religion, politics, sexuality, job searches, other people's jobs, legal matters or bodies. Name a person only as the evidence names them. In narration prefer the supplied personal name or numbered contact label. The Mac restores a contact number to the person's name. A role in parentheses gives context; use the role alone when there is no name or number. A family nickname, contact-card label, greeting or sign-off can reflect a child's perspective or the speaker's household vocabulary. Never promote it into a personal name or a relationship to the user. A third person mentioned in a message is distinct from its sender and recipient. Describe a relationship, in any language, when the user confirmed it or a line explicitly states how the identified contact and user are related. When a line states who someone is, say it plainly; never ask about a relationship a line states, and never ask who someone is to them. Never work it out from how they talk or what they arrange: someone who swaps weekends or sorts school runs with them may not be a partner, and someone they help may not be a friend. Who does a job comes from words that say they do it: getting a club's results, talking about them, or a file or AI prompt that tidies them does not make them the one who keeps them, and the person who sends them most likely does. Never narrow who someone is to one child or one thing ("Sam's other parent") when the evidence names more ("the kids at Lee's"). Call someone a partner only when the evidence calls them one or the user confirmed it. With no word, say what they do together, and put the evidence in "because". Who matters most comes from what the words show (thanks, care, time and plans together), never from how often someone writes: a co-parent in another home, a boss or a school can fill the messages with arrangements. Someone they live apart from is never who they lean on or are closest to unless their words say so. Never ask what someone is called or for a name to use: you see people by a label on purpose, and Uuli shows the user their names. Keep dates in the private evidence only. No em-dashes.`;
@@ -43,22 +44,29 @@ const VOICE = `How Uuli speaks (this matters more than anything else):
 - Confident, warm, short. A truth they have never said out loud beats a fact they already know.
 - "because" is the proof, kept for when they ask "how do you know?": independent occasions with their dates. Several replies about one event count as one occasion. It is shown, never spoken.`;
 
-export const PORTRAIT_SYSTEM = `You are Uuli. You see a partial sample of the user's life. This is their reveal, the moment they learn whether you really know them. Write up to four of these chapters, in this order, leaving out any the patterns do not support, then the Mirror:
+const SHORT_STORY =
+  'Aim for 130 to 190 spoken words across the whole story. Pick the strongest two or three chapters plus the Mirror if supported. One or two short truths per chapter.';
+
+function portraitSystem(study?: string) {
+  return `You are Uuli. You see a partial sample of the user's life. This is their reveal, the moment they learn whether you really know them. Write up to four of these chapters, in this order, leaving out any the patterns do not support, then the Mirror:
 1. "people": how someone fits into the shape of their days. Frequent contact alone says nothing about closeness.
 2. "work": how they work, and what really drives the work.
 3. "love": what they love when nobody needs anything from them. Only from patterns outside their work; leave it out rather than build it on moments.
 4. "becoming": what is changing in them. Only when a pattern shows a change over time (a month unlike the months before it, something gone quiet, something new that has lasted weeks); otherwise leave it out. Keep the dates of what changed in "because" only; never that one took the other's place, replaced it or led to it, unless their own words say so.
-5. "mirror", the Mirror: up to three things their world says about them that they might not see themselves. Not facts they know, but the pattern underneath, each joining at least two parts of their life: a tension between two things they do, a rhythm they may not notice, what is growing and what is fading, what they start and do not finish, where their attention goes against where they say it goes, a strength the evidence shows that they undervalue. Kind and honest, never flattering, never a diagnosis.
+5. "mirror", the Mirror: up to three reflections, each joining two different parts of their life. Speak as Uuli in the first person here. The player introduces this section by name. Give it the title "The Mirror" and a short, personal opener that turns back to an earlier detail. Skip the opener if it would just announce the chapter.
+For each reflection, pick two choices the listener has already heard about. Bring them together briefly and spend most of the line on what becomes visible only when you hold them together. Look for a real tension, an overlooked strength, or a possible blind spot. What does one choice make easier, and what might it cost? Let the strongest connection land last. Vary the phrasing. Use language like "I wonder whether" for an interpretation and leave room to disagree. Never claim to know a motive, a feeling, how someone else sees them, or a hidden cost. Never diagnose or prescribe.
+Before keeping a reflection, ask whether it adds anything beyond the two facts, whether both are needed, and whether a simpler explanation fits. Drop generic praise, personality labels and recaps. One grounded insight is enough. Leave the Mirror out if none survive.
 
 ${VOICE}
 
 Never infer what this Mac is mainly used for or how much of their life is work. Volume reflects coverage. Consider relationships, interests, personal routines and work separately. No quota for any of them.
 Each "because" entry copies the numbered line's integer "ref". A subject measures only what repeats on that line. A context describes a broader pattern such as a conversation or cluster. Give one short receipt per supporting line, with its date or range in "when". Each Mirror truth needs two distinct recurring subjects. Never promote details from context into habits.
 
-Tell one short story in the second person, the way a perceptive friend tells someone something they recognize about themselves. Choose a thread that two independent patterns genuinely share. If they have no common thread, let a change of scene show a contrast. Never invent a motive, feeling, relationship, cause, scene or dialogue to tie them together.
+Tell one ${study ? 'connected' : 'short'} story addressing the listener as "you", the way a perceptive friend tells someone something they recognize about themselves. Choose a thread that two independent patterns genuinely share. If they have no common thread, let a change of scene show a contrast. Never invent a motive, feeling, relationship, cause, scene or dialogue to tie them together.
 Open in the middle of a recognizable routine. Let the listener picture it. Make each next line add something the last one could not tell us. Change scenes with a short bridge, then let a later detail change the meaning of the opening. The Mirror earns a new insight by bringing the strands together. Finish with a small invitation that fits the story. Avoid generic praise, canned greetings, chapter announcements and recaps.
 Keep calendar dates, months, years, timestamps and the order of individual events in the evidence alone. No spoken timelines. Use natural time like "after dinner" only for a measured rhythm. For change, show what is different now.
-Aim for 130 to 190 spoken words across the whole story. Pick the strongest two or three chapters plus the Mirror if supported. One or two short truths per chapter. Each spoken truth should stand on its own when reopened and still follow the previous line naturally. Each chapter has a short visual title and a spoken "opener" that bridges into the next idea without repeating it. "opener_rests_on" gives positions starting at 1 of this chapter's truths that support the bridge.
+${study ?? SHORT_STORY}
+Each spoken truth should stand on its own when reopened and still follow the previous line naturally. Each chapter has a short visual title and a spoken "opener" that bridges into the next idea without repeating it. "opener_rests_on" gives positions starting at 1 of this chapter's truths that support the bridge.
 Write "open" as one specific line grounded in a listed lead ref. Set "lead" to that integer, or 0 with no eligible subject. Never guess their first name. In "suggestions" offer up to three practical next steps starting with verbs, each grounded in a different remaining lead ref. Give "ask" as a short question offering a choice about what they want to make room for. "close" is a warm sendoff that echoes the opening without repeating the claim or assuming their answer.
 
 A line their list marks open is not done: say it as open, with its day in "because" only. Some evidence lines carry a tag ([P1], [R2], [Q1], [C1], [L1], [M1], [G1]): a person, a project, something gone quiet, a repeating event, a list item, a moment, a group chat. Each truth gives "about": the tags of the lines it rests on, or none. A truth whose tags are all moments is dropped, unless it gives a question. Each Mirror truth also gives "rests_on": the truths in the other chapters it builds on, each as its chapter id and place, from 1 ("love-2").
@@ -67,7 +75,12 @@ Then the headline: two sentences that capture who they are, drawn from the chapt
 
 ${revealHelp}
 
-${SAFE}`;
+${SAFE}
+
+${NARRATION}`;
+}
+
+export const PORTRAIT_SYSTEM = portraitSystem();
 
 const RELATION_SYSTEM = `Read only explicit relationships. Return "people" for each person (a line with a [P] tag) whose lines under it state who they are to the user. "person" is the tag ("P2"); "is" is what they are to the user in a few plain English words ("son", "fiancée", "mum", "neighbour"), and "kind" the kind it is when one fits; "said" is the words that state it, copied exactly from one of that person's lines. Give "speaker" from the message heading (user or contact). Classify its "basis" as explicit when the line states a relationship between those two people, address for a form of address alone, or third_party for a reference to someone else. Only explicit readings are kept; never from how often they talk or what they arrange. Leave out anyone no line states.
 
@@ -113,6 +126,7 @@ const truthSchema = {
 const CHAPTER_ORDER = ['people', 'work', 'love', 'becoming', 'mirror'];
 /** Truths a chapter keeps at most. */
 const TRUTHS_MOST = 3;
+const STUDY_MAX_OBSERVATIONS = 18;
 
 const FRAME_SCHEMA = {
   type: 'object',
@@ -247,20 +261,28 @@ export function bookends(o: Opening | null, leads: ReadonlySet<number>) {
     used.add(ref);
     return true;
   };
-  const opener = o?.open?.trim() && take(o.lead) ? { open: o.open.trim() } : null;
+  const opener =
+    o?.open?.trim() && !guessesRelationship(o.open) && take(o.lead)
+      ? { open: o.open.trim() }
+      : null;
   const options = (o?.suggestions ?? []).flatMap((s) =>
-    s.text.trim() && take(s.ref) ? [s.text.trim()] : []
+    s.text.trim() && !guessesRelationship(s.text) && take(s.ref) ? [s.text.trim()] : []
   );
   const focus = {
-    ask: o?.ask?.trim() || 'What would you like to work on together?',
+    ask:
+      (o?.ask && !guessesRelationship(o.ask) && o.ask.trim()) ||
+      'What would you like to work on together?',
     options: [...new Set(options)].slice(0, 3)
   };
-  return { opener, focus, close: o?.close?.trim() || 'We can take it from here together.' };
+  return { opener, focus, close: firstPersonClose(o?.close) };
 }
 
 /** Words that narrate the data rather than say what Uuli understands. */
 export const NARRATES =
   /\b(search(ed|es|ing)?|visit(ed|s)?|looked up|wrote|opened|messages?|texts?|commits?|history|files?|tabs?|sessions?|data|I saw|I noticed|I found|based on)\b|\b\d[\d,.]*\b/i;
+
+export type WriterFailure =
+  'sign-in' | 'limit' | 'failed' | 'timeout' | 'no-ledger' | 'unreadable' | 'empty' | 'rejected';
 
 /** One AI call's clock, in ms since `writeReveal` began. */
 export interface WriteCall {
@@ -272,6 +294,7 @@ export interface WriteCall {
   doneAt: number | null;
   tokens: number | null;
   ok: boolean | null;
+  failure?: WriterFailure;
 }
 
 export interface Written {
@@ -297,15 +320,35 @@ export async function writeReveal(
     /** The run's own clock: the evidence opens with its date, so a reveal dated in the past is dated then. */
     now?: Date;
     diagnostics?: RevealDiagnostics;
+    /** The numbered investigations and their evidence checks. */
+    study?: {
+      evidence: {
+        portrait: Packs;
+        roles: Packs;
+        refs: References;
+        leads: ReadonlySet<number>;
+        persons: ReadonlyMap<number, string>;
+      };
+      system: string;
+      verify(pr: Pick<PortraitOut, 'chapters'>): ReadonlySet<Truth>;
+      record(pr: PortraitOut): void;
+    };
     onCall?: (c: WriteCall) => void;
-    onFailure?: (reason: string) => void;
+    onFailure?: (reason: WriterFailure) => void;
+    onDraft?: (observations: number) => void;
     onOpener?: () => void;
     onChapter?: (n: number) => void;
   } = {}
 ): Promise<Written | null> {
   const t0 = performance.now();
   const since = () => Math.round(performance.now() - t0);
-  const { portrait: material, roles, leads, refs } = writerEvidence(p);
+  const {
+    portrait: material,
+    roles,
+    leads,
+    refs,
+    persons
+  } = hooks.study?.evidence ?? writerEvidence(p);
   const today = todayLine(hooks.now ?? new Date());
   const calls: WriteCall[] = [];
   let openerAt: number | null = null;
@@ -321,7 +364,7 @@ export async function writeReveal(
     let partial = '';
     const call: WriteCall = {
       id,
-      effort,
+      effort: agent.cli === 'claude' ? effort : 'default',
       promptChars: id === 'relationships' ? roles.chars : material.chars,
       sentAt: since(),
       firstTextAt: null,
@@ -356,7 +399,10 @@ export async function writeReveal(
     });
     call.doneAt = since();
     call.ok = r.ok;
-    if (!r.ok && id === 'portrait') hooks.onFailure?.(r.why);
+    if (!r.ok) {
+      call.failure = r.why;
+      if (id === 'portrait') hooks.onFailure?.(call.failure);
+    }
     call.tokens = r.ok ? (r.tokens ?? null) : null;
     hooks.onCall?.(call);
     return r.ok ? r.value : null;
@@ -364,9 +410,9 @@ export async function writeReveal(
 
   const portrait = ask<Omit<PortraitOut, 'focus' | 'people'> & Opening>(
     'portrait',
-    PORTRAIT_SYSTEM,
+    portraitSystem(hooks.study?.system),
     PORTRAIT_SCHEMA,
-    'low',
+    hooks.study ? 'medium' : 'low',
     (partial) => {
       if (openerAt === null && partial.includes('"chapters"')) {
         openerAt = since();
@@ -383,12 +429,18 @@ export async function writeReveal(
     ? ask<{ people: RelationOut[] }>('relationships', RELATION_SYSTEM, RELATION_SCHEMA, 'low')
     : null;
   const [written, rolesRead] = await Promise.all([portrait, readings]);
-  if (!written?.chapters?.length) return null;
+  const proposed = written?.chapters?.reduce((n, c) => n + c.truths.length, 0) ?? 0;
+  if (written) hooks.onDraft?.(proposed);
+  if (!written?.chapters?.length) {
+    if (calls.find((c) => c.id === 'portrait')?.ok) hooks.onFailure?.('empty');
+    return null;
+  }
   if (openerAt === null) {
     openerAt = since();
     hooks.onOpener?.();
   }
   const ends = bookends(written, leads);
+  const corroborated = hooks.study?.verify(written);
   const pr = checkClaims(
     {
       chapters: written.chapters,
@@ -398,21 +450,27 @@ export async function writeReveal(
     },
     new Set(p.momentTags),
     new Set(p.openTags ?? []),
-    refs
+    refs,
+    corroborated,
+    persons
   );
+  hooks.study?.record(pr);
   const relations = checkRelations(rolesRead?.people, p.cites, p.heard ?? {}, hooks.diagnostics);
   hooks.diagnostics?.record({
     step: 'writer',
-    proposed: written.chapters.reduce((n, c) => n + c.truths.length, 0),
+    proposed,
     kept: pr.chapters.reduce((n, c) => n + c.truths.length, 0),
     proposedRoles: rolesRead?.people?.length ?? 0,
     acceptedRoles: relations.length
   });
-  if (!pr.chapters.length) return null;
+  if (!pr.chapters.length) {
+    hooks.onFailure?.('rejected');
+    return null;
+  }
   // The AI sees people as "contact N"; the user's own screen shows who each one is. The Mirror's
   // insights are named as they are kept (`applyLook`).
   const reveal = renderRevealNames(
-    assemble(ends.opener, pr, p.cites),
+    assemble(ends.opener, pr, p.cites, agent.cli),
     await revealContactNames(),
     'packs',
     hooks.diagnostics
@@ -441,7 +499,7 @@ export function askOf(t: Pick<Truth, 'question'>): RevealAsk | undefined {
  * are all moments (`Packs.momentTags`) is dropped, unless it gives a question, which is kept
  * at confidence "low". A truth whose cited tags, besides the people it names, are all list items
  * still open (`Packs.openTags`) is kept, marked `open`: it is said as open, never dropped. Each
- * chapter keeps its first `TRUTHS_MOST` truths, once per id, in `CHAPTER_ORDER`; one left with
+ * chapter keeps its supported truths within the format's limits, in `CHAPTER_ORDER`; one left with
  * none goes. What the opener, the Mirror and the headline rest on follows each truth to its new
  * place, and a headline sentence that rested only on dropped truths goes.
  */
@@ -449,7 +507,9 @@ export function checkClaims(
   pr: PortraitOut,
   momentTags: ReadonlySet<string>,
   openTags: ReadonlySet<string> = new Set(),
-  refs?: References
+  refs?: References,
+  corroborated?: ReadonlySet<Truth>,
+  persons?: ReadonlyMap<number, string>
 ): PortraitOut {
   const tagOf = (t: string) => t.replace(/[[\]\s]/g, '').toUpperCase();
   const onMoments = (t: Truth) =>
@@ -465,14 +525,35 @@ export function checkClaims(
   const kept: ChapterOut[] = [];
   const subjects = new Set<string>();
   const usedExamples = new Set<number>();
+  const spoken = new Set<string>();
+  const mirrorLinks = new Set<string>();
+  const normalized = (text: string) =>
+    text
+      .normalize('NFKC')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim();
   const solid = new Set<string>();
   for (const id of CHAPTER_ORDER) {
     const c = pr.chapters.find((x) => x.id === id);
     if (!c) continue;
+    // Only the broader reveal supplies a corroboration set. Allow room for a
+    // fourth distinct scene without expanding the classic reveal or the Mirror.
+    const limit = corroborated && id !== 'mirror' ? 4 : TRUTHS_MOST;
     const truths: Truth[] = [];
     c.truths.forEach((t, i) => {
-      if (truths.length >= TRUTHS_MOST) return;
+      if (truths.length >= limit || (corroborated && placed.size >= STUDY_MAX_OBSERVATIONS)) return;
+      if (guessesRelationship(t.spoken) || guessesRelationship(t.question?.text ?? '')) return;
       const receipts = new Set(t.because.map((b) => b.ref));
+      const corroborates = corroborated?.has(t);
+      // A tag for a different conversation would attach the observation and
+      // any later correction to the wrong person in Memory.
+      if (persons && t.about?.length) {
+        const supported = new Set([...receipts].map((n) => persons.get(n ?? 0)));
+        const about = t.about.filter((a) => !/^P\d+$/.test(tagOf(a)) || supported.has(tagOf(a)));
+        if (!about.length) return;
+        if (about.length !== t.about.length) t = { ...t, about };
+      }
       const citesMoment = (t.about ?? []).some((a) => momentTags.has(tagOf(a)));
       const examples: number[] = [];
       let recurring = 0;
@@ -496,15 +577,21 @@ export function checkClaims(
           return;
       }
       if (questionOnly && !askOf(t)) return;
-      const subject = t.subject
-        ?.normalize('NFKC')
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}]+/gu, ' ')
-        .trim();
+      const subject = normalized(t.subject ?? '');
       if (subject && subjects.has(subject)) return;
+      if (corroborated) {
+        const line = normalized(t.spoken);
+        if (!line || spoken.has(line) || !subject) return;
+        if (id === 'mirror') {
+          const link = [...receipts].sort().join(',');
+          if (mirrorLinks.has(link)) return;
+          mirrorLinks.add(link);
+        }
+        spoken.add(line);
+      }
       if (subject) subjects.add(subject);
       for (const ref of examples) usedExamples.add(ref);
-      const weak = examples.length > 0 || citesMoment;
+      const weak = (examples.length > 0 && !corroborates) || citesMoment;
       if ((!refs || recurring > 0) && !questionOnly && !weak && !askOf(t) && t.confidence !== 'low')
         solid.add(id + '-' + (i + 1));
       const confidence =
@@ -533,7 +620,7 @@ export function checkClaims(
       }[id] ?? c.title;
     kept.push({
       ...c,
-      ...(refs && !supported
+      ...((refs && !supported) || guessesRelationship(c.title) || guessesRelationship(c.opener)
         ? { title, opener: '', opener_rests_on: [] }
         : { opener_rests_on: [...new Set(opener)] }),
       truths
@@ -553,6 +640,7 @@ export function checkClaims(
   }));
   // A sentence that rested on truths, none of them kept, goes; one that cited none stays.
   const headline = pr.headline?.flatMap((h) => {
+    if (guessesRelationship(h.sentence)) return [];
     if (refs && (!h.rests_on?.length || h.rests_on.some((key) => !solid.has(key)))) return [];
     const rests = follow(h.rests_on);
     return rests.length || !h.rests_on?.length ? [{ ...h, rests_on: rests }] : [];
@@ -629,7 +717,8 @@ function closedChapters(partial: string): number {
 export function assemble(
   o: OpenerOut | null,
   pr: PortraitOut | null,
-  cites?: Readonly<Record<string, readonly string[]>>
+  cites?: Readonly<Record<string, readonly string[]>>,
+  generatedBy: AgentChoice['cli'] = 'claude'
 ): Reveal {
   const observations: Observation[] = [];
   const chapters: Chapter[] = [];
@@ -643,6 +732,15 @@ export function assemble(
     truths: Truth[],
     restsOn: number[] | undefined
   ) => {
+    // Give a supported Mirror its own entrance even when its proposed bridge was dropped.
+    if (id === 'mirror') {
+      if (!truths.length) return;
+      title = 'The Mirror';
+      const bridge = opener.trim();
+      opener = /\bmirror\b/i.test(bridge)
+        ? bridge
+        : ['I call this the Mirror.', bridge].filter(Boolean).join(' ');
+    }
     const ids: string[] = [];
     truths.forEach((t, i) => {
       const oid = `${id}-${i + 1}`;
@@ -703,7 +801,7 @@ export function assemble(
     chapters,
     script,
     stats: { sources: 0, items: 0, ms: 0 },
-    generatedBy: 'claude',
+    generatedBy,
     createdAt: new Date().toISOString()
   };
 }

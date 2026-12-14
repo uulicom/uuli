@@ -18,6 +18,8 @@ export interface ClosePerson {
   /** Their one-to-one conversations, busiest first, and the apps those are in. */
   conversations: string[];
   apps: string[];
+  /** Exact app and conversation pairs for matching individual sent examples locally. */
+  directGroups?: string[];
   /** Person ids, for a truth's cite. */
   persons: string[];
   n: number;
@@ -187,6 +189,7 @@ export async function closePeople(db: Db, tz: string, limit: number): Promise<Cl
         cards.size > 1 ? 'conflicting-cards' : cards.size ? 'contacts' : name ? 'chat' : 'unnamed',
       conversations: group.map((c) => c.conversation),
       apps: [...new Set(group.map((c) => c.app))],
+      directGroups: group.map((c) => c.app + ':' + c.conversation),
       persons,
       n: s.n,
       mine: s.mine,

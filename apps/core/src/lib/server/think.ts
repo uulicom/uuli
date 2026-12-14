@@ -23,6 +23,7 @@ import { todayLine } from './today.ts';
 import { openGate, type Gate } from './gate/index.ts';
 import type { Part } from './gate/types.ts';
 import type { RevealDiagnostics } from './reveal/diagnostics.ts';
+import { firstPersonClose, NARRATION, reviewSummary } from './reveal/narration.ts';
 import { revealContactNames, renderRevealNames } from './reveal/relations.ts';
 import { toldSection } from './told.ts';
 import { summaryKeywords, topicsSummary } from './topics-stage.ts';
@@ -443,7 +444,8 @@ Tell a connected story with a recurring thread and natural transitions. Keep dat
 12. "Messages and chats" and "Their calendar" are read on the ${w.computer} and summarised; speak of who they talk with only as the summary names them ("your partner", "contact 3", "a contact", "a group chat"), and say what a conversation is about only as far as its passages show it. Prefer the supplied name or numbered contact label in narration. The ${w.computer} restores the name for the listener. A role in parentheses is context. A greeting or family nickname can belong to another speaker’s perspective. It cannot supply a name or establish either person’s relationship to the user. Calendar titles may be named; their rhythm (how full the week is, what repeats, what is coming) is often the most telling part.
 10. Include a chapter with id "mirror", titled "What your world says about you", with up to 5 observations that are not facts they know but what the pattern underneath says: a tension between two things they do, a rhythm they may not notice, what is growing and fading, what they research and never start, a strength they may undervalue. Each with evidence and one line of why in "why". Kind and honest, never a diagnosis, nothing a guardrail covers, no guesses about other people. Speculative ones get confidence "low". It is the last chapter, and the script gives it a chapter beat and its strongest insight.
 13. "Word for word" is real text from their ${w.computer}: their documents, pages, searches, prompts and messages. Use it to be specific: a few quoted words can make an observation land, and its evidence names the source and date of the passage. Never invent a quote or put words in anyone's mouth. Quote another person only briefly and kindly. When two passages disagree, say so rather than choosing one. Rule 3 holds for passages too.
-14. Get the basics right: their work, who someone is to them, and whether something still goes on. State a basic only when two sources agree or their own messages say it. Their work is what their calendar, their messages and their time show, never what a few AI prompts or pages are about: a prompt is one task. A topic marked "stopped" or "older part quiet" is something they used to do: say "used to" and when it last showed ("the last page was about four months ago"), which is not when they stopped, never the present tense, and never a season as if it comes back each year. The latest word wins over how often: one message that says something ended, moved or split outweighs months of the old pattern. Say what someone is to them ("your mum", "a friend", "your cousin", "the person you share a home with") only in the words the summary gives that person; otherwise say what you do together, and never ask who someone is to them. Who does a job comes from words that say they do it: getting a club's results, talking about them, or a file or AI prompt that tidies them does not make them the one who keeps them, and the person who sends them most likely does. Never narrow who someone is to one child or one thing ("Sam's other parent") when the evidence names more ("the kids at Lee's"). Who matters most comes from what the words show, never from how often someone writes, and never ask for a name to call someone. When a basic is unsure, ask it in "questions" as one guess, never as a flat claim in a chapter or the headline.
+14. Get the basics right: their work, who someone is to them, and whether something still goes on. State a basic only when two sources agree or their own messages say it. Their work is what their calendar, their messages and their time show, never what a few AI prompts or pages are about: a prompt is one task. A topic marked "stopped" or "older part quiet" is something they used to do: say "used to" and when it last showed ("the last page was about four months ago"), which is not when they stopped, never the present tense, and never a season as if it comes back each year. The latest word wins over how often: one message that says something ended, moved or split outweighs months of the old pattern. Say what someone is to them ("your mum", "a friend", "your cousin") only in the words the summary gives that person; otherwise say what you do together, and never ask who someone is to them. Who does a job comes from words that say they do it: getting a club's results, talking about them, or a file or AI prompt that tidies them does not make them the one who keeps them, and the person who sends them most likely does. Never narrow who someone is to one child or one thing ("Sam's other parent") when the evidence names more ("the kids at Lee's"). Who matters most comes from what the words show, never from how often someone writes, and never ask for a name to call someone. When a basic other than a relationship is unsure, ask it in "questions" as one guess, never as a flat claim in a chapter or the headline.
+${NARRATION}
 9. "categories": for every app, site, download site and entity word in the summary, the bucket it belongs to (${BUCKETS.map((b) => `${b.slug}: ${b.about}`).join('; ')}). Use what you know about each app or site. Leave out anything you cannot place.`;
 const SYSTEM = revealSystem(here);
 
@@ -724,7 +726,11 @@ export async function agentReveal(
       report();
       if (opts.onEarly && !early) {
         early = earlyReveal(partial);
-        if (early) opts.onEarly(renderRevealNames(early, names, 'early-summary', opts.diagnostics));
+        if (early) {
+          const checked = reviewSummary(early);
+          if (checked.observations.length && checked.script.length)
+            opts.onEarly(renderRevealNames(checked, names, 'early-summary', opts.diagnostics));
+        }
       }
     }
   });
@@ -732,8 +738,10 @@ export async function agentReveal(
     opts.onFailure?.(r.why);
     return null;
   }
+  const checked = reviewSummary(r.value);
+  if (r.value.observations?.length && !checked.observations.length) return null;
   return {
-    reveal: renderRevealNames(r.value, names, 'summary', opts.diagnostics),
+    reveal: renderRevealNames(checked, names, 'summary', opts.diagnostics),
     tokens: r.tokens ?? undefined
   };
 }
@@ -861,7 +869,7 @@ export function localReveal(f: Findings): AgentReveal {
     {
       id: 'bz',
       kind: 'close',
-      text: 'That is a start.'
+      text: firstPersonClose()
     }
   ];
   return {

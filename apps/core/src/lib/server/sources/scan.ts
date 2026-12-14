@@ -73,7 +73,7 @@ export async function scanAll(
     now: Date;
     onProgress(p: ScanProgress): void;
     /** Called once, when the scanners are done and what they found goes through the door. */
-    onDoor?(): void;
+    onDoor?(items: RawItem[]): void;
     /** Scanners and topics are done, but the list and passages are still being prepared. */
     onProcessing?(): void;
     scanners?: ScanOptions['scanners'];
@@ -147,7 +147,7 @@ export async function scanAll(
   } finally {
     await both;
   }
-  opts.onDoor?.();
+  opts.onDoor?.(scanned);
   const admitted: Record<string, number> = {};
   const withheld = new Map<string, number>();
   const keptOut: string[] = [];

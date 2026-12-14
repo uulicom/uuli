@@ -861,8 +861,8 @@ export async function buildPacks(
     who?: string;
     sampleKey?: string;
   })[] = [];
-  const add = (pack: string, text: string, scope?: EvidenceLine['scope']) =>
-    lines.push({ pack, text, ...(scope ? { scope } : {}) });
+  const add = (pack: string, text: string, scope?: EvidenceLine['scope'], who?: string) =>
+    lines.push({ pack, text, ...(scope ? { scope } : {}), ...(who ? { who } : {}) });
   /** A passage, judged as the gate judges it when it seals it; `who`, the person tag it is under. */
   const addPassage = (
     pack: string,
@@ -977,14 +977,15 @@ export async function buildPacks(
       .filter(Boolean)
       .join('; ');
     const tag = cites.tag('P', p.persons);
+    const who = tag.replace(/[[\]]/g, '') || undefined;
     add(
       pack,
       `### ${role}${tagged(tag)}: in ${p.apps.join(' and ')}; ${p.share}% of every message the user sent anyone; they talked on ${p.days} of the last 90 days across ${p.weeks} distinct weeks; the user's first message of the day went here on ${p.firsts} days and the user's last on ${p.lasts}; the user's median reply ${reply}; ${p.night} messages late at night; ${p.mine} of ${p.n} written by the user${said ? `; ${said}` : ''}`,
       label !== 'a contact' && held?.from !== 'reveal' && !held?.unsure && !cue?.unsure
         ? 'subject'
-        : 'context'
+        : 'context',
+      who
     );
-    const who = tag.replace(/[[\]]/g, '') || undefined;
     const rows = await samplePassages(
       mem.db,
       { conversations: p.conversations },
