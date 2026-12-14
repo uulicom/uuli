@@ -6,6 +6,9 @@ import type { ScriptBeat } from '@uuli/contract';
  * it, and paces the captions from the clip's length.
  */
 export interface RevealVoice {
+  /** Called synchronously on the sound button so the web view can allow delayed speech. */
+  activate?(): void;
+  close?(): void;
   /**
    * Make the clip for one beat. Called for the next beat while the current one
    * plays, so a slow answer costs nothing the listener can hear. `null` (or a
