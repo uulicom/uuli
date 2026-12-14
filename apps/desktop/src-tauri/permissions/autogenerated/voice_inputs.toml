@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-voice-inputs"
+description = "Enables the voice_inputs command without any pre-configured scope."
+commands.allow = ["voice_inputs"]
+
+[[permission]]
+identifier = "deny-voice-inputs"
+description = "Denies the voice_inputs command without any pre-configured scope."
+commands.deny = ["voice_inputs"]

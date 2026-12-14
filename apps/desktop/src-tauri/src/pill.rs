@@ -9,16 +9,19 @@
 //! - A page in a window that is not in front hears no pointer, so the shell watches the pointer
 //!   itself and tells the page when it is over the pill, and when a press lands anywhere else.
 //! - The `stage` window (`loading/stage.html`, the shell's own page) covers one screen while the
-//!   pill is dragged (the spots) or a region is marked (the drag), and is hidden otherwise.
+//!   pill is dragged (the spots) or a region is marked (freehand), and is hidden otherwise.
 //! - The shell reads no screen. It gives the page the region's place and size in points; the core
 //!   takes the picture.
 
+pub mod audio;
 mod native;
 pub mod place;
+mod playback;
+mod warp;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, Once};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::Duration;
 
@@ -26,49 +29,63 @@ use objc2::MainThreadMarker;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 use native::{Front, Window};
-use place::{Anchor, Edge, Rect, ROW};
+use place::{Anchor, Edge, Rect, CLOSED};
 
 pub const PILL: &str = "pill";
 pub const STAGE: &str = "stage";
-/// The pill's size until its page has measured itself.
-const CLOSED: (f64, f64) = (240.0, ROW + 16.0);
-/// The box a landing spot's marker is centred in: narrow, and as tall as a closed pill.
-const MARKER: (f64, f64) = (64.0, ROW + 16.0);
-/// The smallest region worth a picture, in points a side.
-const SMALLEST: f64 = 8.0;
+/// Space around a dot or stroke, in display points.
+const MARK_CONTEXT: f64 = 96.0;
 /// How often the pointer and the app in front are read: at rest, and while dragging or marking.
 const AT_REST: Duration = Duration::from_millis(120);
 const MOVING: Duration = Duration::from_millis(16);
 
 /// What is kept between launches, in `pill.json` in Uuli's data folder.
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct Kept {
     #[serde(flatten)]
     anchor: Anchor,
     display: u32,
     shown: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    voice: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dictation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    microphone: Option<audio::Microphone>,
+    #[serde(default)]
+    bindings_set: bool,
 }
 
 enum Mode {
     Rest,
-    /// The pill follows the pointer: where in the pill it was grabbed, and the spot it is near.
+    /// The folded circle follows the pointer.
     Drag {
-        grab: (f64, f64),
         near: Option<(u32, Anchor)>,
+    },
+    Draw {
+        origin: (f64, f64),
+        started: std::time::Instant,
     },
     /// The stage waits for a region on this display.
     Pick {
-        display: u32,
-        origin: (f64, f64),
+        screen: place::Screen,
+        locked: bool,
+        started: std::time::Instant,
     },
 }
 
 struct State {
+    file: PathBuf,
     anchor: Anchor,
     display: u32,
     shown: bool,
+    temporary: bool,
+    voice: Option<String>,
+    dictation: Option<String>,
+    microphone: Option<audio::Microphone>,
     size: (f64, f64),
     placed: Option<Rect>,
     hover: bool,
@@ -83,6 +100,7 @@ struct State {
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
+static WATCHER: OnceLock<thread::Thread> = OnceLock::new();
 /// True while dragging or marking, so the watcher reads the pointer every frame.
 static BUSY: AtomicBool = AtomicBool::new(false);
 
@@ -90,12 +108,22 @@ fn state() -> MutexGuard<'static, Option<State>> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn kept_file() -> PathBuf {
-    crate::env::uuli_home().join("pill.json")
+/// Dev uses the same home as its own core. Start beside the installed pill.
+fn profile(dev_home: Option<&Path>, port: Option<u16>) -> (PathBuf, Anchor) {
+    match dev_home {
+        Some(home) => (
+            home.join("pill.json"),
+            Anchor {
+                edge: Edge::Top,
+                slot: if port == Some(4611) { 3 } else { 1 },
+            },
+        ),
+        None => (crate::env::uuli_home().join("pill.json"), Anchor::DEFAULT),
+    }
 }
 
-fn read_kept() -> Kept {
-    std::fs::read_to_string(kept_file())
+fn read_kept(file: &Path, initial: Anchor) -> Kept {
+    std::fs::read_to_string(file)
         .ok()
         .and_then(|text| serde_json::from_str::<Kept>(&text).ok())
         .map(|k| Kept {
@@ -103,30 +131,43 @@ fn read_kept() -> Kept {
             ..k
         })
         .unwrap_or(Kept {
-            anchor: Anchor::DEFAULT,
+            anchor: initial,
             display: 0,
             shown: true,
+            voice: None,
+            dictation: None,
+            microphone: None,
+            bindings_set: false,
         })
 }
 
-fn keep(s: &State) {
+fn save(
+    s: &State,
+    shown: bool,
+    voice: Option<String>,
+    dictation: Option<String>,
+) -> std::io::Result<()> {
     let kept = Kept {
         anchor: s.anchor,
         display: s.display,
-        shown: s.shown,
+        shown,
+        voice,
+        dictation,
+        microphone: s.microphone.clone(),
+        bindings_set: true,
     };
-    if let Ok(text) = serde_json::to_string(&kept) {
-        if let Err(e) = std::fs::write(kept_file(), text) {
-            crate::say(&format!("the pill's place was not kept: {e}"));
-        }
-    }
+    std::fs::write(&s.file, serde_json::to_vec(&kept)?)
 }
 
 /// Whether the pill is switched on, for the menu's check mark.
 pub fn shown() -> bool {
-    state()
-        .as_ref()
-        .map_or_else(|| read_kept().shown, |s| s.shown)
+    state().as_ref().map_or_else(
+        || {
+            let (file, initial) = profile(None, None);
+            read_kept(&file, initial).shown
+        },
+        |s| s.shown,
+    )
 }
 
 /// Runs one of the page's own functions: `window.__uuliPill.<call>` or `window.__uuliStage.<call>`.
@@ -155,6 +196,7 @@ fn front_json(front: Option<&Front>) -> Value {
     match front {
         Some(f) => json!({
             "app": f.name,
+            "pid": f.pid,
             "bundle": f.bundle,
             "own": f.pid == std::process::id() as i32,
         }),
@@ -164,13 +206,21 @@ fn front_json(front: Option<&Front>) -> Value {
 
 /// Opens the pill on the core's `/pill` page, or loads it again after the core restarted. Call it
 /// off the main thread, once the core answers.
-pub fn open(app: &AppHandle, server: &Url) {
+pub fn open(app: &AppHandle, server: &Url, dev_home: Option<&Path>) {
     let url = crate::server::sign_in(server, "/pill", None);
     if let Some(pill) = app.get_webview_window(PILL) {
         let _ = pill.navigate(url);
         return;
     }
-    let kept = read_kept();
+    let (file, initial) = profile(dev_home, server.port());
+    let mut kept = read_kept(&file, initial);
+    if dev_home.is_some() && !kept.bindings_set {
+        kept.voice.get_or_insert_with(|| "Command+ArrowDown".into());
+        kept.dictation = Some("Command+ArrowUp".into());
+        if kept.voice == kept.dictation {
+            kept.dictation = None;
+        }
+    }
     let pill = WebviewWindowBuilder::new(app, PILL, WebviewUrl::External(url))
         .title("Uuli")
         .inner_size(CLOSED.0, CLOSED.1)
@@ -223,10 +273,27 @@ pub fn open(app: &AppHandle, server: &Url) {
                 "the pill is a plain window on this macOS, so a click on it brings Uuli forward",
             );
         }
+        for (binding, mode) in [(&kept.voice, "agent"), (&kept.dictation, "dictation")] {
+            if let Some(keys) = binding {
+                if voice_key(keys)
+                    .and_then(|key| register_voice(&handle, key, mode))
+                    .is_err()
+                {
+                    crate::say(&format!("the {mode} shortcut is unavailable"));
+                } else if crate::desktop_dev(&handle) {
+                    crate::say(&format!("registered the {mode} shortcut"));
+                }
+            }
+        }
         *state() = Some(State {
+            file,
             anchor: kept.anchor,
             display: kept.display,
             shown: kept.shown,
+            temporary: false,
+            voice: kept.voice,
+            dictation: kept.dictation,
+            microphone: kept.microphone,
             size: CLOSED,
             placed: None,
             hover: false,
@@ -247,27 +314,26 @@ pub fn open(app: &AppHandle, server: &Url) {
 
 /// The thread that has the main thread read the pointer and the app in front.
 fn watch(app: AppHandle) {
-    static STARTED: Once = Once::new();
-    STARTED.call_once(|| {
+    WATCHER.get_or_init(|| {
         thread::spawn(move || loop {
-            thread::sleep(if BUSY.load(Ordering::Relaxed) {
+            thread::park_timeout(if BUSY.load(Ordering::Relaxed) {
                 MOVING
             } else {
                 AT_REST
             });
             let handle = app.clone();
             let _ = app.run_on_main_thread(move || tick(&handle));
-        });
+        })
+        .thread()
+        .clone()
     });
 }
 
 /// Where each spot's closed pill would sit on a screen, from the screen's own top left.
 fn spots(screen: &place::Screen) -> String {
-    // A marker, not the pill's outline: the stage draws a small capsule in the middle of each.
-    let size = MARKER;
     let rects: Vec<Rect> = Anchor::all()
         .map(|at| {
-            let f = place::frame(screen, at, size);
+            let f = place::circle(screen, at);
             Rect {
                 x: f.x - screen.frame.x,
                 y: f.y - screen.frame.y,
@@ -306,21 +372,14 @@ fn tick(app: &AppHandle) {
         }
 
         match std::mem::replace(&mut s.mode, Mode::Rest) {
-            Mode::Drag { grab, near } => {
+            Mode::Drag { near } => {
                 let Some(screen) = place::screen_at(&screens, at) else {
+                    s.mode = Mode::Drag { near };
                     return;
                 };
                 let nearest = place::nearest(screen, at);
                 if native::pressing() {
-                    pill.set_frame(
-                        mtm,
-                        Rect {
-                            x: at.0 - grab.0,
-                            y: at.1 - grab.1,
-                            w: s.size.0,
-                            h: s.size.1,
-                        },
-                    );
+                    pill.set_frame(mtm, place::dragged(at));
                     if near.map(|(display, _)| display) != Some(screen.id) {
                         stage.set_frame(mtm, screen.frame);
                         says.push((STAGE, format!("spots({})", spots(screen))));
@@ -330,7 +389,6 @@ fn tick(app: &AppHandle) {
                         says.push((STAGE, format!("near({index})")));
                     }
                     s.mode = Mode::Drag {
-                        grab,
                         near: Some((screen.id, nearest)),
                     };
                 } else {
@@ -341,28 +399,55 @@ fn tick(app: &AppHandle) {
                     BUSY.store(false, Ordering::Relaxed);
                     stage.hide(mtm);
                     says.push((STAGE, "rest()".into()));
-                    keep(s);
+                    says.push((PILL, "dragging(false)".into()));
+                    if let Err(e) = save(s, s.shown, s.voice.clone(), s.dictation.clone()) {
+                        crate::say(&format!("the pill's place was not kept: {e}"));
+                    }
                 }
             }
-            Mode::Pick { display, origin } => {
-                // Until the drag starts, the stage follows the pointer to another screen.
-                let screen = place::screen_at(&screens, at)
-                    .filter(|screen| screen.id != display && !native::pressing());
-                s.mode = match screen {
-                    Some(screen) => {
-                        stage.set_frame(mtm, screen.frame);
-                        Mode::Pick {
-                            display: screen.id,
-                            origin: (screen.frame.x, screen.frame.y),
+            Mode::Pick {
+                mut screen,
+                locked,
+                started,
+            } => {
+                if started.elapsed().as_secs() >= 120 {
+                    stage.hide(mtm);
+                    tell(app, STAGE, "rest()");
+                    tell(app, PILL, "region(null)");
+                    BUSY.store(false, Ordering::Relaxed);
+                } else {
+                    // Once ink lands, it belongs to that display even between strokes.
+                    let locked = locked || pressed || native::pressing();
+                    if !locked {
+                        if let Some(next) =
+                            place::screen_at(&screens, at).filter(|n| n.id != screen.id)
+                        {
+                            screen = *next;
+                            stage.set_frame(mtm, screen.frame);
                         }
                     }
-                    None => Mode::Pick { display, origin },
-                };
+                    s.mode = Mode::Pick {
+                        screen,
+                        locked,
+                        started,
+                    };
+                }
+            }
+            Mode::Draw { origin, started } => {
+                if started.elapsed().as_secs() >= 120 {
+                    stage.hide(mtm);
+                    tell(app, STAGE, "rest()");
+                    tell(app, PILL, "drawn(null)");
+                    BUSY.store(false, Ordering::Relaxed);
+                } else {
+                    s.mode = Mode::Draw { origin, started };
+                }
             }
             Mode::Rest => {}
         }
 
-        if matches!(s.mode, Mode::Rest) && s.shown {
+        // Keep the listening row sized while the drawing panel owns the pointer.
+        if matches!(s.mode, Mode::Rest | Mode::Draw { .. }) && (s.shown || s.temporary) {
             if let Some(screen) = place::screen_of(&screens, s.display) {
                 let target = place::frame(screen, s.anchor, s.size);
                 if s.placed != Some(target) {
@@ -380,13 +465,13 @@ fn tick(app: &AppHandle) {
                         ));
                     }
                 }
-                let over = target.contains(at);
+                let over = matches!(s.mode, Mode::Rest) && target.contains(at);
                 if over != s.hover {
                     s.hover = over;
                     says.push((PILL, format!("hover({over})")));
                 }
                 // A press anywhere else: the person went back to their work, so the pill folds.
-                if pressed && !over {
+                if pressed && !over && matches!(s.mode, Mode::Rest) {
                     says.push((PILL, "away()".into()));
                 }
             }
@@ -419,21 +504,188 @@ fn on_main(
     });
 }
 
-/// The menu's "Show Uuli over my apps": on or off, kept.
-pub fn toggle(app: &AppHandle) {
-    on_main(app, |_, mtm, s| {
-        s.shown = !s.shown;
+/// Only this copy's main window can change these preferences.
+#[tauri::command]
+pub async fn pill_settings(
+    app: AppHandle,
+    shown: Option<bool>,
+    voice: Option<String>,
+    dictation: Option<String>,
+) -> Result<Value, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(preferences(&handle, shown, voice, dictation));
+    })
+    .map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())?.map_err(String::from)
+}
+
+fn preferences(
+    app: &AppHandle,
+    shown: Option<bool>,
+    voice: Option<String>,
+    dictation: Option<String>,
+) -> Result<Value, &'static str> {
+    let mtm = MainThreadMarker::new().ok_or("unavailable")?;
+    let mut guard = state();
+    let s = guard.as_mut().ok_or("unavailable")?;
+    let next = shown.unwrap_or(s.shown);
+    let changed = next != s.shown;
+    let shortcuts = app.global_shortcut();
+    let active = |v: &str| voice_key(v).is_ok_and(|key| shortcuts.is_registered(key));
+    if voice.is_some() && dictation.is_some() {
+        return Err("invalid");
+    }
+    let dictating = dictation.is_some();
+    if let Some(keys) = voice.or(dictation) {
+        let (old, other, mode) = if dictating {
+            (&s.dictation, &s.voice, "dictation")
+        } else {
+            (&s.voice, &s.dictation, "agent")
+        };
+        let new = (!keys.is_empty()).then_some(keys);
+        let old_key = old
+            .as_deref()
+            .filter(|v| active(v))
+            .and_then(|v| voice_key(v).ok());
+        let new_key = new.as_deref().map(voice_key).transpose()?;
+        if new_key.is_some() && new_key == other.as_deref().and_then(|v| voice_key(v).ok()) {
+            return Err("duplicate");
+        }
+        let replacing = old_key != new_key;
+        if let Some(key) = new_key.filter(|_| replacing) {
+            register_voice(app, key, mode)?;
+        }
+        let (agent, dictate) = if dictating {
+            (s.voice.clone(), new)
+        } else {
+            (new, s.dictation.clone())
+        };
+        let saved = save(s, next, agent.clone(), dictate.clone()).is_ok();
+        let released =
+            !replacing || old_key.is_none_or(|key| saved && shortcuts.unregister(key).is_ok());
+        if !saved || !released {
+            if let Some(key) = new_key.filter(|_| replacing) {
+                let _ = shortcuts.unregister(key);
+            }
+            if saved {
+                let _ = save(s, s.shown, s.voice.clone(), s.dictation.clone());
+            }
+            return Err("save");
+        }
+        s.voice = agent;
+        s.dictation = dictate;
+    } else if changed {
+        save(s, next, s.voice.clone(), s.dictation.clone()).map_err(|_| "save")?;
+    }
+    if changed {
+        s.shown = next;
+        s.temporary = false;
         s.placed = None;
         s.hover = false;
         if let Some(pill) = s.pill {
-            if s.shown {
+            if next {
                 pill.show(mtm);
             } else {
+                tell(app, PILL, "hide()");
                 pill.hide(mtm);
+                if let Some(stage) = s.stage {
+                    stage.hide(mtm);
+                    tell(app, STAGE, "rest()");
+                }
+                s.mode = Mode::Rest;
+                BUSY.store(false, Ordering::Relaxed);
             }
         }
-        keep(s);
+    }
+    let result = json!({
+        "shown": s.shown,
+        "voice": s.voice,
+        "active": s.voice.as_deref().is_some_and(active),
+        "dictation": s.dictation,
+        "dictationActive": s.dictation.as_deref().is_some_and(active),
     });
+    drop(guard);
+    if changed {
+        tick(app);
+        if let Some(main) = app.get_webview_window(crate::MAIN) {
+            let _ = main.eval("window.dispatchEvent(new Event('uuli-pill-settings'))");
+        }
+        if !crate::desktop_dev(app) {
+            let handle = app.clone();
+            thread::spawn(move || crate::menu::rebuild(&handle));
+        }
+    }
+    Ok(result)
+}
+
+pub fn toggle(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if preferences(&handle, Some(!shown()), None, None).is_err() {
+            crate::say("could not save the pill setting");
+            thread::spawn(move || crate::menu::rebuild(&handle));
+        }
+    });
+}
+
+fn voice_key(keys: &str) -> Result<Shortcut, &'static str> {
+    let key = keys.parse::<Shortcut>().map_err(|_| "invalid")?;
+    let code = key.key.to_string();
+    if !key
+        .mods
+        .intersects(Modifiers::SUPER | Modifiers::CONTROL | Modifiers::ALT)
+        || !(code.starts_with("Key")
+            || code.starts_with("Digit")
+            || matches!(
+                code.as_str(),
+                "Space" | "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight"
+            ))
+    {
+        return Err("invalid");
+    }
+    if Some(key) == crate::overlay::SHORTCUT.parse::<Shortcut>().ok() {
+        return Err("reserved");
+    }
+    Ok(key)
+}
+
+fn register_voice(app: &AppHandle, key: Shortcut, mode: &'static str) -> Result<(), &'static str> {
+    app.global_shortcut()
+        .on_shortcut(key, move |app, _, event| {
+            let down = event.state() == ShortcutState::Pressed;
+            let original = down.then(native::front).flatten();
+            let Some(id) = audio::edge(mode, down, original.as_ref()) else {
+                return;
+            };
+            let target = if down {
+                front_json(original.as_ref())
+            } else {
+                front_json(native::front().as_ref())
+            };
+            tell(
+                app,
+                PILL,
+                &format!("voice('{}',{down},{target},{id})", mode),
+            );
+        })
+        .map_err(|_| "taken")
+}
+
+/// Open only the selected local chat, on the user's click.
+#[tauri::command]
+pub fn pill_chat(app: AppHandle, id: String) -> Result<(), ()> {
+    if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+        return Err(());
+    }
+    let main = app.get_webview_window(crate::MAIN).ok_or(())?;
+    main.eval(format!(
+        "window.dispatchEvent(new CustomEvent('uuli-open-chat',{{detail:'{id}'}}))"
+    ))
+    .map_err(|_| ())?;
+    crate::show(&app);
+    Ok(())
 }
 
 /// The menu bar item and Control Option U: opens the pill's line and puts the keys in it. False
@@ -460,6 +712,8 @@ pub fn ask(app: &AppHandle) -> bool {
 /// The page is up: where the pill sits and what is in front.
 #[tauri::command]
 pub fn pill_ready() -> Value {
+    #[cfg(debug_assertions)]
+    crate::say("the pill is ready");
     let guard = state();
     match guard.as_ref() {
         Some(s) => json!({
@@ -478,31 +732,27 @@ pub fn pill_size(app: AppHandle, width: f64, height: f64) {
     if !(width.is_finite() && height.is_finite()) {
         return;
     }
-    let size = (width.clamp(40.0, 640.0), height.clamp(ROW, 720.0));
+    let size = (width.clamp(40.0, 640.0), height.clamp(32.0, 720.0));
     on_main(&app, move |_, _, s| s.size = size);
 }
 
 /// The person started dragging the pill: it follows the pointer, and the stage shows the spots.
 #[tauri::command]
 pub fn pill_drag(app: AppHandle) {
-    on_main(&app, |_, mtm, s| {
+    on_main(&app, |app, mtm, s| {
         let (Some(pill), Some(stage)) = (s.pill, s.stage) else {
             return;
         };
         if !matches!(s.mode, Mode::Rest) || !native::pressing() {
             return;
         }
-        let at = native::pointer(mtm);
-        let frame = pill.frame(mtm);
-        // Held where it was grabbed, or by its middle if the size changed under the pointer.
-        let grab = if frame.contains(at) {
-            (at.0 - frame.x, at.1 - frame.y)
-        } else {
-            (s.size.0 / 2.0, s.size.1 / 2.0)
-        };
-        s.mode = Mode::Drag { grab, near: None };
-        s.hover = false;
+        s.mode = Mode::Drag { near: None };
+        tell(app, PILL, "dragging(true)");
         BUSY.store(true, Ordering::Relaxed);
+        if let Some(watcher) = WATCHER.get() {
+            watcher.unpark();
+        }
+        s.hover = false;
         stage.set_click_through(mtm, true);
         stage.show(mtm);
         pill.show(mtm);
@@ -511,11 +761,26 @@ pub fn pill_drag(app: AppHandle) {
 
 /// The person wants to mark a region: the stage covers the screen the pointer is on.
 #[tauri::command]
-pub fn pill_pick(app: AppHandle) {
-    on_main(&app, |app, mtm, s| {
+pub fn pill_pick(app: AppHandle, draw: Option<bool>, cancel: Option<bool>) {
+    on_main(&app, move |app, mtm, s| {
         let Some(stage) = s.stage else {
             return;
         };
+        if draw == Some(false) {
+            if matches!(s.mode, Mode::Draw { .. }) {
+                if cancel == Some(true) {
+                    s.mode = Mode::Rest;
+                    stage.hide(mtm);
+                    tell(app, STAGE, "rest()");
+                    BUSY.store(false, Ordering::Relaxed);
+                } else {
+                    tell(app, STAGE, "finish()");
+                }
+            } else if cancel != Some(true) {
+                tell(app, PILL, "drawn(null)");
+            }
+            return;
+        }
         if !matches!(s.mode, Mode::Rest) {
             return;
         }
@@ -523,62 +788,105 @@ pub fn pill_pick(app: AppHandle) {
         let Some(screen) = place::screen_at(&screens, native::pointer(mtm)) else {
             return;
         };
-        s.mode = Mode::Pick {
-            display: screen.id,
-            origin: (screen.frame.x, screen.frame.y),
+        let drawing = draw == Some(true);
+        s.mode = if drawing {
+            Mode::Draw {
+                origin: (screen.frame.x, screen.frame.y),
+                started: std::time::Instant::now(),
+            }
+        } else {
+            Mode::Pick {
+                screen: *screen,
+                locked: false,
+                started: std::time::Instant::now(),
+            }
         };
         BUSY.store(true, Ordering::Relaxed);
         stage.set_frame(mtm, screen.frame);
         stage.set_click_through(mtm, false);
-        tell(app, STAGE, "pick()");
+        tell(app, STAGE, if drawing { "draw()" } else { "pick()" });
         stage.take_keys(mtm);
     });
 }
 
-/// The stage's answer: the region, from its screen's top left, or nothing when the person
-/// pressed Escape. The pill's page hears it in points from the main screen's top left.
+type Strokes = Vec<Vec<[f64; 2]>>;
+
+fn global_marks(mut paths: Strokes, origin: (f64, f64)) -> Strokes {
+    paths.truncate(32);
+    for path in &mut paths {
+        path.truncate(1024);
+        for point in path {
+            point[0] += origin.0;
+            point[1] += origin.1;
+        }
+    }
+    paths
+}
+
+/// Bound the picture to the marks and a little context on their own screen.
+/// Empty or invalid ink must never turn into a window capture.
+fn marked_region(screen: place::Screen, paths: Strokes) -> Option<Value> {
+    let frame = screen.frame;
+    let paths = global_marks(paths, (frame.x, frame.y));
+    let mut points = paths.iter().flatten();
+    let &[mut x, mut y] = points.next()?;
+    let (mut right, mut bottom) = (x, y);
+    for &[a, b] in points {
+        x = x.min(a);
+        y = y.min(b);
+        right = right.max(a);
+        bottom = bottom.max(b);
+    }
+    x = (x - MARK_CONTEXT).floor().max(frame.x);
+    y = (y - MARK_CONTEXT).floor().max(frame.y);
+    let width = (right + MARK_CONTEXT).ceil().min(frame.x + frame.w) - x;
+    let height = (bottom + MARK_CONTEXT).ceil().min(frame.y + frame.h) - y;
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    Some(json!({ "x": x, "y": y, "width": width, "height": height,
+        "display": screen.id, "marks": paths }))
+}
+
 #[tauri::command]
-pub fn stage_done(
-    app: AppHandle,
-    x: Option<f64>,
-    y: Option<f64>,
-    width: Option<f64>,
-    height: Option<f64>,
-) {
+pub fn stage_done(app: AppHandle, strokes: Option<Strokes>) {
     on_main(&app, move |app, mtm, s| {
-        let Mode::Pick { display, origin } = std::mem::replace(&mut s.mode, Mode::Rest) else {
-            return;
+        let answer = match s.mode {
+            Mode::Draw { origin, .. } => {
+                let marks = strokes.map(|paths| global_marks(paths, origin));
+                format!("drawn({})", json!(marks))
+            }
+            Mode::Pick { screen, .. } => {
+                let region = strokes.and_then(|paths| marked_region(screen, paths));
+                format!("region({})", json!(region))
+            }
+            _ => return,
         };
+        s.mode = Mode::Rest;
         BUSY.store(false, Ordering::Relaxed);
         if let Some(stage) = s.stage {
             stage.hide(mtm);
         }
         tell(app, STAGE, "rest()");
-        let region = match (x, y, width, height) {
-            (Some(x), Some(y), Some(w), Some(h))
-                if [x, y, w, h].iter().all(|v| v.is_finite()) && w >= SMALLEST && h >= SMALLEST =>
-            {
-                json!({
-                    "x": (origin.0 + x).round(),
-                    "y": (origin.1 + y).round(),
-                    "width": w.round(),
-                    "height": h.round(),
-                    "display": display,
-                })
-            }
-            _ => Value::Null,
-        };
-        if let Some(pill) = s.pill {
-            pill.take_keys(mtm);
-        }
-        tell(app, PILL, &format!("region({region})"));
+        tell(app, PILL, &answer);
     });
 }
 
 /// Gives the keys back to the app in front: the pill closed, or a draft is about to be pasted.
 #[tauri::command]
-pub fn pill_release(app: AppHandle) {
-    on_main(&app, |_, mtm, s| {
+pub fn pill_release(app: AppHandle, dismiss: Option<bool>) {
+    on_main(&app, move |_, mtm, s| {
+        if dismiss == Some(true) && s.temporary {
+            s.temporary = false;
+            s.hover = false;
+            if let Some(pill) = s.pill {
+                pill.hide(mtm);
+            }
+            return;
+        }
+        if !s.shown && !s.temporary {
+            return;
+        }
         if let Some(pill) = s.pill {
             pill.give_keys_back(mtm);
         }
@@ -587,10 +895,19 @@ pub fn pill_release(app: AppHandle) {
 
 /// Takes the keys, so a line can be typed after a click on the pill.
 #[tauri::command]
-pub fn pill_keys(app: AppHandle) {
-    on_main(&app, |_, mtm, s| {
+pub fn pill_keys(app: AppHandle, voice: Option<bool>, quiet: Option<bool>) {
+    on_main(&app, move |_, mtm, s| {
+        if !s.shown && !s.temporary {
+            if voice != Some(true) {
+                return;
+            }
+            s.temporary = true;
+            s.placed = None;
+        }
         if let Some(pill) = s.pill {
-            if !pill.has_keys(mtm) {
+            if quiet == Some(true) {
+                pill.show(mtm);
+            } else if !pill.has_keys(mtm) {
                 pill.take_keys(mtm);
             }
         }
@@ -607,51 +924,69 @@ pub fn pill_cloak(app: AppHandle, on: bool) {
     });
 }
 
-/// What the app in front shows, without pressing a key in it: its name, bundle id and process,
-/// and through Accessibility its window's title, the selected text and the focused field. With
-/// Accessibility off, the name, bundle id and process alone. Nothing when Uuli is in front.
+/// Read just the requested front window's label, without a selection or a picture.
 #[tauri::command(async)]
-pub fn pill_seen() -> Value {
-    let Some(front) = state().as_ref().and_then(|s| s.front.clone()) else {
-        return json!({});
-    };
-    if front.pid == std::process::id() as i32 {
-        return json!({});
-    }
-    let mut seen = json!({ "pid": front.pid, "app": front.name, "bundle": front.bundle });
-    let read = crate::overlay::osascript(SEEN, &[&front.pid.to_string()]);
-    if let (Some(seen), Ok(Value::Object(read))) =
-        (seen.as_object_mut(), serde_json::from_str::<Value>(&read))
+pub fn pill_title(pid: i32) -> Option<String> {
+    if pid <= 0 || pid == std::process::id() as i32 || state().as_ref()?.front.as_ref()?.pid != pid
     {
-        for key in ["window", "selection", "field"] {
-            if let Some(Value::String(text)) = read.get(key) {
-                seen.insert(key.into(), Value::String(text.clone()));
-            }
-        }
+        return None;
     }
-    seen
+    extern "C" {
+        fn uuli_window_title(pid: i32, buffer: *mut u8, capacity: usize) -> usize;
+    }
+    let mut buffer = [0u8; 2048];
+    // SAFETY: title.m writes at most capacity bytes and never retains the buffer.
+    let len = unsafe { uuli_window_title(pid, buffer.as_mut_ptr(), buffer.len()) };
+    let title = std::str::from_utf8(buffer.get(..len)?).ok()?.trim();
+    (!title.is_empty()).then(|| title.to_owned())
 }
-
-/// Reads the window title, the selection and the focused field of one process. No key is pressed
-/// and the clipboard is not touched: the picture of the window stands in for a missing selection.
-const SEEN: &str = r#"
-function run(argv) {
-  const se = Application('System Events');
-  const p = se.applicationProcesses.whose({ unixId: Number(argv[0]) })[0];
-  const out = {};
-  try { out.window = p.windows[0].name(); } catch (e) {}
-  try {
-    const f = p.attributes.byName('AXFocusedUIElement').value();
-    try { const s = f.attributes.byName('AXSelectedText').value(); if (s) out.selection = String(s).slice(0, 6000); } catch (e) {}
-    try { const v = f.attributes.byName('AXValue').value(); if (typeof v === 'string' && v.length) out.field = v.slice(0, 2000); } catch (e) {}
-  } catch (e) {}
-  return JSON.stringify(out);
-}
-"#;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn region_keeps_the_marks_on_their_display_and_clamps_the_crop() {
+        let frame = Rect {
+            x: -1280.,
+            y: -60.,
+            w: 1280.,
+            h: 720.,
+        };
+        let screen = place::Screen {
+            id: 7,
+            frame,
+            free: frame,
+        };
+        assert!(marked_region(screen, vec![vec![]]).is_none());
+        let point = marked_region(screen, vec![vec![[10., 710.]]]).unwrap();
+        assert_eq!(
+            point,
+            json!({"display":7,"x":-1280.0,"y":554.0,"width":106.0,
+            "height":106.0,"marks":[[[-1270.0,650.0]]]})
+        );
+        let lines = marked_region(
+            screen,
+            vec![vec![[300., 200.], [400., 300.]], vec![[550., 350.]]],
+        )
+        .unwrap();
+        assert_eq!(lines["width"], 442.0);
+        assert_eq!(lines["height"], 342.0);
+        assert_eq!(lines["marks"][1][0], json!([-730.0, 290.0]));
+    }
+
+    #[test]
+    fn dev_copies_have_their_own_settings_and_start_clear_of_each_other() {
+        let (daily, left) = profile(Some(Path::new("daily")), Some(4610));
+        let (fresh, right) = profile(Some(Path::new("fresh")), Some(4611));
+        let (installed, centre) = profile(None, Some(4600));
+        assert_eq!(daily, Path::new("daily/pill.json"));
+        assert_eq!(fresh, Path::new("fresh/pill.json"));
+        assert_ne!(daily, installed);
+        assert_ne!(fresh, installed);
+        assert_eq!(centre, Anchor::DEFAULT);
+        assert!(left.slot < centre.slot && centre.slot < right.slot);
+    }
 
     #[test]
     fn what_is_kept_reads_back_and_a_broken_file_means_the_default_spot() {
@@ -662,15 +997,67 @@ mod tests {
             },
             display: 7,
             shown: false,
+            voice: None,
+            dictation: None,
+            microphone: None,
+            bindings_set: false,
         };
         let text = serde_json::to_string(&kept).unwrap();
         assert_eq!(
             text,
-            r#"{"edge":"left","slot":3,"display":7,"shown":false}"#
+            r#"{"edge":"left","slot":3,"display":7,"shown":false,"bindings_set":false}"#
         );
         let back: Kept = serde_json::from_str(&text).unwrap();
         assert_eq!(back.anchor, kept.anchor);
         assert!(serde_json::from_str::<Kept>("{").is_err());
+    }
+
+    #[test]
+    fn the_voice_shortcut_requires_a_modifier_and_keeps_ask_available() {
+        for keys in [
+            "KeyA",
+            "Shift+KeyW",
+            "Control+Escape",
+            "Control+Alt",
+            "ArrowUp",
+            "Shift+ArrowDown",
+        ] {
+            assert_eq!(voice_key(keys), Err("invalid"));
+        }
+        assert_eq!(voice_key("Alt+Control+KeyU"), Err("reserved"));
+        for keys in [
+            "Control+Alt+KeyV",
+            "Command+Digit3",
+            "Alt+Space",
+            "Command+ArrowUp",
+            "Command+ArrowDown",
+        ] {
+            assert!(voice_key(keys).is_ok(), "{keys}");
+        }
+    }
+
+    #[test]
+    fn a_saved_voice_shortcut_is_independent_of_the_display_switch() {
+        let kept = Kept {
+            anchor: Anchor::DEFAULT,
+            display: 1,
+            shown: false,
+            voice: Some("Command+ArrowDown".into()),
+            dictation: Some("Command+ArrowUp".into()),
+            microphone: Some(audio::Microphone {
+                uid: "test-input".into(),
+                name: "Desk mic".into(),
+            }),
+            bindings_set: true,
+        };
+        let back: Kept = serde_json::from_slice(&serde_json::to_vec(&kept).unwrap()).unwrap();
+        assert!(!back.shown);
+        assert_eq!(back.voice, kept.voice);
+        assert_eq!(back.dictation, kept.dictation);
+        assert_eq!(back.microphone, kept.microphone);
+        let old: Kept =
+            serde_json::from_str(r#"{"edge":"top","slot":1,"display":1,"shown":true}"#).unwrap();
+        assert!(old.microphone.is_none());
     }
 
     #[test]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pill-settings"
+description = "Enables the pill_settings command without any pre-configured scope."
+commands.allow = ["pill_settings"]
+
+[[permission]]
+identifier = "deny-pill-settings"
+description = "Denies the pill_settings command without any pre-configured scope."
+commands.deny = ["pill_settings"]

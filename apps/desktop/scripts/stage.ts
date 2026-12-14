@@ -38,6 +38,8 @@ import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { dictationFiles } from '../../../packages/models/src/dictation-files.ts';
+import { readManifest } from '../../../packages/models/scripts/shipping.ts';
 
 /**
  * The platforms the app is staged for, by Node's `<platform>-<arch>`, with the
@@ -303,6 +305,11 @@ const evaluationModel = join('Xenova', 'multilingual-e5-base');
 const voiceDir = join('pocket-tts', 'voices');
 const voiceFile = join(voiceDir, 'uuli.safetensors');
 
+const dictation = readManifest().dictation;
+const pinnedFiles = dictation
+  ? dictationFiles[dictation].files.map(([file]) => join('dictation', dictation, file))
+  : [];
+
 export function stagesModelFile(relativePath: string): boolean {
   if (relativePath === evaluationModel || relativePath.startsWith(evaluationModel + sep))
     return false;
@@ -314,6 +321,7 @@ export function shipsWithPacks(path: string) {
   return (
     path === '' ||
     path === 'RELEASE.json' ||
+    pinnedFiles.some((file) => path === file || file.startsWith(path + sep)) ||
     path === 'pocket-tts' ||
     path === voiceDir ||
     path === voiceFile ||

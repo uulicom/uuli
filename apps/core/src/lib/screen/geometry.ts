@@ -64,3 +64,29 @@ export function toPicture(shot: Shot, at: Point, of: 'taken' | 'sent' = 'taken')
   const scale = scaleOf(shot, of);
   return { x: x * scale.x, y: y * scale.y };
 }
+
+export type Strokes = [number, number][][];
+
+/** The stage reports global points. Keep only marks inside the captured window.
+ * Lift the pen at each boundary so leaving and re-entering never draws a chord. */
+export function pictureStrokes(shot: Shot, marks: unknown): Strokes {
+  const paths: Strokes = [];
+  if (!Array.isArray(marks)) return paths;
+  for (const path of marks.slice(0, 32)) {
+    if (!Array.isArray(path)) continue;
+    let segment: Strokes[number] | undefined;
+    for (const point of path.slice(0, 1024)) {
+      const p =
+        Array.isArray(point) && point.length === 2 && point.every(Number.isFinite)
+          ? toPicture(shot, { x: point[0], y: point[1] })
+          : null;
+      if (!p) {
+        segment = undefined;
+        continue;
+      }
+      if (!segment) paths.push((segment = []));
+      segment.push([p.x, p.y]);
+    }
+  }
+  return paths;
+}

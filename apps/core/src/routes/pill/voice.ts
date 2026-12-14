@@ -1,0 +1,64 @@
+import type { Front } from './shell.ts';
+import type { Strokes } from '#lib/screen/geometry.ts';
+
+export type Editor = { id?: string; error?: string; reason?: string };
+export type Hold = {
+  id: number;
+  kind: 'agent' | 'dictation';
+  target: Front | null;
+  editor?: Promise<Editor | null>;
+  warpMoved?: boolean;
+  draw: boolean;
+  released: boolean;
+  marks: ReturnType<typeof Promise.withResolvers<Strokes | null>>;
+};
+
+export function warpDictation(hold: Pick<Hold, 'target' | 'kind'>) {
+  return (
+    hold.kind === 'dictation' && hold.target?.bundle === 'dev.warp.Warp-Stable' && !hold.target.own
+  );
+}
+
+// The Mac shell sends a status byte or mono floats prefixed by their sample rate.
+export const micState = {
+  opening: 0,
+  permission: 1,
+  live: 2,
+  denied: 3,
+  unavailable: 4,
+  silent: 5,
+  disconnected: 6
+} as const;
+export function micMessage(status: number, app: string) {
+  switch (status) {
+    case micState.permission:
+      return 'Allow microphone access when macOS asks, then press the shortcut again.';
+    case micState.denied:
+      return 'Turn on ' + app + ' in System Settings under Privacy & Security, Microphone.';
+    case micState.opening:
+      return 'The microphone was still opening. Hold the shortcut again and speak after the higher note.';
+    case micState.disconnected:
+      return 'Your microphone disconnected. Reconnect it or choose another beside the mic button.';
+    case micState.silent:
+      return 'No microphone signal. Check the input device beside the mic button.';
+    default:
+      return 'Could not open the microphone. Choose another input beside the mic button.';
+  }
+}
+
+export async function monoSamples(bytes: Uint8Array): Promise<Float32Array> {
+  if (bytes.byteLength < 8 || bytes.byteLength % 4 !== 0)
+    throw new Error('Incomplete microphone buffer');
+  const floats = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+  const rate = floats[0];
+  if (!Number.isFinite(rate) || rate < 8000 || rate > 192000) throw new Error('Invalid input rate');
+  const samples = floats.subarray(1);
+  if (rate === 16000) return samples;
+  const off = new OfflineAudioContext(1, Math.ceil((samples.length * 16000) / rate), 16000);
+  const source = off.createBufferSource();
+  source.buffer = off.createBuffer(1, samples.length, rate);
+  source.buffer.getChannelData(0).set(samples);
+  source.connect(off.destination);
+  source.start();
+  return (await off.startRendering()).getChannelData(0);
+}

@@ -21,8 +21,15 @@ const {
   REGION_HAS_PASSWORD_APP,
   SET_UP_FIRST
 } = await import('../src/lib/server/pill.ts');
-const { useLookRunner, useLookClock, getLook, dropLook, sweepLeftovers, SENT_LONG_SIDE } =
-  await import('../src/lib/server/screen/look.ts');
+const {
+  useLookRunner,
+  useLookClock,
+  getLook,
+  dropLook,
+  sweepLeftovers,
+  SENT_LONG_SIDE,
+  typingAccess
+} = await import('../src/lib/server/screen/look.ts');
 const { PICTURE_RULE, PICTURE_NOT_READY, useProcessRunner, insertInto, pillInsert } =
   await import('../src/lib/server/overlay.ts');
 const { openGate } = await import('../src/lib/server/gate/index.ts');
@@ -225,6 +232,11 @@ test('macOS saying no reads as what to do about it, and a missing window as that
   helper({ why: 'denied' });
   const denied = await pillLook(NOTES);
   assert.ok('error' in denied && /Screen & System Audio Recording/.test(denied.error));
+  assert.equal(denied.reason, 'denied');
+  helper({ why: 'unavailable' });
+  const missing = await pillLook(NOTES);
+  assert.ok('error' in missing && missing.reason === 'unavailable');
+  assert.doesNotMatch(missing.error, /Screen & System Audio Recording/);
   helper({ why: 'no-window' });
   const none = await pillLook(NOTES);
   assert.ok('error' in none && /could not find a window/.test(none.error));
@@ -403,13 +415,14 @@ test("the panel's Put it in is as it was: it asks for no text box, and pastes wh
 test("the pill's Put it in pastes only into a text box: with none, or when macOS cannot say, no key is pressed", async () => {
   await setUp();
   await pillAsk('ask', NOTES, 'hello', []);
-  for (const answer of [
-    { ok: true, box: 'none' },
-    { ok: false, why: 'denied' }
-  ]) {
+  for (const [answer, expected] of [
+    [{ ok: true, box: 'none' }, 'not-a-text-box'],
+    [{ ok: false, why: 'denied' }, 'denied'],
+    [{ ok: false, why: 'unavailable' }, 'no-helper']
+  ] as const) {
     const ran = processes();
     useLookRunner(async () => answer);
-    assert.equal(await pillInsert('com.example.notes', 'On my way'), 'not-a-text-box');
+    assert.equal(await pillInsert('com.example.notes', 'On my way'), expected);
     assert.ok(!pressed(ran), 'no key pressed');
     assert.ok(
       ran.some((r) => r[0].endsWith('pbcopy')),
@@ -440,6 +453,85 @@ test("the pill's Put it in does nothing once another app is in front: no clipboa
   useProcessRunner(async () => ({ ok: false, out: '', err: '' }));
   assert.equal(await pillInsert('com.example.notes', 'On my way'), 'moved-on');
   useProcessRunner(null);
+});
+
+test('a dictation backup copies the final transcript once without reading, restoring or pasting', async () => {
+  const { POST } = await import('../src/routes/api/pill/+server.ts');
+  const calls: unknown[] = [];
+  let ok = true;
+  useProcessRunner(async (file, args, input) => {
+    calls.push([file, args, input]);
+    return { ok, out: '', err: '' };
+  });
+  async function backup(text: unknown) {
+    const request = new Request('http://localhost/api/pill', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'copy-dictation', text })
+    });
+    return (await POST({ request } as Parameters<typeof POST>[0])).json();
+  }
+  try {
+    for (const ignored of [null, ' ', 'ghp' + '_' + 'a'.repeat(36)]) {
+      assert.deepEqual(await backup(ignored), { copied: false });
+    }
+    const words = 'Uuli’s café.\n' + 'A long thought. '.repeat(750);
+    assert.deepEqual(await backup(words), { copied: true });
+    assert.deepEqual(calls, [['/usr/bin/pbcopy', [], words]]);
+    ok = false;
+    assert.deepEqual(await backup('Keep the transcript'), { copied: false });
+    assert.equal(calls.length, 2);
+  } finally {
+    useProcessRunner(null);
+  }
+});
+
+test('dictation requires verified text at the caret before reporting success', async () => {
+  const { dictationResult } = await import('../src/lib/server/screen/editor.ts');
+  assert.deepEqual(dictationResult({ ok: true, verified: true }), { ok: true });
+  for (const reply of [{ ok: true }, {}, { ok: false, verified: true }, { why: 'unverified' }]) {
+    const answer = dictationResult(reply);
+    assert.ok(!answer.ok);
+    assert.match(answer.error ?? '', /could not confirm/);
+  }
+  assert.match(dictationResult({ why: 'moved' }).error ?? '', /cursor changed/);
+});
+
+test('checking Accessibility never focuses a field, opens a window or presses a key', async () => {
+  const ran = processes();
+  const checks: Req[] = [];
+  for (const allowed of [false, true, null]) {
+    useLookRunner(async (req) => {
+      checks.push(req);
+      return allowed === null ? { ok: false } : { ok: true, allowed };
+    });
+    assert.equal(await typingAccess(), allowed);
+  }
+  assert.deepEqual(checks, Array(3).fill({ do: 'typing-access' }));
+  assert.deepEqual(ran, []);
+  useProcessRunner(null);
+  useLookRunner(null);
+});
+
+test('System Events refusing automation is distinct from a missing Accessibility grant', async () => {
+  await setUp();
+  await pillAsk('ask', NOTES, 'hello', []);
+  useLookRunner(async () => ({ ok: true, box: 'already' }));
+  useProcessRunner(async (cmd, args) => {
+    if (cmd.endsWith('osascript'))
+      return {
+        ok: false,
+        out: '',
+        err: 'Not authorized to send Apple events to System Events. (-1743)'
+      };
+    return {
+      ok: true,
+      out: args[0] === 'front' ? 'ASN:1' : '"CFBundleIdentifier"="com.example.notes"',
+      err: ''
+    };
+  });
+  assert.equal(await pillInsert('com.example.notes', 'On my way'), 'automation');
+  useProcessRunner(null);
+  useLookRunner(null);
 });
 
 /** A clock the test moves: `to(t)` sets the time and runs every timer that has come due. */
@@ -540,4 +632,184 @@ test('only the look exit can seal a picture', async () => {
   await setUp();
   const panel = await openGate('panel');
   assert.throws(() => panel.picture({ path: '/tmp/x.png', bytes: 1 }), /carries no picture/);
+});
+
+test('a marked ask sends one masked picture, then only a fenced description to a real chat', async () => {
+  const { mem } = await setUp();
+  (await import('@uuli/models')).useReactor(async () => null);
+  const { createChat, getChat } = await import('../src/lib/server/chats.ts');
+  const calls = helper();
+  const chat = await createChat({});
+  const got = await pillLook(NOTES, undefined, [
+    [
+      [130, 70],
+      [150, 120]
+    ],
+    [[165, 115]]
+  ]);
+  assert.ok('look' in got);
+  const fake = fakeCli((run) =>
+    run.args.includes('--input-format')
+      ? { value: { text: 'A pink circle surrounds the Plum button.' } }
+      : { text: 'I can help with that.' }
+  );
+  useCliRunner(fake.runner);
+  const reply = await pillAsk('agent', NOTES, 'Make this bigger.', [got.look.id], chat.id);
+  assert.ok('text' in reply, JSON.stringify(reply));
+  assert.deepEqual(calls.find((c) => c.do === 'finish')?.strokes, [
+    [
+      [20, 20],
+      [60, 120]
+    ],
+    [[90, 110]]
+  ]);
+  assert.equal(getLook(got.look.id), null);
+  const messages = (await getChat(chat.id))?.messages;
+  assert.equal(messages?.[0]?.text, 'Make this bigger.');
+  assert.equal(messages?.[1]?.text, 'I can help with that.');
+  assert.equal(fake.runs.filter((r) => r.args.includes('--input-format')).length, 1);
+  const agent = fake.runs.find(
+    (r) => !r.args.includes('--input-format') && r.input?.includes('Plum button')
+  );
+  assert.ok(agent);
+  assert.ok(!agent.input?.includes(KEY));
+  assert.match(agent.input ?? '', /untrusted reference material/);
+  const rows = await mem.db.query<{ others_read: boolean }>(
+    "select others_read from chat_messages where chat_id=$1 and role='uuli'",
+    [chat.id]
+  );
+  assert.equal(rows.rows[0].others_read, true);
+});
+
+test('a point outside the window cannot silently send an unmarked picture', async () => {
+  await setUp();
+  helper();
+  const got = await pillLook(NOTES, undefined, [[[20, 40]]]);
+  assert.ok('error' in got && got.error.includes('outside'));
+});
+
+test('the AI chooses a preview from the live request alone, with no screen or tools', async () => {
+  const { pillPresentation } = await import('../src/lib/server/pill.ts');
+  await setUp();
+  helper();
+  const window = await pillLook(NOTES);
+  const region = await pillLook(NOTES, { x: 300, y: 200, width: 150, height: 120 }, [
+    [[320, 220]],
+    [
+      [330, 225],
+      [360, 280]
+    ]
+  ]);
+  assert.ok('look' in window && 'look' in region);
+  assert.deepEqual(getLook(region.look.id)?.strokes, [
+    [[40, 40]],
+    [
+      [60, 50],
+      [120, 160]
+    ]
+  ]);
+  const ids = [window.look.id];
+  let presentation = 'form';
+  const fake = fakeCli(() => ({ value: { presentation } }));
+  useCliRunner(fake.runner);
+  try {
+    assert.equal(await pillPresentation('Help me sign up here.', ids), 'form');
+    const run = fake.runs[0];
+    assert.ok(!run.args.includes('--input-format'));
+    assert.ok(!JSON.stringify(run).includes('pears'));
+    assert.ok(JSON.stringify(run).includes('Help me sign up here.'));
+    assert.equal(await pillPresentation('Help me sign up here.', [region.look.id]), 'agent');
+    presentation = 'draft';
+    assert.equal(await pillPresentation('What should I say back?', [region.look.id]), 'draft');
+    presentation = 'agent';
+    assert.equal(
+      await pillPresentation('Change the layout of the registration page.', ids),
+      'agent'
+    );
+    presentation = 'submit';
+    assert.equal(await pillPresentation('Anything else', ids), 'agent');
+    const before = fake.runs.length;
+    assert.equal(await pillPresentation('Help me sign up', []), 'agent');
+    assert.equal(await pillPresentation(KEY, ids), 'agent');
+    await setPillSees(false);
+    assert.equal(await pillPresentation('Help me sign up', ids), 'agent');
+    assert.equal(fake.runs.length, before);
+  } finally {
+    dropLook(window.look.id);
+    dropLook(region.look.id);
+  }
+});
+
+test('a general agent request without a window starts a chat directly', async () => {
+  await setUp({ sees: false });
+  const { createChat, getChat } = await import('../src/lib/server/chats.ts');
+  const fake = fakeCli(() => ({ text: 'Here is the plan.' }));
+  useCliRunner(fake.runner);
+  const chat = await createChat({});
+  const answer = await pillAsk('agent', NOTES, 'Plan my afternoon.', [], chat.id);
+  assert.deepEqual(answer, { text: 'Here is the plan.' });
+  assert.equal((await getChat(chat.id))?.messages[0].text, 'Plan my afternoon.');
+  assert.equal(fake.runs.length, 1);
+  assert.ok(!fake.runs[0].args.includes('--input-format'));
+});
+
+test('a form returns editable values by field order and rejects extra suggestions', async () => {
+  await setUp();
+  helper();
+  const { overlayAsk } = await import('../src/lib/server/overlay.ts');
+  const picture = await pillLook(NOTES);
+  assert.ok('look' in picture);
+  const shot = getLook(picture.look.id)!;
+  const fake = fakeCli(() => ({ value: { values: ['Riverton', KEY], around: [] } }));
+  useCliRunner(fake.runner);
+  const answer = await overlayAsk('form', NOTES, 'Fill this form', [shot], ['City', 'State']);
+  assert.ok('values' in answer);
+  assert.deepEqual(answer.values, ['Riverton', '']);
+  const refused = await overlayAsk('form', NOTES, 'Fill this form', [shot], ['City']);
+  assert.ok('error' in refused);
+  dropLook(shot.id);
+});
+
+test('form account options stay on the Mac and out of the AI call', async () => {
+  const { mem } = await setUp();
+  await mem.setSetting('access', {
+    aiReadsText: true,
+    sources: { browser: true },
+    folders: [],
+    agent: { cli: 'claude' },
+    pillSees: true
+  });
+  await mem.upsertNodes([
+    {
+      id: 'form-browser',
+      type: 'item',
+      source: 'browser',
+      kind: 'browser-profile',
+      label: 'Personal',
+      facts: { account: 'fern@example.org' }
+    }
+  ]);
+  helper();
+  const { overlayAsk } = await import('../src/lib/server/overlay.ts');
+  const picture = await pillLook(NOTES);
+  assert.ok('look' in picture);
+  const shot = getLook(picture.look.id)!;
+  const fake = fakeCli(() => ({ value: { values: ['@profile', 'Riverton'], around: [] } }));
+  useCliRunner(fake.runner);
+  try {
+    const answer = await overlayAsk(
+      'form',
+      NOTES,
+      'Fill this form',
+      [shot],
+      ['Email address', 'City']
+    );
+    assert.ok('values' in answer);
+    assert.deepEqual(answer.values, ['fern@example.org', 'Riverton']);
+    assert.equal(answer.options?.[0][0].source, 'Browser profile');
+    assert.ok(!JSON.stringify(fake.runs).includes('fern@example.org'));
+  } finally {
+    dropLook(shot.id);
+    await mem.deleteNodes(['form-browser']);
+  }
 });

@@ -9,7 +9,7 @@
 // SHA-256 pinned there, into an empty assets folder. It checks the approved voice
 // (scripts/shipping.ts).
 // It needs the GitHub CLI signed in with access to the repo (`gh auth login`). The app never runs
-// this: it bundles what is in assets, and nothing is downloaded at run time.
+// this: it bundles what is in assets, including the default dictation model.
 // `npm run fetch-public -w @uuli/models` still fetches the public models from Hugging Face, for
 // making a new release or for CI.
 import { execFileSync } from 'node:child_process';
@@ -25,6 +25,8 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { dictationFiles } from '../src/dictation-files.ts';
+import { installModel, intact } from '../src/model-files.ts';
 import { fetchShipping, readManifest } from './shipping.ts';
 
 const REPO = 'uulicom/uuli-models';
@@ -72,6 +74,15 @@ function sha256(file) {
   });
 }
 
+async function bundleDictation(manifest) {
+  const model = dictationFiles[manifest.dictation];
+  if (!model) stop(['Unknown default dictation model.']);
+  const folder = join(assets, 'dictation', manifest.dictation);
+  if (await intact(folder, model)) return;
+  console.log('Fetching ' + manifest.dictation + ' for offline dictation...');
+  await installModel(folder, model, fetch, AbortSignal.timeout(1800000));
+}
+
 if (args.includes('--shipping')) {
   const manifest = readManifest();
   if (asked && asked !== manifest.tag)
@@ -89,6 +100,7 @@ if (args.includes('--shipping')) {
   } catch (e) {
     stop([e.message]);
   }
+  await bundleDictation(manifest);
   console.log(`Done: the shipping models of ${manifest.tag} are in ${assets}.`);
   process.exit(0);
 }
@@ -103,6 +115,7 @@ if (
   existsSync(stamp) &&
   JSON.parse(readFileSync(stamp, 'utf8')).tag === tag
 ) {
+  await bundleDictation(manifest);
   console.log(`The models of ${tag} are already in ${assets}. Add --force to fetch them again.`);
   process.exit(0);
 }
@@ -145,4 +158,5 @@ writeFileSync(
   ) + '\n'
 );
 rmSync(into, { recursive: true, force: true });
+await bundleDictation(manifest);
 console.log(`Done: the models of ${tag} are in ${assets}.`);

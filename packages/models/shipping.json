@@ -1,5 +1,6 @@
 {
-  "about": "The models a release of Uuli ships. A release fetches these files by name from the models release with this tag and checks each against the size and SHA-256 here. A file on the never list is never fetched. speechFiles lists every voice, audio or .safetensors file the app may carry, by its path under assets, with its SHA-256; the bundle check refuses any other.",
+  "about": "The models a release of Uuli ships. A release fetches these files by name from the models release with this tag and checks each against the size and SHA-256 here. The dictation entry names the separately pinned public model in src/dictation-files.ts. A file on the never list is never fetched. speechFiles lists every voice, audio or .safetensors file the app may carry, by its path under assets, with its SHA-256; the bundle check refuses any other.",
+  "dictation": "parakeet-v2",
   "tag": "models-2026-12-08",
   "assets": [
     {

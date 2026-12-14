@@ -7,7 +7,7 @@ import { isPasteResult, pasteNote, type Draft, type PasteAnswer } from '../panel
 import type { Front, Seen } from './shell.ts';
 
 /** What the pill's paste answers: the panel's answers, or `moved-on`. */
-export type PutAnswer = PasteAnswer | 'moved-on';
+export type PutAnswer = PasteAnswer | 'moved-on' | 'no-helper' | 'automation';
 
 const movedOn = (app: string) =>
   `You are in another app now. Go back to ${app} and press Put it in again, or press Copy.`;
@@ -32,7 +32,13 @@ export async function pasteThroughPill({ bundle, text }: Draft): Promise<PutAnsw
   }).catch(() => null);
   const j = (await r?.json().catch(() => null)) as { answer?: unknown } | null;
   const answer = j?.answer;
-  if (answer === 'moved-on' || isPasteResult(answer)) return answer;
+  if (
+    answer === 'moved-on' ||
+    answer === 'no-helper' ||
+    answer === 'automation' ||
+    isPasteResult(answer)
+  )
+    return answer;
   const off = answer as Partial<Unavailable> | undefined;
   return off?.unavailable === true && typeof off.reason === 'string'
     ? { unavailable: true, reason: off.reason }
@@ -40,8 +46,22 @@ export async function pasteThroughPill({ bundle, text }: Draft): Promise<PutAnsw
 }
 
 /** What the pill shows after "Put it in". */
-export function putNote(answer: PutAnswer, app: string): { ok: boolean; note: string } {
+export function putNote(
+  answer: PutAnswer,
+  app: string,
+  appName = 'Uuli'
+): { ok: boolean; note: string } {
   if (answer === 'moved-on') return { ok: false, note: movedOn(app) };
+  if (answer === 'automation')
+    return {
+      ok: false,
+      note: `In Privacy & Security, open Automation and allow ${appName} to control System Events. Your draft is on the clipboard.`
+    };
+  if (answer === 'no-helper')
+    return {
+      ok: false,
+      note: `Uuli could not check the typing field in ${app}. Click the field and press Command V to paste the draft from your clipboard.`
+    };
   if (answer === 'not-a-text-box')
     return {
       ok: false,

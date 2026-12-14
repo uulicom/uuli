@@ -3,11 +3,22 @@
   import '../app.css';
   import ModelDownload from '#lib/flow/ModelDownload.svelte';
   import { onMount } from 'svelte';
+  import { goto } from '$app/navigation';
+  import { page } from '$app/state';
   import { platform } from '#lib/platform.svelte.ts';
   import { installTitleBar } from '#lib/shell/title-bar.ts';
 
   const devProfile = import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV;
   let { children } = $props();
+
+  onMount(() => {
+    const openChat = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
+      if (/^[a-f0-9-]{36}$/.test(id)) void goto('/chats/' + id);
+    };
+    window.addEventListener('uuli-open-chat', openChat);
+    return () => window.removeEventListener('uuli-open-chat', openChat);
+  });
 
   onMount(() => {
     if (platform.os === 'darwin') return installTitleBar();
@@ -19,7 +30,7 @@
   {#if !import.meta.env.DEV && typeof location !== 'undefined' && ['/', '/home'].includes(location.pathname)}
     <ModelDownload />
   {/if}
-  {#if devProfile}
+  {#if devProfile && page.url.pathname !== '/pill'}
     <div class="dev-flag">Uuli Dev · {devProfile === 'fresh' ? 'Fresh start' : 'Local'}</div>
   {/if}
 </div>

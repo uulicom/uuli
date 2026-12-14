@@ -39,9 +39,10 @@
         {READ_FAILED}
       {:else}
         When you ask from the pill over another app, Uuli takes one picture of the window in front,
-        or of the part of the screen you mark. It reads it on this Mac, covers any password or code,
-        and sends it to your AI for that one answer. Nothing is kept, and it never takes a picture
-        of a password app. macOS asks for Screen Recording the first time.
+        or of the part you mark. It covers detected secrets and sends the picture to your AI once.
+        The chat uses a description of the picture. The request and answer stay in your chat
+        history. Uuli discards the picture and skips password apps. macOS asks for Screen Recording
+        the first time.
       {/if}
     </div>
   </div>

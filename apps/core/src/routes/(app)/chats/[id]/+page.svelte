@@ -77,6 +77,7 @@
   import { toast, toasts } from '#lib/ui/toast.svelte.ts';
   import { runSave } from '#lib/ui/undo.ts';
   import { elevenVoice } from '#lib/voice/eleven.ts';
+  import { MicrophoneError } from '#lib/voice/inputs.ts';
   import { Listener } from '#lib/voice/listen.ts';
 
   /** The computer's own words: "this Mac", "this PC". */
@@ -417,11 +418,13 @@
         return;
       }
       listening = true;
-    } catch {
+    } catch (error) {
       mic.cancel();
       if (listener === mic) {
         listener = null;
-        toast('Uuli couldn’t start the microphone.');
+        toast(
+          error instanceof MicrophoneError ? error.message : 'Uuli couldn’t start the microphone.'
+        );
       }
     }
   }
@@ -429,7 +432,7 @@
   async function holdEnd() {
     const mic = listener;
     listener = null;
-    if (!mic || !listening) return;
+    if (!mic || !listening) return mic?.cancel();
     listening = false;
     transcribing = true;
     const current = ++recordingId;

@@ -8,8 +8,11 @@ use serde::{Deserialize, Serialize};
 pub const SLOTS: u8 = 5;
 /// Clear space between the pill and the edge it hugs.
 pub const GAP: f64 = 6.0;
-/// The height of the pill's own row, closed. An open pill on a side edge keeps this row in place.
-pub const ROW: f64 = 32.0;
+/// The 32 point row has a one point border and eight points of shadow space on each side.
+pub const INSET: f64 = 8.0;
+pub const DIAMETER: f64 = 34.0;
+pub const SIDE: f64 = DIAMETER + 2.0 * INSET;
+pub const CLOSED: (f64, f64) = (SIDE, SIDE);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -96,8 +99,8 @@ pub fn frame(screen: &Screen, at: Anchor, (w, h): (f64, f64)) -> Rect {
     let (x, y) = match at.edge {
         Edge::Top => (sx - w / 2.0, sy),
         Edge::Bottom => (sx - w / 2.0, sy - h),
-        Edge::Left => (sx, sy - ROW / 2.0),
-        Edge::Right => (sx - w, sy - ROW / 2.0),
+        Edge::Left => (sx, sy - SIDE / 2.0),
+        Edge::Right => (sx - w, sy - SIDE / 2.0),
     };
     let f = screen.free;
     let within = |v: f64, start: f64, room: f64, size: f64| {
@@ -112,11 +115,32 @@ pub fn frame(screen: &Screen, at: Anchor, (w, h): (f64, f64)) -> Rect {
     }
 }
 
-/// The spot nearest a point on this screen.
+/// The folded circle follows the pointer even when the drag began on a wide header.
+pub fn dragged((x, y): (f64, f64)) -> Rect {
+    Rect {
+        x: x - SIDE / 2.0,
+        y: y - SIDE / 2.0,
+        w: SIDE,
+        h: SIDE,
+    }
+}
+
+/// Visible outline of a closed pill, in screen coordinates.
+pub fn circle(screen: &Screen, at: Anchor) -> Rect {
+    let f = frame(screen, at, CLOSED);
+    Rect {
+        x: f.x + INSET,
+        y: f.y + INSET,
+        w: DIAMETER,
+        h: DIAMETER,
+    }
+}
+
+/// Highlight and drop at the nearest visible circle.
 pub fn nearest(screen: &Screen, (x, y): (f64, f64)) -> Anchor {
     let far = |at: &Anchor| {
-        let (sx, sy) = spot(screen, *at);
-        (sx - x).powi(2) + (sy - y).powi(2)
+        let r = circle(screen, *at);
+        (r.x + r.w / 2.0 - x).powi(2) + (r.y + r.h / 2.0 - y).powi(2)
     };
     Anchor::all()
         .min_by(|a, b| far(a).total_cmp(&far(b)))
@@ -177,7 +201,7 @@ mod tests {
         let (x, y) = spot(&s, Anchor::DEFAULT);
         assert_eq!(x, 756.0);
         assert_eq!(y, 38.0 + GAP);
-        let f = frame(&s, Anchor::DEFAULT, (220.0, ROW));
+        let f = frame(&s, Anchor::DEFAULT, CLOSED);
         assert_eq!(f.x + f.w / 2.0, 756.0);
         assert_eq!(f.y, 44.0);
     }
@@ -193,10 +217,10 @@ mod tests {
             edge: Edge::Bottom,
             slot: 2,
         };
-        let closed = frame(&s, top, (220.0, ROW));
+        let closed = frame(&s, top, CLOSED);
         let open = frame(&s, top, (420.0, 300.0));
         assert_eq!(closed.y, open.y);
-        let closed = frame(&s, bottom, (220.0, ROW));
+        let closed = frame(&s, bottom, CLOSED);
         let open = frame(&s, bottom, (420.0, 300.0));
         assert_eq!(closed.y + closed.h, open.y + open.h);
         // Above the Dock, never under it.
@@ -208,7 +232,7 @@ mod tests {
         let s = laptop();
         for edge in [Edge::Left, Edge::Right] {
             let at = Anchor { edge, slot: 1 };
-            let closed = frame(&s, at, (220.0, ROW));
+            let closed = frame(&s, at, CLOSED);
             let open = frame(&s, at, (420.0, 300.0));
             assert_eq!(closed.y, open.y);
         }
@@ -236,6 +260,18 @@ mod tests {
                 f.y >= s.free.y && f.y + f.h <= s.free.y + s.free.h,
                 "{at:?}"
             );
+        }
+    }
+
+    #[test]
+    fn at_every_marker_the_dragged_circle_matches_the_landed_one() {
+        let screen = laptop();
+        for at in Anchor::all() {
+            let r = circle(&screen, at);
+            assert_eq!((r.w, r.h), (34.0, 34.0));
+            let pointer = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+            assert_eq!(nearest(&screen, pointer), at);
+            assert_eq!(dragged(pointer), frame(&screen, at, CLOSED));
         }
     }
 

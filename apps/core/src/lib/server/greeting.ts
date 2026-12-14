@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { memory, uuliHome } from '@uuli/memory';
+import { uuliHome } from '@uuli/memory';
 import { isUnavailable, type Unavailable } from '@uuli/platform';
 import { sayable, speak, voiceKey, type VoiceChoice } from './voice.ts';
 import { LEAD_IN_MS } from './wav.ts';
@@ -18,8 +18,7 @@ export async function greetingAudio(
     );
     if (existsSync(file)) return { audio: readFileSync(file), type: 'audio/mp4' };
   }
-  const saved = await (await memory()).getSetting<VoiceChoice>('voice');
-  const choice: VoiceChoice = { provider: 'uuli', nameAs: saved?.nameAs };
+  const choice: VoiceChoice = { provider: 'uuli' };
   const dir = join(uuliHome(), 'voice');
   // The lead-in is part of the key, so a clip made before it changed is made again.
   const id = createHash('sha1')

@@ -64,15 +64,9 @@ fn main() {
     } else {
         builder
     };
-    let builder = builder.plugin(tauri_plugin_dialog::init()).plugin(
-        tauri_plugin_global_shortcut::Builder::new()
-            .with_handler(|app, _shortcut, event| {
-                if event.state() == ShortcutState::Pressed {
-                    ask(app);
-                }
-            })
-            .build(),
-    );
+    let builder = builder
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build());
     // The silent notice for a promise due soon, posted from Rust by the menu thread
     // (src/menu.rs). No capability grants the page the plugin's commands.
     #[cfg(target_os = "macos")]
@@ -93,7 +87,11 @@ fn main() {
             tray(&handle)?;
             // Registered here, not by the plugin's builder: there a shortcut another program
             // holds fails the plugin, and with it the whole app.
-            if let Err(e) = handle.global_shortcut().register(overlay::SHORTCUT) {
+            if let Err(e) = handle.global_shortcut().on_shortcut(overlay::SHORTCUT, |app, _, event| {
+                if event.state() == ShortcutState::Pressed {
+                    ask(app);
+                }
+            }) {
                 say(&format!(
                     "the panel shortcut could not be registered ({e}); the menu bar item still works"
                 ));
@@ -109,9 +107,14 @@ fn main() {
                 if window.label() == MAIN {
                     window_frame::save(window.app_handle());
                 }
-                if window.label() == MAIN && !desktop_dev(window.app_handle()) {
+                if window.label() == MAIN {
                     api.prevent_close();
-                    let _ = window.hide();
+                    if desktop_dev(window.app_handle()) {
+                        // The pill and its hidden stage would otherwise keep Dev running.
+                        window.app_handle().exit(0);
+                    } else {
+                        let _ = window.hide();
+                    }
                 }
             }
         });
@@ -122,6 +125,11 @@ fn main() {
     // The pill's page and the stage ask the shell to place, drag and mark (src/pill.rs).
     #[cfg(target_os = "macos")]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        pill::pill_settings,
+        pill::pill_chat,
+        pill::audio::pill_audio,
+        pill::audio::pill_warp,
+        pill::audio::voice_inputs,
         pill::pill_ready,
         pill::pill_size,
         pill::pill_drag,
@@ -129,7 +137,7 @@ fn main() {
         pill::pill_release,
         pill::pill_keys,
         pill::pill_cloak,
-        pill::pill_seen,
+        pill::pill_title,
         pill::stage_done
     ]);
     // A failure here is logged, not a panic: a windowed app's panic message goes nowhere.
@@ -191,7 +199,7 @@ fn start(app: &AppHandle) {
                 overlay::set_server(&url);
                 open_main(app, &url);
                 #[cfg(target_os = "macos")]
-                pill::open(app, &url);
+                pill::open(app, &url, None);
                 if let Some(port) = url.port_or_known_default() {
                     menu::start(app.clone(), port);
                 }
@@ -299,11 +307,11 @@ fn start(app: &AppHandle) {
     // finds it awake.
     let on_ready = || {
         open_main(app, &url);
+        #[cfg(target_os = "macos")]
+        pill::open(app, &url, dev.then_some(server.home.as_path()));
         if dev {
             return;
         }
-        #[cfg(target_os = "macos")]
-        pill::open(app, &url);
         menu::start(app.clone(), port);
         #[cfg(target_os = "macos")]
         update::watch(app.clone(), port);
@@ -519,10 +527,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
         id if id.starts_with(menu::LINE) => show(app),
         menu::ASK => ask(app),
         #[cfg(target_os = "macos")]
-        menu::PILL => {
-            pill::toggle(app);
-            menu::rebuild(app);
-        }
+        menu::PILL => pill::toggle(app),
         menu::OPEN => show(app),
         menu::LOGIN => {
             let app = app.clone();

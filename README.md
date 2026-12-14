@@ -44,7 +44,7 @@ Review [privacy settings and destinations](PRIVACY.md), the [generated sharing i
 1. `git clone https://github.com/uulicom/uuli.git`
 2. `cd Uuli`
 3. `npm install`
-4. `npm run fetch -w @uuli/models`. This downloads every model Uuli uses once, about 1.1 GB, from the private `uulicom/uuli-models` repo. It needs the GitHub CLI signed in (`gh auth login`) with access to that repo.
+4. `npm run fetch -w @uuli/models`. This downloads the bundled models from the private `uulicom/uuli-models` repo and Parakeet V2 from Hugging Face. It needs the GitHub CLI signed in (`gh auth login`) with access to that repo.
 
 ### Run the desktop app while you work on it
 

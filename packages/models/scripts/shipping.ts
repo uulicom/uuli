@@ -33,6 +33,7 @@ export interface ShippingAsset {
 }
 
 export interface ShippingManifest {
+  dictation?: string;
   tag: string;
   assets: ShippingAsset[];
   /** Release files a release never fetches. */

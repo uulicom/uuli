@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api, KeychainRefused } from '#lib/api.ts';
+  import type { VoiceChoice } from '#lib/server/voice.ts';
   import Button from '#lib/ui/Button.svelte';
+  import Dropdown from '#lib/ui/Dropdown.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { runSave } from '#lib/ui/undo.ts';
@@ -11,12 +13,6 @@
   /** The computer's own words: "this Mac", "this PC". */
   const w = $derived(platform.words);
 
-  interface Choice {
-    provider: 'uuli' | 'elevenlabs';
-    elevenVoiceId?: string;
-    elevenVoiceName?: string;
-    nameAs?: string;
-  }
   interface ElevenVoice {
     id: string;
     name: string;
@@ -24,7 +20,7 @@
     description: string;
   }
 
-  let choice = $state<Choice>({ provider: 'uuli' });
+  let choice = $state<VoiceChoice>({ provider: 'uuli' });
   let hasKey = $state(false);
   /** Uuli's own voice is bundled in this copy. */
   let uuliVoice = $state(false);
@@ -38,7 +34,7 @@
     const r = await fetch('/api/voice');
     if (!r.ok) return;
     const j = (await r.json()) as {
-      choice: Choice;
+      choice: VoiceChoice;
       uuliVoice?: boolean;
       hasKey: boolean;
     };
@@ -59,7 +55,7 @@
   let picks = 0;
 
   /** Shows the new voice at once and puts the old one back when the core refuses it. */
-  async function save(next: Choice) {
+  async function save(next: VoiceChoice) {
     const was = choice;
     const pick = ++picks;
     choice = next;
@@ -112,7 +108,7 @@
    * Plays a sample. Any failure says so and brings Listen back, so the button is never stuck busy.
    * A rejected play() and an `error` event may both fire; `toast` keeps one at a time.
    */
-  async function preview(c: Choice) {
+  async function preview(c: VoiceChoice) {
     playing = true;
     const failed = () => {
       toast(PREVIEW_FAILED);
@@ -130,16 +126,14 @@
     }
   }
 
-  const MORE_VOICES =
-    'Premium voices sound best. Add more in System Settings, Accessibility, Spoken Content, System voice, Manage Voices.';
   const PICKED = 'rounded-14 border border-accent-line bg-accent-surface';
   const keychain = $derived(platform.can('secrets'));
 </script>
 
-<div class="grid grid-cols-1 items-start gap-3 md:grid-cols-2" role="radiogroup" aria-label="Voice">
+<div class="grid grid-cols-1 gap-3 md:grid-cols-2" role="radiogroup" aria-label="Voice">
   <div class="flex flex-col gap-3 p-4 {choice.provider === 'uuli' && uuliVoice ? PICKED : 'card'}">
     <label
-      class="text-body flex h-6 items-center gap-2.5 font-medium {uuliVoice
+      class="text-body flex min-h-6 items-center gap-2.5 font-medium {uuliVoice
         ? ''
         : 'text-content-secondary'}"
     >
@@ -149,7 +143,7 @@
         class="size-4 shrink-0 accent-(--color-accent)"
         disabled={!uuliVoice}
         checked={choice.provider === 'uuli' && uuliVoice}
-        onchange={() => save({ provider: 'uuli', nameAs: choice.nameAs })}
+        onchange={() => save({ provider: 'uuli' })}
       />
       Uuli's own voice
     </label>
@@ -158,38 +152,16 @@
         Made on this {w.computer} by a small open model that comes with Uuli. Free, and nothing is sent
         anywhere.
       </p>
-      <div class="flex flex-col gap-1.5">
-        <label class="text-content-muted text-caption" for="name-as">
-          How it says "Uuli". Spell it the way it should sound.
-        </label>
-        <div class="flex gap-2">
-          <input
-            id="name-as"
-            value={choice.nameAs ?? 'Oolee'}
-            onchange={(e) =>
-              save({
-                ...choice,
-                provider: 'uuli',
-                nameAs: (e.target as HTMLInputElement).value.trim() || undefined
-              })}
-            class="field copyable text-small h-8 min-w-0 flex-1 px-2.5 disabled:opacity-45"
-          />
-          <Button
-            size="sm"
-            variant="secondary"
-            class="h-8"
-            busy={playing}
-            onclick={() =>
-              preview({
-                provider: 'uuli',
-                nameAs: choice.nameAs
-              })}
-          >
-            {#if !playing}<Icon name="play" size={13} />{/if}
-            Listen
-          </Button>
-        </div>
-      </div>
+      <Button
+        size="sm"
+        variant="secondary"
+        class="mt-auto h-8 self-start"
+        busy={playing}
+        onclick={() => preview({ provider: 'uuli' })}
+      >
+        {#if !playing}<Icon name="play" size={13} />{/if}
+        Listen
+      </Button>
     {:else}
       <p class="text-content-muted text-small">This copy of Uuli was built without its voice.</p>
     {/if}
@@ -197,7 +169,7 @@
 
   <div class="flex flex-col gap-3 p-4 {choice.provider === 'elevenlabs' ? PICKED : 'card'}">
     <label
-      class="text-body flex h-6 items-center gap-2.5 font-medium {hasKey
+      class="text-body flex min-h-6 items-center gap-2.5 font-medium {hasKey
         ? ''
         : 'text-content-secondary'}"
     >
@@ -218,24 +190,25 @@
       </p>
       {#if eleven?.length}
         <div class="flex gap-2">
-          <select
-            class="field text-small h-8 min-w-0 flex-1 px-2"
+          <Dropdown
+            class="min-w-0 flex-1"
             value={choice.elevenVoiceId ?? ''}
-            aria-label="ElevenLabs voice"
-            onchange={(e) => {
-              const id = (e.target as HTMLSelectElement).value;
+            label="ElevenLabs voice"
+            options={[
+              { value: '', label: "Uuli's default voice" },
+              ...eleven.map((v) => ({
+                value: v.id,
+                label: v.description ? v.name + ' · ' + v.description : v.name
+              }))
+            ]}
+            onchange={(id) => {
               void save({
                 provider: 'elevenlabs',
                 elevenVoiceId: id || undefined,
                 elevenVoiceName: eleven?.find((v) => v.id === id)?.name
               });
             }}
-          >
-            <option value="">Uuli's default voice</option>
-            {#each eleven as v (v.id)}
-              <option value={v.id}>{v.name}{v.description ? ` · ${v.description}` : ''}</option>
-            {/each}
-          </select>
+          />
           <Button
             size="sm"
             variant="secondary"

@@ -1,10 +1,11 @@
-// Models run on this Mac. Only the app's pinned data packs can be downloaded.
+// Models run on this Mac. Inference only reads local files.
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { env, pipeline } from '@huggingface/transformers';
 import { uuliVoiceFiles } from './voice.ts';
+import { transcribeHere, type SpeechModel } from './whisper.ts';
 import { EMBEDDERS, embedderName, embedderSpec, onEmbedderChange, onScale } from './scale.ts';
 import { eachAlone } from './alone.ts';
 import { letGoOfWordList, lightenTokenizers, mappedOptions } from './light.ts';
@@ -12,6 +13,9 @@ import { runPairHere, type PairAsk, type PairOut } from './pair.ts';
 import { loadAskHead, scoreAsk, type AskHead, type AskRead } from './asks.ts';
 import { loadLock, releaseHeldBy, underLoadLock } from './load-lock.ts';
 
+export { dictationFiles } from './dictation-files.ts';
+export { installModel, intact, modelUrl, ModelDownloadError } from './model-files.ts';
+export type { SpeechModel } from './whisper.ts';
 export { POCKET_TTS_TARGETS, uuliVoiceFiles, type UuliVoiceFiles } from './voice.ts';
 export {
   DEFAULT_EMBEDDER,
@@ -36,7 +40,7 @@ export const EMBED_CHARS = 1000;
 export const WHISPER_MODEL = 'onnx-community/whisper-base.en';
 
 import { assetsDir, prepareEmbedding } from './runtime.ts';
-export { assetsDir, activeStore, usesPacks, type ModelPack } from './runtime.ts';
+export { assetsDir, bundledAssets, activeStore, usesPacks, type ModelPack } from './runtime.ts';
 
 let configured = false;
 function configure(): void {
@@ -233,40 +237,29 @@ export async function embedOne(text: string, opts: { query?: boolean } = {}): Pr
   return v;
 }
 
-type Transcriber = (
-  audio: Float32Array,
-  opts?: Record<string, unknown>
-) => Promise<{ text: string } | { text: string }[]>;
-
-let transcriber: Promise<Transcriber> | null = null;
-
 /** Transcribe 16 kHz mono samples to text, on this Mac, on the models' thread. */
-export async function transcribe(samples: Float32Array): Promise<string> {
+export async function transcribe(
+  samples: Float32Array,
+  {
+    hintUuli = false,
+    model = { path: WHISPER_MODEL, engine: 'english' }
+  }: { hintUuli?: boolean; model?: SpeechModel } = {}
+): Promise<string> {
   const w = modelThread();
   if (w) {
     try {
       // A copy of its own moves to the thread, so the caller keeps its samples.
       const copy = Float32Array.from(samples);
-      const r = await askModelThread(
-        w,
-        { kind: 'transcribe', samples: copy, model: WHISPER_MODEL },
-        [copy.buffer]
-      );
+      const r = await askModelThread(w, { kind: 'transcribe', samples: copy, model, hintUuli }, [
+        copy.buffer
+      ]);
       return String(r.text ?? '').trim();
     } catch (e) {
       if (!modelThreadFailed) throw e;
     }
   }
   configure();
-  transcriber ??= underLoadLock(() =>
-    pipeline('automatic-speech-recognition', WHISPER_MODEL, {
-      dtype: { encoder_model: 'fp32', decoder_model_merged: 'q8' }
-    })
-  ) as unknown as Promise<Transcriber>;
-  const run = await transcriber;
-  const res = await run(samples, { chunk_length_s: 30, stride_length_s: 5 });
-  const text = Array.isArray(res) ? res.map((r) => r.text).join(' ') : res.text;
-  return text.trim();
+  return transcribeHere(model, samples, hintUuli);
 }
 
 /** Whether the bundled weights are present, for the health check and the setup screen. */
@@ -625,7 +618,8 @@ async function runHeads(first: string, text: string): Promise<HeadsOut> {
 // request would wait behind a model call or a model loading. If the thread cannot start or dies,
 // they run on the calling thread, so nothing stops working.
 type ModelAsk =
-  { kind: 'pair'; ask: PairAsk } | { kind: 'transcribe'; samples: Float32Array; model: string };
+  | { kind: 'pair'; ask: PairAsk }
+  | { kind: 'transcribe'; samples: Float32Array; model: SpeechModel; hintUuli: boolean };
 type ModelReply = { id: number; out?: PairOut; text?: string; error?: string };
 
 let modelWorker: Worker | null = null;

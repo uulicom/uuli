@@ -1,0 +1,407 @@
+import assert from 'node:assert/strict';
+import { test, type TestContext } from 'node:test';
+import { hasSpeech } from '../src/lib/voice/speech.ts';
+import { openMicMeter } from '../src/lib/voice/mic-test.ts';
+import { Listener, transcribe } from '../src/lib/voice/listen.ts';
+
+function room(seconds: number) {
+  let seed = 12;
+  return Float32Array.from({ length: seconds * 16000 }, (_, i) => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed / 2147483647 - 0.5) * 0.004 + 0.002 * Math.sin((2 * Math.PI * 120 * i) / 16000);
+  });
+}
+
+test('room noise, hum and scattered taps never accumulate into speech', () => {
+  const clip = room(6);
+  clip.fill(0, 0, 12000);
+  for (let i = 16000; i < clip.length; i += 5400) {
+    for (let j = 0; j < 600; j++) clip[i + j] += 0.08 * Math.sin(j / 9) * Math.exp(-j / 90);
+  }
+  assert.equal(hasSpeech(clip), false);
+  assert.equal(hasSpeech(clip, 9), false);
+  assert.equal(hasSpeech(clip.subarray(0, 24000)), false);
+});
+
+test('a short quiet voice is kept with the complete recording, even at the first sample', () => {
+  for (const start of [0, 22000]) {
+    const clip = room(2);
+    for (let i = 0; i < 4000; i++) {
+      const phase = (2 * Math.PI * (155 + i / 200) * i) / 16000;
+      clip[start + i] += 0.008 * (Math.cos(phase) + 0.4 * Math.cos(2 * phase));
+    }
+    const original = clip.slice();
+    assert.equal(hasSpeech(clip), true);
+    assert.equal(hasSpeech(clip, 9), true);
+    assert.deepEqual(clip, original);
+  }
+});
+
+test('a word starting on the first sample gets a quiet lead-in and no samples are lost', async (t) => {
+  const { stub } = microphone(t);
+  const clip = room(1);
+  clip[0] = 0.1;
+  stub(globalThis, 'fetch', async (_url: string, options: { body: ArrayBuffer }) => {
+    const audio = new Float32Array(options.body);
+    assert.deepEqual(audio.subarray(0, 1600), new Float32Array(1600));
+    assert.deepEqual(audio.subarray(1600), clip);
+    return Response.json({ text: 'You.' });
+  });
+  assert.equal(await transcribe(clip), 'You.');
+});
+
+test('silence and the two notes alone are skipped, speech over the chime is kept', () => {
+  const samples = new Float32Array(16000);
+  assert.equal(hasSpeech(samples), false);
+  for (const [hz, at] of [
+    [523.25, 0],
+    [783.99, 2240]
+  ]) {
+    for (let i = 0; i < 3840; i++) {
+      samples[i + at] += Math.sin((2 * Math.PI * hz * i) / 16000) * 0.05 * Math.exp(-i / 540);
+    }
+  }
+  assert.equal(hasSpeech(samples), false);
+  for (let i = 0; i < 3000; i++) samples[i] += 0.02 * Math.sin((2 * Math.PI * 195 * i) / 16000);
+  assert.equal(hasSpeech(samples), true);
+  assert.equal(hasSpeech(samples, 12), false);
+});
+
+function microphone(t: TestContext) {
+  const calls: string[] = [];
+  let emit = () => {};
+  const input = { audio: undefined as MediaStreamConstraints['audio'], sample: 0 };
+  const output = { time: 0, unavailable: false, notes: [] as { hz: number; at: number }[] };
+  const stream = {
+    getAudioTracks: () => [{ readyState: 'live' }],
+    getTracks: () => [{ stop: () => calls.push('release') }]
+  };
+  function stub(target: object, name: string, value: unknown) {
+    const previous = Object.getOwnPropertyDescriptor(target, name);
+    Object.defineProperty(target, name, { configurable: true, value });
+    t.after(() => {
+      if (previous) Object.defineProperty(target, name, previous);
+      else Reflect.deleteProperty(target, name);
+    });
+  }
+  stub(navigator, 'mediaDevices', {
+    async getUserMedia(options: MediaStreamConstraints) {
+      input.audio = options.audio;
+      calls.push('request');
+      return stream;
+    }
+  });
+  stub(
+    globalThis,
+    'MediaRecorder',
+    class {
+      state = 'inactive';
+      start() {
+        calls.push('record');
+        this.state = 'recording';
+        emit = () => this.ondataavailable?.({ data: new Blob(['fragment']) });
+      }
+      ondataavailable?: (event: { data: Blob }) => void;
+      stop() {
+        calls.push('stop');
+      }
+    }
+  );
+  stub(
+    globalThis,
+    'AudioContext',
+    class {
+      get currentTime() {
+        return output.time;
+      }
+      createOscillator() {
+        if (output.unavailable) throw new Error('No output');
+        const frequency = { value: 0 };
+        return {
+          frequency,
+          connect() {},
+          stop() {},
+          start(at: number) {
+            output.notes.push({ hz: frequency.value, at });
+          }
+        };
+      }
+      createGain() {
+        return {
+          gain: {
+            setValueAtTime() {},
+            linearRampToValueAtTime() {},
+            exponentialRampToValueAtTime() {}
+          },
+          connect() {}
+        };
+      }
+      createMediaStreamSource() {
+        calls.push('meter');
+        return { connect() {} };
+      }
+      createAnalyser() {
+        return { getFloatTimeDomainData: (buffer: Float32Array) => buffer.fill(input.sample) };
+      }
+      close() {}
+    }
+  );
+  return { calls, input, output, stub, fragment: () => emit() };
+}
+
+test('live words update during capture, with one request at a time and none after cancellation', async (t) => {
+  const { stub, fragment } = microphone(t);
+  let now = 0;
+  stub(performance, 'now', () => now);
+  const samples = Float32Array.from({ length: 16000 }, (_, i) =>
+    i < 8800 ? 0.1 * Math.sin(i / 12) : 0
+  );
+  stub(
+    globalThis,
+    'OfflineAudioContext',
+    class {
+      async decodeAudioData() {
+        return { getChannelData: () => samples };
+      }
+    }
+  );
+  const answers: ((words: string) => void)[] = [];
+  stub(globalThis, 'fetch', (url: string) => {
+    assert.equal(url, '/api/listen');
+    return new Promise<Response>((resolve) =>
+      answers.push((text) => resolve(Response.json({ text })))
+    );
+  });
+  const words: string[] = [];
+  const mic = new Listener();
+  await mic.start('pill', (line) => words.push(line));
+  const advance = async () => {
+    now += 1000;
+    fragment();
+    await new Promise((done) => setImmediate(done));
+  };
+  await advance();
+  assert.equal(answers.length, 0);
+  mic.signalReady();
+  const voiced = samples.slice();
+  samples.set(room(1));
+  await advance();
+  assert.equal(answers.length, 0);
+  samples.set(voiced);
+  await advance();
+  await advance();
+  assert.equal(answers.length, 1);
+  answers[0]('First words');
+  await advance();
+  assert.deepEqual(words, ['First words']);
+  await advance();
+  assert.equal(answers.length, 2);
+  mic.cancel();
+  answers[1]('Late words');
+  await advance();
+  assert.deepEqual(words, ['First words']);
+});
+
+test('request the microphone immediately and start recording before the meter', async (t) => {
+  const { calls, input, output } = microphone(t);
+  const mic = new Listener();
+  const starting = mic.start();
+  assert.deepEqual(calls, ['request']);
+  await starting;
+  assert.deepEqual(output.notes, []);
+  assert.deepEqual(input.audio, {
+    channelCount: 1,
+    echoCancellation: true,
+    noiseSuppression: true
+  });
+  assert.deepEqual(calls, ['request', 'record', 'meter']);
+  mic.cancel();
+  assert.deepEqual(calls.slice(-2), ['stop', 'release']);
+});
+
+test('the pill records direct input before the first quiet sample reaches the meter', async (t) => {
+  const { calls, input, output } = microphone(t);
+  const mic = new Listener();
+  const starting = mic.start('pill');
+  assert.deepEqual(calls, ['request']);
+  assert.deepEqual(output.notes, [{ hz: 523.25, at: 0 }]);
+  await starting;
+  assert.deepEqual(input.audio, {
+    channelCount: 1,
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false
+  });
+  assert.deepEqual(calls, ['request', 'record', 'meter']);
+  assert.equal(mic.level(), 0);
+  assert.equal(output.notes.length, 1);
+  output.time = 0.82;
+  input.sample = 0.00001;
+  assert.ok(mic.level() > 0);
+  mic.signalReady();
+  mic.signalReady();
+  assert.deepEqual(output.notes, [
+    { hz: 523.25, at: 0 },
+    { hz: 783.99, at: 0.82 }
+  ]);
+  mic.cancel();
+  assert.equal(mic.level(), 0);
+  assert.deepEqual(calls.slice(-2), ['stop', 'release']);
+});
+
+test('an immediate start spaces the two notes without holding up recording', async (t) => {
+  const { calls, output } = microphone(t);
+  const mic = new Listener();
+  await mic.start('pill');
+  assert.deepEqual(calls, ['request', 'record', 'meter']);
+  mic.signalReady();
+  assert.deepEqual(
+    output.notes.map((n) => n.at),
+    [0, 0.14]
+  );
+  mic.cancel();
+});
+
+test('a blocked chime leaves voice input working', async (t) => {
+  const { calls, output } = microphone(t);
+  output.unavailable = true;
+  const mic = new Listener();
+  await mic.start('pill');
+  mic.signalReady();
+  assert.deepEqual(output.notes, []);
+  assert.deepEqual(calls, ['request', 'record', 'meter']);
+  mic.cancel();
+});
+
+test('cancelling while permission is pending releases the stream without recording', async (t) => {
+  const { calls, output } = microphone(t);
+  const mic = new Listener();
+  const starting = mic.start('pill');
+  mic.cancel();
+  await starting;
+  mic.signalReady();
+  assert.equal(output.notes.length, 1);
+  assert.deepEqual(calls, ['request', 'release']);
+});
+
+test('pill, chat and mic test request the exact WebKit input matching the saved Mac device', async (t) => {
+  const { stub, calls } = microphone(t);
+  const selected = { name: 'Desk mic', uid: 'local-2' };
+  stub(globalThis, '__TAURI_INTERNALS__', {
+    async invoke(command: string) {
+      assert.equal(command, 'voice_inputs');
+      return { selected, inputs: [{ uid: 'local-1', name: 'Laptop', system: true }, selected] };
+    }
+  });
+  let permitted = false;
+  stub(navigator, 'mediaDevices', {
+    async enumerateDevices() {
+      return permitted
+        ? [
+            { kind: 'audioinput', deviceId: 'default', label: 'Laptop' },
+            { kind: 'audiooutput', deviceId: 'speaker', label: 'Desk mic' },
+            { kind: 'audioinput', deviceId: 'private-id', label: 'Desk mic' }
+          ]
+        : [{ kind: 'audioinput', deviceId: '', label: '' }];
+    },
+    async getUserMedia({ audio }: { audio: MediaTrackConstraints | true }) {
+      if (audio === true) {
+        permitted = true;
+        return { getTracks: () => [{ stop: () => calls.push('permission released') }] };
+      }
+      assert.deepEqual(audio.deviceId, { exact: 'private-id' });
+      calls.push('selected');
+      return {
+        getAudioTracks: () => [{ getSettings: () => ({ deviceId: 'private-id' }) }],
+        getTracks: () => [{ stop: () => calls.push('release') }]
+      };
+    }
+  });
+  for (const mode of ['pill', 'chat'] as const) {
+    const mic = new Listener();
+    await mic.start(mode);
+    mic.cancel();
+  }
+  const round = ['selected', 'record', 'meter', 'stop', 'release'];
+  const test = new AbortController();
+  const read = await openMicMeter(test.signal);
+  assert.equal(read?.(), 0);
+  test.abort();
+  assert.deepEqual(calls, [
+    'permission released',
+    ...round,
+    ...round,
+    'selected',
+    'meter',
+    'release'
+  ]);
+});
+
+test('an unavailable or ambiguous microphone never silently records a different one', async (t) => {
+  const { stub, calls } = microphone(t);
+  const selected = { name: 'Desk mic', uid: 'wanted' };
+  const inputs = [{ name: 'Desk mic', uid: 'other' }];
+  stub(globalThis, '__TAURI_INTERNALS__', { invoke: async () => ({ selected, inputs }) });
+  await assert.rejects(new Listener().start(), /disconnected/);
+  inputs.push(selected);
+  await assert.rejects(new Listener().start(), /identify/);
+  inputs.shift();
+  stub(navigator, 'mediaDevices', {
+    enumerateDevices: async () => [{ kind: 'audioinput', deviceId: 'wanted', label: 'Desk mic' }],
+    getUserMedia: async () => ({
+      getAudioTracks: () => [{ getSettings: () => ({ deviceId: 'wrong' }) }],
+      getTracks: () => [{ stop: () => calls.push('release') }]
+    })
+  });
+  await assert.rejects(new Listener().start(), /identify/);
+  assert.deepEqual(calls, ['release']);
+});
+
+test('cancelling while the desktop resolves its input never opens a microphone', async (t) => {
+  const { stub, calls } = microphone(t);
+  stub(globalThis, '__TAURI_INTERNALS__', { invoke: async () => ({ selected: null, inputs: [] }) });
+  const mic = new Listener();
+  const start = mic.start();
+  mic.cancel();
+  await start;
+  assert.deepEqual(calls, []);
+});
+
+test('the mic test shows quiet through loud input without recording, playback or transcription', async (t) => {
+  const { calls, input, output, stub } = microphone(t);
+  stub(globalThis, 'fetch', () => assert.fail('unexpected request'));
+  const controller = new AbortController();
+  const read = await openMicMeter(controller.signal);
+  assert.ok(read);
+  assert.equal(read(), 0);
+  input.sample = 0.003;
+  const quiet = read();
+  input.sample = 0.1;
+  const loud = read();
+  assert.ok(0 < quiet && quiet < loud && loud < 100);
+  input.sample = 1;
+  assert.equal(read(), 100);
+  controller.abort();
+  assert.deepEqual(calls, ['request', 'meter', 'release']);
+  assert.deepEqual(output.notes, []);
+});
+
+test('leaving the mic test before permission arrives releases the late stream', async (t) => {
+  const { calls } = microphone(t);
+  const controller = new AbortController();
+  const pending = openMicMeter(controller.signal);
+  controller.abort();
+  assert.equal(await pending, undefined);
+  assert.deepEqual(calls, ['request', 'release']);
+});
+
+test('a failed analyser releases the input immediately', async (t) => {
+  const { calls, stub } = microphone(t);
+  stub(AudioContext.prototype, 'createAnalyser', () => {
+    throw new Error('unavailable');
+  });
+  const controller = new AbortController();
+  await assert.rejects(openMicMeter(controller.signal), /unavailable/);
+  controller.abort();
+  assert.deepEqual(calls, ['request', 'release']);
+});

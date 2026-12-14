@@ -1,10 +1,38 @@
 fn main() {
+    #[cfg(target_os = "macos")]
+    {
+        println!("cargo:rerun-if-changed=src/pill/microphone.m");
+        println!("cargo:rerun-if-changed=src/pill/warp.m");
+        println!("cargo:rerun-if-changed=src/pill/title.m");
+        println!("cargo:rustc-link-lib=framework=ApplicationServices");
+        println!("cargo:rustc-link-lib=framework=Carbon");
+        println!("cargo:rustc-link-lib=framework=AVFoundation");
+        println!("cargo:rustc-link-lib=framework=AudioToolbox");
+        println!("cargo:rustc-link-lib=framework=CoreAudio");
+        // cc otherwise targets the build SDK, which can optimize away the
+        // availability check for the pre-macOS 27 audio tap.
+        if std::env::var_os("MACOSX_DEPLOYMENT_TARGET").is_none() {
+            std::env::set_var("MACOSX_DEPLOYMENT_TARGET", "13.0");
+        }
+        cc::Build::new()
+            .file("src/pill/microphone.m")
+            .file("src/pill/warp.m")
+            .file("src/pill/title.m")
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .compile("pill_microphone");
+    }
     // The commands the shell offers a page: the panel's "Put it in" on Windows
     // (src/overlay/win32.rs), and on the Mac the pill's and the stage's (src/pill.rs). Naming
     // them here makes Tauri refuse each to any window no capability grants it to.
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "paste_draft",
+            "pill_settings",
+            "pill_chat",
+            "pill_audio",
+            "pill_warp",
+            "voice_inputs",
             "pill_ready",
             "pill_size",
             "pill_drag",
@@ -12,7 +40,7 @@ fn main() {
             "pill_release",
             "pill_keys",
             "pill_cloak",
-            "pill_seen",
+            "pill_title",
             "stage_done",
         ]),
     ))

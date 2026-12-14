@@ -9,8 +9,7 @@ import { accountFullName, isUnavailable } from '@uuli/platform';
 import { readHome, isScratchCopy, isLiveScratchCopy } from '../homes.ts';
 import { standing } from '../truth/now.ts';
 
-/** The `name` under `[user]` in a git config file's text, or null. */
-export function gitUserName(text: string): string | null {
+function gitUserField(text: string, key: 'name' | 'email'): string | null {
   let inUser = false;
   for (const raw of text.split('\n')) {
     const line = raw.trim();
@@ -19,18 +18,22 @@ export function gitUserName(text: string): string | null {
       inUser = section[1].toLowerCase() === 'user';
       continue;
     }
-    const m = inUser ? /^name\s*=\s*"?([^"#;]*?)"?\s*$/i.exec(line) : null;
-    if (m?.[1]) return m[1].trim();
+    const m = inUser ? /^(name|email)\s*=\s*"?([^"#;]*?)"?\s*$/i.exec(line) : null;
+    if (m?.[1].toLowerCase() === key && m[2]) return m[2].trim();
   }
   return null;
 }
 
+export function gitUserName(text: string): string | null {
+  return gitUserField(text, 'name');
+}
+
 /** The git identity in the home's own config files, if any. */
-function gitName(home: string): string | null {
+function gitField(home: string, key: 'name' | 'email'): string | null {
   for (const file of ['.gitconfig', '.config/git/config']) {
     try {
-      const name = gitUserName(readFileSync(join(home, file), 'utf8'));
-      if (name) return name;
+      const value = gitUserField(readFileSync(join(home, file), 'utf8'), key);
+      if (value) return value;
     } catch {
       // No such file: try the next.
     }
@@ -76,11 +79,19 @@ export async function toldName(): Promise<string | null> {
   return null;
 }
 
+/** A possible email for form review. Ignore private relay addresses for commits. */
+export function gitEmail(choice: AccessChoice): string | null {
+  const home = readHome();
+  if (!home || !choice.sources?.git) return null;
+  const address = gitField(home, 'email');
+  return address && !/noreply/i.test(address) ? address : null;
+}
+
 /** Their git identity, when Code is read and the home has one that reads as a name. */
 export function gitIdentity(choice: AccessChoice | null | undefined): string | null {
   const home = readHome();
   if (!choice?.sources?.git || !home) return null;
-  const git = gitName(home);
+  const git = gitField(home, 'name');
   return git && looksLikeName(git) ? git : null;
 }
 

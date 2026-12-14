@@ -5,7 +5,7 @@
     <title>Uuli</title>
     <style>
       /* The stage: one screen, see-through. It shows where the pill can land while it is dragged,
-         and takes the drag that marks a region. Colours are the app's own (apps/core/src/app.css). */
+         and collects freehand marks for a region. Colours are the app's own (apps/core/src/app.css). */
       html,
       body {
         margin: 0;
@@ -23,62 +23,78 @@
       .spot {
         position: absolute;
         box-sizing: border-box;
-        width: 40px;
-        height: 12px;
         border: 1.5px solid rgb(243 239 230 / 0.5);
-        border-radius: 999px;
+        border-radius: 50%;
         background: rgb(18 22 31 / 0.35);
         transition:
-          transform 120ms ease-out,
+          box-shadow 120ms ease-out,
           background-color 120ms ease-out,
           border-color 120ms ease-out;
       }
       .spot.near {
         border-color: #f3efe6;
         background: #f3efe6;
-        transform: scale(1.15);
+        box-shadow: 0 0 0 3px rgb(18 22 31 / 0.55);
       }
-      body.pick {
+      body.draw {
         cursor: crosshair;
-        background: rgb(18 22 31 / 0.28);
+        background: rgb(18 22 31 / 0.04);
       }
-      #box {
+      #ink {
+        display: none;
+        pointer-events: none;
+        filter: drop-shadow(0 1px 2px rgb(18 22 31 / 0.7));
+      }
+      body.draw #ink {
+        display: block;
+      }
+      #tools {
         position: absolute;
         display: none;
-        box-sizing: border-box;
-        border: 1.5px solid #f3efe6;
-        border-radius: 4px;
-        /* The marked part shows through clear; the rest of the screen stays dimmed. */
-        background: transparent;
-        box-shadow: 0 0 0 100vmax rgb(18 22 31 / 0.28);
-      }
-      body.marking {
-        background: transparent;
-      }
-      body.marking #box {
-        display: block;
-      }
-      #size,
-      #hint {
-        position: absolute;
-        display: none;
-        padding: 3px 8px;
-        border-radius: 6px;
-        background: #12161f;
-        color: #f3efe6;
-        white-space: nowrap;
-      }
-      body.marking #size {
-        display: block;
-      }
-      body.pick:not(.marking) #hint {
-        display: block;
-        inset-block-start: 56px;
+        inset-block-start: 52px;
         inset-inline-start: 50%;
         transform: translateX(-50%);
-        padding: 8px 14px;
+        padding: 6px;
+        padding-inline-start: 16px;
+        border: 1px solid rgb(243 239 230 / 0.2);
         border-radius: 999px;
-        font-size: 14px;
+        background: #12161f;
+        box-shadow: 0 4px 18px rgb(18 22 31 / 0.28);
+        color: #f3efe6;
+        white-space: nowrap;
+        cursor: default;
+      }
+      body.region #tools {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+      }
+      #tools span {
+        margin-inline-end: 8px;
+      }
+      button {
+        font: inherit;
+        font-weight: 500;
+        padding: 6px 11px;
+        background: transparent;
+        color: inherit;
+        border: none;
+        border-radius: 999px;
+        cursor: pointer;
+      }
+      button:enabled:hover {
+        background: rgb(243 239 230 / 0.14);
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      #apply {
+        background: #f3efe6;
+        color: #12161f;
+      }
+      #apply:enabled:hover {
+        opacity: 0.9;
       }
       @media (prefers-reduced-motion: reduce) {
         .spot {
@@ -88,10 +104,14 @@
     </style>
   </head>
   <body>
+    <canvas id="ink"></canvas>
     <div id="spots"></div>
-    <div id="box"></div>
-    <div id="size"></div>
-    <div id="hint">Drag over what Uuli should look at. Escape to cancel.</div>
+    <div id="tools" role="group" aria-label="Mark a region">
+      <span>Click to point or draw around a detail</span>
+      <button id="undo" title="Undo last mark (Command Z)" disabled>Undo</button>
+      <button id="cancel" title="Cancel (Escape)">Cancel</button>
+      <button id="apply" title="Add marked area (Return)" disabled>Done</button>
+    </div>
     <script src="stage.js"></script>
   </body>
 </html>

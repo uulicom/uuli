@@ -1,6 +1,6 @@
 // uuli-screen: takes one picture of a window or of a region of the screen, on this Mac, when the
 // user asks Uuli about what they are looking at, and reads the words in it with macOS's own text
-// recognition (Vision). Nothing goes online and nothing is opened, played or changed; `box` alone
+// recognition (Vision). A held editor accepts a second line for dictation or reviewed form values. `box`
 // puts the typing focus in a text box of an app, before a draft the user asked for is pasted. The
 // core runs it for the pill (`apps/core/src/lib/server/screen/look.ts`), from inside Uuli.app, so
 // macOS asks for Screen Recording for Uuli itself.
@@ -9,6 +9,7 @@
 // One JSON request on stdin, one JSON answer on stdout. Places and sizes are in points from the
 // top left of the main screen; boxes are in the picture's own pixels from its top left.
 //   { "do": "status" }                      { ok, allowed }
+//   { "do": "typing-access" }               { ok, allowed }: Accessibility, without touching any app
 //   { "do": "ask" }                         { ok, allowed }: macOS shows its own prompt, once
 //   { "do": "window", "pid": 412, "out": "/tmp/x/shot.png" }
 //   { "do": "region", "rect": { "x": 100, "y": 80, "width": 640, "height": 400 }, "out": "..." }
@@ -34,12 +35,16 @@ import ImageIO
 import UniformTypeIdentifiers
 import Vision
 
-func out(_ value: [String: Any]) -> Never {
+func emit(_ value: [String: Any]) {
   let data =
     (try? JSONSerialization.data(withJSONObject: value))
     ?? Data("{\"ok\":false,\"why\":\"failed\"}".utf8)
   FileHandle.standardOutput.write(data)
   FileHandle.standardOutput.write(Data("\n".utf8))
+}
+
+func out(_ value: [String: Any]) -> Never {
+  emit(value)
   exit(0)
 }
 
@@ -211,7 +216,7 @@ func look(
   ])
 }
 
-let input = FileHandle.standardInput.readDataToEndOfFile()
+let input = Data((readLine() ?? "").utf8)
 guard let req = (try? JSONSerialization.jsonObject(with: input)) as? [String: Any],
   let what = req["do"] as? String
 else { fail("failed", "bad request") }
@@ -285,7 +290,208 @@ func focusTextBox(bundle: String) -> String? {
   return done ? "focused" : "none"
 }
 
+// Hold the original AX objects until the transcript or the approved values arrive.
+// Never search for a replacement field and never synthesize a keystroke.
+func continuation() -> [String: Any] {
+  guard let line = readLine(),
+    let next = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
+  else { fail("cancelled") }
+  return next
+}
+
+func labelOf(_ field: AXUIElement) -> String? {
+  var labels = [kAXTitleAttribute, kAXDescriptionAttribute, "AXPlaceholderValue"].compactMap {
+    (axValue(field, $0) as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+  if let title = axValue(field, kAXTitleUIElementAttribute),
+    let label = axValue(title as! AXUIElement, kAXValueAttribute) as? String
+  {
+    labels.append(label)
+  }
+  let identity = (axValue(field, kAXIdentifierAttribute) as? String) ?? ""
+  let blocked =
+    "password|passcode|secret|token|otp|pin|security|card|credit|cvv|cvc|expir|social.?security|ssn|account.?number|routing|verification|one.?time|authenticat"
+  guard
+    (labels + [identity]).joined(separator: " ").range(
+      of: blocked, options: [.regularExpression, .caseInsensitive]) == nil
+  else { return nil }
+  return labels.first { !$0.isEmpty && $0.count <= 120 }
+}
+
+func fieldBounds(_ node: AXUIElement) -> CGRect? {
+  var point = CGPoint.zero
+  var size = CGSize.zero
+  guard let pos = axValue(node, kAXPositionAttribute), let dim = axValue(node, kAXSizeAttribute),
+    AXValueGetValue(pos as! AXValue, .cgPoint, &point),
+    AXValueGetValue(dim as! AXValue, .cgSize, &size)
+  else { return nil }
+  return CGRect(origin: point, size: size)
+}
+
+// WebKit can acknowledge AXSelectedText without updating a textarea or firing input.
+// Restrict text events to standard editable controls inside a web document.
+func webTextField(_ field: AXUIElement) -> Bool {
+  guard let role = axValue(field, kAXRoleAttribute) as? String,
+    ["AXTextArea", "AXTextField"].contains(role)
+  else { return false }
+  var node = field
+  for _ in 0..<32 {
+    guard let parent = axValue(node, kAXParentAttribute),
+      CFGetTypeID(parent) == AXUIElementGetTypeID()
+    else { return false }
+    node = parent as! AXUIElement
+    if axValue(node, kAXRoleAttribute) as? String == "AXWebArea" { return true }
+  }
+  return false
+}
+
+// Read back only the inserted span. No field contents go back to the core.
+func inserted(_ text: String, at start: Int, in field: AXUIElement) -> Bool {
+  var range = CFRange(location: start, length: text.utf16.count)
+  guard let parameter = AXValueCreate(.cfRange, &range) else { return false }
+  var result: CFTypeRef?
+  let status = AXUIElementCopyParameterizedAttributeValue(
+    field, kAXStringForRangeParameterizedAttribute as CFString, parameter, &result)
+  return status == .success && (result as? String) == text
+}
+
+func sendText(_ text: String, to pid: Int32) -> Bool {
+  // One plain text event. Never send Return, a shortcut or a clipboard paste.
+  guard
+    !text.unicodeScalars.contains(where: {
+      $0.properties.generalCategory == .control || CharacterSet.newlines.contains($0)
+    }),
+    let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
+    let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false)
+  else { return false }
+  let units = Array(text.utf16)
+  for event in [down, up] {
+    event.flags = []
+    event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+    event.postToPid(pid)
+  }
+  return true
+}
+
+func editor(_ pid: Int32, dictate: Bool) -> Never {
+  guard AXIsProcessTrusted() else { fail("denied") }
+  let app = AXUIElementCreateApplication(pid)
+  AXUIElementSetMessagingTimeout(app, 0.6)
+  guard let win = axValue(app, kAXFocusedWindowAttribute),
+    let running = NSWorkspace.shared.frontmostApplication, running.processIdentifier == pid
+  else { fail("moved") }
+  let window = win as! AXUIElement
+  func sameWindow() -> Bool {
+    guard (axValue(app, kAXFrontmostAttribute) as? Bool) == true,
+      NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+      let current = axValue(app, kAXFocusedWindowAttribute)
+    else { return false }
+    return CFEqual(window, current)
+  }
+  if dictate {
+    guard let original = axValue(app, kAXFocusedUIElementAttribute) else { fail("field") }
+    let field = original as! AXUIElement
+    func editable() -> Bool {
+      var settable: DarwinBoolean = false
+      return (axValue(field, kAXSubroleAttribute) as? String) != "AXSecureTextField"
+        && (axValue(field, "AXProtectedContent") as? Bool) != true
+        && (axValue(field, kAXEnabledAttribute) as? Bool) != false
+        && axValue(field, kAXSelectedTextRangeAttribute) != nil
+        && AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute as CFString, &settable)
+          == .success
+        && settable.boolValue
+    }
+    func caret() -> NSRange? {
+      var range = CFRange()
+      guard let value = axValue(field, kAXSelectedTextRangeAttribute),
+        CFGetTypeID(value) == AXValueGetTypeID(),
+        AXValueGetValue(value as! AXValue, .cfRange, &range)
+      else { return nil }
+      return NSRange(location: range.location, length: range.length)
+    }
+    func sameField() -> Bool {
+      guard sameWindow(), let current = axValue(app, kAXFocusedUIElementAttribute) else {
+        return false
+      }
+      return CFEqual(current, field) && editable()
+    }
+    guard editable(), let originalRange = caret(), originalRange.location >= 0,
+      originalRange.length >= 0
+    else { fail("field") }
+    let web = webTextField(field)
+    emit(["ok": true])
+    guard let text = continuation()["text"] as? String, !text.isEmpty,
+      originalRange.location <= Int.max - text.utf16.count,
+      sameField(), caret() == originalRange
+    else { fail("moved") }
+    if web {
+      guard sendText(text, to: pid) else { fail("field") }
+    } else {
+      guard
+        AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString)
+          == .success
+      else { fail("field") }
+    }
+    // A successful API call alone does not mean the application accepted the edit.
+    let expected = NSRange(location: originalRange.location + text.utf16.count, length: 0)
+    let deadline = ProcessInfo.processInfo.systemUptime + 0.5
+    repeat {
+      Thread.sleep(forTimeInterval: 0.04)
+      guard sameField() else { fail("moved") }
+      if caret() == expected && inserted(text, at: originalRange.location, in: field) {
+        out(["ok": true, "verified": true])
+      }
+    } while ProcessInfo.processInfo.systemUptime < deadline
+    fail("unverified")
+  }
+
+  guard let bounds = fieldBounds(window) else { fail("field") }
+  var fields: [(AXUIElement, String, CGRect)] = []
+  var queue = [window]
+  let until = Date().addingTimeInterval(3)
+  var index = 0
+  func empty(_ field: AXUIElement) -> Bool {
+    isTextBox(field) && (axValue(field, kAXRoleAttribute) as? String) != "AXComboBox"
+      && (axValue(field, kAXValueAttribute) as? String) == ""
+  }
+  while index < queue.count && index < 3000 && fields.count < 20 && Date() < until {
+    let node = queue[index]
+    index += 1
+    if empty(node), let rect = fieldBounds(node), !rect.isEmpty, bounds.contains(rect),
+      let label = labelOf(node)
+    {
+      fields.append((node, label, rect))
+    }
+    if let children = axValue(node, kAXChildrenAttribute) as? [AXUIElement] {
+      queue.append(contentsOf: children.prefix(3000))
+    }
+  }
+  guard !fields.isEmpty && sameWindow() else { fail("field") }
+  fields.sort { $0.2.minY == $1.2.minY ? $0.2.minX < $1.2.minX : $0.2.minY < $1.2.minY }
+  emit(["ok": true, "labels": fields.map { $0.1 }])
+  guard let values = continuation()["values"] as? [String], values.count == fields.count else {
+    fail("invalid")
+  }
+  var filled = 0
+  for ((field, label, rect), value) in zip(fields, values) where !value.isEmpty {
+    guard sameWindow(), let owner = axValue(field, kAXWindowAttribute), CFEqual(owner, window),
+      empty(field), labelOf(field) == label, fieldBounds(field) == rect
+    else { break }
+    guard
+      AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, value as CFString)
+        == .success
+    else { break }
+    filled += 1
+  }
+  out(["ok": true, "filled": filled])
+}
+
 switch what {
+case "dictate", "form":
+  guard let pid = req["pid"] as? Int32, pid > 0 else { fail("invalid") }
+  editor(pid, dictate: what == "dictate")
+case "typing-access":
+  out(["ok": true, "allowed": AXIsProcessTrusted()])
 case "box":
   guard let bundle = req["bundle"] as? String else { fail("failed", "bad request") }
   guard let box = focusTextBox(bundle: bundle) else { fail("denied") }
@@ -334,6 +540,31 @@ case "finish":
   else { fail("failed", "no canvas") }
   ctx.interpolationQuality = .high
   ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+  // Draw on the finished picture, after OCR and underneath all redactions.
+  if let strokes = req["strokes"] as? [[[Double]]] {
+    ctx.setLineCap(.round)
+    ctx.setLineJoin(.round)
+    for path in strokes where !path.isEmpty {
+      for (width, color) in [
+        (6.0, CGColor(gray: 1, alpha: 0.9)),
+        (3.5, CGColor(red: 1, green: 0.09, blue: 0.36, alpha: 1)),
+      ] {
+        ctx.setStrokeColor(color)
+        ctx.setLineWidth(width)
+        ctx.beginPath()
+        for (i, p) in path.enumerated() where p.count == 2 {
+          let pt = CGPoint(x: p[0] * scale, y: Double(height) - p[1] * scale)
+          if i == 0 {
+            ctx.move(to: pt)
+            ctx.addLine(to: CGPoint(x: pt.x + 0.1, y: pt.y))
+          } else {
+            ctx.addLine(to: pt)
+          }
+        }
+        ctx.strokePath()
+      }
+    }
+  }
   // Each covered box, a little larger than the words, filled in. The canvas starts bottom left.
   ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
   for box in (req["cover"] as? [Any] ?? []).compactMap(rectOf) {

@@ -9,7 +9,7 @@ const destinations = {
   'provider-login': 'AI sign-in provider',
   install: 'Package registry or AI provider',
   models: 'models.uuli.com',
-  fetch: 'Registry or git host',
+  fetch: 'Package registry, git host or Hugging Face',
   page: 'Page host'
 };
 const lines = [

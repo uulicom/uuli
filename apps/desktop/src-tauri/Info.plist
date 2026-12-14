@@ -4,7 +4,7 @@
 <dict>
 	<!-- Tauri merges this into the app's Info.plist. These words appear in macOS's prompts. -->
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Uuli listens only while you hold to talk, and hears you on this Mac.</string>
+	<string>Uuli uses the microphone when you start voice input with the microphone button or your shortcut. Your Mac transcribes the audio.</string>
 	<key>NSDesktopFolderUsageDescription</key>
 	<string>Uuli reads file names and dates here and, unless you turn it off at setup, the text of your documents, so you can ask about them. It keeps what it reads on this Mac. A passage reaches your AI when you ask, when you run your reveal, or when an AI you connected asks Uuli, and Settings lists each time one leaves. Uuli changes a file only when you ask, with Undo.</string>
 	<key>NSDocumentsFolderUsageDescription</key>

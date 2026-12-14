@@ -1,7 +1,17 @@
 // Install the actual debug shell with its own Mac identity. The checkout stays live.
 // Only replace a launcher that this script made, and keep it safe until signing succeeds.
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { devIdentity } from './dev-signing.mjs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +33,14 @@ if (existsSync(app)) {
   ).trim();
   if (current !== id) throw new Error('Another app occupies ' + app);
 }
+const identity = devIdentity(
+  process.env.UULI_DEV_SIGNING_IDENTITY,
+  join(homedir(), '.config', 'uuli', 'dev-signing-identity'),
+  () =>
+    execFileSync('/usr/bin/security', ['find-identity', '-v', '-p', 'codesigning'], {
+      encoding: 'utf8'
+    })
+);
 run('cargo', ['build', '--locked'], {
   env: { ...process.env, TAURI_CONFIG: JSON.stringify({ identifier: id, productName: name }) }
 });
@@ -57,7 +75,16 @@ for (const [key, value] of Object.entries({
   LSMinimumSystemVersion: '13.0'
 }))
   run('/usr/bin/plutil', ['-insert', key, '-string', value, plist]);
-run('/usr/bin/codesign', ['--force', '--sign', '-', bundle]);
+// Keep the Accessibility helper inside the signed Dev app. Its identifier stays
+// fixed while the source hash lets a live checkout detect later Swift edits.
+if (identity !== '-') {
+  const source = join(desktop, 'helpers', 'screen.swift');
+  const hash = createHash('sha256').update(readFileSync(source)).digest('hex').slice(0, 12);
+  const helper = join(executable, 'uuli-screen-' + hash);
+  run('/usr/bin/swiftc', ['-O', '-target', 'arm64-apple-macos13.0', '-o', helper, source]);
+  run('/usr/bin/codesign', ['--force', '--identifier', id + '.screen', '--sign', identity, helper]);
+}
+run('/usr/bin/codesign', ['--force', '--sign', identity, bundle]);
 run('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle]);
 const previous = join(stage, 'previous.app');
 if (existsSync(app)) renameSync(app, previous);

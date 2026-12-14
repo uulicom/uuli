@@ -5,9 +5,8 @@
 // docs/decisions/2026-12-11_the-pill-sees-the-window-when-you-ask.md
 //
 // Where the helper comes from: Uuli.app carries it at <resources>/server/bin/uuli-screen, so macOS
-// asks for Screen Recording for Uuli itself. In development it is built once with swiftc from the
-// source above into ~/Library/Caches/Uuli/helpers, named by the source's hash, and macOS asks for
-// the terminal instead.
+// asks for Screen Recording for Uuli itself. Signed Dev uses the bundled helper matching the
+// source hash. A changed source or an unsigned checkout builds into ~/Library/Caches/Uuli/helpers.
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
@@ -15,8 +14,8 @@ import { mkdir, readFile, rename, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { isSandboxed } from '@uuli/platform';
-import type { Box, Shot } from '#lib/screen/geometry.ts';
-import { isScratchCopy } from '../homes.ts';
+import type { Box, Shot, Strokes } from '#lib/screen/geometry.ts';
+import { desktopDev, isScratchCopy } from '../homes.ts';
 
 /** One line of words read in a picture, and where it is, in the picture's own pixels. */
 export interface ScreenLine {
@@ -26,6 +25,7 @@ export interface ScreenLine {
 
 /** A picture taken and read, waiting for its answer. */
 export interface Look extends Shot {
+  strokes?: Strokes;
   id: string;
   lines: ScreenLine[];
   /** The picture as taken. Never sent: `finishLook` makes the one that is. */
@@ -84,15 +84,20 @@ function sourceFile(): string | null {
 }
 
 /** Builds the helper once into the cache folder; null without swiftc or a source. */
-async function buildHelper(): Promise<string | null> {
+async function buildHelper(dev: boolean): Promise<string | null> {
   const src = sourceFile();
   if (!src) return null;
   const hash = createHash('sha256')
     .update(await readFile(src))
     .digest('hex')
     .slice(0, 12);
+  const name = `uuli-screen-${hash}`;
+  if (dev) {
+    const signed = join(dirname(process.execPath), name);
+    if (existsSync(signed)) return signed;
+  }
   const dir = join(homedir(), 'Library', 'Caches', 'Uuli', 'helpers');
-  const bin = join(dir, `uuli-screen-${hash}`);
+  const bin = join(dir, name);
   if (existsSync(bin)) return bin;
   await mkdir(dir, { recursive: true });
   // Built under a name of its own and moved into place, so a half-written file never runs.
@@ -115,17 +120,28 @@ async function buildHelper(): Promise<string | null> {
 }
 
 /** The helper to run, or null off the Mac, or with no copy and no swiftc. */
-export async function screenHelper(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+async function screenHelper(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
   if (process.platform !== 'darwin') return null;
-  if (env.UULI_RESOURCES) {
+  // Daily and Fresh Dev set UULI_RESOURCES to the checkout, which has no staged server.
+  if (env.UULI_RESOURCES && !desktopDev(env)) {
     const bin = join(env.UULI_RESOURCES, 'server', 'bin', 'uuli-screen');
     return existsSync(bin) ? bin : null;
   }
-  built ??= buildHelper().catch(() => null);
-  return built;
+  built ??= buildHelper(desktopDev(env)).catch(() => null);
+  const bin = await built;
+  if (!bin) built = null;
+  return bin;
 }
 
-/** The one place this file starts a process: the helper, with one request on its stdin. */
+// Keep the same helper alive between locating the original field and confirming the edit.
+export async function startEditor() {
+  if (isSandboxed() || isScratchCopy()) return null;
+  const bin = await screenHelper();
+  if (!bin) return null;
+  return execFile(bin, [], { timeout: 180_000, maxBuffer: 8 << 20 });
+}
+
+/** A single request on stdin, with one answer. */
 function runHelper(bin: string, req: Answer): Promise<Answer> {
   return new Promise((done) => {
     const child = execFile(bin, [], { timeout: HELPER_MS, maxBuffer: 8 << 20 }, (err, stdout) => {
@@ -148,15 +164,23 @@ async function ask(req: Answer): Promise<Answer> {
   return runHelper(bin, req);
 }
 
+/** Check the same helper that focuses the field. No prompt, window access or paste. */
+export async function typingAccess(): Promise<boolean | null> {
+  const got = await ask({ do: 'typing-access' });
+  return got.ok === true && typeof got.allowed === 'boolean' ? got.allowed : null;
+}
+
 /**
  * Whether the running app has a text box with the typing focus, giving it to the lowest one in
- * its front window when none has: `already`, `focused` or `none`. Null when the helper cannot
- * say (no helper, no Accessibility, a scratch copy).
+ * its front window when none has. Keep an access refusal separate from a missing editor.
  */
-export async function focusTextBox(bundle: string): Promise<'already' | 'focused' | 'none' | null> {
+export async function focusTextBox(
+  bundle: string
+): Promise<'already' | 'focused' | 'none' | 'denied' | 'unavailable'> {
   const got = await ask({ do: 'box', bundle });
+  if (!got.ok && got.why === 'denied') return 'denied';
   const box = got.ok ? got.box : null;
-  return box === 'already' || box === 'focused' || box === 'none' ? box : null;
+  return box === 'already' || box === 'focused' || box === 'none' ? box : 'unavailable';
 }
 
 /** The time, and a timer: a test moves both by hand. */
@@ -369,7 +393,14 @@ export async function finishLook(
   cover: Box[]
 ): Promise<{ path: string; bytes: number } | null> {
   const out = join(look.dir, 'sent.png');
-  const r = await ask({ do: 'finish', path: look.taken, out, cover, longSide: SENT_LONG_SIDE });
+  const r = await ask({
+    do: 'finish',
+    path: look.taken,
+    out,
+    cover,
+    strokes: look.strokes,
+    longSide: SENT_LONG_SIDE
+  });
   const sent = sizeOf(r.pixels);
   if (r.ok !== true || !sent) return null;
   look.sent = sent;
