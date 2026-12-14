@@ -118,10 +118,6 @@ impl Window {
         self.ns(mtm).setFrame_display(frame, true);
     }
 
-    pub fn frame(&self, mtm: MainThreadMarker) -> Rect {
-        from_cocoa(self.ns(mtm).frame(), main_height(mtm))
-    }
-
     pub fn set_alpha(&self, mtm: MainThreadMarker, alpha: f64) {
         self.ns(mtm).setAlphaValue(alpha);
     }
@@ -225,6 +221,12 @@ pub fn presses() -> u32 {
     // The combined session state (0) and a left mouse down (1).
     // SAFETY: a plain C call that reads a counter and takes no pointers.
     unsafe { CGEventSourceCounterForEventType(0, 1) }
+}
+
+/// Detect typing during transcription without observing which keys were pressed.
+pub fn key_presses() -> u32 {
+    // SAFETY: combined session state (0), key-down events (10), no pointers.
+    unsafe { CGEventSourceCounterForEventType(0, 10) }
 }
 
 /// The app in front, as macOS names it.

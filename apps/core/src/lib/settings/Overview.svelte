@@ -132,6 +132,7 @@
             info.agent)
           : 'None'
     )}
+    {@render row('pill', 'mic')}
     {@render row('track', 'refresh', tracking)}
     {@render row('sort', 'list', sorting)}
     {@render row(

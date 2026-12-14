@@ -8,12 +8,20 @@
 import type { AccessChoice } from '@uuli/contract';
 import { namesSecret } from '@uuli/funnel';
 import { memory } from '@uuli/memory';
-import type { Box, Shot } from '#lib/screen/geometry.ts';
+import { pictureStrokes, type Box, type Shot } from '#lib/screen/geometry.ts';
+import { callAi } from './ai/call.ts';
+import { openGate } from './gate/index.ts';
 import { overlayAsk, type OverlayContext } from './overlay.ts';
+import { sensitiveInput } from './direct-input.ts';
+import { INPUT_WARNING } from '../input-warning.ts';
+import { fullTextAllowed } from './mcp-grants.ts';
+import { holdEditor, finishEditor } from './screen/editor.ts';
+import { desktopDev } from './homes.ts';
 import {
   claimLook,
   dropLook,
   endLook,
+  getLook,
   takeLook,
   type Look,
   type NoLook,
@@ -63,10 +71,11 @@ export const neverPictured = (app: Partial<OnScreen>): boolean =>
   neverLooksAt(app.bundle) || [app.bundle, app.app].some((name) => !!name && namesSecret(name));
 
 const WHY: Record<Exclude<NoLook, 'blocked'>, string> = {
-  denied:
-    'macOS has not let Uuli see the screen yet. Open System Settings, Privacy & Security, Screen & System Audio Recording, turn on Uuli, then ask again.',
+  denied: `In System Settings, open Privacy & Security, then Screen & System Audio Recording. Turn on ${desktopDev() ? 'Uuli Dev' : 'Uuli'} and reopen it if asked. Return to your window and try again.`,
   'no-window': 'Uuli could not find a window of that app on this screen.',
-  unavailable: 'Uuli cannot look at the screen on this computer.',
+  unavailable: desktopDev()
+    ? 'Uuli Dev could not load its screen helper. Check that the Xcode command line tools are installed, then try again.'
+    : 'Screen capture is missing from this copy. Reinstall the Uuli Mac app or turn off Current window to ask without a picture.',
   failed: 'Uuli could not take that picture. Try again.'
 };
 
@@ -113,8 +122,9 @@ const asPillLook = (look: Look): PillLook => ({
  */
 export async function pillLook(
   ctx: PillContext,
-  rect?: Box
-): Promise<{ look: PillLook } | { need: 'switch' } | { error: string }> {
+  rect?: Box,
+  marks?: unknown
+): Promise<{ look: PillLook } | { need: 'switch' } | { error: string; reason?: NoLook }> {
   if (!(await setUp())) return { error: SET_UP_FIRST };
   if (!(await pillSees()).on) return { need: 'switch' };
   // Over such an app the pill looks at nothing. A region may also hold another app's window:
@@ -123,17 +133,68 @@ export async function pillLook(
   if (!rect && !ctx.pid) return { error: WHY['no-window'] };
   const got = await takeLook(rect ? { rect } : { pid: ctx.pid as number }, neverPictured);
   if (got === 'blocked') return { error: rect ? REGION_HAS_PASSWORD_APP : NO_PASSWORD_APPS };
-  if (typeof got === 'string') return { error: WHY[got] };
+  if (typeof got === 'string') return { error: WHY[got], reason: got };
+  if (Array.isArray(marks) && marks.length) {
+    got.strokes = pictureStrokes(got, marks);
+    if (!got.strokes.length) {
+      dropLook(got.id);
+      return { error: 'Your marks were outside the front window. Point inside it and try again.' };
+    }
+  }
   return { look: asPillLook(got) };
+}
+
+// Choose a review surface from the live request alone. No page, memory,
+// field labels or tools can steer this choice. A preview never applies itself.
+export async function pillPresentation(
+  instruction: string,
+  ids: string[]
+): Promise<'agent' | 'draft' | 'form'> {
+  const question = instruction.trim();
+  if (!question || sensitiveInput(question) || !ids.length || ids.length > MOST_LOOKS)
+    return 'agent';
+  const looks = ids.map((id) => getLook(id));
+  if (looks.some((look) => !look)) return 'agent';
+  const access = await (await memory()).getSetting<AccessChoice>('access');
+  if (!access?.agent || !access.pillSees || !(await fullTextAllowed(access))) return 'agent';
+  const window = looks.length === 1 && looks[0]?.kind === 'window';
+  const gate = await openGate('panel');
+  const request = await gate.seal({
+    currentQuestion: question,
+    system: [
+      'Choose the most useful response to the user’s request in any language. They are looking at an app. Infer intent from meaning, without requiring particular words. Do not answer or perform the request.',
+      'Choose draft when they want wording to send back to someone, including an indirect request for what to say. Choose form when they want help entering their information into the open fields, including help signing up or completing registration. Both are editable previews only.',
+      'Choose agent for explanations, advice, changes to the app itself, questions about how forms or replies work, quoted examples, ambiguous intent, or any other task. Respect negation. Do not choose a preview just because a message or a form is mentioned.'
+    ],
+    prompt: [question]
+  });
+  const result = await callAi<{ presentation: string }>({
+    ...request,
+    agent: access.agent,
+    pieces: 0,
+    effort: 'low',
+    ms: 15000,
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['presentation'],
+      properties: { presentation: { type: 'string', enum: ['agent', 'draft', 'form'] } }
+    }
+  });
+  if (!result.ok || !result.value) return 'agent';
+  if (result.value.presentation === 'draft') return 'draft';
+  if (window && result.value.presentation === 'form') return 'form';
+  return 'agent';
 }
 
 /** An ask from the pill, with the looks it took. Each look is used once and removed. */
 export async function pillAsk(
-  mode: 'draft' | 'explain' | 'ask',
+  mode: 'draft' | 'explain' | 'ask' | 'agent' | 'form',
   ctx: PillContext,
   instruction: string | undefined,
-  lookIds: string[]
-): Promise<Awaited<ReturnType<typeof overlayAsk>>> {
+  lookIds: string[],
+  chat?: string
+) {
   const ids = lookIds.slice(0, MOST_LOOKS);
   // Each look is the ask's from here: off its five-minute timer, and removed when the ask ends.
   const looks = ids.flatMap((id) => claimLook(id) ?? []);
@@ -144,6 +205,51 @@ export async function pillAsk(
     if (looks.length && !(await pillSees()).on)
       return { error: 'Looking at the window is off. Turn it on in the pill, then ask again.' };
     const { pid: _pid, ...context } = ctx;
+    if (mode === 'agent' || mode === 'form') {
+      const question =
+        instruction?.trim() || (mode === 'form' ? 'Fill this form with my information.' : '');
+      if (!question || sensitiveInput(question)) return { error: INPUT_WARNING };
+      const access = await (await memory()).getSetting<AccessChoice>('access');
+      if ((looks.length || mode === 'form') && !(await fullTextAllowed(access)))
+        return {
+          error:
+            'Window context requires full text access for this AI. Turn off Current window to ask without it.'
+        };
+      if (mode === 'form') {
+        if (looks.length !== 1 || looks[0].kind !== 'window' || !ctx.pid || neverPictured(ctx))
+          return { error: 'Turn on Current window to preview a form.' };
+        const editor = await holdEditor('form', ctx.pid);
+        if (!editor.id) return editor;
+        let ready = false;
+        try {
+          const answer = await overlayAsk('form', { app: ctx.app }, question, looks, editor.labels);
+          if ('error' in answer || !answer.values)
+            return { error: 'error' in answer ? answer.error : 'No values were suggested.' };
+          ready = true;
+          return { ...answer, editor: editor.id, labels: editor.labels };
+        } finally {
+          if (!ready) await finishEditor(editor.id, 'cancel', null);
+        }
+      }
+      if (!chat) return { error: 'Start a new chat and try again.' };
+      let screenContext: string | undefined;
+      if (looks.length) {
+        const description = await overlayAsk('describe', { app: ctx.app }, question, looks);
+        if ('error' in description) return description;
+        if (!description.text.trim() || sensitiveInput(description.text))
+          return { error: 'Uuli could not safely describe that window. Try a smaller region.' };
+        if (!(await pillSees()).on)
+          return { error: 'Window access was switched off. Your agent did not start.' };
+        screenContext = description.text;
+        for (const look of looks) endLook(look);
+        looks.length = 0;
+      }
+      const { say } = await import('./chats.ts');
+      const said = await say(chat, question, { screenContext });
+      return said
+        ? { text: said.reply.text || 'Open the chat to review the result.' }
+        : { error: 'Uuli could not start that chat.' };
+    }
     return await overlayAsk(mode, context, instruction, looks);
   } finally {
     for (const look of looks) endLook(look);

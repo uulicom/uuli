@@ -17,6 +17,8 @@
 // Signatures are not checked here: scripts/sign.ts does that. Node built-ins only.
 import { createHash } from 'node:crypto';
 import { SETUP_SCRIPT } from '../../core/src/lib/flow/setup-script.ts';
+import { dictationFiles } from '../../../packages/models/src/dictation-files.ts';
+import { intact } from '../../../packages/models/src/model-files.ts';
 import { execFileSync } from 'node:child_process';
 import {
   closeSync,
@@ -190,6 +192,11 @@ export async function checkServer(server: string, m: ShippingManifest): Promise<
   if (existsSync(join(root, evaluationModel)))
     problems.push(`an evaluation model: ${evaluationModel}`);
 
+  if (
+    m.dictation &&
+    !(await intact(join(root, MODELS, 'dictation', m.dictation), dictationFiles[m.dictation]))
+  )
+    problems.push('Missing or changed default dictation model.');
   const stamp = join(root, MODELS, 'RELEASE.json');
   if (!existsSync(stamp)) problems.push(`missing: ${MODELS}/RELEASE.json`);
   else {

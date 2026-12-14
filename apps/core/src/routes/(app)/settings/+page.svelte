@@ -24,12 +24,15 @@
   import CollectionSettings from '#lib/settings/CollectionSettings.svelte';
   import Notices from '#lib/settings/Notices.svelte';
   import VoiceSettings from '#lib/settings/VoiceSettings.svelte';
+  import DictationModels from '#lib/settings/DictationModels.svelte';
+  import Vocabulary from '#lib/settings/Vocabulary.svelte';
   import Setup from '#lib/flow/Setup.svelte';
   import AgentTools from '#lib/settings/AgentTools.svelte';
   import LiveReads from '#lib/settings/LiveReads.svelte';
   import LiveWrites from '#lib/settings/LiveWrites.svelte';
   import LiveInstalls from '#lib/settings/LiveInstalls.svelte';
   import LiveCalendar from '#lib/settings/LiveCalendar.svelte';
+  import HeadsUpDisplay from '#lib/settings/HeadsUpDisplay.svelte';
   import PillSees from '#lib/settings/PillSees.svelte';
   import AnswersWith from '#lib/settings/AnswersWith.svelte';
   import AiKnowsNames from '#lib/settings/AiKnowsNames.svelte';
@@ -678,21 +681,45 @@
           <Setup />
         </section>
       {:else if section === 'voice'}
+        <section id="pill" tabindex="-1" class="grid gap-3">
+          {@render heading(
+            'Heads-up display',
+            devProfile
+              ? 'These settings apply only to this Dev profile. Sharing a window is a separate choice.'
+              : 'Choose how to reach Uuli from other apps. Sharing a window is a separate choice.'
+          )}
+          {#if platform.os === 'darwin'}
+            <a
+              href="/home/voice"
+              class="text-accent-label text-small inline-flex w-fit items-center gap-1.5 font-semibold hover:underline"
+            >
+              Walk through voice setup <Icon name="arrow-right" size={14} />
+            </a>
+          {/if}
+          <div class="card divide-border-subtle divide-y">
+            <HeadsUpDisplay /><PillSees />
+          </div>
+        </section>
+        <section id="dictation-models" tabindex="-1" class="grid gap-3">
+          {@render heading(
+            'Dictation models',
+            'Choose how Uuli transcribes your dictation. Audio stays on this Mac. Your downloads and choice stay in this profile through app updates.'
+          )}
+          <DictationModels />
+        </section>
+        <section id="vocabulary" tabindex="-1" class="grid gap-3">
+          {@render heading(
+            'Custom vocabulary',
+            'Choose how Dictation spells names and phrases. Corrections stay on this Mac and apply only to the Dictation shortcut.'
+          )}
+          <Vocabulary />
+        </section>
         <section id="speech" tabindex="-1" class="grid gap-3">
           {@render heading(
             'Uuli’s voice',
             'Use Uuli’s local voice or connect ElevenLabs with your own key.'
           )}
           <VoiceSettings />
-        </section>
-        <section id="pill" tabindex="-1" class="grid gap-3">
-          {@render heading(
-            'Pill & menu bar',
-            devProfile
-              ? 'The pill and menu bar item belong to the installed app while Uuli Dev is open.'
-              : 'Use the pill over other apps. Sharing a window is a separate choice.'
-          )}
-          {#if !devProfile}<div class="card"><PillSees /></div>{/if}
         </section>
         <section id="updates" tabindex="-1" class="grid gap-3"><Updates settings /></section>
         <div id="reactions" tabindex="-1"><Reactions /></div>
@@ -862,8 +889,6 @@
 <style>
   main :global([id]:target) {
     scroll-margin-block-start: 1rem;
-    border-radius: 0.875rem;
-    background-color: var(--color-accent-surface);
   }
   main :global([tabindex='-1']:focus) {
     outline: none;

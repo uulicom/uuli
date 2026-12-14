@@ -176,6 +176,7 @@ export interface Said {
  * answered together as the next turn. "Send now" stops the current answer and asks again with all.
  */
 interface Waiting {
+  screenContext?: string;
   line: string;
   text: string;
   done: (said: Said | null) => void;
@@ -248,7 +249,7 @@ const inserts = new Map<string, Promise<void>>();
 export async function say(
   id: string,
   text: string,
-  opts: { now?: boolean } = {}
+  opts: { now?: boolean; screenContext?: string } = {}
 ): Promise<Said | null> {
   const previous = inserts.get(id);
   const turn = Promise.withResolvers<void>();
@@ -270,7 +271,7 @@ export async function say(
     // Uuli's reaction, picked on the Mac; the page picks it up on its next look.
     void reactToLine(id, line, text);
     return new Promise<Said | null>((done) => {
-      const w: Waiting = { line, text, done };
+      const w: Waiting = { line, text, done, screenContext: opts.screenContext };
       const l = live.get(id);
       if (!l) {
         live.set(id, { asking: [w], queued: [], stop: null, progress: null, watching: new Set() });
@@ -483,6 +484,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
       // A note ends by the window its note tool call stored (`holds`), never by reading its words.
       try {
         a = await answerQuestion({
+          screenContext: l.asking.find((w) => w.screenContext)?.screenContext,
           question,
           history,
           context,

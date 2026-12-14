@@ -213,9 +213,23 @@ export const settings = [
   entry(
     'voice',
     'pill',
-    'Pill & menu bar',
-    'Review availability and permission to see a window.',
-    'screenshot screen capture shortcut desktop menubar'
+    'Heads-up display',
+    'Choose a microphone, show or hide the floating Uuli circle and set voice shortcuts for Ask Uuli and Dictation.',
+    'hud pill overlay menu bar menubar screenshot screen capture desktop hotkey keyboard microphone mic input audio device dictation agent talk disable setup walkthrough draw drawing gestures'
+  ),
+  entry(
+    'voice',
+    'dictation-models',
+    'Dictation models',
+    'Download and choose an offline speech model for Dictation.',
+    'whisper tiny base small medium large turbo nvidia parakeet cohere transcribe language local voice recognition'
+  ),
+  entry(
+    'voice',
+    'vocabulary',
+    'Custom vocabulary',
+    'Set preferred spellings for names and phrases in Dictation.',
+    'dictation dictionary spelling corrections autocorrect whisper transcription misheard words'
   ),
   entry(
     'voice',

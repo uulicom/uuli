@@ -3,19 +3,20 @@
 // it longer), so on the server's thread every request would wait behind them. `index.ts` starts it
 // and sends it one ask at a time.
 import { parentPort, workerData } from 'node:worker_threads';
-import { env, pipeline } from '@huggingface/transformers';
+import { env } from '@huggingface/transformers';
 import { lightenTokenizers } from './light.ts';
-import { underLoadLock } from './load-lock.ts';
+import { transcribeHere, type SpeechModel } from './whisper.ts';
 import { runPairHere, type PairAsk } from './pair.ts';
 
 type Ask =
   | { id: number; kind: 'pair'; ask: PairAsk }
-  | { id: number; kind: 'transcribe'; samples: Float32Array; model: string };
-
-type Transcriber = (
-  audio: Float32Array,
-  opts?: Record<string, unknown>
-) => Promise<{ text: string } | { text: string }[]>;
+  | {
+      id: number;
+      kind: 'transcribe';
+      samples: Float32Array;
+      model: SpeechModel;
+      hintUuli: boolean;
+    };
 
 const { assets } = workerData as { assets: string };
 env.allowRemoteModels = false;
@@ -23,8 +24,6 @@ env.allowLocalModels = true;
 env.localModelPath = assets + '/';
 env.cacheDir = assets;
 lightenTokenizers();
-
-let transcriber: Promise<Transcriber> | null = null;
 
 parentPort?.on('message', async (m: Ask) => {
   try {
@@ -36,13 +35,7 @@ parentPort?.on('message', async (m: Ask) => {
       );
       return;
     }
-    transcriber ??= underLoadLock(() =>
-      pipeline('automatic-speech-recognition', m.model, {
-        dtype: { encoder_model: 'fp32', decoder_model_merged: 'q8' }
-      })
-    ) as unknown as Promise<Transcriber>;
-    const res = await (await transcriber)(m.samples, { chunk_length_s: 30, stride_length_s: 5 });
-    const text = Array.isArray(res) ? res.map((r) => r.text).join(' ') : res.text;
+    const text = await transcribeHere(m.model, m.samples, m.hintUuli);
     parentPort?.postMessage({ id: m.id, text });
   } catch (e) {
     parentPort?.postMessage({ id: m.id, error: e instanceof Error ? e.message : String(e) });

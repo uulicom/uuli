@@ -3,8 +3,12 @@
   import MarkCircle from '#lib/brand/MarkCircle.svelte';
   import Button from '#lib/ui/Button.svelte';
   import Chip from '#lib/ui/Chip.svelte';
+  import Toggle from '#lib/ui/Toggle.svelte';
   import Icon from '#lib/ui/Icon.svelte';
-  import { Listener } from '#lib/voice/listen.ts';
+  import { MicrophoneError } from '#lib/voice/inputs.ts';
+  import Microphone from '#lib/voice/Microphone.svelte';
+  import { hasSpeech } from '#lib/voice/speech.ts';
+  import { Listener, transcribe } from '#lib/voice/listen.ts';
   import { Asks, pasteThroughPill, putNote, whyNotPut } from './put.ts';
   import {
     inShell,
@@ -27,7 +31,56 @@
    * on the click on "Put it in", and the pill then closes with a line that says so. A press
    * anywhere else folds it, with the answer still there to point at for a couple of minutes.
    */
-  type Mode = 'draft' | 'explain' | 'ask';
+  import type { Strokes } from '#lib/screen/geometry.ts';
+  import {
+    warpDictation,
+    micMessage,
+    micState,
+    monoSamples,
+    type Hold,
+    type Editor
+  } from './voice.ts';
+  type Mode = 'draft' | 'agent' | 'form';
+  let held = $state.raw<Hold | null>(null);
+  let choosingMic = $state(false);
+  let micChoice = $state('');
+  let micError = '';
+  let micPermission = $state(false);
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  let marks = $state<Strokes>([]);
+  let chat = $state('');
+  let chatReady = $state(false);
+
+  // A picture may still be processing. Open the chat once the question is there.
+  $effect(() => {
+    const id = chat;
+    if (!id || busy !== 'thinking') return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function check() {
+      const data = await fetch('/api/chats/' + id)
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
+      if (stopped) return;
+      if (data?.messages?.length) chatReady = true;
+      else timer = setTimeout(check, 1500);
+    }
+    timer = setTimeout(check, 700);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  });
+  type FormOptions = { value: string; source: string }[][];
+  let form = $state<{
+    id: string;
+    labels: string[];
+    values: string[];
+    options?: FormOptions;
+  } | null>(null);
+  let transcript = $state('');
+  let targetPid: number | undefined;
+
   interface Look {
     id: string;
     kind: 'window' | 'region';
@@ -35,6 +88,9 @@
     lines: number;
   }
 
+  const devProfile = import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV;
+  const appName = devProfile ? 'Uuli Dev' : 'Uuli';
+  const accessHelp = `macOS denied Accessibility to this copy of ${appName}. If it’s already on, remove the old entry. Click Show in Finder, drag the current app into Accessibility, then click Check access.`;
   const DID_NOT_WORK = 'That did not work. Try again.';
   const MOST_REGIONS = 3;
   /** How long the row says what was just done, and how long a folded answer is kept. */
@@ -47,11 +103,16 @@
   let open = $state(false);
   let typing = $state(false);
   let text = $state('');
+  let preview = $state('');
+  const line = $derived(preview ? [text.trimEnd(), preview].filter(Boolean).join(' ') : text);
   let busy = $state<null | 'looking' | 'thinking' | 'pasting'>(null);
   let mode = $state<Mode | null>(null);
   let result = $state('');
   let note = $state('');
   let noteGood = $state(true);
+  let retryLook = $state<{ action: Mode | 'region'; permission: boolean } | null>(null);
+  let pastePermission = $state<'accessibility' | 'automation' | null>(null);
+  let checkingAccess = $state(false);
   /** The window picture goes with an ask unless the user turns it off or marked regions. */
   let withWindow = $state(true);
   let regions = $state<Look[]>([]);
@@ -59,7 +120,13 @@
   let sawLine = $state('');
   /** The first time a picture would help: the ask waits on the user's yes or no. */
   let asking = $state<Mode | null>(null);
+  let onceAnswer: ((yes: boolean) => void) | null = $state(null);
+  let starting = $state(false);
   let listening = $state(false);
+  let hasSignal = $state(false);
+  const openingMic = $derived(starting || (listening && !hasSignal));
+  let noSignal = $state(false);
+  const micStatus = $derived(noSignal ? 'No microphone signal yet' : 'Opening microphone…');
   let level = $state(0);
   /** The app the answer is about: "Put it in" goes there, and only while it is still in front. */
   let seen = $state<Seen>({});
@@ -67,44 +134,86 @@
   let asked = $state('');
   /** What was just done, said in the row for a moment: "In Notes", "Copied". */
   let flash = $state('');
+  let verifiedFlash = $state(true);
   /** The answer is dealt with (put in, copied, or left by a press elsewhere): it no longer holds the pill open. */
   let settled = $state(false);
   /** They went back to their work while Uuli was working: the answer waits behind the row. */
   let left = false;
   let waiting = $state(false);
   /** A region is being marked on the stage, where every press is somewhere else. */
-  let picking = false;
-  let starting = false;
+  let picking = $state(false);
+  let transcribing = $state(false);
+  let dragging = $state(false);
+  const recording = $derived(starting || listening || transcribing);
 
   let root: HTMLElement | undefined = $state();
   let input: HTMLInputElement | undefined = $state();
   let closing: ReturnType<typeof setTimeout> | undefined;
   let opening: ReturnType<typeof setTimeout> | undefined;
   let flashing: ReturnType<typeof setTimeout> | undefined;
-  const listener = new Listener();
+  let listener: Listener | null = null;
   /** Which ask is the current one: an answer to a cleared ask is dropped. */
   const asks = new Asks();
 
   const app = $derived(front && !front.own ? front.app : '');
+  const canClear = $derived(
+    !!(
+      result ||
+      transcript ||
+      form ||
+      note ||
+      text ||
+      regions.length ||
+      marks.length ||
+      asking ||
+      onceAnswer
+    )
+  );
   const pinned = $derived(
     staysOpen({
-      typing,
+      typing: typing || choosingMic || picking,
       text,
       busy: busy !== null,
-      listening,
-      result: result !== '',
+      listening: recording || !!held,
+      result: !!(result || transcript || form),
       note: note !== '',
       looks: regions.length,
-      asking: asking !== null,
+      asking: asking !== null || onceAnswer !== null,
       settled
     })
   );
   /** The line, the buttons and the answer show; while Uuli works the pill is its row alone. */
-  const unfolded = $derived(open && busy === null);
+  const unfolded = $derived(!dragging && !held && open && busy === null);
+
+  let windowTitle = $state('');
+  // Refresh while expanded, including tab changes within a single app.
+  // This local label never enters the request.
+  $effect(() => {
+    const pid = front?.pid;
+    windowTitle = '';
+    if (!unfolded || choosingMic || picking || !app || !pid || !inShell()) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      const title = await shell<string>('pill_title', { pid });
+      if (stopped) return;
+      windowTitle = title?.trim() ?? '';
+      timer = setTimeout(refresh, 1200);
+    }
+    void refresh();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  });
 
   function setOpen(next: boolean) {
     clearTimeout(closing);
     clearTimeout(opening);
+    if (!next) {
+      choosingMic = false;
+      micChoice = '';
+    }
     open = next;
   }
 
@@ -125,9 +234,14 @@
     }
   });
 
+  // A voice shortcut can show the pill just for this conversation.
+  $effect(() => {
+    if (!open && !busy && !dragging && !held) void shell('pill_release', { dismiss: true });
+  });
+
   // A folded answer is kept for a while, then let go.
   $effect(() => {
-    if (open || busy || !(result || note || text)) return;
+    if (open || busy || !canClear) return;
     const t = setTimeout(reset, KEPT_MS);
     return () => clearTimeout(t);
   });
@@ -146,8 +260,9 @@
   }
 
   /** The work is done: the row says so for a moment, and the pill closes. */
-  function done(said: string) {
+  function done(said: string, verified = true) {
     settled = true;
+    verifiedFlash = verified;
     flash = said;
     clearTimeout(flashing);
     flashing = setTimeout(() => (flash = ''), FLASH_MS);
@@ -156,7 +271,7 @@
 
   /** A press somewhere else, or another app came forward: they are back at their work. */
   function away() {
-    if (picking || listening || starting || busy === 'pasting' || !inShell()) return;
+    if (picking || held || recording || busy === 'pasting' || !inShell()) return;
     if (busy) left = true;
     else if (!open) return;
     settled = true;
@@ -178,11 +293,33 @@
     input?.focus();
   }
 
+  function releaseEditor(editor?: Editor | null) {
+    if (editor?.id) void post({ action: 'cancel', editor: editor.id });
+  }
+
+  function clearOutput() {
+    releaseEditor(form);
+    transcript = '';
+    form = null;
+    chat = '';
+    chatReady = false;
+    result = '';
+  }
+
   function reset() {
+    clearOutput();
+    onceAnswer?.(false);
+    clearTimeout(flashing);
+    flash = '';
+    micChoice = '';
+    seen = {};
+    marks = [];
+    targetPid = undefined;
     asks.clear();
+    pastePermission = null;
+    retryLook = null;
     if (regions.length) void forget(regions.map((r) => r.id));
     text = '';
-    result = '';
     note = '';
     mode = null;
     regions = [];
@@ -195,15 +332,19 @@
     left = false;
   }
 
-  /** Escape, or the close button: everything cleared, the keys back with the app in front. */
-  function close() {
-    if (listening) void stopListening(false);
+  /** Clear the pill only. The conversation is still available in Chats. */
+  function startFresh() {
     reset();
-    flash = '';
+    void focusLine();
+  }
+
+  /** Escape clears the pill and gives the keys back to the app in front. */
+  function close() {
+    cancelVoice();
+    reset();
     typing = false;
     input?.blur();
     setOpen(false);
-    void shell('pill_release');
   }
 
   async function post<T>(body: Record<string, unknown>): Promise<T | null> {
@@ -228,14 +369,80 @@
     show();
   }
 
-  type LookAnswer = { look?: Look; need?: 'switch'; error?: string };
+  type LookAnswer = { look?: Look; need?: 'switch'; error?: string; reason?: string };
+
+  function lookFailed(got: LookAnswer | null, action: Mode | 'region') {
+    if (got?.reason === 'denied' || got?.reason === 'unavailable' || got?.reason === 'failed') {
+      retryLook = { action, permission: got.reason === 'denied' };
+    }
+    fail(got?.error);
+  }
+
+  async function checkAccess() {
+    if (checkingAccess || pastePermission !== 'accessibility') return;
+    checkingAccess = true;
+    const status = await post<{ allowed: boolean | null }>({ action: 'typing-access' });
+    checkingAccess = false;
+    if (pastePermission !== 'accessibility') return;
+    if (transcript || mode === 'form') {
+      noteGood = status?.allowed === true;
+      note =
+        status?.allowed === true
+          ? transcript
+            ? 'Accessibility is on. Copy this transcript or dictate again in the original field.'
+            : 'Accessibility is on. Try again in the original window.'
+          : status?.allowed === false
+            ? accessHelp
+            : 'Uuli could not check Accessibility. Try again.';
+      if (noteGood) pastePermission = null;
+      return;
+    }
+    if (status?.allowed === true) {
+      pastePermission = null;
+      noteGood = true;
+      note = `Accessibility is on. Return to ${seen.app ?? 'the app'} and click Put it in again.`;
+    } else if (status?.allowed === false) {
+      note = `macOS still denies access to this copy of ${appName}. If its switch is already on, remove that entry, then drag the app from Finder into Accessibility. Your draft is on the clipboard.`;
+    } else
+      note =
+        'Uuli could not check access. Click the typing field and press Command V to paste your draft.';
+  }
+
+  async function openSettings(open: 'accessibility' | 'automation' | 'screen' | 'show-app') {
+    const previous = note;
+    const opened = await fetch('/api/setup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ open })
+    })
+      .then((r) => r.json())
+      .catch(() => null);
+    if (previous === note && !opened?.ok) {
+      if (open === 'show-app') {
+        note = `In Accessibility, click + and select ${appName} in ${devProfile ? '~/Applications' : 'Applications'}.`;
+        return;
+      }
+      const pane =
+        open === 'screen'
+          ? 'Screen & System Audio Recording'
+          : open === 'automation'
+            ? 'Automation'
+            : 'Accessibility';
+      note = `Open System Settings manually. Under Privacy & Security, choose ${pane} and turn on ${devProfile ? 'Uuli Dev' : 'Uuli'}.`;
+    }
+  }
 
   /** One ask: note the app, take the window's picture unless regions were marked, then ask. */
   async function go(m: Mode, decided = false) {
-    if (busy) return;
-    // "Draft again" with an empty line writes from what they asked the first time.
+    if (busy || recording || held || asking || onceAnswer || picking) return;
     const instruction = text.trim() || (result && m === mode ? asked : '');
+    if (!instruction) return;
+    const title = windowTitle;
+    if (m === 'draft' && !withWindow && !regions.length && !marks.length) m = 'agent';
+    clearOutput();
     mode = m;
+    pastePermission = null;
+    retryLook = null;
     note = '';
     result = '';
     sawLine = '';
@@ -245,8 +452,16 @@
     left = false;
     busy = 'looking';
     const current = asks.start();
-    const noted = (await shell<Seen>('pill_seen')) ?? {};
-    if (!current()) return;
+    // The window or marked region supplies context. Never fetch the focused field.
+    const noted: Seen =
+      front && !front.own ? { pid: front.pid, bundle: front.bundle, app: front.app } : {};
+    if (targetPid && noted.pid !== targetPid) {
+      marks = [];
+      targetPid = undefined;
+      return fail('The app changed. Check your words and try again.');
+    }
+    if ((marks.length || m === 'form') && !noted.pid)
+      return fail('Point inside the app you want Uuli to see.');
     seen = noted;
     // The keys go back to their app: they can keep working while Uuli does.
     typing = false;
@@ -257,8 +472,8 @@
         ? 'the region you marked'
         : `the ${regions.length} regions you marked`
       : '';
-    if (!looks.length && withWindow && seen.pid) {
-      const got = await post<LookAnswer>({ action: 'look', context: seen });
+    if (!looks.length && (withWindow || marks.length) && seen.pid) {
+      const got = await post<LookAnswer>({ action: 'look', context: seen, marks });
       // Cleared meanwhile: the look is taken back and nothing is asked.
       if (!current()) return void (got?.look && forget([got.look.id]));
       if (got?.need === 'switch') {
@@ -272,20 +487,77 @@
       } else if (got?.look) {
         looks = [got.look.id];
         saw = `the ${seen.app ?? 'app'} window`;
-      } else return fail(got?.error);
+      } else return lookFailed(got, m);
     }
     busy = 'thinking';
     // Each look is used once: the core removes it with the answer.
     regions = [];
-    const answer = await post<{ text?: string; error?: string; note?: string }>({
+    marks = [];
+    targetPid = undefined;
+    if (m === 'agent' && looks.length) {
+      const preview = await post<{ mode: Mode }>({ action: 'presentation', instruction, looks });
+      if (!current()) return void forget(looks);
+      if (preview?.mode === 'form' || preview?.mode === 'draft') {
+        m = preview.mode;
+        mode = m;
+      }
+      if (m === 'form') {
+        const now = title ? await shell<string>('pill_title', { pid: seen.pid }) : '';
+        if (!current()) return void forget(looks);
+        if (!seen.pid || seen.pid !== front?.pid || (title && now !== title)) {
+          void forget(looks);
+          return fail('The window changed. Return to the form and ask again.');
+        }
+      }
+    }
+    if (m === 'agent') {
+      const created = await fetch('/api/chats', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}'
+      })
+        .then((r) => r.json())
+        .catch(() => null);
+      if (!current()) return void forget(looks);
+      if (!created?.chat?.id) {
+        void forget(looks);
+        fail('Uuli could not start a chat. Try again.');
+        return;
+      }
+      chat = created.chat.id;
+    }
+    const answer = await post<{
+      text?: string;
+      error?: string;
+      note?: string;
+      editor?: string;
+      labels?: string[];
+      values?: string[];
+      options?: FormOptions;
+      reason?: string;
+    }>({
+      chat: chat || undefined,
       action: m,
       context: seen,
       instruction: instruction || undefined,
       looks
     });
     // Cleared meanwhile: the answer is dropped, never shown and never put anywhere.
-    if (!current()) return;
-    if (!answer || answer.error) return fail(answer?.error);
+    if (!current()) return releaseEditor({ id: answer?.editor });
+    if (!answer || answer.error) {
+      if (answer?.reason === 'denied') {
+        pastePermission = 'accessibility';
+        return fail(accessHelp);
+      }
+      return fail(answer?.error);
+    }
+    if (answer.editor && answer.labels && answer.values)
+      form = {
+        id: answer.editor,
+        labels: answer.labels,
+        values: answer.values,
+        options: answer.options
+      };
     busy = null;
     result = answer.text ?? '';
     asked = instruction;
@@ -303,17 +575,29 @@
     const m = asking;
     asking = null;
     if (!m) return;
-    if (yes) await post({ on: true });
-    else withWindow = false;
+    if (yes) {
+      const current = asks.start();
+      const saved = await post<{ ok: boolean; error?: string }>({ on: true });
+      if (!current()) return;
+      if (!saved?.ok) return fail(saved?.error);
+    } else {
+      withWindow = false;
+      if (marks.length || m === 'form') {
+        marks = [];
+        targetPid = undefined;
+        return fail('Uuli did not use the window or send your request.');
+      }
+    }
     await go(m, true);
   }
 
   /** The shell's answer to a marked region: its picture is taken now, with the pill out of it. */
   async function marked(region: Region | null) {
     picking = false;
-    await focusLine();
-    if (!region) return;
+    if (!region?.marks?.length) return focusLine();
     busy = 'looking';
+    pastePermission = null;
+    retryLook = null;
     note = '';
     const current = asks.start();
     await shell('pill_cloak', { on: true });
@@ -322,6 +606,7 @@
     const got = await post<LookAnswer>({
       action: 'look',
       context: { app: front?.app, bundle: front?.bundle },
+      marks: region.marks,
       rect: { x: region.x, y: region.y, width: region.width, height: region.height }
     });
     await shell('pill_cloak', { on: false });
@@ -329,32 +614,40 @@
     if (!current()) return void (got?.look && forget([got.look.id]));
     busy = null;
     if (got?.need === 'switch') {
-      const yes = await askOnce();
-      if (yes) return marked(region);
+      const yes = await askOnce(current);
+      if (yes && current()) return marked(region);
       return;
     }
-    if (!got?.look) return fail(got?.error);
+    if (!got?.look) return lookFailed(got, 'region');
     regions = [...regions, got.look];
+    if (!left) await focusLine();
   }
 
   /** Marking a region is itself the ask to look, so the switch is offered right there. */
-  let onceAnswer: ((yes: boolean) => void) | null = $state(null);
-  function askOnce(): Promise<boolean> {
+  function askOnce(current: () => boolean): Promise<boolean> {
     return new Promise((done) => {
       onceAnswer = async (yes) => {
         onceAnswer = null;
-        if (yes) await post({ on: true });
+        if (yes) {
+          const saved = await post<{ ok: boolean; error?: string }>({ on: true });
+          if (!current()) return done(false);
+          if (!saved?.ok) {
+            fail(saved?.error);
+            return done(false);
+          }
+        }
         done(yes);
       };
     });
   }
 
   async function pick() {
-    if (busy || regions.length >= MOST_REGIONS) return;
+    if (busy || recording || picking || asking || onceAnswer || regions.length >= MOST_REGIONS)
+      return;
     picking = inShell();
     if ((await shell('pill_pick')) === null && !inShell()) {
       noteGood = false;
-      note = 'Marking a region works in the Uuli app.';
+      note = 'Drawing on the screen works in the Uuli app.';
     }
   }
 
@@ -368,7 +661,9 @@
    * is still in front. The pill then closes and the row says where the words went.
    */
   async function insert() {
-    if (!result) return;
+    if (recording || !result) return;
+    pastePermission = null;
+    retryLook = null;
     const why = whyNotPut(front, seen);
     if (why || !seen.bundle) {
       noteGood = false;
@@ -382,7 +677,13 @@
     // The core checks the app in front again before it presses a key.
     const answer = await pasteThroughPill({ bundle: seen.bundle, text: result });
     busy = null;
-    ({ ok: noteGood, note } = putNote(answer, seen.app ?? 'the app'));
+    ({ ok: noteGood, note } = putNote(answer, seen.app ?? 'the app', appName));
+    if (answer === 'denied') {
+      pastePermission = 'accessibility';
+      note = `macOS denied ${appName} access to the typing field. In Accessibility, turn on ${appName}. Already on? Remove that entry, then drag this copy from Finder into the list. Your draft is on the clipboard.`;
+    } else if (answer === 'automation') {
+      pastePermission = 'automation';
+    }
     if (noteGood) done(`In ${seen.app ?? 'the app'}, not sent`);
     else {
       left = false;
@@ -390,86 +691,426 @@
     }
   }
 
+  async function fill() {
+    if (!form || busy || recording) return;
+    const { id, values } = form;
+    const count = values.filter(Boolean).length;
+    form = null;
+    busy = 'pasting';
+    await shell('pill_release');
+    const response = await post<{ filled?: number; error?: string }>({
+      action: 'fill',
+      editor: id,
+      values
+    });
+    busy = null;
+    result = '';
+    if (response?.filled !== count)
+      return fail(
+        response?.error ||
+          'Filled ' +
+            (response?.filled ?? 0) +
+            ' of ' +
+            count +
+            '. Check the form before trying again.'
+      );
+    done('Filled ' + count + ' fields');
+  }
+
+  function openChat() {
+    if (!chat) return;
+    void shell('pill_chat', { id: chat });
+    away();
+  }
+
   async function copy() {
-    await navigator.clipboard.writeText(result).catch(() => {});
+    if (recording) return;
+    const current = asks.start();
+    pastePermission = null;
+    retryLook = null;
+    try {
+      await navigator.clipboard.writeText(transcript || result);
+    } catch {
+      if (!current()) return;
+      return fail('Could not copy. Select the words to copy them.');
+    }
+    if (!current()) return;
     noteGood = true;
     note = 'Copied.';
     void shell('pill_release');
     done('Copied');
   }
 
-  let meter: ReturnType<typeof setInterval> | undefined;
+  let meter: ReturnType<typeof setTimeout> | undefined;
 
-  async function startListening() {
-    note = '';
-    starting = true;
-    try {
-      await listener.start();
-    } catch {
-      starting = false;
-      noteGood = false;
-      note =
-        'Uuli could not use the microphone. Allow it in System Settings, Privacy & Security, Microphone.';
-      return;
+  function cancelVoice() {
+    clearTimeout(timeout);
+    if (held) {
+      void nativeAudio(held, 'cancel');
+      if (held.draw) void shell('pill_pick', { draw: false, cancel: true });
+      void held.editor?.then(releaseEditor);
+      held.marks.resolve(null);
+      held = null;
     }
-    starting = false;
-    listening = true;
-    meter = setInterval(() => (level = listener.level()), 60);
+    clearTimeout(meter);
+    preview = '';
+    if (!transcribing) listener?.cancel();
+    listener = null;
+    starting = listening = transcribing = false;
+    level = 0;
   }
 
-  /** Stops, and puts what Whisper heard on the line for the user to read before they ask. */
-  async function stopListening(keep = true) {
-    clearInterval(meter);
+  async function nativeAudio(h: Hold, action: 'start' | 'status' | 'finish' | 'cancel') {
+    const data = await shell<ArrayBuffer | number[]>('pill_audio', { id: h.id, action });
+    return data ? new Uint8Array(data) : new Uint8Array([micState.unavailable]);
+  }
+
+  async function beginHold(h: Hold) {
+    starting = true;
+    micPermission = false;
+    settled = false;
+    note = flash = '';
+    pastePermission = retryLook = null;
+    setOpen(true);
+    const start = nativeAudio(h, 'start');
+    void shell('pill_keys', { voice: true, quiet: true });
+    if (h.kind === 'dictation' && !warpDictation(h))
+      h.editor = post<Editor>({ action: 'cursor', context: h.target });
+    const opened = performance.now();
+    async function check() {
+      if (h !== held || h.released) return;
+      const [status] = await nativeAudio(h, 'status');
+      if (h !== held || h.released) return;
+      micPermission = status === micState.permission;
+      if (status === micState.live) {
+        starting = false;
+        listening = hasSignal = true;
+        if (h.kind === 'agent' && h.target && !h.target.own) {
+          h.draw = true;
+          void shell('pill_pick', { draw: true });
+        }
+        return;
+      }
+      if (
+        status === micState.disconnected ||
+        status === micState.denied ||
+        status === micState.unavailable ||
+        (!micPermission && performance.now() - opened > 10000)
+      ) {
+        cancelVoice();
+        micError = micMessage(status === micState.opening ? micState.silent : status, appName);
+        fail(micError);
+        return;
+      }
+      meter = setTimeout(check, micPermission ? 180 : 40);
+    }
+    await start;
+    await check();
+  }
+
+  async function endHold(h: Hold) {
+    h.released = true;
+    clearTimeout(meter);
+    clearTimeout(timeout);
+    starting = listening = false;
+    transcribing = true;
+    if (h.draw) {
+      void shell('pill_pick', { draw: false });
+      timeout = setTimeout(() => h.marks.resolve(null), 2500);
+    } else h.marks.resolve([]);
+    try {
+      // Key-up may beat the first status poll. Always collect the native recording.
+      const bytes = await nativeAudio(h, 'finish');
+      if (h !== held) return;
+      if (bytes.length <= 1) {
+        cancelVoice();
+        micError = micMessage(bytes[0], appName);
+        return fail(micError);
+      }
+      const samples = await monoSamples(bytes);
+      if (h !== held) return;
+      const words = hasSpeech(samples)
+        ? (await transcribe(samples, { dictation: h.kind === 'dictation' })).trim()
+        : '';
+      if (h !== held) return;
+      transcribing = false;
+      await finishHold(h, words);
+    } catch {
+      if (h !== held) return;
+      cancelVoice();
+      fail('Uuli could not transcribe that recording. Try again.');
+    }
+  }
+
+  function shortcut(kind: Hold['kind'], down: boolean, target: Front | null, id: number) {
+    if (!down) {
+      const h = held;
+      if (!h || h.id !== id || h.kind !== kind || h.released) return;
+      if (h.kind === 'agent' && h.target?.pid && h.target.pid !== target?.pid) {
+        cancelVoice();
+        return fail('Recording stopped. Try again in the original window.');
+      }
+      if (warpDictation(h) && h.target?.pid !== target?.pid) h.warpMoved = true;
+      void endHold(h);
+      return;
+    }
+    if (held || recording || busy || picking || asking || onceAnswer || dragging) return;
+    if (kind === 'agent' && (text.trim() || form || regions.length)) {
+      fail('Finish or clear the open request first.');
+      return;
+    }
+    const h: Hold = {
+      id,
+      kind,
+      target,
+      draw: false,
+      released: false,
+      marks: Promise.withResolvers<Strokes | null>()
+    };
+    choosingMic = false;
+    micChoice = '';
+    held = h;
+    timeout = setTimeout(() => {
+      if (held === h) {
+        cancelVoice();
+        fail('Recording timed out. Hold the shortcut to try again.');
+      }
+    }, 120000);
+    void beginHold(h);
+  }
+
+  async function finishHold(h: Hold, words: string) {
+    const paths = await h.marks.promise;
+    clearTimeout(timeout);
+    if (h !== held) return;
+    if (!paths || !words.trim()) {
+      cancelVoice();
+      return fail(
+        !paths ? 'Drawing cancelled.' : 'No speech detected. Try again after the higher note.'
+      );
+    }
+    if (h.kind === 'dictation') {
+      const backup = await post<{ copied: boolean }>({ action: 'copy-dictation', text: words });
+      if (h !== held) return;
+      const copied = backup?.copied === true;
+      const recovery = copied
+        ? 'Copied. Press Command V where you want the text.'
+        : 'Use Copy transcript to paste it yourself.';
+      if (warpDictation(h)) {
+        const posted =
+          !h.warpMoved && (await shell<boolean>('pill_warp', { id: h.id, text: words }));
+        if (h !== held) return;
+        held = null;
+        transcript = words;
+        if (posted)
+          return done(copied ? 'Copied · Check Warp input' : 'Check Warp · Not copied', false);
+        return fail('Uuli couldn’t type in the original Warp prompt. ' + recovery);
+      }
+      const editor = await h.editor;
+      if (h !== held) return;
+      const response = editor?.id
+        ? await post<{ ok?: boolean; error?: string }>({
+            action: 'dictate',
+            editor: editor.id,
+            text: words
+          })
+        : null;
+      if (h !== held) return;
+      held = null;
+      transcript = response?.ok && copied ? '' : words;
+      if (response?.ok) {
+        preview = '';
+        return done(copied ? 'Dictated and copied' : 'Dictated · Not copied');
+      }
+      if (editor?.reason === 'denied') {
+        pastePermission = 'accessibility';
+        return fail(recovery + ' ' + accessHelp);
+      }
+      const problem =
+        response?.error || editor?.error || 'Check the original field before pasting.';
+      return fail(problem + ' ' + recovery);
+    }
+    held = null;
+    reset();
+    text = words;
+    marks = paths;
+    targetPid = h.target?.own ? undefined : h.target?.pid;
+    await go('agent');
+  }
+
+  async function toggleVoice() {
+    if (held || busy || picking || asking || onceAnswer || transcribing || dragging) return;
+    if (starting) return cancelVoice();
+    if (listening && listener) return stopListening(listener);
+    choosingMic = false;
+    micChoice = '';
+    const mic = new Listener();
+    listener = mic;
+    hasSignal = false;
+    noSignal = false;
+    starting = true;
+    pastePermission = null;
+    retryLook = null;
+    settled = false;
+    note = '';
+    setOpen(true);
+    const pressed = performance.now();
+    try {
+      // Ask for the microphone in the press itself. Taking the keys can finish later.
+      const capture = mic.start('pill', (words) => {
+        if (listener !== mic || !listening) return;
+        preview = words;
+        void tick().then(() => {
+          if (input && preview) input.scrollLeft = input.scrollWidth;
+        });
+      });
+      void shell('pill_keys', { voice: true });
+      await capture;
+    } catch (error) {
+      if (listener !== mic) return mic.cancel();
+      cancelVoice();
+      noteGood = false;
+      micError =
+        error instanceof MicrophoneError
+          ? error.message
+          : 'Uuli could not use the microphone. Allow it in System Settings, Privacy & Security, Microphone.';
+      note = micError;
+      return;
+    }
+    // Escape or hiding the display can happen while macOS asks for permission.
+    if (listener !== mic) return mic.cancel();
+    starting = false;
+    listening = true;
+    const opened = performance.now();
+    // Recording has already started. Only the ready cue waits for a live sample.
+    function measure() {
+      level = mic.level();
+      if (!hasSignal && level > 0) {
+        hasSignal = true;
+        noSignal = false;
+        mic.signalReady();
+        if (import.meta.env.DEV) {
+          console.debug('Pill microphone startup (ms)', {
+            recorder: Math.round(opened - pressed),
+            firstSample: Math.round(performance.now() - pressed)
+          });
+        }
+      } else if (!hasSignal && performance.now() - opened > 3000) noSignal = true;
+      meter = setTimeout(measure, hasSignal || noSignal ? 60 : 16);
+    }
+    measure();
+  }
+
+  // Start on press. Keep keyboard activation and the second click to stop.
+  let startedOnPress = false;
+  function micDown(e: PointerEvent) {
+    if (e.button !== 0 || !e.isPrimary) return;
+    startedOnPress = !recording;
+    if (!startedOnPress) return;
+    (e.currentTarget as HTMLButtonElement).setPointerCapture(e.pointerId);
+    void toggleVoice();
+  }
+
+  function micUp(e: PointerEvent) {
+    if (!startedOnPress || !e.isPrimary) return;
+    const button = e.currentTarget as HTMLButtonElement;
+    if (!button.contains(document.elementFromPoint(e.clientX, e.clientY))) cancelVoice();
+  }
+
+  /** Stop and put what Whisper heard on the line for review. */
+  async function stopListening(mic: Listener) {
+    clearTimeout(meter);
     listening = false;
+    transcribing = true;
     level = 0;
     try {
-      const heard = await listener.stop();
-      if (keep && heard.trim()) text = [text.trim(), heard.trim()].filter(Boolean).join(' ');
+      const heard = await mic.stop();
+      if (listener !== mic) return;
+      if (heard.trim()) text = [text.trimEnd(), heard.trim()].filter(Boolean).join(' ');
     } catch {
-      if (keep) {
-        noteGood = false;
-        note = 'Uuli could not hear that. Try again.';
-      }
+      mic.cancel();
+      if (listener !== mic) return;
+      noteGood = false;
+      if (preview) text = line;
+      note = preview
+        ? 'Uuli kept the live text. Check it before asking.'
+        : 'Uuli could not hear that. Try again.';
     }
-    if (keep) await focusLine();
+    preview = '';
+    listener = null;
+    transcribing = false;
+    await focusLine();
   }
 
   // A press on the pill's own row: a click opens the line, a drag moves the pill.
-  let press: { x: number; y: number } | null = null;
+  let press: { x: number; y: number; closed: boolean } | null = null;
   function rowDown(e: PointerEvent) {
     if (e.button !== 0 || (e.target as HTMLElement).closest('button, input')) return;
-    press = { x: e.screenX, y: e.screenY };
+    press = { x: e.screenX, y: e.screenY, closed: !open };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   }
   function rowMove(e: PointerEvent) {
     if (!press || !isDrag(press, { x: e.screenX, y: e.screenY })) return;
     press = null;
-    // Dragged closed, so the spots on the stage are the size of what lands on them.
-    if (!pinned) setOpen(false);
     void shell('pill_drag');
   }
   function rowUp() {
     if (!press) return;
+    // Hover can unfold the pill between pressing the mark and releasing it.
+    const { closed } = press;
     press = null;
     // A click on the bare mark, before the pill has opened, is the click on the microphone
     // that takes its place. With something already in the pill, it opens to that.
-    if (!open && !busy && !result && !note && !text && !asking) {
-      setOpen(true);
-      void startListening();
+    if (closed && !recording && !busy && !result && !note && !text && !asking) {
+      void toggleVoice();
     } else void focusLine();
   }
 
   onMount(() => {
+    void fetch('/api/pill')
+      .then((r) => r.json())
+      .then((s) => {
+        if (s.asked && !s.on && !open && !held) withWindow = false;
+      })
+      .catch(() => {});
     const unlisten = listen({
       front: (f) => {
+        if (held && warpDictation(held) && held.target?.pid !== f?.pid) held.warpMoved = true;
         // Another app came forward: what is open here was about the one before.
-        if (front && f && f.bundle !== front.bundle) away();
+        if (front && f && f.bundle !== front.bundle) {
+          if (
+            held?.kind === 'agent' &&
+            held.target?.pid &&
+            held.target.pid !== f.pid &&
+            !held.released
+          )
+            cancelVoice();
+          away();
+        }
         front = f;
       },
       hover,
       anchor: (e) => (edge = e),
       region: (r) => void marked(r),
       open: () => void focusLine(),
+      voice: shortcut,
+      drawn: (paths) => {
+        if (!held?.draw) return;
+        if (!paths) return close();
+        held.marks.resolve(paths);
+      },
+      hide: () => {
+        dragging = picking = over = false;
+        cancelVoice();
+        fold();
+      },
+      dragging: (active) => {
+        dragging = active;
+        if (active) {
+          over = false;
+          setOpen(pinned && open);
+        }
+      },
       away
     });
     void shell<{ edge: Edge; front: Front | null } | null>('pill_ready').then((s) => {
@@ -481,7 +1122,9 @@
     if (!inShell()) open = true;
 
     const keys = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
+      if (e.key !== 'Escape') return;
+      if (choosingMic) choosingMic = false;
+      else close();
     };
     window.addEventListener('keydown', keys);
 
@@ -493,24 +1136,34 @@
     });
     if (root) size.observe(root);
     return () => {
+      clearTimeout(opening);
+      clearTimeout(closing);
       unlisten();
       window.removeEventListener('keydown', keys);
       size.disconnect();
-      clearInterval(meter);
+      cancelVoice();
       clearTimeout(flashing);
     };
   });
 
   const working = $derived(
-    busy === 'looking'
-      ? `Looking at ${regions.length || !app ? 'the screen' : app}…`
-      : busy === 'thinking'
-        ? mode === 'draft'
-          ? 'Writing it as you would…'
-          : 'Thinking…'
-        : busy === 'pasting'
-          ? 'Putting it in…'
-          : ''
+    held
+      ? transcribing || held.released
+        ? 'Transcribing…'
+        : micPermission
+          ? 'Allow microphone access'
+          : starting
+            ? 'Opening microphone…'
+            : 'Uuli’s listening'
+      : busy === 'looking'
+        ? `Looking at ${regions.length || !app ? 'the screen' : app}…`
+        : busy === 'thinking'
+          ? mode === 'draft'
+            ? 'Writing it as you would…'
+            : 'Thinking…'
+          : busy === 'pasting'
+            ? 'Putting it in…'
+            : ''
   );
 </script>
 
@@ -531,9 +1184,11 @@
   data-edge={edge}
 >
   <div
-    class="bg-surface-card border-border-control shadow-2 flex overflow-hidden border {unfolded
-      ? 'rounded-20 w-[27rem]'
-      : 'rounded-full'} {edge === 'bottom' ? 'flex-col-reverse' : 'flex-col'}"
+    class="bg-surface-card shadow-2 flex overflow-hidden border {devProfile
+      ? 'border-status-success-label'
+      : 'border-accent'} {unfolded ? 'rounded-20 w-[27rem]' : 'rounded-full'} {edge === 'bottom'
+      ? 'flex-col-reverse'
+      : 'flex-col'}"
   >
     <!--
       The row. Closed, it is the mark alone, with a line beside it only while there is something
@@ -541,14 +1196,16 @@
     -->
     <!-- svelte-ignore a11y_no_static_element_interactions -- the row is a handle: its button carries the role -->
     <div
-      class="flex h-8 shrink-0 cursor-default items-center gap-2 px-[3px] select-none {unfolded
+      class="relative flex h-8 shrink-0 cursor-grab items-center gap-2 px-[3px] active:cursor-grabbing select-none {unfolded
         ? edge === 'left'
           ? 'justify-start'
           : edge === 'right'
             ? 'justify-end'
             : 'justify-center'
         : ''}"
-      onpointerdown={rowDown}
+      onpointerdown={(e) => {
+        if (!held && !busy) rowDown(e);
+      }}
       onpointermove={rowMove}
       onpointerup={rowUp}
       onpointercancel={() => (press = null)}
@@ -557,17 +1214,40 @@
       {#if unfolded}
         <button
           type="button"
-          class="pressable relative grid size-[26px] shrink-0 place-items-center rounded-full {listening
+          class="pressable relative grid size-[26px] shrink-0 place-items-center rounded-full {listening &&
+          hasSignal
             ? 'bg-action-primary text-action-primary-label'
             : 'bg-surface-inset text-content-primary hover:bg-surface-card-hover'}"
           aria-pressed={listening}
-          aria-label={listening ? 'Stop listening' : 'Speak'}
-          title={listening
-            ? 'Click when you are done'
-            : 'Click and speak. Uuli hears you on this Mac.'}
-          onclick={() => (listening ? stopListening() : startListening())}
+          disabled={transcribing || !!asking || !!onceAnswer}
+          aria-label={starting
+            ? 'Cancel microphone startup'
+            : openingMic
+              ? 'Stop recording'
+              : listening
+                ? 'Stop listening'
+                : 'Speak'}
+          title={openingMic
+            ? micStatus
+            : listening
+              ? 'Click when you are done'
+              : 'Click and speak after the higher note. Uuli hears you on this Mac.'}
+          onpointerdown={micDown}
+          onpointerup={micUp}
+          onpointercancel={() => {
+            if (startedOnPress) cancelVoice();
+          }}
+          onclick={(e) => {
+            if (e.detail === 0 || !startedOnPress) void toggleVoice();
+            startedOnPress = false;
+          }}
         >
-          {#if listening}
+          {#if openingMic}
+            <span
+              class="border-accent absolute inset-0 animate-pulse rounded-full border-2"
+              aria-hidden="true"
+            ></span>
+          {:else if listening}
             <span
               class="border-accent-line absolute inset-0 rounded-full border-2"
               style:scale={1 + level * 0.45}
@@ -575,12 +1255,44 @@
               aria-hidden="true"
             ></span>
           {/if}
-          <Icon name="mic" size={15} />
+          <Icon name={openingMic ? 'clock' : 'mic'} size={15} />
         </button>
+        {#if inShell() && !recording}
+          <button
+            type="button"
+            class="pressable text-content-secondary hover:bg-surface-card-hover absolute grid size-6 place-items-center rounded-full {edge ===
+            'left'
+              ? 'start-8'
+              : edge === 'right'
+                ? 'end-8'
+                : 'start-[calc(50%+1rem)]'}"
+            title="Choose microphone"
+            aria-label="Choose microphone"
+            aria-expanded={choosingMic}
+            onclick={() => {
+              setOpen(true);
+              choosingMic = !choosingMic;
+            }}
+          >
+            <Icon name="chevron-down" size={16} class={choosingMic ? 'rotate-180' : ''} />
+          </button>
+        {/if}
+        {#if canClear && !choosingMic && !recording && !picking}
+          <Button
+            variant="quiet"
+            size="sm"
+            class="absolute {edge === 'right' ? 'start-1' : 'end-1'}"
+            title="Clear the pill and start a new request"
+            onclick={startFresh}
+          >
+            <Icon name="x" size={13} /> Clear
+          </Button>
+        {/if}
       {:else}
         <MarkCircle size={26} label="Uuli" />
         <span
-          class="text-body max-w-64 min-w-0 truncate font-medium {working || flash || waiting
+          class="text-body max-w-64 min-w-0 truncate font-medium {!dragging &&
+          (working || flash || waiting)
             ? ''
             : 'hidden'}"
           role="status"
@@ -596,11 +1308,25 @@
                 {/each}
               </span>
               <span class="truncate">{working}</span>
+              {#if held && !held.released}
+                <span class="text-caption text-content-muted">
+                  {held.kind === 'agent' ? 'Ask Uuli' : 'Dictation'}
+                </span>
+              {/if}
+              {#if busy === 'thinking' && chat && chatReady}
+                <button type="button" class="text-accent text-small font-medium" onclick={openChat}>
+                  Open chat
+                </button>
+              {/if}
             </span>
           {:else if flash}
             {#key flash}
               <span class="settle-in text-content-primary flex items-center gap-1.5 pe-2.5">
-                <Icon name="check" size={14} stroke={2.4} class="text-status-success-label" />
+                {#if verifiedFlash}
+                  <Icon name="check" size={14} stroke={2.4} class="text-status-success-label" />
+                {:else}
+                  <Icon name="mic" size={14} />
+                {/if}
                 <span class="truncate">{flash}</span>
               </span>
             {/key}
@@ -618,13 +1344,81 @@
       {/if}
     </div>
 
-    {#if unfolded}
+    {#if unfolded && choosingMic}
+      <div class="border-border-subtle {edge === 'bottom' ? 'border-b' : 'border-t'}">
+        <Microphone
+          onpick={(name) => {
+            choosingMic = false;
+            micChoice = name;
+            if (note === micError) note = '';
+          }}
+        />
+      </div>
+    {:else if unfolded}
       <div
         class="border-border-subtle flex flex-col gap-2 px-2.5 pb-2.5 {edge === 'bottom'
           ? 'border-b pt-2.5'
           : 'border-t pt-2.5'}"
       >
-        {#if result}
+        {#if micChoice}
+          <p class="text-small text-content-secondary flex items-center gap-1.5" role="status">
+            <Icon name="check" size={14} class="text-status-success-label" />
+            <span class="truncate">Microphone set to {micChoice}</span>
+          </p>
+        {/if}
+        {#if transcript}
+          <textarea
+            class="field text-body resize-none px-3 py-2"
+            rows="3"
+            aria-label="Dictation transcript"
+            bind:value={transcript}></textarea>
+          <div class="flex gap-2">
+            <Button size="sm" onclick={copy}>Copy transcript</Button>
+            <Button size="sm" variant="quiet" onclick={() => (transcript = '')}>Dismiss</Button>
+          </div>
+        {:else if form}
+          <p class="text-small text-content-secondary">{result}</p>
+          <div class="max-h-64 overflow-y-auto">
+            {#each form.labels as label, i}
+              {@const choices = form.options?.[i] ?? []}
+              <div class="mb-3">
+                <label class="text-small block">
+                  {label}
+                  <input
+                    class="field text-body mt-1 block w-full px-2 py-1"
+                    bind:value={form.values[i]}
+                    onpointerdown={() => void shell('pill_keys')}
+                  />
+                </label>
+                {#if choices.length === 1 && form.values[i] === choices[0].value}
+                  <span class="text-small text-content-secondary">{choices[0].source}</span>
+                {:else if choices.length}
+                  <div class="mt-1 flex flex-wrap gap-1">
+                    {#each choices as choice}
+                      <button
+                        type="button"
+                        class="pressable text-small border-border-control aria-pressed:border-accent-line max-w-full rounded-lg border px-2 py-1 text-start break-all"
+                        aria-pressed={form.values[i] === choice.value}
+                        onclick={() => {
+                          if (form) form.values[i] = choice.value;
+                        }}
+                      >
+                        {choice.value}
+                        <span class="text-content-secondary">{choice.source}</span>
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
+              </div>
+            {/each}
+          </div>
+          <div class="flex gap-2">
+            <Button size="sm" disabled={!form.values.some(Boolean)} onclick={fill}>
+              Fill in {seen.app ?? 'the app'}
+            </Button>
+            <Button size="sm" variant="quiet" onclick={close}>Cancel</Button>
+          </div>
+        {:else if result}
           <div class="speak-in flex flex-col gap-2">
             {#if mode === 'draft'}
               <textarea
@@ -660,7 +1454,8 @@
               >
                 {result}
               </p>
-              <div>
+              <div class="flex gap-2">
+                {#if chat}<Button size="sm" onclick={openChat}>Open chat</Button>{/if}
                 <Button size="sm" variant="secondary" onclick={copy}>
                   <Icon name="copy" size={14} /> Copy
                 </Button>
@@ -669,7 +1464,7 @@
             {#if sawLine}
               <p class="text-caption text-content-muted flex items-center gap-1.5">
                 <Icon name="eye" size={12} />
-                {sawLine} Nothing was kept.
+                {sawLine} The picture was discarded.
               </p>
             {/if}
           </div>
@@ -679,67 +1474,63 @@
           class="flex items-center gap-1.5"
           onsubmit={(e) => {
             e.preventDefault();
-            // An empty line asks nothing: the buttons say what Uuli can do with no words.
-            if (text.trim()) void go('ask');
+            if (text.trim()) void go('agent');
           }}
         >
           <input
             bind:this={input}
-            bind:value={text}
+            value={line}
+            readonly={recording}
+            oninput={(e) => (text = e.currentTarget.value)}
             onpointerdown={() => void shell('pill_keys')}
             onfocus={() => (typing = true)}
             onblur={() => (typing = false)}
             onkeydown={(e) => {
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault();
-                void go('draft');
+                if (text.trim()) void go('agent');
               }
             }}
-            placeholder={listening
-              ? 'Listening…'
-              : result
-                ? 'Ask something else'
-                : app
-                  ? `Ask about ${app}, or say what to reply`
-                  : 'Ask Uuli anything'}
+            placeholder={openingMic
+              ? micStatus
+              : transcribing
+                ? 'Transcribing…'
+                : listening
+                  ? 'Listening…'
+                  : result
+                    ? 'Ask something else'
+                    : 'What would you like Uuli to do?'}
             aria-label="What you want"
             class="field text-body h-9 min-w-0 flex-1 px-3"
           />
+          <Button
+            type="submit"
+            size="sm"
+            disabled={!text.trim() || recording || !!asking || !!onceAnswer}
+          >
+            Ask Uuli
+          </Button>
         </form>
 
         {#if app}
-          <!-- What to do with no words, and at the end what Uuli looks at when asked. -->
-          <div class="flex flex-wrap items-center gap-1.5">
-            {#if !result}
-              <Button
-                size="sm"
-                title="Writes a reply as you would. Command Return does the same."
-                onclick={() => go('draft')}
-              >
-                Draft a reply
-              </Button>
-              <Button size="sm" variant="secondary" onclick={() => go('explain')}>
-                Explain this
-              </Button>
+          <div class="flex min-w-0 items-center gap-3 px-0.5">
+            <Toggle
+              checked={withWindow && !regions.length}
+              disabled={!!regions.length || !!asking || !!onceAnswer}
+              label="Include current window"
+              onchange={(checked) => (withWindow = checked)}
+            />
+            <div class="min-w-0 flex-1" title={windowTitle || app}>
+              <div class="text-small text-content-primary font-medium">Current window</div>
+              <div class="text-caption text-content-secondary truncate">
+                {regions.length ? 'Using marked regions only' : windowTitle || app}
+              </div>
+            </div>
+            {#if regions.length < MOST_REGIONS && !asking && !onceAnswer && !recording}
+              <Chip title="Point or draw on the screen to add a region" onclick={() => void pick()}>
+                <Icon name="plus" size={13} /> Region
+              </Chip>
             {/if}
-            <span class="flex-1"></span>
-            <Chip
-              pressed={withWindow && !regions.length}
-              title={regions.length
-                ? 'Uuli looks at the regions you marked instead'
-                : withWindow
-                  ? `Uuli takes one picture of the ${app} window when you ask. Click to ask without one.`
-                  : 'Uuli asks without a picture. Click to let it look at the window.'}
-              onclick={() => (withWindow = !withWindow)}
-            >
-              <Icon name="eye" size={13} /> Window
-            </Chip>
-            <Chip
-              title="Drag over the part of the screen Uuli should look at"
-              onclick={() => void pick()}
-            >
-              <Icon name="plus" size={13} /> Region
-            </Chip>
           </div>
         {/if}
 
@@ -774,8 +1565,9 @@
             </p>
             <p class="text-small text-content-secondary">
               When you ask here, Uuli takes one picture of the window in front, or the part you
-              mark. It reads it on this Mac, covers any password or code, and sends it to your AI
-              for that one answer. Nothing is kept. You can turn this off in Settings.
+              mark. It covers detected secrets and sends the picture to your AI once. The chat uses
+              a description of the picture. Uuli keeps your request and answer, and discards the
+              picture.
             </p>
             <div class="flex gap-1.5">
               <Button size="sm" onclick={() => (onceAnswer ? onceAnswer(true) : void decide(true))}>
@@ -810,6 +1602,49 @@
                 {/if}
                 {note}
               </p>
+              {#if pastePermission === 'automation'}
+                <Button size="sm" class="mt-2" onclick={() => openSettings('automation')}>
+                  Open Automation
+                </Button>
+              {:else if pastePermission === 'accessibility'}
+                <div class="mt-2 flex flex-wrap gap-1.5">
+                  <Button size="sm" onclick={() => openSettings('accessibility')}>
+                    Open Accessibility
+                  </Button>
+                  <Button size="sm" variant="secondary" onclick={() => openSettings('show-app')}>
+                    Show in Finder
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={checkingAccess}
+                    onclick={checkAccess}
+                  >
+                    {checkingAccess ? 'Checking…' : 'Check access'}
+                  </Button>
+                </div>
+              {:else if retryLook}
+                {@const retry = retryLook.action}
+                <div class="mt-2 flex flex-wrap gap-1.5">
+                  {#if retryLook.permission}
+                    <Button size="sm" onclick={() => openSettings('screen')}>
+                      Open System Settings
+                    </Button>
+                  {/if}
+                  {#if retry === 'region'}
+                    <Button size="sm" variant="secondary" onclick={pick}>Draw again</Button>
+                  {:else}
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={!app || (!!seen.bundle && front?.bundle !== seen.bundle)}
+                      onclick={() => go(retry)}
+                    >
+                      Try again{seen.app ? ` in ${seen.app}` : ''}
+                    </Button>
+                  {/if}
+                </div>
+              {/if}
             {/key}
           {/if}
         </div>

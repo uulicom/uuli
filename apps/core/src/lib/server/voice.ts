@@ -23,8 +23,6 @@ export interface VoiceChoice {
   provider: 'uuli' | 'elevenlabs';
   elevenVoiceId?: string;
   elevenVoiceName?: string;
-  /** How Uuli says "Uuli", as a spelling they read right ("Oolee" by default). */
-  nameAs?: string;
 }
 
 /** The user's ElevenLabs key, or null when there is none or no keychain to keep it in. */
@@ -42,15 +40,22 @@ export function hasUuliVoice(): boolean {
   return available('uuli-voice') && (usesPacks() || uuliVoiceFiles() !== null);
 }
 
+// Older profiles and clients may include a pronunciation override. Keep only voice selection.
+function selection(choice: VoiceChoice): VoiceChoice {
+  if (choice.provider !== 'elevenlabs') return { provider: 'uuli' };
+  const { provider, elevenVoiceId, elevenVoiceName } = choice;
+  return { provider, elevenVoiceId, elevenVoiceName };
+}
+
 // A legacy Mac voice setting or a missing key returns to local speech.
 export async function voiceChoice(): Promise<VoiceChoice> {
   const saved = await (await memory()).getSetting<VoiceChoice>('voice');
-  if (saved?.provider === 'elevenlabs' && (await hasElevenKey())) return saved;
-  return { provider: 'uuli', ...(saved?.nameAs ? { nameAs: saved.nameAs } : {}) };
+  if (saved?.provider === 'elevenlabs' && (await hasElevenKey())) return selection(saved);
+  return { provider: 'uuli' };
 }
 
 export async function saveVoice(choice: VoiceChoice) {
-  await (await memory()).setSetting('voice', choice);
+  await (await memory()).setSetting('voice', selection(choice));
 }
 
 /** Keeps the user's key in their login Keychain; an empty key removes it. */
@@ -65,14 +70,10 @@ export async function elevenVoices(): Promise<ElevenVoice[] | null> {
   return key ? elevenVoiceList(key) : null;
 }
 
-export const DEFAULT_NAME_AS = 'Oolee';
-
 /** Respell Uuli and add natural pauses for the bundled model. */
 export function sayable(text: string, c: VoiceChoice): string {
   if (c.provider === 'elevenlabs') return text;
-  const as = c.nameAs?.trim() || DEFAULT_NAME_AS;
-  const named = text.replace(/\bUuli\b/gi, as);
-  return pace(named);
+  return pace(text.replace(/\bUuli\b/gi, 'Oolee'));
 }
 
 /** The most chats whose titles are read for what Uuli may not say aloud. */
@@ -137,7 +138,7 @@ export async function speakable(text: string): Promise<string> {
 }
 
 /** Speech in Uuli's own voice, or null when it could not be made here. */
-async function speakOwn(words: string, c: VoiceChoice): Promise<Buffer | null> {
+async function speakOwn(words: string): Promise<Buffer | null> {
   try {
     await ensureModel('voice');
   } catch {
@@ -148,7 +149,11 @@ async function speakOwn(words: string, c: VoiceChoice): Promise<Buffer | null> {
   const dir = mkdtempSync(join(tmpdir(), 'uuli-voice-'));
   try {
     const wavFile = join(dir, 'voice.wav');
-    const made = await speakWithModel({ ...files, text: sayable(words, c), wavFile });
+    const made = await speakWithModel({
+      ...files,
+      text: sayable(words, { provider: 'uuli' }),
+      wavFile
+    });
     return made === true ? withLeadIn(readFileSync(wavFile)) : null;
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -178,7 +183,7 @@ export async function speak(
       if (audio) return { audio, type: 'audio/mpeg' };
     }
   }
-  const audio = await speakOwn(words, { provider: 'uuli', nameAs: c.nameAs });
+  const audio = await speakOwn(words);
   return audio ? { audio, type: 'audio/wav' } : null;
 }
 

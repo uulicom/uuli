@@ -1,0 +1,79 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { micMessage, micState, monoSamples, warpDictation } from '../src/routes/pill/voice.ts';
+import {
+  activeShortcut,
+  shortcutLabel,
+  voiceShortcut
+} from '../src/lib/settings/voice-shortcut.ts';
+
+test('voice shortcuts use the physical key and Mac modifier names', () => {
+  const press = { code: 'KeyV', ctrlKey: true, altKey: true, metaKey: false, shiftKey: false };
+  assert.equal(voiceShortcut(press), 'Control+Alt+KeyV');
+  assert.equal(shortcutLabel(voiceShortcut(press)!), 'Control + Option + V');
+  assert.equal(shortcutLabel('Command+Digit3'), 'Command + 3');
+  assert.equal(voiceShortcut({ ...press, code: 'Space' }), 'Control+Alt+Space');
+  assert.equal(voiceShortcut({ ...press, code: 'AltLeft' }), null);
+  assert.equal(voiceShortcut({ ...press, altKey: false, ctrlKey: false, shiftKey: true }), null);
+  assert.equal(voiceShortcut({ ...press, altKey: false, ctrlKey: false }), null);
+});
+
+test('Command with an arrow records and displays the two hold shortcuts', () => {
+  const keys = { ctrlKey: false, altKey: false, metaKey: true, shiftKey: false };
+  for (const [code, symbol] of [
+    ['ArrowUp', '↑'],
+    ['ArrowDown', '↓']
+  ] as const) {
+    const shortcut = voiceShortcut({ ...keys, code });
+    assert.equal(shortcut, 'Command+' + code);
+    assert.equal(shortcutLabel(shortcut!), 'Command + ' + symbol);
+    assert.equal(voiceShortcut({ ...keys, code, metaKey: false }), null);
+  }
+});
+
+test('Home and the walkthrough only show keys registered for that action', () => {
+  const both = {
+    shown: false,
+    active: true,
+    voice: 'Alt+KeyV',
+    dictationActive: true,
+    dictation: 'Command+ArrowUp'
+  };
+  assert.equal(activeShortcut(undefined, 'dictation'), null);
+  assert.equal(activeShortcut({ ...both, voice: null }, 'voice'), null);
+  assert.equal(activeShortcut({ ...both, dictation: null }, 'dictation'), null);
+  assert.equal(activeShortcut({ ...both, active: false }, 'voice'), null);
+  assert.equal(activeShortcut({ ...both, active: false }, 'dictation'), 'Command + ↑');
+  assert.equal(activeShortcut({ ...both, dictationActive: false }, 'dictation'), null);
+  assert.equal(activeShortcut({ ...both, dictationActive: false }, 'voice'), 'Option + V');
+});
+
+test('native dictation strips the sample rate and keeps the first and last samples', async () => {
+  const clip = new Float32Array([16000, -0.25, 0, 0.5]);
+  const samples = await monoSamples(new Uint8Array(clip.buffer));
+  assert.deepEqual(samples, new Float32Array([-0.25, 0, 0.5]));
+  await assert.rejects(monoSamples(new Uint8Array([micState.opening])), /Incomplete/);
+  clip[0] = NaN;
+  await assert.rejects(monoSamples(new Uint8Array(clip.buffer)), /Invalid input rate/);
+});
+
+test('microphone feedback distinguishes permission, startup and a silent input', () => {
+  const message = (status: number) => micMessage(status, 'Uuli Dev');
+  assert.match(message(micState.permission), /when macOS asks/);
+  assert.match(message(micState.denied), /Uuli Dev.*Microphone/);
+  assert.match(message(micState.opening), /still opening/);
+  assert.match(message(micState.silent), /input device/);
+  assert.match(message(micState.disconnected), /disconnected/);
+});
+
+test('only Dictation in the external Warp app uses the terminal input path', () => {
+  const target = { pid: 42, app: 'Warp', bundle: 'dev.warp.Warp-Stable', own: false };
+  assert.equal(warpDictation({ kind: 'dictation', target }), true);
+  assert.equal(warpDictation({ kind: 'agent', target }), false);
+  assert.equal(warpDictation({ kind: 'dictation', target: { ...target, own: true } }), false);
+  assert.equal(
+    warpDictation({ kind: 'dictation', target: { ...target, bundle: 'com.example.warp' } }),
+    false
+  );
+  assert.equal(warpDictation({ kind: 'dictation', target: null }), false);
+});

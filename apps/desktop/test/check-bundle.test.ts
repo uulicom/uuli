@@ -66,7 +66,7 @@ test('a clean bundle passes', async () => {
   assert.deepEqual(await check(), []);
 });
 
-test('a pack-based release keeps only the signed engine and approved voice', async () => {
+test('a pack-based release keeps the signed engine, approved voice and pinned dictation model', async () => {
   for (const path of [
     'Xenova/multilingual-e5-small',
     'uuli/heads',
@@ -76,6 +76,14 @@ test('a pack-based release keeps only the signed engine and approved voice', asy
     assert.equal(shipsWithPacks(path), false);
   assert.ok(shipsWithPacks('pocket-tts/voices/uuli.safetensors'));
   assert.ok(shipsWithPacks('pocket-tts/darwin-arm64/pocket-tts'));
+  assert.ok(shipsWithPacks('dictation'));
+  assert.ok(shipsWithPacks(join('dictation', 'parakeet-v2')));
+  assert.ok(shipsWithPacks(join('dictation', 'parakeet-v2', 'encoder-model.int8.onnx')));
+  assert.equal(shipsWithPacks(join('dictation', 'parakeet-v2', 'extra.onnx')), false);
+  assert.equal(shipsWithPacks(join('dictation', 'parakeet-v3')), false);
+  assert.deepEqual(await checkServer(server, { ...manifest, dictation: 'parakeet-v2' }), [
+    'Missing or changed default dictation model.'
+  ]);
   put('setup-clips/extra.m4a');
   assert.equal((await check()).length, 1);
 });

@@ -21,6 +21,31 @@ intfloat/multilingual-e5-small and intfloat/multilingual-e5-base)
   MIT License. licenses/MIT-multilingual-e5.txt
   https://huggingface.co/intfloat/multilingual-e5-small
 
+Parakeet TDT 0.6B V2 (included) and V3 (optional)
+  NVIDIA, ONNX conversions and INT8 quantization by istupakov.
+  Creative Commons Attribution 4.0 International
+  https://creativecommons.org/licenses/by/4.0/
+  https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2
+  https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3
+  https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx
+  https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx
+
+Cohere Transcribe 2 and Nano (optional)
+  Cohere Labs. Apache License 2.0 (see LICENSE).
+  ONNX conversions and 4-bit quantization by rjwittams.
+  https://huggingface.co/CohereLabs/cohere-transcribe-2.0
+  https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano
+  https://huggingface.co/rjwittams/cohere-transcribe-2-onnx-q4
+  https://huggingface.co/rjwittams/cohere-transcribe-2-nano-onnx-q4
+
+Cohere Transcribe (optional, March 2026)
+  Cohere Labs. Apache License 2.0 (see LICENSE).
+  https://huggingface.co/onnx-community/cohere-transcribe-03-2026-ONNX
+
+Whisper Tiny, Base, Small, Medium, Large V3 and Large V3 Turbo (optional)
+  ONNX conversions from onnx-community and Xenova.
+  https://github.com/openai/whisper
+
 Whisper base.en (onnx-community/whisper-base.en, ONNX conversion of openai/whisper-base.en)
   Copyright (c) 2022 OpenAI.
   Apache License 2.0 on its model card (see LICENSE). OpenAI's Whisper

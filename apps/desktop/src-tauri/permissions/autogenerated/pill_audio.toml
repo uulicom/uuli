@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pill-audio"
+description = "Enables the pill_audio command without any pre-configured scope."
+commands.allow = ["pill_audio"]
+
+[[permission]]
+identifier = "deny-pill-audio"
+description = "Denies the pill_audio command without any pre-configured scope."
+commands.deny = ["pill_audio"]

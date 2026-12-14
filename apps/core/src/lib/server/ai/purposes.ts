@@ -33,7 +33,7 @@ export const AI_PURPOSES = {
   'provider-login': { label: 'Signing in to your AI', tools: false },
   install: { label: 'A tool you approved, installed', tools: false },
   models: { label: 'Downloading a model to run on this Mac', tools: false },
-  fetch: { label: 'Packages a work session downloaded, with your yes', tools: false },
+  fetch: { label: 'Packages or models you chose to download', tools: false },
   // A page's address to its own site, when a chat asked to read it
   // (docs/decisions/2026-12-07_uuli-keeps-page-addresses-and-reads-pages-on-ask.md).
   page: { label: 'A page your chat read, asked of its site', tools: false },
@@ -114,6 +114,7 @@ const AI_APPS: Record<string, string> = { claude: 'Claude', codex: 'Codex', grok
 
 /** Where an install or a download went: a package's name to its registry. */
 const REGISTRIES: Record<string, string> = {
+  'huggingface.co': 'To Hugging Face for a dictation model',
   homebrew: 'To Homebrew',
   npm: 'To the npm registry',
   pypi: 'To PyPI',

@@ -57,6 +57,15 @@ test("the pill's paste asks the pill's own route, and reads every answer it can 
   ]);
   answer = 'moved-on';
   assert.equal(await pasteThroughPill({ bundle: 'com.example.notes', text: 'x' }), 'moved-on');
+  answer = 'no-helper';
+  assert.equal(await pasteThroughPill({ bundle: 'com.example.notes', text: 'x' }), 'no-helper');
+  assert.match(putNote('no-helper', 'Messages').note, /Command V/);
+  answer = 'automation';
+  assert.equal(await pasteThroughPill({ bundle: 'com.example.notes', text: 'x' }), 'automation');
+  assert.match(
+    putNote('automation', 'Messages', 'Uuli Dev').note,
+    /Automation.*Uuli Dev.*System Events/
+  );
   answer = { unavailable: true, reason: 'Not on this computer.' };
   assert.deepEqual(await pasteThroughPill({ bundle: 'com.example.notes', text: 'x' }), answer);
   answer = 'something-new';

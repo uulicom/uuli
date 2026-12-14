@@ -1,6 +1,7 @@
 // Generate from the final app, including any files changed during signing.
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { dictationFiles } from '../src/dictation-files.ts';
 import { readManifest, sha256, shippingNames } from './shipping.ts';
 
 export async function provenance(app: string, commit: string) {
@@ -32,6 +33,7 @@ export async function provenance(app: string, commit: string) {
     tag: manifest.tag,
     archives: manifest.assets,
     runtime: JSON.parse(readFileSync(new URL('../runtime.json', import.meta.url), 'utf8')),
+    dictation: manifest.dictation ? dictationFiles[manifest.dictation] : undefined,
     files
   };
 }

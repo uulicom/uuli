@@ -2,7 +2,7 @@ import { closeSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import { json } from '@sveltejs/kit';
 import { IMESSAGE_DB, readCalendar } from '@uuli/funnel';
-import { openItem, run as runFile, unavailable } from '@uuli/platform';
+import { openItem, run as runFile, showInFolder, unavailable } from '@uuli/platform';
 import { NO_HOME, readHome } from '#lib/server/homes.ts';
 
 /**
@@ -73,19 +73,28 @@ export async function GET() {
 const PANES: Record<string, string> = {
   fulldisk: 'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles',
   accessibility: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
+  automation: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Automation',
+  screen: 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
   files: 'x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders',
   accounts: 'x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension',
   notifications: 'x-apple.systempreferences:com.apple.Notifications-Settings.extension',
   voices: 'x-apple.systempreferences:com.apple.Accessibility-Settings.extension?SpokenContent'
 };
 
-/** { open: 'fulldisk' | 'accessibility' | 'accounts' | 'notifications' | 'voices' } */
+/** Opens one of the fixed System Settings panes on the user's click. */
 export async function POST({ request }) {
   const off = unavailable('setup-permissions');
   if (off) return json({ ok: false, ...off });
   const { open } = (await request.json()) as { open?: string };
-  const url = open ? PANES[open] : undefined;
+  if (open === 'show-app' && process.env.UULI_APP === '1') {
+    // Only the bundle running this core. The page cannot supply a path.
+    const app = join(process.execPath, '../../..');
+    if (!app.endsWith('.app') || process.execPath !== join(app, 'Contents/MacOS/node'))
+      return json({ ok: false });
+    return json({ ok: (await showInFolder(app)) === true });
+  }
+  const url = open && Object.hasOwn(PANES, open) ? PANES[open] : undefined;
   if (!url) return json({ ok: false }, { status: 400 });
-  await openItem(url, { timeoutMs: 8_000 });
-  return json({ ok: true });
+  const opened = await openItem(url, { timeoutMs: 8_000 });
+  return json({ ok: opened === true });
 }

@@ -54,10 +54,8 @@ test("Uuli's own voice hears the name respelled and the breaks; ElevenLabs gets 
     sayable(text, { provider: 'uuli' }),
     'Oolee moved the call to tomorrow because the client asked for more time, and nobody minded.'
   );
-  assert.equal(
-    sayable('Hi, Uuli here.', { provider: 'uuli', nameAs: 'Oo-lee' }),
-    'Hi, Oo-lee here.'
-  );
+  const legacy = { provider: 'uuli' as const, nameAs: 'Oo-lee' };
+  assert.equal(sayable('Hi, Uuli here.', legacy), 'Hi, Oolee here.');
   assert.equal(sayable('Hi, Uuli here', { provider: 'uuli' }), 'Hi, Oolee here.');
   assert.equal(sayable('Hi, Uuli here', { provider: 'elevenlabs' }), 'Hi, Uuli here');
 });
@@ -71,8 +69,13 @@ test('fresh profiles and retired system voice settings select local speech', asy
   const { useThrowawayHome } = await import('./home.ts');
   useThrowawayHome('voice-default');
   const { memory } = await import('@uuli/memory');
-  const { voiceChoice } = await import('../src/lib/server/voice.ts');
+  const { saveVoice, voiceChoice } = await import('../src/lib/server/voice.ts');
   assert.equal((await voiceChoice()).provider, 'uuli');
   await (await memory()).setSetting('voice', { provider: 'mac', nameAs: 'Ooh-lee' });
-  assert.deepEqual(await voiceChoice(), { provider: 'uuli', nameAs: 'Ooh-lee' });
+  assert.deepEqual(await voiceChoice(), { provider: 'uuli' });
+  const legacy = { provider: 'uuli' as const, nameAs: 'Other' };
+  await (await memory()).setSetting('voice', legacy);
+  assert.deepEqual(await voiceChoice(), { provider: 'uuli' });
+  await saveVoice(legacy);
+  assert.deepEqual(await (await memory()).getSetting('voice'), { provider: 'uuli' });
 });

@@ -7,10 +7,8 @@ import type { AccessChoice, SourceKind } from '@uuli/contract';
 import { isSandboxed } from '@uuli/platform';
 
 /** The separate Mac launcher starts Vite with its own home, never the release server. */
-export function desktopDev() {
-  return (
-    process.env.VITE_UULI_DESKTOP_DEV === 'daily' || process.env.VITE_UULI_DESKTOP_DEV === 'fresh'
-  );
+export function desktopDev(env: NodeJS.ProcessEnv = process.env) {
+  return env.VITE_UULI_DESKTOP_DEV === 'daily' || env.VITE_UULI_DESKTOP_DEV === 'fresh';
 }
 
 /** The home folder to read, or null when this copy must read none. */

@@ -4686,6 +4686,7 @@ name = "uuli"
 version = "0.0.1"
 dependencies = [
  "block2",
+ "cc",
  "getrandom 0.3.4",
  "libc",
  "objc2",

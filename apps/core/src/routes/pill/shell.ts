@@ -2,10 +2,11 @@
 // shell to size, drag, mark and hand the keys back; the shell tells the page what is in front, where
 // the pointer is and where the pill sits, by calling `window.__uuliPill`. In a browser, with no
 // shell, every ask answers nothing and the page stays open, so it can still be looked at.
-import type { Box } from '#lib/screen/geometry.ts';
+import type { Box, Strokes } from '#lib/screen/geometry.ts';
 
 /** The app in front. `own` is Uuli itself: there is no other app to ask about. */
 export interface Front {
+  pid?: number;
   app: string;
   bundle: string;
   own: boolean;
@@ -16,15 +17,12 @@ export interface Seen {
   pid?: number;
   app?: string;
   bundle?: string;
-  window?: string;
-  selection?: string;
-  field?: string;
 }
 
 export type Edge = 'top' | 'right' | 'bottom' | 'left';
 
 /** A region the user marked, in points from the main screen's top left. */
-export type Region = Box & { display: number };
+export type Region = Box & { display: number; marks: Strokes };
 
 /** What the shell calls on the page. */
 export interface PillHooks {
@@ -33,6 +31,10 @@ export interface PillHooks {
   anchor(edge: Edge, slot: number): void;
   region(region: Region | null): void;
   open(): void;
+  voice(mode: 'agent' | 'dictation', down: boolean, target: Front | null, id: number): void;
+  drawn(marks: import('#lib/screen/geometry.ts').Strokes | null): void;
+  hide(): void;
+  dragging(active: boolean): void;
   /** A press landed somewhere else: the person went back to their work. */
   away(): void;
 }
