@@ -10,6 +10,7 @@
   import RevealPlayer from '#lib/reveal/RevealPlayer.svelte';
   import { elevenVoice } from '#lib/voice/eleven.ts';
 
+  const voice = elevenVoice();
   let {
     reveal,
     first = false
@@ -52,7 +53,7 @@
 
 <RevealPlayer
   {reveal}
-  voice={elevenVoice()}
+  {voice}
   onfinish={() => void goto('/home', { replaceState: true })}
   onhelp={() => (helping = true)}
   onanswer={(text) => void answered(text)}

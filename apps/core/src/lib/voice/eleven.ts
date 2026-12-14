@@ -4,7 +4,7 @@
 import type { ScriptBeat } from '@uuli/contract';
 import type { RevealClip, RevealVoice } from '#lib/reveal/voice.ts';
 
-async function clipFor(text: string): Promise<RevealClip | null> {
+async function speech(text: string) {
   const r = await fetch('/api/speak', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -13,6 +13,12 @@ async function clipFor(text: string): Promise<RevealClip | null> {
   // 204: every sentence named a covered thing, so there is nothing to say.
   if (!r.ok || r.status === 204 || r.headers.get('content-type')?.includes('application/json'))
     return null;
+  return r;
+}
+
+async function clipFor(text: string, reportFailure: boolean): Promise<RevealClip | null> {
+  const r = await speech(text);
+  if (!r) return null;
   const url = URL.createObjectURL(await r.blob());
   const audio = new Audio(url);
   audio.addEventListener('loadeddata', () => URL.revokeObjectURL(url), { once: true });
@@ -23,22 +29,22 @@ async function clipFor(text: string): Promise<RevealClip | null> {
     audio.addEventListener('error', () => res(), { once: true });
   });
   if (audio.error) return null;
-  let ended: (() => void) | null = null;
-  const finish = () => {
+  let ended: ((played: boolean) => void) | null = null;
+  const finish = (played = true) => {
     const done = ended;
     ended = null;
-    done?.();
+    done?.(played);
   };
-  audio.addEventListener('ended', finish);
-  audio.addEventListener('error', finish);
+  audio.addEventListener('ended', () => finish());
+  audio.addEventListener('error', () => finish(false));
   return {
     durationMs: Number.isFinite(audio.duration) ? audio.duration * 1000 : 3000,
     async play() {
       finish();
       audio.currentTime = 0;
-      const over = new Promise<void>((res) => (ended = res));
-      await audio.play().catch(() => finish());
-      await over;
+      const over = new Promise<boolean>((res) => (ended = res));
+      await audio.play().catch(() => finish(false));
+      if (!(await over) && reportFailure) throw Error('Audio playback failed');
     },
     stop() {
       audio.pause();
@@ -50,20 +56,100 @@ async function clipFor(text: string): Promise<RevealClip | null> {
       audio.pause();
     },
     resume() {
-      void audio.play();
+      void audio.play().catch(() => finish(false));
     }
   };
 }
 
 /** Uuli's voice for the reveal and for answers. A failed beat returns null and is paced silently. */
 export function elevenVoice(): RevealVoice {
+  // A reveal has one user gesture, even if the first clip needs a model download.
+  // Keep that audio context for the whole reveal. Chat reads still use individual clips.
+  let context: AudioContext | undefined;
+  let activated = false;
   return {
+    activate() {
+      activated = true;
+      try {
+        context ??= new AudioContext();
+        void context.resume().catch(() => {});
+      } catch {
+        // An unavailable Web Audio implementation can still play a media element.
+      }
+    },
+    close() {
+      void context?.close().catch(() => {});
+      context = undefined;
+    },
     async prepare(beat: ScriptBeat) {
       try {
-        return await clipFor(beat.text);
+        if (!context) return await clipFor(beat.text, activated);
+        const ctx = context;
+        const r = await speech(beat.text);
+        if (!r || ctx.state === 'closed') return null;
+        return bufferedClip(ctx, await ctx.decodeAudioData(await r.arrayBuffer()));
       } catch {
         return null;
       }
     }
+  };
+}
+
+function bufferedClip(ctx: AudioContext, buffer: AudioBuffer): RevealClip {
+  let source: AudioBufferSourceNode | undefined;
+  let offset = 0;
+  let started = 0;
+  let done: (() => void) | undefined;
+  let failed: (() => void) | undefined;
+  function stopSource() {
+    if (!source) return;
+    source.onended = null;
+    source.stop();
+    source.disconnect();
+    source = undefined;
+  }
+  function stop() {
+    stopSource();
+    offset = 0;
+    done?.();
+    done = failed = undefined;
+  }
+  function start() {
+    if (ctx.state !== 'running') throw Error('Audio is suspended');
+    const node = ctx.createBufferSource();
+    node.buffer = buffer;
+    node.connect(ctx.destination);
+    node.onended = () => {
+      if (source === node) stop();
+    };
+    started = ctx.currentTime;
+    node.start(0, offset);
+    source = node;
+  }
+  return {
+    durationMs: buffer.duration * 1000,
+    async play() {
+      stop();
+      start();
+      await new Promise<void>((resolve, reject) => {
+        done = resolve;
+        failed = reject;
+      });
+    },
+    pause() {
+      if (!source) return;
+      offset += ctx.currentTime - started;
+      stopSource();
+    },
+    resume() {
+      if (!done || source) return;
+      try {
+        start();
+      } catch {
+        failed?.();
+        stop();
+      }
+    },
+    stop
   };
 }

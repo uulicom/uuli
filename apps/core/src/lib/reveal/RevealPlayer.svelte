@@ -171,6 +171,7 @@
 
   // ---- The clock. Plain variables: the loop reads and writes them every frame. ----
   let sound = false;
+  let audioStatus = $state<'preparing' | 'failed' | null>(null);
   let beatT = 0;
   let speechAt = 0;
   let speechMs = 0;
@@ -274,8 +275,11 @@
     const b = script[i];
     speechAt = 550;
     starts = wordStarts(splitWords(b.text));
+    audioStatus = sound ? 'preparing' : null;
     void prepare(i).then((c) => {
       if (mine !== token) return;
+      audioStatus = sound && !c ? 'failed' : null;
+      if (!c) prepared.delete(b.id);
       clip = c;
       speechMs = c?.durationMs ?? paceMs(b.text);
       plan(i);
@@ -332,8 +336,16 @@
 
   function choose(withSound: boolean) {
     sound = withSound;
+    if (sound) voice?.activate?.();
     phase = 'playing';
     startBeat(0);
+  }
+
+  function retrySound() {
+    voice?.activate?.();
+    prepared.delete(script[index].id);
+    paused = false;
+    startBeat(index);
   }
 
   function pause() {
@@ -402,7 +414,10 @@
               speechDone = true;
             }
           };
-          c.play().then(over, over);
+          c.play().then(over, () => {
+            if (mine === token && c === clip) audioStatus = 'failed';
+            over();
+          });
         }
       }
       const p = speechMs > 0 ? (beatT - speechAt) / speechMs : 1;
@@ -493,6 +508,7 @@
     return () => {
       token++;
       stopClip();
+      voice?.close?.();
       cancelAnimationFrame(raf);
       field?.destroy();
     };
@@ -674,7 +690,12 @@
           ? `Beat ${index + 1} of ${script.length}, part ${run + 1} of ${runs.length}: ${runs[run]?.label}`
           : `Beat ${index + 1} of ${script.length}`}
       />
-      <span class="state" aria-live="polite">{paused ? 'Paused' : ''}</span>
+      <span class="state" aria-live="polite">
+        {paused ? 'Paused' : audioStatus === 'preparing' ? 'Preparing audio' : ''}
+      </span>
+      {#if audioStatus === 'failed'}
+        <button type="button" class="skip" onclick={retrySound}>Retry sound</button>
+      {/if}
 
       <button
         type="button"
