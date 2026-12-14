@@ -1,5 +1,8 @@
 // Each beat is a separate Pocket TTS clip, with the same pronunciation and pacing as the reveal.
 // Only fixed copy belongs here. Never include profile names, paths or scan results.
+export const FULL_DISK_RETURN =
+  'If your Mac asks to quit and reopen Uuli, choose “Later” and come back here to continue.';
+
 export const SETUP_SCRIPT = {
   compare: [
     "Hi, I'm Uuli. Your memories stay on this computer.",
@@ -28,11 +31,13 @@ export const SETUP_SCRIPT = {
   disk: [
     'Your Mac needs one more permission.',
     'Open System Settings, and switch on Full Disk Access for Uuli.',
+    FULL_DISK_RETURN,
     "If you go on without it, I'll wait until you turn it on."
   ],
   folders: [
     "Your Desktop, Documents, and Downloads help me understand what you're working on.",
     'Full Disk Access also covers Safari and Screen Time.',
+    FULL_DISK_RETURN,
     'You can allow just these folders, or skip this step.'
   ],
   files: ['Your Mac will ask about each folder.', 'Choose which ones to allow, then continue.'],
@@ -44,7 +49,8 @@ export const SETUP_SCRIPT = {
   more: [
     "I'm ready to get to know you.",
     'For more context, you can include document text, browsing history, searches, and first AI prompts.',
-    "Mail is a separate choice. You'll review AI sharing next."
+    'You can include Apple Mail too, or turn on all the scan options shown here.',
+    "You'll review AI sharing next."
   ],
   access: [
     'These switches control what I read on this computer.',

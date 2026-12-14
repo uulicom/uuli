@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { FULL_DISK_RETURN } from './setup-script.ts';
   import { openFullDisk } from '#lib/keepers/full-disk.svelte.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
@@ -97,8 +98,12 @@
       </p>
       {#if notYet}
         <p class="text-content-secondary text-small max-w-[30rem]" role="status">
-          Not on for Uuli yet. If {w.settingsApp} offered to quit and reopen Uuli, that turns it on. Or
-          allow just these folders, with no reopen.
+          Full Disk Access is still off for Uuli. Check the switch in {w.settingsApp}, or allow just
+          these folders.
+        </p>
+      {:else}
+        <p class="text-content-secondary text-small max-w-[30rem] text-balance">
+          {FULL_DISK_RETURN}
         </p>
       {/if}
       <Button variant="secondary" onclick={allow}>Allow just these folders</Button>

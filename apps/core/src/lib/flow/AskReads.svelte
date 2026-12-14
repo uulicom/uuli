@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { FULL_DISK_RETURN } from './setup-script.ts';
   import { openFullDisk } from '#lib/keepers/full-disk.svelte.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
@@ -100,8 +101,11 @@
   {:else}
     <h1 class="text-level-2 font-bold tracking-tight">One switch in {w.settingsApp}</h1>
     <p class="text-content-secondary text-body">
-      To read your {what}, Uuli needs Full Disk Access. In {w.settingsApp}, Privacy & Security, Full
-      Disk Access: switch on Uuli. Uuli never flips it for you.
+      To read your {what}, Uuli needs Full Disk Access. In {w.settingsApp}, go to Privacy &
+      Security, then Full Disk Access and switch on Uuli.
+    </p>
+    <p class="text-content-secondary text-body text-balance">
+      {FULL_DISK_RETURN}
     </p>
     <div class="flex flex-wrap justify-center gap-3 pt-1">
       <Button size="lg" onclick={openFullDisk}>

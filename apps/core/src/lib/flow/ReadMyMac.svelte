@@ -10,8 +10,7 @@
   import SetupInfo from './SetupInfo.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
   import {
-    CONTENT,
-    READ_SOURCE,
+    readyOptions,
     withContent,
     withRead,
     quickChoice,
@@ -70,13 +69,12 @@
           })
         : null)
   );
-  // Offer the shortcut only when it can't re-enable a source or replace a custom selection.
-  const offerContent = $derived(
-    choice &&
-      choice.folders.length > 0 &&
-      CONTENT.every((key) => choice?.sources[READ_SOURCE[key]]) &&
-      !choice.deep?.aiTurns &&
-      CONTENT.every((key) => !!choice?.deep?.[key] === !!choice?.deep?.documents)
+  const options = $derived(
+    mode === 'connected' && choice ? readyOptions(choice, platform.can('mail')) : null
+  );
+  const canAdd = $derived(
+    options &&
+      ((options.content && !choice?.deep?.documents) || (options.mail && !choice?.deep?.mail))
   );
   const missingChoice = $derived(
     choice &&
@@ -108,10 +106,10 @@
       {/if}
     </div>
   {/if}
-  {#if mode === 'connected' && choice}
+  {#if options && choice}
     {@const current = choice}
     <div class="text-small text-content-secondary flex w-full max-w-[28rem] flex-col text-start">
-      {#if offerContent}
+      {#if options.content}
         <label class="flex cursor-pointer items-center justify-between gap-4 py-2">
           Document text, browser history and searches, and the first prompt in each AI session
           <Toggle
@@ -121,7 +119,7 @@
           />
         </label>
       {/if}
-      {#if platform.can('mail') && !current.deep?.mailAttachments}
+      {#if options.mail}
         <label class="flex cursor-pointer items-center justify-between gap-4 py-2">
           Apple Mail messages and attachment names
           <Toggle
@@ -131,9 +129,9 @@
           />
         </label>
       {/if}
-      {#if current.deep?.mail && disk.granted === false}
+      {#if options.all.deep?.mail && disk.granted === false}
         <div class="flex items-center justify-between gap-2">
-          <span>Mail needs Full Disk Access.</span>
+          <span>Apple Mail needs Full Disk Access.</span>
           <Button size="sm" variant="secondary" onclick={openFullDisk}>Open Settings</Button>
         </div>
       {/if}
@@ -152,6 +150,12 @@
     >
       Read my {w.computer}
     </Button>
+    {#if firstRun && canAdd && options}
+      {@const all = options.all}
+      <Button size="lg" variant="secondary" disabled={!!missingChoice} onclick={() => onstart(all)}>
+        Turn on all scan options and read my {w.computer}
+      </Button>
+    {/if}
     <Button variant="quiet" disabled={!choice} onclick={() => choice && onchoose(choice)}>
       Choose what it reads
     </Button>
