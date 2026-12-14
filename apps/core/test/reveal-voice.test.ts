@@ -59,3 +59,33 @@ test('the play click opens one audio context before speech arrives, reused for p
   voice.close!();
   assert.deepEqual(events, ['resume', 'fetch', 'start 0', 'start 0.5', 'start 0', 'close']);
 });
+
+test('when Web Audio is unavailable a blocked media element still offers a retry', async (t) => {
+  class BlockedAudio extends EventTarget {
+    duration = 2;
+    constructor() {
+      super();
+      queueMicrotask(() => {
+        this.dispatchEvent(new Event('loadedmetadata'));
+        this.dispatchEvent(new Event('loadeddata'));
+      });
+    }
+    async play() {
+      throw Error('Playback blocked');
+    }
+  }
+  for (const [name, value] of Object.entries({ AudioContext: undefined, Audio: BlockedAudio })) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, name, original);
+      else Reflect.deleteProperty(globalThis, name);
+    });
+  }
+  t.mock.method(globalThis, 'fetch', async () => new Response('sample'));
+  const voice = elevenVoice();
+  voice.activate!();
+  const clip = await voice.prepare({ id: 'intro', kind: 'open', text: 'A sample.' });
+  assert.ok(clip);
+  await assert.rejects(clip.play(), /playback failed/);
+});

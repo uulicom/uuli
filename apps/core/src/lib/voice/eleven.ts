@@ -16,7 +16,7 @@ async function speech(text: string) {
   return r;
 }
 
-async function clipFor(text: string): Promise<RevealClip | null> {
+async function clipFor(text: string, reportFailure: boolean): Promise<RevealClip | null> {
   const r = await speech(text);
   if (!r) return null;
   const url = URL.createObjectURL(await r.blob());
@@ -29,22 +29,22 @@ async function clipFor(text: string): Promise<RevealClip | null> {
     audio.addEventListener('error', () => res(), { once: true });
   });
   if (audio.error) return null;
-  let ended: (() => void) | null = null;
-  const finish = () => {
+  let ended: ((played: boolean) => void) | null = null;
+  const finish = (played = true) => {
     const done = ended;
     ended = null;
-    done?.();
+    done?.(played);
   };
-  audio.addEventListener('ended', finish);
-  audio.addEventListener('error', finish);
+  audio.addEventListener('ended', () => finish());
+  audio.addEventListener('error', () => finish(false));
   return {
     durationMs: Number.isFinite(audio.duration) ? audio.duration * 1000 : 3000,
     async play() {
       finish();
       audio.currentTime = 0;
-      const over = new Promise<void>((res) => (ended = res));
-      await audio.play().catch(() => finish());
-      await over;
+      const over = new Promise<boolean>((res) => (ended = res));
+      await audio.play().catch(() => finish(false));
+      if (!(await over) && reportFailure) throw Error('Audio playback failed');
     },
     stop() {
       audio.pause();
@@ -56,7 +56,7 @@ async function clipFor(text: string): Promise<RevealClip | null> {
       audio.pause();
     },
     resume() {
-      void audio.play();
+      void audio.play().catch(() => finish(false));
     }
   };
 }
@@ -66,8 +66,10 @@ export function elevenVoice(): RevealVoice {
   // A reveal has one user gesture, even if the first clip needs a model download.
   // Keep that audio context for the whole reveal. Chat reads still use individual clips.
   let context: AudioContext | undefined;
+  let activated = false;
   return {
     activate() {
+      activated = true;
       try {
         context ??= new AudioContext();
         void context.resume().catch(() => {});
@@ -81,7 +83,7 @@ export function elevenVoice(): RevealVoice {
     },
     async prepare(beat: ScriptBeat) {
       try {
-        if (!context) return await clipFor(beat.text);
+        if (!context) return await clipFor(beat.text, activated);
         const ctx = context;
         const r = await speech(beat.text);
         if (!r || ctx.state === 'closed') return null;
