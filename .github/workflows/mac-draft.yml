@@ -226,8 +226,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.plan.outputs.sha }}
+          ref: main
+          fetch-depth: 0
           persist-credentials: false
+      - name: Verify the exact build commit belongs to main
+        run: |
+          [[ "$BUILD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$BUILD_SHA" HEAD
+          git checkout --detach "$BUILD_SHA"
+          test "$(git rev-parse HEAD)" = "$BUILD_SHA"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24

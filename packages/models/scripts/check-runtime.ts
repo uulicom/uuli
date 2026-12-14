@@ -1,5 +1,7 @@
 // Verify the public downloads against the reviewed copy included in both signed apps.
-import { createHash } from 'node:crypto';
+import { modelStore, type ModelPack } from '../src/runtime.ts';
+import { tmpdir } from 'node:os';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { readFileSync, readdirSync, lstatSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -69,30 +71,29 @@ export async function checkSources(root: string, m = pinned) {
 
 export async function checkPublic(m = pinned, get: typeof fetch = fetch) {
   validate(m);
-  async function open(path: string) {
-    const r = await get(origin + path, {
-      redirect: 'error',
-      signal: AbortSignal.timeout(150000),
-      headers: { 'accept-encoding': 'identity' }
-    });
-    if (r.status !== 200 || !r.body) throw Error(path + ' returned HTTP ' + r.status);
-    return r;
-  }
-  const published = await open(remote);
-  if (!isDeepStrictEqual(await published.json(), m))
+  const published = await get(origin + remote, {
+    redirect: 'error',
+    signal: AbortSignal.timeout(30000)
+  });
+  if (published.status !== 200 || !isDeepStrictEqual(await published.json(), m))
     throw Error('Public model manifest differs from runtime.json');
-  for (const pack of Object.values(m.packs)) {
-    const response = await open(pack.path);
-    const hash = createHash('sha256');
-    let bytes = 0;
-    for await (const chunk of response.body!) {
-      bytes += chunk.length;
-      if (bytes > pack.bytes) throw Error(pack.path + ' exceeds its pinned size');
-      hash.update(chunk);
+
+  // Exercise the same downloader and file checks as a clean Mac, including unpacking.
+  const temp = await mkdtemp(join(tmpdir(), 'uuli-pack-check-'));
+  try {
+    const store = modelStore(
+      join(temp, 'cache'),
+      join(temp, 'view'),
+      (_, receive) => receive(),
+      get,
+      m.packs as Record<ModelPack, Pack>
+    );
+    for (const key of Object.keys(m.packs) as ModelPack[]) {
+      await store.ensure(key);
+      console.log('Verified', m.packs[key].path, store.status(key).bytes);
     }
-    if (bytes !== pack.bytes || hash.digest('hex') !== pack.sha256)
-      throw Error('Wrong size or SHA-256 for ' + pack.path);
-    console.log('Verified', pack.path, bytes);
+  } finally {
+    await rm(temp, { recursive: true, force: true });
   }
 }
 

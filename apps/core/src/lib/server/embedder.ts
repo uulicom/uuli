@@ -1,5 +1,5 @@
 // Which model Uuli reads meaning with, and reading everything again when it changes
-// (docs/decisions/2026-12-04_uuli-reads-every-language.md). Two models are bundled: bge-small-en
+// (docs/decisions/2026-12-04_uuli-reads-every-language.md). Two models are supported: bge-small-en
 // (English) and multilingual-e5-small, the app's default since 2026-12-09
 // (docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md, part 4). The choice is the
 // `embedder` setting; the server applies it as it starts. With none saved, the server saves the

@@ -1,4 +1,4 @@
-// Fixed onboarding clips, generated and cached locally even before a privacy mode is selected.
+// Fixed onboarding clips, bundled with the Mac app or generated locally in development.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

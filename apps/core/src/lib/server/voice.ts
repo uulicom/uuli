@@ -37,7 +37,7 @@ export async function hasElevenKey(): Promise<boolean> {
   return !!(await elevenKey());
 }
 
-/** Whether Uuli's own voice can speak here: the program, its model and the voice are bundled. */
+/** Whether Uuli's own voice can speak here: the Mac release can fetch the model on demand. */
 export function hasUuliVoice(): boolean {
   return available('uuli-voice') && (usesPacks() || uuliVoiceFiles() !== null);
 }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { checkPublic, checkSources, pinned } from '../scripts/check-runtime.ts';
@@ -17,18 +18,44 @@ function example() {
   return m;
 }
 
-test('the release verifies every pinned archive, rejecting redirects', async () => {
+test('the release verifies every pinned archive, rejecting redirects', async (t) => {
   const m = example();
+  const dir = mkdtempSync(join(tmpdir(), 'model-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const archives = new Map<string, Uint8Array>();
+  for (const [name, pack] of Object.entries(m.packs)) {
+    const path = name + '/test/weights';
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), body);
+    const archive = execFileSync('/usr/bin/tar', ['-czf', '-', '-C', dir, path], {
+      env: { COPYFILE_DISABLE: '1' }
+    });
+    pack.files = [{ path, bytes: body.length, sha256 }];
+    pack.bytes = archive.length;
+    pack.sha256 = createHash('sha256').update(archive).digest('hex');
+    archives.set(m.baseUrl + pack.path, new Uint8Array(archive));
+  }
   const urls: string[] = [];
   await checkPublic(m, async (url, options) => {
     assert.equal(options?.redirect, 'error');
     urls.push(String(url));
-    return urls.length === 1 ? Response.json(m) : new Response(body);
+    return urls.length === 1
+      ? Response.json(m)
+      : new Response(new Uint8Array(archives.get(String(url))!));
   });
   assert.deepEqual(urls, [
     m.baseUrl + 'manifest-v1.json',
     ...Object.values(m.packs).map((p) => m.baseUrl + p.path)
   ]);
+  m.packs.search.files[0].sha256 = '0'.repeat(64);
+  await assert.rejects(
+    checkPublic(m, async (url) =>
+      String(url).endsWith('.json')
+        ? Response.json(m)
+        : new Response(new Uint8Array(archives.get(String(url))!))
+    ),
+    /Invalid model files/
+  );
 });
 
 test('a missing pack or an unapproved host or path stops before any request', async () => {
@@ -64,7 +91,7 @@ test('unavailable, short, substituted and oversized packs block the draft', asyn
     const m = example();
     await assert.rejects(
       checkPublic(m, async (url) => (String(url).endsWith('.json') ? Response.json(m) : bad)),
-      /HTTP 404|Wrong size|exceeds/
+      /unavailable|Interrupted|Invalid model download|Oversized/
     );
   }
 });

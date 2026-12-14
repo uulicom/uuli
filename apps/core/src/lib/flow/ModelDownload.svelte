@@ -4,10 +4,13 @@
   let download = $state<Status | null>(null);
   let failed = $state(false);
   let running = false;
+  let stopped = false;
   let timer: ReturnType<typeof setInterval>;
   async function refresh() {
     const response = await fetch('/api/models');
-    if (response.ok) download = await response.json();
+    if (!response.ok) throw Error();
+    const status = await response.json();
+    if (!stopped && running) download = status;
   }
   async function start() {
     if (running) return;
@@ -15,7 +18,7 @@
     running = true;
     try {
       await refresh();
-      if (!download || download.ready) return;
+      if (stopped || !download || download.ready) return;
       timer = setInterval(() => void refresh().catch(() => {}), 1000);
       const response = await fetch('/api/models', { method: 'POST' });
       if (!response.ok) throw Error();
@@ -35,6 +38,7 @@
     window.addEventListener('online', retry);
     return () => {
       clearInterval(timer);
+      stopped = true;
       window.removeEventListener('online', retry);
     };
   });
@@ -51,7 +55,7 @@
     {:else if download}
       Preparing local search ({Math.floor(download.bytes / 1000000)} of {Math.ceil(
         download.total / 1000000
-      )} MB). Voice, dictation and reactions download when used. Your data stays on this Mac.
+      )} MB). Voice, dictation and reactions download when used. These downloads send no personal content.
     {/if}
   </aside>
 {/if}
