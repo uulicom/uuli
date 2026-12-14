@@ -267,18 +267,30 @@ async function healthy(agent: Client, env: NodeJS.ProcessEnv, url: URL): Promise
   )
     return false;
   // Never execute a command or arguments taken from a settings file.
-  const probe = await run(
-    process.execPath,
-    args,
-    env,
-    JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) + '\n'
-  );
-  const result = parse(probe.out);
+  const handshake = [
+    {
+      id: 1,
+      method: 'initialize',
+      params: {
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name: 'uuli-check', version: '1' }
+      }
+    },
+    { method: 'notifications/initialized' },
+    { id: 2, method: 'tools/list', params: {} }
+  ]
+    .map((message) => JSON.stringify({ jsonrpc: '2.0', ...message }))
+    .join('\n');
+  const probe = await run(process.execPath, args, env, handshake + '\n');
+  const [hello, list] = probe.out.trim().split('\n').map(parse);
   return (
     probe.ok &&
-    result?.id === 1 &&
-    Array.isArray(result.result?.tools) &&
-    result.result.tools.some((t: { name?: string }) => t.name === 'who_am_i')
+    hello?.id === 1 &&
+    hello.result?.serverInfo?.name === 'uuli' &&
+    list?.id === 2 &&
+    Array.isArray(list.result?.tools) &&
+    list.result.tools.some((t: { name?: string }) => t.name === 'who_am_i')
   );
 }
 
@@ -312,11 +324,15 @@ export async function GET({ url }) {
     return json({ connected: !!picked && (await signedIn(agent, env)), keyInFile: false });
   }
   const ready = await signedIn(agent, env);
+  const grant = ready && (await grantFor(profileId(agent)));
+  const connected = !!grant && (await healthy(agent, env, url));
   return json({
-    connected: ready && !!(await grantFor(profileId(agent))) && (await healthy(agent, env, url)),
+    connected,
     keyInFile: agent.cli === 'claude' && uuliKeyInFile(agent),
     message: ready
-      ? undefined
+      ? grant && !connected
+        ? 'This profile needs a new connection. Choose Connect to repair it.'
+        : undefined
       : os === 'darwin'
         ? 'Choose Connect to check this profile and sign in.'
         : signInMessage(agent)
@@ -438,7 +454,9 @@ export async function POST({ request, url }) {
   return json({
     ok,
     message: ok
-      ? 'Uuli is connected to ' + name + '.'
+      ? 'Uuli is connected to ' +
+        name +
+        '. Reload tools or start a new session if it was already open.'
       : os !== 'darwin' && agent.cli === 'codex'
         ? 'Set UULI_MCP_TOKEN in the environment Codex starts with, then reconnect.'
         : 'Saved, but ' + name + ' could not reach Uuli. Check Keychain access and try again.'

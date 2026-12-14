@@ -548,7 +548,8 @@
                 {:else}
                   Connect your agent to Uuli's local MCP server so it can look up your work,
                   commitments and preferences. Your agent can check your sharing rules before
-                  writing for someone else.
+                  writing for someone else. After connecting, allow reading under Profile access. If
+                  an open session can’t see Uuli, reload its tools or start a new session.
                 {/if}
               </p>
             </div>

@@ -498,6 +498,8 @@
           No supported AI apps found. Go back to choose Private to use Uuli without AI.
         {:else if message}
           {message}
+        {:else if connectedCount}
+          If your AI app was already open, reload its tools or start a new session.
         {/if}
       </div>
       <SignInProgress {connection} />

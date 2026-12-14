@@ -198,6 +198,7 @@ for (const cli of ['codex', 'grok']) {
       const connected = async () => (await (await GET({ url } as never)).json()).connected;
       let enabled = true;
       let reachable = true;
+      let initializes = true;
       let command = '';
       let launch: string[] = [];
       let probes = 0;
@@ -206,15 +207,18 @@ for (const cli of ['codex', 'grok']) {
         if (cmd === process.execPath) {
           probes++;
           assert.deepEqual(args, launch);
-          assert.equal(JSON.parse(input!).method, 'tools/list');
-          return {
-            ok: true,
-            out: JSON.stringify(
-              reachable
-                ? { id: 1, result: { tools: [{ name: 'who_am_i' }] } }
-                : { id: 1, error: { code: -32000 } }
-            )
-          };
+          const methods = input!
+            .trim()
+            .split('\n')
+            .map((line) => JSON.parse(line).method);
+          assert.deepEqual(methods, ['initialize', 'notifications/initialized', 'tools/list']);
+          const hello = initializes
+            ? { id: 1, result: { serverInfo: { name: 'uuli' } } }
+            : { id: 1, error: { code: -32000 } };
+          const list = reachable
+            ? { id: 2, result: { tools: [{ name: 'who_am_i' }] } }
+            : { id: 2, error: { code: -32000 } };
+          return { ok: true, out: JSON.stringify(hello) + '\n' + JSON.stringify(list) };
         }
         assert.equal(cmd, cli);
         if (cli === 'grok') {
@@ -253,6 +257,9 @@ for (const cli of ['codex', 'grok']) {
         });
         assert.equal((await (await POST({ request, url } as never)).json()).ok, true);
         assert.equal(await connected(), true);
+        initializes = false;
+        assert.equal(await connected(), false);
+        initializes = true;
         reachable = false;
         assert.equal(await connected(), false);
         enabled = false;
@@ -260,7 +267,7 @@ for (const cli of ['codex', 'grok']) {
         enabled = true;
         command = '/untrusted';
         assert.equal(await connected(), false);
-        assert.equal(probes, 3);
+        assert.equal(probes, 4);
       } finally {
         _useConnectRunner(null);
       }
@@ -334,4 +341,18 @@ test('Dev checks all three sign-ins without touching the installed MCP registrat
     if (before === undefined) delete process.env.VITE_UULI_DESKTOP_DEV;
     else process.env.VITE_UULI_DESKTOP_DEV = before;
   }
+});
+
+test('a cached port-only bridge launch explains how to reconnect without picking a profile', () => {
+  const input = JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'initialize' }) + '\n';
+  const reply = JSON.parse(
+    childProcess.execFileSync(
+      process.execPath,
+      [join(import.meta.dirname, '../mcp-bridge.mjs'), '4600'],
+      { input, encoding: 'utf8' }
+    )
+  );
+  assert.equal(reply.id, 7);
+  assert.equal(reply.result, undefined);
+  assert.match(reply.error.message, /Reconnect.*reload tools or start a new session/);
 });
