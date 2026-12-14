@@ -24,7 +24,7 @@ const { agent, sent } = standInAgent(
           { speaker: 'contact', basis: 'explicit', person: 'P9', is: 'cousin', said: 'Je suis ton fils et je serai là demain' }
         ]
       }
-    : {open:'You start the day with a familiar voice.', lead:1, suggestions:[], ask:'Which morning would you keep free?', close:'There is room for that call.',
+    : {open:'You start the day with a familiar voice.', lead:1, suggestions:[], ask:'Which morning would you keep free?', close:'Let me help you make room for that call.',
         chapters: [
           { id: 'people', title: 'Your people', opener: 'There is a rhythm to it.', opener_rests_on: [1],
             truths: [{ spoken: 'You and Oumar make time for each other.', confidence: 'high',
@@ -174,7 +174,11 @@ test('the reveal reads who a person is from their line, and the Mirror stays off
         kind: 'pattern',
         angle: 'The people they talk with one to one',
         lines: [
-          { text: '### contact 1 [P1]: in WhatsApp across four weeks', scope: 'subject' },
+          {
+            text: '### contact 1 [P1]: in WhatsApp across four weeks',
+            scope: 'subject',
+            person: 'P1'
+          },
           {
             text: passage,
             person: 'P1',
@@ -207,7 +211,7 @@ test('the reveal reads who a person is from their line, and the Mirror stays off
   assert.equal(script[0].text, 'You start the day with a familiar voice.');
   assert.equal(script[1].text, 'There is a rhythm to it.');
   assert.equal(script.at(-2)?.text, 'Which morning would you keep free?');
-  assert.equal(script.at(-1)?.text, 'There is room for that call.');
+  assert.equal(script.at(-1)?.text, "I'm here to help you make room for that call.");
   assert.ok(script.every((b) => !b.text.includes('2 Dec')));
   assert.match(written.reveal.observations[0].evidence[0].detail, /2 Dec/);
   // The Mirror line plays in the reveal and goes to the Mirror, never to What Uuli worked out.

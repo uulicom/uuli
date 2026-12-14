@@ -1,6 +1,6 @@
 // What the run, the reveal and the Memory map say about what a run read and kept. Pure, so the
 // tests run it with plain Node; each screen passes in the computer's words from the page's store.
-import type { ScanProgress } from '@uuli/contract';
+import type { ScanProgress, Reveal } from '@uuli/contract';
 import type { Words } from '#lib/platform.ts';
 import { SOURCE_LABEL } from '#lib/reveal/sources.ts';
 import { plural } from '#lib/settings/words.ts';
@@ -34,8 +34,14 @@ export const PHASE_LOOK = {
 } satisfies Record<ScanProgress['phase'], PhaseLook>;
 
 /** Only a failed AI reveal gets this line. A local reveal by choice keeps the usual introduction. */
-export const fellBackLine = (w: Words): string =>
-  `Your AI couldn’t finish the reveal. Uuli made a shorter version on this ${w.computer}.`;
+export function fellBackLine(w: Words, issue?: Reveal['claudeFailure']): string {
+  const local = `Uuli made a shorter version on this ${w.computer}.`;
+  if (issue === 'sign-in')
+    return `Uuli couldn’t use your Claude sign-in. ${local} Check your Claude profile in Settings before running again.`;
+  if (issue === 'limit')
+    return `Claude reported a usage limit. ${local} Try again later or choose another AI.`;
+  return `Your AI couldn’t finish the reveal. ${local}`;
+}
 
 /** The Memory map's lede: every thing Uuli keeps (`graph().kept`), not the few hundred drawn. */
 export function keptLine(g: { kept: number; buckets: number }, w: Words): string {

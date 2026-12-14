@@ -102,7 +102,7 @@ export async function runCli(run: CliRun): Promise<CliOut> {
 /** How long a stopped process gets to end before it is ended outright, and then how long its pipes get to close. */
 export const STOP_GRACE_MS = 5_000;
 
-// Each prompt gets its own HOME, caches and temp files. Never copy a credential.
+// Each prompt gets private caches and temp files. Never copy a credential.
 // Path-bound keyrings keep their original profile identity under the same file restrictions.
 export function turnHome(
   cli: Exclude<AgentCli, 'grok'>,
@@ -116,26 +116,10 @@ export function turnHome(
   env.HOME = folder;
   env.XDG_CACHE_HOME = join(folder, '.cache');
   if (cli === 'claude') {
-    // Claude otherwise opens /tmp/claude-<uid> even with TMPDIR set.
-    // Keep its scratch files in this turn, including with a bound sign-in.
+    // Apple's security tool resolves the login Keychain from HOME. The file sandbox
+    // still blocks the user's history and settings, including writes to the profile.
+    env.HOME = home;
     env.CLAUDE_CODE_TMPDIR = folder;
-    if (setup) env.HOME = home;
-    if (setup || env.CLAUDE_CONFIG_DIR) return;
-    // The default login must leave CLAUDE_CONFIG_DIR unset for Keychain.
-    mkdirSync(join(folder, '.claude'), { mode: 0o700 });
-    let account;
-    try {
-      const config = JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8'));
-      account = config?.oauthAccount;
-    } catch {
-      return;
-    }
-    if (account)
-      writeFileSync(
-        join(folder, '.claude.json'),
-        JSON.stringify({ oauthAccount: account, hasCompletedOnboarding: true }),
-        { mode: 0o600, flag: 'wx' }
-      );
     return;
   }
   // Codex refuses to create helpers inside TMPDIR. Keep its temp area beside its profile.
@@ -211,6 +195,12 @@ export function providerBox(
     );
     if (setup || bound) allow(join(profile, 'config.toml'));
   } else if (cli === 'claude') {
+    // Only the system security tool can open the login database. Claude, shell
+    // tools and other Apple binaries still cannot read it. No file writes.
+    args.push('-D', 'LOGIN_DB=' + join(home, 'Library/Keychains/login.keychain-db'));
+    rules.push(
+      '(allow file-read* (require-all (process-attribute is-platform-binary) (process-path "/usr/bin/security") (literal (param "LOGIN_DB"))))'
+    );
     if (bound) allow(join(profile, '.claude.json'));
     if (setup) {
       allow(join(home, '.claude.json'));
@@ -231,7 +221,9 @@ function spawnCli(run: CliRun, env: NodeJS.ProcessEnv): Promise<CliOut> {
     if (
       process.platform === 'darwin' &&
       run.cli !== 'grok' &&
-      args[0] === (run.cli === 'claude' ? '-p' : 'exec')
+      (run.cli === 'claude'
+        ? args[0] === '-p' || (args[0] === 'auth' && args[1] === 'status')
+        : args[0] === 'exec')
     ) {
       const home = realpathSync(homedir());
       const profile = realpathSync(run.agent.profileDir ?? join(home, '.' + run.cli));

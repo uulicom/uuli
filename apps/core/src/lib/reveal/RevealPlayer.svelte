@@ -14,6 +14,7 @@
   import RevealExplore from './RevealExplore.svelte';
   import RevealGate from './RevealGate.svelte';
   import RevealGathering from './RevealGathering.svelte';
+  import RevealMirror from './RevealMirror.svelte';
   import RevealProgress from './RevealProgress.svelte';
   import RevealReceipts from './RevealReceipts.svelte';
   import SourceGlyph from './SourceGlyph.svelte';
@@ -63,7 +64,16 @@
 
   type Phase = 'gate' | 'playing' | 'finished' | 'explore';
   type Scene =
-    'gate' | 'open' | 'chapter' | 'receipts' | 'people' | 'ask' | 'close' | 'finished' | 'explore';
+    | 'mirror'
+    | 'gate'
+    | 'open'
+    | 'chapter'
+    | 'receipts'
+    | 'people'
+    | 'ask'
+    | 'close'
+    | 'finished'
+    | 'explore';
 
   let phase = $state<Phase>('gate');
   // The host hears once that the reveal stopped playing, so the run's work held for it starts.
@@ -111,6 +121,13 @@
   const card = $derived(
     beat?.kind === 'chapter' ? chapters.find((c) => c.id === beat.chapterId) : undefined
   );
+  const mirror = $derived(
+    card?.id === 'mirror'
+      ? card
+      : proving && observation?.chapterId === 'mirror'
+        ? chapters.find((c) => c.id === 'mirror')
+        : undefined
+  );
   const runs = $derived(beatGroups(script, chapters));
   const run = $derived(runs.findIndex((g) => index >= g.start && index < g.start + g.count));
   const shelves = $derived(chapterGroups(chapters));
@@ -131,6 +148,11 @@
     // Each beat is its words plus the room the choreography takes around them.
     const ms = script.reduce((sum, b) => sum + paceMs(b.text) + room(b.kind), 0);
     const halves = Math.max(1, Math.round(ms / 30000));
+    if (import.meta.env?.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV) {
+      const count = reveal.script.reduce((n, b) => n + splitWords(b.text).length, 0);
+      const n = reveal.observations.length;
+      return `${count} words · ${n} ${n === 1 ? 'observation' : 'observations'} · about ${Math.max(1, Math.round(ms / 60000))} min`;
+    }
     if (halves === 1) return 'About half a minute';
     if (halves === 2) return 'About a minute';
     if (halves === 3) return 'About a minute and a half';
@@ -139,6 +161,7 @@
 
   const scene: Scene = $derived.by(() => {
     if (phase !== 'playing') return phase;
+    if (mirror) return 'mirror';
     if (proving) return 'receipts';
     if (card) return 'chapter';
     if (beat?.kind === 'people') return 'people';
@@ -154,6 +177,7 @@
   const POSITIONS: Record<Scene, { top: string; size: string; start?: string }> = {
     gate: { top: '13vh', size: 'min(36vh, 19rem)' },
     open: { top: '12vh', size: 'min(34vh, 18rem)' },
+    mirror: { top: '5vh', size: 'min(9vh, 5rem)' },
     chapter: { top: '8vh', size: 'min(15vh, 7.5rem)' },
     receipts: { top: '2.75rem', size: '5.5rem' },
     // The middle of the gathering (see `RevealGathering`).
@@ -213,7 +237,11 @@
       ? reveal.observations.find((o) => o.id === b.observationId)
       : undefined;
     const said = speechAt + speechMs;
-    if (obs && (b.kind === 'observation' || b.kind === 'contrast')) {
+    if (mirror) {
+      // Let the title settle before Uuli speaks. Leave space after the last word.
+      cueAt = card ? [500] : [150, Math.max(1200, said - 1000)];
+      endAt = said + (card ? 1900 : 3100);
+    } else if (obs && (b.kind === 'observation' || b.kind === 'contrast')) {
       const heroes = readHeroes(obs.highlights).length;
       const cards = Math.min(3, obs.evidence.length);
       // Anticipation: the words begin, a beat of nothing, then the number.
@@ -273,7 +301,7 @@
     speechDone = false;
     restartOnResume = false;
     const b = script[i];
-    speechAt = 550;
+    speechAt = mirror && card ? 2100 : 550;
     starts = wordStarts(splitWords(b.text));
     audioStatus = sound ? 'preparing' : null;
     void prepare(i).then((c) => {
@@ -441,6 +469,15 @@
     if (running || alive) raf = requestAnimationFrame(tick);
   }
 
+  let player: HTMLDivElement;
+
+  // Hold the current caption while the person copies it. Play resumes from here.
+  function holdSelection() {
+    if (phase !== 'playing' || paused) return;
+    const selection = document.getSelection();
+    if (selection && !selection.isCollapsed && player.contains(selection.anchorNode)) pause();
+  }
+
   function onkey(event: KeyboardEvent) {
     if (phase === 'gate' || event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target as HTMLElement | null;
@@ -516,8 +553,9 @@
 </script>
 
 <svelte:window onkeydown={onkey} />
+<svelte:document onselectionchange={holdSelection} />
 
-<div class="rv" data-paused={paused} data-scene={scene}>
+<div class="rv" bind:this={player} data-paused={paused} data-scene={scene}>
   <canvas class="dots" bind:this={canvas} aria-hidden="true"></canvas>
 
   <div class="stage-mark" bind:this={slot} style={place(scene)} aria-hidden="true">
@@ -529,6 +567,7 @@
       <RevealGate
         name={reveal.name}
         fellBack={reveal.fellBack}
+        claudeFailure={reveal.claudeFailure}
         {about}
         hasVoice={!!voice}
         onchoose={choose}
@@ -539,63 +578,68 @@
     {#key beat.id}
       <div
         class="view"
-        class:receipts={proving}
-        class:titled={!!card}
+        class:mirror={!!mirror}
+        class:receipts={proving && !mirror}
+        class:titled={!!card && !mirror}
         class:gathering={beat.kind === 'people'}
         style={place(scene)}
         in:fade={{ duration: 450, delay: 300 }}
         out:fade={{ duration: 300 }}
       >
-        <RevealCaption
-          {words}
-          {spoken}
-          name={beat.kind === 'open' ? reveal.name : undefined}
-          size={proving || card || beat.kind === 'people' ? 'stage' : 'hero'}
-        />
-
-        {#if proving && observation}
-          <RevealReceipts
-            {observation}
-            {cue}
-            {field}
-            mark={slot}
-            playful={beat.kind === 'contrast'}
+        {#if mirror}
+          <RevealMirror chapter={mirror} {observation} {words} {spoken} {cue} />
+        {:else}
+          <RevealCaption
+            {words}
+            {spoken}
+            name={beat.kind === 'open' ? reveal.name : undefined}
+            size={proving || card || beat.kind === 'people' ? 'stage' : 'hero'}
           />
-        {:else if card}
-          <RevealChapter chapter={card} {chapters} {cue} {field} mark={slot} />
-        {:else if beat.kind === 'people' && gathered}
-          <RevealGathering people={gathered} {cue} {paused} />
-        {:else if beat.kind === 'question'}
-          <div class="extra rv-wait" class:rv-a-rise={cue >= 1}>
-            <RevealAnswer
-              {answered}
-              choices={beat.choices}
-              onanswer={answer}
-              onfocus={() => (waiting = true)}
+
+          {#if proving && observation}
+            <RevealReceipts
+              {observation}
+              {cue}
+              {field}
+              mark={slot}
+              playful={beat.kind === 'contrast'}
             />
-            {#if answered === undefined && !waiting}
-              <!-- Says, without a clock face, that Uuli will go on by itself if left alone. -->
-              <span class="patience" class:rv-a-drain={cue >= 1} aria-hidden="true"></span>
-            {/if}
-          </div>
-        {:else if beat.kind === 'help' && reveal.help}
-          <div class="extra">
-            {#if reveal.help.evidence[0]}
-              <p class="found rv-wait" class:rv-a-rise={cue >= 1}>
-                <span class="mark"><SourceGlyph source={reveal.help.evidence[0].source} /></span>
-                {reveal.help.evidence[0].detail}
-              </p>
-            {/if}
-            <button
-              type="button"
-              class="show rv-wait"
-              class:rv-a-rise={cue >= 2}
-              tabindex={cue >= 2 ? 0 : -1}
-              onclick={help}
-            >
-              Show me
-            </button>
-          </div>
+          {:else if card}
+            <RevealChapter chapter={card} {chapters} {cue} {field} mark={slot} />
+          {:else if beat.kind === 'people' && gathered}
+            <RevealGathering people={gathered} {cue} {paused} />
+          {:else if beat.kind === 'question'}
+            <div class="extra rv-wait" class:rv-a-rise={cue >= 1}>
+              <RevealAnswer
+                {answered}
+                choices={beat.choices}
+                onanswer={answer}
+                onfocus={() => (waiting = true)}
+              />
+              {#if answered === undefined && !waiting}
+                <!-- Says, without a clock face, that Uuli will go on by itself if left alone. -->
+                <span class="patience" class:rv-a-drain={cue >= 1} aria-hidden="true"></span>
+              {/if}
+            </div>
+          {:else if beat.kind === 'help' && reveal.help}
+            <div class="extra">
+              {#if reveal.help.evidence[0]}
+                <p class="found rv-wait" class:rv-a-rise={cue >= 1}>
+                  <span class="mark"><SourceGlyph source={reveal.help.evidence[0].source} /></span>
+                  {reveal.help.evidence[0].detail}
+                </p>
+              {/if}
+              <button
+                type="button"
+                class="show rv-wait"
+                class:rv-a-rise={cue >= 2}
+                tabindex={cue >= 2 ? 0 : -1}
+                onclick={help}
+              >
+                Show me
+              </button>
+            </div>
+          {/if}
         {/if}
       </div>
     {/key}
@@ -772,6 +816,20 @@
     align-items: center;
     padding-block: calc(var(--mark-top) + var(--mark-size) + 3rem) 5.5rem;
     padding-inline: clamp(1.5rem, 5vw, 5rem);
+  }
+  .view.mirror {
+    padding-block-start: calc(var(--mark-top) + var(--mark-size) + 0.5rem);
+    background:
+      radial-gradient(
+        ellipse 47% 62% at 35% 50%,
+        color-mix(in oklab, var(--color-band-1) 11%, transparent),
+        transparent
+      ),
+      radial-gradient(
+        ellipse 47% 62% at 65% 50%,
+        color-mix(in oklab, var(--color-band-3) 11%, transparent),
+        transparent
+      );
   }
   .view.receipts,
   .view.titled {

@@ -8,6 +8,13 @@
  * (pause, and reduced motion) reach all of them without a list to keep in step.
  */
 
+/* Let people copy the story and its evidence without selecting playback controls. */
+.rv :is(p, h1, h2, .receipts, .chapter) {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
 /* Waiting for its cue: laid out, so nothing shifts when it arrives, but not yet seen. */
 .rv-wait {
   opacity: 0;

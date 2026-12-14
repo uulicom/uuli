@@ -8,6 +8,7 @@ export type References = ReadonlyMap<number, Scope>;
 export function writerEvidence(p: Packs) {
   const refs = new Map<number, Scope>();
   const leads = new Set<number>();
+  const persons = new Map<number, string>();
   const direct: EvidenceLine[] = [];
   const order = ['people', 'steady', 'night', 'seasons', 'topics', 'work'];
   const limits: Record<string, number> = {
@@ -40,6 +41,7 @@ export function writerEvidence(p: Packs) {
           continue;
         const ref = refs.size + 1;
         refs.set(ref, line.scope);
+        if (line.person) persons.set(ref, line.person);
         if (line.scope === 'subject' && candidates++ < 4) leads.add(ref);
         lines.push({ ...line, text: '(' + line.scope + ' ' + ref + ') ' + line.text });
       }
@@ -60,7 +62,7 @@ export function writerEvidence(p: Packs) {
     ],
     chars: size(direct)
   };
-  return { portrait, roles, leads, refs };
+  return { portrait, roles, leads, refs, persons };
 }
 
 function size(lines: EvidenceLine[]) {

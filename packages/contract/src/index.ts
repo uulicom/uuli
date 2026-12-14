@@ -530,6 +530,8 @@ export interface Reveal {
   generatedBy: string;
   /** An AI was chosen and its call failed, so Uuli wrote this plainer reveal on its own. */
   fellBack?: true;
+  /** Only a category, never the provider's output or account information. */
+  claudeFailure?: 'sign-in' | 'limit';
   createdAt: string;
 }
 

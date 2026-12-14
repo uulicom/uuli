@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { useThrowawayHome } from './home.ts';
+
+useThrowawayHome('desktop-reveal', { scan: true, closeMemory: true });
+const { memory } = await import('@uuli/memory');
+const { useEmbedder } = await import('@uuli/models');
+const { startRun } = await import('#lib/server/pipeline.ts');
+const { fakeCli } = await import('./fake-cli.ts');
+const { useCliRunner } = await import('#lib/server/ai/run.ts');
+
+test('the packaged app investigates the scan and saves the broader script', async () => {
+  const now = new Date();
+  const docs = join(process.env.UULI_SCAN_HOME!, 'Documents');
+  mkdirSync(docs, { recursive: true });
+  const subjects = [
+    'Firing the ceramics kiln with another glaze recipe and testing clay tiles for the studio',
+    'Rebuilding the bicycle drivetrain and fitting a chain for the touring bike',
+    'Planting tomato seedlings in raised garden beds and spreading fresh compost'
+  ];
+  for (const [n, subject] of subjects.entries()) {
+    for (let i = 0; i < 4; i++) {
+      const f = join(docs, 'notes-' + n + '-' + i + '.md');
+      writeFileSync(f, subject + '. Results for batch number ' + i + ' are ready to review.');
+      const d = new Date(+now - (7 * i + 1) * 86400000);
+      utimesSync(f, d, d);
+    }
+  }
+  useEmbedder(async (texts) =>
+    texts.map((t) => {
+      const v = Array(384).fill(0);
+      v[t.includes('kiln') ? 0 : t.includes('bicycle') ? 1 : 2] = 1;
+      return v;
+    })
+  );
+  const mem = await memory();
+  const fake = fakeCli(() => ({
+    value: {
+      open: 'You keep detailed notes.',
+      lead: 1,
+      ask: 'Which next?',
+      suggestions: [],
+      close: "I'm here to help with the next batch.",
+      headline: [],
+      chapters: [
+        {
+          id: 'love',
+          title: 'Experiments',
+          opener: '',
+          truths: [
+            {
+              subject: 'Notes',
+              spoken: 'Your notes trace one experiment across several weeks.',
+              confidence: 'high',
+              because: [1, 2, 3, 4].map((ref) => ({
+                ref,
+                source: 'files',
+                when: 'today',
+                detail: 'draft notes'
+              }))
+            }
+          ]
+        }
+      ]
+    }
+  }));
+  const previous = process.env.UULI_APP;
+  process.env.UULI_APP = '1';
+  useCliRunner(fake.runner);
+  try {
+    const run = startRun(
+      {
+        aiReadsText: true,
+        sources: { files: true },
+        folders: [docs],
+        deep: { documents: true, searches: false, aiPrompts: false, fullDisk: false },
+        agent: { cli: 'claude' }
+      },
+      { now, holdAfterRun: true }
+    );
+    await new Promise<void>((resolve) => {
+      if (run.done) return resolve();
+      run.listeners.add((e) => {
+        if ((e.type === 'stage' && e.stage === 'done') || e.type === 'error') resolve();
+      });
+    });
+    assert.ok(!run.events.some((e) => e.type === 'error'), JSON.stringify(run.events.at(-1)));
+    const call = fake.runs.find((r) => r.input.includes('example 2, subject 1'));
+    assert.ok(call, 'the writer received investigated examples');
+    const prompt = [...call.args, call.input].join(' ');
+    assert.match(prompt, /500 to 700 spoken words/);
+    assert.match(prompt, /12 to 18 distinct observations/);
+    assert.doesNotMatch(prompt, /130 to 190/);
+    const shown = run.events.find((e) => e.type === 'reveal');
+    assert.ok(shown?.type === 'reveal');
+    assert.equal(
+      shown.reveal.observations[0]?.claim,
+      'Your notes trace one experiment across several weeks.'
+    );
+    assert.deepEqual(
+      (await mem.latestReveal())?.script,
+      JSON.parse(JSON.stringify(shown.reveal.script))
+    );
+  } finally {
+    if (previous === undefined) delete process.env.UULI_APP;
+    else process.env.UULI_APP = previous;
+    useCliRunner(null);
+  }
+});

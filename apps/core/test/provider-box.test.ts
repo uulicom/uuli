@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
+  existsSync,
   readFileSync,
   readlinkSync,
   mkdirSync,
@@ -128,16 +129,20 @@ test('a prompt has disposable settings while the selected sign-in stays in place
         JSON.stringify({ oauthAccount: { accountUuid: 'fixture' }, projects: { private: true } })
       );
     turnHome(cli, home, profile, folder, env);
-    assert.equal(env.HOME, folder);
+    assert.equal(env.HOME, cli === 'claude' ? home : folder);
     assert.equal(env.TMPDIR, cli === 'codex' ? join(folder, 'tmp') : folder);
     if (cli === 'claude') {
       assert.equal(env.CLAUDE_CONFIG_DIR, undefined);
       assert.equal(env.CLAUDE_CODE_TMPDIR, folder);
-      const account = readFileSync(join(folder, '.claude.json'), 'utf8');
-      assert.match(account, /fixture/);
-      assert.doesNotMatch(account, /projects/);
-      const work = { CLAUDE_CONFIG_DIR: join(home, '.claude-work'), CLAUDE_CODE_TMPDIR: home };
+      assert.equal(existsSync(join(folder, '.claude.json')), false);
+      assert.equal(env.XDG_CACHE_HOME, join(folder, '.cache'));
+      const work = {
+        HOME: folder,
+        CLAUDE_CONFIG_DIR: join(home, '.claude-work'),
+        CLAUDE_CODE_TMPDIR: home
+      };
       turnHome(cli, home, work.CLAUDE_CONFIG_DIR, folder, work);
+      assert.equal(work.HOME, home);
       assert.equal(work.CLAUDE_CONFIG_DIR, join(home, '.claude-work'));
       assert.equal(work.CLAUDE_CODE_TMPDIR, folder);
       turnHome(cli, home, profile, folder, env, true);
@@ -172,3 +177,41 @@ test('Grok requires its own strict sandbox and a disposable profile before start
     /isolated prompt/
   );
 });
+
+test(
+  'only Apple security gets the read exception for the exact login database',
+  { skip: process.platform !== 'darwin' },
+  () => {
+    const home = join(root, 'dummy-login');
+    const profile = join(home, '.claude');
+    const folder = join(root, 'uuli-ai-check');
+    const directory = join(home, 'Library/Keychains');
+    mkdirSync(directory, { recursive: true });
+    mkdirSync(folder);
+    const file = join(directory, 'login.keychain-db');
+    const other = join(directory, 'unrelated');
+    const config = join(home, '.claude.json');
+    for (const name of [file, other, config]) writeFileSync(name, 'dummy text');
+    const box = providerBox('claude', home, profile, folder);
+    const run = (...args: string[]) =>
+      spawnSync('/usr/bin/sandbox-exec', [...box, ...args], {
+        env: { HOME: home, PATH: '/usr/bin:/bin', TMPDIR: folder },
+        cwd: folder,
+        encoding: 'utf8'
+      });
+    for (const name of [file, other, config]) {
+      assert.notEqual(run('/bin/cat', name).status, 0);
+      assert.notEqual(run('/usr/bin/touch', name).status, 0);
+    }
+    // The parser can distinguish invalid input it could open from an inaccessible path.
+    const parse = (name: string) => run('/usr/bin/security', 'verify-cert', '-L', '-c', name);
+    const readable = join(folder, 'sample');
+    writeFileSync(readable, 'dummy text');
+    const marker = parse(readable);
+    assert.ok(marker.stderr.includes('SecCertificateCreateFromData'));
+    assert.equal(parse(file).stderr, marker.stderr);
+    assert.notEqual(parse(other).stderr, marker.stderr);
+    assert.notEqual(parse(config).stderr, marker.stderr);
+    assert.ok(!providerBox('codex', home, profile, folder).join(' ').includes('LOGIN_DB'));
+  }
+);

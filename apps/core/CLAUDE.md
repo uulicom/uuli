@@ -33,7 +33,7 @@ Decision: `docs/decisions/2026-12-05_the-uuli-mark-moves-only-where-it-means-som
 ## The reveal
 
 - See what I know reads the reveal as it stands (`/api/reveal`, `lib/reveal/fixes.svelte.ts`): a line the user replaced shows their words, a headline sentence whose lines no longer stand gives way to what they told Uuli, with Undo through the truth layer.
-- `lib/reveal/` is the player. A reveal with `chapters` plays a title card per chapter and speaks only highlights; any chapter opens to all its observations with receipts (`chapters.ts`, `RevealChapter.svelte`, `RevealExplore.svelte`, `RevealProgress.svelte`).
+- `lib/reveal/` is the player. The player follows the spoken script, including a separate Mirror scene (`RevealMirror.svelte`) when supported. Any chapter opens to its observations with receipts (`chapters.ts`, `RevealChapter.svelte`, `RevealExplore.svelte`, `RevealProgress.svelte`).
 - Attention is always words ("about a fifth of your attention"), never a percentage.
 - A reveal without chapters still plays: `/dev/reveal?fixture=classic`; `?explore=2.3` opens a chapter.
 - Finishing or skipping a reveal opens Home. The roast card uses only fixed copy picked by evidence source. Share on X opens its draft on click (`docs/decisions/2026-12-10_share-a-roast-after-the-reveal.md`).

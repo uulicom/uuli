@@ -13,6 +13,9 @@ const home = join(dir, 'home');
 
 const { agentEnv, ForeignProfileError, ownProfileDir } =
   await import('../src/lib/server/agent-env.ts');
+const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
+const { fakeCli } = await import('./fake-cli.ts');
+const readyClaude = () => useCliRunner(fakeCli(() => ({ stdout: '{"loggedIn":true}' })).runner);
 const { GET, POST, _useConnectRunner } = await import('../src/routes/api/connect/+server.ts');
 
 const mine = join(home, '.claude-work');
@@ -29,6 +32,7 @@ test('an entry in the profile is insufficient when Claude cannot reach Uuli', as
   const server = JSON.parse(_claudeAddArgs('darwin', endpoint, '', profileId(agent)).input!);
   writeFileSync(join(mine, '.claude.json'), JSON.stringify({ mcpServers: { uuli: server } }));
   let response = 'Status: ✘ Failed to connect';
+  readyClaude();
   _useConnectRunner(async (_cmd, args) => ({
     ok: true,
     out:
@@ -47,6 +51,7 @@ test('an entry in the profile is insufficient when Claude cannot reach Uuli', as
     assert.equal(await connected(4600), true);
     assert.equal(await connected(4601), false);
   } finally {
+    useCliRunner(null);
     _useConnectRunner(null);
   }
 });
