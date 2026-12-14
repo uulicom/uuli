@@ -10,6 +10,7 @@ import {
   withSource,
   PRIVACY_MODES,
   quickChoice,
+  readyOptions,
   readsAsked,
   readsLine
 } from '../src/lib/flow/read-my-mac.ts';
@@ -181,6 +182,29 @@ describe('choosing scan contents', () => {
     assert.equal(more.deep?.mailAttachments, false);
     assert.equal(more.agent?.profileDir, '/home/ada/.claude');
     assert.equal(more.liveWrites, false);
+  });
+
+  test('all ready options include Mail and the displayed content without changing earlier answers', () => {
+    const { all } = readyOptions(initial, true);
+    assert.deepEqual(all, {
+      ...initial,
+      sources: { ...initial.sources, mail: true },
+      deep: { ...initial.deep, documents: true, searches: true, aiPrompts: true, mail: true }
+    });
+    assert.deepEqual(readyOptions(all, true).all, all);
+  });
+
+  test('all ready options respect unavailable Mail, custom reads and missing folders', () => {
+    assert.deepEqual(readyOptions(initial, false).all, withContent(initial, true));
+    for (const custom of [
+      withRead(initial, 'searches', true),
+      withSource(initial, 'agents', false),
+      { ...initial, folders: [] }
+    ]) {
+      const options = readyOptions(custom, true);
+      assert.equal(options.content, false);
+      assert.deepEqual(options.all, withRead(custom, 'mail', true));
+    }
   });
 
   test('individual choices survive the shortcut and never restore attachment permission', () => {

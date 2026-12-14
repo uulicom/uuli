@@ -148,6 +148,22 @@ export function withContent(choice: AccessChoice, on: boolean): AccessChoice {
   return CONTENT.reduce((next, field) => withRead(next, field, on), choice);
 }
 
+/** The shortcut can only enable the switches shown on the ready screen. */
+export function readyOptions(choice: AccessChoice, canReadMail: boolean) {
+  const content =
+    choice.folders.length > 0 &&
+    CONTENT.every((key) => choice.sources[READ_SOURCE[key]]) &&
+    !choice.deep?.aiTurns &&
+    CONTENT.every((key) => !!choice.deep?.[key] === !!choice.deep?.documents);
+  const mail = canReadMail && !choice.deep?.mailAttachments;
+  const withText = content ? withContent(choice, true) : choice;
+  return {
+    content,
+    mail,
+    all: mail ? withRead(withText, 'mail', true) : withText
+  };
+}
+
 export function withSource(choice: AccessChoice, kind: SourceKind, on: boolean): AccessChoice {
   const field = CONTENT.find((key) => READ_SOURCE[key] === kind);
   const next = field && (!on || !choice.sources[kind]) ? withRead(choice, field, false) : choice;
