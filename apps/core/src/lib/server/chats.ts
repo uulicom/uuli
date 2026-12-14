@@ -507,6 +507,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
       const trail: Trail = {
         ...(a?.asides?.length ? { ...finished, asides: a.asides } : finished),
         ...(a?.scamSteps ? { scamSteps: a.scamSteps } : {}),
+        ...(a?.permissions?.length ? { permissions: a.permissions } : {}),
         // A folder a read tool could not open, offered under the answer (`live/read-asks.ts`).
         ...(a?.readAsks?.length ? { readAsks: a.readAsks } : {}),
         // The cards the AI's `draft` calls made, each checked for its reader (`live/draft-tool.ts`).
@@ -535,7 +536,10 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           JSON.stringify(a?.cites ?? null),
           !a || a.failed === true,
           JSON.stringify(a?.held ?? null),
-          trail.steps.length || trail.asides?.length || trail.readAsks?.length
+          trail.steps.length ||
+          trail.asides?.length ||
+          trail.readAsks?.length ||
+          trail.permissions?.length
             ? JSON.stringify(trail)
             : null,
           JSON.stringify(a?.refs ?? []),

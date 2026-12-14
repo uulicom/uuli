@@ -6,11 +6,13 @@
   let {
     checked = $bindable(false),
     label,
+    describedBy,
     disabled = false,
     onchange
   }: {
     checked?: boolean;
     label: string;
+    describedBy?: string;
     disabled?: boolean;
     onchange?: (checked: boolean) => void;
   } = $props();
@@ -21,6 +23,7 @@
   role="switch"
   aria-checked={checked}
   aria-label={label}
+  aria-describedby={describedBy}
   {disabled}
   onclick={() => {
     checked = !checked;

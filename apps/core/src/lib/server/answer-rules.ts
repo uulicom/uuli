@@ -85,7 +85,7 @@ const startRepoSession =
  * What a chat with Uuli's read tools is told it can do: look before answering when the lines do not
  * answer, never say it cannot open what a tool can, and say plainly what a tool refused.
  */
-function liveWords(live: LiveReach, w: Words, tools: boolean): string[] {
+function liveWords(live: LiveReach, w: Words, tools: boolean, inline: boolean): string[] {
   const can = [
     live.files &&
       "list a folder, open a file's text, search file names and text, read a repo's history",
@@ -107,7 +107,9 @@ function liveWords(live: LiveReach, w: Words, tools: boolean): string[] {
     ...(live.writes ? writesWords(w) : []),
     ...(live.installs ? installWords(w) : []),
     live.writes && !live.installs
-      ? `Tool installs need “${installSwitch}” in Settings > Actions & permissions and their approval.`
+      ? inline
+        ? 'Offer liveInstalls in permissions if the user needs a tool installed.'
+        : `Tool installs need “${installSwitch}” in Settings > Actions & permissions and their approval.`
       : '',
     !tools ? 'Only use tools offered in this turn.' : ''
   ];
@@ -126,11 +128,15 @@ export function sourcesRule(
   tools = false,
   live: LiveReach | null = null,
   /** The lean turn's map of what is stored is sent: it already says what is read and what is off. */
-  { mapSent = false, webSearch = false } = {}
+  { mapSent = false, webSearch = false, inline = false } = {}
 ): string {
   const on = (k: keyof AccessChoice['sources']) => access?.sources?.[k] === true;
   const deep = access?.deep;
-  const writeHelp = fileWritePrerequisite(access?.liveReads === true, access?.liveWrites === true);
+  const writeHelp = fileWritePrerequisite(
+    access?.liveReads === true,
+    access?.liveWrites === true,
+    inline
+  );
   const reads = [
     'the apps they use and for how long',
     on('browser') &&
@@ -157,7 +163,9 @@ export function sourcesRule(
       : '',
     cannotSeeRule(w, { on: deep?.mail === true }),
     access && w.computer === 'Mac' && (!deep?.calendar || access.liveCalendar === false)
-      ? `To change an event, turn on “Read my calendar” in Settings > Sources & folders and ${live?.listOnly ? `“${readSwitch}” and ` : ''}“Change your calendar when you ask” in Settings > Actions & permissions, then ask again. Report the event changed only from a calendar receipt.`
+      ? inline
+        ? 'For an event change, offer liveCalendar in permissions. Report a change only from a calendar receipt.'
+        : `To change an event, turn on “Read my calendar” in Settings > Sources & folders and ${live?.listOnly ? `“${readSwitch}” and ` : ''}“Change your calendar when you ask” in Settings > Actions & permissions, then ask again. Report the event changed only from a calendar receipt.`
       : '',
     // Scans and photos of paper are read by the Mac's text recognition (2026-12-08): an answer
     // from one says so, since a scanned word or number can be misread.
@@ -169,11 +177,13 @@ export function sourcesRule(
       ? ['Live file reads are off. Use search_memory and read_text for stored evidence.']
       : []),
     ...(live && !live.listOnly
-      ? liveWords(live, w, tools)
+      ? liveWords(live, w, tools, inline)
       : [
           tools && !live?.listOnly
             ? ''
-            : `This turn cannot open or read a file live. For live files or web pages, the chat needs “${readSwitch}” in Settings > Actions & permissions.`,
+            : inline
+              ? 'For live files or pages, offer liveReads in permissions.'
+              : `This turn cannot open or read a file live. For live files or web pages, the chat needs “${readSwitch}” in Settings > Actions & permissions.`,
           'When a file, page or message they name is not in what you are given, say Uuli did not find its words for this question, and offer the available lookup or the matching Uuli control. They can also paste the part they need.'
         ]),
     ...(writeHelp ? [writeHelp, startRepoSession] : [])

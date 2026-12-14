@@ -44,6 +44,8 @@
   import { itemSaves, saveItem } from '#lib/keepers/nudge.ts';
   import { NO_AI, NO_AI_LINE } from '#lib/no-ai.ts';
   import Button from '#lib/ui/Button.svelte';
+  import PermissionCard from '#lib/chats/PermissionCard.svelte';
+  import { permissionsIn } from '#lib/chats/permissions.ts';
   import LiveReadsAsk from '#lib/chats/LiveReadsAsk.svelte';
   import LiveWritesAsk from '#lib/chats/LiveWritesAsk.svelte';
   import ChangeCard from '#lib/chats/ChangeCard.svelte';
@@ -555,6 +557,13 @@
   const firstUnstudied = $derived(
     lines.find((l) => l.role === 'uuli' && draftsIn(l.trail).some((d) => d.unstudied))?.id ?? null
   );
+  const lastLine = $derived(lines.at(-1));
+  const requested = $derived.by(() => {
+    if (lastLine?.role !== 'uuli' || lastLine.failed || thinking) return [];
+    const ids = permissionsIn(lastLine.text, lastLine.trail?.permissions);
+    if (lastLine.id === firstUnstudied && !ids.includes('writingStudy')) ids.push('writingStudy');
+    return ids;
+  });
   // A piece a later answer wrote again folds to one line, so the newest version is the one in view.
   const older = $derived(olderVersions(lines));
   // One press asks for a change to the newest piece; it is sent as the person's own line.
@@ -1029,10 +1038,12 @@
                     {draft}
                     chat={id}
                     line={l.id}
-                    offerStudy={l.id === firstUnstudied}
                     older={older.has(`${l.id}:${draft.n}`)}
                   />
                 {/each}
+                {#if l === lastLine && requested.length}
+                  {#key l.id}<PermissionCard {requested} />{/key}
+                {/if}
                 {#if l.trail?.asides?.length}
                   <!-- Uuli's own lines about the answer: beside it, never written into it. -->
                   <Asides asides={l.trail.asides} />
@@ -1353,8 +1364,10 @@
         </div>
       </ActionCard>
     {/if}
-    <LiveReadsAsk />
-    <LiveWritesAsk />
+    {#if !requested.length}
+      <LiveReadsAsk />
+      <LiveWritesAsk />
+    {/if}
     <!-- Reads the work again whenever an answer starts or lands, so its Apply shows with it. -->
     <WorkBar chat={id} answers={lines.length * 2 + (thinking ? 1 : 0)} />
     {#if quickChanges}

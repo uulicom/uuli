@@ -3,6 +3,7 @@
 // the server, which builds them (`lib/server/chat-progress.ts`), and the page, which shows them.
 
 import type { AgentCli } from '@uuli/contract';
+import type { Permission } from './permissions.ts';
 import type { ReadAsk } from './read-asks.ts';
 
 export const AI_NAME = { claude: 'Claude', codex: 'Codex', grok: 'Grok Build' } satisfies Record<
@@ -77,6 +78,7 @@ export interface Trail {
   asides?: Aside[];
   /** Folders a read tool could not open, each offered under the answer (`read-asks.ts`). */
   readAsks?: ReadAsk[];
+  permissions?: Permission[];
 }
 
 /** Seconds as a person says them: "12 s", "1 min 4 s". */
