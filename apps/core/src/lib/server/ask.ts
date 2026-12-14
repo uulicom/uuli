@@ -12,6 +12,7 @@ import type {
   Withheld
 } from '@uuli/contract';
 import { memory } from '@uuli/memory';
+import { permissionIds, permissionRequests, type Permission } from '#lib/chats/permissions.ts';
 import { appHelp } from '#lib/capabilities.ts';
 import { hasWebSearch } from './live/web-search.ts';
 import { toolsAllowed } from './agent-tools.ts';
@@ -125,8 +126,22 @@ export const ANSWER_SCHEMA = {
   }
 } as const;
 
+const CHAT_SCHEMA = {
+  ...ANSWER_SCHEMA,
+  properties: {
+    ...ANSWER_SCHEMA.properties,
+    permissions: {
+      type: 'array',
+      items: { type: 'string', enum: permissionIds },
+      description:
+        'Only switches missing for the current request. Suggesting a switch grants nothing. Otherwise return an empty array.'
+    }
+  }
+} as const;
+
 /** What the chat's AI declares. */
 export interface ShapedAnswer {
+  permissions?: unknown;
   answer: string;
   sources: number[];
 }
@@ -251,6 +266,7 @@ export interface AskAnswer {
   trace?: TurnTrace;
   /** Folders a read tool could not open, each offered under the answer (`live/read-asks.ts`). */
   readAsks?: ReadAsk[];
+  permissions?: Permission[];
 }
 
 /** The most of a chat's earlier turns an answer carries, in characters. */
@@ -642,7 +658,11 @@ async function compose(
         system: [],
         prompt: [],
         currentQuestion: q,
-        answerShape: ANSWER_SHAPE_RULE
+        answerShape:
+          chat && access?.aiReadsText === false
+            ? ANSWER_SHAPE_RULE +
+              ' If their request needs saved text, offer the “Let my AI read the full text” switch below using aiReadsText in permissions. Never claim access.'
+            : ANSWER_SHAPE_RULE
       })
     };
   }
@@ -670,10 +690,14 @@ async function compose(
         system: [
           leanSystem(
             here,
-            sourcesRule(access, here, tools, reads ? reach : null, { mapSent: true, webSearch }),
+            sourcesRule(access, here, tools, reads ? reach : null, {
+              mapSent: true,
+              webSearch,
+              inline: !!chat
+            }),
             reads
           ),
-          appHelp(here),
+          appHelp(here, !!chat),
           LEAN_LAYOUT_RULE,
           LATEST_WORD_RULE,
           SOURCE_RULE,
@@ -705,10 +729,10 @@ async function compose(
       system: [
         askSystem(
           here,
-          sourcesRule(access, here, tools, reads ? reach : null, { webSearch }),
+          sourcesRule(access, here, tools, reads ? reach : null, { webSearch, inline: !!chat }),
           reads && (!!reach || !!chat)
         ),
-        appHelp(here),
+        appHelp(here, !!chat),
         `How to lay out this answer: ${LAYOUT_RULE}`,
         LATEST_WORD_RULE,
         PLAN_RULE,
@@ -912,7 +936,7 @@ async function answerTurn(
   const call = {
     ...request,
     agent,
-    schema: ANSWER_SCHEMA,
+    schema: input.chat ? CHAT_SCHEMA : ANSWER_SCHEMA,
     tools: tools && !session,
     ...(input.chat
       ? { permit: { scope: `chat:${input.chat}`, chat: input.chat, where: 'A chat' } }
@@ -993,6 +1017,12 @@ async function answerTurn(
   const scamSteps = body ? scamStepsOf(turn) : null;
   // A folder a read tool could not open, offered with one press when the answer came.
   const readAsks = raw ? readAsksOf(turn) : [];
+  const permissions =
+    input.chat && body && r.ok
+      ? permissionRequests(r.value.permissions).filter(
+          (id) => gate.fullText || id === 'aiReadsText'
+        )
+      : [];
   // An answer the user's AI wrote can be corrected ("That's wrong", bound by its refs); a failed
   // one cannot.
   const cites = !raw ? null : [];
@@ -1044,6 +1074,7 @@ async function answerTurn(
     ...(rulesMade.length ? { rulesMade } : {}),
     ...(checks.length ? { checks } : {}),
     ...(scamSteps ? { scamSteps } : {}),
+    ...(permissions.length ? { permissions } : {}),
     ...(readAsks.length ? { readAsks } : {}),
     ...(drafts.length ? { drafts } : {}),
     ...(writing && drafts.length ? { writing } : {}),

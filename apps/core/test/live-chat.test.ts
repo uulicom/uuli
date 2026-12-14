@@ -406,23 +406,14 @@ test('the rendered chat names real destinations and distinguishes live access fr
         const reads = access.liveReads === true;
         const writes = access.liveWrites === true;
         assert.equal(names.includes('edit_file'), reads && writes);
-        const instruction = system.match(
-          /To create documents \(including PDFs\), change files, or run repo commands \(including tests and builds\), turn on [^.]+\./
-        )?.[0];
+        assert.doesNotMatch(system, /in Settings > Actions & permissions/);
+        assert.match(system, /point to the switch below/);
         if (reads && writes) {
           assert.match(system, /make_document/);
-          assert.equal(instruction, undefined);
+          assert.doesNotMatch(system, /offer liveWrites/);
         } else {
           if (!reads) assert.match(system, /search_memory and read_text for stored evidence/);
-          const required = reads
-            ? '“Let Uuli change files when you ask”'
-            : writes
-              ? '“Let Uuli open files when you ask”'
-              : 'both “Let Uuli open files when you ask” and “Let Uuli change files when you ask”';
-          assert.equal(
-            instruction,
-            `To create documents (including PDFs), change files, or run repo commands (including tests and builds), turn on ${required} in Settings > Actions & permissions.`
-          );
+          assert.match(system, /offer liveWrites in permissions/);
           assert.match(
             system,
             /Ask in chat to run the checks in the named repo, then click “Let Uuli work here”/
@@ -500,4 +491,38 @@ test('a stored-only chat leaves other people’s passages out until the question
       "delete from passages where id in ('restricted-health', 'restricted-cabinet')"
     );
   }
+});
+
+test('a permission request offers a switch and grants nothing', async () => {
+  const mem = await memory();
+  const client = fakeCli(() => ({
+    value: {
+      answer: 'Please enable file changes below.',
+      sources: [],
+      permissions: ['liveWrites', 'unknown', 'liveWrites']
+    }
+  }));
+  useCliRunner(client.runner);
+  const a = await answerQuestion({
+    chat: 'chat-permission',
+    question: 'Can you edit the project?'
+  });
+  assert.deepEqual(a.permissions, ['liveWrites']);
+  assert.deepEqual(await mem.getSetting('access'), ACCESS);
+  const { GET } = await import('../src/routes/api/settings/permissions/+server.ts');
+  const view = async () => (await GET()).json();
+  const before = await view();
+  assert.equal(before.liveReads, true);
+  assert.equal(before.liveWrites, false);
+  assert.ok(Object.values(before).every((v) => typeof v === 'boolean'));
+  const writes = await import('../src/routes/api/live-writes/+server.ts');
+  const request = new Request('http://127.0.0.1/api/live-writes', {
+    method: 'POST',
+    body: JSON.stringify({ on: true })
+  });
+  await writes.POST({ request } as never);
+  assert.equal((await view()).liveWrites, true);
+  assert.deepEqual(await mem.getSetting('access'), { ...ACCESS, liveWrites: true });
+  await mem.setSetting('access', { ...ACCESS, privateMode: true });
+  assert.deepEqual(await view(), {});
 });

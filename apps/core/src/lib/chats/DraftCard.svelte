@@ -16,14 +16,11 @@
     draft,
     chat,
     line,
-    offerStudy = false,
     older = false
   }: {
     draft: ChatDraft;
     chat: string;
     line: string;
-    /** Say once in a chat that Uuli has not studied how they write, with the way to turn it on. */
-    offerStudy?: boolean;
     /** A later answer wrote this piece again: it rests as one line until opened. */
     older?: boolean;
   } = $props();
@@ -141,13 +138,6 @@
     {/if}
     {#if draft.before}
       <p class="text-content-muted text-caption">{draft.before}</p>
-    {/if}
-    {#if offerStudy && draft.unstudied}
-      <p class="text-content-muted text-caption">
-        Uuli has not studied how you write. <a class="underline" href="/settings#writing">
-          Set up writing
-        </a>
-      </p>
     {/if}
   </ActionCard>
 {/if}
