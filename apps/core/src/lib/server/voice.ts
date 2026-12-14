@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { memory } from '@uuli/memory';
-import { uuliVoiceFiles } from '@uuli/models';
+import { ensureModel } from './model-packs.ts';
+import { uuliVoiceFiles, usesPacks } from '@uuli/models';
 import { available, isUnavailable, speakWithModel, type Unavailable } from '@uuli/platform';
 import { elevenSpeech, elevenVoiceList, type ElevenVoice } from './ai/eleven.ts';
 import { markedPrivate } from './chat-privacy.ts';
@@ -38,7 +39,7 @@ export async function hasElevenKey(): Promise<boolean> {
 
 /** Whether Uuli's own voice can speak here: the program, its model and the voice are bundled. */
 export function hasUuliVoice(): boolean {
-  return available('uuli-voice') && uuliVoiceFiles() !== null;
+  return available('uuli-voice') && (usesPacks() || uuliVoiceFiles() !== null);
 }
 
 // A legacy Mac voice setting or a missing key returns to local speech.
@@ -137,6 +138,11 @@ export async function speakable(text: string): Promise<string> {
 
 /** Speech in Uuli's own voice, or null when it could not be made here. */
 async function speakOwn(words: string, c: VoiceChoice): Promise<Buffer | null> {
+  try {
+    await ensureModel('voice');
+  } catch {
+    return null;
+  }
   const files = uuliVoiceFiles();
   if (!files) return null;
   const dir = mkdtempSync(join(tmpdir(), 'uuli-voice-'));

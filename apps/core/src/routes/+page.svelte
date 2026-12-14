@@ -244,6 +244,8 @@
     screen = 'run';
     let id: string;
     try {
+      if (!import.meta.env.DEV && !(await fetch('/api/models', { method: 'POST' })).ok)
+        throw Error('Local search needs a download. Check your connection and try again.');
       for (const line of await saveSwitches(guards, guardOn)) toast(line);
       if (names !== undefined) await api.setShareNames(names);
       if (sort !== null) await api.setWatch({ aiSort: sort });

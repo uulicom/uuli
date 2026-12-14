@@ -1,5 +1,5 @@
 import { error, json } from '@sveltejs/kit';
-import { modelsPresent } from '@uuli/models';
+import { modelsPresent, usesPacks } from '@uuli/models';
 import { reactionsOn, setReactions } from '#lib/server/reactions/index.ts';
 
 /**
@@ -7,7 +7,7 @@ import { reactionsOn, setReactions } from '#lib/server/reactions/index.ts';
  * turned off. `present` says whether the reaction model is on this computer.
  */
 export async function GET() {
-  return json({ on: await reactionsOn(), present: modelsPresent().reactions });
+  return json({ on: await reactionsOn(), present: usesPacks() || modelsPresent().reactions });
 }
 
 /** { on }: turn it on or off. */

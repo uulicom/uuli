@@ -10,6 +10,14 @@ import { LEAD_IN_MS } from './wav.ts';
 export async function greetingAudio(
   text: string
 ): Promise<{ audio: Buffer; type: string } | null | Unavailable> {
+  if (process.env.UULI_RESOURCES) {
+    const file = join(
+      process.env.UULI_RESOURCES,
+      'server/setup-clips',
+      createHash('sha256').update(text).digest('hex') + '.m4a'
+    );
+    if (existsSync(file)) return { audio: readFileSync(file), type: 'audio/mp4' };
+  }
   const saved = await (await memory()).getSetting<VoiceChoice>('voice');
   const choice: VoiceChoice = { provider: 'uuli', nameAs: saved?.nameAs };
   const dir = join(uuliHome(), 'voice');

@@ -15,6 +15,8 @@
 // - A release missing a piece it needs: the core, Postgres, each model, the helpers, the licences.
 // With --app: also Node and the shell, and the version in Info.plist.
 // Signatures are not checked here: scripts/sign.ts does that. Node built-ins only.
+import { createHash } from 'node:crypto';
+import { SETUP_SCRIPT } from '../../core/src/lib/flow/setup-script.ts';
 import { execFileSync } from 'node:child_process';
 import {
   closeSync,
@@ -55,20 +57,14 @@ const MODELS = 'packages/models/assets';
 /** The pieces a release cannot go without, as paths under the server folder. */
 export const NEEDED = [
   'apps/core/build/index.js',
+  'node_modules/@uuli/models/runtime.json',
+  `${MODELS}/runtime-packs`,
+  'setup-clips/clips.json',
   'apps/core/mcp-bridge.mjs',
   `packages/postgres/assets/${SHIP_TARGET}/bin/postgres`,
   `packages/postgres/assets/${SHIP_TARGET}/bin/initdb`,
-  `${MODELS}/Xenova/bge-small-en-v1.5`,
-  `${MODELS}/Xenova/multilingual-e5-small`,
-  `${MODELS}/onnx-community/whisper-base.en`,
-  `${MODELS}/uuli/reactions`,
-  `${MODELS}/uuli/moments`,
-  `${MODELS}/uuli/heads`,
   `${MODELS}/pocket-tts/${SHIP_TARGET}/pocket-tts`,
-  `${MODELS}/pocket-tts/model/model.safetensors`,
   `${MODELS}/pocket-tts/voices/uuli.safetensors`,
-  `${MODELS}/pocket-tts/model/english.yaml`,
-  `${MODELS}/pocket-tts/model/tokenizer.json`,
   'bin/uuli-calendar',
   'bin/uuli-read-scan',
   'licenses/LICENSE',
@@ -111,6 +107,31 @@ export async function checkServer(server: string, m: ShippingManifest): Promise<
   if (!existsSync(server)) return [`no server folder at ${server}`];
   const root = realpathSync(server);
   const { files, links } = walk(root);
+  const clips: Record<string, string> = JSON.parse(
+    readFileSync(join(root, 'setup-clips/clips.json'), 'utf8')
+  );
+  const allowed = new Set(
+    Object.values(SETUP_SCRIPT)
+      .flat()
+      .map((line) => createHash('sha256').update(line).digest('hex'))
+  );
+  for (const id of allowed) {
+    const file = join(root, 'setup-clips', id + '.m4a');
+    if (
+      !existsSync(file) ||
+      !/^[a-f0-9]{64}$/.test(clips[id] ?? '') ||
+      (await sha256(file)) !== clips[id]
+    )
+      problems.push('Missing or altered setup clip ' + id);
+  }
+  for (const dir of [
+    'Xenova/bge-small-en-v1.5',
+    'Xenova/multilingual-e5-small',
+    'onnx-community',
+    'uuli',
+    'pocket-tts/model'
+  ])
+    if (existsSync(join(root, MODELS, dir))) problems.push('Bundled runtime model: ' + dir);
 
   for (const link of links) {
     const rel = relative(root, link).split(sep).join('/');
@@ -136,7 +157,10 @@ export async function checkServer(server: string, m: ShippingManifest): Promise<
       ext === '.safetensors' ||
       parts.slice(0, -1).includes('voices') ||
       /voice-testing/i.test(rel);
-    if (speech) {
+    if (
+      speech &&
+      !(rel === 'setup-clips/' + name && ext === '.m4a' && allowed.has(name.slice(0, -4)))
+    ) {
       const want = rel.startsWith(MODELS + '/')
         ? m.speechFiles[rel.slice(MODELS.length + 1)]
         : undefined;

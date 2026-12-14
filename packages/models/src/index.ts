@@ -1,7 +1,4 @@
-// Uuli's local models: text embeddings for meaning search, Whisper for speech to text, and the
-// reaction, moment and question models. All run on this Mac from files bundled in the app
-// (packages/models/assets, fetched once by scripts/fetch-models.mjs). Nothing is downloaded at
-// run time and nothing leaves the Mac.
+// Models run on this Mac. Only the app's pinned data packs can be downloaded.
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,14 +35,8 @@ export const EMBEDDING_DIMS = 384;
 export const EMBED_CHARS = 1000;
 export const WHISPER_MODEL = 'onnx-community/whisper-base.en';
 
-/** Where the bundled weights live: beside this package, or under the app's resources. */
-export function assetsDir(): string {
-  const fromEnv = process.env.UULI_RESOURCES
-    ? join(process.env.UULI_RESOURCES, 'server', 'packages', 'models', 'assets')
-    : null;
-  if (fromEnv && existsSync(fromEnv)) return fromEnv;
-  return join(dirname(fileURLToPath(import.meta.url)), '..', 'assets');
-}
+import { assetsDir, prepareEmbedding } from './runtime.ts';
+export { assetsDir, activeStore, usesPacks, type ModelPack } from './runtime.ts';
 
 let configured = false;
 function configure(): void {
@@ -128,6 +119,7 @@ export async function embed(texts: string[], opts: { query?: boolean } = {}): Pr
     throw new Error('embed runs no model under a test: set a fake with useEmbedder first');
   }
   const spec = embedderSpec();
+  await prepareEmbedding(spec.name === 'bge-small-en');
   const inputs = texts.map((t) =>
     `${opts.query ? spec.query : spec.passage}${t}`.slice(0, EMBED_CHARS)
   );

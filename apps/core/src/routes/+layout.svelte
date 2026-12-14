@@ -1,6 +1,7 @@
 <script lang="ts">
   import '@fontsource-variable/plus-jakarta-sans';
   import '../app.css';
+  import ModelDownload from '#lib/flow/ModelDownload.svelte';
   import { onMount } from 'svelte';
   import { platform } from '#lib/platform.svelte.ts';
   import { installTitleBar } from '#lib/shell/title-bar.ts';
@@ -15,6 +16,9 @@
 
 <div class="relative h-full">
   {@render children()}
+  {#if !import.meta.env.DEV && typeof location !== 'undefined' && ['/', '/home'].includes(location.pathname)}
+    <ModelDownload />
+  {/if}
   {#if devProfile}
     <div class="dev-flag">Uuli Dev · {devProfile === 'fresh' ? 'Fresh start' : 'Local'}</div>
   {/if}

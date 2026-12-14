@@ -110,6 +110,7 @@ const viaValue =
       | 'elevenlabs'
       | 'messages'
       | 'npm'
+      | 'models.uuli.com'
       | 'homebrew'
       | 'pypi'
       | `web:${string}`
@@ -174,6 +175,7 @@ export const BUILDERS = {
   // A package's name to its registry (docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md).
   'provider-login': viaValue('provider-login', 'login:claude'),
   install: viaValue('install', 'homebrew'),
+  models: viaValue('models', 'models.uuli.com'),
   fetch: viaValue('fetch', 'npm'),
   page: viaValue('page', 'web:trains.example'),
   'mcp:who_am_i': viaMcp('mcp:who_am_i'),

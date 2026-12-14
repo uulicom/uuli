@@ -17,6 +17,7 @@ import { foreignHost } from '#lib/server/local-only.ts';
 import { lock, startSignIn } from '#lib/server/sign-in.ts';
 import { whileCommandsRun } from '#lib/server/live/guard.ts';
 import { prune } from '#lib/server/live/journal.ts';
+import { modelStore, searchPack } from '#lib/server/model-packs.ts';
 import { useSavedEmbedder } from '#lib/server/embedder.ts';
 import { forgetOneTimeCodes } from '#lib/server/codes.ts';
 import { releaseHeld } from '#lib/server/ready/index.ts';
@@ -51,7 +52,11 @@ try {
 
 // The model Uuli reads meaning with: the saved choice, before anything embeds.
 try {
-  await useSavedEmbedder();
+  const chosen = await useSavedEmbedder();
+  // An update can start on Home. Restore the chosen model before background work.
+  const store = modelStore();
+  if (store && (await (await memory()).getSetting('access')))
+    void store.ensure(searchPack(chosen)).catch(() => {});
 } catch (e) {
   console.error('uuli: startup failed');
 }

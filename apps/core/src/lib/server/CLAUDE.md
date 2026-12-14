@@ -77,7 +77,7 @@ Memory is one log through one door, derived memory built from it, and one recall
 
 Decision: `docs/decisions/2026-12-04_uuli-reads-every-language.md`.
 
-- Two embedding models are bundled: bge-small-en and multilingual-e5-small. The `embedder` setting picks one; `hooks.server.ts` applies it (`useSavedEmbedder`) before anything embeds.
+- `model-packs.ts` records each transfer before loading the signed app’s pinned model data. Two embedding models are available, bge-small-en and multilingual-e5-small. The `embedder` setting picks one; `hooks.server.ts` applies it (`useSavedEmbedder`) before anything embeds.
 - `POST /api/embedder` saves the choice, switches the model and reads every stored vector again in the background: claims and rules first (they guard what leaves), then nodes, writing and passages. GET gives its progress.
 - Thresholds keep their bge meaning through `@uuli/models` `onScale` and `offScale` (`packages/models/CLAUDE.md`).
 

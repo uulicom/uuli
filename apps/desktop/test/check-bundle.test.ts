@@ -6,7 +6,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { stagesModelFile } from '../scripts/stage.ts';
+import { SETUP_SCRIPT } from '../../core/src/lib/flow/setup-script.ts';
+import { shipsWithPacks, stagesModelFile } from '../scripts/stage.ts';
 import { NEEDED, checkApp, checkServer } from '../scripts/check-bundle.ts';
 import { type ShippingManifest } from '../../../packages/models/scripts/shipping.ts';
 
@@ -46,6 +47,13 @@ beforeEach(() => {
     else if (/\/(Xenova|onnx-community|uuli)\//.test(piece)) put(`${piece}/onnx/model.onnx`);
     else put(piece);
   }
+  const clips: Record<string, string> = {};
+  for (const line of Object.values(SETUP_SCRIPT).flat()) {
+    const id = createHash('sha256').update(line).digest('hex');
+    put('setup-clips/' + id + '.m4a');
+    clips[id] = createHash('sha256').update('x').digest('hex');
+  }
+  put('setup-clips/clips.json', JSON.stringify(clips));
   put('node_modules/left-pad/index.js');
   put('node_modules/dotenv/.env.example');
   stamp('models-test', ['models.tar', 'pocket-tts.tar']);
@@ -58,7 +66,21 @@ test('a clean bundle passes', async () => {
   assert.deepEqual(await check(), []);
 });
 
-test('the app keeps both supported embedders and leaves out the evaluation model', async () => {
+test('a pack-based release keeps only the signed engine and approved voice', async () => {
+  for (const path of [
+    'Xenova/multilingual-e5-small',
+    'uuli/heads',
+    'pocket-tts/model',
+    'onnx-community'
+  ])
+    assert.equal(shipsWithPacks(path), false);
+  assert.ok(shipsWithPacks('pocket-tts/voices/uuli.safetensors'));
+  assert.ok(shipsWithPacks('pocket-tts/darwin-arm64/pocket-tts'));
+  put('setup-clips/extra.m4a');
+  assert.equal((await check()).length, 1);
+});
+
+test('a full development bundle keeps both supported embedders and leaves out the evaluation model', async () => {
   const base = 'Xenova/multilingual-e5-base';
   for (const model of ['Xenova/bge-small-en-v1.5', 'Xenova/multilingual-e5-small', base]) {
     assert.equal(stagesModelFile(join(model)), model !== base);
@@ -85,6 +107,7 @@ test('an unapproved voice fails at the approved path and under any other name', 
 test('a voice put in place of the listed speech model fails it', async () => {
   put(`${MODELS}/pocket-tts/model/model.safetensors`, 'a voice');
   assert.deepEqual(await check(), [
+    'Bundled runtime model: pocket-tts/model',
     `not the file shipping.json lists: ${MODELS}/pocket-tts/model/model.safetensors`
   ]);
 });

@@ -78,6 +78,7 @@ export function assetsFor(files, version) {
 
 // GitHub can replace a draft tag with untagged-* if a PATCH omits tag_name.
 export function patchDraft(draft, tag, sha, body, request = api) {
+  if (!draft.draft) throw Error('Only drafts may be edited');
   const updated = request(
     '-X',
     'PATCH',
@@ -96,6 +97,22 @@ export function patchDraft(draft, tag, sha, body, request = api) {
     updated.target_commitish !== sha
   )
     throw new Error('GitHub did not keep the expected installer draft for ' + tag);
+}
+
+export function createDraft(tag, assets, sha, version, notes, run = gh) {
+  run([
+    'release',
+    'create',
+    tag,
+    ...assets.map((name) => 'dist/' + name),
+    '--draft',
+    '--target',
+    sha,
+    '--title',
+    'Uuli ' + version,
+    '--notes',
+    buildNotes('', notes)
+  ]);
 }
 
 function attach() {
@@ -131,19 +148,7 @@ function attach() {
     if (refs.some((r) => r.ref === 'refs/tags/' + tag)) throw new Error(tag + ' already exists.');
   }
   if (!draft) {
-    gh([
-      'release',
-      'create',
-      tag,
-      ...assets.map((name) => 'dist/' + name),
-      '--draft',
-      '--target',
-      sha,
-      '--title',
-      'Uuli ' + version,
-      '--notes',
-      buildNotes('', notes)
-    ]);
+    createDraft(tag, assets, sha, version, notes);
     return;
   }
 

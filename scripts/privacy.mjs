@@ -8,6 +8,7 @@ const destinations = {
   roast: 'X composer',
   'provider-login': 'AI sign-in provider',
   install: 'Package registry or AI provider',
+  models: 'models.uuli.com',
   fetch: 'Registry or git host',
   page: 'Page host'
 };

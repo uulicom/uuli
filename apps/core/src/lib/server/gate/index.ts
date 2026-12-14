@@ -85,6 +85,7 @@ export const EXITS = {
   // A package's name to its registry, nothing else (docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md).
   install: OWN_WORDS,
   'provider-login': OWN_WORDS,
+  models: OWN_WORDS,
   fetch: OWN_WORDS,
   // A page's address to its own site, nothing else.
   page: OWN_WORDS,

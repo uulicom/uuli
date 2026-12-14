@@ -32,6 +32,7 @@ export const AI_PURPOSES = {
   // (docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md).
   'provider-login': { label: 'Signing in to your AI', tools: false },
   install: { label: 'A tool you approved, installed', tools: false },
+  models: { label: 'Downloading a model to run on this Mac', tools: false },
   fetch: { label: 'Packages a work session downloaded, with your yes', tools: false },
   // A page's address to its own site, when a chat asked to read it
   // (docs/decisions/2026-12-07_uuli-keeps-page-addresses-and-reads-pages-on-ask.md).
@@ -52,7 +53,15 @@ export type LedgerPurpose = Exit;
 /** What a call to the user's AI may be for. ElevenLabs' purposes are not calls to an AI app. */
 export type AiPurpose = Exclude<
   keyof typeof AI_PURPOSES,
-  'speech' | 'voice-list' | 'send' | 'provider-login' | 'install' | 'fetch' | 'page' | 'roast'
+  | 'speech'
+  | 'voice-list'
+  | 'send'
+  | 'provider-login'
+  | 'install'
+  | 'models'
+  | 'fetch'
+  | 'page'
+  | 'roast'
 >;
 
 /**

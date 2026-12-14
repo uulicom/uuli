@@ -7,7 +7,7 @@ Every push to `main` starts **Mac installer draft**. It runs in four steps, each
 3. **verify** opens the finished disk image and runs the checks that run the app’s own code. It holds no secret.
 4. **draft** attaches the DMG and its SHA-256 checksum to a GitHub draft.
 
-A maintainer publishes the draft from Releases when ready.
+Only a human maintainer may publish a release. Agents and workflows may prepare and verify drafts only. Never publish, mark a release latest, or create a release tag, even when asked to merge or ship. A maintainer must open the verified draft in GitHub Releases and personally select **Publish release**.
 
 The first draft is `v0.0.1`. Every merge refreshes that draft with the latest main commit, installer, checksum and cumulative GitHub release notes. Add your own notes outside the generated section to keep them on later builds. The upload job includes the proposed tag on every edit and verifies the release ID and tag before removing older assets. If GitHub replaces the tag with an `untagged-*` name, the job can restore a single matching installer draft using its title and generated notes. If several match and none has the intended tag, it stops for review.
 
@@ -25,6 +25,14 @@ The build job runs in `models`, so the signing secrets in `release` are out of i
 The build downloads only the files `packages/models/shipping.json` names and checks each against the size and SHA-256 pinned there. It checks the approved Pocket TTS voice separately (`docs/decisions/2026-12-12_a-release-fetches-only-the-models-it-names.md`). For a new models release, change the tag, sizes and hashes in that file in a pull request.
 
 Both environments are limited to main. The build and signing jobs run automatically. Publication remains manual.
+
+## Model downloads
+
+The release build uses FFmpeg to encode the fixed setup lines with the approved voice. It keeps all executable code in the app. The app uses the reviewed `packages/models/runtime.json` in both the DMG and updater. There is no live model selection feed.
+
+For an app-only change, keep the same pins. For a model change, prepare only the changed data archives from the approved inputs, include the notices and licences, and exclude programs and voice identities. Use a new versioned path such as `search/v2.tar.gz`. Never overwrite an existing version. Set `Cache-Control: public, max-age=31536000, immutable`. Upload changed archives first, then the new versioned manifest to `models.uuli.com`. Keep previous files available. Change the manifest name in `packages/models/scripts/check-runtime.ts`, its test and the reviewed `runtime.json` together.
+
+Run `node packages/models/scripts/check-runtime.ts sources packages/models/assets` after fetching the shipping inputs. Run `node packages/models/scripts/check-runtime.ts public` to check the public manifest, sizes and SHA-256 digests. Both checks must pass before a draft can be prepared. GitHub needs no R2 write credentials.
 
 ## Sign as New Altitude
 
@@ -63,6 +71,6 @@ With only the model token set, the workflow produces an ad-hoc test build and la
   - [Terms of Service](https://uuli.com/terms-of-service)
   - [Zero data retention for AI](https://uuli.com/zero-data-retention-for-ai). For each supported provider, explain which accounts and features qualify, how to enable and verify the setting, what exceptions apply and when it is unavailable. Check the guide link in all three info popups.
 
-## Publish
+## Human publication checklist
 
-Open the draft in **Releases**. Check the commit, the signing status in the notes, and the version. Download both assets and run `shasum -a 256 -c SHA256SUMS-*.txt` beside them. Open the DMG on a clean Apple silicon Mac, drag Uuli into Applications and launch it there. Add the release notes and click **Publish release** when the team is ready.
+Open the draft in **Releases**. Check the commit, the signing status in the notes, and the version. Download all assets and run `shasum -a 256 -c SHA256SUMS-*.txt` beside them. Open the DMG on a clean Apple silicon Mac, drag Uuli into Applications and launch it there. Check that setup speaks immediately, a search download can resume after interruption, optional packs load on demand, and search works offline after restart. Check an upgrade with the same model pins reuses the cache. Add the release notes and click **Publish release** when the team is ready.

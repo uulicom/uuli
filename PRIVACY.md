@@ -197,7 +197,7 @@ The list shows counts, not words. Keeping a copy of every word sent would make a
 You do not have to take this page's word for it.
 
 - **One way out.** Every request to an AI or ElevenLabs goes through `apps/core/src/lib/server/ai/`, which writes the ledger row first. `apps/core/test/egress-exits.test.ts` fails if server code starts a program outside a fixed list, or fetches an outside address outside that folder. It reads the code; it cannot see a raw socket, so the one place that opens one, the download proxy in `apps/core/src/lib/server/live/proxy.ts`, is named here and records its row through `live/fetches.ts`.
-- **No telemetry.** Uuli sends no analytics or crash reports. The Mac updater requests release files from GitHub. Fonts and models ship inside the app, and models never download at run time.
+- **No telemetry.** Uuli sends no analytics or crash reports. The Mac updater requests release files from GitHub. Fonts and fixed setup narration ship inside the app. Uuli downloads local search data during setup and other model data when needed, including in Private mode. Cloudflare serves models.uuli.com and sees your IP address, requested model path and ordinary connection details. These downloads never include your files, messages or audio. Uuli records the request in What left this Mac, verifies the data and reuses it after updates.
 - **Watch the network.** Run a firewall such as Little Snitch or LuLu while you use Uuli. You should see local traffic on `127.0.0.1`, your AI app reaching its vendor and, during update checks or downloads, GitHub. With the matching switch on, you may also see ElevenLabs, a page you asked about, or a package registry.
 - **Read the rules.** Every rule on this page has a decision file in `docs/decisions/`, and hard rules 1 to 6 in [`CLAUDE.md`](CLAUDE.md) bind every change to the code.
 
@@ -214,7 +214,7 @@ We list these so you can weigh them:
 - **On Windows**, Connect writes the MCP token into Claude's settings file, not the Credential Manager.
 - **A program running as you can read Uuli's open memory.** Your login guards the mounted folder. Other programs you run may also be able to read Keychain items. Run only software you trust, and keep FileVault on.
 - **Codex keeps its shell.** Claude runs with no built-in tools on Uuli's calls. Codex has no switch to turn off its command tool, so Uuli runs it read-only; on Mac a second sandbox restricts access to home files. It can still use login files, software folders and the temporary working folder. Mac prompts use temporary working files. The sandbox restricts home files and other sessions, including for approved tools. A login tied to its profile path keeps that path. Enabling your provider’s own setup allows its settings and plugins. If that matters to you, pick Claude Code, or None.
-- **Uuli's own small models come from a private release for now.** The code and invented examples that make them are in `tools/`, and the release inventory lists hashes for the bundled files. The original archives remain private.
+- **Uuli's own small models come from a private release for now.** The code and invented examples that make them are in `tools/`, and the release inventory lists hashes for the bundled files and public model packs. The original archives remain private.
 - **Fencing reduces prompt injection; it does not remove it.** The cards above keep you in control of every action.
 
 ## Changes to this page

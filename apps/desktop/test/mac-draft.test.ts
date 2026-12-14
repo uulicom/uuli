@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { assetsFor, buildNotes, patchDraft, releasePlan } from '../scripts/mac-draft.mjs';
+import {
+  createDraft,
+  assetsFor,
+  buildNotes,
+  patchDraft,
+  releasePlan
+} from '../scripts/mac-draft.mjs';
 
 test('merges reuse one patch draft until its tag is published', () => {
   const releases = [{ tag_name: 'model-weights', draft: false }];
@@ -104,4 +110,17 @@ test('every refresh keeps the proposed tag and verifies the same draft before cl
       /expected installer draft/
     );
   }
+});
+
+test('automation creates drafts only and refuses to edit published releases', () => {
+  createDraft('v0.0.3', ['installer.dmg'], 'sha', '0.0.3', 'notes', (args: string[]) => {
+    assert.deepEqual(args.slice(0, 3), ['release', 'create', 'v0.0.3']);
+    assert.ok(args.includes('--draft'));
+    assert.ok(!args.includes('--latest'));
+    return '';
+  });
+  assert.throws(
+    () => patchDraft({ draft: false }, 'v0.0.2', 'sha', 'notes', () => assert.fail()),
+    /Only drafts/
+  );
 });

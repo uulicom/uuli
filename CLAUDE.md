@@ -7,6 +7,7 @@ This file carries the hard rules, the layout, the commands and the context files
 ## Hard rules
 
 1. **Everything stays on the Mac.** Memory, moments, raw items, passages and the writing corpus never leave as a whole. Only these exits send anything, each for that one call, through its gate (rule 3), recorded first in Settings, "What left this Mac" (counts, never words). No rule keeps anything from the user's own AI: their rules are topics it leaves out of what it writes for the people each rule names (rule 3). Each named file in `docs/decisions/` holds that exit's full terms. Everything found in what Uuli keeps (passages, messages, mail, files, memory lines) goes only fenced and labelled with who wrote it, the user's own words included; only the user's live question goes unfenced. Names inside stay as written (`2026-12-05_names-stay-in-their-words.md`), and where an exit names people by role, a name is swapped only where it is written exactly as stored (`2026-12-09_everything-found-is-fenced-and-names-match-as-written.md`).
+   - For local models, only a versioned file request to models.uuli.com, recorded first (`docs/decisions/2026-12-13_the-app-pins-local-model-downloads.md`).
    - With full text off, the narrower limits in `2026-12-12_full-text-off.md` apply to every AI request and connected tool.
    - On Share on X, the reviewed roast from Uuli's fixed lines and its caption, to the X composer through the browser (`2026-12-10_share-a-roast-after-the-reveal.md`).
    - On approving an AI install in Connect, a request for that provider’s Mac installer and its software, without Uuli memory (`2026-12-12_install-an-ai-from-connect.md`).
@@ -49,6 +50,8 @@ This file carries the hard rules, the layout, the commands and the context files
 11. **No commits or pushes without the owner saying so.**
 12. **Every folder an agent works in has a CLAUDE.md, and each CLAUDE.md names the ones directly below it**, one line each: the path and what lives there. A pass-through folder needs none; its parent points past it. `AGENTS.md` points here.
 13. **Decisions live only in `docs/decisions/`, one ruling per file** (`docs/decisions/CLAUDE.md`). A CLAUDE.md, a comment or a plan may point to a decision file; it never holds the ruling or its why. No file lists the decisions.
+
+14. **Human publication only.** Only a human maintainer may publish a release. Agents and workflows may prepare and verify drafts only. Never publish, mark a release latest, or create a release tag, even when asked to merge or ship.
 
 ## Layout
 
