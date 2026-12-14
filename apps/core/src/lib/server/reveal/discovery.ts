@@ -28,33 +28,6 @@ export interface Scene {
   who: null;
 }
 
-export interface Coverage {
-  source: SourceKind;
-  available: number;
-  sampled: number;
-  weeks: number;
-  topics: number;
-  selected: number;
-}
-
-export interface Trail {
-  words: string[];
-  origin: SourceKind;
-  project?: boolean;
-  matches: number;
-  extra: number;
-  weeks: number;
-  result: string;
-  examples: { source: SourceKind; day: string; title: string; text: string; extra: boolean }[];
-  used: string[];
-}
-
-export interface Discovery {
-  stage: string;
-  coverage: Coverage[];
-  trails: Trail[];
-}
-
 const limits = {
   git: 800,
   messages: 3000,
@@ -104,11 +77,10 @@ function excerpt(r: Scene, word: string): Scene {
 }
 
 type Lead = { origin: SourceKind; words: string[]; seeds: Set<string>; project?: string };
-export type Thread = { rows: Scene[]; trail: Trail };
+export type Thread = { rows: Scene[]; origin: SourceKind; project: boolean };
 
 export async function discover(
   pool: Scene[],
-  report: Discovery,
   cluster = findTopics,
   vectors: (texts: string[]) => Promise<number[][]> = embed
 ): Promise<Thread[]> {
@@ -129,16 +101,6 @@ export async function discover(
     const origin = rows[0].source;
     const sample = sampleScenes(rows, limit);
     for (const r of sample) sampled.add(r.id);
-    report.stage = 'Finding topics locally in ' + source;
-    const coverage = {
-      source: origin,
-      available: rows.length,
-      sampled: sample.length,
-      weeks: new Set(sample.map((r) => monday(r.at))).size,
-      topics: 0,
-      selected: 0
-    };
-    report.coverage.push(coverage);
     const topics =
       sample.length < 2
         ? []
@@ -153,7 +115,6 @@ export async function discover(
             })),
             { minSize: 2, maxTopics: 36 }
           );
-    coverage.topics = topics.length;
     const byId = new Map(sample.map((r) => [r.id, r]));
     const ranked = topics
       .filter((t) => t.keywords.length)
@@ -204,7 +165,6 @@ export async function discover(
     }
     leads.push(shortlist);
   }
-  report.stage = 'Checking topics against the full local pool';
   const candidates = roundRobin(leads, 4 * REVEAL_TOPICS);
   const investigated = [];
   for (const c of candidates) {
@@ -256,18 +216,6 @@ export async function discover(
           )
         ];
     const weeks = new Set(rows.map((r) => monday(r.at))).size;
-    const trail: Trail = {
-      words: c.words.slice(0, 4),
-      origin: c.origin,
-      project: !!c.project,
-      matches: rows.length,
-      extra: rows.filter((r) => !sampled.has(r.id)).length,
-      weeks,
-      result: 'Below the repeat threshold',
-      examples: [],
-      used: []
-    };
-    report.trails.push(trail);
     const active = rows.filter((r) => r.from_me || r.kind === 'commit');
     const mixed = new Set(rows.map((r) => r.source)).size > 1;
     const detail = Math.min(
@@ -281,7 +229,15 @@ export async function discover(
       detail +
       (c.project ? 3 : 0) +
       Math.min(1, seeds.length / anchored.length);
-    investigated.push({ rows, matches, trail, seeds: c.seeds, score });
+    investigated.push({
+      rows,
+      matches,
+      anchor,
+      origin: c.origin,
+      project: !!c.project,
+      seeds: c.seeds,
+      score
+    });
   }
 
   const used = new Set<string>();
@@ -292,15 +248,15 @@ export async function discover(
   const ranked = [
     ...Map.groupBy(
       investigated.sort((a, b) => b.score - a.score),
-      (t) => t.trail.origin
+      (t) => t.origin
     ).values()
   ];
   let background = 0;
-  for (const { rows, matches, trail, seeds } of roundRobin(ranked, investigated.length)) {
-    if (anchors.has(trail.words[0])) {
-      trail.result = 'Same lead';
-      continue;
-    }
+  for (const { rows, matches, anchor, origin, project, seeds } of roundRobin(
+    ranked,
+    investigated.length
+  )) {
+    if (anchors.has(anchor)) continue;
     const picked: Scene[] = [];
     const weeks = new Set<string>();
     const sources = new Set<SourceKind>();
@@ -337,37 +293,18 @@ export async function discover(
       weeks.add(monday(best.at));
       sources.add(best.source);
       items.add(best.item);
-      picked.push(excerpt(best, trail.words[0]));
+      picked.push(excerpt(best, anchor));
     }
-    if (!isPattern({ weeks: weeks.size, sources: sources.size })) {
-      if (rows.some((r) => used.has(r.item))) trail.result = 'Evidence already used';
-      else if (weeks.size !== trail.weeks) trail.result = 'Too few independent items';
-      continue;
-    }
-    if (threads.length >= REVEAL_TOPICS) {
-      trail.result = 'Writer limit';
-      continue;
-    }
-    if (!picked.some((r) => r.from_me || r.kind === 'commit') && ++background > 6) {
-      trail.result = 'Background only';
-      continue;
-    }
+    if (!isPattern({ weeks: weeks.size, sources: sources.size })) continue;
+    if (threads.length >= REVEAL_TOPICS) break;
+    if (!picked.some((r) => r.from_me || r.kind === 'commit') && ++background > 6) continue;
     for (const r of picked) {
       used.add(r.item);
       if (r.kind === 'message' || r.kind === 'prompt') sent++;
       if (r.kind === 'prompt') prompts++;
-      report.coverage.find((c) => c.source === r.source)!.selected++;
-      trail.examples.push({
-        source: r.source,
-        day: dayOf(r.at),
-        title: r.title,
-        text: r.text,
-        extra: !sampled.has(r.id)
-      });
     }
-    anchors.add(trail.words[0]);
-    threads.push({ rows: picked, trail });
-    trail.result = 'Selected';
+    anchors.add(anchor);
+    threads.push({ rows: picked, origin, project });
   }
   return threads;
 }

@@ -277,10 +277,6 @@ export function bookends(o: Opening | null, leads: ReadonlySet<number>) {
   return { opener, focus, close: firstPersonClose(o?.close) };
 }
 
-/** Words that narrate the data rather than say what Uuli understands. */
-export const NARRATES =
-  /\b(search(ed|es|ing)?|visit(ed|s)?|looked up|wrote|opened|messages?|texts?|commits?|history|files?|tabs?|sessions?|data|I saw|I noticed|I found|based on)\b|\b\d[\d,.]*\b/i;
-
 export type WriterFailure =
   'sign-in' | 'limit' | 'failed' | 'timeout' | 'no-ledger' | 'unreadable' | 'empty' | 'rejected';
 
@@ -294,7 +290,6 @@ export interface WriteCall {
   doneAt: number | null;
   tokens: number | null;
   ok: boolean | null;
-  failure?: WriterFailure;
 }
 
 export interface Written {
@@ -311,7 +306,7 @@ export interface Written {
 
 /**
  * Writes the story and checks the relationships in parallel. Null when the chapters
- * could not be written (the caller falls back). `onCall` sees each call as it changes.
+ * could not be written (the caller falls back).
  */
 export async function writeReveal(
   agent: AgentChoice,
@@ -331,11 +326,9 @@ export async function writeReveal(
       };
       system: string;
       verify(pr: Pick<PortraitOut, 'chapters'>): ReadonlySet<Truth>;
-      record(pr: PortraitOut): void;
+      removeHeadings(pr: PortraitOut): void;
     };
-    onCall?: (c: WriteCall) => void;
     onFailure?: (reason: WriterFailure) => void;
-    onDraft?: (observations: number) => void;
     onOpener?: () => void;
     onChapter?: (n: number) => void;
   } = {}
@@ -373,7 +366,6 @@ export async function writeReveal(
       ok: null
     };
     calls.push(call);
-    hooks.onCall?.(call);
     // Each call seals the packs on its own gate; what building them held counts on the first.
     const gate = await openGate('reveal', { heldBefore: calls.length === 1 ? p.withheld : [] });
     const request = await gate.seal({
@@ -399,12 +391,8 @@ export async function writeReveal(
     });
     call.doneAt = since();
     call.ok = r.ok;
-    if (!r.ok) {
-      call.failure = r.why;
-      if (id === 'portrait') hooks.onFailure?.(call.failure);
-    }
+    if (!r.ok && id === 'portrait') hooks.onFailure?.(r.why);
     call.tokens = r.ok ? (r.tokens ?? null) : null;
-    hooks.onCall?.(call);
     return r.ok ? r.value : null;
   };
 
@@ -430,7 +418,6 @@ export async function writeReveal(
     : null;
   const [written, rolesRead] = await Promise.all([portrait, readings]);
   const proposed = written?.chapters?.reduce((n, c) => n + c.truths.length, 0) ?? 0;
-  if (written) hooks.onDraft?.(proposed);
   if (!written?.chapters?.length) {
     if (calls.find((c) => c.id === 'portrait')?.ok) hooks.onFailure?.('empty');
     return null;
@@ -454,7 +441,7 @@ export async function writeReveal(
     corroborated,
     persons
   );
-  hooks.study?.record(pr);
+  hooks.study?.removeHeadings(pr);
   const relations = checkRelations(rolesRead?.people, p.cites, p.heard ?? {}, hooks.diagnostics);
   hooks.diagnostics?.record({
     step: 'writer',
@@ -711,7 +698,7 @@ function closedChapters(partial: string): number {
 }
 
 /**
- * The lab's answers as a reveal the player can play: opener, each theme, the last chapter. Each
+ * Build the script from the opening, chapters and close. Each
  * truth's tags are read against `cites` (`Packs.cites`) into what its observation is about.
  */
 export function assemble(

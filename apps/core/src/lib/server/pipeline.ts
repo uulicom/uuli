@@ -330,7 +330,7 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
             'reveal.investigate',
             async () => {
               const { investigate } = await import('./reveal/study.ts');
-              return investigate(access, { stage: '', coverage: [], trails: [] }, now, items);
+              return investigate(access, now, items);
             },
             (s) => ({
               scanned: s.evidence.portrait.scanned,

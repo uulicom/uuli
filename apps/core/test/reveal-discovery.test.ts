@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { AccessChoice, SourceKind, Topic } from '@uuli/contract';
-import type { Discovery, Scene } from '#lib/server/reveal/discovery.ts';
+import type { Scene } from '#lib/server/reveal/discovery.ts';
 import { useThrowawayHome } from './home.ts';
 
 useThrowawayHome('reveal-discovery', { closeMemory: true, scan: true });
 const { discover, sampleScenes } = await import('#lib/server/reveal/discovery.ts');
 const { scanSources, sentScenes, studyEvidence, scanScenes, recipientsOf } =
   await import('#lib/server/reveal/study.ts');
-const { runRevealLab, labAccess, writerError } = await import('#lib/server/lab/reveal-lab.ts');
 const { memory } = await import('@uuli/memory');
 const { splitWords } = await import('#lib/reveal/voice.ts');
 const { writeReveal, PORTRAIT_SYSTEM } = await import('#lib/server/reveal/write.ts');
@@ -35,9 +34,8 @@ function scene(
     who: null
   };
 }
-const report = (): Discovery => ({ stage: '', coverage: [], trails: [] });
 const vectors = async (texts: string[]) => texts.map(() => [1, 0]);
-const cluster: Parameters<typeof discover>[2] = async (rows) => {
+const cluster: Parameters<typeof discover>[1] = async (rows) => {
   const work = rows[0].source === 'git';
   return [
     {
@@ -77,18 +75,21 @@ test('an older passage outside the first sample can complete the pattern, once',
     scene('c', 2, 'files', 'amber kiln glaze notes'),
     { ...scene('d', 2, 'files', 'floor plan'), item: 'c', id: 'aaa' }
   ];
-  const d = report();
-  const out = await discover(rows, d, cluster, vectors);
+  assert.deepEqual(
+    sampleScenes(
+      rows.filter((r) => r.source === 'files'),
+      800
+    ).map((r) => r.id),
+    ['aaa']
+  );
+  const out = await discover(rows, cluster, vectors);
   assert.equal(out.length, 1);
-  assert.equal(out[0].trail.extra, 1);
-  assert.ok(out[0].trail.examples.some((e) => e.extra && e.source === 'files'));
-  assert.equal(d.coverage.find((c) => c.source === 'files')?.sampled, 1);
+  assert.equal(out[0].rows.filter((r) => r.id === 'c').length, 1);
   assert.equal(
-    (await discover([scene('a', 0), scene('b', 0), scene('c', 0)], report(), cluster, vectors))
-      .length,
+    (await discover([scene('a', 0), scene('b', 0), scene('c', 0)], cluster, vectors)).length,
     0
   );
-  assert.equal((await discover([], report(), cluster, vectors)).length, 0);
+  assert.equal((await discover([], cluster, vectors)).length, 0);
 });
 
 const access: AccessChoice = {
@@ -134,10 +135,6 @@ test('the sample respects switches and only reads dated sent messages within the
   assert.equal(sent.title, '');
   assert.deepEqual(await sentScenes(mem.db, { ...access, sources: {} }, now), []);
   assert.deepEqual(await sentScenes(mem.db, { ...access, deep: undefined }, now), []);
-  await mem.setSetting('access', access);
-  const denied = await runRevealLab('study');
-  assert.equal(denied.status, 'failed');
-  assert.equal(denied.calls.length, 0);
 });
 
 test('a project keeps its name and agent credit, and a change has no assumed writer', async () => {
@@ -167,12 +164,12 @@ test('the writer sees separate work and personal examples fenced, with verified 
   const work = [0, 1, 2].map((i) => scene('w' + i, i, 'git', 'exporter captions change ' + i));
   const threads = await discover(
     [...work, scene('p', 0), scene('q', 2), scene('r', 4)],
-    report(),
+
     cluster,
     vectors
   );
   assert.deepEqual(
-    threads.map((t) => t.trail.origin),
+    threads.map((t) => t.origin),
     ['git', 'messages']
   );
   const direct = threads[1].rows;
@@ -260,7 +257,6 @@ test('the writer sees separate work and personal examples fenced, with verified 
     );
     assert.equal(written?.reveal.headline, 'You tune the captions.');
     assert.equal(written?.reveal.observations[0].evidence.length, 3);
-    assert.ok(threads[1].trail.used.includes('love-1'));
   } finally {
     useCliRunner(null);
   }
@@ -283,7 +279,7 @@ test('a broad study can keep a full story with three supported Mirror insights',
   }).flat();
   const threads = await discover(
     rows,
-    report(),
+
     async (sample) =>
       [...Map.groupBy(sample, (r) => r.id.split('-')[0])].map(
         ([word, group]) => ({ members: group.map((r) => r.id), keywords: [word] }) as Topic
@@ -291,7 +287,7 @@ test('a broad study can keep a full story with three supported Mirror insights',
     vectors
   );
   assert.equal(threads.length, 20);
-  assert.equal(threads.filter((t) => t.trail.origin === 'files').length, 6);
+  assert.equal(threads.filter((t) => t.origin === 'files').length, 6);
   for (const t of threads) {
     assert.equal(t.rows.length, 3);
     for (const r of t.rows) r.title = 'studio '.repeat(14);
@@ -313,7 +309,7 @@ test('a broad study can keep a full story with three supported Mirror insights',
   const passages = study.evidence.portrait.packs.flatMap((p) => p.lines.filter((l) => l.passage));
   assert.equal(passages.length, 60);
   assert.ok(passages.reduce((n, l) => n + l.text.length, 0) <= 30_000);
-  assert.ok(passages[0].text.endsWith(threads[0].trail.examples[0].text));
+  assert.match(passages[0].text, /studio notes/);
   const truth = (subject: string, refs: number[], rests_on: string[] = []) => ({
     subject,
     spoken:
@@ -364,16 +360,8 @@ test('a broad study can keep a full story with three supported Mirror insights',
   }));
   useCliRunner(fake.runner);
   try {
-    let proposed = 0;
-    const written = await writeReveal(agent, study.evidence.portrait, {
-      study,
-      now,
-      onDraft: (n) => {
-        proposed = n;
-      }
-    });
+    const written = await writeReveal(agent, study.evidence.portrait, { study, now });
     assert.ok(written);
-    assert.equal(proposed, 23);
     assert.equal(written.reveal.generatedBy, 'codex');
     assert.equal(written.reveal.chapters?.length, 5);
     assert.equal(written.reveal.observations.length, 18);
@@ -392,7 +380,6 @@ test('a broad study can keep a full story with three supported Mirror insights',
       written.reveal.observations.slice(-3).map((o) => o.claim.split(',')[0]),
       ['In one', 'In two', 'In three']
     );
-    assert.ok(threads[1].trail.used.includes('people-2'));
   } finally {
     useCliRunner(null);
   }
@@ -408,9 +395,9 @@ test('a sustained project can surface even when each feature happened only once'
     title: 'Waveglass',
     group: 'Waveglass'
   }));
-  const out = await discover(rows, report(), async () => [], vectors);
+  const out = await discover(rows, async () => [], vectors);
   assert.equal(out.length, 1);
-  assert.equal(out[0].trail.project, true);
+  assert.equal(out[0].project, true);
   assert.equal(out[0].rows.length, 3);
 });
 
@@ -420,7 +407,7 @@ test('matching words without matching meaning do not complete a topic', async ()
     scene('b', 1),
     scene('c', 2, 'files', 'kiln glaze as names on a map')
   ];
-  const out = await discover(rows, report(), cluster, async (texts) =>
+  const out = await discover(rows, cluster, async (texts) =>
     texts.map((text) => (text.includes('map') ? [0, 1] : [1, 0]))
   );
   assert.equal(out.length, 0);
@@ -431,27 +418,10 @@ test('an excerpt follows a match deep in a file and stays within the passage bud
     scene('b', 1),
     scene('c', 2, 'files', 'notes '.repeat(130) + 'the kiln glaze cracked')
   ];
-  const [thread] = await discover(rows, report(), cluster, vectors);
+  const [thread] = await discover(rows, cluster, vectors);
   const file = thread.rows.find((r) => r.source === 'files')!;
   assert.ok(file.text.length <= 400);
   assert.match(file.text, /kiln glaze/);
-});
-
-test('a private preview reaches no AI and stores no raw preview', async () => {
-  const mem = await memory();
-  await mem.setSetting('access', { sources: {}, folders: [], privateMode: true });
-  const fake = fakeCli(() => ({ code: 1 }));
-  useCliRunner(fake.runner);
-  try {
-    const state = await runRevealLab('preview');
-    for (let i = 0; i < 100 && state.status === 'running'; i++)
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.match(state.error ?? '', /No independent examples/);
-    assert.equal(fake.all.length, 0);
-    assert.equal(await mem.getSetting('reveal-lab'), null);
-  } finally {
-    useCliRunner(null);
-  }
 });
 
 test('only selected, allowed direct contacts are labeled through the name gate', async () => {
@@ -476,37 +446,6 @@ test('only selected, allowed direct contacts are labeled through the name gate',
     }
   );
   assert.deepEqual([...selected], [['Chat:one', { label: 'contact 31', persons: ['e:rio'] }]]);
-});
-
-test('the lab distinguishes missing consent from a profile limit and never starts a blocked write', async () => {
-  const mem = await memory();
-  await mem.setSetting('access', { ...access, privateMode: true });
-  assert.deepEqual(await labAccess(), { state: 'private' });
-  await mem.setSetting('access', { sources: {}, folders: [] });
-  assert.deepEqual(await labAccess(), { state: 'disconnected' });
-  await mem.setSetting('access', access);
-  const before = await labAccess();
-  assert.equal(before.state, 'connected');
-  assert.equal(before.fullText, false);
-  assert.equal(before.profile.fullText, true);
-  const denied = await runRevealLab('study');
-  assert.match(denied.error ?? '', /Let my AI read the full text/);
-  assert.equal(denied.calls.length, 0);
-  await mem.setSetting('profile-text:' + before.profile.id, false);
-  await mem.setSetting('access', { ...access, aiReadsText: true });
-  assert.deepEqual(await labAccess(), {
-    ...before,
-    fullText: true,
-    profile: { ...before.profile, fullText: false }
-  });
-  for (const mode of ['classic', 'study'] as const) {
-    const blocked = await runRevealLab(mode);
-    assert.equal(blocked.status, 'failed');
-    assert.match(blocked.error ?? '', /profile/);
-    assert.deepEqual(blocked.calls, []);
-  }
-  await mem.setSetting('profile-text:' + before.profile.id, true);
-  assert.deepEqual(await labAccess(), { ...before, fullText: true });
 });
 
 test('writer failures keep only a reason and distinguish sign-in, empty and rejected chapters', async () => {
@@ -556,60 +495,8 @@ test('writer failures keep only a reason and distinguish sign-in, empty and reje
       );
       assert.equal(out, null);
       assert.deepEqual(reasons, [reason]);
-      assert.doesNotMatch(writerError('Claude', reason), /Private detail|could not be written/);
     } finally {
       useCliRunner(null);
     }
-  }
-});
-
-test('a different writer cannot bypass the selected profile, a blocked alternate or private mode', async () => {
-  const { profileId } = await import('#lib/server/mcp-grants.ts');
-  const { mkdirSync } = await import('node:fs');
-  const { join } = await import('node:path');
-  const mem = await memory();
-  const profileDir = join(process.env.UULI_SCAN_HOME!, '.codex');
-  mkdirSync(profileDir, { recursive: true });
-  const fake = fakeCli(() => ({ code: 1 }));
-  useCliRunner(fake.runner);
-  const primary = profileId({
-    cli: 'claude',
-    profileDir: join(process.env.UULI_SCAN_HOME!, '.claude')
-  });
-  const other = profileId({ cli: 'codex', profileDir });
-  try {
-    for (const off of ['private', 'global', 'primary', 'other']) {
-      const saved = { ...access, aiReadsText: off !== 'global', privateMode: off === 'private' };
-      await mem.setSetting('access', saved);
-      await mem.setSetting('profile-text:' + primary, off !== 'primary');
-      await mem.setSetting('profile-text:' + other, off !== 'other');
-      const state = await runRevealLab('study', 'codex');
-      assert.equal(state.status, 'failed', off);
-      assert.deepEqual(await mem.getSetting('access'), saved);
-      assert.equal(state.calls.length, 0);
-    }
-    assert.equal(fake.all.length, 0);
-  } finally {
-    useCliRunner(null);
-  }
-});
-
-test('a stale lab tab never sends evidence to a newly selected profile', async () => {
-  const mem = await memory();
-  const saved = { ...access, aiReadsText: true };
-  const { profileId } = await import('#lib/server/mcp-grants.ts');
-  const { join } = await import('node:path');
-  const primary = profileId({
-    cli: 'claude',
-    profileDir: join(process.env.UULI_SCAN_HOME!, '.claude')
-  });
-  await mem.setSetting('profile-text:' + primary, true);
-  await mem.setSetting('access', saved);
-  for (const once of [undefined, 'codex'] as const) {
-    const state = await runRevealLab('study', once, 'old-profile');
-    assert.equal(state.status, 'failed');
-    assert.match(state.error ?? '', /selected AI changed/);
-    assert.equal(state.scanned, 0);
-    assert.deepEqual(state.calls, []);
   }
 });
