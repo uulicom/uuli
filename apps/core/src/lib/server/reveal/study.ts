@@ -5,13 +5,11 @@ import {
   looksLikeOneTimeCode,
   looksSecret,
   rulesFor,
-  runScanOffThread,
   TURN_SEP
 } from '@uuli/funnel';
 import { breathe, memory, type Db } from '@uuli/memory';
-import { readableNow } from '../folder-access.ts';
 import { openGate, passageJudged, joinWithheld, type Gate } from '../gate/index.ts';
-import { homeOnly, isScratchCopy, NO_HOME, readHome } from '../homes.ts';
+import { homeOnly, isScratchCopy, readHome } from '../homes.ts';
 import { asidesOf, listedItems } from '../passages/item-aside.ts';
 import { passagesOf } from '../passages/keep.ts';
 import { cutWords, passagePart } from '../passages/part.ts';
@@ -22,7 +20,7 @@ import { isPattern, ownedBy, ownersOf, type Packs, type EvidenceLine } from './p
 import type { PortraitOut, Truth } from './write.ts';
 import type { Scope } from './writer-evidence.ts';
 import { aimedAtAi } from '../their-words.ts';
-import { discover, type Discovery, type Scene, type Thread } from './discovery.ts';
+import { discover, type Scene, type Thread } from './discovery.ts';
 
 export const STORY = `Aim for 500 to 700 spoken words and 12 to 18 distinct observations in the whole reveal, including the Mirror. Count only the open, chapter openers, spoken observations, ask and close. Keep evidence and the headline off the spoken word count.
 Plan for five chapters when supported. Give people, work, interests and change their own scenes, usually three or four observations each. Aim for two or three Mirror reflections if each reveals a different pattern. Allow about 35 to 55 words per reflection. Prefer a single strong reflection to filling space. A good shape is fourteen observations of about 35 words each with about 100 words for openings, transitions and the ending. Make the length come from specific decisions, recurring details and follow-through. Leave out unsupported chapters and finish early when the evidence runs out. Never repeat a story or invent a detail to meet a target.
@@ -131,12 +129,7 @@ export async function recipientsOf(
   return recipients;
 }
 
-export async function investigate(
-  access: AccessChoice,
-  report: Discovery,
-  now: Date,
-  scanned?: RawItem[]
-) {
+export async function investigate(access: AccessChoice, now: Date, scanned: RawItem[]) {
   const mem = await memory();
   const gate = await openGate('reveal');
   const start = performance.now();
@@ -147,13 +140,7 @@ export async function investigate(
   // A normal run has read the sources already. Messages and mail always
   // come from sentScenes, never from the scanner's raw conversations.
   const enabled: Partial<Record<SourceKind, boolean>> = sources;
-  const items = scanned
-    ? scanned.filter((item) => enabled[item.source])
-    : await runScanOffThread(
-        { ...choice, sources, folders: await readableNow(choice.folders) },
-        () => {},
-        { home: home ?? NO_HOME, now }
-      );
+  const items = scanned.filter((item) => enabled[item.source]);
   const rules = rulesFor('scan', await mem.guardrails());
   let held = 0;
   const allowed: RawItem[] = [];
@@ -182,7 +169,7 @@ export async function investigate(
       pool.push({ ...r, text, title: cutWords(r.title, 100) });
     }
   }
-  const threads = await discover(pool, report);
+  const threads = await discover(pool);
   const asides = threads.some((t) => t.rows.some((r) => r.kind === 'message'))
     ? asidesOf(await listedItems(now), now)
     : new Map();
@@ -220,10 +207,7 @@ export function studyEvidence(
   const persons = new Map<number, string>();
   const refs = new Map<number, Scope>();
   const leads = new Set<number>();
-  const groups = new Map<
-    number,
-    { subject: number; source: SourceKind; day: string; thread: Thread }
-  >();
+  const groups = new Map<number, { subject: number; source: SourceKind; day: string }>();
   const bySubject = new Map<number, Thread>();
   // Share the passage budget across topics so the last ones keep their evidence too.
   const count = threads.reduce((n, t) => n + t.rows.length, 0);
@@ -238,19 +222,19 @@ export function studyEvidence(
         text:
           '(subject ' +
           subject +
-          (thread.trail.project ? ') Changes to one project in ' : ') Related wording in ') +
+          (thread.project ? ') Changes to one project in ' : ') Related wording in ') +
           thread.rows.length +
           ' separate weeks. Check what recurs in these examples.'
       }
     ];
-    for (const [i, r] of thread.rows.entries()) {
+    for (const r of thread.rows) {
       const ref = refs.size + 1;
       refs.set(ref, 'example');
       const to =
         r.direct && r.source === 'messages' && r.from_me ? recipients.get(r.group) : undefined;
       const tag = to ? cites.tag('P', to.persons) : '';
       if (tag) persons.set(ref, tag.slice(1, -1));
-      groups.set(ref, { subject, source: r.source, day: dayOf(r.at), thread });
+      groups.set(ref, { subject, source: r.source, day: dayOf(r.at) });
       // Keep project and document names inside the same fence as the text.
       const part = passagePart(
         { ...r, title: null, aside: asides.get(r.id)?.aside },
@@ -262,7 +246,6 @@ export function studyEvidence(
       const room = perExample - part.head.length - 1 - title.length;
       if (room < 1) throw new Error('An example label was too long to include its evidence.');
       const excerpt = cutWords(part.passage, room);
-      thread.trail.examples[i].text = excerpt;
       part.passage = title + excerpt;
       lines.push({ text: passageJudged(part), passage: part });
     }
@@ -346,17 +329,12 @@ export function studyEvidence(
       }
     return corroborated;
   }
-  function record(pr: PortraitOut) {
-    for (const c of pr.chapters)
-      c.truths.forEach((t, i) => {
-        // The synthetic subject heading is not an extra receipt.
-        if (c.id !== 'mirror') t.because = t.because.filter((b) => groups.has(b.ref ?? 0));
-        for (const b of t.because) {
-          const thread = groups.get(b.ref ?? 0)?.thread ?? bySubject.get(b.ref ?? 0);
-          const id = c.id + '-' + (i + 1);
-          if (thread && !thread.trail.used.includes(id)) thread.trail.used.push(id);
-        }
-      });
+  function removeHeadings(pr: PortraitOut) {
+    for (const c of pr.chapters) {
+      // The synthetic subject heading is not an extra receipt.
+      if (c.id !== 'mirror')
+        for (const t of c.truths) t.because = t.because.filter((b) => groups.has(b.ref ?? 0));
+    }
   }
-  return { evidence, system: STORY, verify, record };
+  return { evidence, system: STORY, verify, removeHeadings };
 }
