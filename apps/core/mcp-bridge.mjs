@@ -4,19 +4,45 @@ import { execFileSync } from 'node:child_process';
 import { request } from 'node:http';
 import { createInterface } from 'node:readline';
 
-const id = process.argv[2];
-if (!/^[a-f0-9]{32}$/.test(id)) process.exit(1);
-const port = Number(process.argv[3]);
+// An already-open client can still hold the old port-only command. Never guess its profile.
+const profile = process.argv[2];
+const legacy = /^\d+$/.test(profile) && !process.argv[3];
+if (!legacy && !/^[a-f0-9]{32}$/.test(profile)) process.exit(1);
+const port = Number(legacy ? profile : process.argv[3]);
 if (!Number.isInteger(port) || port < 1 || port > 65535) process.exit(1);
 
-/** @param {string} line */
-function forward(line) {
+/**
+ * @param {string} line
+ * @param {boolean} initialize
+ */
+async function forward(line, initialize) {
   const token = execFileSync(
     '/usr/bin/security',
-    ['find-generic-password', '-s', 'ai.uuli.mcp', '-a', 'uuli-' + id, '-w'],
+    ['find-generic-password', '-s', 'ai.uuli.mcp', '-a', 'uuli-' + profile, '-w'],
     { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }
   ).trim();
   if (!token) throw new Error();
+  // Only initialization is safe to retry while Uuli starts. Never replay a tool call.
+  for (const delay of [0, 200, 400, 800, 1600]) {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    try {
+      return await post(line, token);
+    } catch (error) {
+      if (
+        !initialize ||
+        !(error instanceof Error && 'code' in error && error.code === 'ECONNREFUSED')
+      )
+        throw error;
+    }
+  }
+  throw new Error();
+}
+
+/**
+ * @param {string} line
+ * @param {string} token
+ */
+function post(line, token) {
   return new Promise((resolve, reject) => {
     // Fixed loopback destination. No HTTP proxy, redirects or client-supplied headers.
     const req = request(
@@ -54,7 +80,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   try {
     const message = JSON.parse(line);
     id = message.id;
-    const body = await forward(line);
+    if (legacy) throw new Error();
+    const body = await forward(line, message.method === 'initialize');
     if (id === undefined) continue;
     const reply = JSON.parse(body);
     if (reply.id !== id || reply.jsonrpc !== '2.0') throw new Error();
@@ -65,7 +92,12 @@ for await (const line of createInterface({ input: process.stdin })) {
         JSON.stringify({
           jsonrpc: '2.0',
           id,
-          error: { code: -32000, message: 'Open Uuli and check the connection in Settings.' }
+          error: {
+            code: -32000,
+            message: legacy
+              ? 'This session uses an older Uuli connection. Reconnect in Uuli Settings under AI connections, then reload tools or start a new session.'
+              : 'Open Uuli, check this profile under AI connections, then reload tools or start a new session.'
+          }
         })
       );
   }
