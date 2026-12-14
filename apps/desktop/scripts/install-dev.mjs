@@ -1,8 +1,8 @@
 // Install the actual debug shell with its own Mac identity. The checkout stays live.
 // Only replace a launcher that this script made, and keep it safe until signing succeeds.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { devIdentity } from './dev-signing.mjs';
+import { devIdentity, requireDevClosed } from './dev-signing.mjs';
 import {
   copyFileSync,
   existsSync,
@@ -25,7 +25,12 @@ const id = 'ai.uuli.desktop.dev';
 const app = join(apps, name + '.app');
 const run = (file, args, opts = {}) =>
   execFileSync(file, args, { cwd: tauri, stdio: 'inherit', ...opts });
+// A running process loses its executable path when its signed bundle is replaced.
+// Check again after building in case a Daily or Fresh Start window opened.
+const checkClosed = () =>
+  requireDevClosed(spawnSync('/usr/bin/pgrep', ['-x', '-u', String(process.getuid()), name]));
 if (existsSync(app)) {
+  checkClosed();
   const current = execFileSync(
     '/usr/bin/plutil',
     ['-extract', 'CFBundleIdentifier', 'raw', join(app, 'Contents/Info.plist')],
@@ -87,7 +92,15 @@ if (identity !== '-') {
 run('/usr/bin/codesign', ['--force', '--sign', identity, bundle]);
 run('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle]);
 const previous = join(stage, 'previous.app');
-if (existsSync(app)) renameSync(app, previous);
+if (existsSync(app)) {
+  try {
+    checkClosed();
+  } catch (error) {
+    rmSync(stage, { recursive: true, force: true });
+    throw error;
+  }
+  renameSync(app, previous);
+}
 try {
   renameSync(bundle, app);
 } catch (error) {
