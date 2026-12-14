@@ -28,3 +28,11 @@ export function devIdentity(override, file, identities) {
   }
   return matches[0][1];
 }
+
+// pgrep exits with 1 only when it found no matching process.
+export function requireDevClosed({ status, error }) {
+  if (error) throw error;
+  if (status === 0) throw new Error('Quit Uuli Dev and any Fresh Start windows before installing.');
+  if (status !== 1)
+    throw new Error('Could not check whether Uuli Dev is running. Installation stopped.');
+}

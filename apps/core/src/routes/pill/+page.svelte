@@ -792,6 +792,7 @@
         return;
       }
       if (
+        status === micState.interrupted ||
         status === micState.disconnected ||
         status === micState.denied ||
         status === micState.unavailable ||

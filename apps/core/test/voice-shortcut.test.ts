@@ -63,6 +63,8 @@ test('microphone feedback distinguishes permission, startup and a silent input',
   assert.match(message(micState.denied), /Uuli Dev.*Microphone/);
   assert.match(message(micState.opening), /still opening/);
   assert.match(message(micState.silent), /input device/);
+  assert.equal(micState.interrupted, 7);
+  assert.match(message(micState.interrupted), /interrupted.*higher note/);
   assert.match(message(micState.disconnected), /disconnected/);
 });
 

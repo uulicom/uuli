@@ -5,8 +5,10 @@
 #import <CoreAudio/CoreAudio.h>
 #import <math.h>
 #import <stdatomic.h>
+#import <os/log.h>
 
-typedef enum { Opening, Permission, Live, Denied, Unavailable, Silent, Disconnected } MicState;
+typedef enum { Opening, Permission, Live, Denied, Unavailable, Silent, Disconnected, Interrupted } MicState;
+enum { StartupRetries = 2, StartupChecks = 7 };
 
 // Only inspect device metadata. Listing inputs must never open a recording stream.
 static NSString *deviceString(AudioDeviceID device, AudioObjectPropertySelector selector) {
@@ -95,6 +97,7 @@ static BOOL routeInput(AudioUnit unit, AudioDeviceID device) {
 @property(nonatomic) uint32_t token;
 @property(nonatomic, copy) NSString *uid;
 @property(atomic) MicState state;
+@property(nonatomic) BOOL nonzero;
 @property(nonatomic, strong) AVAudioEngine *engine;
 @property(nonatomic, strong) NSMutableData *audio;
 @end
@@ -192,12 +195,15 @@ static void startEngine(UuliRecording *take, double pressTime) {
           return;
       const float *samples = buffer.floatChannelData[0];
       @synchronized(active) {
-          if (atomic_load(&held) != token || active.audio.length >= rate * 120 * sizeof(float))
+          if (atomic_load(&held) != token || active.state == Interrupted ||
+              active.audio.length >= rate * 120 * sizeof(float))
               return;
           [active.audio appendBytes:samples length:buffer.frameLength * sizeof(float)];
           if (active.state != Opening)
               return;
+          BOOL nonzero = active.nonzero;
           for (AVAudioFrameCount i = 0; i < buffer.frameLength; i++) {
+              nonzero |= samples[i] != 0;
               if (fabsf(samples[i]) > 0.000001f) {
                   active.state = Live;
                   cue(token, YES,
@@ -205,6 +211,7 @@ static void startEngine(UuliRecording *take, double pressTime) {
                   break;
               }
           }
+          active.nonzero = nonzero;
       }
     };
     if (atomic_load(&held) != token)
@@ -228,11 +235,65 @@ static void startEngine(UuliRecording *take, double pressTime) {
     }
 }
 
+static void record(UuliRecording *take, double pressTime, unsigned retries);
+
+// A route change can stop the engine just after a successful start. Healthy starts
+// also get change notifications, so check the engine itself on the recorder queue.
+static void watchStartup(UuliRecording *take, double pressTime, unsigned retries, unsigned checks) {
+    __weak UuliRecording *pending = take;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 160 * NSEC_PER_MSEC), work(), ^{
+      UuliRecording *current = pending;
+      if (!current || current != clip || atomic_load(&held) != current.token ||
+          current.state != Opening || !current.engine)
+          return;
+      const BOOL running = current.engine.isRunning;
+      if (running && checks != StartupChecks) {
+          watchStartup(current, pressTime, retries, checks + 1);
+          return;
+      }
+      // A last tap may have delivered audio while we checked the engine. Retire
+      // the old tap under the same lock, then stop outside it to avoid a deadlock.
+      BOOL frames, nonzero, retry;
+      @synchronized(current) {
+          if (current.state != Opening || atomic_load(&held) != current.token)
+              return;
+          frames = current.audio.length > sizeof(float);
+          nonzero = current.nonzero;
+          // Some inputs start with digital silence. Give them over a second and
+          // reopen only once. Never discard a quiet, nonzero recording.
+          retry = !running || (!nonzero && retries == StartupRetries);
+          if (retry)
+              current.state = Interrupted;
+      }
+      if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"ai.uuli.desktop.dev"])
+          os_log(OS_LOG_DEFAULT,
+                 "Uuli Dev mic startup: running=%d frames=%d nonzero=%d retriesLeft=%u",
+                 running, frames, nonzero, retries);
+      if (!retry) {
+          watchStartup(current, pressTime, retries, checks + 1);
+          return;
+      }
+      stopEngine(current);
+      if (atomic_load(&held) != current.token)
+          return;
+      if (!retries)
+          return;
+
+      // Keep the same physical hold and device. Each attempt owns its own buffer.
+      clip = [UuliRecording new];
+      clip.token = current.token;
+      clip.uid = current.uid;
+      record(clip, pressTime, retries - 1);
+    });
+}
+
 // A device can disappear between format validation and tap installation.
 // AVAudioEngine can raise an Objective-C exception in that case.
-static void record(UuliRecording *take, double pressTime) {
+static void record(UuliRecording *take, double pressTime, unsigned retries) {
     @try {
         startEngine(take, pressTime);
+        if (take.state == Opening && take.engine)
+            watchStartup(take, pressTime, retries, 1);
     } @catch (NSException *exception) {
         take.state = Unavailable;
         stopEngine(take);
@@ -254,7 +315,7 @@ void uuli_mic_start(uint32_t token, const char *uid) {
       AVAuthorizationStatus permission =
           [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
       if (permission == AVAuthorizationStatusAuthorized) {
-          record(clip, pressTime);
+          record(clip, pressTime, StartupRetries);
       } else if (permission == AVAuthorizationStatusNotDetermined) {
           clip.state = Permission;
           [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio
@@ -263,7 +324,7 @@ void uuli_mic_start(uint32_t token, const char *uid) {
                                        if (clip.token != token || atomic_load(&held) != token)
                                            return;
                                        if (allowed)
-                                           record(clip, pressTime);
+                                           record(clip, pressTime, StartupRetries);
                                        else
                                            clip.state = Denied;
                                      });

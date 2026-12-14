@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { devIdentity } from '../scripts/dev-signing.mjs';
+import { devIdentity, requireDevClosed } from '../scripts/dev-signing.mjs';
 
 test('Dev uses its configured development certificate across installs and never picks a release identity', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'dev-sign-'));
@@ -28,4 +28,14 @@ test('Dev uses its configured development certificate across installs and never 
   assert.throws(() => devIdentity(undefined, file, () => ''));
   writeFileSync(file, '');
   assert.throws(() => devIdentity(undefined, file, list));
+});
+
+test('Dev never replaces a running launcher or assumes a failed process check means closed', () => {
+  assert.doesNotThrow(() => requireDevClosed({ status: 1 }));
+  assert.throws(() => requireDevClosed({ status: 0 }), /Quit Uuli Dev/);
+  for (const status of [2, 3, null]) assert.throws(() => requireDevClosed({ status }), /check/);
+  assert.throws(
+    () => requireDevClosed({ status: null, error: new Error('unavailable') }),
+    /unavailable/
+  );
 });

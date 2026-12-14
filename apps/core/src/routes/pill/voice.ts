@@ -27,7 +27,8 @@ export const micState = {
   denied: 3,
   unavailable: 4,
   silent: 5,
-  disconnected: 6
+  disconnected: 6,
+  interrupted: 7
 } as const;
 export function micMessage(status: number, app: string) {
   switch (status) {
@@ -37,6 +38,8 @@ export function micMessage(status: number, app: string) {
       return 'Turn on ' + app + ' in System Settings under Privacy & Security, Microphone.';
     case micState.opening:
       return 'The microphone was still opening. Hold the shortcut again and speak after the higher note.';
+    case micState.interrupted:
+      return 'Microphone startup was interrupted. Hold the shortcut again and wait for the higher note.';
     case micState.disconnected:
       return 'Your microphone disconnected. Reconnect it or choose another beside the mic button.';
     case micState.silent:
