@@ -5,3 +5,5 @@
 A workspace's own scripts live in its `scripts/` folder (`apps/core/scripts/`, `packages/models/scripts/`).
 
 - `privacy.mjs` generates the sharing inventory. Use `--check` to compare it with the active policy.
+
+- `setup-clips.mjs` renders the fixed setup script with the approved voice and FFmpeg during the Mac release build.

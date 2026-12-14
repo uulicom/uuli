@@ -1,4 +1,4 @@
-// Fixed onboarding clips, generated and cached locally even before a privacy mode is selected.
+// Fixed onboarding clips, bundled with the Mac app or generated locally in development.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,6 +10,14 @@ import { LEAD_IN_MS } from './wav.ts';
 export async function greetingAudio(
   text: string
 ): Promise<{ audio: Buffer; type: string } | null | Unavailable> {
+  if (process.env.UULI_RESOURCES) {
+    const file = join(
+      process.env.UULI_RESOURCES,
+      'server/setup-clips',
+      createHash('sha256').update(text).digest('hex') + '.m4a'
+    );
+    if (existsSync(file)) return { audio: readFileSync(file), type: 'audio/mp4' };
+  }
   const saved = await (await memory()).getSetting<VoiceChoice>('voice');
   const choice: VoiceChoice = { provider: 'uuli', nameAs: saved?.nameAs };
   const dir = join(uuliHome(), 'voice');

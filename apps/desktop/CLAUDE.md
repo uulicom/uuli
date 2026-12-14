@@ -261,7 +261,7 @@ window on `http://127.0.0.1:*` (dev on 4600 and the app on its port).
   starts the stage on 4690 as the app does (the key on stdin, `--disable-sigusr1`), checks health with the key and a 401 without it, checks that memory opens on Postgres when it was staged
   (PGlite when not), checks that it quits on SIGTERM (Windows: on its stdin closing), and that its
   Postgres stopped with it. `--no-build` reuses
-  `apps/core/build`.
+  `apps/core/build`. The release adds `--runtime-packs` to retain the signed speech program, voice and fixed setup clips while omitting model weights.
 - `scripts/sign.ts`. `npm run bundle` after the stage: builds Uuli.app, signed for release when
   `APPLE_SIGNING_IDENTITY` is set, and checks the signatures (Signing a release, below). Finds
   Mach-O files by their first bytes. `--verify` checks the built app only; `--sign <dir>` signs
@@ -271,7 +271,7 @@ window on `http://127.0.0.1:*` (dev on 4600 and the app on its port).
   checks any Uuli.app, the Node run included. Tests in `test/sign.test.ts`.
 - `scripts/check-bundle.ts`. What a release must not carry, checked before anything is signed:
   `--server <stage>` or `--app <Uuli.app> [--version x.y.z]`. It fails on a voice, audio or
-  `.safetensors` file that `packages/models/shipping.json` does not list by hash,
+  `.safetensors` file missing from the approved voice hashes or the fixed setup clip inventory,
   models not fetched by `fetch-shipping`, a `.env` file, a key or certificate, a database's data, a
   `.git` folder, a link out of the bundle, or a missing piece
   (`docs/decisions/2026-12-12_a-release-fetches-only-the-models-it-names.md`). Tests in

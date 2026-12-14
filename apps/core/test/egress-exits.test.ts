@@ -48,6 +48,25 @@ describe('every way out writes its ledger row first', () => {
     }
   }
 
+  test('model downloads send no memory and need a ledger row before transfer', async () => {
+    const { recordModelDownload } = await import('../src/lib/server/model-packs.ts');
+    const url = 'https://models.uuli.com/search/v1.tar.gz';
+    await recordModelDownload(url, async () => {
+      const [row] = await rows();
+      assert.equal(row.purpose, 'models');
+      assert.equal(row.to, 'models.uuli.com');
+      assert.equal(row.pieces, 0);
+      assert.equal(row.ok, null);
+    });
+    assert.equal((await rows())[0].ok, true);
+    await withoutLedger(async () => {
+      await assert.rejects(
+        recordModelDownload(url, async () => assert.fail()),
+        /record/
+      );
+    });
+  });
+
   /** Replaces `fetch` for one test, keeping each request it was given. */
   function stubFetch(reply: (url: string, init: RequestInit) => Promise<Response>) {
     const asked: { url: string; init: RequestInit }[] = [];
@@ -296,6 +315,8 @@ describe('what may start a process or fetch', () => {
    * prompt; a new file that starts a process joins this list with its reason, or the guard fails.
    */
   const PROCESS_FILES: Record<string, string> = {
+    'packages/models/src/runtime.ts':
+      'extracts only pinned data archives with the system tar program',
     'apps/core/src/lib/server/overlay.ts': 'pastes a draft into the app the user came from',
     'apps/core/src/lib/server/screen/look.ts':
       "runs the app's uuli-screen helper, which takes the pill's one picture and reads it on this Mac; in development, swiftc builds it once",

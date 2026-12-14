@@ -12,7 +12,8 @@ concurrency:
 jobs:
   check:
     runs-on: macos-15
-    timeout-minutes: 20
+    # A model change also checks the desktop, memory, topics and the full core suite.
+    timeout-minutes: 40
     env:
       TURBO_SCM_BASE: ${{ github.event.pull_request.base.sha }}
     steps:
@@ -46,4 +47,4 @@ jobs:
       # One package's tasks at a time, so at most one node --test runs. Core's tests run at
       # node's default concurrency (cores minus one, 2 on this runner), and two test files at
       # the largest measured peak, about 1.75 GB each, fit in the runner's 7 GB.
-      - run: npx turbo run check-types test --affected --concurrency=1
+      - run: npx turbo run check-types test --affected --concurrency=1 --log-order=stream

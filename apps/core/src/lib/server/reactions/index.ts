@@ -10,6 +10,7 @@
 // Exclamation marks never make bad news light: a line with them is also read without them.
 // Thresholds ship in the model's reactions.json; safety check: tools/reactions/safety.ts. A
 // reaction the user takes back teaches a lesson. Decision: 2026-11-25_uuli-reacts-on-the-mac.md.
+import { modelStore } from '../model-packs.ts';
 import { createHash } from 'node:crypto';
 import { memory } from '@uuli/memory';
 import {
@@ -150,6 +151,11 @@ export async function setReactions(on: boolean): Promise<void> {
  */
 export async function reactTo(text: string, context: string[] = []): Promise<string | null> {
   if (!text.trim() || !(await reactionsOn())) return null;
+  const store = modelStore();
+  if (store && !store.status('reactions').ready) {
+    void store.ensure('reactions').catch(() => {});
+    return null;
+  }
   const cfg = config();
   if (!cfg) return null;
   const scores = await readLine(text, context, cfg);

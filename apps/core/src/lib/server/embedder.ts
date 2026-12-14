@@ -1,5 +1,5 @@
 // Which model Uuli reads meaning with, and reading everything again when it changes
-// (docs/decisions/2026-12-04_uuli-reads-every-language.md). Two models are bundled: bge-small-en
+// (docs/decisions/2026-12-04_uuli-reads-every-language.md). Two models are supported: bge-small-en
 // (English) and multilingual-e5-small, the app's default since 2026-12-09
 // (docs/decisions/2026-12-09_the-list-reads-no-words-without-your-ai.md, part 4). The choice is the
 // `embedder` setting; the server applies it as it starts. With none saved, the server saves the
@@ -15,6 +15,7 @@ import { memory } from '@uuli/memory';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  usesPacks,
   assetsDir,
   embed,
   embedderName,
@@ -24,6 +25,7 @@ import {
   setEmbedder,
   type EmbedderName
 } from '@uuli/models';
+import { ensureModel, searchPack } from './model-packs.ts';
 import { embedText } from './passages/embed.ts';
 import { embeddedClaims } from './truth/near.ts';
 import { forgetBucketPrototypes } from './understand.ts';
@@ -63,11 +65,12 @@ export async function useSavedEmbedder(): Promise<EmbedderName> {
   const mem = await memory();
   const saved = await mem.getSetting<string>(EMBEDDER_SETTING);
   if (isEmbedderName(saved)) {
-    if (embedderPresent(saved)) setEmbedder(saved);
+    if (usesPacks() || embedderPresent(saved)) setEmbedder(saved);
     return embedderName();
   }
   // A model pinned for this process (the eval, a test) is never saved as the user's.
-  if (process.env.UULI_EMBEDDER || !embedderPresent(APP_EMBEDDER)) return embedderName();
+  if (process.env.UULI_EMBEDDER || (!usesPacks() && !embedderPresent(APP_EMBEDDER)))
+    return embedderName();
   if (embedderName() !== APP_EMBEDDER && (await anyVectors())) await switchEmbedder(APP_EMBEDDER);
   else {
     await mem.setSetting(EMBEDDER_SETTING, APP_EMBEDDER);
@@ -92,7 +95,7 @@ export function embedderState(): {
     model: embedderName(),
     models: (Object.keys(EMBEDDERS) as EmbedderName[]).map((name) => ({
       name,
-      present: embedderPresent(name)
+      present: embedderPresent(name) || (usesPacks() && name !== 'multilingual-e5-base')
     })),
     embeddings: modelsPresent().embeddings,
     readAgain: progress
@@ -104,6 +107,13 @@ export function embedderState(): {
  * false when the model's weights are not here. A switch while a read is running waits for it.
  */
 export async function switchEmbedder(name: EmbedderName): Promise<boolean> {
+  if (usesPacks() && name !== 'multilingual-e5-base') {
+    try {
+      await ensureModel(searchPack(name));
+    } catch {
+      return false;
+    }
+  }
   if (!embedderPresent(name)) return false;
   // Memory's columns are as wide as the model they were made with; a model of another width
   // (the base multilingual one, 768) needs a database made with it, never this switch.

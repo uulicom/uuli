@@ -157,7 +157,8 @@ function copyDependencies(ws: Map<string, string>): Set<string> {
     cpSync(dir, stagePath(dir), {
       recursive: true,
       // Nested node_modules come over one package at a time, as they are needed.
-      filter: (src) => !relative(dir, src).split(sep).includes('node_modules')
+      filter: (src) =>
+        !relative(dir, src).split(sep).includes('node_modules') && !/\.(map|d\.[cm]?ts)$/.test(src)
     });
     enqueue(dir);
   }
@@ -309,6 +310,19 @@ export function stagesModelFile(relativePath: string): boolean {
 }
 
 /** The bundled models, at <resources>/server/packages/models/assets. */
+export function shipsWithPacks(path: string) {
+  return (
+    path === '' ||
+    path === 'RELEASE.json' ||
+    path === 'pocket-tts' ||
+    path === voiceDir ||
+    path === voiceFile ||
+    path === join('pocket-tts', 'darwin-arm64') ||
+    path.startsWith(join('pocket-tts', 'darwin-arm64') + sep) ||
+    ['NOTICE.txt', 'VERSIONS.json'].some((name) => path === join('pocket-tts', name))
+  );
+}
+
 function stageModels(): void {
   const from = join(ROOT, 'packages', 'models', 'assets');
   if (!existsSync(from)) {
@@ -316,11 +330,21 @@ function stageModels(): void {
     return;
   }
   // Worktrees can share these weights through links. The bundler needs the files themselves.
-  cpSync(from, join(STAGE, 'packages', 'models', 'assets'), {
+  const packs = process.argv.includes('--runtime-packs');
+  const to = join(STAGE, 'packages', 'models', 'assets');
+  cpSync(from, to, {
     recursive: true,
     dereference: true,
-    filter: (src) => stagesModelFile(relative(from, src))
+    filter: (src) => (packs ? shipsWithPacks : stagesModelFile)(relative(from, src))
   });
+  if (packs) {
+    writeFileSync(join(to, 'runtime-packs'), '1');
+    execFileSync(
+      process.execPath,
+      [join(ROOT, 'scripts/setup-clips.mjs'), from, join(STAGE, 'setup-clips')],
+      { stdio: 'inherit' }
+    );
+  }
 }
 
 /**

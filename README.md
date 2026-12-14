@@ -6,6 +6,8 @@
 
 Uuli builds your personal memory on your Mac.
 
+Setup downloads about 85 MB for local search. Voice, dictation and reactions download more model data as needed. Uuli keeps these files on your Mac across updates. These downloads send no personal content.
+
 Uuli runs on the Mac only: Apple Silicon, macOS 13 or later. The repo holds Windows code too; it is experimental and unsupported, and no Windows release ships (`docs/decisions/2026-12-10_uuli-launches-mac-only.md`).
 
 Press one button and Uuli reads your Mac: the apps you use and how often, your code history, what you browse and search, your documents, and, only if you switch them on, your messages and your calendar. It sorts what it finds into connected memory on your Mac, then your own AI (Claude Code, Codex or Grok Build, on your plan) writes a reveal of who you are.

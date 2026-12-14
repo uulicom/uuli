@@ -59,7 +59,7 @@ jobs:
         run: |
           test "$(uname -m)" = arm64
           rustup target add aarch64-apple-darwin
-          brew install bison flex
+          brew install bison flex ffmpeg
           echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix flex)/bin" >> "$GITHUB_PATH"
           npm ci
@@ -70,13 +70,15 @@ jobs:
         run: |
           : "${GH_TOKEN:?Set MODELS_READ_TOKEN in the models environment with Contents read on the models repository}"
           npm run fetch-shipping -w @uuli/models
+      - name: Match release model files to the runtime packs
+        run: node packages/models/scripts/check-runtime.ts sources packages/models/assets
       - name: Build the database, set the app version and smoke-test the stage
         run: |
           npm run build-postgres -w @uuli/postgres
           config=apps/desktop/src-tauri/tauri.conf.json
           jq --arg version "$VERSION" '.version = $version' "$config" > "$RUNNER_TEMP/tauri.json"
           cp "$RUNNER_TEMP/tauri.json" "$config"
-          npm run stage -w @uuli/desktop
+          npm run stage -w @uuli/desktop -- --runtime-packs
       - name: Check what the stage carries
         run: node apps/desktop/scripts/check-bundle.ts --server apps/desktop/stage/server
       - name: Compile the shell
@@ -181,7 +183,7 @@ jobs:
             COPYFILE_DISABLE=1 tar -czf "dist/${dmg%.dmg}.app.tar.gz" -C "$(dirname "$app")" Uuli.app
           fi
           cd dist
-          printf 'Apple silicon · macOS 13 or later\n\n%s\n\nBuilt from %s. Open the disk image and drag Uuli to Applications.\n' "$mode" "$BUILD_SHA" > notes.md
+          printf 'Apple silicon · macOS 13 or later\n\n%s\n\nBuilt from %s. Open the disk image and drag Uuli to Applications. Setup downloads about 85 MB for local search. Voice, dictation and reactions download models as needed. Your content stays on this Mac during these downloads.\n' "$mode" "$BUILD_SHA" > notes.md
           echo "signing=$signing" >> "$GITHUB_OUTPUT"
       - name: Sign the notarized updater for this version
         if: steps.sign.outputs.signing == 'notarized'
@@ -224,8 +226,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.plan.outputs.sha }}
+          ref: main
+          fetch-depth: 0
           persist-credentials: false
+      - name: Verify the exact build commit belongs to main
+        run: |
+          [[ "$BUILD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$BUILD_SHA" HEAD
+          git checkout --detach "$BUILD_SHA"
+          test "$(git rev-parse HEAD)" = "$BUILD_SHA"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
@@ -244,6 +253,7 @@ jobs:
             updated="$RUNNER_TEMP/unpacked/Uuli.app"
             xcrun stapler validate "$updated"
             node apps/desktop/scripts/check-bundle.ts --app "$updated" --version "$VERSION"
+            cmp packages/models/runtime.json "$updated/Contents/Resources/server/node_modules/@uuli/models/runtime.json"
             node packages/models/scripts/provenance.ts "$updated" "$BUILD_SHA" | cmp - dist/*.models.json
             node apps/desktop/scripts/sign.ts --verify "$updated" --expect notarized
             xcrun stapler validate "$dmg"
@@ -254,8 +264,11 @@ jobs:
           hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
           trap 'hdiutil detach "$mount"' EXIT
           node apps/desktop/scripts/check-bundle.ts --app "$mount/Uuli.app" --version "$VERSION"
+          cmp packages/models/runtime.json "$mount/Uuli.app/Contents/Resources/server/node_modules/@uuli/models/runtime.json"
           node packages/models/scripts/provenance.ts "$mount/Uuli.app" "$BUILD_SHA" | cmp - dist/*.models.json
           node apps/desktop/scripts/sign.ts --verify "$mount/Uuli.app" --expect "$SIGNING"
+      - name: Verify all public runtime model downloads before drafting
+        run: node packages/models/scripts/check-runtime.ts public
 
   draft:
     needs: [plan, sign, verify]

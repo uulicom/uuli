@@ -184,6 +184,10 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
     unitOnly:
       "an install sends a package's name to its registry, which no eval does; test/installs.test.ts checks its ledger row with a stand-in runner"
   },
+  models: {
+    unitOnly:
+      'Only the signed app fetches pinned model data. test/egress-exits.test.ts checks the download ledger with a stand-in.'
+  },
   fetch: {
     unitOnly:
       'a download runs only in a work session the user allowed it in, which no eval starts; test/installs.test.ts checks its ledger row'

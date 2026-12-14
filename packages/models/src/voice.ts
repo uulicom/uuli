@@ -10,7 +10,7 @@
 // Without all of them there is no Uuli voice, never an error: the text remains available.
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { assetsDir } from './index.ts';
+import { assetsDir, bundledAssets } from './runtime.ts';
 
 /** The Pocket TTS release Uuli bundles, and the systems it ships a program for. */
 export const POCKET_TTS_TARGETS: Record<string, string> = {
@@ -34,7 +34,7 @@ export interface UuliVoiceFiles {
 
 /** The program, model and voice for this system, or null when any of them is missing. */
 export function uuliVoiceFiles(): UuliVoiceFiles | null {
-  const root = join(assetsDir(), 'pocket-tts');
+  const root = join(bundledAssets(), 'pocket-tts');
   const target = `${process.platform}-${process.arch}`;
   if (!POCKET_TTS_TARGETS[target]) return null;
   const program = join(
@@ -42,7 +42,7 @@ export function uuliVoiceFiles(): UuliVoiceFiles | null {
     target,
     process.platform === 'win32' ? 'pocket-tts.exe' : 'pocket-tts'
   );
-  const folder = join(root, 'model');
+  const folder = join(assetsDir(), 'pocket-tts', 'model');
   const voice = join(root, 'voices', 'uuli.safetensors');
   const needed = [
     program,

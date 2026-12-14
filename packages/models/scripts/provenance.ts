@@ -31,6 +31,7 @@ export async function provenance(app: string, commit: string) {
     repository: 'uulicom/uuli-models',
     tag: manifest.tag,
     archives: manifest.assets,
+    runtime: JSON.parse(readFileSync(new URL('../runtime.json', import.meta.url), 'utf8')),
     files
   };
 }
