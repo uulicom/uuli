@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="apps/desktop/icon-src/app-icon.svg" width="128" alt="Uuli">
+  <img src="docs/uuli-readme-header.jpg" width="100%" alt="Uuli. The AI that knows you.">
 </p>
 
 # Uuli
