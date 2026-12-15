@@ -8,7 +8,12 @@ import { approveSend, editReady, setReady, undoSend } from '#lib/server/ready/in
  * { action: 'edit', text }: their edit, kept until they send or copy it.
  */
 export async function POST({ params, request }) {
-  const body = (await request.json()) as { action?: unknown; text?: unknown; checked?: unknown };
+  const body = (await request.json()) as {
+    action?: unknown;
+    text?: unknown;
+    checked?: unknown;
+    previous?: unknown;
+  };
   const text = typeof body.text === 'string' ? body.text : undefined;
   switch (body.action) {
     case 'send':
@@ -16,7 +21,14 @@ export async function POST({ params, request }) {
     case 'undo':
       return json({ ok: await undoSend(params.id) });
     case 'edit': {
-      const ready = text === undefined ? null : await editReady(params.id, text);
+      const ready =
+        text === undefined
+          ? null
+          : await editReady(
+              params.id,
+              text,
+              typeof body.previous === 'string' ? body.previous : undefined
+            );
       if (!ready) error(409, 'not kept: the reply is gone, on its way or empty');
       return json({ ok: true, ready });
     }

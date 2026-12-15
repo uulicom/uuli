@@ -179,6 +179,17 @@ export async function changeTask(body: Record<string, unknown>) {
       return null;
     const checks = secondLook(text, !(await canReadMessages()) || !(await wroteBefore(handle)));
     const key = 'task:' + randomUUID();
+    // A reviewed message keeps its original recipient and wording until the replacement
+    // passes the same checks. A fresh id invalidates any approval for the old version.
+    if (body.replace !== undefined) {
+      if (typeof body.replace !== 'string' || !body.replace.startsWith('task:')) return null;
+      const changed = await db.query(
+        `update ready set id=$1,to_handle=$3,text=$4,draft=$4,checks=$5::jsonb
+         where item_id=$2 and id=$6 and status='ready' returning id`,
+        [key, id, handle, text, JSON.stringify(checks), body.replace]
+      );
+      return changed.rows.length ? { ok: true, id: key } : null;
+    }
     await db.query(
       `insert into ready (id,item_id,channel,app,to_handle,text,draft,checks)
  values($1,$2,'messages','Messages',$3,$4,$4,$5::jsonb)`,

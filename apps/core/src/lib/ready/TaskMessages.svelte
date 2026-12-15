@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { unfinished } from '#lib/unfinished.svelte.ts';
   import { onMount, tick } from 'svelte';
   import { get, send } from '#lib/api.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
@@ -101,6 +102,24 @@
       toast('Check the phone number or email and remove any secrets or access codes.');
     }
   }
+  async function replace(m: Thread['messages'][number]) {
+    const to = unfinished('to:' + m.id);
+    const words = unfinished('words:' + m.id);
+    try {
+      await send('/api/tasks', 'POST', {
+        id,
+        action: 'review',
+        replace: m.id,
+        to: to.entry?.body ?? m.to_handle,
+        text: words.entry?.body ?? m.text
+      });
+      to.clear();
+      words.clear();
+      toast('Draft saved. Check the recipient and message before sending.');
+    } catch {
+      toast('Couldn’t save the draft. Check the recipient and remove any secrets or access codes.');
+    }
+  }
   async function approve(m: Thread['messages'][number]) {
     const result = await approveSend(m.id, m.text, !!checked[m.id]);
     checked[m.id] = false;
@@ -164,7 +183,7 @@
           {busy}
           onclick={() => run(review)}
         >
-          Review message
+          Save draft for review
         </Button>
       </div>
     {/if}
@@ -174,55 +193,97 @@
     </p>{/if}
   {#each data.messages as m (m.id)}
     <div class="rounded-12 bg-surface-inset p-3 grid gap-2">
-      <strong>To {m.to_handle} · Messages</strong>
-      <p class="copyable whitespace-pre-wrap">{m.text}</p>
+      <strong>
+        {m.status === 'ready' && !archived ? 'Message draft' : 'To ' + m.to_handle} · Messages
+      </strong>
+      {#if m.status !== 'ready' || archived}<p class="copyable whitespace-pre-wrap">
+          {m.text}
+        </p>{/if}
       {#if m.status === 'ready' && !archived}
-        <p class="text-caption text-content-secondary">
-          Keep Messages open. You’ll have 10 seconds to undo. The task stays open.
-        </p>
-        {#if m.checks.length}
-          <label class="flex gap-2 items-start">
-            <input type="checkbox" bind:checked={checked[m.id]} /><span>
-              {m.checks
-                .map((line) =>
-                  !data?.reading && line === "You haven't messaged them before."
-                    ? 'Message history is off.'
-                    : line
-                )
-                .join(' ')} I checked the recipient and message.
-            </span>
-          </label>
+        {@const to = unfinished('to:' + m.id)}
+        {@const words = unfinished('words:' + m.id)}
+        {@const dirty = !!to.entry || !!words.entry}
+        <input
+          class="field w-full p-2"
+          aria-label="Message recipient"
+          maxlength="254"
+          value={to.entry?.body ?? m.to_handle}
+          disabled={busy}
+          oninput={(e) => {
+            checked[m.id] = false;
+            to.edit(e.currentTarget.value, m.to_handle);
+          }}
+        />
+        <textarea
+          class="field copyable w-full p-2"
+          rows="3"
+          maxlength="4000"
+          aria-label="Message text"
+          value={words.entry?.body ?? m.text}
+          disabled={busy}
+          oninput={(e) => {
+            checked[m.id] = false;
+            words.edit(e.currentTarget.value, m.text);
+          }}></textarea>
+        {#if dirty}
+          <div class="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              {busy}
+              disabled={!(words.entry?.body ?? m.text).trim() ||
+                !(to.entry?.body ?? m.to_handle).trim()}
+              onclick={() => run(() => replace(m))}
+            >
+              Save draft for review
+            </Button>
+            <Button
+              size="sm"
+              variant="quiet"
+              disabled={busy}
+              onclick={() => {
+                words.clear();
+                to.clear();
+                checked[m.id] = false;
+              }}
+            >
+              Discard edits
+            </Button>
+          </div>
+        {:else}
+          <p class="text-caption text-content-secondary">
+            Keep Messages open. You’ll have 10 seconds to undo. The task stays open.
+          </p>
+          {#if m.checks.length}
+            <label class="flex gap-2 items-start">
+              <input type="checkbox" bind:checked={checked[m.id]} /><span>
+                {m.checks
+                  .map((line) =>
+                    !data?.reading && line === "You haven't messaged them before."
+                      ? 'Message history is off.'
+                      : line
+                  )
+                  .join(' ')} I checked the recipient and message.
+              </span>
+            </label>
+          {/if}
+          <div class="flex gap-2">
+            <Button
+              size="sm"
+              disabled={busy || (!!m.checks.length && !checked[m.id])}
+              onclick={() => run(() => approve(m))}
+            >
+              Send in Messages
+            </Button>
+            <Button
+              size="sm"
+              variant="quiet"
+              disabled={busy}
+              onclick={() => run(() => dismiss(m.id))}
+            >
+              Discard
+            </Button>
+          </div>
         {/if}
-        <div class="flex gap-2">
-          <Button
-            size="sm"
-            disabled={busy || (!!m.checks.length && !checked[m.id])}
-            onclick={() => run(() => approve(m))}
-          >
-            Send in Messages
-          </Button>
-          <Button
-            size="sm"
-            variant="quiet"
-            disabled={busy || !!draft.message || !!draft.to}
-            onclick={() =>
-              run(async () => {
-                await dismiss(m.id);
-                draft.message = m.text;
-                draft.to = m.to_handle;
-              })}
-          >
-            Edit
-          </Button>
-          <Button
-            size="sm"
-            variant="quiet"
-            disabled={busy}
-            onclick={() => run(() => dismiss(m.id))}
-          >
-            Discard
-          </Button>
-        </div>
       {:else if m.status === 'ready'}Draft
       {:else if m.status === 'sent'}
         <p class="text-caption text-content-secondary">Sent · {ago(m.sent_at ?? m.created)}</p>

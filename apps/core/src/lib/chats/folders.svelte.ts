@@ -1,6 +1,7 @@
 // Looking after many chats from the sidebar: archive, bring back, file in a folder,
 // delete. Each acts on the page at once and then takes the server's word for it; each says how
 // many chats it changed, and archiving offers Undo.
+import { dropChatTyping } from '#lib/unfinished.svelte.ts';
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
 import { toast } from '#lib/ui/toast.svelte.ts';
@@ -100,7 +101,11 @@ async function leaveIfGone() {
 export async function deleteChats(ids: string[], folderIds: string[] = []) {
   if (!ids.length && !folderIds.length) return;
   const r = await bulk({ action: 'delete', ids, folders: folderIds });
-  if (r) for (const id of ids) delete chats.lines[id];
+  if (r)
+    for (const id of ids) {
+      dropChatTyping(id);
+      delete chats.lines[id];
+    }
   await again();
   if (!r) return toast(FAILED);
   await leaveIfGone();
@@ -137,6 +142,11 @@ export async function deleteFolder(id: string, withChats: boolean) {
     `/api/chats/folders/${id}${withChats ? '?chats=delete' : ''}`,
     'DELETE'
   )) as { deleted: number; released: number } | null;
+  if (r && withChats) {
+    for (const chat of chats.list) {
+      if (chat.folder_id === id && !chat.archived_at) dropChatTyping(chat.id);
+    }
+  }
   await again();
   if (!r) return toast(FAILED);
   await leaveIfGone();

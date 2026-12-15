@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { unfinished } from '#lib/unfinished.svelte.ts';
   import { onMount, tick } from 'svelte';
   import { startChat } from '#lib/chats/store.svelte.ts';
   import { ago } from '#lib/keepers/types.ts';
@@ -47,7 +48,7 @@
   const shown = $derived(repliesShown(replies));
   const where = $derived(keptWhere(local, platform.words));
 
-  let text = $state('');
+  const composer = unfinished('make');
   let box = $state<HTMLTextAreaElement>();
   let starting = $state(false);
   onMount(() => {
@@ -55,11 +56,12 @@
     box?.focus();
   });
 
-  async function make(line = text) {
+  async function make(example?: string) {
+    const line = example ?? composer.text;
     if (!line.trim() || starting) return;
     starting = true;
     try {
-      await startChat(line.trim());
+      await startChat(line.trim(), undefined, example === undefined ? 'make' : undefined);
     } finally {
       starting = false;
     }
@@ -67,7 +69,7 @@
 
   /** A starter writes the opening of the ask; the person finishes it. */
   async function begin(stem: string) {
-    text = stem;
+    composer.text = stem + composer.text;
     await tick();
     box?.focus();
     box?.setSelectionRange(stem.length, stem.length);
@@ -94,7 +96,8 @@
         <!-- The form shows the focus ring for its textarea, so the textarea's own outline is off. -->
         <textarea
           bind:this={box}
-          bind:value={text}
+          bind:value={composer.text}
+          disabled={starting}
           rows="2"
           placeholder="What do you want to make? A reply, a post, a plan, a playlist. Say it your way."
           aria-label="What do you want to make?"
@@ -108,7 +111,9 @@
               <LinkLine line={NO_AI_LINE} />
             {/if}
           </p>
-          <Button type="submit" size="sm" busy={starting} disabled={!text.trim()}>Make it</Button>
+          <Button type="submit" size="sm" busy={starting} disabled={!composer.text.trim()}>
+            Make it
+          </Button>
         </div>
       </form>
       <div class="flex flex-wrap gap-2" role="group" aria-label="Ways to start">

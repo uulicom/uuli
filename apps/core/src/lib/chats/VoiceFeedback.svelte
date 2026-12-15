@@ -1,10 +1,12 @@
 <script lang="ts">
+  import { unfinished } from '#lib/unfinished.svelte.ts';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import Button from '#lib/ui/Button.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
+  let { slot }: { slot: string } = $props();
+  const draft = $derived(unfinished(slot));
   let open = $state(false),
     busy = $state(false),
-    what = $state(''),
     error = $state('');
   async function save() {
     busy = true;
@@ -13,13 +15,13 @@
       const r = await fetch('/api/writing', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'not-like-me', what })
+        body: JSON.stringify({ action: 'not-like-me', what: draft.text })
       });
       if (!r.ok) {
         error = (await r.json()).error ?? 'Uuli could not save your correction.';
         return;
       }
-      what = '';
+      draft.clear();
       open = false;
       toast('Writing correction saved.');
     } catch {
@@ -39,10 +41,15 @@
   >
     <label class="text-small w-full">
       What should sound different next time?
-      <textarea maxlength={600} rows="2" class="field mt-1 w-full p-2" bind:value={what}></textarea>
+      <textarea
+        maxlength={600}
+        rows="2"
+        class="field mt-1 w-full p-2"
+        disabled={busy}
+        bind:value={draft.text}></textarea>
     </label>
     <div class="action-footer">
-      <Button size="sm" disabled={busy || !what.trim()} onclick={save}>
+      <Button size="sm" disabled={busy || !draft.text.trim()} onclick={save}>
         Save writing correction
       </Button>
       <Button size="sm" variant="quiet" disabled={busy} onclick={() => (open = false)}>

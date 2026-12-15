@@ -238,7 +238,7 @@
           {:else}{#if searched}<p class="text-content-secondary">
                 No matching files in Uuli’s memory.
               </p>{/if}{/each}
-          {#if creating}
+          {#if creating || draft.ask}
             <textarea
               rows="3"
               maxlength="4000"
@@ -257,8 +257,16 @@
               >
                 Create and attach draft
               </Button>
-              <Button variant="quiet" size="sm" disabled={busy} onclick={() => (creating = false)}>
-                Cancel
+              <Button
+                variant="quiet"
+                size="sm"
+                disabled={busy}
+                onclick={() => {
+                  creating = false;
+                  draft.ask = '';
+                }}
+              >
+                Discard
               </Button>
             </div>
           {:else}<Button

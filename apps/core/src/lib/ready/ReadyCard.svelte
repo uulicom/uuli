@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { unfinished } from '#lib/unfinished.svelte.ts';
   import { missingLink, fillLink } from './release-link.ts';
   import { slide } from 'svelte/transition';
   import { filledOnHome } from '#lib/keepers/home-page.svelte.ts';
@@ -29,33 +30,46 @@
    * way; and anything that wants a second look, which must be ticked before Send works. A Messages
    * reply sends on their yes after 10 seconds, counted down here with Undo. Anything else is copied
    * for them to send themselves. Nothing goes without that yes. A checklist shows with tick boxes;
-   * an edit is kept on Done editing, so it survives the card closing.
+   * a reply can be edited in place until it is approved.
    */
   let { r, closes, inList = false }: { r: Ready; closes: string; inList?: boolean } = $props();
 
-  // svelte-ignore state_referenced_locally -- the words start as the draft and are then theirs
-  let text = $state(r.text);
+  const local = $derived(unfinished('ready:' + r.id));
+  const text = $derived(r.status === 'ready' ? (local.entry?.body ?? r.text) : r.text);
+  const dirty = $derived(text !== r.text);
   let reviewing = $state(false);
-  let editing = $state(false);
-  let instruction = $state('');
+  let editingSteps = $state(false);
+  const editing = $derived(dirty || editingSteps);
+  function type(words: string) {
+    checked = false;
+    reviewing = false;
+    said = '';
+    local.edit(words, r.text);
+  }
+  const instruction = $derived(unfinished('revise:' + r.id));
   const alternatives = $derived([...new Set([...(versions[r.id] ?? []), r.text])]);
   async function changeWords(words: string) {
     if (busy || !words.trim() || words === text) return;
     busy = true;
     checked = false;
     const before = text;
-    if (await keepEdit(r.id, words)) {
+    if (await keepEdit(r.id, words, r.text)) {
       rememberVersion(r.id, before);
       rememberVersion(r.id, words);
-      text = words;
+      local.clear();
       ticked = {};
       said = '';
     } else said = 'Uuli could not save that version.';
     busy = false;
   }
-  function revise(change: string) {
-    if (!change.trim() || busy || holding || over || editing) return;
-    void getReady(r.item_id, false, { revision: { id: r.id, instruction: change.trim() } });
+  async function revise(change?: string) {
+    const field = instruction;
+    const request = change ?? field.text;
+    if (!request.trim() || busy || holding || over || editing) return;
+    const ok = await getReady(r.item_id, false, {
+      revision: { id: r.id, instruction: request.trim() }
+    });
+    if (ok && change === undefined && field.text === request) field.clear();
   }
   let checked = $state(false);
   let busy = $state(false);
@@ -99,12 +113,13 @@
   });
 
   async function send() {
+    if (busy || dirty || !text.trim() || needsLink || outdated || r.status !== 'ready') return;
     busy = true;
     said = '';
     reviewing = false;
     const a = await approveSend(r.id, text, checked);
     busy = false;
-    editing = false;
+    if (a.ok && local.entry) local.clear();
     if (!a.ok)
       said =
         a.why === 'missing-link'
@@ -118,42 +133,49 @@
                 : 'That did not work. Nothing went out.';
   }
 
-  /** Edit, or Done editing: the edit is kept with Uuli, so it is there when the card opens again. */
-  async function toggleEdit() {
-    if (!editing) {
-      editing = true;
-      return;
-    }
+  async function save() {
+    if (busy || !text.trim()) return false;
     checked = false;
-    if (!text.trim()) {
-      said = 'Enter some text first.';
-      return;
-    }
-    if (text.trim() !== r.text.trim()) {
-      const previous = r.text;
+    if (dirty) {
+      const previous = local.entry?.original ?? r.text;
+      const words = text;
+      const version = local.entry;
       busy = true;
-      const ok = await keepEdit(r.id, text);
+      const ok = await keepEdit(r.id, words, previous);
       busy = false;
-      if (!ok) {
-        said = 'Uuli could not keep your edit. Copy it before you leave this page.';
-        return;
+      if (!ok || local.entry !== version || r.text !== words.trim()) {
+        said =
+          'Uuli couldn’t save this edit. Your words are still here. Check the draft and try again.';
+        return false;
       }
       rememberVersion(r.id, previous);
-      rememberVersion(r.id, text);
+      rememberVersion(r.id, words.trim());
+      local.clear();
       ticked = {};
     }
-    editing = false;
+    editingSteps = false;
     said = '';
+    return true;
+  }
+
+  async function requestSend() {
+    if (busy || !text.trim() || needsLink || outdated || r.status !== 'ready') return;
+    const changed = dirty;
+    if (changed && !(await save())) return;
+    if (inList || changed) reviewing = true;
+    else await send();
   }
 
   async function copy() {
+    const copied = text;
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(copied);
     } catch {
       said = 'Uuli could not copy it. Select the words and copy them yourself.';
       return;
     }
-    await markCopied(r, text);
+    if (copied !== text || (dirty && !(await save()))) return;
+    await markCopied(r, copied);
   }
 </script>
 
@@ -196,17 +218,16 @@
       <span class="text-content-secondary min-w-0 truncate">closes: {closes}</span>
     </p>
   {/if}
-  {#if editing && !holding && !over}
-    <!-- svelte-ignore a11y_autofocus -- the box opens because the person asked to change the words -->
+  {#if r.status === 'ready' && (r.shape === 'reply' || editing)}
     <textarea
       maxlength="4000"
       disabled={busy}
-      bind:value={text}
-      oninput={() => (checked = false)}
-      autofocus
+      value={text}
+      oninput={(event) => type(event.currentTarget.value)}
       rows="3"
-      aria-label="The words"
-      class="field text-body w-full resize-y px-3 py-2"></textarea>
+      aria-label="Draft text"
+      class="field copyable text-body w-full resize-y px-3 py-2 [field-sizing:content] max-h-72 min-h-20"
+    ></textarea>
   {:else if items.length}
     {@const Tag = r.shape === 'plan' ? 'ol' : 'ul'}
     <svelte:element this={Tag} class="copyable text-body flex flex-col gap-1">
@@ -257,7 +278,7 @@
       class="field flex h-10 items-center gap-2 ps-3 pe-1"
       onsubmit={(e) => {
         e.preventDefault();
-        revise(instruction);
+        void revise();
       }}
     >
       <input
@@ -265,19 +286,19 @@
         maxlength="500"
         aria-label="Ask Uuli for a change"
         placeholder="Ask Uuli for a change…"
-        bind:value={instruction}
+        bind:value={instruction.text}
       />
       <button
         type="submit"
         class="bg-status-busy text-content-inverted grid size-7 place-content-center rounded-8 disabled:opacity-50"
         aria-label="Revise draft"
-        disabled={busy || !instruction.trim()}
+        disabled={busy || !instruction.text.trim()}
       >
         <Icon name="send" size={15} />
       </button>
     </form>
   {/if}
-  {#if needsLink && r.status === 'ready' && !editing && !outdated}
+  {#if needsLink && r.status === 'ready' && !outdated}
     <div
       class="bg-status-caution-surface text-small flex flex-col items-start gap-2 rounded-10 p-3"
     >
@@ -299,8 +320,7 @@
             onclick={() => {
               checked = false;
               reviewing = false;
-              text = fillLink(text, url);
-              editing = true;
+              type(fillLink(text, url));
               said = '';
             }}
           >
@@ -319,7 +339,7 @@
     <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
       <p class="text-status-caution-label text-small min-w-0 flex-1 basis-56">
         {edited
-          ? 'You changed this item after Uuli wrote this. Your edit is kept: check it still fits.'
+          ? 'You changed this item after Uuli wrote this. Check that your reply still fits.'
           : 'You changed this item after Uuli wrote this, so it may not fit now.'}
       </p>
       {#if !edited}
@@ -369,7 +389,7 @@
       {/if}
     </div>
   {:else}
-    {#if r.checks.length}
+    {#if r.checks.length && !dirty}
       <div class="bg-status-caution-surface flex flex-col gap-1.5 rounded-10 px-3 py-2">
         {#each r.checks as c (c)}
           <p class="text-status-caution-label text-small">{c}</p>
@@ -381,7 +401,7 @@
       </div>
     {/if}
     <div class="flex flex-wrap items-center gap-x-1.5 gap-y-1.5">
-      {#if reviewing && inList && sends && !outdated}
+      {#if reviewing && sends && !dirty && !outdated}
         <p class="text-small w-full font-semibold">
           Send this message to {to}
           {r.to_handle ? '(' + r.to_handle + ')' : ''}?
@@ -405,30 +425,68 @@
             size="sm"
             variant={lead}
             {busy}
-            disabled={editing ||
-              needsLink ||
+            disabled={needsLink ||
               busy ||
               !text.trim() ||
-              (r.checks.length > 0 && !checked)}
-            onclick={() => {
-              if (inList) reviewing = true;
-              else return send();
-            }}
+              (!dirty && r.checks.length > 0 && !checked)}
+            onclick={requestSend}
           >
-            Send in Messages
+            {dirty ? 'Review & send' : 'Send in Messages'}
           </Button>
         {:else if !outdated}
-          <Button size="sm" variant={lead} disabled={!text.trim()} onclick={copy}>
+          <Button size="sm" variant={lead} disabled={busy || !text.trim()} onclick={copy}>
             <Icon name="copy" size={14} /> Copy
           </Button>
         {/if}
-        <Button size="sm" variant="secondary" disabled={busy} onclick={toggleEdit}>
-          {editing ? 'Done editing' : 'Edit'}
-        </Button>
-        {#if sends && !outdated}
-          <Button size="sm" variant="quiet" disabled={!text.trim()} onclick={copy}>Copy</Button>
+        {#if r.shape === 'reply' || editing}
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy || !text.trim() || !editing}
+            onclick={async () => {
+              if (await save()) toast('Draft saved.');
+            }}
+          >
+            Save draft
+          </Button>
+          {#if editing}
+            <Button
+              size="sm"
+              variant="quiet"
+              disabled={busy}
+              onclick={() => {
+                local.clear();
+                editingSteps = false;
+                checked = false;
+                said = '';
+              }}
+            >
+              Discard edits
+            </Button>
+          {/if}
+        {:else}
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            onclick={() => (editingSteps = true)}
+          >
+            Edit
+          </Button>
         {/if}
-        <Button size="sm" variant="quiet" onclick={() => dismissReady(r.id)}>Not now</Button>
+        {#if sends && !outdated}
+          <Button size="sm" variant="quiet" disabled={busy || !text.trim()} onclick={copy}>
+            Copy
+          </Button>
+        {/if}
+        {#if !editing}<Button
+            size="sm"
+            variant="quiet"
+            disabled={busy}
+            onclick={() => dismissReady(r.id)}
+          >
+            Not now
+          </Button>{/if}
       {/if}
     </div>
     {#if said}<p class="text-content-secondary text-small" role="alert">{said}</p>{/if}

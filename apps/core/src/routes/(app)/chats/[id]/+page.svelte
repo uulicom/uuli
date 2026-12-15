@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { unfinished } from '#lib/unfinished.svelte.ts';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import { suggestedPreference } from '#lib/settings/preferences.ts';
   import { dateWords, isDay, type AgentCli } from '@uuli/contract';
@@ -155,7 +156,8 @@
   /** The chat whose answer was showing as it was written: that answer is already there, so it does not rise in. */
   const written = { chat: '' };
 
-  let text = $state('');
+  const composer = $derived(unfinished('chat:' + id));
+  const text = $derived(composer.text);
   let scroller = $state<HTMLElement | undefined>();
   let box = $state<HTMLTextAreaElement | undefined>();
   let form = $state<HTMLFormElement | undefined>();
@@ -202,7 +204,7 @@
   }
   /** The answer whose "That's wrong" field is open, and what is typed in it. */
   let wrong = $state('');
-  let truth = $state('');
+  const truth = $derived(unfinished('correction:' + id + ':' + wrong));
   let saving = $state(false);
   /** Answers corrected since the chat opened: their row says so. */
   let corrected = $state<string[]>([]);
@@ -391,12 +393,12 @@
   });
 
   /** Sends what is typed. While Uuli answers it waits its turn, unless `now`. */
-  function submit(q = text, now = false) {
-    const t = q.trim();
+  function submit(q?: string, now = false) {
+    const t = (q ?? text).trim();
     if (!t || !id) return;
-    if (q === text) text = '';
+    const done = q === undefined ? composer.submit() : undefined;
     void offerNote(id, t);
-    void send(id, t, now);
+    void send(id, t, now).then((ok) => done?.(ok));
     box?.focus();
   }
 
@@ -404,7 +406,7 @@
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
     e.preventDefault();
     // Command or Ctrl with Enter sends now, into the answer being written.
-    submit(text, e.metaKey || e.ctrlKey);
+    submit(undefined, e.metaKey || e.ctrlKey);
   }
 
   async function holdStart() {
@@ -446,7 +448,7 @@
   }
 
   function useTranscript() {
-    text = [text, transcript.trim()].filter(Boolean).join(' ');
+    composer.text = [text, transcript.trim()].filter(Boolean).join(' ');
     transcript = '';
     box?.focus();
   }
@@ -524,15 +526,16 @@
    * cited one open item and the words say it is done, the row offers Mark done for it.
    */
   async function sayWrong(lineId: string) {
-    const words = truth.trim();
+    const field = truth;
+    const words = field.text.trim();
     if (!words) return;
     saving = true;
     try {
       const button = doneButton(await api.correct({ message: lineId, action: 'answer', words }));
       if (button) offers[lineId] = button;
       corrected = [...corrected, lineId];
-      wrong = '';
-      truth = '';
+      if (field.text.trim() === words) field.clear();
+      if (wrong === lineId) wrong = '';
     } catch {
       toast(CORRECTION_NOT_SAVED);
     } finally {
@@ -1200,7 +1203,6 @@
                       aria-expanded={wrong === l.id}
                       onclick={() => {
                         wrong = wrong === l.id ? '' : l.id;
-                        truth = '';
                       }}
                     >
                       <Icon name="pencil" size={14} /> That's wrong
@@ -1223,7 +1225,7 @@
                   >
                     <!-- svelte-ignore a11y_autofocus -- the field opens because the user asked to type into it -->
                     <input
-                      bind:value={truth}
+                      bind:value={truth.text}
                       autofocus
                       disabled={saving}
                       placeholder="What's true?"
@@ -1231,7 +1233,7 @@
                       onkeydown={(e) => e.key === 'Escape' && (wrong = '')}
                       class="field text-body h-9 w-full min-w-0 px-3"
                     />
-                    <Button size="sm" type="submit" busy={saving} disabled={!truth.trim()}>
+                    <Button size="sm" type="submit" busy={saving} disabled={!truth.text.trim()}>
                       Save correction
                     </Button>
                     <Button variant="quiet" size="sm" onclick={() => (wrong = '')}>Cancel</Button>
@@ -1395,7 +1397,7 @@
       <!-- The form shows the focus ring for its textarea, so the textarea's own outline is off. -->
       <textarea
         bind:this={box}
-        bind:value={text}
+        bind:value={composer.text}
         rows="1"
         placeholder={listening ? 'Listening…' : 'Message Uuli'}
         aria-label="Message Uuli"

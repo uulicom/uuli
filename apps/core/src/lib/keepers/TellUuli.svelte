@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { unfinished } from '#lib/unfinished.svelte.ts';
   import type { Snippet } from 'svelte';
   import { fade } from 'svelte/transition';
   import { filledOnHome, onHome, openOnHome, pickOnHome } from '#lib/keepers/home-page.svelte.ts';
@@ -28,17 +29,18 @@
     if (!pickOnHome(id, on ? 'change' : null)) own = on;
   };
   const filled = $derived(filledOnHome('picker') ?? true);
-  let text = $state('');
+  const draft = $derived(unfinished('change:' + id));
   let busy = $state(false);
 
   /** Uuli's line goes in the toast, with Undo when it changed something, as Done's does. */
   async function send() {
-    const t = text.trim();
+    const field = draft;
+    const t = field.text.trim();
     if (!t) return;
     const view = { reload: () => onchange?.(), toast, busy: (on: boolean) => (busy = on) };
     // A refusal keeps the box open with what they typed.
     if (!(await saveItem(itemSaves.say(id, t), view))) return;
-    text = '';
+    if (field.text.trim() === t) field.clear();
     setOpen(false);
   }
 </script>
@@ -55,7 +57,7 @@
     >
       <!-- svelte-ignore a11y_autofocus -- the box opens because the user asked to type into it -->
       <input
-        bind:value={text}
+        bind:value={draft.text}
         autofocus
         disabled={busy}
         placeholder="What changed? “Moved to Friday, I'll do it by then”"
@@ -65,7 +67,7 @@
       />
       <button
         type="submit"
-        disabled={busy || !text.trim()}
+        disabled={busy || !draft.text.trim()}
         class="pressable text-small flex h-8.5 items-center gap-1.5 rounded-10 px-3.5 disabled:opacity-45 {LOOK[
           filled ? 'primary' : 'secondary'
         ]}"

@@ -24,8 +24,12 @@ export async function undo(id: string): Promise<void> {
 }
 
 /** Keeps the person's edit of a draft, so it is there when the card opens again. */
-export async function saveEdit(id: string, text: string): Promise<{ ready: unknown }> {
-  return send<{ ready: unknown }>(reply(id), 'POST', { action: 'edit', text });
+export async function saveEdit(id: string, text: string, previous?: string) {
+  return send<{ ready: { text: string; checks: string[] } }>(reply(id), 'POST', {
+    action: 'edit',
+    text,
+    previous
+  });
 }
 
 /** Not now: the reply goes away and the item stays on the list. */

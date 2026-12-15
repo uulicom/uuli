@@ -126,6 +126,7 @@ export async function POST({ params, request }) {
       text.length > DRAFT_CHARS
     )
       error(400);
+    if (sensitiveInput(text)) error(422, 'Sensitive input');
     if (!(await editChatDraft(params.id, line, n, previous, text))) error(409);
     return json({ ok: true });
   }

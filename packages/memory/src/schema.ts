@@ -655,6 +655,15 @@ create index if not exists task_thread on passages (conversation, at)
 alter table egress add column if not exists input_tokens integer;
 alter table egress add column if not exists output_tokens integer;
 
+-- Unfinished typing never participates in chat history, recall or writing samples.
+create table if not exists unfinished (
+  slot text primary key,
+  chat_id text references chats (id) on delete cascade,
+  body text not null,
+  original text
+);
+create index if not exists unfinished_chat on unfinished (chat_id);
+
 `;
 
 /** A vector as the text a `vector(n)` column takes in a query parameter (`$n::vector`). */

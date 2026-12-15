@@ -110,6 +110,7 @@ export async function getReady(
         ...ready.list.filter((x) => x.item_id !== item || x.id.startsWith('task:'))
       ];
       if (prior?.id === j.ready.id) await refreshReady();
+      return true;
     } else ready.said[item] = j.why === 'held' ? heldReady(j.category) : (WHY[j.why] ?? WHY.failed);
   } catch {
     ready.said[item] = WHY.failed;
@@ -152,9 +153,12 @@ export async function undoSend(id: string) {
  * Keeps the person's edit, so it is still there after the card closes or the item changes. False
  * when the core did not keep it; the card then says so.
  */
-export async function keepEdit(id: string, text: string): Promise<boolean> {
+export async function keepEdit(id: string, text: string, previous?: string): Promise<boolean> {
   try {
-    await saveEdit(id, text);
+    const { ready: saved } = await saveEdit(id, text, previous);
+    ready.list = ready.list.map((item) =>
+      item.id === id ? { ...item, text: saved.text, checks: saved.checks } : item
+    );
     return true;
   } catch {
     return false;

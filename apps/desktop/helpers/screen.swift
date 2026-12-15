@@ -291,7 +291,7 @@ func focusTextBox(bundle: String) -> String? {
 }
 
 // Hold the original AX objects until the transcript or the approved values arrive.
-// Never search for a replacement field and never synthesize a keystroke.
+// Never search for a replacement field or post a shortcut.
 func continuation() -> [String: Any] {
   guard let line = readLine(),
     let next = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
@@ -373,6 +373,29 @@ func sendText(_ text: String, to pid: Int32) -> Bool {
   return true
 }
 
+func writable(_ field: AXUIElement, _ attribute: String) -> Bool {
+  var allowed: DarwinBoolean = false
+  return AXUIElementIsAttributeSettable(field, attribute as CFString, &allowed) == .success
+    && allowed.boolValue
+}
+
+// Messages exposes a writable composer and selection range, but a read-only AXSelectedText.
+// Match the entry field and its container, never search, recipients or the message history.
+func messagesComposer(_ field: AXUIElement, bundle: String?) -> Bool {
+  guard bundle == "com.apple.MobileSMS",
+    axValue(field, kAXRoleAttribute) as? String == "AXTextField",
+    axValue(field, kAXSubroleAttribute) as? String != "AXSearchField",
+    axValue(field, kAXEnabledAttribute) as? Bool == true,
+    let id = (axValue(field, kAXIdentifierAttribute) as? String)?.lowercased(),
+    id.contains("message"), id.contains("field"),
+    let parent = axValue(field, kAXParentAttribute),
+    CFGetTypeID(parent) == AXUIElementGetTypeID(),
+    let group = (axValue(parent as! AXUIElement, kAXIdentifierAttribute) as? String)?.lowercased(),
+    group == "messageentryview"
+  else { return false }
+  return writable(field, kAXValueAttribute) && writable(field, kAXSelectedTextRangeAttribute)
+}
+
 func editor(_ pid: Int32, dictate: Bool) -> Never {
   guard AXIsProcessTrusted() else { fail("denied") }
   let app = AXUIElementCreateApplication(pid)
@@ -391,15 +414,15 @@ func editor(_ pid: Int32, dictate: Bool) -> Never {
   if dictate {
     guard let original = axValue(app, kAXFocusedUIElementAttribute) else { fail("field") }
     let field = original as! AXUIElement
+    let messages = messagesComposer(field, bundle: running.bundleIdentifier)
     func editable() -> Bool {
-      var settable: DarwinBoolean = false
-      return (axValue(field, kAXSubroleAttribute) as? String) != "AXSecureTextField"
-        && (axValue(field, "AXProtectedContent") as? Bool) != true
-        && (axValue(field, kAXEnabledAttribute) as? Bool) != false
-        && axValue(field, kAXSelectedTextRangeAttribute) != nil
-        && AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute as CFString, &settable)
-          == .success
-        && settable.boolValue
+      guard (axValue(field, kAXSubroleAttribute) as? String) != "AXSecureTextField",
+        (axValue(field, "AXProtectedContent") as? Bool) != true,
+        (axValue(field, kAXEnabledAttribute) as? Bool) != false
+      else { return false }
+      return messages
+        ? messagesComposer(field, bundle: running.bundleIdentifier)
+        : writable(field, kAXSelectedTextAttribute)
     }
     func caret() -> NSRange? {
       var range = CFRange()
@@ -424,7 +447,7 @@ func editor(_ pid: Int32, dictate: Bool) -> Never {
       originalRange.location <= Int.max - text.utf16.count,
       sameField(), caret() == originalRange
     else { fail("moved") }
-    if web {
+    if web || messages {
       guard sendText(text, to: pid) else { fail("field") }
     } else {
       guard
