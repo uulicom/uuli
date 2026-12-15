@@ -10,7 +10,7 @@ import type { Handle } from '@sveltejs/kit/hooks';
 import type { EgressStart } from '@uuli/contract';
 import { useThrowawayHome } from './home.ts';
 
-useThrowawayHome('server-start');
+useThrowawayHome('server-start', { closeMemory: false });
 
 const { memory } = await import('@uuli/memory');
 

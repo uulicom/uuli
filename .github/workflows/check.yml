@@ -9,13 +9,15 @@ concurrency:
   group: check-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  TURBO_SCM_BASE: ${{ github.event.pull_request.base.sha }}
+
 jobs:
-  check:
+  plan:
     runs-on: macos-15
-    # A model change also checks the desktop, memory, topics and the full core suite.
-    timeout-minutes: 40
-    env:
-      TURBO_SCM_BASE: ${{ github.event.pull_request.base.sha }}
+    timeout-minutes: 10
+    outputs:
+      groups: ${{ steps.plan.outputs.groups }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -30,21 +32,83 @@ jobs:
 
       - run: npm ci
 
-      # The weights are untracked. The models' tests need them, and the fetch script is the one
-      # file that names the models and their precision, so its hash keys the cache.
+      - run: npm run format:check
+
+      # Keep Turbo's dependency and task-input rules. Group zero handles all
+      # type checks and every affected suite except Core.
+      - id: plan
+        run: |
+          npx turbo run check-types test --affected --dry=json > "$RUNNER_TEMP/plan.json"
+          jq -er '
+            .tasks | map(.taskId) |
+            if index("@uuli/core#test") then "groups=[0,1,2,3,4]" else "groups=[0]" end
+          ' "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT"
+
+      # Populate one PR cache before workers start. Never use private release models here.
       - id: models
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: packages/models/assets
-          key: models-${{ hashFiles('packages/models/scripts/fetch-models.mjs') }}
-
-      # CI fetches the public models from Hugging Face; it has no access to the private releases.
+          key: models-${{ hashFiles('packages/models/scripts/fetch-models.mjs', 'packages/models/scripts/split-weights.mjs') }}
       - if: steps.models.outputs.cache-hit != 'true'
         run: npm run fetch-public -w @uuli/models
 
-      - run: npm run format:check
+  test:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.plan.outputs.groups) }}
+    name: ${{ matrix.group == 0 && 'Types and package tests' || format('Core {0}/4', matrix.group) }}
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # --affected compares with the base commit, so the history must be here.
+          fetch-depth: 0
+          filter: blob:none
 
-      # One package's tasks at a time, so at most one node --test runs. Core's tests run at
-      # node's default concurrency (cores minus one, 2 on this runner), and two test files at
-      # the largest measured peak, about 1.75 GB each, fit in the runner's 7 GB.
-      - run: npx turbo run check-types test --affected --concurrency=1 --log-order=stream
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - id: models
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: packages/models/assets
+          key: models-${{ hashFiles('packages/models/scripts/fetch-models.mjs', 'packages/models/scripts/split-weights.mjs') }}
+      - if: steps.models.outputs.cache-hit != 'true'
+        run: npm run fetch-public -w @uuli/models
+
+      - name: Record runner capacity
+        run: |
+          sysctl hw.model hw.memsize hw.logicalcpu
+          node -p "'Available CPUs ' + require('node:os').availableParallelism()"
+
+      - name: Check types and other packages
+        if: matrix.group == 0
+        run: |
+          npx turbo run check-types --affected --concurrency=1 --log-order=stream
+          npx turbo run test --affected --filter='!@uuli/core' --concurrency=1 --log-order=stream
+
+      # Keep each database in its own process and at most two open per runner.
+      - name: Run Core test files
+        if: matrix.group != 0
+        working-directory: apps/core
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          /usr/bin/time -l node --experimental-test-module-mocks --test --test-concurrency=2 \
+            --test-shard="$GROUP/4" "test/*.test.ts"
+
+  # One stable required check. A failed or skipped dependency must block merging.
+  check:
+    needs: [plan, test]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.plan.result }}" = success && test "${{ needs.test.result }}" = success

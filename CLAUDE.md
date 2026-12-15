@@ -77,8 +77,8 @@ tools/        persona-env/: invented people as synthetic home folders, with gold
               multilingual/: the score calibration between the embedding models and the shared model with every head.
 scripts/      build-map.mjs: updates a live map's status in ~/Downloads (the build map, or the sessions map with --map sessions).
 docs/         decisions/ (one file per decision); design-2026-11-20.md, the dashboard's design contract.
-.github/      workflows/check.yml: on every pull request, format check, then type-check and tests of what changed.
-              workflows/mac-draft.yml: on every push to main, the Mac installer as a draft release; build, sign and verify are separate jobs.
+.github/      workflows/check.yml: on every pull request, format, affected types and tests, with Core tests split across four Macs when affected.
+              workflows/mac-draft.yml: the Mac installer draft on main except for documentation-only pushes. Build, sign and verify run separately.
               workflows/cache-cleanup.yml: when a pull request closes, deletes its Actions caches.
               dependabot.yml: weekly update pull requests for npm, Cargo and the workflows' actions.
 ```

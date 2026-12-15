@@ -1,6 +1,6 @@
 # Release Uuli for Mac
 
-Every push to `main` starts **Mac installer draft**. It runs in four steps, each a job of its own (`docs/decisions/2026-12-12_a-release-is-built-and-signed-in-separate-jobs.md`):
+A push to `main` starts **Mac installer draft** unless it only changes `README.md`, the README banner or Markdown under `docs/`. Manual runs on main are always available. It runs in four steps, each a job of its own (`docs/decisions/2026-12-12_a-release-is-built-and-signed-in-separate-jobs.md`):
 
 1. **build** stages the server and compiles the shell for Apple silicon. It holds no signing secret.
 2. **sign** automatically signs, bundles, notarizes and packages the successful build on main.
@@ -9,9 +9,13 @@ Every push to `main` starts **Mac installer draft**. It runs in four steps, each
 
 Only a human maintainer may publish a release. Agents and workflows may prepare and verify drafts only. Never publish, mark a release latest, or create a release tag, even when asked to merge or ship. A maintainer must open the verified draft in GitHub Releases and personally select **Publish release**.
 
-The first draft is `v0.0.1`. Every merge refreshes that draft with the latest main commit, installer, checksum and cumulative GitHub release notes. Add your own notes outside the generated section to keep them on later builds. The upload job includes the proposed tag on every edit and verifies the release ID and tag before removing older assets. If GitHub replaces the tag with an `untagged-*` name, the job can restore a single matching installer draft using its title and generated notes. If several match and none has the intended tag, it stops for review.
+The first draft is `v0.0.1`. Every successful installer build refreshes that draft with the latest main commit, installer, checksum and cumulative GitHub release notes. Add your own notes outside the generated section to keep them on later builds. The upload job includes the proposed tag on every edit and verifies the release ID and tag before removing older assets. If GitHub replaces the tag with an `untagged-*` name, the job can restore a single matching installer draft using its title and generated notes. If several match and none has the intended tag, it stops for review.
 
-Publishing `v0.0.1` makes the next merge start `v0.0.2`. Builds are serialized. When several merges land together, one build can include them all. You can run the workflow again on main to refresh the current draft after configuring signing.
+Publishing `v0.0.1` makes the next installer build start `v0.0.2`. Builds are serialized. When several merges land together, one build can include them all. You can run the workflow again on main to refresh the current draft after configuring signing.
+
+The build reuses Cargo dependencies for the same lockfile, release profile, compiler and SDK. A cached Postgres installation must match the pinned versions and pass the same relocation, vector and text search checks as a new build. Signing and verification always run on the new app. The signing job compresses the updater while it builds and notarizes the disk image. Both must succeed.
+
+If GitHub returns incomplete release notes, the draft job retries the preview up to twice before uploading anything. If only the draft job failed, rerun that job while its verified installer artifact is available. Check the commit and all six assets before publishing.
 
 ## Give the build access to the models
 

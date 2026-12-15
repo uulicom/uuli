@@ -3,6 +3,10 @@ name: Mac installer draft
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - README.md
+      - docs/uuli-readme-header.jpg
+      - 'docs/**/*.md'
   workflow_dispatch:
 
 permissions:
@@ -55,14 +59,48 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - name: Install build tools
+      - name: Identify the Mac toolchain
+        id: tools
         run: |
           test "$(uname -m)" = arm64
           rustup target add aarch64-apple-darwin
-          brew install bison flex ffmpeg
-          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix flex)/bin" >> "$GITHUB_PATH"
+          echo "sdk=$( (sw_vers -buildVersion && xcrun --show-sdk-version && clang --version) | shasum -a 256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "rust=$(rustc -Vv | shasum -a 256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Cache the relocatable Postgres installation
+        id: postgres
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: packages/postgres/assets/darwin-arm64
+          key: postgres-arm64-v1-${{ steps.tools.outputs.sdk }}-${{ hashFiles('packages/postgres/scripts/build-postgres.mjs', 'packages/postgres/src/locale.ts') }}
+      # Only main builds populate these caches. Keep the app, staged files,
+      # credentials and signing job out of both caches.
+      - name: Cache Cargo dependencies for the release target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          key: rust-arm64-v1-${{ steps.tools.outputs.sdk }}-${{ steps.tools.outputs.rust }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/src-tauri/Cargo.toml') }}
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            apps/desktop/src-tauri/target/release/build
+            apps/desktop/src-tauri/target/release/deps
+            apps/desktop/src-tauri/target/release/.fingerprint
+            apps/desktop/src-tauri/target/aarch64-apple-darwin/release/build
+            apps/desktop/src-tauri/target/aarch64-apple-darwin/release/deps
+            apps/desktop/src-tauri/target/aarch64-apple-darwin/release/.fingerprint
+            !apps/desktop/src-tauri/target/**/uuli-*
+      - name: Install build tools
+        run: |
+          brew install ffmpeg
           npm ci
+      - name: Build Postgres from pinned sources
+        if: steps.postgres.outputs.cache-hit != 'true'
+        run: |
+          brew install bison flex
+          PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH"
+          npm run build-postgres -w @uuli/postgres
+      - name: Check cached Postgres, pgvector and text search from a relocated copy
+        if: steps.postgres.outputs.cache-hit == 'true'
+        run: npm run build-postgres -w @uuli/postgres -- --verify-only
       # By name, each file checked against the SHA-256 in packages/models/shipping.json.
       - name: Fetch the models a release ships
         env:
@@ -72,9 +110,8 @@ jobs:
           npm run fetch-shipping -w @uuli/models
       - name: Match release model files to the runtime packs
         run: node packages/models/scripts/check-runtime.ts sources packages/models/assets
-      - name: Build the database, set the app version and smoke-test the stage
+      - name: Set the app version and smoke-test the stage
         run: |
-          npm run build-postgres -w @uuli/postgres
           config=apps/desktop/src-tauri/tauri.conf.json
           jq --arg version "$VERSION" '.version = $version' "$config" > "$RUNNER_TEMP/tauri.json"
           cp "$RUNNER_TEMP/tauri.json" "$config"
@@ -172,16 +209,27 @@ jobs:
             signing=adhoc
             mode="Ad-hoc test build. New Altitude signing and Apple notarization are pending."
           fi
+          started=$SECONDS
           node apps/desktop/scripts/sign.ts --bundle
+          echo "App signing, bundling and notarization took $((SECONDS - started))s"
           node apps/desktop/scripts/check-bundle.ts --app "$app" --version "$VERSION"
           mkdir -p dist
           build="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           dmg="Uuli-$VERSION-macOS-arm64-$build.dmg"
           node packages/models/scripts/provenance.ts "$app" "$BUILD_SHA" > "dist/${dmg%.dmg}.models.json"
-          bash apps/desktop/scripts/dmg.sh "$app" "dist/$dmg"
+          # Both packaging tools only read the already stapled, verified app.
           if [[ "$signing" == notarized ]]; then
-            COPYFILE_DISABLE=1 tar -czf "dist/${dmg%.dmg}.app.tar.gz" -C "$(dirname "$app")" Uuli.app
+            (
+              started=$SECONDS
+              COPYFILE_DISABLE=1 tar -czf "dist/${dmg%.dmg}.app.tar.gz" -C "$(dirname "$app")" Uuli.app
+              echo "Updater compression took $((SECONDS - started))s"
+            ) &
+            updater=$!
           fi
+          dmg_status=0
+          bash apps/desktop/scripts/dmg.sh "$app" "dist/$dmg" || dmg_status=$?
+          if [[ "$signing" == notarized ]]; then wait "$updater"; fi
+          if (( dmg_status != 0 )); then exit "$dmg_status"; fi
           cd dist
           printf 'Apple silicon · macOS 13 or later\n\n%s\n\nBuilt from %s. Open the disk image and drag Uuli to Applications. Setup downloads about 85 MB for local search. Voice, dictation and reactions download models as needed. Your content stays on this Mac during these downloads.\n' "$mode" "$BUILD_SHA" > notes.md
           echo "signing=$signing" >> "$GITHUB_OUTPUT"

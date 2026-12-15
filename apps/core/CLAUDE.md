@@ -296,6 +296,6 @@ The settings panel and banner share `src/lib/settings/updates.svelte.ts`. The sh
 
 ## Tests
 
-- `npm test -w @uuli/core` runs every file in `test/` at once. Run whole files only, never a filter (`test/home.ts`).
+- `npm test -w @uuli/core` runs every file in `test/` at once. Run whole files only, never a filter (`test/home.ts`). CI splits these files into four groups with two workers per Mac. The throwaway home closes any open shared database at teardown. Use `closeMemory: false` only when the test closes it itself.
 - `test/floors.calibration.test.ts` scores each named meaning floor's table of invented pairs (`test/floors/`) with the bundled English model; a floor's value moves only with its table's recorded result, and a privacy floor never stops holding a pair its table holds (`docs/decisions/2026-12-09_every-threshold-has-its-table.md`).
 - `test/stall-budget.test.ts` holds a whole run on thousands of invented pages, searches and documents to no stall of 100 ms (`docs/decisions/2026-12-08_the-server-never-holds-its-thread.md`). Under `node --test` the scan runs on the test's own thread, so a scanner's long loop gives the thread back too (`breathe` in `@uuli/funnel`'s `util/breathe.ts`).
