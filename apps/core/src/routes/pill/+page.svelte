@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { still } from '#lib/ui/motion.ts';
   import MarkCircle from '#lib/brand/MarkCircle.svelte';
   import Button from '#lib/ui/Button.svelte';
   import Chip from '#lib/ui/Chip.svelte';
@@ -11,6 +12,7 @@
   import { Listener, transcribe } from '#lib/voice/listen.ts';
   import { Asks, pasteThroughPill, putNote, whyNotPut } from './put.ts';
   import {
+    idleCentre,
     inShell,
     isDrag,
     listen,
@@ -26,8 +28,8 @@
    * The pill (docs/decisions/2026-12-11_the-pill-sees-the-window-when-you-ask.md): Uuli over
    * every app. Closed, it is the mark alone. Pointing at it opens the microphone where the mark
    * was and a line to type; an ask takes one picture of that app's window, or of the regions the
-   * user marked. While Uuli works the pill is one line that says what it is doing, and the keys
-   * are back with the app. An answer unfolds under it; a draft goes into the app's text box only
+   * user marked. While Uuli works a larger mark sits over its status bar,
+   * with the keys back in the app. An answer unfolds under it; a draft goes into the app's text box only
    * on the click on "Put it in", and the pill then closes with a line that says so. A press
    * anywhere else folds it, with the answer still there to point at for a couple of minutes.
    */
@@ -41,6 +43,7 @@
     type Editor
   } from './voice.ts';
   type Mode = 'draft' | 'agent' | 'form';
+  let voiceAsk = $state(false);
   let held = $state.raw<Hold | null>(null);
   let choosingMic = $state(false);
   let micChoice = $state('');
@@ -99,6 +102,7 @@
 
   let front = $state<Front | null>(null);
   let edge = $state<Edge>('top');
+  let slot = 2;
   let over = $state(false);
   let open = $state(false);
   let typing = $state(false);
@@ -753,6 +757,7 @@
       held = null;
     }
     clearTimeout(meter);
+    pressingMic = false;
     preview = '';
     if (!transcribing) listener?.cancel();
     listener = null;
@@ -936,7 +941,12 @@
     text = words;
     marks = paths;
     targetPid = h.target?.own ? undefined : h.target?.pid;
-    await go('agent');
+    voiceAsk = true;
+    try {
+      await go('agent');
+    } finally {
+      voiceAsk = false;
+    }
   }
 
   async function toggleVoice() {
@@ -1003,11 +1013,15 @@
   }
 
   // Start on press. Keep keyboard activation and the second click to stop.
+  // Keep the mic under the pointer through the press. Its release checks
+  // whether the pointer is still over the button before moving the controls.
+  let pressingMic = $state(false);
   let startedOnPress = false;
   function micDown(e: PointerEvent) {
     if (e.button !== 0 || !e.isPrimary) return;
     startedOnPress = !recording;
     if (!startedOnPress) return;
+    pressingMic = true;
     (e.currentTarget as HTMLButtonElement).setPointerCapture(e.pointerId);
     void toggleVoice();
   }
@@ -1016,6 +1030,7 @@
     if (!startedOnPress || !e.isPrimary) return;
     const button = e.currentTarget as HTMLButtonElement;
     if (!button.contains(document.elementFromPoint(e.clientX, e.clientY))) cancelVoice();
+    pressingMic = false;
   }
 
   /** Stop and put what Whisper heard on the line for review. */
@@ -1067,6 +1082,39 @@
     } else void focusLine();
   }
 
+  // The observer and an entering sphere share the same placement request.
+  let placement: { width: number; height: number; ready: Promise<unknown> } | undefined;
+  function fitPanel(rect: DOMRect) {
+    const width = Math.ceil(rect.width);
+    const height = Math.ceil(rect.height);
+    if (placement?.width !== width || placement.height !== height) {
+      placement = { width, height, ready: shell('pill_size', { width, height }) };
+    }
+    return placement.ready;
+  }
+
+  // The webview stays anchored while AppKit opens the clip around the row.
+  // Give the sphere one starting transform and let CSS handle a quick release
+  // from wherever it is, without cancelling and restarting the animation.
+  function grow(mark: HTMLDivElement) {
+    if (still) return;
+    const panel = mark.parentElement!;
+    const rect = panel.getBoundingClientRect();
+    const { width, height } = rect;
+    const idle = idleCentre(edge, slot, Math.ceil(width), Math.ceil(height), window.screen);
+    const dx = idle.x - width / 2;
+    const dy = idle.y - (mark.offsetTop + mark.offsetHeight / 2);
+    mark.dataset.waiting = '';
+    mark.style.transform = `translate(${dx}px, ${dy}px) scale(0.5)`;
+    void fitPanel(rect).then(() => {
+      if (!mark.isConnected) return;
+      // Commit the resting position before enabling the transition.
+      mark.getBoundingClientRect();
+      delete mark.dataset.waiting;
+      mark.style.removeProperty('transform');
+    });
+  }
+
   onMount(() => {
     void fetch('/api/pill')
       .then((r) => r.json())
@@ -1091,7 +1139,10 @@
         front = f;
       },
       hover,
-      anchor: (e) => (edge = e),
+      anchor: (e, position) => {
+        edge = e;
+        slot = position;
+      },
       region: (r) => void marked(r),
       open: () => void focusLine(),
       voice: shortcut,
@@ -1114,9 +1165,10 @@
       },
       away
     });
-    void shell<{ edge: Edge; front: Front | null } | null>('pill_ready').then((s) => {
+    void shell<{ edge: Edge; slot: number; front: Front | null } | null>('pill_ready').then((s) => {
       if (!s) return;
       edge = s.edge;
+      slot = s.slot ?? 2;
       front = s.front;
     });
     // In a browser there is no pointer watcher: the page stays open to be looked at.
@@ -1131,9 +1183,7 @@
 
     // The window is the size of what is drawn, so the pill covers nothing it does not show.
     const size = new ResizeObserver(() => {
-      if (!root) return;
-      const r = root.getBoundingClientRect();
-      void shell('pill_size', { width: Math.ceil(r.width), height: Math.ceil(r.height) });
+      if (root) void fitPanel(root.getBoundingClientRect());
     });
     if (root) size.observe(root);
     return () => {
@@ -1147,25 +1197,27 @@
     };
   });
 
-  const working = $derived(
-    held
-      ? transcribing || held.released
-        ? 'Transcribing…'
-        : micPermission
-          ? 'Allow microphone access'
-          : starting
-            ? 'Opening microphone…'
-            : 'Uuli’s listening'
-      : busy === 'looking'
-        ? `Looking at ${regions.length || !app ? 'the screen' : app}…`
-        : busy === 'thinking'
-          ? mode === 'draft'
-            ? 'Writing it as you would…'
-            : 'Thinking…'
-          : busy === 'pasting'
-            ? 'Putting it in…'
-            : ''
+  const working = $derived.by(() => {
+    if (held) {
+      if (transcribing || held.released) return 'Transcribing…';
+      if (micPermission) return 'Allow microphone access';
+      if (starting) return 'Opening microphone…';
+      return 'Uuli’s listening';
+    }
+    if (recording && !pressingMic) {
+      if (transcribing) return 'Transcribing…';
+      return openingMic ? micStatus : preview || 'Uuli’s listening';
+    }
+    if (busy === 'looking') return `Looking at ${regions.length || !app ? 'the screen' : app}…`;
+    if (busy === 'thinking') return mode === 'draft' ? 'Writing it as you would…' : 'Thinking…';
+    return busy === 'pasting' ? 'Putting it in…' : '';
+  });
+  const showActivity = $derived(!!working && !dragging);
+  // Keep the bar under the same point through transcription and the reply.
+  const shortcutWidth = $derived(
+    held?.kind === 'agent' || (busy && voiceAsk) ? 'w-[27rem]' : held ? 'w-[18rem]' : ''
   );
+  const border = devProfile ? 'border-status-success-label' : 'border-accent';
 </script>
 
 <svelte:head>
@@ -1174,30 +1226,43 @@
   {@html '<style>html,body{background:transparent!important;overflow:hidden}</style>'}
 </svelte:head>
 
-<!--
-  One rounded shape. Closed: the mark, and beside it what Uuli is doing or just did. Open: the
-  microphone, the answer if there is one, the line, and what to do with it. On the bottom edge it grows up, so
-  its own row stays where it sits.
--->
+<!-- Keep the mark above the status on every edge. Measure the whole stack,
+     including the overlap, so the native window fits it as the status changes. -->
 <main
   bind:this={root}
-  class="absolute z-50 w-max p-2 {edge === 'bottom' ? 'start-0 bottom-0' : 'start-0 top-0'}"
+  class="absolute z-50 flex w-max flex-col items-center p-2 {edge === 'bottom'
+    ? 'bottom-0'
+    : 'top-0'} {edge === 'left'
+    ? 'start-0'
+    : edge === 'right'
+      ? 'end-0'
+      : 'start-1/2 -translate-x-1/2'}"
   data-edge={edge}
 >
+  {#if showActivity}
+    <div
+      use:grow
+      class:compact={!starting && !listening}
+      class="active-mark bg-surface-card shadow-2 relative z-10 -mb-2 grid size-[68px] place-items-center rounded-full border-2 {border}"
+    >
+      <MarkCircle size={52} label="Uuli" />
+    </div>
+  {/if}
   <div
-    class="bg-surface-card shadow-2 flex overflow-hidden border {devProfile
-      ? 'border-status-success-label'
-      : 'border-accent'} {unfolded ? 'rounded-20 w-[27rem]' : 'rounded-full'} {edge === 'bottom'
-      ? 'flex-col-reverse'
-      : 'flex-col'}"
+    class="bg-surface-card shadow-2 relative flex overflow-hidden border {border} {unfolded &&
+    !showActivity
+      ? 'rounded-20 w-[27rem]'
+      : 'rounded-full'} {edge === 'bottom' ? 'flex-col-reverse' : 'flex-col'}"
   >
-    <!--
-      The row. Closed, it is the mark alone, with a line beside it only while there is something
-      to say. Open, the microphone takes the mark's place, so pointing and one click is talking.
-    -->
     <!-- svelte-ignore a11y_no_static_element_interactions -- the row is a handle: its button carries the role -->
     <div
-      class="relative flex h-8 shrink-0 cursor-grab items-center gap-2 px-[3px] active:cursor-grabbing select-none {unfolded
+      class="relative flex shrink-0 items-center gap-2 select-none {showActivity
+        ? unfolded
+          ? 'h-11 w-[19rem] ps-1.5 pe-3.5'
+          : 'h-11 max-w-[30rem] px-3.5'
+        : 'h-8 cursor-grab px-[3px] active:cursor-grabbing'} {showActivity
+        ? shortcutWidth
+        : ''} {unfolded && !showActivity
         ? edge === 'left'
           ? 'justify-start'
           : edge === 'right'
@@ -1205,12 +1270,12 @@
             : 'justify-center'
         : ''}"
       onpointerdown={(e) => {
-        if (!held && !busy) rowDown(e);
+        if (!held && !busy && !recording) rowDown(e);
       }}
       onpointermove={rowMove}
       onpointerup={rowUp}
       onpointercancel={() => (press = null)}
-      title={unfolded ? undefined : 'Point here to ask Uuli. Drag to move.'}
+      title={unfolded || showActivity ? undefined : 'Point here to ask Uuli. Drag to move.'}
     >
       {#if unfolded}
         <button
@@ -1236,6 +1301,7 @@
           onpointerdown={micDown}
           onpointerup={micUp}
           onpointercancel={() => {
+            pressingMic = false;
             if (startedOnPress) cancelVoice();
           }}
           onclick={(e) => {
@@ -1289,38 +1355,57 @@
             <Icon name="x" size={13} /> Clear
           </Button>
         {/if}
-      {:else}
+      {/if}
+      {#if showActivity}
+        <span
+          role="status"
+          class="text-body text-content-primary flex min-w-0 flex-1 items-center gap-2 font-medium {shortcutWidth
+            ? 'justify-center'
+            : ''}"
+        >
+          {#if !unfolded}
+            <span class="flex shrink-0 gap-0.5" aria-hidden="true">
+              {#each [0, 1, 2] as d (d)}
+                <span
+                  class="think-dot bg-accent size-1.5 rounded-full"
+                  style:animation-delay="{d * 160}ms"
+                ></span>
+              {/each}
+            </span>
+          {/if}
+          {#if unfolded && listening && hasSignal && preview}
+            <!-- Keep the newest words in view without moving the stop button. -->
+            <span class="min-w-0 truncate text-start" dir="rtl"><bdi>{working}</bdi></span>
+          {:else}
+            <span class="truncate">{working}</span>
+          {/if}
+          {#if unfolded && !preview}
+            <span class="text-caption text-content-muted ms-auto shrink-0">Ask Uuli</span>
+          {:else if held && !held.released}
+            <span class="text-caption text-content-muted shrink-0">
+              {held.kind === 'agent' ? 'Ask Uuli' : 'Dictation'}
+            </span>
+          {/if}
+          {#if busy === 'thinking' && chat && chatReady}
+            <button
+              type="button"
+              class="text-accent-label text-small shrink-0 font-medium"
+              onclick={openChat}
+            >
+              Open chat
+            </button>
+          {/if}
+        </span>
+      {:else if !unfolded}
         <MarkCircle size={26} label="Uuli" />
         <span
-          class="text-body max-w-64 min-w-0 truncate font-medium {!dragging &&
-          (working || flash || waiting)
+          class="text-body max-w-[29rem] min-w-0 truncate font-medium {!dragging &&
+          (flash || waiting)
             ? ''
             : 'hidden'}"
           role="status"
         >
-          {#if working}
-            <span class="text-content-secondary flex items-center gap-2 pe-2.5">
-              <span class="flex gap-0.5" aria-hidden="true">
-                {#each [0, 1, 2] as d (d)}
-                  <span
-                    class="think-dot bg-accent size-1.5 rounded-full"
-                    style:animation-delay="{d * 160}ms"
-                  ></span>
-                {/each}
-              </span>
-              <span class="truncate">{working}</span>
-              {#if held && !held.released}
-                <span class="text-caption text-content-muted">
-                  {held.kind === 'agent' ? 'Ask Uuli' : 'Dictation'}
-                </span>
-              {/if}
-              {#if busy === 'thinking' && chat && chatReady}
-                <button type="button" class="text-accent text-small font-medium" onclick={openChat}>
-                  Open chat
-                </button>
-              {/if}
-            </span>
-          {:else if flash}
+          {#if flash}
             {#key flash}
               <span class="settle-in text-content-primary flex items-center gap-1.5 pe-2.5">
                 {#if verifiedFlash}
@@ -1355,7 +1440,7 @@
           }}
         />
       </div>
-    {:else if unfolded}
+    {:else if unfolded && !showActivity}
       <div
         class="border-border-subtle flex flex-col gap-2 px-2.5 pb-2.5 {edge === 'bottom'
           ? 'border-b pt-2.5'
@@ -1653,3 +1738,34 @@
     {/if}
   </div>
 </main>
+
+<style>
+  .active-mark {
+    transition: transform var(--motion-slow) cubic-bezier(0.28, 0.1, 0.18, 1);
+  }
+
+  /* The bar stays put. Keep four points of overlap at the idle diameter. */
+  .active-mark.compact {
+    transform: translateY(13px) scale(0.5);
+    transition-duration: var(--motion-base);
+  }
+
+  .active-mark:global([data-waiting]) {
+    transition: none;
+  }
+
+  .active-mark:global([data-waiting]) + div {
+    opacity: 0;
+    animation: none;
+  }
+
+  .active-mark + div {
+    animation: reveal-bar var(--motion-base) var(--ease-out-soft) var(--motion-fast) backwards;
+  }
+
+  @keyframes reveal-bar {
+    from {
+      opacity: 0;
+    }
+  }
+</style>

@@ -51,7 +51,29 @@ test('a place on the screen maps back into the picture, or to nothing outside it
 });
 
 // The pill's own rule for staying open, beside the geometry since neither needs a home.
-const { staysOpen } = await import('../src/routes/pill/shell.ts');
+const { idleCentre, staysOpen } = await import('../src/routes/pill/shell.ts');
+
+test('the sphere grows from the folded centre on each edge', () => {
+  const screen = { availWidth: 1440, availHeight: 900 };
+  assert.deepEqual(idleCentre('top', 2, 234, 122, screen), { x: 117, y: 25 });
+  assert.deepEqual(idleCentre('bottom', 2, 234, 122, screen), { x: 117, y: 97 });
+  assert.deepEqual(idleCentre('left', 2, 234, 122, screen), { x: 25, y: 25 });
+  assert.deepEqual(idleCentre('right', 2, 234, 122, screen), { x: 209, y: 25 });
+});
+
+test('the sphere stays at its original spot when the expanded panel is pushed away from a corner', () => {
+  const screen = { availWidth: 1440, availHeight: 540 };
+  assert.deepEqual(idleCentre('top', 0, 436, 122, screen), { x: 138, y: 25 });
+  assert.deepEqual(idleCentre('bottom', 4, 436, 122, screen), { x: 298, y: 97 });
+  assert.deepEqual(idleCentre('right', 4, 436, 122, screen), { x: 411, y: 38 });
+});
+
+test('a webview still reporting its folded bounds cannot push the starting mark out of view', () => {
+  const folded = { availWidth: 50, availHeight: 50 };
+  assert.deepEqual(idleCentre('bottom', 2, 450, 122, folded), { x: 225, y: 97 });
+  assert.deepEqual(idleCentre('left', 2, 306, 122, folded), { x: 25, y: 25 });
+});
+
 const idle = {
   typing: false,
   text: '',

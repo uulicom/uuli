@@ -379,7 +379,7 @@ fn tick(app: &AppHandle) {
                 };
                 let nearest = place::nearest(screen, at);
                 if native::pressing() {
-                    pill.set_frame(mtm, place::dragged(at));
+                    pill.set_pill_frame(mtm, place::dragged(at), s.anchor.edge);
                     if near.map(|(display, _)| display) != Some(screen.id) {
                         stage.set_frame(mtm, screen.frame);
                         says.push((STAGE, format!("spots({})", spots(screen))));
@@ -451,7 +451,7 @@ fn tick(app: &AppHandle) {
             if let Some(screen) = place::screen_of(&screens, s.display) {
                 let target = place::frame(screen, s.anchor, s.size);
                 if s.placed != Some(target) {
-                    pill.set_frame(mtm, target);
+                    pill.set_pill_frame(mtm, target, s.anchor.edge);
                     let first = s.placed.is_none();
                     s.placed = Some(target);
                     if first {
@@ -732,7 +732,10 @@ pub fn pill_size(app: AppHandle, width: f64, height: f64) {
     if !(width.is_finite() && height.is_finite()) {
         return;
     }
-    let size = (width.clamp(40.0, 640.0), height.clamp(32.0, 720.0));
+    let size = (
+        width.clamp(40.0, place::SURFACE.0),
+        height.clamp(32.0, place::SURFACE.1),
+    );
     on_main(&app, move |_, _, s| s.size = size);
 }
 

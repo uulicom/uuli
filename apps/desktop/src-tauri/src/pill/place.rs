@@ -13,6 +13,8 @@ pub const INSET: f64 = 8.0;
 pub const DIAMETER: f64 = 34.0;
 pub const SIDE: f64 = DIAMETER + 2.0 * INSET;
 pub const CLOSED: (f64, f64) = (SIDE, SIDE);
+/// WebKit keeps one drawing surface. Only the visible panel takes clicks.
+pub const SURFACE: (f64, f64) = (640., 720.);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -115,6 +117,19 @@ pub fn frame(screen: &Screen, at: Anchor, (w, h): (f64, f64)) -> Rect {
     }
 }
 
+/// Match the page's alignment inside the fixed webview. The native panel
+/// clips the rest, so a window resize never reflows the rendered page.
+pub fn surface(at: Edge, panel: Rect) -> Rect {
+    let (w, h) = SURFACE;
+    let x = match at {
+        Edge::Left => 0.,
+        Edge::Right => panel.w - w,
+        Edge::Top | Edge::Bottom => (panel.w - w) / 2.,
+    };
+    let y = if at == Edge::Bottom { panel.h - h } else { 0. };
+    Rect { x, y, w, h }
+}
+
 /// The folded circle follows the pointer even when the drag began on a wide header.
 pub fn dragged((x, y): (f64, f64)) -> Rect {
     Rect {
@@ -183,6 +198,24 @@ mod tests {
                 w: 1512.0,
                 h: 874.0,
             },
+        }
+    }
+
+    #[test]
+    fn changing_the_clip_keeps_the_same_surface_at_the_dock() {
+        let screen = laptop();
+        for edge in [Edge::Top, Edge::Right, Edge::Bottom, Edge::Left] {
+            let anchor = Anchor { edge, slot: 2 };
+            let position = |size| {
+                let panel = frame(&screen, anchor, size);
+                let view = surface(edge, panel);
+                assert!(view.x <= 0. && view.y <= 0.);
+                assert!(view.x + view.w >= panel.w && view.y + view.h >= panel.h);
+                (panel.x + view.x, panel.y + view.y, view.w, view.h)
+            };
+            for size in [(306., 122.), (450., 122.), (322., 122.), (231., 122.)] {
+                assert_eq!(position(CLOSED), position(size));
+            }
         }
     }
 

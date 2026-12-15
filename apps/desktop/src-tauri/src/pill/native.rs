@@ -7,12 +7,12 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{define_class, msg_send, sel, ClassType, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSEvent, NSPanel, NSResponder, NSScreen, NSWindow, NSWindowCollectionBehavior,
-    NSWindowStyleMask, NSWorkspace,
+    NSAutoresizingMaskOptions, NSEvent, NSPanel, NSResponder, NSScreen, NSWindow,
+    NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
 };
-use objc2_foundation::{ns_string, NSNumber, NSObject, NSPoint, NSRect, NSSize};
+use objc2_foundation::{ns_string, NSNumber, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize};
 
-use super::place::{Rect, Screen};
+use super::place::{self, Edge, Rect, Screen};
 
 /// Above every app's own windows and under menus: `NSStatusWindowLevel`.
 const LEVEL: isize = 25;
@@ -109,13 +109,43 @@ impl Window {
         fits
     }
 
-    pub fn set_frame(&self, mtm: MainThreadMarker, rect: Rect) {
-        let top = main_height(mtm);
-        let frame = NSRect::new(
-            NSPoint::new(rect.x, top - rect.y - rect.h),
+    fn frame(mtm: MainThreadMarker, rect: Rect) -> NSRect {
+        NSRect::new(
+            NSPoint::new(rect.x, main_height(mtm) - rect.y - rect.h),
             NSSize::new(rect.w, rect.h),
-        );
-        self.ns(mtm).setFrame_display(frame, true);
+        )
+    }
+
+    pub fn set_frame(&self, mtm: MainThreadMarker, rect: Rect) {
+        self.ns(mtm).setFrame_display(Self::frame(mtm, rect), true);
+    }
+
+    /// Wry normally resizes WebKit with the window. During a shortcut that can
+    /// show the old small backing at the leading edge for one frame. Reposition
+    /// the same surface and its clip together before AppKit draws either one.
+    pub fn set_pill_frame(&self, mtm: MainThreadMarker, rect: Rect, edge: Edge) {
+        let window = self.ns(mtm);
+        let view = window.contentView().and_then(|parent| {
+            let class = AnyClass::get(c"WKWebView")?;
+            let web = parent.subviews().iter().find(|v| v.isKindOfClass(class))?;
+            Some((web, parent.isFlipped()))
+        });
+        let Some((web, flipped)) = view else {
+            return self.set_frame(mtm, rect);
+        };
+        let surface = place::surface(edge, rect);
+        let y = if flipped {
+            surface.y
+        } else {
+            rect.h - surface.h - surface.y
+        };
+        web.setAutoresizingMask(NSAutoresizingMaskOptions::ViewNotSizable);
+        window.setFrame_display(Self::frame(mtm, rect), false);
+        web.setFrame(NSRect::new(
+            NSPoint::new(surface.x, y),
+            NSSize::new(surface.w, surface.h),
+        ));
+        window.displayIfNeeded();
     }
 
     pub fn set_alpha(&self, mtm: MainThreadMarker, alpha: f64) {
