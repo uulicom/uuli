@@ -5,6 +5,13 @@ import { toast } from '#lib/ui/toast.svelte.ts';
 import { runSave } from '#lib/ui/undo.ts';
 
 export interface WatchView {
+  provider?: {
+    id: string;
+    cli: 'claude' | 'codex';
+    issue: 'sign-in' | 'limit' | 'unavailable';
+    failures: number;
+    retryAt: number;
+  };
   on: boolean;
   collecting: boolean;
   paused: boolean;
@@ -47,8 +54,10 @@ let timer: ReturnType<typeof setInterval> | undefined;
 /** Starts polling once; returns a stop function for the layout that started it. */
 export function pollWatch(): () => void {
   void refreshWatch();
+  window.addEventListener('focus', refreshWatch);
   timer ??= setInterval(() => void refreshWatch(), 20_000);
   return () => {
+    window.removeEventListener('focus', refreshWatch);
     clearInterval(timer);
     timer = undefined;
   };

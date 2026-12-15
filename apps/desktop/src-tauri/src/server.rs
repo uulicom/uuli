@@ -574,6 +574,16 @@ fn diagnostics(mut stream: impl Read, mut log: impl Write) {
             let category = match line.as_slice() {
                 b"uuli: provider failed" => "provider failed",
                 b"uuli: provider timeout" => "provider timeout",
+                b"uuli: provider claude sign-in" => "provider claude sign-in",
+                b"uuli: provider claude limit" => "provider claude limit",
+                b"uuli: provider claude unavailable" => "provider claude unavailable",
+                b"uuli: provider claude verified" => "provider claude verified",
+                b"uuli: provider claude recovered" => "provider claude recovered",
+                b"uuli: provider codex sign-in" => "provider codex sign-in",
+                b"uuli: provider codex limit" => "provider codex limit",
+                b"uuli: provider codex unavailable" => "provider codex unavailable",
+                b"uuli: provider codex verified" => "provider codex verified",
+                b"uuli: provider codex recovered" => "provider codex recovered",
                 b"uuli: ledger failed" => "ledger failed",
                 b"uuli: run failed" => "run failed",
                 b"uuli: request failed" => "request failed",
@@ -583,9 +593,33 @@ fn diagnostics(mut stream: impl Read, mut log: impl Write) {
                     continue;
                 }
             };
-            let _ = writeln!(log, "uuli: {category}");
+            if category.starts_with("provider claude ") || category.starts_with("provider codex ") {
+                let at = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+                let _ = writeln!(log, "uuli: {category} at {at}");
+            } else {
+                let _ = writeln!(log, "uuli: {category}");
+            }
             line.clear();
         }
+    }
+}
+
+#[test]
+fn diagnostics_keep_only_provider_transitions_with_a_local_timestamp() {
+    let input = b"uuli: provider claude sign-in\nuuli: provider claude sign-in private\nuuli: provider codex recovered\n";
+    let mut out = Vec::new();
+    diagnostics(&input[..], &mut out);
+    let output = String::from_utf8(out).unwrap();
+    let lines = output.lines().collect::<Vec<_>>();
+    assert_eq!(lines.len(), 2);
+    for (line, prefix) in lines.iter().zip([
+        "uuli: provider claude sign-in at ",
+        "uuli: provider codex recovered at ",
+    ]) {
+        assert!(line.strip_prefix(prefix).unwrap().parse::<u64>().is_ok());
     }
 }
 

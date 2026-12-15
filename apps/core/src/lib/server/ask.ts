@@ -1,3 +1,4 @@
+import { providerMessage } from './ai/health.ts';
 import { listRow } from './truth/list.ts';
 import { sensitiveInput } from './direct-input.ts';
 import { INPUT_WARNING } from '../input-warning.ts';
@@ -1020,12 +1021,7 @@ async function answerTurn(
   // An AI that left the answer field empty: the answer is what the turn kept and changed,
   // said from state; with nothing changed the turn failed, and says so with Try again.
   const stated = body || drafts.length || !raw ? [] : await saidFromState(turn, noted);
-  const failure =
-    !r.ok && r.why === 'sign-in'
-      ? 'Uuli couldn’t use your Claude sign-in. Check the selected Claude profile in Settings, then try again.'
-      : !r.ok && r.why === 'limit'
-        ? 'Claude reported a usage limit. Try again later or choose another AI in Settings.'
-        : UNREACHABLE;
+  const failure = r.ok ? UNREACHABLE : providerMessage(agent, r.why, UNREACHABLE);
   const answer = shown(body || stated.join('\n') || (raw ? '' : failure));
   // The urgent steps after a scam, when the AI offered them this turn (`scam_steps`).
   const scamSteps = body ? scamStepsOf(turn) : null;

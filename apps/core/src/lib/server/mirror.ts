@@ -1,3 +1,4 @@
+import { providerMessage } from './ai/health.ts';
 // The Mirror: patterns under what the user does (tensions, rhythms, what they start and do not
 // finish), asked of their AI from the last summary and the reveal. Each insight is kept as a claim
 // under its finding's handle (`formFindings`), so a "That's wrong" stays said look after look.
@@ -427,7 +428,7 @@ export async function askMirror(): Promise<MirrorView | { error: string }> {
     ms: 240_000,
     pieces: read.prompt.pieces
   });
-  if (!answer.ok) return { error: "Your AI didn't answer just now. Try again." };
+  if (!answer.ok) return { error: providerMessage(choice.agent, answer.why) };
   const view = await inMirrorTurn(async () =>
     forgetsSoFar() === read.forgets
       ? applyLook(
