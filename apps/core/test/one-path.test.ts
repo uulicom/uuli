@@ -831,3 +831,33 @@ test('an interactive reveal queues commitment IDs and sorting waits for playback
   assert.equal(fake.runs.length, 1, 'a queued line cannot go to the AI after losing access');
   assert.deepEqual(await mem.getSetting('sort-retry'), []);
 });
+
+test('an expired session pauses new batches and preserves queued lines until a working request', async () => {
+  const { trackRequest } = await import('#lib/server/ai/health.ts');
+  trackRequest(agent)({ ok: true });
+  await saveState({ on: true, pausedUntil: null, aiSort: true });
+  await mem.setSetting('sort-retry', []);
+  const first = msg('auth-1', 'Will you bring the mugs?');
+  const next = msg('auth-2', 'Can you bring the plates too?');
+  await logged(first);
+  await logged(next);
+  const failed = install(() => ({
+    code: 1,
+    stdout: JSON.stringify({ type: 'result', is_error: true, error: 'authentication_failed' })
+  }));
+  for (const line of [first, next]) {
+    const read = await sortLines([line], { agent, context: [line], now: MON });
+    assert.ok(read.has(line.id));
+  }
+  for (let i = 0; i < 5; i++) await retrySorts(MON);
+  assert.equal(failed.runs.length, 1);
+  assert.deepEqual(await mem.getSetting('sort-retry'), [
+    { ids: ['messages:auth-1'], tries: 1 },
+    { ids: ['messages:auth-2'], tries: 0 }
+  ]);
+  trackRequest(agent)({ ok: true });
+  const working = install(() => ({ value: { items: [{ n: 0, keep: false }] } }));
+  await retrySorts(MON);
+  assert.equal(working.runs.length, 2);
+  assert.deepEqual(await mem.getSetting('sort-retry'), []);
+});

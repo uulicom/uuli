@@ -1,3 +1,4 @@
+import { providerNotice } from '#lib/server/ai/health.ts';
 import { json } from '@sveltejs/kit';
 import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
@@ -37,6 +38,7 @@ export async function GET() {
   const paused = s.on && !!s.pausedUntil && new Date(s.pausedUntil) > new Date();
   const access = await mem.getSetting<AccessChoice>('access');
   return json({
+    provider: providerNotice(access),
     on: s.on,
     collecting: collecting(s),
     paused,

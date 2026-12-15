@@ -120,3 +120,82 @@ test('an unreadable status never starts a login, nor can an unlisted folder or f
   assert.equal((await post(picked)).status, 403);
   assert.equal(calls, 1);
 });
+
+test('a rejected request can renew the selected login without changing MCP or trusting stale status', async () => {
+  const { trackRequest, providerNotice } = await import('#lib/server/ai/health.ts');
+  const mem = await memory();
+  const agent = { cli: 'codex' as const, profileDir: join(home, '.codex') };
+  const access = { agent, aiReadsText: true, sources: {}, folders: [] };
+  await mem.setSetting('access', access);
+  trackRequest(agent)({ ok: false, why: 'sign-in' });
+  const id = providerNotice(access)!.id;
+  let verified = false;
+  const commands: string[] = [];
+  _useConnectRunner(async (cmd, args) => {
+    commands.push([cmd, ...args].join(' '));
+    return args.length === 1
+      ? { ok: true, out: '' }
+      : verified
+        ? { ok: true, out: 'Logged in using ChatGPT' }
+        : { ok: false, out: 'Not logged in' };
+  });
+  const reconnect = { action: 'reconnect', id };
+  assert.equal((await ask({ ...reconnect, id: 'stale' })).ok, false);
+  await assert.rejects(post(reconnect, 'https://example.org'), { status: 403 });
+  await mem.setSetting('access', { ...access, privateMode: true });
+  assert.equal((await post(reconnect)).status, 403);
+  await mem.setSetting('access', { ...access, agent: { cli: 'claude' } });
+  assert.equal((await ask(reconnect)).ok, false);
+  assert.deepEqual(commands, []);
+  await mem.setSetting('access', access);
+  for (verified of [false, true]) {
+    let result = await ask(reconnect);
+    assert.ok(result.pending);
+    for (let i = 0; i < 80 && result.pending; i++) {
+      await delay(20);
+      result = await ask({ action: 'progress', id: result.pending });
+    }
+    assert.equal(result.ok, verified);
+    assert.equal(!providerNotice(access), verified);
+  }
+  assert.deepEqual(commands, [
+    'codex login',
+    'codex login status',
+    'codex login',
+    'codex login status'
+  ]);
+  assert.equal((await ask(reconnect)).ok, false);
+});
+
+test('Claude recovery requires the browser account to match the request sandbox', async (t) => {
+  const { trackRequest, providerNotice } = await import('#lib/server/ai/health.ts');
+  const { useCliRunner } = await import('#lib/server/ai/run.ts');
+  const { fakeCli } = await import('./fake-cli.ts');
+  t.after(() => useCliRunner(null));
+  const access = {
+    agent: { cli: 'claude' as const, profileDir: join(home, '.claude') },
+    aiReadsText: true,
+    sources: {},
+    folders: []
+  };
+  await (await memory()).setSetting('access', access);
+  trackRequest(access.agent)({ ok: false, why: 'sign-in' });
+  const id = providerNotice(access)!.id;
+  const status = (name: string) =>
+    JSON.stringify({ loggedIn: true, email: name + '@example.test' });
+  _useConnectRunner(async (_cli, args) => ({
+    ok: true,
+    out: args.includes('login') ? '' : status('selected')
+  }));
+  for (const name of ['other', 'selected']) {
+    useCliRunner(fakeCli(() => ({ stdout: status(name) })).runner);
+    let result = await ask({ action: 'reconnect', id });
+    assert.ok(result.pending);
+    for (let i = 0; i < 80 && result.pending; i++) {
+      await delay(20);
+      result = await ask({ action: 'progress', id: result.pending });
+    }
+    assert.equal(result.ok, name === 'selected');
+    assert.equal(!providerNotice(access), name === 'selected');
+  }
+});

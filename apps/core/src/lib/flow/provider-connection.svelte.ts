@@ -17,10 +17,21 @@ export class ProviderConnection {
     profileDir: string,
     add = api.connect
   ): Promise<ProviderProgress> {
-    const attempt = ++this.attempt;
     const profile = { cli, profileDir };
+    return this.follow(add({ ...profile, interactive: platform.os === 'darwin' }), () =>
+      add(profile)
+    );
+  }
+
+  reconnect(id: string) {
+    // Reconnection verifies the account on the server without registering any MCP tools.
+    return this.follow(api.reconnect(id));
+  }
+
+  private async follow(start: Promise<ProviderProgress>, verify?: () => Promise<ProviderProgress>) {
+    const attempt = ++this.attempt;
     const cancelled = { ok: false, message: 'Sign-in cancelled.' };
-    let result = await add({ ...profile, interactive: platform.os === 'darwin' });
+    let result = await start;
     if (!result.pending) return result;
     try {
       while (result.pending) {
@@ -34,9 +45,9 @@ export class ProviderConnection {
         result = await api.providerProgress(result.pending);
       }
       if (this.attempt !== attempt) return cancelled;
-      if (!result.ok) return result;
+      if (!result.ok || !verify) return result;
       // A login exit code alone never connects a profile. Recheck without starting a second sign-in.
-      const checked = await add(profile);
+      const checked = await verify();
       return !checked.signedOut
         ? checked
         : { ok: false, message: 'This profile still appears signed out. Choose it to try again.' };

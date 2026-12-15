@@ -19,6 +19,7 @@
   import PermitLayer from '#lib/permits/PermitLayer.svelte';
   import Palette from '#lib/shell/Palette.svelte';
   import { palette } from '#lib/shell/palette.svelte.ts';
+  import ProviderNotice from '#lib/shell/ProviderNotice.svelte';
   import Sidebar from '#lib/shell/Sidebar.svelte';
   import { pollWatch } from '#lib/shell/watch.svelte.ts';
   import Icon from '#lib/ui/Icon.svelte';
@@ -148,6 +149,7 @@
     {#if page.url.pathname !== '/settings' || sectionFor(page.url.hash.slice(1))[0] !== 'voice'}
       <Updates />
     {/if}
+    <ProviderNotice />
     <div
       id="screen"
       class="relative min-h-0 flex-1 overflow-hidden rounded-14 outline-none max-sm:rounded-none"

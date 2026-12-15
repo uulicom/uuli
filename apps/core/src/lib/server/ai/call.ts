@@ -1,3 +1,4 @@
+import { trackRequest } from './health.ts';
 import { fullTextAllowed, sharingSignal } from '../mcp-grants.ts';
 import { grokTurn } from './grok.ts';
 import { LOOKUP_RULE } from '#lib/agent-context.ts';
@@ -265,7 +266,10 @@ export async function callAi<T = string>(req: AiRequest): Promise<AiResult<T>> {
       (gate.fullText && !(await fullTextAllowed(latest, asked.agent)))
     )
       return { ok: false as const, why: 'failed' as const, tokens: null };
-    return send<T>({ ...asked, model }, system, schema, tools, clock);
+    const finish = trackRequest(asked.agent);
+    const result = await send<T>({ ...asked, model }, system, schema, tools, clock);
+    if (!asked.signal?.aborted) finish(result);
+    return result;
   }).finally(() => live && closeTurn(live));
   const since = (t?: number) => (t === undefined ? null : Math.round(t - clock.start));
   const res = clock.result as
@@ -646,7 +650,7 @@ async function send<T>(
       const answer = exited(out, req) ?? claudeAnswer<T>(result, text, schema !== null);
       const issue =
         req.agent.cli === 'claude' && !answer.ok && !out.timedOut
-          ? claudeFailure(out, events, result)
+          ? providerIssue(out, events, result)
           : undefined;
       const sent: Answer<T> = issue ? { ok: false as const, why: issue } : answer;
       return {
@@ -710,6 +714,10 @@ async function send<T>(
     const events = jsonEvents(out.stdout);
     const turn = schema === null && readableTurn(events) ? turnText(turnSteps(events)) : null;
     const answer = exited(out, req) ?? codexAnswer<T>(outPath, turn, schema !== null);
+    if (!answer.ok && !out.timedOut) {
+      const issue = providerIssue(out, events, null);
+      if (issue) return { ok: false, why: issue, tokens: null, ...toolsUsed };
+    }
     if (answer.ok && req.schema) restoreOptionalFields(answer.value, req.schema);
     const final = events.findLast((e) => e.type === 'turn.completed');
     return { ...answer, ...tokenCounts(final?.usage, 'codex'), ...toolsUsed };
@@ -745,7 +753,7 @@ export function claudeTurn(prompt: string, pictures: { path: string }[]): string
 }
 
 // Only inspect provider errors on a failed call. Never quote them to the user or persist them.
-function claudeFailure(
+function providerIssue(
   out: CliOut,
   events: Record<string, unknown>[],
   result: Record<string, unknown> | null | undefined
@@ -753,19 +761,36 @@ function claudeFailure(
   const errors = [out.stderr];
   if (!events.length && !result && out.code !== 0) errors.push(out.stdout);
   for (const event of events.length ? events : result ? [result] : []) {
-    if (event.type !== 'error' && event.is_error !== true && !event.error) continue;
-    const detail = event.error as { type?: unknown; message?: unknown } | undefined;
-    for (const field of [event.error, detail?.type, detail?.message, event.message, event.result])
+    if (
+      event.type !== 'error' &&
+      event.type !== 'turn.failed' &&
+      event.is_error !== true &&
+      !event.error
+    )
+      continue;
+    const detail = event.error as { type?: unknown; code?: unknown; message?: unknown } | undefined;
+    for (const field of [
+      event.error,
+      detail?.type,
+      detail?.code,
+      detail?.message,
+      event.message,
+      event.result
+    ])
       if (typeof field === 'string') errors.push(field);
   }
   const message = errors.join(' ');
   if (
-    /authentication[_ ](?:failed|error)|not (?:logged|signed) in|please (?:run )?\/login|login required|invalid (?:api key|oauth token)|oauth token (?:has )?expired|api error:\s*401\b/i.test(
+    /authentication[_ ](?:failed|error)|refresh[_ ]token[_ ](?:expired|revoked|reused)|refresh token (?:has |was |is )?(?:expired|revoked|(?:already )?(?:been )?(?:used|reused))|please (?:log|sign) in again|invalid_grant|unexpected status 401\b|not (?:logged|signed) in|please (?:run )?\/login|login required|invalid (?:api key|oauth token)|oauth token (?:has )?expired|api error:\s*401\b/i.test(
       message
     )
   )
     return 'sign-in';
-  if (/rate[_ -]limit|usage[_ -]limit|quota[_ -]exceeded|api error:\s*429\b/i.test(message))
+  if (
+    /rate[_ -]limit|usage[_ -]limit|unexpected status 429\b|quota[_ -]exceeded|api error:\s*429\b/i.test(
+      message
+    )
+  )
     return 'limit';
   return undefined;
 }

@@ -1,3 +1,4 @@
+import { providerMessage } from './ai/health.ts';
 import { formPreview, formRecall, type FormOption } from './form-profile.ts';
 import { sensitiveInput } from './direct-input.ts';
 import { INPUT_WARNING } from '../input-warning.ts';
@@ -406,7 +407,8 @@ export async function overlayAsk(
       ))
     };
   }
-  if (!r.ok || typeof r.value.text !== 'string')
+  if (!r.ok) return { error: providerMessage(choice.agent, r.why) };
+  if (typeof r.value.text !== 'string')
     return { error: "Your AI didn't answer just now. Try again." };
   // An answer is the AI's own words: no code reads it (decision 4, 2026-12-09).
   // Nor does an answer choose an action: a paste is the user's click, never the AI's say-so.

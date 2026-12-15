@@ -1,3 +1,4 @@
+import { providerNotice, recovered } from '#lib/server/ai/health.ts';
 import { installationProgress, installProvider } from '#lib/server/ai/provider-install.ts';
 import { grokReady, grokSupported } from '#lib/server/grok-login.ts';
 import { homedir } from 'node:os';
@@ -190,7 +191,7 @@ async function interactiveClient(cli: unknown, dir: unknown) {
   return agent;
 }
 
-function login(agent: Client, env: NodeJS.ProcessEnv) {
+function login(agent: Client, env: NodeJS.ProcessEnv, recoveryId?: string) {
   const { cli, profileDir } = agent;
   // Provider sign-in gets no Uuli key, API key, inherited login or shell startup options.
   const clean: NodeJS.ProcessEnv = {};
@@ -207,7 +208,15 @@ function login(agent: Client, env: NodeJS.ProcessEnv) {
   }
   const args =
     cli === 'claude' ? ['auth', 'login'] : cli === 'codex' ? ['login'] : ['login', '--oauth'];
-  return startLogin(cli, profileDir, (watch) => run(cli, args, clean, undefined, watch));
+  return startLogin(cli, profileDir, async (watch) => {
+    const result = await run(cli, args, clean, undefined, watch);
+    if (!result.ok || !recoveryId) return result;
+    if (watch.signal.aborted || (await signInStatus(agent, env)) !== true) return { ok: false };
+    const access = await (await memory()).getSetting<AccessChoice>('access');
+    if (watch.signal.aborted || providerNotice(access)?.id !== recoveryId) return { ok: false };
+    recovered(agent, recoveryId);
+    return { ok: true };
+  });
 }
 
 function bridgeArgs(url: URL, agent: Client) {
@@ -375,6 +384,21 @@ export async function POST({ request, url }) {
       request.headers.get('content-type')?.split(';')[0] !== 'application/json'
     )
       error(403, 'Use Connect on this Mac.');
+    if (asked?.action === 'reconnect') {
+      // The account must still be selected. A saved login may look valid after a request rejected it.
+      const access = await (await memory()).getSetting<AccessChoice>('access');
+      const notice = providerNotice(access);
+      if (!access?.agent || notice?.issue !== 'sign-in' || notice.id !== asked.id)
+        return json({ ok: false, message: 'The selected AI or its sign-in changed. Try again.' });
+      const dir = access.agent.profileDir || join(readHome() ?? NO_HOME, '.' + notice.cli);
+      const agent = await interactiveClient(notice.cli, dir);
+      const env = agentEnv(agent, await pathList());
+      if (
+        providerNotice(await (await memory()).getSetting<AccessChoice>('access'))?.id !== notice.id
+      )
+        return json({ ok: false, message: 'The selected AI changed. Try again.' });
+      return json(login(agent, env, notice.id), { headers: { 'cache-control': 'no-store' } });
+    }
     if (asked?.action === 'install') {
       const cli = asked.cli;
       if (cli !== 'claude' && cli !== 'codex' && cli !== 'grok') error(400, 'Unknown provider.');

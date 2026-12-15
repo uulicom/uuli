@@ -45,6 +45,7 @@
   import { itemSaves, saveItem } from '#lib/keepers/nudge.ts';
   import { NO_AI, NO_AI_LINE } from '#lib/no-ai.ts';
   import Button from '#lib/ui/Button.svelte';
+  import { refreshWatch, watch } from '#lib/shell/watch.svelte.ts';
   import PermissionCard from '#lib/chats/PermissionCard.svelte';
   import { permissionsIn } from '#lib/chats/permissions.ts';
   import LiveReadsAsk from '#lib/chats/LiveReadsAsk.svelte';
@@ -564,6 +565,14 @@
     lines.find((l) => l.role === 'uuli' && draftsIn(l.trail).some((d) => d.unstudied))?.id ?? null
   );
   const lastLine = $derived(lines.at(-1));
+  $effect(() => {
+    if (
+      lastLine?.role === 'uuli' &&
+      !thinking &&
+      (lastLine.failed || untrack(() => watch.view?.provider))
+    )
+      void refreshWatch();
+  });
   const requested = $derived.by(() => {
     if (lastLine?.role !== 'uuli' || lastLine.failed || thinking) return [];
     const ids = permissionsIn(lastLine.text, lastLine.trail?.permissions);

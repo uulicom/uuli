@@ -1,3 +1,4 @@
+import { sortingPaused } from '../ai/health.ts';
 // The list processor: new messages become keepers while the watcher collects, read by the user's AI
 // with sorting on and by the reader on this Mac with it off. Every call refreshes against the
 // calendar, so past plans retire. A message older than the cut-off (a day before Uuli first read
@@ -80,6 +81,7 @@ export async function sortLines(
   if (!lines.length) return read;
   const mem = await memory();
   const later: string[] = [];
+  const deferred: string[] = [];
   const waits = new Set<string>();
   const sorted = new Map<Msg, SorterResult>();
   const byConv = new Map<string, Msg[]>();
@@ -101,6 +103,15 @@ export async function sortLines(
   // Each try reads half as many lines a call as the one before.
   const size = Math.max(5, BATCH >> tries);
   for (let i = 0; i < inputs.length; i += size) {
+    if (sortingPaused(opts.agent)) {
+      // Unsent lines keep their original retry budget and are rechecked on the next sweep.
+      for (const { msg } of inputs.slice(i)) {
+        deferred.push(eventIdOf(msg));
+        read.add(msg.id);
+        waits.add(msg.id);
+      }
+      break;
+    }
     const batch = inputs.slice(i, i + size);
     const r = await sortWithAgent(opts.agent, batch, {
       gate: await openGate('sort'),
@@ -126,6 +137,7 @@ export async function sortLines(
     for (const x of batch) read.add(x.msg.id);
   }
   if (later.length) await waitForSort(later, tries + 1);
+  if (deferred.length) await waitForSort(deferred, tries);
   // The item each line made or joined: a later line the AI says is about the same job
   // (`same_as`) joins that item, never a second one.
   const made = new Map<Msg, string>();
@@ -417,6 +429,7 @@ export async function retrySorts(now = new Date()): Promise<void> {
     for (const batch of queued) {
       if (revealPlaying()) return;
       const access = await mem.getSetting<AccessChoice>('access');
+      if (watch.aiSort && access?.agent && sortingPaused(access.agent)) return;
       const allowed = (m: Msg) =>
         (m.app === 'Mail' ? access?.deep?.mail : access?.deep?.messages) === true;
       const lines = (await linesBack(mem.db, batch.ids)).filter(allowed);

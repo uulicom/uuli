@@ -1,3 +1,4 @@
+import { providerMessage } from './ai/health.ts';
 // Make something: drafts in the user's voice, saved as Markdown in Documents/Uuli Drafts (or
 // Uuli's own folder when Documents syncs to iCloud), journaled with Undo. Nothing is sent.
 import { randomUUID } from 'node:crypto';
@@ -669,7 +670,7 @@ export async function composeDraft(
     ms: 240_000,
     pieces
   });
-  if (!answer.ok) return { error: "Your AI didn't answer just now. Try again." };
+  if (!answer.ok) return { error: providerMessage(choice.agent, answer.why) };
   const said = answer.value.did?.trim() || undefined;
   // The AI's claim that it did something shows only if one of the user's tools finished a call.
   const finished = !!answer.toolsUsed?.some((t) => t.server !== 'builtin' && (t.done ?? 0) > 0);
