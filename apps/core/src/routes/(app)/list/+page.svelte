@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { unfinished } from '#lib/unfinished.svelte.ts';
   import { afterNavigate } from '$app/navigation';
   import { onMount, tick } from 'svelte';
   import { dateWords, dayOf, dueWords, dueStart } from '@uuli/contract';
@@ -49,18 +50,37 @@
   import { ms, FLIP } from '#lib/ui/motion.ts';
   import { get, send } from '#lib/api.ts';
   import TaskSpace from '#lib/keepers/TaskSpace.svelte';
-  // Keep unfinished text on this screen only, separate for each item.
-  class TaskDraft {
-    note = $state('');
-    message = $state('');
-    to = $state('');
-    ask = $state('');
-  }
-  const draftsByItem = new Map<string, TaskDraft>();
   function draftFor(id: string) {
-    let draft = draftsByItem.get(id);
-    if (!draft) draftsByItem.set(id, (draft = new TaskDraft()));
-    return draft;
+    const note = unfinished('note:' + id);
+    const message = unfinished('message:' + id);
+    const to = unfinished('recipient:' + id);
+    const ask = unfinished('instructions:' + id);
+    return {
+      get note() {
+        return note.text;
+      },
+      set note(value: string) {
+        note.text = value;
+      },
+      get message() {
+        return message.text;
+      },
+      set message(value: string) {
+        message.text = value;
+      },
+      get to() {
+        return to.text;
+      },
+      set to(value: string) {
+        to.text = value;
+      },
+      get ask() {
+        return ask.text;
+      },
+      set ask(value: string) {
+        ask.text = value;
+      }
+    };
   }
   let flags = $state<TaskIndex>({});
   let filter = $state<TaskFilter>('All');

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { unfinished } from '#lib/unfinished.svelte.ts';
   import { page } from '$app/state';
   import type { Snippet } from 'svelte';
   import { flip } from 'svelte/animate';
@@ -110,10 +111,14 @@
   }
 
   const known = $derived(new Set(folders.list.map((f) => f.id)));
-  /** A chat with no line yet shows only while it is open: leaving it empty leaves no row behind. */
+  /** An unsent first line keeps its chat reachable without exposing the words. */
   const current = $derived(
     chats.list.filter(
-      (c) => !c.archived_at && (c.count !== 0 || page.url.pathname === `/chats/${c.id}`)
+      (c) =>
+        !c.archived_at &&
+        (c.count !== 0 ||
+          unfinished('chat:' + c.id).entry ||
+          page.url.pathname === `/chats/${c.id}`)
     )
   );
   /** The chats a folder shows: the ones in it that are not archived. */
@@ -495,6 +500,9 @@
         </span>
       {:else}
         <span class="min-w-0 flex-1 truncate">{titleOf(c)}</span>
+      {/if}
+      {#if unfinished('chat:' + c.id).entry}
+        <span class="text-accent-label text-caption">Draft</span>
       {/if}
       {#if chats.thinking[c.id]}
         <span class="flex gap-0.5" role="status" aria-label="Uuli is answering">

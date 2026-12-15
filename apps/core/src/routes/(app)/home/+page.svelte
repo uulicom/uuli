@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { unfinished } from '#lib/unfinished.svelte.ts';
   import { api } from '#lib/api.ts';
   import { onMount } from 'svelte';
   import { flip } from 'svelte/animate';
@@ -50,7 +51,7 @@
    * One button in view is filled, the sidebar's Breather included (`filledButton`), and which
    * picker is open is one state, so opening one closes any other.
    */
-  let text = $state('');
+  const composer = unfinished('home');
   let firstName = $state('');
   /** What Uuli wants to check about what matters to you: up to three, asked one at a time. */
   let asks = $state<Care[]>([]);
@@ -201,7 +202,7 @@
   }
 
   /** The box: focused when Home opens, so the person can type at once. */
-  let box = $state<HTMLInputElement | undefined>();
+  let box = $state<HTMLTextAreaElement | undefined>();
   onMount(() => box?.focus({ preventScroll: true }));
 
   /**
@@ -224,10 +225,16 @@
    * What the box does: whatever was typed opens a chat, where the AI reads it (a reply asked for
    * there comes as a draft card). Make something opens only from its own buttons.
    */
-  async function go(typed = text) {
-    if (!typed.trim()) return;
-    text = '';
-    await startChat(typed.trim());
+  let starting = $state(false);
+  async function go(example?: string) {
+    const typed = (example ?? composer.text).trim();
+    if (!typed || starting) return;
+    starting = true;
+    try {
+      await startChat(typed, undefined, example === undefined ? 'home' : undefined);
+    } finally {
+      starting = false;
+    }
   }
 
   function example(e: ExampleAsk) {
@@ -303,7 +310,7 @@
     </header>
 
     <form
-      class="in-turn field focus-within:border-accent-line flex h-14 items-center gap-3 rounded-14 ps-4 pe-2 focus-within:shadow-[0_0_0_3px_var(--color-accent-surface)]"
+      class="in-turn field focus-within:border-accent-line flex min-h-14 items-center gap-3 rounded-14 ps-4 pe-2 focus-within:shadow-[0_0_0_3px_var(--color-accent-surface)]"
       style:--i="1"
       aria-label="Ask Uuli"
       onsubmit={(e) => {
@@ -312,17 +319,24 @@
       }}
     >
       <Icon name="sparkle" class="text-accent-label" />
-      <input
+      <textarea
         bind:this={box}
-        bind:value={text}
+        bind:value={composer.text}
+        rows="1"
+        disabled={starting}
+        onkeydown={(e) => {
+          if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+          e.preventDefault();
+          void go();
+        }}
         placeholder="Ask Uuli anything"
         aria-label="Start a chat with Uuli"
-        class="text-reading placeholder:text-content-muted h-full min-w-0 flex-1 bg-transparent outline-none"
-      />
+        class="text-reading placeholder:text-content-muted max-h-40 min-w-0 flex-1 resize-none bg-transparent py-2 outline-none [field-sizing:content]"
+      ></textarea>
       <button
         type="submit"
         class="text-content-secondary hover:text-content-primary hover:bg-surface-card-hover pressable flex size-9 items-center justify-center rounded-10 disabled:opacity-30"
-        disabled={!text.trim()}
+        disabled={starting || !composer.text.trim()}
         aria-label="Start the chat"
         title="Start the chat"
       >

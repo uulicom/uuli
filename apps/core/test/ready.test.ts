@@ -816,6 +816,8 @@ test('an edit is kept, its second look is worked out again, and a draft older th
     const edited = await s.ready.editReady(p.ready.id, 'Sending it tomorrow, I owe you £5 too');
     assert.equal(edited?.text, 'Sending it tomorrow, I owe you £5 too');
     assert.equal(edited?.draft, 'On it, Friday.', 'the draft stays for learning');
+    assert.equal(await s.ready.editReady(p.ready.id, 'Late save', 'On it, Friday.'), null);
+    assert.equal(await s.ready.editReady(p.ready.id, 'Your login code is 123456'), null);
     assert.deepEqual(edited?.checks, ['It mentions money.']);
     assert.equal(await s.ready.editReady(p.ready.id, '   '), null, 'an empty edit is not kept');
     let row = (await s.ready.readyList(NOW)).find((r) => r.id === p.ready.id);

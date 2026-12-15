@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { unfinished } from '#lib/unfinished.svelte.ts';
   import { onMount } from 'svelte';
   import VoiceFeedback from '#lib/chats/VoiceFeedback.svelte';
   import { startChat } from '#lib/chats/store.svelte.ts';
@@ -33,7 +34,8 @@
   let editing = $state(false);
   let saving = $state(false);
   let editError = $state('');
-  let words = $state('');
+  const local = $derived(unfinished('piece:' + id));
+  const words = $derived(local.entry?.body ?? draft?.body ?? '');
   const draftId = $derived(draft?.id ?? draft?.batchId);
   const filename = (path: string) => path.split(/[/\\]/).pop();
 
@@ -57,7 +59,6 @@
 
   function edit() {
     if (!draft) return;
-    words = draft.body;
     editError = '';
     editing = true;
   }
@@ -70,7 +71,11 @@
       const response = await fetch('/api/draft', {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id: draftId, revision: draft.revision, ...change })
+        body: JSON.stringify({
+          id: draftId,
+          revision: local.entry?.original ?? draft.revision,
+          ...change
+        })
       });
       const result = await response.json();
       if (!response.ok) {
@@ -78,6 +83,7 @@
         return;
       }
       draft = { ...draft, ...result.draft, undo: result.draft.undo };
+      local.clear();
       editing = false;
       toast('undo' in change ? 'Edit undone.' : 'Changes saved.');
     } catch {
@@ -129,14 +135,17 @@
               {filename(draft.file)}
             </p>{/if}
         </div>
-        {#if editing}
+        {#if editing || local.entry}
           <label class="flex flex-col gap-1.5">
             <span class="text-small font-semibold">The piece</span>
             <textarea
               class="field copyable text-reading w-full resize-y rounded-12 p-3"
               rows="14"
               disabled={saving}
-              bind:value={words}></textarea>
+              value={words}
+              oninput={(e) => {
+                if (draft?.revision) local.edit(e.currentTarget.value, draft.revision);
+              }}></textarea>
           </label>
         {:else}
           <!-- renderMarkdown escapes everything first, so a piece can never run HTML. -->
@@ -149,7 +158,7 @@
           {editError}
         </p>{/if}
       <div class="border-border-subtle flex flex-wrap items-center gap-1.5 border-t pt-3">
-        {#if editing}
+        {#if editing || local.entry}
           <Button size="sm" busy={saving} onclick={() => revise({ body: words })}>
             Save changes
           </Button>
@@ -158,11 +167,12 @@
             variant="quiet"
             disabled={saving}
             onclick={() => {
+              local.clear();
               editing = false;
               editError = '';
             }}
           >
-            Cancel
+            Discard edits
           </Button>
         {:else}
           <Button size="sm" onclick={copy}><Icon name="copy" size={14} /> Copy</Button>
@@ -190,7 +200,7 @@
               Show in {w.fileManager}
             </Button>
             <Unavailable feature="show-in-folder" />{/if}
-          {#key draftId ?? draft.body}<VoiceFeedback />{/key}
+          {#key draftId ?? draft.body}<VoiceFeedback slot={'piece-feedback:' + id} />{/key}
         {/if}
       </div>
     </article>

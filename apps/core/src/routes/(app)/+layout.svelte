@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { restoreTyping } from '#lib/unfinished.svelte.ts';
+  onMount(restoreTyping);
   import TaskSend from '#lib/ready/TaskSend.svelte';
   import Updates from '#lib/settings/Updates.svelte';
   import { watchUpdates } from '#lib/settings/updates.svelte.ts';

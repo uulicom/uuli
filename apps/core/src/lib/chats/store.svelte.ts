@@ -2,6 +2,7 @@
 // answered while you were elsewhere shows a dot. Within one chat Uuli answers one turn at a time:
 // what is sent while it answers waits its turn, unless the user sends it now, and then it joins the
 // answer being written. The server keeps the turns; the page shows them.
+import { dropChatTyping, unfinished } from '#lib/unfinished.svelte.ts';
 import { sayChoice } from '#lib/truth/fix.ts';
 import { pickedLine } from '#lib/truth/asking.ts';
 import { goto } from '$app/navigation';
@@ -103,8 +104,9 @@ export async function send(id: string, text: string, now = false) {
   // Uuli's reaction is read on this computer as the line is saved, well before the answer: look
   // for it shortly, and once more in case the model was still waking up.
   for (const ms of [400, 1500]) setTimeout(() => void refresh(chats, id), ms);
-  await sendLine(chats, id, text, now);
+  const accepted = await sendLine(chats, id, text, now);
   void loadChats();
+  return accepted;
 }
 
 /**
@@ -122,7 +124,7 @@ export async function sendNow(id: string) {
  * A new chat with a first line (and a context, for "tell me about my day"), then open it. A chat
  * the core refuses to make says so in a toast and answers null.
  */
-export async function startChat(text: string, context?: string) {
+export async function startChat(text: string, context?: string, from?: 'home' | 'make') {
   const made = await runSave(() => createChat(text, context), toast);
   if (!made) return null;
   // No line yet: the list shows it only while it is open, and the core keeps it from its first line.
@@ -130,13 +132,18 @@ export async function startChat(text: string, context?: string) {
   chats.list = [chat, ...chats.list];
   chats.lines[chat.id] = [];
   await goto(`/chats/${chat.id}`);
-  if (text.trim()) void send(chat.id, text);
+  if (text.trim()) {
+    const draft = from && unfinished(from);
+    const done = draft && draft.text.trim() === text.trim() ? draft.submit() : undefined;
+    void send(chat.id, text).then((ok) => done?.(ok));
+  }
   return chat.id;
 }
 
 /** Throws when the core refuses, so the chat stays in the list and the page can say so. */
 export async function removeChat(id: string) {
   await api.deleteChat(id);
+  dropChatTyping(id);
   chats.list = chats.list.filter((c) => c.id !== id);
   delete chats.lines[id];
   delete chats.progress[id];

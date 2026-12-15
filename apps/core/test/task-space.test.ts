@@ -155,3 +155,36 @@ test('a saved draft attaches once and detaching leaves its document in Make', as
   assert.equal((await taskSpace(id))!.work.length, 0);
   assert.ok((await savedDrafts()).some((d) => d.id === batchId));
 });
+
+test('a replacement is checked before it replaces a reviewed message and needs its own approval', async (t) => {
+  const original = await changeTask({ id, action: 'review', to, text: 'Can you bring plates?' });
+  assert.ok(original && 'id' in original && original.id);
+  const replace = original.id;
+  const edit = (text: string, item = id) =>
+    changeTask({ id: item, action: 'review', to, text, replace });
+  assert.equal(await edit('My login code is 123456'), null);
+  assert.equal(await edit('A different task', 'later'), null);
+  assert.ok(
+    (await taskMessages(id)).messages.some(
+      (m) => m.id === replace && m.text === 'Can you bring plates?'
+    )
+  );
+  const revised = 'I can send $25 for plates.';
+  const saved = await edit(revised);
+  assert.ok(saved && 'id' in saved && saved.id);
+  assert.equal(await edit('Stale replacement'), null);
+  assert.equal((await ready.approveSend(replace, undefined, true)).ok, false);
+  assert.deepEqual(await ready.approveSend(saved.id, revised, false), {
+    ok: false,
+    why: 'unchecked'
+  });
+  const sent: string[] = [];
+  ready.useSender(async (_, body) => {
+    sent.push(body);
+    return 'sent';
+  });
+  t.after(() => ready.useSender(null));
+  assert.ok((await ready.approveSend(saved.id, revised, true)).ok);
+  assert.equal(await ready.sendNow(saved.id), 'sent');
+  assert.deepEqual(sent, [revised]);
+});

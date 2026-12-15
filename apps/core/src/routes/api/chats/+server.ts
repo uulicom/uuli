@@ -1,4 +1,5 @@
-import { json } from '@sveltejs/kit';
+import { sensitiveInput } from '#lib/server/direct-input.ts';
+import { error, json } from '@sveltejs/kit';
 import { memory } from '@uuli/memory';
 import { shownChats } from '#lib/server/chat-privacy.ts';
 import { createChat, deleteChat, listChats } from '#lib/server/chats.ts';
@@ -7,7 +8,7 @@ import { createChat, deleteChat, listChats } from '#lib/server/chats.ts';
 const EMPTY_KEPT = '10 minutes';
 
 /**
- * Every chat, newest first. The list shows one with no line yet only while it is open. A private
+ * Every chat, newest first. An unsent first line keeps its chat in the list. A private
  * chat comes as "Private chat, <day>" with no last line (`chat-privacy.ts`): its real title is
  * only in the chat itself.
  */
@@ -21,11 +22,13 @@ export async function GET() {
  */
 export async function POST({ request }) {
   const body = (await request.json().catch(() => ({}))) as { title?: string; context?: string };
+  if (typeof body.title === 'string' && sensitiveInput(body.title)) error(422, 'Sensitive input');
   const empty = await (
     await memory()
   ).db.query<{ id: string }>(
     `select id from chats c where updated_at < now() - $1::interval
-       and not exists (select 1 from chat_messages m where m.chat_id = c.id)`,
+       and not exists (select 1 from chat_messages m where m.chat_id = c.id)
+       and not exists (select 1 from unfinished u where u.chat_id = c.id)`,
     [EMPTY_KEPT]
   );
   for (const { id } of empty.rows) await deleteChat(id);

@@ -2,6 +2,7 @@
 // has the user's AI draft a reply in their voice. Nothing goes until the user approves that one
 // send; then it is held 10 seconds with Undo, its ledger row written, and sent through the app
 // only if already running (hard rules 4 and 5). Other apps get "Copy" instead.
+import { sensitiveInput } from '../direct-input.ts';
 import { missingLink, releasePage } from '#lib/ready/release-link.ts';
 import { releasePages } from './repositories.ts';
 import { randomUUID } from 'node:crypto';
@@ -763,16 +764,23 @@ export async function readyList(now = new Date()): Promise<Ready[]> {
  * The user's edit of a draft not yet sent, kept so it survives the card closing. Its second look
  * is worked out again from their words. Null when it is gone or already on its way.
  */
-export async function editReady(id: string, text: string): Promise<Ready | null> {
-  const body = text.trim().slice(0, 4000);
+export async function editReady(
+  id: string,
+  text: string,
+  previous?: string
+): Promise<Ready | null> {
+  if (text.length > 4000 || sensitiveInput(text)) return null;
+  const body = text.trim();
   if (!body) return null;
   const db = (await memory()).db;
-  const row = (await db.query<Ready>(`select * from ready where id = $1`, [id])).rows[0];
+  const row = (await db.query<ReadyRow>(`select * from ready where id = $1`, [id])).rows[0];
   if (!row || row.status !== 'ready') return null;
   const checks = secondLook(body, row.checks.includes("You haven't messaged them before."));
+  const left = leftLine(row.left_out ?? []);
+  if (left) checks.push(left);
   const r = await db.query<Ready>(
-    `update ready set text = $2, checks = $3::jsonb where id = $1 and status = 'ready' and id not like 'task:%' returning *`,
-    [id, body, JSON.stringify(checks)]
+    `update ready set text = $2, checks = $3::jsonb where id = $1 and status = 'ready' and id not like 'task:%' and text=$4 returning *`,
+    [id, body, JSON.stringify(checks), previous ?? row.text]
   );
   return r.rows[0] ? fromRow(r.rows[0]) : null;
 }

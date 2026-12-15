@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { unfinished } from '#lib/unfinished.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import type { guideView } from '#lib/server/writing/guide.ts';
@@ -11,11 +12,14 @@
   let error = $state('');
   let part = $state<'overall' | Guide['registers'][number]['register']>('overall');
   let editing = $state(false);
-  let words = $state('');
-  let correction = $state('');
+  const draft = $derived(unfinished('guide:' + part));
+  const correction = $derived(
+    unfinished('guide-correction:' + part + ':' + (example ? 'example' : 'note'))
+  );
   const register = $derived(guide?.registers.find((r) => r.register === part));
   const current = $derived(part === 'overall' ? guide?.overall : register?.guide);
 
+  const words = $derived(draft.entry?.body ?? current ?? '');
   async function load() {
     const response = await fetch('/api/writing');
     if (!response.ok) throw new Error();
@@ -57,8 +61,11 @@
     try {
       await change(action, fields);
       const written = action === 'refresh' && (await change('rewrite'));
-      if (action === 'edit') editing = false;
-      if (action === 'correct') correction = '';
+      if (action === 'edit') {
+        draft.clear();
+        editing = false;
+      }
+      if (action === 'correct') correction.clear();
       toast(
         action === 'refresh'
           ? written
@@ -80,16 +87,22 @@
     <div class="mt-3 flex flex-col items-start gap-2">
       <label class="flex flex-col gap-1 text-small">
         Writing style
-        <select bind:value={part} disabled={busy || editing} class="field px-2 py-1">
+        <select
+          bind:value={part}
+          disabled={busy || editing || !!draft.entry}
+          class="field px-2 py-1"
+        >
           <option value="overall">Overall</option>
           {#each guide.registers as r}<option value={r.register}>{r.label}</option>{/each}
         </select>
       </label>
-      {#if editing}
+      {#if editing || draft.entry}
         <label class="w-full text-small">
           Guide text
           <textarea
-            bind:value={words}
+            disabled={busy}
+            value={words}
+            oninput={(e) => draft.edit(e.currentTarget.value, current ?? '')}
             maxlength={2000}
             rows="4"
             class="field copyable mt-1 w-full p-2"></textarea>
@@ -98,7 +111,15 @@
           <Button size="sm" disabled={busy} onclick={() => save('edit', { part, text: words })}>
             Save guide
           </Button>
-          <Button size="sm" variant="quiet" disabled={busy} onclick={() => (editing = false)}>
+          <Button
+            size="sm"
+            variant="quiet"
+            disabled={busy}
+            onclick={() => {
+              draft.clear();
+              editing = false;
+            }}
+          >
             Cancel
           </Button>
         </div>
@@ -118,7 +139,6 @@
             variant="secondary"
             disabled={busy}
             onclick={() => {
-              words = current ?? '';
               editing = true;
             }}
           >
@@ -135,22 +155,27 @@
         </div>
       {/if}
       <label class="text-small flex items-center gap-2">
-        <input type="checkbox" bind:checked={example} />Use my own example
+        <input type="checkbox" disabled={busy} bind:checked={example} />Use my own example
       </label>
       <label class="mt-2 w-full text-small">
         {example
           ? 'Add a short example. Your AI may see it when drafting, even with study off.'
           : 'What should Uuli remember about how you write?'}
-        <input class="field mt-1 w-full px-2 py-1" maxlength={400} bind:value={correction} />
+        <input
+          class="field mt-1 w-full px-2 py-1"
+          maxlength={400}
+          disabled={busy}
+          bind:value={correction.text}
+        />
       </label>
       <Button
         size="sm"
         variant="secondary"
-        disabled={busy || !correction.trim()}
+        disabled={busy || !correction.text.trim()}
         onclick={() =>
           save('correct', {
             kind: example ? 'me' : 'note',
-            text: correction,
+            text: correction.text,
             ...(part === 'overall' ? {} : { register: part })
           })}
       >

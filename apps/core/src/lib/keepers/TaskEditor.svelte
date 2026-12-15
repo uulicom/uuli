@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { unfinished } from '#lib/unfinished.svelte.ts';
   import { readDue, dueWords, type Due } from '@uuli/contract';
   import { untrack } from 'svelte';
   import { send } from '#lib/api.ts';
@@ -31,8 +32,10 @@
       ? (original.waiting_on ?? original.who ?? '')
       : original.title
     : '';
-  let text = $state(initialText);
-  let notes = $state('');
+  const title = unfinished('add-task');
+  const notes = unfinished('add-task-notes');
+  let edited = $state(initialText);
+  const text = $derived(original ? edited : title.text);
   let due = $state<Due | null>(initial);
   let picking = $state(false);
   let saving = $state(false);
@@ -61,10 +64,14 @@
           text.trim(),
           view,
           (s) => (same = s),
-          { due: date ?? undefined, context: notes.trim() || undefined },
+          { due: date ?? undefined, context: notes.text.trim() || undefined },
           (value) => (id = value)
         );
-        if (!left) added(same, id);
+        if (!left) {
+          title.clear();
+          notes.clear();
+          added(same, id);
+        }
         return;
       }
       const result = await saveItem(
@@ -124,7 +131,11 @@
       required
       maxlength={handoff ? 60 : 200}
       placeholder={handoff ? 'Name' : 'Return the library books'}
-      bind:value={text}
+      value={text}
+      oninput={(e) => {
+        if (original) edited = e.currentTarget.value;
+        else title.text = e.currentTarget.value;
+      }}
     />
   </label>
   <div class="text-small flex flex-col gap-2 font-medium">
@@ -153,7 +164,7 @@
         maxlength="2000"
         placeholder="Anything you’ll need later"
         disabled={saving}
-        bind:value={notes}></textarea>
+        bind:value={notes.text}></textarea>
     </label>{/if}
   {#if handoff}<p class="text-small text-content-secondary">
       Your deadline stays the same. This won’t send a message.

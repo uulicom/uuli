@@ -1,0 +1,126 @@
+import { get, Refused } from '#lib/api.ts';
+import { toast } from '#lib/ui/toast.svelte.ts';
+
+type Entry = { body: string; original: string | null };
+const entries = $state<Record<string, Entry | null>>({});
+const submitting = new Map<string, Entry>();
+const timers = new Map<string, ReturnType<typeof setTimeout>>();
+const saving = new Map<string, Promise<void>>();
+const endpoint = '/api/unfinished';
+let loaded = false;
+
+export function restoreTyping() {
+  if (!loaded) {
+    void get<(Entry & { slot: string })[]>(endpoint)
+      .then((rows) => {
+        for (const { slot, body, original } of rows) {
+          // Typing or clearing during startup wins over a late read.
+          if (!Object.hasOwn(entries, slot)) entries[slot] = { body, original };
+        }
+        loaded = true;
+      })
+      .catch(() => toast('Uuli couldn’t load unfinished drafts.'));
+  }
+  const flush = () => {
+    for (const slot of timers.keys()) save(slot);
+  };
+  window.addEventListener('pagehide', flush);
+  document.addEventListener('visibilitychange', flush);
+  return () => {
+    flush();
+    window.removeEventListener('pagehide', flush);
+    document.removeEventListener('visibilitychange', flush);
+  };
+}
+
+// Serialize changes per editor. A slow save must never put back text that was sent or discarded.
+function save(slot: string) {
+  clearTimeout(timers.get(slot));
+  timers.delete(slot);
+  const entry = entries[slot];
+  const write = async () => {
+    try {
+      if (entry !== entries[slot] && submitting.get(slot) !== entry) return;
+      const body = JSON.stringify({ slot, body: entry?.body ?? null, original: entry?.original });
+      const result = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body,
+        keepalive: new Blob([body]).size < 64000
+      });
+      if (!result.ok) throw new Refused(endpoint, result.status);
+    } catch (e) {
+      if (entry !== entries[slot] && submitting.get(slot) !== entry) return;
+      if (e instanceof Refused && e.status === 422) {
+        toast(
+          'This draft looks like it contains a password or code. It stays in this window only.'
+        );
+      } else {
+        toast('Uuli couldn’t save this draft. Keep this window open and try again.');
+      }
+    }
+  };
+  const next = saving.get(slot)?.then(write) ?? write();
+  saving.set(slot, next);
+  void next.finally(() => {
+    if (saving.get(slot) === next) saving.delete(slot);
+  });
+}
+
+export function unfinished(slot: string) {
+  function update(entry: Entry | null) {
+    submitting.delete(slot);
+    entries[slot] = entry;
+    // Save periodically even during continuous typing. Clearing takes effect immediately.
+    if (!entry) save(slot);
+    else if (!timers.has(slot))
+      timers.set(
+        slot,
+        setTimeout(() => save(slot), 300)
+      );
+  }
+  return {
+    get entry() {
+      return entries[slot];
+    },
+    get text() {
+      return entries[slot]?.body ?? '';
+    },
+    set text(body: string) {
+      update(body ? { body, original: null } : null);
+    },
+    edit(body: string, original: string) {
+      const base = entries[slot]?.original ?? original;
+      update(body === base ? null : { body, original: base });
+    },
+    clear() {
+      update(null);
+    },
+    // A later answer must not clear what the user is already typing next.
+    submit() {
+      const entry = entries[slot];
+      if (!entry) return;
+      if (timers.has(slot)) save(slot);
+      submitting.set(slot, entry);
+      entries[slot] = null;
+      return (ok: boolean) => {
+        if (submitting.get(slot) !== entry) return;
+        submitting.delete(slot);
+        if (ok) save(slot);
+        else update(entry);
+      };
+    }
+  };
+}
+
+export function dropChatTyping(id: string) {
+  for (const slot of Object.keys(entries)) {
+    const [kind, chat] = slot.split(':');
+    if (['chat', 'card', 'feedback', 'correction'].includes(kind) && chat === id) {
+      clearTimeout(timers.get(slot));
+      timers.delete(slot);
+      submitting.delete(slot);
+      delete entries[slot];
+    }
+  }
+}

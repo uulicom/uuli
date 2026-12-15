@@ -283,6 +283,7 @@ export async function sendLine(state: Thread, id: string, text: string, now = fa
   }
   // An answer or a failure line landed in a chat not on screen: its dot says to look.
   if (state.open !== id) state.unread[id] = true;
+  return !!said || state.lines[id]?.some((l) => l.key === line.id && l.id !== line.id) === true;
 }
 
 /**

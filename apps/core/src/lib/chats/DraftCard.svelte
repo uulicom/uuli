@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { toast } from '#lib/ui/toast.svelte.ts';
+  import { unfinished } from '#lib/unfinished.svelte.ts';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   // One draft under a chat answer, as a card of its own: who it is for, the words with their line
   // breaks, and a Copy that takes only them, so nothing Uuli says to the user goes out with it.
@@ -39,20 +41,18 @@
   );
 
   let copied = $state(false);
-  let editing = $state(false);
-  let original = $state('');
-  let words = $state('');
+  const slot = $derived('card:' + chat + ':' + line + ':' + draft.n);
+  const local = $derived(unfinished(slot));
+  const words = $derived(local.entry?.body ?? draft.text);
+  let preview = $state(false);
   let busy = $state(false);
   let issue = $state('');
 
-  function edit() {
-    original = draft.text;
-    words = original;
-    issue = '';
-    editing = true;
-  }
-
   async function keep() {
+    if (busy || !words.trim()) return;
+    const original = local.entry?.original ?? draft.text;
+    const saving = local;
+    const version = saving.entry;
     busy = true;
     issue = '';
     try {
@@ -64,12 +64,16 @@
       if (!response.ok) {
         issue =
           response.status === 409
-            ? 'The draft changed. Reopen it to edit the latest version.'
+            ? 'The draft changed. Copy your edits before discarding them to see the latest version.'
             : 'Could not save your edit.';
         return;
       }
-      await readAgain(chat);
-      editing = false;
+      if (!(await readAgain(chat))) {
+        issue = 'Draft saved. Reopen the chat to see the saved version.';
+        return;
+      }
+      if (saving.entry === version) saving.clear();
+      toast('Draft saved.');
     } catch {
       issue = 'Could not save your edit.';
     } finally {
@@ -78,8 +82,12 @@
   }
 
   async function copy() {
-    // The words as the AI wrote them, line breaks and all.
-    await navigator.clipboard.writeText(draft.text);
+    try {
+      await navigator.clipboard.writeText(words);
+    } catch {
+      issue = 'Couldn’t copy the draft. Select the text and copy it yourself.';
+      return;
+    }
     copied = true;
     setTimeout(() => (copied = false), 1600);
   }
@@ -106,36 +114,60 @@
         Hide
       </button>
     {/if}
-    <!-- renderMarkdown escapes everything first, so a draft can never run HTML. -->
-    {#if editing}
-      <textarea
-        class="field min-h-32"
-        aria-label="Draft text"
-        maxlength={DRAFT_CHARS}
-        bind:value={words}></textarea>
-      <div class="action-footer">
-        <button class="action-primary" disabled={busy || !words.trim()} onclick={keep}>
-          Save edit
-        </button><button disabled={busy} onclick={() => (editing = false)}> Cancel </button>
-      </div>
-      {#if issue}<p role="alert">{issue}</p>{/if}
-    {:else}
+    {#if preview}
       <div class="action-detail markdown text-reading copyable break-words">
-        {@html renderMarkdown(draft.text)}
+        {@html renderMarkdown(words)}
       </div>
-      <div class="action-footer">
+    {:else}
+      <textarea
+        class="action-detail field copyable text-reading min-h-28 max-h-96 w-full resize-y [field-sizing:content]"
+        aria-label="Draft text"
+        rows="5"
+        maxlength={DRAFT_CHARS}
+        disabled={busy}
+        value={words}
+        oninput={(e) => {
+          issue = '';
+          copied = false;
+          local.edit(e.currentTarget.value, draft.text);
+        }}></textarea>
+    {/if}
+    <div class="action-footer">
+      <button
+        type="button"
+        class="action-primary pressable"
+        disabled={busy || !local.entry || !words.trim()}
+        onclick={keep}
+      >
+        {busy ? 'Saving…' : 'Save draft'}
+      </button>
+      <button
+        type="button"
+        class="pressable flex items-center gap-1.5"
+        disabled={!words.trim()}
+        onclick={copy}
+      >
+        <Icon name={copied ? 'check' : 'copy'} size={14} />
+        {copied ? 'Copied' : 'Copy'}
+      </button>
+      <button type="button" onclick={() => (preview = !preview)}>
+        {preview ? 'Back to draft' : 'Preview'}
+      </button>
+      {#if local.entry}
         <button
           type="button"
-          class="text-content-muted hover:text-content-primary hover:bg-surface-card-hover text-small pressable flex h-7 items-center gap-1.5 rounded-8 px-2 font-medium"
-          onclick={() => void copy()}
+          disabled={busy}
+          onclick={() => {
+            local.clear();
+            issue = '';
+          }}
         >
-          <Icon name={copied ? 'check' : 'copy'} size={14} />
-          {copied ? 'Copied' : 'Copy'}
+          Discard edits
         </button>
-        <button type="button" class="action-primary pressable" onclick={edit}>Edit</button>
-        <VoiceFeedback />
-      </div>
-    {/if}
+      {/if}
+      <VoiceFeedback slot={'feedback:' + chat + ':' + line + ':' + draft.n} />
+    </div>
+    {#if issue}<p class="text-status-danger-label text-small" role="alert">{issue}</p>{/if}
     {#if draft.before}
       <p class="text-content-muted text-caption">{draft.before}</p>
     {/if}
