@@ -1,0 +1,104 @@
+import { test } from 'node:test';
+import { strict as assert } from 'node:assert';
+import { join } from 'node:path';
+import { readFileSync, statSync } from 'node:fs';
+import { useThrowawayHome } from './home.ts';
+const root = useThrowawayHome('diagnostics');
+const { record, trace, span, withHistory } = await import('#lib/server/diagnostics.ts');
+const { openHistory, HISTORY_MS } = await import('#lib/server/diagnostic-store.ts');
+const { timed, startTrace, endTrace } = await import('#lib/server/timing.ts');
+
+test('one action has one request ID even when agents overlap', async () => {
+  const db = openHistory(join(root, 'requests'));
+  await withHistory(db, () =>
+    Promise.all(
+      [1, 2].map(() =>
+        trace(async () => {
+          record('request.started', { area: 'chat' });
+          await span(async () => {
+            await Promise.resolve();
+            record('request.failed', {}, 'error');
+          });
+        })
+      )
+    )
+  );
+  const rows = db.read(0);
+  assert.equal(rows.length, 4);
+  assert.equal(new Set(rows.map((r) => r.request)).size, 2);
+  for (const row of rows.slice(2)) {
+    assert.equal(row.request, row.parent);
+    assert.notEqual(row.request, row.span);
+    assert.equal(row.reference, rows[2].reference);
+  }
+  db.close();
+});
+test('rejects private values and unknown fields before persistence', async () => {
+  const dir = join(root, 'privacy');
+  const db = openHistory(dir);
+  const secret = 'private-fake-answer@example.invalid';
+  await withHistory(db, async () => {
+    // @ts-expect-error unknown fields fail compile time checks too
+    record('ui.failed', { text: secret });
+    // @ts-expect-error invalid category
+    record('request.started', { area: secret });
+    // @ts-expect-error unregistered event
+    record(secret, {});
+    startTrace(secret);
+    await assert.rejects(
+      timed(secret, async () => {
+        throw Error(secret);
+      })
+    );
+    endTrace();
+  });
+  const rows = db.read(0);
+  assert.equal(rows.length, 3);
+  assert.equal(rows[1].level, 'error');
+  assert.equal(db.add({ ...rows[0], stack: secret }), false);
+  assert.equal(db.add({ ...rows[0], data: { ...rows[0].data, extra: secret } }), false);
+  const file = join(dir, 'history.sqlite');
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.equal(statSync(dir).mode & 0o777, 0o700);
+  assert.ok(!readFileSync(file).includes(secret));
+  db.close();
+});
+test('expires old rows, bounds storage and clears persisted records', () => {
+  let time = Date.now();
+  const dir = join(root, 'limits');
+  const db = openHistory(dir, () => time, 65536);
+  withHistory(db, () => record('ui.failed', {}, 'error'));
+  time = Date.now();
+  const row = db.read(0)[0];
+  for (let n = 0; n < 700; n++) assert.ok(db.add(row));
+  assert.ok(db.bytes() <= 65536);
+  assert.ok(db.read(0).length < 700);
+  time += HISTORY_MS + 10000;
+  db.prune();
+  assert.deepEqual(db.read(0), []);
+  assert.ok(!db.add(row));
+  assert.ok(db.add({ ...row, at: new Date(time).toISOString() }));
+  db.clear();
+  db.close();
+  const reopened = openHistory(dir, () => time);
+  assert.deepEqual(reopened.read(0), []);
+  reopened.close();
+});
+
+test('WebKit and V8 frames identify the build location without messages or paths', async () => {
+  const { framesOf } = await import('#lib/server/diagnostics.ts');
+  const { clientFrames } = await import('#lib/report-error.ts');
+  const e = Error('private content');
+  e.stack =
+    'Error: secret\n    at user (/Users/Private/app/build/server/chunks/abc.js:10:20)\n    at /tmp/private.ts:10:2';
+  const stack = framesOf(e);
+  assert.equal(stack.length, 1);
+  const web = Error();
+  web.stack =
+    'private@http://127.0.0.1:4600/_app/immutable/chunks/abc.js:10:20\n@http://outside.invalid/private.js:3:5';
+  assert.deepEqual(await clientFrames(web), stack);
+  assert.match(stack[0].file, /^[a-f0-9]{12}$/);
+  assert.equal(stack[0].line, 10);
+  assert.doesNotMatch(JSON.stringify(stack), /secret|user|private|abc\.js/i);
+  assert.deepEqual(framesOf({ stack: e.stack }), []);
+});

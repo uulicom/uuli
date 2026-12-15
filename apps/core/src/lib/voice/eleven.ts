@@ -1,13 +1,14 @@
 // The core uses Pocket TTS locally, or ElevenLabs if selected in Settings.
 // Shaped as the reveal player's `RevealVoice`: a clip can pause and resume,
 // and `play()` after `stop()` starts it over.
+import { voiceHeaders, voiceID, voiceState } from './diagnostics.ts';
 import type { ScriptBeat } from '@uuli/contract';
 import type { RevealClip, RevealVoice } from '#lib/reveal/voice.ts';
 
-async function speech(text: string) {
+async function speech(text: string, trace?: string) {
   const r = await fetch('/api/speak', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { ...voiceHeaders(trace), 'content-type': 'application/json' },
     body: JSON.stringify({ text })
   });
   // 204: every sentence named a covered thing, so there is nothing to say.
@@ -16,8 +17,12 @@ async function speech(text: string) {
   return r;
 }
 
-async function clipFor(text: string, reportFailure: boolean): Promise<RevealClip | null> {
-  const r = await speech(text);
+async function clipFor(
+  text: string,
+  reportFailure: boolean,
+  trace?: string
+): Promise<RevealClip | null> {
+  const r = await speech(text, trace);
   if (!r) return null;
   const url = URL.createObjectURL(await r.blob());
   const audio = new Audio(url);
@@ -28,14 +33,22 @@ async function clipFor(text: string, reportFailure: boolean): Promise<RevealClip
     audio.addEventListener('loadedmetadata', () => res(), { once: true });
     audio.addEventListener('error', () => res(), { once: true });
   });
-  if (audio.error) return null;
+  if (audio.error) {
+    voiceState(trace, 'voice', 'playback-failed');
+    return null;
+  }
   let ended: ((played: boolean) => void) | null = null;
   const finish = (played = true) => {
     const done = ended;
     ended = null;
+    if (done && !played) voiceState(trace, 'voice', 'playback-failed');
     done?.(played);
   };
-  audio.addEventListener('ended', () => finish());
+  audio.addEventListener('playing', () => voiceState(trace, 'voice', 'playing'));
+  audio.addEventListener('ended', () => {
+    voiceState(trace, 'voice', 'completed');
+    finish();
+  });
   audio.addEventListener('error', () => finish(false));
   return {
     durationMs: Number.isFinite(audio.duration) ? audio.duration * 1000 : 3000,
@@ -53,6 +66,7 @@ async function clipFor(text: string, reportFailure: boolean): Promise<RevealClip
       finish();
     },
     pause() {
+      voiceState(trace, 'voice', 'paused');
       audio.pause();
     },
     resume() {
@@ -82,20 +96,22 @@ export function elevenVoice(): RevealVoice {
       context = undefined;
     },
     async prepare(beat: ScriptBeat) {
+      const trace = voiceID();
       try {
-        if (!context) return await clipFor(beat.text, activated);
+        if (!context) return await clipFor(beat.text, activated, trace);
         const ctx = context;
-        const r = await speech(beat.text);
+        const r = await speech(beat.text, trace);
         if (!r || ctx.state === 'closed') return null;
-        return bufferedClip(ctx, await ctx.decodeAudioData(await r.arrayBuffer()));
+        return bufferedClip(ctx, await ctx.decodeAudioData(await r.arrayBuffer()), trace);
       } catch {
+        voiceState(trace, 'voice', 'playback-failed');
         return null;
       }
     }
   };
 }
 
-function bufferedClip(ctx: AudioContext, buffer: AudioBuffer): RevealClip {
+function bufferedClip(ctx: AudioContext, buffer: AudioBuffer, trace?: string): RevealClip {
   let source: AudioBufferSourceNode | undefined;
   let offset = 0;
   let started = 0;
@@ -115,16 +131,25 @@ function bufferedClip(ctx: AudioContext, buffer: AudioBuffer): RevealClip {
     done = failed = undefined;
   }
   function start() {
-    if (ctx.state !== 'running') throw Error('Audio is suspended');
-    const node = ctx.createBufferSource();
-    node.buffer = buffer;
-    node.connect(ctx.destination);
-    node.onended = () => {
-      if (source === node) stop();
-    };
-    started = ctx.currentTime;
-    node.start(0, offset);
-    source = node;
+    try {
+      if (ctx.state !== 'running') throw Error('Audio is suspended');
+      const node = ctx.createBufferSource();
+      node.buffer = buffer;
+      node.connect(ctx.destination);
+      node.onended = () => {
+        if (source === node) {
+          voiceState(trace, 'voice', 'completed');
+          stop();
+        }
+      };
+      started = ctx.currentTime;
+      node.start(0, offset);
+      source = node;
+      voiceState(trace, 'voice', 'playing');
+    } catch (error) {
+      voiceState(trace, 'voice', 'playback-failed');
+      throw error;
+    }
   }
   return {
     durationMs: buffer.duration * 1000,
@@ -138,6 +163,7 @@ function bufferedClip(ctx: AudioContext, buffer: AudioBuffer): RevealClip {
     },
     pause() {
       if (!source) return;
+      voiceState(trace, 'voice', 'paused');
       offset += ctx.currentTime - started;
       stopSource();
     },

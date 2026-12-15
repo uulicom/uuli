@@ -3,13 +3,40 @@
   import '../app.css';
   import ModelDownload from '#lib/flow/ModelDownload.svelte';
   import { onMount } from 'svelte';
-  import { goto } from '$app/navigation';
+  import { afterNavigate, goto } from '$app/navigation';
   import { page } from '$app/state';
   import { platform } from '#lib/platform.svelte.ts';
   import { installTitleBar } from '#lib/shell/title-bar.ts';
 
   const devProfile = import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV;
   let { children } = $props();
+  afterNavigate(({ to }) => {
+    const name = to?.url.pathname.split('/')[1];
+    const screen =
+      name === ''
+        ? to?.url.searchParams.has('reveal')
+          ? 'reveal'
+          : 'onboarding'
+        : name &&
+            [
+              'home',
+              'chats',
+              'settings',
+              'memory',
+              'people',
+              'list',
+              'today',
+              'panel',
+              'pill'
+            ].includes(name)
+          ? name
+          : 'other';
+    void fetch('/api/diagnostics/screen', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ screen })
+    }).catch(() => {});
+  });
 
   onMount(() => {
     const openChat = (e: Event) => {

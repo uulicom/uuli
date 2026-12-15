@@ -69,6 +69,7 @@ export interface PageVisit {
 }
 
 export interface Trail {
+  diagnostic?: { reference: string; request: string };
   pages?: PageVisit[];
   steps: Step[];
   ms: number;

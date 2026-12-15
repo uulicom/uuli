@@ -1,3 +1,4 @@
+import { record, framesOf } from './diagnostics.ts';
 import { uuliHome } from '@uuli/memory';
 import {
   activeStore,
@@ -21,7 +22,20 @@ export async function recordModelDownload(url: string, receive: () => Promise<vo
       pieces: 0
     },
     async () => {
-      await receive();
+      const start = performance.now();
+      record('model.download', { phase: 'started', ms: 0 });
+      try {
+        await receive();
+        record('model.download', { phase: 'received', ms: Math.round(performance.now() - start) });
+      } catch (error) {
+        record(
+          'model.download',
+          { phase: 'failed', ms: Math.round(performance.now() - start) },
+          'error',
+          framesOf(error)
+        );
+        throw error;
+      }
       return { ok: true, tokens: null };
     }
   );

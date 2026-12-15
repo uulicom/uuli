@@ -96,4 +96,7 @@ tauri-plugin-notification = "=2.8.1"
 [profile.release]
 codegen-units = 1
 lto = true
+# Keep the shell stripped. The matching dSYM stays beside the build on the Mac.
+debug = "line-tables-only"
+split-debuginfo = "packed"
 strip = true

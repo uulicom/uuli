@@ -3,6 +3,7 @@
 // process with `useCliRunner` and no test can start a real one.
 import type { AgentChoice, AgentCli } from '@uuli/contract';
 import {
+  constants,
   realpathSync,
   mkdirSync,
   readFileSync,
@@ -10,9 +11,11 @@ import {
   symlinkSync,
   writeFileSync
 } from 'node:fs';
+import { open, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { findTool, isSandboxed, pathList, spawnTool } from '@uuli/platform';
+import { findTool, isSandboxed, pathList, spawnTool, run as runTool } from '@uuli/platform';
+import { history, record, span, framesOf } from '../diagnostics.ts';
 import { parse, stringify, type TomlTable } from 'smol-toml';
 import { callEnv, ownProfileDir } from '../agent-env.ts';
 
@@ -78,6 +81,63 @@ export function watchCliRuns(watch: ((run: WatchedRun) => void) | null): void {
  * (no login shell either), so a test never spends the user's login.
  */
 export async function runCli(run: CliRun): Promise<CliOut> {
+  return span(async () => {
+    const provider = run.cli;
+    const operation =
+      run.args[0] === '--version'
+        ? 'version'
+        : run.args[0] === 'auth' || run.args[0] === 'models'
+          ? 'auth'
+          : run.args[0] === '--help' || run.args[0] === 'features'
+            ? 'capabilities'
+            : 'request';
+    const start = performance.now();
+    record('cli.started', { provider, operation, timeoutMs: run.ms });
+    const elapsed = () => Math.round(performance.now() - start);
+    try {
+      const out = await execute(run);
+      const reason = out.timedOut
+        ? 'timeout'
+        : run.signal?.aborted
+          ? 'cancelled'
+          : out.code === 0
+            ? 'ok'
+            : out.code === null
+              ? 'signal'
+              : 'exit';
+      record(
+        'cli.ended',
+        { provider, operation, code: out.code, ms: elapsed(), reason },
+        reason === 'ok' ? 'info' : reason === 'cancelled' ? 'warn' : 'error'
+      );
+      if (operation === 'version')
+        record('cli.version', {
+          provider,
+          version: reason === 'ok' ? cliVersion(out.stdout) : null
+        });
+      return out;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      const reason =
+        error instanceof NoAiInSandbox
+          ? 'sandbox'
+          : code === 'ENOENT'
+            ? 'missing'
+            : code === 'EACCES' || code === 'EPERM'
+              ? 'permission'
+              : 'startup';
+      record(
+        'cli.ended',
+        { provider, operation, code: null, ms: elapsed(), reason },
+        'error',
+        framesOf(error)
+      );
+      throw error;
+    }
+  });
+}
+
+async function execute(run: CliRun): Promise<CliOut> {
   // Stopped before it started: nothing runs.
   if (run.signal?.aborted) return { code: null, stdout: '', stderr: 'stopped', timedOut: false };
   // Grok installs its own Mac sandbox. A second sandbox makes macOS reject the first.
@@ -214,6 +274,86 @@ export function providerBox(
   return ['-D', 'HOME=' + home, '-D', 'PROFILE=' + profile, ...args, '-p', rules.join('\n')];
 }
 
+export function cliVersion(output: string) {
+  return (
+    /^(?:(?:codex-cli|grok) )?(\d{1,5}\.\d{1,5}\.\d{1,5})(?: \(Claude Code\)| \(build\))?$/i.exec(
+      output.trim()
+    )?.[1] ?? null
+  );
+}
+
+const versions = new Map<AgentCli, { id: string; value: Promise<string | null> }>();
+
+// A version check has no profile, prompt, tool token or network access.
+export function versionBox(binary: string, home: string) {
+  const rules = [
+    '(version 1)',
+    '(allow default)',
+    '(deny network* file-write*)',
+    '(deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders") (subpath (param "HOME")))',
+    '(allow file-read-metadata (literal "/Users") (subpath (param "HOME")))',
+    '(allow file-read* (literal (param "BINARY")))'
+  ];
+  return ['-D', 'BINARY=' + binary, '-D', 'HOME=' + home, '-p', rules.join('\n')];
+}
+
+// The version sandbox cannot run npm launchers under the home directory. Match
+// the installed package and its exact entry point without running any scripts.
+export async function packageVersion(provider: AgentCli, binary: string) {
+  const name =
+    provider === 'codex'
+      ? '@openai/codex'
+      : provider === 'claude'
+        ? '@anthropic-ai/claude-code'
+        : null;
+  const entry = provider === 'codex' ? 'bin/codex.js' : 'cli.js';
+  if (!name || !binary.endsWith('/node_modules/' + name + '/' + entry)) return null;
+  const dir = binary.slice(0, -entry.length);
+  const file = await open(
+    join(dir, 'package.json'),
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+  ).catch(() => null);
+  if (!file) return null;
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.size > 65536) return null;
+    const pkg = JSON.parse(await file.readFile('utf8'));
+    if (pkg?.name !== name || pkg.bin?.[provider] !== entry || typeof pkg.version !== 'string')
+      return null;
+    return cliVersion(pkg.version) === pkg.version ? (pkg.version as string) : null;
+  } catch {
+    return null;
+  } finally {
+    await file.close();
+  }
+}
+
+// Keep only the latest executable per provider. Concurrent calls share a pending check.
+async function noteVersion(provider: AgentCli, file: string, home: string, path?: string) {
+  if (!history()) return;
+  const binary = await realpath(file);
+  const info = await stat(binary);
+  const id = [info.dev, info.ino, info.mtimeMs, info.size].join(':');
+  let known = versions.get(provider);
+  if (known?.id !== id) {
+    const value = packageVersion(provider, binary).then(
+      (installed) =>
+        installed ??
+        runTool('/usr/bin/sandbox-exec', [...versionBox(binary, home), binary, '--version'], {
+          env: { PATH: path, HOME: '/var/empty' },
+          cwd: '/',
+          timeoutMs: 5000,
+          maxBuffer: 4096
+        })
+          .then((out) => (out.ok ? cliVersion(out.stdout) : null))
+          .catch(() => null)
+    );
+    known = { id, value };
+    versions.set(provider, known);
+  }
+  record('cli.version', { provider, version: await known.value });
+}
+
 function spawnCli(run: CliRun, env: NodeJS.ProcessEnv): Promise<CliOut> {
   return new Promise((resolve, reject) => {
     let file: string = run.cli;
@@ -231,7 +371,11 @@ function spawnCli(run: CliRun, env: NodeJS.ProcessEnv): Promise<CliOut> {
         throw new Error('Invalid provider profile.');
       const folder = realpathSync(run.cwd);
       const tool = findTool(run.cli, (env.PATH ?? '').split(':'));
-      if (!tool) throw new Error('AI app is not installed.');
+      if (!tool) throw Object.assign(new Error('AI app is not installed.'), { code: 'ENOENT' });
+      const provider = run.cli;
+      void noteVersion(provider, tool.file, home, env.PATH).catch(() =>
+        record('cli.version', { provider, version: null })
+      );
       const setup = run.ownSetup === true;
       turnHome(run.cli, home, profile, folder, env, setup);
       // A bare enabled=false for a server absent from this config fails Codex's

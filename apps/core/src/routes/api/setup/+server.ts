@@ -1,3 +1,5 @@
+import { record } from '#lib/server/diagnostics.ts';
+let lastCheck: string | undefined;
 import { closeSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import { json } from '@sveltejs/kit';
@@ -61,11 +63,17 @@ export async function GET() {
     );
     if (r.ok) calendars = [...new Set(r.events.map((e) => e.calendar).filter(Boolean))];
   }
+  const messages = canRead(join(home, IMESSAGE_DB));
+  const check = JSON.stringify([fullDisk, accessibility, messages]);
+  if (lastCheck !== check) {
+    record('setup.permissions', { fullDisk, accessibility, messages });
+    lastCheck = check;
+  }
   return json({
     fullDisk,
     accessibility,
     calendars,
-    messages: canRead(join(home, IMESSAGE_DB)),
+    messages,
     app: process.env.UULI_APP === '1'
   });
 }

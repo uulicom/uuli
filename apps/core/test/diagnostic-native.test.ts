@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { useThrowawayHome } from './home.ts';
+
+const root = useThrowawayHome('voice-diagnostics', { tmp: true });
+const { openHistory } = await import('#lib/server/diagnostic-store.ts');
+const { withHistory } = await import('#lib/server/diagnostics.ts');
+const { voiceTrace } = await import('#lib/server/voice-trace.ts');
+const { voiceState, signalBand } = await import('#lib/voice/diagnostics.ts');
+const { POST: state } = await import('../src/routes/api/diagnostics/voice/+server.ts');
+const { POST: pill } = await import('../src/routes/api/pill/+server.ts');
+const { POST: listen } = await import('../src/routes/api/listen/+server.ts');
+
+const privateText = 'fictional-window@example.invalid';
+function send(body: unknown, id: string) {
+  const request = new Request('http://localhost/api/diagnostics/voice', {
+    method: 'POST',
+    headers: { 'x-uuli-voice': id },
+    body: JSON.stringify(body)
+  });
+  return voiceTrace(request, () => state({ request } as Parameters<typeof state>[0]));
+}
+
+test('only one signal band leaves a clip and a failed local report is harmless', (t) => {
+  assert.deepEqual(
+    [0, 0.003, 0.2, 1].map((n) => signalBand(new Float32Array([0, -n, 0]))),
+    ['silent', 'quiet', 'normal', 'high']
+  );
+  const sent: string[] = [];
+  t.mock.method(globalThis, 'fetch', (_url: string, init: RequestInit) => {
+    sent.push(String(init.body));
+    throw new Error(privateText);
+  });
+  const extra = { ms: 32.6, signal: 'quiet' as const, samples: [1234], name: privateText };
+  voiceState(randomUUID(), 'dictation', 'captured', extra);
+  assert.deepEqual(
+    sent.map((s) => JSON.parse(s)),
+    [{ mode: 'dictation', reason: 'captured', ms: 33, signal: 'quiet' }]
+  );
+});
+
+test('one hold links capture, transcription and insertion without keeping the client token or content', async () => {
+  const id = randomUUID();
+  const dir = join(root, 'trace');
+  const db = openHistory(dir);
+  await withHistory(db, async () => {
+    await send({ mode: 'dictation', reason: 'captured', signal: 'quiet' }, id);
+    const url = new URL('http://localhost/api/listen?mode=dictation');
+    const request = new Request(url, {
+      method: 'POST',
+      body: privateText,
+      headers: { 'x-uuli-voice': id }
+    });
+    await voiceTrace(request, () => listen({ request, url } as Parameters<typeof listen>[0]));
+    const insert = new Request('http://localhost/api/pill', {
+      method: 'POST',
+      headers: { 'x-uuli-voice': id },
+      body: JSON.stringify({ action: 'dictate', editor: privateText, text: privateText })
+    });
+    await voiceTrace(insert, () => pill({ request: insert } as Parameters<typeof pill>[0]));
+    await send({ mode: 'agent', reason: 'denied' }, randomUUID());
+  });
+  const rows = db.read(0);
+  db.close();
+  assert.deepEqual(
+    rows.map((r) => r.event),
+    ['voice.state', 'voice.transcription', 'pill.action', 'voice.state']
+  );
+  assert.equal(rows[0].request, rows[1].request);
+  assert.equal(rows[0].request, rows[2].request);
+  assert.notEqual(rows[0].request, rows[3].request);
+  assert.equal(new Set(rows.map((r) => r.span)).size, 4);
+  const persisted = readFileSync(join(dir, 'history.sqlite'));
+  assert.ok(!persisted.includes(id));
+  assert.ok(!persisted.includes(privateText));
+});
+
+test('the local voice endpoint rejects unknown metadata and raw values', async () => {
+  const db = openHistory(join(root, 'reject'));
+  const id = randomUUID();
+  await withHistory(db, async () => {
+    for (const extra of [
+      { mode: privateText },
+      { reason: privateText },
+      { name: privateText },
+      { signal: 0.333 },
+      { transcript: privateText },
+      { displays: 200 },
+      { marks: [{}] },
+      { samples: [1, 2, 3] }
+    ]) {
+      const response = await send({ mode: 'agent', reason: 'live', ...extra }, id);
+      assert.equal(response.status, 400);
+    }
+  });
+  assert.deepEqual(db.read(0), []);
+  db.close();
+});
+
+test('screen and field permission failures keep no helper output', async (t) => {
+  const { useLookRunner } = await import('#lib/server/screen/look.ts');
+  useLookRunner(async () => ({ ok: true, allowed: false, detail: privateText }));
+  t.after(() => useLookRunner(null));
+  const db = openHistory(join(root, 'permissions'));
+  await withHistory(db, async () => {
+    for (const action of ['typing-access', 'cursor']) {
+      const request = new Request('http://localhost/api/pill', {
+        method: 'POST',
+        body: JSON.stringify({ action, context: { app: privateText, window: privateText } })
+      });
+      await pill({ request } as Parameters<typeof pill>[0]);
+    }
+  });
+  const rows = db.read(0);
+  db.close();
+  assert.deepEqual(
+    rows.map((r) => ('reason' in r.data ? r.data.reason : undefined)),
+    ['denied', 'blocked']
+  );
+  assert.ok(!JSON.stringify(rows).includes(privateText));
+});

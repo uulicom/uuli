@@ -7,10 +7,13 @@
 //
 // Every request needs the Uuli window's key, from the shell's first line on stdin or made here
 // (`lib/server/sign-in.ts`); the server serves nothing until it knows it.
+import { voiceTrace } from '#lib/server/voice-trace.ts';
+import { history, record, framesOf } from '#lib/server/diagnostics.ts';
+import { environment, sampleResources, consumeNative } from '#lib/server/diagnostic-environment.ts';
 import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
 import { updateGate } from '#lib/server/updates.ts';
 import { maintainMemory, expireText } from '#lib/server/expire.ts';
-import { memory } from '@uuli/memory';
+import { memory, observeDatabase, memoryEngine } from '@uuli/memory';
 import { startAbilities } from '#lib/server/abilities/run.ts';
 import { primeOwnSetup } from '#lib/server/agent-tools.ts';
 import { foreignHost } from '#lib/server/local-only.ts';
@@ -36,7 +39,31 @@ if (process.env.UULI_APP === '1') {
 }
 
 // The window's key, before any request is served: in the app the shell's first line on stdin.
+const gDiagnostics = globalThis as unknown as { uuliDiagnosticsStarted?: boolean };
 await startSignIn();
+if (history() && !gDiagnostics.uuliDiagnosticsStarted) {
+  gDiagnostics.uuliDiagnosticsStarted = true;
+  try {
+    if (history()?.interrupted()) record('app.interrupted', {}, 'warn');
+  } catch {}
+  record('app.start', environment());
+  observeDatabase((event) =>
+    record(
+      'database.operation',
+      { ...event, engine: memoryEngine() },
+      event.failed ? 'error' : event.operation === 'fallback' || event.ms > 1000 ? 'warn' : 'info'
+    )
+  );
+  consumeNative();
+  void sampleResources();
+  setInterval(() => void sampleResources(), 5 * 60_000).unref();
+  process.on('uncaughtExceptionMonitor', (error) =>
+    record('core.exception', {}, 'error', framesOf(error))
+  );
+  process.once('exit', (code) => {
+    if (!code) record('app.stop', {});
+  });
+}
 // A development reload is still the same process. Honor a pending reset only on restart.
 const g = globalThis as unknown as { uuliPruneClock?: ReturnType<typeof setInterval> };
 if (!g.uuliPruneClock) await maintainMemory();
@@ -47,6 +74,7 @@ if (!g.uuliPruneClock) await maintainMemory();
 try {
   await (await memory()).finishOpenEgress();
 } catch (e) {
+  record('startup.failed', {}, 'error', framesOf(e));
   console.error('uuli: startup failed');
 }
 
@@ -58,6 +86,7 @@ try {
   if (store && (await (await memory()).getSetting('access')))
     void store.ensure(searchPack(chosen)).catch(() => {});
 } catch (e) {
+  record('startup.failed', {}, 'error', framesOf(e));
   console.error('uuli: startup failed');
 }
 
@@ -66,6 +95,7 @@ try {
 try {
   await releaseHeld();
 } catch (e) {
+  record('startup.failed', {}, 'error', framesOf(e));
   console.error('uuli: startup failed');
 }
 
@@ -114,8 +144,11 @@ if (process.env.UULI_STAND_IN_AI === '1' && import.meta.env?.DEV)
 void primeOwnSetup().catch((e: unknown) => console.error('uuli: startup failed'));
 
 // A request path, exception or stack can contain personal data.
-export const handleError: HandleServerError = ({ kind }) => {
-  if (kind === 'unknown') console.error('uuli: request failed');
+export const handleError: HandleServerError = ({ kind, error }) => {
+  if (kind === 'unknown') {
+    record('request.failed', {}, 'error', framesOf(error));
+    console.error('uuli: request failed');
+  }
 };
 
 // A request addressed to any name but this Mac's is refused before any route runs, and so is one
@@ -134,7 +167,32 @@ export const handle: Handle = async ({ event, resolve }) => {
   if (write) updateGate.writes++;
   const done = answering(event.route?.id ?? 'page');
   try {
-    return await resolve(event);
+    return await voiceTrace(event.request, async () => {
+      const part = event.url.pathname.split('/')[event.url.pathname.startsWith('/api/') ? 2 : 1];
+      const area =
+        part === 'chats'
+          ? 'chat'
+          : part === 'pill' ||
+              part === 'panel' ||
+              part === 'run' ||
+              part === 'models' ||
+              part === 'settings' ||
+              part === 'updates' ||
+              part === 'mcp'
+            ? part
+            : 'other';
+      const track = write && part !== 'diagnostics' && part !== 'page-error';
+      const start = performance.now();
+      if (track) record('request.started', { area });
+      const response = await resolve(event);
+      if (track || response.status >= 500)
+        record(
+          'request.ended',
+          { ms: Math.round(performance.now() - start), status: response.status },
+          response.status >= 500 ? 'error' : 'info'
+        );
+      return response;
+    });
   } finally {
     if (write) updateGate.writes--;
     done();

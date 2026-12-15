@@ -1,0 +1,85 @@
+import { z } from 'zod';
+const count = z.int().nonnegative();
+// Written by the previous shell. Its build may differ from the one reading it.
+const pending = {
+  sourceBuild: z
+    .string()
+    .regex(/^[a-f0-9]{12}$/)
+    .nullable(),
+  occurredAtMs: count
+};
+export const featureEvents = {
+  'database.operation': z.strictObject({
+    operation: z.enum([
+      'connect',
+      'migration',
+      'schema',
+      'read',
+      'write',
+      'other',
+      'transaction',
+      'fallback'
+    ]),
+    engine: z.enum(['postgres', 'pglite']).optional(),
+    ms: count,
+    failed: z.boolean()
+  }),
+  'setup.permissions': z.strictObject({
+    fullDisk: z.boolean(),
+    accessibility: z.boolean(),
+    messages: z.boolean()
+  }),
+  'reveal.result': z.strictObject({
+    by: z.enum(['local', 'claude', 'codex', 'grok']),
+    ms: count,
+    chapters: count,
+    observations: count,
+    reason: z.enum(['generated', 'disabled', 'failed', 'limit', 'sign-in', 'timeout', 'unreadable'])
+  }),
+  'reveal.failed': z.strictObject({ ms: count }),
+  'update.phase': z.strictObject({
+    phase: z.enum(['checking', 'downloading', 'ready', 'current', 'failed', 'installing', 'idle']),
+    version: z
+      .string()
+      .regex(/^\d{1,5}\.\d{1,5}\.\d{1,5}$/)
+      .nullable()
+  }),
+  'model.download': z.strictObject({ phase: z.enum(['started', 'received', 'failed']), ms: count }),
+  'app.resources': z.strictObject({
+    diskGB: z.enum(['under1', '1-5', '5-20', '20+', 'unknown']),
+    pressure: z.enum(['normal', 'warning', 'critical', 'unknown']),
+    freeMemory: z.enum(['under5', '5-20', '20+']),
+    rssMB: count
+  }),
+  'core.exception': z.strictObject({}),
+  'shell.panic': z.strictObject({
+    ...pending,
+    offsets: z
+      .array(
+        z
+          .int()
+          .nonnegative()
+          .max(2 ** 32)
+      )
+      .max(16)
+  }),
+  'update.installFailed': z.strictObject(pending),
+  'core.restarted': z.strictObject({ exitCode: z.int().nullable(), attempt: count }),
+  'ui.screen': z.strictObject({
+    screen: z.enum([
+      'home',
+      'chats',
+      'people',
+      'settings',
+      'run',
+      'reveal',
+      'onboarding',
+      'memory',
+      'list',
+      'today',
+      'pill',
+      'panel',
+      'other'
+    ])
+  })
+};

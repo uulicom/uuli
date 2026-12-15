@@ -1,3 +1,4 @@
+import { record } from '../diagnostics.ts';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { AccessChoice, AgentChoice } from '@uuli/contract';
@@ -37,7 +38,7 @@ export function sortingPaused(agent: AgentChoice, now = Date.now()) {
 export function recovered(agent: AgentChoice, id: string) {
   if (providerHealth(agent)?.id !== id) return;
   profiles.set(key(agent), { completed: ++sequence });
-  console.error('uuli: provider', agent.cli, 'verified');
+  record('provider.health', { provider: agent.cli, reason: 'verified', failures: 0, retryInMs: 0 });
 }
 
 // Keep foreground calls available. Only a real response or a completed sign-in clears the pause.
@@ -52,7 +53,13 @@ export function trackRequest(agent: AgentChoice) {
     if (state && state.completed > started) return;
     const current = state?.problem;
     if (result.ok) {
-      if (current?.retryAt) console.error('uuli: provider', agent.cli, 'recovered');
+      if (current)
+        record('provider.health', {
+          provider: agent.cli,
+          reason: 'recovered',
+          failures: current.failures,
+          retryInMs: 0
+        });
       profiles.set(k, { completed: started });
       return;
     }
@@ -68,8 +75,11 @@ export function trackRequest(agent: AgentChoice) {
       failures < threshold
         ? 0
         : Math.min(3_600_000, firstDelay * 2 ** Math.min(6, failures - threshold));
-    if (delay && (!current?.retryAt || current.issue !== issue))
-      console.error('uuli: provider', agent.cli, issue);
+    record(
+      'provider.health',
+      { provider: agent.cli, reason: issue, failures, retryInMs: delay },
+      'warn'
+    );
     profiles.set(k, {
       completed: started,
       problem: {

@@ -1,3 +1,5 @@
+import { globSync, mkdirSync, renameSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import adapter from '@sveltejs/adapter-node';
 import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
@@ -25,9 +27,38 @@ const signInLink = (): Plugin => ({
     });
   }
 });
+
+// Take maps out before adapter-node copies, indexes or compresses any public files.
+const node = adapter();
+const privateMaps: typeof node = {
+  ...node,
+  async adapt(builder) {
+    const maps = builder.getBuildDirectory('symbols');
+    rmSync(maps, { force: true, recursive: true });
+    mkdirSync(maps, { mode: 0o700 });
+    for (const [side, cwd] of [
+      ['client', builder.getClientDirectory()],
+      ['server', builder.getServerDirectory()]
+    ]) {
+      for (const file of globSync('**/*.map', { cwd })) {
+        const target = join(maps, side, file);
+        mkdirSync(dirname(target), { recursive: true });
+        renameSync(join(cwd, file), target);
+      }
+    }
+    return node.adapt(builder);
+  }
+};
+
 export default defineConfig(({ command }) => ({
-  define: { __UULI_LOCAL_REVEAL_DIAGNOSTICS__: process.env.UULI_LOCAL_REVEAL_DIAGNOSTICS === '1' },
-  plugins: [tailwindcss(), sveltekit({ adapter: adapter() }), signInLink()],
+  define: {
+    __UULI_BUILD__: JSON.stringify(
+      (process.env.UULI_BUILD_SHA ?? process.env.GITHUB_SHA)?.slice(0, 12) ?? null
+    ),
+    __UULI_LOCAL_REVEAL_DIAGNOSTICS__: process.env.UULI_LOCAL_REVEAL_DIAGNOSTICS === '1'
+  },
+  build: { sourcemap: 'hidden' },
+  plugins: [tailwindcss(), sveltekit({ adapter: privateMaps }), signInLink()],
   server: { port, strictPort: true, host: '127.0.0.1' },
   preview: { port, strictPort: true, host: '127.0.0.1' },
   ssr: {

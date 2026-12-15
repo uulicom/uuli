@@ -1,17 +1,11 @@
-// An error the page hit (`#lib/report-error.ts`), written to the server's log with its stack, so
-// a "500 Internal Error" on the screen always leaves a trace in server.log.
-import { json } from '@sveltejs/kit';
-import { pageError } from '#lib/report-error.ts';
+import { z } from 'zod';
+import { record } from '#lib/server/diagnostics.ts';
+import { frame } from '#lib/server/diagnostic-events.ts';
 import type { RequestHandler } from './$types';
-
+const shape = z.strictObject({ area: z.enum(['chat', 'page']), frames: z.array(frame).max(12) });
 export const POST: RequestHandler = async ({ request }) => {
-  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-  const said = (k: string) => (typeof body?.[k] === 'string' ? (body[k] as string) : '');
-  const e = pageError(
-    Object.assign(new Error(said('message')), { stack: said('stack') }),
-    said('where') || 'the page',
-    said('path')
-  );
-  console.error(`uuli: the page hit an error in ${e.where} at ${e.path}: ${e.message}\n${e.stack}`);
-  return json({ ok: true });
+  const r = shape.safeParse(await request.json().catch(() => null));
+  if (!r.success) return new Response(null, { status: 400 });
+  record('ui.failed', { area: r.data.area }, 'error', r.data.frames);
+  return new Response(null, { status: 204 });
 };

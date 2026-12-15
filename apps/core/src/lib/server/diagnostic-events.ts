@@ -1,0 +1,146 @@
+// Only closed sets and bounded numbers cross the diagnostics boundary.
+import { z } from 'zod';
+import { aiEvents } from './diagnostic-ai.ts';
+import { featureEvents } from './diagnostic-features.ts';
+import { nativeEvents } from './diagnostic-native.ts';
+
+export const version = z.string().regex(/^\d{1,5}\.\d{1,5}\.\d{1,5}$/);
+export const step = z.enum([
+  'run.start',
+  'run.end',
+  'setup.done',
+  'reveal.investigate',
+  'fast.packs',
+  'fast.opener',
+  'fast.chapter',
+  'reveal.shown',
+  'topics.load-engine',
+  'scan.folders',
+  'scan.all',
+  'scan.source',
+  'scan.mail-read',
+  'scan.messages-read',
+  'scan.scanners',
+  'processor',
+  'door',
+  'door.start',
+  'project.items',
+  'held-back',
+  'project.things',
+  'topics.write',
+  'passages.keep',
+  'passages.embed',
+  'memory.counts',
+  'life.buckets',
+  'ideas',
+  'findings.sphere',
+  'findings.passages',
+  'findings.summarize',
+  'think.early-reveal',
+  'think.chapter',
+  'think.done',
+  'after.embed-observations',
+  'after.topics',
+  'after.reveal-findings',
+  'after.done',
+  'after-run.waiting',
+  'after-run.release',
+  'stall',
+  'topics.before-door',
+  'think.agent-reveal',
+  'scan.messages-from-log',
+  'other'
+]);
+const count = z.int().nonnegative();
+const releaseFields = {
+  version: version.nullable(),
+  build: z
+    .string()
+    .regex(/^[a-f0-9]{12}$/)
+    .nullable()
+};
+// An incident can be exported after an update, or with app.start outside its time range.
+declare const __UULI_BUILD__: string | null;
+export const releaseInfo = {
+  version:
+    version.safeParse(process.env.UULI_DIAGNOSTIC_VERSION ?? process.env.UULI_UPDATER).data ?? null,
+  build:
+    typeof __UULI_BUILD__ === 'string' && /^[0-9a-f]{12}$/.test(__UULI_BUILD__)
+      ? __UULI_BUILD__
+      : null
+};
+export const events = {
+  'app.start': z.strictObject({
+    ...releaseFields,
+    arch: z.enum(['arm64', 'x64', 'other']),
+    system: version.nullable(),
+    macOS: version.nullable(),
+    memoryGB: count
+  }),
+  'app.stop': z.strictObject({}),
+  'app.interrupted': z.strictObject({}),
+  'request.started': z.strictObject({
+    area: z.enum(['chat', 'pill', 'panel', 'run', 'models', 'settings', 'updates', 'mcp', 'other'])
+  }),
+  'request.ended': z.strictObject({ status: z.int().min(100).max(599), ms: count }),
+  'request.failed': z.strictObject({}),
+  'startup.failed': z.strictObject({}),
+  'ui.failed': z.strictObject({ area: z.enum(['page', 'chat']).optional() }),
+  'chat.failed': z.strictObject({ reason: z.enum(['exception', 'incomplete']) }),
+  'chat.submitted': z.strictObject({}),
+  'chat.answered': z.strictObject({ ms: z.int().nonnegative() }),
+  'run.step': z.strictObject({
+    step,
+    ms: count.optional(),
+    failed: z.boolean().optional(),
+    by: z.enum(['claude', 'codex', 'grok', 'local']).optional(),
+    items: count.optional(),
+    scanned: count.optional(),
+    chars: count.optional(),
+    chapters: count.optional(),
+    observations: count.optional(),
+    beats: count.optional(),
+    topics: count.optional(),
+    kept: count.optional(),
+    cpu: count.optional(),
+    busyRoutes: count.optional(),
+    embedded: count.optional(),
+    events: count.optional()
+  }),
+  ...aiEvents,
+  ...featureEvents,
+  ...nativeEvents
+};
+export type Kind = keyof typeof events;
+export type Fields<K extends Kind> = z.input<(typeof events)[K]>;
+export const frame = z.strictObject({
+  // Bundle identifiers are derived from app code. Never persist paths or function names.
+  file: z.string().regex(/^[a-f0-9]{12}$/),
+  line: z.int().min(1).max(10000000),
+  column: z.int().min(0).max(10000000)
+});
+const id = z.uuidv4();
+export const envelope = z.strictObject({
+  at: z.iso.datetime(),
+  ...releaseFields,
+  session: id,
+  request: id,
+  span: id,
+  parent: id.optional(),
+  uptimeMs: count,
+  level: z.enum(['info', 'warn', 'error']),
+  event: z.enum(Object.keys(events) as [Kind, ...Kind[]]),
+  data: z.unknown(),
+  frames: z.array(frame).max(12).optional(),
+  reference: z
+    .string()
+    .regex(/^[0-9A-F]{12}$/)
+    .optional()
+});
+export function validate(value: unknown) {
+  const r = envelope.safeParse(value);
+  if (!r.success) return;
+  const data = events[r.data.event].safeParse(r.data.data);
+  if (data.success) return { ...r.data, data: data.data };
+}
+export type Row = NonNullable<ReturnType<typeof validate>>;

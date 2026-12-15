@@ -1,3 +1,4 @@
+import { history, record, resume, span } from '../diagnostics.ts';
 import { APPROVAL_RECEIPT } from '#lib/chats/progress.ts';
 import { SEARCH_CONTEXT, READ_CONTEXT } from '#lib/agent-context.ts';
 // Uuli's own read tools for a chat's AI, during the turn the user started: an MCP endpoint on the
@@ -18,6 +19,7 @@ import {
   type ConsentVerdict
 } from '@uuli/contract';
 import {
+  debugDir,
   hearCalls,
   logToolCall,
   resultText,
@@ -595,6 +597,7 @@ const keptOutcome = (tool: string, v: ConsentVerdict | null, isError: boolean): 
         : 'refused';
 
 /**
+ * Diagnostics keep only the registered tool, outcome and duration.
  * In a debug-on copy only (`ai/debug-log.ts`: a blind run's or the say-it-any-way eval's copy of
  * an invented person, never the app), each tool call of the turn is logged to `tools.jsonl` with
  * what the AI passed and what came of it: read, changed, waiting for a yes, refused with the
@@ -602,48 +605,60 @@ const keptOutcome = (tool: string, v: ConsentVerdict | null, isError: boolean): 
  * given. The call itself is untouched.
  */
 function hearTurn(server: McpServer, turn: LiveTurn): void {
-  hearCalls<null>(server, (tool) => ({
-    before: () => null,
-    after: ({ args, result, ms, threw }) => {
-      const { text, isError } = resultText(result);
-      const verdict = callVerdict();
-      const waiting =
-        (result as { _meta?: Record<string, unknown> } | null)?._meta?.['uuli/outcome'] ===
-        'waiting';
-      const outcome: ToolOutcome = threw
-        ? 'failed'
-        : waiting
-          ? 'waiting'
-          : KEEPS.has(tool as LiveTool)
-            ? keptOutcome(tool, verdict, !!isError)
-            : tool === 'read_page' && isError
-              ? 'refused'
-              : !WRITES.has(tool as LiveTool)
-                ? 'read'
-                : isError
-                  ? 'refused'
-                  : 'changed';
-      const shown =
-        outcome === 'changed'
-          ? { act: 'act' as const, reason: 'made' }
-          : outcome === 'waiting'
-            ? { act: 'offer' as const, reason: text }
-            : outcome === 'refused'
-              ? { act: 'refuse' as const, reason: text }
-              : null;
-      logToolCall({
-        server: LOCAL_SERVER,
-        chat: turn.list?.chat ?? turn.calendar?.chat ?? turn.write?.chat ?? null,
-        tool,
-        args,
-        outcome,
-        verdict: verdict ?? shown,
-        text,
-        isError,
-        ms
-      });
-    }
-  }));
+  const debug = !!debugDir();
+  hearCalls<null>(
+    server,
+    (tool) => ({
+      before: () => null,
+      after: ({ args, result, ms, threw }) => {
+        const isError = !!(result as { isError?: boolean } | null)?.isError;
+        const verdict = callVerdict();
+        const waiting =
+          (result as { _meta?: Record<string, unknown> } | null)?._meta?.['uuli/outcome'] ===
+          'waiting';
+        const outcome: ToolOutcome = threw
+          ? 'failed'
+          : waiting
+            ? 'waiting'
+            : KEEPS.has(tool as LiveTool)
+              ? keptOutcome(tool, verdict, !!isError)
+              : tool === 'read_page' && isError
+                ? 'refused'
+                : !WRITES.has(tool as LiveTool)
+                  ? 'read'
+                  : isError
+                    ? 'refused'
+                    : 'changed';
+        record(
+          'mcp.live',
+          { tool: tool as LiveTool, reason: outcome, ms },
+          outcome === 'failed' ? 'error' : 'info'
+        );
+        if (!debug) return;
+        const { text } = resultText(result);
+        const shown =
+          outcome === 'changed'
+            ? { act: 'act' as const, reason: 'made' }
+            : outcome === 'waiting'
+              ? { act: 'offer' as const, reason: text }
+              : outcome === 'refused'
+                ? { act: 'refuse' as const, reason: text }
+                : null;
+        logToolCall({
+          server: LOCAL_SERVER,
+          chat: turn.list?.chat ?? turn.calendar?.chat ?? turn.write?.chat ?? null,
+          tool,
+          args,
+          outcome,
+          verdict: verdict ?? shown,
+          text,
+          isError,
+          ms
+        });
+      }
+    }),
+    debug || !!history()
+  );
 }
 
 /**
@@ -1189,8 +1204,12 @@ export async function handleLocalMcp(request: Request): Promise<Response> {
     enableJsonResponse: true
   });
   await buildServer(turn, new URL(request.url).searchParams.get('scope')).connect(transport);
-  if (!turn.toolLog) return transport.handleRequest(request);
-  return logToolCalls(request, turn.toolLog, (r) => transport.handleRequest(r));
+  return resume(turn.diagnostics, () =>
+    span(() => {
+      if (!turn.toolLog) return transport.handleRequest(request);
+      return logToolCalls(request, turn.toolLog, (r) => transport.handleRequest(r));
+    })
+  );
 }
 
 /** A JSON-RPC message, read only as far as the debug log needs. */
