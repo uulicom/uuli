@@ -21,6 +21,36 @@ export interface Seen {
 
 export type Edge = 'top' | 'right' | 'bottom' | 'left';
 
+/** Where the idle centre sits in the expanded panel. Match pill/place.rs,
+ * including the six-point screen margin when a wide bar reaches a corner. */
+export function idleCentre(
+  edge: Edge,
+  slot: number,
+  width: number,
+  height: number,
+  screen: Pick<Screen, 'availWidth' | 'availHeight'>
+) {
+  const inset = 25; // Half the folded 50-point window, including shadow space.
+  const gap = 6;
+  // A webview may only expose its own bounds during a resize. A screen that
+  // cannot fit the panel tells us nothing about clamping at the corners.
+  const fits = screen.availWidth >= width + 2 * gap && screen.availHeight >= height + 2 * gap;
+  if (edge === 'left' || edge === 'right') {
+    const down = (screen.availHeight * (slot + 1)) / 6;
+    return {
+      x: edge === 'left' ? inset : width - inset,
+      y: fits ? Math.max(inset, height + gap - (screen.availHeight - down)) : inset
+    };
+  }
+  const across = (screen.availWidth * (2 * slot + 1)) / 10;
+  return {
+    x: fits
+      ? Math.min(across - gap, Math.max(width / 2, width + gap - (screen.availWidth - across)))
+      : width / 2,
+    y: edge === 'bottom' ? height - inset : inset
+  };
+}
+
 /** A region the user marked, in points from the main screen's top left. */
 export type Region = Box & { display: number; marks: Strokes };
 
