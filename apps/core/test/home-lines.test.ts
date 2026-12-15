@@ -106,7 +106,16 @@ test('whatever is typed in the box opens a chat, where the AI reads it', () => {
   );
   const go = page.slice(page.indexOf('async function go('));
   const body = go.slice(0, go.indexOf('\n  }\n') + 4);
-  assert.match(body, /await startChat\(typed\.trim\(\)\);/);
+  assert.match(body, /const typed = \(example \?\? composer\.text\)\.trim\(\);/);
+  assert.match(
+    body,
+    /await startChat\(typed, undefined, example === undefined \? 'home' : undefined\);/
+  );
+  assert.doesNotMatch(
+    body,
+    /composer\.(text\s*=|clear\()/,
+    'keep the draft until the chat takes it'
+  );
   assert.doesNotMatch(body, /\bif \(i\.|goto\(|replyOn\(/, 'one path, a chat');
 });
 
