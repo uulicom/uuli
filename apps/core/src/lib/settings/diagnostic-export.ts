@@ -1,3 +1,4 @@
+import { DAY_MS } from '@uuli/contract';
 import { fieldTime, fieldValue } from '../keepers/custom-due.ts';
 
 type DiagnosticRange =
@@ -8,10 +9,15 @@ type DiagnosticRange =
 export const unavailable = 'Uuli can’t reach diagnostics right now. Try again in a moment.';
 
 // Local date fields have minute precision. Include the whole last minute, through now.
-export function customRange(start: string, end: string, now: number): DiagnosticRange | null {
+export function customRange(
+  start: string,
+  end: string,
+  now: number,
+  days = 7
+): DiagnosticRange | null {
   const first = fieldTime(start);
   const last = fieldTime(end);
-  const earliest = now - 7 * 86400000;
+  const earliest = now - days * DAY_MS;
   if (
     !first ||
     !last ||

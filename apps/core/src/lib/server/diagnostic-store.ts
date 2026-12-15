@@ -1,9 +1,10 @@
+import { DAY_MS } from '@uuli/contract';
 import { DatabaseSync } from 'node:sqlite';
 import { chmodSync, lstatSync, mkdirSync, openSync, closeSync, constants, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { validate, type Row } from './diagnostic-events.ts';
 
-export const HISTORY_MS = 7 * 86400000;
+export const HISTORY_MS = 7 * DAY_MS;
 export const LIMIT = 25_000_000;
 
 // A single disposable database. Keep it out of memory, backups and all legacy log files.

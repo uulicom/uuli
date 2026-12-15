@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { DAY_MS, HOUR_MS } from '@uuli/contract';
   import { onMount } from 'svelte';
   import { get } from '#lib/api.ts';
   import { fieldValue } from '#lib/keepers/custom-due.ts';
@@ -19,9 +20,9 @@
   ] as const;
   let range = $state<'day' | 'week' | 'custom'>('day');
   let now = $state(Date.now());
-  let start = $state(fieldValue(new Date(Date.now() - 3600000)));
+  let start = $state(fieldValue(new Date(Date.now() - HOUR_MS)));
   let end = $state(fieldValue(new Date()));
-  const custom = $derived(customRange(start, end, now));
+  const custom = $derived(customRange(start, end, now, history?.days));
 
   $effect(() => {
     void range;
@@ -92,7 +93,7 @@
           <Segmented bind:value={range} options={[...options]} label="Time range" />
         </div>
         {#if range === 'custom'}
-          {@const min = fieldValue(new Date(now - history.days * 86400000))}
+          {@const min = fieldValue(new Date(now - history.days * DAY_MS))}
           {@const max = fieldValue(new Date(now))}
           <div class="flex flex-wrap gap-3">
             <label class="text-small text-content-secondary grid min-w-0 flex-1 basis-52 gap-1.5">

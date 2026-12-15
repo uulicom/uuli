@@ -1,3 +1,4 @@
+import { DAY_MS, dayOf } from '@uuli/contract';
 import { zip, strToU8 } from 'fflate';
 import { setImmediate } from 'node:timers/promises';
 import { open, lstat, unlink } from 'node:fs/promises';
@@ -50,7 +51,7 @@ export async function bundle(db: History, options: Selection, time = Date.now())
     options.range === 'custom'
       ? options.from
       : options.range === 'day'
-        ? time - 86400000
+        ? time - DAY_MS
         : time - HISTORY_MS;
   const end =
     options.range === 'custom'
@@ -100,11 +101,7 @@ export async function saveReport(bytes: Uint8Array) {
   const dir = join(homedir(), 'Downloads');
   if (!(await lstat(dir)).isDirectory()) throw Error('Downloads unavailable');
   const file =
-    'Uuli-diagnostics-' +
-    new Date().toISOString().slice(0, 10) +
-    '-' +
-    randomBytes(4).toString('hex') +
-    '.zip';
+    'Uuli-diagnostics-' + dayOf(Date.now()) + '-' + randomBytes(4).toString('hex') + '.zip';
   const path = join(dir, file);
   const handle = await open(path, 'wx', 0o600);
   try {
