@@ -149,6 +149,8 @@ fn main() {
         pill::pill_chat,
         pill::audio::pill_audio,
         pill::audio::pill_warp,
+        pill::audio::pill_launch,
+        pill::audio::pill_window,
         pill::audio::voice_inputs,
         pill::pill_ready,
         pill::pill_spoken,

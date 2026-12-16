@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pill-launch"
+description = "Enables the pill_launch command without any pre-configured scope."
+commands.allow = ["pill_launch"]
+
+[[permission]]
+identifier = "deny-pill-launch"
+description = "Denies the pill_launch command without any pre-configured scope."
+commands.deny = ["pill_launch"]

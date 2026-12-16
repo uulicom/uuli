@@ -13,6 +13,7 @@
 //! - The shell reads no screen. It gives the page the region's place and size in points; the core
 //!   takes the picture.
 
+mod app_matches;
 pub mod audio;
 mod native;
 pub mod place;
@@ -57,6 +58,8 @@ struct Kept {
     cancel: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     microphone: Option<audio::Microphone>,
+    #[serde(default, skip_serializing_if = "app_matches::Choices::is_empty")]
+    app_choices: app_matches::Choices,
     #[serde(default)]
     speak_replies: bool,
     #[serde(default)]
@@ -89,6 +92,7 @@ struct State {
     display: u32,
     shown: bool,
     temporary: bool,
+    app_choices: app_matches::Choices,
     speak_replies: bool,
     voice: Option<String>,
     dictation: Option<String>,
@@ -150,6 +154,7 @@ fn read_kept(file: &Path, initial: Anchor) -> Kept {
             dictation: None,
             cancel: None,
             microphone: None,
+            app_choices: Default::default(),
             speak_replies: false,
             bindings_set: false,
         })
@@ -169,6 +174,7 @@ fn save(
         dictation,
         cancel: s.cancel.clone(),
         microphone: s.microphone.clone(),
+        app_choices: s.app_choices.clone(),
         speak_replies: s.speak_replies,
         bindings_set: true,
     };
@@ -223,6 +229,9 @@ fn front_json(front: Option<&Front>) -> Value {
 /// Opens the pill on the core's `/pill` page, or loads it again after the core restarted. Call it
 /// off the main thread, once the core answers.
 pub fn open(app: &AppHandle, server: &Url, dev_home: Option<&Path>) {
+    if crate::desktop_dev(app) {
+        audio::watch_pressure(app);
+    }
     let url = crate::server::sign_in(server, "/pill", None);
     if let Some(pill) = app.get_webview_window(PILL) {
         let _ = pill.navigate(url);
@@ -308,6 +317,7 @@ pub fn open(app: &AppHandle, server: &Url, dev_home: Option<&Path>) {
             display: kept.display,
             shown: kept.shown,
             temporary: false,
+            app_choices: kept.app_choices,
             speak_replies: kept.speak_replies,
             voice: kept.voice,
             dictation: kept.dictation,
@@ -603,14 +613,39 @@ pub async fn pill_settings(
     voice: Option<String>,
     dictation: Option<String>,
     cancel: Option<String>,
+    forget_app: Option<String>,
 ) -> Result<Value, String> {
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = app.clone();
     app.run_on_main_thread(move || {
-        let _ = tx.send(preferences(&handle, shown, voice, dictation, cancel));
+        let result = if let Some(key) = forget_app {
+            if !crate::desktop_dev(&handle) {
+                return;
+            }
+            set_app_choice(key, None).and_then(|()| preferences(&handle, None, None, None, None))
+        } else {
+            preferences(&handle, shown, voice, dictation, cancel)
+        };
+        let _ = tx.send(result);
     })
     .map_err(|e| e.to_string())?;
     rx.recv().map_err(|e| e.to_string())?.map_err(String::from)
+}
+
+fn set_app_choice(key: String, choice: Option<app_matches::Choice>) -> Result<(), &'static str> {
+    let mut guard = state();
+    let s = guard.as_mut().ok_or("unavailable")?;
+    let prior = s.app_choices.clone();
+    if let Some(value) = choice {
+        s.app_choices.insert(key, value);
+    } else {
+        s.app_choices.remove(&key);
+    }
+    if save(s, s.shown, s.voice.clone(), s.dictation.clone()).is_err() {
+        s.app_choices = prior;
+        return Err("save");
+    }
+    Ok(())
 }
 
 fn preferences(
@@ -744,6 +779,9 @@ fn preferences(
         "cancel": s.cancel.as_deref().unwrap_or("Escape"),
         "dictation": s.dictation,
         "dictationActive": s.dictation.as_deref().is_some_and(active),
+        "appChoices": crate::desktop_dev(app).then(|| s.app_choices.iter().map(|(key,choice)|json!({
+            "key":key,"heard":choice.heard,"name":choice.name
+        })).collect::<Vec<_>>()),
     });
     drop(guard);
     if changed {
@@ -1661,6 +1699,7 @@ mod tests {
             dictation: None,
             cancel: None,
             microphone: None,
+            app_choices: Default::default(),
             speak_replies: false,
             bindings_set: false,
         };
@@ -1717,6 +1756,7 @@ mod tests {
                 uid: "test-input".into(),
                 name: "Desk mic".into(),
             }),
+            app_choices: Default::default(),
             speak_replies: true,
             bindings_set: true,
         };

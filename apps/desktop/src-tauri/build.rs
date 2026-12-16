@@ -2,6 +2,8 @@ fn main() {
     #[cfg(target_os = "macos")]
     {
         println!("cargo:rerun-if-changed=src/pill/microphone.m");
+        println!("cargo:rerun-if-changed=src/pill/launch.m");
+        println!("cargo:rerun-if-changed=src/pill/window.m");
         println!("cargo:rerun-if-changed=src/pill/warp.m");
         println!("cargo:rerun-if-changed=src/pill/title.m");
         println!("cargo:rerun-if-changed=src/pill/compose.m");
@@ -17,6 +19,8 @@ fn main() {
         }
         cc::Build::new()
             .file("src/pill/microphone.m")
+            .file("src/pill/launch.m")
+            .file("src/pill/window.m")
             .file("src/pill/warp.m")
             .file("src/pill/title.m")
             .file("src/pill/compose.m")
@@ -37,6 +41,8 @@ fn main() {
             "pill_chat",
             "pill_audio",
             "pill_warp",
+            "pill_launch",
+            "pill_window",
             "voice_inputs",
             "pill_ready",
             "pill_spoken",
