@@ -121,7 +121,7 @@
 
 <Retention />
 
-<div class="card flex flex-col gap-2 px-4 py-3">
+<div id="open-brain" tabindex="-1" class="card flex flex-col gap-2 px-4 py-3">
   <div class="text-body font-medium">Bring your Open Brain</div>
   <div class="text-content-muted text-small max-w-[34rem]">
     Pick the thoughts file Open Brain's backup made (thoughts-date.json). Each thought comes in as
@@ -144,7 +144,7 @@
   {#if importSaid}<div class="text-small text-content-secondary">{importSaid}</div>{/if}
 </div>
 
-<div class="card flex flex-col gap-2 px-4 py-3">
+<div id="export" tabindex="-1" class="card flex flex-col gap-2 px-4 py-3">
   <div class="text-body font-medium">Export with a password</div>
   <div class="text-content-muted text-small max-w-[34rem]">
     Saves what you told Uuli, your list, what matters to you, your rules and your settings to one
@@ -180,7 +180,7 @@
   {#if exportSaid}<div class="text-small text-content-secondary">{exportSaid}</div>{/if}
 </div>
 
-<div class="card flex flex-col gap-2 px-4 py-3">
+<div id="restore" tabindex="-1" class="card flex flex-col gap-2 px-4 py-3">
   <div class="text-body font-medium">Restore an export</div>
   <div class="text-content-muted text-small max-w-[34rem]">
     Brings back everything in an export that is not here already.

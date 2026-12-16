@@ -103,7 +103,7 @@
       />
     </div>
     {#if asksForTitles()}
-      <div class="flex items-center gap-4 px-4 py-3">
+      <div id="window-titles" tabindex="-1" class="flex items-center gap-4 px-4 py-3">
         <div class="min-w-0 flex-1">
           <div class="text-body font-medium">Note window titles</div>
           <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
@@ -184,7 +184,7 @@
       />
     </div>
     {#if platform.can('mail')}
-      <div class="flex items-center gap-4 py-3 ps-8 pe-4">
+      <div id="attachments" tabindex="-1" class="flex items-center gap-4 py-3 ps-8 pe-4">
         <div class="min-w-0 flex-1">
           <div class="text-body font-medium">Read attachments</div>
           <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">

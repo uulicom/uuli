@@ -1,7 +1,15 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { goto, afterNavigate } from '$app/navigation';
-  import { findSettings, sectionFor } from '#lib/settings/catalog.ts';
+  import {
+    CATEGORY_WORDS,
+    availableSetting,
+    findSettings,
+    highlighted,
+    sectionFor,
+    settingGroup,
+    settings
+  } from '#lib/settings/catalog.ts';
   import Diagnostics from '#lib/settings/Diagnostics.svelte';
   import Overview from '#lib/settings/Overview.svelte';
   import { AGENT_CONTEXT } from '#lib/agent-context.ts';
@@ -61,25 +69,6 @@
   const connection = new ProviderConnection();
   onDestroy(connection.cancel);
   const w = $derived(platform.words);
-
-  const CATEGORY_WORDS: Record<string, string> = {
-    money: 'Money: banks, bills, taxes, investing, insurance',
-    health: 'Health: medical, therapy, diagnoses',
-    location: 'Where you live and where you are',
-    'home-security': 'Home security and cameras',
-    children: 'Children and anything about them',
-    relationships: 'Relationships and dating',
-    religion: 'Religion',
-    politics: 'Politics',
-    sexuality: 'Sexuality',
-    'career-move': 'Job searches and career moves',
-    'other-people': "Other people's employment and HR",
-    legal: 'Legal matters',
-    body: 'Fitness and your body',
-    credentials: 'Passwords, keys and secrets',
-    // Not a rule: a message on your list that looked written to steer an AI.
-    'aimed-at-an-ai': 'Messages written to steer an AI'
-  };
 
   let builtins = $state<Guardrail[]>([]);
   let rules = $state<Guardrail[]>([]);
@@ -155,11 +144,65 @@
   let panel: HTMLElement;
   let content: HTMLElement;
   let tail: HTMLElement;
-  let jump = $state(0);
   const destination = $derived(page.url.hash.slice(1));
   const topic = $derived(sectionFor(destination));
   const section = $derived(topic[0]);
-  const results = $derived(findSettings(query, import.meta.env.DEV));
+  const direct = $derived(findSettings(query, import.meta.env.DEV, platform.os));
+  const searchText = $derived(query.trim());
+  const useMeaning = $derived(
+    !direct.length &&
+      searchText.length >= 4 &&
+      searchText.length <= 256 &&
+      /[\p{L}\p{N}]/u.test(searchText)
+  );
+  let suggestions = $state<{ searchText: string; rows: typeof settings }>();
+  const related = $derived(
+    useMeaning && suggestions?.searchText === searchText ? suggestions.rows : undefined
+  );
+  const searching = $derived(useMeaning && !related);
+
+  $effect(() => {
+    if (!useMeaning) return;
+    const text = searchText;
+    const os = platform.os;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      let rows: typeof settings = [];
+      try {
+        const response = await fetch('/api/settings/search', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ query: text }),
+          signal: controller.signal
+        });
+        if (response.ok) {
+          const { ids }: { ids: string[] } = await response.json();
+          rows = ids
+            .filter((id) => availableSetting(id, import.meta.env.DEV, os))
+            .flatMap((id) => settings.filter((row) => row.id === id));
+        }
+      } catch {
+        // Local search is optional while the model is loading.
+      }
+      if (!controller.signal.aborted) suggestions = { searchText: text, rows };
+    }, 180);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  });
+
+  // Keep each group together in the same order as its strongest match.
+  const results = $derived.by(() => {
+    const groups = new Map<string, typeof settings>();
+    for (const item of related ?? direct) {
+      const group = settingGroup(item);
+      if (!groups.has(group)) groups.set(group, []);
+      groups.get(group)!.push(item);
+    }
+    return [...groups.values()].flat();
+  });
+  let revisit = $state(0);
   let selected = $state(0);
   let failed = $state(false);
   $effect(() => settle());
@@ -171,51 +214,90 @@
     if (section === 'connect') void loadClients();
     if (section === 'privacy') void load().catch(() => toast(READ_FAILED));
   });
+  function choose(id: string) {
+    query = '';
+    if (id === destination) revisit++;
+    else void goto('/settings#' + id, { reset: false });
+  }
+
   $effect(() => {
     const id = destination;
-    // Selecting the same result a second time doesn't change the hash.
-    void jump;
+    revisit;
+    const item = settings.find((row) => row.id === id);
+    const fallback = section === 'connect' && privateMode ? 'private-mode' : item?.parent;
     const controller = new AbortController();
-    const { signal } = controller;
-    let observer: ResizeObserver | undefined;
-    void tick().then(() => {
-      if (signal.aborted) return;
-      tail.style.blockSize = '0px';
-      const el = document.getElementById(id);
-      if (!el || !panel.contains(el)) {
-        panel.scrollTop = 0;
-        return;
-      }
-      const fold = el.querySelector('details');
-      if (fold && id === 'choices') fold.open = true;
-      // Models and voices above the result load asynchronously. Keep the
-      // heading aligned until the user takes over, even near the end.
-      const align = () => {
-        if (!panel.clientHeight || signal.aborted) return;
-        const top = el.getBoundingClientRect().top - content.getBoundingClientRect().top - 24;
+    let active = true;
+    let observer: MutationObserver | undefined;
+    let target: HTMLElement | undefined;
+    let resize: ResizeObserver | undefined;
+
+    // Account cards and other saved settings can resize the page after navigation.
+    // Stop following the result when the person moves on.
+    function stopFollowing() {
+      resize?.disconnect();
+      observer?.disconnect();
+    }
+
+    function center() {
+      if (!target || document.activeElement !== target) return;
+      const rect = target.getBoundingClientRect();
+      const view = panel.getBoundingClientRect();
+      if (!item?.parent) {
+        const top = rect.top - content.getBoundingClientRect().top - 24;
         tail.style.blockSize =
           Math.max(0, Math.ceil(top + panel.clientHeight - content.offsetHeight)) + 'px';
         panel.scrollTop = top;
-      };
-      align();
-      el.focus({ preventScroll: true });
-      observer = new ResizeObserver(align);
-      observer.observe(content);
-      observer.observe(panel);
-      for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
-        panel.addEventListener(event, () => observer?.disconnect(), { signal, passive: true });
+        return;
       }
+      const gap = view.height - rect.height;
+      panel.scrollTop += rect.top - view.top - (gap < view.height * 0.3 ? 16 : gap / 2);
+    }
+
+    function show(anchor: string) {
+      const el = document.getElementById(anchor);
+      if (!el || !panel.contains(el)) return false;
+      for (let node: HTMLElement | null = el; node && node !== panel; node = node.parentElement) {
+        if (node instanceof HTMLDetailsElement) node.open = true;
+      }
+      const fold = anchor === 'choices' && el.querySelector('details');
+      if (fold) fold.open = true;
+      target?.removeAttribute('data-setting-match');
+      target = el;
+      target.setAttribute('data-setting-match', '');
+      if (!el.hasAttribute('tabindex') && el.tabIndex < 0) el.tabIndex = -1;
+      target.focus({ preventScroll: true });
+      center();
+      resize?.disconnect();
+      resize = new ResizeObserver(center);
+      resize.observe(content);
+      resize.observe(panel);
+      el.addEventListener('blur', stopFollowing, { once: true });
+      return true;
+    }
+
+    void tick().then(() => {
+      if (!active) return;
+      tail.style.blockSize = '0px';
+      panel.scrollTop = 0;
+      for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+        panel.addEventListener(event, stopFollowing, { signal: controller.signal, passive: true });
+      }
+      if (!item || show(id)) return;
+      // Some controls arrive with the saved preferences, or need a parent switch first.
+      if (fallback) show(fallback);
+      observer = new MutationObserver(() => {
+        if ((target && document.activeElement !== target) || show(id)) observer?.disconnect();
+      });
+      observer.observe(panel, { childList: true, subtree: true });
     });
     return () => {
+      active = false;
+      stopFollowing();
       controller.abort();
-      observer?.disconnect();
+      target?.removeEventListener('blur', stopFollowing);
+      target?.removeAttribute('data-setting-match');
     };
   });
-  function selectResult(id: string) {
-    query = '';
-    if (destination === id) jump++;
-    else void goto('/settings#' + id, { reset: false });
-  }
   function key(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       query = '';
@@ -224,7 +306,7 @@
     if (!query.trim() || !results.length) return;
     if (e.key === 'Enter') {
       e.preventDefault();
-      selectResult(results[selected].id);
+      choose(results[selected].id);
       return;
     }
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
@@ -377,6 +459,14 @@
   </div>
 {/snippet}
 
+{#snippet match(text: string)}
+  {#each highlighted(text, query) as part}
+    {#if part.hit}<mark class="bg-accent-surface text-accent-label rounded-4">
+        {part.text}
+      </mark>{:else}{part.text}{/if}
+  {/each}
+{/snippet}
+
 <div class="flex h-full flex-col">
   <header
     class="border-border-subtle flex shrink-0 justify-center border-b px-6 pt-6 pb-5 max-sm:px-12"
@@ -420,9 +510,13 @@
     <div class="min-h-0 flex-1 overflow-y-auto">
       <div class="mx-auto max-w-[60rem] px-6 py-8 md:px-9">
         <h1 class="text-heading mb-4 font-semibold" aria-live="polite">
-          {results.length
-            ? results.length + ' ' + (results.length === 1 ? 'result' : 'results')
-            : 'No matching settings'}
+          {searching
+            ? 'Searching settings…'
+            : related?.length
+              ? 'Related settings'
+              : results.length
+                ? results.length + ' ' + (results.length === 1 ? 'result' : 'results')
+                : 'No matching settings'}
         </h1>
         <div
           id="matches"
@@ -431,34 +525,40 @@
           class="card divide-border-subtle divide-y overflow-hidden"
         >
           {#each results as r, i (r.id)}
-            {@const category = sectionFor(r.section)}
+            {@const group = settingGroup(r)}
+            {#if i === 0 || group !== settingGroup(results[i - 1])}
+              <div
+                role="presentation"
+                class="bg-surface-inset text-caption text-content-secondary flex items-center gap-2 px-4 py-2 font-semibold"
+              >
+                <Icon name={sectionFor(r.section)[2]} size={16} />
+                <span>{@render match(group)}</span>
+              </div>
+            {/if}
             <a
               href="/settings#{r.id}"
               id="result-{i}"
               role="option"
+              aria-label={r.title + ', ' + group + '. ' + r.about}
               aria-selected={selected === i}
-              onclick={(e) => {
-                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-                e.preventDefault();
-                selectResult(r.id);
+              onclick={(event) => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                choose(r.id);
               }}
               class="hover:bg-surface-card-hover flex items-center gap-4 px-4 py-3 {i === selected
-                ? 'bg-surface-inset'
+                ? 'bg-accent-surface'
                 : ''}"
             >
-              <Icon name={category[2]} class="text-accent-label" />
               <span class="flex flex-1 flex-col gap-0.5">
-                <span class="text-caption text-status-busy">{category[1]}</span><strong
-                  class="text-body font-semibold"
-                >
-                  {r.title}
-                </strong><span class="text-content-secondary text-small">{r.about}</span>
+                <strong class="text-body font-semibold">{@render match(r.title)}</strong>
+                <span class="text-content-secondary text-small">{@render match(r.about)}</span>
               </span>
               <Icon name="chevron-right" size={16} />
             </a>
           {/each}
         </div>
-        {#if !results.length}<p class="text-content-secondary mt-2">
+        {#if !results.length && !searching}<p class="text-content-secondary mt-2">
             Try “writing”, “calendar” or “permissions”.
           </p>{/if}
       </div>
@@ -542,7 +642,7 @@
         </section>
       {:else if section === 'connect'}
         {#if privateMode}
-          <section class="grid gap-3">
+          <section id="private-mode" tabindex="-1" class="grid gap-3">
             <h2 class="text-heading font-semibold">Private mode</h2>
             <p class="text-content-secondary max-w-[36rem]">
               Uuli uses local memory and search. AI connections and chat are off. Leaving Private
@@ -556,7 +656,11 @@
           </section>
         {:else}
           <section class="grid gap-3">
-            <div class="flex flex-wrap items-center justify-between gap-3">
+            <div
+              id="private-mode"
+              tabindex="-1"
+              class="flex flex-wrap items-center justify-between gap-3"
+            >
               <h2 class="text-heading font-semibold">Your AI</h2>
               <Button variant="secondary" disabled={switching} onclick={() => setPrivate(true)}>
                 Switch to Private mode
@@ -664,7 +768,7 @@
                 Install and sign in to one, then come back here to connect it.
               </Empty>
             {/if}
-            <details class="text-small">
+            <details id="agent-instructions" tabindex="-1" class="text-small">
               <summary class="text-content-secondary cursor-pointer">
                 Instructions for your agent
               </summary>
@@ -715,7 +819,7 @@
             w.computer + ' permissions',
             'Review system access in ' + w.settingsApp + '.'
           )}
-          <Setup />
+          <Setup target={destination} />
         </section>
       {:else if section === 'voice'}
         <section id="pill" tabindex="-1" class="grid gap-3">
@@ -860,6 +964,8 @@
               {#each builtins as g, i (g.id)}
                 {@const c = category(g)}
                 <div
+                  id="topic-{g.category}"
+                  tabindex="-1"
                   class="border-border-subtle flex items-center gap-4 border-t px-4 py-2.5 {i %
                     2 ===
                   0
@@ -927,10 +1033,10 @@
 </div>
 
 <style>
-  main :global([id]:target) {
-    scroll-margin-block-start: 1rem;
-  }
-  main :global([tabindex='-1']:focus) {
-    outline: none;
+  main :global([data-setting-match]) {
+    scroll-margin-block: 1rem;
+    outline: 2px solid var(--color-accent-label);
+    outline-offset: -2px;
+    background-color: var(--color-accent-surface);
   }
 </style>

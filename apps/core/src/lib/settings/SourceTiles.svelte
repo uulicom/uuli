@@ -35,6 +35,7 @@
     {@const on = selected[s.kind]}
     {@const works = platform.can(s.kind)}
     <button
+      id="source-{s.kind}"
       type="button"
       aria-pressed={on}
       disabled={disabled || !works}

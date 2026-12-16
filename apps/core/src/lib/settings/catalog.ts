@@ -39,13 +39,43 @@ export const sections = [
 ] as const satisfies readonly (readonly [string, string, IconName, string])[];
 
 export type Section = (typeof sections)[number][0];
-const entry = (section: Section, id: string, title: string, about: string, aliases = '') => ({
+const entry = (
+  section: Section,
+  id: string,
+  title: string,
+  about: string,
+  aliases = '',
+  parent?: string
+) => ({
   section,
   id,
   title,
   about,
-  aliases
+  aliases,
+  parent
 });
+export const privateTopics: Record<string, string> = {
+  money: 'Money: banks, bills, taxes, investing, insurance',
+  health: 'Health: medical, therapy, diagnoses',
+  location: 'Where you live and where you are',
+  'home-security': 'Home security and cameras',
+  children: 'Children and anything about them',
+  relationships: 'Relationships and dating',
+  religion: 'Religion',
+  politics: 'Politics',
+  sexuality: 'Sexuality',
+  'career-move': 'Job searches and career moves',
+  'other-people': "Other people's employment and HR",
+  legal: 'Legal matters',
+  body: 'Fitness and your body'
+};
+export const CATEGORY_WORDS: Record<string, string> = {
+  ...privateTopics,
+  credentials: 'Passwords, keys and secrets',
+  // Not a rule: a message on your list that looked written to steer an AI.
+  'aimed-at-an-ai': 'Messages written to steer an AI'
+};
+
 export const settings = [
   entry(
     'memory',
@@ -66,7 +96,8 @@ export const settings = [
     'guide',
     'Your writing guide',
     'Review your style, examples and corrections.',
-    'not like me edit tone voice'
+    'not like me edit tone voice',
+    'writing'
   ),
   entry(
     'day',
@@ -109,7 +140,7 @@ export const settings = [
     'mail',
     'Read my mail',
     'Choose email and attachment access.',
-    'inbox apple mail pdf attachments'
+    'inbox apple mail'
   ),
   entry(
     'sources',
@@ -123,7 +154,7 @@ export const settings = [
     'choices',
     'What Uuli reads',
     'Choose sources, file contents and browser searches.',
-    'web history safari chrome code git repositories music documents'
+    'web history documents'
   ),
   entry(
     'sources',
@@ -202,21 +233,15 @@ export const settings = [
     'permissions',
     'System permissions',
     'Check system access and resolve blocks.',
-    'full disk access mac settings screen recording'
+    'mac settings screen recording'
   ),
-  entry(
-    'voice',
-    'speech',
-    'Speaking voice',
-    'Choose how Uuli reads aloud.',
-    'pocket tts elevenlabs audio sound'
-  ),
+  entry('voice', 'speech', 'Speaking voice', 'Choose how Uuli reads aloud.', 'tts audio sound'),
   entry(
     'voice',
     'pill',
     'Heads-up display',
-    'Choose a microphone, show or hide the floating Uuli circle and set voice shortcuts for Ask Uuli and Dictation.',
-    'hud pill overlay menu bar menubar screenshot screen capture desktop hotkey keyboard microphone mic input audio device dictation agent talk disable setup walkthrough draw drawing gestures'
+    'Set up voice shortcuts for Ask Uuli and Dictation.',
+    'hud pill overlay menu bar menubar desktop voice shortcut dictation setup disable walkthrough draw drawing gestures'
   ),
   entry(
     'voice',
@@ -252,15 +277,9 @@ export const settings = [
     'look',
     'Private topics',
     'Leave sensitive topics out of drafts for other people.',
-    'health money family private'
+    'family private'
   ),
-  entry(
-    'privacy',
-    'data',
-    'Your data',
-    'Export, import or restore your data.',
-    'password backup delete reset'
-  ),
+  entry('privacy', 'data', 'Your data', 'Export, import or restore your data.', 'backup'),
   entry(
     'activity',
     'left',
@@ -288,6 +307,321 @@ export const settings = [
     'Chat diagnostics',
     'Review what a chat saw in development.',
     'debug logs'
+  ),
+  ...Object.entries(privateTopics).map(([key, label]) =>
+    entry(
+      'privacy',
+      'topic-' + key,
+      label,
+      'Keep this topic out of drafts for other people.',
+      key,
+      'look'
+    )
+  ),
+  entry(
+    'sources',
+    'source-apps',
+    'Apps you use',
+    'Include installed apps and usage.',
+    'screen time',
+    'choices'
+  ),
+  entry(
+    'sources',
+    'source-system',
+    'This computer',
+    'Include system details and devices.',
+    'mac pc hardware',
+    'choices'
+  ),
+  entry(
+    'sources',
+    'source-tools',
+    'Tools and games',
+    'Include development tools and games.',
+    'homebrew steam',
+    'choices'
+  ),
+  entry(
+    'sources',
+    'source-git',
+    'Your code',
+    'Include Git repositories and commit activity.',
+    'repos projects',
+    'choices'
+  ),
+  entry(
+    'sources',
+    'source-agents',
+    'AI agents',
+    'Include session activity by project.',
+    'claude codex grok',
+    'choices'
+  ),
+  entry(
+    'sources',
+    'source-browser',
+    'Sites you visit',
+    'Include browser history and bookmarks.',
+    'safari chrome',
+    'choices'
+  ),
+  entry(
+    'sources',
+    'source-files',
+    'Your files',
+    'Include file names and dates in your chosen folders.',
+    'metadata',
+    'choices'
+  ),
+  entry(
+    'sources',
+    'source-screenshots',
+    'Screenshots',
+    'Include screenshot counts and types.',
+    'screen shots',
+    'choices'
+  ),
+  entry(
+    'sources',
+    'source-music',
+    'Music and podcasts',
+    'Include music and listening history.',
+    'apple music spotify',
+    'choices'
+  ),
+  entry(
+    'privacy',
+    'open-brain',
+    'Bring your Open Brain',
+    'Import thoughts from an Open Brain backup file.',
+    'openbrain thoughts json remove imported notes',
+    'data'
+  ),
+  entry(
+    'privacy',
+    'export',
+    'Export with a password',
+    'Save a password-protected backup of your data.',
+    'download file',
+    'data'
+  ),
+  entry(
+    'privacy',
+    'restore',
+    'Restore an export',
+    'Bring back data from a backup file.',
+    'import password',
+    'data'
+  ),
+  entry(
+    'privacy',
+    'retention',
+    'How long to keep source text',
+    'Choose when to clear older text from each source.',
+    'retention expire delete days',
+    'data'
+  ),
+  entry(
+    'privacy',
+    'reset',
+    'Clear local memory',
+    'Schedule a personal reset at the next start.',
+    'delete erase start over history',
+    'data'
+  ),
+  entry(
+    'privacy',
+    'vault',
+    'Memory encryption',
+    'Manage backup protection and unlocking Uuli at launch.',
+    'encrypt vault keychain touch id mac password',
+    'data'
+  ),
+  entry(
+    'sources',
+    'attachments',
+    'Read attachments',
+    'Read PDF and Office attachments in Apple Mail.',
+    'email files',
+    'mail'
+  ),
+  entry(
+    'sources',
+    'first-prompt',
+    'What you ask your AI',
+    'Read the first message in each AI session.',
+    'claude codex grok prompts',
+    'prompts'
+  ),
+  entry(
+    'sources',
+    'all-prompts',
+    'Everything you type to your AI',
+    'Include every message you type in AI sessions.',
+    'claude codex grok all prompts',
+    'prompts'
+  ),
+  entry(
+    'sources',
+    'documents',
+    'Inside documents',
+    'Read the text of files in your chosen folders.',
+    'pdf word markdown notes contents',
+    'choices'
+  ),
+  entry(
+    'sources',
+    'searches',
+    'Searches and pages',
+    'Include browser page titles and searches.',
+    'web history safari chrome',
+    'choices'
+  ),
+  entry(
+    'day',
+    'window-titles',
+    'Note window titles',
+    'Include the page, file or folder in front.',
+    'activity',
+    'track'
+  ),
+  entry('connect', 'private-mode', 'Private mode', 'Pause AI sharing or reconnect an AI.'),
+  entry(
+    'connect',
+    'agent-instructions',
+    'Instructions for your agent',
+    'Copy Uuli instructions for your AI project.',
+    'agents md claude codex mcp',
+    'profiles'
+  ),
+  entry(
+    'connect',
+    'ai-save',
+    'Let my AI save to Uuli',
+    'Allow connected AI apps to save notes.',
+    'edit update forget',
+    'access'
+  ),
+  entry(
+    'connect',
+    'full-text',
+    'Let my AI read the full text',
+    'Share passages with your connected AI apps.',
+    'fulltext',
+    'access'
+  ),
+  entry(
+    'actions',
+    'create-files',
+    'Create new files without Apply',
+    'Requires permission to change files. Skip review for eligible new files in allowed folders.',
+    'skip apply automatic',
+    'write'
+  ),
+  entry(
+    'actions',
+    'edit-files',
+    'Edit existing files without Apply',
+    'Requires permission to change files. Skip review for eligible edits in allowed folders.',
+    'skip apply automatic',
+    'write'
+  ),
+  entry(
+    'actions',
+    'permission-fulldisk',
+    'Full Disk Access',
+    'Check Uuli’s access in System Settings.',
+    'fulldisk fda',
+    'permissions'
+  ),
+  entry(
+    'actions',
+    'permission-folders',
+    'Files and folders access',
+    'Review Desktop, Documents and Downloads access.',
+    'your files',
+    'permissions'
+  ),
+  entry(
+    'actions',
+    'permission-accessibility',
+    'Accessibility',
+    'Allow Uuli to insert drafts and dictation.',
+    'paste selected text note window titles',
+    'permissions'
+  ),
+  entry(
+    'actions',
+    'permission-accounts',
+    'Your calendars',
+    'Add work or personal calendar accounts.',
+    'google microsoft internet accounts',
+    'permissions'
+  ),
+  entry(
+    'actions',
+    'permission-notifications',
+    'Message previews for chat apps',
+    'Review notification previews for chat alerts.',
+    'teams discord show previews',
+    'permissions'
+  ),
+  entry(
+    'voice',
+    'show-pill',
+    'Show Uuli over my apps',
+    'Show or hide the floating circle.',
+    'disable overlay',
+    'pill'
+  ),
+  entry(
+    'voice',
+    'microphone',
+    'Microphone',
+    'Choose an input device for Ask Uuli and Dictation.',
+    'mic audio input',
+    'pill'
+  ),
+  entry(
+    'voice',
+    'ask-shortcut',
+    'Ask Uuli shortcut',
+    'Choose the keys to talk to Uuli.',
+    'agent keyboard hotkey',
+    'pill'
+  ),
+  entry(
+    'voice',
+    'dictation-shortcut',
+    'Dictation shortcut',
+    'Choose the keys to dictate into an app.',
+    'keyboard hotkey',
+    'pill'
+  ),
+  entry(
+    'voice',
+    'see-window',
+    'Let Uuli see the window when you ask',
+    'Share a window with Uuli for a question.',
+    'screenshot screen capture',
+    'pill'
+  ),
+  entry(
+    'voice',
+    'local-voice',
+    'Uuli’s own voice',
+    'Use the local voice to read aloud.',
+    'pocket tts offline',
+    'speech'
+  ),
+  entry(
+    'voice',
+    'elevenlabs',
+    'ElevenLabs',
+    'Manage your API key and voice.',
+    'eleven labs speech',
+    'speech'
   )
 ];
 
@@ -296,46 +630,92 @@ export const sectionFor = (id: string) =>
   sections.find((s) => s[0] === settings.find((r) => r.id === id)?.section) ??
   sections[0];
 
-const words = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
-export function findSettings(query: string, dev: boolean) {
-  const tokens = words(query).split(' ').filter(Boolean);
-  const terms = tokens.filter(
-    (t) =>
-      ![
-        'i',
-        'my',
-        'me',
-        'the',
-        'do',
-        'can',
-        'how',
-        'uuli',
-        'to',
-        'turn',
-        'on',
-        'off',
-        'let',
-        'a',
-        'what',
-        'who',
-        'is'
-      ].includes(t)
+type Setting = (typeof settings)[number];
+
+export function settingGroup(item: Setting) {
+  const section = sectionFor(item.section)[1];
+  const parent = settings.find((r) => r.id === item.parent);
+  return parent ? section + ' › ' + parent.title : section;
+}
+
+const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+const filler = new Set(
+  'i my me the do can how uuli to turn on off let a what who is where find settings for your and in of with from'.split(
+    ' '
+  )
+);
+function terms(query: string) {
+  const all = words(query.replace(/\bopenbrain\b/gi, 'open brain'));
+  const meaningful = all.filter((t) => !filler.has(t));
+  return [...new Set(meaningful.length ? meaningful : all)];
+}
+
+// Only match complete words and the beginnings of words. Short queries like "AI"
+// should not find "mail", and "Open Brain" should never match "Open files".
+function match(word: string, term: string) {
+  return word === term ? 2 : word.startsWith(term) ? 1 : 0;
+}
+
+const index = settings.map((item) => ({
+  item,
+  fields: [item.title, item.aliases, item.about, settingGroup(item)].map(words)
+}));
+
+export function availableSetting(id: string, dev: boolean, os: string) {
+  if (id === 'debug') return dev;
+  if (id === 'vault') return !dev && os === 'darwin';
+  if (id === 'window-titles') return os === 'win32';
+  if (id === 'attachments') return os === 'darwin';
+  return true;
+}
+
+export function findSettings(query: string, dev: boolean, os = 'darwin') {
+  const search = terms(query);
+  if (!search.length) return [];
+  const title = words(query).join(' ');
+  const ranked = [];
+  for (const { item, fields } of index) {
+    if (!availableSetting(item.id, dev, os)) continue;
+    let score = 0;
+    for (const term of search) {
+      let best = 0;
+      for (const [i, field] of fields.entries()) {
+        for (const word of field) {
+          const quality = match(word, term);
+          if (quality) best = Math.max(best, (4 - i) * 2 + quality);
+        }
+      }
+      if (!best) {
+        score = 0;
+        break;
+      }
+      score += best;
+    }
+    if (!score) continue;
+    // Prefer the complete label, then the individual control over its containing group.
+    const bonus = fields[0].join(' ') === title ? 1 : item.parent ? 0.5 : 0;
+    ranked.push({ item, score: score + bonus });
+  }
+  return ranked.sort((a, b) => b.score - a.score).map(({ item }) => item);
+}
+
+export function highlighted(text: string, query: string) {
+  const search = terms(query);
+  const tokens = words(text);
+  const phrase = tokens.findIndex((_, start) =>
+    search.every((term, i) => tokens[start + i]?.startsWith(term))
   );
-  const ranked = settings
-    .filter((r) => dev || r.id !== 'debug')
-    .map((r) => {
-      const fields = [r.title, r.aliases, r.about, sectionFor(r.section)[1]].map(words);
-      const score = (terms.length ? terms : tokens).reduce((sum, t) => {
-        const i = fields.findIndex((s) => s.includes(t));
-        return i < 0 ? sum : sum + 5 - i + Number(fields[i].split(' ').includes(t));
-      }, 0);
-      return { r, score };
+  // Prefer the phrase itself, so "Open Br" marks "Open Brain" without also marking "Bring".
+  return text
+    .split(/([\p{L}\p{N}]+)/u)
+    .map((part, index) => {
+      const pos = (index - 1) / 2;
+      const hit =
+        index % 2 === 1 &&
+        (phrase >= 0
+          ? pos >= phrase && pos < phrase + search.length
+          : search.some((term) => tokens[pos].startsWith(term)));
+      return { text: part, hit };
     })
-    .filter((x) => x.score > 0)
-    .sort((a, b) => b.score - a.score);
-  return ranked.filter((x) => x.score >= ranked[0].score * 0.68).map((x) => x.r);
+    .filter((part) => part.text);
 }

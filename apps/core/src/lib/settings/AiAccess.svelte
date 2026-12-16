@@ -75,7 +75,7 @@
 </script>
 
 <div class="card flex flex-col gap-3 px-4 py-3">
-  <div class="flex items-center gap-4">
+  <div id="ai-save" tabindex="-1" class="flex items-center gap-4">
     <div class="min-w-0 flex-1">
       <div class="text-body font-medium">Let my AI save to Uuli</div>
       <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
@@ -90,7 +90,7 @@
     />
   </div>
 
-  <div class="flex items-center gap-4">
+  <div id="full-text" tabindex="-1" class="flex items-center gap-4">
     <div class="min-w-0 flex-1">
       <div class="text-body font-medium">Let my AI read the full text</div>
       <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">

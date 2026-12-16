@@ -144,7 +144,11 @@
             Only in allowed folders and work sessions. Moves, deletions and sensitive files always
             wait for review.
           </p>
-          <div class="text-small flex items-center justify-between gap-3">
+          <div
+            id="create-files"
+            tabindex="-1"
+            class="text-small flex items-center justify-between gap-3"
+          >
             Create new files
             <Toggle
               bind:checked={create}
@@ -153,7 +157,11 @@
               onchange={(v) => remember('create', v)}
             />
           </div>
-          <div class="text-small flex items-center justify-between gap-3">
+          <div
+            id="edit-files"
+            tabindex="-1"
+            class="text-small flex items-center justify-between gap-3"
+          >
             Edit existing files
             <Toggle
               bind:checked={edit}

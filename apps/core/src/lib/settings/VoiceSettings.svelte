@@ -131,7 +131,11 @@
 </script>
 
 <div class="grid grid-cols-1 gap-3 md:grid-cols-2" role="radiogroup" aria-label="Voice">
-  <div class="flex flex-col gap-3 p-4 {choice.provider === 'uuli' && uuliVoice ? PICKED : 'card'}">
+  <div
+    id="local-voice"
+    tabindex="-1"
+    class="flex flex-col gap-3 p-4 {choice.provider === 'uuli' && uuliVoice ? PICKED : 'card'}"
+  >
     <label
       class="text-body flex min-h-6 items-center gap-2.5 font-medium {uuliVoice
         ? ''
@@ -167,7 +171,11 @@
     {/if}
   </div>
 
-  <div class="flex flex-col gap-3 p-4 {choice.provider === 'elevenlabs' ? PICKED : 'card'}">
+  <div
+    id="elevenlabs"
+    tabindex="-1"
+    class="flex flex-col gap-3 p-4 {choice.provider === 'elevenlabs' ? PICKED : 'card'}"
+  >
     <label
       class="text-body flex min-h-6 items-center gap-2.5 font-medium {hasKey
         ? ''

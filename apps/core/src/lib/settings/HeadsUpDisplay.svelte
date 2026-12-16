@@ -147,7 +147,7 @@
 </script>
 
 {#if !guided}
-  <div class="flex items-center gap-4 px-4 py-3">
+  <div id="show-pill" tabindex="-1" class="flex items-center gap-4 px-4 py-3">
     <div class="min-w-0 flex-1">
       <div class="text-body font-medium">Show Uuli over my apps</div>
       <p class="text-content-muted text-small mt-0.5 max-w-[34rem]">
@@ -176,7 +176,7 @@
   </div>
 {/if}
 {#if bridge}
-  <Microphone />
+  <div id="microphone" tabindex="-1"><Microphone /></div>
   {#each bindings as name (name)}
     {@const agent = name === 'voice'}
     {@const title = agent ? 'Ask Uuli' : 'Dictation'}
@@ -187,7 +187,7 @@
       guided && settings && !keys && settings[agent ? 'dictation' : 'voice'] !== suggestion}
     {@const shownKeys = choosing ? selection : suggested ? suggestion : keys}
     {@const active = agent ? settings?.active : settings?.dictationActive}
-    <div class="shortcut-row">
+    <div id={agent ? 'ask-shortcut' : 'dictation-shortcut'} tabindex="-1" class="shortcut-row">
       <div class="shortcut grid items-center gap-4 px-4 py-4">
         <div class="min-w-0">
           <h3 class="text-reading font-semibold">{title}</h3>
