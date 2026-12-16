@@ -122,3 +122,35 @@ test('screen and field permission failures keep no helper output', async (t) => 
   );
   assert.ok(!JSON.stringify(rows).includes(privateText));
 });
+
+test('annotation traces keep only the outcome and picture count in storage and export', async () => {
+  const { bundle } = await import('#lib/server/diagnostic-export.ts');
+  const { unzipSync, strFromU8 } = await import('fflate');
+  const dir = join(root, 'drawing');
+  const db = openHistory(dir);
+  const request = new Request('http://localhost/api/pill', {
+    method: 'POST',
+    headers: { 'x-uuli-voice': randomUUID() },
+    body: JSON.stringify({
+      action: 'annotate',
+      instruction: privateText,
+      context: { app: privateText },
+      looks: ['missing-picture'],
+      marks: [{ label: privateText }]
+    })
+  });
+  await withHistory(db, () =>
+    voiceTrace(request, () => pill({ request } as Parameters<typeof pill>[0]))
+  );
+  const events = db.read(0).filter((r) => r.event === 'pill.action');
+  const report = await bundle(db, { action: 'export', range: 'day' });
+  db.close();
+  assert.equal(events.length, 1);
+  assert.match(JSON.stringify(events), /"action":"annotate"/);
+  assert.match(JSON.stringify(events), /"reason":"failed"/);
+  assert.ok(!readFileSync(join(dir, 'history.sqlite')).includes(privateText));
+  assert.ok(report);
+  const files = unzipSync(report.bytes);
+  assert.match(strFromU8(files['events.jsonl']), /"action":"annotate"/);
+  for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(privateText));
+});

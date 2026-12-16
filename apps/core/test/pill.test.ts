@@ -813,3 +813,86 @@ test('form account options stay on the Mac and out of the AI call', async () => 
     await mem.deleteNodes(['form-browser']);
   }
 });
+
+test('an annotation is a single masked look with drawings and a separate voice script', async () => {
+  const { mem } = await setUp();
+  const calls = helper();
+  const shot = await pillLook(NOTES);
+  assert.ok('look' in shot);
+  const stored = getLook(shot.look.id)!;
+  const circle = {
+    picture: 1,
+    kind: 'circle',
+    points: [
+      { x: 100, y: 200 },
+      { x: 300, y: 400 }
+    ],
+    color: 'gold',
+    label: 'One'
+  };
+  const fake = fakeCli(() => ({
+    value: {
+      text: 'Found two cats.',
+      speech: 'Look in the top row.',
+      marks: [
+        circle,
+        {
+          ...circle,
+          label: 'Two',
+          points: [
+            { x: 650, y: 200 },
+            { x: 950, y: 400 }
+          ]
+        },
+        { ...circle, kind: 'text', points: [{ x: 100, y: 800 }], label: 'Two cats', weight: 24 },
+        {
+          ...circle,
+          kind: 'vector',
+          points: [],
+          d: 'M 100 80 C 200 40 300 120 800 80 Z',
+          color: '#22aaff',
+          fill: '#efab4422'
+        },
+        { ...circle, kind: 'click' },
+        { ...circle, picture: 2 },
+        { ...circle, points: [{ x: 2000, y: 900 }] },
+        { ...circle, kind: 'vector', d: '<script>bad()</script>' }
+      ]
+    }
+  }));
+  useCliRunner(fake.runner);
+  const answer = await pillAsk('annotate', NOTES, 'Show me the cats.', [shot.look.id]);
+  assert.ok('annotations' in answer);
+  assert.equal(answer.speech, 'Look in the top row.');
+  assert.deepEqual(
+    answer.annotations?.map((m) => m.kind),
+    ['circle', 'circle', 'text', 'vector']
+  );
+  assert.deepEqual(answer.annotations?.[0].points, [
+    { x: 240, y: 220 },
+    { x: 480, y: 380 }
+  ]);
+  assert.equal(answer.annotations?.[3].color, '#22aaff');
+  assert.equal(fake.runs.length, 1);
+  assert.ok(!JSON.stringify(fake.runs).includes(KEY));
+  assert.ok(calls.find((r) => r.do === 'finish')?.cover);
+  assert.ok(!existsSync(stored.dir));
+  assert.equal((await mem.egress({ limit: 1 }))[0].purpose, 'look');
+});
+
+test('the visual choice uses the question alone and refuses an absent or revoked picture', async () => {
+  const { pillPresentation } = await import('../src/lib/server/pill.ts');
+  await setUp();
+  helper();
+  const shot = await pillLook(NOTES);
+  assert.ok('look' in shot);
+  const fake = fakeCli(() => ({ value: { presentation: 'annotate' } }));
+  useCliRunner(fake.runner);
+  assert.equal(await pillPresentation('Where is the cat?', [shot.look.id]), 'annotate');
+  assert.ok(!fake.runs[0].args.includes('--input-format'));
+  assert.ok('error' in (await pillAsk('annotate', NOTES, 'Where is the cat?', [])));
+  await setPillSees(false);
+  assert.ok('error' in (await pillAsk('annotate', NOTES, 'Where is the cat?', [shot.look.id])));
+  assert.equal(fake.runs.length, 1);
+  assert.equal(getLook(shot.look.id) == null, true);
+});

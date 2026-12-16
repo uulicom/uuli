@@ -44,7 +44,34 @@
     type Hold,
     type Editor
   } from './voice.ts';
-  type Mode = 'draft' | 'agent' | 'form';
+  import type { Annotation } from '#lib/screen/annotations.ts';
+  type Mode = 'draft' | 'agent' | 'form' | 'annotate';
+  let ink = $state(false);
+  let shapes = $state.raw<Annotation[]>([]);
+  let picturedTitle = '';
+  let drawing = 0;
+
+  function hideInk() {
+    drawing++;
+    if (shapes.length || ink) void shell('pill_annotate', { marks: [] });
+    ink = false;
+  }
+
+  async function showInk() {
+    const requested = ++drawing;
+    const pending = shapes;
+    const pid = seen.pid;
+    if (!pending.length || !pid) return;
+    const title = picturedTitle ? await shell<string>('pill_title', { pid }) : '';
+    if (pending !== shapes || requested !== drawing) return;
+    if (front?.pid !== pid || (picturedTitle && title?.trim() !== picturedTitle)) {
+      noteGood = false;
+      note = 'The window changed. Return to the original window and ask again.';
+      return;
+    }
+    await shell('pill_annotate', { pid, marks: pending });
+  }
+
   let voiceAsk = $state(false);
   let held = $state.raw<Hold | null>(null);
   let choosingMic = $state(false);
@@ -259,6 +286,7 @@
 
   /** Folds to the row. What is in the pill stays, to point at again. */
   function fold() {
+    hideInk();
     typing = false;
     input?.blur();
     // In a browser the page stays open, to be looked at.
@@ -304,6 +332,9 @@
   }
 
   function clearOutput() {
+    hideInk();
+    shapes = [];
+    picturedTitle = '';
     releaseEditor(form);
     transcript = '';
     form = null;
@@ -506,7 +537,7 @@
         trace
       );
       if (!current()) return void forget(looks);
-      if (preview?.mode === 'form' || preview?.mode === 'draft') {
+      if (preview?.mode === 'form' || preview?.mode === 'draft' || preview?.mode === 'annotate') {
         m = preview.mode;
         mode = m;
       }
@@ -543,6 +574,7 @@
       labels?: string[];
       values?: string[];
       options?: FormOptions;
+      annotations?: Annotation[];
       reason?: string;
     }>(
       {
@@ -562,6 +594,11 @@
         return fail(accessHelp);
       }
       return fail(answer?.error);
+    }
+    if (answer.annotations?.length) {
+      shapes = answer.annotations;
+      picturedTitle = title;
+      if (!left) void showInk();
     }
     if (answer.editor && answer.labels && answer.values)
       form = {
@@ -1183,6 +1220,7 @@
       region: (r) => void marked(r),
       open: () => void focusLine(),
       voice: shortcut,
+      ink: (visible) => (ink = visible),
       drawn: (paths) => {
         if (!held?.draw) return;
         voiceState(held.trace, held.kind, paths ? 'drawn' : 'drawing-cancelled');
@@ -1583,6 +1621,11 @@
                 {result}
               </p>
               <div class="flex gap-2">
+                {#if shapes.length}
+                  <Button size="sm" onclick={() => (ink ? hideInk() : void showInk())}>
+                    {ink ? 'Hide marks' : 'Show marks'} ({shapes.length})
+                  </Button>
+                {/if}
                 {#if chat}<Button size="sm" onclick={openChat}>Open chat</Button>{/if}
                 <Button size="sm" variant="secondary" onclick={copy}>
                   <Icon name="copy" size={14} /> Copy

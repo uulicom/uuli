@@ -240,6 +240,8 @@ Decision: `docs/decisions/2026-11-19_uuli-in-other-apps-pastes-never-sends.md`.
 
 ## The pill over other apps
 
+- `lib/screen/annotations.ts` defines the visual answer schema and maps bounded coordinates back to the original picture. `overlay.ts` uses the gated vision call, and only the pill can request temporary marks from the Mac stage.
+
 Decision: `docs/decisions/2026-12-11_the-pill-sees-the-window-when-you-ask.md`. The shell's side: `apps/desktop/CLAUDE.md`, step 6.
 
 - `/pill` is the page in the shell's pill window: the mark alone closed; open, the mic in the mark's place, the Ask Uuli line, Current window switch and + Region. The title is local. With an attached look, `pillPresentation` asks the AI which preview fits the user’s words alone. `routes/pill/shell.ts` is its bridge: `shell(command)` asks the shell, `listen` takes the shell's calls (`window.__uuliPill`). In a browser it stays open, to be looked at. It closes itself: while it works it is its row alone, saying what Uuli is doing, with the keys back in the app; a put-in or a copy closes it with a line in the row (`done`); a press elsewhere or another app in front folds it (`away`), and an answer that came meanwhile waits behind "Answer ready". What holds it open is `staysOpen` in `shell.ts`. `routes/pill/put.ts` is its "Put it in": only the button's click pastes, only while the app the answer is about is still in front (`whyNotPut`), through `/api/pill`'s `insert` (`pasteThroughPill`); an answer to an ask the user cleared is dropped (`Asks`).

@@ -28,6 +28,7 @@ export const nativeEvents = {
   'pill.action': z.strictObject({
     action: z.enum([
       'presentation',
+      'annotate',
       'typing-access',
       'cursor',
       'dictate',
@@ -51,6 +52,7 @@ export const nativeEvents = {
       'failed',
       'blocked',
       'unverified',
+      'annotate',
       'agent',
       'draft',
       'form'
