@@ -31,7 +31,7 @@ Why: asked "Can you see my repo?", Uuli answered "I can't open that folder from 
 ## Limits
 
 - A read: 200 lines or 12,000 characters, files up to 2 MB, 400 characters a line. A search: 30 hits, 8 seconds.
-- A turn: 12 tool calls, 60,000 characters, lines up to number 999. A chat call with read tools may take 150 seconds.
+- A turn: 12 tool calls, 60,000 characters, lines up to number 999. For the time a chat can take, see `2026-12-15_chat-progress-and-stop.md`.
 - Chats only. The panel, Make something and every other call never get the tools.
 - The AI is told what it can read, to look before it answers, and never to say it cannot open a file. A refusal is said in Uuli's own words.
 

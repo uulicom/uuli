@@ -27,6 +27,7 @@ fn main() {
     // them here makes Tauri refuse each to any window no capability grants it to.
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
+            "launch_update",
             "paste_draft",
             "pill_settings",
             "pill_chat",
@@ -34,6 +35,7 @@ fn main() {
             "pill_warp",
             "voice_inputs",
             "pill_ready",
+            "pill_spoken",
             "pill_size",
             "pill_drag",
             "pill_pick",

@@ -230,3 +230,41 @@ test('npm version checks require the exact provider package, entry and numeric v
     assert.equal(await packageVersion('codex', file), null);
   }
 });
+
+test('a foreground CLI timeout preserves provider health and only records timing categories', async (t) => {
+  const db = openHistory(join(root, 'idle'));
+  const { providerHealth } = await import('#lib/server/ai/health.ts');
+  const agent = { cli: 'codex' as const };
+  t.after(() => {
+    useCliRunner(null);
+    db.close();
+  });
+  const request = {
+    ...(await sealedAsk('chat', secret, secret)),
+    agent,
+    ms: 150000,
+    permit: { scope: 'chat:demo', chat: 'demo', where: 'A chat' }
+  };
+  const previous = providerHealth(agent);
+  useCliRunner(async (run) => {
+    if (run.args[0] !== 'exec') return { code: 0, timedOut: false, stdout: '', stderr: '' };
+    assert.ok(run.turnTime);
+    run.onLine?.(
+      JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: secret } })
+    );
+    return { timedOut: true, code: null, stdout: '', stderr: '' };
+  });
+  await withHistory(db, async () => {
+    const result = await callAi(request);
+    assert.ok(!result.ok && result.why === 'timeout');
+  });
+  assert.equal(providerHealth(agent), previous);
+  const rows = db.read(0);
+  assert.ok(
+    rows.some(
+      (r) => r.event === 'cli.ended' && 'lastActivity' in r.data && r.data.lastActivity === 'output'
+    )
+  );
+  assert.ok(!rows.some((r) => r.event === 'provider.health'));
+  assert.ok(!JSON.stringify(rows).includes(secret));
+});

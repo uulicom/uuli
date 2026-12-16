@@ -12,6 +12,8 @@ export interface KeywordMergeOptions {
   softSim: number;
   /** Share of keywords (Jaccard) two clusters must have in common. */
   overlap: number;
+  /** Share the same time slice as the rest of the topic pass. */
+  giveBack: () => Promise<void>;
 }
 
 interface Group {
@@ -28,7 +30,7 @@ function jaccard(a: Set<string>, b: Set<string>): number {
   return both / (a.size + b.size - both);
 }
 
-export function mergeByKeywords(
+export async function mergeByKeywords(
   clusters: Cluster[],
   vecs: Float32Array,
   d: number,
@@ -37,8 +39,10 @@ export function mergeByKeywords(
   df: Map<string, number>,
   total: number,
   opts: KeywordMergeOptions
-): Cluster[] {
-  const groups: Group[] = clusters.map((c) => {
+): Promise<Cluster[]> {
+  const groups: Group[] = [];
+  for (const c of clusters) {
+    await opts.giveBack();
     const sum = new Float64Array(d);
     let mass = 0;
     for (const i of c.members) {
@@ -46,8 +50,8 @@ export function mergeByKeywords(
       for (let j = 0; j < d; j++) sum[j] += vecs[i * d + j] * counts[i];
     }
     const words = new Set(topicKeywords(c.members, tokens, counts, df, total));
-    return { members: c.members.slice(), sum, mass, words };
-  });
+    groups.push({ members: c.members.slice(), sum, mass, words });
+  }
   const k = groups.length;
   const alive = new Array<boolean>(k).fill(true);
   const link = (a: Group, b: Group) => {
@@ -57,13 +61,19 @@ export function mergeByKeywords(
   };
   // A pair's score is its average similarity when it qualifies, otherwise -Infinity.
   const score = (a: number, b: number) => {
+    // A singleton often has no keywords. It cannot meet a positive overlap threshold.
+    if (opts.overlap > 0 && (!groups[a].words.size || !groups[b].words.size)) return -Infinity;
     const s = link(groups[a], groups[b]);
     return s >= opts.softSim && jaccard(groups[a].words, groups[b].words) >= opts.overlap
       ? s
       : -Infinity;
   };
-  const pair = new Float64Array(k * k).fill(-Infinity);
-  for (let a = 0; a < k; a++) for (let b = a + 1; b < k; b++) pair[a * k + b] = score(a, b);
+  // Only the upper triangle is read. Score one row at a time so requests can run between rows.
+  const pair = new Float64Array(k * k);
+  for (let a = 0; a < k; a++) {
+    await opts.giveBack();
+    for (let b = a + 1; b < k; b++) pair[a * k + b] = score(a, b);
+  }
 
   for (;;) {
     let best = -Infinity;
@@ -71,6 +81,7 @@ export function mergeByKeywords(
     let bb = -1;
     for (let a = 0; a < k; a++) {
       if (!alive[a]) continue;
+      await opts.giveBack();
       for (let b = a + 1; b < k; b++) {
         if (alive[b] && pair[a * k + b] > best) {
           best = pair[a * k + b];
@@ -98,6 +109,7 @@ export function mergeByKeywords(
   const out: Cluster[] = [];
   for (let a = 0; a < k; a++) {
     if (!alive[a]) continue;
+    await opts.giveBack();
     const g = groups[a];
     let norm = 0;
     for (let j = 0; j < d; j++) norm += g.sum[j] * g.sum[j];

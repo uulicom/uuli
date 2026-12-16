@@ -60,7 +60,7 @@ export const POST: RequestHandler = async ({ request }) => {
     )
       error(400);
     const before = u.view.phase;
-    const answer = u.report(phase, version, busy());
+    const answer = u.report(phase, version, busy(), Date.now(), body.launch === true);
     if (before !== u.view.phase)
       record(
         'update.phase',

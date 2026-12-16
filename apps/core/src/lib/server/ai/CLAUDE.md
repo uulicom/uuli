@@ -2,6 +2,7 @@
 
 The only way a request leaves the Mac for an AI or ElevenLabs, each recorded first. Paths are from `apps/core/`. Decision: `docs/decisions/2026-11-21_what-left-this-mac.md`.
 
+- `turn-time.ts` tracks startup and idle time for foreground chats (`docs/decisions/2026-12-15_chat-progress-and-stop.md`).
 - `call.ts` `callAi(req)` is the one way Uuli asks the user's AI app (the reveal, chats, the panel, the pill, Make, the Mirror, Change, the sorter, the list read, Get it ready, the voice guide, the developer judge).
   - `AiRequest` carries its system text and prompt as `SealedText` from one gate (`openGate(exit)` then `seal`), never a plain string. Texts sealed by different gates throw.
   - Its purpose is the gate's exit; its row counts what the gate held (`withheld()`), plus `heldBefore`. It also names the agent, schema, model, time limit, tools, and `pieces` (lines drawn from memory).

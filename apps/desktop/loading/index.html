@@ -19,6 +19,8 @@
         cursor: default;
       }
       main {
+        padding: 22px 32px 6px;
+        box-sizing: border-box;
         height: 100%;
         display: grid;
         place-content: center;
@@ -35,8 +37,42 @@
       }
       /* The Uuli mark drawing itself in while the wait lasts; the still mark for reduced motion. */
       .mark {
-        width: 96px;
-        margin-block-end: 14px;
+        width: 72px;
+        margin-block-end: 4px;
+      }
+      #title {
+        font-size: 17px;
+        font-weight: 600;
+      }
+      #detail {
+        max-inline-size: 300px;
+        margin-block-start: 4px;
+      }
+      .actions {
+        display: flex;
+        gap: 10px;
+      }
+      button {
+        margin-block-start: 10px;
+        font: inherit;
+        font-size: 14px;
+        font-weight: 550;
+        color: inherit;
+        background: #292e3a;
+        padding: 8px 16px;
+        border: none;
+        border-radius: 10px;
+      }
+      #install {
+        background: #b59aee;
+        color: #151020;
+      }
+      button:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: 2px;
+      }
+      button:active {
+        opacity: 0.8;
       }
     </style>
   </head>
@@ -46,8 +82,15 @@
         <source media="(prefers-reduced-motion: reduce)" srcset="uuli-mark.svg" />
         <img class="mark" src="uuli-drawin.svg" alt="" />
       </picture>
-      <p>Uuli is waking up</p>
-      <p class="muted">The first start can take a minute.</p>
+      <div role="status" aria-atomic="true">
+        <p id="title">Uuli is waking up</p>
+        <p id="detail" class="muted">The first start can take a minute.</p>
+      </div>
+      <div class="actions">
+        <button hidden id="open">Open Uuli</button>
+        <button hidden id="install">Install now</button>
+      </div>
     </main>
+    <script src="launch.js"></script>
   </body>
 </html>

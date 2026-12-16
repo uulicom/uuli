@@ -1,7 +1,7 @@
 import { get, send } from '#lib/api.ts';
 import type { UpdateView } from '#lib/server/updates.ts';
 
-// One poll for the whole app, including the Settings panel. A late read cannot undo a click.
+// Poll only while Software updates is mounted. A late read cannot undo a click.
 const path = '/api/updates';
 export const updates = $state<{ view?: UpdateView; saving: boolean; problem: string }>({
   saving: false,

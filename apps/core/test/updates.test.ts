@@ -36,7 +36,7 @@ test('manual checks work with automatic checks off, but never in Dev', () => {
   assert.deepEqual(dev.report('idle', null, false), {});
 });
 
-test('Not now cancels consent and stays quiet until requested', () => {
+test('Cancel restart clears consent and keeps checking for newer releases', () => {
   const app = ready();
   assert.equal(app.choose('now', '0.0.3'), false);
   assert.ok(app.choose('now', version));
@@ -47,9 +47,8 @@ test('Not now cancels consent and stays quiet until requested', () => {
   assert.deepEqual(app.report('ready', version, false, evening + 1), {});
   assert.deepEqual(app.report('ready', version, false, evening + 4 * hour), { check: true });
   assert.deepEqual(app.report('ready', version, false, evening + 4 * hour + 1), {});
-  assert.equal(app.view.hidden, true);
-  assert.ok(app.choose('check', null));
-  assert.equal(app.view.hidden, false);
+  assert.equal(app.view.phase, 'ready');
+  assert.equal(app.view.now, false);
   assert.deepEqual(app.report('confirm', version, false), {});
 });
 
@@ -57,7 +56,7 @@ test('consent cannot transfer to a different version or launch', () => {
   const app = ready();
   app.choose('now', version);
   assert.deepEqual(app.report('confirm', '0.0.3', false), {});
-  assert.deepEqual(app.report('ready', '0.0.3', false), {});
+  assert.deepEqual(app.report('ready', '0.0.3', false, evening), {});
   assert.deepEqual(app.report('confirm', '0.0.3', false), {});
   const restarted = new MacUpdates('0.0.1');
   assert.deepEqual(restarted.report('ready', version, false), {});
@@ -81,4 +80,33 @@ test('tonight needs an idle app at both handshakes and expires after two hours',
   assert.deepEqual(app.report('confirm', version, false, two + 3 * hour), { install: version });
   assert.equal(app.view.phase, 'installing');
   assert.equal(app.choose('later', version), false);
+});
+
+test('a splash install needs two idle reports for the exact same package', () => {
+  const app = ready();
+  const report = (phase: 'ready' | 'confirm', busy = false, release = version) =>
+    app.report(phase, release, busy, evening, true);
+  assert.deepEqual(report('confirm'), {});
+  assert.deepEqual(report('ready', true), {});
+  assert.deepEqual(report('confirm'), {});
+  assert.deepEqual(report('ready'), { install: version });
+  assert.deepEqual(report('confirm', false, '0.0.3'), {});
+  assert.deepEqual(report('confirm'), {});
+  assert.deepEqual(report('ready'), { install: version });
+  assert.deepEqual(report('confirm', true), {});
+  assert.deepEqual(report('confirm'), {});
+  assert.deepEqual(app.report('ready', version, false, evening), {});
+  assert.equal(app.view.now, false);
+  assert.deepEqual(report('ready'), { install: version });
+  assert.deepEqual(report('confirm'), { install: version });
+  assert.equal(app.view.phase, 'installing');
+});
+
+test('a download left in Settings checks again without a banner dismissal', () => {
+  const app = ready();
+  assert.deepEqual(app.report('ready', version, false, evening + 4 * hour - 1), {});
+  assert.deepEqual(app.report('ready', version, false, evening + 4 * hour), { check: true });
+  assert.deepEqual(app.report('ready', '0.0.3', false, evening + 4 * hour + 1), {});
+  assert.equal(app.view.version, '0.0.3');
+  assert.equal(app.view.now, false);
 });
