@@ -66,8 +66,38 @@
   let markedAnswer = $state(false);
   let ink = $state(false);
   let shapes = $state.raw<Annotation[]>([]);
-  let picturedTitle = '';
+  type Target = { pid: number; token: number };
+  const drawingErrors = {
+    'drawing-window': 'Return to the original window to show these marks.',
+    'drawing-frame': 'The window moved or changed size. Ask again to line up the marks.',
+    'drawing-page': 'Return to the original tab or page to show these marks.',
+    'drawing-unavailable': 'I couldn’t verify the original view. Ask again to refresh the marks.'
+  };
+  type DrawingError = keyof typeof drawingErrors;
+  let pictured: Target | null = null;
+  let regionTarget: Target | null = null;
+  let drawingTrace: string | undefined;
   let drawing = 0;
+
+  async function captureTarget(pid?: number): Promise<Target | null> {
+    if (!pid) return null;
+    const token = await shell<number | DrawingError>('pill_drawing_target', { pid });
+    return typeof token === 'number' && token > 0 ? { pid, token } : null;
+  }
+
+  async function drawingMismatch(target: Target | null): Promise<DrawingError | null> {
+    if (!target) return 'drawing-unavailable';
+    if (front?.pid !== target.pid) return 'drawing-window';
+    const result = await shell<number | DrawingError>('pill_drawing_target', {
+      pid: target.pid,
+      expected: target.token
+    });
+    if (front?.pid !== target.pid) return 'drawing-window';
+    if (result === target.token) return null;
+    return typeof result === 'string' && Object.hasOwn(drawingErrors, result)
+      ? result
+      : 'drawing-unavailable';
+  }
 
   function hideInk() {
     drawing++;
@@ -75,20 +105,46 @@
     ink = false;
   }
 
+  function drawingStopped(reason: DrawingError) {
+    voiceState(drawingTrace, 'pill', reason);
+    noteGood = false;
+    note = drawingErrors[reason];
+  }
+
   async function showInk() {
     const requested = ++drawing;
     const pending = shapes;
-    const pid = seen.pid;
-    if (!pending.length || !pid) return;
-    const title = picturedTitle ? await shell<string>('pill_title', { pid }) : '';
+    const target = pictured;
+    if (!pending.length) return;
+    const mismatch = await drawingMismatch(target);
     if (pending !== shapes || requested !== drawing) return;
-    if (front?.pid !== pid || (picturedTitle && title?.trim() !== picturedTitle)) {
-      noteGood = false;
-      note = 'The window changed. Return to the original window and ask again.';
-      return;
-    }
-    await shell('pill_annotate', { pid, marks: pending });
+    if (mismatch || !target) return drawingStopped(mismatch ?? 'drawing-unavailable');
+    if (Object.values(drawingErrors).includes(note)) note = '';
+    await shell('pill_annotate', { pid: target.pid, marks: pending });
   }
+
+  // A keyboard tab change or navigation can leave the same app in front.
+  // Check only while marks are visible, with at most one check in flight.
+  $effect(() => {
+    if (!ink) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function verify() {
+      const mismatch = await drawingMismatch(pictured);
+      if (stopped || !ink) return;
+      if (mismatch) {
+        hideInk();
+        drawingStopped(mismatch);
+        return;
+      }
+      timer = setTimeout(verify, 750);
+    }
+    timer = setTimeout(verify, 750);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  });
 
   const spoken = new SpokenReplies();
   let speechSaveError = $state(false);
@@ -407,7 +463,8 @@
     markedAnswer = false;
     hideInk();
     shapes = [];
-    picturedTitle = '';
+    pictured = null;
+    drawingTrace = undefined;
     spoken.stop();
     script = '';
     releaseEditor(form);
@@ -643,6 +700,13 @@
       if (front?.pid !== noted.pid)
         return fail('The app changed. Ask again in the original window.');
     }
+    // Remember the target at capture time, never when the AI returns.
+    const target = regions.length
+      ? regionTarget
+      : withWindow || marks.length
+        ? await captureTarget(noted.pid)
+        : null;
+    if (!current()) return;
     let looks = regions.map((r) => r.id);
     let saw = regions.length
       ? regions.length === 1
@@ -771,7 +835,19 @@
     const conversation = m === 'agent' || m === 'annotate';
     // A click back in the same window while waiting is normal during a voice ask.
     // Do not replay over a different app, a new tab, or a window we cannot verify.
-    if (conversation && requestedByVoice && seen.pid) {
+    if (m === 'annotate' || answer.annotations?.length) {
+      pictured = target;
+      drawingTrace = trace;
+      if (m === 'annotate' && !answer.annotations?.length)
+        voiceState(trace, 'pill', 'drawing-empty');
+    }
+    if (m === 'annotate' && requestedByVoice) {
+      const mismatch = await drawingMismatch(target);
+      if (!current()) return;
+      left = changedApp || !!mismatch;
+      if (!left) settled = false;
+      if (mismatch && answer.annotations?.length) drawingStopped(mismatch);
+    } else if (conversation && requestedByVoice && seen.pid) {
       const now = title ? await shell<string>('pill_title', { pid: seen.pid }) : '';
       if (!current()) return;
       left = changedApp || front?.pid !== seen.pid || (title ? now?.trim() !== title : left);
@@ -782,7 +858,6 @@
     markedAnswer = markedRequest;
     if (answer.annotations?.length) {
       shapes = answer.annotations;
-      picturedTitle = title;
       if (!left) void showInk();
     }
     if (answer.editor && answer.labels && answer.values)
@@ -882,6 +957,11 @@
     await shell('pill_cloak', { on: true });
     // A frame for the pill to leave the screen before the picture.
     await new Promise((r) => setTimeout(r, 60));
+    const target = regions.length ? regionTarget : await captureTarget(front?.pid);
+    if (!current()) {
+      await shell('pill_cloak', { on: false });
+      return;
+    }
     const got = await post<LookAnswer>({
       action: 'look',
       context: { app: front?.app, bundle: front?.bundle },
@@ -899,6 +979,7 @@
       return;
     }
     if (!got?.look) return lookFailed(got, 'region');
+    regionTarget = target;
     regions = [...regions, ...pictures(got)];
     if (!left) await focusLine();
   }
@@ -1651,7 +1732,10 @@
         cancelKey = binding;
       },
       voice: shortcut,
-      ink: (visible) => (ink = visible),
+      ink: (visible) => {
+        ink = visible;
+        if (visible) voiceState(drawingTrace, 'pill', 'drawing-visible');
+      },
       drawn: (paths) => {
         if (!held?.draw) return;
         voiceState(held.trace, held.kind, paths ? 'drawn' : 'drawing-cancelled');

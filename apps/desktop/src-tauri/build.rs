@@ -50,6 +50,7 @@ fn main() {
             "pill_cancel_key",
             "pill_cloak",
             "pill_title",
+            "pill_drawing_target",
             "stage_done",
         ]),
     ))
