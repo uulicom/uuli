@@ -1,3 +1,9 @@
+import {
+  attachmentForm,
+  attachmentWarning,
+  AttachmentError,
+  type Attachment
+} from './attachments.ts';
 import { INPUT_WARNING, reviewInput } from '../input-warning.ts';
 // A chat's lines and the requests that change them, plain TypeScript so a test can drive them;
 // `store.svelte.ts` holds the page's state. Uuli answers one turn at a time per chat; the server
@@ -240,7 +246,13 @@ export async function refresh(state: Thread, id: string): Promise<boolean> {
  * turn; with `now` it and all that waited join the answer being written. A refused line stays
  * with its failure under it and is never resent on its own. Never throws, so `thinking` clears.
  */
-export async function sendLine(state: Thread, id: string, text: string, now = false) {
+export async function sendLine(
+  state: Thread,
+  id: string,
+  text: string,
+  now = false,
+  files: Attachment[] = []
+) {
   const busy = !!state.thinking[id];
   const line: Line = {
     id: `local-${crypto.randomUUID()}`,
@@ -257,9 +269,13 @@ export async function sendLine(state: Thread, id: string, text: string, now = fa
   const said = await runSend(
     async () => {
       try {
-        return await send<{ reply?: Line }>(chatPath(id), 'POST', { text, now });
+        const body = files.length ? await attachmentForm(text, now, files) : { text, now };
+        return await send<{ reply?: Line }>(chatPath(id), 'POST', body);
       } catch (e) {
-        if (e instanceof Refused && e.status === 422)
+        if (e instanceof AttachmentError) warning = e.message;
+        else if (files.length && e instanceof Refused && !e.hint)
+          warning = attachmentWarning(e.status);
+        else if (e instanceof Refused && e.status === 422)
           warning = e.hint
             ? reviewInput(e.hint, 'your message') +
               ' Nothing was sent to your AI. Edit the draft and try again.'
@@ -295,6 +311,8 @@ export async function sendLine(state: Thread, id: string, text: string, now = fa
   }
   // An answer or a failure line landed in a chat not on screen: its dot says to look.
   if (state.open !== id) state.unread[id] = true;
+  // The temporary files are gone after this response. Restore a failed turn in the editor.
+  if (files.length && said?.value.reply?.failed) return false;
   return !!said || state.lines[id]?.some((l) => l.key === line.id && l.id !== line.id) === true;
 }
 

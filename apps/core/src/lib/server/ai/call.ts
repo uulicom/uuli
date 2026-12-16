@@ -103,10 +103,11 @@ export interface AiRequest extends CallOptions {
   system: SealedText<AiPurpose>;
   prompt: SealedText<AiPurpose>;
   /**
-   * Pictures of the screen, sealed by the same gate (`gate.picture`, the `look` exit only): the
-   * window or region the user asked the pill about.
+   * Screen looks or attached pictures, sealed by the same gate (`gate.picture`).
    */
   pictures?: SealedPicture<AiPurpose>[];
+  /** Keep explicitly attached content out of scratch debugging exchanges. */
+  hasAttachments?: boolean;
 }
 
 /** A request as it is sent: its purpose and its words. */
@@ -400,7 +401,8 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
   );
   // Where the call came from, read only in a debug-on copy: the Add box's and the watcher's sorts.
   const sort = debugDir() ? sortKindOf(asked.purpose, new Error().stack) : null;
-  keepExchange(asked.purpose, model ?? null, system, asked.prompt, schema, clock, r, sort);
+  if (!req.hasAttachments)
+    keepExchange(asked.purpose, model ?? null, system, asked.prompt, schema, clock, r, sort);
   if (log && part) {
     const out = r.ledgerId === null ? null : r.out;
     const value = out?.ok ? out.value : undefined;

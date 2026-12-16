@@ -10,6 +10,7 @@ import { readAsksIn } from '../chats/read-asks.ts';
 import { stepsOf } from '../chats/scam-steps.ts';
 import { MAKE_IDEA_CONTEXT } from '../ideas/types.ts';
 import { withDrafts } from '../draft-cards.ts';
+import { joinQuestions, type ChatAttachment } from './chat-attachments.ts';
 import { answerQuestion } from './ask.ts';
 import { AnswerProgress } from './chat-progress.ts';
 import { saveFromChat } from './chat-saves.ts';
@@ -210,6 +211,7 @@ export interface Said {
  * answered together as the next turn. "Send now" stops the current answer and asks again with all.
  */
 interface Waiting {
+  attachments?: ChatAttachment[];
   signal?: AbortSignal;
   diagnosticScope?: ReturnType<typeof scope>;
   screenContext?: string;
@@ -286,7 +288,13 @@ const inserts = new Map<string, Promise<void>>();
 export async function say(
   id: string,
   text: string,
-  opts: { now?: boolean; screenContext?: string; spoken?: boolean; signal?: AbortSignal } = {}
+  opts: {
+    now?: boolean;
+    screenContext?: string;
+    spoken?: boolean;
+    attachments?: ChatAttachment[];
+    signal?: AbortSignal;
+  } = {}
 ): Promise<Said | null> {
   const previous = inserts.get(id);
   const turn = Promise.withResolvers<void>();
@@ -320,6 +328,7 @@ export async function say(
         line,
         text,
         done,
+        attachments: opts.attachments,
         spoken: opts.spoken,
         signal: opts.signal,
         screenContext: opts.screenContext
@@ -412,7 +421,7 @@ async function answerAgain(
   const { chat, messages } = found;
   const last = messages.at(-1);
   if (!last || last.id !== answer || last.role !== 'uuli') return null;
-  if (!keepAnswer && !last.failed) return null;
+  if ((!keepAnswer && !last.failed) || last.trail?.attachments) return null;
   // The lines it answered: the user's, back to the answer before it.
   const lines: ChatMessage[] = [];
   for (const m of messages.slice(0, -1).reverse()) {
@@ -511,7 +520,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           }));
         // The working set: what the last answer cited, read again first for this one.
         const refs = await lastRefs(id).catch(() => []);
-        const question = l.asking.map((w) => w.text).join('\n\n');
+        const { question, attachments } = joinQuestions(l.asking);
         // The steps the answer takes, as they happen. After Send now the same steps go on, so the
         // page shows that it started again; a word from the question shows only if no rule holds it.
         let progress = l.progress;
@@ -559,6 +568,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         try {
           if (!stop.signal.aborted)
             a = await answerQuestion({
+              attachments,
               spoken: l.asking.some((w) => w.spoken),
               screenContext: l.asking.find((w) => w.screenContext)?.screenContext,
               question,
@@ -592,6 +602,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           failure ??= record('chat.failed', { reason: 'incomplete' }, 'error');
         else record('chat.answered', { ms: Math.round(finished.ms) });
         const trail: Trail = {
+          ...(l.asking.some((w) => w.attachments?.length) ? { attachments: true } : {}),
           ...(stopped ? { stopped: true } : {}),
           ...(failure && scope()
             ? { diagnostic: { reference: failure, request: scope()!.request } }

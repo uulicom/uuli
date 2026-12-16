@@ -70,6 +70,7 @@ export interface PageVisit {
 }
 
 export interface Trail {
+  attachments?: boolean;
   stopped?: boolean;
   diagnostic?: { reference: string; request: string };
   pages?: PageVisit[];

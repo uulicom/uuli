@@ -1,3 +1,4 @@
+import { withAttachments } from '#lib/server/chat-attachments.ts';
 import { checkInput } from '#lib/server/direct-input.ts';
 import { DRAFT_CHARS } from '#lib/draft-cards.ts';
 import { error, json } from '@sveltejs/kit';
@@ -86,6 +87,13 @@ export async function GET({ params }) {
  * (`chat-privacy.ts`).
  */
 export async function POST({ params, request }) {
+  if (request.headers.get('content-type')?.startsWith('multipart/form-data')) {
+    return withAttachments(request, async (text, now, attachments) => {
+      const said = await say(params.id, text, { now, attachments });
+      if (!said) error((await getChat(params.id)) ? 500 : 404);
+      return json(withAnswerSets(params.id, said));
+    });
+  }
   const body = (await request.json()) as {
     text?: string;
     now?: boolean;

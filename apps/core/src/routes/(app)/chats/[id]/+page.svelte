@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Attachments from '#lib/chats/Attachments.svelte';
+  import { withMarkers } from '#lib/chats/attachments.ts';
   import { reviewInput, inputOffset } from '#lib/input-warning.ts';
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import ActionCard from '#lib/chats/ActionCard.svelte';
@@ -405,11 +407,12 @@
 
   /** Sends what is typed. While Uuli answers it waits its turn, unless `now`. */
   function submit(q?: string, now = false) {
-    const t = (q ?? text).trim();
+    const files = q === undefined ? composer.files : [];
+    const t = withMarkers(q ?? text, files);
     if (!t || !id) return;
     const done = q === undefined ? composer.submit() : undefined;
     void offerNote(id, t);
-    void send(id, t, now).then((ok) => done?.(ok));
+    void send(id, t, now, files).then((ok) => done?.(ok));
     box?.focus();
   }
 
@@ -1085,10 +1088,18 @@
               {/if}
               {#if l.failed && !l.trail?.stopped && l.text !== NO_AI}
                 {@const retry = l.id === lines.at(-1)?.id && !thinking}
-                {#if retry || l.trail?.diagnostic}
+                {#if retry && l.trail?.attachments}
+                  <p class="text-small text-content-secondary">
+                    Check your attachments in the message box and send again. Files stay in this
+                    window only.
+                  </p>
+                {/if}
+                {#if (retry && !l.trail?.attachments) || l.trail?.diagnostic}
                   <InterruptedAnswer
                     diagnostic={l.trail?.diagnostic}
-                    retry={retry ? () => void tryAgain(id, l.id) : undefined}
+                    retry={retry && !l.trail?.attachments
+                      ? () => void tryAgain(id, l.id)
+                      : undefined}
                   />
                 {/if}
               {/if}
@@ -1439,13 +1450,14 @@
     {/if}
     <form
       bind:this={form}
-      class="field focus-within:border-accent-line mx-auto flex w-full max-w-[44rem] items-end gap-1.5 rounded-14 py-1.5 ps-4 pe-1.5 focus-within:shadow-[0_0_0_3px_var(--color-accent-surface)]"
+      class="field focus-within:border-accent-line mx-auto flex flex-wrap w-full max-w-[44rem] items-end gap-x-1.5 rounded-14 py-1.5 ps-1.5 pe-1.5 focus-within:shadow-[0_0_0_3px_var(--color-accent-surface)]"
       onsubmit={(e) => {
         e.preventDefault();
         submit();
       }}
     >
       <!-- The form shows the focus ring for its textarea, so the textarea's own outline is off. -->
+      <Attachments {composer} {box} />
       <textarea
         bind:this={box}
         bind:value={composer.text}
@@ -1481,7 +1493,7 @@
         type="submit"
         variant={wrong ? 'quiet' : 'primary'}
         class="size-9! px-0! disabled:scale-90 disabled:opacity-30!"
-        disabled={!text.trim()}
+        disabled={!text.trim() && !composer.files.length}
         aria-label={thinking ? 'Send after this answer' : 'Send'}
         title={thinking ? 'Send after this answer' : 'Send'}
       >

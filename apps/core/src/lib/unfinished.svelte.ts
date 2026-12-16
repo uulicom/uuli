@@ -1,8 +1,9 @@
+import { withoutMarkers, type Attachment } from './chats/attachments.ts';
 import { readInputHint, reviewInput, type InputHint } from './input-warning.ts';
 import { get, Refused } from '#lib/api.ts';
 import { toast } from '#lib/ui/toast.svelte.ts';
 
-type Entry = { body: string; original: string | null; hint?: InputHint };
+type Entry = { body: string; original: string | null; hint?: InputHint; files?: Attachment[] };
 const entries = $state<Record<string, Entry | null>>({});
 const submitting = new Map<string, Entry>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -42,7 +43,11 @@ function save(slot: string) {
   const write = async () => {
     try {
       if (entry !== entries[slot] && submitting.get(slot) !== entry) return;
-      const body = JSON.stringify({ slot, body: entry?.body ?? null, original: entry?.original });
+      // Attachments live only in this window. A restored draft cannot refer to missing files.
+      const saved = entry?.files?.length
+        ? withoutMarkers(entry.body, entry.files).trim()
+        : entry?.body;
+      const body = JSON.stringify({ slot, body: saved || null, original: entry?.original });
       const result = await fetch(endpoint, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -100,7 +105,14 @@ export function unfinished(slot: string) {
       return entries[slot]?.body ?? '';
     },
     set text(body: string) {
-      update(body ? { body, original: null } : null);
+      const files = entries[slot]?.files;
+      update(body || files?.length ? { body, original: null, files } : null);
+    },
+    get files() {
+      return entries[slot]?.files ?? [];
+    },
+    attach(body: string, files: Attachment[]) {
+      update(body || files.length ? { body, original: null, files } : null);
     },
     edit(body: string, original: string) {
       const base = entries[slot]?.original ?? original;

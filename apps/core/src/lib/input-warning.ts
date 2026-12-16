@@ -12,7 +12,12 @@ export const INPUT_RULES = {
   'key-location': 'a hidden key location'
 } satisfies Record<CredentialMatch['rule'], string>;
 
-export type InputHint = { rule: CredentialMatch['rule']; line: number; column: number };
+export type InputHint = {
+  rule: CredentialMatch['rule'];
+  line: number;
+  column: number;
+  attachment?: string;
+};
 
 // Never show the response text or any suspected value, even from a different server version.
 export async function readInputHint(response: Response): Promise<InputHint | undefined> {
@@ -20,10 +25,14 @@ export async function readInputHint(response: Response): Promise<InputHint | und
   if (!hint || typeof hint.rule !== 'string' || !Object.hasOwn(INPUT_RULES, hint.rule)) return;
   const { rule, line, column } = hint;
   if (![line, column].every((n) => Number.isSafeInteger(n) && n > 0)) return;
+  const marker = hint.attachment;
+  if (typeof marker === 'string' && /^\[#(Image|File) [1-9]\d{0,4}\]$/.test(marker))
+    return { rule, line, column, attachment: marker };
   return { rule, line, column };
 }
 
-export function reviewInput({ rule, line, column }: InputHint, field: string) {
+export function reviewInput({ rule, line, column, attachment }: InputHint, field: string) {
+  if (attachment) return 'Check ' + attachment + ' for ' + INPUT_RULES[rule] + '.';
   return `Check ${field} at line ${line}, character ${column} for ${INPUT_RULES[rule]}.`;
 }
 

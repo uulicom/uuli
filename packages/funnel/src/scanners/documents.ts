@@ -76,6 +76,8 @@ export function wordCount(text: string): number {
 }
 
 export interface DocText {
+  /** A requested read stopped before the last page. */
+  truncated?: boolean;
   text: string;
   pages?: number;
   /** Pages whose words came from a scan, read by macOS's text recognition. */
@@ -85,6 +87,8 @@ export interface DocText {
 /** How a document is read: `scans` false leaves a scanned page unread (the voice study). */
 export interface ReadOptions {
   scans?: boolean;
+  /** Explicit attachments have their own budget. Scanners keep the default. */
+  maxChars?: number;
 }
 
 /** The first bytes of a plain-text file, decoded as UTF-8. */
@@ -139,7 +143,7 @@ function loadPdf(): Promise<PdfLoader> {
  * text of its own is a scan: with `scans` on, macOS's text recognition reads it (at most
  * `SCAN_PAGES` such pages), and its words take the page's place.
  */
-async function pdfText(path: string, scans: boolean): Promise<DocText> {
+async function pdfText(path: string, scans: boolean, cap: number): Promise<DocText> {
   const { getDocumentProxy } = await loadPdf();
   const data = new Uint8Array(await readFile(path));
   const pdf = await getDocumentProxy(data, {
@@ -151,7 +155,7 @@ async function pdfText(path: string, scans: boolean): Promise<DocText> {
   const own: string[] = [];
   try {
     let chars = 0;
-    for (let p = 1; p <= pdf.numPages && chars < MAX_DOC_CHARS; p++) {
+    for (let p = 1; p <= pdf.numPages && chars < cap; p++) {
       const page = await pdf.getPage(p);
       const content = await page.getTextContent();
       let text = '';
@@ -174,7 +178,12 @@ async function pdfText(path: string, scans: boolean): Promise<DocText> {
       own[page - 1] = text;
       scanned++;
     }
-  return { text: own.join('\n'), pages: pdf.numPages, scanned };
+  return {
+    text: own.join('\n'),
+    pages: pdf.numPages,
+    scanned,
+    ...(own.length < pdf.numPages ? { truncated: true } : {})
+  };
 }
 
 /** The readable text of one document, or null when it has none we can read. */
@@ -187,19 +196,25 @@ export async function extractText(
   const kind = readableKind(lower);
   if (!kind) return null;
   try {
+    const cap = opts.maxChars ?? MAX_DOC_CHARS;
     let out: DocText;
-    if (kind === 'pdf') out = await pdfText(path, opts.scans !== false);
+    if (kind === 'pdf') out = await pdfText(path, opts.scans !== false, cap);
     else if (kind === 'markdown' || kind === 'text') out = { text: await headText(path) };
     // A workbook keeps its rows as lines: each is one row, its cells joined by " | ".
     else if (kind === 'sheet') {
-      const text = collapseLines(await xlsxText(await readFile(path), MAX_DOC_CHARS));
+      const text = collapseLines(await xlsxText(await readFile(path), cap), cap);
       return text ? { text } : null;
     } else if (os === 'darwin') out = { text: await textutil(path) };
     // `readableKind` let through only the extensions `office.ts` reads.
     else out = { text: isOfficeExt(lower) ? await officeFile(path, lower) : '' };
-    const text = collapse(out.text);
+    const text = collapse(out.text, cap);
     if (!text) return null;
-    return { text, pages: out.pages, ...(out.scanned ? { scanned: out.scanned } : {}) };
+    return {
+      text,
+      pages: out.pages,
+      ...(opts.maxChars && out.truncated ? { truncated: true } : {}),
+      ...(out.scanned ? { scanned: out.scanned } : {})
+    };
   } catch {
     return null;
   }

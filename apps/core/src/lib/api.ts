@@ -148,8 +148,9 @@ export async function get<T>(path: string): Promise<T> {
 export async function send<T>(path: string, method: string, body?: unknown): Promise<T> {
   const r = await fetch(path, {
     method,
-    headers: body ? { 'content-type': 'application/json' } : undefined,
-    body: body ? JSON.stringify(body) : undefined
+    headers:
+      body && !(body instanceof FormData) ? { 'content-type': 'application/json' } : undefined,
+    body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined
   });
   if (!r.ok)
     throw new Refused(path, r.status, r.status === 422 ? await readInputHint(r) : undefined);
