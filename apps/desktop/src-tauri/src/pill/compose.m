@@ -10,6 +10,58 @@ static id readAttribute(AXUIElementRef element, CFStringRef key) {
     return CFBridgingRelease(value);
 }
 
+// Only the empty editor chosen by the user. Never search for another text box,
+// replace a draft, press a key or retry an unverified edit.
+static bool placeDraft(NSString *bundle, int pid, NSString *text) {
+    NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
+    if (pid <= 0 || front.processIdentifier != pid || ![front.bundleIdentifier isEqual:bundle]
+        || !AXIsProcessTrusted() || IsSecureEventInputEnabled())
+        return false;
+    id app = CFBridgingRelease(AXUIElementCreateApplication(pid));
+    AXUIElementRef application = (__bridge AXUIElementRef)app;
+    AXUIElementSetMessagingTimeout(application, 0.25);
+    id target = readAttribute(application, kAXFocusedUIElementAttribute);
+    if (!target || CFGetTypeID((__bridge CFTypeRef)target) != AXUIElementGetTypeID())
+        return false;
+    AXUIElementRef field = (__bridge AXUIElementRef)target;
+    AXUIElementSetMessagingTimeout(field, 0.25);
+    pid_t owner = 0;
+    if (AXUIElementGetPid(field, &owner) != kAXErrorSuccess || owner != pid)
+        return false;
+    NSString *role = readAttribute(field, kAXRoleAttribute);
+    NSString *sub = readAttribute(field, kAXSubroleAttribute);
+    if (!([role isEqual:@"AXTextArea"] || [role isEqual:@"AXTextField"])
+        || [sub isEqual:@"AXSecureTextField"] || [sub isEqual:@"AXSearchField"]
+        || [readAttribute(field, CFSTR("AXProtectedContent")) boolValue]
+        || ![readAttribute(field, kAXEnabledAttribute) boolValue])
+        return false;
+    // Chat editors are near the bottom. Exclude search and navigation fields.
+    id window = readAttribute(application, kAXFocusedWindowAttribute);
+    if (!window || ![readAttribute(field, kAXWindowAttribute) isEqual:window])
+        return false;
+    AXUIElementRef win = (__bridge AXUIElementRef)window;
+    id wp = readAttribute(win, kAXPositionAttribute);
+    id ws = readAttribute(win, kAXSizeAttribute);
+    id fp = readAttribute(field, kAXPositionAttribute);
+    CGPoint origin, point;
+    CGSize size;
+    if (!wp || !ws || !fp ||
+        !AXValueGetValue((__bridge AXValueRef)wp, kAXValueCGPointType, &origin) ||
+        !AXValueGetValue((__bridge AXValueRef)ws, kAXValueCGSizeType, &size) ||
+        !AXValueGetValue((__bridge AXValueRef)fp, kAXValueCGPointType, &point) ||
+        point.y < origin.y + size.height * .55)
+        return false;
+    Boolean allowed = false;
+    if (AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute, &allowed) != kAXErrorSuccess
+        || !allowed || ![readAttribute(field, kAXValueAttribute) isEqual:@""]
+        || NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier != pid
+        || ![readAttribute(application, kAXFocusedUIElementAttribute) isEqual:target])
+        return false;
+    if (AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute, (__bridge CFStringRef)text) != kAXErrorSuccess)
+        return false;
+    return [readAttribute(field, kAXValueAttribute) isEqual:text];
+}
+
 // Accept only a bounded, single PNG. No paths, URLs or recipient fields.
 static NSImage *draftImage(NSData *bytes) {
     if (bytes.length < 24 || bytes.length > 6 * 1024 * 1024 ||
@@ -310,9 +362,9 @@ static bool appendCaption(AXUIElementRef app, AXUIElementRef field, NSString *te
     return false;
 }
 
-static bool composeItems(NSArray *items) {
+static bool composeItems(NSArray *items, bool email) {
     NSSharingService *compose = [NSSharingService sharingServiceNamed:
-        NSSharingServiceNameComposeMessage];
+        email ? NSSharingServiceNameComposeEmail : NSSharingServiceNameComposeMessage];
     if (![compose canPerformWithItems:items]) return false;
     // Sharing services can be reused. Never carry a previous thread into a manual draft.
     compose.recipients = nil;
@@ -435,7 +487,7 @@ int uuli_compose(int destination, int pid, const char *body, const char *png, co
     @autoreleasepool {
         NSString *text = [NSString stringWithUTF8String:body];
         if (!text || (!text.length && !png)) return false;
-        if (destination == 1) {
+        if (destination == 0 || destination == 1) {
             if (pid != 0) return false;
 
             NSMutableArray *items = [NSMutableArray array];
@@ -455,8 +507,16 @@ int uuli_compose(int destination, int pid, const char *body, const char *png, co
                     ![to[@"handles"] isKindOfClass:NSArray.class]) return false;
                 return openConversation(to[@"thread"],to[@"handles"],to[@"names"],text,picture);
             }
-            return composeItems(items);
+            return composeItems(items,destination == 0);
         }
-        return false;
+        if (png || (destination != 2 && destination != 3)) return false;
+        NSString *bundle = destination == 2 ? @"com.tinyspeck.slackmacgap" : @"net.whatsapp.WhatsApp";
+        if (pid) return placeDraft(bundle, pid, text);
+        NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
+        NSURL *app = [workspace URLForApplicationWithBundleIdentifier:bundle];
+        if (!app) return false;
+        [workspace openApplicationAtURL:app configuration:NSWorkspaceOpenConfiguration.configuration
+                     completionHandler:nil];
+        return true;
     }
 }

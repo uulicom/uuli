@@ -1116,7 +1116,10 @@ pub fn pill_cloak(app: AppHandle, on: bool) {
 #[serde(rename_all = "lowercase")]
 #[repr(i32)]
 pub enum Destination {
+    Email = 0,
     Messages = 1,
+    Slack = 2,
+    Whatsapp = 3,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1229,12 +1232,17 @@ fn compose(
     if attachment.as_ref().is_some_and(|png| {
         png.is_empty()
             || png.len() > 8 * 1024 * 1024
-            || !matches!(destination, Destination::Messages)
+            || !matches!(destination, Destination::Email | Destination::Messages)
     }) {
         return DraftOutcome::Failed;
     }
-    if pid.is_some() {
-        return DraftOutcome::Failed;
+    if let Some(pid) = pid {
+        if pid <= 0
+            || !matches!(destination, Destination::Slack | Destination::Whatsapp)
+            || native::front().map(|f| f.pid) != Some(pid)
+        {
+            return DraftOutcome::Failed;
+        }
     }
     let Ok(body) = std::ffi::CString::new(text) else {
         return DraftOutcome::Failed;
@@ -1316,18 +1324,10 @@ fn only_a_fixed_messages_thread_can_be_opened() {
 
 #[test]
 fn draft_targets_are_closed() {
-    for target in ["messages"] {
+    for target in ["email", "messages", "slack", "whatsapp"] {
         assert!(serde_json::from_value::<Destination>(json!(target)).is_ok());
     }
-    for target in [
-        "email",
-        "slack",
-        "whatsapp",
-        "send",
-        "terminal",
-        "file:///tmp",
-        "com.apple.mail",
-    ] {
+    for target in ["send", "terminal", "file:///tmp", "com.apple.mail"] {
         assert!(serde_json::from_value::<Destination>(json!(target)).is_err());
     }
 }

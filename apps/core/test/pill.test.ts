@@ -1012,6 +1012,65 @@ test('one sparse stroke across overlapping windows selects visible parts in orde
   assert.deepEqual(captured, [2, 1]);
 });
 
+test('a delivery request produces only an editable body from the masked picture, with no external tools', async () => {
+  await setUp();
+  const { pillPresentation } = await import('../src/lib/server/pill.ts');
+  const { canPlace, isDestination, destinations, chatApps } =
+    await import('../src/lib/screen/destination.ts');
+  const calls = helper();
+  const shot = await pillLook(NOTES);
+  assert.ok('look' in shot);
+  const ids = [shot.look.id];
+  let presentation = 'slack';
+  const fake = fakeCli((run) =>
+    run.args.includes('--input-format')
+      ? { value: { text: 'Pears on Thursday.' } }
+      : { value: { presentation } }
+  );
+  useCliRunner(fake.runner);
+  const question = 'Copy this into a draft for Slack';
+  for (const name of destinations) {
+    presentation = name;
+    assert.equal(await pillPresentation(question, ids), name);
+    assert.equal(await pillPresentation(question, [], true), name);
+  }
+  assert.equal(isDestination('file:///tmp'), false);
+  assert.equal(isDestination('send'), false);
+  assert.ok(!fake.runs.some((run) => run.input?.includes('pears')));
+  const reply = await pillAsk('compose', NOTES, question, ids);
+  assert.ok('text' in reply, JSON.stringify(reply));
+  assert.equal(reply.text, 'Pears on Thursday.');
+  const run = fake.runs.at(-1)!;
+  assert.ok(run.args.includes('--input-format'));
+  assert.ok(!run.input?.includes(KEY));
+  assert.ok(JSON.stringify(run).includes('editable message body'));
+  assert.ok(!run.args.includes('--permission-prompt-tool'));
+  assert.equal(getLook(shot.look.id), null);
+  assert.equal(calls.filter((c) => c.do === 'finish').length, 1);
+  const front = { pid: 4, bundle: chatApps.slack!, own: false };
+  assert.equal(canPlace('slack', front), true);
+  assert.equal(canPlace('whatsapp', front), false);
+  assert.equal(canPlace('slack', { ...front, own: true }), false);
+  assert.equal(canPlace('messages', null), false);
+});
+
+test('a draft without a picture needs no screen access and an unsafe body is held back', async () => {
+  await setUp();
+  await setPillSees(false);
+  const calls = helper();
+  let text = 'Please bring the drawings.';
+  const fake = fakeCli(() => ({ value: { text } }));
+  useCliRunner(fake.runner);
+  const question = 'Email the team to bring the drawings.';
+  assert.deepEqual(await pillAsk('compose', NOTES, question, []), { text });
+  assert.equal(calls.length, 0);
+  assert.ok(!fake.runs[0].args.includes('--permission-prompt-tool'));
+  text = KEY;
+  assert.ok('error' in (await pillAsk('compose', NOTES, question, [])));
+  assert.ok('error' in (await pillAsk('compose', NOTES, question, ['missing'])));
+  assert.equal(fake.runs.length, 2);
+});
+
 test('an image-only draft outlines the same masked crop, without the pointer or any delivery tools', async () => {
   await setUp();
   const calls = helper();
