@@ -1,5 +1,6 @@
 <script lang="ts">
   import { get, send } from '#lib/api.ts';
+  import Dropdown from '#lib/ui/Dropdown.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { runSave } from '#lib/ui/undo.ts';
   import SwitchCard from './SwitchCard.svelte';
@@ -41,21 +42,18 @@
   free, and never in someone else's words.
   {#snippet below(on)}
     {#if on && choice}
-      <label class="text-content-muted text-small mt-2 flex items-center gap-2">
+      <div class="text-content-muted text-small mt-2 flex items-center gap-2">
         At most
-        <select
-          class="field text-small h-8 px-2"
+        <Dropdown
+          label="Maximum notifications per day"
           value={choice.cap}
-          onchange={(e) => {
-            if (choice) void saveCap(Number((e.target as HTMLSelectElement).value), choice);
+          options={choice.caps.map((value) => ({ value, label: String(value) }))}
+          onchange={(cap) => {
+            if (choice) void saveCap(cap, choice);
           }}
-        >
-          {#each choice.caps as n (n)}
-            <option value={n}>{n}</option>
-          {/each}
-        </select>
+        />
         a day
-      </label>
+      </div>
     {/if}
   {/snippet}
 </SwitchCard>

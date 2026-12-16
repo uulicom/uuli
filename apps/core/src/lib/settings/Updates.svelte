@@ -1,6 +1,7 @@
 <script lang="ts">
   import { clock, dateWords } from '@uuli/contract';
   import Button from '#lib/ui/Button.svelte';
+  import Dropdown from '#lib/ui/Dropdown.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
   import { updates, choose, watchUpdates } from './updates.svelte.ts';
   const v = $derived(updates.view);
@@ -104,22 +105,20 @@
         />
       {/key}
     </div>
-    <label class="flex flex-wrap items-center justify-between gap-3 p-4">
+    <div class="flex flex-wrap items-center justify-between gap-3 p-4">
       <span>
         <strong>Install tonight</strong><span class="text-content-muted block">
           When you choose this option, Uuli waits up to two hours for work to finish. Keep Uuli
           open.
         </span>
       </span>
-      {#key updates.saving}<select
-          class="border-border-control bg-surface-window rounded-8 border px-3 py-2"
-          aria-label="Start time for Install tonight"
-          disabled={updates.saving || v.scheduled !== null}
-          value={v.hour}
-          onchange={(e) => choose('preferences', v?.auto, Number(e.currentTarget.value))}
-        >
-          {#each Array(24) as _, h}<option value={h}>{time(h)}</option>{/each}
-        </select>{/key}
-    </label>
+      <Dropdown
+        label="Start time for Install tonight"
+        disabled={updates.saving || v.scheduled !== null}
+        value={v.hour}
+        options={Array.from({ length: 24 }, (_, value) => ({ value, label: time(value) }))}
+        onchange={(hour) => choose('preferences', v?.auto, hour)}
+      />
+    </div>
   </div>
 {/if}

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { unfinished } from '#lib/unfinished.svelte.ts';
+  import Dropdown from '#lib/ui/Dropdown.svelte';
   import Button from '#lib/ui/Button.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import type { guideView } from '#lib/server/writing/guide.ts';
@@ -85,17 +86,18 @@
   <summary class="cursor-pointer text-body font-medium">Your writing guide & examples</summary>
   {#if guide}
     <div class="mt-3 flex flex-col items-start gap-2">
-      <label class="flex flex-col gap-1 text-small">
+      <div class="flex flex-col gap-1 text-small">
         Writing style
-        <select
+        <Dropdown
+          label="Writing style"
           bind:value={part}
           disabled={busy || editing || !!draft.entry}
-          class="field px-2 py-1"
-        >
-          <option value="overall">Overall</option>
-          {#each guide.registers as r}<option value={r.register}>{r.label}</option>{/each}
-        </select>
-      </label>
+          options={[
+            { value: 'overall' as const, label: 'Overall' },
+            ...guide.registers.map((r) => ({ value: r.register, label: r.label }))
+          ]}
+        />
+      </div>
       {#if editing || draft.entry}
         <label class="w-full text-small">
           Guide text
