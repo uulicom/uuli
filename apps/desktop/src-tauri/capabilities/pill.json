@@ -22,6 +22,7 @@
     "allow-pill-compose",
     "allow-pill-release",
     "allow-pill-keys",
+    "allow-pill-cancel-key",
     "allow-pill-cloak",
     "allow-pill-title"
   ]

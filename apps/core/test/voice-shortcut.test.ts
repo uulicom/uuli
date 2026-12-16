@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { micMessage, micState, monoSamples, warpDictation } from '../src/routes/pill/voice.ts';
 import {
   activeShortcut,
+  cancelShortcutMatches,
   shortcutLabel,
   voiceShortcut
 } from '../src/lib/settings/voice-shortcut.ts';
@@ -78,4 +79,12 @@ test('only Dictation in the external Warp app uses the terminal input path', () 
     false
   );
   assert.equal(warpDictation({ kind: 'dictation', target: null }), false);
+});
+
+test('a custom Cancel replaces plain Escape and does not take Force Quit', () => {
+  const plain = { code: 'Escape', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
+  assert.ok(cancelShortcutMatches(plain, 'Escape'));
+  assert.ok(!cancelShortcutMatches({ ...plain, metaKey: true, altKey: true }, 'Escape'));
+  assert.ok(!cancelShortcutMatches(plain, 'Control+KeyX'));
+  assert.ok(cancelShortcutMatches({ ...plain, ctrlKey: true, code: 'KeyX' }, 'Control+KeyX'));
 });

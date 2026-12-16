@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { cancelShortcutMatches } from '#lib/settings/voice-shortcut.ts';
   import { onMount, tick } from 'svelte';
   import { still } from '#lib/ui/motion.ts';
   import MarkCircle from '#lib/brand/MarkCircle.svelte';
@@ -108,6 +109,12 @@
   let voiceAsk = $state(false);
   // A silent release leaves a dismissible message even after the recording ends.
   let dictationId: number | null = null;
+  // Escape belongs to the foreground app whenever the pill is idle.
+  let cancelKey = 'Escape';
+  let cancelTicket = 0;
+  let handedOff = $state(false);
+  let nextTicket = 0;
+  let activeAsk: { ticket: number; cancel: AbortController; trace?: string } | null = null;
   let held = $state.raw<Hold | null>(null);
   let choosingMic = $state(false);
   let micChoice = $state('');
@@ -303,9 +310,38 @@
     }
   });
 
+  const canCancel = $derived(
+    !!(
+      held ||
+      recording ||
+      (busy && !handedOff) ||
+      dragging ||
+      picking ||
+      waiting ||
+      ink ||
+      spoken.busy ||
+      flash ||
+      (open && (canClear || typing || choosingMic || choosingChat))
+    )
+  );
+  // Keep one shortcut across the transition from thinking to an answer or error.
+  // Matching tickets prevent a delayed cleanup or key event affecting the next action.
+  $effect(() => {
+    if (!canCancel || !inShell()) return;
+    const ticket = ++cancelTicket;
+    const args = { ticket, active: true, hold: held?.id, dictation: held?.kind === 'dictation' };
+    const arm = () => void shell('pill_cancel_key', args);
+    arm();
+    const timer = setInterval(arm, 60000);
+    return () => {
+      clearInterval(timer);
+      void shell('pill_cancel_key', { ticket, active: false });
+    };
+  });
+
   // A voice shortcut can show the pill just for this conversation.
   $effect(() => {
-    if (!open && !busy && !dragging && !held) {
+    if (!open && !busy && !dragging && !held && !canCancel) {
       dictationId = null;
       void shell('pill_release', { dismiss: true });
     }
@@ -428,8 +464,21 @@
     void focusLine();
   }
 
-  /** Escape clears the pill and gives the keys back to the app in front. */
+  function cancelPill() {
+    if (dictationId !== null) return dismissDictation(dictationId);
+    close();
+  }
+
+  /** Cancel pending work before clearing the view so late results cannot reopen it. */
   function close() {
+    if (activeAsk && (busy === 'thinking' || busy === 'looking')) {
+      activeAsk.cancel.abort();
+      voiceState(activeAsk.trace, 'pill', 'cancelled');
+      releaseAsk(activeAsk.ticket);
+    }
+    if (picking || dragging) void shell('pill_pick', { draw: false, cancel: true });
+    picking = dragging = false;
+    press = null;
     cancelVoice();
     reset();
     typing = false;
@@ -437,9 +486,14 @@
     setOpen(false);
   }
 
-  async function post<T>(body: Record<string, unknown>, trace?: string): Promise<T | null> {
+  async function post<T>(
+    body: Record<string, unknown>,
+    trace?: string,
+    signal?: AbortSignal
+  ): Promise<T | null> {
     try {
       const r = await fetch('/api/pill', {
+        signal,
         method: 'POST',
         headers: { ...voiceHeaders(trace), 'content-type': 'application/json' },
         body: JSON.stringify(body)
@@ -531,11 +585,36 @@
     }
   }
 
-  /** One ask: note the app, take the window's picture unless regions were marked, then ask. */
+  function releaseAsk(ticket: number) {
+    if (activeAsk?.ticket !== ticket) return;
+    activeAsk = null;
+    voiceAsk = false;
+  }
+
+  /** Leave typing focus in the original app. */
   async function go(m: Mode, decided = false, trace = voiceID()) {
     if (busy || recording || held || asking || onceAnswer || picking) return;
     const instruction = text.trim() || (result && m === mode ? asked : '');
     if (!instruction) return;
+    const ticket = ++nextTicket;
+    const cancel = new AbortController();
+    activeAsk = { ticket, cancel, trace };
+    voiceAsk = voiced;
+    typing = false;
+    handedOff = false;
+    void shell('pill_release');
+    return ask(m, decided, trace, instruction, cancel.signal).finally(() => {
+      releaseAsk(ticket);
+    });
+  }
+
+  async function ask(
+    m: Mode,
+    decided: boolean,
+    trace: string | undefined,
+    instruction: string,
+    signal: AbortSignal
+  ) {
     let title = windowTitle;
     const requestedByVoice = voiced;
     const speak = requestedByVoice && spoken.enabled;
@@ -571,9 +650,6 @@
       if (front?.pid !== noted.pid)
         return fail('The app changed. Ask again in the original window.');
     }
-    // The keys go back to their app: they can keep working while Uuli does.
-    typing = false;
-    void shell('pill_release');
     let looks = regions.map((r) => r.id);
     let saw = regions.length
       ? regions.length === 1
@@ -613,7 +689,8 @@
           instruction,
           looks
         },
-        trace
+        trace,
+        signal
       );
       if (!current()) return void forget(looks);
       if (isDestination(preview?.mode) || preview?.mode === 'compose') {
@@ -641,6 +718,7 @@
     else thread.clear();
     if (m === 'agent' && !chat) {
       const created = await fetch('/api/chats', {
+        signal,
         method: 'POST',
         headers: { ...voiceHeaders(trace), 'content-type': 'application/json' },
         body: '{}'
@@ -676,7 +754,8 @@
         instruction: instruction || undefined,
         looks
       },
-      trace
+      trace,
+      signal
     );
     // Cleared meanwhile: the answer is dropped, never shown and never put anywhere.
     if (!current()) return releaseEditor({ id: answer?.editor });
@@ -780,6 +859,7 @@
   async function marked(region: Region | null) {
     picking = false;
     if (!region?.marks?.length) return focusLine();
+    handedOff = false;
     busy = 'looking';
     pastePermission = null;
     retryLook = null;
@@ -856,12 +936,15 @@
       note = why ?? '';
       return;
     }
+    const current = asks.start();
     busy = 'pasting';
     // The keys go back to the app first, or the paste would land in the pill.
     await shell('pill_release');
     await new Promise((r) => setTimeout(r, 120));
+    if (!current()) return;
     // The core checks the app in front again before it presses a key.
     const answer = await pasteThroughPill({ bundle: seen.bundle, text: result });
+    if (!current()) return;
     busy = null;
     ({ ok: noteGood, note } = putNote(answer, seen.app ?? 'the app', appName));
     if (answer === 'denied') {
@@ -1006,13 +1089,16 @@
     const { id, values } = form;
     const count = values.filter(Boolean).length;
     form = null;
+    const current = asks.start();
     busy = 'pasting';
     await shell('pill_release');
+    if (!current()) return releaseEditor({ id });
     const response = await post<{ filled?: number; error?: string }>({
       action: 'fill',
       editor: id,
       values
     });
+    if (!current()) return;
     busy = null;
     result = '';
     if (response?.filled !== count)
@@ -1029,6 +1115,10 @@
 
   function openChat() {
     if (!chat) return;
+    if (activeAsk) {
+      handedOff = true;
+      releaseAsk(activeAsk.ticket);
+    }
     void shell('pill_chat', { id: chat });
     away();
   }
@@ -1115,8 +1205,7 @@
     voiceState(h.trace, h.kind, 'opening');
     void shell('pill_keys', {
       voice: true,
-      quiet: true,
-      dictation: h.kind === 'dictation' ? h.id : undefined
+      quiet: true
     });
     if (h.kind === 'dictation' && !warpDictation(h))
       h.editor = post<Editor>({ action: 'cursor', context: h.target }, h.trace);
@@ -1317,12 +1406,7 @@
     text = words;
     marks = paths;
     targetPid = h.target?.own ? undefined : h.target?.pid;
-    voiceAsk = true;
-    try {
-      await go('agent', false, h.trace);
-    } finally {
-      voiceAsk = false;
-    }
+    await go('agent', false, h.trace);
   }
 
   async function toggleVoice() {
@@ -1529,7 +1613,12 @@
       },
       region: (r) => void marked(r),
       open: () => void focusLine(),
-      escape: dismissDictation,
+      cancel: (ticket) => {
+        if (ticket === cancelTicket && canCancel) cancelPill();
+      },
+      cancelChanged: (binding) => {
+        cancelKey = binding;
+      },
       voice: shortcut,
       ink: (visible) => (ink = visible),
       drawn: (paths) => {
@@ -1558,8 +1647,10 @@
       front: Front | null;
       displays?: number;
       speakReplies?: boolean;
+      cancel?: string;
     } | null>('pill_ready').then((s) => {
       if (!s) return;
+      cancelKey = s.cancel ?? 'Escape';
       spoken.restore(s.speakReplies === true);
       if (typeof s.displays === 'number')
         voiceState(voiceID(), 'pill', 'display-count', { displays: s.displays });
@@ -1571,10 +1662,9 @@
     if (!inShell()) open = true;
 
     const keys = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (choosingMic) choosingMic = false;
-      else if (dictationId !== null) dismissDictation(dictationId);
-      else close();
+      if (e.repeat || !cancelShortcutMatches(e, cancelKey)) return;
+      e.preventDefault();
+      cancelPill();
     };
     window.addEventListener('keydown', keys);
 

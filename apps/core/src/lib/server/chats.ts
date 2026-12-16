@@ -179,6 +179,7 @@ export interface Said {
  * answered together as the next turn. "Send now" stops the current answer and asks again with all.
  */
 interface Waiting {
+  signal?: AbortSignal;
   diagnosticScope?: ReturnType<typeof scope>;
   screenContext?: string;
   spoken?: boolean;
@@ -254,7 +255,7 @@ const inserts = new Map<string, Promise<void>>();
 export async function say(
   id: string,
   text: string,
-  opts: { now?: boolean; screenContext?: string; spoken?: boolean } = {}
+  opts: { now?: boolean; screenContext?: string; spoken?: boolean; signal?: AbortSignal } = {}
 ): Promise<Said | null> {
   const previous = inserts.get(id);
   const turn = Promise.withResolvers<void>();
@@ -263,7 +264,7 @@ export async function say(
     await previous;
     const db = (await memory()).db;
     const found = await getChat(id);
-    if (!found) return null;
+    if (!found || opts.signal?.aborted) return null;
     const { chat, messages } = found;
     const line = randomUUID();
     await db.query(
@@ -289,6 +290,7 @@ export async function say(
         text,
         done,
         spoken: opts.spoken,
+        signal: opts.signal,
         screenContext: opts.screenContext
       };
       const l = live.get(id);
@@ -517,25 +519,34 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           noted.push(...kept.map((n) => n.text));
         };
         // A note ends by the window its note tool call stored (`holds`), never by reading its words.
+        // A pill can stop only its own turn. Never interrupt a different question,
+        // including one that the user explicitly joined with Send now.
+        const signal = l.asking.length === 1 ? l.asking[0].signal : undefined;
+        const cancel = () => stop.abort(STOP_ANSWER);
+        if (signal?.aborted) cancel();
+        else signal?.addEventListener('abort', cancel, { once: true });
         try {
-          a = await answerQuestion({
-            spoken: l.asking.some((w) => w.spoken),
-            screenContext: l.asking.find((w) => w.screenContext)?.screenContext,
-            question,
-            history,
-            context,
-            signal: stop.signal,
-            progress,
-            refs,
-            keep,
-            chat: id,
-            // A list tool's change shows under the turn's last line, with Undo.
-            line: l.asking[l.asking.length - 1].line
-          });
+          if (!stop.signal.aborted)
+            a = await answerQuestion({
+              spoken: l.asking.some((w) => w.spoken),
+              screenContext: l.asking.find((w) => w.screenContext)?.screenContext,
+              question,
+              history,
+              context,
+              signal: stop.signal,
+              progress,
+              refs,
+              keep,
+              chat: id,
+              // A list tool's change shows under the turn's last line, with Undo.
+              line: l.asking[l.asking.length - 1].line
+            });
         } catch (e) {
           // Kept below as a failed line, unless Send now stopped it.
           if (!stop.signal.aborted)
             failure = record('chat.failed', { reason: 'exception' }, 'error', framesOf(e));
+        } finally {
+          signal?.removeEventListener('abort', cancel);
         }
         // Send now added more: ask again with all of it, keeping nothing.
         const stopped = stop.signal.reason === STOP_ANSWER;

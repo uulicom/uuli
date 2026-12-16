@@ -608,6 +608,14 @@ export const settings = [
   ),
   entry(
     'voice',
+    'cancel-shortcut',
+    'Cancel shortcut',
+    'Stop Ask Uuli or Dictation and dismiss the pill.',
+    'escape esc stop cancel keyboard hotkey',
+    'pill'
+  ),
+  entry(
+    'voice',
     'see-window',
     'Let Uuli see the window when you ask',
     'Share a window with Uuli for a question.',

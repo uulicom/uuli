@@ -114,7 +114,7 @@ export async function POST({ request }) {
   }
   if (body.action === 'presentation') {
     const instruction = typeof body.instruction === 'string' ? body.instruction : '';
-    const choice = await pillPresentation(instruction, looks, true);
+    const choice = await pillPresentation(instruction, looks, true, request.signal);
     const mode = typeof choice === 'string' ? choice : choice.mode;
     report(
       'presentation',
@@ -206,7 +206,8 @@ export async function POST({ request }) {
         instruction,
         looks,
         typeof body.chat === 'string' ? body.chat : undefined,
-        body.spoken === true
+        body.spoken === true,
+        request.signal
       );
       reason =
         'reason' in answer && answer.reason === 'denied'

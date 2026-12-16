@@ -1255,3 +1255,42 @@ test('the local Messages lookup needs only chat membership and excludes archived
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test(
+  'aborting the pill POST stops the active provider during routing or an answer',
+  { timeout: 12000 },
+  async () => {
+    const { POST } = await import('../src/routes/api/pill/+server.ts');
+    for (const action of ['presentation', 'ask']) {
+      await setUp();
+      const cancel = new AbortController();
+      const started = Promise.withResolvers<void>();
+      let stopped = false;
+      const fake = fakeCli((run) => {
+        if (!run.args.includes('-p')) return { stdout: '' };
+        return new Promise((resolve) => {
+          run.signal?.addEventListener(
+            'abort',
+            () => {
+              stopped = true;
+              resolve({ code: 143 });
+            },
+            { once: true }
+          );
+          started.resolve();
+        });
+      });
+      useCliRunner(fake.runner);
+      const request = new Request('http://localhost/api/pill', {
+        method: 'POST',
+        body: JSON.stringify({ action, instruction: 'What is this?', context: { app: 'Notes' } }),
+        signal: cancel.signal
+      });
+      const pending = POST({ request } as Parameters<typeof POST>[0]);
+      await started.promise;
+      cancel.abort();
+      await pending;
+      assert.ok(stopped, action);
+    }
+  }
+);

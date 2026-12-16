@@ -321,8 +321,9 @@
     path = pointer = null;
     undoLast();
   });
+  let escapeCancels = true;
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') return finish(true);
+    if (escapeCancels && e.key === 'Escape') return finish(true);
     if (!document.body.classList.contains('region')) return;
     if (e.key === 'Enter' && !tools.contains(e.target)) finish();
     else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') undoLast();
@@ -352,13 +353,15 @@
     near(index) {
       [...spots.children].forEach((el, i) => el.classList.toggle('near', i === index));
     },
-    draw() {
+    draw(useEscape = true) {
+      escapeCancels = useEscape;
       drawing(false);
     },
     finish() {
       finish();
     },
-    pick() {
+    pick(useEscape = true) {
+      escapeCancels = useEscape;
       drawing(true);
     },
     rest() {

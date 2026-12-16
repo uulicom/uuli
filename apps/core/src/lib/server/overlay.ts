@@ -433,7 +433,8 @@ export async function overlayAsk(
   instruction?: string,
   /** The pill's looks at the screen (`pill.ts`): a draft or an explanation may be of a picture. */
   looks: Look[] = [],
-  labels: string[] = []
+  labels: string[] = [],
+  signal?: AbortSignal
 ): Promise<
   | {
       text: string;
@@ -503,6 +504,7 @@ export async function overlayAsk(
     values?: string[];
   }>({
     ...request,
+    signal,
     ...(pictures.length ? { pictures } : {}),
     agent: choice.agent,
     schema:
@@ -536,6 +538,7 @@ export async function overlayAsk(
     ms: 120_000,
     pieces
   });
+  if (signal?.aborted) return { error: 'Request cancelled.' };
   if (mode === 'form' && r.ok) {
     const values = r.value.values;
     if (!Array.isArray(values) || values.length !== labels.length)
