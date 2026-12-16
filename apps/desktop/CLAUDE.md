@@ -15,6 +15,8 @@ capture (`src/overlay.rs`) are in place.
 
 In the installed app `vault.rs` opens a Keychain-protected APFS image for new profiles. `migration.rs` runs offline only after an existing user schedules it in Settings and enters a backup password twice. Compare the reopened backup and target with the old profile before swapping folders. Abort on mismatches, links, a live database or mount failure. Optional LocalAuthentication asks at launch only. The ignored Rust tests under `vault::` mount disposable images without using the login Keychain.
 
+The pill forwards native memory pressure levels to the core in both builds. See `docs/decisions/2026-12-16_speech-memory.md`.
+
 ## Uuli Dev on a Mac
 
 - Run `npm run dev:install -w @uuli/desktop` from the checkout you want to work in. It builds a debug shell with the identifier `ai.uuli.desktop.dev` and signs it locally. Set `UULI_DEV_SIGNING_IDENTITY` or save the public fingerprint of your Apple Development certificate in `~/.config/uuli/dev-signing-identity` for a consistent signing identity across builds. The environment variable takes precedence. The signed Dev bundle includes the matching screen helper. A missing configured certificate stops the install before replacing the app. Otherwise the installer uses an ad hoc signature and macOS may require a new Accessibility grant after a rebuild. Open **Uuli Dev** in Spotlight or run `npm run dev:open -w @uuli/desktop`. Quit Dev and repeat the install after moving the checkout or changing Rust, the app bundle or Node. Svelte edits reload in place.

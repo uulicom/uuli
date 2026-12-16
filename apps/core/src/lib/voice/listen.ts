@@ -17,7 +17,7 @@ function note(ctx: BaseAudioContext, hz: number, at: number) {
   tone.stop(at + 0.24);
 }
 
-/** Whisper can revise a word as it hears the next one. Only the final pass uses the entire recording. */
+/** The model can revise a word as it hears the next one. Only the final pass uses the entire recording. */
 class Preview {
   private abort = new AbortController();
   private pending = false;
@@ -51,7 +51,7 @@ class Preview {
       const samples = decoded.getChannelData(0).subarray(this.from);
       if (signal.aborted || !hasSpeech(samples, 9)) return;
       const heard = (await transcribe(samples, { signal })).trim();
-      // On a fragment of a syllable Whisper can loop on the same word.
+      // On a fragment of a syllable the model can loop on the same word.
       if (signal.aborted || !heard || heard.length > 48 * Math.max(1, samples.length / 16000))
         return;
       const words = this.prefix + heard;
@@ -69,7 +69,7 @@ class Preview {
 }
 
 // Record from the microphone, then hand the core
-// 16 kHz mono samples for Whisper on this Mac. Nothing is kept.
+// 16 kHz mono samples for transcription on this Mac. Nothing is kept.
 export class Listener {
   private trace?: string;
   private mode: 'chat' | 'pill' = 'chat';
@@ -185,7 +185,7 @@ export class Listener {
     return Math.min(1, Math.sqrt(sum / this.buf.length) * 4);
   }
 
-  /** Stop, and return what Whisper heard. Throws when the core refuses. */
+  /** Stop, and return the final transcript. Throws when the core refuses. */
   async stop(): Promise<string> {
     this.preview?.cancel();
     const rec = this.recorder;
@@ -217,7 +217,13 @@ export class Listener {
   }
 }
 
-/** What Whisper heard in 16 kHz mono samples. Throws when the core refuses, so the page can say so. */
+export class SpeechModelError extends Error {
+  constructor() {
+    super('Check your dictation model in Settings → Voice & desktop.');
+  }
+}
+
+/** Transcribe 16 kHz mono samples. Throws when the core refuses, so the page can say so. */
 export async function transcribe(
   samples: Float32Array,
   {
@@ -226,7 +232,7 @@ export async function transcribe(
     trace
   }: { signal?: AbortSignal; dictation?: boolean; trace?: string } = {}
 ): Promise<string> {
-  // Give Whisper a quiet lead-in when speech is already present at the start.
+  // Give the model a quiet lead-in when speech is already present at the start.
   // This only pads the model input. Recording and the preview never wait for it.
   const lead = samples.subarray(0, 160).some((v) => Math.abs(v) > 0.003) ? 1600 : 0;
   const audio = new Float32Array(lead + samples.length);
@@ -238,6 +244,7 @@ export async function transcribe(
     body: audio.buffer,
     signal
   });
+  if (r.status === 503) throw new SpeechModelError();
   if (!r.ok) throw new Error(`/api/listen: ${r.status}`);
   return ((await r.json()) as { text: string }).text;
 }

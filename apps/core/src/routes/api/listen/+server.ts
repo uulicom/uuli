@@ -1,11 +1,8 @@
 import { record } from '#lib/server/diagnostics.ts';
 import type { Fields } from '#lib/server/diagnostic-events.ts';
 import { json } from '@sveltejs/kit';
-import {
-  dictate,
-  DictationDownloadError,
-  transcribeBase
-} from '#lib/server/ai/dictation-models.ts';
+import { transcribe } from '@uuli/models';
+import { selectedSpeechModel, SpeechModelUnavailable } from '#lib/server/ai/dictation-models.ts';
 import { applyVocabulary, refineUuli, vocabulary } from '#lib/server/vocabulary.ts';
 
 /** Hold to talk: the page posts 16 kHz mono float samples; Uuli hears them on this Mac. */
@@ -21,19 +18,19 @@ export async function POST({ request, url }) {
     }
     const entries = dictation ? await vocabulary() : [];
     const samples = new Float32Array(buf);
-    const first = applyVocabulary(
-      dictation ? await dictate(samples) : await transcribeBase(samples),
-      entries
-    );
-    const text = await refineUuli(first, entries, () => transcribeBase(samples, true));
-    reason = text.trim() ? 'ok' : 'empty';
-    return json({ text });
-  } catch (error) {
-    if (error instanceof DictationDownloadError) {
-      reason = 'model-unavailable';
-      return json({ error: error.message }, { status: 503 });
+    try {
+      const model = await selectedSpeechModel();
+      const first = applyVocabulary(await transcribe(samples, { model }), entries);
+      const text =
+        dictation && model.engine === 'english'
+          ? await refineUuli(first, entries, () => transcribe(samples, { model, hintUuli: true }))
+          : first;
+      reason = text.trim() ? 'ok' : 'empty';
+      return json({ text });
+    } catch (error) {
+      if (error instanceof SpeechModelUnavailable) reason = 'model-unavailable';
+      return json({ error: 'Could not use the selected speech model.' }, { status: 503 });
     }
-    throw error;
   } finally {
     record(
       'voice.transcription',

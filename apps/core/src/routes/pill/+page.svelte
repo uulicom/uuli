@@ -10,7 +10,7 @@
   import { MicrophoneError } from '#lib/voice/inputs.ts';
   import Microphone from '#lib/voice/Microphone.svelte';
   import { hasSpeech } from '#lib/voice/speech.ts';
-  import { Listener, transcribe } from '#lib/voice/listen.ts';
+  import { Listener, SpeechModelError, transcribe } from '#lib/voice/listen.ts';
   import { Asks, pasteThroughPill, putNote, whyNotPut } from './put.ts';
   import {
     idleCentre,
@@ -1112,6 +1112,8 @@
     pastePermission = retryLook = null;
     setOpen(true);
     const start = nativeAudio(h, 'start');
+    // Never wait for speech weights before recording or releasing the shortcut.
+    void post({ action: 'prepare-speech' }, h.trace);
     voiceState(h.trace, h.kind, 'opening');
     void shell('pill_keys', {
       voice: true,
@@ -1195,11 +1197,15 @@
       if (h !== held) return;
       transcribing = false;
       await finishHold(h, words);
-    } catch {
+    } catch (error) {
       if (h !== held) return;
       cancelVoice();
       voiceState(h.trace, h.kind, decoded ? 'transcription-failed' : 'decode-failed');
-      fail('Uuli could not transcribe that recording. Try again.');
+      fail(
+        error instanceof SpeechModelError
+          ? error.message
+          : 'Uuli could not transcribe that recording. Try again.'
+      );
     }
   }
 
@@ -1352,6 +1358,7 @@
           if (input && preview) input.scrollLeft = input.scrollWidth;
         });
       });
+      void post({ action: 'prepare-speech' });
       void shell('pill_keys', { voice: true });
       await capture;
     } catch (error) {
@@ -1423,14 +1430,16 @@
         voiced = true;
         text = [text.trimEnd(), heard.trim()].filter(Boolean).join(' ');
       }
-    } catch {
+    } catch (error) {
       mic.cancel();
       if (listener !== mic) return;
       noteGood = false;
       if (preview) text = line;
       note = preview
         ? 'Uuli kept the live text. Check it before asking.'
-        : 'Uuli could not hear that. Try again.';
+        : error instanceof SpeechModelError
+          ? error.message
+          : 'Uuli could not hear that. Try again.';
     }
     preview = '';
     listener = null;
@@ -1531,6 +1540,10 @@
       open: () => void focusLine(),
       escape: dismissDictation,
       voice: shortcut,
+      pressure: (pressure) => {
+        void post({ action: 'memory-pressure', pressure });
+      },
+
       ink: (visible) => (ink = visible),
       drawn: (paths) => {
         if (!held?.draw) return;

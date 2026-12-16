@@ -61,6 +61,7 @@ export interface PillHooks {
   anchor(edge: Edge, slot: number): void;
   region(region: Region | null): void;
   open(): void;
+  pressure(level: 'normal' | 'warning' | 'critical'): void;
   voice(mode: 'agent' | 'dictation', down: boolean, target: Front | null, id: number): void;
   escape(id: number): void;
   ink(visible: boolean): void;

@@ -2,7 +2,7 @@
 // a run embeds up to `EMBED_PER_RUN`, the watcher's sweep a few hundred more each time, and the
 // words index finds a passage until then.
 import { memory } from '@uuli/memory';
-import { embed } from '@uuli/models';
+import { embed, memoryPressure } from '@uuli/models';
 
 /** The most passages one run embeds. */
 export const EMBED_PER_RUN = 8_000;
@@ -49,7 +49,12 @@ async function embedSome(
   const until = Date.now() + ms;
   let embedded = 0;
   while (embedded < max && Date.now() < until) {
-    const batch = await mem.unembeddedPassages(Math.min(BATCH, max - embedded));
+    // Leave unfinished rows for the next sweep. Never mark a skipped passage as embedded.
+    const pressure = memoryPressure();
+    if (pressure === 'critical') break;
+    const batch = await mem.unembeddedPassages(
+      Math.min(pressure === 'warning' ? 8 : BATCH, max - embedded)
+    );
     if (!batch.length) break;
     const vectors = await embed(batch.map(embedText));
     await mem.setPassageVectors(batch.map((p, i) => ({ id: p.id, embedding: vectors[i] })));

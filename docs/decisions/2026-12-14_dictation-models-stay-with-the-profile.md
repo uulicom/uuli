@@ -1,6 +1,6 @@
 Decision (2026-12-14, owner): Ship a larger local model for Dictation and let people download, choose and remove others in Settings. Keep the downloads and choice with the profile through app updates.
 
-The English default is NVIDIA Parakeet TDT V2. On short synthetic clips it recognized both “Uli” and “Oli”, which the built-in vocabulary corrects, and kept “Who lives in the house next door?” intact. It adds about 661 MB before compression. Whisper Base English remains available for Ask Uuli, vocabulary checks and recovery if transcription fails.
+The English default is NVIDIA Parakeet TDT V2. On short synthetic clips it recognized both “Uli” and “Oli”, which the built-in vocabulary corrects, and kept “Who lives in the house next door?” intact. It adds about 661 MB before compression. Dictation, Ask Uuli and microphone previews share the selected model and language. Switching models releases the previous recognizer before the next one loads. Empty results stay empty. If recognition fails, Uuli points to Settings. Only choosing Whisper Base English enables its extra spelling check, which reuses the same weights.
 
 A Download click permits only requests for the chosen model's pinned files from Hugging Face and its download hosts. Record the request in What left this Mac first. Verify each file's size and SHA-256 before making the whole folder available. Keep optional weights in the profile's `dictation-models` directory. App updates replace the bundled files only. No audio or text goes to the download host.
 

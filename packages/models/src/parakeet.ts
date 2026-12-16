@@ -36,7 +36,11 @@ export async function loadParakeet(dir: string) {
   if (blank < 1) throw new Error('Missing Parakeet blank token.');
   const sessions: InferenceSession[] = [];
   async function load(file: string) {
-    const session = await InferenceSession.create(join(dir, file), { intraOpNumThreads: 4 });
+    // Avoid a second packed copy of the weights for a small cost per utterance.
+    const session = await InferenceSession.create(join(dir, file), {
+      intraOpNumThreads: 4,
+      extra: { session: { disable_prepacking: '1' } }
+    });
     sessions.push(session);
     return session;
   }

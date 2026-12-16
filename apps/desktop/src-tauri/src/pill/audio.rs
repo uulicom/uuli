@@ -72,6 +72,7 @@ pub(super) fn cancel(id: u32) {
 }
 
 extern "C" {
+    fn uuli_watch_pressure(changed: extern "C" fn(u8));
     fn uuli_mic_inputs(out: *mut c_void, copy: extern "C" fn(*mut c_void, *const u8, usize));
     fn uuli_mic_start(id: u32, uid: *const c_char);
     fn uuli_mic_end(id: u32, discard: bool);
@@ -80,6 +81,27 @@ extern "C" {
         out: *mut c_void,
         copy: extern "C" fn(*mut c_void, *const u8, usize),
     ) -> i32;
+}
+
+static PRESSURE_APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+
+pub(super) fn watch_pressure(app: &AppHandle) {
+    extern "C" fn changed(level: u8) {
+        if let Some(app) = PRESSURE_APP.get() {
+            let state = match level {
+                2 => "critical",
+                1 => "warning",
+                _ => "normal",
+            };
+            super::tell(app, super::PILL, &format!("pressure?.('{state}')"));
+        }
+    }
+    if PRESSURE_APP.set(app.clone()).is_ok() {
+        // SAFETY: the callback has static lifetime and receives only a level.
+        unsafe {
+            uuli_watch_pressure(changed);
+        }
+    }
 }
 
 pub(super) fn edge(mode: &'static str, down: bool, front: Option<&Front>) -> Option<u32> {

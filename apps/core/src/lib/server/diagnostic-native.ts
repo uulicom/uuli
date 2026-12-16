@@ -10,6 +10,10 @@ export const nativeEvents = {
     signal: z.enum(signals).optional(),
     displays: z.int().min(0).max(128).optional()
   }),
+  'voice.model': z.strictObject({
+    reason: z.enum(['prepared', 'failed', 'normal', 'warning', 'critical']),
+    ms
+  }),
   'voice.transcription': z.strictObject({
     dictation: z.boolean(),
     ms,

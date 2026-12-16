@@ -17,7 +17,7 @@ export function selectedInput({ inputs, selected }: Inputs) {
 export class MicrophoneError extends Error {}
 
 // WebKit supplies per-origin IDs. Match a unique name from the current Mac list,
-// then ask for that exact WebKit device. Never feed an unmatched stream to Whisper.
+// then ask for that exact WebKit device. Never feed an unmatched stream to the speech model.
 export async function microphoneStream(audio: MediaTrackConstraints, cancelled: () => boolean) {
   const request = voiceInputs();
   const media = navigator.mediaDevices;

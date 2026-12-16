@@ -155,3 +155,35 @@ test('annotation traces keep only the outcome and picture count in storage and e
   assert.match(strFromU8(files['events.jsonl']), /"action":"annotate"/);
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(privateText));
 });
+
+test('pressure reports accept only known levels and export no request content', async () => {
+  const { bundle } = await import('#lib/server/diagnostic-export.ts');
+  const { unzipSync, strFromU8 } = await import('fflate');
+  const dir = join(root, 'pressure');
+  const db = openHistory(dir);
+  function pressure(level: string) {
+    const request = new Request('http://localhost/api/pill', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'memory-pressure', pressure: level, text: privateText })
+    });
+    return pill({ request } as never);
+  }
+  await withHistory(db, async () => {
+    await assert.rejects(pressure(privateText), { status: 400 });
+    try {
+      await pressure('warning');
+      await pressure('critical');
+    } finally {
+      await pressure('normal');
+    }
+  });
+  const rows = db.read(0);
+  const report = await bundle(db, { action: 'export', range: 'day' });
+  db.close();
+  assert.equal(rows.filter((r) => r.event === 'voice.model').length, 3);
+  assert.ok(!readFileSync(join(dir, 'history.sqlite')).includes(privateText));
+  assert.ok(report);
+  const files = unzipSync(report.bytes);
+  assert.match(strFromU8(files['events.jsonl']), /"reason":"critical"/);
+  for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(privateText));
+});
