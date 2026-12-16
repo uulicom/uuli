@@ -31,7 +31,19 @@ test('a request cut off when the server stopped reads as not answered once the s
   const answered = await mem.startEgress(request);
   await mem.finishEgress(answered, { ok: true, tokens: 900, ms: 1500 });
 
-  await import('../src/hooks.server.ts');
+  const { withHistory } = await import('#lib/server/diagnostics.ts');
+  const { openHistory } = await import('#lib/server/diagnostic-store.ts');
+  const history = openHistory(join(process.env.UULI_HOME!, 'start-steps'));
+  await withHistory(history, () => import('../src/hooks.server.ts'));
+  const steps = history
+    .read(0)
+    .filter((row) => row.event === 'startup.step')
+    .map((row) => row.data);
+  history.close();
+  assert.deepEqual(
+    steps,
+    ['signIn', 'memory', 'requests', 'search', 'drafts', 'ready'].map((step) => ({ step }))
+  );
 
   const ok = new Map((await mem.egress({ limit: 10 })).map((r) => [r.id, r.ok]));
   assert.equal(ok.get(cut), false);

@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
 const SERVICE: &str = "ai.uuli.memory";
-const LOCKED: &str = "Uuli could not unlock memory. Unlock your login Keychain and try again. Keep the Uuli folder and its Keychain item together.";
+pub(crate) const LOCKED: &str = "Uuli could not unlock memory. Unlock your login Keychain and try again. Keep the Uuli folder and its Keychain item together.";
 const DISK: &str = "Uuli could not open its encrypted disk. Check free space and restart your Mac. Your memory was not reset.";
 static ACTIVE: Mutex<Option<PathBuf>> = Mutex::new(None);
 

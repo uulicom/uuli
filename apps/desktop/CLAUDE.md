@@ -30,8 +30,8 @@ In the installed app `vault.rs` opens a Keychain-protected APFS image for new pr
    (`tauri-plugin-single-instance`, `src/main.rs`). Only on the default port: a
    shell given another `UULI_PORT` runs beside the first on purpose (`one_instance`
    in `src/env.rs`). macOS keeps one copy of an app opened from the Finder or the
-   Dock itself, so the Mac has no such step. Then the shell checks port 4600 (or `UULI_PORT` from its own environment).
-   If anything answers, it says "Uuli is already running" and quits.
+   Dock itself, so the Mac has no such step. Then the shell shows the loading window and checks port 4600 (or `UULI_PORT` from its own environment).
+   If anything answers, the window explains the conflict and offers a diagnostic export.
 2. Reads the interactive login shell PATH (`$SHELL -l -i -c`, then login only on failure, five seconds per attempt), then
    adds `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `~/.grok/bin` and
    `~/.claude/local` if missing. Discovery and execution use this same PATH. Windows has no login shell: the shell's
@@ -39,18 +39,19 @@ In the installed app `vault.rs` opens a Keychain-protected APFS image for new pr
    `%USERPROFILE%\.claude\local` if missing.
 3. Makes this launch's key (32 bytes from the system's random source, as hex,
    `server::new_key`), starts Node (env in the table below) and writes the key
-   as the first line on Node's stdin. Shows a small dark loading window
-   ("Uuli is waking up"), and asks `GET /api/health` every half second for up
+   as the first line on Node's stdin. Asks `GET /api/health` every half second for up
    to 90 seconds. On a 200 the installed Mac checks for updates on the splash (see Mac updates below).
    When startup continues, the main window opens on the server's
    `/sign-in?key=...&to=/` (`server::sign_in`), which sets the window's cookie
-   and goes on to Home, and the loading window closes. On timeout, a dialog shows the log tail and the app
-   quits.
+   and goes on to Home, and the loading window closes.
+   The loading window shows the current step, elapsed seconds and any startup problem.
+   After ten seconds on a step or on an error, Export diagnostics saves a new local JSON file
+   in a location the user chooses. A terminal failure keeps the window up until the user quits.
 4. Drops Node’s stdout and writes only approved stderr categories to `~/Library/Logs/Uuli/core.log`
    (Windows: `%LOCALAPPDATA%\Uuli\Logs\core.log`), with its own lines
    prefixed `uuli:`. Past 10 MB the log moves to `core.log.1`
    when Node next starts. Restarts Node when it dies: after 1s, 5s, then 30s,
-   at most 5 times in 10 minutes, then the log tail and quit. The window
+   at most 5 times in 10 minutes. Later failures after the window opens keep the error dialog and quit. The window
    reloads after a restart, through the sign-in again, with the same key.
 5. Holds Node's stdin open, so Node exits whenever the shell dies, Force Quit
    included. On quit: SIGTERM to Node, up to 10 seconds, then SIGKILL. A
@@ -200,6 +201,10 @@ window on `http://127.0.0.1:*` (dev on 4600 and the app on its port).
 
 - `src-tauri/src/main.rs`. Windows, the menu bar item and its clicks, links,
   startup.
+- `src-tauri/src/startup.rs`, `loading/index.html` and `loading/launch.js`. The splash reads fixed
+  progress codes from the shell and core. Only this bundled window can invoke `startup_export`.
+  The report uses this launch's in-memory steps, elapsed times, issue categories, exit codes,
+  app and OS versions and architecture. It needs no working core and reads no logs.
 - `src-tauri/src/menu.rs`. The menu bar menu, its brief lines and the login
   item.
 - `src-tauri/src/server.rs`. Starting, watching, restarting, stopping Node,
