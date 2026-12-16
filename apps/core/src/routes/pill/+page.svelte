@@ -51,6 +51,8 @@
     destinations,
     labels,
     isDestination,
+    canPlace,
+    chatApps,
     type MessageThread,
     type Destination
   } from '#lib/screen/destination.ts';
@@ -58,6 +60,7 @@
   let attachment = $state('');
   let conversations = $state.raw<MessageThread[]>([]);
   let recipients: string[] = [];
+  let choosingChat = $state(false);
   type Mode = 'compose' | 'draft' | 'agent' | 'form' | 'annotate';
   let markedAnswer = $state(false);
   let ink = $state(false);
@@ -335,7 +338,8 @@
   }
 
   /** A press somewhere else, or another app came forward: they are back at their work. */
-  function away() {
+  function away(changingApp = false) {
+    if (!changingApp && choosingChat && destination && canPlace(destination, front)) return;
     if (picking || held || recording || busy === 'pasting' || !inShell()) return;
     thread.clear();
     spoken.stop();
@@ -369,6 +373,7 @@
     conversations = [];
     recipients = [];
     destination = null;
+    choosingChat = false;
     markedAnswer = false;
     hideInk();
     shapes = [];
@@ -730,7 +735,7 @@
           if (!current()) return;
           if (now?.trim() !== title || front?.pid !== original || left) return show();
         }
-        return openDraft('messages', conversations[0], true);
+        return openDraft('messages', false, conversations[0], true);
       }
     }
     show();
@@ -875,8 +880,17 @@
     });
   }
 
-  async function openDraft(target: Destination, conversation?: MessageThread, fresh = false) {
+  async function openDraft(
+    target: Destination,
+    place = false,
+    conversation?: MessageThread,
+    fresh = false
+  ) {
     if (busy || held || recording || (!result.trim() && !attachment)) return;
+    if (attachment && chatApps[target]) return;
+    const pid = place ? front?.pid : undefined;
+    if (place && (!pid || !choosingChat || target !== destination || !canPlace(target, front)))
+      return;
     const draft = result.trim() ? result : '';
     const picture = attachment;
     const original = front?.pid;
@@ -922,6 +936,7 @@
     >('pill_compose', {
       destination: target,
       text: draft,
+      pid,
       attachment: picture || undefined,
       conversation: conversation
         ? {
@@ -959,13 +974,25 @@
         return fail(
           'I couldn’t confirm the draft in Messages. Check the conversation before trying again.'
         );
-      return fail('Couldn’t open Messages. Your draft is still here.');
+      return fail(
+        place
+          ? 'Check the message box. If it’s empty, use Copy and paste the draft yourself.'
+          : `Couldn’t open ${labels[target]}. Your draft is still here.`
+      );
     }
     if (conversation) {
       note = '';
       return done('Review in Messages. You press Send.');
     }
-    done('Review and send in Messages');
+    destination = target;
+    choosingChat = !!chatApps[target] && !place;
+    if (choosingChat) {
+      note = '';
+      settled = false;
+      setOpen(true);
+    } else {
+      done(place ? 'Draft placed. You send it.' : 'Review and send in the composer');
+    }
   }
 
   async function fill() {
@@ -1010,7 +1037,7 @@
       noteGood = true;
       note = 'Picture copied. Paste it in the conversation you choose.';
     } catch {
-      fail('Couldn’t copy the picture. Try opening it in Messages.');
+      fail('Couldn’t copy the picture. Try opening it in Messages or Email.');
     }
   }
 
@@ -1026,6 +1053,7 @@
       return fail('Could not copy. Select the words to copy them.');
     }
     if (!current()) return;
+    choosingChat = false;
     noteGood = true;
     note = 'Copied.';
     void shell('pill_release');
@@ -1463,9 +1491,13 @@
             !held.released
           )
             cancelVoice();
-          away();
+          if (!(choosingChat && destination && canPlace(destination, f))) away(true);
         }
         front = f;
+        if (choosingChat && destination && canPlace(destination, f)) {
+          settled = false;
+          setOpen(true);
+        }
       },
       hover,
       anchor: (e, position) => {
@@ -1899,7 +1931,7 @@
                       size="sm"
                       variant="primary"
                       disabled={!result.trim() && !attachment}
-                      onclick={() => void openDraft('messages', conversation)}
+                      onclick={() => void openDraft('messages', false, conversation)}
                     >
                       {conversation.label}
                     </Button>
@@ -1915,14 +1947,33 @@
                       recipients = [];
                     }}
                   >
-                    New Messages draft
+                    Choose another destination
                   </Button>
+                {:else if choosingChat && destination}
+                  <p class="text-small text-content-secondary">
+                    Choose the {destination === 'slack' ? 'channel or DM' : 'group or chat'} in {labels[
+                      destination
+                    ]} and click the empty message box. You press Send.
+                  </p>
+                  <div class="flex gap-1.5">
+                    <Button
+                      size="sm"
+                      disabled={!result.trim() || !canPlace(destination, front)}
+                      onclick={() => destination && void openDraft(destination, true)}
+                    >
+                      Place draft
+                    </Button>
+                    <Button size="sm" variant="secondary" onclick={() => (choosingChat = false)}>
+                      Change app
+                    </Button>
+                    <Button size="sm" variant="quiet" onclick={copy}>Copy</Button>
+                  </div>
                 {:else}
                   <p class="text-small text-content-secondary">
                     Open a draft. Choose who gets it and press Send there.
                   </p>
                   <div class="flex flex-wrap gap-1.5">
-                    {#each destinations as target}
+                    {#each destinations.filter((target) => !attachment || !chatApps[target]) as target}
                       <Button
                         size="sm"
                         variant={target === destination ? 'primary' : 'secondary'}
@@ -1962,7 +2013,7 @@
                     <Icon name="copy" size={14} /> Copy
                   </Button>
                   <Button size="sm" variant="quiet" onclick={() => (mode = 'compose')}>
-                    Open in Messages…
+                    Open in…
                   </Button>
                 </div>
               {/if}
@@ -1982,7 +2033,7 @@
                     mode = 'compose';
                   }}
                 >
-                  Open in Messages…
+                  Open in…
                 </Button>
                 {#if shapes.length}
                   <Button size="sm" onclick={() => (ink ? hideInk() : void showInk())}>
