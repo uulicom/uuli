@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { FULL_DISK_RETURN } from './setup-script.ts';
-  import { openFullDisk } from '#lib/keepers/full-disk.svelte.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
   import { readsAsked } from './read-my-mac.ts';
@@ -13,9 +12,11 @@
    */
   let {
     onanswer,
+    onsettings,
     detail = $bindable()
   }: {
     onanswer: (yes: boolean) => void;
+    onsettings: () => void;
     detail: 'disk' | 'skip' | null;
   } = $props();
 
@@ -24,6 +25,7 @@
   const confirmingSkip = $derived(detail === 'skip');
   const needsDisk = $derived(detail === 'disk');
   let checking = $state(false);
+  let active = true;
 
   async function granted(): Promise<boolean> {
     if (!platform.can('full-disk-access')) return true;
@@ -39,25 +41,28 @@
     checking = true;
     const ok = await granted();
     checking = false;
+    if (!active) return;
     if (ok) onanswer(true);
     else detail = 'disk';
   }
 
   async function lookAgain() {
-    if (!needsDisk) return;
+    if (!needsDisk || checking) return;
     checking = true;
     const ok = await granted();
     checking = false;
-    if (!ok) return;
+    if (!active || !ok || !needsDisk) return;
     onanswer(true);
   }
 
   onMount(() => {
-    // Coming back from System Settings: look again, and go on once it is on.
+    // A relaunch can already have focus before this component mounts.
+    void lookAgain();
     const again = () => document.visibilityState === 'visible' && void lookAgain();
     document.addEventListener('visibilitychange', again);
     window.addEventListener('focus', again);
     return () => {
+      active = false;
       document.removeEventListener('visibilitychange', again);
       window.removeEventListener('focus', again);
     };
@@ -108,7 +113,7 @@
       {FULL_DISK_RETURN}
     </p>
     <div class="flex flex-wrap justify-center gap-3 pt-1">
-      <Button size="lg" onclick={openFullDisk}>
+      <Button size="lg" onclick={onsettings}>
         Open {w.settingsApp}
       </Button>
       <Button size="lg" variant="secondary" busy={checking} onclick={lookAgain}>

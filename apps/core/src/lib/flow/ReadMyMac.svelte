@@ -5,7 +5,7 @@
   import { onMount } from 'svelte';
   import { api, type SourcesAnswer } from '#lib/api.ts';
   import { platform } from '#lib/platform.svelte.ts';
-  import { FullDisk, openFullDisk } from '#lib/keepers/full-disk.svelte.ts';
+  import { FullDisk } from '#lib/keepers/full-disk.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
   import SetupInfo from './SetupInfo.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
@@ -21,8 +21,9 @@
 
   let {
     firstRun = false,
+    onsettings,
     noteDay = $bindable(false),
-    resume,
+    resume = $bindable(),
     answer,
     mode,
     agentKey,
@@ -30,6 +31,7 @@
     onchoose
   }: {
     firstRun?: boolean;
+    onsettings: () => void;
     noteDay?: boolean;
     resume: AccessChoice | null;
     /** The answer about messages and the calendar; null on a run again, which keeps what was saved. */
@@ -54,10 +56,8 @@
     }
   });
 
-  let edited = $state.raw<AccessChoice | null>(null);
   const choice = $derived(
-    edited ??
-      resume ??
+    resume ??
       (data
         ? quickChoice({
             data,
@@ -115,7 +115,7 @@
           <Toggle
             label="Include document text, browser history and searches, and first AI prompts"
             checked={!!current.deep?.documents}
-            onchange={(on) => (edited = withContent(current, on))}
+            onchange={(on) => (resume = withContent(current, on))}
           />
         </label>
       {/if}
@@ -125,14 +125,14 @@
           <Toggle
             label="Include Apple Mail messages"
             checked={!!current.deep?.mail}
-            onchange={(on) => (edited = withRead(current, 'mail', on))}
+            onchange={(on) => (resume = withRead(current, 'mail', on))}
           />
         </label>
       {/if}
       {#if options.all.deep?.mail && disk.granted === false}
         <div class="flex items-center justify-between gap-2">
           <span>Apple Mail needs Full Disk Access.</span>
-          <Button size="sm" variant="secondary" onclick={openFullDisk}>Open Settings</Button>
+          <Button size="sm" variant="secondary" onclick={onsettings}>Open Settings</Button>
         </div>
       {/if}
     </div>
