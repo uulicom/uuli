@@ -184,11 +184,19 @@ export class KeychainRefused extends Error {
   name = 'KeychainRefused';
 }
 
+export type RevealPosition = { run: string; beat: string };
+
 export const api = {
   detectedAgents: () => get<WelcomeAgent[]>('/api/sources?agents'),
   sources: () => get<SourcesAnswer>('/api/sources'),
   /** `rebuilt` is set only with no reveal, on a Mac whose memory the core swap cleared. */
-  latestReveal: () => get<{ reveal: Reveal | null; rebuilt: string | null }>('/api/reveal'),
+  latestReveal: () =>
+    get<{
+      reveal: Reveal | null;
+      rebuilt: string | null;
+      resume?: RevealPosition;
+      running?: string;
+    }>('/api/reveal'),
   readSources: () =>
     get<{ sources: ReadSource[]; running: boolean; mail: MailState }>('/api/forget'),
   /** A page of the ledger, newest first; `before` is the last shown row's id. */

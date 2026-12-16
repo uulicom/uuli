@@ -76,6 +76,9 @@ create table if not exists reveals (
   payload jsonb not null
 );
 
+-- Null for old or completed reveals, empty at the first play screen, then the current beat id.
+alter table reveals add column if not exists onboarding_beat text;
+
 -- The day, as it happened on the Mac: every message, alert, app in front,
 -- page, file and calendar event the watcher saw, while it was on. Local only; the user can
 -- discard any of it. detail holds message text and never leaves the Mac except, with

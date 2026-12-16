@@ -1101,19 +1101,34 @@ export class Memory {
     );
   }
 
-  async saveReveal(id: string, runId: string, reveal: Reveal): Promise<void> {
-    await this.db.query(`insert into reveals (id, run_id, payload) values ($1,$2,$3::jsonb)`, [
-      id,
-      runId,
-      JSON.stringify(reveal)
-    ]);
+  // The final script replaces the early one without undoing playback progress or a skip.
+  async saveReveal(id: string, runId: string, reveal: Reveal, onboarding = false): Promise<void> {
+    await this.db.query(
+      `insert into reveals (id, run_id, payload, onboarding_beat) values ($1,$2,$3::jsonb,$4)
+       on conflict (id) do update set payload = excluded.payload`,
+      [id, runId, JSON.stringify(reveal), onboarding ? '' : null]
+    );
+  }
+
+  async latestRevealRow() {
+    const r = await this.db.query<{
+      payload: Reveal;
+      run_id: string | null;
+      onboarding_beat: string | null;
+    }>(`select payload, run_id, onboarding_beat from reveals order by created_at desc limit 1`);
+    return r.rows[0] ?? null;
   }
 
   async latestReveal(): Promise<Reveal | null> {
-    const r = await this.db.query<{ payload: Reveal }>(
-      `select payload from reveals order by created_at desc limit 1`
+    return (await this.latestRevealRow())?.payload ?? null;
+  }
+
+  // A delayed write can neither reopen a completed reveal nor move a different run.
+  async setRevealBeat(run: string, beat: string | null): Promise<void> {
+    await this.db.query(
+      `update reveals set onboarding_beat = $2 where run_id = $1 and onboarding_beat is not null`,
+      [run, beat]
     );
-    return r.rows[0]?.payload ?? null;
   }
 
   async getSetting<T>(key: string): Promise<T | null> {

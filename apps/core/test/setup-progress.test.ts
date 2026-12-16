@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Reveal } from '@uuli/contract';
 import { useThrowawayHome } from './home.ts';
-import { setupProgress } from '#lib/flow/setup-progress.ts';
+import { revealProgress, setupProgress } from '#lib/flow/setup-progress.ts';
 import type { SetupDraft } from '#lib/flow/setup-draft.ts';
 
 useThrowawayHome('setup-progress', { closeMemory: true });
@@ -140,4 +140,70 @@ test('a refused save can be retried', async () => {
   progress.reset();
   assert.equal(await progress.save(disk), true);
   assert.equal(tries, 3);
+});
+
+test('an interrupted scan keeps the reviewed settings without granting access', async () => {
+  const mem = await memory();
+  await mem.resetGathered();
+  const before = await mem.getSetting('access');
+  assert.equal((await put({ ...sharing, scanning: true })).status, 200);
+  const saved = await read();
+  assert.equal(saved.scanning, true);
+  assert.deepEqual(saved.picks, sharing.picks);
+  assert.equal(saved.pending.deep.fullDisk, false);
+  assert.equal((await put({ ...sharing, scanning: true, picks: undefined })).status, 400);
+  assert.equal((await put({ ...disk, scanning: true })).status, 400);
+  assert.deepEqual(await mem.getSetting('access'), before);
+});
+
+test('a ready reveal resumes until finish, including when the final script arrives late', async () => {
+  const mem = await memory();
+  await mem.resetGathered();
+  const { FIXTURE_REVEAL: reveal } = await import('#lib/reveal/fixture.ts');
+  const route = await import('../src/routes/api/reveal/+server.ts');
+  const resume = async () => (await (await route.GET()).json()).resume;
+  const move = (run: string, beat: string | null) =>
+    route.PUT({
+      request: new Request('http://localhost/api/reveal', {
+        method: 'PUT',
+        body: JSON.stringify({ run, beat })
+      })
+    });
+  await put(disk);
+  await mem.saveReveal('first', 'run1', reveal, true);
+  assert.equal(await read(), null);
+  assert.deepEqual(await resume(), { run: 'run1', beat: '' });
+  const beat = reveal.script[2].id;
+  assert.equal((await move('run1', 'unknown')).status, 400);
+  assert.equal((await move('run1', beat)).status, 200);
+  await mem.saveReveal('first', 'run1', { ...reveal, headline: 'Ready.' }, true);
+  await move('different', null);
+  assert.equal((await mem.latestReveal())?.headline, 'Ready.');
+  assert.deepEqual(await resume(), { run: 'run1', beat });
+  await move('run1', null);
+  await move('run1', beat);
+  await mem.saveReveal('first', 'run1', reveal, true);
+  assert.equal(await resume(), undefined);
+  await mem.saveReveal('second', 'run2', reveal);
+  assert.equal(await resume(), undefined);
+  await mem.resetGathered();
+  assert.equal(await resume(), undefined);
+  assert.equal(await mem.latestReveal(), null);
+});
+
+test('a fast skip waits for a pending beat and persists completion last', async () => {
+  const sent: unknown[] = [];
+  const first = Promise.withResolvers<Response>();
+  const progress = revealProgress(async (path, init) => {
+    assert.equal(path, '/api/reveal');
+    sent.push(JSON.parse(String(init?.body)).beat);
+    return sent.length === 1 ? first.promise : new Response();
+  });
+  void progress.save({ run: 'one', beat: 'intro' });
+  const finished = progress.save({ run: 'one', beat: null });
+  await Promise.resolve();
+  assert.deepEqual(sent, ['intro']);
+  first.resolve(new Response());
+  assert.equal(await finished, true);
+  assert.deepEqual(sent, ['intro', null]);
 });

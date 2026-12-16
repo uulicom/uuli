@@ -8,7 +8,6 @@
     experienceLeft,
     NONE_CONNECTED,
     vendorOf,
-    withConnected,
     type ConnectedPicks
   } from './read-my-mac.ts';
 
@@ -32,8 +31,7 @@
     shareNames: boolean;
     saved?: ConnectedPicks;
     onchange: (picks: ConnectedPicks) => void;
-    /** `sort` is null when the step did not show it: no messages or mail are read. */
-    ondone: (choice: AccessChoice, sort: boolean | null, names: boolean) => void;
+    ondone: (choice: AccessChoice, picks: ConnectedPicks) => void;
   } = $props();
 
   interface Row {
@@ -98,10 +96,6 @@
       rows.map((r) => r.key)
     )
   );
-
-  function done(p: ConnectedPicks) {
-    ondone(withConnected(choice, p, new Date()), sorts && p.text && p.sort, p.text && p.names);
-  }
 </script>
 
 <div class="mx-auto flex w-full max-w-[36rem] flex-col items-center gap-5 text-center">
@@ -142,7 +136,9 @@
     What left this Mac, lists every time something leaves.
   </p>
   <div class="flex flex-col items-center gap-2 pt-1">
-    <Button size="lg" onclick={() => done(picks)}>Continue</Button>
-    <Button variant="quiet" onclick={() => done(NONE_CONNECTED)}>Turn them all off</Button>
+    <Button size="lg" onclick={() => ondone(choice, picks)}>Continue</Button>
+    <Button variant="quiet" onclick={() => ondone(choice, NONE_CONNECTED)}>
+      Turn them all off
+    </Button>
   </div>
 </div>

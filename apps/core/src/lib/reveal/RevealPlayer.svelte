@@ -42,6 +42,8 @@
     onhelp = undefined,
     people = undefined,
     onplayed = undefined,
+    resumeBeat = '',
+    onbeat,
     start = undefined
   }: {
     reveal: Reveal;
@@ -55,6 +57,8 @@
     people?: RevealPeople;
     /** Once, when the reveal stops playing: it finished or the stage closed. */
     onplayed?: () => void;
+    resumeBeat?: string;
+    onbeat?: (id: string) => void;
     /**
      * Development: skip the gate and begin, silently, at this beat (0-based),
      * or inside a chapter (both 0-based).
@@ -301,6 +305,7 @@
     speechDone = false;
     restartOnResume = false;
     const b = script[i];
+    onbeat?.(b.id);
     speechAt = mirror && card ? 2100 : 550;
     starts = wordStarts(splitWords(b.text));
     audioStatus = sound ? 'preparing' : null;
@@ -362,11 +367,15 @@
     startBeat(0);
   }
 
+  // Match by id because the people scene and the lines allowed by current rules can change.
+  const savedIndex = $derived(script.findIndex((b) => b.id === resumeBeat));
+
   function choose(withSound: boolean) {
+    if (!script.length) return finish();
     sound = withSound;
     if (sound) voice?.activate?.();
     phase = 'playing';
-    startBeat(0);
+    startBeat(Math.max(0, savedIndex));
   }
 
   function retrySound() {
@@ -569,6 +578,7 @@
         fellBack={reveal.fellBack}
         claudeFailure={reveal.claudeFailure}
         {about}
+        continuing={savedIndex >= 0}
         hasVoice={!!voice}
         onchoose={choose}
         onshort={finish}

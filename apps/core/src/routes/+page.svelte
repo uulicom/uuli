@@ -7,7 +7,7 @@
   import { openFullDisk } from '#lib/keepers/full-disk.svelte.ts';
   import type { SetupDraft } from '#lib/flow/setup-draft.ts';
   import { setupProgress } from '#lib/flow/setup-progress.ts';
-  import { api, get, followRun, saveSwitches } from '#lib/api.ts';
+  import { api, get, followRun, saveSwitches, type RevealPosition } from '#lib/api.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { narrate } from '#lib/flow/setup-voice.ts';
   import type { SetupStep } from '#lib/flow/setup-script.ts';
@@ -22,7 +22,13 @@
   import Connected from '#lib/flow/Connected.svelte';
   import { AI_NAME } from '#lib/settings/words.ts';
   import ReadMyMac from '#lib/flow/ReadMyMac.svelte';
-  import { PRIVACY_MODES, type PrivacyMode, type ReadsAnswer } from '#lib/flow/read-my-mac.ts';
+  import {
+    PRIVACY_MODES,
+    withConnected,
+    type ConnectedPicks,
+    type PrivacyMode,
+    type ReadsAnswer
+  } from '#lib/flow/read-my-mac.ts';
   import RevealScreen from '#lib/flow/RevealScreen.svelte';
   import RunScreen from '#lib/flow/RunScreen.svelte';
   import UuliDraw from '#lib/brand/UuliDraw.svelte';
@@ -51,11 +57,15 @@
   let onboarding = $state<HTMLElement>();
   /** Whether a reveal exists is not known yet: nothing shows, so a returning user sees no flash. */
   let checked = $state(false);
+  let loadFailed = $state(false);
   let events = $state<RunEvent[]>([]);
   /** The latest heartbeat: what is happening now and for how long. */
   let activity = $state<Extract<RunEvent, { type: 'activity' }> | null>(null);
   let reveal = $state<Reveal | null>(null);
-  /** The reveal on screen came from a run just now, so it hands over to What matters. */
+  let position = $state<RevealPosition | null>(null);
+  let interrupted = $state(false);
+  let stopFollowing: (() => void) | undefined;
+  onMount(() => () => stopFollowing?.());
   let fresh = $state(false);
   /** A getting-to-know-you question is on the run screen. */
   let asking = $state(false);
@@ -85,7 +95,14 @@
 
   // Save the last review step during a run. Reopening must never start a scan or replay a prompt.
   $effect(() => {
-    if (!checked || !canResume || resetting || hasReveal || screen === 'run' || screen === 'reveal')
+    if (
+      !checked ||
+      !canResume ||
+      resetting ||
+      hasReveal ||
+      screen === 'reveal' ||
+      (screen === 'run' && !firstRun)
+    )
       return;
     if (screen === 'landing' && !mode && !preview && !muted) {
       void progress.save(null);
@@ -93,7 +110,8 @@
     }
     void progress.save({
       version: 1,
-      screen,
+      screen: screen === 'run' ? (pending?.agent ? 'connect' : pickedOn) : screen,
+      scanning: screen === 'run',
       mode,
       preview,
       agentKey,
@@ -150,7 +168,8 @@
     pickedOn = draft.pickedOn;
     picks = draft.picks;
     if (draft.screen === 'connect') nameChoice = api.shareNames();
-    screen = draft.screen;
+    interrupted = !!draft.scanning;
+    screen = interrupted ? 'run' : draft.screen;
   }
 
   const askReads = $derived(platform.can('messages') || platform.can('calendar'));
@@ -190,7 +209,7 @@
   });
 
   const narration = $derived.by((): SetupStep | null => {
-    if (!checked || screen === 'reveal') return null;
+    if (!checked || screen === 'reveal' || interrupted) return null;
     if (comparing) return 'compare';
     if (choosingAI) return 'profiles';
     if (screen === 'landing') return null;
@@ -270,25 +289,27 @@
   onMount(() => settle(300));
 
   onMount(async () => {
-    // A returning user opens on Home. `/?reveal` shows what Uuli knows, `/?again` runs again and
-    // `/?landing` keeps the old start screen. In development the start screen always shows, so its
-    // reset stays one click away.
+    // An unfinished first reveal takes precedence over Home, but never an explicit destination.
     const asked = new URL(location.href).searchParams;
     try {
       const latest = await api.latestReveal();
       hasReveal = !!latest.reveal;
       rebuilt = latest.rebuilt;
       if (!latest.reveal && !asked.has('landing')) {
-        try {
-          await resumeSetup();
-        } catch {
-          toast('Uuli couldn’t load your setup. You can choose your settings again.');
-          canResume = true;
+        await resumeSetup();
+        if (latest.running) {
+          interrupted = false;
+          screen = 'run';
+          watchRun(latest.running);
         }
       } else if (!latest.reveal) canResume = true;
-      else if (asked.has('reveal')) {
+      else if (
+        asked.has('reveal') ||
+        (latest.resume && !asked.has('landing') && !asked.has('again'))
+      ) {
         reveal = latest.reveal;
-        fresh = false;
+        position = latest.resume ?? null;
+        fresh = !!position;
         screen = 'reveal';
       } else if (latest.reveal && asked.has('again')) runAgain();
       else if (latest.reveal && !asked.has('landing') && !import.meta.env.DEV) {
@@ -296,7 +317,9 @@
         return;
       }
     } catch {
-      hasReveal = false;
+      // A failed read must never replace a saved setup with a fresh one.
+      loadFailed = true;
+      return;
     }
     checked = true;
   });
@@ -324,14 +347,34 @@
     else void start(choice);
   }
 
+  function startConnected(choice: AccessChoice, selected: ConnectedPicks) {
+    picks = selected;
+    const sorts = !!(choice.sources.messages || choice.sources.mail);
+    void start(
+      withConnected(choice, selected, new Date()),
+      sorts && selected.text && selected.sort,
+      selected.text && selected.names
+    );
+  }
+
+  function restartScan(choice: AccessChoice) {
+    if (choice.agent && picks) startConnected(choice, picks);
+    else chooseAccess(choice, pickedOn);
+  }
+
   async function start(choice: AccessChoice, sort: boolean | null = null, names?: boolean) {
     pending = choice;
     error = '';
     events = [];
     held = false;
+    interrupted = false;
     screen = 'run';
     let id: string;
     try {
+      if (firstRun && canResume) {
+        await tick();
+        if (!(await progress.flush())) toast('Uuli couldn’t save your place in setup.');
+      }
       if (!import.meta.env.DEV && !(await fetch('/api/models', { method: 'POST' })).ok)
         throw Error('Local search needs a download. Check your connection and try again.');
       // Backing out of the access picker or resuming a later step keeps only the switch values.
@@ -347,8 +390,13 @@
       screen = pickedOn;
       return;
     }
+    watchRun(id);
+  }
+
+  function watchRun(id: string) {
     activity = null;
-    followRun(id, (e) => {
+    stopFollowing?.();
+    stopFollowing = followRun(id, (e) => {
       if (e.type === 'activity') {
         activity = e;
         return;
@@ -357,6 +405,7 @@
       if (e.type === 'reveal') {
         if (canResume) void progress.save(null);
         canResume = false;
+        position = hasReveal ? null : { run: id, beat: '' };
         reveal = e.reveal;
         fresh = true;
         if (asking) held = true;
@@ -410,6 +459,8 @@
     hasReveal = false;
     // The reset forgets the core swap's mark too, so the next start is a first run's.
     rebuilt = null;
+    position = null;
+    interrupted = false;
     reveal = null;
     agentKey = undefined;
     events = [];
@@ -418,14 +469,21 @@
   }
 
   async function showLast() {
-    reveal = (await api.latestReveal()).reveal;
-    fresh = false;
+    const latest = await api.latestReveal();
+    reveal = latest.reveal;
+    position = latest.resume ?? null;
+    fresh = !!position;
     if (reveal) screen = 'reveal';
   }
 </script>
 
-{#if screen === 'reveal' && reveal}
-  <RevealScreen {reveal} first={fresh} />
+{#if loadFailed}
+  <main class="flex h-full flex-col items-center justify-center gap-4">
+    <p role="alert">Uuli couldn’t load your saved progress.</p>
+    <Button onclick={() => location.reload()}>Try again</Button>
+  </main>
+{:else if screen === 'reveal' && reveal}
+  <RevealScreen {reveal} {position} first={fresh} />
 {:else if checked}
   <SetupSky />
   <main
@@ -614,7 +672,7 @@
               {shareNames}
               choice={{ ...pending, agent: pending.agent }}
               ai={AI_NAME[pending.agent.cli]}
-              ondone={start}
+              ondone={startConnected}
             />
           {:catch}
             <p role="alert">Uuli couldn’t read your sharing preferences.</p>
@@ -622,6 +680,24 @@
               Try again
             </button>
           {/await}
+        </div>
+      {:else if screen === 'run' && interrupted && pending}
+        {@const choice = pending}
+        <div class="mx-auto flex max-w-[32rem] flex-col items-center gap-4 text-center">
+          <h1 class="text-level-2 font-bold">Your scan was interrupted</h1>
+          <p class="text-body text-content-secondary">
+            Uuli saved your choices. Restart the scan to finish your reveal.
+          </p>
+          <Button size="lg" onclick={() => restartScan(choice)}>Restart scan</Button>
+          <Button
+            variant="quiet"
+            onclick={() => {
+              interrupted = false;
+              screen = choice.agent ? 'connect' : pickedOn;
+            }}
+          >
+            Review choices
+          </Button>
         </div>
       {:else if screen === 'run'}
         <div class="flex w-full justify-center pt-[min(2rem,3vh)]" in:fly={arrive}>

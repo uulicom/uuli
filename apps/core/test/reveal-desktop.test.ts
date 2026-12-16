@@ -80,9 +80,11 @@ test('the packaged app investigates the scan and saves the broader script', asyn
       },
       { now, holdAfterRun: true }
     );
+    let atFirstFrame: ReturnType<typeof mem.latestRevealRow> | undefined;
     await new Promise<void>((resolve) => {
       if (run.done) return resolve();
       run.listeners.add((e) => {
+        if (e.type === 'reveal') atFirstFrame = mem.latestRevealRow();
         if ((e.type === 'stage' && e.stage === 'done') || e.type === 'error') resolve();
       });
     });
@@ -95,6 +97,11 @@ test('the packaged app investigates the scan and saves the broader script', asyn
     assert.doesNotMatch(prompt, /130 to 190/);
     const shown = run.events.find((e) => e.type === 'reveal');
     assert.ok(shown?.type === 'reveal');
+    const saved = await atFirstFrame;
+    assert.equal(saved?.run_id, run.id);
+    assert.equal(saved?.onboarding_beat, '');
+    assert.deepEqual(saved?.payload.script, JSON.parse(JSON.stringify(shown.reveal.script)));
+    assert.equal((await mem.db.query('select id from reveals')).rows.length, 1);
     assert.equal(
       shown.reveal.observations[0]?.claim,
       'Your notes trace one experiment across several weeks.'
