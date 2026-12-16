@@ -153,6 +153,9 @@
   let query = $state('');
   let search: HTMLInputElement;
   let panel: HTMLElement;
+  let content: HTMLElement;
+  let tail: HTMLElement;
+  let jump = $state(0);
   const destination = $derived(page.url.hash.slice(1));
   const topic = $derived(sectionFor(destination));
   const section = $derived(topic[0]);
@@ -170,22 +173,49 @@
   });
   $effect(() => {
     const id = destination;
-
-    let current = true;
+    // Selecting the same result a second time doesn't change the hash.
+    void jump;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let observer: ResizeObserver | undefined;
     void tick().then(() => {
-      if (!current) return;
-      panel.scrollTop = 0;
+      if (signal.aborted) return;
+      tail.style.blockSize = '0px';
       const el = document.getElementById(id);
-      if (!el || !panel.contains(el)) return;
+      if (!el || !panel.contains(el)) {
+        panel.scrollTop = 0;
+        return;
+      }
       const fold = el.querySelector('details');
       if (fold && id === 'choices') fold.open = true;
-      el.scrollIntoView({ block: 'start' });
+      // Models and voices above the result load asynchronously. Keep the
+      // heading aligned until the user takes over, even near the end.
+      const align = () => {
+        if (!panel.clientHeight || signal.aborted) return;
+        const top = el.getBoundingClientRect().top - content.getBoundingClientRect().top - 24;
+        tail.style.blockSize =
+          Math.max(0, Math.ceil(top + panel.clientHeight - content.offsetHeight)) + 'px';
+        panel.scrollTop = top;
+      };
+      align();
       el.focus({ preventScroll: true });
+      observer = new ResizeObserver(align);
+      observer.observe(content);
+      observer.observe(panel);
+      for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+        panel.addEventListener(event, () => observer?.disconnect(), { signal, passive: true });
+      }
     });
     return () => {
-      current = false;
+      controller.abort();
+      observer?.disconnect();
     };
   });
+  function selectResult(id: string) {
+    query = '';
+    if (destination === id) jump++;
+    else void goto('/settings#' + id, { reset: false });
+  }
   function key(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       query = '';
@@ -194,8 +224,7 @@
     if (!query.trim() || !results.length) return;
     if (e.key === 'Enter') {
       e.preventDefault();
-      void goto('/settings#' + results[selected].id);
-      query = '';
+      selectResult(results[selected].id);
       return;
     }
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
@@ -408,7 +437,11 @@
               id="result-{i}"
               role="option"
               aria-selected={selected === i}
-              onclick={() => (query = '')}
+              onclick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                e.preventDefault();
+                selectResult(r.id);
+              }}
               class="hover:bg-surface-card-hover flex items-center gap-4 px-4 py-3 {i === selected
                 ? 'bg-surface-inset'
                 : ''}"
@@ -432,7 +465,10 @@
     </div>
   {/if}
   <main bind:this={panel} hidden={!!query.trim()} class="min-h-0 flex-1 overflow-y-auto">
-    <div class="mx-auto flex w-full max-w-[60rem] flex-col gap-7 px-6 pt-8 pb-14 md:px-9">
+    <div
+      bind:this={content}
+      class="mx-auto flex w-full max-w-[60rem] flex-col gap-7 px-6 pt-8 pb-14 md:px-9"
+    >
       <div>
         <h1 class="text-title font-bold">{section === 'overview' ? 'Your settings' : topic[1]}</h1>
         <p class="text-content-secondary text-body mt-1">
@@ -886,6 +922,7 @@
         {#if import.meta.env.DEV}<div id="debug" tabindex="-1"><ChatDebug /></div>{/if}
       {/if}
     </div>
+    <div bind:this={tail} aria-hidden="true"></div>
   </main>
 </div>
 
