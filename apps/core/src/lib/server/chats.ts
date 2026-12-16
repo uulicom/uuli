@@ -169,6 +169,7 @@ export async function deleteChat(id: string) {
 /** What a turn's answer is, and the lines of the user's it kept, for the page to say. */
 export interface Said {
   reply: ChatMessage;
+  speech?: string;
   learned: Learned[];
 }
 
@@ -179,6 +180,7 @@ export interface Said {
 interface Waiting {
   diagnosticScope?: ReturnType<typeof scope>;
   screenContext?: string;
+  spoken?: boolean;
   line: string;
   text: string;
   done: (said: Said | null) => void;
@@ -224,7 +226,7 @@ export function watchAnswer(
   const l = live.get(id);
   if (!l) return null;
   l.watching.add(hear);
-  if (l.progress) hear(l.progress.view());
+  if (l.progress) hear({ ...l.progress.view(), stopLine: l.asking.at(-1)?.line });
   return () => l.watching.delete(hear);
 }
 
@@ -232,7 +234,7 @@ export function watchAnswer(
 function tell(l: Live, view: ProgressView | null): void {
   for (const hear of l.watching) {
     try {
-      hear(view);
+      hear(view ? { ...view, stopLine: l.asking.at(-1)?.line } : null);
     } catch {
       l.watching.delete(hear);
     }
@@ -251,7 +253,7 @@ const inserts = new Map<string, Promise<void>>();
 export async function say(
   id: string,
   text: string,
-  opts: { now?: boolean; screenContext?: string } = {}
+  opts: { now?: boolean; screenContext?: string; spoken?: boolean } = {}
 ): Promise<Said | null> {
   const previous = inserts.get(id);
   const turn = Promise.withResolvers<void>();
@@ -278,13 +280,14 @@ export async function say(
         line,
         text,
         done,
+        spoken: opts.spoken,
         screenContext: opts.screenContext
       };
       const l = live.get(id);
       if (!l) {
         live.set(id, { asking: [w], queued: [], stop: null, progress: null, watching: new Set() });
         void answerTurns(id, chat.context);
-      } else if (opts.now && l.stop) {
+      } else if (opts.now && l.stop && l.stop.signal.reason !== STOP_ANSWER) {
         l.asking.push(...l.queued, w);
         l.queued = [];
         l.stop.abort();
@@ -302,10 +305,20 @@ export async function say(
  */
 export function sendNow(id: string): boolean {
   const l = live.get(id);
-  if (!l?.queued.length || !l.stop) return false;
+  if (!l?.queued.length || !l.stop || l.stop.signal.reason === STOP_ANSWER) return false;
   l.asking.push(...l.queued);
   l.queued = [];
   l.stop.abort();
+  return true;
+}
+
+// A delayed click must never stop the next question. Send now uses a different
+// abort reason because it restarts the turn, while Stop must never replay it.
+const STOP_ANSWER = Symbol('stop answer');
+export function stopAnswer(id: string, line: string) {
+  const l = live.get(id);
+  if (!l?.stop || l.stop.signal.aborted || l.asking.at(-1)?.line !== line) return false;
+  l.stop.abort(STOP_ANSWER);
   return true;
 }
 
@@ -498,6 +511,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         // A note ends by the window its note tool call stored (`holds`), never by reading its words.
         try {
           a = await answerQuestion({
+            spoken: l.asking.some((w) => w.spoken),
             screenContext: l.asking.find((w) => w.screenContext)?.screenContext,
             question,
             history,
@@ -516,14 +530,19 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             failure = record('chat.failed', { reason: 'exception' }, 'error', framesOf(e));
         }
         // Send now added more: ask again with all of it, keeping nothing.
-        if (stop.signal.aborted) return true;
+        const stopped = stop.signal.reason === STOP_ANSWER;
+        if (stop.signal.aborted && !stopped) return true;
+        if (stopped && a) a.failed = true;
         l.stop = null;
         const finished = progress.finish();
         // Uuli's own lines about the answer sit beside it, kept with its trail, never in its text.
         // The urgent steps after a scam the AI offered (`scam_steps`) are kept with it too.
-        if (!a || a.failed) failure ??= record('chat.failed', { reason: 'incomplete' }, 'error');
+        if (stopped) record('chat.stopped', { ms: Math.round(finished.ms) });
+        else if (!a || a.failed)
+          failure ??= record('chat.failed', { reason: 'incomplete' }, 'error');
         else record('chat.answered', { ms: Math.round(finished.ms) });
         const trail: Trail = {
+          ...(stopped ? { stopped: true } : {}),
           ...(failure && scope()
             ? { diagnostic: { reference: failure, request: scope()!.request } }
             : {}),
@@ -553,11 +572,14 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           [
             answerId,
             id,
-            a?.answer || wentWrong(noted, after),
+            stopped
+              ? 'You stopped this answer. Any changes already made are still in place.'
+              : a?.answer || wentWrong(noted, after),
             JSON.stringify(a?.sources ?? []),
             JSON.stringify(a?.cites ?? null),
             !a || a.failed === true,
             JSON.stringify(a?.held ?? null),
+            trail.stopped ||
             trail.diagnostic ||
             trail.steps.length ||
             trail.asides?.length ||
@@ -617,7 +639,13 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         }
         // What the user told is kept by the note tool with the answer (`keepNotes`), never as a
         // learned line read from the answer (docs/decisions/2026-12-09_what-you-tell-uuli-is-kept-in-your-words.md).
-        answered.forEach((w) => w.done({ reply: r.rows[0], learned: [] }));
+        answered.forEach((w) =>
+          w.done({
+            reply: r.rows[0],
+            learned: [],
+            ...(w.spoken && !stopped && !a?.failed && a?.speech ? { speech: a.speech } : {})
+          })
+        );
         // What waited is the next turn, placed after this answer.
         l.asking = l.queued;
         l.queued = [];

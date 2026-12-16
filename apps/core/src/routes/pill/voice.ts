@@ -73,3 +73,22 @@ export async function monoSamples(bytes: Uint8Array): Promise<Float32Array> {
   source.start();
   return (await off.startRendering()).getChannelData(0);
 }
+
+// A follow-up can continue the same spoken chat while the user stays in
+// one window. The title is compared locally and never goes to the agent.
+export class SpokenThread {
+  private previous?: { pid: number; title: string; chat: string; until: number };
+  clear() {
+    this.previous = undefined;
+  }
+  remember(pid: number | undefined, title: string, chat: string, now = Date.now()) {
+    this.previous = pid && title && chat ? { pid, title, chat, until: now + 120_000 } : undefined;
+  }
+  take(pid: number | undefined, title: string, now = Date.now()) {
+    const previous = this.previous;
+    this.clear();
+    return previous && previous.pid === pid && previous.title === title && now < previous.until
+      ? previous.chat
+      : '';
+  }
+}

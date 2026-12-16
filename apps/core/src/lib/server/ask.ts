@@ -142,6 +142,7 @@ const CHAT_SCHEMA = {
 
 /** What the chat's AI declares. */
 export interface ShapedAnswer {
+  speech?: string;
   permissions?: unknown;
   answer: string;
   sources: number[];
@@ -175,6 +176,7 @@ export const UNREACHABLE = "I couldn't reach your AI just now.";
 
 /** A question for Uuli: recalled from memory on the Mac, answered by the user's own AI. */
 export interface AskInput {
+  spoken?: boolean;
   /** A tool-free description for this turn only. Never part of the user's question. */
   screenContext?: string;
   question?: string;
@@ -213,6 +215,7 @@ export interface Turn {
 }
 
 export interface AskAnswer {
+  speech?: string;
   answer: string;
   sources: string[];
   /**
@@ -647,8 +650,10 @@ async function compose(
   }: Gathered,
   {
     note,
-    reads = true
+    reads = true,
+    spoken = false
   }: {
+    spoken?: boolean;
     /** A re-ask's note: the lines the first answer did not fit (`reaskNote`). */
     note?: string;
     /** False for a re-ask: it has the lines the tools gave, and no tools. */
@@ -659,6 +664,9 @@ async function compose(
   /** The prompt's parts by kind, for the debug trace's counts. */
   parts: PromptParts;
 }> {
+  const shape = spoken
+    ? 'Give your full written answer in answer with its line numbers in sources. Also give a natural conversational summary in speech for Uuli to read aloud in under 60 words, in the user’s language. No Markdown, links, secrets or private identifiers.'
+    : ANSWER_SHAPE_RULE;
   if (!gate.fullText) {
     return {
       parts: { background: [], history: [], otherChats: [] },
@@ -668,9 +676,9 @@ async function compose(
         currentQuestion: q,
         answerShape:
           chat && access?.aiReadsText === false
-            ? ANSWER_SHAPE_RULE +
+            ? shape +
               ' If their request needs saved text, offer the “Let my AI read the full text” switch below using aiReadsText in permissions. Never claim access.'
-            : ANSWER_SHAPE_RULE
+            : shape
       })
     };
   }
@@ -714,7 +722,7 @@ async function compose(
           KNOWN_RULE,
           noteRule,
           BUTTONS_RULE,
-          ANSWER_SHAPE_RULE,
+          shape,
           ...(told ? [told] : [])
         ],
         prompt: [
@@ -751,7 +759,7 @@ async function compose(
         KNOWN_RULE,
         noteRule,
         BUTTONS_RULE,
-        ANSWER_SHAPE_RULE,
+        shape,
         // A piece for someone is a `draft` call, checked inside it for the person it names; what
         // the AI is told of the rules kept from people comes first
         // (docs/decisions/2026-12-09_a-piece-is-what-the-ai-declared.md).
@@ -879,7 +887,7 @@ async function answerTurn(
   // Stand-ins made from here on are the earlier turns' (`chat/history.ts`) and what sealing masks
   // in any part (`turnTrace` places those), then the read tools'.
   g.heldFrom.push({ at: gate.standIns.size, section: 'conversation' });
-  const { request, parts } = await compose(g, {});
+  const { request, parts } = await compose(g, { spoken: input.spoken });
   g.heldFrom.push({ at: gate.standIns.size, section: 'tools' });
   // Stopped while the question was being put together: nothing is sent.
   if (input.signal?.aborted) return nothing();
@@ -935,22 +943,34 @@ async function answerTurn(
   }
   // A work session's call never carries the login's own tools: a page or an email one of them read
   // could then steer a command.
-  const session = !!turn?.write?.session;
+  const ownTools = tools && !turn?.write?.session;
   // Each stand-in shows as the words the user may see, as it streams and as it is kept. A card
   // takes the words its reader may see inside its call (`live/draft-tool.ts`).
   progress?.swapping((t) => gate.standIns.swapStream(t, OWN));
   const shown = (t: string) => gate.standIns.final(t, OWN);
-  progress?.asking(agent.cli, tools && !session);
+  progress?.asking(agent.cli, ownTools);
   progress?.shaped();
   const call = {
     ...request,
     agent,
-    schema: input.chat ? CHAT_SCHEMA : ANSWER_SCHEMA,
-    tools: tools && !session,
+    schema: input.spoken
+      ? {
+          ...CHAT_SCHEMA,
+          required: [...CHAT_SCHEMA.required, 'speech'],
+          properties: {
+            ...CHAT_SCHEMA.properties,
+            speech: { type: 'string', description: 'A short spoken summary of the written answer.' }
+          }
+        }
+      : input.chat
+        ? CHAT_SCHEMA
+        : ANSWER_SCHEMA,
+    tools: ownTools,
     ...(input.chat
       ? { permit: { scope: `chat:${input.chat}`, chat: input.chat, where: 'A chat' } }
       : {}),
-    ms: session ? 900_000 : turn?.write ? 300_000 : tools ? 240_000 : turn ? 150_000 : 90_000,
+    // In a chat this bounds startup only. File access never changes the clock.
+    ms: ownTools ? 240_000 : turn ? 150_000 : 90_000,
     pieces: gate.fullText ? recalled.evidence.length : 0,
     signal: input.signal,
     ...(turn ? { live: turn } : {}),
@@ -1021,7 +1041,12 @@ async function answerTurn(
   // An AI that left the answer field empty: the answer is what the turn kept and changed,
   // said from state; with nothing changed the turn failed, and says so with Try again.
   const stated = body || drafts.length || !raw ? [] : await saidFromState(turn, noted);
-  const failure = r.ok ? UNREACHABLE : providerMessage(agent, r.why, UNREACHABLE);
+  const failure =
+    !r.ok && r.why === 'timeout'
+      ? 'Uuli stopped waiting for this answer. Check any changes already made before trying again.'
+      : r.ok
+        ? UNREACHABLE
+        : providerMessage(agent, r.why, UNREACHABLE);
   const answer = shown(body || stated.join('\n') || (raw ? '' : failure));
   // The urgent steps after a scam, when the AI offered them this turn (`scam_steps`).
   const scamSteps = body ? scamStepsOf(turn) : null;
@@ -1071,6 +1096,13 @@ async function answerTurn(
   const othersRead = g.othersBefore.chat || g.othersBefore.prompt || (!!turn && tainted(turn));
   return {
     answer,
+    ...(input.spoken &&
+    r.ok &&
+    body &&
+    typeof r.value.speech === 'string' &&
+    !sensitiveInput(shown(r.value.speech))
+      ? { speech: shown(r.value.speech).trim().slice(0, 1000) }
+      : {}),
     ...(turn?.pages?.length ? { pages: turn.pages } : {}),
     sources: text && used ? sourcesUsed(recalled, used) : [],
     cites,

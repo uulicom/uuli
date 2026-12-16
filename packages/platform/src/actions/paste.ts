@@ -31,6 +31,13 @@ export type PasteResult =
   | 'clipboard-kept'
   | 'failed';
 
+// Finder launches can have no locale. Without one, pbcopy can read Node's
+// UTF-8 bytes as Mac Roman, and pbpaste can hide the damage on readback.
+export function macClipboardEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const utf8 = 'en_US.UTF-8';
+  return { ...env, LANG: utf8, LC_CTYPE: utf8, LC_ALL: utf8 };
+}
+
 /** Pastes `text` into the app with bundle id `bundle`. */
 export async function pasteInto(bundle: string, text: string): Promise<PasteResult | Unavailable> {
   const off = unavailable('panel-paste');
@@ -39,8 +46,9 @@ export async function pasteInto(bundle: string, text: string): Promise<PasteResu
   if (os === 'win32') return 'failed';
   // The id goes inside a script, so only the characters a bundle id has may pass.
   if (!/^[\w.-]+$/.test(bundle)) return 'no-app';
-  const saved = await runAction('/usr/bin/pbpaste', [], { timeoutMs: 10_000 });
-  await runAction('/usr/bin/pbcopy', [], { timeoutMs: 10_000, input: text });
+  const env = macClipboardEnv();
+  const saved = await runAction('/usr/bin/pbpaste', [], { timeoutMs: 10_000, env });
+  await runAction('/usr/bin/pbcopy', [], { timeoutMs: 10_000, input: text, env });
   const script = `
     tell application id "${bundle}" to activate
     delay 0.25
@@ -49,7 +57,7 @@ export async function pasteInto(bundle: string, text: string): Promise<PasteResu
   const r = await runAction('/usr/bin/osascript', ['-e', script], { timeoutMs: 8_000 });
   // Give the app a moment to read the clipboard, then put the user's own back.
   setTimeout(
-    () => void runAction('/usr/bin/pbcopy', [], { timeoutMs: 10_000, input: saved.stdout }),
+    () => void runAction('/usr/bin/pbcopy', [], { timeoutMs: 10_000, input: saved.stdout, env }),
     1200
   );
   if (r.ok) return 'pasted';

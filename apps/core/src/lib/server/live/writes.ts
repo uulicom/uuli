@@ -999,11 +999,15 @@ export async function commit(
 ): Promise<LiveRead> {
   const w = writer(turn);
   if (typeof w === 'string') return said(w);
-  const s = w.session;
-  if (!s) return said(NO_SESSION);
+  // The turn may outlive the work session or a standing approval.
+  if (!w.session) return said(NO_SESSION);
+  const access = await (await memory()).getSetting<AccessChoice>('access');
+  const s = sessionOf(w.chat);
+  if (turn.closed || !s || s.id !== w.session.id) return said(NO_SESSION);
+  if (!access?.liveWrites || !access.liveReads) return said(NO_WRITE);
   // Commits are fine by the user's click on the session bar, or by their own words this turn as
   // the consent gate finds them (`because`). No word of theirs is read here.
-  if (!s.commitsFine) {
+  if (!w.session.commitsFine || !s.commitsFine) {
     const v = chatConsent(turn, w.typed, { kind: 'file', tool: 'commit', undoable: true, ...bs });
     if (v.act !== 'act' || !v.because)
       return said(
