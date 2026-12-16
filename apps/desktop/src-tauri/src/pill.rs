@@ -97,6 +97,8 @@ struct State {
     /// The count of mouse presses at the last look, to tell a press somewhere else.
     presses: u32,
     front: Option<Front>,
+    focus: Option<(i32, u32)>,
+    last_focus_check: Option<std::time::Instant>,
     mode: Mode,
     pill: Option<Window>,
     stage: Option<Window>,
@@ -310,6 +312,8 @@ pub fn open(app: &AppHandle, server: &Url, dev_home: Option<&Path>) {
             hover: false,
             presses: native::presses(),
             front: None,
+            focus: None,
+            last_focus_check: None,
             mode: Mode::Rest,
             pill: Some(pill),
             stage: Some(stage),
@@ -357,6 +361,17 @@ fn spots(screen: &place::Screen) -> String {
     serde_json::to_string(&rects).unwrap_or_else(|_| "[]".into())
 }
 
+fn front_bounds(pid: i32) -> Option<Rect> {
+    extern "C" {
+        fn uuli_front_bounds(pid: i32, bounds: *mut f64) -> bool;
+    }
+    let mut bounds = [0.; 4];
+    // SAFETY: title.m writes four doubles, without retaining the pointer.
+    let found = unsafe { uuli_front_bounds(pid, bounds.as_mut_ptr()) };
+    let [x, y, w, h] = bounds;
+    found.then_some(Rect { x, y, w, h })
+}
+
 /// One look at the pointer and the app in front, on the main thread.
 fn tick(app: &AppHandle) {
     let Some(mtm) = MainThreadMarker::new() else {
@@ -394,6 +409,28 @@ fn tick(app: &AppHandle) {
                 || (pressed && !s.placed.is_some_and(|rect| rect.contains(at)))
             {
                 clear_annotation(app, mtm, s);
+            }
+        }
+        // Moving the pointer never moves the pill. Keep a manual placement until focus changes.
+        if screens.len() < 2 {
+            s.focus = None;
+        } else if (s.shown || s.temporary)
+            && matches!(s.mode, Mode::Rest)
+            && !pill.has_keys(mtm)
+            && (front != s.front
+                || s.last_focus_check
+                    .is_none_or(|t| t.elapsed().as_millis() >= 400))
+        {
+            s.last_focus_check = Some(std::time::Instant::now());
+            if let Some(pid) = front.as_ref().map(|f| f.pid) {
+                if let Some(id) =
+                    front_bounds(pid).and_then(|window| place::window_display(&screens, window))
+                {
+                    if s.focus != Some((pid, id)) {
+                        s.display = id;
+                        s.focus = Some((pid, id));
+                    }
+                }
             }
         }
         if front != s.front {

@@ -30,3 +30,28 @@ size_t uuli_window_title(pid_t pid, char *buffer, size_t capacity) {
         return strlen(buffer);
     }
 }
+
+// The front app can switch windows or displays without changing process.
+// Read bounds only, in the same top-left coordinates as screen capture.
+bool uuli_front_bounds(pid_t pid, double *bounds) {
+    @autoreleasepool {
+        NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+            kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+        for (NSDictionary *window in windows) {
+            if ([window[(id)kCGWindowOwnerPID] intValue] != pid ||
+                [window[(id)kCGWindowLayer] intValue] != 0 ||
+                [window[(id)kCGWindowAlpha] doubleValue] <= 0)
+                continue;
+            CGRect rect;
+            if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)window[(id)kCGWindowBounds], &rect) ||
+                rect.size.width < 40 || rect.size.height < 40)
+                continue;
+            bounds[0] = rect.origin.x;
+            bounds[1] = rect.origin.y;
+            bounds[2] = rect.size.width;
+            bounds[3] = rect.size.height;
+            return true;
+        }
+        return false;
+    }
+}
