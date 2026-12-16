@@ -217,6 +217,7 @@ window on `http://127.0.0.1:*` (dev on 4600 and the app on its port).
   terminal you are typing in.
 - `src-tauri/src/pill.rs`, `src-tauri/src/pill/`. The pill on the Mac: its state, commands and
   watcher in `pill.rs`, the twenty spots in `place.rs` (tested), AppKit in `native.rs`.
+- `pill_annotate` paints bounded marks in a click-through stage. `loading/stage.js` traces each stroke on a canvas and respects Reduce Motion.
 - `loading/stage.html`, `loading/stage.js`. The stage: the spots while the pill is dragged, and the
   drag that marks a region. The script is a file of its own: the pages' CSP allows no inline script.
 - `src-tauri/capabilities/pill.json`, `stage.json`. The pill's and the stage's commands, Mac only.

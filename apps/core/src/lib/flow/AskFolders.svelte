@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { FULL_DISK_RETURN } from './setup-script.ts';
-  import { openFullDisk } from '#lib/keepers/full-disk.svelte.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import Button from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
@@ -19,7 +18,11 @@
    * Full Disk Access covers all three in one switch; Allow these folders brings up macOS's own
    * question for each, one at a time; Skip leaves them out until they allow them in Settings.
    */
-  let { ondone, allowing = $bindable() }: { ondone: () => void; allowing: boolean } = $props();
+  let {
+    ondone,
+    onsettings,
+    allowing = $bindable()
+  }: { ondone: () => void; onsettings: () => void; allowing: boolean } = $props();
 
   const w = $derived(platform.words);
   let rows = $state<FolderRow[]>([]);
@@ -27,13 +30,20 @@
   /** Back from System Settings without Full Disk Access. */
   let notYet = $state(false);
   let wentToSettings = false;
+  let asking = $state(false);
+  let active = true;
 
   const answered = $derived(
     rows.length > 0 && rows.every((r) => r.access === 'allowed' || r.access === 'denied')
   );
 
   async function look() {
-    const now = await folderAccess();
+    const now = await folderAccess().catch(() => null);
+    if (!now) {
+      if (active) allowing = false;
+      return;
+    }
+    if (!active) return;
     rows = now.folders;
     fullDisk = now.fullDisk;
     if (fullDisk) ondone();
@@ -41,18 +51,23 @@
 
   /** macOS shows one question at a time, so the folders are asked in turn. */
   async function allow() {
+    if (asking || !rows.length) return;
     allowing = true;
+    asking = true;
     for (const row of rows) {
+      if (!active) return;
       if (row.access === 'allowed' || row.access === 'denied') continue;
       row.access = 'asking';
       let a = await askFolder(row.id);
       // The question is up: look again every second until the person answers.
       while (a === 'asking') {
         await new Promise((r) => setTimeout(r, 1000));
+        if (!active) return;
         a = await askFolder(row.id);
       }
       row.access = a;
     }
+    asking = false;
   }
 
   async function skip() {
@@ -60,9 +75,9 @@
     ondone();
   }
 
-  async function settings() {
+  function settings() {
     wentToSettings = true;
-    openFullDisk();
+    onsettings();
   }
 
   onMount(() => {
@@ -76,6 +91,7 @@
     document.addEventListener('visibilitychange', again);
     window.addEventListener('focus', again);
     return () => {
+      active = false;
       document.removeEventListener('visibilitychange', again);
       window.removeEventListener('focus', again);
     };
@@ -106,7 +122,9 @@
           {FULL_DISK_RETURN}
         </p>
       {/if}
-      <Button variant="secondary" onclick={allow}>Allow just these folders</Button>
+      <Button variant="secondary" disabled={!rows.length} onclick={allow}>
+        Allow just these folders
+      </Button>
       <Button variant="quiet" onclick={skip}>Skip</Button>
     </div>
   {:else}
@@ -133,6 +151,11 @@
         To allow one later: {w.settingsApp}, Privacy & Security, Files and Folders, Uuli.
       </p>
     {/if}
-    <Button size="lg" disabled={!answered} onclick={ondone}>Continue</Button>
+    {#if !answered && !asking && rows.length}
+      <Button size="lg" onclick={allow}>Continue with the remaining folders</Button>
+      <Button variant="quiet" onclick={skip}>Skip the remaining folders</Button>
+    {:else}
+      <Button size="lg" disabled={!answered} onclick={ondone}>Continue</Button>
+    {/if}
   {/if}
 </div>

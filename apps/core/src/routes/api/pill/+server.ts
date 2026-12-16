@@ -54,6 +54,7 @@ function insertOutcome(answer: Awaited<ReturnType<typeof pillInsert>>): Action['
  * - { action: 'typing-access' }: check Accessibility without focusing a field.
  * - { action: 'look', context, rect? }: one picture of the app's front window, or of `rect` (in
  *   points from the main screen's top left). Answers { look }, { need: 'switch' } or { error }.
+ * - { action: 'annotate', instruction, looks }: a masked picture answer with drawing data.
  * - { action: 'forget', looks }: looks the user took back before asking.
  * - { action: 'draft' | 'explain' | 'ask', context, instruction?, looks? }: the answer, as the
  *   panel gives it.
@@ -164,6 +165,7 @@ export async function POST({ request }) {
     body.action === 'draft' ||
     body.action === 'explain' ||
     body.action === 'ask' ||
+    body.action === 'annotate' ||
     body.action === 'agent' ||
     body.action === 'form'
   ) {

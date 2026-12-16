@@ -19,7 +19,7 @@
   import Toggle from '#lib/ui/Toggle.svelte';
   import SetupInfo from './SetupInfo.svelte';
   import { platform } from '#lib/platform.svelte.ts';
-  import { FullDisk, openFullDisk } from '#lib/keepers/full-disk.svelte.ts';
+  import { FullDisk } from '#lib/keepers/full-disk.svelte.ts';
   import { sourceTile } from '#lib/switches.ts';
   import Unavailable from '#lib/ui/Unavailable.svelte';
   import SourceTiles from '#lib/settings/SourceTiles.svelte';
@@ -29,6 +29,7 @@
 
   let {
     firstRun = false,
+    onsettings,
     noteDay = $bindable(false),
     onstart,
     guards = $bindable(),
@@ -36,6 +37,7 @@
     choice = $bindable()
   }: {
     firstRun?: boolean;
+    onsettings: () => void;
     noteDay?: boolean;
     onstart: (choice: AccessChoice) => void;
     choice: AccessChoice;
@@ -324,7 +326,7 @@
       {#if platform.can('full-disk-access') && disk.granted === false && (selected('mail') || selected('messages') || selected('calendar') || selected('searches'))}
         <div class="text-small flex min-h-11 items-center justify-between gap-2">
           <span>Some sources need Full Disk Access.</span>
-          <Button size="sm" variant="secondary" onclick={openFullDisk}>Open Settings</Button>
+          <Button size="sm" variant="secondary" onclick={onsettings}>Open Settings</Button>
         </div>
       {/if}
     </div>

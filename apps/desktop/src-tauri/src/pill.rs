@@ -101,6 +101,7 @@ struct State {
     mode: Mode,
     pill: Option<Window>,
     stage: Option<Window>,
+    annotation: Option<(i32, std::time::Instant, Rect)>,
     /// Whether the window became a panel; a plain window still works, but takes the focus.
     panel: bool,
 }
@@ -314,6 +315,7 @@ pub fn open(app: &AppHandle, server: &Url, dev_home: Option<&Path>) {
             mode: Mode::Rest,
             pill: Some(pill),
             stage: Some(stage),
+            annotation: None,
             panel,
         });
         tick(&handle);
@@ -390,6 +392,15 @@ fn tick(app: &AppHandle) {
         s.presses = presses;
 
         let front = native::front();
+        if let Some((pid, since, frame)) = s.annotation {
+            if front.as_ref().map(|f| f.pid) != Some(pid)
+                || since.elapsed().as_secs() >= 120
+                || !screens.iter().any(|screen| screen.frame == frame)
+                || (pressed && !s.placed.is_some_and(|rect| rect.contains(at)))
+            {
+                clear_annotation(app, mtm, s);
+            }
+        }
         // Moving the pointer never moves the pill. Keep a manual placement until focus changes.
         if screens.len() < 2 {
             s.focus = None;
@@ -626,6 +637,7 @@ fn preferences(
         save(s, next, s.voice.clone(), s.dictation.clone()).map_err(|_| "save")?;
     }
     if changed {
+        clear_annotation(app, mtm, s);
         s.shown = next;
         s.temporary = false;
         s.placed = None;
@@ -802,6 +814,131 @@ pub fn pill_size(app: AppHandle, width: f64, height: f64) {
     on_main(&app, move |_, _, s| s.size = size);
 }
 
+// An annotation is a drawing on the existing transparent stage. It never owns the keyboard or mouse.
+#[derive(Deserialize, Serialize)]
+pub struct InkPoint {
+    x: f64,
+    y: f64,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct InkMark {
+    kind: String,
+    color: String,
+    label: String,
+    points: Vec<InkPoint>,
+    d: String,
+    weight: f64,
+    fill: String,
+    bounds: [f64; 4],
+}
+
+fn clear_annotation(app: &AppHandle, mtm: MainThreadMarker, s: &mut State) {
+    if s.annotation.take().is_some() {
+        if let Some(stage) = s.stage {
+            stage.hide(mtm);
+        }
+        tell(app, STAGE, "rest()");
+        tell(app, PILL, "ink(false)");
+    }
+}
+
+fn valid_ink(m: &InkMark) -> bool {
+    let length = match m.kind.as_str() {
+        "dot" | "vector" | "text" => m.points.len() == 1,
+        "path" => (2..=64).contains(&m.points.len()),
+        "circle" | "box" | "highlight" | "arrow" | "underline" => m.points.len() == 2,
+        _ => false,
+    };
+    length
+        && m.label.chars().count() <= 800
+        && (1.0..=128.0).contains(&m.weight)
+        && m.d.len() <= 8192
+        && m.fill.len() <= 9
+        && m.color.len() <= 9
+        && m.bounds.iter().all(|n| n.abs() <= 100_000.0)
+        && m.bounds[2] > 0.0
+        && m.bounds[3] > 0.0
+        && m.points
+            .iter()
+            .all(|p| p.x.abs() <= 100_000.0 && p.y.abs() <= 100_000.0)
+}
+
+#[tauri::command]
+pub fn pill_annotate(app: AppHandle, pid: Option<i32>, marks: Vec<InkMark>) {
+    on_main(&app, move |app, mtm, s| {
+        clear_annotation(app, mtm, s);
+        if marks.is_empty() {
+            return;
+        }
+        let Some(pid) = pid else {
+            return;
+        };
+        let screens = native::screens(mtm);
+        let Some((stage, frame)) = s.stage.zip(annotation_frame(&screens, &marks)) else {
+            tell(app, PILL, "ink(false)");
+            return;
+        };
+        if !matches!(s.mode, Mode::Rest)
+            || !(s.shown || s.temporary)
+            || native::front().map(|f| f.pid) != Some(pid)
+        {
+            tell(app, PILL, "ink(false)");
+            return;
+        }
+        s.annotation = Some((pid, std::time::Instant::now(), frame));
+        stage.set_click_through(mtm, true);
+        stage.set_frame(mtm, frame);
+        tell(
+            app,
+            STAGE,
+            &format!("annotate({},{})", json!(frame), json!(marks)),
+        );
+        stage.show(mtm);
+        if let Some(pill) = s.pill {
+            pill.show(mtm);
+        }
+        tell(app, PILL, "ink(true)");
+    });
+}
+
+fn annotation_frame(screens: &[place::Screen], marks: &[InkMark]) -> Option<Rect> {
+    if marks.is_empty() || marks.len() > 64 || !marks.iter().all(valid_ink) {
+        return None;
+    }
+    let p = &marks[0].points;
+    let end = p.last()?;
+    let target = ((p[0].x + end.x) / 2., (p[0].y + end.y) / 2.);
+    screens
+        .iter()
+        .find(|s| s.frame.contains(target))
+        .map(|s| s.frame)
+}
+
+#[test]
+fn ink_is_bounded_and_never_interprets_commands() {
+    let mut m = InkMark {
+        kind: "dot".into(),
+        bounds: [-20., 0., 300., 300.],
+        d: String::new(),
+        fill: String::new(),
+        weight: 3.,
+        color: "pink".into(),
+        label: String::new(),
+        points: vec![InkPoint { x: -1., y: 40. }],
+    };
+    assert!(valid_ink(&m));
+    m.kind = "click".into();
+    assert!(!valid_ink(&m));
+    m.kind = "path".into();
+    assert!(!valid_ink(&m));
+    m.points.push(InkPoint {
+        x: f64::INFINITY,
+        y: 2.,
+    });
+    assert!(!valid_ink(&m));
+}
+
 /// The person started dragging the pill: it follows the pointer, and the stage shows the spots.
 #[tauri::command]
 pub fn pill_drag(app: AppHandle) {
@@ -812,6 +949,7 @@ pub fn pill_drag(app: AppHandle) {
         if !matches!(s.mode, Mode::Rest) || !native::pressing() {
             return;
         }
+        clear_annotation(app, mtm, s);
         s.mode = Mode::Drag { near: None };
         tell(app, PILL, "dragging(true)");
         BUSY.store(true, Ordering::Relaxed);
@@ -854,6 +992,7 @@ pub fn pill_pick(app: AppHandle, draw: Option<bool>, cancel: Option<bool>) {
         let Some(screen) = place::screen_at(&screens, native::pointer(mtm)) else {
             return;
         };
+        clear_annotation(app, mtm, s);
         let drawing = draw == Some(true);
         s.mode = if drawing {
             Mode::Draw {

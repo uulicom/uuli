@@ -8,7 +8,10 @@ export const updates = $state<{ view?: UpdateView; saving: boolean; problem: str
   problem: ''
 });
 let generation = 0;
-export function watchUpdates() {
+export function watchUpdates(pending: boolean) {
+  // A manual check switches to the faster cadence immediately, even if
+  // the last idle poll just finished.
+  const delay = pending ? 750 : 5000;
   let stopped = false;
   let timer: ReturnType<typeof setTimeout>;
   async function read() {
@@ -19,7 +22,9 @@ export function watchUpdates() {
     } catch {
       // The core can temporarily refuse requests while a command runs.
     }
-    if (!stopped && updates.view?.current !== '') timer = setTimeout(read, 5000);
+    if (!stopped && updates.view?.current !== '') {
+      timer = setTimeout(read, delay);
+    }
   }
   void read();
   return () => {

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pill-annotate"
+description = "Enables the pill_annotate command without any pre-configured scope."
+commands.allow = ["pill_annotate"]
+
+[[permission]]
+identifier = "deny-pill-annotate"
+description = "Denies the pill_annotate command without any pre-configured scope."
+commands.deny = ["pill_annotate"]

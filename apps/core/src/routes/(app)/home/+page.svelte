@@ -333,6 +333,19 @@
         aria-label="Start a chat with Uuli"
         class="text-reading placeholder:text-content-muted max-h-40 min-w-0 flex-1 resize-none bg-transparent py-2 outline-none [field-sizing:content]"
       ></textarea>
+      {#if !composer.text && !starting}
+        <button
+          type="button"
+          aria-keyshortcuts={platform.shortcut.aria('N')}
+          class="text-content-muted hover:text-content-primary text-small flex shrink-0 items-center gap-2 rounded-8 px-1 py-1"
+          onclick={() => void startChat('')}
+        >
+          <span class="hidden sm:inline">New chat</span>
+          <kbd class="border-border-control rounded-6 border px-1.5 py-0.5 font-sans">
+            {platform.shortcut.label('N')}
+          </kbd>
+        </button>
+      {/if}
       <button
         type="submit"
         class="text-content-secondary hover:text-content-primary hover:bg-surface-card-hover pressable flex size-9 items-center justify-center rounded-10 disabled:opacity-30"
