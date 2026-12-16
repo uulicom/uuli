@@ -39,6 +39,7 @@ export const nativeEvents = {
       'agent',
       'ask',
       'draft',
+      'compose',
       'form',
       'explain'
     ]),
@@ -55,6 +56,7 @@ export const nativeEvents = {
       'annotate',
       'agent',
       'draft',
+      'compose',
       'form'
     ])
   })

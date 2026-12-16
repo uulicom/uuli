@@ -26,6 +26,8 @@ export interface ScreenLine {
 /** A picture taken and read, waiting for its answer. */
 export interface Look extends Shot {
   strokes?: Strokes;
+  /** Reuse exactly the same redactions for the user's attachment preview. */
+  cover?: Box[];
   id: string;
   lines: ScreenLine[];
   /** The picture as taken. Never sent: `finishLook` makes the one that is. */
@@ -568,7 +570,30 @@ export async function finishLook(
   const sent = sizeOf(r.pixels);
   if (r.ok !== true || !sent) return null;
   look.sent = sent;
+  look.cover = cover;
   // A stand-in writes no file; its size is then nothing.
   const bytes = existsSync(out) ? statSync(out).size : 0;
   return { path: out, bytes };
+}
+
+/** Only the selected pixels may reach the pill. No file path or full-screen fallback. */
+export async function cropLook(look: Look, crop: Box): Promise<string | null> {
+  if (!look.cover || !look.sent) return null;
+  const out = join(look.dir, 'attachment.png');
+  const r = await ask({
+    do: 'crop',
+    path: look.taken,
+    out,
+    crop,
+    cover: look.cover,
+    longSide: SENT_LONG_SIDE
+  });
+  if (r.ok !== true || !sizeOf(r.pixels)) return null;
+  const bytes = await readFile(out);
+  if (
+    bytes.length > 6 * 1024 * 1024 ||
+    !bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
+  )
+    return null;
+  return bytes.toString('base64');
 }

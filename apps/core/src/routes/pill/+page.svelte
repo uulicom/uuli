@@ -47,7 +47,18 @@
   } from './voice.ts';
   import type { Annotation } from '#lib/screen/annotations.ts';
   import { SpokenReplies } from './spoken.svelte.ts';
-  type Mode = 'draft' | 'agent' | 'form' | 'annotate';
+  import {
+    destinations,
+    labels,
+    isDestination,
+    type MessageThread,
+    type Destination
+  } from '#lib/screen/destination.ts';
+  let destination = $state<Destination | null>(null);
+  let attachment = $state('');
+  let conversations = $state.raw<MessageThread[]>([]);
+  let recipients: string[] = [];
+  type Mode = 'compose' | 'draft' | 'agent' | 'form' | 'annotate';
   let markedAnswer = $state(false);
   let ink = $state(false);
   let shapes = $state.raw<Annotation[]>([]);
@@ -211,6 +222,7 @@
   const canClear = $derived(
     !!(
       result ||
+      attachment ||
       transcript ||
       form ||
       note ||
@@ -227,7 +239,7 @@
       text,
       busy: busy !== null,
       listening: recording || !!held,
-      result: !!(result || transcript || form),
+      result: !!(result || attachment || transcript || form),
       note: note !== '',
       looks: regions.length,
       asking: asking !== null || onceAnswer !== null,
@@ -353,6 +365,10 @@
   }
 
   function clearOutput() {
+    attachment = '';
+    conversations = [];
+    recipients = [];
+    destination = null;
     markedAnswer = false;
     hideInk();
     shapes = [];
@@ -509,8 +525,9 @@
     if (busy || recording || held || asking || onceAnswer || picking) return;
     const instruction = text.trim() || (result && m === mode ? asked : '');
     if (!instruction) return;
-    const title = windowTitle;
-    const speak = voiced && spoken.enabled;
+    let title = windowTitle;
+    const requestedByVoice = voiced;
+    const speak = requestedByVoice && spoken.enabled;
     const markedRequest = !!(marks.length || regions.length);
     if (m === 'draft' && !withWindow && !regions.length && !marks.length) m = 'agent';
     clearOutput();
@@ -537,6 +554,12 @@
     if ((marks.length || m === 'form') && !noted.pid)
       return fail('Point inside the app you want Uuli to see.');
     seen = noted;
+    if (!title && noted.pid && (speak || withWindow || markedRequest)) {
+      title = (await shell<string>('pill_title', { pid: noted.pid }))?.trim() ?? '';
+      if (!current()) return;
+      if (front?.pid !== noted.pid)
+        return fail('The app changed. Ask again in the original window.');
+    }
     // The keys go back to their app: they can keep working while Uuli does.
     typing = false;
     void shell('pill_release');
@@ -572,13 +595,25 @@
     regions = [];
     marks = [];
     targetPid = undefined;
-    if (m === 'agent' && looks.length) {
-      const preview = await post<{ mode: Mode }>(
-        { action: 'presentation', instruction, looks },
+    if (m === 'agent') {
+      const preview = await post<{ mode: Mode | Destination; names?: string[] }>(
+        {
+          action: 'presentation',
+          instruction,
+          looks
+        },
         trace
       );
       if (!current()) return void forget(looks);
-      if (preview?.mode === 'form' || preview?.mode === 'draft' || preview?.mode === 'annotate') {
+      if (isDestination(preview?.mode) || preview?.mode === 'compose') {
+        destination = isDestination(preview.mode) ? preview.mode : null;
+        if (destination === 'messages') recipients = preview.names ?? [];
+        mode = m = 'compose';
+      } else if (
+        preview?.mode === 'form' ||
+        preview?.mode === 'draft' ||
+        preview?.mode === 'annotate'
+      ) {
         m = preview.mode;
         mode = m;
       }
@@ -619,6 +654,7 @@
       values?: string[];
       options?: FormOptions;
       annotations?: Annotation[];
+      attachment?: string;
       reason?: string;
     }>(
       {
@@ -655,6 +691,7 @@
       };
     busy = null;
     result = answer.text ?? '';
+    attachment = m === 'compose' ? (answer.attachment ?? '') : '';
     voiced = false;
     asked = instruction;
     text = '';
@@ -664,6 +701,38 @@
       noteGood = false;
     }
     const here = !left && (!seen.pid || front?.pid === seen.pid);
+    if (m === 'compose' && destination === 'messages' && recipients.length) {
+      const original = seen.pid;
+      const active = here && !note && (!original || front?.pid === original);
+      busy = 'thinking';
+      // Give the user a chance to see the outline while matching the conversation.
+      const [found] = await Promise.all([
+        findMessages(requestedByVoice),
+        attachment && active
+          ? new Promise((resolve) => setTimeout(resolve, 750))
+          : Promise.resolve()
+      ]);
+      if (!current()) return;
+      busy = null;
+      conversations = found?.matches ?? [];
+      if (!conversations.length) {
+        noteGood = false;
+        note = found?.error ?? 'I couldn’t check Messages. Your draft is still here.';
+      } else if (
+        conversations.length === 1 &&
+        !conversations[0].confirm &&
+        active &&
+        !left &&
+        (!original || front?.pid === original)
+      ) {
+        if (title && original) {
+          const now = await shell<string>('pill_title', { pid: original });
+          if (!current()) return;
+          if (now?.trim() !== title || front?.pid !== original || left) return show();
+        }
+        return openDraft('messages', conversations[0], true);
+      }
+    }
     show();
     if (m === 'agent') {
       script = answer.speech?.trim() || result;
@@ -797,6 +866,108 @@
     }
   }
 
+  function findMessages(spoken = false) {
+    return post<{ matches?: MessageThread[]; error?: string }>({
+      action: 'message-threads',
+      spoken,
+      instruction: asked,
+      names: recipients
+    });
+  }
+
+  async function openDraft(target: Destination, conversation?: MessageThread, fresh = false) {
+    if (busy || held || recording || (!result.trim() && !attachment)) return;
+    const draft = result.trim() ? result : '';
+    const picture = attachment;
+    const original = front?.pid;
+    const current = asks.start();
+    busy = 'pasting';
+    spoken.stop();
+    hideInk();
+    const checked = draft
+      ? await post<{ ok: boolean }>({ action: 'check-draft', text: draft })
+      : { ok: !!picture };
+    if (!current()) return;
+    if (conversation && !fresh) {
+      const updated = await findMessages();
+      if (!current()) return;
+      const match = updated?.matches?.find((c) => c.thread === conversation?.thread);
+      if (
+        !match ||
+        match.label !== conversation.label ||
+        match.handles.length !== conversation.handles.length ||
+        !match.handles.every((h) => conversation?.handles.includes(h))
+      ) {
+        conversations = [];
+        return fail('The people in this conversation changed or are unavailable. Ask again.');
+      }
+      conversation = match;
+    }
+    if (!checked?.ok)
+      return fail('Check the draft for private codes or shorten it, then try again.');
+    await shell('pill_release');
+    if (!current()) return;
+    if (conversation && (front?.pid !== original || (fresh && left)))
+      return fail('The app changed. Your draft is still here.');
+    const outcome = await shell<
+      | 'ready'
+      | 'failed'
+      | 'occupied'
+      | 'copied'
+      | 'unconfirmed'
+      | 'access'
+      | 'thread'
+      | 'focus'
+      | 'caption'
+    >('pill_compose', {
+      destination: target,
+      text: draft,
+      attachment: picture || undefined,
+      conversation: conversation
+        ? {
+            thread: conversation.thread,
+            handles: conversation.handles,
+            names: conversation.names
+          }
+        : undefined
+    });
+    if (!current()) return;
+    busy = null;
+    left = false;
+    if (outcome === 'access')
+      return fail(
+        'Uuli needs Accessibility access to put a draft in the chat. Your draft is still here.'
+      );
+    if (outcome === 'thread')
+      return fail('I couldn’t verify the open conversation. Your draft is still here.');
+    if (outcome === 'focus')
+      return fail('Click the empty message box in that chat, then try again here.');
+    if (outcome === 'caption')
+      return fail(
+        'The picture is in Messages. Check the caption. If it’s missing, use Copy caption and paste it there.'
+      );
+    if (outcome === 'occupied')
+      return fail('I couldn’t confirm the Messages box was empty. I left it alone.');
+    if (outcome === 'copied')
+      return fail('Picture copied. Press Command V in the conversation, then review and send.');
+    if (outcome === 'unconfirmed')
+      return fail(
+        'Check Messages for the picture. If the box is empty, press Command V to paste it.'
+      );
+    if (outcome !== 'ready') {
+      if (conversation)
+        return fail(
+          'I couldn’t confirm the draft in Messages. Check the conversation before trying again.'
+        );
+      return fail('Couldn’t open Messages. Your draft is still here.');
+    }
+    if (conversation) {
+      note = '';
+      return done('Review in Messages. You press Send.');
+    }
+    done('Review and send in Messages');
+  }
+
   async function fill() {
     if (!form || busy || recording) return;
     const { id, values } = form;
@@ -827,6 +998,20 @@
     if (!chat) return;
     void shell('pill_chat', { id: chat });
     away();
+  }
+
+  async function copyPicture() {
+    if (!attachment) return;
+    try {
+      const bytes = Uint8Array.from(atob(attachment), (c) => c.charCodeAt(0));
+      await navigator.clipboard.write([
+        new ClipboardItem({ 'image/png': new Blob([bytes], { type: 'image/png' }) })
+      ]);
+      noteGood = true;
+      note = 'Picture copied. Paste it in the conversation you choose.';
+    } catch {
+      fail('Couldn’t copy the picture. Try opening it in Messages.');
+    }
   }
 
   async function copy() {
@@ -982,7 +1167,13 @@
       return;
     }
     if (held || recording || busy || picking || asking || onceAnswer || dragging) return;
-    if (kind === 'agent' && (text.trim() || form || regions.length)) {
+    if (
+      kind === 'agent' &&
+      (text.trim() ||
+        form ||
+        regions.length ||
+        (mode === 'compose' && (result || attachment) && !settled))
+    ) {
       fail('Finish or clear the open request first.');
       return;
     }
@@ -1656,44 +1847,143 @@
             </Button>
             <Button size="sm" variant="quiet" onclick={close}>Cancel</Button>
           </div>
-        {:else if result}
+        {:else if result || (mode === 'compose' && asked)}
           <div class="speak-in flex flex-col gap-2">
-            {#if mode === 'draft'}
-              <textarea
-                bind:value={result}
-                aria-label="The draft"
-                rows="5"
-                class="field text-body max-h-64 resize-none px-3 py-2"></textarea>
-              <div class="flex gap-1.5">
-                {#if !markedAnswer}
+            {#if mode === 'draft' || mode === 'compose'}
+              {#if attachment}
+                <img
+                  class="max-h-44 w-full rounded-lg object-contain"
+                  alt="Selected part of the screen"
+                  src={'data:image/png;base64,' + attachment}
+                />
+                <div class="flex items-center justify-between gap-1">
                   <Button
                     size="sm"
-                    class="flex-1"
-                    disabled={!seen.bundle}
-                    title="Pastes the draft into the text box. Uuli never sends it."
-                    onclick={insert}
+                    variant="quiet"
+                    onclick={() => (ink ? hideInk() : void showInk())}
                   >
-                    Put it in {seen.app ?? 'the app'}
-                  </Button>{/if}
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  title="Writes it again. Type on the line first to say what to change."
-                  onclick={() => go('draft')}
-                >
-                  Draft again
-                </Button>
-                <Button size="sm" variant="secondary" onclick={copy}>
-                  <Icon name="copy" size={14} /> Copy
-                </Button>
-              </div>
+                    {ink ? 'Hide outline' : 'Show outline'}
+                  </Button>
+                  <Button size="sm" variant="quiet" onclick={copyPicture}>Copy picture</Button>
+                  <Button
+                    size="sm"
+                    variant="quiet"
+                    onclick={() => {
+                      hideInk();
+                      shapes = [];
+                      attachment = '';
+                    }}
+                  >
+                    Remove
+                  </Button>
+                </div>
+              {/if}
+              <textarea
+                onpointerdown={() => void shell('pill_keys')}
+                bind:value={result}
+                aria-label="The draft"
+                placeholder={attachment ? 'Add a caption (optional)' : undefined}
+                rows={attachment ? 2 : 5}
+                class="field text-body max-h-64 resize-none px-3 py-2"></textarea>
+              {#if mode === 'compose'}
+                {#if conversations.length && destination === 'messages'}
+                  <p class="text-small text-content-secondary">
+                    {conversations.length > 1
+                      ? 'Which Messages conversation?'
+                      : conversations[0].confirm
+                        ? 'Did you mean this conversation?'
+                        : 'Open this draft in Messages.'} You press Send.
+                  </p>
+                  {#each conversations as conversation}
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={!result.trim() && !attachment}
+                      onclick={() => void openDraft('messages', conversation)}
+                    >
+                      {conversation.label}
+                    </Button>
+                  {/each}
+                  {#if attachment && result.trim()}
+                    <Button size="sm" variant="quiet" onclick={copy}>Copy caption</Button>
+                  {/if}
+                  <Button
+                    size="sm"
+                    variant="quiet"
+                    onclick={() => {
+                      conversations = [];
+                      recipients = [];
+                    }}
+                  >
+                    New Messages draft
+                  </Button>
+                {:else}
+                  <p class="text-small text-content-secondary">
+                    Open a draft. Choose who gets it and press Send there.
+                  </p>
+                  <div class="flex flex-wrap gap-1.5">
+                    {#each destinations as target}
+                      <Button
+                        size="sm"
+                        variant={target === destination ? 'primary' : 'secondary'}
+                        disabled={!result.trim() && !attachment}
+                        onclick={() => void openDraft(target)}
+                      >
+                        {labels[target]}
+                      </Button>
+                    {/each}
+                    {#if result.trim()}<Button size="sm" variant="quiet" onclick={copy}>
+                        {attachment ? 'Copy caption' : 'Copy'}
+                      </Button>{/if}
+                  </div>
+                {/if}
+              {:else}
+                <div class="flex flex-wrap gap-1.5">
+                  {#if !markedAnswer}
+                    <Button
+                      size="sm"
+                      class="flex-1"
+                      disabled={!seen.bundle}
+                      title="Pastes the draft into the text box. Uuli never sends it."
+                      onclick={insert}
+                    >
+                      Put it in {seen.app ?? 'the app'}
+                    </Button>
+                  {/if}
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    title="Writes it again. Type on the line first to say what to change."
+                    onclick={() => go('draft')}
+                  >
+                    Draft again
+                  </Button>
+                  <Button size="sm" variant="secondary" onclick={copy}>
+                    <Icon name="copy" size={14} /> Copy
+                  </Button>
+                  <Button size="sm" variant="quiet" onclick={() => (mode = 'compose')}>
+                    Open in Messages…
+                  </Button>
+                </div>
+              {/if}
             {:else}
               <p
                 class="copyable text-reading text-content-primary max-h-72 overflow-y-auto whitespace-pre-wrap"
               >
                 {result}
               </p>
-              <div class="flex gap-2">
+              <div class="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onclick={() => {
+                    spoken.stop();
+                    hideInk();
+                    mode = 'compose';
+                  }}
+                >
+                  Open in Messages…
+                </Button>
                 {#if shapes.length}
                   <Button size="sm" onclick={() => (ink ? hideInk() : void showInk())}>
                     {ink ? 'Hide marks' : 'Show marks'} ({shapes.length})
@@ -1708,7 +1998,8 @@
             {#if sawLine}
               <p class="text-caption text-content-muted flex items-center gap-1.5">
                 <Icon name="eye" size={12} />
-                {sawLine} The picture was discarded.
+                {sawLine}
+                {attachment ? 'Only the preview remains.' : 'The picture was discarded.'}
               </p>
             {/if}
           </div>

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pill-compose"
+description = "Enables the pill_compose command without any pre-configured scope."
+commands.allow = ["pill_compose"]
+
+[[permission]]
+identifier = "deny-pill-compose"
+description = "Denies the pill_compose command without any pre-configured scope."
+commands.deny = ["pill_compose"]

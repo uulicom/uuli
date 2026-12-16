@@ -75,6 +75,10 @@ function helper({
   const asked: Req[] = [];
   useLookRunner(async (req) => {
     asked.push(req);
+    if (req.do === 'crop') {
+      writeFileSync(String(req.out), Buffer.from('89504e470d0a1a0a', 'hex'));
+      return { ok: true, pixels: { width: 784, height: 418 } };
+    }
     if (req.do === 'finish') {
       if (!finish) return { ok: false, why: 'failed' };
       writeFileSync(String(req.out), 'png');
@@ -1006,4 +1010,189 @@ test('one sparse stroke across overlapping windows selects visible parts in orde
   fail = true;
   assert.ok('error' in (await draw()));
   assert.deepEqual(captured, [2, 1]);
+});
+
+test('an image-only draft outlines the same masked crop, without the pointer or any delivery tools', async () => {
+  await setUp();
+  const calls = helper();
+  const shot = await pillLook(NOTES);
+  assert.ok('look' in shot);
+  const look = getLook(shot.look.id)!;
+  look.strokes = [
+    [
+      [5, 5],
+      [20, 20]
+    ]
+  ];
+  const crop = { x: 250, y: 100, width: 500, height: 400 };
+  const fake = fakeCli(() => ({ value: { text: '', crop: { picture: 1, ...crop } } }));
+  useCliRunner(fake.runner);
+  const reply = await pillAsk('compose', NOTES, 'Share the mountain panel in Messages', [
+    shot.look.id
+  ]);
+  assert.ok('attachment' in reply, JSON.stringify(reply));
+  assert.equal(reply.text, '');
+  assert.equal(reply.attachment, 'iVBORw0KGgo=');
+  assert.deepEqual(reply.annotations?.[0].points, [
+    { x: 420, y: 140 },
+    { x: 1020, y: 460 }
+  ]);
+  const copy = calls.find((r) => r.do === 'crop');
+  assert.deepEqual(copy?.crop, crop);
+  assert.deepEqual(copy?.cover, [LINES[1].box]);
+  assert.equal(copy?.strokes, undefined);
+  assert.equal(existsSync(look.dir), false);
+  assert.ok(!fake.runs[0].args.includes('--permission-prompt-tool'));
+});
+
+test('a spoken image request keeps the caption and the masked picture together', async () => {
+  await setUp();
+  helper();
+  const shot = await pillLook(NOTES);
+  assert.ok('look' in shot);
+  const text = 'This is the view I meant! 🌲';
+  const crop = { picture: 1, x: 10, y: 5, width: 200, height: 350 };
+  useCliRunner(fakeCli(() => ({ value: { text, crop } })).runner);
+  const reply = await pillAsk(
+    'compose',
+    NOTES,
+    'Send this photo and say ' + text,
+    [shot.look.id],
+    undefined,
+    true
+  );
+  assert.ok('attachment' in reply);
+  assert.equal(reply.text, text);
+  assert.equal(reply.attachment, 'iVBORw0KGgo=');
+});
+
+test('an ambiguous or invalid picture never falls back to the whole window or a caption', async () => {
+  await setUp();
+  const calls = helper();
+  const valid = { picture: 1, x: 10, y: 5, width: 200, height: 350 };
+  for (const crop of [
+    null,
+    { ...valid, picture: 2 },
+    { ...valid, x: -1 },
+    { ...valid, width: 0 },
+    { ...valid, height: 999 },
+    { ...valid, y: '10' }
+  ]) {
+    const shot = await pillLook(NOTES);
+    assert.ok('look' in shot);
+    useCliRunner(fakeCli(() => ({ value: { text: crop ? 'A caption' : '', crop } })).runner);
+    const reply = await pillAsk('compose', NOTES, 'Share the drawing in Messages', [shot.look.id]);
+    assert.ok('error' in reply, JSON.stringify(reply));
+    assert.equal(getLook(shot.look.id), null);
+  }
+  assert.equal(
+    calls.some((r) => r.do === 'crop'),
+    false
+  );
+});
+
+test('Messages delivery takes literal recipients from the live request before seeing any pixels', async () => {
+  await setUp();
+  const { pillPresentation } = await import('../src/lib/server/pill.ts');
+  const question = 'Send the photo to Iris and Rowan in Messages';
+  const fake = fakeCli(() => ({
+    value: { presentation: 'messages', recipients: ['Iris', 'Rowan'] }
+  }));
+  useCliRunner(fake.runner);
+  assert.deepEqual(await pillPresentation(question, [], true), {
+    mode: 'messages',
+    names: ['iris', 'rowan']
+  });
+  for (const recipients of [['Iris', 'Sam'], ['Iris', 'Row'], ['Iris', 'Iris'], [], ['Iris', 4]]) {
+    useCliRunner(fakeCli(() => ({ value: { presentation: 'messages', recipients } })).runner);
+    assert.equal(await pillPresentation(question, [], true), 'messages');
+  }
+});
+
+test('Messages matches every requested person in exactly one thread without dropping extra members', async () => {
+  const { matchingThreads, messageThreads } =
+    await import('../src/lib/server/screen/message-draft.ts');
+  const { handleKey } = await import('@uuli/funnel');
+  const names = ['Iris Test', 'Rowan Example', 'Sam Example', 'Iris Other'];
+  const handles = names.map((_, i) => '+1202555010' + i);
+  const contacts = new Map(
+    names.map((name, i) => [handleKey(handles[i]), { name, card: String(i) }])
+  );
+  const chat = (thread: string, ...people: number[]) =>
+    people.map((i) => ({ thread, address: handles[i], title: '' }));
+  const rows = [...chat('chat1', 0, 1, 2), ...chat('chat2', 1, 0), ...chat(handles[0], 0)];
+  assert.deepEqual(matchingThreads(['iris', 'rowan'], rows, contacts), [
+    {
+      names: ['Iris Test', 'Rowan Example'],
+      thread: 'chat2',
+      label: 'Iris Test, Rowan Example',
+      handles: [handles[1], handles[0]]
+    }
+  ]);
+  assert.equal(matchingThreads(['iris'], rows, contacts)[0].thread, handles[0]);
+  assert.deepEqual(matchingThreads(['iris', 'sam'], rows, contacts), []);
+  assert.deepEqual(matchingThreads(['iris', 'iris test'], rows, contacts), []);
+  assert.deepEqual(matchingThreads(['iris', 'rowan'], chat('chat1&body=x', 0, 1), contacts), []);
+  assert.equal(
+    matchingThreads(['iris', 'rowan'], [...rows, ...chat('chat3', 3, 1)], contacts).length,
+    2
+  );
+  assert.equal(
+    matchingThreads(['iris test', 'rowan'], [...rows, ...chat('chat3', 3, 1)], contacts).length,
+    1
+  );
+  assert.ok('error' in (await messageThreads(['iris', 'rowan'])));
+});
+
+test('a single doubled letter can resolve a spoken pair, while typed variants require a choice', async () => {
+  const { matchingThreads } = await import('../src/lib/server/screen/message-draft.ts');
+  const contacts = new Map([
+    ['2025550112', { card: 'a', name: 'Elliot Example' }],
+    ['2025550113', { card: 'b', name: 'Kim Test' }]
+  ]);
+  const rows = ['+12025550112', '+12025550113'].map((address) => ({
+    address,
+    thread: 'chat123',
+    title: ''
+  }));
+  const matches = matchingThreads(['eliot', 'kim'], rows, contacts);
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].confirm, true);
+  const current = rows.map((row) => ({ ...row, thread: 'abcd0123456789ab'.repeat(2) }));
+  assert.equal(matchingThreads(['eliot', 'kim'], current, contacts, true)[0].confirm, undefined);
+  assert.equal(matchingThreads(['eliot', 'kim'], [...current, ...rows], contacts, true).length, 2);
+  assert.deepEqual(
+    matchingThreads(['eliot', 'kim'], [...current, ...rows], contacts, true)[0].names,
+    []
+  );
+  assert.equal(matches[0].label, 'Elliot Example, Kim Test');
+});
+
+test('the local Messages lookup needs only chat membership and excludes archived or larger threads', async () => {
+  const { threadMembers } = await import('../src/lib/server/screen/message-draft.ts');
+  const { DatabaseSync } = await import('node:sqlite');
+  const dir = mkdtempSync(join(tmpdir(), 'draft-test-'));
+  const file = join(dir, 'threads.db');
+  try {
+    const db = new DatabaseSync(file);
+    try {
+      db.exec(`create table chat(chat_identifier text,display_name text,is_archived integer,is_filtered integer,is_blackholed integer);
+        create table chat_handle_join(chat_id integer,handle_id integer);
+        create table handle(id text);
+        insert into handle values('+12025550100'),('+12025550101'),('+12025550102');
+        insert into chat values('chat1','Friends',0,0,0),('chat2',null,0,0,0),('chat3',null,1,0,0);
+        insert into chat_handle_join values(1,1),(1,2),(2,1),(2,2),(2,3),(3,1),(3,2);`);
+    } finally {
+      db.close();
+    }
+    const rows = await threadMembers(file, 2);
+    assert.deepEqual(
+      rows?.map((r) => r.thread),
+      ['chat1', 'chat1']
+    );
+    assert.deepEqual(rows?.map((r) => r.address).sort(), ['+12025550100', '+12025550101']);
+    assert.equal(await threadMembers(file, 0), null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

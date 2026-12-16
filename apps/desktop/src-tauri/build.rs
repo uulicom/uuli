@@ -4,6 +4,7 @@ fn main() {
         println!("cargo:rerun-if-changed=src/pill/microphone.m");
         println!("cargo:rerun-if-changed=src/pill/warp.m");
         println!("cargo:rerun-if-changed=src/pill/title.m");
+        println!("cargo:rerun-if-changed=src/pill/compose.m");
         println!("cargo:rustc-link-lib=framework=ApplicationServices");
         println!("cargo:rustc-link-lib=framework=Carbon");
         println!("cargo:rustc-link-lib=framework=AVFoundation");
@@ -18,6 +19,7 @@ fn main() {
             .file("src/pill/microphone.m")
             .file("src/pill/warp.m")
             .file("src/pill/title.m")
+            .file("src/pill/compose.m")
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .compile("pill_microphone");
@@ -40,6 +42,7 @@ fn main() {
             "pill_drag",
             "pill_pick",
             "pill_annotate",
+            "pill_compose",
             "pill_release",
             "pill_keys",
             "pill_cloak",

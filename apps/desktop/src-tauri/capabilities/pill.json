@@ -19,6 +19,7 @@
     "allow-pill-drag",
     "allow-pill-pick",
     "allow-pill-annotate",
+    "allow-pill-compose",
     "allow-pill-release",
     "allow-pill-keys",
     "allow-pill-cloak",

@@ -1,3 +1,5 @@
+import { messageThreads, requestedNames } from '#lib/server/screen/message-draft.ts';
+import { sensitiveInput } from '#lib/server/direct-input.ts';
 import { record } from '#lib/server/diagnostics.ts';
 import type { Fields } from '#lib/server/diagnostic-events.ts';
 import { error, json } from '@sveltejs/kit';
@@ -80,6 +82,7 @@ export async function POST({ request }) {
     action?: unknown;
     context?: PillContext;
     instruction?: unknown;
+    names?: unknown;
     rect?: unknown;
     looks?: unknown;
     bundle?: unknown;
@@ -98,11 +101,35 @@ export async function POST({ request }) {
   const looks = Array.isArray(body.looks)
     ? body.looks.filter((id): id is string => typeof id === 'string')
     : [];
+  if (body.action === 'check-draft') {
+    const text = body.text;
+    return json({
+      ok:
+        typeof text === 'string' &&
+        !!text.trim() &&
+        Buffer.byteLength(text) <= 64000 &&
+        !text.includes('\0') &&
+        !sensitiveInput(text)
+    });
+  }
   if (body.action === 'presentation') {
     const instruction = typeof body.instruction === 'string' ? body.instruction : '';
-    const mode = await pillPresentation(instruction, looks);
-    report('presentation', mode, Math.min(looks.length, MOST_LOOKS));
-    return json({ mode });
+    const choice = await pillPresentation(instruction, looks, true);
+    const mode = typeof choice === 'string' ? choice : choice.mode;
+    report(
+      'presentation',
+      mode === 'agent' || mode === 'draft' || mode === 'form' || mode === 'annotate'
+        ? mode
+        : 'compose',
+      Math.min(looks.length, MOST_LOOKS)
+    );
+    return json(typeof choice === 'string' ? { mode: choice } : choice);
+  }
+  if (body.action === 'message-threads') {
+    const question = typeof body.instruction === 'string' ? body.instruction : '';
+    const names = requestedNames(question, body.names);
+    if (!names.length || sensitiveInput(question)) error(400);
+    return json(await messageThreads(names, body.spoken === true));
   }
   if (body.action === 'look') {
     const rect = rectOf(body.rect);
@@ -162,6 +189,7 @@ export async function POST({ request }) {
     return json({ ok: true });
   }
   if (
+    body.action === 'compose' ||
     body.action === 'draft' ||
     body.action === 'explain' ||
     body.action === 'ask' ||

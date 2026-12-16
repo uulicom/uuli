@@ -1112,6 +1112,226 @@ pub fn pill_cloak(app: AppHandle, on: bool) {
     });
 }
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[repr(i32)]
+pub enum Destination {
+    Messages = 1,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct MessageThread {
+    thread: String,
+    handles: Vec<String>,
+    names: Vec<String>,
+}
+
+impl MessageThread {
+    fn valid(&self) -> bool {
+        let n = self.handles.len();
+        (1..=12).contains(&n)
+            && (self.names.is_empty() || self.names.len() == n)
+            && self
+                .names
+                .iter()
+                .all(|name| !name.is_empty() && name.len() <= 512)
+            && self.handles.iter().all(|h| {
+                (3..=254).contains(&h.len())
+                    && (h.bytes().all(|b| b.is_ascii_digit() || b == b'+')
+                        || (h.contains('@')
+                            && h.bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"@._+-".contains(&b))))
+            })
+            && if n == 1 {
+                self.thread.eq_ignore_ascii_case(&self.handles[0])
+            } else {
+                (self.thread.len() == 32 && self.thread.bytes().all(|b| b.is_ascii_hexdigit()))
+                    || self.thread.strip_prefix("chat").is_some_and(|s| {
+                        (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
+                    })
+            }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DraftOutcome {
+    Ready,
+    Failed,
+    Occupied,
+    Copied,
+    Unconfirmed,
+    Access,
+    Thread,
+    Focus,
+    Caption,
+}
+
+impl From<i32> for DraftOutcome {
+    fn from(status: i32) -> Self {
+        // Keep in sync with the return codes in compose.m.
+        match status {
+            1 => Self::Ready,
+            -1 => Self::Occupied,
+            -2 => Self::Copied,
+            -3 => Self::Unconfirmed,
+            -4 => Self::Access,
+            -5 => Self::Thread,
+            -6 => Self::Focus,
+            -7 => Self::Caption,
+            _ => Self::Failed,
+        }
+    }
+}
+
+/// The shell builds the Messages link. No caller can provide a URL or action.
+#[tauri::command(async)]
+pub fn pill_compose(
+    app: AppHandle,
+    conversation: Option<MessageThread>,
+    destination: Destination,
+    text: String,
+    pid: Option<i32>,
+    attachment: Option<String>,
+) -> DraftOutcome {
+    if let Some(thread) = conversation {
+        if !matches!(destination, Destination::Messages) || pid.is_some() || !thread.valid() {
+            return DraftOutcome::Failed;
+        }
+        let Ok(target) = serde_json::to_string(&thread) else {
+            return DraftOutcome::Failed;
+        };
+        let outcome = compose(destination, text, None, attachment, Some(target));
+        return outcome;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    if app
+        .run_on_main_thread(move || {
+            let _ = tx.send(compose(destination, text, pid, attachment, None));
+        })
+        .is_err()
+    {
+        return DraftOutcome::Failed;
+    }
+    rx.recv().unwrap_or(DraftOutcome::Failed)
+}
+
+fn compose(
+    destination: Destination,
+    text: String,
+    pid: Option<i32>,
+    attachment: Option<String>,
+    target: Option<String>,
+) -> DraftOutcome {
+    if (text.trim().is_empty() && attachment.is_none()) || text.len() > 64000 {
+        return DraftOutcome::Failed;
+    }
+    if attachment.as_ref().is_some_and(|png| {
+        png.is_empty()
+            || png.len() > 8 * 1024 * 1024
+            || !matches!(destination, Destination::Messages)
+    }) {
+        return DraftOutcome::Failed;
+    }
+    if pid.is_some() {
+        return DraftOutcome::Failed;
+    }
+    let Ok(body) = std::ffi::CString::new(text) else {
+        return DraftOutcome::Failed;
+    };
+    let Ok(png) = attachment.map(std::ffi::CString::new).transpose() else {
+        return DraftOutcome::Failed;
+    };
+    let Ok(target) = target.map(std::ffi::CString::new).transpose() else {
+        return DraftOutcome::Failed;
+    };
+    extern "C" {
+        fn uuli_compose(
+            destination: i32,
+            pid: i32,
+            body: *const std::ffi::c_char,
+            png: *const std::ffi::c_char,
+            target: *const std::ffi::c_char,
+        ) -> i32;
+    }
+    // SAFETY: compose.m copies its inputs before returning.
+    let status = unsafe {
+        uuli_compose(
+            destination as i32,
+            pid.unwrap_or(0),
+            body.as_ptr(),
+            png.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            target.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+        )
+    };
+    DraftOutcome::from(status)
+}
+
+#[test]
+fn a_partial_messages_handoff_is_never_ready() {
+    use DraftOutcome::*;
+    for (code, expected) in [
+        (1, Ready),
+        (0, Failed),
+        (-1, Occupied),
+        (-2, Copied),
+        (-3, Unconfirmed),
+        (-4, Access),
+        (-5, Thread),
+        (-6, Focus),
+        (-7, Caption),
+        (2, Failed),
+    ] {
+        assert_eq!(DraftOutcome::from(code), expected);
+    }
+}
+
+#[test]
+fn only_a_fixed_messages_thread_can_be_opened() {
+    let mut group = MessageThread {
+        thread: "chat123".into(),
+        names: vec![],
+        handles: vec!["+12025550110".into(), "example@example.org".into()],
+    };
+    assert!(group.valid());
+    group.thread = "abcde01234567890".repeat(2);
+    assert!(group.valid());
+    for invalid in [
+        "chat",
+        "chat123&body=hello",
+        "file:///tmp",
+        "chat%20",
+        "123",
+    ] {
+        group.thread = invalid.into();
+        assert!(!group.valid());
+    }
+    group.handles.pop();
+    assert!(!group.valid());
+    group.thread = group.handles[0].clone();
+    assert!(group.valid());
+    group.handles[0].push_str("?body=x");
+    assert!(!group.valid());
+}
+
+#[test]
+fn draft_targets_are_closed() {
+    for target in ["messages"] {
+        assert!(serde_json::from_value::<Destination>(json!(target)).is_ok());
+    }
+    for target in [
+        "email",
+        "slack",
+        "whatsapp",
+        "send",
+        "terminal",
+        "file:///tmp",
+        "com.apple.mail",
+    ] {
+        assert!(serde_json::from_value::<Destination>(json!(target)).is_err());
+    }
+}
+
 /// Read just the requested front window's label, without a selection or a picture.
 #[tauri::command(async)]
 pub fn pill_title(pid: i32) -> Option<String> {

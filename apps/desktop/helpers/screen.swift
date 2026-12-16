@@ -578,7 +578,7 @@ case "region":
     args: [
       "-R", "\(Int(rect.minX)),\(Int(rect.minY)),\(Int(rect.width)),\(Int(rect.height))",
     ], path: path, windows: { apps(in: rect) })
-case "finish":
+case "finish", "crop":
   guard let path = req["path"] as? String, let to = req["out"] as? String,
     let image = load(path)
   else { fail("failed", "bad request") }
@@ -628,8 +628,21 @@ case "finish":
         x: b.minX * scale, y: Double(height) - b.maxY * scale, width: b.width * scale,
         height: b.height * scale))
   }
-  guard let made = ctx.makeImage(), save(made, to: to) else { fail("failed", "not written") }
-  out(["ok": true, "pixels": ["width": width, "height": height]])
+  guard var made = ctx.makeImage() else { fail("failed", "no image") }
+  // Compose uses this same masked canvas, without the user's ink. Crop coordinates
+  // are thousandths of the picture from its top left, like the outline on screen.
+  if req["do"] as? String == "crop" {
+    guard let box = rectOf(req["crop"]),
+      CGRect(x: 0, y: 0, width: 1000, height: 1000).contains(box)
+    else { fail("failed", "invalid crop") }
+    let pixels = box.applying(CGAffineTransform(
+      scaleX: CGFloat(width) / 1000, y: CGFloat(height) / 1000)).integral
+    guard pixels.width >= 8, pixels.height >= 8, let part = made.cropping(to: pixels)
+    else { fail("failed", "empty crop") }
+    made = part
+  }
+  guard save(made, to: to) else { fail("failed", "not written") }
+  out(["ok": true, "pixels": ["width": made.width, "height": made.height]])
 default:
   fail("failed", "unknown request")
 }
