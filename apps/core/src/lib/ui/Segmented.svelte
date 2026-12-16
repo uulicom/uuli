@@ -61,7 +61,7 @@
 >
   {#if thumb}
     <span
-      class="bg-surface-inset shadow-1 pointer-events-none absolute inset-y-0.5 rounded-8 {placed
+      class="bg-surface-page dark:bg-surface-inset shadow-1 pointer-events-none absolute inset-y-0.5 rounded-8 {placed
         ? 'ease-spring transition-[inset-inline-start,inline-size] duration-(--motion-base)'
         : ''}"
       style:inset-inline-start="{thumb.at}px"
@@ -77,7 +77,7 @@
       tabindex={value === o.id ? 0 : -1}
       class="text-small pressable relative flex h-7 items-center gap-1.5 rounded-8 px-3 font-medium {value ===
       o.id
-        ? 'text-content-primary'
+        ? 'text-accent-label dark:text-content-primary font-semibold'
         : 'text-content-secondary hover:text-content-primary'}"
       onclick={() => (value = o.id)}
     >

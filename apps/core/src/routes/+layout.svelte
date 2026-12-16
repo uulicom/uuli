@@ -1,6 +1,7 @@
 <script lang="ts">
   import '@fontsource-variable/plus-jakarta-sans';
   import '../app.css';
+  import { watchAppearance } from '#lib/settings/appearance.svelte.ts';
   import ModelDownload from '#lib/flow/ModelDownload.svelte';
   import { onMount } from 'svelte';
   import { afterNavigate, goto } from '$app/navigation';
@@ -38,6 +39,8 @@
       body: JSON.stringify({ screen })
     }).catch(() => {});
   });
+
+  onMount(watchAppearance);
 
   onMount(() => {
     const openChat = (e: Event) => {

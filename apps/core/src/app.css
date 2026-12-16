@@ -1,13 +1,13 @@
 @import 'tailwindcss';
 
 /*
- * Uuli's look (docs/design-2026-11-20.md). A dark, calm Mac window: a
- * deep window ground that holds the sidebar, a lifted sheet that holds the screen, neutral ink
+ * Uuli's look (docs/design-2026-11-20.md). A calm Mac window: a
+ * window ground that holds the sidebar, a lifted sheet that holds the screen, neutral ink
  * for everything ordinary, and a violet accent for what needs the person.
  * Red is for overdue and scams only. Colour is a signal here, never decoration.
  */
 
-/* The window is dark, always. `.dark` is on `<html>` so a `dark:` variant agrees. */
+/* Set on the root before the first paint, including the floating windows. */
 @custom-variant dark (&:where(.dark, .dark *));
 
 /*
@@ -97,6 +97,8 @@
   --color-provider-codex: #c5dbfa;
 
   /* Keep the original mark. UI gradients run through pink to violet. */
+  --color-mark-gold: #ffd633;
+  --color-mark-pink: #ff4d9e;
   --color-mark-orange: #ff8a45;
   --color-mark-orchid: #d95ce0;
   --color-band-1: #ffd633;
@@ -187,6 +189,65 @@
   --shadow-3: 0 4px 8px rgb(0 0 0 / 0.4), 0 12px 28px rgb(0 0 0 / 0.52);
 }
 
+:root.dark {
+  color-scheme: dark;
+}
+
+/* The same paper, ink and violet as the light website. Keep the mark's original colours. */
+:root:not(.dark) {
+  color-scheme: light;
+  --color-surface-window: #f7f8fc;
+  --color-surface-sunken: #eff1f7;
+  --color-surface-sunken-hover: #e7e9f2;
+  --color-surface-page: #ffffff;
+  --color-surface-card: #f7f8fc;
+  --color-surface-card-hover: #edf0f7;
+  --color-surface-inset: #e6e8f2;
+  --color-surface-well: #eef0f7;
+  --color-surface-inverted: #242037;
+  --color-content-primary: #151622;
+  --color-content-secondary: #454b60;
+  --color-content-muted: #565c70;
+  --color-content-inverted: #ffffff;
+  --color-content-disabled: #858a9c;
+  --color-action-primary: #242037;
+  --color-action-primary-label: #ffffff;
+  --color-action-primary-hover: #40375c;
+  --color-action-secondary-label: #242037;
+  --color-action-quiet-label: #4f5468;
+  --color-border-subtle: #14162b1f;
+  --color-border-control: #15173942;
+  --color-border-strong: #15173980;
+  --color-accent: #7042b7;
+  --color-accent-label: #6335a7;
+  --color-accent-surface: color-mix(in srgb, var(--color-accent) 9%, transparent);
+  --color-focus-ring: #a92b68;
+  --color-status-busy: #30579b;
+  --color-status-danger: #b52341;
+  --color-status-danger-label: #a31938;
+  --color-status-danger-surface: #fce8ec;
+  --color-status-success: #087956;
+  --color-status-success-label: #086345;
+  --color-status-success-surface: #dff5eb;
+  --color-status-caution: #966000;
+  --color-status-caution-label: #79480a;
+  --color-status-caution-surface: #fff1ce;
+  --color-content-accent: #b52468;
+  --color-coverage-covered-surface: #dff5eb;
+  --color-coverage-light-surface: #fff1ce;
+  --color-coverage-none-surface: #fce8ec;
+  /* The bands carry words and chart labels, including on tinted cards. */
+  --color-band-1: #92500c;
+  --color-band-2: #aa305c;
+  --color-band-3: #a61b72;
+  --color-band-4: #6434ad;
+  --color-provider-claude: #9d391a;
+  --color-provider-codex: #315ba3;
+  --shadow-1: 0 1px 2px rgb(28 34 69 / 0.08), 0 1px 3px rgb(28 34 69 / 0.06);
+  --shadow-2: 0 2px 4px rgb(28 34 69 / 0.08), 0 4px 10px rgb(28 34 69 / 0.1);
+  --shadow-3: 0 4px 8px rgb(28 34 69 / 0.08), 0 12px 28px rgb(28 34 69 / 0.14);
+}
+
 @utility shadow-1 {
   box-shadow: var(--shadow-1);
 }
@@ -245,7 +306,6 @@ body {
   user-select: none;
   -webkit-user-select: none;
   cursor: default;
-  color-scheme: dark;
 }
 
 /*

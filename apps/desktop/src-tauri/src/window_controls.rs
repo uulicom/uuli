@@ -6,8 +6,7 @@
 //!   compact unified style makes the bar the height of a compact toolbar, and AppKit centres the
 //!   buttons in it. Leave `trafficLightPosition` unset: moving the buttons by hand does not hold.
 //! - The zoom. The window answers `animationResizeTime:` with zero, so a zoom is one resize the
-//!   page lays out on the next frame. The window and webview are the page colour
-//!   (`background_color` in `main.rs`), so an unpainted frame is dark.
+//!   page lays out on the next frame. AppKit supplies the window background until the page paints.
 
 use std::ffi::c_void;
 use std::ptr::NonNull;

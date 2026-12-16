@@ -377,7 +377,13 @@
     });
     watch.observe(canvas);
     wide = renderer.width >= 640;
+    function recolor() {
+      renderer?.recolor();
+      wake();
+    }
+    window.addEventListener('uuli-appearance', recolor);
     return () => {
+      window.removeEventListener('uuli-appearance', recolor);
       watch.disconnect();
       cancelAnimationFrame(raf);
       raf = 0;

@@ -56,13 +56,13 @@
 
 <style>
   .band-1 {
-    stop-color: var(--color-band-1);
+    stop-color: var(--color-mark-gold);
   }
   .band-2 {
     stop-color: var(--color-mark-orange);
   }
   .band-3 {
-    stop-color: var(--color-band-3);
+    stop-color: var(--color-mark-pink);
   }
   .band-4 {
     stop-color: var(--color-mark-orchid);

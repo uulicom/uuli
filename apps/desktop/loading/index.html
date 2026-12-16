@@ -4,6 +4,9 @@
     <meta charset="utf-8" />
     <title>Uuli</title>
     <style>
+      :root {
+        color-scheme: light dark;
+      }
       html,
       body {
         margin: 0;
@@ -34,6 +37,19 @@
       .muted {
         color: #9a9fb0;
         font-size: 13px;
+      }
+      @media (prefers-color-scheme: light) {
+        html,
+        body {
+          background: #f7f8fc;
+          color: #151622;
+        }
+        #open {
+          background: #e5e7f0;
+        }
+        .muted {
+          color: #595f73;
+        }
       }
       /* The Uuli mark drawing itself in while the wait lasts; the still mark for reduced motion. */
       .mark {

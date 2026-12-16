@@ -76,14 +76,21 @@ export function createField(
   const ctx = canvas.getContext('2d');
   const style = getComputedStyle(document.documentElement);
   // The four bands and the ink, read from the tokens so the canvas can never drift from the page.
-  const palette = [
+  const colors = () => [
     rgb(style.getPropertyValue('--color-band-1')),
     rgb(style.getPropertyValue('--color-band-2')),
     rgb(style.getPropertyValue('--color-band-3')),
     rgb(style.getPropertyValue('--color-band-4')),
     rgb(style.getPropertyValue('--color-content-primary'))
   ];
-  const sprites = palette.map(sprite);
+  let palette = colors();
+  let sprites = palette.map(sprite);
+  function recolor() {
+    palette = colors();
+    sprites = palette.map(sprite);
+    onbegin?.();
+  }
+  window.addEventListener('uuli-appearance', recolor);
   const INK = 4;
 
   // One dot per index. A dot flies a curve from s through c to t, lingers at t, then fades.
@@ -562,6 +569,7 @@ export function createField(
     },
 
     destroy() {
+      window.removeEventListener('uuli-appearance', recolor);
       watch.disconnect();
       wipe();
     }
