@@ -133,6 +133,7 @@ fn main() {
         pill::audio::pill_warp,
         pill::audio::voice_inputs,
         pill::pill_ready,
+        pill::pill_spoken,
         pill::pill_size,
         pill::pill_drag,
         pill::pill_pick,

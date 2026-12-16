@@ -36,6 +36,10 @@ test('the same closed schema guards storage, report and clear', async () => {
     });
     for (const event of [
       'ai.ended',
+      'cli.ended',
+      'provider.check',
+      'mcp.denied',
+      'chat.stopped',
       'voice.state',
       'chat.failed',
       'ui.failed',
@@ -143,4 +147,38 @@ test('the same closed schema guards storage, report and clear', async () => {
 });
 test('no reports from an unrelated process', async () => {
   assert.equal((await post({ action: 'export', range: 'week' })).status, 503);
+});
+
+test('connection and idle events export only known reasons, never credentials or output', async (t) => {
+  const db = openHistory(join(root, 'status'));
+  t.after(() => db.close());
+  await withHistory(db, () => {
+    const status = { provider: 'claude', step: 'sign-in', reason: 'signed-out', ms: 10 } as const;
+    const ended = {
+      provider: 'codex',
+      operation: 'request',
+      ms: 910000,
+      code: null,
+      idleMs: 900000,
+      lastActivity: 'tool',
+      deadline: 'idle',
+      reason: 'timeout'
+    } as const;
+    record('provider.check', status);
+    record('mcp.denied', { reason: 'setup' });
+    record('cli.ended', ended);
+    record('chat.stopped', { ms: 42 });
+    record('provider.check', { ...status, reason: secret as 'ready' });
+    record('cli.ended', { ...ended, lastActivity: secret as 'tool' });
+    record('mcp.denied', { reason: secret as 'setup' });
+    record('chat.stopped', { ms: 42, message: secret } as { ms: number });
+  });
+  const rows = db.read(0);
+  assert.equal(rows.length, 4);
+  assert.ok(!JSON.stringify(rows).includes(secret));
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
+  const timeline = strFromU8(files['events.jsonl']);
+  for (const event of ['provider.check', 'cli.ended', 'mcp.denied', 'chat.stopped'])
+    assert.ok(timeline.includes(event));
 });

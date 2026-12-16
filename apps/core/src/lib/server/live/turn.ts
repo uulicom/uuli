@@ -110,6 +110,7 @@ export interface WriteTurn {
 
 export interface LiveTurn {
   diagnostics?: ReturnType<typeof scope>;
+  onTool?: () => void;
   pages?: PageVisit[];
   readonly token: string;
   readonly agent: AgentChoice;
@@ -319,6 +320,7 @@ export function turnOf(token: string): LiveTurn | null {
 export function closeTurn(turn: LiveTurn): void {
   turn.closed = true;
   delete turn.diagnostics;
+  delete turn.onTool;
   open.delete(keyOf(turn.token));
   enders.get(turn)?.abort();
 }

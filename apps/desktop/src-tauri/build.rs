@@ -34,6 +34,7 @@ fn main() {
             "pill_warp",
             "voice_inputs",
             "pill_ready",
+            "pill_spoken",
             "pill_size",
             "pill_drag",
             "pill_pick",

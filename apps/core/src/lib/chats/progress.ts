@@ -44,6 +44,7 @@ export interface Step {
 
 /** The answer being made, as the page gets it. */
 export interface ProgressView {
+  stopLine?: string;
   steps: Step[];
   /** The answer so far, as the AI writes it, with Uuli's own control lines held back. */
   draft: string;
@@ -69,6 +70,7 @@ export interface PageVisit {
 }
 
 export interface Trail {
+  stopped?: boolean;
   diagnostic?: { reference: string; request: string };
   pages?: PageVisit[];
   steps: Step[];

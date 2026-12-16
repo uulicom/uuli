@@ -753,6 +753,21 @@ test('a general agent request without a window starts a chat directly', async ()
   assert.ok(!fake.runs[0].args.includes('--input-format'));
 });
 
+test('a spoken Ask Uuli chat returns its script to the pill only and retains permission suggestions', async () => {
+  await setUp({ sees: false });
+  const { createChat, getChat } = await import('../src/lib/server/chats.ts');
+  const fake = fakeCli(() => ({
+    value: { answer: 'Here is the plan.', speech: 'A quick summary.', sources: [], permissions: [] }
+  }));
+  useCliRunner(fake.runner);
+  const chat = await createChat({});
+  const answer = await pillAsk('agent', NOTES, 'Plan my afternoon.', [], chat.id, true);
+  assert.deepEqual(answer, { text: 'Here is the plan.', speech: 'A quick summary.' });
+  assert.doesNotMatch(JSON.stringify(await getChat(chat.id)), /A quick summary/);
+  assert.match(fake.runs[0].args.join(' '), /speech/);
+  assert.match(fake.runs[0].args.join(' '), /permissions/);
+});
+
 test('a form returns editable values by field order and rejects extra suggestions', async () => {
   await setUp();
   helper();

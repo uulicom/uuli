@@ -193,7 +193,8 @@ export async function pillAsk(
   ctx: PillContext,
   instruction: string | undefined,
   lookIds: string[],
-  chat?: string
+  chat?: string,
+  spoken = false
 ) {
   const ids = lookIds.slice(0, MOST_LOOKS);
   // Each look is the ask's from here: off its five-minute timer, and removed when the ask ends.
@@ -245,9 +246,12 @@ export async function pillAsk(
         looks.length = 0;
       }
       const { say } = await import('./chats.ts');
-      const said = await say(chat, question, { screenContext });
+      const said = await say(chat, question, { screenContext, spoken });
       return said
-        ? { text: said.reply.text || 'Open the chat to review the result.' }
+        ? {
+            ...(said.speech ? { speech: said.speech } : {}),
+            text: said.reply.text || 'Open the chat to review the result.'
+          }
         : { error: 'Uuli could not start that chat.' };
     }
     return await overlayAsk(mode, context, instruction, looks);
