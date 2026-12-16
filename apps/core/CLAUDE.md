@@ -294,7 +294,7 @@ Decisions for the first run: `docs/decisions/2026-12-06_the-first-run-reads-with
 
 ## Software updates
 
-The settings panel and banner share `src/lib/settings/updates.svelte.ts`. The shell posts through `/api/updates` with the window cookie and the launch key. `src/lib/server/updates.ts` holds release choices in memory. Only the automatic check preference and local hour are saved.
+Only the Software updates panel polls `src/lib/settings/updates.svelte.ts`. The installed Mac offers updates at launch on the bundled splash. Launch approval expires if either idle check fails. The shell posts through `/api/updates` with the window cookie and the launch key. `src/lib/server/updates.ts` holds release choices in memory. Only the automatic check preference and local hour are saved.
 
 ## Tests
 

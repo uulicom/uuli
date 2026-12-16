@@ -56,6 +56,8 @@ struct Kept {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     microphone: Option<audio::Microphone>,
     #[serde(default)]
+    speak_replies: bool,
+    #[serde(default)]
     bindings_set: bool,
 }
 
@@ -84,6 +86,7 @@ struct State {
     display: u32,
     shown: bool,
     temporary: bool,
+    speak_replies: bool,
     voice: Option<String>,
     dictation: Option<String>,
     microphone: Option<audio::Microphone>,
@@ -139,6 +142,7 @@ fn read_kept(file: &Path, initial: Anchor) -> Kept {
             voice: None,
             dictation: None,
             microphone: None,
+            speak_replies: false,
             bindings_set: false,
         })
 }
@@ -156,6 +160,7 @@ fn save(
         voice,
         dictation,
         microphone: s.microphone.clone(),
+        speak_replies: s.speak_replies,
         bindings_set: true,
     };
     std::fs::write(&s.file, serde_json::to_vec(&kept)?)
@@ -294,6 +299,7 @@ pub fn open(app: &AppHandle, server: &Url, dev_home: Option<&Path>) {
             display: kept.display,
             shown: kept.shown,
             temporary: false,
+            speak_replies: kept.speak_replies,
             voice: kept.voice,
             dictation: kept.dictation,
             microphone: kept.microphone,
@@ -737,9 +743,25 @@ pub fn pill_ready() -> Value {
             "front": front_json(s.front.as_ref()),
             "panel": s.panel,
             "displays": s.displays,
+            "speakReplies": s.speak_replies,
         }),
         None => Value::Null,
     }
+}
+
+/// Only a user toggle changes this preference. Closing the webview stops audio locally.
+#[tauri::command]
+pub fn pill_spoken(enabled: bool) -> bool {
+    let mut guard = state();
+    let Some(s) = guard.as_mut() else {
+        return false;
+    };
+    let old = std::mem::replace(&mut s.speak_replies, enabled);
+    if save(s, s.shown, s.voice.clone(), s.dictation.clone()).is_err() {
+        s.speak_replies = old;
+        return false;
+    }
+    true
 }
 
 /// The page measured itself: the window takes that size at its spot.
@@ -1146,12 +1168,18 @@ mod tests {
             voice: None,
             dictation: None,
             microphone: None,
+            speak_replies: false,
             bindings_set: false,
         };
         let text = serde_json::to_string(&kept).unwrap();
+        let previous: Kept = serde_json::from_str(
+            r#"{"edge":"left","slot":3,"display":7,"shown":false,"bindings_set":false}"#,
+        )
+        .unwrap();
+        assert!(!previous.speak_replies);
         assert_eq!(
             text,
-            r#"{"edge":"left","slot":3,"display":7,"shown":false,"bindings_set":false}"#
+            r#"{"edge":"left","slot":3,"display":7,"shown":false,"speak_replies":false,"bindings_set":false}"#
         );
         let back: Kept = serde_json::from_str(&text).unwrap();
         assert_eq!(back.anchor, kept.anchor);
@@ -1194,10 +1222,12 @@ mod tests {
                 uid: "test-input".into(),
                 name: "Desk mic".into(),
             }),
+            speak_replies: true,
             bindings_set: true,
         };
         let back: Kept = serde_json::from_slice(&serde_json::to_vec(&kept).unwrap()).unwrap();
         assert!(!back.shown);
+        assert!(back.speak_replies);
         assert_eq!(back.voice, kept.voice);
         assert_eq!(back.dictation, kept.dictation);
         assert_eq!(back.microphone, kept.microphone);

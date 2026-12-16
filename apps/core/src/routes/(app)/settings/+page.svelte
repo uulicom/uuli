@@ -722,7 +722,7 @@
           )}
           <VoiceSettings />
         </section>
-        <section id="updates" tabindex="-1" class="grid gap-3"><Updates settings /></section>
+        <section id="updates" tabindex="-1" class="grid gap-3"><Updates /></section>
         <div id="reactions" tabindex="-1"><Reactions /></div>
       {:else if section === 'privacy'}
         <section

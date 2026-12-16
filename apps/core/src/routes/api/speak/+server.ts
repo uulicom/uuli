@@ -13,8 +13,8 @@ export async function POST({ request }) {
   const started = performance.now();
   let reason: Fields<'voice.synthesis'>['reason'] = 'failed';
   try {
-    const { text } = (await request.json()) as { text?: string };
-    if (!text?.trim()) {
+    const { text, localOnly } = (await request.json()) as { text?: string; localOnly?: boolean };
+    if (typeof text !== 'string' || !text.trim()) {
       reason = 'empty';
       return new Response('empty', { status: 400 });
     }
@@ -23,7 +23,9 @@ export async function POST({ request }) {
       reason = 'skipped';
       return new Response(null, { status: 204 });
     }
-    const out = await speak(words, undefined, { checked: true });
+    const out = await speak(words, localOnly === true ? { provider: 'uuli' } : undefined, {
+      checked: true
+    });
     if (isUnavailable(out)) {
       reason = 'unavailable';
       return json(out);

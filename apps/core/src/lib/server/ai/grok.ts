@@ -35,6 +35,7 @@ type Turn = {
   model?: string;
   ms: number;
   signal?: AbortSignal;
+  turnTime?: CliRun['turnTime'];
   onLine?: CliRun['onLine'];
 };
 
@@ -126,6 +127,7 @@ export async function grokTurn(t: Turn, runCli: CliRunner) {
   return runCli({
     ...base,
     ms: t.ms,
+    turnTime: t.turnTime,
     onLine: t.onLine,
     args: [
       '--prompt-file',

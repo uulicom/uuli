@@ -16,7 +16,13 @@ import { execFile } from 'node:child_process';
 import type { AccessChoice } from '@uuli/contract';
 import { isBrowserBundle } from '@uuli/funnel';
 import { memory } from '@uuli/memory';
-import { isSandboxed, unavailable, type PasteResult, type Unavailable } from '@uuli/platform';
+import {
+  isSandboxed,
+  macClipboardEnv,
+  unavailable,
+  type PasteResult,
+  type Unavailable
+} from '@uuli/platform';
 import { isScratchCopy } from './homes.ts';
 import { NO_AI } from '#lib/no-ai.ts';
 import { callAi } from './ai/call.ts';
@@ -65,7 +71,9 @@ type Runner = (
 /** The one place this file starts a process: `pbpaste`, `pbcopy`, `osascript` and `lsappinfo`. */
 const run: Runner = (file, args, input, ms = 10_000) =>
   new Promise((resolve) => {
-    const child = execFile(file, args, { timeout: ms }, (e, out, err) =>
+    const env =
+      file === '/usr/bin/pbcopy' || file === '/usr/bin/pbpaste' ? macClipboardEnv() : undefined;
+    const child = execFile(file, args, { timeout: ms, env }, (e, out, err) =>
       resolve({ ok: !e, out: String(out ?? ''), err: String(err ?? '') })
     );
     if (input !== undefined) child.stdin?.end(input);

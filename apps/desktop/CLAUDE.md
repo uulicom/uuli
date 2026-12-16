@@ -41,7 +41,8 @@ In the installed app `vault.rs` opens a Keychain-protected APFS image for new pr
    `server::new_key`), starts Node (env in the table below) and writes the key
    as the first line on Node's stdin. Shows a small dark loading window
    ("Uuli is waking up"), and asks `GET /api/health` every half second for up
-   to 90 seconds. On a 200 the main window opens on the server's
+   to 90 seconds. On a 200 the installed Mac checks for updates on the splash (see Mac updates below).
+   When startup continues, the main window opens on the server's
    `/sign-in?key=...&to=/` (`server::sign_in`), which sets the window's cookie
    and goes on to Home, and the loading window closes. On timeout, a dialog shows the log tail and the app
    quits.
@@ -69,7 +70,7 @@ In the installed app `vault.rs` opens a Keychain-protected APFS image for new pr
      - A thread has the main thread look every 120 ms (every 16 ms while dragging or marking): the app in front (`NSWorkspace`), the pointer, and the pill's place. It tells the page by calling `window.__uuliPill` (`front`, `hover`, `anchor`, `region`, `open`, and `away` when the mouse button went down anywhere but on the pill, counted by macOS so a quick click is not missed): a page in a window that is not in front hears no pointer.
      - Places: `pill/place.rs`. Five spots on each edge of a screen's free part (below the menu bar and the notch, above the Dock); top centre is the default. On the top the pill hangs down from its spot, on the bottom it stands up, on a side its closed row stays put as it opens. Kept in `pill.json` in Uuli's data folder with the display and whether the pill is shown.
      - Dragging: the page calls `pill_drag`; the folded circle stays centred under the pointer. The stage shows the twenty circles at their actual landing positions. Releasing lands on the nearest circle. For + Region, `pill_pick` opens the drawing stage. Done returns strokes through `stage_done`. The shell computes the crop and sends both to the page in global display points. Escape cancels. The shell reads no screen: the core takes the picture.
-     - The page's commands (`capabilities/pill.json`, only the `pill` window, on the core's origin: Tauri checks the caller by origin, so a path in the pattern matches nothing): `pill_ready`, `pill_size`, `pill_drag`, `pill_pick`, `pill_keys`, `pill_release` (hands the keys back to the app in front), `pill_cloak` (hides the pill for a region's picture), `pill_title` (just the focused window title for the app in front through Accessibility). The stage's one command is `stage_done` (`capabilities/stage.json`, the shell's own page only).
+     - The page's commands (`capabilities/pill.json`, only the `pill` window, on the core's origin: Tauri checks the caller by origin, so a path in the pattern matches nothing): `pill_ready`, `pill_spoken` (saves Speak replies), `pill_size`, `pill_drag`, `pill_pick`, `pill_keys`, `pill_release` (hands the keys back to the app in front), `pill_cloak` (hides the pill for a region's picture), `pill_title` (just the focused window title for the app in front through Accessibility). The stage's one command is `stage_done` (`capabilities/stage.json`, the shell's own page only).
      - The main and pill windows share `voice_inputs`. It lists Core Audio input devices and saves the microphone UID and name in this profile’s `pill.json`. An empty UID returns to System Default. The selected device is set on the recording engine’s input unit.
      - `src/pill/playback.rs` runs the fixed `playback.js` script during a physical Dictation hold. The shell closes its input on release or cancellation. See `2026-12-11_the-pill-sees-the-window-when-you-ask.md`.
      - For Warp only, `src/pill/warp.rs` and `warp.m` keep the focused prompt from the physical Dictation hold. The pill can deliver one single-line transcript after collecting audio. The shell sends no paste or Return and cannot read back the edit. Core handles the Dictation clipboard backup. See `2026-12-11_the-pill-sees-the-window-when-you-ask.md`.
@@ -365,9 +366,11 @@ Each installer draft includes a checksummed model inventory tied to its source c
 
 ## Mac updates
 
-The installed shell checks the public latest release through `src/update.rs`. Debug builds and copies on the disk image skip it. The Mac draft job runs `scripts/mac-update.mjs` with the release environment's `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` after Apple notarization. The matching public key is in `tauri.conf.json`. Keep the same key across releases. An app without this updater needs a one-time install from the DMG.
+The installed shell checks the public latest release through `src/update.rs`. Once the local core can read the automatic check preference, the splash waits up to five seconds for the offer. Only the bundled loading window can invoke `launch_update`. Open Uuli skips the offer or withdraws an install during download. An install needs an exact-version choice and two idle checks. A busy app leaves the download in Settings with no queued restart. Background checks do not reopen the splash.
 
-Before publishing, check the tag matches the version in `latest.json` prefixed with v, and the archive, signature, DMG and checksums are all present. An unpublished draft or private repository cannot serve the anonymous feed. Test a higher version on a disposable Mac profile, including Not now, restart, version, saved data and AI connections.
+Debug builds and copies on the disk image skip it. The Mac draft job runs `scripts/mac-update.mjs` with the release environment's `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` after Apple notarization. The matching public key is in `tauri.conf.json`. Keep the same key across releases. An app without this updater needs a one-time install from the DMG.
+
+Before publishing, check the tag matches the version in `latest.json` prefixed with v, and the archive, signature, DMG and checksums are all present. An unpublished draft or private repository cannot serve the anonymous feed. Test a higher version on a disposable Mac profile, including Open Uuli, restart, version, saved data and AI connections.
 
 ## Signing a release
 

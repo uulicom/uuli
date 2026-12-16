@@ -8,6 +8,7 @@ import {
   restoreReaction,
   say,
   sendNow,
+  stopAnswer,
   takeBackReaction,
   tryAgain,
   answerReadAsk,
@@ -89,6 +90,7 @@ export async function POST({ params, request }) {
     text?: string;
     now?: boolean;
     sendNow?: boolean;
+    stopLine?: string;
     editDraft?: { line: string; n: number; previous: string; text: string };
     takeBack?: string;
     restore?: { line?: string; emoji?: string };
@@ -130,6 +132,7 @@ export async function POST({ params, request }) {
     if (!(await editChatDraft(params.id, line, n, previous, text))) error(409);
     return json({ ok: true });
   }
+  if (typeof body.stopLine === 'string') return json({ ok: stopAnswer(params.id, body.stopLine) });
   if (body.sendNow) return json({ ok: sendNow(params.id) });
   if (typeof body.takeBack === 'string')
     return json(await takeBackReaction(params.id, body.takeBack));

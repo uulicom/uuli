@@ -36,6 +36,7 @@
    */
   import type { Strokes } from '#lib/screen/geometry.ts';
   import {
+    SpokenThread,
     warpDictation,
     micMessage,
     micReason,
@@ -45,6 +46,7 @@
     type Editor
   } from './voice.ts';
   import type { Annotation } from '#lib/screen/annotations.ts';
+  import { SpokenReplies } from './spoken.svelte.ts';
   type Mode = 'draft' | 'agent' | 'form' | 'annotate';
   let ink = $state(false);
   let shapes = $state.raw<Annotation[]>([]);
@@ -72,6 +74,22 @@
     await shell('pill_annotate', { pid, marks: pending });
   }
 
+  const spoken = new SpokenReplies();
+  let speechSaveError = $state(false);
+  let speechChange = 0;
+  function chooseSpeech(enabled: boolean) {
+    thread.clear();
+    spoken.setEnabled(enabled);
+    speechSaveError = false;
+    if (!inShell()) return;
+    const change = ++speechChange;
+    void shell<boolean>('pill_spoken', { enabled }).then((saved) => {
+      if (change === speechChange) speechSaveError = !saved;
+    });
+  }
+  const thread = new SpokenThread();
+  let voiced = $state(false);
+  let script = $state('');
   let voiceAsk = $state(false);
   let held = $state.raw<Hold | null>(null);
   let choosingMic = $state(false);
@@ -306,6 +324,8 @@
   /** A press somewhere else, or another app came forward: they are back at their work. */
   function away() {
     if (picking || held || recording || busy === 'pasting' || !inShell()) return;
+    thread.clear();
+    spoken.stop();
     if (busy) left = true;
     else if (!open) return;
     settled = true;
@@ -335,6 +355,8 @@
     hideInk();
     shapes = [];
     picturedTitle = '';
+    spoken.stop();
+    script = '';
     releaseEditor(form);
     transcript = '';
     form = null;
@@ -343,7 +365,9 @@
     result = '';
   }
 
-  function reset() {
+  function reset(keepThread = false) {
+    if (!keepThread) thread.clear();
+    voiced = false;
     clearOutput();
     onceAnswer?.(false);
     clearTimeout(flashing);
@@ -475,6 +499,8 @@
     const instruction = text.trim() || (result && m === mode ? asked : '');
     if (!instruction) return;
     const title = windowTitle;
+    const speak = voiced && spoken.enabled;
+    const markedRequest = !!(marks.length || regions.length);
     if (m === 'draft' && !withWindow && !regions.length && !marks.length) m = 'agent';
     clearOutput();
     mode = m;
@@ -550,7 +576,9 @@
         }
       }
     }
-    if (m === 'agent') {
+    if (m === 'agent' && speak && !markedRequest && !left) chat = thread.take(seen.pid, title);
+    else thread.clear();
+    if (m === 'agent' && !chat) {
       const created = await fetch('/api/chats', {
         method: 'POST',
         headers: { ...voiceHeaders(trace), 'content-type': 'application/json' },
@@ -567,6 +595,7 @@
       chat = created.chat.id;
     }
     const answer = await post<{
+      speech?: string;
       text?: string;
       error?: string;
       note?: string;
@@ -579,6 +608,7 @@
     }>(
       {
         chat: chat || undefined,
+        spoken: speak,
         action: m,
         context: seen,
         instruction: instruction || undefined,
@@ -609,6 +639,7 @@
       };
     busy = null;
     result = answer.text ?? '';
+    voiced = false;
     asked = instruction;
     text = '';
     sawLine = saw ? `Uuli looked at ${saw}.` : '';
@@ -616,7 +647,16 @@
       note = answer.note;
       noteGood = false;
     }
+    const here = !left && (!seen.pid || front?.pid === seen.pid);
     show();
+    if (m === 'agent') {
+      script = answer.speech?.trim() || result;
+      if (here && speak && spoken.enabled && !held && !recording) {
+        if (!markedRequest) thread.remember(seen.pid, title, chat);
+        // A withheld summary must never cause the full answer to play automatically.
+        if (answer.speech?.trim()) void spoken.play(script);
+      }
+    }
   }
 
   /** The user's answer to "may Uuli look": yes turns the switch on, then the ask goes on. */
@@ -929,6 +969,8 @@
       fail('Finish or clear the open request first.');
       return;
     }
+    spoken.stop();
+    if (kind === 'dictation') thread.clear();
     const h: Hold = {
       trace: voiceID(),
       id,
@@ -1011,7 +1053,8 @@
       return fail(problem + ' ' + recovery);
     }
     held = null;
-    reset();
+    reset(true);
+    voiced = true;
     text = words;
     marks = paths;
     targetPid = h.target?.own ? undefined : h.target?.pid;
@@ -1029,6 +1072,7 @@
     if (listening && listener) return stopListening(listener);
     choosingMic = false;
     micChoice = '';
+    spoken.stop();
     const mic = new Listener();
     listener = mic;
     hasSignal = false;
@@ -1116,7 +1160,10 @@
     try {
       const heard = await mic.stop();
       if (listener !== mic) return;
-      if (heard.trim()) text = [text.trimEnd(), heard.trim()].filter(Boolean).join(' ');
+      if (heard.trim()) {
+        voiced = true;
+        text = [text.trimEnd(), heard.trim()].filter(Boolean).join(' ');
+      }
     } catch {
       mic.cancel();
       if (listener !== mic) return;
@@ -1241,10 +1288,15 @@
       },
       away
     });
-    void shell<{ edge: Edge; slot: number; front: Front | null; displays?: number } | null>(
-      'pill_ready'
-    ).then((s) => {
+    void shell<{
+      edge: Edge;
+      slot: number;
+      front: Front | null;
+      displays?: number;
+      speakReplies?: boolean;
+    } | null>('pill_ready').then((s) => {
       if (!s) return;
+      spoken.restore(s.speakReplies === true);
       if (typeof s.displays === 'number')
         voiceState(voiceID(), 'pill', 'display-count', { displays: s.displays });
       edge = s.edge;
@@ -1272,6 +1324,7 @@
       unlisten();
       window.removeEventListener('keydown', keys);
       size.disconnect();
+      spoken.setEnabled(false);
       cancelVoice();
       clearTimeout(flashing);
     };
@@ -1652,7 +1705,10 @@
             bind:this={input}
             value={line}
             readonly={recording}
-            oninput={(e) => (text = e.currentTarget.value)}
+            oninput={(e) => {
+              voiced = false;
+              text = e.currentTarget.value;
+            }}
             onpointerdown={() => void shell('pill_keys')}
             onfocus={() => (typing = true)}
             onblur={() => (typing = false)}
@@ -1683,6 +1739,27 @@
           </Button>
         </form>
 
+        <div class="flex flex-wrap items-center gap-2 px-0.5">
+          <Toggle checked={spoken.enabled} label="Speak replies" onchange={chooseSpeech} />
+          <span class="text-small text-content-primary">Speak replies</span>
+          {#if spoken.busy}
+            <Button size="sm" variant="secondary" onclick={() => spoken.stop()}>
+              Stop speaking
+            </Button>
+          {:else if script && spoken.enabled && !held && !recording}
+            <Button size="sm" variant="quiet" onclick={() => void spoken.play(script)}>
+              Read aloud
+            </Button>
+          {:else}
+            <span class="text-caption text-content-muted">Voice questions only</span>
+          {/if}
+        </div>
+        {#if speechSaveError}<p role="status" class="text-small text-content-secondary">
+            Uuli couldn’t save this choice. It will only last until you quit.
+          </p>{/if}
+        {#if spoken.error}<p class="text-small text-content-secondary" role="status">
+            {spoken.error}
+          </p>{/if}
         {#if app}
           <div class="flex min-w-0 items-center gap-3 px-0.5">
             <Toggle

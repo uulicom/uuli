@@ -1,3 +1,5 @@
+import { record } from '#lib/server/diagnostics.ts';
+import type { Fields } from '#lib/server/diagnostic-events.ts';
 import { providerNotice, recovered } from '#lib/server/ai/health.ts';
 import { installationProgress, installProvider } from '#lib/server/ai/provider-install.ts';
 import { grokReady, grokSupported } from '#lib/server/grok-login.ts';
@@ -21,13 +23,14 @@ import {
 import { agentEnv, ForeignProfileError, ownProfileDir } from '#lib/server/agent-env.ts';
 import { claudeServers, claudeSessionReady, uuliKeyInFile } from '#lib/server/agent-tools.ts';
 
+type Probe = { ok: boolean; out: string; failure?: 'timeout' | 'missing' | 'permission' };
 type ConnectRunner = (
   cmd: string,
   args: string[],
   env: NodeJS.ProcessEnv,
   input?: string,
   watch?: LoginWatch
-) => Promise<{ ok: boolean; out: string }>;
+) => Promise<Probe>;
 
 let standIn: ConnectRunner | null = null;
 
@@ -46,7 +49,7 @@ function run(
 ) {
   if (standIn) return standIn(cmd, args, env, input, watch);
   if (isSandboxed()) throw new Error('No AI app setup in a sandbox: call _useConnectRunner first');
-  return new Promise<{ ok: boolean; out: string }>((resolve) => {
+  return new Promise<Probe>((resolve) => {
     const child = spawnTool(cmd, args, {
       env,
       timeout: watch ? 0 : 20_000,
@@ -65,8 +68,25 @@ function run(
       if (err.length < 16384) err += d;
     });
     // A missing CLI fires `error` and may never close; the first answer wins.
-    child.on('error', () => resolve({ ok: false, out: out.trim() || err.trim() }));
-    child.on('close', (code) => resolve({ ok: code === 0, out: out.trim() || err.trim() }));
+    child.on('error', (e: NodeJS.ErrnoException) =>
+      resolve({
+        ok: false,
+        out: out.trim() || err.trim(),
+        failure:
+          e.code === 'ENOENT'
+            ? 'missing'
+            : e.code === 'EPERM' || e.code === 'EACCES'
+              ? 'permission'
+              : undefined
+      })
+    );
+    child.on('close', (code, signal) =>
+      resolve({
+        ok: code === 0,
+        out: out.trim() || err.trim(),
+        failure: !watch && child.killed && signal === 'SIGKILL' ? 'timeout' : undefined
+      })
+    );
     child.stdin?.on('error', () => {});
     child.stdin?.end(input);
   });
@@ -137,7 +157,46 @@ function parse(out: string) {
   }
 }
 
+type Check = Fields<'provider.check'>;
+function check(agent: Client, step: Check['step']) {
+  const start = performance.now();
+  return (reason: Check['reason']) =>
+    record(
+      'provider.check',
+      { provider: agent.cli, step, reason, ms: Math.round(performance.now() - start) },
+      reason === 'ready' ? 'info' : 'warn'
+    );
+}
+
 async function signInStatus(agent: Client, env: NodeJS.ProcessEnv) {
+  const report = check(agent, 'sign-in');
+  let reason: Probe['failure'];
+  try {
+    const status = await probeSignIn(agent, env, (why) => {
+      reason = why;
+    });
+    report(
+      reason ??
+        (status === true
+          ? 'ready'
+          : status === false
+            ? 'signed-out'
+            : status === 'unavailable'
+              ? 'sandbox-unavailable'
+              : 'unrecognized')
+    );
+    return status;
+  } catch (e) {
+    report('failed');
+    throw e;
+  }
+}
+
+async function probeSignIn(
+  agent: Client,
+  env: NodeJS.ProcessEnv,
+  failure: (why: Probe['failure']) => void
+) {
   const cli = agent.cli;
   if (cli === 'grok')
     return grokReady(agent.profileDir, 0, async (args) => {
@@ -148,6 +207,10 @@ async function signInStatus(agent: Client, env: NodeJS.ProcessEnv) {
     cli === 'claude' ? ['auth', 'status', '--json'] : ['login', 'status'],
     env
   );
+  if (status.failure) {
+    failure(status.failure);
+    return null;
+  }
   if (cli === 'claude') {
     const { loggedIn, email } = parse(status.out) ?? {};
     if (loggedIn === false) return false;
@@ -229,6 +292,17 @@ function bridgeArgs(url: URL, agent: Client) {
 }
 
 async function healthy(agent: Client, env: NodeJS.ProcessEnv, url: URL): Promise<boolean> {
+  const report = check(agent, 'mcp');
+  try {
+    const ok = await probeConnection(agent, env, url);
+    report(ok ? 'ready' : 'unreachable');
+    return ok;
+  } catch (e) {
+    report('failed');
+    throw e;
+  }
+}
+async function probeConnection(agent: Client, env: NodeJS.ProcessEnv, url: URL): Promise<boolean> {
   const cli = agent.cli;
   const endpoint = url.origin + '/mcp';
   if (agent.cli === 'claude') {
@@ -345,6 +419,7 @@ export async function GET({ url }) {
       ...(status === 'unavailable' ? { message: unavailable } : {})
     });
   const grant = ready && (await grantFor(profileId(agent)));
+  if (ready && !grant) check(agent, 'mcp')('unregistered');
   const connected = !!grant && (await healthy(agent, env, url));
   return json({
     connected,
@@ -452,8 +527,14 @@ export async function POST({ request, url }) {
   const endpoint = url.origin + '/mcp';
   const id = profileId(agent);
   const token = await provision(agent);
-  const failed = () =>
-    json({ ok: false, message: 'Could not save the connection. Check the profile and try again.' });
+  const registration = check(agent, 'mcp');
+  const failed = () => {
+    registration('failed');
+    return json({
+      ok: false,
+      message: 'Could not save the connection. Check the profile and try again.'
+    });
+  };
   if (agent.cli === 'claude') {
     const previous = claudeServers(agent).uuli;
     if (previous && !uuliKeyInFile(agent) && (await healthy(agent, env, url))) {

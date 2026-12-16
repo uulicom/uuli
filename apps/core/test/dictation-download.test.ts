@@ -14,13 +14,30 @@ const homes = await import('../src/lib/server/homes.ts');
 test('only a recorded download can request pinned files, and installation leaves selection alone', async (t) => {
   const mem = await memory();
   const id = 'whisper-tiny';
-  const fixture = {
+  const fixture: Parameters<typeof models.intact>[1] = {
     repo: 'example/test',
     rev: 'abc',
     files: [['weights', 5, createHash('sha256').update('hello').digest('hex')]]
   };
+  // Hold one poll between checking the file and reporting the result.
+  const downloading = Promise.withResolvers<void>();
+  const scanned = Promise.withResolvers<void>();
+  const installed = Promise.withResolvers<void>();
+  let holdScan = false;
   t.mock.module('@uuli/models', {
-    exports: { ...models, dictationFiles: { ...models.dictationFiles, [id]: fixture } }
+    exports: {
+      ...models,
+      dictationFiles: { ...models.dictationFiles, [id]: fixture },
+      async intact(...args: Parameters<typeof models.intact>) {
+        const ok = await models.intact(...args);
+        if (holdScan && args[1] === fixture) {
+          holdScan = false;
+          scanned.resolve();
+          await installed.promise;
+        }
+        return ok;
+      }
+    }
   });
   t.mock.module('@uuli/platform', {
     exports: { ...platform, os: 'darwin', isSandboxed: () => false }
@@ -35,6 +52,8 @@ test('only a recorded download can request pinned files, and installation leaves
     assert.equal(row.purpose, 'fetch');
     assert.equal(row.model, id);
     assert.equal(String(url), 'https://huggingface.co/example/test/resolve/abc/weights');
+    downloading.resolve();
+    await scanned.promise;
     return reply();
   });
   const { modelStatus, changeModel } = await import('../src/lib/server/ai/dictation-models.ts');
@@ -59,7 +78,15 @@ test('only a recorded download can request pinned files, and installation leaves
   }
   assert.equal(await changeModel('download', id), undefined);
   assert.ok(await changeModel('download', id));
+  await downloading.promise;
+  holdScan = true;
+  const poll = modelStatus();
+  await scanned.promise;
   const status = await finish();
+  installed.resolve();
+  const stale = await poll;
+  assert.equal(stale.models.find((m) => m.id === id)?.installed, false);
+  assert.equal(stale.progress?.id, id, 'a poll that missed the installation must poll again');
   assert.equal(requests, 1);
   assert.equal(status.selected, initial.selected);
   assert.ok(status.models.find((m) => m.id === id)?.installed);
