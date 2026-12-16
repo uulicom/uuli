@@ -2,9 +2,12 @@
   import { platform } from '#lib/platform.svelte.ts';
   import type { AccessChoice, Guardrail, Reveal, RunEvent } from '@uuli/contract';
   import { goto } from '$app/navigation';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { fly } from 'svelte/transition';
-  import { api, followRun, saveSwitches } from '#lib/api.ts';
+  import { openFullDisk } from '#lib/keepers/full-disk.svelte.ts';
+  import type { SetupDraft } from '#lib/flow/setup-draft.ts';
+  import { setupProgress } from '#lib/flow/setup-progress.ts';
+  import { api, get, followRun, saveSwitches } from '#lib/api.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { narrate } from '#lib/flow/setup-voice.ts';
   import type { SetupStep } from '#lib/flow/setup-script.ts';
@@ -76,6 +79,80 @@
   /** This first run asks about Desktop, Documents and Downloads: macOS has not been asked yet. */
   let asksFolders = $state(false);
   let agentKey = $state<string>();
+  let picks = $state<SetupDraft['picks']>();
+  const progress = setupProgress();
+  let canResume = $state(false);
+
+  // Save the last review step during a run. Reopening must never start a scan or replay a prompt.
+  $effect(() => {
+    if (!checked || !canResume || resetting || hasReveal || screen === 'run' || screen === 'reveal')
+      return;
+    if (screen === 'landing' && !mode && !preview && !muted) {
+      void progress.save(null);
+      return;
+    }
+    void progress.save({
+      version: 1,
+      screen,
+      mode,
+      preview,
+      agentKey,
+      muted,
+      askDetail: screen === 'ask' ? askDetail : null,
+      allowing: screen === 'folders' && allowing,
+      answer,
+      asksFolders,
+      noteDay,
+      pending: screen === 'landing' ? null : pending,
+      guardOn,
+      pickedOn,
+      picks
+    });
+  });
+
+  async function settings() {
+    await tick();
+    if ((firstRun && !canResume) || !(await progress.flush())) {
+      toast('Uuli couldn’t save your place. Choose Later to keep going without restarting.');
+    }
+    openFullDisk();
+  }
+
+  async function resumeSetup() {
+    const draft = await get<SetupDraft | null>('/api/onboarding');
+    canResume = true;
+    if (!draft) return;
+    muted = draft.muted;
+    mode = draft.mode;
+    preview = draft.preview;
+    agentKey = draft.agentKey;
+    if (draft.screen === 'landing') return;
+    // Never fall back to another login if the selected profile disappeared during a restart.
+    if (agentKey !== NO_AI) {
+      const agents = await api.detectedAgents();
+      if (
+        !agents.some(
+          (a) => a.path && !a.install && a.profiles.some((p) => loginKey(a.cli, p.dir) === agentKey)
+        )
+      ) {
+        toast('Choose an AI profile again. Uuli couldn’t find the one you picked.');
+        return;
+      }
+    }
+    firstRun = true;
+    askDetail = draft.askDetail;
+    answer = draft.answer;
+    asksFolders = draft.asksFolders;
+    allowing = draft.allowing;
+    noteDay = draft.noteDay;
+    pending = draft.pending;
+    guardOn = draft.guardOn;
+    pickedOn = draft.pickedOn;
+    picks = draft.picks;
+    if (draft.screen === 'connect') nameChoice = api.shareNames();
+    screen = draft.screen;
+  }
+
   const askReads = $derived(platform.can('messages') || platform.can('calendar'));
   // The first run as a short path: where you are in it, and one step back, always in reach. The
   // full access screen stands in the "Read my Mac" step.
@@ -150,6 +227,8 @@
     if (key === NO_AI && mode !== 'private') return;
     agentKey = key;
     firstRun = true;
+    asksFolders = false;
+    picks = undefined;
     noteDay = false;
     answer = null;
     pending = null;
@@ -171,6 +250,7 @@
         // The core is restarting: Read my Mac asks for them as the run starts.
       }
     }
+    if (screen !== 'ask') return;
     screen = asksFolders ? 'folders' : 'ready';
   }
 
@@ -198,7 +278,15 @@
       const latest = await api.latestReveal();
       hasReveal = !!latest.reveal;
       rebuilt = latest.rebuilt;
-      if (latest.reveal && asked.has('reveal')) {
+      if (!latest.reveal && !asked.has('landing')) {
+        try {
+          await resumeSetup();
+        } catch {
+          toast('Uuli couldn’t load your setup. You can choose your settings again.');
+          canResume = true;
+        }
+      } else if (!latest.reveal) canResume = true;
+      else if (asked.has('reveal')) {
         reveal = latest.reveal;
         fresh = false;
         screen = 'reveal';
@@ -246,6 +334,10 @@
     try {
       if (!import.meta.env.DEV && !(await fetch('/api/models', { method: 'POST' })).ok)
         throw Error('Local search needs a download. Check your connection and try again.');
+      // Backing out of the access picker or resuming a later step keeps only the switch values.
+      if (!guards.length && Object.keys(guardOn).length) {
+        guards = (await api.guardrails()).builtins.filter((g) => Object.hasOwn(guardOn, g.id));
+      }
       for (const line of await saveSwitches(guards, guardOn)) toast(line);
       if (names !== undefined) await api.setShareNames(names);
       if (sort !== null) await api.setWatch({ aiSort: sort });
@@ -263,6 +355,8 @@
       }
       events = [...events, e];
       if (e.type === 'reveal') {
+        if (canResume) void progress.save(null);
+        canResume = false;
         reveal = e.reveal;
         fresh = true;
         if (asking) held = true;
@@ -289,6 +383,7 @@
     }
     clearTimeout(disarm);
     resetting = true;
+    await progress.flush();
     const r = await fetch('/api/dev/reset', { method: 'POST' });
     const j = (await r.json().catch(() => ({ removed: 0 }))) as { removed?: number };
     resetting = false;
@@ -298,6 +393,18 @@
       resetNote = 'Reset failed.';
       return;
     }
+    progress.reset();
+    canResume = true;
+    firstRun = false;
+    asksFolders = false;
+    askDetail = null;
+    allowing = false;
+    noteDay = false;
+    answer = null;
+    pending = null;
+    guardOn = {};
+    guards = [];
+    picks = undefined;
     mode = undefined;
     preview = undefined;
     hasReveal = false;
@@ -441,6 +548,7 @@
       {:else if screen === 'ask'}
         <div class="w-full pt-6" in:fly={arrive}>
           <AskReads
+            onsettings={settings}
             bind:detail={askDetail}
             onanswer={(yes) => {
               if (!yes) noteDay = false;
@@ -452,7 +560,7 @@
         </div>
       {:else if screen === 'folders'}
         <div class="w-full pt-6" in:fly={arrive}>
-          <AskFolders bind:allowing ondone={() => (screen = 'ready')} />
+          <AskFolders onsettings={settings} bind:allowing ondone={() => (screen = 'ready')} />
         </div>
       {:else if screen === 'ready'}
         <div class="w-full pt-6" in:fly={arrive}>
@@ -464,7 +572,8 @@
           <ReadMyMac
             {firstRun}
             bind:noteDay
-            resume={pending}
+            onsettings={settings}
+            bind:resume={pending}
             mode={firstRun ? mode : undefined}
             {answer}
             {agentKey}
@@ -484,6 +593,7 @@
           {/if}
           {#if pending}
             <Access
+              onsettings={settings}
               {firstRun}
               bind:noteDay
               onstart={(choice) => chooseAccess(choice, 'access')}
@@ -499,6 +609,8 @@
             <p role="status">Loading your sharing preferences…</p>
           {:then shareNames}
             <Connected
+              saved={picks}
+              onchange={(next) => (picks = next)}
               {shareNames}
               choice={{ ...pending, agent: pending.agent }}
               ai={AI_NAME[pending.agent.cli]}

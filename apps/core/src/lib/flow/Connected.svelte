@@ -21,6 +21,8 @@
     choice,
     ai,
     shareNames,
+    saved,
+    onchange,
     ondone
   }: {
     /** The choice so far, with an AI picked: this step is skipped when the AI is None. */
@@ -28,6 +30,8 @@
     /** The AI app's name as the user knows it, such as "Claude Code". */
     ai: string;
     shareNames: boolean;
+    saved?: ConnectedPicks;
+    onchange: (picks: ConnectedPicks) => void;
     /** `sort` is null when the step did not show it: no messages or mail are read. */
     ondone: (choice: AccessChoice, sort: boolean | null, names: boolean) => void;
   } = $props();
@@ -46,8 +50,14 @@
   const sorts = $derived(!!choice.sources.messages || !!choice.sources.mail);
   // The screen starts from the choice it was opened with; the picks are the user's from there.
   let picks = $state<ConnectedPicks>(
-    untrack(() =>
-      connectedPicks(choice, choice.aiReadsText === true, choice.aiReadsText === true && shareNames)
+    untrack(
+      () =>
+        saved ??
+        connectedPicks(
+          choice,
+          choice.aiReadsText === true,
+          choice.aiReadsText === true && shareNames
+        )
     )
   );
 
@@ -115,7 +125,14 @@
             {picks[row.key] ? row.on : `Off: ${row.off}`}
           </div>
         </div>
-        <Toggle bind:checked={picks[row.key]} label={row.title} />
+        <Toggle
+          checked={picks[row.key]}
+          label={row.title}
+          onchange={(value) => {
+            picks = { ...picks, [row.key]: value };
+            onchange(picks);
+          }}
+        />
       </div>
     {/each}
   </div>

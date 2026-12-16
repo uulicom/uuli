@@ -1,7 +1,7 @@
 // Each beat is a separate Pocket TTS clip, with the same pronunciation and pacing as the reveal.
 // Only fixed copy belongs here. Never include profile names, paths or scan results.
 export const FULL_DISK_RETURN =
-  'If your Mac asks to quit and reopen Uuli, choose “Later” and come back here to continue.';
+  'Choose “Later” and come back here. With “Quit & Reopen”, Uuli remembers your place.';
 
 export const SETUP_SCRIPT = {
   compare: [
