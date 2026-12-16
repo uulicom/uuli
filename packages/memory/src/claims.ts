@@ -45,6 +45,8 @@ export interface TruthWrite {
   links: { add: ClaimLink[]; remove: ClaimLink[] };
   /** The change this one undoes; it is marked undone in the same transaction. */
   undoes?: number;
+  /** Store dependent rows atomically with the new claims. */
+  also?: (tx: Tx, added: ClaimInput[]) => Promise<void>;
 }
 
 interface ClaimRow {
@@ -207,6 +209,34 @@ export async function writeTruth(db: Db, w: TruthWrite): Promise<number> {
         `insert into claim_links (from_id, to_id, kind) values ($1, $2, $3) on conflict do nothing`,
         [l.from, l.to, l.kind]
       );
+    // A correction takes the source link with it. Never let an old search hit outlive its claim.
+    const inactive = w.statuses.filter((s) => s.status !== 'standing').map((s) => 'ob:' + s.id);
+    if (inactive.length)
+      await tx.query("delete from passages where source='open-brain' and id=any($1)", [inactive]);
+    if (!w.also) {
+      for (const link of w.links.add) {
+        if (
+          link.kind === 'supersedes' &&
+          w.add.some((c) => c.id === link.from && c.source === 'you')
+        )
+          await tx.query('update open_brain_rows set claim_id=$1 where claim_id=$2', [
+            link.from,
+            link.to
+          ]);
+      }
+      if (w.undoes !== undefined)
+        for (const link of w.links.remove) {
+          if (
+            link.kind === 'supersedes' &&
+            w.statuses.some((s) => s.id === link.to && s.status === 'standing')
+          )
+            await tx.query('update open_brain_rows set claim_id=$1 where claim_id=$2', [
+              link.to,
+              link.from
+            ]);
+        }
+    }
+    await w.also?.(tx, w.add);
     if (w.undoes !== undefined)
       await tx.query(`update truth_changes set undone_at = $2 where seq = $1`, [
         w.undoes,
@@ -376,6 +406,12 @@ export async function deleteClaims(db: Db, ids: string[]): Promise<number> {
   if (!ids.length) return 0;
   return db.transaction(async (tx) => {
     await tx.query(`delete from truth_changes where claims && $1`, [ids]);
+    await tx.query("delete from passages where source='open-brain' and id=any($1)", [
+      ids.map((id) => 'ob:' + id)
+    ]);
+    await tx.query('update open_brain_rows set base=null,pending=null where claim_id=any($1)', [
+      ids
+    ]);
     const r = await tx.query(`delete from claims where id = any($1)`, [ids]);
     return r.affectedRows ?? 0;
   });

@@ -430,7 +430,17 @@ export async function editTold(
   }
   const kept = await keepTold(words, 'told');
   if ('held' in kept) return 'held';
-  if (kept.handle !== id) await removeTold([id]);
+  if (kept.handle !== id) {
+    const [replacement] = await standing({ handles: [kept.handle], sources: ['you'] });
+    if (replacement)
+      await (
+        await memory()
+      ).db.query('update open_brain_rows set claim_id=$1 where claim_id=any($2)', [
+        replacement.id,
+        held.map((c) => c.id)
+      ]);
+    await removeTold([id]);
+  }
   return 'edited';
 }
 

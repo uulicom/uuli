@@ -273,7 +273,7 @@ Decision: `docs/decisions/2026-12-04_uuli-finds-the-parts-of-your-life.md`. The 
 
 Settings' "Your data" (`lib/settings/YourData.svelte`).
 
-- **Bring your Open Brain** (`lib/server/import/open-brain.ts`, `/api/import`): an Open Brain backup's thoughts file, read in the page and sent only to this server. Each thought passes the door and is kept as the user's claim under a `you:` handle, dated when it was saved, with origin `open-brain`, and as a passage with source `open-brain`. Running it again adds nothing; DELETE removes every imported thought. Imported thoughts stay out of `toldSection`.
+- **Bring your Open Brain** (`lib/server/import/open-brain.ts`, `/api/import`): a single read-only Supabase import through `/api/import/open-brain`, with progress streamed to `lib/settings/OpenBrain.svelte`. Each thought passes the door and is kept as the user's claim under a `you:` handle, dated when it was saved, with origin `open-brain`, and as a passage with source `open-brain`. The project and row ID identify the last import. A changed row replaces an untouched copy, local edits and deletions are protected, and Settings offers a choice when both changed. DELETE removes the import. Imported thoughts stay out of `toldSection`.
 - **Export with a password** and **Restore** (`lib/server/export.ts`, `/api/export`, `/api/restore`, `docs/decisions/2026-12-01_export-with-a-password.md`): scrypt and AES-256-GCM, `Uuli-export-<date>.uuli` in a folder the user picks. An export carries no chats.
 - Tests: `test/import-export.test.ts`.
 

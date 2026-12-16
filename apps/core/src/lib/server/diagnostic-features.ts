@@ -9,6 +9,9 @@ const pending = {
   occurredAtMs: count
 };
 export const featureEvents = {
+  'openBrain.import': z.strictObject({
+    outcome: z.enum(['complete', 'review', 'cancelled', 'failed', 'local', 'remote', 'stale'])
+  }),
   'database.operation': z.strictObject({
     operation: z.enum([
       'connect',

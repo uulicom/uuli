@@ -2,13 +2,7 @@
   import Retention from './Retention.svelte';
   import Button from '#lib/ui/Button.svelte';
 
-  /**
-   * Bring your Open Brain, and export or restore with a password. Files are
-   * read in this page and sent only to Uuli on this computer. A lost password cannot be recovered.
-   */
-  let imported = $state(0);
-  let importSaid = $state('');
-  let importing = $state(false);
+  import OpenBrain from './OpenBrain.svelte';
 
   let folder = $state('');
   let minPassword = $state(8);
@@ -22,12 +16,8 @@
   let restoreSaid = $state('');
   let restoring = $state(false);
 
-  // A read that fails leaves the defaults: no count, and the folder field empty to fill in.
+  // A read that fails leaves the folder field empty to fill in.
   $effect(() => {
-    void fetch('/api/import')
-      .then((r) => r.json())
-      .then((j: { imported: number }) => (imported = j.imported))
-      .catch(() => {});
     void fetch('/api/export')
       .then((r) => r.json())
       .then((j: { folder: string; minPassword: number }) => {
@@ -46,40 +36,6 @@
     })
       .then((r) => r.json())
       .catch(() => ({ ok: false }));
-
-  async function importFile(e: Event) {
-    const file = (e.currentTarget as HTMLInputElement).files?.[0];
-    if (!file) return;
-    importing = true;
-    importSaid = 'Reading your Open Brain…';
-    const r = (await post('/api/import', { content: await file.text() })) as {
-      ok: boolean;
-      why?: string;
-      imported?: number;
-      already?: number;
-      held?: Record<string, number>;
-    };
-    importing = false;
-    if (!r.ok) {
-      importSaid = r.why ?? 'Uuli could not read that file.';
-      return;
-    }
-    const held = Object.values(r.held ?? {}).reduce((a, b) => a + b, 0);
-    importSaid = `Brought in ${r.imported} thoughts${r.already ? `, ${r.already} were here already` : ''}${held ? `, ${held} kept out by your rules` : ''}.`;
-    imported += r.imported ?? 0;
-  }
-
-  async function removeImported() {
-    const r = (await fetch('/api/import', { method: 'DELETE' })
-      .then((x) => (x.ok ? x.json() : null))
-      .catch(() => null)) as { removed: number } | null;
-    if (!r) {
-      importSaid = 'That did not save. Try again.';
-      return;
-    }
-    importSaid = `Removed ${r.removed} imported thoughts.`;
-    imported = 0;
-  }
 
   async function doExport() {
     if (password.length < minPassword) {
@@ -121,28 +77,7 @@
 
 <Retention />
 
-<div id="open-brain" tabindex="-1" class="card flex flex-col gap-2 px-4 py-3">
-  <div class="text-body font-medium">Bring your Open Brain</div>
-  <div class="text-content-muted text-small max-w-[34rem]">
-    Pick the thoughts file Open Brain's backup made (thoughts-date.json). Each thought comes in as
-    something you told Uuli, with its date, and is read on this computer.
-    {#if imported}You have {imported} imported thoughts.{/if}
-  </div>
-  <div class="flex flex-wrap items-center gap-2">
-    <input
-      type="file"
-      accept=".json,.jsonl,application/json"
-      class="text-small"
-      disabled={importing}
-      onchange={importFile}
-      aria-label="Open Brain thoughts file"
-    />
-    {#if imported}
-      <Button variant="quiet" size="sm" onclick={removeImported}>Remove what was imported</Button>
-    {/if}
-  </div>
-  {#if importSaid}<div class="text-small text-content-secondary">{importSaid}</div>{/if}
-</div>
+<OpenBrain />
 
 <div id="export" tabindex="-1" class="card flex flex-col gap-2 px-4 py-3">
   <div class="text-body font-medium">Export with a password</div>

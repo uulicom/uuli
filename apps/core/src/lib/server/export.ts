@@ -29,6 +29,11 @@ export const MIN_PASSWORD = 8;
 /** The tables an export carries, and which rows of each. */
 const TABLES: { table: string; where: string }[] = [
   ...EXPORTED_TRUTH,
+  {
+    table: 'open_brain_rows',
+    where:
+      "claim_id is null or claim_id in (select id from claims where source = 'you' and status <> 'undone')"
+  },
   { table: 'keepers', where: 'true' },
   { table: 'task_details', where: 'true' },
   { table: 'task_entries', where: 'true' },

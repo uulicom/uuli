@@ -51,6 +51,7 @@ import * as onHome from './notes.ts';
 import * as pas from './passages.ts';
 import type { PassageHit, PassageInput, PassageRow } from './passages.ts';
 export type { PassageHit, PassageInput, PassageRow } from './passages.ts';
+export { writePassages } from './passages.ts';
 import type { HeldNote } from './notes.ts';
 import * as truth from './claims.ts';
 import type { ClaimInput, ClaimQuery, TruthWrite } from './claims.ts';
@@ -1186,6 +1187,7 @@ export class Memory {
       await tx.query(`delete from app_history`);
       await tx.query(`delete from keepers`);
       await tx.query(`delete from writing`);
+      await tx.query(`delete from open_brain_rows`);
       await tx.query(`delete from passages`);
       await tx.query(`delete from events`);
       // The truth layer: claims (their links go with them), built text, changes, the calendar.

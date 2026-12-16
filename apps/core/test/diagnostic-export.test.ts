@@ -44,6 +44,7 @@ test('the same closed schema guards storage, report and clear', async () => {
       'chat.failed',
       'ui.failed',
       'database.operation',
+      'openBrain.import',
       'model.download',
       'mcp.live'
     ]) {
@@ -64,6 +65,7 @@ test('the same closed schema guards storage, report and clear', async () => {
         record(event as 'chat.failed', untyped as { reason: 'exception' });
       }
     }
+    record('openBrain.import', { outcome: 'complete', token: secret } as { outcome: 'complete' });
     const rows = db.read(0);
     assert.equal(rows.length, 3);
     assert.equal(db.add({ ...rows[0], build: secret }), false);
