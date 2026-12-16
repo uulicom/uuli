@@ -235,6 +235,11 @@ test('blocked input records the field and rule only in storage and in both expor
     trace(() => {
       const hint = inputIssue('chat', 'A first line\n🌱 API key: ' + secret);
       assert.deepEqual(hint, { rule: 'assignment', line: 2, column: 3 });
+      record('chat.attachments', { files: 2, images: 1 });
+      record('chat.attachments', { files: 2, images: 1, name: secret } as {
+        files: number;
+        images: number;
+      });
       inputIssue('draft', 'Your verification code is 829354');
       inputIssue('selection', 'Spare key behind the ' + secret);
       assert.equal(inputIssue('chat', 'The key ideas behind the campaign'), undefined);
@@ -249,6 +254,7 @@ test('blocked input records the field and rule only in storage and in both expor
     const rows = db.read(0);
     const expected = [
       { field: 'chat', rule: 'assignment' },
+      { files: 2, images: 1 },
       { field: 'draft', rule: 'sign-in-code' },
       { field: 'selection', rule: 'key-location' }
     ];

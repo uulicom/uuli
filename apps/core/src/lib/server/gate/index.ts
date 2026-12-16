@@ -231,7 +231,7 @@ class Sealed<E extends Exit> {
 export type SealedText<E extends Exit = Exit> = Sealed<E>;
 /**
  * A picture of the screen a gate let out, as a PNG file on this Mac. Only this file makes one, and
- * only for the `look` exit, so no other call can carry a picture.
+ * only for an approved screen look or an image attached to a chat.
  */
 class Picture<E extends Exit> {
   readonly #gate: Gate<E>;
@@ -326,8 +326,8 @@ export interface Gate<E extends Exit = Exit> {
    */
   sealValue(value: Value): Promise<SealedText<E>>;
   /**
-   * A picture of the screen as it leaves, after every line read in it passed `sift` and each held
-   * line was covered (`screen/look.ts`). Only the `look` exit may carry one; any other throws.
+   * A checked screen look or a user-attached image. A chat refuses the entire
+   * attachment if any words read in it must be held.
    * docs/decisions/2026-12-11_the-pill-sees-the-window-when-you-ask.md
    */
   picture(file: { path: string; bytes: number }): SealedPicture<E>;
@@ -727,7 +727,8 @@ export async function openGate<E extends Exit>(
       );
     },
     picture(file) {
-      if (exit !== 'look') throw new Error(`The ${exit} exit carries no picture`);
+      if (exit !== 'look' && !(exit === 'chat' && fullText))
+        throw new Error(`The ${exit} exit carries no picture`);
       return new Picture(gate, file.path, file.bytes);
     },
     withheld: () => joinWithheld(opts.heldBefore ?? [], held),

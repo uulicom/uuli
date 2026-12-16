@@ -2,6 +2,7 @@
 // answered while you were elsewhere shows a dot. Within one chat Uuli answers one turn at a time:
 // what is sent while it answers waits its turn, unless the user sends it now, and then it joins the
 // answer being written. The server keeps the turns; the page shows them.
+import { withMarkers, type Attachment } from './attachments.ts';
 import { dropChatTyping, unfinished } from '#lib/unfinished.svelte.ts';
 import { sayChoice } from '#lib/truth/fix.ts';
 import { pickedLine } from '#lib/truth/asking.ts';
@@ -100,11 +101,11 @@ export async function openChat(id: string) {
  * Sends a line and keeps going while the user does something else. While Uuli is answering it
  * waits its turn; with `now` it joins the answer being written, and so does all that waited.
  */
-export async function send(id: string, text: string, now = false) {
+export async function send(id: string, text: string, now = false, files: Attachment[] = []) {
   // Uuli's reaction is read on this computer as the line is saved, well before the answer: look
   // for it shortly, and once more in case the model was still waking up.
   for (const ms of [400, 1500]) setTimeout(() => void refresh(chats, id), ms);
-  const accepted = await sendLine(chats, id, text, now);
+  const accepted = await sendLine(chats, id, text, now, files);
   void loadChats();
   return accepted;
 }
@@ -125,7 +126,10 @@ export async function sendNow(id: string) {
  * the core refuses to make says so in a toast and answers null.
  */
 export async function startChat(text: string, context?: string, from?: 'home' | 'make') {
-  const made = await runSave(() => createChat(text, context), toast);
+  const home = from === 'home' ? unfinished('home') : undefined;
+  const files = home?.files ?? [];
+  if (files.length) text = withMarkers(text, files);
+  const made = await runSave(() => createChat(files.length ? '' : text, context), toast);
   if (!made) return null;
   // No line yet: the list shows it only while it is open, and the core keeps it from its first line.
   const chat = { ...made.value, count: 0 };
@@ -134,8 +138,16 @@ export async function startChat(text: string, context?: string, from?: 'home' | 
   await goto(`/chats/${chat.id}`);
   if (text.trim()) {
     const draft = from && unfinished(from);
-    const done = draft && draft.text.trim() === text.trim() ? draft.submit() : undefined;
-    void send(chat.id, text).then((ok) => done?.(ok));
+    const done =
+      draft && withMarkers(draft.text, draft.files) === text.trim() ? draft.submit() : undefined;
+    // Move attachments into the opened chat so a refusal restores them where the user is.
+    if (files.length) {
+      const target = unfinished('chat:' + chat.id);
+      target.attach(text, files);
+      done?.(true);
+      const finish = target.submit();
+      void send(chat.id, text, false, files).then((ok) => finish?.(ok));
+    } else void send(chat.id, text).then((ok) => done?.(ok));
   }
   return chat.id;
 }

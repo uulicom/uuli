@@ -92,6 +92,7 @@ export const events = {
     reason: z.enum(['version', 'space', 'access', 'core']).optional()
   }),
   'ui.failed': z.strictObject({ area: z.enum(['page', 'chat']).optional() }),
+  'chat.attachments': z.strictObject({ files: count, images: count }),
   'input.blocked': z.strictObject({
     field: z.enum([
       'chat',
@@ -103,7 +104,8 @@ export const events = {
       'instruction',
       'selection',
       'field',
-      'combined'
+      'combined',
+      'attachment'
     ]),
     rule: z.enum(Object.keys(INPUT_RULES) as (keyof typeof INPUT_RULES)[])
   }),

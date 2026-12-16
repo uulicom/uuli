@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Attachments from '#lib/chats/Attachments.svelte';
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import { api } from '#lib/api.ts';
   import { onMount } from 'svelte';
@@ -228,7 +229,7 @@
   let starting = $state(false);
   async function go(example?: string) {
     const typed = (example ?? composer.text).trim();
-    if (!typed || starting) return;
+    if ((!typed && !composer.files.length) || starting) return;
     starting = true;
     try {
       await startChat(typed, undefined, example === undefined ? 'home' : undefined);
@@ -310,7 +311,7 @@
     </header>
 
     <form
-      class="in-turn field focus-within:border-accent-line flex min-h-14 items-center gap-3 rounded-14 ps-4 pe-2 focus-within:shadow-[0_0_0_3px_var(--color-accent-surface)]"
+      class="in-turn field focus-within:border-accent-line flex flex-wrap min-h-14 items-center gap-x-2 rounded-14 ps-2 pe-2 focus-within:shadow-[0_0_0_3px_var(--color-accent-surface)]"
       style:--i="1"
       aria-label="Ask Uuli"
       onsubmit={(e) => {
@@ -318,7 +319,7 @@
         void go();
       }}
     >
-      <Icon name="sparkle" class="text-accent-label" />
+      <Attachments {composer} {box} disabled={starting} />
       <textarea
         bind:this={box}
         bind:value={composer.text}
@@ -333,7 +334,7 @@
         aria-label="Start a chat with Uuli"
         class="text-reading placeholder:text-content-muted max-h-40 min-w-0 flex-1 resize-none bg-transparent py-2 outline-none [field-sizing:content]"
       ></textarea>
-      {#if !composer.text && !starting}
+      {#if !composer.text && !composer.files.length && !starting}
         <button
           type="button"
           aria-keyshortcuts={platform.shortcut.aria('N')}
@@ -349,7 +350,7 @@
       <button
         type="submit"
         class="text-content-secondary hover:text-content-primary hover:bg-surface-card-hover pressable flex size-9 items-center justify-center rounded-10 disabled:opacity-30"
-        disabled={starting || !composer.text.trim()}
+        disabled={starting || (!composer.text.trim() && !composer.files.length)}
         aria-label="Start the chat"
         title="Start the chat"
       >
