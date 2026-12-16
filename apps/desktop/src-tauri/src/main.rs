@@ -139,6 +139,7 @@ fn main() {
         pill::pill_drag,
         pill::pill_pick,
         pill::pill_annotate,
+        pill::pill_compose,
         pill::pill_release,
         pill::pill_keys,
         pill::pill_cloak,
