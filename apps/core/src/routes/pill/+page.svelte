@@ -11,6 +11,7 @@
   import { MicrophoneError } from '#lib/voice/inputs.ts';
   import Microphone from '#lib/voice/Microphone.svelte';
   import { hasSpeech } from '#lib/voice/speech.ts';
+  import { launchRequest, windowRequest, windowLabels } from '#lib/screen/launch.ts';
   import { Listener, transcribe } from '#lib/voice/listen.ts';
   import { Asks, pasteThroughPill, putNote, whyNotPut } from './put.ts';
   import {
@@ -169,6 +170,26 @@
   // Escape belongs to the foreground app whenever the pill is idle.
   let cancelKey = 'Escape';
   let cancelTicket = 0;
+  type AppPrompt = {
+    heard: string;
+    saved: number | null;
+    previous: string | null;
+    candidates: number[];
+    apps: { name: string; bundle: string }[];
+  };
+  let suggestion = $state.raw<(AppPrompt & { id: number; trace?: string }) | null>(null);
+  let choosingApp = $state(false);
+  let appFilter = $state('');
+  $effect(() => {
+    if (!suggestion) return;
+    const timeout = setTimeout(() => {
+      suggestion = null;
+      appFilter = '';
+      void shell('pill_release');
+      fail('That app choice expired. Ask again to pick an app.');
+    }, 60000);
+    return () => clearTimeout(timeout);
+  });
   let nextTicket = 0;
   let activeAsk: { ticket: number; cancel: AbortController; trace?: string } | null = null;
   let held = $state.raw<Hold | null>(null);
@@ -455,6 +476,7 @@
 
   function clearOutput() {
     compactReply = false;
+    suggestion = null;
     attachment = '';
     conversations = [];
     recipients = [];
@@ -1309,6 +1331,7 @@
     pastePermission = retryLook = null;
     setOpen(true);
     const start = nativeAudio(h, 'start');
+    if (devProfile && h.kind === 'agent') void post({ action: 'prepare-decision' }, h.trace);
     voiceState(h.trace, h.kind, 'opening');
     void shell('pill_keys', {
       voice: true,
@@ -1414,6 +1437,7 @@
     }
     if (held || recording || busy || picking || asking || onceAnswer || dragging) return;
     compactReply = false;
+    suggestion = null;
     if (
       kind === 'agent' &&
       (text.trim() ||
@@ -1511,6 +1535,143 @@
         response?.error || editor?.error || 'Check the original field before pasting.';
       return fail(problem + ' ' + recovery);
     }
+    const control = devProfile && !paths.length ? windowRequest(words) : null;
+    if (control) {
+      transcribing = true;
+      if (devProfile === 'daily') void post({ action: 'window-test', instruction: words }, h.trace);
+      const started = performance.now();
+      const status = await shell<string>('pill_window', { id: h.id, ...control });
+      const result =
+        status === 'applied' ||
+        status === 'blocked' ||
+        status === 'mismatch' ||
+        status === 'unsupported' ||
+        status === 'limited' ||
+        status === 'ambiguous' ||
+        status === 'missing' ||
+        status === 'permission'
+          ? status
+          : 'failed';
+      voiceState(h.trace, h.kind, `window-${result}`, { ms: performance.now() - started });
+      if (h !== held) return;
+      transcribing = false;
+      held = null;
+      reset();
+      if (result === 'applied') return done(windowLabels[control.action]);
+      if (result === 'permission') {
+        pastePermission = 'accessibility';
+        return fail(accessHelp);
+      }
+      if (control.action === 'minimize-all') {
+        if (result === 'unsupported') return done('No windows to minimize');
+        if (result === 'limited') return fail('Some windows couldn’t be minimized.');
+        if (result === 'blocked') return fail('Stopped minimizing windows.');
+        return fail('I couldn’t minimize the windows.');
+      }
+      if (result === 'missing') return fail('I couldn’t find that app running.');
+      if (result === 'ambiguous')
+        return fail('More than one match. Bring the window you want forward and ask again.');
+      if (result === 'mismatch') return fail('Bring that app to the front and try again.');
+      if (result === 'limited') return fail('That window didn’t fit the requested size.');
+      if (result === 'blocked')
+        return fail('Focus changed or the request was cancelled. Try again.');
+      if (result === 'unsupported')
+        return fail(
+          'I need a standard window that supports that action. Check for an open dialog.'
+        );
+      return fail('I couldn’t confirm the window change.');
+    }
+    const request = devProfile && !paths.length ? launchRequest(words) : null;
+    if (request) {
+      transcribing = true;
+      const answer = await post<{ decision: string }>(
+        { action: 'launch', instruction: words },
+        h.trace
+      );
+      if (h !== held) return;
+      const started = performance.now();
+      const response =
+        answer?.decision === 'open'
+          ? await shell<string | { opened: string } | AppPrompt>('pill_launch', {
+              id: h.id,
+              name: request.name,
+              placement: request.placement,
+              suggestOnly: request.suggestOnly,
+              heard: request.heard
+            })
+          : answer?.decision;
+      const prompt =
+        response && typeof response === 'object' && 'apps' in response ? response : null;
+      const opened =
+        response && typeof response === 'object' && 'opened' in response ? response.opened : null;
+      const status = prompt ? 'suggested' : opened ? 'opened' : response;
+      if (answer?.decision === 'open') {
+        const result =
+          status === 'placement-failed' ||
+          status === 'placement-permission' ||
+          status === 'placement-limited'
+            ? 'failed'
+            : status === 'opened' ||
+                status === 'missing' ||
+                status === 'suggested' ||
+                status === 'ambiguous' ||
+                status === 'blocked' ||
+                status === 'failed'
+              ? status
+              : 'bridge-failed';
+        voiceState(h.trace, h.kind, `launch-${result}`, { ms: performance.now() - started });
+      }
+      if (h !== held) return;
+      transcribing = false;
+      held = null;
+      reset();
+      if (status === 'placement-permission') {
+        pastePermission = 'accessibility';
+        return fail(accessHelp);
+      }
+      if (status === 'placement-failed')
+        return fail('The app opened, but I couldn’t place its window here.');
+      if (status === 'placement-limited')
+        return fail('The window couldn’t fit the requested space.');
+      if (status === 'opened') {
+        const where = request.placement?.replace('-', ' ');
+        return done('Opened ' + (opened ?? request.name) + (where ? ' · ' + where : ''));
+      }
+      if (prompt) {
+        suggestion = { ...prompt, id: h.id, trace: h.trace };
+        appFilter = '';
+        const heard = '“' + prompt.heard + '”';
+        const options =
+          prompt.saved === null ? prompt.candidates : [prompt.saved, ...prompt.candidates];
+        // Same app label from two vendors? Show their identifiers in the picker.
+        const names = options.map((index) => prompt.apps[index].name.toLowerCase());
+        choosingApp = !options.length || new Set(names).size !== names.length;
+        if (prompt.saved !== null)
+          return fail('I found a closer match for ' + heard + '. Which app should I remember?');
+        const intro = prompt.previous
+          ? 'I can’t find ' + prompt.previous + ' anymore.'
+          : 'I heard ' + heard + '.';
+        if (choosingApp) return fail(intro + ' Which app did you mean?');
+        return fail(intro + ' Did you mean ' + prompt.apps[prompt.candidates[0]].name + '?');
+      }
+      if (status === 'ambiguous') return fail('More than one app matches. Say the full app name.');
+      if (status === 'missing')
+        return fail('I couldn’t find that app. Try its name from Applications.');
+      if (status === 'uncertain')
+        return fail('Did you want me to open an app? Try “Open” and its name.');
+      if (status === 'unavailable' || !status)
+        return fail('Local app commands aren’t ready. Try again in a moment.');
+      return fail(
+        status === 'blocked' ? 'App request cancelled.' : 'I couldn’t confirm that the app opened.'
+      );
+    }
+    if (
+      devProfile === 'daily' &&
+      !paths.length &&
+      words.length <= 180 &&
+      /\b(open|launch|start|switch|bring|activate|pull up|go to|jump to)\b/i.test(words)
+    )
+      void post({ action: 'launch-miss', instruction: words }, h.trace);
     held = null;
     reset(true);
     voiced = true;
@@ -1518,6 +1679,45 @@
     marks = paths;
     targetPid = h.target?.own ? undefined : h.target?.pid;
     await go('agent', false, h.trace);
+  }
+
+  async function acceptSuggestion(index: number, remember = true) {
+    const pending = suggestion;
+    const chosen = pending?.apps[index];
+    if (!pending || !chosen || busy || held) return;
+    const current = asks.start();
+    suggestion = null;
+    note = '';
+    busy = 'looking';
+    const started = performance.now();
+    if (choosingApp) await shell('pill_release');
+    if (!current()) return;
+    const status = await shell<string>('pill_launch', {
+      id: pending.id,
+      name: pending.heard,
+      pick: { index, remember }
+    });
+    if (!current()) return;
+    voiceState(
+      pending.trace,
+      'agent',
+      status === 'opened' || status === 'not-saved' ? 'launch-opened' : 'launch-failed',
+      {
+        ms: performance.now() - started
+      }
+    );
+    reset();
+    if (status === 'opened')
+      return done('Opened ' + chosen.name + (remember ? ' · Remembered' : ''));
+    if (status === 'not-saved')
+      return fail('Opened ' + chosen.name + ', but I couldn’t save your choice.');
+    if (status === 'placement-permission') {
+      pastePermission = 'accessibility';
+      return fail(accessHelp);
+    }
+    if (status === 'placement-failed' || status === 'placement-limited')
+      return fail('The app opened, but I couldn’t place its window here.');
+    fail('I couldn’t confirm that app. Ask again using its full name.');
   }
 
   async function toggleVoice() {
@@ -1732,6 +1932,9 @@
         cancelKey = binding;
       },
       voice: shortcut,
+      pressure: (high) => {
+        if (devProfile) void post({ action: 'decision-pressure', onPressure: high });
+      },
       ink: (visible) => {
         ink = visible;
         if (visible) voiceState(drawingTrace, 'pill', 'drawing-visible');
@@ -2450,7 +2653,7 @@
           {#if note}
             {#key note}
               <p
-                class="text-small settle-in flex items-start gap-1.5 {noteGood
+                class="text-small settle-in flex items-start gap-1.5 {noteGood || suggestion
                   ? 'text-content-secondary'
                   : 'text-status-danger-label'}"
               >
@@ -2464,7 +2667,84 @@
                 {/if}
                 {note}
               </p>
-              {#if pastePermission === 'automation'}
+              {#if suggestion}
+                {@const prompt = suggestion}
+                {@const best = prompt.candidates[0]}
+                {#if choosingApp}
+                  <input
+                    class="field text-body mt-2 w-full px-3 py-2"
+                    type="search"
+                    aria-label="Find an app"
+                    placeholder="Find an app"
+                    onpointerdown={() => void shell('pill_keys')}
+                    bind:value={appFilter}
+                  />
+                  <p class="text-small text-content-muted mt-2">
+                    Choose an app to open and remember.
+                  </p>
+                  <div class="max-h-44 overflow-y-auto mt-1">
+                    {#each prompt.apps
+                      .map((app, index) => ({ ...app, index }))
+                      .filter((app) => app.name
+                          .toLowerCase()
+                          .includes(appFilter.trim().toLowerCase())) as app (app.bundle)}
+                      <button
+                        class="block w-full text-left rounded-lg px-2 py-1.5 hover:bg-black/10 focus-visible:outline"
+                        onclick={() => acceptSuggestion(app.index)}
+                      >
+                        <span class="block text-body font-medium truncate">{app.name}</span>
+                        {#if prompt.apps.some((other) => other.bundle !== app.bundle && other.name.toLowerCase() === app.name.toLowerCase())}
+                          <span class="block text-small text-content-muted truncate">
+                            {app.bundle}
+                          </span>
+                        {/if}
+                      </button>
+                    {:else}
+                      <p class="text-small text-content-muted px-2 py-2">No matching apps</p>
+                    {/each}
+                  </div>
+                {:else if prompt.saved !== null}
+                  {@const saved = prompt.saved}
+                  <div class="mt-2 flex flex-wrap gap-2 max-h-44 overflow-y-auto">
+                    <Button size="sm" onclick={() => acceptSuggestion(saved)}>
+                      Keep {prompt.apps[saved].name}
+                    </Button>
+                    {#each prompt.candidates as index}
+                      <Button size="sm" variant="secondary" onclick={() => acceptSuggestion(index)}>
+                        Use {prompt.apps[index].name}
+                      </Button>
+                    {/each}
+                  </div>
+                {:else}
+                  <div class="mt-2 flex flex-wrap gap-2">
+                    <Button size="sm" onclick={() => acceptSuggestion(best)}>
+                      Open &amp; remember
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onclick={() => acceptSuggestion(best, false)}
+                    >
+                      Open once
+                    </Button>
+                  </div>
+                {/if}
+                <div class="mt-1 flex gap-2">
+                  {#if !choosingApp}
+                    <Button
+                      size="sm"
+                      variant="quiet"
+                      onclick={() => {
+                        choosingApp = true;
+                        note = 'Which app did you mean by “' + prompt.heard + '”?';
+                      }}
+                    >
+                      Choose another app
+                    </Button>
+                  {/if}
+                  <Button size="sm" variant="quiet" onclick={close}>Cancel</Button>
+                </div>
+              {:else if pastePermission === 'automation'}
                 <Button size="sm" class="mt-2" onclick={() => openSettings('automation')}>
                   Open Automation
                 </Button>

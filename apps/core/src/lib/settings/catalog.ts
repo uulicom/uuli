@@ -595,7 +595,7 @@ export const settings = [
     'ask-shortcut',
     'Ask Uuli shortcut',
     'Choose the keys to talk to Uuli.',
-    'agent keyboard hotkey',
+    'agent keyboard hotkey remembered apps forget app',
     'pill'
   ),
   entry(

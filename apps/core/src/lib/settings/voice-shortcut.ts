@@ -38,9 +38,16 @@ export interface VoicePreferences {
   dictation: string | null;
   dictationActive: boolean;
   cancel?: string;
+  appChoices?: { key: string; heard: string; name: string }[] | null;
 }
 
-type Changes = { shown?: boolean; voice?: string; dictation?: string; cancel?: string };
+type Changes = {
+  shown?: boolean;
+  voice?: string;
+  dictation?: string;
+  cancel?: string;
+  forgetApp?: string;
+};
 type Bridge = { invoke(command: string, args: Changes): Promise<VoicePreferences> };
 export const voiceBridge = (globalThis as { __TAURI_INTERNALS__?: Bridge }).__TAURI_INTERNALS__;
 

@@ -14,6 +14,7 @@ struct Press {
     started: bool,
     cancelled: bool,
     playback: Option<playback::Hold>,
+    launch: warp::Delivery<i32>,
     warp: warp::Delivery<warp::Target>,
 }
 
@@ -25,6 +26,7 @@ impl Press {
         }
         self.cancelled = true;
         self.playback = None;
+        self.launch.begin(None);
         self.warp.begin(None);
         std::mem::take(&mut self.started)
     }
@@ -57,6 +59,7 @@ static PRESS: Mutex<Press> = Mutex::new(Press {
     started: false,
     cancelled: false,
     playback: None,
+    launch: warp::Delivery::new(),
     warp: warp::Delivery::new(),
 });
 
@@ -72,6 +75,28 @@ pub(super) fn cancel(id: u32) {
 }
 
 extern "C" {
+    fn uuli_app_catalog(
+        name: *const c_char,
+        out: *mut c_void,
+        copy: extern "C" fn(*mut c_void, *const u8, usize),
+    );
+    fn uuli_open_selected(
+        path: *const c_char,
+        bundle: *const c_char,
+        placement: *const c_char,
+        id: u32,
+        confirmed: bool,
+        active: extern "C" fn(u32) -> bool,
+    ) -> i32;
+    fn uuli_window_begin(token: u32, pid: i32);
+    fn uuli_window_apply(
+        verb: *const c_char,
+        name: *const c_char,
+        token: u32,
+        current: extern "C" fn(u32) -> bool,
+        active: extern "C" fn(u32) -> bool,
+    ) -> i32;
+    fn uuli_watch_pressure(changed: extern "C" fn(bool));
     fn uuli_mic_inputs(out: *mut c_void, copy: extern "C" fn(*mut c_void, *const u8, usize));
     fn uuli_mic_start(id: u32, uid: *const c_char);
     fn uuli_mic_end(id: u32, discard: bool);
@@ -86,6 +111,11 @@ pub(super) fn edge(mode: &'static str, down: bool, front: Option<&Front>) -> Opt
     let mut press = PRESS.lock().ok()?;
     let id = press.edge(mode, down)?;
     if down {
+        press.begin_launch(mode, front.map(|a| a.pid));
+        if mode == "agent" && DEV.get().is_some() {
+            // SAFETY: the snapshot keeps only the window handle for this hold.
+            unsafe { uuli_window_begin(id, front.map_or(0, |a| a.pid)) };
+        }
         press
             .warp
             .begin(front.and_then(|app| warp::Target::capture(mode, app)));
@@ -99,7 +129,7 @@ pub(super) fn edge(mode: &'static str, down: bool, front: Option<&Front>) -> Opt
 }
 
 extern "C" fn copy_bytes(out: *mut c_void, data: *const u8, len: usize) {
-    // SAFETY: both native readers invoke this synchronously while NSData is
+    // SAFETY: the native readers invoke this synchronously while NSData is
     // retained and the exclusive borrow of the output vector is live.
     unsafe {
         (*out.cast::<Vec<u8>>()).extend_from_slice(std::slice::from_raw_parts(data, len));
@@ -223,7 +253,9 @@ pub fn pill_audio(id: u32, action: String) -> Result<Response, &'static str> {
                 } else {
                     let mut current = PRESS.lock().map_err(|_| "busy")?;
                     if current.id == id {
-                        current.warp.recorded(super::native::key_presses());
+                        let keys = super::native::key_presses();
+                        current.warp.recorded(keys);
+                        current.launch.recorded(keys);
                     }
                 }
             }
@@ -248,9 +280,389 @@ pub fn pill_warp(id: u32, text: String) -> bool {
     target.is_some_and(|t| t.insert(&text))
 }
 
+static DEV: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+
+pub(super) fn watch_pressure(app: &AppHandle) {
+    extern "C" fn changed(high: bool) {
+        if let Some(app) = DEV.get() {
+            super::tell(app, super::PILL, &format!("pressure?.({high})"));
+        }
+    }
+    if DEV.set(app.clone()).is_ok() {
+        // SAFETY: the callback has static lifetime and receives only a boolean.
+        unsafe {
+            uuli_watch_pressure(changed);
+        }
+    }
+}
+
+impl Press {
+    fn begin_launch(&mut self, mode: &str, pid: Option<i32>) {
+        self.launch.begin(pid.filter(|_| mode == "agent"));
+    }
+    fn may_launch(&mut self, id: u32, keys: u32, pid: Option<i32>) -> bool {
+        self.id == id
+            && id != 0
+            && !self.cancelled
+            && self.started
+            && self.mode.is_none()
+            && self
+                .launch
+                .take(keys)
+                .is_some_and(|start| Some(start) == pid)
+    }
+}
+
+extern "C" fn current(id: u32) -> bool {
+    let pid = super::native::front().map(|f| f.pid);
+    PRESS
+        .lock()
+        .is_ok_and(|mut p| p.may_launch(id, super::native::key_presses(), pid))
+}
+
+// A continuation must still belong to the same uncancelled, released hold.
+// Native code also checks a confirmation's URL, expiry and single use.
+extern "C" fn active(id: u32) -> bool {
+    PRESS
+        .lock()
+        .is_ok_and(|p| p.id == id && !p.cancelled && p.mode.is_none())
+}
+
+use super::app_matches::{self, App, Decision};
+use std::time::{Duration, Instant};
+
+struct Pending {
+    id: u32,
+    when: Instant,
+    name: String,
+    heard: String,
+    placement: String,
+    apps: Vec<App>,
+    front: i32,
+}
+
+static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
+
+#[derive(Deserialize)]
+pub struct AppPick {
+    index: usize,
+    remember: bool,
+}
+
+fn catalog(name: &str) -> Option<Vec<App>> {
+    let name = CString::new(name).ok()?;
+    let mut data = Vec::<u8>::new();
+    // SAFETY: copies the JSON synchronously. No caller-supplied path is used.
+    unsafe {
+        uuli_app_catalog(
+            name.as_ptr(),
+            std::ptr::from_mut(&mut data).cast(),
+            copy_bytes,
+        );
+    }
+    let mut apps: Vec<App> = serde_json::from_slice(&data).ok()?;
+    apps.sort_by_key(|a| a.name.to_lowercase());
+    let mut counts = std::collections::BTreeMap::new();
+    for a in &apps {
+        *counts.entry(a.bundle.clone()).or_insert(0usize) += 1;
+    }
+    // A choice is by bundle ID. Never pick between copies of one installation.
+    apps.retain(|a| counts[&a.bundle] == 1);
+    Some(apps)
+}
+
+fn open_choice(app: &App, placement: &str, id: u32, confirmed: bool, front: i32) -> &'static str {
+    let (Ok(path), Ok(bundle), Ok(place)) = (
+        CString::new(app.path.as_str()),
+        CString::new(app.bundle.as_str()),
+        CString::new(placement),
+    ) else {
+        return "blocked";
+    };
+    if super::native::front().map(|f| f.pid) != Some(front) {
+        return "blocked";
+    }
+    // SAFETY: all buffers are live until this call returns. The path is from
+    // the shell's own scan, never from the webview or saved preferences.
+    match unsafe {
+        uuli_open_selected(
+            path.as_ptr(),
+            bundle.as_ptr(),
+            place.as_ptr(),
+            id,
+            confirmed,
+            active,
+        )
+    } {
+        1 => "opened",
+        4 => "failed",
+        6 => "placement-failed",
+        7 => "placement-permission",
+        8 => "placement-limited",
+        _ => "blocked",
+    }
+}
+
+fn accept(app: &AppHandle, id: u32, pick: AppPick) -> serde_json::Value {
+    let Some(pending) = PENDING.lock().ok().and_then(|mut slot| {
+        if slot.as_ref()?.id != id {
+            return None;
+        }
+        slot.take()
+    }) else {
+        return "blocked".into();
+    };
+    let Some(chosen) = pending.apps.get(pick.index) else {
+        return "blocked".into();
+    };
+    if !active(id) || pending.when.elapsed() > Duration::from_secs(60) {
+        return "blocked".into();
+    }
+    let Some(fresh) = catalog(&pending.name) else {
+        return "failed".into();
+    };
+    if !fresh.contains(chosen) {
+        return "blocked".into();
+    }
+    let result = open_choice(chosen, &pending.placement, id, true, pending.front);
+    if result == "opened" && pick.remember {
+        let key = app_matches::key(&pending.heard);
+        let choice = app_matches::remember(pending.heard, chosen, &pending.apps);
+        if super::set_app_choice(key, Some(choice)).is_err() {
+            return "not-saved".into();
+        }
+        if let Some(main) = app.get_webview_window(crate::MAIN) {
+            let _ = main.eval("window.dispatchEvent(new Event('uuli-pill-settings'))");
+        }
+    }
+    result.into()
+}
+
+#[tauri::command(async)]
+pub fn pill_launch(
+    app: AppHandle,
+    id: u32,
+    name: String,
+    pick: Option<AppPick>,
+    placement: Option<String>,
+    suggest_only: Option<bool>,
+    heard: Option<String>,
+) -> serde_json::Value {
+    if !crate::desktop_dev(&app) {
+        return "blocked".into();
+    }
+    let placement = placement.unwrap_or_default();
+    let suggest_only = suggest_only.unwrap_or(false);
+    if !valid_placement(&placement, pick.is_some(), suggest_only) {
+        return "blocked".into();
+    }
+    if let Some(choice) = pick {
+        return accept(&app, id, choice);
+    }
+    if name.trim().is_empty()
+        || name.len() > 160
+        || !name
+            .chars()
+            .all(|c| c.is_alphanumeric() || " +.-&'’".contains(c))
+    {
+        return "blocked".into();
+    }
+    let heard = if suggest_only {
+        let Some(words) = heard.filter(|s| {
+            s.len() <= 160
+                && s.to_lowercase().replace(" and ", " ").replace(", ", " ") == name.to_lowercase()
+        }) else {
+            return "blocked".into();
+        };
+        words
+    } else {
+        name.clone()
+    };
+    let Some(front) = super::native::front().map(|f| f.pid) else {
+        return "blocked".into();
+    };
+    let Some(apps) = catalog(&name) else {
+        return "failed".into();
+    };
+    if !current(id) {
+        return "blocked".into();
+    }
+    let saved = super::state()
+        .as_ref()
+        .and_then(|s| s.app_choices.get(&app_matches::key(&heard)).cloned());
+    match app_matches::decide(&apps, saved.as_ref(), suggest_only) {
+        Decision::Open(i) => {
+            let status = open_choice(&apps[i], &placement, id, false, front);
+            if status == "opened" && saved.is_some() {
+                return serde_json::json!({"opened":apps[i].name});
+            }
+            status.into()
+        }
+        Decision::Ask {
+            saved: prior,
+            candidates,
+        } => {
+            if apps.is_empty() {
+                return "missing".into();
+            }
+            let response = serde_json::json!({
+                "heard":heard, "saved":prior, "previous":saved.map(|s|s.name),
+                "candidates":candidates,
+                "apps":apps.iter().map(|a|serde_json::json!({"name":a.name,"bundle":a.bundle})).collect::<Vec<_>>()
+            });
+            let Ok(mut slot) = PENDING.lock() else {
+                return "blocked".into();
+            };
+            if !active(id) {
+                return "blocked".into();
+            }
+            *slot = Some(Pending {
+                id,
+                when: Instant::now(),
+                name,
+                heard,
+                placement,
+                apps,
+                front,
+            });
+            response
+        }
+    }
+}
+
+fn valid_placement(value: &str, confirm: bool, suggest_only: bool) -> bool {
+    if value.is_empty() {
+        return !(confirm && suggest_only);
+    }
+    !confirm && !suggest_only && (value == "here" || tile_action(value))
+}
+
+fn tile_action(action: &str) -> bool {
+    matches!(
+        action,
+        "left"
+            | "right"
+            | "top"
+            | "bottom"
+            | "top-left"
+            | "top-right"
+            | "bottom-left"
+            | "bottom-right"
+    )
+}
+
+fn window_action(action: &str, name: &str) -> bool {
+    (action == "minimize-all" && name.is_empty())
+        || tile_action(action)
+        || matches!(action, "minimize" | "maximize" | "close" | "quit" | "hide")
+}
+
+#[tauri::command(async)]
+pub fn pill_window(app: AppHandle, id: u32, action: String, name: String) -> &'static str {
+    if !crate::desktop_dev(&app)
+        || !window_action(&action, &name)
+        || name.len() > 160
+        || !name
+            .chars()
+            .all(|c| c.is_alphanumeric() || " +.-&'’".contains(c))
+    {
+        return "blocked";
+    }
+    let (Ok(verb), Ok(label)) = (CString::new(action), CString::new(name)) else {
+        return "blocked";
+    };
+    // SAFETY: both strings live through this synchronous call. The callback consumes
+    // the same one-shot voice token as app launching, just before the action.
+    match unsafe { uuli_window_apply(verb.as_ptr(), label.as_ptr(), id, current, active) } {
+        1 => "applied",
+        2 => "permission",
+        3 => "unsupported",
+        4 => "mismatch",
+        5 => "failed",
+        6 => "limited",
+        7 => "ambiguous",
+        8 => "missing",
+        _ => "blocked",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn launch_placement_is_only_for_a_direct_open() {
+        for value in ["here", "top-left", "right", "bottom"] {
+            assert!(valid_placement(value, false, false));
+            assert!(!valid_placement(value, true, false));
+            assert!(!valid_placement(value, false, true));
+        }
+        for value in ["minimize-all", "close", "quit", "top;left", "anywhere"] {
+            assert!(!valid_placement(value, false, false));
+        }
+        assert!(!valid_placement("", true, true));
+    }
+
+    #[test]
+    fn allowed_window_actions_are_closed() {
+        assert!(window_action("minimize-all", ""));
+        assert!(!window_action("minimize-all", "Finder"));
+        for action in [
+            "top-left",
+            "bottom-right",
+            "right",
+            "minimize",
+            "maximize",
+            "close",
+            "quit",
+            "hide",
+        ] {
+            assert!(window_action(action, ""));
+        }
+        for action in [
+            "",
+            "close-all",
+            "force-quit",
+            "left;quit",
+            "top-left-right",
+            "press",
+        ] {
+            assert!(!window_action(action, ""));
+        }
+    }
+
+    #[test]
+    fn dictating_a_launch_command_never_authorizes_opening_an_app() {
+        let mut p = Press::default();
+        let id = p.edge("dictation", true).unwrap();
+        p.started = true;
+        p.begin_launch("dictation", Some(12));
+        p.edge("dictation", false);
+        p.launch.recorded(1);
+        assert!(!p.may_launch(id, 1, Some(12)));
+    }
+
+    #[test]
+    fn launch_needs_a_finished_ask_once_with_unchanged_focus_and_keys() {
+        let mut p = Press::default();
+        let id = p.edge("agent", true).unwrap();
+        p.started = true;
+        p.begin_launch("agent", Some(12));
+        assert!(!p.may_launch(id, 1, Some(12)));
+        p.edge("agent", false);
+        assert!(!p.may_launch(id, 1, Some(12)));
+        for (keys, pid, expected) in [(2, 12, false), (1, 13, false), (1, 12, true)] {
+            p.begin_launch("agent", Some(12));
+            p.launch.recorded(1);
+            assert!(!p.may_launch(id + 1, 1, Some(12)));
+            assert_eq!(p.may_launch(id, keys, Some(pid)), expected);
+            assert!(!p.may_launch(id, keys, Some(pid)));
+        }
+        p.begin_launch("agent", Some(12));
+        p.launch.recorded(1);
+        p.cancel(id);
+        assert!(!p.may_launch(id, 1, Some(12)));
+    }
+
     #[test]
     fn mac_input_list_decodes_without_recording() {
         let inputs = input_list().expect("native device list should decode");

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pill-window"
+description = "Enables the pill_window command without any pre-configured scope."
+commands.allow = ["pill_window"]
+
+[[permission]]
+identifier = "deny-pill-window"
+description = "Denies the pill_window command without any pre-configured scope."
+commands.deny = ["pill_window"]

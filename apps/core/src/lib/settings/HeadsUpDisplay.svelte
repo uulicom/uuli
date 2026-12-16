@@ -65,7 +65,13 @@
   });
 
   async function update(
-    args: { shown?: boolean; voice?: string; dictation?: string; cancel?: string } = {}
+    args: {
+      shown?: boolean;
+      voice?: string;
+      dictation?: string;
+      cancel?: string;
+      forgetApp?: string;
+    } = {}
   ) {
     if (!bridge) return;
     const request = ++revision;
@@ -322,6 +328,30 @@
       </div>
     </div>
   {/each}
+  {#if !guided && settings?.appChoices?.length}
+    <div id="remembered-apps" class="px-4 py-4">
+      <h3 class="text-reading font-semibold">Remembered apps</h3>
+      <p class="text-small text-content-secondary mt-1">
+        Ask Uuli opens these apps when it hears these names. If a closer match appears, it’ll ask
+        again.
+      </p>
+      {#each settings.appChoices as choice (choice.key)}
+        <div class="mt-3 flex items-center justify-between gap-3">
+          <span class="text-body break-words min-w-0">
+            “{choice.heard}” → <strong>{choice.name}</strong>
+          </span>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={saving}
+            onclick={() => update({ forgetApp: choice.key })}
+          >
+            Forget
+          </Button>
+        </div>
+      {/each}
+    </div>
+  {/if}
   {#if error}
     <p class="text-status-danger-label text-small px-4 py-3" role="alert">
       {error}
