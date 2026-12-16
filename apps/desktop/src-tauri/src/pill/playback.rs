@@ -39,7 +39,8 @@ fn control(held: mpsc::Receiver<()>) {
     else {
         return;
     };
-    if let (Some(mut input), Some(mut output)) = (child.stdin.take(), child.stdout.take()) {
+    let mut response = child.stdout.take();
+    if let (Some(mut input), Some(output)) = (child.stdin.take(), response.as_mut()) {
         let mut ready = libc::pollfd {
             fd: output.as_raw_fd(),
             events: libc::POLLIN,
@@ -57,12 +58,47 @@ fn control(held: mpsc::Receiver<()>) {
         }
         // EOF signals release, cancellation, timeout or shell exit.
     }
-    for _ in 0..75 {
-        if matches!(child.try_wait(), Ok(Some(_))) {
+    // Allow a short hold to finish checking Pause and confirm Play.
+    for _ in 0..150 {
+        if let Ok(Some(status)) = child.try_wait() {
+            if cfg!(debug_assertions) {
+                let mut reason = String::new();
+                if let Some(output) = response {
+                    let _ = output.take(32).read_to_string(&mut reason);
+                }
+                report(if status.success() {
+                    reason.trim()
+                } else {
+                    "failed"
+                });
+            }
             return;
         }
         thread::sleep(Duration::from_millis(20));
     }
     let _ = child.kill();
     let _ = child.wait();
+    report("timeout");
+}
+
+// Keep player and track identifiers out of Dev logs, even on a script error.
+fn report(reason: &str) {
+    if !cfg!(debug_assertions) || reason.is_empty() {
+        return;
+    }
+    let home = crate::env::home();
+    let daily = home.join("Library/Application Support/Uuli Dev/pill.json");
+    if super::state().as_ref().is_none_or(|s| s.file != daily) {
+        return;
+    }
+    let reason = match reason {
+        "before-changed" | "player-changed" | "item-changed" | "state-changed"
+        | "pause-rejected" | "pause-unconfirmed" | "play-rejected" | "play-unconfirmed"
+        | "unavailable" | "resumed" | "timeout" => reason,
+        _ => "failed",
+    };
+    crate::server::note(
+        &home.join("Library/Logs/Uuli Dev/core.log"),
+        &format!("dictation playback {reason}"),
+    );
 }
