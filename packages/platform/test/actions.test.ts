@@ -13,6 +13,7 @@ import {
   frontWindowTitle,
   isUnavailable,
   lockedFiles,
+  macClipboardEnv,
   openApp,
   openAppArgs,
   os,
@@ -151,4 +152,14 @@ test('an app is opened only by a plain bundle id, and a link only as a scheme ad
   assert.equal(openAppArgs('com.example.app', '--args'), null);
   assert.equal(openAppArgs('com.example.app', '/Applications/Other.app'), null);
   assert.equal(openAppArgs('com.example.app', 'imessage://a b'), null);
+});
+
+test('clipboard processes always use UTF-8 without changing the parent locale', () => {
+  for (const parent of [{}, { LANG: 'C', LC_CTYPE: 'C', LC_ALL: 'C', HOME: '/example' }]) {
+    const original = { ...parent };
+    const env = macClipboardEnv(parent);
+    for (const key of ['LANG', 'LC_CTYPE', 'LC_ALL']) assert.equal(env[key], 'en_US.UTF-8');
+    assert.equal(env.HOME, parent.HOME);
+    assert.deepEqual(parent, original);
+  }
 });

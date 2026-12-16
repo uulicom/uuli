@@ -260,6 +260,23 @@ test('two halves of one interest merge when they share words, not when they do n
   assert.equal(apart.length, 2, 'no shared words, no merge');
 });
 
+test('keyword-free groups only merge when zero overlap is allowed', async () => {
+  // Two single searches are close enough for the keyword pass. Neither has a repeated word.
+  const searches = ['harbor', 'marina'].map((body) => ({
+    id: body,
+    source: 'browser' as const,
+    kind: 'search',
+    label: body,
+    body
+  }));
+  const opts = {
+    minSize: 1,
+    embed: async (texts: string[]) => texts.map((t) => axisPlus(t === 'harbor' ? {} : { 1: 4 / 3 }))
+  };
+  assert.equal((await findTopics(searches, opts)).length, 2);
+  assert.equal((await findTopics(searches, { ...opts, overlap: 0 })).length, 1);
+});
+
 // Three messages share the label "Messages message" and sit right on the topic's centre; two
 // pages with their own titles sit a little further out. The examples must say what the topic is
 // about, so the page titles come first.

@@ -1,6 +1,7 @@
 // The one place Uuli starts the user's AI app (`claude` or `codex`). Every call to it, and every
 // read of what the installed app can do, comes through `runCli`, so a test can stand in for the
 // process with `useCliRunner` and no test can start a real one.
+import { CHAT_IDLE_MS, type TurnTime } from './turn-time.ts';
 import type { AgentChoice, AgentCli } from '@uuli/contract';
 import {
   constants,
@@ -31,11 +32,12 @@ export interface CliRun {
   ownSetup?: boolean;
   images?: string[];
   cwd: string;
-  /** How long the process may run before it is stopped. */
+  /** Startup limit for a monitored chat, total duration for other calls. */
   ms: number;
+  turnTime?: TurnTime;
   /** Each non-empty stdout line, as it arrives. */
   onLine?: (line: string) => void;
-  /** Stops the process when it fires: the user sent more before the answer came (a chat). */
+  /** Stops the process on cancellation, a new question sent now or revoked access. */
   signal?: AbortSignal;
   /** Added to the process's environment. */
   env?: Record<string, string>;
@@ -45,7 +47,7 @@ export interface CliOut {
   code: number | null;
   stdout: string;
   stderr: string;
-  /** True when the process was stopped for running past `ms`. */
+  /** True when the startup, idle or total time limit stopped the process. */
   timedOut: boolean;
 }
 
@@ -92,7 +94,12 @@ export async function runCli(run: CliRun): Promise<CliOut> {
             ? 'capabilities'
             : 'request';
     const start = performance.now();
-    record('cli.started', { provider, operation, timeoutMs: run.ms });
+    record('cli.started', {
+      provider,
+      operation,
+      timeoutMs: run.ms,
+      ...(run.turnTime ? { idleLimitMs: CHAT_IDLE_MS } : {})
+    });
     const elapsed = () => Math.round(performance.now() - start);
     try {
       const out = await execute(run);
@@ -107,7 +114,7 @@ export async function runCli(run: CliRun): Promise<CliOut> {
               : 'exit';
       record(
         'cli.ended',
-        { provider, operation, code: out.code, ms: elapsed(), reason },
+        { provider, operation, code: out.code, ms: elapsed(), reason, ...run.turnTime?.metrics() },
         reason === 'ok' ? 'info' : reason === 'cancelled' ? 'warn' : 'error'
       );
       if (operation === 'version')
@@ -417,16 +424,20 @@ function spawnCli(run: CliRun, env: NodeJS.ProcessEnv): Promise<CliOut> {
     // it ends, so a stop is followed by an outright end and then by a give-up: a call never hangs.
     const stop = () => {
       if (later.length) return;
+      clearTimeout(timer);
+      run.turnTime?.stop();
       child.kill('SIGTERM');
       later.push(
         setTimeout(() => child.exitCode === null && child.kill('SIGKILL'), STOP_GRACE_MS),
         setTimeout(() => finish(null), 2 * STOP_GRACE_MS)
       );
     };
-    const timer = setTimeout(() => {
+    const expire = () => {
       timedOut = true;
       stop();
-    }, run.ms);
+    };
+    const timer = run.turnTime ? undefined : setTimeout(expire, run.ms);
+    run.turnTime?.start(run.ms, expire);
     run.signal?.addEventListener('abort', stop, { once: true });
     const line = (text: string) => {
       if (run.onLine && text.trim()) run.onLine(text);
@@ -435,6 +446,7 @@ function spawnCli(run: CliRun, env: NodeJS.ProcessEnv): Promise<CliOut> {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      run.turnTime?.stop();
       for (const t of later) clearTimeout(t);
       run.signal?.removeEventListener('abort', stop);
       child.stdout?.destroy();
@@ -461,11 +473,13 @@ function spawnCli(run: CliRun, env: NodeJS.ProcessEnv): Promise<CliOut> {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      run.turnTime?.stop();
       for (const t of later) clearTimeout(t);
       run.signal?.removeEventListener('abort', stop);
       reject(e);
     });
     child.on('close', (code) => finish(code));
-    child.stdin?.end(run.input);
+    if (run.signal?.aborted) stop();
+    else child.stdin?.end(run.input);
   });
 }

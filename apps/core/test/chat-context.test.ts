@@ -25,7 +25,8 @@ const { Memory, memory } = await import('@uuli/memory');
 const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
 const { toolThrough } = await import('./tool-notes.ts');
 const { chatPrompt, UNREACHABLE } = await import('../src/lib/server/ask.ts');
-const { createChat, getChat, say, sendNow, waiting } = await import('../src/lib/server/chats.ts');
+const { createChat, getChat, say, sendNow, stopAnswer, waiting } =
+  await import('../src/lib/server/chats.ts');
 const { HELD_LINE } = await import('../src/lib/server/gate/index.ts');
 const { STAND_IN_RULE } = await import('../src/lib/server/gate/stand-ins.ts');
 const { EARLIER_ANSWERS_RULE } = await import('../src/lib/server/chat/history.ts');
@@ -520,6 +521,29 @@ describe('one turn at a time', () => {
     );
     assert.equal(a.id, b.id, 'one answer for both');
     assert.match(asked[1], /Plan my Saturday\n\nKeep the morning free/);
+  });
+
+  test('Stop answering ends only the selected turn, never resubmits it, and preserves the queue', async () => {
+    asked = [];
+    answerNext = [];
+    const { id } = await createChat({});
+    const first = say(id, 'My first question');
+    await until(() => asked.length === 1);
+    const line = (await getChat(id))!.messages[0].id;
+    const next = say(id, 'A separate question');
+    await until(() => waiting(id).queued.length === 1);
+    assert.equal(stopAnswer(id, 'unrelated'), false);
+    assert.equal(stopAnswer(id, line), true);
+    assert.equal(sendNow(id), false);
+    const stopped = await first;
+    assert.ok(stopped?.reply.trail?.stopped);
+    assert.match(stopped.reply.text, /You stopped/);
+    await until(() => asked.length === 2);
+    assert.equal(stopAnswer(id, line), false);
+    assert.match(asked[1], /Question: A separate question$/);
+    await answer(2);
+    assert.ok(!(await next)?.reply.failed);
+    assert.equal(asked.length, 2);
   });
 
   test('Send now on a waiting line joins it to the answer being written', async () => {

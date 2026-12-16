@@ -237,9 +237,14 @@ export async function topicsBeforeDoor(
   const mem = await memory();
   const rules = rulesFor('scan', await mem.guardrails());
   const withheld = new Map<string, number>();
+  const ids: string[] = [];
+  for (const body of bodies) {
+    await breathe();
+    ids.push(itemId(body));
+  }
   const stage = await runTopicStage(
     bodies,
-    bodies.map((b) => itemId(b)),
+    ids,
     (item) => decide(item, rules),
     findTopics,
     await bucketPrototypes(),
