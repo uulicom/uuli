@@ -5,6 +5,8 @@
 // A release build on Windows is a windowed app, so it opens no console window of its own.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[cfg(target_os = "macos")]
+mod appearance;
 mod env;
 mod menu;
 mod overlay;
@@ -29,6 +31,7 @@ use std::thread;
 use tauri::image::Image;
 use tauri::tray::TrayIconBuilder;
 use tauri::webview::NewWindowResponse;
+#[cfg(not(target_os = "macos"))]
 use tauri::window::Color;
 use tauri::{
     AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
@@ -41,7 +44,8 @@ use server::Server;
 
 const MAIN: &str = "main";
 const LOADING: &str = "loading";
-/// The page colour, so an unpainted frame is dark (#12161f).
+// Let AppKit paint the window in the current appearance until the page is ready.
+#[cfg(not(target_os = "macos"))]
 const BACKGROUND: Color = Color(0x12, 0x16, 0x1f, 0xff);
 
 // Only the locally built Mac launcher has this identifier. Release builds always use
@@ -74,6 +78,8 @@ fn main() {
     let builder = builder
         .setup(|app| {
             let handle = app.handle().clone();
+            #[cfg(target_os = "macos")]
+            appearance::restore(&handle);
             #[cfg(target_os = "macos")]
             if let Err(e) = page_zoom::install(&handle) {
                 say(&format!("could not add zoom controls: {e}"));
@@ -128,6 +134,7 @@ fn main() {
     #[cfg(target_os = "macos")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         update::launch_update,
+        appearance::set_appearance,
         pill::pill_settings,
         pill::pill_chat,
         pill::audio::pill_audio,
@@ -378,7 +385,7 @@ fn dev_path(_relative: &str) -> Option<PathBuf> {
     None
 }
 
-/// The small dark window that says "Uuli is waking up".
+/// The small window that says "Uuli is waking up".
 fn show_loading(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(LOADING) {
         let _ = window.show();
@@ -388,8 +395,9 @@ fn show_loading(app: &AppHandle) {
         .title("Uuli")
         .inner_size(420.0, 264.0)
         .resizable(false)
-        .center()
-        .background_color(BACKGROUND);
+        .center();
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.background_color(BACKGROUND);
     #[cfg(target_os = "macos")]
     let builder = builder
         .visible(false)
@@ -414,8 +422,9 @@ fn open_main(app: &AppHandle, url: &Url) {
         .title(if desktop_dev(app) { "Uuli Dev" } else { "Uuli" })
         .inner_size(1280.0, 820.0)
         .min_inner_size(860.0, 620.0)
-        .center()
-        .background_color(BACKGROUND);
+        .center();
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.background_color(BACKGROUND);
     let builder = keep_on_core(builder, url);
     #[cfg(target_os = "macos")]
     let builder = builder

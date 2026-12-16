@@ -30,6 +30,7 @@ fn main() {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "launch_update",
+            "set_appearance",
             "paste_draft",
             "pill_settings",
             "pill_chat",

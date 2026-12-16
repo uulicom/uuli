@@ -407,13 +407,19 @@
   onMount(() => {
     if (!canvas || !root) return;
     ctx = canvas.getContext('2d');
-    const style = getComputedStyle(document.documentElement);
-    palette = [1, 2, 3, 4].map((b) => rgb(style.getPropertyValue(`--color-band-${b}`)));
-    sprites = palette.map(sprite);
+    function recolor() {
+      const style = getComputedStyle(document.documentElement);
+      palette = [1, 2, 3, 4].map((b) => rgb(style.getPropertyValue(`--color-band-${b}`)));
+      sprites = palette.map(sprite);
+      wake();
+    }
+    recolor();
+    window.addEventListener('uuli-appearance', recolor);
     const watch = new ResizeObserver(resize);
     watch.observe(root);
     resize();
     return () => {
+      window.removeEventListener('uuli-appearance', recolor);
       watch.disconnect();
       cancelAnimationFrame(raf);
       raf = 0;

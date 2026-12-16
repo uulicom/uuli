@@ -3,7 +3,15 @@
   import { get, READ_FAILED } from '#lib/api.ts';
   import { watch } from '#lib/shell/watch.svelte.ts';
   import Icon, { type IconName } from '#lib/ui/Icon.svelte';
+  import { appearance, chooseAppearance, type Appearance } from './appearance.svelte.ts';
+  import Segmented from '#lib/ui/Segmented.svelte';
+  import { platform } from '#lib/platform.svelte.ts';
   import { settings } from './catalog.ts';
+  const modes: { id: Appearance; label: string }[] = [
+    { id: 'system', label: 'System' },
+    { id: 'light', label: 'Light' },
+    { id: 'dark', label: 'Dark' }
+  ];
   type Summary = {
     agent: 'claude' | 'codex' | 'grok' | null;
     learning: 'ask' | 'manual' | 'automatic';
@@ -89,6 +97,23 @@
 {#if failed}<p role="alert">
     {READ_FAILED} <button class="underline" onclick={load}>Try again</button>
   </p>{/if}
+<section
+  id="appearance"
+  tabindex="-1"
+  class="card flex flex-wrap items-center justify-between gap-3 px-4 py-4"
+>
+  <div class="min-w-0 flex-1 basis-56">
+    <h2 class="text-body font-semibold">Appearance</h2>
+    <p class="text-small text-content-secondary mt-1">
+      Choose System to match your {platform.words.computer} automatically.
+    </p>
+  </div>
+  <Segmented
+    label="Appearance"
+    options={modes}
+    bind:value={() => appearance.choice, chooseAppearance}
+  />
+</section>
 <section>
   {@render group('Make Uuli yours', 'memory', 'Memory & writing')}
   <div

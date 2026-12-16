@@ -1,8 +1,22 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      // Pick the first frame before any page, panel or chart paints.
+      {
+        let saved;
+        try {
+          saved = localStorage.getItem('uuli.appearance');
+        } catch {}
+        const root = document.documentElement;
+        const system = matchMedia('(prefers-color-scheme: dark)').matches;
+        root.dataset.appearance = saved === 'light' || saved === 'dark' ? saved : 'system';
+        root.classList.toggle('dark', saved === 'dark' || (saved !== 'light' && system));
+      }
+    </script>
     <title>Uuli</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     %sveltekit.head%

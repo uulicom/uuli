@@ -97,6 +97,20 @@
       #apply:enabled:hover {
         opacity: 0.9;
       }
+      @media (prefers-color-scheme: light) {
+        #tools {
+          background: #f7f8fc;
+          color: #151622;
+          border-color: rgb(21 23 57 / 0.2);
+        }
+        button:enabled:hover {
+          background: rgb(21 23 57 / 0.1);
+        }
+        #apply {
+          background: #242037;
+          color: #fff;
+        }
+      }
       @media (prefers-reduced-motion: reduce) {
         .spot {
           transition: none;

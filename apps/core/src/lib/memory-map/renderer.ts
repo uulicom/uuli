@@ -36,6 +36,7 @@ export interface MapRenderer {
   setFitZoom(z: number): void;
   /** Ask for one more frame (the camera moved). */
   invalidate(): void;
+  recolor(): void;
   /** Draws one frame. True while anything is still moving. */
   frame(dt: number): boolean;
   /** The node under a point of the canvas, or -1. */
@@ -182,16 +183,12 @@ export function createRenderer(canvas: HTMLCanvasElement, still: boolean): MapRe
   const style = getComputedStyle(document.documentElement);
   const token = (name: string) => rgb(style.getPropertyValue(name));
   // Read from the tokens, so the canvas can never drift from the page.
-  const bands = [
-    token('--color-band-1'),
-    token('--color-band-2'),
-    token('--color-band-3'),
-    token('--color-band-4')
-  ];
-  const ink = token('--color-content-primary');
-  const soft = token('--color-content-secondary');
-  const muted = token('--color-content-muted');
-  const ground = token('--color-surface-sunken');
+  const readBands = () => [1, 2, 3, 4].map((i) => token(`--color-band-${i}`));
+  let bands = readBands();
+  let ink = token('--color-content-primary');
+  let soft = token('--color-content-secondary');
+  let muted = token('--color-content-muted');
+  let ground = token('--color-surface-sunken');
   const family = style.getPropertyValue('--font-sans').trim() || 'system-ui, sans-serif';
 
   /** A colour from the sweep of the four bands, closing back on the first so the ring has no seam. */
@@ -216,8 +213,31 @@ export function createRenderer(canvas: HTMLCanvasElement, still: boolean): MapRe
   let clusters: HTMLCanvasElement[] = [];
   /** Per region: its colour brought most of the way to white, for the names of its topics. */
   let tints: RGB[] = [];
-  const mark = spark(ink, bands[0]);
-  const lightDot = dot(ink, 0.3);
+  let mark = spark(ink, bands[0]);
+  let lightDot = dot(ink, 0.3);
+
+  function paintSprites(next: Scene) {
+    colours = next.regions.map((reg) => sweep(reg.hue));
+    dots = colours.map((c) => dot(c, 0.2));
+    // An entity is lighter at its heart than an item: it is where sources meet.
+    cores = colours.map((c) => dot(mix(c, ink, 0.45), 0.34));
+    hazes = colours.map((c) => haze(c));
+    clusters = colours.map((c) => cluster(c, ink));
+    tints = colours.map((c) => mix(c, ink, 0.62));
+  }
+
+  // Keep the camera, search matches and keyboard focus while the colours change.
+  function recolor() {
+    bands = readBands();
+    ink = token('--color-content-primary');
+    soft = token('--color-content-secondary');
+    muted = token('--color-content-muted');
+    ground = token('--color-surface-sunken');
+    mark = spark(ink, bands[0]);
+    lightDot = dot(ink, 0.3);
+    if (scene) paintSprites(scene);
+    dirty = true;
+  }
 
   // Per node, this frame: where it is on screen, how big, how visible.
   let sx = new Float32Array(0);
@@ -322,13 +342,7 @@ export function createRenderer(canvas: HTMLCanvasElement, still: boolean): MapRe
     labOrder = Array.from({ length: n }, (_, i) => i)
       .filter((i) => next.kind[i] !== KIND_BUCKET && next.kind[i] !== KIND_OBSERVATION)
       .sort((a, b) => next.rank[b] - next.rank[a]);
-    colours = next.regions.map((reg) => sweep(reg.hue));
-    dots = colours.map((c) => dot(c, 0.2));
-    // An entity is lighter at its heart than an item: it is where sources meet.
-    cores = colours.map((c) => dot(mix(c, ink, 0.45), 0.34));
-    hazes = colours.map((c) => haze(c));
-    clusters = colours.map((c) => cluster(c, ink));
-    tints = colours.map((c) => mix(c, ink, 0.62));
+    paintSprites(next);
     focus = hover = cursor = -1;
     litNodes = litLinks = null;
     pulses = [];
@@ -401,6 +415,7 @@ export function createRenderer(canvas: HTMLCanvasElement, still: boolean): MapRe
   }
   const boxes: Box[] = [];
   const free = (b: Box) => {
+    if (b.x0 < 0 || b.x1 > W || b.y0 < 0 || b.y1 > H) return false;
     for (let k = 0; k < boxes.length; k++) {
       const o = boxes[k];
       if (b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0) return false;
@@ -819,6 +834,7 @@ export function createRenderer(canvas: HTMLCanvasElement, still: boolean): MapRe
       return H;
     },
     setScene,
+    recolor,
     setFocus(node, nodes, links, quiet = false) {
       focus = node;
       litNodes = node >= 0 ? nodes : null;

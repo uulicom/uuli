@@ -78,6 +78,13 @@ export const CATEGORY_WORDS: Record<string, string> = {
 
 export const settings = [
   entry(
+    'overview',
+    'appearance',
+    'Appearance',
+    'Follow your system or choose light or dark mode.',
+    'theme color colour display contrast mac automatic night day'
+  ),
+  entry(
     'memory',
     'writing',
     'Make drafts sound like you',
