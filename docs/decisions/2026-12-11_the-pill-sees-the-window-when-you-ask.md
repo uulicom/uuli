@@ -37,6 +37,8 @@ Why: the panel only knew what the user had selected. Most of what people want he
 
 ## The answer
 
+- A visual answer can include drawings over the captured window or region. The same picture permission, masking and full-text gate apply. The AI supplies shapes, paths and plain labels, never executable markup. The click-through stage animates the marks in order unless Reduce Motion is on. A change of front app, a click elsewhere, Clear or two minutes removes the visible marks. Show marks can replay them from the answer.
+
 - A draft is written as the panel writes one: the user's voice, their rules told to the AI, a scam never answered. With nothing selected it answers the conversation in the picture.
 - Words go into the app only on the user's click on "Put it in". No answer starts a paste: the words on the screen are other people's, and an AI that read them never chooses an action (`2026-12-10_after-someone-elses-words-every-change-waits.md`). An inferred reply opens a draft with "Put it in" under it. An inferred form opens the field preview. Neither requires a special phrase. Uuli never presses Return.
 - A paste lands only in a text box. When none in the app has the typing focus, Uuli gives it to the lowest text box in the front window, where chat apps keep the one you type in. With none to find, or when macOS cannot say, it presses no key, leaves the draft on the clipboard and says so. If macOS denies Accessibility, the pill offers to open that pane, show the running app in Finder or check access without pasting. If System Events refuses Apple events, it offers the Automation pane. Each takes a click. The panel's "Put it in" is unchanged: it has no such check (`2026-11-19_uuli-in-other-apps-pastes-never-sends.md`).

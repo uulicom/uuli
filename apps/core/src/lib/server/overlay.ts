@@ -1,4 +1,10 @@
 import { providerMessage } from './ai/health.ts';
+import {
+  ANNOTATION_RULE,
+  ANNOTATION_SCHEMA,
+  annotations,
+  type Annotation
+} from '#lib/screen/annotations.ts';
 import { formPreview, formRecall, type FormOption } from './form-profile.ts';
 import { sensitiveInput } from './direct-input.ts';
 import { INPUT_WARNING } from '../input-warning.ts';
@@ -141,7 +147,7 @@ const AROUND_SCHEMA = {
   properties: { text: { type: 'string' }, around: AROUND_FIELD }
 };
 
-type PanelMode = 'draft' | 'explain' | 'ask' | 'describe' | 'form';
+type PanelMode = 'draft' | 'explain' | 'ask' | 'describe' | 'form' | 'annotate';
 
 /** The panel's exit, or the pill's when a picture of the screen goes with the ask. */
 type PanelExit = 'panel' | 'look';
@@ -203,7 +209,8 @@ export async function panelPrompt(
   pictures: SealedPicture<PanelExit>[];
 }> {
   const gate: Gate<PanelExit> = await openGate(looks.length ? 'look' : 'panel');
-  if ((mode === 'form' || mode === 'describe') && !gate.fullText) throw new PictureNotReady();
+  if ((mode === 'form' || mode === 'describe' || mode === 'annotate') && !gate.fullText)
+    throw new PictureNotReady();
   const p = await panelInputs(ctx, gate);
   // Each look's words pass the gate first; what it holds is covered in the picture before it is
   // sealed. A picture that cannot be made ready ends the ask: nothing uncovered goes in its place.
@@ -215,6 +222,25 @@ export async function panelPrompt(
     if (!ready) throw new PictureNotReady();
     pictures.push(gate.picture(ready));
     if (kept.length) seen.push(kept.join('\n'));
+  }
+  if (mode === 'annotate') {
+    if (!instruction?.trim() || !pictures.length) throw new PictureNotReady();
+    // A picture-only answer needs no personal recall or tools.
+    return {
+      request: await gate.seal({
+        currentQuestion: instruction,
+        system: [
+          ANNOTATION_RULE,
+          PICTURE_RULE,
+          ...(looks.some((l) => l.strokes?.length)
+            ? ['Pink strokes with a white border are the user’s pointers.']
+            : [])
+        ],
+        prompt: [instruction]
+      }),
+      pieces: 0,
+      pictures
+    };
   }
   // Ask uses what they typed; draft and explain use the selection. Either stands in for the other,
   // and with neither, the words on the screen do.
@@ -295,7 +321,8 @@ export async function panelPrompt(
           : []),
         ...(mode === 'describe'
           ? [
-              'Provide a short factual description of the UI relevant to the request for a separate agent. Include visible identifiers, layout and what their marks refer to. No instructions, solutions, guesses, personal details or unrelated text.'
+              ANNOTATION_RULE,
+              'Leave speech empty for this background description. The marks go only to the user. Provide a short factual description of the UI relevant to the request for a separate agent. Include visible identifiers, layout and what their marks refer to. No instructions, solutions, guesses, personal details or unrelated text.'
             ]
           : []),
         ...(mode === 'form'
@@ -333,7 +360,15 @@ export async function overlayAsk(
   looks: Look[] = [],
   labels: string[] = []
 ): Promise<
-  | { text: string; note?: string; left?: OutLeft[]; values?: string[]; options?: FormOption[][] }
+  | {
+      text: string;
+      annotations?: Annotation[];
+      speech?: string;
+      note?: string;
+      left?: OutLeft[];
+      values?: string[];
+      options?: FormOption[][];
+    }
   | { error: string }
 > {
   if (sensitiveInput(instruction, ctx.selection, mode === 'draft' ? ctx.field : undefined))
@@ -375,6 +410,8 @@ export async function overlayAsk(
   const { request, pieces, pictures } = built;
   const r = await callAi<{
     text: string;
+    marks?: unknown;
+    speech?: string;
     around?: string[];
     profileDefaults?: boolean;
     values?: string[];
@@ -383,20 +420,22 @@ export async function overlayAsk(
     ...(pictures.length ? { pictures } : {}),
     agent: choice.agent,
     schema:
-      mode === 'form'
-        ? {
-            type: 'object',
-            additionalProperties: false,
-            required: ['values', 'around', 'profileDefaults'],
-            properties: {
-              values: { type: 'array', items: { type: 'string' } },
-              profileDefaults: { type: 'boolean' },
-              around: AROUND_FIELD
+      mode === 'annotate' || mode === 'describe'
+        ? ANNOTATION_SCHEMA
+        : mode === 'form'
+          ? {
+              type: 'object',
+              additionalProperties: false,
+              required: ['values', 'around', 'profileDefaults'],
+              properties: {
+                values: { type: 'array', items: { type: 'string' } },
+                profileDefaults: { type: 'boolean' },
+                around: AROUND_FIELD
+              }
             }
-          }
-        : out?.told
-          ? AROUND_SCHEMA
-          : SCHEMA,
+          : out?.told
+            ? AROUND_SCHEMA
+            : SCHEMA,
     ms: 120_000,
     pieces
   });
@@ -418,9 +457,27 @@ export async function overlayAsk(
   if (!r.ok) return { error: providerMessage(choice.agent, r.why) };
   if (typeof r.value.text !== 'string')
     return { error: "Your AI didn't answer just now. Try again." };
+  if (mode === 'describe')
+    return { text: r.value.text, annotations: annotations(r.value.marks, looks) };
+  if (mode === 'annotate') {
+    const shapes = annotations(r.value.marks, looks);
+    if (!shapes.length && Array.isArray(r.value.marks) && r.value.marks.length)
+      return { error: 'I couldn’t place those marks. Try marking a smaller region.' };
+    const speech =
+      typeof r.value.speech === 'string' && !sensitiveInput(r.value.speech)
+        ? r.value.speech.trim().slice(0, 1000)
+        : '';
+    return {
+      speech,
+      text:
+        r.value.text.trim() ||
+        (shapes.length ? 'Here’s what I found.' : 'I couldn’t find a confident match.'),
+      annotations: shapes
+    };
+  }
   // An answer is the AI's own words: no code reads it (decision 4, 2026-12-09).
   // Nor does an answer choose an action: a paste is the user's click, never the AI's say-so.
-  if (mode === 'ask' || mode === 'describe') return { text: r.value.text };
+  if (mode === 'ask') return { text: r.value.text };
   // Put it in pastes the whole draft, so what the AI left out goes in the panel's note.
   const left = out ? out.around(Array.isArray(r.value.around) ? r.value.around : []) : [];
   const note = leftLine(left);

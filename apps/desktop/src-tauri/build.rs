@@ -39,6 +39,7 @@ fn main() {
             "pill_size",
             "pill_drag",
             "pill_pick",
+            "pill_annotate",
             "pill_release",
             "pill_keys",
             "pill_cloak",
