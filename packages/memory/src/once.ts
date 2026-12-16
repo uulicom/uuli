@@ -187,6 +187,31 @@ update ready r set left_out = coalesce((
 `
   },
   {
+    // Older imports had a row ID on the passage but no project. Bind it on the next import.
+    name: 'open-brain-row-identities',
+    sql: `
+with originals as (
+  select distinct on (words) words, id
+  from claims where origin = 'open-brain'
+  order by words, (status = 'standing') desc, seq desc
+), mapped as (
+  select p.id, p.text,
+    coalesce(l.from_id, c.id) as current_id
+  from passages p left join originals c on c.words = p.text
+  left join claim_links l on l.to_id = c.id and l.kind = 'supersedes'
+  where p.source = 'open-brain' and starts_with(p.id, 'ob:')
+)
+insert into open_brain_rows (key, claim_id, base)
+select 'legacy:' || substring(id from 4), current_id, encode(sha256(convert_to(text, 'UTF8')), 'hex')
+from mapped on conflict do nothing;
+delete from passages p using open_brain_rows r where p.source = 'open-brain'
+  and r.key = 'legacy:' || substring(p.id from 4)
+  and not exists (select 1 from claims c where c.id=r.claim_id and c.origin='open-brain' and c.status='standing');
+update passages p set id = 'ob:' || r.claim_id, item = 'ob:' || r.claim_id
+from open_brain_rows r where p.source = 'open-brain' and r.key = 'legacy:' || substring(p.id from 4);
+`
+  },
+  {
     name: 'remove-profile-photo',
     sql: "delete from settings where key = 'portrait';"
   }

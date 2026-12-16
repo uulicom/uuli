@@ -9,6 +9,7 @@ const destinations = {
   'provider-login': 'AI sign-in provider',
   install: 'Package registry or AI provider',
   models: 'models.uuli.com',
+  'open-brain': 'Supabase for Open Brain',
   fetch: 'Package registry, git host or Hugging Face',
   page: 'Page host'
 };

@@ -401,8 +401,8 @@ export const settings = [
     'privacy',
     'open-brain',
     'Bring your Open Brain',
-    'Import thoughts from an Open Brain backup file.',
-    'openbrain thoughts json remove imported notes',
+    'Import your Open Brain thoughts directly from Supabase.',
+    'openbrain thoughts supabase read only access token remove imported notes',
     'data'
   ),
   entry(

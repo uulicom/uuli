@@ -518,6 +518,16 @@ create index if not exists claims_subject on claims (subject, slot);
 create index if not exists claims_live on claims (status) where status in ('standing', 'contested');
 create index if not exists claims_about on claims using gin (about);
 
+-- One fingerprint per Supabase project and thought. A missing claim remembers a deletion.
+create table if not exists open_brain_rows (
+  key text primary key,
+  claim_id text references claims(id) on delete set null,
+  base text,
+  pending text,
+  independent boolean not null default false
+);
+create index if not exists open_brain_claim on open_brain_rows (claim_id);
+
 -- How two claims relate: supersedes, contests, answers, rests-on. A link goes with either claim.
 create table if not exists claim_links (
   from_id text not null references claims (id) on delete cascade,

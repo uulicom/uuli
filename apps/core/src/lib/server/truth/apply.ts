@@ -18,7 +18,7 @@ import type {
   WordsBy
 } from '@uuli/contract';
 import { looksLikeOneTimeCode } from '@uuli/funnel';
-import { memory, type ClaimInput, type Memory } from '@uuli/memory';
+import { memory, type ClaimInput, type Memory, type TruthWrite } from '@uuli/memory';
 import { judge } from '../core/door.ts';
 import { basesOf } from './base.ts';
 import { IN_PLAY, settle, type Base } from './settle.ts';
@@ -239,7 +239,8 @@ async function writePlan(
   plan: Plan,
   current: Map<ClaimId, Claim>,
   at: Date,
-  undoes?: number
+  undoes?: number,
+  also?: TruthWrite['also']
 ): Promise<number | null> {
   const fresh = new Set(plan.add.map((c) => c.id));
   for (const c of plan.add) c.status = plan.statuses.get(c.id) ?? c.status;
@@ -252,7 +253,7 @@ async function writePlan(
   const links = { add: [...plan.addLinks.values()], remove: [...plan.removeLinks.values()] };
   if (!plan.add.length && !statuses.length && !links.add.length && !links.remove.length)
     return null;
-  return mem.writeTruth({ action, at, add: plan.add, statuses, links, undoes });
+  return mem.writeTruth({ action, at, add: plan.add, statuses, links, undoes, also });
 }
 
 /** Every claim the operations name, by id. A missing target is a caller's mistake. */
@@ -275,7 +276,7 @@ async function targets(mem: Memory, ops: TruthOp[]): Promise<Map<ClaimId, Claim>
 export async function apply(
   action: string,
   ops: TruthOp[],
-  opts: { now?: Date } = {}
+  opts: { now?: Date; also?: TruthWrite['also'] } = {}
 ): Promise<Applied> {
   for (const o of ops) if ('claim' in o) checkClaim(o.claim);
   return inTruthTurn(async () => {
@@ -354,7 +355,8 @@ export async function apply(
     }
 
     await settleInto(mem, plan, touched, current, at);
-    const change = await writePlan(mem, action, plan, current, at);
+    if (opts.also && refused) throw new TruthError('Dependent write refused');
+    const change = await writePlan(mem, action, plan, current, at, undefined, opts.also);
     return { change, added: plan.add.map((c) => c.id), refused };
   });
 }

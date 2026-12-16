@@ -2,7 +2,7 @@
 // prompts, messages and imports, each guarded before it lands, found by meaning once embedded
 // and by words before that.
 import { onScale } from '@uuli/models/scale';
-import type { Db } from './db.ts';
+import type { Db, Tx } from './db.ts';
 import { vec } from './schema.ts';
 
 export interface PassageInput {
@@ -61,12 +61,15 @@ const WRITE_CHUNK = 300;
 
 async function upsertChunk(db: Db, rows: PassageInput[]): Promise<void> {
   if (!rows.length) return;
-  await db.transaction(async (tx) => {
-    for (const r of rows) {
-      const text = clean(r.text);
-      if (!text) continue;
-      await tx.query(
-        `insert into passages (id, source, kind, item, title, text, at, from_me, who, conversation, app, url, embedding)
+  await db.transaction((tx) => writePassages(tx, rows));
+}
+
+export async function writePassages(tx: Tx, rows: PassageInput[]) {
+  for (const r of rows) {
+    const text = clean(r.text);
+    if (!text) continue;
+    await tx.query(
+      `insert into passages (id, source, kind, item, title, text, at, from_me, who, conversation, app, url, embedding)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::vector)
          on conflict (id) do update set source = excluded.source, kind = excluded.kind,
            item = excluded.item, title = excluded.title, text = excluded.text, at = excluded.at,
@@ -75,24 +78,23 @@ async function upsertChunk(db: Db, rows: PassageInput[]): Promise<void> {
            embedding = case when excluded.embedding is not null then excluded.embedding
                             when passages.text = excluded.text then passages.embedding
                             else null end`,
-        [
-          r.id,
-          r.source,
-          r.kind,
-          r.item,
-          clean(r.title),
-          text,
-          r.at ?? null,
-          r.from_me ?? null,
-          clean(r.who),
-          clean(r.conversation),
-          clean(r.app),
-          clean(r.url),
-          r.embedding ? vec(r.embedding) : null
-        ]
-      );
-    }
-  });
+      [
+        r.id,
+        r.source,
+        r.kind,
+        r.item,
+        clean(r.title),
+        text,
+        r.at ?? null,
+        r.from_me ?? null,
+        clean(r.who),
+        clean(r.conversation),
+        clean(r.app),
+        clean(r.url),
+        r.embedding ? vec(r.embedding) : null
+      ]
+    );
+  }
 }
 
 /**

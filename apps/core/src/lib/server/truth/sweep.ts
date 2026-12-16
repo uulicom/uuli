@@ -104,5 +104,10 @@ export const EXPORTED_TRUTH: { table: string; where: string }[] = [
     where: `from_id in (select id from claims where status <> 'undone' and source = 'you')
       and to_id in (select id from claims where status <> 'undone'
         and (source = 'you' or status = 'superseded'))`
+  },
+  {
+    table: 'open_brain_rows',
+    where:
+      "claim_id is null or claim_id in (select id from claims where source = 'you' and status <> 'undone')"
   }
 ];

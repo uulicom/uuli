@@ -1,4 +1,4 @@
-// Bring your Open Brain, and export with a password. The Open Brain file is invented (hard rule 7).
+// Bring your Open Brain, and export with a password. The Open Brain data is invented (hard rule 7).
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,7 +18,7 @@ before(() =>
 after(() => useEmbedder(null));
 
 const { memory } = await import('@uuli/memory');
-const { importOpenBrain, readOpenBrain, removeOpenBrain, importedCount } =
+const { importOpenBrain, removeOpenBrain, importedCount } =
   await import('../src/lib/server/import/open-brain.ts');
 const { writeExport, restoreExport, open } = await import('../src/lib/server/export.ts');
 const { toldSection } = await import('../src/lib/server/told.ts');
@@ -26,8 +26,8 @@ const { openGate } = await import('../src/lib/server/gate/index.ts');
 const { apply } = await import('../src/lib/server/truth/apply.ts');
 const { notRight } = await import('../src/lib/server/truth/bind.ts');
 
-// An invented Open Brain backup: rows as its backup script writes them.
-const OB = JSON.stringify([
+// Invented rows read from Open Brain.
+const OB = [
   {
     id: 'a1',
     content: 'Decided to plant the orchard with cider apples this spring',
@@ -42,17 +42,14 @@ const OB = JSON.stringify([
   },
   {
     id: 'a3',
+    created_at: '2026-03-02T09:00:00Z',
     content: 'the api key is sk-ant-' + 'api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH'
   },
-  { id: 'a4', content: '   ' }
-]);
+  { id: 'a4', content: '   ', created_at: '2026-03-02T09:00:00Z' }
+];
 
-test('an Open Brain export comes in as things the user told Uuli, once', async () => {
-  assert.equal(readOpenBrain(OB).length, 4);
-  assert.equal(readOpenBrain('{"thoughts":[{"content":"x"}]}').length, 1);
-  assert.throws(() => readOpenBrain('{"nope":1}'));
-
-  const r = await importOpenBrain({ content: OB });
+test('Open Brain thoughts come in as things the user told Uuli, once', async () => {
+  const r = await importOpenBrain(OB);
   assert.equal(r.imported, 2);
   assert.equal(r.held.credentials, 1);
   const mem = await memory();
@@ -63,7 +60,7 @@ test('an Open Brain export comes in as things the user told Uuli, once', async (
   assert.equal(orchard?.words, orchard?.text);
   assert.ok((await mem.matchPassages('kayak')).some((p) => p.source === 'open-brain'));
 
-  const again = await importOpenBrain({ content: OB });
+  const again = await importOpenBrain(OB);
   assert.equal(again.imported, 0);
   assert.equal(again.already, 2);
   assert.equal(await importedCount(), 2);
@@ -85,7 +82,7 @@ test('removing the import takes the thoughts and their passages out', async () =
 
 test('an export opens only with its password, and restore brings rows back', async () => {
   const mem = await memory();
-  await importOpenBrain({ content: OB });
+  await importOpenBrain(OB);
   await mem.db.query(
     `insert into keepers (id, kind, title, found, title_by) values ('k-ex', 'remember', 'Water the fig', now(), 'you')`
   );

@@ -86,6 +86,7 @@ export const EXITS = {
   install: OWN_WORDS,
   'provider-login': OWN_WORDS,
   models: OWN_WORDS,
+  'open-brain': OWN_WORDS,
   fetch: OWN_WORDS,
   // A page's address to its own site, nothing else.
   page: OWN_WORDS,
