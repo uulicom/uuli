@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { existsSync, writeFileSync } from 'node:fs';
+import { attachmentLimits, fitsChat } from '#lib/server/attachment-limits.ts';
+import { existsSync, writeFileSync, readFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
 import { strToU8, zipSync } from 'fflate';
@@ -13,6 +14,8 @@ import {
 } from '#lib/chats/attachments.ts';
 
 const root = useThrowawayHome('attachments', { tmp: true });
+process.env.UULI_SCAN_HOME = process.env.HOME;
+delete process.env.XAI_API_KEY;
 const { fakeCli } = await import('./fake-cli.ts');
 const { ownAxes } = await import('./fake-embed.ts');
 const { memory } = await import('@uuli/memory');
@@ -30,9 +33,26 @@ test('insert at the caret, preserve the other numbers and leave only user text f
   assert.equal(withoutMarkers(r.text, r.files), 'Compare and explain');
   assert.equal(withoutMarkers(r.text, [r.files[0]]), 'Compare [#Image 1] [#File 2] and explain');
   assert.equal(withMarkers('Review', [r.files[2]]), 'Review [#File 2]');
-  assert.throws(() => insertFiles('', [], Array(9).fill(note), 0, 0));
+  const batch = insertFiles('', [], Array(12).fill(note), 0, 0);
+  assert.equal(batch.files.at(-1)?.marker, '[#File 12]');
+  assert.throws(() => insertFiles('', [], [{ size: 49 * 1024 * 1024 } as File], 0, 0));
+  assert.throws(() => insertFiles('', [], [new File(['private'], '.env')], 0, 0));
   const form = await attachmentForm(r.text, false, [r.files[0]]);
   assert.equal((form.get('[#File 1]') as File).name, 'item.txt');
+});
+
+test('Send now keeps matching numbers from different messages distinct for the AI', async () => {
+  const { joinQuestions } = await import('#lib/server/chat-attachments.ts');
+  const first = { text: 'Compare [#File 1]', attachments: [{ marker: '[#File 1]', text: 'A' }] };
+  const second = { text: 'with [#File 1]', attachments: [{ marker: '[#File 1]', text: 'B' }] };
+  assert.equal(joinQuestions([first]).question, first.text);
+  const joined = joinQuestions([first, second]);
+  assert.equal(joined.question, 'Compare [#File 1 in message 1]\n\nwith [#File 1 in message 2]');
+  assert.deepEqual(joined.attachments, [
+    { marker: '[#File 1 in message 1]', text: 'A' },
+    { marker: '[#File 1 in message 2]', text: 'B' }
+  ]);
+  assert.equal(first.attachments[0].marker, '[#File 1]');
 });
 
 const formOf = (text = 'Garden plant list', ext = 'txt') => {
@@ -77,6 +97,18 @@ test('current files reach the selected provider, with no filename, local path or
   await assert.rejects(post(id, formOf('\0bad')), { status: 415 });
   assert.equal(fake.runs.length, 0);
   assert.equal((await getChat(id))!.messages.length, 0);
+  const batch = insertFiles(
+    '',
+    [],
+    Array.from({ length: 12 }, (_, i) => new File(['Sample ' + i], 'item.txt')),
+    0,
+    0
+  );
+  await post(id, await attachmentForm(batch.text, false, batch.files));
+  assert.ok(fake.runs.some((r) => r.input.includes('[#File 12]') && r.input.includes('Sample 11')));
+  const before = fake.runs.length;
+  await assert.rejects(post(id, formOf('x '.repeat(360000))), { status: 413 });
+  assert.equal(fake.runs.length, before);
   const slide = zipSync({
     'ppt/slides/slide1.xml': strToU8('<root><a:t>Garden club slides</a:t></root>')
   });
@@ -88,12 +120,10 @@ test('current files reach the selected provider, with no filename, local path or
   const picture = () => {
     const form = formOf();
     form.set('text', 'Review [#Image 2] against [#File 1].');
-    const png = PNG.sync.write(new PNG({ width: 12, height: 12 }));
+    const png = PNG.sync.write(new PNG({ width: 32, height: 32 }));
     form.append('[#Image 2]', new Blob([new Uint8Array(png)]), 'item.png');
     return form;
   };
-  await set('grok');
-  await assert.rejects(post(id, picture()), { status: 409 });
   if (process.platform !== 'darwin') return;
   const helper = join(root, 'scan.sh');
   const stub = (text: string) =>
@@ -129,6 +159,55 @@ test('current files reach the selected provider, with no filename, local path or
       assert.equal(JSON.parse(got.input).message.content[0].type, 'image');
     }
   }
+  await set('grok');
+  const profile = join(process.env.HOME!, '.grok');
+  mkdirSync(profile, { recursive: true });
+  writeFileSync(
+    join(profile, 'auth.json'),
+    JSON.stringify({ fixture: { expires_at: '2099-01-01T00:00:00Z' } })
+  );
+  let promptFile = '';
+  useCliRunner(async (run) => {
+    const ok = (stdout: string) => ({ stdout, stderr: '', timedOut: false, code: 0 });
+    if (run.args[0] === '--version') return ok('grok 1.0.77');
+    assert.equal(run.args[0], '--prompt-file');
+    promptFile = run.args[1];
+    const blocks = JSON.parse(readFileSync(promptFile, 'utf8'));
+    assert.equal(blocks[0].type, 'image');
+    assert.equal(blocks[0].mimeType, 'image/png');
+    assert.equal(PNG.sync.read(Buffer.from(blocks[0].data, 'base64')).width, 32);
+    assert.match(blocks[1].text, /Garden plant list/);
+    return ok(
+      JSON.stringify({
+        type: 'result',
+        result: JSON.stringify({ answer: 'Received.', sources: [] })
+      })
+    );
+  });
+  const grok = await (await post(id, picture())).json();
+  assert.equal(grok.reply.failed, false);
+  assert.ok(promptFile && !existsSync(promptFile));
   assert.ok(!JSON.stringify(await getChat(id)).includes('Garden plant list'));
   assert.equal(existsSync(join(process.env.UULI_HOME!, 'scans')), false);
+});
+
+test('attachment budgets reflect the agent, image size and remaining context', () => {
+  const claude = { cli: 'claude' } as const;
+  const codex = { cli: 'codex' } as const;
+  const grok = { cli: 'grok' } as const;
+  const small = { width: 64, height: 64, bytes: 200 };
+  const large = { width: 2048, height: 2048, bytes: 500000 };
+  const images = Array(101).fill(small);
+  assert.equal(fitsChat(claude, 200, images), false);
+  assert.equal(fitsChat({ ...claude, model: 'sonnet[1m]' }, 200, images), true);
+  assert.equal(fitsChat(codex, 200, images), true);
+  assert.equal(fitsChat(grok, 200, images), true);
+  assert.equal(attachmentLimits(grok).images, Infinity);
+  assert.equal(fitsChat(claude, 200, [{ ...large, bytes: 8000000 }]), false);
+  assert.equal(fitsChat(grok, 200, [{ ...large, bytes: 8000000 }]), true);
+  assert.equal(fitsChat(grok, 200, Array(9).fill(large)), true);
+  assert.equal(fitsChat(grok, 300000, Array(9).fill(large)), false);
+  assert.equal(fitsChat(codex, 100, Array(30).fill(large)), false);
+  assert.equal(fitsChat(codex, 100, Array(30).fill(small)), true);
+  assert.equal(fitsChat(codex, 100, Array(4).fill({ ...small, bytes: 13 * 1024 * 1024 })), false);
 });

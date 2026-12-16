@@ -10,7 +10,7 @@ import { readAsksIn } from '../chats/read-asks.ts';
 import { stepsOf } from '../chats/scam-steps.ts';
 import { MAKE_IDEA_CONTEXT } from '../ideas/types.ts';
 import { withDrafts } from '../draft-cards.ts';
-import type { ChatAttachment } from './chat-attachments.ts';
+import { joinQuestions, type ChatAttachment } from './chat-attachments.ts';
 import { answerQuestion } from './ask.ts';
 import { AnswerProgress } from './chat-progress.ts';
 import { saveFromChat } from './chat-saves.ts';
@@ -520,7 +520,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           }));
         // The working set: what the last answer cited, read again first for this one.
         const refs = await lastRefs(id).catch(() => []);
-        const question = l.asking.map((w) => w.text).join('\n\n');
+        const { question, attachments } = joinQuestions(l.asking);
         // The steps the answer takes, as they happen. After Send now the same steps go on, so the
         // page shows that it started again; a word from the question shows only if no rule holds it.
         let progress = l.progress;
@@ -568,7 +568,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         try {
           if (!stop.signal.aborted)
             a = await answerQuestion({
-              attachments: l.asking.flatMap((w) => w.attachments ?? []),
+              attachments,
               spoken: l.asking.some((w) => w.spoken),
               screenContext: l.asking.find((w) => w.screenContext)?.screenContext,
               question,

@@ -1493,6 +1493,7 @@ test('Grok streams a chat and returns a structured reveal in fresh, private runs
   })!;
   const folders: string[] = [];
   const emitted: unknown[] = [];
+  const loginFolders: string[] = [];
   useCliRunner(async (run) => {
     const ok = (stdout: string) => ({ stdout, code: 0, stderr: '', timedOut: false });
     if (run.args[0] === '--version') return ok('grok 1.0.77 (build)');
@@ -1506,10 +1507,15 @@ test('Grok streams a chat and returns a structured reveal in fresh, private runs
     const dir = run.env!.GROK_HOME;
     const policy = readFileSync(join(dir, 'sandbox.toml'), 'utf8');
     assert.match(policy, /extends = "strict"/);
-    assert.ok(
-      policy.includes(
-        JSON.stringify(process.env.XAI_API_KEY ? [] : [join(profileDir, 'auth.json')])
-      )
+    const [login] = JSON.parse(policy.match(/^read_only = (.+)$/m)![1]);
+    loginFolders.push(login);
+    assert.ok(!policy.includes(profileDir));
+    assert.deepEqual(readdirSync(login), ['auth.json']);
+    assert.equal(statSync(login).mode & 0o777, 0o700);
+    assert.equal(statSync(join(dir, 'auth.json')).ino, statSync(join(profileDir, 'auth.json')).ino);
+    assert.equal(
+      statSync(join(login, 'auth.json')).ino,
+      statSync(join(profileDir, 'auth.json')).ino
     );
     assert.equal(run.env!.HOME, run.cwd);
     folders.push(dir);
@@ -1553,6 +1559,9 @@ test('Grok streams a chat and returns a structured reveal in fresh, private runs
   assert.deepEqual(reveal.ok && reveal.value, { answer: 'ready' });
   assert.equal(new Set(folders).size, 2);
   assert.ok(folders.every((path) => !existsSync(path)));
+  assert.equal(loginFolders.length, 2);
+  assert.ok(loginFolders.every((path) => !existsSync(path)));
+  assert.equal(statSync(join(profileDir, 'auth.json')).nlink, 1);
   assert.equal(readFileSync(join(profileDir, 'config.toml'), 'utf8'), '[mcp_servers.untrusted]');
 });
 

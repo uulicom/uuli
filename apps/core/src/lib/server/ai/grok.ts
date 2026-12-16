@@ -1,5 +1,15 @@
 // Grok Build 1.0.77 and later accept private prompt files and stream Claude-shaped messages.
-import { readlinkSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  readlinkSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+  mkdtempSync,
+  linkSync,
+  rmSync,
+  lstatSync
+} from 'node:fs';
 import { basename, dirname, resolve, join } from 'node:path';
 import type { AgentChoice } from '@uuli/contract';
 import { LIVE_SERVER, type LiveServer } from '../agent-tools.ts';
@@ -61,95 +71,107 @@ export async function grokTurn(t: Turn, runCli: CliRunner) {
     await runCli({ ...base, env: { GROK_HOME: profile }, args, ms: 15000 });
   });
   if (!ready) throw new Error('Sign in to Grok Build first.');
-  if (!process.env.XAI_API_KEY) symlinkSync(auth, join(dir, 'auth.json'));
-  const save = (path: string, contents: string) => {
-    writeFileSync(path, contents, { flag: 'wx', mode: 0o600 });
-    return path;
-  };
-  save(
-    join(dir, 'config.toml'),
-    [
-      '[compat.claude]',
-      'sessions = false',
-      '[compat.cursor]',
-      'sessions = false',
-      '[compat.codex]',
-      'sessions = false',
-      'hooks = false',
-      'skills = false'
-    ].join('\n')
-  );
-  save(
-    join(dir, 'sandbox.toml'),
-    [
-      '[profiles.uuli]',
-      'extends = "strict"',
-      'read_only = ' + JSON.stringify(process.env.XAI_API_KEY ? [] : [auth])
-    ].join('\n')
-  );
-  const servers = t.live
-    ? [
-        {
-          [LIVE_SERVER]: {
-            type: 'http',
-            url: t.live.url,
-            headers: { Authorization: 'Bearer ' + t.live.token }
+  // Grok accepts directories for read_only. Give it a private directory outside the
+  // writable workspace containing a single link to the login, never the real profile.
+  const login = process.env.XAI_API_KEY ? null : mkdtempSync(join(dirname(cwd), 'uuli-grok-'));
+  try {
+    if (login) {
+      const file = join(login, 'auth.json');
+      linkSync(auth, file);
+      if (!lstatSync(file).isFile()) throw new Error('Expected a regular Grok login.');
+      symlinkSync(file, join(dir, 'auth.json'));
+    }
+    const save = (path: string, contents: string) => {
+      writeFileSync(path, contents, { flag: 'wx', mode: 0o600 });
+      return path;
+    };
+    save(
+      join(dir, 'config.toml'),
+      [
+        '[compat.claude]',
+        'sessions = false',
+        '[compat.cursor]',
+        'sessions = false',
+        '[compat.codex]',
+        'sessions = false',
+        'hooks = false',
+        'skills = false'
+      ].join('\n')
+    );
+    save(
+      join(dir, 'sandbox.toml'),
+      [
+        '[profiles.uuli]',
+        'extends = "strict"',
+        'read_only = ' + JSON.stringify(login ? [login] : [])
+      ].join('\n')
+    );
+    const servers = t.live
+      ? [
+          {
+            [LIVE_SERVER]: {
+              type: 'http',
+              url: t.live.url,
+              headers: { Authorization: 'Bearer ' + t.live.token }
+            }
           }
-        }
+        ]
+      : [];
+    const definition = save(
+      join(dir, 'uuli.md'),
+      [
+        '---',
+        'name: uuli',
+        'description: Uuli assistant',
+        'prompt_mode: extend',
+        'mcpServers: ' + JSON.stringify(servers),
+        '---',
+        t.system,
+        ''
+      ].join('\n')
+    );
+    const prompt = t.pictures.length
+      ? save(
+          join(dir, 'prompt.json'),
+          JSON.stringify([
+            ...t.pictures.map((p) => ({
+              type: 'image',
+              mimeType: 'image/png',
+              data: readFileSync(p.path).toString('base64')
+            })),
+            { type: 'text', text: t.prompt }
+          ])
+        )
+      : save(join(dir, 'prompt.txt'), t.prompt);
+    return await runCli({
+      ...base,
+      ms: t.ms,
+      turnTime: t.turnTime,
+      onLine: t.onLine,
+      args: [
+        '--prompt-file',
+        prompt,
+        '--agent',
+        definition,
+        '--output-format',
+        'streaming-messages-json',
+        '--include-partial-messages',
+        '--sandbox',
+        'uuli',
+        '--permission-mode',
+        'dontAsk',
+        '--no-subagents',
+        '--no-auto-update',
+        // An empty list enables all built-ins in some Grok releases.
+        '--tools',
+        t.search ? 'todo_write,web_search' : 'todo_write',
+        ...(t.search ? [] : ['--disable-web-search']),
+        ...(t.live ? ['--allow', 'MCPTool(' + LIVE_SERVER + '__*)'] : []),
+        ...(t.model ? ['--model', t.model] : []),
+        ...(t.schema ? ['--json-schema', t.schema] : [])
       ]
-    : [];
-  const definition = save(
-    join(dir, 'uuli.md'),
-    [
-      '---',
-      'name: uuli',
-      'description: Uuli assistant',
-      'prompt_mode: extend',
-      'mcpServers: ' + JSON.stringify(servers),
-      '---',
-      t.system,
-      ''
-    ].join('\n')
-  );
-  const prompt = t.pictures.length
-    ? save(
-        join(dir, 'prompt.json'),
-        JSON.stringify([
-          ...t.pictures.map((p) => ({
-            type: 'image',
-            mimeType: 'image/png',
-            data: readFileSync(p.path).toString('base64')
-          })),
-          { type: 'text', text: t.prompt }
-        ])
-      )
-    : save(join(dir, 'prompt.txt'), t.prompt);
-  return runCli({
-    ...base,
-    ms: t.ms,
-    turnTime: t.turnTime,
-    onLine: t.onLine,
-    args: [
-      '--prompt-file',
-      prompt,
-      '--agent',
-      definition,
-      '--output-format',
-      'streaming-messages-json',
-      '--include-partial-messages',
-      '--sandbox',
-      'uuli',
-      '--permission-mode',
-      'dontAsk',
-      '--no-subagents',
-      '--no-auto-update',
-      // An empty list enables all built-ins in some Grok releases.
-      '--tools',
-      t.search ? 'todo_write,web_search' : 'todo_write',
-      ...(t.search ? [] : ['--disable-web-search']),
-      ...(t.live ? ['--allow', 'MCPTool(' + LIVE_SERVER + '__*)'] : []),
-      ...(t.model ? ['--model', t.model] : []),
-      ...(t.schema ? ['--json-schema', t.schema] : [])
-    ]
-  });
+    });
+  } finally {
+    if (login) rmSync(login, { recursive: true, force: true });
+  }
 }

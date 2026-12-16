@@ -1,3 +1,4 @@
+import { fitsChat } from './attachment-limits.ts';
 import type { ChatAttachment } from './chat-attachments.ts';
 import { providerMessage } from './ai/health.ts';
 import { listRow } from './truth/list.ts';
@@ -897,10 +898,7 @@ async function answerTurn(
     : await gather(input, { trace: false });
   if (!g) return nothing();
   const { recalled, tools, gate } = g;
-  if (
-    input.attachments?.length &&
-    (!gate.fullText || (agent.cli === 'grok' && input.attachments.some((a) => a.picture)))
-  )
+  if (input.attachments?.length && !gate.fullText)
     return {
       ...nothing(),
       answer: 'Your AI settings changed. Reattach the files to send them.',
@@ -916,6 +914,24 @@ async function answerTurn(
   // in any part (`turnTrace` places those), then the read tools'.
   g.heldFrom.push({ at: gate.standIns.size, section: 'conversation' });
   const { request, parts } = await compose(g, { spoken: input.spoken });
+  // Check again after queued messages, history and recalled context have been combined.
+  if (
+    input.attachments?.length &&
+    !fitsChat(
+      agent,
+      Buffer.byteLength(request.prompt.text) +
+        Buffer.byteLength(request.system.text) +
+        Buffer.byteLength(JSON.stringify(CHAT_SCHEMA)),
+      input.attachments.flatMap((a) => (a.picture ? [a.picture] : []))
+    )
+  ) {
+    return {
+      ...nothing(),
+      failed: true,
+      answer:
+        'These attachments and this conversation may be too large for your AI. Try fewer files or start a new chat.'
+    };
+  }
   g.heldFrom.push({ at: gate.standIns.size, section: 'tools' });
   // Stopped while the question was being put together: nothing is sent.
   if (input.signal?.aborted) return nothing();

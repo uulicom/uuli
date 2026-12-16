@@ -8,7 +8,8 @@ import { error, isHttpError } from '@sveltejs/kit';
 import { extractText, readScan, readableKind } from '@uuli/funnel';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
-import { MAX_BYTES, MAX_FILES } from '../chats/attachments.ts';
+import { attachmentLimits, fitsChat, type PictureSize } from './attachment-limits.ts';
+import { MAX_BYTES } from '../chats/attachments.ts';
 import { fullTextAllowed } from './mcp-grants.ts';
 import { checkInput, inputIssue, refuseInput } from './direct-input.ts';
 import { record } from './diagnostics.ts';
@@ -17,8 +18,30 @@ import { openMatcher } from './gate/match.ts';
 export type ChatAttachment = {
   marker: string;
   text: string;
-  picture?: { path: string; bytes: number };
+  picture?: PictureSize & { path: string };
 };
+
+// Send now can join messages that each start numbering at one. Qualify their
+// references only in this request. The original messages stay as typed.
+export function joinQuestions(messages: { text: string; attachments?: ChatAttachment[] }[]) {
+  const multiple = messages.filter((m) => m.attachments?.length).length > 1;
+  const attachments: ChatAttachment[] = [];
+  const questions = messages.map(({ text, attachments: files }, index) => {
+    if (!files?.length) return text;
+    if (!multiple) {
+      attachments.push(...files);
+      return text;
+    }
+    const labels = new Map<string, string>();
+    for (const file of files) {
+      const marker = file.marker.slice(0, -1) + ' in message ' + (index + 1) + ']';
+      labels.set(file.marker, marker);
+      attachments.push({ ...file, marker });
+    }
+    return text.replace(/\[#(?:Image|File) \d+\]/g, (label) => labels.get(label) ?? label);
+  });
+  return { question: questions.join('\n\n'), attachments };
+}
 
 function slideText(data: Buffer) {
   let total = 0;
@@ -54,7 +77,7 @@ function slideText(data: Buffer) {
     .join('\n');
 }
 
-async function documentText(data: Buffer, ext: string, path: string) {
+async function documentText(data: Buffer, ext: string, path: string, maxChars: number) {
   if (ext === 'pptx') return slideText(data);
   const kind = readableKind(ext);
   if (!kind || kind === 'text' || kind === 'markdown') {
@@ -63,13 +86,18 @@ async function documentText(data: Buffer, ext: string, path: string) {
   }
   await writeFile(path, data, { mode: 0o600 });
   // Scanned pages normally use a persistent OCR cache. Only read the embedded text here.
-  const doc = await extractText(path, ext, { scans: false });
+  const doc = await extractText(path, ext, { scans: false, maxChars: maxChars + 2 });
   if (!doc) error(415);
-  if (doc.text.length >= 20479) error(413, 'Use a shorter document.');
+  if (doc.text.length > maxChars || doc.truncated) error(413);
   return doc.text;
 }
 
-async function picture(data: Buffer, path: string, dir: string) {
+async function picture(
+  data: Buffer,
+  path: string,
+  dir: string,
+  agent: NonNullable<AccessChoice['agent']>
+) {
   if (
     data.length < 33 ||
     data.toString('ascii', 12, 16) !== 'IHDR' ||
@@ -81,12 +109,15 @@ async function picture(data: Buffer, path: string, dir: string) {
   )
     error(415);
   // Only decoded pixels may leave. Drop metadata and anything following the image.
-  const clean = PNG.sync.write(PNG.sync.read(data, { checkCRC: true }));
-  if (clean.length > 5 * 1024 * 1024) error(413);
+  const png = PNG.sync.read(data, { checkCRC: true });
+  const { width, height } = png;
+  if (agent.cli === 'grok' && (Math.min(width, height) < 8 || width * height < 512)) error(415);
+  const clean = PNG.sync.write(png);
+  if (clean.length > attachmentLimits(agent).imageBytes) error(413);
   await writeFile(path, clean, { mode: 0o600 });
   const scan = await readScan(path, { env: { ...process.env, UULI_HOME: dir } });
   if (scan?.kind !== 'image' || scan.stopped || scan.pages.length !== 1) error(424);
-  return { text: scan.pages[0].text, picture: { path, bytes: clean.length } };
+  return { text: scan.pages[0].text, picture: { path, bytes: clean.length, width, height } };
 }
 
 // Accept uploaded bytes only. Never use a supplied name as a path or log file content.
@@ -101,25 +132,34 @@ export async function withAttachments<T>(
   checkInput('chat', text);
   const access = await (await memory()).getSetting<AccessChoice>('access');
   if (!access?.agent || !(await fullTextAllowed(access))) error(403);
+  const limit = attachmentLimits(access.agent);
+  let images = 0;
+  const markers = new Set<string>();
+  for (const key of form.keys()) {
+    if (key.startsWith('[#Image ')) images++;
+    if (markers.has(key)) error(400);
+    markers.add(key);
+  }
+  if (images > limit.images || !fitsChat(access.agent, Buffer.byteLength(text), [])) error(413);
   const dir = await mkdtemp(join(tmpdir(), 'uuli-files-'));
   const files: ChatAttachment[] = [];
   try {
     let bytes = 0,
-      chars = 0;
+      cleanBytes = 0,
+      textBytes = Buffer.byteLength(text);
+    const pictures: PictureSize[] = [];
     for (const [marker, file] of form.entries()) {
       if (marker === 'text' || marker === 'now') continue;
       if (
         typeof file === 'string' ||
         !file.size ||
         !/^\[#(File|Image) [1-9]\d{0,4}\]$/.test(marker) ||
-        !text.includes(marker) ||
-        files.some((f) => f.marker === marker)
+        !text.includes(marker)
       )
         error(400);
       bytes += file.size;
-      if (bytes > MAX_BYTES || files.length >= MAX_FILES) error(413);
+      if (bytes > MAX_BYTES) error(413);
       const image = marker.startsWith('[#Image ');
-      if (image && !['codex', 'claude'].includes(access.agent.cli)) error(409);
       const ext = /^item\.([a-z0-9]{1,12})$/.exec(file.name)?.[1];
       if (!ext || (image && ext !== 'png')) error(415);
       const path = join(dir, String(files.length) + '.' + ext);
@@ -127,15 +167,18 @@ export async function withAttachments<T>(
       let part: ChatAttachment;
       try {
         part = image
-          ? { marker, ...(await picture(data, path, dir)) }
-          : { marker, text: await documentText(data, ext, path) };
+          ? { marker, ...(await picture(data, path, dir, access.agent)) }
+          : { marker, text: await documentText(data, ext, path, limit.context * 3 - textBytes) };
       } catch (e) {
         if (isHttpError(e)) throw e;
         error(415);
       }
       if (!image && !part.text.trim()) error(415);
-      chars += part.text.length;
-      if (chars > 60000) error(413);
+      cleanBytes += part.picture?.bytes ?? file.size;
+      if (cleanBytes > MAX_BYTES) error(413);
+      if (part.picture) pictures.push(part.picture);
+      textBytes += 128 + (part.picture ? 0 : Buffer.byteLength(part.text));
+      if (!fitsChat(access.agent, textBytes, pictures)) error(413);
       const hint = inputIssue('attachment', part.text);
       if (hint) refuseInput({ ...hint, attachment: marker });
       files.push(part);
