@@ -1,7 +1,8 @@
+import { readInputHint, reviewInput, type InputHint } from './input-warning.ts';
 import { get, Refused } from '#lib/api.ts';
 import { toast } from '#lib/ui/toast.svelte.ts';
 
-type Entry = { body: string; original: string | null };
+type Entry = { body: string; original: string | null; hint?: InputHint };
 const entries = $state<Record<string, Entry | null>>({});
 const submitting = new Map<string, Entry>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -48,12 +49,24 @@ function save(slot: string) {
         body,
         keepalive: new Blob([body]).size < 64000
       });
-      if (!result.ok) throw new Refused(endpoint, result.status);
+      if (!result.ok)
+        throw new Refused(
+          endpoint,
+          result.status,
+          result.status === 422 ? await readInputHint(result) : undefined
+        );
     } catch (e) {
       if (entry !== entries[slot] && submitting.get(slot) !== entry) return;
       if (e instanceof Refused && e.status === 422) {
+        // The chat editor keeps one warning next to the affected draft, including on retry.
+        if (entry && e.hint && slot.startsWith('chat:')) {
+          entry.hint = e.hint;
+          return;
+        }
         toast(
-          'This draft looks like it contains a password or code. It stays in this window only.'
+          e.hint
+            ? reviewInput(e.hint, 'your draft') + ' It stays in this window only.'
+            : 'This draft looks like it contains a password or code. It stays in this window only.'
         );
       } else {
         toast('Uuli couldn’t save this draft. Keep this window open and try again.');

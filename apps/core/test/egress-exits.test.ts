@@ -317,6 +317,8 @@ describe('what may start a process or fetch', () => {
   const PROCESS_FILES: Record<string, string> = {
     'packages/models/src/speech.ts':
       'runs the local speech recognizer in the same Node with no inherited environment',
+    'packages/models/src/decision.ts':
+      'Dev runs its fixed offline decision worker with Node and no inherited environment',
     'packages/models/src/runtime.ts':
       'extracts only pinned data archives with the system tar program',
     'apps/core/src/lib/server/overlay.ts': 'pastes a draft into the app the user came from',
@@ -361,6 +363,8 @@ describe('what may start a process or fetch', () => {
   const VARIABLE_COMMANDS: Record<string, string> = {
     'packages/models/src/speech.ts#start':
       'only the bundled speech worker, local audio over IPC and no command-line arguments',
+    'packages/models/src/decision.ts#start':
+      'this same Node, running only decision-worker.ts with no arguments to classify a spoken app request in Dev',
     [`${RUN}#spawnCli`]: "the runner (runCli): the user's AI app, with the prompt callAi hands it",
     'apps/core/src/lib/server/agent-icon.ts#run': "defaults and sips, for an AI app's icon",
     'apps/core/src/lib/server/defender.ts#run': "Defender's read-only checks (codesign, csrutil)",

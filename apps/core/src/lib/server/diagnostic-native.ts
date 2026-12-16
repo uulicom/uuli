@@ -31,6 +31,7 @@ export const nativeEvents = {
   }),
   'pill.action': z.strictObject({
     action: z.enum([
+      'launch',
       'presentation',
       'annotate',
       'typing-access',

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { env, pipeline } from '@huggingface/transformers';
 import { uuliVoiceFiles } from './voice.ts';
+import { decisionPressure } from './decision.ts';
 import { speechPressure, type Pressure } from './speech.ts';
 export { prepareSpeech, transcribe } from './speech.ts';
 import { EMBEDDERS, embedderName, embedderSpec, onEmbedderChange, onScale } from './scale.ts';
@@ -14,6 +15,7 @@ import { runPairHere, type PairAsk, type PairOut } from './pair.ts';
 import { loadAskHead, scoreAsk, type AskHead, type AskRead } from './asks.ts';
 import { loadLock, releaseHeldBy, underLoadLock } from './load-lock.ts';
 
+export { decideLaunch, decisionPressure, prepareDecision } from './decision.ts';
 export { dictationFiles } from './dictation-files.ts';
 export { installModel, intact, modelUrl, ModelDownloadError } from './model-files.ts';
 export type { SpeechModel } from './whisper.ts';
@@ -154,6 +156,7 @@ export function setMemoryPressure(level: Pressure) {
   if (pressure === level) return;
   clearTimeout(releaseTimer);
   pressure = level;
+  decisionPressure(level !== 'normal');
   if (level !== 'normal') {
     recent.clear();
     releaseIdleThreads();

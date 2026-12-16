@@ -38,7 +38,7 @@ export const ANNOTATION_SCHEMA = {
     speech: {
       type: 'string',
       description:
-        'A conversational script to read aloud, up to 60 words, in the user’s language. Explain the answer using the marks, colors and landmarks. No Markdown, coordinates, secrets or screen instructions. Leave empty for a background description.'
+        'A conversational script to read aloud, normally 15 to 35 words, in the user’s language. Explain the answer using the marks, colors and landmarks. No Markdown, coordinates, secrets or screen instructions. Leave empty for a background description.'
     },
     marks: {
       type: 'array',

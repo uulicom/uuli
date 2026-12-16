@@ -1,7 +1,6 @@
 import { providerMessage } from './ai/health.ts';
 import { listRow } from './truth/list.ts';
-import { sensitiveInput } from './direct-input.ts';
-import { INPUT_WARNING } from '../input-warning.ts';
+import { inputWarning, sensitiveInput } from './direct-input.ts';
 import { IDEA_CONTEXT, MAKE_IDEA_CONTEXT } from '#lib/ideas/types.ts';
 import type { PageVisit } from '#lib/chats/progress.ts';
 import { daysAhead, todayLine } from './today.ts';
@@ -670,7 +669,7 @@ async function compose(
     : '';
   const shape =
     (spoken
-      ? 'Give your full written answer in answer with its line numbers in sources. Also give a natural conversational summary in speech for Uuli to read aloud in under 60 words, in the user’s language. No Markdown, links, secrets or private identifiers.'
+      ? 'Answer conversationally in answer, with line numbers in sources. Lead with the answer and keep it brief unless asked for depth. In speech give one or two natural sentences, usually 15 to 35 words, in the user’s language. Speak as a colleague beside them. Skip preambles and recaps. No Markdown, links, secrets or private identifiers.'
       : ANSWER_SHAPE_RULE) + fileRule;
   if (!gate.fullText) {
     return {
@@ -850,8 +849,8 @@ const nothing = (): AskAnswer => ({ answer: '', sources: [], cites: null, held: 
  */
 export async function answerQuestion(input: AskInput): Promise<AskAnswer> {
   if (!input.question?.trim()) return nothing();
-  if (sensitiveInput(input.question))
-    return { answer: INPUT_WARNING, sources: [], cites: null, held: [], failed: true };
+  const warning = inputWarning('question', input.question, 'your question');
+  if (warning) return { answer: warning, sources: [], cites: null, held: [], failed: true };
   // No AI picked: nothing is recalled, no gate opens, no ledger row is written.
   const choice = await (await memory()).getSetting<AccessChoice>('access');
   const agent = choice?.agent;

@@ -37,13 +37,27 @@ export interface VoicePreferences {
   active: boolean;
   dictation: string | null;
   dictationActive: boolean;
+  cancel?: string;
+  appChoices?: { key: string; heard: string; name: string }[] | null;
 }
 
-type Changes = { shown?: boolean; voice?: string; dictation?: string };
+type Changes = {
+  shown?: boolean;
+  voice?: string;
+  dictation?: string;
+  cancel?: string;
+  forgetApp?: string;
+};
 type Bridge = { invoke(command: string, args: Changes): Promise<VoicePreferences> };
 export const voiceBridge = (globalThis as { __TAURI_INTERNALS__?: Bridge }).__TAURI_INTERNALS__;
 
 export function activeShortcut(settings: VoicePreferences | undefined, binding: Binding) {
   const active = binding === 'voice' ? settings?.active : settings?.dictationActive;
   return active && settings?.[binding] ? shortcutLabel(settings[binding]) : null;
+}
+
+export function cancelShortcutMatches(e: Keys, binding: string) {
+  return binding === 'Escape'
+    ? e.code === 'Escape' && !e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey
+    : voiceShortcut(e) === binding;
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { cancelShortcutMatches } from '#lib/settings/voice-shortcut.ts';
   import { onMount, tick } from 'svelte';
   import { still } from '#lib/ui/motion.ts';
   import MarkCircle from '#lib/brand/MarkCircle.svelte';
@@ -10,6 +11,7 @@
   import { MicrophoneError } from '#lib/voice/inputs.ts';
   import Microphone from '#lib/voice/Microphone.svelte';
   import { hasSpeech } from '#lib/voice/speech.ts';
+  import { launchRequest, windowRequest, windowLabels } from '#lib/screen/launch.ts';
   import { Listener, SpeechModelError, transcribe } from '#lib/voice/listen.ts';
   import { Asks, pasteThroughPill, putNote, whyNotPut } from './put.ts';
   import {
@@ -65,8 +67,38 @@
   let markedAnswer = $state(false);
   let ink = $state(false);
   let shapes = $state.raw<Annotation[]>([]);
-  let picturedTitle = '';
+  type Target = { pid: number; token: number };
+  const drawingErrors = {
+    'drawing-window': 'Return to the original window to show these marks.',
+    'drawing-frame': 'The window moved or changed size. Ask again to line up the marks.',
+    'drawing-page': 'Return to the original tab or page to show these marks.',
+    'drawing-unavailable': 'I couldn’t verify the original view. Ask again to refresh the marks.'
+  };
+  type DrawingError = keyof typeof drawingErrors;
+  let pictured: Target | null = null;
+  let regionTarget: Target | null = null;
+  let drawingTrace: string | undefined;
   let drawing = 0;
+
+  async function captureTarget(pid?: number): Promise<Target | null> {
+    if (!pid) return null;
+    const token = await shell<number | DrawingError>('pill_drawing_target', { pid });
+    return typeof token === 'number' && token > 0 ? { pid, token } : null;
+  }
+
+  async function drawingMismatch(target: Target | null): Promise<DrawingError | null> {
+    if (!target) return 'drawing-unavailable';
+    if (front?.pid !== target.pid) return 'drawing-window';
+    const result = await shell<number | DrawingError>('pill_drawing_target', {
+      pid: target.pid,
+      expected: target.token
+    });
+    if (front?.pid !== target.pid) return 'drawing-window';
+    if (result === target.token) return null;
+    return typeof result === 'string' && Object.hasOwn(drawingErrors, result)
+      ? result
+      : 'drawing-unavailable';
+  }
 
   function hideInk() {
     drawing++;
@@ -74,26 +106,53 @@
     ink = false;
   }
 
+  function drawingStopped(reason: DrawingError) {
+    voiceState(drawingTrace, 'pill', reason);
+    noteGood = false;
+    note = drawingErrors[reason];
+  }
+
   async function showInk() {
     const requested = ++drawing;
     const pending = shapes;
-    const pid = seen.pid;
-    if (!pending.length || !pid) return;
-    const title = picturedTitle ? await shell<string>('pill_title', { pid }) : '';
+    const target = pictured;
+    if (!pending.length) return;
+    const mismatch = await drawingMismatch(target);
     if (pending !== shapes || requested !== drawing) return;
-    if (front?.pid !== pid || (picturedTitle && title?.trim() !== picturedTitle)) {
-      noteGood = false;
-      note = 'The window changed. Return to the original window and ask again.';
-      return;
-    }
-    await shell('pill_annotate', { pid, marks: pending });
+    if (mismatch || !target) return drawingStopped(mismatch ?? 'drawing-unavailable');
+    if (Object.values(drawingErrors).includes(note)) note = '';
+    await shell('pill_annotate', { pid: target.pid, marks: pending });
   }
+
+  // A keyboard tab change or navigation can leave the same app in front.
+  // Check only while marks are visible, with at most one check in flight.
+  $effect(() => {
+    if (!ink) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function verify() {
+      const mismatch = await drawingMismatch(pictured);
+      if (stopped || !ink) return;
+      if (mismatch) {
+        hideInk();
+        drawingStopped(mismatch);
+        return;
+      }
+      timer = setTimeout(verify, 750);
+    }
+    timer = setTimeout(verify, 750);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  });
 
   const spoken = new SpokenReplies();
   let speechSaveError = $state(false);
   let speechChange = 0;
   function chooseSpeech(enabled: boolean) {
     thread.clear();
+    screenThread.clear();
     spoken.setEnabled(enabled);
     speechSaveError = false;
     if (!inShell()) return;
@@ -108,6 +167,31 @@
   let voiceAsk = $state(false);
   // A silent release leaves a dismissible message even after the recording ends.
   let dictationId: number | null = null;
+  // Escape belongs to the foreground app whenever the pill is idle.
+  let cancelKey = 'Escape';
+  let cancelTicket = 0;
+  type AppPrompt = {
+    heard: string;
+    saved: number | null;
+    previous: string | null;
+    candidates: number[];
+    apps: { name: string; bundle: string }[];
+  };
+  let suggestion = $state.raw<(AppPrompt & { id: number; trace?: string }) | null>(null);
+  let choosingApp = $state(false);
+  let appFilter = $state('');
+  $effect(() => {
+    if (!suggestion) return;
+    const timeout = setTimeout(() => {
+      suggestion = null;
+      appFilter = '';
+      void shell('pill_release');
+      fail('That app choice expired. Ask again to pick an app.');
+    }, 60000);
+    return () => clearTimeout(timeout);
+  });
+  let nextTicket = 0;
+  let activeAsk: { ticket: number; cancel: AbortController; trace?: string } | null = null;
   let held = $state.raw<Hold | null>(null);
   let choosingMic = $state(false);
   let micChoice = $state('');
@@ -116,28 +200,11 @@
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let marks = $state<Strokes>([]);
   let chat = $state('');
-  let chatReady = $state(false);
-
-  // A picture may still be processing. Open the chat once the question is there.
-  $effect(() => {
-    const id = chat;
-    if (!id || busy !== 'thinking') return;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    async function check() {
-      const data = await fetch('/api/chats/' + id)
-        .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null);
-      if (stopped) return;
-      if (data?.messages?.length) chatReady = true;
-      else timer = setTimeout(check, 1500);
-    }
-    timer = setTimeout(check, 700);
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  });
+  let exchange = $state('');
+  let savingChat = $state(false);
+  let compactReply = $state(false);
+  const screenThread = new SpokenThread();
+  let changedApp = false;
   type FormOptions = { value: string; source: string }[][];
   let form = $state<{
     id: string;
@@ -303,9 +370,38 @@
     }
   });
 
+  const canCancel = $derived(
+    !!(
+      held ||
+      recording ||
+      busy ||
+      dragging ||
+      picking ||
+      waiting ||
+      ink ||
+      spoken.busy ||
+      flash ||
+      (open && (canClear || typing || choosingMic || choosingChat))
+    )
+  );
+  // Keep one shortcut across the transition from thinking to an answer or error.
+  // Matching tickets prevent a delayed cleanup or key event affecting the next action.
+  $effect(() => {
+    if (!canCancel || !inShell()) return;
+    const ticket = ++cancelTicket;
+    const args = { ticket, active: true, hold: held?.id, dictation: held?.kind === 'dictation' };
+    const arm = () => void shell('pill_cancel_key', args);
+    arm();
+    const timer = setInterval(arm, 60000);
+    return () => {
+      clearInterval(timer);
+      void shell('pill_cancel_key', { ticket, active: false });
+    };
+  });
+
   // A voice shortcut can show the pill just for this conversation.
   $effect(() => {
-    if (!open && !busy && !dragging && !held) {
+    if (!open && !busy && !dragging && !held && !canCancel) {
       dictationId = null;
       void shell('pill_release', { dismiss: true });
     }
@@ -346,6 +442,10 @@
   function away(changingApp = false) {
     if (!changingApp && choosingChat && destination && canPlace(destination, front)) return;
     if (picking || held || recording || busy === 'pasting' || !inShell()) return;
+    if (changingApp) {
+      changedApp = true;
+      screenThread.clear();
+    }
     thread.clear();
     spoken.stop();
     if (busy) left = true;
@@ -363,6 +463,7 @@
 
   /** Opens the line and puts the keys in it. */
   async function focusLine() {
+    compactReply = false;
     setOpen(true);
     await shell('pill_keys');
     await tick();
@@ -374,6 +475,8 @@
   }
 
   function clearOutput() {
+    compactReply = false;
+    suggestion = null;
     attachment = '';
     conversations = [];
     recipients = [];
@@ -382,20 +485,25 @@
     markedAnswer = false;
     hideInk();
     shapes = [];
-    picturedTitle = '';
+    pictured = null;
+    drawingTrace = undefined;
     spoken.stop();
     script = '';
     releaseEditor(form);
     transcript = '';
     form = null;
     chat = '';
-    chatReady = false;
+    exchange = '';
+    savingChat = false;
     result = '';
   }
 
   function reset(keepThread = false) {
     dictationId = null;
-    if (!keepThread) thread.clear();
+    if (!keepThread) {
+      thread.clear();
+      screenThread.clear();
+    }
     voiced = false;
     clearOutput();
     onceAnswer?.(false);
@@ -422,14 +530,27 @@
     left = false;
   }
 
-  /** Clear the pill only. The conversation is still available in Chats. */
+  /** Start again without carrying a previous screen answer forward. */
   function startFresh() {
     reset();
     void focusLine();
   }
 
-  /** Escape clears the pill and gives the keys back to the app in front. */
+  function cancelPill() {
+    if (dictationId !== null) return dismissDictation(dictationId);
+    close();
+  }
+
+  /** Cancel pending work before clearing the view so late results cannot reopen it. */
   function close() {
+    if (activeAsk && (busy === 'thinking' || busy === 'looking')) {
+      activeAsk.cancel.abort();
+      voiceState(activeAsk.trace, 'pill', 'cancelled');
+      releaseAsk(activeAsk.ticket);
+    }
+    if (picking || dragging) void shell('pill_pick', { draw: false, cancel: true });
+    picking = dragging = false;
+    press = null;
     cancelVoice();
     reset();
     typing = false;
@@ -437,9 +558,14 @@
     setOpen(false);
   }
 
-  async function post<T>(body: Record<string, unknown>, trace?: string): Promise<T | null> {
+  async function post<T>(
+    body: Record<string, unknown>,
+    trace?: string,
+    signal?: AbortSignal
+  ): Promise<T | null> {
     try {
       const r = await fetch('/api/pill', {
+        signal,
         method: 'POST',
         headers: { ...voiceHeaders(trace), 'content-type': 'application/json' },
         body: JSON.stringify(body)
@@ -531,12 +657,36 @@
     }
   }
 
-  /** One ask: note the app, take the window's picture unless regions were marked, then ask. */
+  function releaseAsk(ticket: number) {
+    if (activeAsk?.ticket !== ticket) return;
+    activeAsk = null;
+    voiceAsk = false;
+  }
+
+  /** Leave typing focus in the original app. */
   async function go(m: Mode, decided = false, trace = voiceID()) {
     if (busy || recording || held || asking || onceAnswer || picking) return;
     const instruction = text.trim() || (result && m === mode ? asked : '');
     if (!instruction) return;
-    let title = windowTitle;
+    const ticket = ++nextTicket;
+    const cancel = new AbortController();
+    activeAsk = { ticket, cancel, trace };
+    voiceAsk = voiced;
+    typing = false;
+    void shell('pill_release');
+    return ask(m, decided, trace, instruction, cancel.signal).finally(() => {
+      releaseAsk(ticket);
+    });
+  }
+
+  async function ask(
+    m: Mode,
+    decided: boolean,
+    trace: string | undefined,
+    instruction: string,
+    signal: AbortSignal
+  ) {
+    let title = voiced ? '' : windowTitle;
     const requestedByVoice = voiced;
     const speak = requestedByVoice && spoken.enabled;
     const markedRequest = !!(marks.length || regions.length);
@@ -552,6 +702,7 @@
     settled = false;
     waiting = false;
     left = false;
+    changedApp = false;
     busy = 'looking';
     const current = asks.start();
     // The window or marked region supplies context. Never fetch the focused field.
@@ -571,9 +722,13 @@
       if (front?.pid !== noted.pid)
         return fail('The app changed. Ask again in the original window.');
     }
-    // The keys go back to their app: they can keep working while Uuli does.
-    typing = false;
-    void shell('pill_release');
+    // Remember the target at capture time, never when the AI returns.
+    const target = regions.length
+      ? regionTarget
+      : withWindow || marks.length
+        ? await captureTarget(noted.pid)
+        : null;
+    if (!current()) return;
     let looks = regions.map((r) => r.id);
     let saw = regions.length
       ? regions.length === 1
@@ -613,9 +768,12 @@
           instruction,
           looks
         },
-        trace
+        trace,
+        signal
       );
       if (!current()) return void forget(looks);
+      // If classification fails, an attached screen still gets a tool-free answer.
+      if (!preview?.mode && looks.length) mode = m = 'annotate';
       if (isDestination(preview?.mode) || preview?.mode === 'compose') {
         destination = isDestination(preview.mode) ? preview.mode : null;
         if (destination === 'messages') recipients = preview.names ?? [];
@@ -637,10 +795,16 @@
         }
       }
     }
+    const previous =
+      m === 'annotate' && requestedByVoice && !markedRequest && !changedApp
+        ? screenThread.take(seen.pid, title)
+        : '';
+    screenThread.clear();
     if (m === 'agent' && speak && !markedRequest && !left) chat = thread.take(seen.pid, title);
     else thread.clear();
     if (m === 'agent' && !chat) {
       const created = await fetch('/api/chats', {
+        signal,
         method: 'POST',
         headers: { ...voiceHeaders(trace), 'content-type': 'application/json' },
         body: '{}'
@@ -657,6 +821,7 @@
     }
     const answer = await post<{
       speech?: string;
+      exchange?: string;
       text?: string;
       error?: string;
       note?: string;
@@ -670,13 +835,15 @@
     }>(
       {
         chat: chat || undefined,
+        exchange: previous || undefined,
         spoken: speak,
         action: m,
         context: seen,
         instruction: instruction || undefined,
         looks
       },
-      trace
+      trace,
+      signal
     );
     // Cleared meanwhile: the answer is dropped, never shown and never put anywhere.
     if (!current()) return releaseEditor({ id: answer?.editor });
@@ -687,10 +854,32 @@
       }
       return fail(answer?.error);
     }
+    const conversation = m === 'agent' || m === 'annotate';
+    // A click back in the same window while waiting is normal during a voice ask.
+    // Do not replay over a different app, a new tab, or a window we cannot verify.
+    if (m === 'annotate' || answer.annotations?.length) {
+      pictured = target;
+      drawingTrace = trace;
+      if (m === 'annotate' && !answer.annotations?.length)
+        voiceState(trace, 'pill', 'drawing-empty');
+    }
+    if (m === 'annotate' && requestedByVoice) {
+      const mismatch = await drawingMismatch(target);
+      if (!current()) return;
+      left = changedApp || !!mismatch;
+      if (!left) settled = false;
+      if (mismatch && answer.annotations?.length) drawingStopped(mismatch);
+    } else if (conversation && requestedByVoice && seen.pid) {
+      const now = title ? await shell<string>('pill_title', { pid: seen.pid }) : '';
+      if (!current()) return;
+      left = changedApp || front?.pid !== seen.pid || (title ? now?.trim() !== title : left);
+      if (!left) settled = false;
+    }
+    exchange = answer.exchange ?? '';
+    compactReply = m === 'annotate' && requestedByVoice && !!answer.text;
     markedAnswer = markedRequest;
     if (answer.annotations?.length) {
       shapes = answer.annotations;
-      picturedTitle = title;
       if (!left) void showInk();
     }
     if (answer.editor && answer.labels && answer.values)
@@ -745,10 +934,12 @@
       }
     }
     show();
-    if (m === 'agent') {
+    if (conversation) {
+      if (here && requestedByVoice && exchange && !markedRequest)
+        screenThread.remember(seen.pid, title, exchange);
       script = answer.speech?.trim() || result;
       if (here && speak && spoken.enabled && !held && !recording) {
-        if (!markedRequest) thread.remember(seen.pid, title, chat);
+        if (!markedRequest && chat) thread.remember(seen.pid, title, chat);
         // A withheld summary must never cause the full answer to play automatically.
         if (answer.speech?.trim()) void spoken.play(script);
       }
@@ -788,6 +979,11 @@
     await shell('pill_cloak', { on: true });
     // A frame for the pill to leave the screen before the picture.
     await new Promise((r) => setTimeout(r, 60));
+    const target = regions.length ? regionTarget : await captureTarget(front?.pid);
+    if (!current()) {
+      await shell('pill_cloak', { on: false });
+      return;
+    }
     const got = await post<LookAnswer>({
       action: 'look',
       context: { app: front?.app, bundle: front?.bundle },
@@ -805,6 +1001,7 @@
       return;
     }
     if (!got?.look) return lookFailed(got, 'region');
+    regionTarget = target;
     regions = [...regions, ...pictures(got)];
     if (!left) await focusLine();
   }
@@ -856,12 +1053,15 @@
       note = why ?? '';
       return;
     }
+    const current = asks.start();
     busy = 'pasting';
     // The keys go back to the app first, or the paste would land in the pill.
     await shell('pill_release');
     await new Promise((r) => setTimeout(r, 120));
+    if (!current()) return;
     // The core checks the app in front again before it presses a key.
     const answer = await pasteThroughPill({ bundle: seen.bundle, text: result });
+    if (!current()) return;
     busy = null;
     ({ ok: noteGood, note } = putNote(answer, seen.app ?? 'the app', appName));
     if (answer === 'denied') {
@@ -1006,13 +1206,16 @@
     const { id, values } = form;
     const count = values.filter(Boolean).length;
     form = null;
+    const current = asks.start();
     busy = 'pasting';
     await shell('pill_release');
+    if (!current()) return releaseEditor({ id });
     const response = await post<{ filled?: number; error?: string }>({
       action: 'fill',
       editor: id,
       values
     });
+    if (!current()) return;
     busy = null;
     result = '';
     if (response?.filled !== count)
@@ -1027,7 +1230,23 @@
     done('Filled ' + count + ' fields');
   }
 
-  function openChat() {
+  async function openChat() {
+    if (savingChat || busy || held || recording) return;
+    if (!chat && exchange) {
+      const id = exchange;
+      savingChat = true;
+      const saved = await post<{ chat?: string; error?: string }>({
+        action: 'continue-screen',
+        exchange: id
+      });
+      if (exchange !== id) return;
+      savingChat = false;
+      if (!saved?.chat)
+        return fail(saved?.error ?? 'I couldn’t start a chat. Your answer is still here.');
+      chat = saved.chat;
+      screenThread.clear();
+      if (held || recording || busy || !open) return;
+    }
     if (!chat) return;
     void shell('pill_chat', { id: chat });
     away();
@@ -1114,11 +1333,11 @@
     const start = nativeAudio(h, 'start');
     // Never wait for speech weights before recording or releasing the shortcut.
     void post({ action: 'prepare-speech' }, h.trace);
+    if (devProfile && h.kind === 'agent') void post({ action: 'prepare-decision' }, h.trace);
     voiceState(h.trace, h.kind, 'opening');
     void shell('pill_keys', {
       voice: true,
-      quiet: true,
-      dictation: h.kind === 'dictation' ? h.id : undefined
+      quiet: true
     });
     if (h.kind === 'dictation' && !warpDictation(h))
       h.editor = post<Editor>({ action: 'cursor', context: h.target }, h.trace);
@@ -1223,6 +1442,8 @@
       return;
     }
     if (held || recording || busy || picking || asking || onceAnswer || dragging) return;
+    compactReply = false;
+    suggestion = null;
     if (
       kind === 'agent' &&
       (text.trim() ||
@@ -1234,7 +1455,10 @@
       return;
     }
     spoken.stop();
-    if (kind === 'dictation') thread.clear();
+    if (kind === 'dictation') {
+      thread.clear();
+      screenThread.clear();
+    }
     dictationId = kind === 'dictation' ? id : null;
     const h: Hold = {
       trace: voiceID(),
@@ -1317,18 +1541,189 @@
         response?.error || editor?.error || 'Check the original field before pasting.';
       return fail(problem + ' ' + recovery);
     }
+    const control = devProfile && !paths.length ? windowRequest(words) : null;
+    if (control) {
+      transcribing = true;
+      if (devProfile === 'daily') void post({ action: 'window-test', instruction: words }, h.trace);
+      const started = performance.now();
+      const status = await shell<string>('pill_window', { id: h.id, ...control });
+      const result =
+        status === 'applied' ||
+        status === 'blocked' ||
+        status === 'mismatch' ||
+        status === 'unsupported' ||
+        status === 'limited' ||
+        status === 'ambiguous' ||
+        status === 'missing' ||
+        status === 'permission'
+          ? status
+          : 'failed';
+      voiceState(h.trace, h.kind, `window-${result}`, { ms: performance.now() - started });
+      if (h !== held) return;
+      transcribing = false;
+      held = null;
+      reset();
+      if (result === 'applied') return done(windowLabels[control.action]);
+      if (result === 'permission') {
+        pastePermission = 'accessibility';
+        return fail(accessHelp);
+      }
+      if (control.action === 'minimize-all') {
+        if (result === 'unsupported') return done('No windows to minimize');
+        if (result === 'limited') return fail('Some windows couldn’t be minimized.');
+        if (result === 'blocked') return fail('Stopped minimizing windows.');
+        return fail('I couldn’t minimize the windows.');
+      }
+      if (result === 'missing') return fail('I couldn’t find that app running.');
+      if (result === 'ambiguous')
+        return fail('More than one match. Bring the window you want forward and ask again.');
+      if (result === 'mismatch') return fail('Bring that app to the front and try again.');
+      if (result === 'limited') return fail('That window didn’t fit the requested size.');
+      if (result === 'blocked')
+        return fail('Focus changed or the request was cancelled. Try again.');
+      if (result === 'unsupported')
+        return fail(
+          'I need a standard window that supports that action. Check for an open dialog.'
+        );
+      return fail('I couldn’t confirm the window change.');
+    }
+    const request = devProfile && !paths.length ? launchRequest(words) : null;
+    if (request) {
+      transcribing = true;
+      const answer = await post<{ decision: string }>(
+        { action: 'launch', instruction: words },
+        h.trace
+      );
+      if (h !== held) return;
+      const started = performance.now();
+      const response =
+        answer?.decision === 'open'
+          ? await shell<string | { opened: string } | AppPrompt>('pill_launch', {
+              id: h.id,
+              name: request.name,
+              placement: request.placement,
+              suggestOnly: request.suggestOnly,
+              heard: request.heard
+            })
+          : answer?.decision;
+      const prompt =
+        response && typeof response === 'object' && 'apps' in response ? response : null;
+      const opened =
+        response && typeof response === 'object' && 'opened' in response ? response.opened : null;
+      const status = prompt ? 'suggested' : opened ? 'opened' : response;
+      if (answer?.decision === 'open') {
+        const result =
+          status === 'placement-failed' ||
+          status === 'placement-permission' ||
+          status === 'placement-limited'
+            ? 'failed'
+            : status === 'opened' ||
+                status === 'missing' ||
+                status === 'suggested' ||
+                status === 'ambiguous' ||
+                status === 'blocked' ||
+                status === 'failed'
+              ? status
+              : 'bridge-failed';
+        voiceState(h.trace, h.kind, `launch-${result}`, { ms: performance.now() - started });
+      }
+      if (h !== held) return;
+      transcribing = false;
+      held = null;
+      reset();
+      if (status === 'placement-permission') {
+        pastePermission = 'accessibility';
+        return fail(accessHelp);
+      }
+      if (status === 'placement-failed')
+        return fail('The app opened, but I couldn’t place its window here.');
+      if (status === 'placement-limited')
+        return fail('The window couldn’t fit the requested space.');
+      if (status === 'opened') {
+        const where = request.placement?.replace('-', ' ');
+        return done('Opened ' + (opened ?? request.name) + (where ? ' · ' + where : ''));
+      }
+      if (prompt) {
+        suggestion = { ...prompt, id: h.id, trace: h.trace };
+        appFilter = '';
+        const heard = '“' + prompt.heard + '”';
+        const options =
+          prompt.saved === null ? prompt.candidates : [prompt.saved, ...prompt.candidates];
+        // Same app label from two vendors? Show their identifiers in the picker.
+        const names = options.map((index) => prompt.apps[index].name.toLowerCase());
+        choosingApp = !options.length || new Set(names).size !== names.length;
+        if (prompt.saved !== null)
+          return fail('I found a closer match for ' + heard + '. Which app should I remember?');
+        const intro = prompt.previous
+          ? 'I can’t find ' + prompt.previous + ' anymore.'
+          : 'I heard ' + heard + '.';
+        if (choosingApp) return fail(intro + ' Which app did you mean?');
+        return fail(intro + ' Did you mean ' + prompt.apps[prompt.candidates[0]].name + '?');
+      }
+      if (status === 'ambiguous') return fail('More than one app matches. Say the full app name.');
+      if (status === 'missing')
+        return fail('I couldn’t find that app. Try its name from Applications.');
+      if (status === 'uncertain')
+        return fail('Did you want me to open an app? Try “Open” and its name.');
+      if (status === 'unavailable' || !status)
+        return fail('Local app commands aren’t ready. Try again in a moment.');
+      return fail(
+        status === 'blocked' ? 'App request cancelled.' : 'I couldn’t confirm that the app opened.'
+      );
+    }
+    if (
+      devProfile === 'daily' &&
+      !paths.length &&
+      words.length <= 180 &&
+      /\b(open|launch|start|switch|bring|activate|pull up|go to|jump to)\b/i.test(words)
+    )
+      void post({ action: 'launch-miss', instruction: words }, h.trace);
     held = null;
     reset(true);
     voiced = true;
     text = words;
     marks = paths;
     targetPid = h.target?.own ? undefined : h.target?.pid;
-    voiceAsk = true;
-    try {
-      await go('agent', false, h.trace);
-    } finally {
-      voiceAsk = false;
+    await go('agent', false, h.trace);
+  }
+
+  async function acceptSuggestion(index: number, remember = true) {
+    const pending = suggestion;
+    const chosen = pending?.apps[index];
+    if (!pending || !chosen || busy || held) return;
+    const current = asks.start();
+    suggestion = null;
+    note = '';
+    busy = 'looking';
+    const started = performance.now();
+    if (choosingApp) await shell('pill_release');
+    if (!current()) return;
+    const status = await shell<string>('pill_launch', {
+      id: pending.id,
+      name: pending.heard,
+      pick: { index, remember }
+    });
+    if (!current()) return;
+    voiceState(
+      pending.trace,
+      'agent',
+      status === 'opened' || status === 'not-saved' ? 'launch-opened' : 'launch-failed',
+      {
+        ms: performance.now() - started
+      }
+    );
+    reset();
+    if (status === 'opened')
+      return done('Opened ' + chosen.name + (remember ? ' · Remembered' : ''));
+    if (status === 'not-saved')
+      return fail('Opened ' + chosen.name + ', but I couldn’t save your choice.');
+    if (status === 'placement-permission') {
+      pastePermission = 'accessibility';
+      return fail(accessHelp);
     }
+    if (status === 'placement-failed' || status === 'placement-limited')
+      return fail('The app opened, but I couldn’t place its window here.');
+    fail('I couldn’t confirm that app. Ask again using its full name.');
   }
 
   async function toggleVoice() {
@@ -1338,6 +1733,7 @@
     choosingMic = false;
     micChoice = '';
     spoken.stop();
+    compactReply = false;
     const mic = new Listener();
     listener = mic;
     hasSignal = false;
@@ -1538,13 +1934,20 @@
       },
       region: (r) => void marked(r),
       open: () => void focusLine(),
-      escape: dismissDictation,
+      cancel: (ticket) => {
+        if (ticket === cancelTicket && canCancel) cancelPill();
+      },
+      cancelChanged: (binding) => {
+        cancelKey = binding;
+      },
       voice: shortcut,
       pressure: (pressure) => {
         void post({ action: 'memory-pressure', pressure });
       },
-
-      ink: (visible) => (ink = visible),
+      ink: (visible) => {
+        ink = visible;
+        if (visible) voiceState(drawingTrace, 'pill', 'drawing-visible');
+      },
       drawn: (paths) => {
         if (!held?.draw) return;
         voiceState(held.trace, held.kind, paths ? 'drawn' : 'drawing-cancelled');
@@ -1571,8 +1974,10 @@
       front: Front | null;
       displays?: number;
       speakReplies?: boolean;
+      cancel?: string;
     } | null>('pill_ready').then((s) => {
       if (!s) return;
+      cancelKey = s.cancel ?? 'Escape';
       spoken.restore(s.speakReplies === true);
       if (typeof s.displays === 'number')
         voiceState(voiceID(), 'pill', 'display-count', { displays: s.displays });
@@ -1584,10 +1989,9 @@
     if (!inShell()) open = true;
 
     const keys = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (choosingMic) choosingMic = false;
-      else if (dictationId !== null) dismissDictation(dictationId);
-      else close();
+      if (e.repeat || !cancelShortcutMatches(e, cancelKey)) return;
+      e.preventDefault();
+      cancelPill();
     };
     window.addEventListener('keydown', keys);
 
@@ -1798,15 +2202,6 @@
             <span class="text-caption text-content-muted shrink-0">
               {held.kind === 'agent' ? 'Ask Uuli' : 'Dictation'}
             </span>
-          {/if}
-          {#if busy === 'thinking' && chat && chatReady}
-            <button
-              type="button"
-              class="text-accent-label text-small shrink-0 font-medium"
-              onclick={openChat}
-            >
-              Open chat
-            </button>
           {/if}
         </span>
       {:else if !unfolded}
@@ -2062,29 +2457,55 @@
                 {result}
               </p>
               <div class="flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onclick={() => {
-                    spoken.stop();
-                    hideInk();
-                    mode = 'compose';
-                  }}
-                >
-                  Open in…
-                </Button>
-                {#if shapes.length}
-                  <Button size="sm" onclick={() => (ink ? hideInk() : void showInk())}>
-                    {ink ? 'Hide marks' : 'Show marks'} ({shapes.length})
+                {#if !compactReply}
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onclick={() => {
+                      spoken.stop();
+                      hideInk();
+                      mode = 'compose';
+                    }}
+                  >
+                    Open in…
                   </Button>
                 {/if}
-                {#if chat}<Button size="sm" onclick={openChat}>Open chat</Button>{/if}
-                <Button size="sm" variant="secondary" onclick={copy}>
-                  <Icon name="copy" size={14} /> Copy
-                </Button>
+                {#if shapes.length}
+                  <Button size="sm" onclick={() => (ink ? hideInk() : void showInk())}>
+                    {ink ? 'Hide marks' : 'Show marks'}{#if !compactReply}
+                      ({shapes.length}){/if}
+                  </Button>
+                {/if}
+                {#if chat || exchange}<Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={savingChat}
+                    onclick={openChat}
+                  >
+                    {savingChat ? 'Starting chat…' : 'Continue in chat'}
+                  </Button>{/if}
+                {#if compactReply}
+                  {#if spoken.busy}
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      title="Stop speaking"
+                      onclick={() => spoken.stop()}
+                    >
+                      Stop
+                    </Button>
+                  {/if}
+                  <Button size="sm" variant="quiet" onclick={() => (compactReply = false)}>
+                    More
+                  </Button>
+                {:else}
+                  <Button size="sm" variant="secondary" onclick={copy}>
+                    <Icon name="copy" size={14} /> Copy
+                  </Button>
+                {/if}
               </div>
             {/if}
-            {#if sawLine}
+            {#if sawLine && !compactReply}
               <p class="text-caption text-content-muted flex items-center gap-1.5">
                 <Icon name="eye" size={12} />
                 {sawLine}
@@ -2094,73 +2515,75 @@
           </div>
         {/if}
 
-        <form
-          class="flex items-center gap-1.5"
-          onsubmit={(e) => {
-            e.preventDefault();
-            if (text.trim()) void go('agent');
-          }}
-        >
-          <input
-            bind:this={input}
-            value={line}
-            readonly={recording}
-            oninput={(e) => {
-              voiced = false;
-              text = e.currentTarget.value;
+        {#if !compactReply}
+          <form
+            class="flex items-center gap-1.5"
+            onsubmit={(e) => {
+              e.preventDefault();
+              if (text.trim()) void go('agent');
             }}
-            onpointerdown={() => void shell('pill_keys')}
-            onfocus={() => (typing = true)}
-            onblur={() => (typing = false)}
-            onkeydown={(e) => {
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                e.preventDefault();
-                if (text.trim()) void go('agent');
-              }
-            }}
-            placeholder={openingMic
-              ? micStatus
-              : transcribing
-                ? 'Transcribing…'
-                : listening
-                  ? 'Listening…'
-                  : result
-                    ? 'Ask something else'
-                    : 'What would you like Uuli to do?'}
-            aria-label="What you want"
-            class="field text-body h-9 min-w-0 flex-1 px-3"
-          />
-          <Button
-            type="submit"
-            size="sm"
-            disabled={!text.trim() || recording || !!asking || !!onceAnswer}
           >
-            Ask Uuli
-          </Button>
-        </form>
+            <input
+              bind:this={input}
+              value={line}
+              readonly={recording}
+              oninput={(e) => {
+                voiced = false;
+                text = e.currentTarget.value;
+              }}
+              onpointerdown={() => void shell('pill_keys')}
+              onfocus={() => (typing = true)}
+              onblur={() => (typing = false)}
+              onkeydown={(e) => {
+                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                  e.preventDefault();
+                  if (text.trim()) void go('agent');
+                }
+              }}
+              placeholder={openingMic
+                ? micStatus
+                : transcribing
+                  ? 'Transcribing…'
+                  : listening
+                    ? 'Listening…'
+                    : result
+                      ? 'Ask something else'
+                      : 'What would you like Uuli to do?'}
+              aria-label="What you want"
+              class="field text-body h-9 min-w-0 flex-1 px-3"
+            />
+            <Button
+              type="submit"
+              size="sm"
+              disabled={!text.trim() || recording || !!asking || !!onceAnswer}
+            >
+              Ask Uuli
+            </Button>
+          </form>
 
-        <div class="flex flex-wrap items-center gap-2 px-0.5">
-          <Toggle checked={spoken.enabled} label="Speak replies" onchange={chooseSpeech} />
-          <span class="text-small text-content-primary">Speak replies</span>
-          {#if spoken.busy}
-            <Button size="sm" variant="secondary" onclick={() => spoken.stop()}>
-              Stop speaking
-            </Button>
-          {:else if script && spoken.enabled && !held && !recording}
-            <Button size="sm" variant="quiet" onclick={() => void spoken.play(script)}>
-              Read aloud
-            </Button>
-          {:else}
-            <span class="text-caption text-content-muted">Voice questions only</span>
-          {/if}
-        </div>
-        {#if speechSaveError}<p role="status" class="text-small text-content-secondary">
-            Uuli couldn’t save this choice. It will only last until you quit.
-          </p>{/if}
+          <div class="flex flex-wrap items-center gap-2 px-0.5">
+            <Toggle checked={spoken.enabled} label="Speak replies" onchange={chooseSpeech} />
+            <span class="text-small text-content-primary">Speak replies</span>
+            {#if spoken.busy}
+              <Button size="sm" variant="secondary" onclick={() => spoken.stop()}>
+                Stop speaking
+              </Button>
+            {:else if script && spoken.enabled && !held && !recording}
+              <Button size="sm" variant="quiet" onclick={() => void spoken.play(script)}>
+                Read aloud
+              </Button>
+            {:else}
+              <span class="text-caption text-content-muted">Voice questions only</span>
+            {/if}
+          </div>
+          {#if speechSaveError}<p role="status" class="text-small text-content-secondary">
+              Uuli couldn’t save this choice. It will only last until you quit.
+            </p>{/if}
+        {/if}
         {#if spoken.error}<p class="text-small text-content-secondary" role="status">
             {spoken.error}
           </p>{/if}
-        {#if app}
+        {#if app && !compactReply}
           <div class="flex min-w-0 items-center gap-3 px-0.5">
             <Toggle
               checked={withWindow && !regions.length}
@@ -2217,7 +2640,8 @@
             <p class="text-small text-content-secondary">
               Uuli uses the front window unless you draw. Drawing includes each full window you
               touch, even parts behind another window. Uuli covers detected secrets, sends each
-              picture to your AI once, then discards it. Chat keeps your request and answer.
+              picture to your AI once, then discards it. Screen answers stay here until you continue
+              in chat. Tasks that need tools use a chat.
             </p>
             <div class="flex gap-1.5">
               <Button size="sm" onclick={() => (onceAnswer ? onceAnswer(true) : void decide(true))}>
@@ -2238,7 +2662,7 @@
           {#if note}
             {#key note}
               <p
-                class="text-small settle-in flex items-start gap-1.5 {noteGood
+                class="text-small settle-in flex items-start gap-1.5 {noteGood || suggestion
                   ? 'text-content-secondary'
                   : 'text-status-danger-label'}"
               >
@@ -2252,7 +2676,84 @@
                 {/if}
                 {note}
               </p>
-              {#if pastePermission === 'automation'}
+              {#if suggestion}
+                {@const prompt = suggestion}
+                {@const best = prompt.candidates[0]}
+                {#if choosingApp}
+                  <input
+                    class="field text-body mt-2 w-full px-3 py-2"
+                    type="search"
+                    aria-label="Find an app"
+                    placeholder="Find an app"
+                    onpointerdown={() => void shell('pill_keys')}
+                    bind:value={appFilter}
+                  />
+                  <p class="text-small text-content-muted mt-2">
+                    Choose an app to open and remember.
+                  </p>
+                  <div class="max-h-44 overflow-y-auto mt-1">
+                    {#each prompt.apps
+                      .map((app, index) => ({ ...app, index }))
+                      .filter((app) => app.name
+                          .toLowerCase()
+                          .includes(appFilter.trim().toLowerCase())) as app (app.bundle)}
+                      <button
+                        class="block w-full text-left rounded-lg px-2 py-1.5 hover:bg-black/10 focus-visible:outline"
+                        onclick={() => acceptSuggestion(app.index)}
+                      >
+                        <span class="block text-body font-medium truncate">{app.name}</span>
+                        {#if prompt.apps.some((other) => other.bundle !== app.bundle && other.name.toLowerCase() === app.name.toLowerCase())}
+                          <span class="block text-small text-content-muted truncate">
+                            {app.bundle}
+                          </span>
+                        {/if}
+                      </button>
+                    {:else}
+                      <p class="text-small text-content-muted px-2 py-2">No matching apps</p>
+                    {/each}
+                  </div>
+                {:else if prompt.saved !== null}
+                  {@const saved = prompt.saved}
+                  <div class="mt-2 flex flex-wrap gap-2 max-h-44 overflow-y-auto">
+                    <Button size="sm" onclick={() => acceptSuggestion(saved)}>
+                      Keep {prompt.apps[saved].name}
+                    </Button>
+                    {#each prompt.candidates as index}
+                      <Button size="sm" variant="secondary" onclick={() => acceptSuggestion(index)}>
+                        Use {prompt.apps[index].name}
+                      </Button>
+                    {/each}
+                  </div>
+                {:else}
+                  <div class="mt-2 flex flex-wrap gap-2">
+                    <Button size="sm" onclick={() => acceptSuggestion(best)}>
+                      Open &amp; remember
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onclick={() => acceptSuggestion(best, false)}
+                    >
+                      Open once
+                    </Button>
+                  </div>
+                {/if}
+                <div class="mt-1 flex gap-2">
+                  {#if !choosingApp}
+                    <Button
+                      size="sm"
+                      variant="quiet"
+                      onclick={() => {
+                        choosingApp = true;
+                        note = 'Which app did you mean by “' + prompt.heard + '”?';
+                      }}
+                    >
+                      Choose another app
+                    </Button>
+                  {/if}
+                  <Button size="sm" variant="quiet" onclick={close}>Cancel</Button>
+                </div>
+              {:else if pastePermission === 'automation'}
                 <Button size="sm" class="mt-2" onclick={() => openSettings('automation')}>
                   Open Automation
                 </Button>

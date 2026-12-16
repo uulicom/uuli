@@ -595,7 +595,7 @@ export const settings = [
     'ask-shortcut',
     'Ask Uuli shortcut',
     'Choose the keys to talk to Uuli.',
-    'agent keyboard hotkey',
+    'agent keyboard hotkey remembered apps forget app',
     'pill'
   ),
   entry(
@@ -604,6 +604,14 @@ export const settings = [
     'Dictation shortcut',
     'Choose the keys to dictate into an app.',
     'keyboard hotkey',
+    'pill'
+  ),
+  entry(
+    'voice',
+    'cancel-shortcut',
+    'Cancel shortcut',
+    'Stop Ask Uuli or Dictation and dismiss the pill.',
+    'escape esc stop cancel keyboard hotkey',
     'pill'
   ),
   entry(

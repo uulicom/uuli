@@ -523,6 +523,40 @@ describe('one turn at a time', () => {
     assert.match(asked[1], /Plan my Saturday\n\nKeep the morning free/);
   });
 
+  test('Escape from the pill stops its own answer and leaves the next line alone', async () => {
+    asked = [];
+    answerNext = [];
+    const { id } = await createChat({});
+    const cancel = new AbortController();
+    const first = say(id, 'Asked in the pill', { signal: cancel.signal });
+    await until(() => asked.length === 1);
+    const other = say(id, 'Later in the chat');
+    await until(() => waiting(id).queued.length === 1);
+    cancel.abort();
+    assert.ok((await first)?.reply.trail?.stopped);
+    await answer(2);
+    assert.equal(asked.length, 2);
+    assert.ok(!(await other)?.reply.failed);
+    assert.equal(await say(id, 'Already cancelled', { signal: cancel.signal }), null);
+    assert.equal(asked.length, 2);
+  });
+
+  test('an aborted queued pill ask never starts or stops the turn in front of it', async () => {
+    asked = [];
+    answerNext = [];
+    const { id } = await createChat({});
+    const first = say(id, 'Original chat question');
+    await until(() => asked.length === 1);
+    const cancel = new AbortController();
+    const later = say(id, 'Queued from the pill', { signal: cancel.signal });
+    await until(() => waiting(id).queued.length === 1);
+    cancel.abort();
+    await answer(1);
+    assert.ok(!(await first)?.reply.failed);
+    assert.ok((await later)?.reply.trail?.stopped);
+    assert.equal(asked.length, 1);
+  });
+
   test('Stop answering ends only the selected turn, never resubmits it, and preserves the queue', async () => {
     asked = [];
     answerNext = [];

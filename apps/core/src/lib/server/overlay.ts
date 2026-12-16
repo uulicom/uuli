@@ -6,7 +6,7 @@ import {
   type Annotation
 } from '#lib/screen/annotations.ts';
 import { formPreview, formRecall, type FormOption } from './form-profile.ts';
-import { sensitiveInput } from './direct-input.ts';
+import { inputWarning, sensitiveInput } from './direct-input.ts';
 import { INPUT_WARNING } from '../input-warning.ts';
 // The floating panel over other apps: drafts, explanations and answers about what the user
 // selected, and "Put it in". On the Mac `insertInto` pastes; on Windows the shell does
@@ -248,7 +248,8 @@ export async function panelPrompt(
   voiceOut: { lines?: string } = {},
   /** The pill's looks at the screen: each goes as a picture, with the words read in it. */
   looks: Look[] = [],
-  labels: string[] = []
+  labels: string[] = [],
+  previousScreen?: string
 ): Promise<{
   request: SealedRequest<PanelExit>;
   pieces: number;
@@ -306,12 +307,22 @@ export async function panelPrompt(
         currentQuestion: instruction,
         system: [
           ANNOTATION_RULE,
+          'Answer as a colleague beside them. Lead with the answer in one or two short sentences. Name a concrete visible detail and what it means or what to try next. Put that context in text so the answer makes sense later without this image. Give more detail only if asked. Draw only when helpful. Never suggest moving to chat. Use earlier turns only to understand a follow-up. Trust the current picture over earlier observations.',
+          'Always give a separate conversational speech script in their language, even with no marks. Aim for 15 to 35 words. Skip preambles, lists, headings, links and private identifiers. Do not read the screen verbatim.',
           PICTURE_RULE,
           ...(looks.some((l) => l.strokes?.length)
             ? ['Pink strokes with a white border are the user’s pointers.']
             : [])
         ],
-        prompt: [instruction]
+        prompt: [
+          ...(previousScreen
+            ? [
+                'Previous screen questions and answers, for reference only:',
+                { theirs: previousScreen, reading: true as const }
+              ]
+            : []),
+          instruction
+        ]
       }),
       pieces: 0,
       pictures
@@ -433,7 +444,9 @@ export async function overlayAsk(
   instruction?: string,
   /** The pill's looks at the screen (`pill.ts`): a draft or an explanation may be of a picture. */
   looks: Look[] = [],
-  labels: string[] = []
+  labels: string[] = [],
+  signal?: AbortSignal,
+  previousScreen?: string
 ): Promise<
   | {
       text: string;
@@ -447,8 +460,15 @@ export async function overlayAsk(
     }
   | { error: string }
 > {
-  if (sensitiveInput(instruction, ctx.selection, mode === 'draft' ? ctx.field : undefined))
-    return { error: INPUT_WARNING };
+  const draft = mode === 'draft' ? ctx.field : undefined;
+  const parts = [instruction, ctx.selection, draft].filter(Boolean);
+  const warning =
+    (instruction && inputWarning('instruction', instruction, 'your instruction')) ||
+    (ctx.selection && inputWarning('selection', ctx.selection, 'the selected text')) ||
+    (draft && inputWarning('field', draft, 'the existing draft')) ||
+    (parts.length > 1 &&
+      inputWarning('combined', parts.join('\n'), 'the combined instruction and text'));
+  if (warning) return { error: warning };
   g.uuliPanelApp = ctx.bundle ?? null;
   const choice = await (await memory()).getSetting<AccessChoice>('access');
   if (!choice?.agent) return { error: NO_AI };
@@ -479,7 +499,8 @@ export async function overlayAsk(
     out?.told ?? null,
     voiced,
     looks,
-    labels
+    labels,
+    previousScreen
   ).catch((e: unknown) => {
     if (e instanceof PictureNotReady) return null;
     throw e;
@@ -496,6 +517,7 @@ export async function overlayAsk(
     values?: string[];
   }>({
     ...request,
+    signal,
     ...(pictures.length ? { pictures } : {}),
     agent: choice.agent,
     schema:
@@ -529,6 +551,7 @@ export async function overlayAsk(
     ms: 120_000,
     pieces
   });
+  if (signal?.aborted) return { error: 'Request cancelled.' };
   if (mode === 'form' && r.ok) {
     const values = r.value.values;
     if (!Array.isArray(values) || values.length !== labels.length)

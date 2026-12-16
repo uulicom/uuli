@@ -149,6 +149,8 @@ fn main() {
         pill::pill_chat,
         pill::audio::pill_audio,
         pill::audio::pill_warp,
+        pill::audio::pill_launch,
+        pill::audio::pill_window,
         pill::audio::voice_inputs,
         pill::pill_ready,
         pill::pill_spoken,
@@ -159,8 +161,10 @@ fn main() {
         pill::pill_compose,
         pill::pill_release,
         pill::pill_keys,
+        pill::pill_cancel_key,
         pill::pill_cloak,
         pill::pill_title,
+        pill::pill_drawing_target,
         pill::stage_done
     ]);
     // A failure here is logged, not a panic: a windowed app's panic message goes nowhere.

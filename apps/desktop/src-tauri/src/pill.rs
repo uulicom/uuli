@@ -13,6 +13,7 @@
 //! - The shell reads no screen. It gives the page the region's place and size in points; the core
 //!   takes the picture.
 
+mod app_matches;
 pub mod audio;
 mod native;
 pub mod place;
@@ -54,7 +55,11 @@ struct Kept {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     dictation: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    cancel: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     microphone: Option<audio::Microphone>,
+    #[serde(default, skip_serializing_if = "app_matches::Choices::is_empty")]
+    app_choices: app_matches::Choices,
     #[serde(default)]
     speak_replies: bool,
     #[serde(default)]
@@ -87,9 +92,11 @@ struct State {
     display: u32,
     shown: bool,
     temporary: bool,
+    app_choices: app_matches::Choices,
     speak_replies: bool,
     voice: Option<String>,
     dictation: Option<String>,
+    cancel: Option<String>,
     microphone: Option<audio::Microphone>,
     size: (f64, f64),
     placed: Option<Rect>,
@@ -145,7 +152,9 @@ fn read_kept(file: &Path, initial: Anchor) -> Kept {
             shown: true,
             voice: None,
             dictation: None,
+            cancel: None,
             microphone: None,
+            app_choices: Default::default(),
             speak_replies: false,
             bindings_set: false,
         })
@@ -163,7 +172,9 @@ fn save(
         shown,
         voice,
         dictation,
+        cancel: s.cancel.clone(),
         microphone: s.microphone.clone(),
+        app_choices: s.app_choices.clone(),
         speak_replies: s.speak_replies,
         bindings_set: true,
     };
@@ -304,9 +315,11 @@ pub fn open(app: &AppHandle, server: &Url, dev_home: Option<&Path>) {
             display: kept.display,
             shown: kept.shown,
             temporary: false,
+            app_choices: kept.app_choices,
             speak_replies: kept.speak_replies,
             voice: kept.voice,
             dictation: kept.dictation,
+            cancel: kept.cancel.filter(|v| voice_key(v).is_ok()),
             microphone: kept.microphone,
             size: CLOSED,
             placed: None,
@@ -597,14 +610,40 @@ pub async fn pill_settings(
     shown: Option<bool>,
     voice: Option<String>,
     dictation: Option<String>,
+    cancel: Option<String>,
+    forget_app: Option<String>,
 ) -> Result<Value, String> {
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = app.clone();
     app.run_on_main_thread(move || {
-        let _ = tx.send(preferences(&handle, shown, voice, dictation));
+        let result = if let Some(key) = forget_app {
+            if !crate::desktop_dev(&handle) {
+                return;
+            }
+            set_app_choice(key, None).and_then(|()| preferences(&handle, None, None, None, None))
+        } else {
+            preferences(&handle, shown, voice, dictation, cancel)
+        };
+        let _ = tx.send(result);
     })
     .map_err(|e| e.to_string())?;
     rx.recv().map_err(|e| e.to_string())?.map_err(String::from)
+}
+
+fn set_app_choice(key: String, choice: Option<app_matches::Choice>) -> Result<(), &'static str> {
+    let mut guard = state();
+    let s = guard.as_mut().ok_or("unavailable")?;
+    let prior = s.app_choices.clone();
+    if let Some(value) = choice {
+        s.app_choices.insert(key, value);
+    } else {
+        s.app_choices.remove(&key);
+    }
+    if save(s, s.shown, s.voice.clone(), s.dictation.clone()).is_err() {
+        s.app_choices = prior;
+        return Err("save");
+    }
+    Ok(())
 }
 
 fn preferences(
@@ -612,6 +651,7 @@ fn preferences(
     shown: Option<bool>,
     voice: Option<String>,
     dictation: Option<String>,
+    cancel: Option<String>,
 ) -> Result<Value, &'static str> {
     let mtm = MainThreadMarker::new().ok_or("unavailable")?;
     let mut guard = state();
@@ -620,11 +660,49 @@ fn preferences(
     let changed = next != s.shown;
     let shortcuts = app.global_shortcut();
     let active = |v: &str| voice_key(v).is_ok_and(|key| shortcuts.is_registered(key));
-    if voice.is_some() && dictation.is_some() {
+    if [voice.is_some(), dictation.is_some(), cancel.is_some()]
+        .into_iter()
+        .filter(|v| *v)
+        .count()
+        > 1
+    {
         return Err("invalid");
     }
     let dictating = dictation.is_some();
-    if let Some(keys) = voice.or(dictation) {
+    if let Some(keys) = cancel {
+        let pending = (!keys.is_empty() && keys != "Escape").then_some(keys);
+        if pending != s.cancel {
+            if let Some(key) = pending.as_deref().map(voice_key).transpose()? {
+                if [s.voice.as_deref(), s.dictation.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .any(|value| voice_key(value) == Ok(key))
+                {
+                    return Err("duplicate");
+                }
+                // Verify a new binding before changing the saved shortcut.
+                shortcuts.register(key).map_err(|_| "taken")?;
+                shortcuts.unregister(key).map_err(|_| "taken")?;
+            }
+            let old = std::mem::replace(&mut s.cancel, pending);
+            if save(s, next, s.voice.clone(), s.dictation.clone()).is_err() {
+                s.cancel = old;
+                return Err("save");
+            }
+            if let Some(watch) = s.escape.as_ref().map(|e| e.watch) {
+                release_escape(app, s);
+                arm_cancel(app, s, watch);
+            }
+            tell(
+                app,
+                PILL,
+                &format!(
+                    "cancelChanged?.({})",
+                    json!(s.cancel.as_deref().unwrap_or("Escape"))
+                ),
+            );
+        }
+    } else if let Some(keys) = voice.or(dictation) {
         let (old, other, mode) = if dictating {
             (&s.dictation, &s.voice, "dictation")
         } else {
@@ -636,7 +714,12 @@ fn preferences(
             .filter(|v| active(v))
             .and_then(|v| voice_key(v).ok());
         let new_key = new.as_deref().map(voice_key).transpose()?;
-        if new_key.is_some() && new_key == other.as_deref().and_then(|v| voice_key(v).ok()) {
+        if new_key.is_some()
+            && [other.as_deref(), s.cancel.as_deref()]
+                .into_iter()
+                .flatten()
+                .any(|v| voice_key(v).ok() == new_key)
+        {
             return Err("duplicate");
         }
         let replacing = old_key != new_key;
@@ -691,8 +774,12 @@ fn preferences(
         "shown": s.shown,
         "voice": s.voice,
         "active": s.voice.as_deref().is_some_and(active),
+        "cancel": s.cancel.as_deref().unwrap_or("Escape"),
         "dictation": s.dictation,
         "dictationActive": s.dictation.as_deref().is_some_and(active),
+        "appChoices": crate::desktop_dev(app).then(|| s.app_choices.iter().map(|(key,choice)|json!({
+            "key":key,"heard":choice.heard,"name":choice.name
+        })).collect::<Vec<_>>()),
     });
     drop(guard);
     if changed {
@@ -711,7 +798,7 @@ fn preferences(
 pub fn toggle(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        if preferences(&handle, Some(!shown()), None, None).is_err() {
+        if preferences(&handle, Some(!shown()), None, None, None).is_err() {
             crate::say("could not save the pill setting");
             thread::spawn(move || crate::menu::rebuild(&handle));
         }
@@ -811,6 +898,7 @@ pub fn pill_ready() -> Value {
             "panel": s.panel,
             "displays": s.displays,
             "speakReplies": s.speak_replies,
+            "cancel": s.cancel.as_deref().unwrap_or("Escape"),
         }),
         None => Value::Null,
     }
@@ -1001,7 +1089,9 @@ pub fn pill_pick(app: AppHandle, draw: Option<bool>, cancel: Option<bool>) {
             return;
         };
         if draw == Some(false) {
-            if matches!(s.mode, Mode::Draw { .. }) {
+            if matches!(s.mode, Mode::Draw { .. })
+                || (cancel == Some(true) && matches!(s.mode, Mode::Pick { .. } | Mode::Drag { .. }))
+            {
                 if cancel == Some(true) {
                     s.mode = Mode::Rest;
                     stage.hide(mtm);
@@ -1040,7 +1130,8 @@ pub fn pill_pick(app: AppHandle, draw: Option<bool>, cancel: Option<bool>) {
         BUSY.store(true, Ordering::Relaxed);
         stage.set_frame(mtm, screen.frame);
         stage.set_click_through(mtm, false);
-        tell(app, STAGE, if drawing { "draw()" } else { "pick()" });
+        let method = if drawing { "draw" } else { "pick" };
+        tell(app, STAGE, &format!("{method}({})", s.cancel.is_none()));
         stage.take_keys(mtm);
     });
 }
@@ -1108,11 +1199,26 @@ pub fn stage_done(app: AppHandle, strokes: Option<Strokes>) {
     });
 }
 
-// Dictation leaves the typing app focused. Borrow just Escape for the hold and
-// its open result, including Escape with the shortcut modifiers still down.
+// One temporary registration covers the whole visible request, including
+// a failure or a pending reply. The webview renews it while still responsive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CancelWatch {
+    ticket: u32,
+    hold: Option<u32>,
+    dictation: bool,
+}
+
 struct Escape {
+    watch: CancelWatch,
     keys: Vec<Shortcut>,
     since: std::time::Instant,
+}
+
+fn cancel_keys(custom: Option<&str>, held: Option<&str>) -> Vec<Shortcut> {
+    if let Some(key) = custom.and_then(|v| voice_key(v).ok()) {
+        return vec![key];
+    }
+    escape_keys(held)
 }
 
 fn escape_keys(binding: Option<&str>) -> Vec<Shortcut> {
@@ -1134,43 +1240,95 @@ fn release_escape(app: &AppHandle, s: &mut State) {
     }
 }
 
-fn arm_escape(app: &AppHandle, s: &mut State, id: u32) {
-    let mut keys = escape_keys(s.dictation.as_deref());
+fn arm_cancel(app: &AppHandle, s: &mut State, watch: CancelWatch) {
+    let binding = if watch.dictation {
+        &s.dictation
+    } else {
+        &s.voice
+    };
+    let mut keys = cancel_keys(s.cancel.as_deref(), watch.hold.and(binding.as_deref()));
     keys.retain(|key| {
         app.global_shortcut()
             .on_shortcut(*key, move |app, _, event| {
                 if event.state() == ShortcutState::Pressed {
-                    audio::cancel(id);
-                    tell(app, PILL, &format!("escape({id})"));
+                    if let Some(id) = watch.hold {
+                        audio::cancel(id);
+                    }
+                    tell(app, PILL, &format!("cancel({})", watch.ticket));
                 }
             })
             .is_ok()
     });
+    if keys.is_empty() {
+        crate::say("the Cancel shortcut is unavailable");
+    }
     s.escape = Some(Escape {
+        watch,
         keys,
         since: std::time::Instant::now(),
     });
 }
 
-#[test]
-fn escape_covers_held_modifiers_and_leaves_force_quit_alone() {
-    let plain = Shortcut::new(None, Code::Escape);
-    assert_eq!(
-        escape_keys(Some("Command+ArrowUp")),
-        vec![plain, Shortcut::new(Some(Modifiers::SUPER), Code::Escape)]
-    );
-    assert_eq!(escape_keys(Some("Command+Alt+KeyV")), vec![plain]);
-    assert_eq!(escape_keys(None), vec![plain]);
+#[tauri::command]
+pub fn pill_cancel_key(
+    app: AppHandle,
+    ticket: u32,
+    active: bool,
+    hold: Option<u32>,
+    dictation: Option<bool>,
+) {
+    on_main(&app, move |app, _, s| {
+        if !active {
+            if s.escape.as_ref().is_some_and(|e| e.watch.ticket == ticket) {
+                release_escape(app, s);
+            }
+            return;
+        }
+        if !(s.shown || s.temporary) {
+            return;
+        }
+        let watch = CancelWatch {
+            ticket,
+            hold,
+            dictation: dictation.unwrap_or(false),
+        };
+        if let Some(e) = s
+            .escape
+            .as_mut()
+            .filter(|e| e.watch == watch && !e.keys.is_empty())
+        {
+            e.since = std::time::Instant::now();
+            return;
+        }
+        release_escape(app, s);
+        arm_cancel(app, s, watch);
+    });
 }
 
-/// Gives the keys back to the app in front: the pill closed, or a draft is about to be pasted.
+#[test]
+fn cancel_defaults_to_escape_and_custom_keys_replace_it() {
+    let plain = Shortcut::new(None, Code::Escape);
+    assert_eq!(
+        cancel_keys(None, Some("Command+ArrowUp")),
+        vec![plain, Shortcut::new(Some(Modifiers::SUPER), Code::Escape)]
+    );
+    assert_eq!(cancel_keys(None, Some("Command+Alt+KeyV")), vec![plain]);
+    assert_eq!(cancel_keys(None, None), vec![plain]);
+    assert_eq!(
+        cancel_keys(Some("Control+KeyX"), Some("Command+ArrowUp")),
+        vec![voice_key("Control+KeyX").unwrap()]
+    );
+    assert_eq!(cancel_keys(Some("bad"), None), vec![plain]);
+}
+
+/// Giving typing focus back and disarming Cancel are separate operations.
 #[tauri::command]
 pub fn pill_release(app: AppHandle, dismiss: Option<bool>) {
     on_main(&app, move |app, mtm, s| {
-        release_escape(app, s);
         if dismiss == Some(true) && s.temporary {
             s.temporary = false;
             s.hover = false;
+            release_escape(app, s);
             if let Some(pill) = s.pill {
                 pill.hide(mtm);
             }
@@ -1187,9 +1345,8 @@ pub fn pill_release(app: AppHandle, dismiss: Option<bool>) {
 
 /// Takes the keys, so a line can be typed after a click on the pill.
 #[tauri::command]
-pub fn pill_keys(app: AppHandle, voice: Option<bool>, quiet: Option<bool>, dictation: Option<u32>) {
-    on_main(&app, move |app, mtm, s| {
-        release_escape(app, s);
+pub fn pill_keys(app: AppHandle, voice: Option<bool>, quiet: Option<bool>) {
+    on_main(&app, move |_, mtm, s| {
         if !s.shown && !s.temporary {
             if voice != Some(true) {
                 return;
@@ -1199,9 +1356,6 @@ pub fn pill_keys(app: AppHandle, voice: Option<bool>, quiet: Option<bool>, dicta
         }
         if let Some(pill) = s.pill {
             if quiet == Some(true) {
-                if let Some(id) = dictation.filter(|id| *id != 0) {
-                    arm_escape(app, s, id);
-                }
                 pill.show(mtm);
             } else if !pill.has_keys(mtm) {
                 pill.take_keys(mtm);
@@ -1440,6 +1594,32 @@ fn draft_targets_are_closed() {
     }
 }
 
+/// Only the pill can ask for an opaque drawing target. No URL, page object or
+/// window number leaves the native process. AX queries stay off the UI thread.
+#[tauri::command(async)]
+pub fn pill_drawing_target(pid: i32, expected: Option<i32>) -> Value {
+    if pid <= 0
+        || pid == std::process::id() as i32
+        || state()
+            .as_ref()
+            .and_then(|s| s.front.as_ref().map(|f| f.pid))
+            != Some(pid)
+    {
+        return json!("drawing-window");
+    }
+    extern "C" {
+        fn uuli_drawing_target(pid: i32, expected: i32) -> i32;
+    }
+    // SAFETY: only integer values cross this call. The helper owns its snapshot.
+    match unsafe { uuli_drawing_target(pid, expected.unwrap_or_default()) } {
+        -2 => json!("drawing-window"),
+        -3 => json!("drawing-frame"),
+        -4 => json!("drawing-page"),
+        token if token > 0 => json!(token),
+        _ => json!("drawing-unavailable"),
+    }
+}
+
 /// Read just the requested front window's label, without a selection or a picture.
 #[tauri::command(async)]
 pub fn pill_title(pid: i32) -> Option<String> {
@@ -1515,7 +1695,9 @@ mod tests {
             shown: false,
             voice: None,
             dictation: None,
+            cancel: None,
             microphone: None,
+            app_choices: Default::default(),
             speak_replies: false,
             bindings_set: false,
         };
@@ -1525,6 +1707,7 @@ mod tests {
         )
         .unwrap();
         assert!(!previous.speak_replies);
+        assert!(previous.cancel.is_none());
         assert_eq!(
             text,
             r#"{"edge":"left","slot":3,"display":7,"shown":false,"speak_replies":false,"bindings_set":false}"#
@@ -1566,10 +1749,12 @@ mod tests {
             shown: false,
             voice: Some("Command+ArrowDown".into()),
             dictation: Some("Command+ArrowUp".into()),
+            cancel: Some("Control+KeyX".into()),
             microphone: Some(audio::Microphone {
                 uid: "test-input".into(),
                 name: "Desk mic".into(),
             }),
+            app_choices: Default::default(),
             speak_replies: true,
             bindings_set: true,
         };
@@ -1578,6 +1763,7 @@ mod tests {
         assert!(back.speak_replies);
         assert_eq!(back.voice, kept.voice);
         assert_eq!(back.dictation, kept.dictation);
+        assert_eq!(back.cancel, kept.cancel);
         assert_eq!(back.microphone, kept.microphone);
         let old: Kept =
             serde_json::from_str(r#"{"edge":"top","slot":1,"display":1,"shown":true}"#).unwrap();

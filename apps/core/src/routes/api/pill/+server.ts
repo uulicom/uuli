@@ -1,13 +1,17 @@
+import { desktopDev } from '#lib/server/homes.ts';
+import { launchDecision, launchRequest } from '#lib/screen/launch.ts';
 import { selectedSpeechModel } from '#lib/server/ai/dictation-models.ts';
-import { setMemoryPressure, prepareSpeech } from '@uuli/models';
+import { decideLaunch, setMemoryPressure, prepareDecision, prepareSpeech } from '@uuli/models';
 import { messageThreads, requestedNames } from '#lib/server/screen/message-draft.ts';
 import { sensitiveInput } from '#lib/server/direct-input.ts';
-import { record } from '#lib/server/diagnostics.ts';
+import { record, scope } from '#lib/server/diagnostics.ts';
+import { traceLaunch } from '#lib/server/launch-trace.ts';
 import type { Fields } from '#lib/server/diagnostic-events.ts';
 import { error, json } from '@sveltejs/kit';
 import type { Box } from '#lib/screen/geometry.ts';
 import {
   MOST_LOOKS,
+  continueScreen,
   neverPictured,
   pillAsk,
   pillLook,
@@ -92,6 +96,7 @@ export async function POST({ request }) {
     text?: unknown;
     marks?: unknown;
     chat?: unknown;
+    exchange?: unknown;
     spoken?: unknown;
     editor?: unknown;
     values?: unknown;
@@ -122,6 +127,56 @@ export async function POST({ request }) {
     record('voice.model', { reason: pressure, ms: elapsed() });
     return json({ ok: true });
   }
+  if (desktopDev() && process.platform === 'darwin') {
+    if (body.action === 'prepare-decision') {
+      try {
+        return json({ ready: prepareDecision() });
+      } catch {
+        return json({ ready: false });
+      }
+    }
+    if (import.meta.env?.DEV && (body.action === 'launch-miss' || body.action === 'window-test')) {
+      if (typeof body.instruction === 'string' && !looks.length && !body.marks)
+        traceLaunch(
+          body.instruction,
+          body.action === 'window-test' ? 'window' : 'ask',
+          null,
+          scope()?.request
+        );
+      return json({ ok: true });
+    }
+    if (body.action === 'launch') {
+      const request =
+        typeof body.instruction === 'string' && !looks.length && !body.marks
+          ? launchRequest(body.instruction)
+          : null;
+      if (!request) {
+        report('launch', 'blocked');
+        return json({ decision: 'blocked' });
+      }
+      const score = await decideLaunch(request.intent).catch(() => null);
+      const decision = launchDecision(score);
+      if (import.meta.env?.DEV && typeof body.instruction === 'string')
+        traceLaunch(body.instruction, decision, score, scope()?.request);
+      report(
+        'launch',
+        decision === 'open' ? 'ok' : decision === 'uncertain' ? 'blocked' : 'unavailable'
+      );
+      return json({ decision });
+    }
+  }
+  if (body.action === 'continue-screen') {
+    if (typeof body.exchange !== 'string') error(400);
+    const chat = await continueScreen(body.exchange);
+    return json(
+      chat
+        ? { chat }
+        : {
+            error:
+              'This screen conversation expired or screen access is off. Ask again to start a chat.'
+          }
+    );
+  }
   if (body.action === 'check-draft') {
     const text = body.text;
     return json({
@@ -135,7 +190,7 @@ export async function POST({ request }) {
   }
   if (body.action === 'presentation') {
     const instruction = typeof body.instruction === 'string' ? body.instruction : '';
-    const choice = await pillPresentation(instruction, looks, true);
+    const choice = await pillPresentation(instruction, looks, true, request.signal);
     const mode = typeof choice === 'string' ? choice : choice.mode;
     report(
       'presentation',
@@ -227,7 +282,9 @@ export async function POST({ request }) {
         instruction,
         looks,
         typeof body.chat === 'string' ? body.chat : undefined,
-        body.spoken === true
+        body.spoken === true,
+        request.signal,
+        typeof body.exchange === 'string' ? body.exchange : undefined
       );
       reason =
         'reason' in answer && answer.reason === 'denied'

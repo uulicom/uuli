@@ -21,7 +21,9 @@
     settings?: VoicePreferences;
     editing?: boolean;
   } = $props();
-  const bindings: Binding[] = ['dictation', 'voice'];
+  type Shortcut = Binding | 'cancel';
+  const bindings: Shortcut[] = ['dictation', 'voice', 'cancel'];
+  const cancelLabel = $derived(shortcutLabel(settings?.cancel ?? 'Escape'));
   const modifiers = [
     'Control+Alt',
     'Control+Shift',
@@ -55,14 +57,22 @@
       : [...modifiers, { value: modifier, label: shortcutLabel(modifier) }]
   );
   let saving = $state(false);
-  let recording = $state<Binding | null>(null);
+  let recording = $state<Shortcut | null>(null);
   let error = $state('');
   let revision = 0;
   $effect(() => {
     editing = saving || recording !== null;
   });
 
-  async function update(args: { shown?: boolean; voice?: string; dictation?: string } = {}) {
+  async function update(
+    args: {
+      shown?: boolean;
+      voice?: string;
+      dictation?: string;
+      cancel?: string;
+      forgetApp?: string;
+    } = {}
+  ) {
     if (!bridge) return;
     const request = ++revision;
     saving = true;
@@ -73,7 +83,8 @@
     } catch (reason) {
       if (request !== revision) return;
       if (reason === 'taken') error = 'That shortcut is in use. Try a different combination.';
-      else if (reason === 'duplicate') error = 'Ask Uuli and Dictation need different shortcuts.';
+      else if (reason === 'duplicate')
+        error = 'Ask Uuli, Dictation and Cancel each need a different shortcut.';
       else if (reason === 'invalid')
         error = 'Choose a modifier and a letter, number, arrow or Space.';
       else if (reason === 'reserved') error = 'Control + Option + U already opens Ask Uuli.';
@@ -90,9 +101,13 @@
     return () => window.removeEventListener('uuli-pill-settings', refresh);
   });
 
-  function choose(name: Binding) {
+  function choose(name: Shortcut) {
     error = '';
-    const parts = settings?.[name]?.split('+') ?? [];
+    const saved = settings?.[name];
+    const parts =
+      (name === 'cancel' && (!saved || saved === 'Escape') ? 'Control+Shift+KeyX' : saved)?.split(
+        '+'
+      ) ?? [];
     key = parts.pop() ?? (name === 'voice' ? 'ArrowDown' : 'ArrowUp');
     modifier = parts.join('+') || 'Command';
     recording = recording === name ? null : name;
@@ -177,17 +192,22 @@
 {/if}
 {#if bridge}
   <div id="microphone" tabindex="-1"><Microphone /></div>
-  {#each bindings as name (name)}
+  {#each bindings.filter((key) => !guided || key !== 'cancel') as name (name)}
     {@const agent = name === 'voice'}
-    {@const title = agent ? 'Ask Uuli' : 'Dictation'}
-    {@const keys = settings?.[name]}
+    {@const cancel = name === 'cancel'}
+    {@const title = cancel ? 'Cancel' : agent ? 'Ask Uuli' : 'Dictation'}
+    {@const keys = settings?.[name] ?? (cancel ? 'Escape' : null)}
     {@const choosing = recording === name}
     {@const suggestion = agent ? 'Command+ArrowDown' : 'Command+ArrowUp'}
     {@const suggested =
       guided && settings && !keys && settings[agent ? 'dictation' : 'voice'] !== suggestion}
     {@const shownKeys = choosing ? selection : suggested ? suggestion : keys}
-    {@const active = agent ? settings?.active : settings?.dictationActive}
-    <div id={agent ? 'ask-shortcut' : 'dictation-shortcut'} tabindex="-1" class="shortcut-row">
+    {@const active = cancel || (agent ? settings?.active : settings?.dictationActive)}
+    <div
+      id={cancel ? 'cancel-shortcut' : agent ? 'ask-shortcut' : 'dictation-shortcut'}
+      tabindex="-1"
+      class="shortcut-row"
+    >
       <div class="shortcut grid items-center gap-4 px-4 py-4">
         <div class="min-w-0">
           <h3 class="text-reading font-semibold">{title}</h3>
@@ -207,9 +227,11 @@
             </div>
           {:else}
             <p class="text-content-secondary text-small mt-1 max-w-[34rem]">
-              {agent
-                ? 'In another app, hold to speak and draw on the window. Release to ask Uuli. Escape cancels.'
-                : 'Hold to speak. Release to type at your cursor and copy your words to the clipboard. Typing requires Accessibility.'}
+              {cancel
+                ? 'Stop Ask Uuli or Dictation and dismiss the pill, even while another app has focus.'
+                : agent
+                  ? `In another app, hold to speak and draw on the window. Release to ask Uuli. ${cancelLabel} cancels.`
+                  : 'Hold to speak. Release to type at your cursor and copy your words to the clipboard. Typing requires Accessibility.'}
             </p>
             {#if keys && !active}
               <p class="text-small text-status-caution-label mt-1 font-medium">
@@ -272,11 +294,11 @@
                 <Button
                   variant="quiet"
                   size="sm"
-                  disabled={saving}
-                  aria-label={`Remove ${title} shortcut`}
+                  disabled={saving || (cancel && keys === 'Escape')}
+                  aria-label={cancel ? 'Reset Cancel to Escape' : `Remove ${title} shortcut`}
                   onclick={() => update({ [name]: '' })}
                 >
-                  Remove
+                  {cancel ? 'Reset' : 'Remove'}
                 </Button>
                 <Button
                   variant="quiet"
@@ -306,6 +328,30 @@
       </div>
     </div>
   {/each}
+  {#if !guided && settings?.appChoices?.length}
+    <div id="remembered-apps" class="px-4 py-4">
+      <h3 class="text-reading font-semibold">Remembered apps</h3>
+      <p class="text-small text-content-secondary mt-1">
+        Ask Uuli opens these apps when it hears these names. If a closer match appears, it’ll ask
+        again.
+      </p>
+      {#each settings.appChoices as choice (choice.key)}
+        <div class="mt-3 flex items-center justify-between gap-3">
+          <span class="text-body break-words min-w-0">
+            “{choice.heard}” → <strong>{choice.name}</strong>
+          </span>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={saving}
+            onclick={() => update({ forgetApp: choice.key })}
+          >
+            Forget
+          </Button>
+        </div>
+      {/each}
+    </div>
+  {/if}
   {#if error}
     <p class="text-status-danger-label text-small px-4 py-3" role="alert">
       {error}

@@ -6,7 +6,7 @@ const { memory } = await import('@uuli/memory');
 const { answerQuestion } = await import('../src/lib/server/ask.ts');
 const { overlayAsk } = await import('../src/lib/server/overlay.ts');
 const { sensitiveInput } = await import('../src/lib/server/direct-input.ts');
-const { INPUT_WARNING } = await import('../src/lib/input-warning.ts');
+
 const { POST } = await import('../src/routes/api/chats/[id]/+server.ts');
 
 test('no provider call for sensitive questions, drafts, selections or instructions in either AI mode', async () => {
@@ -24,14 +24,19 @@ test('no provider call for sensitive questions, drafts, selections or instructio
       'API key:\nfictional-test-value',
       'a '.repeat(2500) + 'AKIA' + 'IOSFODNN7EXAMPLE'
     ]) {
-      assert.equal((await answerQuestion({ question })).answer, INPUT_WARNING);
-      assert.deepEqual(await overlayAsk('ask', {}, question), { error: INPUT_WARNING });
-      assert.deepEqual(await overlayAsk('explain', { selection: question }), {
-        error: INPUT_WARNING
-      });
-      assert.deepEqual(await overlayAsk('draft', { selection: 'Reply', field: question }), {
-        error: INPUT_WARNING
-      });
+      const answer = (await answerQuestion({ question })).answer;
+      assert.match(answer, /Check your question at line 1, character \d+ .*Nothing was sent/);
+      assert.ok(!answer.includes(question));
+      for (const [result, field] of [
+        [await overlayAsk('ask', {}, question), 'your instruction'],
+        [await overlayAsk('explain', { selection: question }), 'the selected text'],
+        [await overlayAsk('draft', { selection: 'Reply', field: question }), 'the existing draft']
+      ] as const) {
+        assert.ok('error' in result);
+        assert.ok(result.error.includes(field));
+        assert.match(result.error, /Nothing was sent/);
+        assert.ok(!result.error.includes(question));
+      }
     }
   }
   assert.equal((await mem.egress({ limit: 10 })).length, 0);
@@ -48,4 +53,92 @@ test('the chat endpoint warns before storing the line', async () => {
     } as never),
     { status: 422 }
   );
+});
+
+test('a transcript can be saved and sent, a protected draft stays local, and a correction goes through', async (t) => {
+  const { ownAxes } = await import('./fake-embed.ts');
+  const { fakeCli } = await import('./fake-cli.ts');
+  const { useCliRunner } = await import('#lib/server/ai/run.ts');
+  const models = await import('@uuli/models');
+  const { createChat, getChat } = await import('#lib/server/chats.ts');
+  const drafts = await import('../src/routes/api/unfinished/+server.ts');
+  const fake = fakeCli(() => ({ text: 'Ready.' }));
+  useCliRunner(fake.runner);
+  models.useEmbedder(ownAxes());
+  models.useReactor(async () => null);
+  t.after(() => {
+    useCliRunner(null);
+    models.useEmbedder(null);
+    models.useReactor(null);
+  });
+  const mem = await memory();
+  const post = (path: string, data: object) =>
+    new Request('http://localhost/api/' + path, { method: 'POST', body: JSON.stringify(data) });
+  for (const aiReadsText of [false, true]) {
+    await mem.setSetting('access', {
+      sources: {},
+      folders: [],
+      aiReadsText,
+      agent: { cli: 'claude' }
+    });
+    const { id } = await createChat({ title: 'Garden club' });
+    const save = (body: string) =>
+      drafts.POST({ request: post('unfinished', { slot: 'chat:' + id, body }) } as never);
+    const send = (text: string) =>
+      POST({ request: post('chats/' + id, { text }), params: { id } } as never);
+    const first = 'Host: I think so too.\nGuest: Okay, bye. Talk to you later.';
+    const next =
+      'Host: We wrote code for the 2026 campaign.\nGuest: What are the key ideas behind the campaign?';
+    for (const text of [first, next]) {
+      assert.equal((await save(text)).status, 200);
+      const before = fake.runs.length;
+      assert.equal((await send(text)).status, 200);
+      assert.ok(fake.runs.slice(before).some((r) => r.input?.includes(text)));
+    }
+    const before = fake.runs.length;
+    const count = (await getChat(id))!.messages.length;
+    for (const [suffix, rule] of [
+      ['API key:\nfictional-test-value', 'assignment'],
+      ['Your verification code is 2026', 'sign-in-code'],
+      ['The key is under the planter', 'key-location'],
+      ['The door code is 7777', 'access-code'],
+      ['ghp_' + 'a'.repeat(32), 'key-shape'],
+      ['aB79pLm0F8VhJc5rD42KxZ3q', 'random-string']
+    ]) {
+      const text = next + '\n' + suffix;
+      for (const action of [save, send, save]) {
+        await assert.rejects(action(text), (e: unknown) => {
+          const err = e as { status: number; body: { hint: { rule: string; line: number } } };
+          assert.equal(err.status, 422);
+          assert.equal(err.body.hint.rule, rule);
+          assert.equal(err.body.hint.line, 3);
+          assert.ok(!JSON.stringify(err.body).includes(suffix));
+          return true;
+        });
+      }
+    }
+    assert.equal(fake.runs.length, before);
+    assert.equal((await getChat(id))!.messages.length, count);
+    assert.deepEqual(await (await drafts.GET()).json(), []);
+    assert.equal((await send('Find the key scripts behind the recordings.')).status, 200);
+    assert.ok(fake.runs.length > before);
+  }
+});
+
+test('a location refers to the original text even when whitespace spans lines', async () => {
+  const { inputIssue } = await import('#lib/server/direct-input.ts');
+  const { inputOffset } = await import('#lib/input-warning.ts');
+  const draft = 'Intro\n🌱 API key: invented-value';
+  const hint = inputIssue('draft', draft);
+  assert.ok(hint);
+  assert.equal(inputOffset(draft, hint), draft.indexOf('API key'));
+  assert.deepEqual(inputIssue('draft', 'Intro    line\r\n   The key is\nbehind the planter.'), {
+    rule: 'key-location',
+    line: 2,
+    column: 8
+  });
+  const blocked = await overlayAsk('explain', { selection: 'fictional-test-value' }, 'API key:');
+  assert.ok('error' in blocked);
+  assert.match(blocked.error, /combined instruction/);
+  assert.doesNotMatch(blocked.error, /fictional-test-value/);
 });

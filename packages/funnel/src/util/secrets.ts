@@ -26,7 +26,7 @@ function entropy(s: string): number {
 }
 
 /** A run of 24 or more key-like characters that mixes cases or digits and looks random. */
-export function hasRandomString(text: string): boolean {
+function randomIndex(text: string): number {
   for (const m of text.matchAll(/[A-Za-z0-9+/=_-]{24,}/g)) {
     const s = m[0];
     if (UUID.test(s) || GIT_HASH.test(s)) continue;
@@ -34,9 +34,13 @@ export function hasRandomString(text: string): boolean {
     if (/^[a-z]+(?:[-_][a-z]+)+$/i.test(s)) continue;
     const classes = Number(/[a-z]/.test(s)) + Number(/[A-Z]/.test(s)) + Number(/[0-9]/.test(s));
     if (classes < 2) continue;
-    if (entropy(s) >= 3.5) return true;
+    if (entropy(s) >= 3.5) return m.index;
   }
-  return false;
+  return -1;
+}
+
+export function hasRandomString(text: string): boolean {
+  return randomIndex(text) >= 0;
 }
 
 // Labels bind a value in prose, a config entry or a quoted field. URL components
@@ -52,6 +56,21 @@ export function maskCredentialSpans(text: string, marker: string): string {
     .replace(new RegExp(ASSIGNED.source + '[^\\n]*', 'gi'), mask);
 }
 
+export type CredentialMatch = {
+  rule:
+    'assignment' | 'key-shape' | 'random-string' | 'sign-in-code' | 'access-code' | 'key-location';
+  index: number;
+};
+
+function structuredMatch(text: string): CredentialMatch | undefined {
+  const assignment = text.search(ASSIGNED);
+  if (assignment >= 0) return { rule: 'assignment', index: assignment };
+  for (const re of KEY_SHAPES) {
+    const index = text.search(re);
+    if (index >= 0) return { rule: 'key-shape', index };
+  }
+}
+
 /** A credential assignment, recognizable key or random key-shaped value. */
 export function looksSecret(text: string): boolean {
   return hasCredentialValue(text) || hasRandomString(text);
@@ -59,22 +78,58 @@ export function looksSecret(text: string): boolean {
 
 /** Structured values, also safe to check in metadata that can contain long paths and IDs. */
 export function hasCredentialValue(text: string): boolean {
-  return ASSIGNED.test(text) || KEY_SHAPES.some((re) => re.test(text));
+  return !!structuredMatch(text);
 }
 
 // One-time codes, never kept. A message is one when it names a code and holds a code-shaped number
 // (4 to 8 digits, "123 456", "G-123456"). Both are needed; the tests hold examples of each side.
 const CODE_WORD = /\b(?:code|passcode|otp|pin)\b/i;
-const CODE_SHAPE = /(?<![\w$£€.,:/-])(?:[A-Z]{1,4}-)?(?:\d{4,8}|\d{3}[ -]\d{3})(?![\w%/:-]|[.,]\d)/;
+const CODE_SHAPE =
+  /(?:(?<![\w$£€.,:/-])|(?<=\b(?:code|pin|otp|passcode):))(?:[A-Z]{1,4}-)?(?:\d{4,8}|\d{3}[ -]\d{3})(?![\w%/:-]|[.,]\d)/gi;
 // "Use 482913 to sign in": no word "code", but the shape and the purpose say it.
 const USE_TO_SIGN_IN =
   /\buse (?:[A-Z]{1,4}-)?\d{4,8} (?:to|as|for)\b[^.\n]{0,30}\b(?:log|sign|verify|confirm|authenticat)/i;
 
+// A calendar year can also be a real PIN. Keep explicit labels and assignments
+// even inside software discussions. Only discard unconnected calendar references.
+const CODE_LABEL =
+  /\b(?:passcode|otp|pin|(?:login|verification|security|access|one[ -]time|sign[ -]in|your|my|door|gate|alarm)\s+code)\b[^.!?\d]{0,35}$/i;
+const CALENDAR_CONTEXT = /\b(?:in|since|during|until|through|by|from|of|for the)\s+$/i;
+const CODE_YEAR = /\b(?:wrote|write|writing|source|reviewed|reviewing|shipped)\s+code\s+for\s+$/i;
+
+function signInIndex(text: string): number {
+  const t = text.replace(/[‘’]/g, "'");
+  const use = t.search(USE_TO_SIGN_IN);
+  if (use >= 0) return use;
+  if (!CODE_WORD.test(t)) return -1;
+  // Prefer a labelled value over an unrelated number earlier in a long transcript.
+  let candidate = -1;
+  for (const number of t.matchAll(CODE_SHAPE)) {
+    const at = number.index;
+    const before = t.slice(Math.max(0, at - 100), at);
+    const end = at + number[0].length;
+    const after = t.slice(end, end + 100);
+    if (
+      CODE_LABEL.test(before) ||
+      /\bcode\s*(?:is|was|[:=#-])?\s*$/i.test(before) ||
+      /^\s*(?:(?:is|was|as)\s+)?(?:(?:your|my|the)\s+)?(?:[\w-]+\s+)?(?:code|pin|passcode|otp)\b/i.test(
+        after
+      )
+    )
+      return at;
+    if (
+      /^(?:19|20)\d\d$/.test(number[0]) &&
+      (CALENDAR_CONTEXT.test(before) || CODE_YEAR.test(before))
+    )
+      continue;
+    if (candidate === -1) candidate = at;
+  }
+  return candidate;
+}
+
 /** A sign-in or verification code a service sent: never kept, whatever the switches say. */
 export function looksLikeOneTimeCode(text: string): boolean {
-  const t = text.replace(/[‘’]/g, "'");
-  if (USE_TO_SIGN_IN.test(t)) return true;
-  return CODE_WORD.test(t) && CODE_SHAPE.test(t);
+  return signInIndex(text) >= 0;
 }
 
 // Codes that open a place (a gate, a door, an alarm, a key safe) and where a spare key is hidden.
@@ -82,14 +137,44 @@ export function looksLikeOneTimeCode(text: string): boolean {
 const ACCESS_PLACE =
   /\b(?:gate|door|garage|alarm|entry|access|building|lock ?box|key ?safe|keypad|padlock)\s*(?:code|pin|combo|combination|number|no\.?)\b[^\d\n]{0,20}#?\d{3,8}(?!\d)/i;
 const PIN_NUMBER = /\b(?:pin|passcode)\b[^\d\n]{0,12}\d{4,8}(?!\d)/i;
-// A spare or hidden key counts only with a place beside it: "bring the spare key" is a job, not a spot.
 const KEY_SPOT = [
   /\b(?:key ?safe|lock ?box)\b/i,
-  /\bkeys?\b[^.\n]{0,24}?\b(?:under|behind|beneath)\s+(?:the|a|an|their|her|his|my|our|your)\b/i,
   /\b(?:spare|hidden)\s+keys?\b[^.\n]{0,24}?\b(?:below|inside|in|on top of|above|taped to|next to|beside|by)\s+(?:the|a|an|their|her|his|my|our|your)\s+(?!morning|afternoon|evening|weekend|week|end|meantime|way|time|next|same)\w/i
 ];
+const KEY_PLACE =
+  /\bkeys?\b[^.\n]{0,24}?\b(?:under|behind|beneath)\s+(?:the|a|an|their|her|his|my|our|your)\b/gi;
+// Only exempt the adjective in a phrase such as "key ideas behind the campaign".
+// Continue checking other key locations in the same submission.
+const KEY_ADJECTIVE =
+  /^key\s+(?:ideas?|scripts?|themes?|takeaways?|reasons?|points?|factors?|drivers?|messages?|insights?|people|decisions?|concepts?|features?|principles?|steps?|goals?|details?)\s+(?:under|behind|beneath)\b/i;
+
+function accessMatch(text: string): CredentialMatch | undefined {
+  for (const re of [ACCESS_PLACE, PIN_NUMBER]) {
+    const index = text.search(re);
+    if (index >= 0) return { rule: 'access-code', index };
+  }
+  for (const re of KEY_SPOT) {
+    const index = text.search(re);
+    if (index >= 0) return { rule: 'key-location', index };
+  }
+  for (const match of text.matchAll(KEY_PLACE)) {
+    if (!KEY_ADJECTIVE.test(match[0])) return { rule: 'key-location', index: match.index };
+  }
+}
 
 /** A line that gives a code to get in somewhere, or where a key is hidden. */
 export function looksLikeAccessCode(text: string): boolean {
-  return ACCESS_PLACE.test(text) || PIN_NUMBER.test(text) || KEY_SPOT.some((re) => re.test(text));
+  return !!accessMatch(text);
+}
+
+/** The index is for the local editor. No matched words leave this module. */
+export function credentialMatch(text: string): CredentialMatch | undefined {
+  const structured = structuredMatch(text);
+  if (structured) return structured;
+  const random = randomIndex(text);
+  if (random >= 0) return { rule: 'random-string', index: random };
+  const access = accessMatch(text);
+  if (access) return access;
+  const code = signInIndex(text);
+  if (code >= 0) return { rule: 'sign-in-code', index: code };
 }
