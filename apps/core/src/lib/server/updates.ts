@@ -6,7 +6,6 @@ export type UpdateView = Preferences & {
   phase: 'idle' | 'checking' | 'downloading' | 'ready' | 'current' | 'failed' | 'installing';
   checkedAt: number | null;
   version: string | null;
-  hidden: boolean;
   scheduled: number | null;
   now: boolean;
 };
@@ -21,8 +20,8 @@ function nextWindow(now: number, start: number) {
 export class MacUpdates {
   view: UpdateView;
   private manual = false;
+  private launchVersion: string | null = null;
   private nextCheck = 0;
-  private deferred: string | null = null;
 
   constructor(current: string, prefs?: Preferences | null) {
     this.view = {
@@ -32,7 +31,6 @@ export class MacUpdates {
       phase: 'idle',
       checkedAt: null,
       version: null,
-      hidden: false,
       scheduled: null,
       now: false
     };
@@ -41,11 +39,9 @@ export class MacUpdates {
   choose(action: unknown, version: unknown, time = Date.now()): boolean {
     const v = this.view;
     if (!v.current || v.phase === 'installing') return false;
+    this.launchVersion = null;
     if (action === 'check') {
-      if (v.phase === 'ready') {
-        v.hidden = false;
-        this.deferred = null;
-      } else if (v.phase !== 'checking' && v.phase !== 'downloading') {
+      if (v.phase !== 'ready' && v.phase !== 'checking' && v.phase !== 'downloading') {
         this.manual = true;
         v.phase = 'checking';
       }
@@ -53,8 +49,6 @@ export class MacUpdates {
     }
     if (v.phase !== 'ready' || !v.version || version !== v.version) return false;
     if (action !== 'now' && action !== 'tonight' && action !== 'later') return false;
-    v.hidden = action === 'later';
-    this.deferred = v.hidden ? v.version : null;
     v.now = action === 'now';
     v.scheduled = action === 'tonight' ? nextWindow(time, v.hour) : null;
     return true;
@@ -64,17 +58,21 @@ export class MacUpdates {
     phase: Report,
     version: string | null,
     busy: boolean,
-    time = Date.now()
+    time = Date.now(),
+    launch = false
   ): { check?: true; install?: string } {
     const v = this.view;
     if (!v.current) return {};
+    // A splash click authorizes one immediate ready/confirm pair. Unlike the
+    // Settings choice, it must never queue a restart after the window opens.
+    const approved = this.launchVersion;
+    this.launchVersion = null;
     if (phase === 'confirm') {
       if (v.phase !== 'ready' || version !== v.version) return {};
     } else {
       if (v.version !== version || phase !== 'ready') {
         v.now = false;
         v.scheduled = null;
-        v.hidden = false;
       }
       if (
         !this.manual &&
@@ -85,8 +83,10 @@ export class MacUpdates {
       v.phase = phase;
       v.version = version;
       if (phase === 'downloading') return {};
-      if (phase === 'ready') v.hidden = this.deferred === version;
-      if (phase !== 'ready' || (!v.now && v.scheduled === null && v.hidden)) {
+      // The shell can already have a verified archive when Node restarts.
+      if (phase === 'ready' && !this.nextCheck) this.nextCheck = time + 4 * HOUR_MS;
+      // A package left in Settings should not mask a newer release.
+      if (phase !== 'ready' || (!launch && !v.now && v.scheduled === null)) {
         if (this.manual || (v.auto && time >= this.nextCheck)) {
           this.manual = false;
           this.nextCheck = time + 4 * HOUR_MS;
@@ -99,7 +99,11 @@ export class MacUpdates {
     }
     // Never restart on waking after the two-hour window.
     if (v.scheduled !== null && time >= v.scheduled + 2 * HOUR_MS) v.scheduled = null;
-    if (!busy && v.version && (v.now || (v.scheduled !== null && time >= v.scheduled))) {
+    if (launch) {
+      if (busy || !v.version || (phase === 'confirm' && approved !== version)) return {};
+      if (phase === 'ready') this.launchVersion = v.version;
+    }
+    if (!busy && v.version && (launch || v.now || (v.scheduled !== null && time >= v.scheduled))) {
       if (phase === 'confirm') {
         v.phase = 'installing';
         v.now = false;

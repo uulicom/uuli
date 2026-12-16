@@ -117,6 +117,9 @@ let changing = false;
 
 export async function modelStatus() {
   const pref = await preference();
+  // A download can finish during the file checks. Keep polling until a full
+  // scan starts after installation, so a stale file list never looks final.
+  const progress = job ? { id: job.id, bytes: job.bytes } : null;
   const models = await Promise.all(
     choices.map(async ({ id, name, detail }) => ({
       id,
@@ -143,7 +146,7 @@ export async function modelStatus() {
     language: codes.includes(pref.language) ? pref.language : 'en',
     canDownload: allowed(),
     issue: issue || warning,
-    progress: job ? { id: job.id, bytes: job.bytes } : null
+    progress
   };
 }
 export type ModelStatus = Awaited<ReturnType<typeof modelStatus>>;

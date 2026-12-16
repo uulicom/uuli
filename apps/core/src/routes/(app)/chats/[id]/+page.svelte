@@ -40,7 +40,7 @@
     type DoneButton,
     type LineAction
   } from '#lib/chats/thread.ts';
-  import { api, CORRECTION_NOT_SAVED, get, type Learned } from '#lib/api.ts';
+  import { api, CORRECTION_NOT_SAVED, get, send as postChat, type Learned } from '#lib/api.ts';
   import { TOLD } from '#lib/cares/told-words.ts';
   import { itemSaves, saveItem } from '#lib/keepers/nudge.ts';
   import { NO_AI, NO_AI_LINE } from '#lib/no-ai.ts';
@@ -115,6 +115,13 @@
    * writes it. Once the answer is in, the steps fold into one line under it.
    */
   const progress = $derived(thinking ? chats.progress[id] : undefined);
+  async function stopAnswer(stopLine: string) {
+    const result = await runSave(
+      () => postChat<{ ok: boolean }>('/api/chats/' + encodeURIComponent(id), 'POST', { stopLine }),
+      toast
+    );
+    if (result && !result.value.ok) toast('This answer has already stopped.');
+  }
   // The current turn knows which AI was asked. Between turns show the next selection.
   type Selection = { agent: AgentCli | null; privateMode: boolean };
   let selected = $state<Selection>();
@@ -1065,7 +1072,7 @@
                   <Asides asides={l.trail.asides} />
                 {/if}
               {/if}
-              {#if l.failed && l.text !== NO_AI}
+              {#if l.failed && !l.trail?.stopped && l.text !== NO_AI}
                 {@const retry = l.id === lines.at(-1)?.id && !thinking}
                 {#if retry || l.trail?.diagnostic}
                   <InterruptedAnswer
@@ -1304,6 +1311,14 @@
               {took(progress.ms + Math.max(0, clock - progress.heard))} so far. You can open another chat
               meanwhile.
             </p>
+            {#if progress.stopLine}
+              {@const line = progress.stopLine}
+              <div>
+                <Button size="sm" variant="secondary" onclick={() => void stopAnswer(line)}>
+                  Stop answering
+                </Button>
+              </div>
+            {/if}
           </div>
         {:else}
           <div

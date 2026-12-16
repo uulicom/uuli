@@ -1,3 +1,4 @@
+import { record } from './diagnostics.ts';
 import { desktopDev } from './homes.ts';
 import { keptFrom } from './recall/past.ts';
 import { roomOf } from './recall/prompt.ts';
@@ -788,19 +789,26 @@ function localOrigin(origin: string): boolean {
 /** Handle one MCP request. Stateless: a fresh server and transport per request. */
 export async function handleMcp(request: Request): Promise<Response> {
   // A normal agent always talks to installed Uuli. Dev's own turns have a separate live server.
-  if (desktopDev()) return new Response('Dev only accepts its own turns.', { status: 403 });
+  const denied = (
+    reason: 'dev' | 'origin' | 'unauthorized' | 'private-mode' | 'pending-profile' | 'setup',
+    message: string
+  ) => {
+    record('mcp.denied', { reason }, 'warn');
+    return new Response(message, { status: reason === 'unauthorized' ? 401 : 403 });
+  };
+  if (desktopDev()) return denied('dev', 'Dev only accepts its own turns.');
   // A web page in a browser sends an Origin; Uuli's MCP clients do not. Refuse pages.
   const origin = request.headers.get('origin');
   if (origin && !localOrigin(origin)) {
-    return new Response('forbidden', { status: 403 });
+    return denied('origin', 'forbidden');
   }
   const mem = await memory();
   const grant = await authenticate(
     (request.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '')
   );
-  if (!grant) return new Response('unauthorized', { status: 401 });
+  if (!grant) return denied('unauthorized', 'unauthorized');
   const access = await mem.getSetting<import('@uuli/contract').AccessChoice>('access');
-  if (access?.privateMode) return new Response('Private mode', { status: 403 });
+  if (access?.privateMode) return denied('private-mode', 'Private mode');
   // Allow connection checks during setup, but no tools before both decisions.
   if (grant.level === 'pending' || typeof access?.aiReadsText !== 'boolean') {
     const rpc = await request
@@ -808,7 +816,10 @@ export async function handleMcp(request: Request): Promise<Response> {
       .json()
       .catch(() => null);
     if (!['initialize', 'notifications/initialized', 'tools/list', 'ping'].includes(rpc?.method))
-      return new Response('Review this profile in Settings.', { status: 403 });
+      return denied(
+        grant.level === 'pending' ? 'pending-profile' : 'setup',
+        'Review this profile in Settings.'
+      );
   }
   const server = buildServer(mem);
   const transport = new WebStandardStreamableHTTPServerTransport({
