@@ -1,3 +1,4 @@
+import { measure } from './diagnostics.ts';
 // Which database memory lives in (docs/decisions/2026-12-04_uuli-runs-its-own-postgres.md).
 //
 // Uuli's own Postgres (@uuli/postgres) wherever there is a build for the system and the capability
@@ -82,13 +83,14 @@ export async function openDb(home: string): Promise<{ db: Db; engine: Engine }> 
       timeZone: localZone()
     });
     await native.exec(SCHEMA);
-    await copyFromPglite(join(home, 'db'), native, log);
+    await measure('migration', () => copyFromPglite(join(home, 'db'), native!, log));
     writeFileSync(join(pgHome, IN_USE), `${new Date().toISOString()}\n`);
     return { db: native, engine: 'postgres' };
   } catch (e) {
     await native?.close().catch(() => {});
     if (used || process.env.UULI_DB === 'postgres') throw e;
-    log(`Postgres could not open, so memory stays in PGlite this time: ${String(e)}`);
+    log('Postgres could not open. Memory will use PGlite this time.');
+    await measure('fallback', async () => {});
     return { db: await openPglite(join(home, 'db')), engine: 'pglite' };
   }
 }

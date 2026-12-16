@@ -1,3 +1,4 @@
+import type { scope } from '../diagnostics.ts';
 import type { PageVisit } from '#lib/chats/progress.ts';
 // One chat turn's read tools: a token made for that one call, the budget, and every line the tools
 // gave, numbered after the prompt's own, so the answer's check reads them as evidence. The local
@@ -108,6 +109,7 @@ export interface WriteTurn {
 }
 
 export interface LiveTurn {
+  diagnostics?: ReturnType<typeof scope>;
   pages?: PageVisit[];
   readonly token: string;
   readonly agent: AgentChoice;
@@ -316,6 +318,7 @@ export function turnOf(token: string): LiveTurn | null {
 /** Ends a turn: its token answers nothing from now on. */
 export function closeTurn(turn: LiveTurn): void {
   turn.closed = true;
+  delete turn.diagnostics;
   open.delete(keyOf(turn.token));
   enders.get(turn)?.abort();
 }

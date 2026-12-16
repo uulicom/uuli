@@ -100,17 +100,17 @@ interface Registers {
 
 /**
  * Wraps every tool `server` registers from now on, so each call is heard: `before` runs first and
- * gives what `after` needs to tell what the call did. Only with the debug folder on; otherwise the
- * server is left exactly as it was. The call's result is returned untouched.
+ * gives what `after` needs to tell what the call did. The call's result is returned untouched.
  */
 export function hearCalls<S>(
   server: Registers,
   heard: (tool: string) => {
     before: () => S;
     after: (got: { args: unknown; result: unknown; ms: number; threw: boolean }, was: S) => void;
-  }
+  },
+  enabled = !!debugDir()
 ): void {
-  if (!debugDir()) return;
+  if (!enabled) return;
   const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown;
   (server as { registerTool: (...a: unknown[]) => unknown }).registerTool = (...a: unknown[]) => {
     const name = String(a[0]);
@@ -132,7 +132,10 @@ export function hearCalls<S>(
           hooks.after(
             {
               args: callArgs[0],
-              result: { content: [{ type: 'text', text: String(e) }], isError: true },
+              result: {
+                content: debugDir() ? [{ type: 'text', text: String(e) }] : [],
+                isError: true
+              },
               ms: Math.round(performance.now() - start),
               threw: true
             },

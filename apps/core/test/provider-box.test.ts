@@ -12,7 +12,7 @@ import {
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { useThrowawayHome } from './home.ts';
-import { providerBox, turnHome, runCli } from '../src/lib/server/ai/run.ts';
+import { providerBox, versionBox, turnHome, runCli } from '../src/lib/server/ai/run.ts';
 import { callEnv } from '../src/lib/server/agent-env.ts';
 
 const root = realpathSync(useThrowawayHome('provider-box'));
@@ -213,5 +213,33 @@ test(
     assert.notEqual(parse(other).stderr, marker.stderr);
     assert.notEqual(parse(config).stderr, marker.stderr);
     assert.ok(!providerBox('codex', home, profile, folder).join(' ').includes('LOGIN_DB'));
+  }
+);
+
+test(
+  'a version check may read its own executable but cannot read a profile or write a file',
+  { skip: process.platform !== 'darwin' },
+  () => {
+    const binary = join(root, 'version-probe');
+    const note = join(root, 'profile-note');
+    writeFileSync(note, 'private');
+    writeFileSync(
+      binary,
+      [
+        '#!/bin/sh',
+        'if /bin/cat "${0%/*}/profile-note"; then exit 1; fi',
+        'if /usr/bin/touch "$0.changed"; then exit 2; fi',
+        'echo 1.2.3'
+      ].join('\n'),
+      { mode: 0o700 }
+    );
+    const checked = spawnSync(
+      '/usr/bin/sandbox-exec',
+      [...versionBox(binary, root), binary, '--version'],
+      { cwd: '/', env: { HOME: '/var/empty' }, encoding: 'utf8' }
+    );
+    assert.equal(checked.status, 0, checked.stderr);
+    assert.equal(checked.stdout.trim(), '1.2.3');
+    assert.ok(!existsSync(binary + '.changed'));
   }
 );

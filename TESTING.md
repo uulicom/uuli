@@ -94,4 +94,6 @@ Open an issue on GitHub with:
 3. What Uuli did.
 4. How bad it is: blocks you, hurts, or minor.
 
-Logs are in `~/Library/Logs/Uuli/core.log`. They can hold real names, so read them before you share any part of them, and send them only to @joshxpierce directly.
+Use **Settings → Help & support → Export diagnostics** or the export button on an interrupted answer. Share the ZIP privately with the maintainer and describe what happened separately. Its timeline uses UTC. Old log files may contain personal details. Leave them out.
+
+For diagnostics changes run `cd apps/core && node --experimental-test-module-mocks --test "test/diagnostic*.test.ts"`. Check the incident and date filters on an invented profile. Inspect every decompressed file and the local database for planted messages, replies, tokens and paths. Check that clearing history removes the events and leaves previously saved ZIPs alone. The Mac staging check must reject an unauthenticated request and write an owner-only ZIP on its temporary profile.

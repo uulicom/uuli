@@ -1,3 +1,4 @@
+import { record, span } from '../diagnostics.ts';
 import { sortingPaused } from '../ai/health.ts';
 // The list processor: new messages become keepers while the watcher collects, read by the user's AI
 // with sorting on and by the reader on this Mac with it off. Every call refreshes against the
@@ -113,13 +114,17 @@ export async function sortLines(
       break;
     }
     const batch = inputs.slice(i, i + size);
-    const r = await sortWithAgent(opts.agent, batch, {
-      gate: await openGate('sort'),
-      now: opts.now,
-      items: await openItemsFor(
-        batch.map((x) => x.msg),
-        opts.now
-      )
+    const r = await span(async () => {
+      if (tries)
+        record('sort.retry', { provider: opts.agent.cli, attempt: tries + 1, items: batch.length });
+      return sortWithAgent(opts.agent, batch, {
+        gate: await openGate('sort'),
+        now: opts.now,
+        items: await openItemsFor(
+          batch.map((x) => x.msg),
+          opts.now
+        )
+      });
     });
     if (!r) {
       // A call that failed or ran out of time is tried again on a later sweep, in smaller

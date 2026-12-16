@@ -1,6 +1,9 @@
+import { record } from '#lib/server/diagnostics.ts';
+import type { Fields } from '#lib/server/diagnostic-events.ts';
 import { error, json } from '@sveltejs/kit';
 import type { Box } from '#lib/screen/geometry.ts';
 import {
+  MOST_LOOKS,
   neverPictured,
   pillAsk,
   pillLook,
@@ -28,6 +31,23 @@ function rectOf(v: unknown): Box | undefined {
     : undefined;
 }
 
+type Action = Fields<'pill.action'>;
+
+function editorOutcome(result: Awaited<ReturnType<typeof finishEditor>>): Action['reason'] {
+  if ('reason' in result && (result.reason === 'denied' || result.reason === 'moved'))
+    return result.reason;
+  if ('error' in result) return 'unverified';
+  if ('filled' in result && !result.filled) return 'failed';
+  return 'ok';
+}
+
+function insertOutcome(answer: Awaited<ReturnType<typeof pillInsert>>): Action['reason'] {
+  if (answer === 'pasted') return 'ok';
+  if (answer === 'denied' || answer === 'automation') return 'denied';
+  if (answer === 'moved-on') return 'moved';
+  return answer === 'failed' ? 'failed' : 'unavailable';
+}
+
 /**
  * The pill's page (docs/decisions/2026-12-11_the-pill-sees-the-window-when-you-ask.md):
  * - { on }: the switch.
@@ -41,6 +61,19 @@ function rectOf(v: unknown): Box | undefined {
  *   the paste went (`pillInsert`), or why pasting does not work here.
  */
 export async function POST({ request }) {
+  const start = performance.now();
+  const elapsed = () => Math.round(performance.now() - start);
+  function report(action: Action['action'], reason: Action['reason'], looks?: number) {
+    record(
+      'pill.action',
+      { action, reason, ms: elapsed(), looks },
+      reason === 'failed'
+        ? 'error'
+        : ['denied', 'unavailable', 'moved', 'blocked', 'unverified'].includes(reason)
+          ? 'warn'
+          : 'info'
+    );
+  }
   const body = (await request.json()) as {
     on?: unknown;
     action?: unknown;
@@ -65,30 +98,63 @@ export async function POST({ request }) {
     : [];
   if (body.action === 'presentation') {
     const instruction = typeof body.instruction === 'string' ? body.instruction : '';
-    return json({ mode: await pillPresentation(instruction, looks) });
+    const mode = await pillPresentation(instruction, looks);
+    report('presentation', mode, Math.min(looks.length, MOST_LOOKS));
+    return json({ mode });
   }
-  if (body.action === 'look') return json(await pillLook(context, rectOf(body.rect), body.marks));
-  if (body.action === 'copy-dictation')
-    return json({ copied: typeof body.text === 'string' && (await copyDictation(body.text)) });
+  if (body.action === 'look') {
+    const rect = rectOf(body.rect);
+    const annotated = Array.isArray(body.marks) && body.marks.length > 0;
+    let reason: Fields<'pill.capture'>['reason'] = 'failed';
+    try {
+      const result = await pillLook(context, rect, body.marks);
+      reason = 'look' in result ? 'ok' : 'need' in result ? 'switch' : (result.reason ?? 'blocked');
+      return json(result);
+    } finally {
+      record(
+        'pill.capture',
+        { region: !!rect, annotated, ms: elapsed(), reason },
+        reason === 'failed' ? 'error' : reason === 'ok' ? 'info' : 'warn'
+      );
+    }
+  }
+  if (body.action === 'copy-dictation') {
+    const copied = typeof body.text === 'string' && (await copyDictation(body.text));
+    report(body.action, copied ? 'ok' : 'failed');
+    return json({ copied });
+  }
   if (body.action === 'cursor') {
-    if (!context.pid || neverPictured(context))
+    if (!context.pid || neverPictured(context)) {
+      report(body.action, 'blocked');
       return json({ error: 'Choose an editable field in another app.' });
-    return json(await holdEditor('dictate', context.pid));
+    }
+    const editor = await holdEditor('dictate', context.pid);
+    report(body.action, editor.id ? 'ok' : editor.reason === 'denied' ? 'denied' : 'unavailable');
+    return json(editor);
   }
   if (body.action === 'dictate' || body.action === 'fill' || body.action === 'cancel') {
     if (typeof body.editor !== 'string') error(400);
-    return json(
-      await finishEditor(body.editor, body.action, body.action === 'fill' ? body.values : body.text)
+    const result = await finishEditor(
+      body.editor,
+      body.action,
+      body.action === 'fill' ? body.values : body.text
     );
+    report(body.action, editorOutcome(result));
+    return json(result);
   }
-  if (body.action === 'typing-access') return json({ allowed: await typingAccess() });
-  if (body.action === 'insert')
-    return json({
-      answer: await pillInsert(
-        typeof body.bundle === 'string' ? body.bundle : '',
-        typeof body.text === 'string' ? body.text : ''
-      )
-    });
+  if (body.action === 'typing-access') {
+    const allowed = await typingAccess();
+    report(body.action, allowed === null ? 'unavailable' : allowed ? 'ok' : 'denied');
+    return json({ allowed });
+  }
+  if (body.action === 'insert') {
+    const answer = await pillInsert(
+      typeof body.bundle === 'string' ? body.bundle : '',
+      typeof body.text === 'string' ? body.text : ''
+    );
+    report(body.action, insertOutcome(answer));
+    return json({ answer });
+  }
   if (body.action === 'forget') {
     for (const id of looks) dropLook(id);
     return json({ ok: true });
@@ -101,15 +167,25 @@ export async function POST({ request }) {
     body.action === 'form'
   ) {
     const instruction = typeof body.instruction === 'string' ? body.instruction : undefined;
-    return json(
-      await pillAsk(
+    let reason: Action['reason'] = 'failed';
+    try {
+      const answer = await pillAsk(
         body.action,
         context,
         instruction,
         looks,
         typeof body.chat === 'string' ? body.chat : undefined
-      )
-    );
+      );
+      reason =
+        'reason' in answer && answer.reason === 'denied'
+          ? 'denied'
+          : 'error' in answer
+            ? 'failed'
+            : 'ok';
+      return json(answer);
+    } finally {
+      report(body.action, reason, Math.min(looks.length, MOST_LOOKS));
+    }
   }
   error(400, 'action: not one the pill knows');
 }

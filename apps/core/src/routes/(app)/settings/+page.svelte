@@ -2,6 +2,7 @@
   import { page } from '$app/state';
   import { goto, afterNavigate } from '$app/navigation';
   import { findSettings, sectionFor } from '#lib/settings/catalog.ts';
+  import Diagnostics from '#lib/settings/Diagnostics.svelte';
   import Overview from '#lib/settings/Overview.svelte';
   import { AGENT_CONTEXT } from '#lib/agent-context.ts';
   import ProviderInstall from '#lib/flow/ProviderInstall.svelte';
@@ -859,6 +860,8 @@
           <Vault />
           <YourData />
         </section>
+      {:else if section === 'help'}
+        <Diagnostics />
       {:else if section === 'activity'}
         <section
           id="left"

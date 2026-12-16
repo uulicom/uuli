@@ -1,9 +1,11 @@
+import { voiceID, voiceState } from '../voice/diagnostics.ts';
 import { SETUP_SCRIPT, type SetupStep } from './setup-script.ts';
 
 /** Start a fresh reading on each visit. Prepare only the next clip while the current one
  * plays, so a page change or mute leaves no long queue of model work behind. */
 export function narrate(step: SetupStep, makeAudio = (src: string) => new Audio(src)) {
   const clip = (index: number) => makeAudio(`/api/greeting?step=${step}&beat=${index}`);
+  const trace = voiceID();
   let index = 0;
   let current = clip(index);
   let next: HTMLAudioElement | undefined;
@@ -29,20 +31,30 @@ export function narrate(step: SetupStep, makeAudio = (src: string) => new Audio(
     if (next) release(next);
   }
 
+  function failed() {
+    if (!stopped) voiceState(trace, 'setup', 'playback-failed');
+    stop();
+  }
+
   function play() {
     forgetGesture();
-    if (stopped || current.error) return stop();
+    if (stopped) return;
+    if (current.error) return failed();
     const audio = current;
     audio.onplaying = () => {
+      if (!stopped && index === 0) voiceState(trace, 'setup', 'playing');
       if (!stopped && !next && index + 1 < SETUP_SCRIPT[step].length) {
         next = clip(index + 1);
         next.preload = 'auto';
       }
     };
-    audio.onerror = stop;
+    audio.onerror = failed;
     audio.onended = () => {
       if (stopped || audio !== current) return;
-      if (++index >= SETUP_SCRIPT[step].length) return stop();
+      if (++index >= SETUP_SCRIPT[step].length) {
+        voiceState(trace, 'setup', 'completed');
+        return stop();
+      }
       release(audio);
       current = next ?? clip(index);
       next = undefined;
@@ -50,7 +62,8 @@ export function narrate(step: SetupStep, makeAudio = (src: string) => new Audio(
     };
     void audio.play().catch((error) => {
       if (stopped || audio !== current) return;
-      if (error?.name !== 'NotAllowedError') return stop();
+      if (error?.name !== 'NotAllowedError') return failed();
+      voiceState(trace, 'setup', 'waiting-for-gesture');
       // Some WebViews require the first interaction. Only this page can retry.
       window.addEventListener('pointerdown', play);
       window.addEventListener('keydown', play);

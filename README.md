@@ -75,7 +75,7 @@ In `npm run shell`, macOS asks about your terminal app instead of Uuli, so grant
 ### Where things are kept
 
 - Memory: `~/Library/Application Support/Uuli` for the app, and `~/Library/Application Support/Uuli (dev)` for the dev server, so the two never mix.
-- The app's log: `~/Library/Logs/Uuli/core.log`.
+- To report a problem, open **Settings → Help & support → Export diagnostics**. Choose a time range. Uuli saves a ZIP in Downloads for you to share privately. An interrupted chat can export just that request and nearby activity.
 - Drafts: `~/Documents/Uuli Drafts`, or `~/Library/Application Support/Uuli/Drafts` when Documents syncs to iCloud.
 
 ## Layout

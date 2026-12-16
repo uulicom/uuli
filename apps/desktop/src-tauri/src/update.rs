@@ -108,8 +108,8 @@ fn run(app: AppHandle, port: u16) {
                         ready = update;
                         phase = if ready.is_some() { "ready" } else { "current" };
                     }
-                    Err(reason) => {
-                        server::note(&log, &format!("update check failed: {reason}"));
+                    Err(_) => {
+                        server::note(&log, "update check failed");
                         phase = "failed";
                         ready = None;
                     }
@@ -127,21 +127,16 @@ fn run(app: AppHandle, port: u16) {
                     if tell(port, "confirm", Some(&update.version))
                         .is_some_and(|a| a["install"].as_str() == Some(update.version.as_str()))
                     {
-                        server::note(
-                            &log,
-                            &format!(
-                                "installing Uuli {} over {}",
-                                update.version, update.current_version
-                            ),
-                        );
+                        server::note(&log, "installing update");
                         server::stop();
                         // Tauri verifies the signature once more before touching the bundle.
                         match update.install(&bytes) {
                             Ok(()) => {
                                 let _ = fs::remove_file(&path);
                             }
-                            Err(e) => {
-                                server::note(&log, &format!("update installation failed: {e}"));
+                            Err(_) => {
+                                server::note(&log, "update installation failed");
+                                server::installer_failed();
                                 crate::alert(&app,tauri_plugin_dialog::MessageDialogKind::Error,"Uuli couldn’t install the update. It will reopen so you can try again.");
                             }
                         }

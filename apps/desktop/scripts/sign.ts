@@ -45,6 +45,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { retainSymbols } from './symbols.ts';
 
 const ROOT = realpathSync(fileURLToPath(new URL('../../..', import.meta.url)));
 const DESKTOP = join(ROOT, 'apps', 'desktop');
@@ -248,6 +249,7 @@ function tauriBuild(configs: string[]): void {
     ['build', '--target', TRIPLE, '--bundles', 'app', ...configs.flatMap((c) => ['--config', c])],
     { cwd: DESKTOP, stdio: 'inherit' }
   );
+  console.log(`Private build symbols: ${retainSymbols()}`);
 }
 
 /** Compiles the shell and stops: no bundle, no signature. */

@@ -1,3 +1,4 @@
+import { scope as diagnosticScope, resume, span, record } from '../diagnostics.ts';
 // Your AI's tools ask you first: a tool from the user's own MCP servers runs only after they allow
 // it. A yes holds for that tool in that chat until someone else's words enter the chat after it,
 // or a call names a target the yes did not show (a recipient, an address, a path). Claude Code
@@ -32,6 +33,7 @@ export interface PermitScope {
 
 /** One call to the AI that may ask: its token, and the names of the servers it was given. */
 export interface PermitCall extends PermitScope {
+  diagnostics?: ReturnType<typeof diagnosticScope>;
   readonly token: string;
   /** The login's server names as Claude was given them, for the card's words. */
   readonly servers: readonly string[];
@@ -202,6 +204,7 @@ export const permitUrl = (): string => localUrl().replace(/\/mcp\/local$/, '/mcp
 export function openPermitCall(scope: PermitScope, servers: readonly string[]): PermitCall {
   const call: PermitCall = {
     ...scope,
+    diagnostics: diagnosticScope(),
     token: randomBytes(32).toString('base64url'),
     servers: [...servers],
     closed: false
@@ -278,6 +281,25 @@ export function fieldsOf(input: Record<string, unknown>): {
  * and never reach here; any tool that is not an MCP tool is refused.
  */
 export async function decide(
+  call: PermitCall,
+  name: string,
+  input: Record<string, unknown>,
+  signal?: AbortSignal
+): Promise<PermitDecision> {
+  return resume(call.diagnostics, () =>
+    span(async () => {
+      const start = performance.now();
+      const decision = await permission(call, name, input, signal);
+      record('mcp.permit', {
+        reason: decision.behavior,
+        ms: Math.round(performance.now() - start)
+      });
+      return decision;
+    })
+  );
+}
+
+async function permission(
   call: PermitCall,
   name: string,
   input: Record<string, unknown>,
