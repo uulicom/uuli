@@ -252,13 +252,14 @@ function tauriBuild(configs: string[]): void {
   console.log(`Private build symbols: ${retainSymbols()}`);
 }
 
-/** Compiles the shell and stops: no bundle, no signature. */
+// The release overlay adds packaging inputs (server, Node and entitlements).
+// Load it only in tauriBundle. Otherwise tauri-build copies the staged server
+// into Cargo's target tree while the stage is still being written.
 function tauriCompile(): void {
-  execFileSync(
-    TAURI,
-    ['build', '--no-bundle', '--target', TRIPLE, '--config', 'src-tauri/tauri.release.conf.json'],
-    { cwd: DESKTOP, stdio: 'inherit' }
-  );
+  execFileSync(TAURI, ['build', '--no-bundle', '--target', TRIPLE], {
+    cwd: DESKTOP,
+    stdio: 'inherit'
+  });
 }
 
 /** Bundles the shell `tauriCompile` built, without compiling anything. */

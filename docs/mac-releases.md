@@ -13,7 +13,9 @@ The first draft is `v0.0.1`. Every successful installer build refreshes that dra
 
 Publishing `v0.0.1` makes the next installer build start `v0.0.2`. Builds are serialized. When several merges land together, one build can include them all. You can run the workflow again on main to refresh the current draft after configuring signing.
 
-The build reuses Cargo dependencies for the same lockfile, release profile, compiler and SDK. A cached Postgres installation must match the pinned versions and pass the same relocation, vector and text search checks as a new build. Signing and verification always run on the new app. The signing job compresses the updater while it builds and notarizes the disk image. Both must succeed.
+The build reuses Cargo dependencies for the same lockfile, release profile, compiler and SDK. A cached Postgres installation must match the pinned versions and pass the same relocation, vector and text search checks as a new build. Shell compilation runs alongside staging and its smoke test. The shell embeds the loading pages. The signing job adds the staged server and Node using the release bundle configuration. Signing and verification always run on the new app. The signing job compresses the updater while it builds and notarizes the disk image. Both must succeed.
+
+The installer uses LZFSE compression so checks can read a mounted image quickly. After verifying the artifact checksums, the verification job checks the updater and mounted installer in parallel. A failure in either blocks the draft. For timing comparisons, separate time waiting for a previous build from the time between the start of the plan job and the end of the draft job. Compare the combined build and verification steps and the two Apple submission times separately.
 
 If GitHub returns incomplete release notes, the draft job retries the preview up to twice before uploading anything. If only the draft job failed, rerun that job while its verified installer artifact is available. Check the commit and all six assets before publishing.
 

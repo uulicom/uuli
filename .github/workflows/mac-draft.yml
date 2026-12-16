@@ -122,16 +122,28 @@ jobs:
           npm run fetch-shipping -w @uuli/models
       - name: Match release model files to the runtime packs
         run: node packages/models/scripts/check-runtime.ts sources packages/models/assets
-      - name: Set the app version and smoke-test the stage
+      - name: Compile the shell alongside server staging and smoke tests
+        shell: bash
         run: |
           config=apps/desktop/src-tauri/tauri.conf.json
           jq --arg version "$VERSION" '.version = $version' "$config" > "$RUNNER_TEMP/tauri.json"
           cp "$RUNNER_TEMP/tauri.json" "$config"
-          npm run stage -w @uuli/desktop -- --runtime-packs
+          # The shell embeds the loading pages. The server and Node are
+          # separate inputs to the later bundle step. Both must succeed.
+          (
+            started=$SECONDS
+            node apps/desktop/scripts/sign.ts --compile
+            echo "Shell compilation took $((SECONDS - started))s"
+          ) &
+          shell_pid=$!
+          started=$SECONDS
+          stage_status=0
+          npm run stage -w @uuli/desktop -- --runtime-packs || stage_status=$?
+          echo "Server staging and smoke test took $((SECONDS - started))s"
+          wait "$shell_pid"
+          if (( stage_status != 0 )); then exit "$stage_status"; fi
       - name: Check what the stage carries
         run: node apps/desktop/scripts/check-bundle.ts --server apps/desktop/stage/server
-      - name: Compile the shell
-        run: node apps/desktop/scripts/sign.ts --compile
       - name: Keep private symbols separate from the signing job
         id: symbols
         env:
@@ -326,30 +338,49 @@ jobs:
           name: mac-installer
           path: dist
       - name: Check the disk image and run what it carries
+        shell: bash
         run: |
           (cd dist && shasum -a 256 -c SHA256SUMS-*.txt)
           dmg=$(ls dist/*.dmg)
+          # Verify both copies independently after the shared checksum check.
+          # Each runs its own bundled Node and checks its own model inventory.
           if [[ "$SIGNING" == notarized ]]; then
-            node apps/desktop/scripts/mac-update.mjs verify dist/*.app.tar.gz "$VERSION"
-            mkdir "$RUNNER_TEMP/unpacked"
-            tar -xzf dist/*.app.tar.gz -C "$RUNNER_TEMP/unpacked"
-            updated="$RUNNER_TEMP/unpacked/Uuli.app"
-            xcrun stapler validate "$updated"
-            node apps/desktop/scripts/check-bundle.ts --app "$updated" --version "$VERSION"
-            cmp packages/models/runtime.json "$updated/Contents/Resources/server/node_modules/@uuli/models/runtime.json"
-            node packages/models/scripts/provenance.ts "$updated" "$BUILD_SHA" | cmp - dist/*.models.json
-            node apps/desktop/scripts/sign.ts --verify "$updated" --expect notarized
-            xcrun stapler validate "$dmg"
-            spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+            (
+              started=$SECONDS
+              node apps/desktop/scripts/mac-update.mjs verify dist/*.app.tar.gz "$VERSION"
+              mkdir "$RUNNER_TEMP/unpacked"
+              tar -xzf dist/*.app.tar.gz -C "$RUNNER_TEMP/unpacked"
+              updated="$RUNNER_TEMP/unpacked/Uuli.app"
+              xcrun stapler validate "$updated"
+              node apps/desktop/scripts/check-bundle.ts --app "$updated" --version "$VERSION"
+              cmp packages/models/runtime.json "$updated/Contents/Resources/server/node_modules/@uuli/models/runtime.json"
+              node packages/models/scripts/provenance.ts "$updated" "$BUILD_SHA" | cmp - dist/*.models.json
+              node apps/desktop/scripts/sign.ts --verify "$updated" --expect notarized
+              echo "Updater verification took $((SECONDS - started))s"
+            ) &
+            updater=$!
           fi
-          mount="$RUNNER_TEMP/uuli-installer"
-          mkdir "$mount"
-          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
-          trap 'hdiutil detach "$mount"' EXIT
-          node apps/desktop/scripts/check-bundle.ts --app "$mount/Uuli.app" --version "$VERSION"
-          cmp packages/models/runtime.json "$mount/Uuli.app/Contents/Resources/server/node_modules/@uuli/models/runtime.json"
-          node packages/models/scripts/provenance.ts "$mount/Uuli.app" "$BUILD_SHA" | cmp - dist/*.models.json
-          node apps/desktop/scripts/sign.ts --verify "$mount/Uuli.app" --expect "$SIGNING"
+          (
+            started=$SECONDS
+            if [[ "$SIGNING" == notarized ]]; then
+              xcrun stapler validate "$dmg"
+              spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+            fi
+            mount="$RUNNER_TEMP/uuli-installer"
+            mkdir "$mount"
+            hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
+            trap 'hdiutil detach "$mount"' EXIT
+            node apps/desktop/scripts/check-bundle.ts --app "$mount/Uuli.app" --version "$VERSION"
+            cmp packages/models/runtime.json "$mount/Uuli.app/Contents/Resources/server/node_modules/@uuli/models/runtime.json"
+            node packages/models/scripts/provenance.ts "$mount/Uuli.app" "$BUILD_SHA" | cmp - dist/*.models.json
+            node apps/desktop/scripts/sign.ts --verify "$mount/Uuli.app" --expect "$SIGNING"
+            echo "Mounted installer verification took $((SECONDS - started))s"
+          ) &
+          installer=$!
+          result=0
+          wait "$installer" || result=$?
+          if [[ "$SIGNING" == notarized ]]; then wait "$updater" || result=$?; fi
+          exit "$result"
       - name: Verify all public runtime model downloads before drafting
         run: node packages/models/scripts/check-runtime.ts public
 

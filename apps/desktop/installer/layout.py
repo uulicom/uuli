@@ -17,4 +17,5 @@ show_status_bar = False
 show_pathbar = False
 show_sidebar = False
 show_tab_view = False
-format = "ULMO"
+# LZFSE keeps repeated reads of the mounted installer fast during verification.
+format = "ULFO"
