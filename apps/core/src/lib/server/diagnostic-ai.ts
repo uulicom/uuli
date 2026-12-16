@@ -82,12 +82,20 @@ export const aiEvents = {
     toolCalls: count.nullable(),
     toolsDone: count.nullable()
   }),
-  'cli.started': z.strictObject({ provider, operation, timeoutMs: count }),
+  'cli.started': z.strictObject({
+    provider,
+    operation,
+    timeoutMs: count,
+    idleLimitMs: count.optional()
+  }),
   'cli.ended': z.strictObject({
     provider,
     operation,
     ms: count,
     code: z.int().nullable(),
+    idleMs: count.optional(),
+    lastActivity: z.enum(['none', 'accepted', 'tool', 'output']).optional(),
+    deadline: z.enum(['startup', 'idle']).optional(),
     reason: z.enum([
       'ok',
       'timeout',
@@ -118,6 +126,26 @@ export const aiEvents = {
     reason: z.enum(['sign-in', 'limit', 'unavailable', 'verified', 'recovered']),
     failures: count,
     retryInMs: count
+  }),
+  'provider.check': z.strictObject({
+    provider,
+    ms: count,
+    step: z.enum(['sign-in', 'mcp']),
+    reason: z.enum([
+      'ready',
+      'signed-out',
+      'timeout',
+      'missing',
+      'permission',
+      'unrecognized',
+      'sandbox-unavailable',
+      'unregistered',
+      'unreachable',
+      'failed'
+    ])
+  }),
+  'mcp.denied': z.strictObject({
+    reason: z.enum(['dev', 'origin', 'unauthorized', 'private-mode', 'pending-profile', 'setup'])
   }),
   'provider.action': z.strictObject({
     provider,

@@ -5,7 +5,7 @@ The app's routes. Paths are from `apps/core/`. The UI is a single-page app (`+la
 - `(app)/`: the dashboard's screens, one folder each (home, list, today, chats, make, matters, memory, buckets, mirror, organize, people, defender, settings). Their contract is `docs/design-2026-11-20.md`; what each holds is in `apps/core/CLAUDE.md`.
 - `api/`: the JSON routes the pages call.
 - `dev/`: pages with fixtures and this Mac's memory, development only: a built app answers 404 for every one (`dev/+layout.server.ts`).
-- `pill/`: the pill over other apps, and `/api/pill` (`apps/core/CLAUDE.md`, "The pill over other apps").
+- `pill/`: the pill over other apps, local playback in `spoken.svelte.ts`, and `/api/pill` (`apps/core/CLAUDE.md`, "The pill over other apps").
 - `panel/`: the floating panel over other apps (`apps/core/CLAUDE.md`, "The panel in other apps").
 - `mcp/`: the MCP server's endpoint; the server is `lib/server/mcp.ts` (`lib/server/CLAUDE.md`). `mcp/ask` is Claude's permission prompt for the user's own tools, answering only a running call's token (`lib/server/ai/permit-server.ts`); `api/permits` streams the waiting cards and takes the answers (`docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md`).
 - `+page.svelte`: the first run (landing, the messages and calendar question, Read my Mac, access, run, reveal). With a reveal it opens Home, except `/?reveal`, `/?again` and `/?landing`.

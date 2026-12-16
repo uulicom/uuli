@@ -105,7 +105,7 @@ export const TOOL_MS: Record<LiveTool, number> = {
   read_text: 5_000,
   // The site's own 10 seconds, its address checks and keeping what it gave.
   read_page: 20_000,
-  search_web: 65_000,
+  search_web: 125_000,
   // Each browser's history copied and read; a long history takes a few seconds.
   search_history: 15_000,
   edit_file: 10_000,
@@ -609,8 +609,12 @@ function hearTurn(server: McpServer, turn: LiveTurn): void {
   hearCalls<null>(
     server,
     (tool) => ({
-      before: () => null,
+      before: () => {
+        turn.onTool?.();
+        return null;
+      },
       after: ({ args, result, ms, threw }) => {
+        turn.onTool?.();
         const isError = !!(result as { isError?: boolean } | null)?.isError;
         const verdict = callVerdict();
         const waiting =
@@ -657,7 +661,8 @@ function hearTurn(server: McpServer, turn: LiveTurn): void {
         });
       }
     }),
-    debug || !!history()
+    // Tool activity must reach the idle clock even when diagnostics are off.
+    debug || !!turn.onTool || !!history()
   );
 }
 

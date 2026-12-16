@@ -1,5 +1,6 @@
 import { requestedModel } from '../diagnostic-ai.ts';
 import { record, scope, span, framesOf } from '../diagnostics.ts';
+import { TurnTime } from './turn-time.ts';
 import { trackRequest } from './health.ts';
 import { fullTextAllowed, sharingSignal } from '../mcp-grants.ts';
 import { grokTurn } from './grok.ts';
@@ -73,7 +74,7 @@ interface CallOptions {
    * covers (`permits.ts`). Without one the call gets no tools: nothing could ask the user.
    */
   permit?: PermitScope;
-  /** How long the app may take. */
+  /** Startup allowance for interactive chats, total time for other calls. */
   ms: number;
   /**
    * Each line of the app's stream, parsed, as it arrives: Claude's stream JSON, or Codex's
@@ -116,6 +117,9 @@ interface Asked extends CallOptions {
   /** PNG files that go with the prompt. */
   pictures: { path: string; bytes: number }[];
 }
+
+// A chat permit identifies a user turn even with external tools switched off.
+const interactiveChat = (req: Asked) => req.purpose === 'chat' && !!req.permit;
 
 type AiFailure = 'failed' | 'timeout' | 'unreadable' | 'sign-in' | 'limit';
 export type AiResult<T> =
@@ -356,7 +360,12 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       outputTokens: result.outputTokens,
       toolsUsed: result.toolsUsed
     };
-    if (!asked.signal?.aborted) finish(result);
+    // A local deadline on a speaking provider says nothing about its credentials.
+    const localTimeout =
+      !result.ok &&
+      result.why === 'timeout' &&
+      (asked.purpose === 'web-search' || interactiveChat(asked));
+    if (!asked.signal?.aborted && !localTimeout) finish(result);
     return result;
   }).finally(() => live && closeTurn(live));
   clock.cancelled = asked.signal?.aborted;
@@ -630,6 +639,8 @@ async function send<T>(
       : null;
   try {
     const search = req.purpose === 'web-search';
+    const turnTime = interactiveChat(req) ? new TurnTime() : undefined;
+    if (turnTime && req.live) req.live.onTool = () => turnTime.activity('tool');
     const own =
       req.agent.cli === 'grok'
         ? []
@@ -646,10 +657,11 @@ async function send<T>(
       const heard = clock.heard;
       // A traced turn hears the stream too, without asking for more of it than the caller did.
       const onLine =
-        req.onLine || heard
+        req.onLine || heard || turnTime
           ? (line: string) => {
               const event = parseObject(line);
               if (!event) return;
+              turnTime?.event(event);
               if (heard && (event.type === 'assistant' || event.type === 'user'))
                 heard.push({ at: performance.now(), event });
               if (!req.onLine) return;
@@ -669,6 +681,7 @@ async function send<T>(
       const pictured = req.pictures.length > 0;
       const stream =
         req.agent.cli === 'grok' ||
+        !!turnTime ||
         req.onLine !== undefined ||
         tools ||
         !!live ||
@@ -676,7 +689,7 @@ async function send<T>(
         search;
       const out =
         req.agent.cli === 'grok'
-          ? await grokTurn({ ...req, cwd, system, search, live, schema, onLine }, runCli)
+          ? await grokTurn({ ...req, cwd, system, search, live, schema, onLine, turnTime }, runCli)
           : await runCli({
               cli: 'claude',
               agent: req.agent,
@@ -724,6 +737,7 @@ async function send<T>(
               ownSetup: !tools && own.length === 0,
               input: pictured ? claudeTurn(req.prompt, req.pictures) : req.prompt,
               cwd,
+              turnTime,
               ms: req.ms,
               onLine,
               signal: req.signal
@@ -787,12 +801,14 @@ async function send<T>(
       cwd,
       // The turn's token goes in the environment, never in argv, which any account can read.
       ...(live ? { env: { [LIVE_TOKEN_ENV]: live.token } } : {}),
+      turnTime,
       ms: req.ms,
       onLine:
-        req.onLine || clock.heard
+        req.onLine || clock.heard || turnTime
           ? (line: string) => {
               const event = parseObject(line);
               if (!event) return;
+              turnTime?.event(event);
               clock.firstLine ??= performance.now();
               if ((event.item as { type?: unknown } | undefined)?.type === 'agent_message')
                 clock.firstText ??= performance.now();

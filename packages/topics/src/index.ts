@@ -155,8 +155,9 @@ export async function findTopics(
     noiseSim: opts.noiseSim ?? offScale(NOISE_SIM)
   });
   await giveBack();
-  const clusters = mergeByKeywords(byMeaning, vecs, d, counts, tokens, df, total, {
+  const clusters = await mergeByKeywords(byMeaning, vecs, d, counts, tokens, df, total, {
     softSim: opts.softSim ?? offScale(SOFT_SIM),
+    giveBack,
     overlap: opts.overlap ?? KEYWORD_OVERLAP
   });
 

@@ -87,6 +87,7 @@ export const events = {
   'startup.failed': z.strictObject({}),
   'ui.failed': z.strictObject({ area: z.enum(['page', 'chat']).optional() }),
   'chat.failed': z.strictObject({ reason: z.enum(['exception', 'incomplete']) }),
+  'chat.stopped': z.strictObject({ ms: count }),
   'chat.submitted': z.strictObject({}),
   'chat.answered': z.strictObject({ ms: z.int().nonnegative() }),
   'run.step': z.strictObject({

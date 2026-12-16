@@ -85,6 +85,7 @@ export async function POST({ request }) {
     text?: unknown;
     marks?: unknown;
     chat?: unknown;
+    spoken?: unknown;
     editor?: unknown;
     values?: unknown;
   };
@@ -174,7 +175,8 @@ export async function POST({ request }) {
         context,
         instruction,
         looks,
-        typeof body.chat === 'string' ? body.chat : undefined
+        typeof body.chat === 'string' ? body.chat : undefined,
+        body.spoken === true
       );
       reason =
         'reason' in answer && answer.reason === 'denied'
