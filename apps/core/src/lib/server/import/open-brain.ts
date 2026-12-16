@@ -6,7 +6,7 @@ import type { Claim, ClaimId, EventId } from '@uuli/contract';
 import { embed } from '@uuli/models';
 import { judge } from '../core/door.ts';
 import { toldHandle } from '../truth/formed.ts';
-import { ownLinesFrom, standing } from '../truth/now.ts';
+import { claimsById, ownLinesFrom, standing } from '../truth/now.ts';
 import { deleteToldLines } from '../truth/sweep.ts';
 import { logYou, YOU } from '../you.ts';
 
@@ -262,7 +262,7 @@ export async function importOpenBrain(
     items.flatMap((e) => [e.key, e.legacy])
   );
   const ids = [...known.values()].flatMap((l) => (l.claim_id ? [l.claim_id] : []));
-  const current = new Map((ids.length ? await mem.claims({ ids }) : []).map((c) => [c.id, c]));
+  const current = new Map((await claimsById(ids)).map((c) => [c.id, c]));
   const fresh = new Map<string, Entry[]>();
   const changes: { item: Entry; link: Link }[] = [];
   for (const item of items) {
