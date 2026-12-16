@@ -7,6 +7,8 @@ import type { AccessChoice, ClaimId } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import {
   IDEA_KINDS,
+  MAKE_PIECES,
+  type MakePiece,
   IDEA_SWITCHES,
   type AsideHow,
   type IdeaKind,
@@ -76,7 +78,7 @@ export const ideasSystem = (
 ): string => `You are Uuli. You know this person from their own ${w.computer}: what they do, read, search, make and plan, and when. Find the next things Uuli can help them get done. Not what is already due (their list covers that), but what would move their work or life forward most, given who they are and what they are in the middle of.
 
 Rules:
-1. Each idea is one Uuli can start today with one press, using only what is under "What Uuli can do for them". Give its start: the kind, and for a chat the exact words the chat opens with, written as the person would ask it.
+1. Each idea is one Uuli can start today with one press, using only what is under "What Uuli can do for them". Give its start: the kind, and for a chat the exact words the chat opens with, written as the person would ask it. For Make something use kind "make", a listed "piece" and a short noun phrase in "topic" naming the subject and any reader. Leave out ask and needs. Uuli builds the request from the piece and topic. Only suggest drafts that can be completed here from what Uuli already knows. Never promise work in another app or service, including creating playlists, even as a chat.
 2. Each idea rests on lines you are given. Give their numbers in "rests_on", and say in "why" why now, in one sentence with a number, a date or a name from those lines.
 3. Look for: something half done they keep going back to; something they researched and never started; a chore they repeat by hand that Uuli could make once; a date coming that needs work before it; a cleanup with a clear size. Never a habit to judge, never a goal they have not shown.
 4. Never an open item on their list, and never an idea under "Set aside": those are said. An idea may help with several list items at once: give their ids in "items".
@@ -119,7 +121,9 @@ const SCHEMA = {
             required: ['kind'],
             properties: {
               kind: { type: 'string', enum: [...IDEA_KINDS] },
-              ask: { type: 'string' }
+              ask: { type: 'string' },
+              piece: { type: 'string', enum: [...MAKE_PIECES] },
+              topic: { type: 'string' }
             }
           },
           needs: { type: 'array', items: { type: 'string' } },
@@ -141,7 +145,7 @@ export interface Written {
   why: string;
   uuli_does: string;
   fact?: { value: string; label: string };
-  start: { kind: string; ask?: string };
+  start: { kind: string; ask?: string; piece?: string; topic?: string };
   needs?: string[];
   bucket?: string;
   rests_on: number[];
@@ -169,7 +173,7 @@ export function abilityLines(access: AccessChoice | null, w: Words = here): stri
   const deep = access?.deep;
   const out = [
     'chat: a chat that opens with the line you write. It drafts, plans and answers from everything Uuli keeps about them.',
-    'make: Make something: a reply, post, outline, brief, ideas or a playlist in their voice, saved as a draft.',
+    `make: Make something in a Uuli chat. Choose one piece (${MAKE_PIECES.join(', ')}). The result is text in the chat. No files, websites, outside tools or changes elsewhere.`,
     `organize: tidy Downloads, Desktop and Documents into folders or the ${w.trash}, group by group, after they say yes.`,
     'people: Your people: they say who each person they named in Photos is to them.',
     'buckets: Your buckets: they name and arrange the parts of their life.',
@@ -286,6 +290,31 @@ export async function ideasPrompt(now = new Date()): Promise<IdeasPrompt> {
   return { request, pieces: n, numbered: n, cites, items, buckets };
 }
 
+const PIECE_WORDS: Record<MakePiece, string> = {
+  reply: 'a reply about',
+  post: 'a post about',
+  outline: 'an outline for',
+  brief: 'a brief on',
+  plan: 'a plan for',
+  checklist: 'a checklist for',
+  brainstorm: 'ideas for'
+};
+
+/** The card and the first line describe the same draft, even if the AI proposed another action. */
+function makeDraft(w: Written) {
+  const piece = MAKE_PIECES.find((p) => p === w.start.piece);
+  const topic = clean(w.start.topic, 90);
+  if (!piece || !topic || w.needs?.length || clean(w.start.ask, 600)) return null;
+  const subject = `${PIECE_WORDS[piece]} ${topic}`;
+  const title = `Draft ${subject}`;
+  return {
+    title: w.confidence === 'low' ? `Want me to draft ${subject}?` : title,
+    button: w.confidence === 'low' ? 'Yes, draft it' : 'Draft it',
+    does: 'I’ll write it here in Uuli so you can review and edit it.',
+    start: { kind: 'make' as const, piece, ask: `${title}. Keep the draft in this chat.` }
+  };
+}
+
 /** A start button's words when the AI's do not fit. */
 const START_WORDS: Record<IdeaKind, string> = {
   chat: 'Start',
@@ -295,7 +324,6 @@ const START_WORDS: Record<IdeaKind, string> = {
   buckets: 'Open Your buckets',
   defender: 'Open Defender'
 };
-const kindOf = (w: Written): IdeaKind => IDEA_KINDS.find((k) => k === w.start?.kind) ?? 'chat';
 
 const clean = (s: unknown, most: number): string =>
   typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, most) : '';
@@ -313,17 +341,26 @@ export function checkIdeas(
   const out: Idea[] = [];
   const seen = new Set<string>();
   for (const w of written) {
-    const title = clean(w.title, 120);
-    // A button's words fit a button: four words at most, else the kind's own.
-    const said = clean(w.button, 40);
-    const button = said && said.split(' ').length <= 4 ? said : START_WORDS[kindOf(w)];
-    const why = clean(w.why, 300);
-    const does = clean(w.uuli_does, 300);
-    if (!title || !why || !does) continue;
     const kind = IDEA_KINDS.find((k) => k === w.start?.kind);
     if (!kind) continue;
-    const ask = clean(w.start.ask, 600);
-    if (kind === 'chat' && !ask) continue;
+    const draft = kind === 'make' ? makeDraft(w) : null;
+    const title = draft?.title ?? clean(w.title, 120);
+    // A button's words fit a button: four words at most, else the kind's own.
+    const said = clean(w.button, 40);
+    const button =
+      draft?.button ?? (said && said.split(' ').length <= 4 ? said : START_WORDS[kind]);
+    const why = clean(w.why, 300);
+    const does = draft?.does ?? clean(w.uuli_does, 300);
+    if (!title || !why || !does) continue;
+    let start: Idea['start'];
+    if (kind === 'make') {
+      if (!draft) continue;
+      start = draft.start;
+    } else if (kind === 'chat') {
+      const ask = clean(w.start.ask, 600);
+      if (!ask) continue;
+      start = { kind, ask };
+    } else start = { kind };
     const cited = (w.rests_on ?? []).filter(
       (x) => Number.isInteger(x) && x >= 1 && x <= p.numbered
     );
@@ -355,7 +392,7 @@ export function checkIdeas(
       why,
       does,
       ...(fact ? { fact } : {}),
-      start: kind === 'chat' ? { kind, ask } : { kind },
+      start,
       needs,
       ...(bucket ? { bucket } : {}),
       items: [...new Set((w.items ?? []).filter((i) => p.items.has(i)))],
@@ -440,6 +477,16 @@ export async function ideasView(now = new Date()): Promise<IdeasView> {
     (await standing({ sources: ['uuli.reveal'], slots: [null] })).map((c) => c.id)
   );
   const ideas = (look?.ideas ?? [])
+    // Older Make cards had no checked piece or prompt and could promise work in other apps.
+    .filter(
+      (i) =>
+        i.start.kind !== 'make' ||
+        (!!access?.agent &&
+          access.aiReadsText !== false &&
+          MAKE_PIECES.includes(i.start.piece) &&
+          !!i.start.ask?.trim() &&
+          !i.needs.length)
+    )
     .filter((i) => !aside.has(i.id))
     .filter((i) => !(later[i.id] && Date.parse(later[i.id]) > now.getTime()))
     .filter((i) => i.restsOn.every((c) => stands.has(c)))

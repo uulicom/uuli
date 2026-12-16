@@ -1,6 +1,7 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { onMount } from 'svelte';
+  import { takeMakeIdea, type MakeIdea } from '#lib/ideas/ideas.ts';
   import KeptPiece from '#lib/make/KeptPiece.svelte';
   import MakeDoor from '#lib/make/MakeDoor.svelte';
   import {
@@ -27,6 +28,7 @@
   let kept = $state<Kept[]>([]);
   let local = $state<boolean | null>(null);
   let aiPicked = $state(true);
+  let idea = $state<MakeIdea>();
   let loaded = $state(false);
   /** A read that failed: the lede says so instead of counting what it could not read. */
   let failed = $state(false);
@@ -44,6 +46,7 @@
   }
 
   onMount(async () => {
+    idea = takeMakeIdea();
     const [r, p, k, where, picked] = await Promise.all([
       read<{ replyables: Replyable[] }>('/api/draft?replyable'),
       read<{ pieces: ChatPiece[] }>('/api/chats/pieces'),
@@ -70,6 +73,6 @@
   </Page>
 {:else}
   <Page title="Make something" {lede} width="wide">
-    {#if loaded}<MakeDoor {replies} {pieces} {kept} {local} {aiPicked} />{/if}
+    {#if loaded || idea}<MakeDoor {idea} {replies} {pieces} {kept} {local} {aiPicked} />{/if}
   </Page>
 {/if}

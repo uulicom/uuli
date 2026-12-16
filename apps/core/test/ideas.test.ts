@@ -101,6 +101,49 @@ test('code keeps only what it can check of an idea', () => {
   assert.equal(ideas.checkIdeas(many, given, ACCESS).length, ideas.IDEAS_MAX);
 });
 
+test('Make offers only pieces Uuli can finish in this chat', () => {
+  const start = { kind: 'make', piece: 'brief', topic: '  Fernbank   launch  ' };
+  const keep = (fields: Partial<Written>) =>
+    ideas.checkIdeas([written({ start, ...fields })], given, ACCESS);
+  const [brief] = keep({ title: 'Send it', button: 'Send', uuli_does: 'Sends an email.' });
+  assert.equal(brief.title, 'Draft a brief on Fernbank launch');
+  assert.equal(brief.button, 'Draft it');
+  assert.match(brief.does, /here in Uuli/);
+  assert.deepEqual(brief.start, {
+    kind: 'make',
+    piece: 'brief',
+    ask: 'Draft a brief on Fernbank launch. Keep the draft in this chat.'
+  });
+  assert.deepEqual(brief.needs, []);
+  assert.doesNotMatch(ideas.abilityLines(ACCESS).join(' '), /playlist/i);
+  assert.deepEqual(keep({ start: { kind: 'make' } }), []);
+  assert.deepEqual(keep({ start: { ...start, topic: ' ' } }), []);
+  assert.deepEqual(keep({ start: { ...start, piece: 'playlist', topic: 'coding jams' } }), []);
+  assert.deepEqual(keep({ start: { ...start, ask: 'Create a Spotify playlist' } }), []);
+  assert.deepEqual(keep({ needs: ['Let Uuli open files when you ask'] }), []);
+  assert.deepEqual(keep({ needs: ['Let Uuli change files when you ask'] }), []);
+});
+
+test('Make gets only the selected prompt once, including after a cancelled navigation', async () => {
+  for (const [id, ask] of [
+    ['one', 'Draft a brief.'],
+    ['two', 'Draft a plan.']
+  ]) {
+    await words.openMakeIdea(id, ask, async (path) => {
+      assert.equal(path, '/make');
+      assert.deepEqual(words.takeMakeIdea(), { id, ask, context: words.ideaContext('make:' + id) });
+      assert.equal(words.takeMakeIdea(), undefined);
+    });
+    assert.equal(words.takeMakeIdea(), undefined);
+  }
+  await assert.rejects(
+    words.openMakeIdea('three', 'Draft a post.', async () => {
+      throw Error('cancelled');
+    })
+  );
+  assert.equal(words.takeMakeIdea(), undefined);
+});
+
 test('what Uuli can do is said from the switches as they are', () => {
   const off = ideas.abilityLines({ ...ACCESS, liveReads: false, liveWrites: false }).join('\n');
   assert.match(off, /Off: "Let Uuli open files when you ask"/);
@@ -190,6 +233,35 @@ test('a look sends one request through its own gate, and the answers keep', asyn
   const next = sent()[1];
   const aside = next.slice(next.indexOf('Set aside'));
   assert.match(aside, /Turn the Fernbank notes into a brief/);
+});
+
+test('Home leaves out old Make promises and keeps new drafts and ordinary chats', async () => {
+  const mem = await memory();
+  const cards = ideas.checkIdeas(
+    [
+      written({ title: 'Plan the fair' }),
+      written({ start: { kind: 'make', piece: 'checklist', topic: 'the fair' } })
+    ],
+    { ...given, cites: new Map() },
+    ACCESS
+  );
+  const legacy = {
+    ...cards[1],
+    id: 'old',
+    title: 'Create a playlist in Spotify',
+    start: { kind: 'make' }
+  };
+  await mem.setSetting('ideas', { at: new Date().toISOString(), ideas: [legacy, ...cards] });
+  await mem.setSetting('access', ACCESS);
+  assert.deepEqual(
+    (await ideas.ideasView()).ideas.map((i) => i.title),
+    ['Plan the fair', 'Draft a checklist for the fair']
+  );
+  await mem.setSetting('access', { ...ACCESS, aiReadsText: false });
+  assert.deepEqual(
+    (await ideas.ideasView()).ideas.map((i) => i.title),
+    ['Plan the fair']
+  );
 });
 
 before(async () => {

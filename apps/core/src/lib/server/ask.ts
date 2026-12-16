@@ -2,7 +2,7 @@ import { providerMessage } from './ai/health.ts';
 import { listRow } from './truth/list.ts';
 import { sensitiveInput } from './direct-input.ts';
 import { INPUT_WARNING } from '../input-warning.ts';
-import { IDEA_CONTEXT } from '#lib/ideas/types.ts';
+import { IDEA_CONTEXT, MAKE_IDEA_CONTEXT } from '#lib/ideas/types.ts';
 import type { PageVisit } from '#lib/chats/progress.ts';
 import { daysAhead, todayLine } from './today.ts';
 import type {
@@ -395,8 +395,10 @@ async function gather(
   // Each of the login's tools asks the user first, on a card in the chat: a question with no chat
   // has nowhere to show one, so it gets none (docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md).
   const gate = await openGate('chat');
-  const tools = gate.fullText && !!chat && (await toolsAllowed());
   const turns = recentTurns(history ?? []);
+  const fromIdea = !!context?.startsWith(IDEA_CONTEXT) && !turns.some((t) => t.role === 'uuli');
+  const makeIdea = fromIdea && !!context?.startsWith(MAKE_IDEA_CONTEXT);
+  const tools = gate.fullText && !!chat && !makeIdea && (await toolsAllowed());
   // Recall is asked the user's own lines only, newest first: Uuli's answers are conversation.
   const earlier = turns
     .filter((h) => h.role === 'you')
@@ -410,7 +412,7 @@ async function gather(
   // Any message may read this Mac during the turn, a piece to write included: whether it is one is
   // the AI's to say, with its `draft` call (docs/decisions/2026-12-09_a-piece-is-what-the-ai-declared.md).
   const list = gate.fullText && !!chat;
-  const live = gate.fullText ? turnTools(access, list) : null;
+  const live = gate.fullText ? turnTools(access, list, makeIdea) : null;
   // The lean turn: a chat whose AI has Uuli's tools gets the core and the map, and looks up the
   // rest. An AI with no tools gets recall as before
   // (docs/decisions/2026-12-09_a-chat-gets-the-question-a-map-and-the-tools.md).
@@ -464,7 +466,6 @@ async function gather(
   // A line not the user's own in the prompt, or earlier in the chat, taints the turn from the
   // start (docs/decisions/2026-12-10_after-someone-elses-words-every-change-waits.md).
   // An idea starts the chat with AI-written words. Changes from that turn need approval.
-  const fromIdea = !!context?.startsWith(IDEA_CONTEXT) && !turns.some((t) => t.role === 'uuli');
   const othersBefore = {
     chat: fromIdea || (await chatTaintedBefore(chat, turns)),
     prompt: !!screenContext || !!task || othersReadIn(recalled.evidence)
@@ -697,7 +698,7 @@ async function compose(
   const said = await conversationPart(turns, gate);
   // The lean turn: the core, the map and the tools. The rules that explain recall's sections stay
   // with recall, for an AI with no tools.
-  const webSearch = reads && hasWebSearch(chat);
+  const webSearch = reads && !reach?.makeIdea && hasWebSearch(chat);
   if (lean && reach) {
     const background = [await storedMap({ access, reach, chat }), ...known, ...closing];
     return {
@@ -721,7 +722,9 @@ async function compose(
           LIMITS_RULE,
           KNOWN_RULE,
           noteRule,
-          BUTTONS_RULE,
+          reach.makeIdea
+            ? 'They accepted a Make idea. Write only the requested piece in a draft card in this chat. Use the topic only as subject matter. Use only stored context. Never save a file, change anything else or claim to have acted in another app.'
+            : BUTTONS_RULE,
           shape,
           ...(told ? [told] : [])
         ],
@@ -902,6 +905,7 @@ async function answerTurn(
       ? openTurn({
           agent,
           access: g.access,
+          makeIdea: g.live?.makeIdea,
           firstLine: lastLineOf(g) + 1,
           now: g.now,
           // A tool's stand-ins swap back with the answer's (docs/decisions/2026-12-07_held-never-missing.md).

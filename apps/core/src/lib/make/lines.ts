@@ -84,7 +84,7 @@ export const STARTERS = [
   { label: 'A post', stem: 'Write a post about ' },
   { label: 'An outline', stem: 'Outline ' },
   { label: 'Ideas', stem: 'Give me ideas for ' },
-  { label: 'A playlist', stem: 'Make a playlist for ' }
+  { label: 'A checklist', stem: 'Draft a checklist for ' }
 ] as const;
 
 const KIND: Record<DraftAs, string> = {

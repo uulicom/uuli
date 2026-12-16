@@ -256,9 +256,10 @@ export function registerDraft(
     async (a) => {
       const r = await takeDraft(turn, a);
       // A save they asked for keeps the card's own words (`chat-saves.ts`).
-      const saved = r.card
-        ? saveOn(turn, { title: a.title ?? '', body: r.card.text }, r.card.n, a.save)
-        : null;
+      const saved =
+        r.card && !turn.tools.makeIdea
+          ? saveOn(turn, { title: a.title ?? '', body: r.card.text }, r.card.n, a.save)
+          : null;
       return {
         content: [{ type: 'text' as const, text: saved ? `${r.said} ${saved}` : r.said }],
         ...(r.card ? {} : { isError: true })

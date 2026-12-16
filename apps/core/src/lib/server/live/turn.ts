@@ -74,6 +74,8 @@ export interface TurnTools {
   list?: true;
   /** Only the list tools: the read switch is off, so nothing else on this Mac is read. */
   listOnly?: true;
+  /** A Make idea can read stored context and draft in this chat only. */
+  makeIdea?: true;
   /**
    * add_event, move_event, rename_event and remove_event: "Change your calendar when you ask", in a
    * chat the user started with the calendar read on
@@ -201,12 +203,17 @@ export function liveTools(access: AccessChoice | null): TurnTools | null {
 }
 
 /** Real chats can always read stored context through registerLookups, independently of live files. */
-export function turnTools(access: AccessChoice | null, chatTools: boolean): TurnTools | null {
-  const reads = liveTools(access);
+export function turnTools(
+  access: AccessChoice | null,
+  chatTools: boolean,
+  makeIdea = false
+): TurnTools | null {
+  const reads = makeIdea ? null : liveTools(access);
   if (!chatTools) return reads;
   return {
     ...(reads ?? { files: false, calendar: false, messages: false, listOnly: true }),
-    list: true
+    list: true,
+    ...(makeIdea ? { makeIdea: true as const } : {})
   };
 }
 
@@ -215,6 +222,7 @@ export function turnTools(access: AccessChoice | null, chatTools: boolean): Turn
  * not on. Closed by `closeTurn` when the call ends, or at once when `signal` fires.
  */
 export function openTurn(opts: {
+  makeIdea?: boolean;
   agent: AgentChoice;
   access: AccessChoice | null;
   firstLine: number;
@@ -237,7 +245,7 @@ export function openTurn(opts: {
    */
   othersBefore?: { chat: boolean; prompt: boolean };
 }): LiveTurn | null {
-  const tools = turnTools(opts.access, !!opts.list);
+  const tools = turnTools(opts.access, !!opts.list, opts.makeIdea);
   if (!tools) return null;
   const calendar =
     opts.list && opts.chat && tools.calendar && calendarChangesOn(opts.access)

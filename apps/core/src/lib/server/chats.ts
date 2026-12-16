@@ -8,6 +8,7 @@ import { memory } from '@uuli/memory';
 import type { ProgressView, Trail } from '../chats/progress.ts';
 import { readAsksIn } from '../chats/read-asks.ts';
 import { stepsOf } from '../chats/scam-steps.ts';
+import { MAKE_IDEA_CONTEXT } from '../ideas/types.ts';
 import { withDrafts } from '../draft-cards.ts';
 import { answerQuestion } from './ask.ts';
 import { AnswerProgress } from './chat-progress.ts';
@@ -269,6 +270,13 @@ export async function say(
       `insert into chat_messages (id, chat_id, role, text) values ($1, $2, 'you', $3)`,
       [line, id, text]
     );
+    // A Make idea has started only once its first line is safely in the chat.
+    if (!messages.length && chat.context?.startsWith(MAKE_IDEA_CONTEXT)) {
+      const idea = chat.context.slice(MAKE_IDEA_CONTEXT.length);
+      await import('./ideas.ts')
+        .then(({ answerIdea }) => answerIdea(idea, 'started'))
+        .catch(() => console.error('uuli: could not mark the Make idea as started'));
+    }
     // A chat named "New chat" takes its first line as its name.
     if (!messages.length && (chat.title === 'New chat' || !chat.title))
       await db.query(`update chats set title = $2 where id = $1`, [id, titleOf(text)]);

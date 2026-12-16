@@ -399,6 +399,19 @@ function buildServer(turn: LiveTurn, scope: string | null): McpServer {
   if (scope !== 'other') registerLookups(server, turn);
   if (scope === 'lookups') return server;
   const { access, now } = turn;
+  const list = turn.list;
+  if (list) {
+    registerList(server, turn, list);
+    registerDraft(server, turn, (read) => answer(turn, 'how_they_write', read));
+    registerDayTools(server, now, (tool, read) => answer(turn, tool, read));
+    // Earlier chats, found and read whole, never this one
+    // (docs/decisions/2026-12-09_a-chat-can-find-and-open-earlier-chats.md).
+    registerChats(server, list.chat ?? turn.write?.chat ?? null, now, (tool, read) =>
+      answer(turn, tool, read)
+    );
+  }
+  // A Make idea ends with a draft in this chat. Only stored reads and drafting are available.
+  if (turn.tools.makeIdea) return server;
   if (hasWebSearch(turn.chat))
     server.registerTool(
       'search_web' satisfies LiveTool,
@@ -410,15 +423,7 @@ function buildServer(turn: LiveTurn, scope: string | null): McpServer {
       },
       ({ excerpts }) => answer(turn, 'search_web', () => searchWeb(turn, excerpts))
     );
-  if (turn.list) registerList(server, turn, turn.list);
-  if (turn.list) registerScamSteps(server, turn);
-  // A piece is what the AI declares, a card checked for its reader, with the voice it asks for
-  // (docs/decisions/2026-12-09_a-piece-is-what-the-ai-declared.md).
-  if (turn.list) registerDraft(server, turn, (read) => answer(turn, 'how_they_write', read));
-  // A day gone by and app time, by date, in every chat (docs/decisions/2026-12-09_the-ai-asks-for-a-day-by-its-date.md).
-  if (turn.list) registerDayTools(server, now, (tool, read) => answer(turn, tool, read));
-  // What the user tells Uuli, as the note tool's fields (docs/decisions/2026-12-09_what-you-tell-uuli-is-kept-in-your-words.md).
-  const list = turn.list;
+  if (list) registerScamSteps(server, turn);
   // What a kept telling bears on goes back through the tool's gate and the ledger, like any read.
   if (list)
     registerNote(
@@ -430,11 +435,6 @@ function buildServer(turn: LiveTurn, scope: string | null): McpServer {
   // The control lines as tools (docs/decisions/2026-12-09_what-the-ai-does-it-does-with-a-tool.md).
   if (list) {
     registerForget(server, turn, () => list.own.text);
-    // Earlier chats, found and read whole, never this one
-    // (docs/decisions/2026-12-09_a-chat-can-find-and-open-earlier-chats.md).
-    registerChats(server, list.chat ?? turn.write?.chat ?? null, now, (tool, read) =>
-      answer(turn, tool, read)
-    );
     registerBucketUse(server, {
       lines: turn.lines,
       line: list.line,
@@ -695,6 +695,7 @@ function registerList(server: McpServer, turn: LiveTurn, list: ListTurn): void {
     },
     () => answer(turn, 'list_items', (gate) => listItems(undefined, gate, now))
   );
+  if (turn.tools.makeIdea) return;
   server.registerTool(
     'change_item' satisfies LiveTool,
     {
