@@ -33,6 +33,8 @@ export { rulesFor, switchedOn, type GuardPurpose } from './rules.ts';
 export { STOP_WORDS } from './tokens.ts';
 export { itemId, fingerprint, diff, type ItemDiff } from './fingerprint.ts';
 export {
+  type CredentialMatch,
+  credentialMatch,
   maskCredentialSpans,
   looksLikeAccessCode,
   looksLikeOneTimeCode,

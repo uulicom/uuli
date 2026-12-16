@@ -1,6 +1,6 @@
 import { error, json } from '@sveltejs/kit';
 import { memory } from '@uuli/memory';
-import { sensitiveInput } from '#lib/server/direct-input.ts';
+import { inputIssue, refuseInput } from '#lib/server/direct-input.ts';
 
 // Only the signed-in app can read these. No draft words in URLs or chat history.
 export async function GET() {
@@ -34,13 +34,14 @@ export async function POST({ request }) {
   const { db } = await memory();
   const revision =
     kind === 'piece' && typeof original === 'string' && /^[a-f0-9]{64}$/.test(original);
-  if (
-    body === null ||
-    sensitiveInput(body) ||
-    (original && !revision && sensitiveInput(original))
-  ) {
+  const issue =
+    body === null
+      ? undefined
+      : (inputIssue('draft', body) ??
+        (original && !revision ? inputIssue('original', original) : undefined));
+  if (body === null || issue) {
     await db.query('delete from unfinished where slot=$1', [slot]);
-    if (body !== null) error(422, 'Sensitive input');
+    if (issue) refuseInput(issue);
   } else {
     await db.query(
       `insert into unfinished(slot, chat_id, body, original) values ($1,$2,$3,$4)

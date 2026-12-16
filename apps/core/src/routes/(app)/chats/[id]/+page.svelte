@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { reviewInput, inputOffset } from '#lib/input-warning.ts';
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import { suggestedPreference } from '#lib/settings/preferences.ts';
@@ -167,6 +168,7 @@
 
   const composer = $derived(unfinished('chat:' + id));
   const text = $derived(composer.text);
+  const hint = $derived(composer.entry?.hint);
   let scroller = $state<HTMLElement | undefined>();
   let box = $state<HTMLTextAreaElement | undefined>();
   let form = $state<HTMLFormElement | undefined>();
@@ -977,7 +979,11 @@
         <!-- One line that cannot be shown never takes the chat with it: it shows plainly, and the
              error goes to the server's log. -->
         <svelte:boundary onerror={(e) => reportError(e, 'a chat line')}>
-          {#if l.role === 'you'}
+          {#if l.blocked}
+            {#if !hint}
+              <p class="text-status-danger-label text-small ms-auto" role="status">{l.failed}</p>
+            {/if}
+          {:else if l.role === 'you'}
             <div
               class="group ms-auto flex max-w-[85%] flex-col items-end gap-1"
               in:land={{ duration: 200 }}
@@ -1412,6 +1418,25 @@
         {/each}
       </div>
     {/if}
+    {#if hint}
+      <div class="text-small mx-auto mb-2 flex max-w-[44rem] items-center gap-3">
+        <p class="text-status-danger-label flex-1" role="status">
+          {reviewInput(hint, 'your draft')} Nothing was sent to your AI. This draft stays in this window.
+        </p>
+        <Button
+          size="sm"
+          variant="quiet"
+          onclick={() => {
+            if (!hint || !box) return;
+            const offset = inputOffset(box.value, hint);
+            box.focus();
+            box.setSelectionRange(offset, offset);
+          }}
+        >
+          Go to text
+        </Button>
+      </div>
+    {/if}
     <form
       bind:this={form}
       class="field focus-within:border-accent-line mx-auto flex w-full max-w-[44rem] items-end gap-1.5 rounded-14 py-1.5 ps-4 pe-1.5 focus-within:shadow-[0_0_0_3px_var(--color-accent-surface)]"
@@ -1424,6 +1449,9 @@
       <textarea
         bind:this={box}
         bind:value={composer.text}
+        oninput={() => {
+          if (all.some((l) => l.blocked)) chats.lines[id] = all.filter((l) => !l.blocked);
+        }}
         rows="1"
         placeholder={listening ? 'Listening…' : 'Message Uuli'}
         aria-label="Message Uuli"

@@ -1,4 +1,4 @@
-import { sensitiveInput } from '#lib/server/direct-input.ts';
+import { checkInput } from '#lib/server/direct-input.ts';
 import { DRAFT_CHARS } from '#lib/draft-cards.ts';
 import { error, json } from '@sveltejs/kit';
 import {
@@ -128,7 +128,7 @@ export async function POST({ params, request }) {
       text.length > DRAFT_CHARS
     )
       error(400);
-    if (sensitiveInput(text)) error(422, 'Sensitive input');
+    checkInput('edit', text);
     if (!(await editChatDraft(params.id, line, n, previous, text))) error(409);
     return json({ ok: true });
   }
@@ -160,7 +160,7 @@ export async function POST({ params, request }) {
   }
   if (!body.text?.trim()) error(400);
   // Reject before saving a chat line or using its words as the title.
-  if (sensitiveInput(body.text)) error(422, 'Sensitive input');
+  checkInput('chat', body.text);
   const said = await say(params.id, body.text.trim(), { now: body.now === true });
   if (!said) error((await getChat(params.id)) ? 500 : 404);
   return json(withAnswerSets(params.id, said));

@@ -2033,3 +2033,26 @@ test('a held question shows a local warning and leaves the chat ready', async ()
   assert.match(String(shownLines(t, 'c1')[0].failed), /Nothing was sent to your AI/);
   assert.deepEqual(t.thinking, {});
 });
+
+test('a refusal locates the issue without copying the message, and an edited send clears it', async () => {
+  const t = thread('c1');
+  const text = 'Notes\nAPI key: invented-value';
+  chatCore(422, { hint: { rule: 'assignment', line: 2, column: 1 }, message: text });
+  assert.equal(await sendLine(t, 'c1', text), false);
+  const line = shownLines(t, 'c1')[0];
+  assert.match(String(line.failed), /line 2, character 1/);
+  assert.equal(line.text, '');
+  assert.ok(!JSON.stringify(t).includes('invented-value'));
+  chatCore(200, {}, [{ id: 'u2', role: 'you', text: 'Notes' }]);
+  assert.equal(await sendLine(t, 'c1', 'Notes'), true);
+  assert.equal(t.lines.c1.length, 1);
+  assert.equal(t.lines.c1[0].failed, undefined);
+});
+
+test('a malformed warning never supplies words to the chat', async () => {
+  const t = thread('c1');
+  chatCore(422, { hint: { rule: 'fictional private phrase', line: 1, column: 1 } });
+  await sendLine(t, 'c1', 'Held');
+  assert.match(String(t.lines.c1[0].failed), /Nothing was sent/);
+  assert.doesNotMatch(JSON.stringify(t), /fictional private phrase/);
+});

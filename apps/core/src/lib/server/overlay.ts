@@ -6,7 +6,7 @@ import {
   type Annotation
 } from '#lib/screen/annotations.ts';
 import { formPreview, formRecall, type FormOption } from './form-profile.ts';
-import { sensitiveInput } from './direct-input.ts';
+import { inputWarning, sensitiveInput } from './direct-input.ts';
 import { INPUT_WARNING } from '../input-warning.ts';
 // The floating panel over other apps: drafts, explanations and answers about what the user
 // selected, and "Put it in". On the Mac `insertInto` pastes; on Windows the shell does
@@ -447,8 +447,15 @@ export async function overlayAsk(
     }
   | { error: string }
 > {
-  if (sensitiveInput(instruction, ctx.selection, mode === 'draft' ? ctx.field : undefined))
-    return { error: INPUT_WARNING };
+  const draft = mode === 'draft' ? ctx.field : undefined;
+  const parts = [instruction, ctx.selection, draft].filter(Boolean);
+  const warning =
+    (instruction && inputWarning('instruction', instruction, 'your instruction')) ||
+    (ctx.selection && inputWarning('selection', ctx.selection, 'the selected text')) ||
+    (draft && inputWarning('field', draft, 'the existing draft')) ||
+    (parts.length > 1 &&
+      inputWarning('combined', parts.join('\n'), 'the combined instruction and text'));
+  if (warning) return { error: warning };
   g.uuliPanelApp = ctx.bundle ?? null;
   const choice = await (await memory()).getSetting<AccessChoice>('access');
   if (!choice?.agent) return { error: NO_AI };

@@ -1,4 +1,4 @@
-import { sensitiveInput } from '#lib/server/direct-input.ts';
+import { checkInput } from '#lib/server/direct-input.ts';
 import { error, json } from '@sveltejs/kit';
 import { memory } from '@uuli/memory';
 import { shownChats } from '#lib/server/chat-privacy.ts';
@@ -22,7 +22,7 @@ export async function GET() {
  */
 export async function POST({ request }) {
   const body = (await request.json().catch(() => ({}))) as { title?: string; context?: string };
-  if (typeof body.title === 'string' && sensitiveInput(body.title)) error(422, 'Sensitive input');
+  if (typeof body.title === 'string') checkInput('title', body.title);
   const empty = await (
     await memory()
   ).db.query<{ id: string }>(
