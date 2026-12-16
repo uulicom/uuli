@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   createDraft,
+  generateNotes,
   assetsFor,
   buildNotes,
   patchDraft,
@@ -123,4 +124,58 @@ test('automation creates drafts only and refuses to edit published releases', ()
     () => patchDraft({ draft: false }, 'v0.0.2', 'sha', 'notes', () => assert.fail()),
     /Only drafts/
   );
+});
+
+test('retry an incomplete release notes preview without retrying release writes', async () => {
+  const calls: string[][] = [];
+  const waits: number[] = [];
+  const notes = await generateNotes(
+    'v0.0.6',
+    'sha',
+    'v0.0.5',
+    (...args: string[]) => {
+      calls.push(args);
+      if (calls.length === 1)
+        throw Object.assign(new Error('gh failed'), { stderr: 'unexpected end of JSON input' });
+      if (calls.length === 2) return {};
+      return { body: 'Installer notes' };
+    },
+    async (ms: number) => {
+      waits.push(ms);
+    }
+  );
+  assert.equal(notes, 'Installer notes');
+  assert.deepEqual(waits, [2000, 4000]);
+  assert.equal(calls.length, 3);
+  for (const args of calls) {
+    assert.deepEqual(args, calls[0]);
+    assert.match(args[2], /releases\/generate-notes$/);
+    for (const field of ['tag_name=v0.0.6', 'target_commitish=sha', 'previous_tag_name=v0.0.5'])
+      assert.ok(args.includes(field));
+  }
+});
+
+test('stop on permanent errors and fail closed after three malformed previews', async () => {
+  for (const [message, count] of [
+    ['HTTP 403', 1],
+    ['HTTP 503', 3],
+    ['Unexpected end of JSON input', 3]
+  ] as const) {
+    let attempts = 0;
+    await assert.rejects(
+      generateNotes(
+        'v0.0.1',
+        'sha',
+        undefined,
+        (...args: string[]) => {
+          attempts++;
+          assert.ok(!args.some((a) => a.startsWith('previous_tag_name=')));
+          throw new Error(message);
+        },
+        async () => {}
+      ),
+      new RegExp(message)
+    );
+    assert.equal(attempts, count);
+  }
 });

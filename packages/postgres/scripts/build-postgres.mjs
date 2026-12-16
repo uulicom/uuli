@@ -230,7 +230,7 @@ function selfTest() {
         "select ('[1,2,3]'::vector <=> '[1,2,4]'::vector) < 0.01 as near;",
         "select to_tsvector('english', 'Running dogs') @@ to_tsquery('english', 'run:*') as words;",
         'create table t (e vector(3)); create index on t using hnsw (e vector_cosine_ops);',
-        'select version();'
+        "select current_setting('server_version') || '/' || extversion from pg_extension where extname = 'vector';"
       ].join(' ');
       const r = execFileSync(
         join(home, 'bin', 'psql'),
@@ -240,7 +240,9 @@ function selfTest() {
         }
       );
       console.log(r.trim());
-      if (!/^t$/m.test(r))
+      if (!r.trim().endsWith(`${POSTGRES.version}/${PGVECTOR.version}`))
+        throw new Error('Unexpected running Postgres or pgvector version');
+      if (r.match(/^t$/gm)?.length !== 2)
         throw new Error('pgvector or full text search did not answer as expected');
     } finally {
       sh(join(home, 'bin', 'pg_ctl'), ['-D', data, '-m', 'fast', '-w', 'stop']);
@@ -251,7 +253,15 @@ function selfTest() {
 }
 
 if (process.platform === 'darwin' && process.arch === 'arm64') {
-  buildMac();
+  if (process.argv.includes('--verify-only')) {
+    const versions = JSON.parse(readFileSync(join(out, 'VERSIONS.json'), 'utf8'));
+    if (
+      versions.postgres !== POSTGRES.version ||
+      versions.pgvector !== PGVECTOR.version ||
+      versions.target !== target
+    )
+      throw new Error('The cached Postgres build does not match the pinned versions and target');
+  } else buildMac();
   selfTest();
   console.log(`Postgres ${POSTGRES.version} with pgvector ${PGVECTOR.version} is in ${out}`);
 } else {

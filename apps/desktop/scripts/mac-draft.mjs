@@ -1,4 +1,5 @@
 // Plan the patch from published Mac releases. Drafts never consume a version.
+import { setTimeout as delay } from 'node:timers/promises';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
 
@@ -115,7 +116,39 @@ export function createDraft(tag, assets, sha, version, notes, run = gh) {
   ]);
 }
 
-function attach() {
+// The preview endpoint generates text without editing the draft. Retry here
+// before the first upload. Never repeat a release write on an ambiguous result.
+export async function generateNotes(tag, sha, previousTag, request = api, wait = delay) {
+  const args = [
+    '-X',
+    'POST',
+    releasesUrl + '/generate-notes',
+    '-f',
+    'tag_name=' + tag,
+    '-f',
+    'target_commitish=' + sha,
+    ...(previousTag ? ['-f', 'previous_tag_name=' + previousTag] : [])
+  ];
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const result = request(...args);
+      if (typeof result?.body !== 'string') throw new Error('Incomplete release notes response');
+      return result.body;
+    } catch (error) {
+      const message = error.stderr || error.message;
+      const transient =
+        error instanceof SyntaxError ||
+        /unexpected end of JSON|incomplete release notes|HTTP (?:5\d\d|429)|timed out|connection reset|unexpected EOF/i.test(
+          message
+        );
+      if (!transient || attempt >= 3) throw error;
+      console.warn('GitHub did not return complete release notes. Retrying.');
+      await wait(attempt * 2000);
+    }
+  }
+}
+
+async function attach() {
   const { version, tag, previous, draft } = plan();
   const sha = process.env.BUILD_SHA;
   if (version !== process.env.VERSION) {
@@ -132,17 +165,8 @@ function attach() {
       throw new Error('The draft and the build are on different histories.');
   }
   const assets = assetsFor(readdirSync('dist'), version);
-  const generated = api(
-    '-X',
-    'POST',
-    releasesUrl + '/generate-notes',
-    '-f',
-    'tag_name=' + tag,
-    '-f',
-    'target_commitish=' + sha,
-    ...(previous ? ['-f', 'previous_tag_name=' + previous.tag_name] : [])
-  );
-  const notes = readFileSync('dist/notes.md', 'utf8') + '\n' + generated.body;
+  const generated = await generateNotes(tag, sha, previous?.tag_name);
+  const notes = readFileSync('dist/notes.md', 'utf8') + '\n' + generated;
   if (draft?.tag_name !== tag) {
     const refs = api(`repos/${repo}/git/matching-refs/tags/${tag}`);
     if (refs.some((r) => r.ref === 'refs/tags/' + tag)) throw new Error(tag + ' already exists.');
@@ -204,6 +228,6 @@ if (import.meta.main) {
     output('build', !released);
     output('version', version);
     output('sha', sha);
-  } else if (process.argv[2] === 'attach') attach();
+  } else if (process.argv[2] === 'attach') await attach();
   else throw new Error('Use plan or attach.');
 }

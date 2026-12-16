@@ -11,10 +11,7 @@ export type HomeOptions = {
   scan?: boolean;
   /** Also a temp folder of the file's own, `<dir>/tmp`, as TMPDIR. */
   tmp?: boolean;
-  /**
-   * Close memory before the folder goes, so the file exits on its own: a row that pins the clock
-   * moves the clock PGlite sets its timers by, and an open database holds the process until then.
-   */
+  /** Set false only for a test that closes the shared database itself. */
   closeMemory?: boolean;
 };
 
@@ -40,12 +37,20 @@ export function useThrowawayHome(tag: string, options: HomeOptions = {}): string
   }
   process.env.UULI_NO_WATCH = '1';
   after(async () => {
-    if (options.closeMemory) await (await (await import('@uuli/memory')).memory()).close();
-    for (const [key, value] of Object.entries(kept)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
+    try {
+      // A PGlite timer can hold a finished worker open for ten seconds.
+      // Never open a database just to close it during teardown.
+      if (options.closeMemory !== false) {
+        const { memory, memoryEngine } = await import('@uuli/memory');
+        if (memoryEngine()) await (await memory()).close();
+      }
+    } finally {
+      for (const [key, value] of Object.entries(kept)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      rmSync(dir, { recursive: true, force: true });
     }
-    rmSync(dir, { recursive: true, force: true });
   });
   return dir;
 }
