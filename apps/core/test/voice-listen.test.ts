@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { hasSpeech } from '../src/lib/voice/speech.ts';
 import { openMicMeter } from '../src/lib/voice/mic-test.ts';
-import { Listener, transcribe } from '../src/lib/voice/listen.ts';
+import { Listener, SpeechModelError, transcribe } from '../src/lib/voice/listen.ts';
+
+test('an unavailable speech model points both shortcuts to Settings', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }));
+  for (const dictation of [false, true]) {
+    await assert.rejects(transcribe(new Float32Array(16000), { dictation }), SpeechModelError);
+  }
+});
 
 function room(seconds: number) {
   let seed = 12;

@@ -96,7 +96,7 @@ extern "C" {
         current: extern "C" fn(u32) -> bool,
         active: extern "C" fn(u32) -> bool,
     ) -> i32;
-    fn uuli_watch_pressure(changed: extern "C" fn(bool));
+    fn uuli_watch_pressure(changed: extern "C" fn(u8));
     fn uuli_mic_inputs(out: *mut c_void, copy: extern "C" fn(*mut c_void, *const u8, usize));
     fn uuli_mic_start(id: u32, uid: *const c_char);
     fn uuli_mic_end(id: u32, discard: bool);
@@ -107,12 +107,33 @@ extern "C" {
     ) -> i32;
 }
 
+static PRESSURE_APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+
+pub(super) fn watch_pressure(app: &AppHandle) {
+    extern "C" fn changed(level: u8) {
+        if let Some(app) = PRESSURE_APP.get() {
+            let state = match level {
+                2 => "critical",
+                1 => "warning",
+                _ => "normal",
+            };
+            super::tell(app, super::PILL, &format!("pressure?.('{state}')"));
+        }
+    }
+    if PRESSURE_APP.set(app.clone()).is_ok() {
+        // SAFETY: the callback has static lifetime and receives only a level.
+        unsafe {
+            uuli_watch_pressure(changed);
+        }
+    }
+}
+
 pub(super) fn edge(mode: &'static str, down: bool, front: Option<&Front>) -> Option<u32> {
     let mut press = PRESS.lock().ok()?;
     let id = press.edge(mode, down)?;
     if down {
         press.begin_launch(mode, front.map(|a| a.pid));
-        if mode == "agent" && DEV.get().is_some() {
+        if mode == "agent" && PRESSURE_APP.get().is_some_and(crate::desktop_dev) {
             // SAFETY: the snapshot keeps only the window handle for this hold.
             unsafe { uuli_window_begin(id, front.map_or(0, |a| a.pid)) };
         }
@@ -278,22 +299,6 @@ pub fn pill_warp(id: u32, text: String) -> bool {
     let target = press.warp.take(super::native::key_presses());
     drop(press);
     target.is_some_and(|t| t.insert(&text))
-}
-
-static DEV: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
-
-pub(super) fn watch_pressure(app: &AppHandle) {
-    extern "C" fn changed(high: bool) {
-        if let Some(app) = DEV.get() {
-            super::tell(app, super::PILL, &format!("pressure?.({high})"));
-        }
-    }
-    if DEV.set(app.clone()).is_ok() {
-        // SAFETY: the callback has static lifetime and receives only a boolean.
-        unsafe {
-            uuli_watch_pressure(changed);
-        }
-    }
 }
 
 impl Press {

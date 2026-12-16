@@ -104,11 +104,15 @@ test('invalid or ambiguous changes leave saved entries intact', async () => {
 
 test('the next Dictation request sees saved changes and removals, other voice requests stay untouched', async (t) => {
   const models = await import('@uuli/models');
+  const { memory } = await import('@uuli/memory');
+  await (await memory()).setSetting('dictationModel', { id: 'base-en', language: 'en' });
+  t.mock.module('../src/lib/server/model-packs.ts', { exports: { ensureModel: async () => {} } });
   let heard = 'Oli and ollie.';
   const hints: boolean[] = [];
   t.mock.module('@uuli/models', {
     exports: {
       ...models,
+      usesPacks: () => true,
       transcribe: async (_audio: Float32Array, options?: { hintUuli: boolean }) => {
         hints.push(!!options?.hintUuli);
         return options?.hintUuli ? 'Open Uuli.' : heard;

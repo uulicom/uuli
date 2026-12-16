@@ -1,6 +1,7 @@
 import { desktopDev } from '#lib/server/homes.ts';
 import { launchDecision, launchRequest } from '#lib/screen/launch.ts';
-import { decideLaunch, decisionPressure, prepareDecision } from '@uuli/models';
+import { selectedSpeechModel } from '#lib/server/ai/dictation-models.ts';
+import { decideLaunch, setMemoryPressure, prepareDecision, prepareSpeech } from '@uuli/models';
 import { messageThreads, requestedNames } from '#lib/server/screen/message-draft.ts';
 import { sensitiveInput } from '#lib/server/direct-input.ts';
 import { record, scope } from '#lib/server/diagnostics.ts';
@@ -85,7 +86,7 @@ export async function POST({ request }) {
   const body = (await request.json()) as {
     on?: unknown;
     action?: unknown;
-    onPressure?: unknown;
+    pressure?: unknown;
     context?: PillContext;
     instruction?: unknown;
     names?: unknown;
@@ -108,11 +109,25 @@ export async function POST({ request }) {
   const looks = Array.isArray(body.looks)
     ? body.looks.filter((id): id is string => typeof id === 'string')
     : [];
-  if (desktopDev() && process.platform === 'darwin') {
-    if (body.action === 'decision-pressure' && typeof body.onPressure === 'boolean') {
-      decisionPressure(body.onPressure);
-      return json({ ok: true });
+  if (body.action === 'prepare-speech') {
+    try {
+      await prepareSpeech(await selectedSpeechModel());
+      record('voice.model', { reason: 'prepared', ms: elapsed() });
+      return json({ ready: true });
+    } catch {
+      record('voice.model', { reason: 'failed', ms: elapsed() }, 'warn');
+      return json({ ready: false });
     }
+  }
+  if (body.action === 'memory-pressure') {
+    const { pressure } = body;
+    if (pressure !== 'normal' && pressure !== 'warning' && pressure !== 'critical')
+      error(400, 'Invalid memory pressure');
+    setMemoryPressure(pressure);
+    record('voice.model', { reason: pressure, ms: elapsed() });
+    return json({ ok: true });
+  }
+  if (desktopDev() && process.platform === 'darwin') {
     if (body.action === 'prepare-decision') {
       try {
         return json({ ready: prepareDecision() });

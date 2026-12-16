@@ -315,6 +315,8 @@ describe('what may start a process or fetch', () => {
    * prompt; a new file that starts a process joins this list with its reason, or the guard fails.
    */
   const PROCESS_FILES: Record<string, string> = {
+    'packages/models/src/speech.ts':
+      'runs the local speech recognizer in the same Node with no inherited environment',
     'packages/models/src/decision.ts':
       'Dev runs its fixed offline decision worker with Node and no inherited environment',
     'packages/models/src/runtime.ts':
@@ -359,6 +361,8 @@ describe('what may start a process or fetch', () => {
    * it runs. None but the runner gives `claude` or `codex` a prompt.
    */
   const VARIABLE_COMMANDS: Record<string, string> = {
+    'packages/models/src/speech.ts#start':
+      'only the bundled speech worker, local audio over IPC and no command-line arguments',
     'packages/models/src/decision.ts#start':
       'this same Node, running only decision-worker.ts with no arguments to classify a spoken app request in Dev',
     [`${RUN}#spawnCli`]: "the runner (runCli): the user's AI app, with the prompt callAi hands it",

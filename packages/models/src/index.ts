@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { env, pipeline } from '@huggingface/transformers';
 import { uuliVoiceFiles } from './voice.ts';
-import { transcribeHere, type SpeechModel } from './whisper.ts';
+import { decisionPressure } from './decision.ts';
+import { speechPressure, type Pressure } from './speech.ts';
+export { prepareSpeech, transcribe } from './speech.ts';
 import { EMBEDDERS, embedderName, embedderSpec, onEmbedderChange, onScale } from './scale.ts';
 import { eachAlone } from './alone.ts';
 import { letGoOfWordList, lightenTokenizers, mappedOptions } from './light.ts';
@@ -145,6 +147,45 @@ export async function embed(texts: string[], opts: { query?: boolean } = {}): Pr
   return inputs.map((t, i) => out[i] ?? fresh.get(t)!);
 }
 
+let pressure: Pressure = 'normal';
+export function memoryPressure() {
+  return pressure;
+}
+
+export function setMemoryPressure(level: Pressure) {
+  if (pressure === level) return;
+  clearTimeout(releaseTimer);
+  pressure = level;
+  decisionPressure(level !== 'normal');
+  if (level !== 'normal') {
+    recent.clear();
+    releaseIdleThreads();
+  }
+  speechPressure(level);
+}
+
+// A model in use during the notification gets another chance to retire once idle.
+let releaseTimer: NodeJS.Timeout | undefined;
+function afterBackgroundWork() {
+  if (pressure === 'normal') return;
+  clearTimeout(releaseTimer);
+  releaseTimer = setTimeout(releaseIdleThreads, pressure === 'critical' ? 1000 : 15_000);
+  releaseTimer.unref();
+}
+
+function releaseIdleThreads() {
+  if (thread && !waiting.size) {
+    const old = thread;
+    thread = null;
+    void old.terminate();
+  }
+  if (modelWorker && !modelWaiting.size) {
+    const old = modelWorker;
+    modelWorker = null;
+    void old.terminate();
+  }
+}
+
 // The vectors of the last texts embedded, by the exact text the model read. A run embeds each
 // page, search, commit and prompt for its topics, then the same text again as a passage; this
 // gives the second its vector without the model. Float32, about 1.5 KB each.
@@ -157,6 +198,7 @@ function remembered(text: string): number[] | undefined {
 }
 
 function remember(text: string, v: Float32Array): void {
+  if (pressure !== 'normal') return;
   recent.delete(text);
   recent.set(text, v);
   if (recent.size > KEEP_VECTORS) recent.delete(recent.keys().next().value!);
@@ -192,11 +234,15 @@ function embedThread(): Worker | null {
     const p = waiting.get(m.id);
     if (!p) return;
     waiting.delete(m.id);
-    if (!waiting.size) w.unref();
+    if (!waiting.size) {
+      w.unref();
+      afterBackgroundWork();
+    }
     if (m.error || !m.data || !m.dims) p.reject(new Error(m.error ?? 'embed: no answer'));
     else p.resolve({ data: m.data, dims: m.dims });
   });
   const fail = (e: Error) => {
+    if (thread !== w) return;
     // The thread is gone: what it was asked fails, and from here the model runs on this thread.
     console.error('uuli: the embedding thread stopped, embedding on the main thread', e);
     threadFailed = true;
@@ -236,31 +282,6 @@ async function embedBatch(batch: string[]): Promise<Batch> {
 export async function embedOne(text: string, opts: { query?: boolean } = {}): Promise<number[]> {
   const [v] = await embed([text], opts);
   return v;
-}
-
-/** Transcribe 16 kHz mono samples to text, on this Mac, on the models' thread. */
-export async function transcribe(
-  samples: Float32Array,
-  {
-    hintUuli = false,
-    model = { path: WHISPER_MODEL, engine: 'english' }
-  }: { hintUuli?: boolean; model?: SpeechModel } = {}
-): Promise<string> {
-  const w = modelThread();
-  if (w) {
-    try {
-      // A copy of its own moves to the thread, so the caller keeps its samples.
-      const copy = Float32Array.from(samples);
-      const r = await askModelThread(w, { kind: 'transcribe', samples: copy, model, hintUuli }, [
-        copy.buffer
-      ]);
-      return String(r.text ?? '').trim();
-    } catch (e) {
-      if (!modelThreadFailed) throw e;
-    }
-  }
-  configure();
-  return transcribeHere(model, samples, hintUuli);
 }
 
 /** Whether the bundled weights are present, for the health check and the setup screen. */
@@ -614,14 +635,9 @@ async function runHeads(first: string, text: string): Promise<HeadsOut> {
   return (await headsRun)(first, text);
 }
 
-// The reaction, moment and heads models and Whisper run on a thread of their own
-// (`model-worker.ts`): ONNX Runtime holds the thread it runs on, so on the server's thread every
-// request would wait behind a model call or a model loading. If the thread cannot start or dies,
-// they run on the calling thread, so nothing stops working.
-type ModelAsk =
-  | { kind: 'pair'; ask: PairAsk }
-  | { kind: 'transcribe'; samples: Float32Array; model: SpeechModel; hintUuli: boolean };
-type ModelReply = { id: number; out?: PairOut; text?: string; error?: string };
+// The reaction, moment and heads models run on a thread of their own.
+type ModelAsk = { kind: 'pair'; ask: PairAsk };
+type ModelReply = { id: number; out?: PairOut; error?: string };
 
 let modelWorker: Worker | null = null;
 let modelThreadFailed = false;
@@ -648,11 +664,15 @@ function modelThread(): Worker | null {
     const p = modelWaiting.get(m.id);
     if (!p) return;
     modelWaiting.delete(m.id);
-    if (!modelWaiting.size) w.unref();
+    if (!modelWaiting.size) {
+      w.unref();
+      afterBackgroundWork();
+    }
     if (m.error) p.reject(new Error(m.error));
     else p.resolve(m);
   });
   const fail = (e: Error) => {
+    if (modelWorker !== w) return;
     console.error('uuli: the models thread stopped, running the models on the main thread', e);
     modelThreadFailed = true;
     modelWorker = null;
@@ -670,17 +690,13 @@ function modelThread(): Worker | null {
   return w;
 }
 
-function askModelThread(
-  w: Worker,
-  ask: ModelAsk,
-  transfer: ArrayBuffer[] = []
-): Promise<ModelReply> {
+function askModelThread(w: Worker, ask: ModelAsk): Promise<ModelReply> {
   const id = nextModelId++;
   const done = new Promise<ModelReply>((resolve, reject) =>
     modelWaiting.set(id, { resolve, reject })
   );
   w.ref();
-  w.postMessage({ id, ...ask }, transfer);
+  w.postMessage({ id, ...ask });
   return done;
 }
 

@@ -235,18 +235,3 @@ int uuli_open_selected(const char *path, const char *identifier, const char *pla
         return 1;
     }
 }
-
-void uuli_watch_pressure(void (*changed)(bool)) {
-    static dispatch_source_t pressure;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-      pressure = dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0,
-                                        DISPATCH_MEMORYPRESSURE_NORMAL | DISPATCH_MEMORYPRESSURE_WARN |
-                                            DISPATCH_MEMORYPRESSURE_CRITICAL,
-                                        dispatch_get_main_queue());
-      dispatch_source_set_event_handler(pressure, ^{
-        changed(dispatch_source_get_data(pressure) != DISPATCH_MEMORYPRESSURE_NORMAL);
-      });
-      dispatch_resume(pressure);
-    });
-}

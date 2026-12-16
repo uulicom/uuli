@@ -844,7 +844,7 @@
         <section id="dictation-models" tabindex="-1" class="grid gap-3">
           {@render heading(
             'Dictation models',
-            'Choose how Uuli transcribes your dictation. Audio stays on this Mac. Your downloads and choice stay in this profile through app updates.'
+            'Choose one model for Dictation, Ask Uuli and live previews. Audio stays on this Mac. Your downloads and choice stay in this profile through app updates.'
           )}
           <DictationModels />
         </section>

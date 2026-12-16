@@ -142,6 +142,15 @@ test('passages are read for meaning, and recall quotes them, fencing other peopl
   );
   const p2 = await messagePassage(message('4', 'Yes, I will bring the lido towels', true));
   await mem.upsertPassages([p1!, p2!]);
+  const { setMemoryPressure } = await import('@uuli/models');
+  setMemoryPressure('critical');
+  try {
+    const deferred = await embedPassages(100, 10_000);
+    assert.equal(deferred.embedded, 0);
+    assert.ok(deferred.left >= 3);
+  } finally {
+    setMemoryPressure('normal');
+  }
   const r1 = await embedPassages(100, 10_000);
   assert.ok(r1.embedded >= 3);
   assert.equal((await mem.unembeddedPassages(10)).length, 0);

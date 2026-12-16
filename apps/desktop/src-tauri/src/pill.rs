@@ -229,9 +229,7 @@ fn front_json(front: Option<&Front>) -> Value {
 /// Opens the pill on the core's `/pill` page, or loads it again after the core restarted. Call it
 /// off the main thread, once the core answers.
 pub fn open(app: &AppHandle, server: &Url, dev_home: Option<&Path>) {
-    if crate::desktop_dev(app) {
-        audio::watch_pressure(app);
-    }
+    audio::watch_pressure(app);
     let url = crate::server::sign_in(server, "/pill", None);
     if let Some(pill) = app.get_webview_window(PILL) {
         let _ = pill.navigate(url);

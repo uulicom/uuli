@@ -78,11 +78,17 @@ test('the pill API rejects marked and invalid requests and never grants access o
     ]) {
       assert.deepEqual(await (await request(payload)).json(), { decision: 'blocked' });
     }
-    await request({ action: 'decision-pressure', onPressure: true });
-    assert.deepEqual(await (await request({})).json(), { decision: 'unavailable' });
+    const { memoryPressure } = await import('@uuli/models');
+    for (const pressure of ['warning', 'critical']) {
+      await request({ action: 'memory-pressure', pressure });
+      assert.equal(memoryPressure(), pressure);
+      assert.deepEqual(await (await request({})).json(), { decision: 'unavailable' });
+    }
+    await request({ action: 'memory-pressure', pressure: 'normal' });
+    assert.equal(memoryPressure(), 'normal');
   } finally {
     if (process.platform === 'darwin')
-      await import('@uuli/models').then((m) => m.decisionPressure(false));
+      await import('@uuli/models').then((m) => m.setMemoryPressure('normal'));
     if (previous === undefined) delete process.env.VITE_UULI_DESKTOP_DEV;
     else process.env.VITE_UULI_DESKTOP_DEV = previous;
   }

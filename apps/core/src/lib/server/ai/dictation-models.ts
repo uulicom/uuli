@@ -12,7 +12,6 @@ import {
   intact,
   modelUrl,
   ModelDownloadError,
-  transcribe,
   WHISPER_MODEL,
   type SpeechModel
 } from '@uuli/models';
@@ -47,7 +46,7 @@ const choices: Choice[] = [
   {
     id: base,
     name: 'Whisper Base English',
-    detail: 'English · Lightweight fallback',
+    detail: 'English · Lightweight',
     engine: 'english'
   },
   {
@@ -132,13 +131,12 @@ export async function modelStatus() {
       removable: !bundled(id) && existsSync(directory(id))
     }))
   );
-  const selected = models.find((m) => m.id === pref.id && m.installed)?.id ?? base;
-  const engine = choices.find((c) => c.id === selected)!.engine;
-  const codes = languages[engine];
-  const warning =
-    selected !== pref.id
-      ? 'Your selected model is unavailable. Uuli is using Whisper Base English.'
-      : '';
+  const selected = pref.id;
+  const engine = choices.find((c) => c.id === selected)?.engine;
+  const codes = engine ? languages[engine] : [];
+  const warning = models.some((m) => m.id === selected && m.installed)
+    ? ''
+    : 'Your selected speech model is unavailable. Download it again or choose another model.';
   return {
     models,
     selected,
@@ -229,8 +227,6 @@ export async function changeModel(action: unknown, id: unknown, language?: unkno
       if (before.id === id && (await available(id)))
         return 'Switch models before removing this one.';
       await rm(directory(id), { recursive: true, force: true });
-      if (before.id === id)
-        await (await memory()).setSetting(key, { ...before, id: base, language: 'en' });
       return;
     }
     if (action !== 'download' || !allowed()) return 'Downloads are unavailable in this profile.';
@@ -253,34 +249,30 @@ export async function changeModel(action: unknown, id: unknown, language?: unkno
   }
 }
 
-export async function dictate(samples: Float32Array) {
-  const pref = await preference();
-  const choice = choices.find((c) => c.id === pref.id);
-  if (choice && choice.id !== base) {
-    const { id, engine } = choice;
-    if (await available(id)) {
-      try {
-        const text = await transcribe(samples, {
-          model: { path: directory(id), engine, language: pref.language }
-        });
-        if (text) return text;
-      } catch {
-        issue = 'Couldn’t use ' + choice.name + '. Uuli tried Whisper Base English instead.';
-      }
-    } else if (!bundled(id)) {
-      issue = 'Your model is missing or damaged. Download it again to use it.';
-    }
-  }
-  return transcribeBase(samples);
+export class SpeechModelUnavailable extends Error {}
+
+const checking = new Map<string, Promise<boolean>>();
+function installed(id: string) {
+  // A quick release can race the press while hashing a newly selected model.
+  if (!checking.has(id))
+    checking.set(
+      id,
+      available(id).finally(() => checking.delete(id))
+    );
+  return checking.get(id)!;
 }
 
-export class DictationDownloadError extends Error {}
-
-export async function transcribeBase(samples: Float32Array, hintUuli = false) {
-  try {
-    await ensureModel('dictation');
-  } catch {
-    throw new DictationDownloadError('Dictation needs a download.');
+// Resolve once per recording so even a spelling retry uses the same weights and language.
+export async function selectedSpeechModel(): Promise<SpeechModel> {
+  const { id, language } = await preference();
+  const choice = choices.find((c) => c.id === id);
+  if (!choice || !(await installed(id))) throw new SpeechModelUnavailable();
+  if (id === base) {
+    try {
+      await ensureModel('dictation');
+    } catch {
+      throw new SpeechModelUnavailable();
+    }
   }
-  return transcribe(samples, { hintUuli });
+  return { path: directory(id), engine: choice.engine, language };
 }

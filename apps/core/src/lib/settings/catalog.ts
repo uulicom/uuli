@@ -254,7 +254,7 @@ export const settings = [
     'voice',
     'dictation-models',
     'Dictation models',
-    'Download and choose an offline speech model for Dictation.',
+    'Download and choose an offline speech model for Dictation, Ask Uuli and live previews.',
     'whisper tiny base small medium large turbo nvidia parakeet cohere transcribe language local voice recognition'
   ),
   entry(

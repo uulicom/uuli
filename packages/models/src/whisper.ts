@@ -1,7 +1,11 @@
-import { AutomaticSpeechRecognitionPipeline, pipeline, Tensor } from '@huggingface/transformers';
+import {
+  AutomaticSpeechRecognitionPipeline,
+  env,
+  pipeline,
+  Tensor
+} from '@huggingface/transformers';
 import { loadCohere2 } from './cohere.ts';
-import { loadParakeet } from './parakeet.ts';
-import { underLoadLock } from './load-lock.ts';
+import { lightenTokenizers } from './light.ts';
 
 const chunks = { chunk_length_s: 30, stride_length_s: 5 };
 
@@ -31,9 +35,11 @@ export type SpeechModel = {
   engine: 'english' | 'whisper' | 'parakeet' | 'cohere' | 'cohere2';
 };
 
-async function load({ path, engine }: SpeechModel) {
+export async function loadSpeechPipeline({ path, engine }: SpeechModel) {
+  env.allowRemoteModels = false;
+  env.allowLocalModels = true;
+  lightenTokenizers();
   if (engine === 'cohere2') return loadCohere2(path);
-  if (engine === 'parakeet') return loadParakeet(path);
   const base = await pipeline('automatic-speech-recognition', path, {
     local_files_only: true,
     dtype:
@@ -59,31 +65,4 @@ async function load({ path, engine }: SpeechModel) {
       ).text.trim();
     }
   };
-}
-
-let fallback: Awaited<ReturnType<typeof load>> | undefined;
-let active: { path: string; recognizer: Awaited<ReturnType<typeof load>> } | undefined;
-let queue = Promise.resolve();
-
-// A live preview and a final pass may overlap. Release old weights only between calls.
-export function transcribeHere(model: SpeechModel, samples: Float32Array, hintUuli = false) {
-  const work = queue.then(async () => {
-    // Live previews and vocabulary checks share Base without evicting a larger model.
-    if (model.engine === 'english') {
-      fallback ??= await underLoadLock(() => load(model));
-      return fallback.run(samples, hintUuli);
-    }
-    if (active?.path !== model.path) {
-      const previous = active;
-      active = undefined;
-      await previous?.recognizer.dispose();
-      active = { path: model.path, recognizer: await underLoadLock(() => load(model)) };
-    }
-    return active.recognizer.run(samples, hintUuli, model.language);
-  });
-  queue = work.then(
-    () => {},
-    () => {}
-  );
-  return work;
 }
