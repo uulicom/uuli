@@ -3,6 +3,19 @@
 
 /** A chat's context when it was started from an idea: `idea:<id>`. Its first line is not typed. */
 export const IDEA_CONTEXT = 'idea:';
+export const MAKE_IDEA_CONTEXT = `${IDEA_CONTEXT}make:`;
+
+/** A Make idea can only produce one of these pieces in a chat. */
+export const MAKE_PIECES = [
+  'reply',
+  'post',
+  'outline',
+  'brief',
+  'plan',
+  'checklist',
+  'brainstorm'
+] as const;
+export type MakePiece = (typeof MAKE_PIECES)[number];
 
 /** Where an idea starts: a chat with its first line, or one of Uuli's own screens. */
 export const IDEA_KINDS = ['chat', 'make', 'organize', 'people', 'buckets', 'defender'] as const;
@@ -34,7 +47,10 @@ export interface IdeaView {
   does: string;
   /** The one number or date that makes it theirs, said big on the card. */
   fact?: { value: string; label: string };
-  start: { kind: IdeaKind; ask?: string };
+  start:
+    | { kind: 'make'; piece: MakePiece; ask: string }
+    | { kind: 'chat'; ask: string }
+    | { kind: Exclude<IdeaKind, 'make' | 'chat'> };
   /** Switches it needs that are off. */
   needs: IdeaSwitch[];
   /** The same switches in Settings' words. */

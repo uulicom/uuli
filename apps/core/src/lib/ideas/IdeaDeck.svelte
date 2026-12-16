@@ -17,6 +17,7 @@
     IDEAS_LOOKING,
     loadIdeas,
     needsLine,
+    openMakeIdea,
     startWords,
     turnOff,
     turnOn,
@@ -75,8 +76,13 @@
   });
 
   async function start(i: IdeaView) {
+    if (busy) return;
     busy = true;
     try {
+      if (i.start.kind === 'make') {
+        await openMakeIdea(i.id, i.start.ask, goto);
+        return;
+      }
       if (i.needs.length) {
         const on = await runSave(() => turnOn(i.needs), toast);
         if (!on) return;
@@ -85,8 +91,9 @@
           await runUndo(() => turnOff(needs), toast);
         });
       }
-      if (i.start.kind === 'chat') await startChat(i.start.ask ?? i.title, ideaContext(i.id));
-      else await goto(IDEA_PLACE[i.start.kind]);
+      if (i.start.kind === 'chat') {
+        if (!(await startChat(i.start.ask, ideaContext(i.id)))) return;
+      } else await goto(IDEA_PLACE[i.start.kind]);
       await runSave(() => answerIdea(i.id, 'started'), toast);
     } finally {
       busy = false;

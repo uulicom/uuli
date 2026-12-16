@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { useThrowawayHome } from './home.ts';
+import { draftsIn } from '../src/lib/draft-cards.ts';
 import { ownAxes } from './fake-embed.ts';
 
 const dir = useThrowawayHome('live-chat', { scan: true, closeMemory: true });
@@ -21,10 +22,15 @@ const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
 const { claudeStream, fakeCli } = await import('./fake-cli.ts');
 type CliRun = import('../src/lib/server/ai/run.ts').CliRun;
 
-before(async () => (await import('@uuli/models')).useEmbedder(ownAxes()));
+before(async () => {
+  const models = await import('@uuli/models');
+  models.useEmbedder(ownAxes());
+  models.useReactor(async () => null);
+});
 after(async () => {
   useCliRunner(null);
   (await import('@uuli/models')).useEmbedder(null);
+  (await import('@uuli/models')).useReactor(null);
 });
 
 before(() => {
@@ -153,6 +159,42 @@ test('with the switch off, a chat is sent as before: no server, and told it cann
 
 /** The system text of the call that wrote the piece. */
 const systemOf = (run: CliRun) => run.args[run.args.indexOf('--system-prompt') + 1] ?? '';
+
+test('accepting a Make idea starts a draft in Uuli and leaves ordinary follow-ups alone', async () => {
+  const { createChat, say, getChat } = await import('../src/lib/server/chats.ts');
+  const mem = await memory();
+  await mem.mergeSetting('access', { agentTools: true, liveWrites: true, autoCreateFiles: true });
+  const id = 'idea-fern';
+  const title = 'Draft a plan for the fair';
+  const question = title + '. Keep the draft in this chat.';
+  await mem.setSetting('ideas', { at: new Date().toISOString(), ideas: [{ id, title }] });
+  const chat = await createChat({ title, context: 'idea:make:' + id });
+  assert.equal(await mem.getSetting('ideas-aside'), null);
+  const piece = 'Set up the stalls before the gates open.';
+  const fake = fakeCli(async (run) => {
+    if (systemOf(run).includes('accepted a Make idea')) {
+      await callThrough(run, 'draft', { as: 'note', text: piece, save: true });
+    }
+    return { text: 'Here is the plan.' };
+  });
+  useCliRunner(fake.runner);
+  await say(chat.id, question);
+  const first = fake.runs.find((r) => systemOf(r).includes('accepted a Make idea'))!;
+  assert.ok(first);
+  assert.ok(!first.args.includes('--permission-prompt-tool'));
+  assert.doesNotMatch(systemOf(first), /You can read this Mac now with Uuli's read tools/);
+  const stored = await getChat(chat.id);
+  assert.equal(stored?.messages[0].text, question);
+  assert.equal(draftsIn(stored?.messages[1].trail)[0]?.text, piece);
+  const aside = await mem.getSetting<{ id: string; how: string }[]>('ideas-aside');
+  assert.equal(aside?.[0]?.id, id);
+  assert.equal(aside?.[0]?.how, 'started');
+  await say(chat.id, 'Can you look up my file?');
+  assert.ok(
+    fake.runs.some((r) => systemOf(r).includes("You can read this Mac now with Uuli's read tools"))
+  );
+  assert.equal(openTurns(), 0);
+});
 
 test('a piece asked for as a file is a draft card and is saved with the write tools, in Uuli Drafts', async () => {
   await (await memory()).mergeSetting('access', { liveWrites: true, autoCreateFiles: true });

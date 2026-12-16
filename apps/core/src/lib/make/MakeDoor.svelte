@@ -2,6 +2,7 @@
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import { onMount, tick } from 'svelte';
   import { startChat } from '#lib/chats/store.svelte.ts';
+  import type { MakeIdea } from '#lib/ideas/ideas.ts';
   import { ago } from '#lib/keepers/types.ts';
   import { NO_AI_LINE } from '#lib/no-ai.ts';
   import { platform } from '#lib/platform.svelte.ts';
@@ -31,12 +32,14 @@
    * pieces kept as files. No mode is picked: the chat's AI reads what was asked.
    */
   let {
+    idea,
     replies,
     pieces,
     kept,
     local,
     aiPicked = true
   }: {
+    idea?: MakeIdea;
     replies: Replyable[];
     pieces: ChatPiece[];
     kept: KeptPiece[];
@@ -51,18 +54,22 @@
   const composer = unfinished('make');
   let box = $state<HTMLTextAreaElement>();
   let starting = $state(false);
+  let opening = $state<string>();
   onMount(() => {
     settle();
-    box?.focus();
+    if (idea) void make(idea.ask, idea.context);
+    else box?.focus();
   });
 
-  async function make(example?: string) {
-    const line = example ?? composer.text;
-    if (!line.trim() || starting) return;
+  async function make(example?: string, context?: string) {
+    const line = (example ?? composer.text).trim();
+    if (!line || starting) return;
+    opening = context ? line : undefined;
     starting = true;
     try {
-      await startChat(line.trim(), undefined, example === undefined ? 'make' : undefined);
+      await startChat(line, context, example === undefined ? 'make' : undefined);
     } finally {
+      opening = undefined;
       starting = false;
     }
   }
@@ -96,10 +103,11 @@
         <!-- The form shows the focus ring for its textarea, so the textarea's own outline is off. -->
         <textarea
           bind:this={box}
-          bind:value={composer.text}
+          value={opening ?? composer.text}
+          oninput={(event) => (composer.text = event.currentTarget.value)}
           disabled={starting}
           rows="2"
-          placeholder="What do you want to make? A reply, a post, a plan, a playlist. Say it your way."
+          placeholder="What do you want to make? A reply, a post, a plan, a checklist. Say it your way."
           aria-label="What do you want to make?"
           class="copyable text-reading placeholder:text-content-muted w-full resize-none bg-transparent outline-none"
           onkeydown={typing}></textarea>
@@ -116,11 +124,13 @@
           </Button>
         </div>
       </form>
-      <div class="flex flex-wrap gap-2" role="group" aria-label="Ways to start">
-        {#each STARTERS as s (s.label)}
-          <Chip onclick={() => void begin(s.stem)}>{s.label}</Chip>
-        {/each}
-      </div>
+      {#if !starting}
+        <div class="flex flex-wrap gap-2" role="group" aria-label="Ways to start">
+          {#each STARTERS as s (s.label)}
+            <Chip onclick={() => void begin(s.stem)}>{s.label}</Chip>
+          {/each}
+        </div>
+      {/if}
     </div>
 
     {#if shown.length}

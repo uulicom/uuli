@@ -266,6 +266,48 @@ describe('the local endpoint', () => {
     }
   });
 
+  test('a Make idea gets only stored reads and draft cards, even with file access on', async () => {
+    const chat = 'make-a-brief';
+    const turn = openTurn({
+      chat,
+      makeIdea: true,
+      agent: ACCESS.agent,
+      access: { ...ACCESS, liveWrites: true },
+      firstLine: 1,
+      now: new Date(),
+      list: { chat, line: null, done: [], own: { text: '', sentences: [], quoted: [] } }
+    })!;
+    try {
+      const body = (await (await rpc(turn.token, 'tools/list')).json()) as {
+        result: { tools: { name: string }[] };
+      };
+      assert.deepEqual(body.result.tools.map((t) => t.name).sort(), [
+        'app_time',
+        'draft',
+        'how_they_write',
+        'list_items',
+        'read_chat',
+        'read_day',
+        'read_text',
+        'search_chats',
+        'search_memory'
+      ]);
+      assert.equal(turn.write, undefined);
+      assert.equal(turn.calendar, undefined);
+      await call(turn.token, 'draft', {
+        as: 'note',
+        text: 'The fair opens on Saturday.',
+        save: true
+      });
+      const { draftsOf } = await import('../src/lib/server/live/draft-tool.ts');
+      const { savedOf } = await import('../src/lib/server/chat-saves.ts');
+      assert.equal(draftsOf(turn)[0]?.text, 'The fair opens on Saturday.');
+      assert.deepEqual(savedOf(turn), []);
+    } finally {
+      closeTurn(turn);
+    }
+  });
+
   test('lists only the tools the switches allow', async () => {
     const turn = openTurn({ agent: ACCESS.agent, access: ACCESS, firstLine: 1, now: new Date() })!;
     const body = (await (await rpc(turn.token, 'tools/list')).json()) as {
