@@ -13,6 +13,7 @@ import { runPairHere, type PairAsk, type PairOut } from './pair.ts';
 import { loadAskHead, scoreAsk, type AskHead, type AskRead } from './asks.ts';
 import { loadLock, releaseHeldBy, underLoadLock } from './load-lock.ts';
 
+export { decideLaunch, decisionPressure, prepareDecision } from './decision.ts';
 export { dictationFiles } from './dictation-files.ts';
 export { installModel, intact, modelUrl, ModelDownloadError } from './model-files.ts';
 export type { SpeechModel } from './whisper.ts';
