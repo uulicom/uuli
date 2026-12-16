@@ -8,12 +8,12 @@ const escape = (s: string) =>
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
 
-function wrap(el: Element, body: string) {
+function wrap(el: Element, body: string, selectedText = el.textContent) {
   const tag = el.localName;
   if (tag === 'br' || tag === 'hr') return `<${tag}>`;
   if (!inline.test(tag) && !blocks.test(tag)) return body;
   if (tag === 'a') {
-    if (!body.replace(/<[^>]*>/g, '').trim()) return body;
+    if (!selectedText?.trim()) return body;
     const href = el.getAttribute('href');
     return href && /^https?:\/\//i.test(href) ? `<a href="${escape(href)}">${body}</a>` : body;
   }
@@ -39,7 +39,7 @@ function formatted(range: Range, text: string) {
   while (parent) {
     const tag = parent.localName;
     if (!inline.test(tag) && !/^(span|ul|ol|table|thead|tbody|tfoot|tr)$/.test(tag)) break;
-    html = wrap(parent, html);
+    html = wrap(parent, html, text);
     parent = parent.parentElement;
   }
   // A multiline message can rely on white-space: pre-wrap for its breaks.

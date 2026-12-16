@@ -115,6 +115,19 @@ test('adjacent blocks keep their breaks and empty links leave their addresses be
   assert.equal(copy('One\nTwo', breaks)?.['text/html'], wrap('div', '<p>One<br>\nTwo</p>'));
 });
 
+test('link labels are checked as text even when they look like markup', () => {
+  const href = 'https://example.org/';
+  const label = '<script>';
+  const fragment = el('div', [
+    el('a', [el('span', [text(' ')])], { href: 'https://example.org/unused' }),
+    el('a', [text(label)], { href })
+  ]);
+  assert.deepEqual(copy(' ' + label, fragment), {
+    'text/plain': ' ' + label,
+    'text/html': wrap('span', ' <a href="https://example.org/">&lt;script&gt;</a>')
+  });
+});
+
 test('editing, empty selections and existing copy handlers stay native', () => {
   assert.equal(copy(''), null);
   for (const overrides of [
