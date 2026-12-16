@@ -122,3 +122,57 @@ test('Connect refuses a foreign folder before any AI app starts', async () => {
     _useConnectRunner(null);
   }
 });
+
+test('Claude setup reports the failing stage without the profile or sign-in output', async (t) => {
+  const { withHistory } = await import('#lib/server/diagnostics.ts');
+  const { openHistory } = await import('#lib/server/diagnostic-store.ts');
+  const db = openHistory(join(dir, 'checks'));
+  const url = new URL('http://127.0.0.1:4600/api/connect?cli=claude');
+  url.searchParams.set('profile', mine);
+  const secret = 'demo-private@example.invalid';
+  t.after(() => {
+    _useConnectRunner(null);
+    db.close();
+  });
+  await withHistory(db, async () => {
+    for (const response of [
+      { ok: true, out: JSON.stringify({ loggedIn: false, email: secret }) },
+      { ok: false, out: secret, failure: 'timeout' as const },
+      { ok: true, out: secret }
+    ]) {
+      _useConnectRunner(async () => response);
+      assert.equal((await (await GET({ url } as never)).json()).connected, false);
+    }
+  });
+  const rows = db.read(0).filter((r) => r.event === 'provider.check');
+  assert.deepEqual(
+    rows.map((r) => 'reason' in r.data && r.data.reason),
+    ['signed-out', 'timeout', 'unrecognized']
+  );
+  assert.ok(!JSON.stringify(rows).includes(secret));
+  assert.ok(!JSON.stringify(rows).includes(mine));
+});
+
+test('a refused MCP origin records a category separate from agent sign-in', async (t) => {
+  const { withHistory } = await import('#lib/server/diagnostics.ts');
+  const { openHistory } = await import('#lib/server/diagnostic-store.ts');
+  const { handleMcp } = await import('#lib/server/mcp.ts');
+  const db = openHistory(join(dir, 'origin'));
+  t.after(() => db.close());
+  const origin = 'https://fictional-private.example.invalid';
+  const response = await withHistory(db, () =>
+    handleMcp(
+      new Request('http://127.0.0.1/mcp', {
+        method: 'POST',
+        headers: { origin, authorization: 'Bearer private-example' }
+      })
+    )
+  );
+  assert.equal(response.status, 403);
+  const rows = db.read(0);
+  assert.deepEqual(
+    rows.map((r) => [r.event, r.data]),
+    [['mcp.denied', { reason: 'origin' }]]
+  );
+  assert.ok(!JSON.stringify(rows).includes('private'));
+});

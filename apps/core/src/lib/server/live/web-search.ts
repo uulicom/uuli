@@ -26,7 +26,7 @@ export async function searchWeb(turn: LiveTurn, excerpts: string[]): Promise<Liv
     prompt: [`Today is ${dayOf(turn.now)}.`, ...excerpts.map((yours) => ({ yours }))]
   });
   if (gate.withheld().length || turn.signal.aborted) return said('The lookup could not be sent.');
-  const result = await callAi({ ...request, agent: turn.agent, ms: 60_000, signal: turn.signal });
+  const result = await callAi({ ...request, agent: turn.agent, ms: 120_000, signal: turn.signal });
   const usedSearch =
     result.ok &&
     result.toolsUsed?.some(
