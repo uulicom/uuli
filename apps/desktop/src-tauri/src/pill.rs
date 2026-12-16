@@ -29,7 +29,7 @@ use objc2::MainThreadMarker;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 use native::{Front, Window};
 use place::{Anchor, Edge, Rect, CLOSED};
@@ -100,6 +100,7 @@ struct State {
     mode: Mode,
     pill: Option<Window>,
     stage: Option<Window>,
+    escape: Option<Escape>,
     annotation: Option<(i32, std::time::Instant, Rect)>,
     /// Whether the window became a panel; a plain window still works, but takes the focus.
     panel: bool,
@@ -312,6 +313,7 @@ pub fn open(app: &AppHandle, server: &Url, dev_home: Option<&Path>) {
             mode: Mode::Rest,
             pill: Some(pill),
             stage: Some(stage),
+            escape: None,
             annotation: None,
             panel,
         });
@@ -377,6 +379,13 @@ fn tick(app: &AppHandle) {
         let pressed = presses != s.presses;
         s.presses = presses;
 
+        // Also release a shortcut if the webview stopped responding.
+        if s.escape
+            .as_ref()
+            .is_some_and(|e| e.since.elapsed() >= Duration::from_secs(180))
+        {
+            release_escape(app, s);
+        }
         let front = native::front();
         if let Some((pid, since, frame)) = s.annotation {
             if front.as_ref().map(|f| f.pid) != Some(pid)
@@ -628,6 +637,7 @@ fn preferences(
             if next {
                 pill.show(mtm);
             } else {
+                release_escape(app, s);
                 tell(app, PILL, "hide()");
                 pill.hide(mtm);
                 if let Some(stage) = s.stage {
@@ -1060,10 +1070,66 @@ pub fn stage_done(app: AppHandle, strokes: Option<Strokes>) {
     });
 }
 
+// Dictation leaves the typing app focused. Borrow just Escape for the hold and
+// its open result, including Escape with the shortcut modifiers still down.
+struct Escape {
+    keys: Vec<Shortcut>,
+    since: std::time::Instant,
+}
+
+fn escape_keys(binding: Option<&str>) -> Vec<Shortcut> {
+    let mut keys = vec![Shortcut::new(None, Code::Escape)];
+    if let Some(key) = binding.and_then(|s| voice_key(s).ok()) {
+        // Command Option Escape belongs to Force Quit.
+        if !key.mods.contains(Modifiers::SUPER | Modifiers::ALT) {
+            keys.push(Shortcut::new(Some(key.mods), Code::Escape));
+        }
+    }
+    keys
+}
+
+fn release_escape(app: &AppHandle, s: &mut State) {
+    if let Some(escape) = s.escape.take() {
+        for key in escape.keys {
+            let _ = app.global_shortcut().unregister(key);
+        }
+    }
+}
+
+fn arm_escape(app: &AppHandle, s: &mut State, id: u32) {
+    let mut keys = escape_keys(s.dictation.as_deref());
+    keys.retain(|key| {
+        app.global_shortcut()
+            .on_shortcut(*key, move |app, _, event| {
+                if event.state() == ShortcutState::Pressed {
+                    audio::cancel(id);
+                    tell(app, PILL, &format!("escape({id})"));
+                }
+            })
+            .is_ok()
+    });
+    s.escape = Some(Escape {
+        keys,
+        since: std::time::Instant::now(),
+    });
+}
+
+#[test]
+fn escape_covers_held_modifiers_and_leaves_force_quit_alone() {
+    let plain = Shortcut::new(None, Code::Escape);
+    assert_eq!(
+        escape_keys(Some("Command+ArrowUp")),
+        vec![plain, Shortcut::new(Some(Modifiers::SUPER), Code::Escape)]
+    );
+    assert_eq!(escape_keys(Some("Command+Alt+KeyV")), vec![plain]);
+    assert_eq!(escape_keys(None), vec![plain]);
+}
+
 /// Gives the keys back to the app in front: the pill closed, or a draft is about to be pasted.
 #[tauri::command]
 pub fn pill_release(app: AppHandle, dismiss: Option<bool>) {
-    on_main(&app, move |_, mtm, s| {
+    on_main(&app, move |app, mtm, s| {
+        release_escape(app, s);
         if dismiss == Some(true) && s.temporary {
             s.temporary = false;
             s.hover = false;
@@ -1083,8 +1149,9 @@ pub fn pill_release(app: AppHandle, dismiss: Option<bool>) {
 
 /// Takes the keys, so a line can be typed after a click on the pill.
 #[tauri::command]
-pub fn pill_keys(app: AppHandle, voice: Option<bool>, quiet: Option<bool>) {
-    on_main(&app, move |_, mtm, s| {
+pub fn pill_keys(app: AppHandle, voice: Option<bool>, quiet: Option<bool>, dictation: Option<u32>) {
+    on_main(&app, move |app, mtm, s| {
+        release_escape(app, s);
         if !s.shown && !s.temporary {
             if voice != Some(true) {
                 return;
@@ -1094,6 +1161,9 @@ pub fn pill_keys(app: AppHandle, voice: Option<bool>, quiet: Option<bool>) {
         }
         if let Some(pill) = s.pill {
             if quiet == Some(true) {
+                if let Some(id) = dictation.filter(|id| *id != 0) {
+                    arm_escape(app, s, id);
+                }
                 pill.show(mtm);
             } else if !pill.has_keys(mtm) {
                 pill.take_keys(mtm);

@@ -106,6 +106,8 @@
   let voiced = $state(false);
   let script = $state('');
   let voiceAsk = $state(false);
+  // A silent release leaves a dismissible message even after the recording ends.
+  let dictationId: number | null = null;
   let held = $state.raw<Hold | null>(null);
   let choosingMic = $state(false);
   let micChoice = $state('');
@@ -303,7 +305,10 @@
 
   // A voice shortcut can show the pill just for this conversation.
   $effect(() => {
-    if (!open && !busy && !dragging && !held) void shell('pill_release', { dismiss: true });
+    if (!open && !busy && !dragging && !held) {
+      dictationId = null;
+      void shell('pill_release', { dismiss: true });
+    }
   });
 
   // A folded answer is kept for a while, then let go.
@@ -389,6 +394,7 @@
   }
 
   function reset(keepThread = false) {
+    dictationId = null;
     if (!keepThread) thread.clear();
     voiced = false;
     clearOutput();
@@ -1062,6 +1068,18 @@
 
   let meter: ReturnType<typeof setTimeout> | undefined;
 
+  function dismissDictation(id: number) {
+    if (dictationId !== id || (held && held.id !== id)) return;
+    dictationId = null;
+    cancelVoice();
+    // Keep any typed request that was already in the pill.
+    note = flash = '';
+    pastePermission = null;
+    settled = true;
+    waiting = false;
+    fold();
+  }
+
   function cancelVoice() {
     clearTimeout(timeout);
     if (held) {
@@ -1095,7 +1113,11 @@
     setOpen(true);
     const start = nativeAudio(h, 'start');
     voiceState(h.trace, h.kind, 'opening');
-    void shell('pill_keys', { voice: true, quiet: true });
+    void shell('pill_keys', {
+      voice: true,
+      quiet: true,
+      dictation: h.kind === 'dictation' ? h.id : undefined
+    });
     if (h.kind === 'dictation' && !warpDictation(h))
       h.editor = post<Editor>({ action: 'cursor', context: h.target }, h.trace);
     const opened = performance.now();
@@ -1207,6 +1229,7 @@
     }
     spoken.stop();
     if (kind === 'dictation') thread.clear();
+    dictationId = kind === 'dictation' ? id : null;
     const h: Hold = {
       trace: voiceID(),
       id,
@@ -1506,6 +1529,7 @@
       },
       region: (r) => void marked(r),
       open: () => void focusLine(),
+      escape: dismissDictation,
       voice: shortcut,
       ink: (visible) => (ink = visible),
       drawn: (paths) => {
@@ -1549,6 +1573,7 @@
     const keys = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (choosingMic) choosingMic = false;
+      else if (dictationId !== null) dismissDictation(dictationId);
       else close();
     };
     window.addEventListener('keydown', keys);
