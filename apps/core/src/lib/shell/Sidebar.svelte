@@ -2,14 +2,14 @@
   import { platform } from '#lib/platform.svelte.ts';
   import { page } from '$app/state';
   import Logo from '#lib/brand/Logo.svelte';
-  import { waitingCount } from '#lib/keepers/store.svelte.ts';
+  import { kept, waitingCount } from '#lib/keepers/store.svelte.ts';
   import Count from '#lib/ui/Count.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import { glideFrom, glideTo, settle } from '#lib/ui/motion.ts';
   import Breather from './Breather.svelte';
   import ChatList from './ChatList.svelte';
   import { palette } from './palette.svelte.ts';
-  import { PLACES, type Place } from './places.ts';
+  import { groupCount, placeNotices, PLACES, type Notice, type Place } from './places.ts';
 
   /** At phone width, whether the menu button has opened the sidebar over the page. */
   let { open = false }: { open?: boolean } = $props();
@@ -27,7 +27,14 @@
   const here = (href: string) =>
     page.url.pathname === href || page.url.pathname.startsWith(`${href}/`);
 
-  const waiting = $derived(waitingCount());
+  const notices = $derived(placeNotices(waitingCount(), kept.open));
+  const macCount = $derived(groupCount('mac', notices));
+  const macPage = $derived(PLACES.find((p) => p.group === 'mac' && here(p.href)));
+  // A manual toggle lasts until the active Mac page or its group's notification count changes.
+  let macOpen = $derived.by(() => {
+    const selected = !!macPage;
+    return macCount > 0 || selected;
+  });
   // Chats that are simply here when the app opens do not play in; a new one is news.
   $effect(() => settle(900));
 
@@ -100,6 +107,17 @@
   ></span>
 {/snippet}
 
+{#snippet badge(notice: Notice | undefined)}
+  {#if notice}
+    <span
+      class="bg-accent-surface text-accent-label text-caption pop-in min-w-5 rounded-full px-1.5 text-center font-semibold"
+      title="{notice.count} {notice.label}"
+    >
+      <Count value={notice.count} /><span class="sr-only"> {notice.label}</span>
+    </span>
+  {/if}
+{/snippet}
+
 {#snippet link(p: Place)}
   {@const on = here(p.href)}
   <a
@@ -118,14 +136,7 @@
         : ''}"
     />
     <span class="min-w-0 flex-1 truncate">{p.label}</span>
-    {#if p.href === '/list' && waiting}
-      <span
-        class="bg-accent-surface text-accent-label text-caption pop-in min-w-5 rounded-full px-1.5 text-center font-semibold"
-        title="{waiting} waiting on you"
-      >
-        <Count value={waiting} /><span class="sr-only"> waiting on you</span>
-      </span>
-    {/if}
+    {@render badge(notices[p.href])}
   </a>
 {/snippet}
 
@@ -149,6 +160,7 @@
         >
           {#if on}{@render here_mark()}{/if}
           <span class="min-w-0 flex-1 truncate">{k.label}</span>
+          {@render badge(notices[k.href])}
         </a>
       {/each}
     </div>
@@ -213,24 +225,53 @@
   </nav>
 
   <nav class="flex flex-col gap-0.5" aria-label="Your {w.computer}">
-    <h2
-      class="text-content-muted text-caption px-2.5 pb-1 font-sans font-medium [@media(max-height:720px)]:sr-only"
-    >
-      Your {w.computer}
+    <h2 class="font-sans">
+      <button
+        type="button"
+        class="text-content-secondary text-small hover:text-content-primary hover:bg-surface-card pressable flex h-7 w-full items-center gap-1.5 rounded-8 px-2.5 text-start font-medium"
+        aria-expanded={macOpen}
+        aria-controls="mac-places"
+        onclick={() => (macOpen = !macOpen)}
+      >
+        <Icon
+          name="chevron-right"
+          size={13}
+          class="ease-out-soft transition-[rotate] duration-(--motion-fast) {macOpen
+            ? 'rotate-90'
+            : ''}"
+        />
+        <span class="min-w-0 flex-1 truncate">Your {w.computer}</span>
+        {#if !macOpen && macCount}
+          {@render badge({
+            count: macCount,
+            label: macCount === 1 ? 'notification' : 'notifications'
+          })}
+        {/if}
+      </button>
     </h2>
-    {#each group('mac') as p (p.href)}{@render place(p)}{/each}
+    <div id="mac-places" hidden={!macOpen} class="flex flex-col gap-0.5">
+      {#each group('mac') as p (p.href)}{@render place(p)}{/each}
+    </div>
   </nav>
 
   <ChatList hereMark={here_mark} />
 
   <div class="flex flex-col gap-0.5">
     {#each group('app') as p (p.href)}{@render place(p)}{/each}
-    {#if import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV}
+    {#if import.meta.env.DEV}
+      {#if import.meta.env.VITE_UULI_DESKTOP_DEV}
+        <a
+          href="/?again"
+          class="text-content-secondary text-small hover:text-content-primary px-2.5 py-1.5"
+        >
+          Run reveal again
+        </a>
+      {/if}
       <a
-        href="/?again"
+        href="/dev/reveal-lab"
         class="text-content-secondary text-small hover:text-content-primary px-2.5 py-1.5"
       >
-        Run reveal again
+        Reveal lab
       </a>
     {/if}
     <Breather />

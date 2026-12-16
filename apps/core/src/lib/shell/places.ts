@@ -1,3 +1,4 @@
+import type { KeeperView } from '#lib/keepers/types.ts';
 import type { IconName } from '#lib/ui/Icon.svelte';
 
 /**
@@ -132,3 +133,30 @@ export const PLACES: Place[] = [
     words: ['voice', 'rules', 'guardrails', 'privacy', 'connect', 'ai']
   }
 ];
+
+export interface Notice {
+  count: number;
+  label: string;
+}
+
+export type Notices = Partial<Record<string, Notice>>;
+
+/** Only live notifications. The sidebar never runs a scan to count them. */
+export function placeNotices(waiting: number, open: readonly Pick<KeeperView, 'kind'>[]): Notices {
+  const scams = open.filter((item) => item.kind === 'scam').length;
+  const notices: Notices = {};
+  if (waiting) notices['/list'] = { count: waiting, label: 'waiting on you' };
+  if (scams)
+    notices['/defender'] = {
+      count: scams,
+      label: scams === 1 ? 'possible scam' : 'possible scams'
+    };
+  return notices;
+}
+
+export function groupCount(group: Place['group'], notices: Notices): number {
+  return PLACES.reduce(
+    (total, p) => total + (p.group === group ? (notices[p.href]?.count ?? 0) : 0),
+    0
+  );
+}
