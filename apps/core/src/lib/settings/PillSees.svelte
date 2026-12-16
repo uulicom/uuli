@@ -6,7 +6,7 @@
 
   /**
    * "Let Uuli see the window when you ask": an ask from the pill takes one picture of the window
-   * in front, or of the part of the screen the user marked. Off until they turn it on, here or
+   * in front, or of each full window the user marked. Off until they turn it on, here or
    * the first time the pill asks.
    * docs/decisions/2026-12-11_the-pill-sees-the-window-when-you-ask.md
    */
@@ -38,11 +38,11 @@
       {#if failed}
         {READ_FAILED}
       {:else}
-        When you ask from the pill over another app, Uuli takes one picture of the window in front,
-        or of the part you mark. It covers detected secrets and sends the picture to your AI once.
-        The chat uses a description of the picture. The request and answer stay in your chat
-        history. Uuli discards the picture and skips password apps. macOS asks for Screen Recording
-        the first time.
+        When you ask from the pill, Uuli uses the front window. Drawing instead includes each full
+        window you touch, even parts behind another window. Uuli skips password apps, covers
+        detected secrets and sends each picture to your AI once, then discards it. Chat uses a
+        description and keeps your request and answer. macOS asks for Screen Recording the first
+        time.
       {/if}
     </div>
   </div>

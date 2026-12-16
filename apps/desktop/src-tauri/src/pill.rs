@@ -69,6 +69,7 @@ enum Mode {
     },
     Draw {
         origin: (f64, f64),
+        locked: bool,
         started: std::time::Instant,
     },
     /// The stage waits for a region on this display.
@@ -453,14 +454,32 @@ fn tick(app: &AppHandle) {
                     };
                 }
             }
-            Mode::Draw { origin, started } => {
+            Mode::Draw {
+                mut origin,
+                locked,
+                started,
+            } => {
                 if started.elapsed().as_secs() >= 120 {
                     stage.hide(mtm);
                     tell(app, STAGE, "rest()");
                     tell(app, PILL, "drawn(null)");
                     BUSY.store(false, Ordering::Relaxed);
                 } else {
-                    s.mode = Mode::Draw { origin, started };
+                    let locked = locked || pressed || native::pressing();
+                    if !locked {
+                        if let Some(next) = place::screen_at(&screens, at) {
+                            let pos = (next.frame.x, next.frame.y);
+                            if pos != origin {
+                                stage.set_frame(mtm, next.frame);
+                                origin = pos;
+                            }
+                        }
+                    }
+                    s.mode = Mode::Draw {
+                        origin,
+                        locked,
+                        started,
+                    };
                 }
             }
             Mode::Rest => {}
@@ -960,6 +979,7 @@ pub fn pill_pick(app: AppHandle, draw: Option<bool>, cancel: Option<bool>) {
         s.mode = if drawing {
             Mode::Draw {
                 origin: (screen.frame.x, screen.frame.y),
+                locked: false,
                 started: std::time::Instant::now(),
             }
         } else {

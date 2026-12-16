@@ -240,6 +240,8 @@ Decision: `docs/decisions/2026-11-19_uuli-in-other-apps-pastes-never-sends.md`.
 
 ## The pill over other apps
 
+- Mark includes up to six entire windows touched by visible strokes. Recheck the targets before using the pictures. Unmarked questions use the front window.
+
 - `lib/screen/annotations.ts` defines the visual answer schema and maps bounded coordinates back to the original picture. `overlay.ts` uses the gated vision call, and only the pill can request temporary marks from the Mac stage.
 
 Decision: `docs/decisions/2026-12-11_the-pill-sees-the-window-when-you-ask.md`. The shell's side: `apps/desktop/CLAUDE.md`, step 6.

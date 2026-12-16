@@ -109,7 +109,7 @@ export async function POST({ request }) {
     const annotated = Array.isArray(body.marks) && body.marks.length > 0;
     let reason: Fields<'pill.capture'>['reason'] = 'failed';
     try {
-      const result = await pillLook(context, rect, body.marks);
+      const result = await pillLook(context, rect, body.marks, MOST_LOOKS - looks.length);
       reason = 'look' in result ? 'ok' : 'need' in result ? 'switch' : (result.reason ?? 'blocked');
       return json(result);
     } finally {

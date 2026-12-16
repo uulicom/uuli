@@ -1,4 +1,4 @@
-// The pill over other apps: an ask about the window in front, with one look at it.
+// The pill over other apps: one look at the front window or each marked window.
 // docs/decisions/2026-12-11_the-pill-sees-the-window-when-you-ask.md
 //
 // A look is two steps, so the pill can show what it saw before anything is sent: `pillLook` takes
@@ -9,7 +9,7 @@ import type { AccessChoice } from '@uuli/contract';
 import { namesSecret } from '@uuli/funnel';
 import { memory } from '@uuli/memory';
 import type { Annotation } from '#lib/screen/annotations.ts';
-import { pictureStrokes, type Box, type Shot } from '#lib/screen/geometry.ts';
+import type { Box, Shot } from '#lib/screen/geometry.ts';
 import { callAi } from './ai/call.ts';
 import { openGate } from './gate/index.ts';
 import { overlayAsk, type OverlayContext } from './overlay.ts';
@@ -24,6 +24,7 @@ import {
   endLook,
   getLook,
   takeLook,
+  markedWindows,
   type Look,
   type NoLook,
   type OnScreen
@@ -42,7 +43,7 @@ export interface PillLook extends Shot {
 }
 
 /** The most looks one ask may carry. */
-export const MOST_LOOKS = 3;
+export const MOST_LOOKS = 6;
 
 /**
  * Apps whose windows hold other secrets than the ones on screen: Uuli takes no picture of them,
@@ -118,30 +119,40 @@ const asPillLook = (look: Look): PillLook => ({
 });
 
 /**
- * Takes one look: the front window of the app the pill was over, or the region the user marked.
+ * Use the front window by default, or the windows the user marked.
  * `need: 'switch'` when the user has not said yes to looking yet; nothing is taken then.
  */
 export async function pillLook(
   ctx: PillContext,
   rect?: Box,
-  marks?: unknown
-): Promise<{ look: PillLook } | { need: 'switch' } | { error: string; reason?: NoLook }> {
+  marks?: unknown,
+  limit = MOST_LOOKS
+): Promise<
+  | { look: PillLook; additional?: PillLook[] }
+  | { need: 'switch' }
+  | { error: string; reason?: NoLook }
+> {
   if (!(await setUp())) return { error: SET_UP_FIRST };
   if (!(await pillSees()).on) return { need: 'switch' };
   // Over such an app the pill looks at nothing. A region may also hold another app's window:
   // `takeLook` judges every app with a window in the look's place.
   if (neverPictured({ bundle: ctx.bundle, app: ctx.app })) return { error: NO_PASSWORD_APPS };
+  if (Array.isArray(marks) && marks.length) {
+    const shots = await markedWindows(marks, neverPictured, Math.min(limit, MOST_LOOKS), rect);
+    if (shots === 'blocked') return { error: REGION_HAS_PASSWORD_APP };
+    if (shots === 'outside')
+      return {
+        error: 'Your marks were outside the visible windows. Point inside a window and try again.'
+      };
+    if (shots === 'limit')
+      return { error: 'Mark up to six windows per question. Remove a window or draw again.' };
+    if (typeof shots === 'string') return { error: WHY[shots], reason: shots };
+    return { look: asPillLook(shots[0]), additional: shots.slice(1).map(asPillLook) };
+  }
   if (!rect && !ctx.pid) return { error: WHY['no-window'] };
   const got = await takeLook(rect ? { rect } : { pid: ctx.pid as number }, neverPictured);
   if (got === 'blocked') return { error: rect ? REGION_HAS_PASSWORD_APP : NO_PASSWORD_APPS };
   if (typeof got === 'string') return { error: WHY[got], reason: got };
-  if (Array.isArray(marks) && marks.length) {
-    got.strokes = pictureStrokes(got, marks);
-    if (!got.strokes.length) {
-      dropLook(got.id);
-      return { error: 'Your marks were outside the front window. Point inside it and try again.' };
-    }
-  }
   return { look: asPillLook(got) };
 }
 
@@ -158,7 +169,7 @@ export async function pillPresentation(
   if (looks.some((look) => !look)) return 'agent';
   const access = await (await memory()).getSetting<AccessChoice>('access');
   if (!access?.agent || !access.pillSees || !(await fullTextAllowed(access))) return 'agent';
-  const window = looks.length === 1 && looks[0]?.kind === 'window';
+  const window = looks.length === 1 && looks[0]?.kind === 'window' && !looks[0].strokes?.length;
   const gate = await openGate('panel');
   const request = await gate.seal({
     currentQuestion: question,
@@ -199,7 +210,11 @@ export async function pillAsk(
   chat?: string,
   spoken = false
 ) {
-  const ids = lookIds.slice(0, MOST_LOOKS);
+  if (lookIds.length > MOST_LOOKS) {
+    for (const id of lookIds) dropLook(id);
+    return { error: 'Mark up to six windows per question.' };
+  }
+  const ids = lookIds;
   // Each look is the ask's from here: off its five-minute timer, and removed when the ask ends.
   const looks = ids.flatMap((id) => claimLook(id) ?? []);
   try {
@@ -230,7 +245,13 @@ export async function pillAsk(
         return answer;
       }
       if (mode === 'form') {
-        if (looks.length !== 1 || looks[0].kind !== 'window' || !ctx.pid || neverPictured(ctx))
+        if (
+          looks.length !== 1 ||
+          looks[0].kind !== 'window' ||
+          looks[0].strokes?.length ||
+          !ctx.pid ||
+          neverPictured(ctx)
+        )
           return { error: 'Turn on Current window to preview a form.' };
         const editor = await holdEditor('form', ctx.pid);
         if (!editor.id) return editor;
