@@ -735,16 +735,18 @@ test('the AI chooses a preview from the live request alone, with no screen or to
     assert.ok(!run.args.includes('--input-format'));
     assert.ok(!JSON.stringify(run).includes('pears'));
     assert.ok(JSON.stringify(run).includes('Help me sign up here.'));
-    assert.equal(await pillPresentation('Help me sign up here.', [region.look.id]), 'agent');
+    assert.equal(await pillPresentation('Help me sign up here.', [region.look.id]), 'annotate');
     presentation = 'draft';
     assert.equal(await pillPresentation('What should I say back?', [region.look.id]), 'draft');
     presentation = 'agent';
+    assert.equal(await pillPresentation('Can you explain this?', ids), 'annotate');
+    presentation = 'task';
     assert.equal(
       await pillPresentation('Change the layout of the registration page.', ids),
       'agent'
     );
     presentation = 'submit';
-    assert.equal(await pillPresentation('Anything else', ids), 'agent');
+    assert.equal(await pillPresentation('Anything else', ids), 'annotate');
     const before = fake.runs.length;
     assert.equal(await pillPresentation('Help me sign up', []), 'agent');
     assert.equal(await pillPresentation(KEY, ids), 'agent');
@@ -755,6 +757,76 @@ test('the AI chooses a preview from the live request alone, with no screen or to
     dropLook(window.look.id);
     dropLook(region.look.id);
   }
+});
+
+test('screen answers stay out of Chats until a click, with fenced follow-ups and no new AI turn', async () => {
+  const { mem } = await setUp();
+  const { continueScreen } = await import('../src/lib/server/pill.ts');
+  const { listChats, getChat } = await import('../src/lib/server/chats.ts');
+  const before = (await listChats()).length;
+  helper();
+  const fake = fakeCli(() => ({
+    value: {
+      text: 'The amber button pauses the timer.',
+      speech: 'Tap the amber button.',
+      marks: []
+    }
+  }));
+  useCliRunner(fake.runner);
+  async function ask(question: string, id?: string, pid = NOTES.pid) {
+    const shot = await pillLook(NOTES);
+    assert.ok('look' in shot);
+    const answer = await pillAsk(
+      'annotate',
+      { ...NOTES, pid },
+      question,
+      [shot.look.id],
+      undefined,
+      true,
+      undefined,
+      id
+    );
+    assert.ok('exchange' in answer && typeof answer.exchange === 'string');
+    return answer.exchange;
+  }
+  const first = await ask('Which button pauses the timer?');
+  const second = await ask('Where is that one?', first);
+  assert.match(JSON.stringify(fake.runs[1]), /Which button pauses the timer/);
+  assert.match(
+    fake.runs[1].input ?? '',
+    /<their_words_([a-z0-9]+)>.*Which button pauses the timer.*<\/their_words_\1>/
+  );
+  assert.doesNotMatch(JSON.stringify(fake.runs[1]), /Tap the amber button/);
+  await ask('Which screen?', first, 931);
+  assert.doesNotMatch(JSON.stringify(fake.runs[2]), /Which button pauses the timer/);
+  assert.equal((await listChats()).length, before);
+  assert.equal(await continueScreen('unknown'), null);
+  const [id, retry] = await Promise.all([continueScreen(second), continueScreen(second)]);
+  assert.ok(id);
+  assert.equal(retry, id);
+  assert.equal((await listChats()).length, before + 1);
+  const chat = await getChat(id);
+  assert.deepEqual(
+    chat?.messages.map((m) => [m.role, m.text]),
+    [
+      ['you', 'Which button pauses the timer?'],
+      ['uuli', 'The amber button pauses the timer.'],
+      ['you', 'Where is that one?'],
+      ['uuli', 'The amber button pauses the timer.']
+    ]
+  );
+  assert.doesNotMatch(JSON.stringify(chat), /Tap the amber button/);
+  assert.equal(fake.runs.length, 3);
+  const rows = await mem.db.query<{ others_read: boolean }>(
+    "select others_read from chat_messages where chat_id=$1 and role='uuli'",
+    [id]
+  );
+  assert.deepEqual(
+    rows.rows.map((row) => row.others_read),
+    [true, true]
+  );
+  await setPillSees(false);
+  assert.equal(await continueScreen(first), null);
 });
 
 test('a general agent request without a window starts a chat directly', async () => {
