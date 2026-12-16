@@ -178,9 +178,62 @@ pub fn screen_of(screens: &[Screen], id: u32) -> Option<&Screen> {
         .or_else(|| screens.first())
 }
 
+/// A window spanning two displays belongs to the one showing most of it.
+pub fn window_display(screens: &[Screen], window: Rect) -> Option<u32> {
+    let mut best = None;
+    let mut largest = 0.;
+    for screen in screens {
+        let f = screen.frame;
+        let width = (f.x + f.w).min(window.x + window.w) - f.x.max(window.x);
+        let height = (f.y + f.h).min(window.y + window.h) - f.y.max(window.y);
+        if width > 0. && height > 0. && width * height > largest {
+            largest = width * height;
+            best = Some(screen.id);
+        }
+    }
+    best
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_the_clip_keeps_the_same_surface_at_the_dock() {
+        let screen = laptop();
+        for edge in [Edge::Top, Edge::Right, Edge::Bottom, Edge::Left] {
+            let anchor = Anchor { edge, slot: 2 };
+            let position = |size| {
+                let panel = frame(&screen, anchor, size);
+                let view = surface(edge, panel);
+                assert!(view.x <= 0. && view.y <= 0.);
+                assert!(view.x + view.w >= panel.w && view.y + view.h >= panel.h);
+                (panel.x + view.x, panel.y + view.y, view.w, view.h)
+            };
+            for size in [(306., 122.), (450., 122.), (322., 122.), (231., 122.)] {
+                assert_eq!(position(CLOSED), position(size));
+            }
+        }
+    }
+
+    #[test]
+    fn focus_follows_the_window_across_the_origin() {
+        let mut left = laptop();
+        left.id = 2;
+        left.frame.x = -left.frame.w;
+        let screens = [laptop(), left];
+        let mut window = Rect {
+            x: -600.,
+            y: 150.,
+            w: 900.,
+            h: 500.,
+        };
+        assert_eq!(window_display(&screens, window), Some(2));
+        window.x = -200.;
+        assert_eq!(window_display(&screens, window), Some(1));
+        window.y = -1000.;
+        assert_eq!(window_display(&screens, window), None);
+    }
 
     /// A 1512 by 982 laptop screen: a 38 point notch and menu bar above, a 70 point Dock below.
     fn laptop() -> Screen {
@@ -198,24 +251,6 @@ mod tests {
                 w: 1512.0,
                 h: 874.0,
             },
-        }
-    }
-
-    #[test]
-    fn changing_the_clip_keeps_the_same_surface_at_the_dock() {
-        let screen = laptop();
-        for edge in [Edge::Top, Edge::Right, Edge::Bottom, Edge::Left] {
-            let anchor = Anchor { edge, slot: 2 };
-            let position = |size| {
-                let panel = frame(&screen, anchor, size);
-                let view = surface(edge, panel);
-                assert!(view.x <= 0. && view.y <= 0.);
-                assert!(view.x + view.w >= panel.w && view.y + view.h >= panel.h);
-                (panel.x + view.x, panel.y + view.y, view.w, view.h)
-            };
-            for size in [(306., 122.), (450., 122.), (322., 122.), (231., 122.)] {
-                assert_eq!(position(CLOSED), position(size));
-            }
         }
     }
 
