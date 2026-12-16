@@ -162,6 +162,7 @@ fn main() {
         pill::pill_cancel_key,
         pill::pill_cloak,
         pill::pill_title,
+        pill::pill_drawing_target,
         pill::stage_done
     ]);
     // A failure here is logged, not a panic: a windowed app's panic message goes nowhere.

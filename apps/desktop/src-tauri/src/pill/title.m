@@ -2,6 +2,7 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
+#import <CommonCrypto/CommonDigest.h>
 
 size_t uuli_window_title(pid_t pid, char *buffer, size_t capacity) {
     @autoreleasepool {
@@ -31,27 +32,149 @@ size_t uuli_window_title(pid_t pid, char *buffer, size_t capacity) {
     }
 }
 
-// The front app can switch windows or displays without changing process.
-// Read bounds only, in the same top-left coordinates as screen capture.
+
+// The window list uses exactly the same front-to-back selection as screen.swift.
+static NSDictionary *frontWindow(pid_t pid) {
+    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    for (NSDictionary *window in windows) {
+        if ([window[(id)kCGWindowOwnerPID] intValue] != pid ||
+            [window[(id)kCGWindowLayer] intValue] != 0 ||
+            [window[(id)kCGWindowAlpha] doubleValue] <= 0) continue;
+        CGRect rect;
+        if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)window[(id)kCGWindowBounds], &rect) ||
+            rect.size.width < 40 || rect.size.height < 40) continue;
+        NSNumber *number = window[(id)kCGWindowNumber];
+        if (number.unsignedIntValue)
+            return @{@"id":number, @"frame":[NSValue valueWithRect:rect]};
+    }
+    return nil;
+}
+
 bool uuli_front_bounds(pid_t pid, double *bounds) {
     @autoreleasepool {
-        NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
-            kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
-        for (NSDictionary *window in windows) {
-            if ([window[(id)kCGWindowOwnerPID] intValue] != pid ||
-                [window[(id)kCGWindowLayer] intValue] != 0 ||
-                [window[(id)kCGWindowAlpha] doubleValue] <= 0)
-                continue;
-            CGRect rect;
-            if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)window[(id)kCGWindowBounds], &rect) ||
-                rect.size.width < 40 || rect.size.height < 40)
-                continue;
-            bounds[0] = rect.origin.x;
-            bounds[1] = rect.origin.y;
-            bounds[2] = rect.size.width;
-            bounds[3] = rect.size.height;
-            return true;
+        NSDictionary *window = frontWindow(pid);
+        if (!window) return false;
+        CGRect rect = [window[@"frame"] rectValue];
+        bounds[0] = rect.origin.x;
+        bounds[1] = rect.origin.y;
+        bounds[2] = rect.size.width;
+        bounds[3] = rect.size.height;
+        return true;
+    }
+}
+
+static id attribute(id item, CFStringRef name) {
+    if (!item || CFGetTypeID((__bridge CFTypeRef)item) != AXUIElementGetTypeID()) return nil;
+    CFTypeRef value = NULL;
+    AXUIElementRef element = (__bridge AXUIElementRef)item;
+    AXUIElementSetMessagingTimeout(element, 0.06);
+    if (AXUIElementCopyAttributeValue(element, name, &value) != kAXErrorSuccess) return nil;
+    return CFBridgingRelease(value);
+}
+
+// Stop at the page boundary. Never walk page content or inspect focused fields.
+// Comparing AX objects distinguishes two tabs even when they show the same page.
+static id pageElement(id window) {
+    NSMutableArray *queue = [NSMutableArray arrayWithObject:window];
+    double end = NSProcessInfo.processInfo.systemUptime + 0.15;
+    for (NSUInteger i = 0; i < queue.count && i < 96; i++) {
+        if (NSProcessInfo.processInfo.systemUptime >= end) break;
+        id item = queue[i];
+        NSString *role = attribute(item, kAXRoleAttribute);
+        if ([role isEqual:@"AXWebArea"]) return item;
+        if (i && ![role isEqual:@"AXGroup"] && ![role isEqual:@"AXScrollArea"] &&
+            ![role isEqual:@"AXSplitGroup"] && ![role isEqual:@"AXTabGroup"] &&
+            ![role isEqual:@"AXLayoutArea"] && ![role isEqual:@"AXUnknown"]) continue;
+        NSArray *children = attribute(item, kAXChildrenAttribute);
+        if (![children isKindOfClass:NSArray.class]) continue;
+        for (id child in children) {
+            if (queue.count >= 96) break;
+            [queue addObject:child];
         }
-        return false;
+    }
+    return nil;
+}
+
+// Keep a digest only in native memory. Neither address nor title goes to diagnostics.
+static NSData *fingerprint(id value) {
+    NSString *string = [value isKindOfClass:NSURL.class] ? [value absoluteString] : value;
+    if (![string isKindOfClass:NSString.class] || !string.length) return nil;
+    NSData *data = [string dataUsingEncoding:NSUTF8StringEncoding];
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(data.bytes, (CC_LONG)data.length, digest);
+    return [NSData dataWithBytes:digest length:sizeof(digest)];
+}
+
+static BOOL browser(NSRunningApplication *app) {
+    NSArray *types = [NSBundle bundleWithURL:app.bundleURL].infoDictionary[@"CFBundleURLTypes"];
+    for (NSDictionary *type in types)
+        for (NSString *scheme in type[@"CFBundleURLSchemes"])
+            if ([scheme.lowercaseString isEqual:@"https"] || [scheme.lowercaseString isEqual:@"http"]) return YES;
+    return NO;
+}
+
+static NSDictionary *drawingTarget(pid_t pid) {
+    NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
+    if (app.processIdentifier != pid || IsSecureEventInputEnabled()) return nil;
+    NSDictionary *window = frontWindow(pid);
+    if (!window) return nil;
+    NSMutableDictionary *target = [window mutableCopy];
+    target[@"pid"] = @(pid);
+    id focused = nil;
+    if (AXIsProcessTrusted()) {
+        id application = CFBridgingRelease(AXUIElementCreateApplication(pid));
+        focused = attribute(application, kAXFocusedWindowAttribute);
+    }
+    id page = focused ? pageElement(focused) : nil;
+    NSData *document = fingerprint(attribute(page, kAXURLAttribute)) ?:
+        fingerprint(attribute(focused, kAXDocumentAttribute));
+    if (page) target[@"page"] = page;
+    if (document) target[@"document"] = document;
+    // Some browsers expose neither the page nor its document to Accessibility.
+    // In that case retain the old conservative title check, never trust a PID alone.
+    if (!page && !document && browser(app)) {
+        NSData *label = fingerprint(attribute(focused, kAXTitleAttribute));
+        if (!label) return nil;
+        target[@"fallback"] = label;
+    }
+    if (NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier != pid ||
+        ![window isEqual:frontWindow(pid)]) return nil;
+    return target;
+}
+
+static int compareDrawing(NSDictionary *before, NSDictionary *now) {
+    if (!before || !now) return -1;
+    if (![before[@"pid"] isEqual:now[@"pid"]] || ![before[@"id"] isEqual:now[@"id"]]) return -2;
+    if (![before[@"frame"] isEqual:now[@"frame"]]) return -3;
+    for (NSString *key in @[@"page", @"document", @"fallback"]) {
+        if (!before[key] && !now[key]) continue;
+        if (!before[key] || !now[key]) return -1;
+        if (![before[key] isEqual:now[key]]) return -4;
+    }
+    return 0;
+}
+
+// The pill holds one answer at a time. Only the opaque generation crosses the bridge.
+int uuli_drawing_target(pid_t pid, int expected) {
+    @autoreleasepool {
+        static NSDictionary *pictured;
+        static int generation;
+        static double until;
+        NSDictionary *now = drawingTarget(pid);
+        if (!now) return -1;
+        @synchronized ([NSWorkspace class]) {
+            double time = NSProcessInfo.processInfo.systemUptime;
+            if (time >= until) pictured = nil;
+            if (expected) {
+                if (expected != generation || !pictured) return -1;
+                int mismatch = compareDrawing(pictured, now);
+                return mismatch ?: generation;
+            }
+            generation = generation == INT_MAX ? 1 : generation + 1;
+            pictured = now;
+            until = time + 600;
+            return generation;
+        }
     }
 }

@@ -1558,6 +1558,32 @@ fn draft_targets_are_closed() {
     }
 }
 
+/// Only the pill can ask for an opaque drawing target. No URL, page object or
+/// window number leaves the native process. AX queries stay off the UI thread.
+#[tauri::command(async)]
+pub fn pill_drawing_target(pid: i32, expected: Option<i32>) -> Value {
+    if pid <= 0
+        || pid == std::process::id() as i32
+        || state()
+            .as_ref()
+            .and_then(|s| s.front.as_ref().map(|f| f.pid))
+            != Some(pid)
+    {
+        return json!("drawing-window");
+    }
+    extern "C" {
+        fn uuli_drawing_target(pid: i32, expected: i32) -> i32;
+    }
+    // SAFETY: only integer values cross this call. The helper owns its snapshot.
+    match unsafe { uuli_drawing_target(pid, expected.unwrap_or_default()) } {
+        -2 => json!("drawing-window"),
+        -3 => json!("drawing-frame"),
+        -4 => json!("drawing-page"),
+        token if token > 0 => json!(token),
+        _ => json!("drawing-unavailable"),
+    }
+}
+
 /// Read just the requested front window's label, without a selection or a picture.
 #[tauri::command(async)]
 pub fn pill_title(pid: i32) -> Option<String> {
