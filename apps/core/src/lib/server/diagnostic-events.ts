@@ -84,7 +84,12 @@ export const events = {
   }),
   'request.ended': z.strictObject({ status: z.int().min(100).max(599), ms: count }),
   'request.failed': z.strictObject({}),
-  'startup.failed': z.strictObject({}),
+  'startup.step': z.strictObject({
+    step: z.enum(['signIn', 'memory', 'requests', 'search', 'drafts', 'ready'])
+  }),
+  'startup.failed': z.strictObject({
+    reason: z.enum(['version', 'space', 'access', 'core']).optional()
+  }),
   'ui.failed': z.strictObject({ area: z.enum(['page', 'chat']).optional() }),
   'chat.failed': z.strictObject({ reason: z.enum(['exception', 'incomplete']) }),
   'chat.stopped': z.strictObject({ ms: count }),

@@ -22,6 +22,7 @@ use std::thread;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use crate::startup::{self, Issue, Step};
 use tauri::Url;
 
 #[cfg(windows)]
@@ -108,6 +109,24 @@ enum Ready {
     TimedOut,
 }
 
+#[cfg(target_os = "macos")]
+pub fn macos_version() -> Option<String> {
+    let out = Command::new("/usr/bin/sw_vers")
+        .arg("-productVersion")
+        .output()
+        .ok()?;
+    let value = String::from_utf8(out.stdout).ok()?;
+    let v = value.trim();
+    if v.is_empty() || v.len() > 20 || !v.bytes().all(|c| c.is_ascii_digit() || c == b'.') {
+        return None;
+    }
+    Some(if v.matches('.').count() == 1 {
+        format!("{v}.0")
+    } else {
+        v.to_string()
+    })
+}
+
 impl Server {
     pub fn url(&self) -> String {
         format!("http://127.0.0.1:{}", self.port)
@@ -116,7 +135,7 @@ impl Server {
     /// Runs Node until the shell quits. Calls `on_ready` each time the server
     /// answers, the first time and after every restart. Returns the message
     /// to show the owner when it gives up.
-    pub fn supervise(&self, on_ready: impl Fn()) -> Result<(), String> {
+    pub fn supervise(&self, on_ready: impl Fn()) -> Result<(), (Issue, String)> {
         let mut restarts: VecDeque<Instant> = VecDeque::new();
         let mut previous = None;
         loop {
@@ -125,8 +144,13 @@ impl Server {
                 if QUITTING.load(SeqCst) {
                     return Ok(());
                 }
-                self.spawn(restarts.len(), previous)
-                    .map_err(|e| format!("Uuli could not start its server: {e}"))?
+                startup::step(Step::Starting);
+                self.spawn(restarts.len(), previous).map_err(|e| {
+                    (
+                        Issue::Launch,
+                        format!("Uuli could not start its server: {e}"),
+                    )
+                })?
             };
             note(&self.log, &format!("started node, pid {}", child.id()));
             // Hold Node's stdin here, open until this loop moves on:
@@ -149,9 +173,12 @@ impl Server {
                 Ready::TimedOut => {
                     terminate(&mut child);
                     mark_gone();
-                    return Err(format!(
-                        "Uuli did not wake up within 90 seconds.\n\n{}",
-                        self.log_location()
+                    return Err((
+                        Issue::TimedOut,
+                        format!(
+                            "Uuli did not wake up within 90 seconds.\n\n{}",
+                            self.log_location()
+                        ),
                     ));
                 }
             };
@@ -163,12 +190,13 @@ impl Server {
             let status = previous.map_or_else(|| "signal".to_string(), |code| code.to_string());
             note(&self.log, &format!("node stopped: {status}"));
 
+            startup::retry(previous);
             restarts.retain(|t| t.elapsed() < RESTART_WINDOW);
             if restarts.len() >= MAX_RESTARTS {
-                return Err(format!(
+                return Err((Issue::Restarts,format!(
                     "Uuli's core stopped {MAX_RESTARTS} times in 10 minutes, so Uuli gave up.\n\n{}",
                     self.log_location()
-                ));
+                )));
             }
             let delay = BACKOFF[restarts.len().min(BACKOFF.len() - 1)];
             restarts.push_back(Instant::now());
@@ -199,23 +227,8 @@ impl Server {
                 .unwrap(),
         );
         #[cfg(target_os = "macos")]
-        if let Ok(out) = Command::new("/usr/bin/sw_vers")
-            .arg("-productVersion")
-            .output()
-        {
-            let v = String::from_utf8_lossy(&out.stdout);
-            let v = v.trim();
-            if !v.is_empty() && v.len() <= 20 && v.bytes().all(|c| c.is_ascii_digit() || c == b'.')
-            {
-                command.env(
-                    "UULI_MACOS",
-                    if v.matches('.').count() == 1 {
-                        format!("{v}.0")
-                    } else {
-                        v.to_string()
-                    },
-                );
-            }
+        if let Some(v) = macos_version() {
+            command.env("UULI_MACOS", v);
         }
         #[cfg(target_os = "macos")]
         if !self.dev && crate::update::enabled() {
@@ -600,6 +613,9 @@ fn diagnostics(mut stream: impl Read, mut log: impl Write) {
                     line.push(b);
                 }
                 continue;
+            }
+            if line.starts_with(b"uuli: launch ") || line == b"uuli: startup failed" {
+                startup::signal(&line);
             }
             let category = match line.as_slice() {
                 b"uuli: provider failed" => "provider failed",

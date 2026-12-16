@@ -76,7 +76,6 @@ static LAUNCH: Mutex<Launch> = Mutex::new(Launch::new());
 
 // Only the local loading window has this command. No release URL or package
 // ever comes from the page, and a late choice cannot authorize another version.
-#[tauri::command]
 pub fn launch_update(action: String, version: Option<String>) -> Value {
     let mut launch = LAUNCH.lock().unwrap();
     launch.last_poll = Some(Instant::now());

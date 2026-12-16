@@ -44,7 +44,8 @@
           background: #f7f8fc;
           color: #151622;
         }
-        #open {
+        #open,
+        #quit {
           background: #e5e7f0;
         }
         .muted {
@@ -79,7 +80,8 @@
         border: none;
         border-radius: 10px;
       }
-      #install {
+      #install,
+      #export {
         background: #b59aee;
         color: #151020;
       }
@@ -99,13 +101,17 @@
         <img class="mark" src="uuli-drawin.svg" alt="" />
       </picture>
       <div role="status" aria-atomic="true">
-        <p id="title">Uuli is waking up</p>
-        <p id="detail" class="muted">The first start can take a minute.</p>
+        <p id="title">Checking whether Uuli is already open…</p>
+        <p id="detail" class="muted" hidden></p>
       </div>
+      <p hidden id="elapsed" class="muted" aria-live="off"></p>
       <div class="actions">
+        <button hidden id="quit">Quit Uuli</button>
+        <button hidden id="export">Export diagnostics</button>
         <button hidden id="open">Open Uuli</button>
         <button hidden id="install">Install now</button>
       </div>
+      <p hidden id="result" role="status" class="muted"></p>
     </main>
     <script src="launch.js"></script>
   </body>

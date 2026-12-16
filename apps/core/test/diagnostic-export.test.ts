@@ -184,3 +184,44 @@ test('connection and idle events export only known reasons, never credentials or
   for (const event of ['provider.check', 'cli.ended', 'mcp.denied', 'chat.stopped'])
     assert.ok(timeline.includes(event));
 });
+
+test('startup signals and exported history include fixed steps and causes only', async (t) => {
+  const { startupIssue, startupStep } = await import('#lib/server/startup.ts');
+  const db = openHistory(join(root, 'startup'));
+  const old = process.env.UULI_APP;
+  const errors = t.mock.method(console, 'error', () => {});
+  try {
+    process.env.UULI_APP = '1';
+    withHistory(db, () => {
+      startupStep('memory');
+      startupStep(secret as 'memory');
+      startupIssue(new Error('The cluster in ' + secret + ' is Postgres 18; this Uuli runs 19.'));
+      startupIssue(Object.assign(new Error(secret), { code: 'ENOSPC' }));
+      startupIssue(Object.assign(new Error(secret), { code: 'EACCES' }));
+      startupIssue(new Error(secret));
+      record('startup.failed', { reason: secret as 'core' });
+      record('startup.step', { step: 'ready', path: secret } as { step: 'ready' });
+    });
+    assert.deepEqual(
+      errors.mock.calls.map((c) => c.arguments),
+      [
+        ['uuli: launch memory'],
+        ['uuli: launch error version'],
+        ['uuli: launch error space'],
+        ['uuli: launch error access'],
+        ['uuli: launch error core']
+      ]
+    );
+    const rows = db.read(0);
+    assert.equal(rows.length, 5);
+    assert.ok(!JSON.stringify(rows).includes(secret));
+    const archive = await bundle(db, { action: 'export', range: 'day' });
+    const files = unzipSync(archive!.bytes);
+    assert.match(strFromU8(files['events.jsonl']), /"reason":"version"/);
+    for (const part of Object.values(files)) assert.ok(!strFromU8(part).includes(secret));
+  } finally {
+    if (old === undefined) delete process.env.UULI_APP;
+    else process.env.UULI_APP = old;
+    db.close();
+  }
+});

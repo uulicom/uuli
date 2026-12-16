@@ -7,6 +7,7 @@
 //
 // Every request needs the Uuli window's key, from the shell's first line on stdin or made here
 // (`lib/server/sign-in.ts`); the server serves nothing until it knows it.
+import { startupStep, startupIssue } from '#lib/server/startup.ts';
 import { voiceTrace } from '#lib/server/voice-trace.ts';
 import { history, record, framesOf } from '#lib/server/diagnostics.ts';
 import { environment, sampleResources, consumeNative } from '#lib/server/diagnostic-environment.ts';
@@ -40,7 +41,13 @@ if (process.env.UULI_APP === '1') {
 
 // The window's key, before any request is served: in the app the shell's first line on stdin.
 const gDiagnostics = globalThis as unknown as { uuliDiagnosticsStarted?: boolean };
-await startSignIn();
+startupStep('signIn');
+try {
+  await startSignIn();
+} catch (error) {
+  startupIssue(error);
+  throw error;
+}
 if (history() && !gDiagnostics.uuliDiagnosticsStarted) {
   gDiagnostics.uuliDiagnosticsStarted = true;
   try {
@@ -66,11 +73,20 @@ if (history() && !gDiagnostics.uuliDiagnosticsStarted) {
 }
 // A development reload is still the same process. Honor a pending reset only on restart.
 const g = globalThis as unknown as { uuliPruneClock?: ReturnType<typeof setInterval> };
-if (!g.uuliPruneClock) await maintainMemory();
+if (!g.uuliPruneClock) {
+  startupStep('memory');
+  try {
+    await maintainMemory();
+  } catch (error) {
+    startupIssue(error);
+    throw error;
+  }
+}
 
 // No request outlives the server, so a ledger row still open as it starts will never get an
 // answer, and it now reads "No answer". The server waits for this before it starts its clocks or
 // serves a request, so no request it sends is caught by it. It runs with the clocks stopped too.
+startupStep('requests');
 try {
   await (await memory()).finishOpenEgress();
 } catch (e) {
@@ -79,6 +95,7 @@ try {
 }
 
 // The model Uuli reads meaning with: the saved choice, before anything embeds.
+startupStep('search');
 try {
   const chosen = await useSavedEmbedder();
   // An update can start on Home. Restore the chosen model before background work.
@@ -92,6 +109,7 @@ try {
 
 // A reply held for Undo when Uuli stopped has no timer now: it is ready again, never sent unseen,
 // and one handed to Messages then is marked unknown, never sent twice.
+startupStep('drafts');
 try {
   await releaseHeld();
 } catch (e) {
@@ -142,6 +160,7 @@ if (process.env.UULI_STAND_IN_AI === '1' && import.meta.env?.DEV)
 // for ten minutes (`OWN_SETUP_RETRY_MS`): the next use after that reads again. It runs with the
 // clocks stopped too: Settings needs it either way.
 void primeOwnSetup().catch((e: unknown) => console.error('uuli: startup failed'));
+startupStep('ready');
 
 // A request path, exception or stack can contain personal data.
 export const handleError: HandleServerError = ({ kind, error }) => {

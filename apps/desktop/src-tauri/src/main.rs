@@ -15,6 +15,8 @@ mod page_zoom;
 #[cfg(target_os = "macos")]
 mod pill;
 mod server;
+mod startup;
+use startup::{Issue, Step};
 #[cfg(target_os = "macos")]
 mod update;
 #[cfg(target_os = "macos")]
@@ -115,6 +117,9 @@ fn main() {
                 if window.label() == MAIN {
                     window_frame::save(window.app_handle());
                 }
+                if window.label() == LOADING && startup::stopped() {
+                    window.app_handle().exit(1);
+                }
                 if window.label() == MAIN {
                     api.prevent_close();
                     if desktop_dev(window.app_handle()) {
@@ -129,11 +134,16 @@ fn main() {
     // "Put it in" on Windows: the shell pastes, because only the program in front may bring
     // another window forward (src/overlay/win32.rs).
     #[cfg(windows)]
-    let builder = builder.invoke_handler(tauri::generate_handler![overlay::win32::paste_draft]);
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        overlay::win32::paste_draft,
+        startup::launch_update,
+        startup::startup_export
+    ]);
     // The pill's page and the stage ask the shell to place, drag and mark (src/pill.rs).
     #[cfg(target_os = "macos")]
     let builder = builder.invoke_handler(tauri::generate_handler![
-        update::launch_update,
+        startup::launch_update,
+        startup::startup_export,
         appearance::set_appearance,
         pill::pill_settings,
         pill::pill_chat,
@@ -229,19 +239,22 @@ fn start(app: &AppHandle) {
     } else {
         env::port()
     };
+    startup::step(Step::Checking);
+    show_loading(app);
     if server::port_taken(port) {
-        alert(
+        return startup_error(
             app,
-            MessageDialogKind::Info,
-            &format!(
-                "Uuli is already running.\n\nSomething already answers on port {port}. Quit it, then open Uuli again."
-            ),
+            Issue::Busy,
+            "Another app may be using Uuli’s connection. Quit other copies of Uuli and try again.",
         );
-        app.exit(0);
-        return;
     }
+    startup::step(Step::Files);
     let Some(node) = node_binary() else {
-        return fail(app, "Uuli cannot find its copy of Node. Reinstall Uuli.");
+        return startup_error(
+            app,
+            Issue::MissingFiles,
+            "Uuli cannot find its copy of Node. Reinstall Uuli.",
+        );
     };
     let paths = if dev {
         dev_path("../../..").map(|repo| (repo.clone(), repo))
@@ -249,20 +262,24 @@ fn start(app: &AppHandle) {
         resources(app).map(|dir| (dir.join("server"), dir))
     };
     let Some((code, resources)) = paths else {
-        return fail(app, "Uuli cannot find its core server. Reinstall Uuli.");
+        return startup_error(
+            app,
+            Issue::MissingFiles,
+            "Uuli cannot find its core server. Reinstall Uuli.",
+        );
     };
 
     // A new key for this launch: the windows sign in with it, and Node gets it
     // on its stdin.
     match server::new_key() {
         Ok(key) => server::set_key(key),
-        Err(e) => return fail(app, &format!("Uuli could not make its key: {e}")),
+        Err(_) => return startup_error(app, Issue::Key, "Uuli could not create a sign-in key."),
     }
 
     let (home, log) = if dev {
         let home = if fresh {
             let Ok(id) = server::new_key() else {
-                return fail(app, "Cannot create a fresh Dev profile.");
+                return startup_error(app, Issue::Profile, "Cannot create a fresh Dev profile.");
             };
             std::env::temp_dir().join(format!("uuli-dev-{id}"))
         } else {
@@ -277,27 +294,32 @@ fn start(app: &AppHandle) {
     } else {
         (env::uuli_home(), env::log_file())
     };
-    show_loading(app);
     #[cfg(target_os = "macos")]
     let home = if dev {
         home
     } else {
+        startup::step(Step::Unlock);
         if !vault::allow_launch(&home) {
-            return fail(
+            return startup_error(
                 app,
+                Issue::Locked,
                 "Uuli stayed locked. Open it again and use Touch ID or your Mac password.",
             );
         }
+        startup::step(Step::Encryption);
         match vault::migrate_if_requested(&home) {
             Ok(Some(message)) => alert(app, MessageDialogKind::Info, message),
             Ok(None) => (),
-            Err(message) => return fail(app, message),
+            Err(message) => return startup_error(app, Issue::Encryption, message),
         }
+        startup::step(Step::Storage);
         match vault::open(&home) {
             Ok(path) => path,
-            Err(message) => return fail(app, message),
+            Err(vault::LOCKED) => return startup_error(app, Issue::Keychain, vault::LOCKED),
+            Err(message) => return startup_error(app, Issue::Storage, message),
         }
     };
+    startup::step(Step::Environment);
     let server = Server {
         dev,
         node,
@@ -309,7 +331,7 @@ fn start(app: &AppHandle) {
         log,
     };
     let Ok(url) = Url::parse(&server.url()) else {
-        return fail(app, "Uuli built a bad URL for its server.");
+        return startup_error(app, Issue::Launch, "Uuli built a bad URL for its server.");
     };
     overlay::set_server(&url);
     say(&format!(
@@ -323,6 +345,9 @@ fn start(app: &AppHandle) {
         if !dev && update::enabled() {
             let url = url.clone();
             update::watch(app.clone(), port, move |app| {
+                if startup::stopped() {
+                    return;
+                }
                 open_main(&app, &url);
                 pill::open(&app, &url, None);
                 menu::start(app, port);
@@ -336,8 +361,8 @@ fn start(app: &AppHandle) {
             menu::start(app.clone(), port);
         }
     };
-    if let Err(message) = server.supervise(on_ready) {
-        fail(app, &message);
+    if let Err((issue, message)) = server.supervise(on_ready) {
+        startup_error(app, issue, &message);
     }
 }
 
@@ -393,7 +418,7 @@ fn show_loading(app: &AppHandle) {
     }
     let builder = WebviewWindowBuilder::new(app, LOADING, WebviewUrl::App("index.html".into()))
         .title("Uuli")
-        .inner_size(420.0, 264.0)
+        .inner_size(420.0, 300.0)
         .resizable(false)
         .center();
     #[cfg(not(target_os = "macos"))]
@@ -418,6 +443,7 @@ fn open_main(app: &AppHandle, url: &Url) {
         let _ = window.navigate(home);
         return;
     }
+    startup::step(Step::Window);
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(home))
         .title(if desktop_dev(app) { "Uuli Dev" } else { "Uuli" })
         .inner_size(1280.0, 820.0)
@@ -441,12 +467,17 @@ fn open_main(app: &AppHandle, url: &Url) {
             install_window_controls(&window);
             #[cfg(target_os = "macos")]
             window_frame::show(&window, false);
+            startup::opened();
             if let Some(loading) = app.get_webview_window(LOADING) {
                 let _ = loading.close();
             }
             say(&format!("opened the window on {url}"));
         }
-        Err(e) => fail(app, &format!("Uuli could not open its window: {e}")),
+        Err(e) => startup_error(
+            app,
+            Issue::Window,
+            &format!("Uuli could not open its window: {e}"),
+        ),
     }
 }
 
@@ -607,6 +638,15 @@ fn alert(app: &AppHandle, kind: MessageDialogKind, message: &str) {
         .title("Uuli")
         .kind(kind)
         .blocking_show();
+}
+
+// Once the splash is gone, keep the existing fallback for a later crash.
+fn startup_error(app: &AppHandle, issue: Issue, message: &str) {
+    if app.get_webview_window(LOADING).is_some() {
+        startup::stop(issue);
+    } else {
+        fail(app, message);
+    }
 }
 
 fn fail(app: &AppHandle, message: &str) {
