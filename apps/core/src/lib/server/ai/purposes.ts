@@ -200,6 +200,8 @@ export const LIVE_TOOLS = {
   write_file: { label: 'Your chat wrote a file', does: 'change' },
   delete_file: { label: 'Your chat deleted a file', does: 'change' },
   move_file: { label: 'Your chat moved a file', does: 'change' },
+  design_file: { label: 'Your chat tested a file design', does: 'read' },
+  finish_file: { label: 'Your chat made a file', does: 'change' },
   make_document: { label: 'Your chat made a document', does: 'change' },
   make_spreadsheet: { label: 'Your chat made a spreadsheet', does: 'change' },
   convert_image: { label: 'Your chat changed an image', does: 'change' },

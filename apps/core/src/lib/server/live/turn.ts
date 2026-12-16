@@ -108,6 +108,8 @@ export interface WriteTurn {
    * (`draftsFolderOf` in `writes.ts`); absent when no write folder holds it.
    */
   drafts?: string;
+  /** Present only while an image-capable provider is running in this turn's private folder. */
+  imageHome?: string;
 }
 
 export interface LiveTurn {

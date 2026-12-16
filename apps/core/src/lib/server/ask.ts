@@ -665,9 +665,13 @@ async function compose(
   /** The prompt's parts by kind, for the debug trace's counts. */
   parts: PromptParts;
 }> {
-  const shape = spoken
-    ? 'Give your full written answer in answer with its line numbers in sources. Also give a natural conversational summary in speech for Uuli to read aloud in under 60 words, in the user’s language. No Markdown, links, secrets or private identifiers.'
-    : ANSWER_SHAPE_RULE;
+  const fileRule = chat
+    ? ' This chat has no upload or attachment control. Never ask them to upload or attach a file. Use an available read tool with the local filename or path, or ask them to paste the relevant text. Honor their requested file format. If you cannot create it with the tools available now, explain the limit up front and ask before substituting another format. Only claim a file or link was created when a tool confirms it.'
+    : '';
+  const shape =
+    (spoken
+      ? 'Give your full written answer in answer with its line numbers in sources. Also give a natural conversational summary in speech for Uuli to read aloud in under 60 words, in the user’s language. No Markdown, links, secrets or private identifiers.'
+      : ANSWER_SHAPE_RULE) + fileRule;
   if (!gate.fullText) {
     return {
       parts: { background: [], history: [], otherChats: [] },

@@ -1,4 +1,4 @@
-import { globSync, mkdirSync, renameSync, rmSync } from 'node:fs';
+import { copyFileSync, globSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import adapter from '@sveltejs/adapter-node';
 import { sveltekit } from '@sveltejs/kit/vite';
@@ -46,7 +46,9 @@ const privateMaps: typeof node = {
         renameSync(join(cwd, file), target);
       }
     }
-    return node.adapt(builder);
+    await node.adapt(builder);
+    // The worker is a private server entry, never a client asset.
+    copyFileSync('src/lib/server/live/generator.mjs', 'build/server/chunks/generator.mjs');
   }
 };
 
@@ -63,13 +65,16 @@ export default defineConfig(({ command }) => ({
   preview: { port, strictPort: true, host: '127.0.0.1' },
   ssr: {
     // Native and WASM packages load from node_modules at run time, never bundled.
-    // pdfkit and pdf-lib too: a chat's documents (live/document.ts, live/kit.ts), as their own packages.
+    // A chat's document renderers also load as their own packages.
     external: [
       '@electric-sql/pglite',
       '@huggingface/transformers',
       'onnxruntime-node',
       'pdfkit',
-      'pdf-lib'
+      'pdf-lib',
+      'pptxgenjs',
+      '@resvg/resvg-wasm',
+      'pngjs'
     ]
   },
   optimizeDeps: { exclude: ['@electric-sql/pglite'] },

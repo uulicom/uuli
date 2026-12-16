@@ -214,6 +214,8 @@ export const BUILDERS = {
   'live:write_file': viaLive('live:write_file'),
   'live:delete_file': viaLive('live:delete_file'),
   'live:move_file': viaLive('live:move_file'),
+  'live:design_file': viaLive('live:design_file'),
+  'live:finish_file': viaLive('live:finish_file'),
   'live:make_document': viaLive('live:make_document'),
   'live:make_spreadsheet': viaLive('live:make_spreadsheet'),
   'live:convert_image': viaLive('live:convert_image'),

@@ -766,6 +766,8 @@ async function send<T>(
         ...(stream ? { toolsUsed: claudeToolsUsed(out.stdout) } : {})
       };
     }
+    // Only this call's own temporary output is eligible. Never search a login's image history.
+    if (req.live?.write) req.live.write.imageHome = cwd;
     const outPath = join(cwd, 'out.json');
     const schemaPath = join(cwd, 'schema.json');
     if (schema) writeFileSync(schemaPath, schema);
@@ -840,6 +842,7 @@ async function send<T>(
     return { ok: false, why: 'failed', tokens: null };
   } finally {
     // Every card the call still shows counts as no, and its token answers nothing more.
+    if (req.live?.write) delete req.live.write.imageHome;
     if (permit) closePermitCall(permit);
     rmSync(cwd, { recursive: true, force: true });
   }

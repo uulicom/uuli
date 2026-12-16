@@ -21,6 +21,8 @@ import {
   type LiveLine,
   type LiveRead
 } from './lines.ts';
+import { savedSlideText } from './changes.ts';
+import { ANY_MAX_BYTES } from './write-scope.ts';
 import { check, NOT_WALKED, REFUSED, refusalOf, shown, titlesOnlyAt } from './scope.ts';
 
 /** The most entries one listing gives. */
@@ -148,7 +150,8 @@ export async function readFile(
   from: number,
   count: number,
   access: AccessChoice | null,
-  waiting?: (path: string) => { text: string } | { gone: true } | null
+  waiting?: (path: string) => { text: string } | { gone: true } | null,
+  chat?: string | null
 ): Promise<LiveRead> {
   const c = check(asked, access);
   if (!c.ok) return said(REFUSED[c.why]);
@@ -174,7 +177,14 @@ export async function readFile(
     all = maskCredentialSpans(pending.text, SECRET_LINE).replace(/\r\n?/g, '\n').split('\n');
     if (all.at(-1) === '') all.pop();
   } else if (!info) return missing();
-  else if (kind && kind !== 'text' && kind !== 'markdown') {
+  else if (ext === 'pptx' && chat && info.isFile() && info.size <= ANY_MAX_BYTES) {
+    const source = savedSlideText(chat, c.path);
+    if (source === null)
+      return said(
+        'Uuli can read the slide text only for an unchanged deck made in this chat. Ask for the text before replacing a deck you cannot read.'
+      );
+    all = maskCredentialSpans(source, SECRET_LINE).replace(/\r\n?/g, '\n').split('\n');
+  } else if (kind && kind !== 'text' && kind !== 'markdown') {
     const doc = await extractText(c.path, ext);
     if (!doc) return said('Uuli could not read any text in that document.');
     // A workbook's text is one row a line, each sheet under its name: kept as those lines.

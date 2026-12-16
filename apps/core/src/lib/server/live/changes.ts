@@ -19,6 +19,7 @@ import {
   applyFile,
   applyMove,
   changesDir,
+  hashNow,
   image,
   keepImage,
   newId,
@@ -81,8 +82,15 @@ export interface Item {
   folder?: string;
   /** The hash of the new bytes while a file that is not text waits (kept with the images). */
   blob?: string;
-  /** A document Uuli made: its kind, size and pages, and the hash of the Markdown it came from. */
-  doc?: { name: string; bytes: number; pages?: number; detail?: string; source: string };
+  /** A document Uuli made: its kind, size, pages and the hash of its review text. */
+  doc?: {
+    generated?: true;
+    name: string;
+    bytes: number;
+    pages?: number;
+    detail?: string;
+    source: string;
+  };
 }
 
 export interface ChangeSet {
@@ -226,7 +234,7 @@ export function overlay(
       return was ? { text: was.toString('utf8') } : null;
     }
     if (i.path === path) {
-      // A document reads as the Markdown it came from.
+      // A waiting document reads as its review text.
       if (i.blob) {
         const src = i.doc ? image(i.doc.source) : null;
         return src ? { text: src.toString('utf8') } : null;
@@ -235,6 +243,20 @@ export function overlay(
     }
   }
   return null;
+}
+
+// Read back the slide text only for an unchanged presentation from this chat.
+// The caller has already checked read access, titles-only folders, size and cloud status.
+export function savedSlideText(chat: string, path: string): string | null {
+  const item = setsOf(chat)
+    .flatMap((s) => s.items)
+    .findLast((i) => i.path === path && i.state === 'applied');
+  if (!item?.doc || !item.last || hashNow(path) !== item.last) return null;
+  const source = image(item.doc.source);
+  if (!source) return null;
+  return source
+    .toString('utf8')
+    .replace(/^!\[([^\]\n]*)\]\((?:generated|drawing):\d+\)\s*$/gm, '[Image: $1]');
 }
 
 /** The diff a card shows for one file item. */
@@ -639,18 +661,19 @@ export function openTarget(item: Item): { path: string; open: boolean } | null {
   }
   if (!info.isFile()) return null;
   const runs =
+    (item.doc?.generated && !/\.(pptx|docx|xlsx|pdf|png|jpe?g|gif|wav|txt|md|csv)$/i.test(path)) ||
     NEVER_OPEN.test(path) ||
     (info.mode & 0o111) !== 0 ||
     secondLook(relative(item.root, path), null, null, false) !== null;
   return { path, open: !runs };
 }
 
-/** The most of a document's Markdown the card shows. */
+/** The most review text the card shows. */
 const SOURCE_SHOWN = 200_000;
 
 /**
  * A set as the page shows it: no new text or hashes, each file item with its diff, and a document
- * with the Markdown it came from.
+ * with its review text.
  */
 export function setView(set: ChangeSet) {
   return {

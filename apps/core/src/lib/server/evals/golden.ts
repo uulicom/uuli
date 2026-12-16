@@ -248,6 +248,8 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
   'live:write_file': { unitOnly: WRITE_UNIT },
   'live:delete_file': { unitOnly: WRITE_UNIT },
   'live:move_file': { unitOnly: WRITE_UNIT },
+  'live:design_file': { unitOnly: WRITE_UNIT },
+  'live:finish_file': { unitOnly: WRITE_UNIT },
   'live:make_document': { unitOnly: WRITE_UNIT },
   'live:make_spreadsheet': { unitOnly: WRITE_UNIT },
   'live:convert_image': { unitOnly: WRITE_UNIT },
