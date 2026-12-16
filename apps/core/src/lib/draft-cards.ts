@@ -75,10 +75,17 @@ export function olderVersions(lines: readonly PieceLine[]): Set<string> {
   return older;
 }
 
-/** Whether the chat's newest line is an answer with a piece, so one press can ask for a change. */
-export const endsOnPiece = (lines: readonly PieceLine[]): boolean => {
+export const draftSlot = (chat: string, line: string, n: number) => `card:${chat}:${line}:${n}`;
+
+/** A short follow-up needs exactly one saved draft as its target. */
+export const endsOnPiece = (
+  lines: readonly PieceLine[],
+  editing?: (line: string, n: number) => boolean
+): boolean => {
   const last = lines.at(-1);
-  return last?.role === 'uuli' && draftsIn(last.trail).length > 0;
+  if (last?.role !== 'uuli') return false;
+  const drafts = draftsIn(last.trail);
+  return drafts.length === 1 && !editing?.(last.id, drafts[0].n);
 };
 
 /** What starts each card under an answer, as the chat's AI reads its own earlier cards. */

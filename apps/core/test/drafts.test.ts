@@ -124,6 +124,24 @@ test("a piece written again folds its earlier versions, and another reader's pie
   ];
   assert.deepEqual([...olderVersions(lines)], ['a1:1']);
   assert.equal(endsOnPiece(lines), true);
+  assert.equal(
+    endsOnPiece(lines, (line, n) => line === 'a3' && n === 1),
+    false
+  );
+  assert.equal(
+    endsOnPiece(lines, (line) => line === 'a1'),
+    true
+  );
+  assert.equal(
+    endsOnPiece([
+      {
+        id: 'two',
+        role: 'uuli',
+        trail: { drafts: [card(1, null, 'First'), card(2, null, 'Second')] }
+      }
+    ]),
+    false
+  );
   assert.equal(endsOnPiece(lines.slice(0, 4)), false);
   assert.equal(endsOnPiece([]), false);
 });
@@ -739,5 +757,48 @@ test('a brief in the local iCloud fallback edits the same file', async () => {
     assert.equal(readFileSync(saved.file, 'utf8'), '# Local brief\n\nStill here');
   } finally {
     rmSync(join(home, 'Library'), { recursive: true, force: true });
+  }
+});
+
+test('Revise with Uuli needs a chat that can read this exact file', async () => {
+  const mem = await memory();
+  const previous = await mem.getSetting('access');
+  const access = {
+    agent: { cli: 'codex' },
+    liveReads: true,
+    aiReadsText: true,
+    folders: [],
+    sources: {}
+  };
+  const open = async (id: string) =>
+    (await (await draftRoute({ url: new URL('http://localhost/api/draft?id=' + id) })).json())
+      .draft;
+  try {
+    const piece = await saveDraft('Winter', 'First');
+    await saveDraft('Winter', 'Second');
+    await mem.setSetting('access', access);
+    assert.equal(
+      (await open(piece.batchId)).revisionPath,
+      '~/Documents/Uuli Drafts/' + basename(piece.file)
+    );
+    for (const limit of [
+      { agent: null },
+      { liveReads: false },
+      { aiReadsText: false },
+      { privateMode: true },
+      { titlesOnly: ['~/Documents'] }
+    ]) {
+      await mem.setSetting('access', { ...access, ...limit });
+      const draft = await open(piece.batchId);
+      assert.equal(draft.revisionPath, null);
+      assert.match(draft.body, /First/);
+    }
+    await mem.setSetting('access', access);
+    mkdirSync(icloudDocuments, { recursive: true });
+    const local = await saveDraft('Private', 'Local');
+    assert.equal((await open(local.batchId)).revisionPath, null);
+  } finally {
+    await mem.setSetting('access', previous);
+    rmSync(icloudDocuments, { recursive: true, force: true });
   }
 });

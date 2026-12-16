@@ -22,7 +22,7 @@
     undoSend,
     type Ready
   } from './ready.svelte.ts';
-  import { listItems, shapeLabel } from './lines.ts';
+  import { listItems, replyActions, shapeLabel } from './lines.ts';
 
   /**
    * One reply, ready for the person's yes. It says exactly what will happen: where, to whom and
@@ -37,6 +37,7 @@
   const local = $derived(unfinished('ready:' + r.id));
   const text = $derived(r.status === 'ready' ? (local.entry?.body ?? r.text) : r.text);
   const dirty = $derived(text !== r.text);
+  const actions = $derived(replyActions(inList, dirty));
   let reviewing = $state(false);
   let editingSteps = $state(false);
   const editing = $derived(dirty || editingSteps);
@@ -160,9 +161,9 @@
 
   async function requestSend() {
     if (busy || !text.trim() || needsLink || outdated || r.status !== 'ready') return;
-    const changed = dirty;
-    if (changed && !(await save())) return;
-    if (inList || changed) reviewing = true;
+    const { review } = actions;
+    if (dirty && !(await save())) return;
+    if (review) reviewing = true;
     else await send();
   }
 
@@ -431,24 +432,27 @@
               (!dirty && r.checks.length > 0 && !checked)}
             onclick={requestSend}
           >
-            {dirty ? 'Review & send' : 'Send in Messages'}
+            {actions.sendLabel}
           </Button>
         {:else if !outdated}
           <Button size="sm" variant={lead} disabled={busy || !text.trim()} onclick={copy}>
-            <Icon name="copy" size={14} /> Copy
+            <Icon name="copy" size={14} />
+            {actions.copyLabel}
           </Button>
         {/if}
         {#if r.shape === 'reply' || editing}
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={busy || !text.trim() || !editing}
-            onclick={async () => {
-              if (await save()) toast('Draft saved.');
-            }}
-          >
-            Save draft
-          </Button>
+          {#if dirty}
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy || !text.trim()}
+              onclick={async () => {
+                if (await save()) toast('Draft saved.');
+              }}
+            >
+              Save draft
+            </Button>
+          {/if}
           {#if editing}
             <Button
               size="sm"
@@ -461,7 +465,7 @@
                 said = '';
               }}
             >
-              Discard edits
+              {dirty ? 'Discard edits' : 'Cancel'}
             </Button>
           {/if}
         {:else}
@@ -476,7 +480,7 @@
         {/if}
         {#if sends && !outdated}
           <Button size="sm" variant="quiet" disabled={busy || !text.trim()} onclick={copy}>
-            Copy
+            {actions.copyLabel}
           </Button>
         {/if}
         {#if !editing}<Button

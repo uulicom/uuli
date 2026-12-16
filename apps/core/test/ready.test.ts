@@ -1311,3 +1311,19 @@ test('startup fixes only old sent replies with a stale open decision, without se
     s.done();
   }
 });
+
+test('reply labels describe the next click and whether copying saves an edit', async () => {
+  const { replyActions } = await import('../src/lib/ready/lines.ts');
+  for (const inList of [true, false]) {
+    assert.deepEqual(replyActions(inList, true), {
+      review: true,
+      sendLabel: 'Review message',
+      copyLabel: 'Save and copy'
+    });
+    assert.deepEqual(replyActions(inList, false), {
+      review: inList,
+      sendLabel: inList ? 'Review message' : 'Send in Messages',
+      copyLabel: 'Copy'
+    });
+  }
+});
