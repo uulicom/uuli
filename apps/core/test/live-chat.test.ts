@@ -448,12 +448,26 @@ test('the rendered chat names real destinations and distinguishes live access fr
         const reads = access.liveReads === true;
         const writes = access.liveWrites === true;
         assert.equal(names.includes('edit_file'), reads && writes);
+        assert.equal(names.includes('design_file'), reads && writes);
+        assert.equal(names.includes('finish_file'), reads && writes);
         assert.doesNotMatch(system, /in Settings > Actions & permissions/);
         assert.match(system, /point to the switch below/);
+        assert.match(system, /Never ask them to upload or attach a file/);
+        assert.match(system, /ask before substituting another format/);
         if (reads && writes) {
+          assert.match(system, /use your native image tool if available/);
+          const document = result.tools.find(
+            (tool: { name: string }) => tool.name === 'make_document'
+          );
+          assert.ok(names.includes('design_file') && names.includes('finish_file'));
+          assert.match(system, /design_file/);
+          assert.doesNotMatch(document.description, /heading per slide/);
+          assert.match(document.description, /drawing:1/);
+          assert.doesNotMatch(document.description, /editable text only/);
           assert.match(system, /make_document/);
           assert.doesNotMatch(system, /offer liveWrites/);
         } else {
+          assert.doesNotMatch(system, /use your native image tool if available/);
           if (!reads) assert.match(system, /search_memory and read_text for stored evidence/);
           assert.match(system, /offer liveWrites in permissions/);
           assert.match(

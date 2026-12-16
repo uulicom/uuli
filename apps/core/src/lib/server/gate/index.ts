@@ -133,6 +133,8 @@ export const EXITS = {
   'live:write_file': ASKED,
   'live:delete_file': ASKED,
   'live:move_file': ASKED,
+  'live:design_file': ASKED,
+  'live:finish_file': ASKED,
   'live:make_document': ASKED,
   'live:make_spreadsheet': ASKED,
   'live:convert_image': ASKED,

@@ -25,7 +25,7 @@ export const WRITE_REFUSED = {
   built: 'Uuli never changes files in node_modules or other built folders.',
   link: 'That path is a link, and Uuli never writes through a link.',
   notText:
-    'That kind of file is not text, so it is not written as text. For a PDF, Word, RTF or ODT document use make_document; to move, rename or delete any file use move_file or delete_file.',
+    'That kind of file is not text, so it is not written as text. Use design_file and finish_file for custom formats. For a simple document use make_document. To move, rename or delete any file use move_file or delete_file.',
   big: 'That file is too big: Uuli changes text files up to 1 MB and other files up to 100 MB.',
   folder: 'That is a folder, not a file.',
   root: 'Uuli never replaces or deletes the folder itself.'

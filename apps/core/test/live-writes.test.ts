@@ -306,6 +306,245 @@ describe('documents and files that are not text', () => {
     assert.match(html, /<td>4\.2 m<\/td>/);
   });
 
+  test('a new design can be inspected and corrected before offering the exact file once', async () => {
+    const turn = turnFor();
+    const path = '~/Notes/Tide week.pptx';
+    const file = join(notes, 'Tide week.pptx');
+    const code = `
+      const deck=new PptxGenJS();
+      deck.layout='LAYOUT_WIDE';
+      const slide=deck.addSlide();
+      slide.background={color:'FCED99'};
+      slide.addText('Tides & birds',{x:18,y:.6,w:7,h:1,fontFace:'Georgia',fontSize:39});
+      const chart=deck.addSlide();
+      chart.addChart(deck.ChartType.bar,[{name:'Birds',labels:['East','West'],values:[12,27]}],{x:1,y:1,w:9,h:5});
+      return deck;`;
+    const first = await call(turn.token, 'design_file', { format: 'pptx', code });
+    assert.match(first, /Slide 1 has 1 object/);
+    assert.equal(turn.write!.set, null);
+    const summary = await call(turn.token, 'design_file', {
+      format: 'pptx',
+      code: code.replace('x:18', 'x:2')
+    });
+    assert.match(summary, /2 slides, 1 chart/);
+    assert.doesNotMatch(summary, /outside its bounds/);
+    assert.equal(existsSync(file), false);
+    assert.match(
+      await call(turn.token, 'finish_file', { path, version: 'v1' }),
+      /latest successful/
+    );
+    assert.match(
+      await call(turn.token, 'finish_file', { path: '~/Notes/other.pdf', version: 'v2' }),
+      /exact extension/
+    );
+    const offer = await call(turn.token, 'finish_file', { path, version: 'v2' });
+    assert.match(offer, /2 slides, 1 chart/);
+    assert.match(
+      await call(turn.token, 'finish_file', { path, version: 'v2' }),
+      /latest successful/
+    );
+    closeTurn(turn);
+    const set = setsOf(CHAT).at(-1)!;
+    assert.equal(existsSync(file), false);
+    assert.equal(applySet(set, codeFor(set), ACCESS).applied, 1);
+    const parts = unzipSync(readFileSync(file));
+    assert.match(strFromU8(parts['ppt/slides/slide1.xml']), /Georgia/);
+    assert.match(strFromU8(parts['ppt/slides/slide1.xml']), /Tides &amp; birds/);
+    assert.match(strFromU8(parts['ppt/charts/chart1.xml']), />27</);
+    assert.ok(
+      Object.keys(parts).some(
+        (path) => path.startsWith('ppt/embeddings/') && path.endsWith('.xlsx')
+      )
+    );
+    assert.equal(openTarget(set.items[0])?.open, true);
+    const followup = turnFor();
+    assert.match(await call(followup.token, 'read_file', { path }), /Tides & birds/);
+    closeTurn(followup);
+    const unrelated = turnFor('', 'another-chat');
+    assert.doesNotMatch(await call(unrelated.token, 'read_file', { path }), /Tides & birds/);
+    closeTurn(unrelated);
+    const bytes = readFileSync(file);
+    writeFileSync(file, Buffer.concat([bytes, Buffer.from('edited elsewhere')]));
+    const stale = turnFor();
+    assert.doesNotMatch(await call(stale.token, 'read_file', { path }), /Tides & birds/);
+    closeTurn(stale);
+    writeFileSync(file, bytes);
+    assert.equal((await undoItem(set, set.items[0])).ok, true);
+    assert.equal(existsSync(file), false);
+  });
+
+  test('model code can place native and drawn images anywhere and Undo a revision', async () => {
+    const path = '~/Notes/Pond.pptx';
+    const file = join(notes, 'Pond.pptx');
+    const original = Buffer.from('Original file');
+    writeFileSync(file, original);
+    const turn = turnFor();
+    const imageHome = join(dir, 'visual-call');
+    const output = join(imageHome, '.codex', 'generated_images', 'thread');
+    mkdirSync(output, { recursive: true });
+    const drawing =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="64" viewBox="0 0 96 64"><circle fill="#dd6427" cx="30" cy="30" r="28"/></svg>';
+    const picture = await makeDocument('![pond](drawing:1)', 'png', 'Pond', undefined, undefined, {
+      drawings: [drawing]
+    });
+    assert.ok(picture.ok);
+    writeFileSync(join(output, 'pond.png'), picture.bytes);
+    turn.write!.imageHome = imageHome;
+    const code = `
+      const deck=new PptxGenJS();
+      const a=deck.addSlide();
+      a.addImage({data:images[0],x:0,y:0,w:6,h:4});
+      a.addText('Pond',{x:6,y:1,w:3,h:1});
+      const b=deck.addSlide();
+      b.addImage({data:pictures[1].data,x:6,y:2,w:3,h:2});
+      return deck;`;
+    const result = await call(turn.token, 'design_file', {
+      format: 'pptx',
+      code,
+      generated: [1],
+      drawings: [drawing]
+    });
+    assert.match(result, /2 slides, 2 images/);
+    assert.match(
+      await call(turn.token, 'finish_file', { path, version: 'v1' }),
+      /2 slides, 2 images/
+    );
+    closeTurn(turn);
+    const set = setsOf(CHAT).at(-1)!;
+    assert.equal(set.items[0].kind, 'write');
+    assert.deepEqual(readFileSync(file), original);
+    assert.equal(applySet(set, codeFor(set), ACCESS).applied, 1);
+    const parts = unzipSync(readFileSync(file));
+    for (const i of [1, 2]) {
+      assert.match(strFromU8(parts['ppt/slides/slide' + i + '.xml']), /<p:pic>/);
+      const rels = strFromU8(parts['ppt/slides/_rels/slide' + i + '.xml.rels']);
+      assert.match(rels, /media\/.*png/);
+      assert.doesNotMatch(rels, /TargetMode="External"/);
+    }
+    assert.equal((await undoItem(set, set.items[0])).ok, true);
+    assert.deepEqual(readFileSync(file), original);
+  });
+
+  test('the generator returns arbitrary bytes without any host or ambient account access', async () => {
+    const turn = turnFor('Create a sample binary file now');
+    const code = `
+      if(['process','fetch','require','XMLHttpRequest','WebSocket','Deno','Bun','Worker','WebAssembly'].some(k=>k in globalThis))throw Error();
+      return new Uint8Array([0,32,44,255]);`;
+    assert.match(await call(turn.token, 'design_file', { format: 'bin', code }), /4 bytes/);
+    const path = '~/Notes/Custom.bin';
+    const other = turnFor();
+    assert.match(
+      await call(other.token, 'finish_file', { path, version: 'v1' }),
+      /latest successful/
+    );
+    closeTurn(other);
+    const offer = await call(turn.token, 'finish_file', {
+      path,
+      version: 'v1',
+      because: 'Create a sample binary file now',
+      said: 'to_uuli'
+    });
+    assert.match(offer, /Waiting for/);
+    closeTurn(turn);
+    const set = setsOf(CHAT).at(-1)!;
+    assert.equal(applySet(set, codeFor(set), ACCESS).applied, 1);
+    assert.deepEqual([...readFileSync(join(notes, 'Custom.bin'))], [0, 32, 44, 255]);
+    assert.equal(openTarget(set.items[0])?.open, false);
+    assert.equal((await undoItem(set, set.items[0])).ok, true);
+  });
+
+  test('a failed design, a fake deck and a cancelled render leave no file', async () => {
+    const turn = turnFor();
+    for (const code of [
+      'return "<html>not a deck</html>"',
+      'return await import("node:fs")',
+      'return new Uint8Array(0)',
+      'return new Uint8Array(300000000)'
+    ]) {
+      const result = await call(turn.token, 'design_file', { format: 'pptx', code });
+      assert.doesNotMatch(result, /In memory only/);
+    }
+    const { design } = await import('../src/lib/server/live/workspace.ts');
+    const pending = design(turn, { format: 'txt', code: 'while(true){}' });
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    closeTurn(turn);
+    assert.equal((await pending).ok, false);
+    assert.equal(turn.write!.set, null);
+  });
+
+  test('the same original drawing can be delivered alone, on a page or inside a PDF', async () => {
+    const drawings = [
+      '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="80"><path d="M 0 0 L 60 20 L 10 80 Z" fill="#174642"/></svg>'
+    ];
+    const markdown = '![A green flag](drawing:1)';
+    for (const kind of ['pdf', 'html', 'png'] as const) {
+      const made = await makeDocument(markdown, kind, 'Flag', undefined, undefined, { drawings });
+      assert.ok(made.ok);
+      if (kind === 'pdf') assert.match(made.bytes.toString('latin1'), /\/Subtype \/Image/);
+      if (kind === 'html') assert.match(made.bytes.toString(), /data:image\/png;base64,/);
+      if (kind === 'png') assert.equal(made.bytes.toString('hex', 0, 8), '89504e470d0a1a0a');
+    }
+    const turn = turnFor();
+    const result = await call(turn.token, 'make_document', {
+      path: '~/Notes/Flag.png',
+      markdown,
+      drawings
+    });
+    closeTurn(turn);
+    assert.match(result, /PNG image/);
+    const set = setsOf(CHAT).at(-1)!;
+    assert.equal(applySet(set, codeFor(set), ACCESS).applied, 1);
+    assert.equal(readFileSync(join(notes, 'Flag.png')).toString('ascii', 1, 4), 'PNG');
+    assert.equal((await undoSet(set)).undone, 1);
+  });
+
+  test('missing or unsafe artwork cannot silently become a text deck or load a local file', async () => {
+    const imageHome = join(dir, 'refused-call');
+    const output = join(imageHome, '.codex', 'generated_images', 'thread');
+    mkdirSync(output, { recursive: true });
+    symlinkSync(join(notes, 'heron.md'), join(output, 'outside.png'));
+    writeFileSync(join(output, 'fake.png'), 'not a PNG');
+    for (const ref of [
+      'generated:1',
+      'generated:2',
+      'drawing:1',
+      'file:///private/key',
+      'https://example.test/image.png'
+    ]) {
+      const result = await makeDocument(
+        '# Birds\n\n![Birds](' + ref + ')',
+        'pdf',
+        'Birds',
+        undefined,
+        undefined,
+        { imageHome }
+      );
+      assert.equal(result.ok, false);
+    }
+    for (const svg of [
+      '<script/>',
+      '<image href="secret.png"/>',
+      '<use href="#cycle"/>',
+      '<text>Words</text>',
+      ''
+    ]) {
+      const made = await makeDocument('![Leaf](drawing:1)', 'png', 'Leaf', undefined, undefined, {
+        drawings: ['<svg width="10" height="10">' + svg + '</svg>']
+      });
+      assert.equal(made.ok, false);
+    }
+    const next = turnFor();
+    assert.match(
+      await call(next.token, 'make_document', {
+        path: '~/Notes/Expired.pdf',
+        markdown: '# Birds\n\n![Birds](generated:1)'
+      }),
+      /could not find/
+    );
+    assert.equal(next.write!.set, null);
+    closeTurn(next);
+  });
+
   test('a PDF waits for Apply as bytes, applies, and Undo takes it away', async () => {
     const turn = turnFor();
     const said = await call(turn.token, 'make_document', {

@@ -6,10 +6,11 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
+import { picturesFor, pictureLine, type Visuals, type Picture } from './visuals.ts';
 import { run, unavailable } from '@uuli/platform';
 
 /** The kinds of document Uuli makes, by the file's extension. */
-export const DOC_FORMATS = ['pdf', 'docx', 'rtf', 'odt', 'html'] as const;
+export const DOC_FORMATS = ['pdf', 'docx', 'rtf', 'odt', 'html', 'png'] as const;
 export type DocFormat = (typeof DOC_FORMATS)[number];
 
 /** What each kind is called on the card and in Uuli's answers. */
@@ -18,7 +19,8 @@ export const DOC_NAMES: Record<DocFormat, string> = {
   docx: 'Word document',
   rtf: 'RTF document',
   odt: 'OpenDocument',
-  html: 'web page'
+  html: 'web page',
+  png: 'PNG image'
 };
 
 export function formatOf(path: string): DocFormat | null {
@@ -36,6 +38,7 @@ export interface Run {
 }
 
 export type Block =
+  | { type: 'picture'; alt: string; picture: Picture }
   | { type: 'heading'; level: number; runs: Run[] }
   | { type: 'paragraph'; runs: Run[] }
   | { type: 'list'; ordered: boolean; items: { depth: number; runs: Run[] }[] }
@@ -97,7 +100,7 @@ const cells = (line: string) =>
     .map((c) => inline(c.trim()));
 
 /** Markdown to blocks: headings, paragraphs, lists, quotes, code, tables, rules and page ends. */
-export function parseMarkdown(md: string): Block[] {
+export function parseMarkdown(md: string, pictures = new Map<string, Picture>()): Block[] {
   const lines = hold(md.replace(/\r\n?/g, '\n')).split('\n');
   const out: Block[] = [];
   let para: string[] = [];
@@ -117,6 +120,12 @@ export function parseMarkdown(md: string): Block[] {
     }
     if (!line.trim()) {
       flush();
+      continue;
+    }
+    const visual = pictureLine.exec(release(line).trim());
+    if (visual && pictures.has(visual[2])) {
+      flush();
+      out.push({ type: 'picture', alt: visual[1], picture: pictures.get(visual[2])! });
       continue;
     }
     if (PAGE_BREAK.test(line)) {
@@ -210,6 +219,8 @@ export function toHtml(blocks: Block[], title: string): string {
   const body = blocks
     .map((b) => {
       switch (b.type) {
+        case 'picture':
+          return `<img style="max-width:100%;height:auto" alt="${esc(b.alt)}" src="data:image/png;base64,${b.picture.bytes.toString('base64')}">`;
         case 'heading':
           return `<h${b.level}>${runsHtml(b.runs)}</h${b.level}>`;
         case 'paragraph':
@@ -282,7 +293,7 @@ const allText = (blocks: Block[]): string =>
     .map((b) =>
       b.type === 'code'
         ? b.text
-        : b.type === 'rule' || b.type === 'page'
+        : b.type === 'rule' || b.type === 'page' || b.type === 'picture'
           ? ''
           : b.type === 'list'
             ? b.items.map((i) => i.runs.map((r) => r.text).join('')).join(' ')
@@ -340,6 +351,16 @@ export async function toPdf(
   const SIZES = [0, 20, 15.5, 13, 11.5, 11, 11];
   for (const b of blocks) {
     switch (b.type) {
+      case 'picture': {
+        const { bytes, width: w, height: h } = b.picture;
+        const scale = Math.min(width() / w, ((bottom() - doc.page.margins.top) * 0.52) / h);
+        if (doc.y + h * scale > bottom()) doc.addPage();
+        const y = doc.y;
+        doc.image(bytes, left + (width() - w * scale) / 2, y, { width: w * scale });
+        doc.x = left;
+        doc.y = y + h * scale + 10;
+        break;
+      }
       case 'heading': {
         if (doc.y > bottom() - 60) doc.addPage();
         doc.moveDown(b.level <= 2 ? 0.6 : 0.4);
@@ -453,7 +474,8 @@ export async function toPdf(
 
 /** What a document came out as, or Uuli's words for why it did not. */
 export type Made =
-  { ok: true; bytes: Buffer; pages?: number; title: string } | { ok: false; message: string };
+  | { ok: true; bytes: Buffer; pages?: number; pictures?: number; title: string }
+  | { ok: false; message: string };
 
 /** Makes one document of `format` from `markdown`. `name` is the title when it has no heading. */
 export async function makeDocument(
@@ -461,7 +483,8 @@ export async function makeDocument(
   format: DocFormat,
   name: string,
   bodySize?: number,
-  pageSize?: PaperSize
+  pageSize?: PaperSize,
+  visuals: Visuals = {}
 ): Promise<Made> {
   if (pageSize && format !== 'pdf')
     return { ok: false, message: 'Paper size applies only to a PDF.' };
@@ -470,20 +493,43 @@ export async function makeDocument(
     (format !== 'pdf' || !Number.isFinite(bodySize) || bodySize < 8 || bodySize > 72)
   )
     return { ok: false, message: 'Choose a PDF body size between 8 and 72 points.' };
-  const blocks = parseMarkdown(markdown);
+  const pictures = await picturesFor(markdown, visuals);
+  if (typeof pictures === 'string') return { ok: false, message: pictures };
+  if (pictures.size && !['png', 'pdf', 'html'].includes(format))
+    return {
+      ok: false,
+      message:
+        'That document renderer cannot embed images. Ask before changing the requested format.'
+    };
+  const blocks = parseMarkdown(markdown, pictures);
+  const count = blocks.filter((b) => b.type === 'picture').length;
+  if ((pictures.size && count < pictures.size) || (visuals.drawings?.length && !pictures.size))
+    return { ok: false, message: 'Give each illustration a reference on its own line.' };
+  if (format === 'png') {
+    const single = blocks[0];
+    if (blocks.length !== 1 || single.type !== 'picture')
+      return { ok: false, message: 'For a PNG provide only one picture reference.' };
+    return { ok: true, bytes: single.picture.bytes, title: single.alt || name, pictures: 1 };
+  }
   if (!blocks.length) return { ok: false, message: 'The document is empty: give its text.' };
   const title = titleOf(blocks, name);
   if (format === 'pdf') {
     try {
       const { bytes, pages } = await toPdf(blocks, title, bodySize, pageSize);
-      return { ok: true, bytes, pages, title };
+      return { ok: true, bytes, pages, title, ...(count ? { pictures: count } : {}) };
     } catch (e) {
       console.error('uuli: could not make a PDF', e);
       return { ok: false, message: 'Uuli could not lay out that PDF.' };
     }
   }
   const html = toHtml(blocks, title);
-  if (format === 'html') return { ok: true, bytes: Buffer.from(html, 'utf8'), title };
+  if (format === 'html')
+    return {
+      ok: true,
+      bytes: Buffer.from(html, 'utf8'),
+      title,
+      ...(count ? { pictures: count } : {})
+    };
   if (unavailable('word-documents'))
     return {
       ok: false,

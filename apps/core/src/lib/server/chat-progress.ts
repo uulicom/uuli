@@ -721,6 +721,20 @@ function liveWords(
       };
     case 'move_file':
       return { kind, verb: 'change', text: 'Moving a file', done: 'moved a file' };
+    case 'design_file':
+      return {
+        kind,
+        verb: 'draft',
+        text: 'Designing and checking a file',
+        done: 'checked a file design'
+      };
+    case 'finish_file':
+      return {
+        kind,
+        verb: 'draft',
+        text: named ? `Making “${named}”` : 'Making a file',
+        done: 'made a file'
+      };
     case 'make_document':
       return {
         kind,

@@ -57,6 +57,8 @@ import {
   deleteFile,
   editFile,
   listChecks,
+  designFile,
+  finishFile,
   makeDocumentFile,
   makeSpreadsheetFile,
   convertImageFile,
@@ -113,6 +115,8 @@ export const TOOL_MS: Record<LiveTool, number> = {
   delete_file: 10_000,
   move_file: 10_000,
   // textutil may take a few seconds for a long document.
+  design_file: 35_000,
+  finish_file: 10_000,
   make_document: 40_000,
   make_spreadsheet: 20_000,
   convert_image: 70_000,
@@ -464,7 +468,7 @@ function buildServer(turn: LiveTurn, scope: string | null): McpServer {
       'read_file' satisfies LiveTool,
       {
         title: "Open a file's text",
-        description: `Part of one file's text on the user's Mac: from from_line (1 is the first), at most 200 lines a call. Text and code files up to 2 MB, PDF, Word, RTF and OpenDocument documents, and the words in a scanned PDF or a photo or image of paper (png, jpg, heic), read on the Mac by its own text recognition. Says when more follows and when words came from a scan. ${FENCED}`,
+        description: `Part of one file's text on the user's Mac: from from_line (1 is the first), at most 200 lines a call. Text and code files up to 2 MB, slide text of unchanged presentations made in this chat, PDF, Word, RTF and OpenDocument documents, and the words in a scanned PDF or a photo or image of paper (png, jpg, heic), read on the Mac by its own text recognition. Says when more follows and when words came from a scan. ${FENCED}`,
         inputSchema: {
           path: z.string().describe('The file, such as "~/Documents/lease.pdf"'),
           from_line: z.number().int().min(1).optional(),
@@ -474,8 +478,13 @@ function buildServer(turn: LiveTurn, scope: string | null): McpServer {
       ({ path, from_line, lines }) =>
         answer(turn, 'read_file', () =>
           withReadOffer(turn, path, true, () =>
-            readFile(path, from_line ?? 1, lines ?? 200, access, (p) =>
-              turn.write && !turn.write.session ? overlay(turn.write.set, p) : null
+            readFile(
+              path,
+              from_line ?? 1,
+              lines ?? 200,
+              access,
+              (p) => (turn.write && !turn.write.session ? overlay(turn.write.set, p) : null),
+              turn.chat
             )
           )
         )
@@ -1002,11 +1011,60 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     ({ from, to, because, said }) =>
       answer(turn, 'move_file', () => moveFile(turn, from, to, { because, said }))
   );
+  const drawings = z
+    .array(z.string().max(32000))
+    .max(16)
+    .optional()
+    .describe(
+      'Original illustrations as complete SVG strings with xmlns, width, height and viewBox. Use paths, geometric shapes, groups and gradients. No text, scripts, CSS, references to files or links.'
+    );
+  server.registerTool(
+    'design_file' satisfies LiveTool,
+    {
+      title: 'Design and inspect a file',
+      description: `Run your own JavaScript to create one finished file in an isolated workspace. Choose the composition, typography, layout, colors and data displays yourself. Returns a structural report, including slide object bounds. Check it and revise by rerunning with improved code. Only the latest successful version can go to finish_file. No disk, Node, imports, network or shell. Use plain JS inside an async function body, 15 seconds, 192 MB, file up to 24 MB. Globals include PptxGenJS 4, PDFLib, JSZip, fflate and TextEncoder. For editable presentations construct new PptxGenJS(), set deck.layout='LAYOUT_WIDE' if desired, add slides and return deck. Use deck.ShapeType and deck.ChartType. You can return a PDFLib.PDFDocument, JSZip, Uint8Array, ArrayBuffer or UTF-8 string. Never call writeFile. images[0] is the first selected PNG data URI. pictures[0] has data, width and height. Use addImage({data:images[0],x,y,w,h}) with the correct aspect ratio. Original SVG drawings follow any selected native images.`,
+      inputSchema: {
+        format: z
+          .string()
+          .min(1)
+          .max(21)
+          .describe('Requested file extension, e.g. pptx, pdf, wav, zip.'),
+        code: z
+          .string()
+          .min(1)
+          .max(160000)
+          .describe('Complete JavaScript function body including a return statement.'),
+        ...(turn.write?.imageHome
+          ? {
+              generated: z
+                .array(z.number().int().min(1).max(16))
+                .max(16)
+                .optional()
+                .describe(
+                  'Generate images one at a time with your native tool before calling. Use [1,2] to include the first two generated PNGs of this turn in that order. No filenames or previous turns.'
+                )
+            }
+          : {}),
+        drawings
+      }
+    },
+    (args) => answer(turn, 'design_file', () => designFile(turn, args))
+  );
+  server.registerTool(
+    'finish_file' satisfies LiveTool,
+    {
+      title: 'Return a designed file',
+      description: `Offer the exact bytes of the latest checked design_file version to the user. Keep the requested extension. No need to run the code again. ${where}`,
+      inputSchema: { version: z.string().max(32), path: z.string(), ...BECAUSE_SAID }
+    },
+    ({ path, version, because, said }) =>
+      answer(turn, 'finish_file', () => finishFile(turn, path, version, { because, said }))
+  );
   server.registerTool(
     'make_document' satisfies LiveTool,
     {
       title: 'Make a document',
-      description: `Makes a PDF, a Word document (.docx), an RTF or ODT document, or a web page (.html) on the user's Mac from Markdown you write: headings, paragraphs, bold and italic, lists, tables, quotes and code, and a line of only \\newpage to start a new page. The kind comes from the path's extension. Uuli lays it out on the Mac; nothing goes online. To revise a document, make it again at the same path: it replaces the file, the old one kept for Undo. ${where}`,
+      description: `Makes a simple PDF, a Word document (.docx), an RTF or ODT document, or a web page (.html) on the user's Mac from Markdown you write: headings, paragraphs, bold and italic, lists, tables, quotes and code, and a line of only \\newpage to start a new page. The kind comes from the path's extension. For custom layouts and presentations use design_file instead. For PDF, HTML, or a standalone .png, put each picture on its own line with ![description](drawing:1) for the first SVG in drawings.${turn.write?.imageHome ? ' You can use your native image generation tool if available. Generate one image at a time before this call, then use ![description](generated:1), ![description](generated:2), etc. in creation order from this turn only. Never use paths or URLs. If earlier images expired, generate them again.' : ''} Use one reference alone for a standalone PNG. No remote images are loaded. To revise a document, make it again at the same path: it replaces the file, the old one kept for Undo. ${where}`,
       inputSchema: {
         path: z.string().describe('The file, such as "~/Downloads/Week plan.pdf"'),
         markdown: z
@@ -1014,6 +1072,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
           .describe(
             'Markdown. Use blank lines between paragraphs. HTML and CSS print as literal text.'
           ),
+        drawings,
         paper_size: z
           .enum(['A4', 'LETTER'])
           .optional()
@@ -1029,9 +1088,11 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
         ...BECAUSE_SAID
       }
     },
-    ({ path, markdown, body_size_pt, paper_size, because, said }) =>
+    ({ path, markdown, body_size_pt, paper_size, because, said, drawings }) =>
       answer(turn, 'make_document', () =>
-        makeDocumentFile(turn, path, markdown, { because, said }, body_size_pt, paper_size)
+        makeDocumentFile(turn, path, markdown, { because, said }, body_size_pt, paper_size, {
+          drawings
+        })
       )
   );
   const cell = z.union([z.string(), z.number(), z.boolean(), z.null()]);
