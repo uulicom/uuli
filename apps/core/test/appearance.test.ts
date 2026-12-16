@@ -6,7 +6,7 @@ import { findSettings } from '../src/lib/settings/catalog.ts';
 
 test('the first paint follows the system unless this profile chose a theme', () => {
   const html = readFileSync(new URL('../src/app.html', import.meta.url), 'utf8');
-  const script = html.match(/<script>([\s\S]+?)<\/script>/)?.[1];
+  const script = html.match(/<script\s*>([\s\S]+?)<\/script\s*>/i)?.[1];
   assert.ok(script);
   for (const systemDark of [false, true]) {
     for (const saved of [null, 'system', 'light', 'dark', 'unknown', 'blocked']) {
