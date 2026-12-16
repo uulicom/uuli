@@ -2,7 +2,12 @@
 // one change done never says nothing changed. Every file name here is invented.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { changeCard, proposedAction } from '../src/lib/chats/change-head.ts';
+import {
+  changeCard,
+  changeGroups,
+  discardLabel,
+  proposedAction
+} from '../src/lib/chats/change-head.ts';
 import type { WorkItem } from '../src/lib/chats/work.svelte.ts';
 
 const item = (state: WorkItem['state'], over: Partial<WorkItem> = {}): WorkItem => ({
@@ -63,4 +68,27 @@ test('only a new PDF uses Save PDF, never a replacement', () => {
   const doc = { name: 'PDF', bytes: 500, pages: 2 };
   assert.equal(changeCard([item('waiting', { kind: 'create', doc })], 0).button, 'Save PDF');
   assert.equal(changeCard([item('waiting', { kind: 'write', doc })], 0).button, 'Replace file');
+});
+
+test('a folder decision covers its own files, while Discard covers every pending file', () => {
+  const folder = { path: '/example/Notes', shown: '~/Notes' };
+  const ready = item('waiting');
+  const waiting = [
+    item('waiting', { folder: folder.path }),
+    item('waiting', { folder: folder.path })
+  ];
+  const done = [item('applied'), item('applied', { kind: 'create' })];
+  const past = item('undone');
+  const { groups, pending, completed } = changeGroups({
+    items: [...done, ready, ...waiting, past],
+    asks: [folder]
+  });
+  assert.deepEqual(
+    groups.map((g) => g.items),
+    [[ready], waiting, done, [past]]
+  );
+  assert.equal(discardLabel(pending), 'Discard 3 pending changes');
+  assert.equal(discardLabel(groups[1].items.length), 'Discard 2 pending changes');
+  assert.equal(discardLabel(1), 'Discard 1 pending change');
+  assert.equal(completed, 2);
 });

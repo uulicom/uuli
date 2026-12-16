@@ -1,6 +1,15 @@
 // How a ready card names and lays out what Get it ready made. Plain TypeScript, so a test loads it.
 import { yourWords, type KeeperView } from '#lib/keepers/types.ts';
 
+export function replyActions(inList: boolean, dirty: boolean) {
+  const review = inList || dirty;
+  return {
+    review,
+    sendLabel: review ? 'Review message' : 'Send in Messages',
+    copyLabel: dirty ? 'Save and copy' : 'Copy'
+  };
+}
+
 export type Shape = 'reply' | 'plan' | 'checklist' | 'payment';
 
 /** The card's label: where a reply goes, or what the thing is when it is not a message. */

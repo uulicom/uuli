@@ -119,9 +119,11 @@ export type LineAction = 'copy' | 'remember' | 'note' | 'wrong';
  * and That's wrong when its cites are a list, even empty. A failed line is not an answer, so it
  * offers nothing (Remember this would keep it as a to-do).
  */
-export function lineActions(l: Pick<Line, 'role' | 'cites' | 'failed'>): LineAction[] {
+export function lineActions(l: Pick<Line, 'role' | 'cites' | 'failed' | 'text'>): LineAction[] {
   if (l.role !== 'uuli' || l.failed) return [];
-  return Array.isArray(l.cites) ? ['copy', 'remember', 'wrong'] : ['copy', 'remember'];
+  const actions: LineAction[] = l.text.trim() ? ['copy', 'remember'] : [];
+  if (Array.isArray(l.cites)) actions.push('wrong');
+  return actions;
 }
 
 /** What the rules held back from an answer, by category and count only; null when nothing. */

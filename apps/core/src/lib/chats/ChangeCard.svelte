@@ -5,7 +5,13 @@
   import Icon from '#lib/ui/Icon.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { runSave, runUndo } from '#lib/ui/undo.ts';
-  import { changeCard, proposedAction } from './change-head.ts';
+  import {
+    changeCard,
+    changeGroups,
+    changedSomething,
+    discardLabel,
+    proposedAction
+  } from './change-head.ts';
   import { readAgain } from './store.svelte.ts';
   import type { WorkItem, WorkSet } from './work.svelte.ts';
 
@@ -13,7 +19,7 @@
    * What one answer changed on this Mac: each file with its diff, each check and command, and the
    * commit. Waiting changes have Apply and Discard (the click carries the page's one-time code);
    * applied ones have Undo. After a click the chat is read again, and the card draws its set as that
-   * read gives it with its answer; a read that fails says so, with Try again.
+   * read gives it with its answer; a read that fails says so, with Refresh card.
    * docs/decisions/2026-12-07_uuli-writes-on-the-mac.md
    */
   let { set, chat }: { set: WorkSet; chat: string } = $props();
@@ -25,10 +31,13 @@
 
   /** Reads the chat again, with this card's set as it is now. */
   async function again() {
+    busy = true;
     behind = !(await readAgain(chat));
+    busy = false;
   }
   const asks = $derived(set.asks ?? []);
-  const applied = $derived(set.items.filter((i) => i.state === 'applied' && undoable(i)));
+  const blocked = $derived(busy || behind);
+  const grouped = $derived(changeGroups(set));
   const card = $derived(changeCard(set.items, asks.length));
 
   const VERB: Record<WorkItem['kind'], string> = {
@@ -51,12 +60,8 @@
     failed: 'Did not work'
   };
 
-  function undoable(i: WorkItem): boolean {
-    if (i.kind === 'command' || i.kind === 'check') return !!i.changed?.length;
-    return true;
-  }
-
   async function act(body: Record<string, unknown>, undo = false) {
+    if (blocked) return;
     busy = true;
     const run = () =>
       send<{ ok: boolean; message?: string; left?: string[] }>(
@@ -68,7 +73,6 @@
     if (r && !r.value.ok && r.value.message) toast(r.value.message);
     if (r?.value.left?.length) toast(r.value.left.join(' '));
     await again();
-    busy = false;
   }
 
   /** Opens a file or shows it in Finder: only ever this click (rule 4). */
@@ -162,181 +166,196 @@
   title={file || (pending ? card.head : single ? proposedAction(single) : 'Changes on this Mac')}
   meta={file && pending ? card.head : undefined}
 >
-  {#each asks as f (f.path)}
-    <div class="flex flex-wrap items-center gap-2">
-      <p class="text-small">Let Uuli save in <span class="font-medium">{f.shown}</span>?</p>
-      <Button size="sm" disabled={busy} onclick={() => void act({ saveIn: f.path, yes: true })}>
-        Allow saving here
-      </Button>
-      <Button
-        variant="quiet"
-        size="sm"
-        disabled={busy}
-        onclick={() => void act({ saveIn: f.path, yes: false })}
-      >
-        Not now
-      </Button>
-    </div>
-  {/each}
-  <ul class="flex flex-col gap-1.5">
-    {#each set.items as i (i.id)}
-      {@const preview = i.kind === 'create' && i.state === 'waiting'}
-      <li class="action-detail flex flex-col gap-1">
-        <div class="text-small flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span class="font-medium">
-            {i.doc ? docWords(i) : i.state === 'applied' ? VERB[i.kind] : proposedAction(i)}
-          </span>
-          {#if i.kind === 'command' || i.kind === 'check' || i.kind === 'commit'}
-            <code class="bg-surface-inset min-w-0 whitespace-pre-wrap rounded-4 px-1">
-              {i.command}
-            </code>
-            {#if i.kind !== 'commit' && i.seconds !== undefined}<span class="text-content-muted">
-                {ended(i)}
-              </span>{/if}
-            {#if i.sha}<span class="text-content-muted">{i.sha.slice(0, 8)}, not pushed</span>{/if}
-            {#if i.changed?.length && i.kind !== 'commit'}
-              <span class="text-content-muted">
-                {i.changed.length}
-                {i.changed.length === 1 ? 'file' : 'files'} changed
-              </span>
-            {/if}
-          {:else if i.doc}
-            <span class="min-w-0 whitespace-pre-wrap">{i.shown}</span>
-          {:else}
-            <span class="min-w-0 whitespace-pre-wrap">
-              {i.shown}{i.toShown ? ` to ${i.toShown}` : ''}
+  {#each grouped.groups as group (group.label + ('folder' in group ? group.folder.path : ''))}
+    {#if grouped.groups.length > 1}
+      <h4 class="text-small font-semibold">{group.label}</h4>
+    {/if}
+    {#if 'folder' in group}
+      {@const f = group.folder}
+      <div class="flex flex-wrap items-center gap-2">
+        <p class="text-small w-full">
+          Allow Uuli to save in <span class="font-medium">{f.shown}</span>? Uuli will remember this
+          permission. You’ll review these changes before saving.
+        </p>
+        <Button
+          size="sm"
+          disabled={blocked}
+          onclick={() => void act({ saveIn: f.path, yes: true })}
+        >
+          Allow folder access
+        </Button>
+        <Button
+          variant="quiet"
+          size="sm"
+          disabled={blocked}
+          onclick={() => void act({ saveIn: f.path, yes: false })}
+        >
+          {discardLabel(group.items.length)}
+        </Button>
+      </div>
+    {/if}
+    <ul class="flex flex-col gap-1.5">
+      {#each group.items as i (i.id)}
+        {@const preview = i.kind === 'create' && i.state === 'waiting'}
+        <li class="action-detail flex flex-col gap-1">
+          <div class="text-small flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span class="font-medium">
+              {i.doc ? docWords(i) : i.state === 'applied' ? VERB[i.kind] : proposedAction(i)}
             </span>
-            {#if i.kind !== 'move' && i.kind !== 'delete' && !i.binary && !preview}
-              <span class="text-status-success-label">+{i.added}</span>
-              <span class="text-status-danger-label">−{i.removed}</span>
+            {#if i.kind === 'command' || i.kind === 'check' || i.kind === 'commit'}
+              <code class="bg-surface-inset min-w-0 whitespace-pre-wrap rounded-4 px-1">
+                {i.command}
+              </code>
+              {#if i.kind !== 'commit' && i.seconds !== undefined}<span class="text-content-muted">
+                  {ended(i)}
+                </span>{/if}
+              {#if i.sha}<span class="text-content-muted">
+                  {i.sha.slice(0, 8)}, not pushed
+                </span>{/if}
+              {#if i.changed?.length && i.kind !== 'commit'}
+                <span class="text-content-muted">
+                  {i.changed.length}
+                  {i.changed.length === 1 ? 'file' : 'files'} changed
+                </span>
+              {/if}
+            {:else if i.doc}
+              <span class="min-w-0 whitespace-pre-wrap">{i.shown}</span>
+            {:else}
+              <span class="min-w-0 whitespace-pre-wrap">
+                {i.shown}{i.toShown ? ` to ${i.toShown}` : ''}
+              </span>
+              {#if i.kind !== 'move' && i.kind !== 'delete' && !i.binary && !preview}
+                <span class="text-status-success-label">+{i.added}</span>
+                <span class="text-status-danger-label">−{i.removed}</span>
+              {/if}
             {/if}
+            <span class="text-content-muted text-caption ms-auto">
+              {i.state !== 'waiting'
+                ? STATE[i.state]
+                : i.folder
+                  ? 'Needs folder access'
+                  : i.kind === 'create' || i.kind === 'edit'
+                    ? 'Not saved yet'
+                    : STATE.waiting}
+            </span>
+            {#if i.source !== undefined}
+              <button
+                type="button"
+                class="pressable text-content-muted hover:text-content-primary text-caption rounded-4"
+                aria-expanded={expanded(i)}
+                onclick={() => (open[i.id] = !expanded(i))}
+              >
+                {expanded(i) ? 'Hide what it came from' : 'Show what it came from'}
+              </button>
+            {:else if i.diff.length}
+              <button
+                type="button"
+                class="pressable text-content-muted hover:text-content-primary text-caption rounded-4"
+                aria-expanded={expanded(i)}
+                onclick={() => (open[i.id] = !expanded(i))}
+              >
+                {preview
+                  ? expanded(i)
+                    ? 'Hide preview'
+                    : 'Preview file'
+                  : expanded(i)
+                    ? 'Hide changes'
+                    : 'Show changes'}
+              </button>
+            {/if}
+            {#if i.opens === 'open'}
+              <button
+                type="button"
+                class="pressable text-accent-label text-caption rounded-4 hover:underline"
+                disabled={blocked}
+                onclick={() => void show({ open: i.id })}
+              >
+                Open
+              </button>
+            {/if}
+            {#if i.opens}
+              <button
+                type="button"
+                class="pressable text-content-muted hover:text-content-primary text-caption rounded-4"
+                disabled={blocked}
+                onclick={() => void show({ show: i.id })}
+              >
+                Show in Finder
+              </button>
+            {/if}
+            {#if changedSomething(i)}
+              <button
+                type="button"
+                class="pressable text-accent-label text-caption flex items-center gap-1 rounded-4 hover:underline"
+                disabled={blocked}
+                onclick={() => void act({ undo: i.id }, true)}
+              >
+                <Icon name="undo" size={12} /> Undo
+              </button>
+            {/if}
+          </div>
+          {#if i.why && i.state === 'waiting'}
+            <p class="text-status-caution-label text-caption">{i.why}</p>
           {/if}
-          <span class="text-content-muted text-caption ms-auto">
-            {i.state !== 'waiting'
-              ? STATE[i.state]
-              : i.folder
-                ? 'Needs folder access'
-                : i.kind === 'create' || i.kind === 'edit'
-                  ? 'Not saved yet'
-                  : STATE.waiting}
-          </span>
-          {#if i.source !== undefined}
-            <button
-              type="button"
-              class="pressable text-content-muted hover:text-content-primary text-caption rounded-4"
-              aria-expanded={expanded(i)}
-              onclick={() => (open[i.id] = !expanded(i))}
-            >
-              {expanded(i) ? 'Hide what it came from' : 'Show what it came from'}
-            </button>
-          {:else if i.diff.length}
-            <button
-              type="button"
-              class="pressable text-content-muted hover:text-content-primary text-caption rounded-4"
-              aria-expanded={expanded(i)}
-              onclick={() => (open[i.id] = !expanded(i))}
-            >
-              {preview
-                ? expanded(i)
-                  ? 'Hide preview'
-                  : 'Preview file'
-                : expanded(i)
-                  ? 'Hide changes'
-                  : 'Show changes'}
-            </button>
+          {#if i.note}<p class="text-content-muted text-caption">{i.note}</p>{/if}
+          {#if expanded(i) && i.source !== undefined}
+            <pre
+              class="bg-surface-page text-small max-h-80 overflow-auto rounded-8 px-2 py-1.5 font-mono whitespace-pre-wrap">{i.source}</pre>
+          {:else if expanded(i) && preview}
+            <pre
+              class="bg-surface-page text-small max-h-80 overflow-auto rounded-8 px-2 py-1.5 font-mono whitespace-pre-wrap">{i.diff
+                .map((d) => (d.op === '…' ? `⋯ ${d.text}` : d.text))
+                .join('\n')}</pre>
+          {:else if expanded(i)}
+            <pre
+              class="bg-surface-page text-small max-h-80 overflow-auto rounded-8 px-2 py-1.5 font-mono"><code
+                >{#each i.diff as d, k (k)}<span
+                    class="block {d.op === '+'
+                      ? 'text-code-added'
+                      : d.op === '-'
+                        ? 'text-code-removed'
+                        : d.op === '…'
+                          ? 'text-content-muted'
+                          : ''}">{d.op === '…' ? `⋯ ${d.text}` : `${d.op} ${d.text}`}</span
+                  >{/each}</code
+              ></pre>
           {/if}
-          {#if i.opens === 'open'}
-            <button
-              type="button"
-              class="pressable text-accent-label text-caption rounded-4 hover:underline"
-              disabled={busy}
-              onclick={() => void show({ open: i.id })}
-            >
-              Open
-            </button>
-          {/if}
-          {#if i.opens}
-            <button
-              type="button"
-              class="pressable text-content-muted hover:text-content-primary text-caption rounded-4"
-              disabled={busy}
-              onclick={() => void show({ show: i.id })}
-            >
-              Show in Finder
-            </button>
-          {/if}
-          {#if i.state === 'applied' && undoable(i)}
-            <button
-              type="button"
-              class="pressable text-accent-label text-caption flex items-center gap-1 rounded-4 hover:underline"
-              disabled={busy}
-              onclick={() => void act({ undo: i.id }, true)}
-            >
-              <Icon name="undo" size={12} /> Undo
-            </button>
-          {/if}
-        </div>
-        {#if i.why && i.state === 'waiting'}
-          <p class="text-status-caution-label text-caption">{i.why}</p>
-        {/if}
-        {#if i.note}<p class="text-content-muted text-caption">{i.note}</p>{/if}
-        {#if expanded(i) && i.source !== undefined}
-          <pre
-            class="bg-surface-page text-small max-h-80 overflow-auto rounded-8 px-2 py-1.5 font-mono whitespace-pre-wrap">{i.source}</pre>
-        {:else if expanded(i) && preview}
-          <pre
-            class="bg-surface-page text-small max-h-80 overflow-auto rounded-8 px-2 py-1.5 font-mono whitespace-pre-wrap">{i.diff
-              .map((d) => (d.op === '…' ? `⋯ ${d.text}` : d.text))
-              .join('\n')}</pre>
-        {:else if expanded(i)}
-          <pre
-            class="bg-surface-page text-small max-h-80 overflow-auto rounded-8 px-2 py-1.5 font-mono"><code
-              >{#each i.diff as d, k (k)}<span
-                  class="block {d.op === '+'
-                    ? 'text-code-added'
-                    : d.op === '-'
-                      ? 'text-code-removed'
-                      : d.op === '…'
-                        ? 'text-content-muted'
-                        : ''}">{d.op === '…' ? `⋯ ${d.text}` : `${d.op} ${d.text}`}</span
-                >{/each}</code
-            ></pre>
-        {/if}
-      </li>
-    {/each}
-  </ul>
-  {#if card.button || applied.length > 1}
+        </li>
+      {/each}
+    </ul>
+  {/each}
+  {#if card.button || grouped.completed > 1}
     <div class="action-footer">
       {#if card.button && set.code}
-        <Button size="sm" disabled={busy} onclick={() => void act({ apply: set.code })}>
+        <Button size="sm" disabled={blocked} onclick={() => void act({ apply: set.code })}>
           {card.button}
         </Button>
         <Button
           variant="quiet"
           size="sm"
-          disabled={busy}
+          disabled={blocked}
           onclick={() => void act({ discard: set.code })}
         >
-          {asks.length ? 'Discard all pending changes' : 'Discard'}
+          {set.items.length > 1 ? discardLabel(grouped.pending) : 'Discard'}
         </Button>
       {/if}
-      {#if applied.length > 1}
+      {#if grouped.completed > 1}
         <Button
           variant="quiet"
           size="sm"
-          disabled={busy}
+          disabled={blocked}
           onclick={() => void act({ undo: true }, true)}
         >
-          <Icon name="undo" size={14} /> Undo all of these
+          <Icon name="undo" size={14} /> Undo {grouped.completed} completed changes
         </Button>
       {/if}
     </div>
   {/if}
   {#if behind}
     <p class="text-content-muted text-caption flex flex-wrap items-center gap-2" role="status">
-      This card may be out of date: Uuli could not read the chat again.
+      Uuli couldn’t reload this card. Refresh it to see what changed.
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void again()}>
-        Try again
+        Refresh card
       </Button>
     </p>
   {/if}

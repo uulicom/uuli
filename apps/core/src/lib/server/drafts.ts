@@ -20,7 +20,8 @@ import type { Part } from './gate/types.ts';
 import { isScratchCopy, readHome } from './homes.ts';
 import { journalDrafts, writeStep } from './organize/apply.ts';
 import { applyFile, hashOf, steps, undoFile } from './live/journal.ts';
-import { shown } from './live/scope.ts';
+import { check, shown, titlesOnlyAt } from './live/scope.ts';
+import { fullTextAllowed } from './mcp-grants.ts';
 import { checkWrite, type WriteRoot } from './live/write-scope.ts';
 import { RECALL_BUDGET } from './recall/budget.ts';
 import { recall } from './recall/index.ts';
@@ -246,7 +247,14 @@ function viewOf(draft: OpenDraft) {
 
 export async function reopenDraft(id: string) {
   const draft = await readSavedDraft(id);
-  return draft && viewOf(draft);
+  if (!draft) return null;
+  const access = await (await memory()).getSetting<AccessChoice>('access');
+  let revisionPath: string | null = null;
+  if (access?.agent && access.liveReads && (await fullTextAllowed(access))) {
+    const file = check(draft.entry.file, access);
+    if (file.ok && !titlesOnlyAt(file.path, access)) revisionPath = shown(file.path, file.home);
+  }
+  return { ...viewOf(draft), revisionPath };
 }
 
 /** A person's edit to the journaled file they opened. The saved revision also guards Undo. */

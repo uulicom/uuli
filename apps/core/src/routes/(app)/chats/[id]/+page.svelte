@@ -61,7 +61,7 @@
   import { installs } from '#lib/chats/installs.svelte.ts';
   import RuleMade from '#lib/chats/RuleMade.svelte';
   import DraftCard from '#lib/chats/DraftCard.svelte';
-  import { draftsIn, endsOnPiece, olderVersions } from '#lib/draft-cards.ts';
+  import { draftsIn, draftSlot, endsOnPiece, olderVersions } from '#lib/draft-cards.ts';
   import { QUICK_CHANGES } from '#lib/make/lines.ts';
   import CalendarCard from '#lib/chats/CalendarCard.svelte';
   import MoveTooCard from '#lib/chats/MoveTooCard.svelte';
@@ -590,7 +590,12 @@
   // A piece a later answer wrote again folds to one line, so the newest version is the one in view.
   const older = $derived(olderVersions(lines));
   // One press asks for a change to the newest piece; it is sent as the person's own line.
-  const quickChanges = $derived(!thinking && !queued.length && endsOnPiece(lines));
+  const quickChanges = $derived(
+    !thinking &&
+      !queued.length &&
+      !lastLine?.failed &&
+      endsOnPiece(lines, (line, n) => !!unfinished(draftSlot(id, line, n)).entry)
+  );
   const QUIET_ACTION =
     'text-content-muted hover:text-content-primary hover:bg-surface-card-hover text-small pressable flex h-7 items-center gap-1.5 rounded-8 px-2 font-medium';
 </script>
@@ -617,7 +622,7 @@
         </span>
         <span aria-live="polite">Copied</span>
       {:else}
-        <Icon name="copy" size={14} /> Copy
+        <Icon name="copy" size={14} /> {draftsIn(l.trail).length ? 'Copy answer' : 'Copy'}
       {/if}
     </button>
   {/if}

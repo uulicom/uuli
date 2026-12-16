@@ -12,7 +12,7 @@
 
   /**
    * A piece kept as a file in Uuli Drafts, opened again: its words as they are on disk now, with
-   * Edit (and its Undo), Copy, Print and Show in Finder. "Change it with Uuli" opens a chat about
+   * Edit (and its Undo), Copy, Print and Show in Finder. "Revise with Uuli" opens a chat about
    * it; the chat's AI reads the file itself.
    */
   let { id }: { id: string } = $props();
@@ -27,6 +27,7 @@
     id?: string;
     batchId?: string;
     revision?: string;
+    revisionPath?: string | null;
     undo?: string;
   } | null>(null);
   let busy = $state(true);
@@ -36,26 +37,46 @@
   let editError = $state('');
   const local = $derived(unfinished('piece:' + id));
   const words = $derived(local.entry?.body ?? draft?.body ?? '');
+  let behind = $state(false);
+  const dirty = $derived(words !== draft?.body);
+  const conflict = $derived(dirty && !!local.entry && local.entry.original !== draft?.revision);
   const draftId = $derived(draft?.id ?? draft?.batchId);
   const filename = (path: string) => path.split(/[/\\]/).pop();
 
-  onMount(async () => {
+  onMount(() => {
+    void load();
+  });
+
+  async function load() {
+    const current = draft;
+    saving = true;
+    editError = '';
     try {
       const r = await fetch('/api/draft?id=' + encodeURIComponent(id));
-      if (!r.ok) {
-        error =
-          r.status === 404
-            ? 'This piece is no longer available.'
-            : 'Uuli could not open this piece.';
-        return;
+      if (!r.ok) throw new Error(r.status === 404 ? 'missing' : 'unavailable');
+      const result = await r.json();
+      draft = result.draft;
+      behind = false;
+      if (local.entry?.body === draft?.body) {
+        local.clear();
+        editing = false;
       }
-      draft = (await r.json()).draft;
-    } catch {
-      error = 'Uuli could not open this piece.';
+      return true;
+    } catch (e) {
+      const message =
+        e instanceof Error && e.message === 'missing'
+          ? 'This piece is no longer available.'
+          : 'Uuli could not open this piece.';
+      if (current) {
+        behind = true;
+        editError = message;
+      } else error = message;
+      return false;
     } finally {
       busy = false;
+      saving = false;
     }
-  });
+  }
 
   function edit() {
     if (!draft) return;
@@ -64,7 +85,7 @@
   }
 
   async function revise(change: { body: string } | { undo: string }) {
-    if (!draftId || !draft?.revision || saving) return;
+    if (!draftId || !draft?.revision || saving || behind || conflict) return;
     saving = true;
     editError = '';
     try {
@@ -79,7 +100,8 @@
       });
       const result = await response.json();
       if (!response.ok) {
-        editError = result.error;
+        behind = response.status === 409 || response.status === 404 || response.status >= 500;
+        editError = behind ? 'Refresh the card to check the saved version.' : result.error;
         return;
       }
       draft = { ...draft, ...result.draft, undo: result.draft.undo };
@@ -87,7 +109,8 @@
       editing = false;
       toast('undo' in change ? 'Edit undone.' : 'Changes saved.');
     } catch {
-      editError = 'Uuli could not confirm the change. Open the piece again to check.';
+      behind = true;
+      editError = 'Uuli could not confirm the change. Refresh the card to check.';
     } finally {
       saving = false;
     }
@@ -95,7 +118,7 @@
 
   async function copy() {
     if (!draft) return;
-    await navigator.clipboard.writeText(draft.body);
+    await navigator.clipboard.writeText(words);
     toast('Copied.');
   }
 
@@ -109,9 +132,21 @@
   }
 
   /** A chat about the kept piece, named by its file so the chat's AI can open it. */
-  function change() {
-    if (!draft?.file) return;
-    void startChat(`Open my draft "${filename(draft.file)}" in Uuli Drafts. I want to change it.`);
+  async function change() {
+    if (saving || behind || !draft?.revisionPath) return;
+    const previous = draft;
+    if (!(await load())) return;
+    if (
+      !draft.revisionPath ||
+      previous.revisionPath !== draft.revisionPath ||
+      previous.revision !== draft.revision
+    ) {
+      editError = draft.revisionPath
+        ? 'The file changed. Review the new version first.'
+        : 'Chat can’t read this file. You can still edit it here.';
+      return;
+    }
+    void startChat(`Open my draft at "${draft.revisionPath}". I want to change it.`);
   }
 </script>
 
@@ -142,9 +177,13 @@
               class="field copyable text-reading w-full resize-y rounded-12 p-3"
               rows="14"
               disabled={saving}
+              readonly={behind || conflict}
               value={words}
               oninput={(e) => {
-                if (draft?.revision) local.edit(e.currentTarget.value, draft.revision);
+                if (!draft?.revision) return;
+                editing = true;
+                if (e.currentTarget.value === draft.body) local.clear();
+                else local.edit(e.currentTarget.value, draft.revision);
               }}></textarea>
           </label>
         {:else}
@@ -154,14 +193,30 @@
           </div>
         {/if}
       </div>
+      {#if conflict && !behind}
+        <p class="text-status-caution-label text-small" role="alert">
+          The file changed. Copy your edits before discarding them to use the saved version.
+        </p>
+        <details class="text-small">
+          <summary>Saved version</summary>
+          <p class="whitespace-pre-wrap">{draft.body}</p>
+        </details>
+      {/if}
       {#if editError}<p class="text-status-danger-label text-small" role="alert">
           {editError}
         </p>{/if}
       <div class="border-border-subtle flex flex-wrap items-center gap-1.5 border-t pt-3">
-        {#if editing || local.entry}
-          <Button size="sm" busy={saving} onclick={() => revise({ body: words })}>
-            Save changes
-          </Button>
+        {#if behind}
+          <Button size="sm" busy={saving} onclick={() => load()}>Refresh card</Button>
+          <Button size="sm" variant="quiet" onclick={copy}>{dirty ? 'Copy edits' : 'Copy'}</Button>
+        {:else if editing || local.entry}
+          {#if conflict}
+            <Button size="sm" onclick={copy}>Copy edits</Button>
+          {:else if dirty}
+            <Button size="sm" busy={saving} onclick={() => revise({ body: words })}>
+              Save changes
+            </Button>
+          {/if}
           <Button
             size="sm"
             variant="quiet"
@@ -172,12 +227,17 @@
               editError = '';
             }}
           >
-            Discard edits
+            {dirty ? 'Discard edits' : 'Cancel'}
           </Button>
         {:else}
           <Button size="sm" onclick={copy}><Icon name="copy" size={14} /> Copy</Button>
-          {#if draft.file}<Button size="sm" variant="secondary" onclick={change}>
-              Change it with Uuli
+          {#if draft.revisionPath}<Button
+              size="sm"
+              variant="secondary"
+              disabled={saving}
+              onclick={change}
+            >
+              Revise with Uuli
             </Button>{/if}
           {#if draftId && draft.revision}
             <Button size="sm" variant="secondary" disabled={saving} onclick={edit}>Edit</Button>

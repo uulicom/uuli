@@ -942,7 +942,7 @@ const SESSION_ON = (turn: LiveTurn) =>
   (turn.write?.session
     ? ` A work session is on for ${turn.write.session.shown}. Checks and commands require separate approval for this session.`
     : '') +
-  " File changes wait for Apply unless an eligible create or edit has the user's matching shortcut. Moves and deletions always wait. The tool's answer says which, and why.";
+  " File changes wait for approval unless an eligible create or edit has the user's matching shortcut. Moves and deletions always wait. The tool's answer says which, and why.";
 
 /**
  * The write tools: in every turn that may write, change, write, move and delete; in a work

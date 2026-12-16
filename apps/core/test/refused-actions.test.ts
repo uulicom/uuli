@@ -699,7 +699,11 @@ test("a chat line offers Copy, Remember this and That's wrong only under an answ
     [{ role: 'uuli', cites: [], failed: true }, []],
     [{ role: 'you', cites: null }, []]
   ];
-  for (const [line, want] of cases) assert.deepEqual(lineActions(line), want, JSON.stringify(line));
+  for (const [line, want] of cases)
+    assert.deepEqual(lineActions({ ...line, text: 'The answer.' }), want, JSON.stringify(line));
+  // An answer with just a draft has no separate text to copy or remember.
+  assert.deepEqual(lineActions({ role: 'uuli', text: ' ', cites: [] }), ['wrong']);
+  assert.deepEqual(lineActions({ role: 'uuli', text: '', cites: null }), []);
 
   // The page draws each button of the row from `lineActions`, and no other test decides it.
   const page = readFileSync(

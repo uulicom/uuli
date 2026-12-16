@@ -1,5 +1,5 @@
 // Name the action the approval button will perform. Folder access is a separate decision.
-import type { WorkItem } from './work.svelte.ts';
+import type { WorkItem, WorkSet } from './work.svelte.ts';
 
 export const changedSomething = (i: WorkItem): boolean =>
   i.state === 'applied' && (!(i.kind === 'command' || i.kind === 'check') || !!i.changed?.length);
@@ -55,4 +55,28 @@ export function changeCard(items: readonly WorkItem[], asks: number) {
       .filter(Boolean)
       .join(', ') || 'What Uuli changed';
   return { head, button: next?.button };
+}
+
+/** Saving skips changes waiting for folder access. Discard affects every pending change. */
+export function changeGroups(set: Pick<WorkSet, 'items' | 'asks'>) {
+  const pending = set.items.filter((i) => i.state === 'waiting');
+  const done = set.items.filter(changedSomething);
+  const groups = [
+    { label: 'Ready for review', items: pending.filter(readyToApprove) },
+    ...(set.asks ?? []).map((folder) => ({
+      label: 'Needs folder access',
+      folder,
+      items: pending.filter((i) => i.folder === folder.path)
+    })),
+    { label: 'Completed', items: done },
+    {
+      label: 'Other activity',
+      items: set.items.filter((i) => i.state !== 'waiting' && !changedSomething(i))
+    }
+  ].filter((g) => g.items.length);
+  return { groups, pending: pending.length, completed: done.length };
+}
+
+export function discardLabel(count: number) {
+  return `Discard ${count} pending ${count === 1 ? 'change' : 'changes'}`;
 }

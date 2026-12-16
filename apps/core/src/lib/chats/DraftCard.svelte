@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import ActionCard from '#lib/chats/ActionCard.svelte';
@@ -8,7 +9,7 @@
   // a rule's topic out by meaning, and the line under the answer says what it left out.
   // Decisions: docs/decisions/2026-12-09_a-piece-is-what-the-ai-declared.md,
   // docs/decisions/2026-12-09_rules-are-topics-your-ai-applies.md.
-  import { DRAFT_CHARS, type ChatDraft } from '#lib/draft-cards.ts';
+  import { DRAFT_CHARS, draftSlot, type ChatDraft } from '#lib/draft-cards.ts';
   import { readAgain } from './store.svelte.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import VoiceFeedback from './VoiceFeedback.svelte';
@@ -41,15 +42,38 @@
   );
 
   let copied = $state(false);
-  const slot = $derived('card:' + chat + ':' + line + ':' + draft.n);
+  const slot = $derived(draftSlot(chat, line, draft.n));
   const local = $derived(unfinished(slot));
   const words = $derived(local.entry?.body ?? draft.text);
   let preview = $state(false);
   let busy = $state(false);
   let issue = $state('');
 
+  let behind = $state(false);
+  const conflict = $derived(
+    !!local.entry && local.entry.original !== draft.text && words !== draft.text
+  );
+
+  $effect(() => {
+    if (!busy && !behind && local.entry?.body === draft.text) local.clear();
+  });
+
+  // A refresh never resubmits an edit or replaces different local words.
+  async function refreshDraft() {
+    if (busy) return;
+    busy = true;
+    const saving = local;
+    const version = saving.entry;
+    behind = !(await readAgain(chat));
+    await tick();
+    if (!behind && version && saving.entry === version && version.body === draft.text)
+      saving.clear();
+    issue = behind ? 'Could not refresh the draft. Your edits are still here.' : '';
+    busy = false;
+  }
+
   async function keep() {
-    if (busy || !words.trim()) return;
+    if (busy || behind || conflict || !local.entry || !words.trim()) return;
     const original = local.entry?.original ?? draft.text;
     const saving = local;
     const version = saving.entry;
@@ -62,20 +86,22 @@
         body: JSON.stringify({ editDraft: { line, n: draft.n, previous: original, text: words } })
       });
       if (!response.ok) {
-        issue =
-          response.status === 409
-            ? 'The draft changed. Copy your edits before discarding them to see the latest version.'
-            : 'Could not save your edit.';
+        behind = response.status === 409 || response.status >= 500;
+        issue = behind
+          ? 'Refresh the draft to check the saved version. Your edits are still here.'
+          : 'Could not save your edit.';
         return;
       }
       if (!(await readAgain(chat))) {
-        issue = 'Draft saved. Reopen the chat to see the saved version.';
+        behind = true;
+        issue = 'Edits saved in chat. Refresh to see the saved version.';
         return;
       }
       if (saving.entry === version) saving.clear();
-      toast('Draft saved.');
+      toast('Edits saved in chat.');
     } catch {
-      issue = 'Could not save your edit.';
+      behind = true;
+      issue = 'Could not confirm your edit. Refresh to check the saved version.';
     } finally {
       busy = false;
     }
@@ -125,6 +151,7 @@
         rows="5"
         maxlength={DRAFT_CHARS}
         disabled={busy}
+        readonly={behind || conflict}
         value={words}
         oninput={(e) => {
           issue = '';
@@ -133,14 +160,25 @@
         }}></textarea>
     {/if}
     <div class="action-footer">
-      <button
-        type="button"
-        class="action-primary pressable"
-        disabled={busy || !local.entry || !words.trim()}
-        onclick={keep}
-      >
-        {busy ? 'Saving…' : 'Save draft'}
-      </button>
+      {#if behind}
+        <button
+          type="button"
+          class="action-primary pressable"
+          disabled={busy}
+          onclick={refreshDraft}
+        >
+          Refresh card
+        </button>
+      {:else if local.entry && !conflict && words !== draft.text}
+        <button
+          type="button"
+          class="action-primary pressable"
+          disabled={busy || !words.trim()}
+          onclick={keep}
+        >
+          {busy ? 'Saving…' : 'Save edits in chat'}
+        </button>
+      {/if}
       <button
         type="button"
         class="pressable flex items-center gap-1.5"
@@ -148,12 +186,12 @@
         onclick={copy}
       >
         <Icon name={copied ? 'check' : 'copy'} size={14} />
-        {copied ? 'Copied' : 'Copy'}
+        {copied ? 'Copied' : 'Copy draft'}
       </button>
       <button type="button" onclick={() => (preview = !preview)}>
         {preview ? 'Back to draft' : 'Preview'}
       </button>
-      {#if local.entry}
+      {#if local.entry && !behind && words !== draft.text}
         <button
           type="button"
           disabled={busy}
@@ -167,6 +205,15 @@
       {/if}
       <VoiceFeedback slot={'feedback:' + chat + ':' + line + ':' + draft.n} />
     </div>
+    {#if conflict && !behind}
+      <p class="text-status-caution-label text-small" role="alert">
+        The saved draft changed. Copy your edits before discarding them to use the saved version.
+      </p>
+      <details class="text-small">
+        <summary>Saved version</summary>
+        <p class="whitespace-pre-wrap">{draft.text}</p>
+      </details>
+    {/if}
     {#if issue}<p class="text-status-danger-label text-small" role="alert">{issue}</p>{/if}
     {#if draft.before}
       <p class="text-content-muted text-caption">{draft.before}</p>
