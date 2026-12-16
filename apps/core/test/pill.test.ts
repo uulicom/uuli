@@ -81,6 +81,19 @@ function helper({
       return { ok: true, pixels: { width: SENT_LONG_SIDE, height: 1045 } };
     }
     if (why) return { ok: false, why };
+    if (req.do === 'targets')
+      return {
+        ok: true,
+        targets: [
+          {
+            ...NOTES_WINDOW,
+            pid: 9,
+            windowID: 33,
+            bounds: { x: 120, y: 60, width: 1200, height: 800 },
+            ordinary: true
+          }
+        ]
+      };
     if (req.do === 'windows') return { ok: true, ...(windows ? { windows } : {}) };
     writeFileSync(String(req.out), 'png');
     return {
@@ -694,10 +707,10 @@ test('the AI chooses a preview from the live request alone, with no screen or to
   helper();
   const window = await pillLook(NOTES);
   const region = await pillLook(NOTES, { x: 300, y: 200, width: 150, height: 120 }, [
-    [[320, 220]],
+    [[140, 80]],
     [
-      [330, 225],
-      [360, 280]
+      [150, 85],
+      [180, 140]
     ]
   ]);
   assert.ok('look' in window && 'look' in region);
@@ -910,4 +923,87 @@ test('the visual choice uses the question alone and refuses an absent or revoked
   assert.ok('error' in (await pillAsk('annotate', NOTES, 'Where is the cat?', [shot.look.id])));
   assert.equal(fake.runs.length, 1);
   assert.equal(getLook(shot.look.id) == null, true);
+});
+
+test('one sparse stroke across overlapping windows selects visible parts in order, including two windows of one app', async () => {
+  await setUp();
+  const window = (windowID: number, x: number, width: number) => ({
+    ...NOTES_WINDOW,
+    pid: 9,
+    windowID,
+    bounds: { x, y: 0, width, height: 100 },
+    ordinary: true
+  });
+  const targets = [window(1, 0, 50), window(2, -100, 200), window(3, -100, 200)];
+  const captured: number[] = [];
+  let fail = false;
+  useLookRunner(async (req) => {
+    if (req.do === 'targets') return { ok: true, targets };
+    if (req.do === 'windows') return { ok: true, windows: [NOTES_WINDOW] };
+    captured.push(Number(req.windowID));
+    if (fail && req.windowID === 1) return { ok: false, why: 'no-window' };
+    const { x, y, width, height } = req.bounds as (typeof targets)[number]['bounds'];
+    return {
+      ok: true,
+      kind: 'window',
+      windows: [NOTES_WINDOW],
+      origin: { x, y },
+      size: { width, height },
+      pixels: { width, height },
+      lines: []
+    };
+  });
+  const draw = () =>
+    pillLook(NOTES, undefined, [
+      [
+        [-50, 25],
+        [75, 25]
+      ]
+    ]);
+  const got = await draw();
+  assert.ok('look' in got);
+  assert.deepEqual(captured, [2, 1]);
+  const second = got.additional?.[0];
+  assert.ok(second);
+  assert.deepEqual(getLook(got.look.id)?.strokes, [
+    [
+      [50, 25],
+      [100, 25]
+    ],
+    [
+      [150, 25],
+      [175, 25]
+    ]
+  ]);
+  assert.deepEqual(getLook(second.id)?.strokes, [
+    [
+      [0, 25],
+      [50, 25]
+    ]
+  ]);
+  dropLook(got.look.id);
+  dropLook(second.id);
+  captured.length = 0;
+  assert.ok(
+    'error' in
+      (await pillLook(
+        NOTES,
+        undefined,
+        [
+          [
+            [-50, 25],
+            [75, 25]
+          ]
+        ],
+        1
+      ))
+  );
+  assert.deepEqual(captured, []);
+  targets[2].bundle = 'com.apple.Passwords';
+  assert.deepEqual(await draw(), { error: REGION_HAS_PASSWORD_APP });
+  assert.deepEqual(captured, []);
+  targets.pop();
+  fail = true;
+  assert.ok('error' in (await draw()));
+  assert.deepEqual(captured, [2, 1]);
 });

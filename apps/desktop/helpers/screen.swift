@@ -71,7 +71,7 @@ func rectOf(_ v: Any?) -> CGRect? {
 }
 
 /// The frontmost ordinary window of a process that is on the screen now: its id and its bounds.
-func frontWindow(of pid: Int) -> (id: CGWindowID, bounds: CGRect)? {
+func frontWindow(of pid: Int, matching wanted: Int? = nil) -> (id: CGWindowID, bounds: CGRect)? {
   let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
   guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
     return nil
@@ -82,6 +82,7 @@ func frontWindow(of pid: Int) -> (id: CGWindowID, bounds: CGRect)? {
       number(w[kCGWindowLayer as String]) == 0,
       (number(w[kCGWindowAlpha as String]) ?? 1) > 0,
       let id = number(w[kCGWindowNumber as String]),
+      wanted == nil || wanted == Int(id),
       let b = w[kCGWindowBounds as String] as? NSDictionary,
       let bounds = CGRect(dictionaryRepresentation: b),
       bounds.width >= 40, bounds.height >= 40
@@ -523,14 +524,44 @@ case "status":
   out(["ok": true, "allowed": CGPreflightScreenCaptureAccess()])
 case "ask":
   out(["ok": true, "allowed": CGRequestScreenCaptureAccess()])
+case "targets":
+  // Front to back. Only geometry and owner identity, never titles or pixels.
+  let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+  guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+    fail("failed")
+  }
+  var targets: [[String: Any]] = []
+  for w in list {
+    guard let pid = number(w[kCGWindowOwnerPID as String]).map(Int.init),
+      let id = number(w[kCGWindowNumber as String]),
+      let layer = number(w[kCGWindowLayer as String]),
+      (number(w[kCGWindowAlpha as String]) ?? 1) > 0,
+      let b = w[kCGWindowBounds as String] as? NSDictionary,
+      let r = CGRect(dictionaryRepresentation: b), r.width > 0, r.height > 0
+    else { continue }
+    var target = appOf(pid: pid, name: w[kCGWindowOwnerName as String] as? String)
+    target["pid"] = pid
+    target["windowID"] = id
+    target["ordinary"] = layer == 0 && r.width >= 40 && r.height >= 40
+    target["bounds"] = ["x": r.minX, "y": r.minY, "width": r.width, "height": r.height]
+    targets.append(target)
+  }
+  out(["ok": true, "targets": targets])
 case "window":
   guard let pid = number(req["pid"]).map(Int.init), let path = req["out"] as? String else {
     fail("failed", "bad request")
   }
-  guard let w = frontWindow(of: pid) else { fail("no-window") }
+  let wanted = number(req["windowID"]).map(Int.init)
+  guard let w = frontWindow(of: pid, matching: wanted) else { fail("no-window") }
+  if wanted != nil && rectOf(req["bounds"]) != w.bounds { fail("no-window") }
   look(
     kind: "window", origin: w.bounds.origin, size: w.bounds.size, args: ["-l", String(w.id)],
-    path: path, windows: { [appOf(pid: pid, name: nil)] })
+    path: path, windows: {
+      if let wanted, frontWindow(of: pid, matching: wanted)?.bounds != w.bounds {
+        fail("no-window")
+      }
+      return [appOf(pid: pid, name: nil)]
+    })
 case "windows":
   if let pid = number(req["pid"]).map(Int.init) {
     out(["ok": true, "windows": [appOf(pid: pid, name: nil)]])

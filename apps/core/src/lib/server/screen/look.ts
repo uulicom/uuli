@@ -14,7 +14,7 @@ import { mkdir, readFile, rename, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { isSandboxed } from '@uuli/platform';
-import type { Box, Shot, Strokes } from '#lib/screen/geometry.ts';
+import { pictureStrokes, type Box, type Shot, type Strokes } from '#lib/screen/geometry.ts';
 import { desktopDev, isScratchCopy } from '../homes.ts';
 
 /** One line of words read in a picture, and where it is, in the picture's own pixels. */
@@ -36,7 +36,7 @@ export interface Look extends Shot {
 }
 
 /** What a look is of: the front window of a process, or a region in points. */
-export type LookTarget = { pid: number } | { rect: Box };
+export type LookTarget = { pid: number; windowID?: number; bounds?: Box } | { rect: Box };
 
 /** Why no picture was taken. `blocked`: an app never pictured has a window in the look's place. */
 export type NoLook = 'denied' | 'no-window' | 'unavailable' | 'failed' | 'blocked';
@@ -326,6 +326,170 @@ function onScreen(v: unknown): OnScreen[] | null {
   });
 }
 
+interface Target extends OnScreen {
+  pid: number;
+  windowID: number;
+  bounds: Box;
+  ordinary: boolean;
+}
+
+function targetOf(value: unknown): Target | null {
+  const row = (value ?? {}) as Answer;
+  const bounds = boxOf(row.bounds);
+  if (
+    !bounds ||
+    bounds.width <= 0 ||
+    bounds.height <= 0 ||
+    !Number.isSafeInteger(row.pid) ||
+    !Number.isSafeInteger(row.windowID) ||
+    typeof row.ordinary !== 'boolean' ||
+    typeof row.bundle !== 'string' ||
+    typeof row.app !== 'string'
+  )
+    return null;
+  return {
+    bounds,
+    pid: Number(row.pid),
+    windowID: Number(row.windowID),
+    ordinary: row.ordinary,
+    bundle: row.bundle,
+    app: row.app
+  };
+}
+
+// Split sparse strokes at window edges. A background window gets only the parts
+// that are actually visible, even if a stroke leaves it and comes back.
+function hitWindows(targets: Target[], marks: unknown[], never: (app: OnScreen) => boolean) {
+  const hits = new Map<Target, Strokes>();
+
+  const inside = (b: Box, x: number, y: number) =>
+    x >= b.x && y >= b.y && x < b.x + b.width && y < b.y + b.height;
+  for (const path of marks.slice(0, 32)) {
+    if (!Array.isArray(path)) continue;
+    let prev: [number, number] | undefined;
+    let last: Target | undefined;
+    let stroke: Strokes[number] = [];
+    for (const point of path.slice(0, 1024)) {
+      if (!Array.isArray(point) || point.length !== 2 || !point.every(Number.isFinite))
+        return 'failed';
+      const [x, y] = point;
+      const [a, b] = prev ?? [x, y];
+      const dx = x - a,
+        dy = y - b;
+      const cuts = [0, 1];
+      for (const { bounds: r } of targets) {
+        if (dx) cuts.push((r.x - a) / dx, (r.x + r.width - a) / dx);
+        if (dy) cuts.push((r.y - b) / dy, (r.y + r.height - b) / dy);
+      }
+      const steps = [...new Set(cuts.filter((t) => t >= 0 && t <= 1))].sort((l, r) => l - r);
+      for (let i = 1; i < steps.length; i++) {
+        const lo = steps[i - 1],
+          hi = steps[i];
+        if (hi === lo) continue;
+        const t = (lo + hi) / 2;
+        const owners = targets.filter((w) => inside(w.bounds, a + t * dx, b + t * dy));
+        if (owners.some(never)) return 'blocked';
+        const owner = owners[0]?.ordinary ? owners[0] : undefined;
+        if (owner && owner !== last) {
+          const paths = hits.get(owner) ?? [];
+          stroke = [[a + lo * dx, b + lo * dy]];
+          paths.push(stroke);
+          hits.set(owner, paths);
+        }
+        if (owner && (dx || dy)) {
+          // Don't add vertices for unrelated window edges.
+          const u = steps[i + 1];
+          if (
+            hi === 1 ||
+            u === undefined ||
+            targets.find((w) =>
+              inside(w.bounds, a + ((hi + u) * dx) / 2, b + ((hi + u) * dy) / 2)
+            ) !== owner
+          )
+            stroke.push([a + hi * dx, b + hi * dy]);
+        }
+        last = owner;
+      }
+      prev = [x, y];
+    }
+  }
+  return hits;
+}
+
+export async function markedWindows(
+  marks: unknown[],
+  never: (app: OnScreen) => boolean,
+  limit: number,
+  rect?: Box
+): Promise<Look[] | NoLook | 'outside' | 'limit'> {
+  async function resolveMarks(): Promise<Map<Target, Strokes> | NoLook> {
+    const r = await ask({ do: 'targets' });
+    if (r.ok !== true) return whyNot(r);
+    if (!Array.isArray(r.targets)) return 'failed';
+    const targets: Target[] = [];
+    for (const row of r.targets) {
+      const target = targetOf(row);
+      if (!target) return 'failed';
+      targets.push(target);
+    }
+    return hitWindows(targets, marks, never);
+  }
+  const hits = await resolveMarks();
+  if (typeof hits === 'string') return hits;
+  if (!hits.size) return 'outside';
+  if (hits.size > limit) return 'limit';
+  const check = async () => {
+    if (!rect) return;
+    const answer = await ask({ do: 'windows', rect });
+    const apps = onScreen(answer.windows);
+    if (answer.ok !== true || !apps) return 'failed';
+    if (apps.some(never)) return 'blocked';
+  };
+  const pending: Look[] = [];
+  let complete = false;
+  try {
+    const before = await check();
+    if (before) return before;
+    for (const [{ pid, windowID, bounds }, paths] of hits) {
+      const got = await takeLook({ pid, windowID, bounds }, never);
+      if (typeof got === 'string') return got;
+      pending.push(got);
+      if (
+        got.origin.x !== bounds.x ||
+        got.origin.y !== bounds.y ||
+        got.size.width !== bounds.width ||
+        got.size.height !== bounds.height
+      )
+        return 'no-window';
+      got.strokes = pictureStrokes(got, paths);
+      if (!got.strokes.length) return 'outside';
+    }
+    // A window may have moved, or another one may now cover a mark.
+    const now = await resolveMarks();
+    if (typeof now === 'string') return now;
+    const same = [...now];
+    if (
+      same.length !== hits.size ||
+      [...hits].some(([target, paths], i) => {
+        const [other, current] = same[i];
+        return (
+          target.pid !== other.pid ||
+          target.windowID !== other.windowID ||
+          JSON.stringify(target.bounds) !== JSON.stringify(other.bounds) ||
+          JSON.stringify(paths) !== JSON.stringify(current)
+        );
+      })
+    )
+      return 'no-window';
+    const after = await check();
+    if (after) return after;
+    complete = true;
+    return pending;
+  } finally {
+    if (!complete) for (const shot of pending) dropLook(shot.id);
+  }
+}
+
 const whyNot = (r: Answer): NoLook =>
   r.why === 'denied' || r.why === 'no-window' || r.why === 'unavailable' ? r.why : 'failed';
 
@@ -341,7 +505,7 @@ export async function takeLook(
   now = clock.now()
 ): Promise<Look | NoLook> {
   sweep(now);
-  const place = 'pid' in target ? { pid: target.pid } : { rect: target.rect };
+  const place = target;
   const before = await ask({ do: 'windows', ...place });
   if (before.ok !== true) return whyNot(before);
   const there = onScreen(before.windows);

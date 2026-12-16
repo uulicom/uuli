@@ -28,7 +28,7 @@
   /**
    * The pill (docs/decisions/2026-12-11_the-pill-sees-the-window-when-you-ask.md): Uuli over
    * every app. Closed, it is the mark alone. Pointing at it opens the microphone where the mark
-   * was and a line to type; an ask takes one picture of that app's window, or of the regions the
+   * was and a line to type; an ask takes a picture of the front window or each full window the
    * user marked. While Uuli works a larger mark sits over its status bar,
    * with the keys back in the app. An answer unfolds under it; a draft goes into the app's text box only
    * on the click on "Put it in", and the pill then closes with a line that says so. A press
@@ -48,6 +48,7 @@
   import type { Annotation } from '#lib/screen/annotations.ts';
   import { SpokenReplies } from './spoken.svelte.ts';
   type Mode = 'draft' | 'agent' | 'form' | 'annotate';
+  let markedAnswer = $state(false);
   let ink = $state(false);
   let shapes = $state.raw<Annotation[]>([]);
   let picturedTitle = '';
@@ -142,7 +143,7 @@
   const appName = devProfile ? 'Uuli Dev' : 'Uuli';
   const accessHelp = `macOS denied Accessibility to this copy of ${appName}. If it’s already on, remove the old entry. Click Show in Finder, drag the current app into Accessibility, then click Check access.`;
   const DID_NOT_WORK = 'That did not work. Try again.';
-  const MOST_REGIONS = 3;
+  const MOST_REGIONS = 6;
   /** How long the row says what was just done, and how long a folded answer is kept. */
   const FLASH_MS = 2600;
   const KEPT_MS = 120_000;
@@ -164,7 +165,7 @@
   let retryLook = $state<{ action: Mode | 'region'; permission: boolean } | null>(null);
   let pastePermission = $state<'accessibility' | 'automation' | null>(null);
   let checkingAccess = $state(false);
-  /** The window picture goes with an ask unless the user turns it off or marked regions. */
+  /** The window picture goes with an ask unless the user turns it off or marked windows. */
   let withWindow = $state(true);
   let regions = $state<Look[]>([]);
   /** What the last answer looked at, to say so under it. */
@@ -352,6 +353,7 @@
   }
 
   function clearOutput() {
+    markedAnswer = false;
     hideInk();
     shapes = [];
     picturedTitle = '';
@@ -430,8 +432,17 @@
     show();
   }
 
-  type LookAnswer = { look?: Look; need?: 'switch'; error?: string; reason?: string };
+  type LookAnswer = {
+    look?: Look;
+    additional?: Look[];
+    need?: 'switch';
+    error?: string;
+    reason?: string;
+  };
 
+  function pictures(got: LookAnswer | null) {
+    return got?.look ? [got.look, ...(got.additional ?? [])] : [];
+  }
   function lookFailed(got: LookAnswer | null, action: Mode | 'region') {
     if (got?.reason === 'denied' || got?.reason === 'unavailable' || got?.reason === 'failed') {
       retryLook = { action, permission: got.reason === 'denied' };
@@ -532,13 +543,13 @@
     let looks = regions.map((r) => r.id);
     let saw = regions.length
       ? regions.length === 1
-        ? 'the region you marked'
-        : `the ${regions.length} regions you marked`
+        ? 'the window you marked'
+        : `the ${regions.length} windows you marked`
       : '';
     if (!looks.length && (withWindow || marks.length) && seen.pid) {
       const got = await post<LookAnswer>({ action: 'look', context: seen, marks }, trace);
       // Cleared meanwhile: the look is taken back and nothing is asked.
-      if (!current()) return void (got?.look && forget([got.look.id]));
+      if (!current()) return void (got?.look && forget(pictures(got).map((r) => r.id)));
       if (got?.need === 'switch') {
         // "Not now" asks without a picture, this once.
         if (!decided) {
@@ -548,8 +559,12 @@
           return;
         }
       } else if (got?.look) {
-        looks = [got.look.id];
-        saw = `the ${seen.app ?? 'app'} window`;
+        looks = pictures(got).map((r) => r.id);
+        saw = marks.length
+          ? looks.length === 1
+            ? 'the window you marked'
+            : `the ${looks.length} windows you marked`
+          : `the ${seen.app ?? 'app'} window`;
       } else return lookFailed(got, m);
     }
     busy = 'thinking';
@@ -625,6 +640,7 @@
       }
       return fail(answer?.error);
     }
+    markedAnswer = markedRequest;
     if (answer.annotations?.length) {
       shapes = answer.annotations;
       picturedTitle = title;
@@ -696,11 +712,12 @@
       action: 'look',
       context: { app: front?.app, bundle: front?.bundle },
       marks: region.marks,
+      looks: regions.map((r) => r.id),
       rect: { x: region.x, y: region.y, width: region.width, height: region.height }
     });
     await shell('pill_cloak', { on: false });
     // Cleared meanwhile: the look is taken back.
-    if (!current()) return void (got?.look && forget([got.look.id]));
+    if (!current()) return void (got?.look && forget(pictures(got).map((r) => r.id)));
     busy = null;
     if (got?.need === 'switch') {
       const yes = await askOnce(current);
@@ -708,7 +725,7 @@
       return;
     }
     if (!got?.look) return lookFailed(got, 'region');
-    regions = [...regions, got.look];
+    regions = [...regions, ...pictures(got)];
     if (!left) await focusLine();
   }
 
@@ -750,7 +767,7 @@
    * is still in front. The pill then closes and the row says where the words went.
    */
   async function insert() {
-    if (recording || !result) return;
+    if (recording || !result || markedAnswer) return;
     pastePermission = null;
     retryLook = null;
     const why = whyNotPut(front, seen);
@@ -1335,7 +1352,9 @@
       if (transcribing || held.released) return 'Transcribing…';
       if (micPermission) return 'Allow microphone access';
       if (starting) return 'Opening microphone…';
-      return 'Uuli’s listening';
+      return held.kind === 'agent' && held.draw
+        ? 'Marks include whole windows'
+        : 'Uuli’s listening';
     }
     if (recording && !pressingMic) {
       if (transcribing) return 'Transcribing…';
@@ -1646,15 +1665,16 @@
                 rows="5"
                 class="field text-body max-h-64 resize-none px-3 py-2"></textarea>
               <div class="flex gap-1.5">
-                <Button
-                  size="sm"
-                  class="flex-1"
-                  disabled={!seen.bundle}
-                  title="Pastes the draft into the text box. Uuli never sends it."
-                  onclick={insert}
-                >
-                  Put it in {seen.app ?? 'the app'}
-                </Button>
+                {#if !markedAnswer}
+                  <Button
+                    size="sm"
+                    class="flex-1"
+                    disabled={!seen.bundle}
+                    title="Pastes the draft into the text box. Uuli never sends it."
+                    onclick={insert}
+                  >
+                    Put it in {seen.app ?? 'the app'}
+                  </Button>{/if}
                 <Button
                   size="sm"
                   variant="secondary"
@@ -1771,12 +1791,15 @@
             <div class="min-w-0 flex-1" title={windowTitle || app}>
               <div class="text-small text-content-primary font-medium">Current window</div>
               <div class="text-caption text-content-secondary truncate">
-                {regions.length ? 'Using marked regions only' : windowTitle || app}
+                {regions.length ? 'Using marked windows only' : windowTitle || app}
               </div>
             </div>
             {#if regions.length < MOST_REGIONS && !asking && !onceAnswer && !recording}
-              <Chip title="Point or draw on the screen to add a region" onclick={() => void pick()}>
-                <Icon name="plus" size={13} /> Region
+              <Chip
+                title="Include the full windows you point to or draw on"
+                onclick={() => void pick()}
+              >
+                <Icon name="plus" size={13} /> Mark
               </Chip>
             {/if}
           </div>
@@ -1789,14 +1812,14 @@
                 class="bg-surface-inset text-small text-content-secondary flex h-7 items-center gap-1.5 rounded-full ps-3 pe-1"
               >
                 <Icon name="image" size={13} />
-                Region {i + 1}
+                Window {i + 1}
                 <span class="text-content-muted">
                   {Math.round(r.size.width)} × {Math.round(r.size.height)}
                 </span>
                 <button
                   type="button"
                   class="pressable hover:text-content-primary grid size-5 place-items-center rounded-full"
-                  aria-label="Take region {i + 1} away"
+                  aria-label="Remove window {i + 1}"
                   onclick={() => dropRegion(r.id)}
                 >
                   <Icon name="x" size={11} />
@@ -1812,10 +1835,9 @@
               Let Uuli see the window when you ask?
             </p>
             <p class="text-small text-content-secondary">
-              When you ask here, Uuli takes one picture of the window in front, or the part you
-              mark. It covers detected secrets and sends the picture to your AI once. The chat uses
-              a description of the picture. Uuli keeps your request and answer, and discards the
-              picture.
+              Uuli uses the front window unless you draw. Drawing includes each full window you
+              touch, even parts behind another window. Uuli covers detected secrets, sends each
+              picture to your AI once, then discards it. Chat keeps your request and answer.
             </p>
             <div class="flex gap-1.5">
               <Button size="sm" onclick={() => (onceAnswer ? onceAnswer(true) : void decide(true))}>
