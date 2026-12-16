@@ -3,10 +3,6 @@
   import { restoreTyping } from '#lib/unfinished.svelte.ts';
   onMount(restoreTyping);
   import TaskSend from '#lib/ready/TaskSend.svelte';
-  import Updates from '#lib/settings/Updates.svelte';
-  import { watchUpdates } from '#lib/settings/updates.svelte.ts';
-  import { sectionFor } from '#lib/settings/catalog.ts';
-  $effect(watchUpdates);
   import { page } from '$app/state';
   import SettingsNav from '#lib/settings/SettingsNav.svelte';
   import { afterNavigate } from '$app/navigation';
@@ -146,9 +142,6 @@
       class="bg-surface-page border-border-subtle absolute inset-y-1.5 start-0 end-1.5 -z-10 rounded-14 border max-sm:inset-0 max-sm:rounded-none max-sm:border-0"
       aria-hidden="true"
     ></div>
-    {#if page.url.pathname !== '/settings' || sectionFor(page.url.hash.slice(1))[0] !== 'voice'}
-      <Updates />
-    {/if}
     <ProviderNotice />
     <div
       id="screen"
