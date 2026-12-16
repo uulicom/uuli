@@ -1,4 +1,5 @@
 // The page's calls to Uuli's core. Everything is on 127.0.0.1.
+import { readInputHint, type InputHint } from './input-warning.ts';
 import type {
   AccessChoice,
   Confidence,
@@ -150,7 +151,8 @@ export async function send<T>(path: string, method: string, body?: unknown): Pro
     headers: body ? { 'content-type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined
   });
-  if (!r.ok) throw new Refused(path, r.status);
+  if (!r.ok)
+    throw new Refused(path, r.status, r.status === 422 ? await readInputHint(r) : undefined);
   return (await r.json()) as T;
 }
 
@@ -158,9 +160,11 @@ export async function send<T>(path: string, method: string, body?: unknown): Pro
 export class Refused extends Error {
   name = 'Refused';
   readonly status: number;
-  constructor(path: string, status: number) {
+  readonly hint?: InputHint;
+  constructor(path: string, status: number, hint?: InputHint) {
     super(`${path}: ${status}`);
     this.status = status;
+    this.hint = hint;
   }
 }
 

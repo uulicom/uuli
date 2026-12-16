@@ -166,3 +166,48 @@ test('invented public code held by the detectors, reported with no bar', () => {
   );
   assert.ok(held.length <= PUBLIC.length);
 });
+
+test('a key idea or script is distinct from where a key is kept', () => {
+  for (const phrase of [
+    'What are the key ideas behind the campaign?',
+    'Find the key scripts behind the recordings.',
+    'Describe the key factors behind our results.',
+    'The key points under the heading are clear.'
+  ]) {
+    assert.equal(looksLikeAccessCode(phrase), false, phrase);
+    assert.ok(looksLikeAccessCode(phrase + ' The key is behind the planter.'));
+  }
+  for (const phrase of [
+    'I left the keys under the mat.',
+    'Find the front door key tucked beneath the bench.',
+    'The key for the gate is behind the pot.',
+    'Key safe by the shed'
+  ])
+    assert.ok(looksLikeAccessCode(phrase), phrase);
+});
+
+test('calendar years in ordinary conversation cannot hide an actual code', () => {
+  for (const phrase of [
+    'We wrote code for the 2026 campaign.',
+    'We wrote code for 2026.',
+    'Speaker A: We wrote code.\nSpeaker B: See you in 2026.',
+    'We did a code review in 2025 and another in 2026.'
+  ]) {
+    assert.equal(looksLikeOneTimeCode(phrase), false, phrase);
+    assert.ok(looksLikeOneTimeCode(phrase + ' Code: 2026.'));
+    assert.ok(looksLikeOneTimeCode(phrase + ' The next number is 579001.'));
+  }
+  for (const phrase of [
+    'Code 2026',
+    'Code:2026',
+    'Code=2026',
+    'Type in 2026 as the code',
+    '2026 is your Finch code',
+    'The verification code for the 2026 meeting',
+    'Your PIN is 2026',
+    'Use 2026 to sign in',
+    'Your code is\n2026',
+    'Door code 2026'
+  ])
+    assert.ok(looksLikeOneTimeCode(phrase), phrase);
+});

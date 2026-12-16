@@ -1,4 +1,4 @@
-import { INPUT_WARNING } from '../input-warning.ts';
+import { INPUT_WARNING, reviewInput } from '../input-warning.ts';
 // A chat's lines and the requests that change them, plain TypeScript so a test can drive them;
 // `store.svelte.ts` holds the page's state. Uuli answers one turn at a time per chat; the server
 // keeps the turns and the page reads its lines back after each send.
@@ -90,6 +90,7 @@ export interface Line {
    * true for a turn Uuli could not answer. `lineActions` reads it.
    */
   failed?: string | boolean;
+  blocked?: boolean;
 }
 
 /** The part of the page's chat state a send changes. */
@@ -247,18 +248,22 @@ export async function sendLine(state: Thread, id: string, text: string, now = fa
     text,
     queued: busy && !now
   };
-  const lines = state.lines[id] ?? [];
+  const lines = (state.lines[id] ?? []).filter((l) => !l.blocked);
   state.lines[id] = [...(now ? lines.map((l) => ({ ...l, queued: false })) : lines), line];
   if (!sending.has(id)) sending.set(id, new Set());
   sending.get(id)!.add(line.id);
   state.thinking[id] = true;
-  let sensitive = false;
+  let warning: string | undefined;
   const said = await runSend(
     async () => {
       try {
         return await send<{ reply?: Line }>(chatPath(id), 'POST', { text, now });
       } catch (e) {
-        sensitive = e instanceof Refused && e.status === 422;
+        if (e instanceof Refused && e.status === 422)
+          warning = e.hint
+            ? reviewInput(e.hint, 'your message') +
+              ' Nothing was sent to your AI. Edit the draft and try again.'
+            : INPUT_WARNING;
         throw e;
       }
     },
@@ -266,7 +271,12 @@ export async function sendLine(state: Thread, id: string, text: string, now = fa
       // By key: a look meanwhile may have put the server's copy in its place.
       state.lines[id] = (state.lines[id] ?? []).map((l) =>
         keyOf(l) === line.id
-          ? { ...l, queued: false, failed: sensitive ? INPUT_WARNING : failed }
+          ? {
+              ...l,
+              queued: false,
+              failed: warning ?? failed,
+              ...(warning ? { blocked: true, text: '' } : {})
+            }
           : l
       );
     }

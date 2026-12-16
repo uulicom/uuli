@@ -15,7 +15,7 @@ import type { Box, Shot } from '#lib/screen/geometry.ts';
 import { callAi } from './ai/call.ts';
 import { openGate } from './gate/index.ts';
 import { overlayAsk, type OverlayContext } from './overlay.ts';
-import { sensitiveInput } from './direct-input.ts';
+import { inputWarning, sensitiveInput } from './direct-input.ts';
 import { INPUT_WARNING } from '../input-warning.ts';
 import { fullTextAllowed } from './mcp-grants.ts';
 import { holdEditor, finishEditor } from './screen/editor.ts';
@@ -257,7 +257,9 @@ export async function pillAsk(
       return { error: 'Looking at the window is off. Turn it on in the pill, then ask again.' };
     const { pid: _pid, ...context } = ctx;
     if (mode === 'compose') {
-      if (!instruction?.trim() || sensitiveInput(instruction)) return { error: INPUT_WARNING };
+      if (!instruction?.trim()) return { error: INPUT_WARNING };
+      const warning = inputWarning('instruction', instruction, 'your instruction');
+      if (warning) return { error: warning };
       const draft = await overlayAsk('compose', { app: ctx.app }, instruction, looks);
       if (
         'attachment' in draft &&
@@ -270,7 +272,9 @@ export async function pillAsk(
     if (mode === 'agent' || mode === 'form' || mode === 'annotate') {
       const question =
         instruction?.trim() || (mode === 'form' ? 'Fill this form with my information.' : '');
-      if (!question || sensitiveInput(question)) return { error: INPUT_WARNING };
+      if (!question) return { error: INPUT_WARNING };
+      const warning = inputWarning('question', question, 'your question');
+      if (warning) return { error: warning };
       const access = await (await memory()).getSetting<AccessChoice>('access');
       if ((looks.length || mode === 'form') && !(await fullTextAllowed(access)))
         return {
