@@ -1,6 +1,10 @@
+import { desktopDev } from '#lib/server/homes.ts';
+import { launchDecision, launchRequest } from '#lib/screen/launch.ts';
+import { decideLaunch, decisionPressure, prepareDecision } from '@uuli/models';
 import { messageThreads, requestedNames } from '#lib/server/screen/message-draft.ts';
 import { sensitiveInput } from '#lib/server/direct-input.ts';
-import { record } from '#lib/server/diagnostics.ts';
+import { record, scope } from '#lib/server/diagnostics.ts';
+import { traceLaunch } from '#lib/server/launch-trace.ts';
 import type { Fields } from '#lib/server/diagnostic-events.ts';
 import { error, json } from '@sveltejs/kit';
 import type { Box } from '#lib/screen/geometry.ts';
@@ -81,6 +85,7 @@ export async function POST({ request }) {
   const body = (await request.json()) as {
     on?: unknown;
     action?: unknown;
+    onPressure?: unknown;
     context?: PillContext;
     instruction?: unknown;
     names?: unknown;
@@ -103,6 +108,48 @@ export async function POST({ request }) {
   const looks = Array.isArray(body.looks)
     ? body.looks.filter((id): id is string => typeof id === 'string')
     : [];
+  if (desktopDev() && process.platform === 'darwin') {
+    if (body.action === 'decision-pressure' && typeof body.onPressure === 'boolean') {
+      decisionPressure(body.onPressure);
+      return json({ ok: true });
+    }
+    if (body.action === 'prepare-decision') {
+      try {
+        return json({ ready: prepareDecision() });
+      } catch {
+        return json({ ready: false });
+      }
+    }
+    if (import.meta.env?.DEV && (body.action === 'launch-miss' || body.action === 'window-test')) {
+      if (typeof body.instruction === 'string' && !looks.length && !body.marks)
+        traceLaunch(
+          body.instruction,
+          body.action === 'window-test' ? 'window' : 'ask',
+          null,
+          scope()?.request
+        );
+      return json({ ok: true });
+    }
+    if (body.action === 'launch') {
+      const request =
+        typeof body.instruction === 'string' && !looks.length && !body.marks
+          ? launchRequest(body.instruction)
+          : null;
+      if (!request) {
+        report('launch', 'blocked');
+        return json({ decision: 'blocked' });
+      }
+      const score = await decideLaunch(request.intent).catch(() => null);
+      const decision = launchDecision(score);
+      if (import.meta.env?.DEV && typeof body.instruction === 'string')
+        traceLaunch(body.instruction, decision, score, scope()?.request);
+      report(
+        'launch',
+        decision === 'open' ? 'ok' : decision === 'uncertain' ? 'blocked' : 'unavailable'
+      );
+      return json({ decision });
+    }
+  }
   if (body.action === 'continue-screen') {
     if (typeof body.exchange !== 'string') error(400);
     const chat = await continueScreen(body.exchange);

@@ -156,7 +156,7 @@ test('annotation traces keep only the outcome and picture count in storage and e
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(privateText));
 });
 
-test('only drawing outcomes reach saved and exported diagnostics', async () => {
+test('only launch, window and drawing outcomes reach saved and exported diagnostics', async () => {
   const { bundle } = await import('#lib/server/diagnostic-export.ts');
   const { unzipSync, strFromU8 } = await import('fflate');
   const dir = join(root, 'drawing-target');
@@ -169,7 +169,22 @@ test('only drawing outcomes reach saved and exported diagnostics', async () => {
       'drawing-frame',
       'drawing-unavailable',
       'drawing-visible',
-      'drawing-empty'
+      'drawing-empty',
+      'window-applied',
+      'window-blocked',
+      'window-mismatch',
+      'window-unsupported',
+      'window-limited',
+      'window-ambiguous',
+      'window-missing',
+      'window-permission',
+      'window-failed',
+      'launch-opened',
+      'launch-missing',
+      'launch-ambiguous',
+      'launch-blocked',
+      'launch-failed',
+      'launch-bridge-failed'
     ]) {
       assert.equal((await send({ mode: 'agent', reason, ms: 32 }, id)).status, 204);
       assert.equal(
@@ -178,16 +193,17 @@ test('only drawing outcomes reach saved and exported diagnostics', async () => {
       );
     }
     assert.equal((await send({ mode: 'agent', reason: 'drawing-' + privateText }, id)).status, 400);
+    assert.equal((await send({ mode: 'agent', reason: 'launch-' + privateText }, id)).status, 400);
   });
   const rows = db.read(0);
   const report = await bundle(db, { action: 'export', range: 'day' });
   db.close();
-  assert.equal(rows.length, 6);
+  assert.equal(rows.length, 21);
   assert.ok(!readFileSync(join(dir, 'history.sqlite')).includes(privateText));
   assert.ok(report);
   const files = unzipSync(report.bytes);
-  assert.match(strFromU8(files['events.jsonl']), /drawing-window/);
-  assert.match(strFromU8(files['events.jsonl']), /drawing-frame/);
+  assert.match(strFromU8(files['events.jsonl']), /launch-missing/);
+  assert.match(strFromU8(files['events.jsonl']), /window-ambiguous/);
   assert.match(strFromU8(files['events.jsonl']), /drawing-page/);
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(privateText));
 });

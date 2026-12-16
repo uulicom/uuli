@@ -42,3 +42,6 @@ apps/desktop/stage/
 *.sqlite
 *.db
 *.dump
+
+# Local decision model experiments stay outside staged assets.
+packages/models/dev-assets/

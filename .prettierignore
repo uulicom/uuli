@@ -12,3 +12,5 @@ tools/*/work/
 tools/*/data/*.json
 # Fixture code for invented people: each file keeps the exact lines its commits declare.
 tools/persona-env/code/
+
+packages/models/dev-assets/

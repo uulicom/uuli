@@ -11,6 +11,9 @@ export const POST: RequestHandler = async ({ request }) => {
     'transcription-failed',
     'playback-failed',
     'insert-failed',
+    'window-failed',
+    'launch-failed',
+    'launch-bridge-failed',
     'timeout',
     'drawing-timeout'
   ].includes(reason);
@@ -21,6 +24,16 @@ export const POST: RequestHandler = async ({ request }) => {
     'interrupted',
     'silent',
     'no-speech',
+    'window-blocked',
+    'window-mismatch',
+    'window-unsupported',
+    'window-limited',
+    'window-ambiguous',
+    'window-missing',
+    'window-permission',
+    'launch-blocked',
+    'launch-missing',
+    'launch-ambiguous',
     'unverified'
   ].includes(reason);
   record('voice.state', parsed.data, failed ? 'error' : warning ? 'warn' : 'info');
