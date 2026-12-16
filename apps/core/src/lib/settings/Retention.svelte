@@ -45,7 +45,7 @@
   });
 </script>
 
-<div class="card flex flex-col gap-2 px-4 py-3">
+<div id="retention" tabindex="-1" class="card flex flex-col gap-2 px-4 py-3">
   <div class="text-body font-medium">How long to keep source text</div>
   <p class="text-content-muted text-small max-w-[34rem]">
     Clear older passages, writing samples, day entries and message text now and daily. Dates come
@@ -104,7 +104,7 @@
       Try again
     </Button>{/if}
 </div>
-<div class="card flex flex-col gap-2 px-4 py-3">
+<div id="reset" tabindex="-1" class="card flex flex-col gap-2 px-4 py-3">
   <div class="text-body font-medium">Clear local memory</div>
   <p class="text-content-muted text-small max-w-[34rem]">
     At the next start, delete face previews and clear the active database of chats, your list,

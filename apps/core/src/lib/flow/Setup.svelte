@@ -45,7 +45,11 @@
   /** Steps that turned on while this screen was open: their tick draws itself, once. */
   let fresh = $state<Record<string, boolean>>({});
   /** A step the person opened by hand; otherwise the first one still to do is open. */
+  let { target = '' }: { target?: string } = $props();
   let picked = $state<string | null>(null);
+  $effect(() => {
+    if (target.startsWith('permission-')) picked = target.slice('permission-'.length);
+  });
   /** Said aloud when a step settles. */
   let said = $state('');
 
@@ -198,7 +202,11 @@
       {@const done = isDone(s)}
       {@const skipped = settled[s.id] === 'skipped'}
       {@const isOpen = openId === s.id}
-      <li class="rounded-10 {isOpen ? 'bg-surface-card-hover' : ''}">
+      <li
+        id="permission-{s.id}"
+        tabindex="-1"
+        class="rounded-10 {isOpen ? 'bg-surface-card-hover' : ''}"
+      >
         <button
           type="button"
           class="row flex w-full items-center gap-3 px-3 py-2.5 text-start"

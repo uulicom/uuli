@@ -114,7 +114,7 @@
           run: () => goto(p.href)
         });
     if (q.length >= 3)
-      for (const item of findSettings(q, import.meta.env.DEV).slice(0, 3)) {
+      for (const item of findSettings(q, import.meta.env.DEV, platform.os).slice(0, 3)) {
         out.push({
           id: 'setting-' + item.id,
           icon: sectionFor(item.section)[2],

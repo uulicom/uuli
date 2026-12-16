@@ -31,7 +31,7 @@
   }
 </script>
 
-<div class="flex items-center gap-4 px-4 py-3">
+<div id="see-window" tabindex="-1" class="flex items-center gap-4 px-4 py-3">
   <div class="min-w-0 flex-1">
     <div class="text-body font-medium">Let Uuli see the window when you ask</div>
     <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">

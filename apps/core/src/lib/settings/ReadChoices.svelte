@@ -63,12 +63,14 @@
     />
     <div class="mt-2 grid grid-cols-1 gap-x-6 sm:grid-cols-2">
       {#each details as detail}
-        <DeepRead
-          field={detail}
-          checked={choices[detail]}
-          disabled={busy}
-          onchange={(on) => save({ detail, on })}
-        />
+        <div id={detail} tabindex="-1">
+          <DeepRead
+            field={detail}
+            checked={choices[detail]}
+            disabled={busy}
+            onchange={(on) => save({ detail, on })}
+          />
+        </div>
       {/each}
     </div>
   {/if}

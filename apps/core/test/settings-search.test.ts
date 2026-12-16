@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { findSettings, sectionFor, settings } from '../src/lib/settings/catalog.ts';
+import {
+  findSettings,
+  highlighted,
+  sectionFor,
+  settingGroup,
+  settings
+} from '../src/lib/settings/catalog.ts';
 import { suggestedPreference } from '../src/lib/settings/preferences.ts';
 import { useThrowawayHome } from './home.ts';
 useThrowawayHome('settings-search', { closeMemory: true });
@@ -15,16 +21,16 @@ test('search by goal, legacy name or source opens a specific setting', () => {
     'turn off heads-up display': 'pill',
     'voice shortcut': 'pill',
     'voice walkthrough': 'pill',
-    'ask uuli shortcut': 'pill',
-    'agent shortcut': 'pill',
+    'ask uuli shortcut': 'ask-shortcut',
+    'agent shortcut': 'ask-shortcut',
     'dictation setup': 'pill',
-    microphone: 'pill',
-    'mic input': 'pill',
+    microphone: 'microphone',
+    'mic input': 'microphone',
     Parakeet: 'dictation-models',
     'whisper large': 'dictation-models',
     'custom vocabulary': 'vocabulary',
     'dictation spelling': 'vocabulary',
-    'hide floating circle': 'pill',
+    'hide floating circle': 'show-pill',
     'software updates': 'updates',
     diagnostics: 'diagnostics',
     'help and support': 'diagnostics',
@@ -56,6 +62,66 @@ test('search by goal, legacy name or source opens a specific setting', () => {
   ])
     assert.notEqual(sectionFor(anchor)[0], 'overview');
 });
+test('search finds individual settings and keeps their group context', () => {
+  for (const query of [
+    'Open Brain',
+    'open br',
+    'OpenBrain',
+    'import open-brain',
+    'brain open',
+    'where do I find Open Brain?'
+  ]) {
+    const matches = findSettings(query, false);
+    assert.deepEqual(
+      matches.map((r) => r.id),
+      ['open-brain'],
+      query
+    );
+    assert.equal(settingGroup(matches[0]), 'Privacy & data › Your data');
+  }
+  for (const [query, id] of Object.entries({
+    'full text': 'full-text',
+    'full disk access': 'permission-fulldisk',
+    'read attachments': 'attachments',
+    'inside documents': 'documents',
+    'git repositories': 'source-git',
+    bank: 'topic-money',
+    'eleven labs': 'elevenlabs',
+    'clear local memory': 'reset',
+    'change files': 'write'
+  }))
+    assert.equal(findSettings(query, false)[0]?.id, id, query);
+  for (const row of settings.filter((r) => r.parent)) {
+    assert.ok(
+      settings.some((group) => group.id === row.parent && group.section === row.section),
+      row.id
+    );
+  }
+});
+
+test('each public label leads back to its own control on the supported platform', () => {
+  for (const row of settings) {
+    const os = row.id === 'window-titles' ? 'win32' : 'darwin';
+    assert.equal(findSettings(row.title, row.id === 'debug', os)[0]?.id, row.id, row.title);
+  }
+  assert.equal(findSettings('window titles', false, 'darwin')[0]?.id, 'permission-accessibility');
+  assert.equal(findSettings('window titles', false, 'win32')[0]?.id, 'window-titles');
+  assert.ok(!findSettings('vault', true).length);
+  assert.ok(!findSettings('read attachments', false, 'win32').length);
+});
+
+test('search matches whole terms or prefixes and highlights the original words', () => {
+  assert.ok(!findSettings('AI', false).some((r) => r.id === 'mail'));
+  assert.deepEqual(findSettings('open zzz', false), []);
+  assert.deepEqual(findSettings('  ... ', false), []);
+  const parts = highlighted('Bring your Open Brain', 'open br');
+  assert.equal(parts.map((part) => part.text).join(''), 'Bring your Open Brain');
+  assert.deepEqual(
+    parts.filter((part) => part.hit).map((part) => part.text),
+    ['Open', 'Brain']
+  );
+});
+
 test('offer only simple preferences from a whole message', () => {
   assert.ok(suggestedPreference('I prefer morning meetings.'));
   assert.ok(suggestedPreference('I like concise answers'));
@@ -100,4 +166,34 @@ test('a reveal preserves settings-only choices without restoring a removed agent
     accessAfterRun({ ...choice, photos: false }, { ...choice, photos: true }).photos,
     false
   );
+});
+
+test('related settings reuse a local index, ignore weak guesses and retry failed loads', async () => {
+  const { POST } = await import('../src/routes/api/settings/search/+server.ts');
+  const { useEmbedder } = await import('@uuli/models');
+  async function search(query: string) {
+    const request = new Request('http://localhost/api/settings/search', {
+      method: 'POST',
+      body: JSON.stringify({ query })
+    });
+    return (await (await POST({ request })).json()).ids;
+  }
+  assert.deepEqual(await search('no model here'), []);
+  let builds = 0;
+  useEmbedder(async (texts, opts) => {
+    if (opts.query) return [texts[0] === 'unrelated question' ? [0, 0, 1] : [1, 0, 0]];
+    builds++;
+    if (builds === 1) throw Error('model unavailable');
+    assert.ok(texts.every((text) => !text.includes('Chat diagnostics')));
+    return texts.map((text) => (text.includes('Open Brain') ? [1, 0, 0] : [0, 1, 0]));
+  });
+  try {
+    assert.deepEqual(await search(''), []);
+    assert.deepEqual(await search('bring in my old thoughts'), []);
+    assert.deepEqual(await search('bring in my old thoughts'), ['open-brain']);
+    assert.deepEqual(await search('unrelated question'), []);
+    assert.equal(builds, 2);
+  } finally {
+    useEmbedder(null);
+  }
 });

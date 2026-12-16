@@ -147,7 +147,7 @@
           </div>
         {/if}
       </div>
-    {:else}<div class="flex items-center gap-4 px-4 py-3">
+    {:else}<div id="first-prompt" tabindex="-1" class="flex items-center gap-4 px-4 py-3">
         <div class="min-w-0 flex-1">
           <div class="text-body font-medium">{PROMPTS.label}</div>
           <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">{PROMPTS.reads}</div>
@@ -159,7 +159,7 @@
         />
       </div>
       <!-- Nested under the first: every message is read only on top of each first one. -->
-      <div class="flex items-center gap-4 py-3 ps-8 pe-4">
+      <div id="all-prompts" tabindex="-1" class="flex items-center gap-4 py-3 ps-8 pe-4">
         <div class="min-w-0 flex-1">
           <div class="text-body font-medium">{TURNS.label}</div>
           <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">{TURNS.reads}</div>
