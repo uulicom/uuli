@@ -50,13 +50,14 @@ test('on the Mac, Put it in posts the draft to the core, which pastes it into th
   await openedOver('com.example.chat');
   started.length = 0;
   osascript = { ok: true, out: '', err: '' };
-  const answer = await pasteThroughCore({ bundle: 'com.example.chat', text: 'Hi Sam\nsee you' });
+  const draft = 'Hi Sam\nI’d enjoy “café” and 東京 🎵';
+  const answer = await pasteThroughCore({ bundle: 'com.example.chat', text: draft });
   assert.equal(answer, 'pasted');
   assert.deepEqual(
     started.map((s) => s.file),
     ['/usr/bin/pbpaste', '/usr/bin/pbcopy', '/usr/bin/osascript']
   );
-  assert.equal(started[1].input, 'Hi Sam\nsee you');
+  assert.equal(started[1].input, draft);
 });
 
 test("on the Mac, the core's answer reaches the panel as it is", async () => {
