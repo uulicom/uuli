@@ -1,0 +1,146 @@
+import { test } from 'node:test';
+import { strict as assert } from 'node:assert';
+import { join } from 'node:path';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { unzipSync, strFromU8 } from 'fflate';
+import { useThrowawayHome } from './home.ts';
+const root = useThrowawayHome('support');
+const { record, trace, scope, withHistory } = await import('#lib/server/diagnostics.ts');
+const { openHistory } = await import('#lib/server/diagnostic-store.ts');
+const { bundle } = await import('#lib/server/diagnostic-export.ts');
+const { POST, GET } = await import('../src/routes/api/diagnostics/+server.ts');
+const post = (payload: unknown) =>
+  POST({
+    request: new Request('http://localhost/api/diagnostics', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload)
+    })
+  } as Parameters<typeof POST>[0]);
+const secret = 'pretend-token-do-not-save@example.invalid';
+
+test('the same closed schema guards storage, report and clear', async () => {
+  const dir = join(root, 'log', 'Diagnostics');
+  const downloads = join(process.env.HOME!, 'Downloads');
+  mkdirSync(downloads);
+  const db = openHistory(dir);
+  writeFileSync(join(dir, '..', 'core.log'), secret);
+  writeFileSync(join(dir, '..', 'timing.jsonl'), secret);
+  await withHistory(db, async () => {
+    let request = '';
+    trace(() => {
+      request = scope()!.request;
+      record('chat.submitted', {});
+      record('cli.version', { provider: 'claude', version: '2.4.11' });
+      record('chat.failed', { reason: 'incomplete' }, 'error');
+    });
+    for (const event of [
+      'ai.ended',
+      'voice.state',
+      'chat.failed',
+      'ui.failed',
+      'database.operation',
+      'model.download',
+      'mcp.live'
+    ]) {
+      for (const key of [
+        'message',
+        'reply',
+        'args',
+        'token',
+        'url',
+        'path',
+        'response',
+        'audio',
+        'name',
+        'stderr',
+        'stack'
+      ]) {
+        const untyped: unknown = { [key]: secret };
+        record(event as 'chat.failed', untyped as { reason: 'exception' });
+      }
+    }
+    const rows = db.read(0);
+    assert.equal(rows.length, 3);
+    assert.equal(db.add({ ...rows[0], build: secret }), false);
+    assert.equal(db.add({ ...rows[0], version: secret }), false);
+    const earlier = {
+      ...rows[2],
+      version: '0.0.7',
+      build: 'abcdef012345',
+      request: crypto.randomUUID(),
+      at: new Date(Date.now() - 86400_000 * 3).toISOString()
+    };
+    assert.ok(db.add(earlier));
+    const archive = await bundle(db, {
+      action: 'export',
+      range: 'incident',
+      request: earlier.request
+    });
+    const previous = unzipSync(archive!.bytes);
+    assert.match(strFromU8(previous['timeline.txt']), /v0\.0\.7 build=abcdef012345/);
+    assert.deepEqual(JSON.parse(strFromU8(previous['events.jsonl'])), earlier);
+    assert.ok(
+      db.add({
+        ...rows[0],
+        at: new Date(Date.now() - 3600000).toISOString(),
+        request: crypto.randomUUID()
+      })
+    );
+    assert.ok(
+      db.add({
+        ...rows[0],
+        at: new Date(Date.now() - 2 * 86400000).toISOString(),
+        request: crypto.randomUUID()
+      })
+    );
+    assert.equal((await bundle(db, { action: 'export', range: 'day' }))?.count, 4);
+    assert.equal((await bundle(db, { action: 'export', range: 'week' }))?.count, 6);
+    assert.equal(
+      (
+        await bundle(db, {
+          action: 'export',
+          range: 'custom',
+          from: Date.now() - 7200000,
+          to: Date.now() - 1800000
+        })
+      )?.count,
+      1
+    );
+    assert.equal((await post({ action: 'export', range: 'week', path: secret })).status, 400);
+    assert.equal(
+      (await post({ action: 'export', range: 'incident', request: crypto.randomUUID() })).status,
+      404
+    );
+    const response = await post({ action: 'export', range: 'incident', request });
+    assert.equal(response.status, 200);
+    const saved = await response.json();
+    assert.equal(saved.count, 3);
+    const path = join(downloads, saved.file);
+    assert.equal(statSync(path).mode & 0o777, 0o600);
+    assert.match(saved.file, /^Uuli-diagnostics-[\d-]+[a-f0-9]{8}\.zip$/);
+    const files = unzipSync(readFileSync(path));
+    assert.deepEqual(Object.keys(files).sort(), ['events.jsonl', 'report.json', 'timeline.txt']);
+    for (const data of Object.values(files)) {
+      assert.ok(!strFromU8(data).includes(secret));
+      assert.ok(!strFromU8(data).includes(root));
+    }
+    assert.deepEqual(
+      strFromU8(files['events.jsonl'])
+        .trim()
+        .split('\n')
+        .map((l) => JSON.parse(l)),
+      rows
+    );
+    assert.ok(strFromU8(files['timeline.txt']).includes(rows[2].reference!));
+    assert.equal((await (await GET({} as Parameters<typeof GET>[0])).json()).available, true);
+    assert.equal((await post({ action: 'clear' })).status, 200);
+    assert.equal(db.read(0).length, 0);
+    assert.equal((await post({ action: 'export', range: 'day' })).status, 404);
+    assert.ok(statSync(path).size > 0);
+  });
+  db.close();
+});
+test('no reports from an unrelated process', async () => {
+  assert.equal((await post({ action: 'export', range: 'week' })).status, 503);
+});

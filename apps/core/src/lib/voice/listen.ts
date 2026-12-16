@@ -1,3 +1,4 @@
+import { signalBand, voiceHeaders, voiceID, voiceState } from './diagnostics.ts';
 import { microphoneStream } from './inputs.ts';
 import { hasSpeech } from './speech.ts';
 
@@ -70,6 +71,8 @@ class Preview {
 // Record from the microphone, then hand the core
 // 16 kHz mono samples for Whisper on this Mac. Nothing is kept.
 export class Listener {
+  private trace?: string;
+  private mode: 'chat' | 'pill' = 'chat';
   private stream: MediaStream | null = null;
   private recorder: MediaRecorder | null = null;
   private chunks: Blob[] = [];
@@ -106,7 +109,18 @@ export class Listener {
         // Sound output is optional. Keep the pending mic request.
       }
     }
-    const stream = await request;
+    this.trace = voiceID();
+    this.mode = mode;
+    const started = performance.now();
+    voiceState(this.trace, mode, 'opening');
+    const stream = await request.catch((error: unknown) => {
+      voiceState(
+        this.trace,
+        mode,
+        error instanceof DOMException && error.name === 'NotAllowedError' ? 'denied' : 'unavailable'
+      );
+      throw error;
+    });
     if (!stream) return;
     if (this.cancelled) {
       stream.getTracks().forEach((track) => track.stop());
@@ -123,6 +137,7 @@ export class Listener {
       void this.preview?.update(this.chunks, e.data.type);
     };
     this.recorder.start(100);
+    voiceState(this.trace, mode, 'live', { ms: performance.now() - started });
     this.ctx ??= new AudioContext();
     const src = this.ctx.createMediaStreamSource(stream);
     this.analyser = this.ctx.createAnalyser();
@@ -146,6 +161,7 @@ export class Listener {
 
   /** Release the microphone even if the chat closed while permission was pending. */
   cancel() {
+    if (!this.cancelled) voiceState(this.trace, this.mode, 'cancelled');
     this.cancelled = true;
     this.preview?.cancel();
     if (this.recorder) this.recorder.ondataavailable = null;
@@ -192,14 +208,23 @@ export class Listener {
     src.start();
     const rendered = await off.startRendering();
     const samples = rendered.getChannelData(0);
-    return hasSpeech(samples) ? transcribe(samples) : '';
+    const speech = hasSpeech(samples);
+    if (this.trace)
+      voiceState(this.trace, this.mode, speech ? 'captured' : 'no-speech', {
+        signal: signalBand(samples)
+      });
+    return speech ? transcribe(samples, { trace: this.trace }) : '';
   }
 }
 
 /** What Whisper heard in 16 kHz mono samples. Throws when the core refuses, so the page can say so. */
 export async function transcribe(
   samples: Float32Array,
-  { signal, dictation = false }: { signal?: AbortSignal; dictation?: boolean } = {}
+  {
+    signal,
+    dictation = false,
+    trace
+  }: { signal?: AbortSignal; dictation?: boolean; trace?: string } = {}
 ): Promise<string> {
   // Give Whisper a quiet lead-in when speech is already present at the start.
   // This only pads the model input. Recording and the preview never wait for it.
@@ -207,7 +232,12 @@ export async function transcribe(
   const audio = new Float32Array(lead + samples.length);
   audio.set(samples, lead);
   const path = dictation ? '/api/listen?mode=dictation' : '/api/listen';
-  const r = await fetch(path, { method: 'POST', body: audio.buffer, signal });
+  const r = await fetch(path, {
+    method: 'POST',
+    headers: voiceHeaders(trace),
+    body: audio.buffer,
+    signal
+  });
   if (!r.ok) throw new Error(`/api/listen: ${r.status}`);
   return ((await r.json()) as { text: string }).text;
 }

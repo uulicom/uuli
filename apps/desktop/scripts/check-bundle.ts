@@ -9,6 +9,7 @@
 //   speechFiles with the same SHA-256.
 // - Models not fetched by `npm run fetch-shipping -w @uuli/models` from the tag shipping.json names.
 // - Pocket TTS programs for other systems.
+// - Source maps, including compressed copies, and native debug symbols.
 // - Secrets and data: .env files, certificates, keys and keychains (by name, and any file that
 //   opens as a private key), a Postgres or PGlite data folder, anything from a Uuli home folder,
 //   a .git folder, and a link that leads out of the bundle.
@@ -53,6 +54,7 @@ const AUDIO = new Set([
 const KEYS =
   /\.(p12|pfx|p8|keychain|keychain-db|mobileprovision)$|^(id_rsa|id_ed25519|id_ecdsa|id_dsa)$/i;
 const ENV = /^\.env(\..+)?$/;
+const SYMBOLS = /\.map(?:\.(?:gz|br))?$|\.dSYM(?:\/|$)/i;
 const ENV_OK = new Set(['.env.example', '.env.sample', '.env.template']);
 const MODELS = 'packages/models/assets';
 
@@ -171,6 +173,13 @@ export async function checkServer(server: string, m: ShippingManifest): Promise<
         problems.push(`not the file shipping.json lists: ${rel}`);
     }
 
+    if (
+      SYMBOLS.test(rel) ||
+      (rel.startsWith('apps/core/build/') &&
+        ext === '.js' &&
+        /sourceMappingURL\s*=\s*data:/i.test(readFileSync(file, 'utf8')))
+    )
+      problems.push(`private build symbols: ${rel}`);
     if (ENV.test(name) && !ENV_OK.has(name)) problems.push(`a .env file: ${rel}`);
     if (KEYS.test(name) || opensAsPrivateKey(file))
       problems.push(`a key, certificate or keychain: ${rel}`);
@@ -230,6 +239,11 @@ export function checkApp(app: string, version?: string): string[] {
   for (const name of ['node', plist('CFBundleExecutable')])
     if (!existsSync(join(contents, 'MacOS', name)))
       problems.push(`missing: Contents/MacOS/${name}`);
+  for (const file of walk(contents).files) {
+    const rel = relative(app, file).split(sep).join('/');
+    if (!rel.startsWith('Contents/Resources/server/') && SYMBOLS.test(rel))
+      problems.push(`private build symbols: ${rel}`);
+  }
   const said = plist('CFBundleShortVersionString');
   if (version && said !== version) problems.push(`Info.plist says ${said}, not ${version}`);
   return problems;

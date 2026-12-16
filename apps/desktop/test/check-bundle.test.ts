@@ -120,6 +120,17 @@ test('a voice put in place of the listed speech model fails it', async () => {
   ]);
 });
 
+test('source maps and native symbols fail the bundle check', async () => {
+  put('apps/core/build/client/chunk.js.map.br');
+  put('apps/core/build/server/entry.js.map');
+  put('apps/core/build/client/chunk.js.map.gz');
+  put('bin/uuli.dSYM/Contents/Resources/DWARF/uuli');
+  put('apps/core/build/client/inline.js', '//# sourceMappingURL=data:application/json;base64,e30=');
+  const problems = await check();
+  assert.equal(problems.length, 5);
+  for (const line of problems) assert.match(line, /^private build symbols: /);
+});
+
 test('a .env file fails it, an example of one does not', async () => {
   put('apps/core/.env', 'TOKEN=1');
   put('apps/core/.env.local', 'TOKEN=1');
@@ -217,5 +228,7 @@ test(
     writeFileSync(join(app, 'Contents', 'MacOS', 'node'), 'x');
     writeFileSync(join(app, 'Contents', 'MacOS', 'uuli'), 'x');
     assert.deepEqual(checkApp(app, '0.0.2'), []);
+    writeFileSync(join(app, 'Contents', 'MacOS', 'uuli.dSYM'), 'x');
+    assert.deepEqual(checkApp(app), ['private build symbols: Contents/MacOS/uuli.dSYM']);
   }
 );

@@ -1,9 +1,9 @@
-// How long each step of a run takes (what fills the minutes a person waits on
-// the reveal). One JSON line per step, substep and AI call in `timing.jsonl` in Uuli's log folder,
-// and a short line in the server log. Counts, characters and times only, never the words.
+// Production timing goes through the same closed schema as every other event.
 import { appendFileSync, mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { logsDir } from '@uuli/platform';
+import { dirname } from 'node:path';
+import { step } from './diagnostic-events.ts';
+import { record, framesOf } from './diagnostics.ts';
+import { isScratchCopy } from './homes.ts';
 
 interface Trace {
   run: string;
@@ -28,7 +28,7 @@ g.uuliBusy ??= new Map();
 
 /**
  * Watches the server's thread for as long as the process lives, in a run or not: each stall is
- * written with how long the app could not answer and the routes it was answering then. Started
+ * written with how long the app could not answer and how many routes were busy. Started
  * once per process; it never keeps the process alive.
  */
 export function watchStalls(): void {
@@ -51,7 +51,7 @@ export function watchStalls(): void {
         {
           ms: late,
           cpu: Math.round(used - lastCpu),
-          ...(g.uuliBusy!.size ? { during: [...g.uuliBusy!.keys()] } : {})
+          busyRoutes: g.uuliBusy!.size
         },
         true
       );
@@ -91,27 +91,68 @@ export function endTrace(): void {
  * Outside a run only an AI call, a stall and the after-run work are written (`always`), so the
  * watcher's sweeps add nothing to the log while the person waits on nothing.
  */
-function write(line: Record<string, unknown>, always = false): void {
+function write(line: Record<string, unknown>, always = false, error?: unknown): void {
   if (!current && !always) return;
-  // A test's runs and stand-in AIs stay out of the person's log folder.
-  if (process.env.NODE_TEST_CONTEXT) return;
-  const row = {
-    at: new Date().toISOString(),
-    run: current?.run ?? null,
-    t: current ? Date.now() - current.t0 : null,
-    ...line
-  };
-  try {
-    // UULI_TIMING_FILE: a second server (a scratch copy, a measurement) keeps its own log.
-    const file = process.env.UULI_TIMING_FILE ?? join(logsDir(), 'timing.jsonl');
-    mkdirSync(dirname(file), { recursive: true });
-    appendFileSync(file, JSON.stringify(row) + '\n');
-  } catch {
-    // Timing never stops a run.
+  const name = typeof line.step === 'string' ? line.step : 'other';
+  const label = step.safeParse(name);
+  // The synthetic evaluation harness reads a separate file. Never use it in an installed app.
+  const file = process.env.UULI_TIMING_FILE;
+  if (file && isScratchCopy() && !process.env.NODE_TEST_CONTEXT) {
+    try {
+      mkdirSync(dirname(file), { recursive: true });
+      const stepName =
+        name === 'ai.send' || name === 'ai.done' ? name : label.success ? label.data : 'other';
+      const row = {
+        at: new Date().toISOString(),
+        step: stepName,
+        ms: typeof line.ms === 'number' ? line.ms : null,
+        ok: typeof line.ok === 'boolean' ? line.ok : undefined
+      };
+      appendFileSync(file, JSON.stringify(row) + '\n', { mode: 0o600 });
+    } catch {
+      /* Measurement is optional. */
+    }
   }
-  const ms = typeof line.ms === 'number' ? ` ${Math.round(line.ms).toLocaleString()} ms` : '';
-  const at = row.t !== null ? ` @${(row.t / 1000).toFixed(1)}s` : '';
-  console.log(`uuli: timing ${String(line.step)}${ms}${at}`);
+  if (name === 'ai.send' || name === 'ai.done') return;
+  const group = name.startsWith('processor.')
+    ? 'processor'
+    : name.startsWith('door.')
+      ? 'door'
+      : name.startsWith('scan.source.')
+        ? 'scan.source'
+        : 'other';
+  const counts: Record<string, number> = {};
+  for (const key of [
+    'ms',
+    'items',
+    'scanned',
+    'chapters',
+    'observations',
+    'beats',
+    'topics',
+    'cpu',
+    'chars',
+    'kept',
+    'busyRoutes',
+    'embedded',
+    'events'
+  ]) {
+    const value = line[key];
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 0)
+      counts[key] = Math.round(value);
+  }
+  const by = line.by;
+  record(
+    'run.step',
+    {
+      step: label.success ? label.data : group,
+      ...counts,
+      failed: line.failed === true,
+      by: by === 'claude' || by === 'codex' || by === 'grok' || by === 'local' ? by : undefined
+    },
+    line.failed ? 'error' : name === 'stall' ? 'warn' : 'info',
+    error ? framesOf(error) : undefined
+  );
 }
 
 /** A moment in the run, with what is worth knowing about it. */
@@ -131,7 +172,7 @@ export async function timed<T>(
     write({ step, ms: performance.now() - s, ...(typeof data === 'function' ? data(r) : data) });
     return r;
   } catch (e) {
-    write({ step, ms: performance.now() - s, failed: String(e).slice(0, 200) });
+    write({ step, ms: performance.now() - s, failed: true }, false, e);
     throw e;
   }
 }

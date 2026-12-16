@@ -1,3 +1,4 @@
+import { record } from '#lib/server/diagnostics.ts';
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { memory } from '@uuli/memory';
@@ -58,7 +59,14 @@ export const POST: RequestHandler = async ({ request }) => {
         : version !== null
     )
       error(400);
+    const before = u.view.phase;
     const answer = u.report(phase, version, busy());
+    if (before !== u.view.phase)
+      record(
+        'update.phase',
+        { phase: u.view.phase, version: u.view.version },
+        u.view.phase === 'failed' ? 'error' : 'info'
+      );
     if (phase === 'confirm' && answer.install) updateGate.restartingUntil = Date.now() + 10000;
     return json(answer);
   }

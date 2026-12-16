@@ -118,13 +118,14 @@ impl Server {
     /// to show the owner when it gives up.
     pub fn supervise(&self, on_ready: impl Fn()) -> Result<(), String> {
         let mut restarts: VecDeque<Instant> = VecDeque::new();
+        let mut previous = None;
         loop {
             let mut child = {
                 let _guard = GONE.0.lock().unwrap_or_else(|e| e.into_inner());
                 if QUITTING.load(SeqCst) {
                     return Ok(());
                 }
-                self.spawn()
+                self.spawn(restarts.len(), previous)
                     .map_err(|e| format!("Uuli could not start its server: {e}"))?
             };
             note(&self.log, &format!("started node, pid {}", child.id()));
@@ -158,7 +159,8 @@ impl Server {
             if QUITTING.load(SeqCst) {
                 return Ok(());
             }
-            let status = status.map_or_else(|e| e.to_string(), |s| s.to_string());
+            previous = status.as_ref().ok().and_then(|s| s.code());
+            let status = previous.map_or_else(|| "signal".to_string(), |code| code.to_string());
             note(&self.log, &format!("node stopped: {status}"));
 
             restarts.retain(|t| t.elapsed() < RESTART_WINDOW);
@@ -175,7 +177,7 @@ impl Server {
         }
     }
 
-    fn spawn(&self) -> io::Result<Child> {
+    fn spawn(&self, attempt: usize, previous: Option<i32>) -> io::Result<Child> {
         let log = open_log(&self.log)?;
         #[cfg(target_os = "macos")]
         crate::vault::check(&self.home)?;
@@ -185,6 +187,36 @@ impl Server {
         #[cfg(windows)]
         windows::no_console(&mut command);
         clean_env(&mut command);
+        command.env("UULI_RESTARTS", attempt.to_string());
+        if let Some(code) = previous {
+            command.env("UULI_PREVIOUS_EXIT", code.to_string());
+        }
+        command.env(
+            "UULI_DIAGNOSTIC_VERSION",
+            serde_json::from_str::<serde_json::Value>(include_str!("../tauri.conf.json")).unwrap()
+                ["version"]
+                .as_str()
+                .unwrap(),
+        );
+        #[cfg(target_os = "macos")]
+        if let Ok(out) = Command::new("/usr/bin/sw_vers")
+            .arg("-productVersion")
+            .output()
+        {
+            let v = String::from_utf8_lossy(&out.stdout);
+            let v = v.trim();
+            if !v.is_empty() && v.len() <= 20 && v.bytes().all(|c| c.is_ascii_digit() || c == b'.')
+            {
+                command.env(
+                    "UULI_MACOS",
+                    if v.matches('.').count() == 1 {
+                        format!("{v}.0")
+                    } else {
+                        v.to_string()
+                    },
+                );
+            }
+        }
         #[cfg(target_os = "macos")]
         if !self.dev && crate::update::enabled() {
             command.env(
@@ -219,6 +251,7 @@ impl Server {
             .env("UULI_RESOURCES", &self.resources)
             // Tells the server to quit when this stdin closes.
             .env("UULI_APP", "1")
+            .env("UULI_DIAGNOSTICS", "1")
             // Voice clips are posted to the core.
             .env("BODY_SIZE_LIMIT", "50M")
             // On quit, close the page's open connections after a second
@@ -238,19 +271,16 @@ impl Server {
         // The key first, before the job object takes stdin on Windows. The
         // core waits for this line before it serves anything.
         if let (Some(stdin), Some(key)) = (child.stdin.as_mut(), key()) {
-            if let Err(e) = writeln!(stdin, "{key}") {
-                note(&self.log, &format!("could not give the core its key: {e}"));
+            if writeln!(stdin, "{key}").is_err() {
+                note(&self.log, "could not give the core its key");
             }
         }
         #[cfg(windows)]
         let child = {
             let mut child = child;
-            if let Err(e) = windows::adopt(&mut child) {
+            if windows::adopt(&mut child).is_err() {
                 // Node still quits when the shell's end of its stdin closes.
-                note(
-                    &self.log,
-                    &format!("node is not in the shell's job object: {e}"),
-                );
+                note(&self.log, "node is not in the shell's job object");
             }
             child
         };
@@ -630,6 +660,72 @@ fn diagnostics_drop_unknown_and_multiline_output() {
     let mut out = Vec::new();
     diagnostics(input.as_slice(), &mut out);
     assert_eq!(out, b"uuli: ledger failed\nuuli: request failed\n");
+}
+
+/// The core is gone during installation and after a panic. Leave one private marker for next launch.
+#[cfg(target_os = "macos")]
+fn pending(offsets: Option<&[u32]>) {
+    use std::os::unix::fs::OpenOptionsExt;
+    let build = option_env!("UULI_BUILD_SHA")
+        .or(option_env!("GITHUB_SHA"))
+        .and_then(|s| s.get(..12))
+        .filter(|s| {
+            s.bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        });
+    let (event, data) = match offsets {
+        Some(frames) => (
+            "shell.panic",
+            serde_json::json!({"offsets":frames, "sourceBuild": build}),
+        ),
+        None => (
+            "update.installFailed",
+            serde_json::json!({"sourceBuild": build}),
+        ),
+    };
+    let path = crate::env::log_file().with_file_name(format!("{event}.pending"));
+    if let Ok(mut file) = OpenOptions::new()
+        .mode(0o600)
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "{data}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn installer_failed() {
+    pending(None);
+}
+
+#[cfg(target_os = "macos")]
+pub fn observe_panics() {
+    std::panic::set_hook(Box::new(|_| {
+        let mut pointers = [std::ptr::null_mut(); 64];
+        let mut offsets = Vec::<u32>::new();
+        // Only locations in this executable, relative to its load address. No stack text or pointers.
+        unsafe {
+            let mut app: libc::Dl_info = std::mem::zeroed();
+            if libc::dladdr(observe_panics as *const () as *const libc::c_void, &mut app) != 0 {
+                let count = libc::backtrace(pointers.as_mut_ptr(), pointers.len() as i32);
+                for address in pointers.iter().take(count.max(0) as usize) {
+                    let mut frame: libc::Dl_info = std::mem::zeroed();
+                    if libc::dladdr(*address, &mut frame) != 0 && frame.dli_fbase == app.dli_fbase {
+                        if let Ok(offset) = u32::try_from(
+                            (*address as usize).saturating_sub(app.dli_fbase as usize),
+                        ) {
+                            offsets.push(offset);
+                        }
+                        if offsets.len() == 16 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        pending(Some(&offsets));
+    }));
 }
 
 #[cfg(test)]

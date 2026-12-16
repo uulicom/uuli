@@ -1,3 +1,5 @@
+import { requestedModel } from '../diagnostic-ai.ts';
+import { record, scope, span, framesOf } from '../diagnostics.ts';
 import { trackRequest } from './health.ts';
 import { fullTextAllowed, sharingSignal } from '../mcp-grants.ts';
 import { grokTurn } from './grok.ts';
@@ -155,6 +157,73 @@ function mapStrings<T>(v: T, f: (s: string) => string): T {
  * have them, no stand-in app in a test).
  */
 export async function callAi<T = string>(req: AiRequest): Promise<AiResult<T>> {
+  return span(async () => {
+    const provider = req.agent.cli;
+    const purpose = req.system.gate.exit;
+    const clock: Clock = { start: performance.now() };
+    const started = clock.start;
+    record('ai.started', {
+      provider,
+      purpose,
+      model: requestedModel(req.model ?? req.agent.model),
+      timeoutMs: req.ms,
+      structured: !!req.schema,
+      pictures: req.pictures?.length ?? 0
+    });
+    let result: AiResult<T> | undefined;
+    let frames: ReturnType<typeof framesOf> | undefined;
+    try {
+      result = await ask<T>(req, clock);
+      return result;
+    } catch (error) {
+      frames = framesOf(error);
+      throw error;
+    } finally {
+      const reason = !result
+        ? 'threw'
+        : result.ok
+          ? 'ok'
+          : req.signal?.aborted || clock.cancelled
+            ? 'cancelled'
+            : result.why === 'failed' && !clock.sent
+              ? 'blocked'
+              : result.why;
+      const since = (at?: number) => (at === undefined ? null : Math.round(at - clock.start));
+      const metadata = clock.result as
+        { duration_api_ms?: unknown; num_turns?: unknown } | undefined;
+      const count = (v: unknown) =>
+        typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null;
+      const tools = clock.sent?.toolsUsed;
+      record(
+        'ai.ended',
+        {
+          provider,
+          purpose,
+          reason,
+          ms: Math.round(performance.now() - started),
+          firstLineMs: since(clock.firstLine),
+          firstTextMs: since(clock.firstText),
+          apiMs: count(metadata?.duration_api_ms),
+          turns: count(metadata?.num_turns),
+          tokens: clock.sent?.tokens ?? null,
+          inputTokens: clock.sent?.inputTokens ?? null,
+          outputTokens: clock.sent?.outputTokens ?? null,
+          liveCalls: req.live?.calls ?? null,
+          toolCalls: tools?.reduce((n, t) => n + t.n, 0) ?? null,
+          toolsDone: tools?.reduce((n, t) => n + (t.done ?? 0), 0) ?? null
+        },
+        reason === 'ok'
+          ? 'info'
+          : reason === 'cancelled' || reason === 'blocked'
+            ? 'warn'
+            : 'error',
+        frames
+      );
+    }
+  });
+}
+
+async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
   const sharing = sharingSignal();
   const gate = req.system.gate;
   if (gate !== req.prompt.gate)
@@ -232,7 +301,8 @@ export async function callAi<T = string>(req: AiRequest): Promise<AiResult<T>> {
   // What was sent by size, when the AI first answered, and what it used.
   const log = callLog();
   const part = log?.part;
-  const clock: Clock = { start: performance.now(), ...(log ? { heard: [] } : {}) };
+  clock.start = performance.now();
+  if (log) clock.heard = [];
   mark(
     'ai.send',
     {
@@ -266,11 +336,30 @@ export async function callAi<T = string>(req: AiRequest): Promise<AiResult<T>> {
       (gate.fullText && !(await fullTextAllowed(latest, asked.agent)))
     )
       return { ok: false as const, why: 'failed' as const, tokens: null };
+    if (live) live.diagnostics = scope();
+    record('ai.sent', {
+      provider: asked.agent.cli,
+      purpose: asked.purpose,
+      bytes,
+      promptChars: asked.prompt.length,
+      systemChars: system.length,
+      schemaChars: schema?.length ?? 0,
+      pieces: start.pieces,
+      tools,
+      live: !!live
+    });
     const finish = trackRequest(asked.agent);
     const result = await send<T>({ ...asked, model }, system, schema, tools, clock);
+    clock.sent = {
+      tokens: result.tokens,
+      inputTokens: result.inputTokens,
+      outputTokens: result.outputTokens,
+      toolsUsed: result.toolsUsed
+    };
     if (!asked.signal?.aborted) finish(result);
     return result;
   }).finally(() => live && closeTurn(live));
+  clock.cancelled = asked.signal?.aborted;
   const since = (t?: number) => (t === undefined ? null : Math.round(t - clock.start));
   const res = clock.result as
     | {
@@ -294,7 +383,7 @@ export async function callAi<T = string>(req: AiRequest): Promise<AiResult<T>> {
       apiMs: res?.duration_api_ms ?? null,
       turns: res?.num_turns ?? null,
       liveCalls: live?.calls ?? null,
-      usage: res?.usage ?? null,
+      tokens: r.ledgerId === null ? null : r.out.tokens,
       ok: r.ledgerId !== null && r.out.ok,
       why
     },
@@ -491,6 +580,8 @@ interface Clock {
   firstText?: number;
   chars?: number;
   result?: unknown;
+  sent?: TokenCounts & { toolsUsed?: ToolUse[] | null };
+  cancelled?: boolean;
   /** In a debug-on copy only: the turn's blocks in order, sizes only (`outlineOf`). */
   outline?: OutlineStep[];
   /** In a traced chat turn only: Claude's messages as they came, for the turn's steps. */
@@ -638,6 +729,8 @@ async function send<T>(
               signal: req.signal
             });
       const events = stream ? jsonEvents(out.stdout) : [];
+      const retries = events.filter((e) => e.type === 'system' && e.subtype === 'api_retry').length;
+      if (retries) record('provider.retries', { provider: req.agent.cli, retries }, 'warn');
       if (debugDir()) clock.outline = outlineOf(events);
       const result = stream ? events.findLast((e) => e.type === 'result') : parseObject(out.stdout);
       clock.result = result;
@@ -700,6 +793,9 @@ async function send<T>(
           ? (line: string) => {
               const event = parseObject(line);
               if (!event) return;
+              clock.firstLine ??= performance.now();
+              if ((event.item as { type?: unknown } | undefined)?.type === 'agent_message')
+                clock.firstText ??= performance.now();
               if (event.item) clock.heard?.push({ at: performance.now(), event });
               req.onLine?.(noDashIn(event));
             }
@@ -799,6 +895,7 @@ function providerFailure(
   cli: AgentChoice['cli'],
   reason: 'startup' | 'permission' | 'sign-in' | 'arguments' | 'configuration' | 'exit'
 ) {
+  record('provider.failure', { provider: cli, reason }, 'error');
   if (desktopDev()) console.error('uuli: provider failed', cli, reason);
   else console.error('uuli: provider failed');
 }
@@ -819,7 +916,7 @@ function exited(out: CliOut, req: Asked): Answer<never> | null {
           : /unknown option|unexpected argument|invalid option/i.test(out.stderr)
             ? 'arguments'
             : 'exit';
-    providerFailure(req.agent.cli, reason);
+    if (!req.signal?.aborted) providerFailure(req.agent.cli, reason);
     return { ok: false, why: 'failed' };
   }
   return null;

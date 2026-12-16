@@ -3,6 +3,7 @@ import type { Strokes } from '#lib/screen/geometry.ts';
 
 export type Editor = { id?: string; error?: string; reason?: string };
 export type Hold = {
+  trace?: string;
   id: number;
   kind: 'agent' | 'dictation';
   target: Front | null;
@@ -30,6 +31,13 @@ export const micState = {
   disconnected: 6,
   interrupted: 7
 } as const;
+export function micReason(status: number) {
+  return (
+    (Object.keys(micState) as (keyof typeof micState)[]).find((key) => micState[key] === status) ??
+    'unavailable'
+  );
+}
+
 export function micMessage(status: number, app: string) {
   switch (status) {
     case micState.permission:

@@ -1,0 +1,59 @@
+import { z } from 'zod';
+import { modes, signals, states } from '../voice/diagnostics.ts';
+
+const ms = z.int().nonnegative();
+export const nativeEvents = {
+  'voice.state': z.strictObject({
+    mode: z.enum(modes),
+    reason: z.enum(states),
+    ms: ms.max(3600000).optional(),
+    signal: z.enum(signals).optional(),
+    displays: z.int().min(0).max(128).optional()
+  }),
+  'voice.transcription': z.strictObject({
+    dictation: z.boolean(),
+    ms,
+    reason: z.enum(['short', 'empty', 'ok', 'model-unavailable', 'failed'])
+  }),
+  'voice.synthesis': z.strictObject({
+    ms,
+    reason: z.enum(['empty', 'skipped', 'unavailable', 'local', 'elevenlabs', 'failed'])
+  }),
+  'pill.capture': z.strictObject({
+    region: z.boolean(),
+    annotated: z.boolean(),
+    ms,
+    reason: z.enum(['ok', 'switch', 'blocked', 'denied', 'no-window', 'unavailable', 'failed'])
+  }),
+  'pill.action': z.strictObject({
+    action: z.enum([
+      'presentation',
+      'typing-access',
+      'cursor',
+      'dictate',
+      'cancel',
+      'copy-dictation',
+      'insert',
+      'fill',
+      'agent',
+      'ask',
+      'draft',
+      'form',
+      'explain'
+    ]),
+    ms,
+    looks: z.int().min(0).max(3).optional(),
+    reason: z.enum([
+      'ok',
+      'denied',
+      'unavailable',
+      'moved',
+      'failed',
+      'blocked',
+      'unverified',
+      'agent',
+      'draft',
+      'form'
+    ])
+  })
+};

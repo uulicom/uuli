@@ -49,6 +49,7 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       BUILD_SHA: ${{ needs.plan.outputs.sha }}
+      UULI_BUILD_SHA: ${{ needs.plan.outputs.sha }}
     outputs:
       sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
@@ -100,6 +101,9 @@ jobs:
         run: |
           brew install ffmpeg
           npm ci
+      - name: Verify diagnostic privacy before building an installer
+        working-directory: apps/core
+        run: node --experimental-test-module-mocks --test "test/diagnostic*.test.ts"
       - name: Build Postgres from pinned sources
         if: steps.postgres.outputs.cache-hit != 'true'
         run: |
@@ -128,6 +132,29 @@ jobs:
         run: node apps/desktop/scripts/check-bundle.ts --server apps/desktop/stage/server
       - name: Compile the shell
         run: node apps/desktop/scripts/sign.ts --compile
+      - name: Keep private symbols separate from the signing job
+        id: symbols
+        env:
+          RECIPIENT: ${{ vars.UULI_SYMBOLS_RECIPIENT }}
+        shell: bash
+        run: |
+          symbols=$(node apps/desktop/scripts/symbols.ts collect)
+          if [[ -z "$RECIPIENT" ]]; then
+            echo "::warning::No UULI_SYMBOLS_RECIPIENT configured. The runner will discard this build's private symbols."
+            exit 0
+          fi
+          brew install age
+          COPYFILE_DISABLE=1 tar -czf - -C "$symbols" . |
+            age -r "$RECIPIENT" -o "$RUNNER_TEMP/symbols.tar.gz.age"
+          echo "encrypted=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: steps.symbols.outputs.encrypted == 'true'
+        with:
+          name: mac-symbols-${{ env.VERSION }}-${{ env.UULI_BUILD_SHA }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/symbols.tar.gz.age
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
       - name: Pack the stage, Node and the shell for the signing job
         id: pack
         run: |

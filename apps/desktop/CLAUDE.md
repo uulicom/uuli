@@ -45,7 +45,7 @@ In the installed app `vault.rs` opens a Keychain-protected APFS image for new pr
    `/sign-in?key=...&to=/` (`server::sign_in`), which sets the window's cookie
    and goes on to Home, and the loading window closes. On timeout, a dialog shows the log tail and the app
    quits.
-4. Writes Node's stdout and stderr to `~/Library/Logs/Uuli/core.log`
+4. Drops Node’s stdout and writes only approved stderr categories to `~/Library/Logs/Uuli/core.log`
    (Windows: `%LOCALAPPDATA%\Uuli\Logs\core.log`), with its own lines
    prefixed `uuli:`. Past 10 MB the log moves to `core.log.1`
    when Node next starts. Restarts Node when it dies: after 1s, 5s, then 30s,
@@ -420,7 +420,9 @@ notarize it.
 
 - `~/Library/Logs/Uuli/core.log` (Windows: `%LOCALAPPDATA%\Uuli\Logs\core.log`):
   Fixed core diagnostic categories and the shell's own lifecycle lines.
-- The shell also prints its `uuli:` lines to stderr.
+- The shell enables local history with `UULI_DIAGNOSTICS=1` and provides the app version, system version and restart count. Panic markers hold only offsets in this binary. The core consumes them at next launch. The staging check runs under a disposable home.
+- `scripts/symbols.ts` collects private maps and matching dSYM and looks up generated locations. See `docs/mac-releases.md` for symbol retention.
+- The shell also prints fixed categories to stderr.
 
 ## Pinned versions
 

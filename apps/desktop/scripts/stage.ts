@@ -27,6 +27,7 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -507,9 +508,8 @@ async function smoke(withPostgres: boolean): Promise<void> {
     () => false
   );
   if (taken) throw new Error(`Port ${port} is in use: stop what listens there, then stage again`);
-  const home = join(tmpdir(), 'uuli-smoke');
-  rmSync(home, { recursive: true, force: true });
-  mkdirSync(home, { recursive: true });
+  const home = mkdtempSync(join(tmpdir(), 'uuli-smoke-'));
+  mkdirSync(join(home, 'Downloads'), { recursive: true });
   // As the app starts it (src-tauri/src/server.rs): no inspector on SIGUSR1, and the window's key
   // as the first line on stdin, sent back as the cookie the core names for its port.
   const key = randomBytes(32).toString('hex');
@@ -525,6 +525,9 @@ async function smoke(withPostgres: boolean): Promise<void> {
         UULI_PORT: String(port),
         HOST: '127.0.0.1',
         ORIGIN: `http://127.0.0.1:${port}`,
+        HOME: home,
+        USERPROFILE: home,
+        UULI_DIAGNOSTICS: '1',
         UULI_APP: '1',
         UULI_HOME: home,
         UULI_RESOURCES: dirname(STAGE),
@@ -559,6 +562,32 @@ async function smoke(withPostgres: boolean): Promise<void> {
         const want = withPostgres ? 'postgres' : 'pglite';
         if (h.memory !== want) throw new Error(`Memory opened on ${h.memory}, not ${want}`);
         console.log(`Smoke: memory opened on ${h.memory}.`);
+        if (!WINDOWS) {
+          const diagnostics = `http://127.0.0.1:${port}/api/diagnostics`;
+          const locked = await fetch(diagnostics);
+          if (locked.status !== 401) throw Error('Diagnostics require the window key.');
+          const result = await fetch(diagnostics, {
+            method: 'POST',
+            headers: { ...headers, 'content-type': 'application/json' },
+            body: JSON.stringify({ action: 'export', range: 'day' })
+          });
+          const saved = (await result.json()) as { ok?: boolean; file?: string; count?: number };
+          if (
+            !result.ok ||
+            !saved.ok ||
+            !saved.file ||
+            !/^Uuli-diagnostics-[a-f0-9-]+\.zip$/.test(saved.file) ||
+            !saved.count
+          )
+            throw Error('Diagnostic export failed.');
+          const file = join(home, 'Downloads', saved.file);
+          if (
+            (statSync(file).mode & 0o777) !== 0o600 ||
+            readFileSync(file).readUInt32LE(0) !== 0x04034b50
+          )
+            throw Error('Expected a private diagnostic ZIP.');
+          console.log('Smoke: diagnostics required the window key and saved a local ZIP.');
+        }
         return;
       }
       if (child.exitCode !== null) throw new Error(`The staged core exited (${child.exitCode})`);
@@ -586,6 +615,7 @@ async function smoke(withPostgres: boolean): Promise<void> {
       if (existsSync(pid)) throw new Error('Postgres outlived the staged core');
       console.log('Smoke: its Postgres stopped with it.');
     }
+    rmSync(home, { recursive: true, force: true });
   }
 }
 

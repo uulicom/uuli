@@ -1,3 +1,4 @@
+import { record, framesOf } from './diagnostics.ts';
 import { fullTextAllowed } from './mcp-grants.ts';
 import { noteAfterRun } from './note-after-run.ts';
 // The one button: scan, guard, check what changed, understand, connect, think, reveal. The scan
@@ -306,7 +307,15 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
     // Start writing as soon as the scan has its topics, while the door and projections run.
     let fast: Promise<Written | null> = Promise.resolve(null);
     let claudeFailure: Reveal['claudeFailure'];
+    let reasonForFallback: 'failed' | 'limit' | 'sign-in' | 'timeout' | 'unreadable' = 'failed';
     const onFailure = (reason: string) => {
+      if (
+        reason === 'limit' ||
+        reason === 'sign-in' ||
+        reason === 'timeout' ||
+        reason === 'unreadable'
+      )
+        reasonForFallback = reason;
       if (revealAgent?.cli === 'claude' && (reason === 'sign-in' || reason === 'limit'))
         claudeFailure = reason;
     };
@@ -710,6 +719,17 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
     // A reveal already shown stands if the AI then failed: what the person saw is what is saved.
     const body = asked?.reveal ?? shownEarly ?? localReveal(findings);
     const by = asked || shownEarly ? choice.agent!.cli : 'local';
+    record(
+      'reveal.result',
+      {
+        by,
+        ms: Date.now() - t0,
+        chapters: body.chapters?.length ?? 0,
+        observations: body.observations.length,
+        reason: by !== 'local' ? 'generated' : !revealAgent ? 'disabled' : reasonForFallback
+      },
+      by === 'local' && revealAgent ? 'warn' : 'info'
+    );
     mark('think.done', {
       by,
       chapters: body.chapters?.length ?? 0,
@@ -812,6 +832,7 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
     // A reveal already on screen (written the fast way, or shown early) is not sent again.
     if (!shownEarly && !written) emit(state, { type: 'reveal', reveal });
   } catch (e) {
+    record('reveal.failed', { ms: Date.now() - t0 }, 'error', framesOf(e));
     diagnostics?.record({ step: 'failed' });
     console.error('uuli: run failed');
     await mem.finishRun(state.id, 'failed', { error: 'run failed' }).catch(() => {});

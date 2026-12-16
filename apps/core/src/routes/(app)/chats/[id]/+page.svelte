@@ -65,6 +65,7 @@
   import { QUICK_CHANGES } from '#lib/make/lines.ts';
   import CalendarCard from '#lib/chats/CalendarCard.svelte';
   import MoveTooCard from '#lib/chats/MoveTooCard.svelte';
+  import InterruptedAnswer from '#lib/chats/InterruptedAnswer.svelte';
   import TurnTraceLink from '#lib/chats/TurnTraceLink.svelte';
   import Asides from '#lib/chats/Asides.svelte';
   import ScamSteps from '#lib/chats/ScamSteps.svelte';
@@ -1063,18 +1064,14 @@
                   <!-- Uuli's own lines about the answer: beside it, never written into it. -->
                   <Asides asides={l.trail.asides} />
                 {/if}
-                {#if l.failed && l.id === lines.at(-1)?.id && !thinking}
-                  <!-- The turn went wrong: the same lines answered again, nothing kept twice. -->
-                  <ActionCard
-                    icon="refresh"
-                    label="Interrupted"
-                    title="Uuli couldn’t finish this answer"
-                    tone="neutral"
-                  >
-                    <div class="action-footer">
-                      <Button onclick={() => void tryAgain(id, l.id)}>Try again</Button>
-                    </div>
-                  </ActionCard>
+              {/if}
+              {#if l.failed && l.text !== NO_AI}
+                {@const retry = l.id === lines.at(-1)?.id && !thinking}
+                {#if retry || l.trail?.diagnostic}
+                  <InterruptedAnswer
+                    diagnostic={l.trail?.diagnostic}
+                    retry={retry ? () => void tryAgain(id, l.id) : undefined}
+                  />
                 {/if}
               {/if}
               {#if l.trail?.steps.length}

@@ -1,3 +1,5 @@
+import { record } from '../diagnostics.ts';
+import { MCP_TOOLS, type McpTool } from './purposes.ts';
 // What left this Mac: every request to an AI or to ElevenLabs goes out inside `recorded`, so its
 // row is written before anything is sent, and nothing is sent without one.
 import type { EgressStart, EgressFinish } from '@uuli/contract';
@@ -25,6 +27,22 @@ export async function recorded<R extends Omit<EgressFinish, 'ms'>>(
   row: GatedRow,
   send: () => Promise<R>
 ): Promise<{ ledgerId: string; out: R } | { ledgerId: null; why: 'no-ledger' }> {
+  const start = performance.now();
+  const report = (reason: 'no-ledger' | 'failed' | 'ok' | 'threw') => {
+    const ms = Math.round(performance.now() - start);
+    const level = reason === 'ok' ? 'info' : 'error';
+    const exit = row.gate.exit;
+    if (exit.startsWith('mcp:')) {
+      const tool = exit.slice(4);
+      if (Object.hasOwn(MCP_TOOLS, tool))
+        record('mcp.answer', { tool: tool as McpTool, ms, reason }, level);
+    } else if (exit === 'provider-login' || exit === 'install') {
+      const operation = exit === 'provider-login' ? 'login' : 'install';
+      for (const provider of ['claude', 'codex', 'grok'] as const)
+        if (row.to === (operation === 'login' ? 'login:' : 'installer:') + provider)
+          record('provider.action', { provider, operation, ms, reason }, level);
+    }
+  };
   let mem: Awaited<ReturnType<typeof memory>>;
   let id: string;
   try {
@@ -32,6 +50,7 @@ export async function recorded<R extends Omit<EgressFinish, 'ms'>>(
     id = await mem.startEgress(startOf(row));
   } catch (e) {
     console.error('uuli: ledger failed');
+    report('no-ledger');
     return { ledgerId: null, why: 'no-ledger' };
   }
   const started = Date.now();
@@ -49,6 +68,7 @@ export async function recorded<R extends Omit<EgressFinish, 'ms'>>(
     out = await send();
   } catch (e) {
     await finish({ ok: false, tokens: null });
+    report('threw');
     throw e;
   }
   await finish({
@@ -58,5 +78,6 @@ export async function recorded<R extends Omit<EgressFinish, 'ms'>>(
     outputTokens: out.outputTokens,
     toolsUsed: out.toolsUsed
   });
+  report(out.ok ? 'ok' : 'failed');
   return { ledgerId: id, out };
 }

@@ -1,0 +1,139 @@
+import { z } from 'zod';
+import {
+  AI_PURPOSES,
+  LIVE_TOOLS,
+  MCP_TOOLS,
+  type AiPurpose,
+  type LiveTool,
+  type McpTool
+} from './ai/purposes.ts';
+
+const count = z.int().nonnegative();
+const provider = z.enum(['claude', 'codex', 'grok']);
+const purpose = z.enum(Object.keys(AI_PURPOSES) as AiPurpose[]);
+const model = z.enum([
+  'default',
+  'other',
+  'opus',
+  'sonnet',
+  'haiku',
+  'claude-opus-4-6',
+  'claude-sonnet-4-6',
+  'claude-haiku-4-5',
+  'gpt-5',
+  'gpt-5-codex',
+  'gpt-5.1',
+  'gpt-5.2',
+  'gpt-5.3-codex',
+  'gpt-5.4',
+  'gpt-5.4-mini',
+  'gpt-5.5',
+  'grok-4'
+]);
+export function requestedModel(value?: string) {
+  return value ? (model.safeParse(value).data ?? 'other') : 'default';
+}
+const operation = z.enum(['request', 'auth', 'capabilities', 'version']);
+const status = z.enum(['ok', 'failed', 'no-ledger', 'threw']);
+export const aiEvents = {
+  'ai.started': z.strictObject({
+    provider,
+    purpose,
+    model,
+    timeoutMs: count,
+    structured: z.boolean(),
+    pictures: count
+  }),
+  'ai.sent': z.strictObject({
+    provider,
+    purpose,
+    bytes: count,
+    promptChars: count,
+    systemChars: count,
+    schemaChars: count,
+    pieces: count.nullable(),
+    tools: z.boolean(),
+    live: z.boolean()
+  }),
+  'ai.ended': z.strictObject({
+    provider,
+    purpose,
+    ms: count,
+    reason: z.enum([
+      'ok',
+      'failed',
+      'timeout',
+      'sign-in',
+      'limit',
+      'unreadable',
+      'no-ledger',
+      'blocked',
+      'cancelled',
+      'threw'
+    ]),
+    firstLineMs: count.nullable(),
+    firstTextMs: count.nullable(),
+    apiMs: count.nullable(),
+    turns: count.nullable(),
+    tokens: count.nullable(),
+    inputTokens: count.nullable(),
+    outputTokens: count.nullable(),
+    liveCalls: count.nullable(),
+    toolCalls: count.nullable(),
+    toolsDone: count.nullable()
+  }),
+  'cli.started': z.strictObject({ provider, operation, timeoutMs: count }),
+  'cli.ended': z.strictObject({
+    provider,
+    operation,
+    ms: count,
+    code: z.int().nullable(),
+    reason: z.enum([
+      'ok',
+      'timeout',
+      'cancelled',
+      'startup',
+      'exit',
+      'signal',
+      'missing',
+      'permission',
+      'sandbox'
+    ])
+  }),
+  'cli.version': z.strictObject({
+    provider,
+    version: z
+      .string()
+      .regex(/^\d{1,5}\.\d{1,5}\.\d{1,5}$/)
+      .nullable()
+  }),
+  'sort.retry': z.strictObject({ provider, attempt: count, items: count }),
+  'provider.retries': z.strictObject({ provider, retries: count }),
+  'provider.failure': z.strictObject({
+    provider,
+    reason: z.enum(['startup', 'permission', 'sign-in', 'arguments', 'configuration', 'exit'])
+  }),
+  'provider.health': z.strictObject({
+    provider,
+    reason: z.enum(['sign-in', 'limit', 'unavailable', 'verified', 'recovered']),
+    failures: count,
+    retryInMs: count
+  }),
+  'provider.action': z.strictObject({
+    provider,
+    operation: z.enum(['login', 'install']),
+    ms: count,
+    reason: status
+  }),
+  'mcp.answer': z.strictObject({
+    tool: z.enum(Object.keys(MCP_TOOLS) as McpTool[]),
+    ms: count,
+    reason: status
+  }),
+  'mcp.live': z.strictObject({
+    tool: z.enum(Object.keys(LIVE_TOOLS) as LiveTool[]),
+    ms: count,
+    reason: z.enum(['read', 'changed', 'waiting', 'failed', 'refused'])
+  }),
+  'mcp.permit': z.strictObject({ ms: count, reason: z.enum(['allow', 'deny']) })
+};

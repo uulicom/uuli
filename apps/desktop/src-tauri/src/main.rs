@@ -84,6 +84,8 @@ fn main() {
                 thread::spawn(move || start(&handle));
                 return Ok(());
             }
+            #[cfg(target_os = "macos")]
+            server::observe_panics();
             tray(&handle)?;
             // Registered here, not by the plugin's builder: there a shortcut another program
             // holds fails the plugin, and with it the whole app.
@@ -560,8 +562,22 @@ fn tray_image(app: &AppHandle) -> tauri::Result<Image<'static>> {
 
 /// One line of the shell's own, to stderr and the log.
 fn say(line: &str) {
-    eprintln!("uuli: {line}");
-    server::note(&env::log_file(), line);
+    // A shell message can carry paths, URLs or a system error. Persist only fixed categories.
+    let category = match line {
+        "quitting"
+        | "the core restarted, reloading the window"
+        | "the pill is ready"
+        | "could not save the pill setting" => line,
+        _ if line.starts_with("starting the core on ") => "starting the core",
+        _ if line.starts_with("opened the window on ") => "opened the window",
+        _ if line.starts_with("the pill could not open:") => "pill failed",
+        _ if line.starts_with("the panel shortcut could not") => "panel shortcut unavailable",
+        _ if line.starts_with("registered the ") => "shortcut registered",
+        _ if line.starts_with("the login item") => "login item failed",
+        _ => "shell event",
+    };
+    eprintln!("uuli: {category}");
+    server::note(&env::log_file(), category);
 }
 
 /// Shows a message. Only call it off the main thread: it waits for OK.

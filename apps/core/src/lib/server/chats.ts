@@ -1,3 +1,4 @@
+import { record, framesOf, scope, resume } from './diagnostics.ts';
 // Chats with Uuli, each its own thread, kept in memory on the Mac. A chat may carry a context
 // ('day:YYYY-MM-DD') that brings that day into every answer.
 import { randomUUID } from 'node:crypto';
@@ -176,6 +177,7 @@ export interface Said {
  * answered together as the next turn. "Send now" stops the current answer and asks again with all.
  */
 interface Waiting {
+  diagnosticScope?: ReturnType<typeof scope>;
   screenContext?: string;
   line: string;
   text: string;
@@ -271,7 +273,13 @@ export async function say(
     // Uuli's reaction, picked on the Mac; the page picks it up on its next look.
     void reactToLine(id, line, text);
     return new Promise<Said | null>((done) => {
-      const w: Waiting = { line, text, done, screenContext: opts.screenContext };
+      const w: Waiting = {
+        diagnosticScope: scope(),
+        line,
+        text,
+        done,
+        screenContext: opts.screenContext
+      };
       const l = live.get(id);
       if (!l) {
         live.set(id, { asking: [w], queued: [], stop: null, progress: null, watching: new Set() });
@@ -367,6 +375,7 @@ async function answerAgain(
   const keptOnce = new Set(lines.filter((m) => keepAnswer || m.noted?.length).map((m) => m.id));
   return new Promise((done) => {
     const asking: Waiting[] = lines.map((m, i) => ({
+      diagnosticScope: scope(),
       line: m.id,
       text: m.text,
       // Every line of a turn hears the same answer; only the last resolves the call.
@@ -430,184 +439,199 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
   const l = live.get(id)!;
   try {
     while (l.asking.length) {
-      const stop = new AbortController();
-      l.stop = stop;
-      const asking = new Set(l.asking.map((w) => w.line));
-      const waitingLines = new Set(l.queued.map((w) => w.line));
-      const found = await getChat(id);
-      if (!found) break;
-      // History leaves out this turn, what waits, and failed lines.
-      const history = found.messages
-        .filter((m) => !m.failed && !asking.has(m.id) && !waitingLines.has(m.id))
-        .map((m) => ({
-          role: m.role,
-          // Under one of Uuli's answers, the cards its `draft` calls made, as the person sees them.
-          text: m.role === 'uuli' ? withDrafts(m.text, m.trail) : m.text,
-          ...(m.role === 'uuli' ? stepsOf(m.trail) : {})
-        }));
-      // The working set: what the last answer cited, read again first for this one.
-      const refs = await lastRefs(id).catch(() => []);
-      const question = l.asking.map((w) => w.text).join('\n\n');
-      // The steps the answer takes, as they happen. After Send now the same steps go on, so the
-      // page shows that it started again; a word from the question shows only if no rule holds it.
-      let progress = l.progress;
-      if (progress) progress.again(question);
-      else {
-        // Rules that cannot be read mean no word of the question shows in a step.
-        const say = await memory()
-          .then(async (m) => rulesFor('say', await m.guardrails()))
-          .catch(() => null);
-        const made: AnswerProgress = new AnswerProgress(question, say, () => tell(l, made.view()));
-        progress = l.progress = made;
-      }
-      let a: Awaited<ReturnType<typeof answerQuestion>> | null = null;
-      // What the answer noted is kept the moment the AI's answer is read, on the turn's last line,
-      // where the screen shows it with Undo. The list changes through its own tools, with cards.
-      const after: string[] = [];
-      // What this turn noted, for a failed line to say what was already done.
-      const noted: string[] = [];
-      // A try again of a turn that already kept what it noted keeps nothing twice.
-      const keptBefore = () => l.asking.some((w) => l.keptOnce?.has(w.line));
-      const keep = async (k: { noted: NoteOut[] }): Promise<void> => {
-        if (keptBefore()) return;
-        const line = l.asking[l.asking.length - 1].line;
-        // One note per fact they told: the same fact noted twice from one sentence is one note.
-        const notes = oneNotePerText(k.noted);
-        const kept = notes.length
-          ? await keepNotes(line, notes, new Date(), after).catch((e: unknown) => {
-              console.error('uuli: could not keep what a chat noted', e);
-              return [];
-            })
-          : [];
-        noted.push(...kept.map((n) => n.text));
-      };
-      // A note ends by the window its note tool call stored (`holds`), never by reading its words.
-      try {
-        a = await answerQuestion({
-          screenContext: l.asking.find((w) => w.screenContext)?.screenContext,
-          question,
-          history,
-          context,
-          signal: stop.signal,
-          progress,
-          refs,
-          keep,
-          chat: id,
-          // A list tool's change shows under the turn's last line, with Undo.
-          line: l.asking[l.asking.length - 1].line
-        });
-      } catch (e) {
-        // Kept below as a failed line, unless Send now stopped it.
-        if (!stop.signal.aborted) console.error('uuli: a chat could not answer', e);
-      }
-      // Send now added more: ask again with all of it, keeping nothing.
-      if (stop.signal.aborted) continue;
-      l.stop = null;
-      const finished = progress.finish();
-      // Uuli's own lines about the answer sit beside it, kept with its trail, never in its text.
-      // The urgent steps after a scam the AI offered (`scam_steps`) are kept with it too.
-      const trail: Trail = {
-        ...(a?.asides?.length ? { ...finished, asides: a.asides } : finished),
-        ...(a?.scamSteps ? { scamSteps: a.scamSteps } : {}),
-        ...(a?.permissions?.length ? { permissions: a.permissions } : {}),
-        // A folder a read tool could not open, offered under the answer (`live/read-asks.ts`).
-        ...(a?.readAsks?.length ? { readAsks: a.readAsks } : {}),
-        // The cards the AI's `draft` calls made, each checked for its reader (`live/draft-tool.ts`).
-        ...(a?.pages?.length ? { pages: a.pages } : {}),
-        ...(a?.drafts?.length ? { drafts: a.drafts } : {})
-      };
-      l.progress = null;
-      const answered = l.asking;
-      // What this turn changed on the Mac is tied to the answer before the answer exists, so the
-      // page that shows the answer shows its Apply too (`live/changes.ts`).
-      const answerId = randomUUID();
-      try {
-        linkSets(id, answerId);
-      } catch (e) {
-        console.error('uuli: could not tie what a chat changed to its answer', e);
-      }
-      const r = await db.query<ChatMessage>(
-        `insert into chat_messages (id, chat_id, role, text, sources, cites, failed, held, trail, refs, others_read)
+      const foundTurn = await resume(l.asking.at(-1)?.diagnosticScope, async () => {
+        const stop = new AbortController();
+        l.stop = stop;
+        const asking = new Set(l.asking.map((w) => w.line));
+        const waitingLines = new Set(l.queued.map((w) => w.line));
+        const found = await getChat(id);
+        if (!found) return false;
+        // History leaves out this turn, what waits, and failed lines.
+        const history = found.messages
+          .filter((m) => !m.failed && !asking.has(m.id) && !waitingLines.has(m.id))
+          .map((m) => ({
+            role: m.role,
+            // Under one of Uuli's answers, the cards its `draft` calls made, as the person sees them.
+            text: m.role === 'uuli' ? withDrafts(m.text, m.trail) : m.text,
+            ...(m.role === 'uuli' ? stepsOf(m.trail) : {})
+          }));
+        // The working set: what the last answer cited, read again first for this one.
+        const refs = await lastRefs(id).catch(() => []);
+        const question = l.asking.map((w) => w.text).join('\n\n');
+        // The steps the answer takes, as they happen. After Send now the same steps go on, so the
+        // page shows that it started again; a word from the question shows only if no rule holds it.
+        let progress = l.progress;
+        if (progress) progress.again(question);
+        else {
+          // Rules that cannot be read mean no word of the question shows in a step.
+          const say = await memory()
+            .then(async (m) => rulesFor('say', await m.guardrails()))
+            .catch(() => null);
+          const made: AnswerProgress = new AnswerProgress(question, say, () =>
+            tell(l, made.view())
+          );
+          progress = l.progress = made;
+        }
+        let a: Awaited<ReturnType<typeof answerQuestion>> | null = null;
+        let failure: string | undefined;
+        record('chat.submitted', {});
+        // What the answer noted is kept the moment the AI's answer is read, on the turn's last line,
+        // where the screen shows it with Undo. The list changes through its own tools, with cards.
+        const after: string[] = [];
+        // What this turn noted, for a failed line to say what was already done.
+        const noted: string[] = [];
+        // A try again of a turn that already kept what it noted keeps nothing twice.
+        const keptBefore = () => l.asking.some((w) => l.keptOnce?.has(w.line));
+        const keep = async (k: { noted: NoteOut[] }): Promise<void> => {
+          if (keptBefore()) return;
+          const line = l.asking[l.asking.length - 1].line;
+          // One note per fact they told: the same fact noted twice from one sentence is one note.
+          const notes = oneNotePerText(k.noted);
+          const kept = notes.length
+            ? await keepNotes(line, notes, new Date(), after).catch((e: unknown) => {
+                console.error('uuli: could not keep what a chat noted', e);
+                return [];
+              })
+            : [];
+          noted.push(...kept.map((n) => n.text));
+        };
+        // A note ends by the window its note tool call stored (`holds`), never by reading its words.
+        try {
+          a = await answerQuestion({
+            screenContext: l.asking.find((w) => w.screenContext)?.screenContext,
+            question,
+            history,
+            context,
+            signal: stop.signal,
+            progress,
+            refs,
+            keep,
+            chat: id,
+            // A list tool's change shows under the turn's last line, with Undo.
+            line: l.asking[l.asking.length - 1].line
+          });
+        } catch (e) {
+          // Kept below as a failed line, unless Send now stopped it.
+          if (!stop.signal.aborted)
+            failure = record('chat.failed', { reason: 'exception' }, 'error', framesOf(e));
+        }
+        // Send now added more: ask again with all of it, keeping nothing.
+        if (stop.signal.aborted) return true;
+        l.stop = null;
+        const finished = progress.finish();
+        // Uuli's own lines about the answer sit beside it, kept with its trail, never in its text.
+        // The urgent steps after a scam the AI offered (`scam_steps`) are kept with it too.
+        if (!a || a.failed) failure ??= record('chat.failed', { reason: 'incomplete' }, 'error');
+        else record('chat.answered', { ms: Math.round(finished.ms) });
+        const trail: Trail = {
+          ...(failure && scope()
+            ? { diagnostic: { reference: failure, request: scope()!.request } }
+            : {}),
+          ...(a?.asides?.length ? { ...finished, asides: a.asides } : finished),
+          ...(a?.scamSteps ? { scamSteps: a.scamSteps } : {}),
+          ...(a?.permissions?.length ? { permissions: a.permissions } : {}),
+          // A folder a read tool could not open, offered under the answer (`live/read-asks.ts`).
+          ...(a?.readAsks?.length ? { readAsks: a.readAsks } : {}),
+          // The cards the AI's `draft` calls made, each checked for its reader (`live/draft-tool.ts`).
+          ...(a?.pages?.length ? { pages: a.pages } : {}),
+          ...(a?.drafts?.length ? { drafts: a.drafts } : {})
+        };
+        l.progress = null;
+        const answered = l.asking;
+        // What this turn changed on the Mac is tied to the answer before the answer exists, so the
+        // page that shows the answer shows its Apply too (`live/changes.ts`).
+        const answerId = randomUUID();
+        try {
+          linkSets(id, answerId);
+        } catch (e) {
+          console.error('uuli: could not tie what a chat changed to its answer', e);
+        }
+        const r = await db.query<ChatMessage>(
+          `insert into chat_messages (id, chat_id, role, text, sources, cites, failed, held, trail, refs, others_read)
          values ($1, $2, 'uuli', $3, $4::jsonb, $5::jsonb, $6, $7::jsonb, $8::jsonb, $9::jsonb, $10)
          returning *`,
-        [
-          answerId,
-          id,
-          a?.answer || wentWrong(noted, after),
-          JSON.stringify(a?.sources ?? []),
-          JSON.stringify(a?.cites ?? null),
-          !a || a.failed === true,
-          JSON.stringify(a?.held ?? null),
-          trail.steps.length ||
-          trail.asides?.length ||
-          trail.readAsks?.length ||
-          trail.permissions?.length
-            ? JSON.stringify(trail)
-            : null,
-          JSON.stringify(a?.refs ?? []),
-          // Someone else's words reached the AI: the chat's later changes wait on a card.
-          a?.othersRead === true
-        ]
-      );
-      await db.query(`update chats set updated_at = now() where id = $1`, [id]);
-      // The debug trace never fails the turn: the answer is kept already.
-      if (a?.trace)
-        await writeTrace(id, answerId, { ...a.trace, message: answerId }).catch((e: unknown) =>
-          console.error('uuli: could not keep the chat debug trace', e)
+          [
+            answerId,
+            id,
+            a?.answer || wentWrong(noted, after),
+            JSON.stringify(a?.sources ?? []),
+            JSON.stringify(a?.cites ?? null),
+            !a || a.failed === true,
+            JSON.stringify(a?.held ?? null),
+            trail.diagnostic ||
+            trail.steps.length ||
+            trail.asides?.length ||
+            trail.readAsks?.length ||
+            trail.permissions?.length
+              ? JSON.stringify(trail)
+              : null,
+            JSON.stringify(a?.refs ?? []),
+            // Someone else's words reached the AI: the chat's later changes wait on a card.
+            a?.othersRead === true
+          ]
         );
-      // What this turn changed on the Mac shows under this answer (`live/changes.ts`).
-      try {
-        linkInstalls(id, r.rows[0].id);
-      } catch (e) {
-        console.error('uuli: could not tie what a chat changed to its answer', e);
-      }
-      // Kept already when the AI answered (`keep` above); kept here only when it was not.
-      if (a && !a.kept) await keep({ noted: a.noted ?? [] });
-      // Where a saved draft went ends the answer in Uuli's own words. Only the AI's note and list
-      // tools keep what the user asked to remember.
-      if (a?.saved && !a.failed) {
-        for (const piece of a.saved) after.push(await saveFromChat(piece));
-      }
-      // The rules the chat's rule tools made, changed or removed, and the marked lines of a draft,
-      // are kept for the cards under the answer. Nothing else makes a rule
-      // (docs/decisions/2026-12-09_rules-are-topics-your-ai-applies.md).
-      if (a && !a.failed) {
-        const made = [...rulesOfTurn(a.rulesMade ?? []), ...(a.checks ?? [])];
-        if (made.length) {
-          await db.query(`update chat_messages set rules = $2::jsonb where id = $1`, [
-            r.rows[0].id,
-            JSON.stringify(made)
-          ]);
-          r.rows[0].rules = made;
+        await db.query(`update chats set updated_at = now() where id = $1`, [id]);
+        // The debug trace never fails the turn: the answer is kept already.
+        if (a?.trace)
+          await writeTrace(id, answerId, { ...a.trace, message: answerId }).catch((e: unknown) =>
+            console.error('uuli: could not keep the chat debug trace', e)
+          );
+        // What this turn changed on the Mac shows under this answer (`live/changes.ts`).
+        try {
+          linkInstalls(id, r.rows[0].id);
+        } catch (e) {
+          console.error('uuli: could not tie what a chat changed to its answer', e);
         }
-      }
-      // A turn that went wrong already says what it did (`wentWrong`). Otherwise what a note could
-      // not keep, and where a draft was saved, go beside the answer with Uuli's other lines.
-      if (after.length && a) {
-        const kept: Trail = {
-          ...trail,
-          asides: [...(trail.asides ?? []), ...after.map((text) => ({ text }))]
-        };
-        await db.query(`update chat_messages set trail = $2::jsonb where id = $1`, [
-          r.rows[0].id,
-          JSON.stringify(kept)
-        ]);
-        r.rows[0].trail = kept;
-      }
-      // What the user told is kept by the note tool with the answer (`keepNotes`), never as a
-      // learned line read from the answer (docs/decisions/2026-12-09_what-you-tell-uuli-is-kept-in-your-words.md).
-      answered.forEach((w) => w.done({ reply: r.rows[0], learned: [] }));
-      // What waited is the next turn, placed after this answer.
-      l.asking = l.queued;
-      l.queued = [];
-      // Restamped one by one after the answer, keeping their order.
-      for (const w of l.asking)
-        await db.query(`update chat_messages set created_at = clock_timestamp() where id = $1`, [
-          w.line
-        ]);
+        // Kept already when the AI answered (`keep` above); kept here only when it was not.
+        if (a && !a.kept) await keep({ noted: a.noted ?? [] });
+        // Where a saved draft went ends the answer in Uuli's own words. Only the AI's note and list
+        // tools keep what the user asked to remember.
+        if (a?.saved && !a.failed) {
+          for (const piece of a.saved) after.push(await saveFromChat(piece));
+        }
+        // The rules the chat's rule tools made, changed or removed, and the marked lines of a draft,
+        // are kept for the cards under the answer. Nothing else makes a rule
+        // (docs/decisions/2026-12-09_rules-are-topics-your-ai-applies.md).
+        if (a && !a.failed) {
+          const made = [...rulesOfTurn(a.rulesMade ?? []), ...(a.checks ?? [])];
+          if (made.length) {
+            await db.query(`update chat_messages set rules = $2::jsonb where id = $1`, [
+              r.rows[0].id,
+              JSON.stringify(made)
+            ]);
+            r.rows[0].rules = made;
+          }
+        }
+        // A turn that went wrong already says what it did (`wentWrong`). Otherwise what a note could
+        // not keep, and where a draft was saved, go beside the answer with Uuli's other lines.
+        if (after.length && a) {
+          const kept: Trail = {
+            ...trail,
+            asides: [...(trail.asides ?? []), ...after.map((text) => ({ text }))]
+          };
+          await db.query(`update chat_messages set trail = $2::jsonb where id = $1`, [
+            r.rows[0].id,
+            JSON.stringify(kept)
+          ]);
+          r.rows[0].trail = kept;
+        }
+        // What the user told is kept by the note tool with the answer (`keepNotes`), never as a
+        // learned line read from the answer (docs/decisions/2026-12-09_what-you-tell-uuli-is-kept-in-your-words.md).
+        answered.forEach((w) => w.done({ reply: r.rows[0], learned: [] }));
+        // What waited is the next turn, placed after this answer.
+        l.asking = l.queued;
+        l.queued = [];
+        // Restamped one by one after the answer, keeping their order.
+        for (const w of l.asking)
+          await db.query(`update chat_messages set created_at = clock_timestamp() where id = $1`, [
+            w.line
+          ]);
+        return true;
+      });
+      if (!foundTurn) break;
     }
   } catch (e) {
-    console.error('uuli: a chat could not answer', e);
+    record('chat.failed', { reason: 'exception' }, 'error', framesOf(e));
   } finally {
     live.delete(id);
     l.progress?.finish();

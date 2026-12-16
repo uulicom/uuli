@@ -78,6 +78,7 @@ enum Mode {
 }
 
 struct State {
+    displays: usize,
     file: PathBuf,
     anchor: Anchor,
     display: u32,
@@ -286,6 +287,7 @@ pub fn open(app: &AppHandle, server: &Url, dev_home: Option<&Path>) {
             }
         }
         *state() = Some(State {
+            displays: 0,
             file,
             anchor: kept.anchor,
             display: kept.display,
@@ -359,6 +361,7 @@ fn tick(app: &AppHandle) {
             return;
         };
         let screens = native::screens(mtm);
+        s.displays = screens.len();
         let at = native::pointer(mtm);
 
         let presses = native::presses();
@@ -721,6 +724,7 @@ pub fn pill_ready() -> Value {
             "slot": s.anchor.slot,
             "front": front_json(s.front.as_ref()),
             "panel": s.panel,
+            "displays": s.displays,
         }),
         None => Value::Null,
     }

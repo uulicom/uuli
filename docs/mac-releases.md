@@ -30,6 +30,38 @@ The build downloads only the files `packages/models/shipping.json` names and che
 
 Both environments are limited to main. The build and signing jobs run automatically. Publication remains manual.
 
+## Keep private build symbols
+
+On a local Mac, `npm run bundle -w @uuli/desktop` prints the private folder under `apps/desktop/src-tauri/target/symbols-*`. Save it before cleaning the build. It contains the shell’s dSYM, the client and server source maps, and `symbols.json` with the app version, commit when available, native UUID and frame index. Maps can include full sources. Keep this folder out of release assets, issues and diagnostic reports.
+
+For hosted builds, put a maintainer’s public age recipient (`age1…`) in the `models` environment variable `UULI_SYMBOLS_RECIPIENT`. Keep the private identity offline. The build job checks the staged JavaScript against Vite’s output and compares the dSYM’s UUID with the stripped shell’s UUID. It uploads only the encrypted symbols archive as a separate Actions artifact for up to 90 days. With the variable unset the workflow warns and the runner discards the symbols. Set the recipient before building a version that needs offline lookup.
+
+Before publishing, download the `mac-symbols-*` artifact from the installer’s workflow run and build attempt. Save the encrypted file privately for as long as that build needs support. On a maintainer’s Mac with age installed, unpack the artifact ZIP and run the following from the repository root. Set `IDENTITY` to the local age identity path and `ARCHIVE` to the downloaded `symbols.tar.gz.age` path.
+
+```sh
+symbols=$(mktemp -d)
+age -d -i "$IDENTITY" "$ARCHIVE" | tar -xzf - -C "$symbols"
+dwarfdump --uuid "$symbols/uuli.dSYM"
+```
+
+For a JavaScript frame, use the event’s 12-character `build` ID and the frame’s `file`, `line` and `column` in order. For a local build without a commit ID, use `local`. The helper runs offline with Node 24. It reports the original file and one-based location. Framework glue and dependencies can have no mapping.
+
+```sh
+node apps/desktop/scripts/symbols.ts lookup "$symbols" "$build" "$file" "$line" "$column"
+```
+
+For `shell.panic`, use the archive for `data.sourceBuild`. The event is collected on the next launch. `data.occurredAtMs` is the time of the panic in Unix milliseconds. Each offset is relative to the executable’s load address. Use the same base for both arguments to atos, for example the following with a decimal offset from the report.
+
+```sh
+atos -arch arm64 -o "$symbols"/uuli.dSYM/Contents/Resources/DWARF/uuli* -l 0x100000000 "$(printf '0x%x' "$((0x100000000 + offset))")"
+```
+
+For a native crash, match the shell image UUID in the macOS crash report to the UUID above. Use that image’s load address and the frame address in hex. If the report gives an image offset, add it to the load address first.
+
+```sh
+atos -arch arm64 -o "$symbols"/uuli.dSYM/Contents/Resources/DWARF/uuli* -l "$load_address" "$frame_address"
+```
+
 ## Model downloads
 
 The release build uses FFmpeg to encode the fixed setup lines with the approved voice. It keeps all executable code in the app. The app uses the reviewed `packages/models/runtime.json` in both the DMG and updater. There is no live model selection feed.

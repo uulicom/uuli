@@ -6,6 +6,7 @@
   import Chip from '#lib/ui/Chip.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
   import Icon from '#lib/ui/Icon.svelte';
+  import { voiceHeaders, voiceState, voiceID, signalBand } from '#lib/voice/diagnostics.ts';
   import { MicrophoneError } from '#lib/voice/inputs.ts';
   import Microphone from '#lib/voice/Microphone.svelte';
   import { hasSpeech } from '#lib/voice/speech.ts';
@@ -37,6 +38,7 @@
   import {
     warpDictation,
     micMessage,
+    micReason,
     micState,
     monoSamples,
     type Hold,
@@ -351,11 +353,11 @@
     setOpen(false);
   }
 
-  async function post<T>(body: Record<string, unknown>): Promise<T | null> {
+  async function post<T>(body: Record<string, unknown>, trace?: string): Promise<T | null> {
     try {
       const r = await fetch('/api/pill', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { ...voiceHeaders(trace), 'content-type': 'application/json' },
         body: JSON.stringify(body)
       });
       return (await r.json()) as T;
@@ -437,7 +439,7 @@
   }
 
   /** One ask: note the app, take the window's picture unless regions were marked, then ask. */
-  async function go(m: Mode, decided = false) {
+  async function go(m: Mode, decided = false, trace = voiceID()) {
     if (busy || recording || held || asking || onceAnswer || picking) return;
     const instruction = text.trim() || (result && m === mode ? asked : '');
     if (!instruction) return;
@@ -477,7 +479,7 @@
         : `the ${regions.length} regions you marked`
       : '';
     if (!looks.length && (withWindow || marks.length) && seen.pid) {
-      const got = await post<LookAnswer>({ action: 'look', context: seen, marks });
+      const got = await post<LookAnswer>({ action: 'look', context: seen, marks }, trace);
       // Cleared meanwhile: the look is taken back and nothing is asked.
       if (!current()) return void (got?.look && forget([got.look.id]));
       if (got?.need === 'switch') {
@@ -499,7 +501,10 @@
     marks = [];
     targetPid = undefined;
     if (m === 'agent' && looks.length) {
-      const preview = await post<{ mode: Mode }>({ action: 'presentation', instruction, looks });
+      const preview = await post<{ mode: Mode }>(
+        { action: 'presentation', instruction, looks },
+        trace
+      );
       if (!current()) return void forget(looks);
       if (preview?.mode === 'form' || preview?.mode === 'draft') {
         m = preview.mode;
@@ -517,7 +522,7 @@
     if (m === 'agent') {
       const created = await fetch('/api/chats', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { ...voiceHeaders(trace), 'content-type': 'application/json' },
         body: '{}'
       })
         .then((r) => r.json())
@@ -539,13 +544,16 @@
       values?: string[];
       options?: FormOptions;
       reason?: string;
-    }>({
-      chat: chat || undefined,
-      action: m,
-      context: seen,
-      instruction: instruction || undefined,
-      looks
-    });
+    }>(
+      {
+        chat: chat || undefined,
+        action: m,
+        context: seen,
+        instruction: instruction || undefined,
+        looks
+      },
+      trace
+    );
     // Cleared meanwhile: the answer is dropped, never shown and never put anywhere.
     if (!current()) return releaseEditor({ id: answer?.editor });
     if (!answer || answer.error) {
@@ -751,6 +759,7 @@
     clearTimeout(timeout);
     if (held) {
       void nativeAudio(held, 'cancel');
+      voiceState(held.trace, held.kind, 'cancelled');
       if (held.draw) void shell('pill_pick', { draw: false, cancel: true });
       void held.editor?.then(releaseEditor);
       held.marks.resolve(null);
@@ -778,20 +787,25 @@
     pastePermission = retryLook = null;
     setOpen(true);
     const start = nativeAudio(h, 'start');
+    voiceState(h.trace, h.kind, 'opening');
     void shell('pill_keys', { voice: true, quiet: true });
     if (h.kind === 'dictation' && !warpDictation(h))
-      h.editor = post<Editor>({ action: 'cursor', context: h.target });
+      h.editor = post<Editor>({ action: 'cursor', context: h.target }, h.trace);
     const opened = performance.now();
     async function check() {
       if (h !== held || h.released) return;
       const [status] = await nativeAudio(h, 'status');
       if (h !== held || h.released) return;
+      if (status === micState.permission && !micPermission)
+        voiceState(h.trace, h.kind, 'permission');
       micPermission = status === micState.permission;
       if (status === micState.live) {
+        voiceState(h.trace, h.kind, 'live', { ms: performance.now() - opened });
         starting = false;
         listening = hasSignal = true;
         if (h.kind === 'agent' && h.target && !h.target.own) {
           h.draw = true;
+          voiceState(h.trace, h.kind, 'drawing');
           void shell('pill_pick', { draw: true });
         }
         return;
@@ -803,6 +817,9 @@
         status === micState.unavailable ||
         (!micPermission && performance.now() - opened > 10000)
       ) {
+        voiceState(h.trace, h.kind, status === micState.opening ? 'timeout' : micReason(status), {
+          ms: performance.now() - opened
+        });
         cancelVoice();
         micError = micMessage(status === micState.opening ? micState.silent : status, appName);
         fail(micError);
@@ -824,19 +841,27 @@
       void shell('pill_pick', { draw: false });
       timeout = setTimeout(() => h.marks.resolve(null), 2500);
     } else h.marks.resolve([]);
+    let decoded = false;
     try {
       // Key-up may beat the first status poll. Always collect the native recording.
       const bytes = await nativeAudio(h, 'finish');
       if (h !== held) return;
       if (bytes.length <= 1) {
         cancelVoice();
+        voiceState(h.trace, h.kind, micReason(bytes[0]));
         micError = micMessage(bytes[0], appName);
         return fail(micError);
       }
       const samples = await monoSamples(bytes);
+      decoded = true;
       if (h !== held) return;
-      const words = hasSpeech(samples)
-        ? (await transcribe(samples, { dictation: h.kind === 'dictation' })).trim()
+      const speech = hasSpeech(samples);
+      if (h.trace)
+        voiceState(h.trace, h.kind, speech ? 'captured' : 'no-speech', {
+          signal: signalBand(samples)
+        });
+      const words = speech
+        ? (await transcribe(samples, { dictation: h.kind === 'dictation', trace: h.trace })).trim()
         : '';
       if (h !== held) return;
       transcribing = false;
@@ -844,6 +869,7 @@
     } catch {
       if (h !== held) return;
       cancelVoice();
+      voiceState(h.trace, h.kind, decoded ? 'transcription-failed' : 'decode-failed');
       fail('Uuli could not transcribe that recording. Try again.');
     }
   }
@@ -854,6 +880,7 @@
       if (!h || h.id !== id || h.kind !== kind || h.released) return;
       if (h.kind === 'agent' && h.target?.pid && h.target.pid !== target?.pid) {
         cancelVoice();
+        voiceState(h.trace, h.kind, 'target-changed');
         return fail('Recording stopped. Try again in the original window.');
       }
       if (warpDictation(h) && h.target?.pid !== target?.pid) h.warpMoved = true;
@@ -866,6 +893,7 @@
       return;
     }
     const h: Hold = {
+      trace: voiceID(),
       id,
       kind,
       target,
@@ -879,6 +907,7 @@
     timeout = setTimeout(() => {
       if (held === h) {
         cancelVoice();
+        voiceState(h.trace, h.kind, 'timeout');
         fail('Recording timed out. Hold the shortcut to try again.');
       }
     }, 120000);
@@ -889,6 +918,7 @@
     const paths = await h.marks.promise;
     clearTimeout(timeout);
     if (h !== held) return;
+    if (h.draw && !paths) voiceState(h.trace, h.kind, 'drawing-timeout');
     if (!paths || !words.trim()) {
       cancelVoice();
       return fail(
@@ -896,7 +926,10 @@
       );
     }
     if (h.kind === 'dictation') {
-      const backup = await post<{ copied: boolean }>({ action: 'copy-dictation', text: words });
+      const backup = await post<{ copied: boolean }>(
+        { action: 'copy-dictation', text: words },
+        h.trace
+      );
       if (h !== held) return;
       const copied = backup?.copied === true;
       const recovery = copied
@@ -908,6 +941,7 @@
         if (h !== held) return;
         held = null;
         transcript = words;
+        voiceState(h.trace, h.kind, posted ? 'unverified' : 'insert-failed');
         if (posted)
           return done(copied ? 'Copied · Check Warp input' : 'Check Warp · Not copied', false);
         return fail('Uuli couldn’t type in the original Warp prompt. ' + recovery);
@@ -915,11 +949,14 @@
       const editor = await h.editor;
       if (h !== held) return;
       const response = editor?.id
-        ? await post<{ ok?: boolean; error?: string }>({
-            action: 'dictate',
-            editor: editor.id,
-            text: words
-          })
+        ? await post<{ ok?: boolean; error?: string }>(
+            {
+              action: 'dictate',
+              editor: editor.id,
+              text: words
+            },
+            h.trace
+          )
         : null;
       if (h !== held) return;
       held = null;
@@ -943,7 +980,7 @@
     targetPid = h.target?.own ? undefined : h.target?.pid;
     voiceAsk = true;
     try {
-      await go('agent');
+      await go('agent', false, h.trace);
     } finally {
       voiceAsk = false;
     }
@@ -1148,6 +1185,7 @@
       voice: shortcut,
       drawn: (paths) => {
         if (!held?.draw) return;
+        voiceState(held.trace, held.kind, paths ? 'drawn' : 'drawing-cancelled');
         if (!paths) return close();
         held.marks.resolve(paths);
       },
@@ -1165,8 +1203,12 @@
       },
       away
     });
-    void shell<{ edge: Edge; slot: number; front: Front | null } | null>('pill_ready').then((s) => {
+    void shell<{ edge: Edge; slot: number; front: Front | null; displays?: number } | null>(
+      'pill_ready'
+    ).then((s) => {
       if (!s) return;
+      if (typeof s.displays === 'number')
+        voiceState(voiceID(), 'pill', 'display-count', { displays: s.displays });
       edge = s.edge;
       slot = s.slot ?? 2;
       front = s.front;

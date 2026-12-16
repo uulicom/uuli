@@ -54,6 +54,8 @@ This file carries the hard rules, the layout, the commands and the context files
 
 14. **Human publication only.** Only a human maintainer may publish a release. Agents and workflows may prepare and verify drafts only. Never publish, mark a release latest, or create a release tag, even when asked to merge or ship.
 
+15. **Keep diagnostics free of personal content.** Give new features diagnostic events for significant outcomes and failures through `apps/core/src/lib/server/diagnostics.ts`. Add a closed schema and tests with invented sensitive inputs that check both stored and exported events. See `docs/decisions/2026-12-15_diagnostics-follow-actions-without-their-words.md`.
+
 ## Layout
 
 ```

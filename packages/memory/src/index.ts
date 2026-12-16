@@ -1,3 +1,5 @@
+import { measure, monitored } from './diagnostics.ts';
+export { observeDatabase } from './diagnostics.ts';
 // Uuli's memory: Postgres with pgvector, Uuli's own beside the app or PGlite inside
 // the core process (`engine.ts`). Everything is
 // a node (an item a scanner found, an entity several items share, a bucket, or
@@ -1304,14 +1306,14 @@ export async function memory(): Promise<Memory> {
   // connection. Two PGlite instances on one folder would corrupt it.
   const earlier = g.uuliMemory?.memory;
   if (!holder.db && earlier) holder.db = earlier.then((m) => m.db);
-  holder.db ??= openDb(uuliHome()).then(({ db, engine }) => {
+  holder.db ??= measure('connect', () => openDb(uuliHome())).then(({ db, engine }) => {
     holder.engine = engine;
     return db;
   });
   const db = await holder.db;
   if (holder.prepared !== PREPARED) {
-    await prepare(db);
+    await measure('schema', () => prepare(db));
     holder.prepared = PREPARED;
   }
-  return Memory.wrap(db);
+  return Memory.wrap(monitored(db));
 }

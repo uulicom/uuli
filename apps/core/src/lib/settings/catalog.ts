@@ -34,7 +34,8 @@ export const sections = [
     'lock',
     'Set boundaries for drafts, manage your data and restore an export.'
   ],
-  ['activity', 'Activity & undo', 'clock', 'Review AI requests and changes you can undo.']
+  ['activity', 'Activity & undo', 'clock', 'Review AI requests and changes you can undo.'],
+  ['help', 'Help & support', 'info', 'Save a report on this Mac and choose whether to share it.']
 ] as const satisfies readonly (readonly [string, string, IconName, string])[];
 
 export type Section = (typeof sections)[number][0];
@@ -273,6 +274,13 @@ export const settings = [
     'What Uuli changed',
     'Review changes and undo them where available.',
     'activity history revert'
+  ),
+  entry(
+    'help',
+    'diagnostics',
+    'Diagnostics',
+    'Export a report for support or clear local diagnostic history.',
+    'troubleshoot crash error failure logs interrupted chat zip'
   ),
   entry(
     'activity',
