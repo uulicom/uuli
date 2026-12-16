@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '#lib/ui/Button.svelte';
+  import Dropdown from '#lib/ui/Dropdown.svelte';
   import { AGE_CHOICES, TEXT_SOURCES, type Limits, type TextSource } from '#lib/retention.ts';
   let source = $state<TextSource>('messages');
   let limits = $state<Limits>({});
@@ -53,34 +54,32 @@
     from the original.
   </p>
   <div class="flex flex-wrap items-center gap-2">
-    <select
-      aria-label="Source"
+    <Dropdown
+      label="Source"
       disabled={!ready || busy}
       value={source}
-      onchange={(event) => {
-        source = event.currentTarget.value as TextSource;
+      options={Object.entries(TEXT_SOURCES).map(([value, label]) => ({ value, label }))}
+      onchange={(value) => {
+        source = value as TextSource;
         days = limits[source] ?? 0;
         confirming = false;
         said = '';
       }}
-    >
-      {#each Object.entries(TEXT_SOURCES) as [key, label]}<option value={key}>
-          {label}
-        </option>{/each}
-    </select>
-    <select
+    />
+    <Dropdown
       disabled={!ready || busy}
-      aria-label="Keep source text for"
-      bind:value={days}
-      onchange={() => {
+      label="Keep source text for"
+      value={days}
+      options={AGE_CHOICES.map((value) => ({
+        value,
+        label: value ? value + ' days' : 'Until I forget it'
+      }))}
+      onchange={(value) => {
+        days = value;
         confirming = false;
         said = '';
       }}
-    >
-      {#each AGE_CHOICES as age}<option value={age}>
-          {age ? age + ' days' : 'Until I forget it'}
-        </option>{/each}
-    </select>
+    />
     {#if days !== (limits[source] ?? 0)}
       <Button
         variant="secondary"
