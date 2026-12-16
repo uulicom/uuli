@@ -12,11 +12,23 @@ struct Press {
     id: u32,
     mode: Option<&'static str>,
     started: bool,
+    cancelled: bool,
     playback: Option<playback::Hold>,
     warp: warp::Delivery<warp::Target>,
 }
 
 impl Press {
+    // Keep the physical key occupied until its release, but ignore any late start or finish.
+    fn cancel(&mut self, id: u32) -> bool {
+        if id == 0 || self.id != id || self.cancelled {
+            return false;
+        }
+        self.cancelled = true;
+        self.playback = None;
+        self.warp.begin(None);
+        std::mem::take(&mut self.started)
+    }
+
     fn edge(&mut self, mode: &'static str, down: bool) -> Option<u32> {
         if down {
             if self.mode.is_some() {
@@ -25,9 +37,13 @@ impl Press {
             self.id = self.id.wrapping_add(1).max(1);
             self.mode = Some(mode);
             self.started = false;
+            self.cancelled = false;
         } else if self.mode == Some(mode) {
             self.mode = None;
             self.playback = None;
+            if self.cancelled {
+                return None;
+            }
         } else {
             return None;
         }
@@ -39,9 +55,21 @@ static PRESS: Mutex<Press> = Mutex::new(Press {
     id: 0,
     mode: None,
     started: false,
+    cancelled: false,
     playback: None,
     warp: warp::Delivery::new(),
 });
+
+pub(super) fn cancel(id: u32) {
+    if let Ok(mut press) = PRESS.lock() {
+        if press.cancel(id) {
+            // SAFETY: the recorder discards only the buffer for this token.
+            unsafe {
+                uuli_mic_end(id, true);
+            }
+        }
+    }
+}
 
 extern "C" {
     fn uuli_mic_inputs(out: *mut c_void, copy: extern "C" fn(*mut c_void, *const u8, usize));
@@ -146,8 +174,12 @@ pub fn voice_inputs(
 
 #[tauri::command(async)]
 pub fn pill_audio(id: u32, action: String) -> Result<Response, &'static str> {
+    if action == "cancel" {
+        cancel(id);
+        return Ok(Response::new(Vec::<u8>::new()));
+    }
     let mut press = PRESS.lock().map_err(|_| "busy")?;
-    if id == 0 || id != press.id {
+    if id == 0 || id != press.id || press.cancelled {
         return Err("expired");
     }
     let mut data = Vec::new();
@@ -177,11 +209,6 @@ pub fn pill_audio(id: u32, action: String) -> Result<Response, &'static str> {
                         .map_or(std::ptr::null(), |uid| uid.as_ptr()),
                 );
                 data.push(0);
-            }
-            "cancel" => {
-                press.playback = None;
-                press.warp.begin(None);
-                uuli_mic_end(id, true);
             }
             "status" if press.started => {
                 drop(press);
@@ -245,6 +272,22 @@ mod tests {
         assert_eq!(selection(&inputs, "two"), Ok(Some(inputs[1].mic.clone())));
         assert_eq!(selection(&inputs, ""), Ok(None));
         assert_eq!(selection(&inputs, "gone"), Err("disconnected"));
+    }
+
+    #[test]
+    fn escape_discards_once_and_ignores_repeats_until_release() {
+        let mut key = Press::default();
+        let id = key.edge("dictation", true).unwrap();
+        key.started = true;
+        assert!(key.cancel(id));
+        assert!(!key.started);
+        assert!(!key.cancel(id));
+        assert_eq!(key.edge("dictation", true), None);
+        assert_eq!(key.edge("dictation", false), None);
+        assert_eq!(key.edge("dictation", true), Some(id + 1));
+        assert!(!key.cancel(id));
+        assert!(!key.cancelled);
+        assert_eq!(key.edge("dictation", false), Some(id + 1));
     }
 
     #[test]
