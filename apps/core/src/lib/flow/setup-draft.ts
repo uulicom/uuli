@@ -46,6 +46,7 @@ export const setupDraft = z
     mode: mode.optional(),
     preview: mode.optional(),
     agentKey: z.string().max(4110).optional(),
+    scanning: flag.optional(),
     muted: flag,
     askDetail: z.enum(['disk', 'skip']).nullable(),
     answer: z.object({ yes: flag }).nullable(),
@@ -58,6 +59,13 @@ export const setupDraft = z
     picks: z.object({ text: flag, names: flag, files: flag, sort: flag }).optional()
   })
   .refine((d) => {
+    if (
+      d.scanning &&
+      (!d.pending ||
+        d.screen !== (d.pending.agent ? 'connect' : d.pickedOn) ||
+        (d.pending.agent && !d.picks))
+    )
+      return false;
     if (d.screen === 'landing') return d.mode !== 'private' && !d.pending;
     if (!d.mode || !d.agentKey) return false;
     if (d.mode === 'private' ? d.agentKey !== NO_AI : !/^(claude|codex|grok)\|/.test(d.agentKey))

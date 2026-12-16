@@ -14,6 +14,7 @@
     claudeFailure,
     about,
     hasVoice,
+    continuing = false,
     onchoose,
     onshort = undefined
   }: {
@@ -24,6 +25,7 @@
     about: string;
     /** No voice was given: one way in, and it is silent. */
     hasVoice: boolean;
+    continuing?: boolean;
     onchoose: (sound: boolean) => void;
     /** Skip straight to Home. */
     onshort?: () => void;
@@ -34,13 +36,19 @@
   <p class="rv-eyebrow rv-a-rise" style:--d="900ms">
     {name ? `${name}, this is for you` : 'This is for you'}
   </p>
-  <h1 class="rv-a-rise" style:--d="1050ms">Uuli is ready.</h1>
+  <h1 class="rv-a-rise" style:--d="1050ms">
+    {continuing ? 'Pick up where you left off.' : 'Uuli is ready.'}
+  </h1>
   {#if fellBack}
     <p class="sub fallback rv-a-rise" style:--d="1250ms" role="status">
       {fellBackLine(platform.words, claudeFailure)}
     </p>
   {:else}
-    <p class="sub rv-a-rise" style:--d="1250ms">{about}. Every word is on screen.</p>
+    <p class="sub rv-a-rise" style:--d="1250ms">
+      {continuing
+        ? 'Your reveal will continue from the last line you saw.'
+        : `${about}. Every word is on screen.`}
+    </p>
   {/if}
   <div class="choices rv-a-rise" style:--d="1500ms">
     {#if hasVoice}
@@ -60,7 +68,7 @@
             stroke-linecap="round"
           />
         </svg>
-        Play with sound
+        {continuing ? 'Continue with sound' : 'Play with sound'}
       </button>
     {/if}
     <button type="button" class={hasVoice ? 'quiet' : 'primary'} onclick={() => onchoose(false)}>
@@ -81,7 +89,7 @@
           stroke-linecap="round"
         />
       </svg>
-      Read it
+      {continuing ? 'Continue reading' : 'Read it'}
     </button>
   </div>
   {#if onshort}

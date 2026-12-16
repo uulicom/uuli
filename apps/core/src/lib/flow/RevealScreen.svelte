@@ -2,7 +2,9 @@
   import type { Reveal } from '@uuli/contract';
   import { goto } from '$app/navigation';
   import { onMount } from 'svelte';
-  import { api } from '#lib/api.ts';
+  import { api, type RevealPosition } from '#lib/api.ts';
+  import { toast } from '#lib/ui/toast.svelte.ts';
+  import { revealProgress } from './setup-progress.ts';
   import { addCare, loadCares } from '#lib/cares/cares.ts';
   import HelpPanel from '#lib/flow/HelpPanel.svelte';
   import { liveFace, type PeopleData, type RevealPeople } from '#lib/people/types.ts';
@@ -13,12 +15,26 @@
   const voice = elevenVoice();
   let {
     reveal,
+    position,
     first = false
   }: {
     reveal: Reveal;
+    position?: RevealPosition | null;
     /** The reveal a run just made, not one being looked at again. */
     first?: boolean;
   } = $props();
+
+  const progress = revealProgress();
+  async function saveBeat(beat: string | null) {
+    if (position && !(await progress.save({ run: position.run, beat })))
+      toast('Uuli couldn’t save your place in the reveal.');
+  }
+
+  // Closing the window releases held work too, but only finishing or skipping ends onboarding.
+  async function finish() {
+    await saveBeat(null);
+    await goto('/home', { replaceState: true });
+  }
 
   // "Show me" pauses the reveal and opens the offer's panel; the reveal waits
   // where it was until the person presses play again.
@@ -54,7 +70,9 @@
 <RevealPlayer
   {reveal}
   {voice}
-  onfinish={() => void goto('/home', { replaceState: true })}
+  onfinish={finish}
+  resumeBeat={position?.beat}
+  onbeat={position ? saveBeat : undefined}
   onhelp={() => (helping = true)}
   onanswer={(text) => void answered(text)}
   {people}

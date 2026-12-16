@@ -1,4 +1,7 @@
 import { json } from '@sveltejs/kit';
+import { z } from 'zod';
+import { PEOPLE_BEAT } from '#lib/reveal/chapters.ts';
+import { currentRunId, getRun } from '#lib/server/pipeline.ts';
 import { memory } from '@uuli/memory';
 import { revealNow } from '#lib/server/reveal/now.ts';
 import { ownName } from '#lib/server/writing/name.ts';
@@ -14,15 +17,45 @@ import { ownName } from '#lib/server/writing/name.ts';
  */
 export async function GET() {
   const mem = await memory();
-  const reveal = await mem.latestReveal();
+  // Capture a live run before reading the row so a concurrent save cannot fall between checks.
+  const run = getRun(currentRunId() ?? '');
+  const running = run && !run.done ? run.id : null;
+  const row = await mem.latestRevealRow();
+  const reveal = row?.payload;
   const swap = reveal ? null : await mem.getSetting<{ at: string }>('core-swap');
   const now = reveal ? await revealNow(reveal) : null;
-  return json({
-    reveal: now && {
-      ...now.reveal,
-      name: (await ownName().catch(() => null))?.split(/\s+/)[0] || undefined
+  return json(
+    {
+      reveal: now && {
+        ...now.reveal,
+        name: (await ownName().catch(() => null))?.split(/\s+/)[0] || undefined
+      },
+      ...(now ? { lines: now.lines, headline: now.headline } : {}),
+      ...(!reveal && running ? { running } : {}),
+      ...(row?.run_id && row.onboarding_beat !== null
+        ? { resume: { run: row.run_id, beat: row.onboarding_beat } }
+        : {}),
+      rebuilt: swap?.at ?? null
     },
-    ...(now ? { lines: now.lines, headline: now.headline } : {}),
-    rebuilt: swap?.at ?? null
-  });
+    { headers: { 'cache-control': 'no-store' } }
+  );
+}
+
+const position = z.object({
+  run: z.string().min(1).max(128),
+  beat: z.string().min(1).max(256).nullable()
+});
+
+export async function PUT({ request }: { request: Request }) {
+  const input = position.safeParse(await request.json().catch(() => undefined));
+  if (!input.success) return json({ ok: false }, { status: 400 });
+  const { run, beat } = input.data;
+  const mem = await memory();
+  if (beat && beat !== PEOPLE_BEAT) {
+    const row = await mem.latestRevealRow();
+    if (row?.run_id !== run || !row.payload.script?.some((b) => b.id === beat))
+      return json({ ok: false }, { status: 400 });
+  }
+  await mem.setRevealBeat(run, beat);
+  return json({ ok: true });
 }

@@ -120,7 +120,7 @@ export function startRun(
   }
   g.uuliRuns!.set(state.id, state);
   g.uuliCurrent = state.id;
-  void inRunTurn(() => execute(state, choice, opts.now ?? new Date()));
+  void inRunTurn(() => execute(state, choice, opts.now ?? new Date(), !!opts.holdAfterRun));
   return state;
 }
 
@@ -268,7 +268,12 @@ export function accessAfterRun(choice: AccessChoice, saved: AccessChoice | null)
   };
 }
 
-async function execute(state: RunState, asked: AccessChoice, now: Date): Promise<void> {
+async function execute(
+  state: RunState,
+  asked: AccessChoice,
+  now: Date,
+  fromScreen: boolean
+): Promise<void> {
   const t0 = Date.now();
   // Full Disk Access as macOS has it now, so a grant since the access screen counts.
   const requested = withDiskNow(asked);
@@ -285,6 +290,14 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
   }, 1000);
   const mem = await memory();
   try {
+    const onboarding = fromScreen && !(await mem.latestReveal());
+    const revealId = randomUUID();
+    // A person can quit as soon as the script appears, while the run is still forming claims.
+    async function showEarly(reveal: Reveal) {
+      if (onboarding) await mem.saveReveal(revealId, state.id, reveal, true);
+      emit(state, { type: 'reveal', reveal });
+    }
+
     // Only change what setup owns. A rerun must not forget an opt-out set in Settings.
     const saved = await mem.getSetting<AccessChoice>('access');
     const access = accessAfterRun(requested, saved);
@@ -379,7 +392,7 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
         beats: w.reveal.script.length,
         calls: w.calls.map((c) => ({ id: c.id, firstText: c.firstTextAt, done: c.doneAt }))
       });
-      emit(state, { type: 'reveal', reveal: w.reveal });
+      await showEarly(w.reveal);
       return w;
     };
 
@@ -668,6 +681,7 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
     // Shown as soon as its script is written: the person starts the reveal while
     // the AI names topics and sorts categories, and the run saves everything once it has them.
     let shownEarly: AgentReveal | null = null;
+    let showing = Promise.resolve();
     // The fast reveal, when it was written, is the reveal; the old way only when it was not.
     const written = await fast;
     // Sending a larger summary to the same unavailable account cannot fix authentication.
@@ -694,7 +708,10 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
                     observations: early.observations.length,
                     beats: early.script.length
                   });
-                  emit(state, { type: 'reveal', reveal: toReveal(early, agent.cli, undefined) });
+                  showing = showEarly(toReveal(early, agent.cli, undefined)).catch(() => {
+                    // If the early save failed, show the final script after it lands.
+                    shownEarly = null;
+                  });
                 },
                 onProgress: (p) => {
                   const parts = [];
@@ -716,6 +733,7 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
             (a) => ({ ok: !!a, tokens: a?.tokens ?? null })
           )
         : null;
+    await showing;
     // A reveal already shown stands if the AI then failed: what the person saw is what is saved.
     const body = asked?.reveal ?? shownEarly ?? localReveal(findings);
     const by = asked || shownEarly ? choice.agent!.cli : 'local';
@@ -813,7 +831,7 @@ async function execute(state: RunState, asked: AccessChoice, now: Date): Promise
     // read the list as it stands.
     const wroteNow = new Set<string>(reveal.observations.flatMap((o) => o.claimId ?? []));
     await queueMovedBeliefs(now, wroteNow).catch((e: unknown) => console.error('uuli: run failed'));
-    await mem.saveReveal(randomUUID(), state.id, reveal);
+    await mem.saveReveal(revealId, state.id, reveal, onboarding);
     diagnostics?.saved(
       written ? 'packs' : asked ? 'summary' : shownEarly ? 'early-summary' : 'local',
       reveal
