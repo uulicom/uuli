@@ -6,6 +6,7 @@
   import { afterNavigate, goto } from '$app/navigation';
   import { page } from '$app/state';
   import { platform } from '#lib/platform.svelte.ts';
+  import { copySelection } from '#lib/ui/copy-selection.ts';
   import { installTitleBar } from '#lib/shell/title-bar.ts';
 
   const devProfile = import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV;
@@ -51,6 +52,8 @@
     if (platform.os === 'darwin') return installTitleBar();
   });
 </script>
+
+<svelte:document oncopy={copySelection} />
 
 <div class="relative h-full">
   {@render children()}

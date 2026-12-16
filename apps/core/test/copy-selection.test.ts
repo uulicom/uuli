@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { copySelection } from '#lib/ui/copy-selection.ts';
+
+// Just the parts of a DOM range and copy event used by the handler. No system clipboard.
+const text = (textContent: string) => ({ nodeType: 3, textContent });
+function el(
+  localName: string,
+  children: { textContent: string }[],
+  attrs: Record<string, string> = {}
+) {
+  return {
+    nodeType: 1,
+    localName,
+    childNodes: children,
+    textContent: children.map((c) => c.textContent).join(''),
+    getAttribute: (key: string) => attrs[key] ?? null
+  };
+}
+
+function copy(
+  plain: string,
+  fragment = el('div', [text(plain)]),
+  parent: object = el('div', []),
+  overrides: object = {}
+) {
+  const data: Record<string, string> = {};
+  let handled = false;
+  const selection = {
+    isCollapsed: !plain,
+    toString: () => plain,
+    rangeCount: 1,
+    getRangeAt: () => ({
+      cloneContents: () => ({ ...fragment, nodeType: 11 }),
+      commonAncestorContainer: parent
+    })
+  };
+  const event = {
+    clipboardData: {
+      setData: (key: string, value: string) => {
+        data[key] = value;
+      }
+    },
+    currentTarget: { getSelection: () => selection },
+    preventDefault: () => {
+      handled = true;
+    },
+    ...overrides
+  };
+  copySelection(event as unknown as Parameters<typeof copySelection>[0]);
+  return handled ? data : null;
+}
+
+// Only the wrapper has a style. The source's colours and attributes never travel.
+const wrap = (tag: 'div' | 'span', content: string) =>
+  `<${tag} style="color: inherit; caret-color: auto; background-color: transparent">${content}</${tag}>`;
+
+test('the destination chooses the colours, with bold, links, code and lists intact', () => {
+  const a = el('a', [text('A & B')], {
+    href: 'https://example.org/?a=1&b=2',
+    style: 'color:white',
+    onclick: 'run()'
+  });
+  const fragment = el('div', [
+    el('p', [el('strong', [a]), text(' today')], { bgcolor: 'black' }),
+    el('ol', [el('li', [el('em', [text('Next')])])], { start: '3' }),
+    el('pre', [el('code', [el('span', [text('x < y\n  ok')], { class: 'hljs' })])])
+  ]);
+  const plain = 'A & B today\n\nNext\nx < y\n  ok';
+  assert.deepEqual(copy(plain, fragment), {
+    'text/plain': plain,
+    'text/html': wrap(
+      'div',
+      '<p><strong><a href="https://example.org/?a=1&amp;b=2">A &amp; B</a></strong> today</p><ol start="3"><li><em>Next</em></li></ol><pre><code>x &lt; y\n  ok</code></pre>'
+    )
+  });
+});
+
+test('a selection inside styled text keeps only the selected words and safe enclosing marks', () => {
+  const parent = {
+    ...text('Full heading'),
+    parentElement: {
+      ...el('strong', []),
+      parentElement: el('a', [], { href: 'https://example.org/' })
+    }
+  };
+  assert.deepEqual(copy('heading', undefined, parent), {
+    'text/plain': 'heading',
+    'text/html': wrap('span', '<a href="https://example.org/"><strong>heading</strong></a>')
+  });
+  assert.deepEqual(copy('page', undefined, el('a', [], { href: 'javascript:void(0)' })), {
+    'text/plain': 'page'
+  });
+});
+
+test('hidden content and CSS-only multiline layouts fall back to the exact plain selection', () => {
+  const plain = 'One\n  two';
+  assert.deepEqual(
+    copy(plain, el('div', [text('One'), el('strong', [text('hidden')]), text('  two')])),
+    { 'text/plain': plain }
+  );
+  assert.deepEqual(copy(plain, el('div', [el('b', [text(plain)])])), { 'text/plain': plain });
+  const wrapped = el('div', [el('p', [text(plain)]), el('strong', [text('three')])]);
+  assert.deepEqual(copy(plain + '\nthree', wrapped), { 'text/plain': plain + '\nthree' });
+});
+
+test('adjacent blocks keep their breaks and empty links leave their addresses behind', () => {
+  const icon = el('a', [el('svg', [])], { href: 'https://example.org/unused' });
+  const blocks = el('div', [el('div', [text('One')]), icon, el('div', [text('Two')])]);
+  assert.deepEqual(copy('One\nTwo', blocks), {
+    'text/plain': 'One\nTwo',
+    'text/html': wrap('div', '<div>One</div><div>Two</div>')
+  });
+  const breaks = el('div', [el('p', [text('One'), el('br', []), text('\nTwo')])]);
+  assert.equal(copy('One\nTwo', breaks)?.['text/html'], wrap('div', '<p>One<br>\nTwo</p>'));
+});
+
+test('editing, empty selections and existing copy handlers stay native', () => {
+  assert.equal(copy(''), null);
+  for (const overrides of [
+    { target: { isContentEditable: true } },
+    { target: { closest: () => true } },
+    { defaultPrevented: true },
+    { clipboardData: null }
+  ])
+    assert.equal(copy('page', undefined, undefined, overrides), null);
+});
+
+test('a dark chat never sets a foreground or background on a partial inline selection', () => {
+  const selected = el('span', [
+    el('em', [text('words')], { style: 'color:white;background:black' })
+  ]);
+  assert.deepEqual(copy('words', selected), {
+    'text/plain': 'words',
+    'text/html': wrap('span', '<em>words</em>')
+  });
+  assert.deepEqual(copy('words'), { 'text/plain': 'words' });
+});
