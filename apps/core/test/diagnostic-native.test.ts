@@ -135,7 +135,7 @@ test('annotation traces keep only the outcome and picture count in storage and e
       action: 'annotate',
       instruction: privateText,
       context: { app: privateText },
-      looks: ['missing-picture'],
+      looks: Array.from({ length: 6 }, (_, i) => 'missing-picture-' + i),
       marks: [{ label: privateText }]
     })
   });
@@ -147,6 +147,7 @@ test('annotation traces keep only the outcome and picture count in storage and e
   db.close();
   assert.equal(events.length, 1);
   assert.match(JSON.stringify(events), /"action":"annotate"/);
+  assert.match(JSON.stringify(events), /"looks":6/);
   assert.match(JSON.stringify(events), /"reason":"failed"/);
   assert.ok(!readFileSync(join(dir, 'history.sqlite')).includes(privateText));
   assert.ok(report);

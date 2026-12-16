@@ -43,7 +43,7 @@ export const nativeEvents = {
       'explain'
     ]),
     ms,
-    looks: z.int().min(0).max(3).optional(),
+    looks: z.int().min(0).max(6).optional(),
     reason: z.enum([
       'ok',
       'denied',
