@@ -127,6 +127,7 @@ fn main() {
     // The pill's page and the stage ask the shell to place, drag and mark (src/pill.rs).
     #[cfg(target_os = "macos")]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        update::launch_update,
         pill::pill_settings,
         pill::pill_chat,
         pill::audio::pill_audio,
@@ -308,15 +309,22 @@ fn start(app: &AppHandle) {
     // The menu's lines start once the core first answers, so the first ask
     // finds it awake.
     let on_ready = || {
+        #[cfg(target_os = "macos")]
+        if !dev && update::enabled() {
+            let url = url.clone();
+            update::watch(app.clone(), port, move |app| {
+                open_main(&app, &url);
+                pill::open(&app, &url, None);
+                menu::start(app, port);
+            });
+            return;
+        }
         open_main(app, &url);
         #[cfg(target_os = "macos")]
         pill::open(app, &url, dev.then_some(server.home.as_path()));
-        if dev {
-            return;
+        if !dev {
+            menu::start(app.clone(), port);
         }
-        menu::start(app.clone(), port);
-        #[cfg(target_os = "macos")]
-        update::watch(app.clone(), port);
     };
     if let Err(message) = server.supervise(on_ready) {
         fail(app, &message);
@@ -375,7 +383,7 @@ fn show_loading(app: &AppHandle) {
     }
     let builder = WebviewWindowBuilder::new(app, LOADING, WebviewUrl::App("index.html".into()))
         .title("Uuli")
-        .inner_size(360.0, 200.0)
+        .inner_size(420.0, 264.0)
         .resizable(false)
         .center()
         .background_color(BACKGROUND);

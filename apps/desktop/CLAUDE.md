@@ -41,7 +41,8 @@ In the installed app `vault.rs` opens a Keychain-protected APFS image for new pr
    `server::new_key`), starts Node (env in the table below) and writes the key
    as the first line on Node's stdin. Shows a small dark loading window
    ("Uuli is waking up"), and asks `GET /api/health` every half second for up
-   to 90 seconds. On a 200 the main window opens on the server's
+   to 90 seconds. On a 200 the installed Mac checks for updates on the splash (see Mac updates below).
+   When startup continues, the main window opens on the server's
    `/sign-in?key=...&to=/` (`server::sign_in`), which sets the window's cookie
    and goes on to Home, and the loading window closes. On timeout, a dialog shows the log tail and the app
    quits.
@@ -364,9 +365,11 @@ Each installer draft includes a checksummed model inventory tied to its source c
 
 ## Mac updates
 
-The installed shell checks the public latest release through `src/update.rs`. Debug builds and copies on the disk image skip it. The Mac draft job runs `scripts/mac-update.mjs` with the release environment's `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` after Apple notarization. The matching public key is in `tauri.conf.json`. Keep the same key across releases. An app without this updater needs a one-time install from the DMG.
+The installed shell checks the public latest release through `src/update.rs`. Once the local core can read the automatic check preference, the splash waits up to five seconds for the offer. Only the bundled loading window can invoke `launch_update`. Open Uuli skips the offer or withdraws an install during download. An install needs an exact-version choice and two idle checks. A busy app leaves the download in Settings with no queued restart. Background checks do not reopen the splash.
 
-Before publishing, check the tag matches the version in `latest.json` prefixed with v, and the archive, signature, DMG and checksums are all present. An unpublished draft or private repository cannot serve the anonymous feed. Test a higher version on a disposable Mac profile, including Not now, restart, version, saved data and AI connections.
+Debug builds and copies on the disk image skip it. The Mac draft job runs `scripts/mac-update.mjs` with the release environment's `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` after Apple notarization. The matching public key is in `tauri.conf.json`. Keep the same key across releases. An app without this updater needs a one-time install from the DMG.
+
+Before publishing, check the tag matches the version in `latest.json` prefixed with v, and the archive, signature, DMG and checksums are all present. An unpublished draft or private repository cannot serve the anonymous feed. Test a higher version on a disposable Mac profile, including Open Uuli, restart, version, saved data and AI connections.
 
 ## Signing a release
 
