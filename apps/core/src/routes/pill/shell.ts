@@ -62,7 +62,8 @@ export interface PillHooks {
   region(region: Region | null): void;
   open(): void;
   voice(mode: 'agent' | 'dictation', down: boolean, target: Front | null, id: number): void;
-  escape(id: number): void;
+  cancel(ticket: number): void;
+  cancelChanged(binding: string): void;
   ink(visible: boolean): void;
   drawn(marks: import('#lib/screen/geometry.ts').Strokes | null): void;
   hide(): void;

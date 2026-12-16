@@ -21,6 +21,8 @@ test('search by goal, legacy name or source opens a specific setting', () => {
     'turn off heads-up display': 'pill',
     'voice shortcut': 'pill',
     'voice walkthrough': 'pill',
+    escape: 'cancel-shortcut',
+    'cancel shortcut': 'cancel-shortcut',
     'ask uuli shortcut': 'ask-shortcut',
     'agent shortcut': 'ask-shortcut',
     'dictation setup': 'pill',

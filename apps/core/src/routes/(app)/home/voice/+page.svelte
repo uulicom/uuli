@@ -9,6 +9,7 @@
   import VoiceKeys from '#lib/settings/VoiceKeys.svelte';
   import {
     activeShortcut,
+    shortcutLabel,
     voiceBridge,
     type VoicePreferences
   } from '#lib/settings/voice-shortcut.ts';
@@ -130,7 +131,9 @@
             </p>{/if}
           <p class="text-body text-content-secondary">
             Hold your shortcut and ask after the sound. While holding, click to point or drag to
-            circle, underline or cross something out. Release to send. Escape cancels.
+            circle, underline or cross something out. Release to send. {shortcutLabel(
+              settings?.cancel ?? 'Escape'
+            )} cancels.
           </p>
           <DrawingPractice />
         </section>

@@ -159,6 +159,7 @@ fn main() {
         pill::pill_compose,
         pill::pill_release,
         pill::pill_keys,
+        pill::pill_cancel_key,
         pill::pill_cloak,
         pill::pill_title,
         pill::stage_done

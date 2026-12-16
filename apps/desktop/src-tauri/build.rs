@@ -47,6 +47,7 @@ fn main() {
             "pill_compose",
             "pill_release",
             "pill_keys",
+            "pill_cancel_key",
             "pill_cloak",
             "pill_title",
             "stage_done",

@@ -163,7 +163,8 @@ export async function pillLook(
 export async function pillPresentation(
   instruction: string,
   ids: string[],
-  allowCompose = false
+  allowCompose = false,
+  signal?: AbortSignal
 ): Promise<
   | 'agent'
   | 'draft'
@@ -202,6 +203,7 @@ export async function pillPresentation(
   });
   const result = await callAi<{ presentation: string; recipients?: unknown }>({
     ...request,
+    signal,
     agent: access.agent,
     pieces: 0,
     effort: 'low',
@@ -240,7 +242,8 @@ export async function pillAsk(
   instruction: string | undefined,
   lookIds: string[],
   chat?: string,
-  spoken = false
+  spoken = false,
+  signal?: AbortSignal
 ) {
   if (lookIds.length > MOST_LOOKS) {
     for (const id of lookIds) dropLook(id);
@@ -260,7 +263,7 @@ export async function pillAsk(
       if (!instruction?.trim()) return { error: INPUT_WARNING };
       const warning = inputWarning('instruction', instruction, 'your instruction');
       if (warning) return { error: warning };
-      const draft = await overlayAsk('compose', { app: ctx.app }, instruction, looks);
+      const draft = await overlayAsk('compose', { app: ctx.app }, instruction, looks, [], signal);
       if (
         'attachment' in draft &&
         (!(await pillSees()).on ||
@@ -283,7 +286,7 @@ export async function pillAsk(
         };
       if (mode === 'annotate') {
         if (!looks.length) return { error: 'Include the current window or mark a region first.' };
-        const answer = await overlayAsk('annotate', { app: ctx.app }, question, looks);
+        const answer = await overlayAsk('annotate', { app: ctx.app }, question, looks, [], signal);
         if (
           !(await pillSees()).on ||
           !(await fullTextAllowed(await (await memory()).getSetting<AccessChoice>('access')))
@@ -304,7 +307,14 @@ export async function pillAsk(
         if (!editor.id) return editor;
         let ready = false;
         try {
-          const answer = await overlayAsk('form', { app: ctx.app }, question, looks, editor.labels);
+          const answer = await overlayAsk(
+            'form',
+            { app: ctx.app },
+            question,
+            looks,
+            editor.labels,
+            signal
+          );
           if ('error' in answer || !answer.values)
             return { error: 'error' in answer ? answer.error : 'No values were suggested.' };
           ready = true;
@@ -317,7 +327,14 @@ export async function pillAsk(
       let screenContext: string | undefined;
       let drawings: Annotation[] | undefined;
       if (looks.length) {
-        const description = await overlayAsk('describe', { app: ctx.app }, question, looks);
+        const description = await overlayAsk(
+          'describe',
+          { app: ctx.app },
+          question,
+          looks,
+          [],
+          signal
+        );
         if ('error' in description) return description;
         if (!description.text.trim() || sensitiveInput(description.text))
           return { error: 'Uuli could not safely describe that window. Try a smaller region.' };
@@ -329,7 +346,7 @@ export async function pillAsk(
         looks.length = 0;
       }
       const { say } = await import('./chats.ts');
-      const said = await say(chat, question, { screenContext, spoken });
+      const said = await say(chat, question, { screenContext, spoken, signal });
       return said
         ? {
             ...(said.speech ? { speech: said.speech } : {}),
@@ -338,7 +355,7 @@ export async function pillAsk(
           }
         : { error: 'Uuli could not start that chat.' };
     }
-    return await overlayAsk(mode, context, instruction, looks);
+    return await overlayAsk(mode, context, instruction, looks, [], signal);
   } finally {
     for (const look of looks) endLook(look);
     for (const id of lookIds) dropLook(id);
