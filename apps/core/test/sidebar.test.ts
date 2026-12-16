@@ -1,0 +1,23 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { groupCount, placeNotices, PLACES } from '../src/lib/shell/places.ts';
+
+test('Tasks and ordinary open items do not open Your Mac', () => {
+  const notices = placeNotices(3, [{ kind: 'ask' }, { kind: 'plan' }]);
+  assert.equal(groupCount('mac', notices), 0);
+  assert.equal(notices['/list']?.count, 3);
+});
+
+test('Defender warnings open Your Mac and disappear once cleared', () => {
+  const notices = placeNotices(4, [{ kind: 'scam' }, { kind: 'promise' }, { kind: 'scam' }]);
+  assert.equal(notices['/defender']?.count, 2);
+  assert.equal(groupCount('mac', notices), 2);
+  assert.equal(groupCount('mac', placeNotices(4, [{ kind: 'promise' }])), 0);
+});
+
+test('a notification on any Mac page counts toward its group', () => {
+  for (const place of PLACES) {
+    const notices = { [place.href]: { count: 1, label: 'notification' } };
+    assert.equal(groupCount('mac', notices), place.group === 'mac' ? 1 : 0, place.label);
+  }
+});
