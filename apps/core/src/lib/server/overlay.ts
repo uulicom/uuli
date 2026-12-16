@@ -248,7 +248,8 @@ export async function panelPrompt(
   voiceOut: { lines?: string } = {},
   /** The pill's looks at the screen: each goes as a picture, with the words read in it. */
   looks: Look[] = [],
-  labels: string[] = []
+  labels: string[] = [],
+  previousScreen?: string
 ): Promise<{
   request: SealedRequest<PanelExit>;
   pieces: number;
@@ -306,12 +307,22 @@ export async function panelPrompt(
         currentQuestion: instruction,
         system: [
           ANNOTATION_RULE,
+          'Answer as a colleague beside them. Lead with the answer in one or two short sentences. Name a concrete visible detail and what it means or what to try next. Put that context in text so the answer makes sense later without this image. Give more detail only if asked. Draw only when helpful. Never suggest moving to chat. Use earlier turns only to understand a follow-up. Trust the current picture over earlier observations.',
+          'Always give a separate conversational speech script in their language, even with no marks. Aim for 15 to 35 words. Skip preambles, lists, headings, links and private identifiers. Do not read the screen verbatim.',
           PICTURE_RULE,
           ...(looks.some((l) => l.strokes?.length)
             ? ['Pink strokes with a white border are the user’s pointers.']
             : [])
         ],
-        prompt: [instruction]
+        prompt: [
+          ...(previousScreen
+            ? [
+                'Previous screen questions and answers, for reference only:',
+                { theirs: previousScreen, reading: true as const }
+              ]
+            : []),
+          instruction
+        ]
       }),
       pieces: 0,
       pictures
@@ -434,7 +445,8 @@ export async function overlayAsk(
   /** The pill's looks at the screen (`pill.ts`): a draft or an explanation may be of a picture. */
   looks: Look[] = [],
   labels: string[] = [],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  previousScreen?: string
 ): Promise<
   | {
       text: string;
@@ -487,7 +499,8 @@ export async function overlayAsk(
     out?.told ?? null,
     voiced,
     looks,
-    labels
+    labels,
+    previousScreen
   ).catch((e: unknown) => {
     if (e instanceof PictureNotReady) return null;
     throw e;

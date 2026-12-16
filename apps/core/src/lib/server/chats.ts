@@ -141,6 +141,37 @@ export async function createChat(opts: { title?: string; context?: string | null
   return r.rows[0];
 }
 
+// Continue a screen conversation without replaying its questions or running tools.
+// Screen-derived answers count as other people's words on every subsequent turn.
+export async function chatFromScreen(turns: { question: string; answer: string }[]) {
+  const db = (await memory()).db;
+  const id = randomUUID();
+  await db.transaction(async (tx) => {
+    await tx.query('insert into chats (id, title) values ($1, $2)', [
+      id,
+      titleOf(turns[0].question)
+    ]);
+    let line = 0;
+    for (const turn of turns) {
+      for (const role of ['you', 'uuli']) {
+        await tx.query(
+          `insert into chat_messages (id, chat_id, role, text, others_read, created_at)
+           values ($1, $2, $3, $4, $5, now() + $6::int * interval '1 microsecond')`,
+          [
+            randomUUID(),
+            id,
+            role,
+            role === 'you' ? turn.question : turn.answer,
+            role === 'uuli',
+            line++
+          ]
+        );
+      }
+    }
+  });
+  return id;
+}
+
 export async function getChat(id: string): Promise<{ chat: Chat; messages: ChatMessage[] } | null> {
   const db = (await memory()).db;
   const c = await db.query<Chat>(`select * from chats where id = $1`, [id]);

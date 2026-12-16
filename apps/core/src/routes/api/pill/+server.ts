@@ -6,6 +6,7 @@ import { error, json } from '@sveltejs/kit';
 import type { Box } from '#lib/screen/geometry.ts';
 import {
   MOST_LOOKS,
+  continueScreen,
   neverPictured,
   pillAsk,
   pillLook,
@@ -89,6 +90,7 @@ export async function POST({ request }) {
     text?: unknown;
     marks?: unknown;
     chat?: unknown;
+    exchange?: unknown;
     spoken?: unknown;
     editor?: unknown;
     values?: unknown;
@@ -101,6 +103,18 @@ export async function POST({ request }) {
   const looks = Array.isArray(body.looks)
     ? body.looks.filter((id): id is string => typeof id === 'string')
     : [];
+  if (body.action === 'continue-screen') {
+    if (typeof body.exchange !== 'string') error(400);
+    const chat = await continueScreen(body.exchange);
+    return json(
+      chat
+        ? { chat }
+        : {
+            error:
+              'This screen conversation expired or screen access is off. Ask again to start a chat.'
+          }
+    );
+  }
   if (body.action === 'check-draft') {
     const text = body.text;
     return json({
@@ -207,7 +221,8 @@ export async function POST({ request }) {
         looks,
         typeof body.chat === 'string' ? body.chat : undefined,
         body.spoken === true,
-        request.signal
+        request.signal,
+        typeof body.exchange === 'string' ? body.exchange : undefined
       );
       reason =
         'reason' in answer && answer.reason === 'denied'
