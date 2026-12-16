@@ -95,7 +95,7 @@ test('Connect gives Claude a helper that reads the Keychain, never the token', a
     runs.push({ cmd, args, input });
     if (args[0] === 'auth') return { ok: true, out: '{"loggedIn":true}' };
     if (args[1] === 'add-json')
-      writeFileSync(file, JSON.stringify({ mcpServers: { uuli: JSON.parse(input!) } }));
+      writeFileSync(file, JSON.stringify({ mcpServers: { uuli: JSON.parse(args[5]) } }));
     return {
       ok: true,
       out:
@@ -114,11 +114,13 @@ test('Connect gives Claude a helper that reads the Keychain, never the token', a
     } as never);
     assert.equal(((await res.json()) as { ok: boolean }).ok, true);
     assert.deepEqual(
-      runs.map((r) => [r.cmd, ...r.args].join(' ')),
+      runs.map(({ cmd, args }) =>
+        [cmd, ...(args[1] === 'add-json' ? args.slice(0, 5) : args)].join(' ')
+      ),
       [
         'claude auth status --json',
         'claude mcp remove --scope user uuli',
-        'claude mcp add-json --scope user uuli -',
+        'claude mcp add-json --scope user uuli',
         'claude mcp get uuli'
       ]
     );
@@ -126,7 +128,8 @@ test('Connect gives Claude a helper that reads the Keychain, never the token', a
       assert.ok(!r.args.some((a) => a.includes(token)), 'no argv element holds the token');
       assert.ok(!r.input?.includes(token), 'stdin does not hold the token');
     }
-    const added = JSON.parse(runs[2].input ?? '{}') as Record<string, string>;
+    assert.equal(runs[2].input, undefined);
+    const added = JSON.parse(runs[2].args[5]) as Record<string, string>;
     assert.equal(added.type, 'http');
     assert.equal(added.url, 'http://127.0.0.1:4700/mcp');
     assert.match(
@@ -159,17 +162,107 @@ test('Connect gives Claude a helper that reads the Keychain, never the token', a
   }
 });
 
-test("on the Mac Claude gets the helper on stdin and never the token; on Windows main's header", () => {
+test('Claude 2.1.325 can register and roll back using positional JSON without leaking old settings', async () => {
+  const boundary = secretStore();
+  useSecretStore(memorySecrets());
+  const profileDir = mkdtempSync(join(process.env.UULI_SCAN_HOME ?? dir, '.claude-'));
+  const file = join(profileDir, '.claude.json');
+  const agent = { cli: 'claude' as const, profileDir };
+  const url = new URL('http://127.0.0.1:4700/api/connect');
+  const prior = JSON.parse(
+    _claudeAddArgs('darwin', 'http://127.0.0.1:4600/mcp', '', profileId(agent)).args[5]
+  );
+  const save = (uuli?: unknown) => writeFileSync(file, JSON.stringify({ mcpServers: { uuli } }));
+  const commands: string[][] = [];
+  const connect = async () => {
+    commands.length = 0;
+    const request = new Request(url, { method: 'POST', body: JSON.stringify(agent) });
+    return (await POST({ url, request } as never)).json();
+  };
+  let rejectNew = false,
+    rejectRestore = false;
+  readyClaude();
+  _useConnectRunner(async (_cmd, args, _env, input) => {
+    if (args[0] === 'auth') return { ok: true, out: '{"loggedIn":true}' };
+    commands.push(args);
+    assert.equal(input, undefined);
+    if (args[1] === 'remove') save();
+    if (args[1] === 'add-json') {
+      if (args[5] === '-') return { ok: false, out: 'Invalid configuration: : Invalid input' };
+      const server = JSON.parse(args[5]);
+      if (server.url === prior.url ? rejectRestore : rejectNew)
+        return { ok: false, out: 'private CLI detail' };
+      save(server);
+    }
+    return {
+      ok: true,
+      out:
+        args[1] === 'get'
+          ? 'uuli:\n Scope: User config\n Status: ✔ Connected\n URL: http://127.0.0.1:4700/mcp'
+          : ''
+    };
+  });
+  try {
+    assert.equal((await connect()).ok, true);
+    assert.deepEqual(
+      commands.map((a) => a[1]),
+      ['add-json', 'get']
+    );
+    assert.equal((await connect()).ok, true);
+    assert.deepEqual(
+      commands.map((a) => a[1]),
+      ['get']
+    );
+    rejectNew = true;
+    for (const old of [
+      prior,
+      { type: 'http', url: prior.url, headers: { Authorization: 'Bearer old-secret' } }
+    ]) {
+      save(old);
+      const response = await connect();
+      assert.equal(response.ok, false);
+      assert.match(response.message, /restored the previous registration/);
+      assert.deepEqual(
+        commands.map((a) => a[1]),
+        ['remove', 'add-json', 'add-json']
+      );
+      assert.deepEqual(JSON.parse(commands[2][5]), prior);
+      assert.doesNotMatch(JSON.stringify(commands), /old-secret/);
+    }
+    rejectRestore = true;
+    const failure = await connect();
+    assert.equal(failure.ok, false);
+    assert.match(failure.message, /or restore/);
+    assert.doesNotMatch(failure.message, /private CLI detail/);
+    assert.match((await connect()).message, /couldn’t register/);
+    for (const custom of [
+      { ...prior, headersHelper: 'custom script' },
+      { ...prior, url: prior.url + '?key=private' },
+      { ...prior, headers: { 'X-Key': 'private' } }
+    ]) {
+      save(custom);
+      assert.match((await connect()).message, /left it unchanged/);
+      assert.deepEqual(commands, []);
+    }
+  } finally {
+    useCliRunner(null);
+    _useConnectRunner(null);
+    useSecretStore(boundary);
+  }
+});
+
+test('Claude receives one keyless JSON argument on the Mac and the existing Windows header on Windows', () => {
   const url = 'http://127.0.0.1:4600/mcp';
   const token = 'a-fictional-token';
   const mac = _claudeAddArgs('darwin', url, token, 'a'.repeat(32));
-  assert.deepEqual(mac.args, ['mcp', 'add-json', '--scope', 'user', 'uuli', '-']);
+  assert.equal(mac.args.length, 6);
+  assert.deepEqual(mac.args.slice(0, 5), ['mcp', 'add-json', '--scope', 'user', 'uuli']);
   assert.match(
-    mac.input ?? '',
+    mac.args[5],
     /"headersHelper":".*find-generic-password -s ai\.uuli\.mcp -a uuli-[a-f0-9]{32} -w/
   );
   assert.ok(!mac.args.some((a) => a.includes(token)), 'no Mac argument holds the token');
-  assert.ok(!mac.input?.includes(token), 'the Mac input does not hold the token');
+  assert.equal(mac.input, undefined);
   const pc = _claudeAddArgs('win32', url, token, 'a'.repeat(32));
   assert.deepEqual(pc.args, [
     'mcp',

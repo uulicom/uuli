@@ -99,19 +99,63 @@ function run(
 const headersHelper = (id: string) =>
   `printf '{"Authorization":"Bearer %s"}' "$(/usr/bin/security find-generic-password -s ${TOKEN_SERVICE} -a uuli-${id} -w)"`;
 
-/**
- * How Connect adds Uuli to Claude Code on this system. On the Mac, the JSON goes in on stdin with
- * a helper that reads the token from the Keychain, so the token is in no file, argv or stdin. On
- * Windows the helper cannot run (`printf` and `security` are Mac tools), so Claude gets the token
- * itself in a header and keeps it in its settings file: a known gap until a helper reads
- * Credential Manager.
- */
-export function _claudeAddArgs(
-  system: Os,
-  url: string,
-  token: string,
-  id: string
-): { args: string[]; input?: string } {
+// Claude Code 2.1.325 parses a dash as literal JSON. Pass a single argument on
+// every Mac version. Only Uuli-built, keyless configurations belong in argv.
+function claudeRegistration(url: string, helper?: string) {
+  return [
+    'mcp',
+    'add-json',
+    '--scope',
+    'user',
+    'uuli',
+    JSON.stringify({ type: 'http', url, headersHelper: helper })
+  ];
+}
+
+type ClaudeCommand = { args: string[]; input?: string };
+
+// The old entry can contain a bearer token, custom headers or an arbitrary command.
+// Rebuild only recognized local entries. Never copy profile JSON into process arguments.
+function restoreArgs(system: Os, previous: unknown, id: string): ClaudeCommand | undefined {
+  // Leave Windows restore on stdin. Its settings can contain an inline key.
+  if (system === 'win32')
+    return {
+      args: ['mcp', 'add-json', '--scope', 'user', 'uuli', '-'],
+      input: JSON.stringify(previous)
+    };
+  if (!previous || typeof previous !== 'object' || Array.isArray(previous)) return;
+  const {
+    type,
+    url,
+    headersHelper: helper,
+    headers,
+    ...extra
+  } = previous as Record<string, unknown>;
+  if (
+    type !== 'http' ||
+    typeof url !== 'string' ||
+    !/^http:\/\/(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?\/mcp$/.test(url) ||
+    Object.keys(extra).length
+  )
+    return;
+  const expected = headersHelper(id);
+  if (helper !== undefined && helper !== expected) return;
+  if (headers !== undefined) {
+    // Migrate a legacy inline Authorization header to the profile's Keychain helper.
+    if (
+      !headers ||
+      typeof headers !== 'object' ||
+      Array.isArray(headers) ||
+      Object.keys(headers).length !== 1 ||
+      Object.keys(headers)[0].toLowerCase() !== 'authorization'
+    )
+      return;
+    return { args: claudeRegistration(url, expected) };
+  }
+  return { args: claudeRegistration(url, helper === undefined ? undefined : expected) };
+}
+
+export function _claudeAddArgs(system: Os, url: string, token: string, id: string): ClaudeCommand {
   if (system === 'win32')
     return {
       args: [
@@ -127,10 +171,7 @@ export function _claudeAddArgs(
         `Authorization: Bearer ${token}`
       ]
     };
-  return {
-    args: ['mcp', 'add-json', '--scope', 'user', 'uuli', '-'],
-    input: JSON.stringify({ type: 'http', url, headersHelper: headersHelper(id) })
-  };
+  return { args: claudeRegistration(url, headersHelper(id)) };
 }
 
 type Client = AgentChoice & { profileDir: string };
@@ -528,12 +569,9 @@ export async function POST({ request, url }) {
   const id = profileId(agent);
   const token = await provision(agent);
   const registration = check(agent, 'mcp');
-  const failed = () => {
+  const failed = (message = 'Could not save the connection. Check the profile and try again.') => {
     registration('failed');
-    return json({
-      ok: false,
-      message: 'Could not save the connection. Check the profile and try again.'
-    });
+    return json({ ok: false, message });
   };
   if (agent.cli === 'claude') {
     const previous = claudeServers(agent).uuli;
@@ -541,18 +579,27 @@ export async function POST({ request, url }) {
       return json({ ok: true, message: 'Uuli is connected to Claude Code.' });
     }
     const add = _claudeAddArgs(os, endpoint, token, id);
+    const restore = previous ? restoreArgs(os, previous, id) : undefined;
+    if (previous && !restore)
+      return failed(
+        'Claude Code has a custom server named uuli. Check it in Claude Code before reconnecting. Uuli left it unchanged.'
+      );
     if (previous && !(await run('claude', ['mcp', 'remove', '--scope', 'user', 'uuli'], env)).ok)
-      return failed();
-    const added = await run('claude', add.args, env, add.input);
-    if (!added.ok) {
-      if (previous)
-        await run(
-          'claude',
-          ['mcp', 'add-json', '--scope', 'user', 'uuli', '-'],
-          env,
-          JSON.stringify(previous)
+      return failed(
+        'Claude Code couldn’t remove the old Uuli connection. Check the selected profile and try again.'
+      );
+    const added = await run('claude', add.args, env, add.input).catch(() => null);
+    if (!added?.ok) {
+      if (!restore)
+        return failed(
+          'Claude Code is signed in but couldn’t register Uuli. Check the selected profile and choose Connect again.'
         );
-      return failed();
+      const restored = await run('claude', restore.args, env, restore.input).catch(() => null);
+      return failed(
+        restored?.ok
+          ? 'Claude Code couldn’t save the new connection. Uuli restored the previous registration. Choose Connect to retry.'
+          : 'Claude Code couldn’t save the new connection or restore the previous one. Choose Connect again to register Uuli.'
+      );
     }
   } else {
     const args =

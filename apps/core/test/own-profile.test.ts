@@ -29,7 +29,7 @@ test('an entry in the profile is insufficient when Claude cannot reach Uuli', as
   const { profileId, provision } = await import('../src/lib/server/mcp-grants.ts');
   const agent = { cli: 'claude' as const, profileDir: mine };
   await provision(agent);
-  const server = JSON.parse(_claudeAddArgs('darwin', endpoint, '', profileId(agent)).input!);
+  const server = JSON.parse(_claudeAddArgs('darwin', endpoint, '', profileId(agent)).args.at(-1)!);
   writeFileSync(join(mine, '.claude.json'), JSON.stringify({ mcpServers: { uuli: server } }));
   let response = 'Status: ✘ Failed to connect';
   readyClaude();
