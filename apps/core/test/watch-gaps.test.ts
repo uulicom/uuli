@@ -205,10 +205,14 @@ test('a failing app-in-front sample is stored as a gap in app time', async () =>
 // ---------------------------------------------------------------------------
 // The sweep
 
-test('turning Messages on for an access saved before the deeper reads existed leaves document text and searches off', async () => {
+test('turning Messages on for an access saved before the deeper reads existed leaves document text and searches off', async (t) => {
   const mem = await memory();
   await mem.setSetting('access', { sources: { apps: true }, folders: [] });
   await setReads({ messages: true });
+  // Changing sources starts a sweep without awaiting it. A concurrent sweepNow would skip
+  // the next test's breather work and return the same null as a completed breather.
+  const watcher = globalThis as { uuliWatch?: { running?: boolean } };
+  await t.waitFor(() => assert.ok(!watcher.uuliWatch?.running), { interval: 5, timeout: 10000 });
   const deep = (await mem.getSetting<{ deep: Record<string, boolean> }>('access'))?.deep;
   assert.equal(deep?.messages, true);
   assert.equal(deep?.documents, false);
