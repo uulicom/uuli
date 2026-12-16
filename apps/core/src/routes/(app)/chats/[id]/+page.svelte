@@ -614,7 +614,7 @@
 />
 
 {#snippet keepActions(l: Line, actions: LineAction[])}
-  {#if actions.includes('copy') && l.text.trim()}
+  {#if actions.includes('copy')}
     <button type="button" class={QUIET_ACTION} onclick={() => copy(l.id, l.text)}>
       {#if copied === l.id}
         <span class="pop-in text-status-success-label flex">
