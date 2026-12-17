@@ -3,7 +3,9 @@
 // in the calendar. Showing in a folder and the calendar work on the Mac and
 // Windows; their capability rows say so, and a row that gains a system needs
 // its branch here in the same change.
-import { win32 } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { isSandboxed } from '../sandbox.ts';
+import { join, resolve, win32 } from 'node:path';
 import { run, type RunOptions } from '../exec.ts';
 import { os } from '../os.ts';
 import { runAction } from './run.ts';
@@ -108,4 +110,65 @@ export async function addToCalendar(icsFile: string): Promise<boolean | Unavaila
   if (off) return off;
   if (os === 'win32') return openItem(icsFile, { timeoutMs: 10_000 });
   return (await run('/usr/bin/open', ['-a', 'Calendar', icsFile], { timeoutMs: 10_000 })).ok;
+}
+
+export interface InstalledApp {
+  name: string;
+  bundle: string;
+  path: string;
+  version: string;
+  accepts: boolean;
+}
+
+// Native Launch Services and the Applications folders are authoritative. Spotlight supplies
+// extra candidates only. No app inventory or install paths are sent to the model.
+export async function installedApps(target?: string): Promise<InstalledApp[]> {
+  if (unavailable('open-app') || isSandboxed() || process.env.UULI_SCAN_HOME) return [];
+  const { UULI_RESOURCES: root, VITE_UULI_DESKTOP_DEV: dev } = process.env;
+  const staged = root && !dev;
+  const program = staged ? join(root, 'server', 'bin', 'uuli-apps') : '/usr/bin/swift';
+  const args = staged ? [] : [resolve(process.cwd(), '../desktop/helpers/apps.swift')];
+  if (target) args.push(target);
+  const candidates = await run(
+    '/usr/bin/mdfind',
+    ['-0', 'kMDItemContentType == "com.apple.application-bundle"'],
+    { timeoutMs: 4000 }
+  );
+  const found = await run(program, args, {
+    input: JSON.stringify(candidates.ok ? candidates.stdout.split('\0') : []),
+    timeoutMs: 20000,
+    maxBuffer: 4 * 1024 * 1024
+  });
+  if (!found.ok) throw new Error('App discovery unavailable');
+  const apps: InstalledApp[] = JSON.parse(found.stdout);
+  return apps.filter(
+    (a) =>
+      a.path.startsWith('/') &&
+      a.path.endsWith('.app') &&
+      a.name &&
+      a.bundle &&
+      a.version &&
+      !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(a.name + a.bundle + a.path)
+  );
+}
+
+export function launchArgs(app: InstalledApp, path?: string): string[] | null {
+  if (!app.path.startsWith('/') || !app.path.endsWith('.app')) return null;
+  if (path === undefined) return [app.path];
+  if (!app.accepts || !path.startsWith('/') || /[\x00-\x1f]/.test(path)) return null;
+  return app.path === '/System/Library/CoreServices/Finder.app'
+    ? ['-R', path]
+    : ['-a', app.path, path];
+}
+
+export async function launchOnMac(app: InstalledApp, path?: string): Promise<boolean> {
+  if (unavailable('open-app') || isSandboxed() || process.env.UULI_SCAN_HOME) return false;
+  const args = launchArgs(app, path);
+  if (!args) return false;
+  try {
+    if (realpathSync(app.path) !== app.path) return false;
+    return (await runAction('/usr/bin/open', args, { timeoutMs: 5000 })).ok;
+  } catch {
+    return false;
+  }
 }

@@ -33,6 +33,7 @@ export interface PermitAsk {
   /** The connection this card can remember. The server keeps its identity. */
   connection?: { label: string; host: string; provider: 'Codex' | 'Claude' };
   setup?: ChatSetup;
+  launch?: { app: string; target?: string; choices: string[]; selected?: number };
   upload?: { marker: string; issue: string; format: string; bytes: number };
   /** When the card stops waiting and counts as no, in ms since 1970. */
   until: number;

@@ -157,6 +157,7 @@ export const BUILDERS = {
   buckets: viaAi('buckets'),
   chat: viaAi('chat'),
   'web-search': viaAi('web-search'),
+  'live:open_application': viaLive('live:open_application'),
   'live:share_update': viaLive('live:share_update'),
   'live:search_web': viaLive('live:search_web'),
   panel: viaAi('panel'),

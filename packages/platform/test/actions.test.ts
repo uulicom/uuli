@@ -163,3 +163,24 @@ test('clipboard processes always use UTF-8 without changing the parent locale', 
     assert.deepEqual(parent, original);
   }
 });
+
+test('the app launcher passes the selected installed copy and local item separately', async () => {
+  const { launchArgs } = await import('../src/actions/open.ts');
+  const app = {
+    name: 'Orchard Studio',
+    path: '/Volumes/Work/Orchard Studio.app',
+    bundle: 'example.studio',
+    version: '1',
+    accepts: true
+  };
+  assert.deepEqual(launchArgs(app), [app.path]);
+  assert.deepEqual(launchArgs(app, '/tmp/My page.html'), ['-a', app.path, '/tmp/My page.html']);
+  assert.deepEqual(
+    launchArgs({ ...app, path: '/System/Library/CoreServices/Finder.app' }, '/tmp/Project'),
+    ['-R', '/tmp/Project']
+  );
+  assert.equal(launchArgs({ ...app, accepts: false }, '/tmp/My page.html'), null);
+  assert.equal(launchArgs({ ...app, path: '--args' }), null);
+  assert.equal(launchArgs(app, '--args'), null);
+  assert.equal(launchArgs(app, 'https://example.com'), null);
+});

@@ -34,7 +34,16 @@ export { indexedDetails, type MediaDetails } from './media.ts';
 export { accountFullName } from './actions/account.ts';
 export { filesInUse, lockedFiles, restoreFromTrash, trashFiles } from './actions/files.ts';
 export { frontApp, frontWindowTitle } from './actions/front.ts';
-export { addToCalendar, openApp, openAppArgs, openItem, showInFolder } from './actions/open.ts';
+export {
+  launchOnMac,
+  installedApps,
+  type InstalledApp,
+  addToCalendar,
+  openApp,
+  openAppArgs,
+  openItem,
+  showInFolder
+} from './actions/open.ts';
 export { macClipboardEnv, pasteInto, type PasteResult } from './actions/paste.ts';
 export { isMessageHandle, sendMessage, type SendResult } from './actions/send.ts';
 export {

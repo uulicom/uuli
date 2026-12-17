@@ -71,13 +71,14 @@ export interface ConnectionPermission {
 interface Pending {
   connection?: ConnectionPermission;
   saving?: boolean;
+
   view: PermitAsk;
   call: PermitCall;
   /** The tool's full name, as Claude gave it. */
   name: string;
   /** What the call reaches (`targetsOf`): a yes covers these and no others. */
   targets: Set<string>;
-  settle: (allow: boolean, why?: string) => void;
+  settle: (allow: boolean, why?: string, launchScope?: 'chat' | 'always') => void;
 }
 
 // On globalThis, so a code reload in development does not drop a call that is waiting.
@@ -419,6 +420,36 @@ export async function askChatSetup(chat: string, setup: ChatSetup, signal: Abort
   }
 }
 
+export async function askLaunch(
+  chat: string,
+  launch: NonNullable<PermitAsk['launch']>,
+  signal: AbortSignal
+) {
+  const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
+  try {
+    return await waitForAnswer(
+      {
+        id: randomBytes(12).toString('base64url'),
+        code: randomBytes(18).toString('base64url'),
+        chat,
+        where: call.where,
+        server: 'Uuli',
+        tool: 'open_application',
+        fields: [],
+        launch,
+        once: true,
+        until: Date.now() + PERMIT_WAIT_MS
+      },
+      call,
+      '',
+      new Set(),
+      signal
+    );
+  } finally {
+    closePermitCall(call);
+  }
+}
+
 function waitForAnswer(
   view: PermitAsk,
   call: PermitCall,
@@ -428,24 +459,26 @@ function waitForAnswer(
   connection?: ConnectionPermission
 ) {
   const { id } = view;
-  return new Promise<{ allow: boolean; why?: string }>((resolve) => {
-    let done = false;
-    const settle = (yes: boolean, why?: string) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', gone);
-      state.pending.delete(id);
+  return new Promise<{ allow: boolean; why?: string; launchScope?: 'chat' | 'always' }>(
+    (resolve) => {
+      let done = false;
+      const settle = (yes: boolean, why?: string, launchScope?: 'chat' | 'always') => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', gone);
+        state.pending.delete(id);
+        tell();
+        resolve({ allow: yes, why, ...(launchScope ? { launchScope } : {}) });
+      };
+      const timer = setTimeout(() => settle(false, NO_ANSWER), PERMIT_WAIT_MS);
+      const gone = () => settle(false, NO_ANSWER);
+      signal?.addEventListener('abort', gone, { once: true });
+      state.pending.set(id, { view, call, name, targets, settle, connection });
       tell();
-      resolve({ allow: yes, why });
-    };
-    const timer = setTimeout(() => settle(false, NO_ANSWER), PERMIT_WAIT_MS);
-    const gone = () => settle(false, NO_ANSWER);
-    signal?.addEventListener('abort', gone, { once: true });
-    state.pending.set(id, { view, call, name, targets, settle, connection });
-    tell();
-    if (signal?.aborted) gone();
-  });
+      if (signal?.aborted) gone();
+    }
+  );
 }
 
 /**
@@ -466,7 +499,13 @@ function ran(scope: string, name: string, d: PermitDecision): PermitDecision {
  * else's words enter after it, and lets the same tool's other cards there with no new target run
  * too. False when no such card is waiting or the code is wrong.
  */
-export function answerPermit(id: string, code: string, allow: boolean): boolean {
+export function answerPermit(
+  id: string,
+  code: string,
+  allow: boolean,
+  launchScope?: 'chat' | 'always',
+  launchIndex?: number
+): boolean {
   const p = state.pending.get(id);
   if (!p || p.saving || typeof code !== 'string' || !sameCode(p.view.code, code)) return false;
   // The timer may still be queued when the Mac wakes from sleep.
@@ -474,6 +513,14 @@ export function answerPermit(id: string, code: string, allow: boolean): boolean 
     p.settle(false, NO_ANSWER);
     return false;
   }
+  if (launchScope && (!allow || !p.view.launch)) return false;
+  if (allow && p.view.launch) {
+    const index = launchIndex ?? (p.view.launch.choices.length === 1 ? 0 : -1);
+    if (!Number.isSafeInteger(index) || index < 0 || index >= p.view.launch.choices.length)
+      return false;
+    p.view.launch.selected = index;
+  } else if (launchIndex !== undefined) return false;
+
   if (allow && !p.call.once) {
     keepAllowed(p.call.scope, p.name, p.targets);
     for (const other of [...state.pending.values()])
@@ -508,7 +555,7 @@ export function answerPermit(id: string, code: string, allow: boolean): boolean 
         : `You declined “${action}” on ${service}.`
     );
   }
-  p.settle(allow, allow ? undefined : NOT_ALLOWED);
+  p.settle(allow, allow ? undefined : NOT_ALLOWED, launchScope);
   return true;
 }
 
