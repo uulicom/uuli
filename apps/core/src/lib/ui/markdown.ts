@@ -3,13 +3,20 @@
 // app.css.
 import hljs from 'highlight.js/lib/core';
 import bash from 'highlight.js/lib/languages/bash';
+import c from 'highlight.js/lib/languages/c';
+import cpp from 'highlight.js/lib/languages/cpp';
+import csharp from 'highlight.js/lib/languages/csharp';
 import css from 'highlight.js/lib/languages/css';
 import diff from 'highlight.js/lib/languages/diff';
 import go from 'highlight.js/lib/languages/go';
+import java from 'highlight.js/lib/languages/java';
 import javascript from 'highlight.js/lib/languages/javascript';
 import json from 'highlight.js/lib/languages/json';
+import kotlin from 'highlight.js/lib/languages/kotlin';
 import markdown from 'highlight.js/lib/languages/markdown';
+import php from 'highlight.js/lib/languages/php';
 import python from 'highlight.js/lib/languages/python';
+import ruby from 'highlight.js/lib/languages/ruby';
 import rust from 'highlight.js/lib/languages/rust';
 import shell from 'highlight.js/lib/languages/shell';
 import sql from 'highlight.js/lib/languages/sql';
@@ -22,13 +29,20 @@ import yaml from 'highlight.js/lib/languages/yaml';
 // its usual short names (ts, js, sh, zsh, py, html, yml, rs, console); Svelte and Vue read as HTML.
 for (const [name, lang] of Object.entries({
   bash,
+  c,
+  cpp,
+  csharp,
   css,
   diff,
   go,
+  java,
   javascript,
   json,
+  kotlin,
   markdown,
+  php,
   python,
+  ruby,
   rust,
   shell,
   sql,
@@ -39,6 +53,9 @@ for (const [name, lang] of Object.entries({
 }))
   hljs.registerLanguage(name, lang);
 hljs.registerAliases(['svelte', 'vue'], { languageName: 'xml' });
+hljs.registerAliases(['cts', 'mts', 'tsx'], { languageName: 'typescript' });
+hljs.registerAliases(['cjs', 'mjs', 'jsx'], { languageName: 'javascript' });
+hljs.registerAliases(['h', 'hpp', 'cc', 'cxx'], { languageName: 'cpp' });
 
 const esc = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -327,4 +344,15 @@ export function plainText(md: string): string {
     .replace(/(^|[\s(])[*_](?=\S)([^*_\n]*?\S)[*_](?![A-Za-z0-9])/gm, '$1$2')
     .replace(/[ \t]{2,}/g, ' ')
     .trim();
+}
+
+/** A file is a single source block unless it is Markdown. Never interpret its HTML or fetch assets. */
+export function renderFilePreview(path: string, text: string): string {
+  const ext = /\.([a-z0-9+#-]+)$/i.exec(path)?.[1].toLowerCase() ?? '';
+  // Bound parsing work even for minified files that fit in a single line.
+  if (text.length <= 200_000) {
+    if (['md', 'markdown', 'mdown', 'mkd', 'mdx'].includes(ext)) return renderMarkdown(text);
+    if (ext && hljs.getLanguage(ext)) return codeBlock(text, ext);
+  }
+  return '<div class="whitespace-pre-wrap">' + esc(text) + '</div>';
 }

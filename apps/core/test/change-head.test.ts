@@ -3,9 +3,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  draftInFile,
   changeCard,
   changeGroups,
   discardLabel,
+  previewLabel,
+  savedFileLabel,
   proposedAction
 } from '../src/lib/chats/change-head.ts';
 import type { WorkItem } from '../src/lib/chats/work.svelte.ts';
@@ -91,4 +94,51 @@ test('a folder decision covers its own files, while Discard covers every pending
   assert.equal(discardLabel(groups[1].items.length), 'Discard 2 pending changes');
   assert.equal(discardLabel(1), 'Discard 1 pending change');
   assert.equal(completed, 2);
+});
+
+test('saved files have one status and new text files show plain lines', () => {
+  const text = item('applied', {
+    kind: 'create',
+    added: 70,
+    removed: 0,
+    diff: [{ op: '+', text: 'Hello' }]
+  });
+  assert.equal(savedFileLabel(text), 'File saved · 70 lines');
+  assert.equal(savedFileLabel({ ...text, added: 1 }), 'File saved · 1 line');
+  assert.equal(previewLabel(text, false), 'Show lines');
+  assert.equal(previewLabel(text, true), 'Hide lines');
+  const pending = { ...text, state: 'waiting' } as const;
+  assert.equal(savedFileLabel(pending), null);
+  assert.equal(previewLabel(pending, false), 'Preview file');
+  assert.equal(previewLabel(pending, true), 'Hide preview');
+  for (const kind of ['edit', 'write'] as const) {
+    assert.equal(previewLabel({ ...text, kind }, false), 'Show changes');
+    assert.equal(previewLabel({ ...text, kind }, true), 'Hide changes');
+  }
+  const doc = { ...text, binary: true, doc: { name: 'PDF', bytes: 100 }, diff: [] };
+  assert.equal(savedFileLabel(doc), 'File saved');
+  assert.equal(previewLabel(doc, false), null);
+  assert.equal(previewLabel({ ...doc, source: 'Example' }, false), 'Show what it came from');
+  for (const kind of ['move', 'delete', 'commit', 'command', 'check'] as const)
+    assert.equal(savedFileLabel({ ...text, kind }), null);
+});
+
+test('only matching, complete new text files take the place of an expanded draft', () => {
+  const file = item('waiting', {
+    kind: 'create',
+    diff: [
+      { op: '+', text: 'Garden' },
+      { op: '+', text: 'plan' }
+    ]
+  });
+  const matches = (overrides: Partial<typeof file> = {}) =>
+    draftInFile('Garden\r\nplan\n', [
+      { id: 's', message: 'm', mode: 'ask', at: '', items: [{ ...file, ...overrides }] }
+    ]);
+  assert.equal(matches(), true);
+  assert.equal(matches({ state: 'applied' }), true);
+  assert.equal(matches({ state: 'discarded' }), false);
+  assert.equal(matches({ kind: 'edit' }), false);
+  assert.equal(matches({ diff: [...file.diff, { op: '…', text: '2 more lines' }] }), false);
+  assert.equal(matches({ diff: [{ op: '+', text: 'Garden' }] }), false);
 });

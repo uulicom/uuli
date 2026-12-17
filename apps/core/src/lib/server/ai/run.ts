@@ -1,6 +1,7 @@
 // The one place Uuli starts the user's AI app (`claude` or `codex`). Every call to it, and every
 // read of what the installed app can do, comes through `runCli`, so a test can stand in for the
 // process with `useCliRunner` and no test can start a real one.
+import type { ChatDriver, DriverHost } from './chat-driver.ts';
 import { CHAT_IDLE_MS, type TurnTime } from './turn-time.ts';
 import type { AgentChoice, AgentCli } from '@uuli/contract';
 import {
@@ -12,9 +13,9 @@ import {
   symlinkSync,
   writeFileSync
 } from 'node:fs';
-import { open, realpath, stat } from 'node:fs/promises';
+import { copyFile, open, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { findTool, isSandboxed, pathList, spawnTool, run as runTool } from '@uuli/platform';
 import { history, record, span, framesOf } from '../diagnostics.ts';
 import { parse, stringify, type TomlTable } from 'smol-toml';
@@ -29,6 +30,8 @@ export interface CliRun {
   argsForCodexHome?: (profileDir: string) => string[];
   /** Written to the process's stdin. */
   input: string;
+  driver?: ChatDriver;
+  codexKeychain?: boolean;
   ownSetup?: boolean;
   images?: string[];
   cwd: string;
@@ -163,7 +166,10 @@ async function execute(run: CliRun): Promise<CliOut> {
   if (isSandboxed()) throw new NoAiInSandbox();
   const path = await pathList();
   if (run.signal?.aborted) return { code: null, stdout: '', stderr: 'stopped', timedOut: false };
-  return spawnCli(run, { ...callEnv(run.agent, path), ...run.env });
+  const env = { ...callEnv(run.agent, path), ...run.env };
+  const verified = run.codexKeychain ? await verifiedCodex(run, env.PATH) : undefined;
+  if (run.signal?.aborted) return { code: null, stdout: '', stderr: 'stopped', timedOut: false };
+  return runProcess(run, env, verified);
 }
 
 /** How long a stopped process gets to end before it is ended outright, and then how long its pipes get to close. */
@@ -240,12 +246,14 @@ export function providerBox(
     setup,
     images = [],
     bound,
-    command = []
+    command = [],
+    verifiedCodex
   }: {
     setup?: boolean;
     images?: string[];
     bound?: boolean;
     command?: readonly string[];
+    verifiedCodex?: string;
   } = {}
 ) {
   const args: string[] = [];
@@ -290,6 +298,24 @@ export function providerBox(
   for (const image of images) allow(image);
   rules.push('(deny file-read* file-write* (regex #"/uuli-ai-[^/]+(/|$)"))');
   allow(folder, 'subpath', 'file-read* file-write*');
+  if (cli === 'codex' && command[0] === 'app-server' && verifiedCodex && !setup && !bound) {
+    args.push(
+      '-D',
+      'CODEX_BIN=' + verifiedCodex,
+      '-D',
+      'SIGNED_BIN=' + dirname(verifiedCodex),
+      '-D',
+      'TOOL_HOST=' + join(dirname(verifiedCodex), 'codex-code-mode-host'),
+      '-D',
+      'LOGIN_DB=' + join(home, 'Library/Keychains/login.keychain-db')
+    );
+    rules.push(
+      '(deny file-write* (subpath (param "SIGNED_BIN")) (literal (param "LOGIN_DB")))',
+      '(deny process-exec)',
+      '(allow process-exec (literal (param "CODEX_BIN")) (literal (param "TOOL_HOST")))',
+      '(allow file-read-data (require-all (process-path (param "CODEX_BIN")) (literal (param "LOGIN_DB"))))'
+    );
+  }
   return ['-D', 'HOME=' + home, '-D', 'PROFILE=' + profile, ...args, '-p', rules.join('\n')];
 }
 
@@ -373,16 +399,83 @@ async function noteVersion(provider: AgentCli, file: string, home: string, path?
   record('cli.version', { provider, version: await known.value });
 }
 
-function spawnCli(run: CliRun, env: NodeJS.ProcessEnv): Promise<CliOut> {
+// Launch the exact signed image checked here. Never give the npm wrapper a Keychain exception.
+async function verifiedCodex(run: CliRun, path?: string) {
+  const { dailyPreview, chatPreview } = await import('./chat-driver.ts');
+  if (
+    !dailyPreview() ||
+    process.platform !== 'darwin' ||
+    run.cli !== 'codex' ||
+    run.agent.cli !== 'codex' ||
+    !run.driver ||
+    run.ownSetup ||
+    run.args[0] !== 'app-server' ||
+    !run.args.includes('apps') ||
+    run.args[run.args.indexOf('apps') - 1] !== '--enable'
+  )
+    throw Error('Invalid Keychain request.');
+  const preview = await chatPreview(run.agent);
+  if (!preview?.connectors || preview.keychain !== true)
+    throw Error('Keychain permission changed.');
+  const tool = findTool('codex', (path ?? '').split(':'));
+  if (!tool) throw Error('Codex is unavailable.');
+  let source = await realpath(tool.file);
+  if (source.endsWith('/node_modules/@openai/codex/bin/codex.js')) {
+    const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64';
+    source = join(
+      dirname(source),
+      '..',
+      'node_modules',
+      '@openai',
+      'codex-darwin-' + process.arch,
+      'vendor',
+      arch + '-apple-darwin',
+      'bin',
+      'codex'
+    );
+  }
+  const bin = join(await realpath(run.cwd), 'signed');
+  mkdirSync(bin, { mode: 0o700 });
+  // The adjacent helper runs Codex tools. It has no access to the login database.
+  for (const id of ['codex', 'codex-code-mode-host']) {
+    const original = id === 'codex' ? source : join(dirname(source), id);
+    if (!(await stat(original)).isFile()) throw Error('Expected a Codex executable.');
+    const binary = join(bin, id);
+    await copyFile(original, binary, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+    const check = await runTool(
+      '/usr/bin/codesign',
+      [
+        '--verify',
+        '--strict',
+        '-R=anchor apple generic and identifier "' +
+          id +
+          '" and certificate leaf[subject.OU] = "2DC432GLL2" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists',
+        binary
+      ],
+      {
+        cwd: '/',
+        env: { PATH: '/usr/bin:/bin', HOME: '/var/empty' },
+        timeoutMs: 10000,
+        maxBuffer: 4096
+      }
+    );
+    if (!check.ok) throw Error('Could not verify Codex for Keychain access.');
+  }
+  return join(bin, 'codex');
+}
+
+function runProcess(run: CliRun, env: NodeJS.ProcessEnv, verified?: string): Promise<CliOut> {
   return new Promise((resolve, reject) => {
     let file: string = run.cli;
     let args = run.args;
+    let executable = file;
+    let prefix: string[] = [];
     if (
       process.platform === 'darwin' &&
       run.cli !== 'grok' &&
       (run.cli === 'claude'
         ? args[0] === '-p' || (args[0] === 'auth' && args[1] === 'status')
-        : args[0] === 'exec')
+        : args[0] === 'exec' || args[0] === 'app-server')
     ) {
       const home = realpathSync(homedir());
       const profile = realpathSync(run.agent.profileDir ?? join(home, '.' + run.cli));
@@ -406,23 +499,39 @@ function spawnCli(run: CliRun, env: NodeJS.ProcessEnv): Promise<CliOut> {
         run.argsForCodexHome
       )
         args = run.argsForCodexHome(env.CODEX_HOME);
+      if (run.driver && provider === 'codex' && env.CODEX_HOME === profile)
+        throw new Error('Chat preview needs an isolated Codex profile.');
+      if (verified) env.HOME = home;
+      executable = verified ?? tool.file;
       file = '/usr/bin/sandbox-exec';
-      args = [
+      prefix = [
         ...providerBox(run.cli, home, profile, folder, {
           setup,
           images: run.images?.map((p) => realpathSync(p)),
           bound: env.CODEX_HOME === profile || !!env.CLAUDE_CONFIG_DIR,
-          command: args
+          command: args,
+          verifiedCodex: verified
         }),
-        tool.file,
-        ...args
+        executable
       ];
     }
-    const child = spawnTool(file, args, {
-      cwd: run.cwd,
-      env,
-      stdio: ['pipe', 'pipe', 'pipe']
-    });
+    function spawnCli(command: string[]) {
+      return spawnTool(file, [...prefix, ...command], {
+        cwd: run.cwd,
+        env,
+        stdio: ['pipe', 'pipe', 'pipe']
+      });
+    }
+    if (run.driver) {
+      void runDriver(
+        run,
+        run.driver,
+        { env, executable },
+        (extra) => spawnCli(extra ?? args) as ReturnType<DriverHost['start']>
+      ).then(resolve, reject);
+      return;
+    }
+    const child = spawnCli(args);
     let stdout = '';
     let stderr = '';
     let pending = '';
@@ -491,4 +600,64 @@ function spawnCli(run: CliRun, env: NodeJS.ProcessEnv): Promise<CliOut> {
     if (run.signal?.aborted) stop();
     else child.stdin?.end(run.input);
   });
+}
+
+// The driver owns framing only. The runner still owns the Mac sandbox, deadline and teardown.
+async function runDriver(
+  run: CliRun,
+  driver: ChatDriver,
+  options: Pick<DriverHost, 'env' | 'executable'>,
+  launch: DriverHost['start']
+): Promise<CliOut> {
+  const lifetime = new AbortController();
+  const signal = lifetime.signal;
+  let child: ReturnType<DriverHost['start']> | undefined;
+  let timedOut = false;
+  const events: string[] = [];
+  const emit: DriverHost['emit'] = (event) => {
+    if (signal.aborted) return;
+    const line = JSON.stringify(event);
+    if (event.type !== 'item.updated') events.push(line);
+    run.onLine?.(line);
+  };
+  const abort = () => lifetime.abort();
+  const expire = () => {
+    timedOut = true;
+    abort();
+  };
+  const start: DriverHost['start'] = (args) => {
+    if (child || signal.aborted || (args && run.cli !== 'claude'))
+      throw new Error('Invalid chat launch');
+    child = launch(args);
+    child.on('error', abort);
+    child.stdin.on('error', abort);
+    child.stderr.resume();
+    return child;
+  };
+  const stopped = new Promise<boolean>((resolve) =>
+    signal.addEventListener('abort', () => resolve(false), { once: true })
+  );
+  run.signal?.addEventListener('abort', abort, { once: true });
+  if (run.signal?.aborted) abort();
+  const timer = run.turnTime ? undefined : setTimeout(expire, run.ms);
+  run.turnTime?.start(run.ms, expire);
+  try {
+    const ok =
+      !signal.aborted &&
+      (await Promise.race([driver({ ...options, start, emit, signal }), stopped]));
+    return { code: ok && !signal.aborted ? 0 : 1, stdout: events.join('\n'), stderr: '', timedOut };
+  } finally {
+    clearTimeout(timer);
+    run.turnTime?.stop();
+    run.signal?.removeEventListener('abort', abort);
+    abort();
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const process = child;
+      process.stdin.end();
+      process.kill('SIGTERM');
+      const kill = setTimeout(() => process.kill('SIGKILL'), STOP_GRACE_MS);
+      kill.unref();
+      process.once('exit', () => clearTimeout(kill));
+    }
+  }
 }

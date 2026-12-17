@@ -1,0 +1,282 @@
+import { createHmac, randomUUID } from 'node:crypto';
+import { memory } from '@uuli/memory';
+import type { PermitCall } from './permits.ts';
+
+type Fields = Record<string, unknown>;
+const object = (v: unknown): Fields =>
+  v && typeof v === 'object' && !Array.isArray(v) ? (v as Fields) : {};
+const string = (v: unknown) => (typeof v === 'string' ? v : '');
+// Slack prefixes even its read tools. Keep this list exact so similarly named changes
+// (including sending a draft or requesting an upload URL) still need receipts.
+const slackRead =
+  /^slack_(?:search_(?:public|public_and_private|channels|users|emojis)|read_(?:channel|thread|canvas|user_profile|file|list)|list_(?:channel_members|user_channels|list_comments)|get_reactions)$/;
+const read =
+  /^(?:get|list|view|read|search|find|fetch|lookup|describe|count|check|query|extract|download)(?:_|$)/i;
+
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === 'object')
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((k) => [k, canonical(object(value)[k])])
+    );
+  return value;
+}
+
+export type Lookup = (tool: string, args: Fields) => Promise<unknown>;
+type Receipt = {
+  attempt: string;
+  action: string;
+  payload: string;
+  target: string;
+  prompt: string;
+  at: number;
+  confirmed?: true;
+  ref?: string;
+};
+type Prior = { source: string; receipt: Receipt };
+const uncertain =
+  'This change may already have gone through. I did not send it again. Check the destination before making another change.';
+
+function dataOf(value: unknown): unknown {
+  const result = object(value);
+  if (result.isError || result.is_error) return;
+  if (result.structuredContent) return result.structuredContent;
+  const content = result.content ?? value;
+  const text = Array.isArray(content) ? object(content[0]).text : content;
+  if (typeof text !== 'string') return content;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return;
+  }
+}
+
+// Keep only Linear identifiers. Never store the tool response, titles, comment bodies or URLs.
+function reference(tool: string, value: unknown) {
+  const id = string(object(value).id);
+  if (tool === 'save_issue' && /^[A-Z][A-Z0-9]{0,14}-[1-9]\d{0,9}$/.test(id)) return id;
+  if (tool === 'save_comment' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id))
+    return id;
+}
+
+async function checkLinear(tool: string, args: Fields, prior: Receipt, lookup: Lookup) {
+  const issue = string(args.issueId),
+    title = string(args.title);
+  const comment = tool === 'save_comment' && !args.id && !!issue && !!string(args.body);
+  const create = tool === 'save_issue' && !args.id && !!title;
+  if (!comment && !create) return;
+  const query = comment
+    ? { issueId: issue, limit: 100 }
+    : {
+        query: title,
+        fields: ['id', 'title', 'createdAt', 'project', 'projectId', 'projectMilestone'],
+        limit: 100,
+        ...(args.team ? { team: args.team } : {}),
+        ...(args.project ? { project: args.project } : {})
+      };
+  const data = dataOf(await lookup(comment ? 'list_comments' : 'list_issues', query));
+  const rows = Array.isArray(data) ? data : object(data)[comment ? 'comments' : 'issues'];
+  if (!Array.isArray(rows) || object(data).hasNextPage) return;
+  const found = rows.filter((row) => {
+    const value = object(row);
+    if (!(Date.parse(string(value.createdAt)) >= prior.at - 5000)) return false;
+    if (comment) return value.body === args.body;
+    const milestone = object(value.projectMilestone);
+    return (
+      value.title === title &&
+      (!args.project || args.project === value.project || args.project === value.projectId) &&
+      (!args.milestone || args.milestone === milestone.name || args.milestone === milestone.id)
+    );
+  });
+  return found.length === 1 ? reference(tool, found[0]) : undefined;
+}
+
+// Mixed outcomes need the service's confirmation alongside the duplicate notice.
+// A free-form reply could say both changes went through.
+export function writeReport() {
+  const confirmed: string[] = [];
+  const stopped = new Set<string>();
+  return {
+    confirmed: (text: string) => {
+      confirmed.push(text);
+    },
+    blocked: (text: string) => {
+      stopped.add(text);
+    },
+    summary: () => (stopped.size ? [...stopped, ...confirmed].join('\n\n') : '')
+  };
+}
+
+// The receipt belongs to the user's line, which survives Try again and disappears with the chat.
+// Serialize claims for the same chat, including overlapping calls from separate driver processes.
+export function connectorWrites(call: PermitCall) {
+  const chat = call.chat,
+    line = call.line;
+  if (!chat || !line || !call.once) return;
+  const digest = (value: unknown) =>
+    createHmac('sha256', chat)
+      .update(JSON.stringify(canonical(value)))
+      .digest('hex');
+  const pending = new Map<string, { id: string; tool: string; linear: boolean; slack: boolean }>();
+  const attempt = randomUUID();
+  const prompt = digest(call.question ?? line);
+  const notice = (text: string) => {
+    call.decision?.(text);
+    call.blocked?.(text);
+    return false;
+  };
+  async function claim(
+    entry: Receipt,
+    operation: string,
+    mutable: boolean
+  ): Promise<Prior | undefined> {
+    const db = (await memory()).db;
+    return db.transaction(async (tx) => {
+      await tx.query('select id from chats where id=$1 for update', [chat]);
+      const { rows } = await tx.query<Prior>(
+        `select m.id as source,w.value as receipt
+        from chat_messages m cross join lateral jsonb_each(m.trail->'connectorWrites') w
+        where m.chat_id=$1 and m.role='you' and w.value->>'action'=$2`,
+        [chat, entry.action]
+      );
+      const hit =
+        rows.find(
+          ({ receipt: r }) =>
+            r.payload === entry.payload && (!r.confirmed || r.prompt === entry.prompt || !mutable)
+        ) ??
+        rows.find(
+          ({ receipt: r, source }) =>
+            r.target === entry.target &&
+            (r.prompt === entry.prompt || source === line) &&
+            (r.attempt !== entry.attempt || !r.confirmed)
+        );
+      if (hit) return hit;
+      const saved = await tx.query(
+        `update chat_messages set trail=jsonb_set(
+        coalesce(trail,'{"steps":[],"summary":"","ms":0}'::jsonb),'{connectorWrites}',
+        coalesce(trail->'connectorWrites','{}'::jsonb) || $3::jsonb)
+        where id=$1 and chat_id=$2 and role='you' returning id`,
+        [line, chat, JSON.stringify({ [operation]: entry })]
+      );
+      if (!saved.rows.length) throw Error('Missing chat line');
+    });
+  }
+  async function begin(
+    id: string,
+    connection: string,
+    tool: string,
+    args: Fields,
+    linear: boolean,
+    lookup?: Lookup,
+    slack = false
+  ) {
+    if (slack && slackRead.test(tool)) return true;
+    if (
+      read.test(tool) &&
+      !/(?:^|_)(?:create|update|save|post|send|delete|remove|write|add)(?:_|$)/i.test(tool)
+    )
+      return true;
+    const operation = randomUUID();
+    const action = digest([connection, tool]);
+    const target = digest([
+      args.issueId,
+      args.id,
+      args.channel,
+      args.to,
+      args.parentId,
+      args.fileDigest
+    ]);
+    const entry = { attempt, action, target, payload: digest(args), prompt, at: Date.now() };
+    try {
+      // An explicit later edit can restore a previous value. A replay of the same prompt cannot.
+      const mutable = !!args.id || /^(?:set|edit|update)_/.test(tool);
+      const prior = await claim(entry, operation, mutable);
+      if (prior) {
+        const receipt = prior.receipt;
+        if (receipt.confirmed) {
+          const ref = receipt.ref ? ' (' + receipt.ref + ')' : '';
+          const message =
+            receipt.payload === entry.payload
+              ? 'This change was already confirmed'
+              : 'A previous change for this request was confirmed';
+          return notice(message + ref + '. I did not send it again.');
+        }
+        if (linear && lookup && receipt.payload === entry.payload) {
+          const ref = await checkLinear(tool, args, receipt, lookup).catch(() => undefined);
+          if (ref)
+            return notice(
+              'I found a matching ' +
+                (tool === 'save_issue' ? 'issue' : 'comment') +
+                ' in Linear (' +
+                ref +
+                '). I did not send another one.'
+            );
+        }
+        return notice(uncertain);
+      }
+      pending.set(id, { id: operation, tool, linear, slack });
+      return true;
+    } catch {
+      return notice(
+        'I couldn’t check for an earlier write, so I stopped before sending this change.'
+      );
+    }
+  }
+  // Release a claim only when we know the service could not have run the tool.
+  // A timeout, an ordinary failure or a lost reply must still block a replay.
+  async function cancel(id: string) {
+    const op = pending.get(id);
+    if (!op) return;
+    pending.delete(id);
+    try {
+      await (
+        await memory()
+      ).db.query(
+        "update chat_messages set trail=trail #- array['connectorWrites',$2::text] where id=$1 and trail->'connectorWrites' ? $2",
+        [line, op.id]
+      );
+    } catch {
+      // Keep the original claim if its removal couldn't be confirmed.
+    }
+  }
+  async function complete(id: string, success: boolean, result: unknown) {
+    const op = pending.get(id);
+    if (!op) return;
+    pending.delete(id);
+    if (!success || object(result).isError || object(result).is_error) return;
+    const ref = op.linear ? reference(op.tool, dataOf(result)) : undefined;
+    const outcome = op.linear
+      ? op.tool === 'upload'
+        ? 'Linear received the file'
+        : op.tool === 'save_comment'
+          ? 'Linear confirmed the comment'
+          : op.tool === 'save_issue'
+            ? 'Linear confirmed the issue'
+            : 'Linear confirmed a change'
+      : op.slack && op.tool === 'slack_send_message'
+        ? 'Slack confirmed the message'
+        : 'A connected service confirmed a change';
+    call.confirmed?.(outcome + (ref ? ' (' + ref + ')' : '') + '.');
+    try {
+      await (
+        await memory()
+      ).db.query(
+        `update chat_messages set trail=jsonb_set(trail,array['connectorWrites',$2::text],
+        (trail->'connectorWrites'->$2::text) || $3::jsonb) where id=$1 and trail->'connectorWrites' ? $2`,
+        [line, op.id, JSON.stringify({ confirmed: true, ref })]
+      );
+    } catch {
+      // The original claim stays uncertain. A retry still cannot dispatch another write.
+    }
+  }
+  function finish() {
+    if (pending.size)
+      notice(
+        'I couldn’t confirm whether a connected service saved the change. Check the destination before trying again.'
+      );
+  }
+  return { begin, cancel, complete, finish };
+}
+export type ConnectorWrites = NonNullable<ReturnType<typeof connectorWrites>>;

@@ -1,7 +1,7 @@
 <script lang="ts">
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import { send } from '#lib/api.ts';
-  import { readAgain } from '#lib/chats/store.svelte.ts';
+  import { readAgain, noteCard } from '#lib/chats/store.svelte.ts';
 
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { runSave } from '#lib/ui/undo.ts';
@@ -14,10 +14,12 @@
    */
   let {
     chat,
+    line,
     note,
     spaced = false
   }: {
     chat: string;
+    line: string;
     note: {
       id: string;
       text: string;
@@ -42,7 +44,9 @@
     );
     if (r && !r.value.ok) toast(r.value.why ?? 'That did not save. Try again.');
     else if (r) toast(done);
-    await readAgain(chat);
+    if (r?.value.ok && ('no' in body || 'undo' in body))
+      await noteCard(chat, line, 'no' in body ? 'calendarNo' : 'calendarUndo');
+    else await readAgain(chat);
     busy = false;
   }
 

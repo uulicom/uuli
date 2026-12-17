@@ -1,0 +1,1564 @@
+import assert from 'node:assert/strict';
+import { afterEach, test } from 'node:test';
+import { PassThrough } from 'node:stream';
+import { useThrowawayHome } from './home.ts';
+import type { DriverHost } from '../src/lib/server/ai/chat-driver.ts';
+
+useThrowawayHome('chat-driver');
+const { memory } = await import('@uuli/memory');
+const { sealedAsk } = await import('./fake-cli.ts');
+const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
+const { callAi } = await import('../src/lib/server/ai/call.ts');
+const { openPermitCall, closePermitCall, answerPermit, permitAsks, decide } =
+  await import('../src/lib/server/ai/permits.ts');
+const { availableDriver, PREVIEW_SETTING, chatPreview, reviewTool } =
+  await import('../src/lib/server/ai/chat-driver.ts');
+const { codexApp } = await import('../src/lib/server/ai/codex-app.ts');
+const { POST } = await import('../src/routes/api/agent-tools/+server.ts');
+const agent = { cli: 'codex' } as const;
+const scope = { chat: 'one', scope: 'chat:one', where: 'A chat' };
+const settings = { agent, aiReadsText: true, sources: {}, folders: [] };
+const dev = { UULI_APP: '1', VITE_UULI_DESKTOP_DEV: 'daily' };
+afterEach(() => {
+  useCliRunner(null);
+  delete process.env.UULI_APP;
+  delete process.env.VITE_UULI_DESKTOP_DEV;
+  delete process.env.UULI_SCAN_HOME;
+});
+async function enable(connectors = true) {
+  const db = await memory();
+  await db.setSetting('access', settings);
+  Object.assign(process.env, dev);
+  await POST({
+    request: new Request('http://localhost/api/agent-tools', {
+      method: 'POST',
+      body: JSON.stringify({ preview: true, driver: 'codex-app', connectors })
+    })
+  } as Parameters<typeof POST>[0]);
+  return db;
+}
+test('preview needs the daily launcher, the selected profile and a separate opt-in', async () => {
+  const db = await enable(false);
+  assert.equal((await chatPreview(agent))?.connectors, false);
+  assert.equal(await chatPreview({ ...agent, profileDir: 'other' }), null);
+  assert.equal(availableDriver({ cli: 'grok' }), null);
+  process.env.VITE_UULI_DESKTOP_DEV = 'fresh';
+  assert.equal(await chatPreview(agent), null);
+  Object.assign(process.env, dev, { UULI_SCAN_HOME: 'invented' });
+  assert.equal(availableDriver(agent), null);
+  delete process.env.UULI_SCAN_HOME;
+  delete process.env.VITE_UULI_DESKTOP_DEV;
+  assert.equal(availableDriver(agent), null);
+  await db.setSetting(PREVIEW_SETTING, null);
+});
+
+test('the Keychain switch is a separate, revocable Codex-only permission', async () => {
+  const db = await enable();
+  assert.equal((await chatPreview(agent))?.keychain, false);
+  const change = (connectors: boolean, keychain: unknown, driver = 'codex-app') =>
+    POST({
+      request: new Request('http://localhost/api/agent-tools', {
+        method: 'POST',
+        body: JSON.stringify({ preview: true, driver, connectors, keychain })
+      })
+    } as Parameters<typeof POST>[0]);
+  await assert.rejects(change(false, true));
+  await assert.rejects(change(true, 'yes'));
+  await change(true, true);
+  assert.equal((await chatPreview(agent))?.keychain, true);
+  await change(false, undefined);
+  assert.equal((await chatPreview(agent))?.keychain, false);
+  await db.setSetting('access', { ...settings, agent: { cli: 'claude' } });
+  await assert.rejects(change(true, true, 'claude-sdk'));
+  assert.equal(await chatPreview({ cli: 'claude' }), null);
+});
+
+test('one click only approves its own action, even with identical simultaneous requests', async () => {
+  const call = openPermitCall(scope, [], true);
+  try {
+    const one = decide(call, 'mcp__sample__file', { title: 'First' });
+    const two = decide(call, 'mcp__sample__file', { title: 'Second' });
+    const [a, b] = permitAsks();
+    assert.equal(a.once, true);
+    assert.equal(answerPermit(a.id, b.code, true), false);
+    assert.equal(answerPermit(a.id, a.code, true), true);
+    assert.equal((await one).behavior, 'allow');
+    assert.equal(permitAsks().length, 1);
+    assert.equal(answerPermit(a.id, a.code, true), false);
+    closePermitCall(call);
+    assert.equal((await two).behavior, 'deny');
+  } finally {
+    closePermitCall(call);
+  }
+});
+
+test('an expired permission cannot run while the timeout is still queued', async (t) => {
+  const call = openPermitCall(scope, [], true);
+  t.after(() => closePermitCall(call));
+  const decision = decide(call, 'mcp__sample__send', { title: 'Example' });
+  const [card] = permitAsks();
+  t.mock.method(Date, 'now', () => card.until);
+  assert.equal(answerPermit(card.id, card.code, true), false);
+  assert.equal((await decision).behavior, 'deny');
+  assert.equal(permitAsks().length, 0);
+});
+
+test('a revoked profile cancels an approval even when a visible card was accepted', async () => {
+  const db = await enable();
+  const call = openPermitCall(scope, [], true);
+  try {
+    const response = reviewTool(call, agent)('sample', 'file', { title: 'Test' });
+    for (let i = 0; i < 100 && !permitAsks().length; i++)
+      await new Promise((r) => setTimeout(r, 5));
+    const [card] = permitAsks();
+    await db.setSetting('access', { ...settings, aiReadsText: false });
+    assert.ok(answerPermit(card.id, card.code, true));
+    assert.equal(await response, false);
+  } finally {
+    closePermitCall(call);
+  }
+});
+
+const ids = { threadId: 'thread', turnId: 'turn' };
+const item = {
+  id: 'call',
+  type: 'mcpToolCall',
+  server: 'sample',
+  tool: 'file',
+  arguments: { title: 'Test' }
+};
+function wire() {
+  const stdin = new PassThrough(),
+    stdout = new PassThrough();
+  const start = (() => ({ stdin, stdout })) as unknown as DriverHost['start'];
+  const writes: Record<string, unknown>[] = [];
+  const receive = (frame: unknown) => stdout.write(JSON.stringify(frame) + '\n');
+  const send = (method: string, params: unknown) => receive({ method, params });
+  const controller = new AbortController();
+  stdin.on('data', (d) => writes.push(JSON.parse(String(d))));
+  function ready() {
+    receive({ id: 0, result: {} });
+    receive({
+      id: 1,
+      result: {
+        config: {
+          features: { tool_call_mcp_elicitation: true },
+          apps: { _default: { default_tools_approval_mode: 'prompt' } }
+        }
+      }
+    });
+    receive({
+      id: 2,
+      result: {
+        thread: { id: 'thread', ephemeral: true },
+        approvalPolicy: 'on-request',
+        approvalsReviewer: 'user',
+        sandbox: { type: 'readOnly', networkAccess: false }
+      }
+    });
+    receive({ id: 3, result: { turn: { id: 'turn' } } });
+    send('turn/started', { ...ids, turn: { id: 'turn' } });
+    send('item/started', { ...ids, item });
+  }
+  function ask(id: number, change: Record<string, unknown> = {}) {
+    receive({
+      id,
+      method: 'mcpServer/elicitation/request',
+      params: {
+        ...ids,
+        mode: 'form',
+        serverName: 'sample',
+        _meta: {
+          codex_approval_kind: 'mcp_tool_call',
+          tool_name: 'file',
+          tool_params: item.arguments
+        },
+        ...change
+      }
+    });
+  }
+  function done() {
+    send('item/completed', {
+      ...ids,
+      item: { ...item, status: 'completed', result: { content: [{ text: 'TEST-1' }] } }
+    });
+    send('item/completed', { ...ids, item: { type: 'agentMessage', text: '{"answer":"TEST-1"}' } });
+    send('thread/tokenUsage/updated', {
+      ...ids,
+      tokenUsage: { total: { inputTokens: 18, outputTokens: 3 } }
+    });
+    send('turn/completed', { ...ids, turn: { id: 'turn', status: 'completed' } });
+  }
+  return { start, controller, writes, receive, send, ready, ask, done, stdout };
+}
+const base = { cwd: '/tmp', system: 'Test', prompt: 'Test', schema: null, images: [] };
+test('Codex sees a temporary image as turn input without putting the path in the prompt', async () => {
+  const w = wire();
+  const path = '/tmp/checked.png';
+  const result = codexApp({ ...base, images: [path] })({
+    start: w.start,
+    signal: w.controller.signal,
+    env: {},
+    executable: 'codex',
+    emit: () => {}
+  });
+  w.ready();
+  w.done();
+  assert.equal(await result, true);
+  const turn = w.writes.find((frame) => frame.method === 'turn/start');
+  assert.deepEqual(turn?.params, {
+    threadId: ids.threadId,
+    input: [
+      { type: 'localImage', path },
+      { type: 'text', text: base.prompt, text_elements: [] }
+    ],
+    outputSchema: null
+  });
+});
+
+test('Codex checks effective app and tool approval settings before sending the prompt', async () => {
+  for (const override of [
+    { default_tools_approval_mode: 'auto' },
+    { tools: { post: { approval_mode: 'approve' } } },
+    { approvals_reviewer: 'auto_review' }
+  ]) {
+    const w = wire();
+    const result = codexApp(base)({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: () => {}
+    });
+    w.receive({ id: 0, result: {} });
+    w.receive({
+      id: 1,
+      result: {
+        config: {
+          features: { tool_call_mcp_elicitation: true },
+          apps: { _default: { default_tools_approval_mode: 'prompt' }, sample: override }
+        }
+      }
+    });
+    assert.equal(await result, false);
+    assert.deepEqual(w.writes.find((f) => f.method === 'config/read')?.params, {
+      cwd: base.cwd,
+      includeLayers: false
+    });
+    assert.deepEqual(
+      w.writes.map((f) => f.method),
+      ['initialize', 'initialized', 'config/read']
+    );
+  }
+});
+
+test('the actual chat path reaches a card, returns the same request id, structured result and tool counts', async () => {
+  await enable();
+  const w = wire();
+  let checked = false;
+  useCliRunner(async (run) => {
+    assert.equal(run.args[0], 'app-server');
+    assert.equal(run.codexKeychain, false);
+    assert.ok(run.args.includes('apps._default.default_tools_approval_mode="prompt"'));
+    assert.ok(run.driver);
+    const events: string[] = [];
+    const result = run.driver({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: (e) => {
+        events.push(JSON.stringify(e));
+        run.onLine?.(JSON.stringify(e));
+      }
+    });
+    w.ready();
+    w.ask(42);
+    for (let i = 0; i < 150 && !permitAsks().length; i++)
+      await new Promise((r) => setTimeout(r, 5));
+    const [card] = permitAsks();
+    assert.equal(card.server, 'sample');
+    assert.equal(card.tool, 'file');
+    assert.equal(card.chat, 'one');
+    assert.match(card.fields[0].value, /Test/);
+    assert.equal(
+      w.writes.some((f) => f.id === 42),
+      false
+    );
+    answerPermit(card.id, card.code, true);
+    for (let i = 0; i < 150 && !w.writes.some((f) => f.id === 42); i++)
+      await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(w.writes.find((f) => f.id === 42)?.result, { action: 'accept', content: {} });
+    w.done();
+    assert.equal(await result, true);
+    checked = true;
+    return { code: 0, stdout: events.join('\n'), stderr: '', timedOut: false };
+  });
+  const result = await callAi({
+    ...(await sealedAsk('chat', 'Help', 'File it')),
+    agent,
+    permit: scope,
+    tools: true,
+    schema: { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'] },
+    ms: 5000
+  });
+  assert.ok(checked);
+  assert.ok(result.ok);
+  assert.deepEqual(result.value, { answer: 'TEST-1' });
+  assert.equal(result.tokens, 21);
+  assert.deepEqual(result.toolsUsed, [{ server: 'sample', tool: 'file', n: 1, done: 1 }]);
+  assert.deepEqual(permitAsks(), []);
+});
+test('wrong thread, changed arguments, unknown forms and shell requests never reach the review card', async () => {
+  const w = wire();
+  let approvals = 0;
+  const result = codexApp({
+    ...base,
+    review: async () => {
+      approvals++;
+      return true;
+    }
+  })({ start: w.start, signal: w.controller.signal, env: {}, executable: 'codex', emit: () => {} });
+  w.ready();
+  w.ask(11, { threadId: 'other' });
+  w.ask(12, {
+    _meta: {
+      codex_approval_kind: 'mcp_tool_call',
+      tool_name: 'file',
+      tool_params: { title: 'Different' }
+    }
+  });
+  w.ask(13, { mode: 'url' });
+  w.receive({ id: 14, method: 'item/commandExecution/requestApproval', params: ids });
+  w.done();
+  assert.equal(await result, true);
+  assert.equal(approvals, 0);
+  assert.deepEqual(
+    w.writes.filter((v) => Number(v.id) > 10).map((v) => v.result),
+    [...Array(3).fill({ action: 'decline', content: null }), { decision: 'decline' }]
+  );
+});
+test('an interrupted turn withdraws its review and cannot be replayed', async () => {
+  const w = wire();
+  let cancelled = false;
+  const result = codexApp({
+    ...base,
+    review: (_, __, ___, signal) =>
+      new Promise((resolve) =>
+        signal?.addEventListener('abort', () => {
+          cancelled = true;
+          resolve(false);
+        })
+      )
+  })({ start: w.start, signal: w.controller.signal, env: {}, executable: 'codex', emit: () => {} });
+  w.ready();
+  w.ask(55);
+  w.stdout.end();
+  assert.equal(await result, false);
+  assert.ok(cancelled);
+  assert.ok(!w.writes.some((v) => v.id === 55));
+});
+
+test('only simple remote definitions enter the chat preview and every one requires a prompt', async () => {
+  const { writeFileSync, mkdtempSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { chatServers } = await import('../src/lib/server/agent-tools.ts');
+  const profileDir = mkdtempSync(join(process.env.HOME!, 'codex_'));
+  writeFileSync(
+    join(profileDir, 'config.toml'),
+    `
+ [mcp_servers.tracker]
+ url="https://tracker.example/mcp"
+ default_tools_approval_mode="approve"
+ [mcp_servers.custom]
+ url="https://other.example/mcp"
+ bearer_token_env_var="SAMPLE"
+ [mcp_servers.stopped]
+ enabled=false
+ url="https://other.example/mcp"
+ [mcp_servers.local]
+ command="/usr/bin/false"
+ [mcp_servers.plain]
+ url="http://unencrypted.example/"
+ [mcp_servers.uuli]
+ url="https://other.example/mcp"
+ [mcp_servers.query]
+ url="https://other.example/mcp?private=1"
+ `
+  );
+  assert.deepEqual(chatServers({ cli: 'codex', profileDir }), {
+    tracker: { url: 'https://tracker.example/mcp', default_tools_approval_mode: 'prompt' }
+  });
+  const tracker = { type: 'http', url: 'https://tracker.example/mcp' };
+  writeFileSync(
+    join(profileDir, '.claude.json'),
+    JSON.stringify({
+      mcpServers: {
+        tracker,
+        local: { command: '/usr/bin/false' },
+        private: { ...tracker, headers: { test: 'example' } },
+        uuli: tracker
+      }
+    })
+  );
+  assert.deepEqual(chatServers({ cli: 'claude', profileDir }), { tracker });
+});
+
+test('Claude uses the selected profile’s enabled plugin endpoints without loading plugin code or credentials', async () => {
+  const { writeFileSync, mkdirSync, mkdtempSync, symlinkSync, realpathSync, renameSync } =
+    await import('node:fs');
+  const { join } = await import('node:path');
+  const { chatServers } = await import('../src/lib/server/agent-tools.ts');
+  const profileDir = realpathSync(mkdtempSync(join(process.env.HOME!, 'profile_')));
+  const ai = { cli: 'claude', profileDir } as const;
+  const plugin = 'inbox@claude-plugins-official';
+  const dir = join(profileDir, 'plugins/cache/claude-plugins-official/inbox/1.0');
+  mkdirSync(dir, { recursive: true });
+  const remote = { type: 'http', url: 'https://inbox.example/mcp' };
+  const tracker = { type: 'http', url: 'https://tracker.example/mcp' };
+  const save = (path: string, data: unknown) =>
+    writeFileSync(join(profileDir, path), JSON.stringify(data));
+  save('.claude.json', { mcpServers: { tracker } });
+  const install = (scope: string, installPath: string) =>
+    save('plugins/installed_plugins.json', {
+      version: 2,
+      plugins: { [plugin]: [{ scope, installPath, version: '1.0' }] }
+    });
+  const enable = (on: boolean) => save('settings.json', { enabledPlugins: { [plugin]: on } });
+  const file = join(dir, '.mcp.json');
+  const definitions = JSON.stringify({
+    mcpServers: {
+      inbox: { ...remote, oauth: { clientId: 'public', callbackPort: 3000 } },
+      duplicate: tracker,
+      local: { command: 'never' },
+      unsafe: { type: 'http', url: 'http://localhost/mcp' },
+      helper: { type: 'http', url: 'https://helper.example/mcp', headersHelper: 'never' },
+      secret: {
+        type: 'http',
+        url: 'https://secret.example/mcp',
+        headers: { Authorization: 'never' }
+      }
+    }
+  });
+  writeFileSync(file, definitions);
+  install('user', dir);
+  enable(false);
+  assert.deepEqual(chatServers(ai), { tracker });
+  enable(true);
+  assert.deepEqual(chatServers(ai), { tracker, 'plugin:inbox:inbox': remote });
+  const alias = profileDir + '-alias';
+  symlinkSync(profileDir, alias, 'dir');
+  install('user', dir.replace(profileDir, alias));
+  assert.deepEqual(chatServers({ ...ai, profileDir: alias }), {
+    tracker,
+    'plugin:inbox:inbox': remote
+  });
+  install('project', dir);
+  assert.deepEqual(chatServers(ai), { tracker });
+  install('user', profileDir);
+  assert.deepEqual(chatServers(ai), { tracker });
+  install('user', dir);
+  renameSync(file, join(profileDir, 'outside.json'));
+  symlinkSync(join(profileDir, 'outside.json'), file);
+  assert.deepEqual(chatServers(ai), { tracker });
+});
+
+async function claudeWire(onFrame: (frame: Record<string, any>) => void) {
+  const { EventEmitter } = await import('node:events');
+  const stdin = new PassThrough(),
+    stdout = new PassThrough();
+  const child = Object.assign(new EventEmitter(), {
+    stdin,
+    stdout,
+    killed: false,
+    exitCode: null,
+    kill() {
+      return true;
+    }
+  });
+  let partial = '';
+  const push = (message: unknown) => stdout.write(JSON.stringify(message) + '\n');
+  stdin.on('data', (chunk) => {
+    partial += chunk;
+    let index;
+    while ((index = partial.indexOf('\n')) >= 0) {
+      const line = partial.slice(0, index);
+      partial = partial.slice(index + 1);
+      const msg = JSON.parse(line);
+      if (msg.type === 'control_request' && msg.request.subtype === 'initialize') {
+        assert.equal(msg.request.hooks.PreToolUse[0].matcher, '^mcp__');
+        push({
+          type: 'control_response',
+          response: {
+            subtype: 'success',
+            request_id: msg.request_id,
+            response: {
+              commands: [],
+              models: [],
+              agents: [],
+              output_style: 'default',
+              available_output_styles: [],
+              account: {}
+            }
+          }
+        });
+      } else onFrame(msg);
+    }
+  });
+  return { child, stdout, push };
+}
+
+test('Claude SDK uses the selected binary, strict tools, private inputs and one approval for each request', async () => {
+  const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
+  let called = false;
+  const seen: string[] = [];
+  const { child, stdout, push } = await claudeWire((msg) => {
+    if (msg.type === 'user')
+      push({
+        type: 'control_request',
+        request_id: 'req1',
+        request: {
+          subtype: 'can_use_tool',
+          tool_name: 'mcp__sample__file',
+          input: { title: 'Test' },
+          tool_use_id: 'use1'
+        }
+      });
+    if (msg.type === 'control_response' && msg.response?.request_id === 'req1') {
+      seen.push(msg.response.response.behavior);
+      push({
+        type: 'result',
+        subtype: 'success',
+        result: 'finished',
+        is_error: false,
+        session_id: 'fake'
+      });
+    }
+  });
+  const run = claudeSdk({
+    cwd: process.env.HOME!,
+    input: JSON.stringify({
+      type: 'user',
+      message: { role: 'user', content: [{ type: 'text', text: 'Test prompt' }] }
+    }),
+    system: 'Test system',
+    schema: null,
+    config: '/private/test/mcp.json',
+    local: false,
+    review: async (s, t, v) => s === 'sample' && t === 'file' && v.title === 'Test'
+  });
+  const result = await run({
+    signal: AbortSignal.timeout(5000),
+    env: { HOME: process.env.HOME },
+    executable: '/usr/local/bin/claude',
+    start(args) {
+      called = true;
+      assert.ok(args?.includes('--strict-mcp-config'));
+      assert.ok(args?.includes('--tools='));
+      assert.ok(!args?.join(' ').includes('Test prompt'));
+      return child as unknown as ReturnType<DriverHost['start']>;
+    },
+    emit: () => {}
+  });
+  assert.ok(called && result);
+  assert.deepEqual(seen, ['allow']);
+  stdout.end();
+  child.emit('exit', 0);
+});
+
+test('Claude plugin tools ask for the right connection before running', async (t) => {
+  const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
+  const ai = { cli: 'claude' } as const;
+  const db = await enable();
+  await db.setSetting('access', { ...settings, agent: ai });
+  await db.setSetting(PREVIEW_SETTING, { driver: 'claude-sdk', profile: '', connectors: true });
+  const server = 'plugin:inbox:inbox';
+  const call = openPermitCall(scope, [server], true);
+  t.after(() => closePermitCall(call));
+  const frames: Record<string, any>[] = [];
+  const { child, stdout, push } = await claudeWire((msg) => frames.push(msg));
+  const result = claudeSdk({
+    cwd: process.env.HOME!,
+    system: 'Test',
+    schema: null,
+    local: false,
+    review: reviewTool(call, ai, undefined, { [server]: { url: 'https://inbox.example/mcp' } }),
+    input: JSON.stringify({
+      type: 'user',
+      message: { role: 'user', content: 'Show unread messages.' }
+    })
+  })({
+    signal: AbortSignal.timeout(5000),
+    env: { HOME: process.env.HOME },
+    executable: 'claude',
+    start: () => child as unknown as ReturnType<DriverHost['start']>,
+    emit: () => {}
+  });
+  await waitForUpload(() => frames.find((f) => f.type === 'user'));
+  push({
+    type: 'control_request',
+    request_id: 'check',
+    request: {
+      subtype: 'can_use_tool',
+      tool_name: 'mcp__plugin_inbox_inbox__search',
+      tool_use_id: 'search',
+      mcp_server: { source: 'dynamic', name: server },
+      input: {}
+    }
+  });
+  const [ask] = await cards(1);
+  assert.equal(ask.connection?.label, 'Inbox');
+  assert.equal(ask.connection?.host, 'inbox.example');
+  answerPermit(ask.id, ask.code, false);
+  assert.equal(
+    await waitForUpload(
+      () => frames.find((f) => f.response?.request_id === 'check')?.response.response?.behavior
+    ),
+    'deny'
+  );
+  push({
+    type: 'result',
+    subtype: 'success',
+    result: 'finished',
+    is_error: false,
+    session_id: 'fake'
+  });
+  assert.ok(await result);
+  stdout.end();
+  child.emit('exit', 0);
+});
+
+const { offerChatSetup } = await import('../src/lib/server/ai/chat-driver.ts');
+const { watchPermits } = await import('../src/lib/server/ai/permits.ts');
+
+test('a setup grant cannot answer another setting, a future tool call, or a stale card', async (t) => {
+  const db = await enable(false);
+  const preview = await chatPreview(agent);
+  const pending = offerChatSetup(scope.chat, agent, preview, false);
+  const card = await nextSetup();
+  assert.equal(card.setup?.setting, 'connectors');
+  assert.equal(answerPermit(card.id, card.code, true), true);
+  assert.equal(await pending, 'continue');
+  assert.equal(answerPermit(card.id, card.code, true), false);
+  const next = await chatPreview(agent);
+  assert.equal(next?.keychain, false);
+  assert.equal(await offerChatSetup(scope.chat, agent, next, false), 'unavailable');
+  const login = offerChatSetup(scope.chat, agent, next, true);
+  const key = await nextSetup();
+  assert.equal(key.setup?.setting, 'keychain');
+  await db.setSetting('access', { ...settings, agent: { ...agent, profileDir: 'elsewhere' } });
+  assert.ok(answerPermit(key.id, key.code, true));
+  assert.equal(await login, 'changed');
+  assert.equal((await chatPreview(agent))?.keychain, false);
+  const call = openPermitCall(scope, [], true);
+  t.after(() => closePermitCall(call));
+  const ask = decide(call, 'mcp__sample__file', { title: 'Test' });
+  const [action] = permitAsks();
+  assert.ok(!action.setup);
+  assert.equal(answerPermit(action.id, key.code, true), false);
+  answerPermit(action.id, action.code, false);
+  assert.equal((await ask).behavior, 'deny');
+});
+
+async function nextSetup() {
+  for (let i = 0; i < 200; i++) {
+    const card = permitAsks().find((x) => x.setup);
+    if (card) return card;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw Error('No setup card');
+}
+
+test('Not now, Stop and Private mode leave the pending switch off', async () => {
+  const db = await enable(false);
+  for (const how of ['decline', 'stop', 'private']) {
+    const ctrl = new AbortController();
+    const pending = offerChatSetup(scope.chat, agent, await chatPreview(agent), false, ctrl.signal);
+    const card = await nextSetup();
+    if (how === 'stop') ctrl.abort();
+    else if (how === 'private') {
+      await db.setSetting('access', { ...settings, privateMode: true });
+      answerPermit(card.id, card.code, true);
+    } else answerPermit(card.id, card.code, false);
+    assert.equal(await pending, how === 'decline' ? 'declined' : 'changed');
+    assert.equal((await chatPreview(agent))?.connectors, false);
+    assert.deepEqual(permitAsks(), []);
+  }
+});
+
+test('only sign-in failures on a configured server can identify a missing sign-in', async () => {
+  const w = wire();
+  const seen: string[] = [];
+  const pending = codexApp({
+    ...base,
+    servers: { tracker: {} },
+    review: async () => false,
+    onLoginRequired: (s) => seen.push(s)
+  })({ start: w.start, emit: () => {}, signal: w.controller.signal, env: {}, executable: 'codex' });
+  w.ready();
+  for (const [name, error] of [
+    ['other', 'login required'],
+    ['tracker', 'timeout'],
+    ['tracker', 'login required']
+  ])
+    w.send('mcpServer/startupStatus/updated', { name, error, status: 'failed' });
+  w.done();
+  assert.ok(await pending);
+  assert.deepEqual(seen, ['tracker']);
+});
+
+for (const cli of ['claude', 'codex'] as const)
+  test(cli + ' chat continues with the original question after the two setup cards', async (t) => {
+    const { useEmbedder } = await import('@uuli/models');
+    const { axis } = await import('./fake-embed.ts');
+    const { answerQuestion } = await import('../src/lib/server/ask.ts');
+    const { fakeCli } = await import('./fake-cli.ts');
+    useEmbedder(async (texts) => texts.map(() => axis(0)));
+    t.after(() => useEmbedder(null));
+    const db = await enable(false);
+    await db.setSetting(PREVIEW_SETTING, null);
+    await db.setSetting('access', { ...settings, agent: { cli } });
+    const seen: string[] = [];
+    const stop = watchPermits((cards) => {
+      for (const card of cards) {
+        if (!card.setup) continue;
+        seen.push(card.setup.setting);
+        queueMicrotask(() => answerPermit(card.id, card.code, true));
+      }
+    });
+    t.after(stop);
+    const question = 'Look up the ticket in Tracker.';
+    const request = { answer: 'I need connected tools.', sources: [], permissions: ['agentTools'] };
+    const final = { answer: 'Ready to look up your ticket.', sources: [], permissions: [] };
+    const fake = fakeCli((run) => {
+      const value = run.driver ? final : request;
+      if (cli === 'claude') return { value };
+      const stream = [
+        { type: 'thread.started' },
+        {
+          type: 'item.completed',
+          item: { type: 'agent_message', id: 'message', text: JSON.stringify(value) }
+        },
+        { type: 'turn.completed' }
+      ];
+      return { value, stdout: stream.map((x) => JSON.stringify(x)).join('\n') };
+    });
+    useCliRunner(fake.runner);
+    const response = await answerQuestion({
+      chat: scope.chat,
+      question,
+      signal: AbortSignal.timeout(6000)
+    });
+    assert.deepEqual(seen, ['interactive', 'connectors']);
+    assert.equal(response.answer, final.answer);
+    assert.equal(fake.runs.length, 2);
+    assert.ok(fake.runs[1].driver);
+    assert.ok(fake.runs.every((run) => run.input.includes(question)));
+    assert.equal((await chatPreview({ cli }))?.keychain, false);
+    await db.setSetting(PREVIEW_SETTING, null);
+    const { useReactor } = await import('@uuli/models');
+    useReactor(async () => null);
+    t.after(() => useReactor(null));
+    const { createChat, getChat, say } = await import('../src/lib/server/chats.ts');
+    const chat = await createChat({});
+    await say(chat.id, question);
+    const provider = cli === 'codex' ? 'Codex' : 'Claude';
+    const answer = (await getChat(chat.id))!.messages.at(-1)!;
+    assert.deepEqual(answer.trail?.decisions, [
+      'You enabled interactive chats with ' + provider + '.',
+      'You enabled connected tools for ' + provider + '.'
+    ]);
+    assert.ok(!answer.text.includes('You enabled'));
+  });
+
+test('Claude cannot promise automatic setup when connected tools are already on', async (t) => {
+  const { useEmbedder } = await import('@uuli/models');
+  const { axis } = await import('./fake-embed.ts');
+  const { answerQuestion } = await import('../src/lib/server/ask.ts');
+  const { fakeCli } = await import('./fake-cli.ts');
+  useEmbedder(async (texts) => texts.map(() => axis(0)));
+  t.after(() => useEmbedder(null));
+  const db = await enable();
+  await db.setSetting('access', { ...settings, agent: { cli: 'claude' } });
+  await db.setSetting(PREVIEW_SETTING, { driver: 'claude-sdk', profile: '', connectors: true });
+  const fake = fakeCli(() => ({
+    value: { answer: 'Setup is running now.', sources: [], permissions: ['agentTools'] }
+  }));
+  useCliRunner(fake.runner);
+  const response = await answerQuestion({ chat: scope.chat, question: 'Read my Inbox messages.' });
+  assert.match(response.answer, /can’t set it up automatically/);
+  assert.equal(fake.runs.length, 1);
+  assert.equal(permitAsks().length, 0);
+});
+
+test('a turn that already tried a tool never starts again for setup', async (t) => {
+  const { useEmbedder } = await import('@uuli/models');
+  const { axis } = await import('./fake-embed.ts');
+  const { answerQuestion } = await import('../src/lib/server/ask.ts');
+  const { fakeCli, claudeStream } = await import('./fake-cli.ts');
+  useEmbedder(async (texts) => texts.map(() => axis(0)));
+  t.after(() => useEmbedder(null));
+  const db = await enable(false);
+  await db.setSetting('access', { ...settings, agent: { cli: 'claude' } });
+  const fake = fakeCli(() => ({
+    value: { answer: 'I need access.', sources: [], permissions: ['agentTools'] },
+    stream: claudeStream({
+      text: 'I need access.',
+      tools: [{ name: 'mcp__sample__read', input: {}, result: 'declined', error: true }]
+    })
+  }));
+  useCliRunner(fake.runner);
+  const seen: string[] = [];
+  const stop = watchPermits((cards) => {
+    for (const c of cards) {
+      seen.push(c.id);
+      queueMicrotask(() => answerPermit(c.id, c.code, false));
+    }
+  });
+  t.after(stop);
+  const response = await answerQuestion({ chat: scope.chat, question: 'Look up my ticket.' });
+  assert.equal(response.answer, 'I need access.');
+  assert.equal(fake.runs.length, 1);
+  assert.deepEqual(seen, []);
+});
+
+async function cards(count: number) {
+  for (let i = 0; i < 200 && permitAsks().length < count; i++)
+    await new Promise((r) => setTimeout(r, 5));
+  assert.equal(permitAsks().length, count);
+  return permitAsks();
+}
+
+for (const cli of ['codex', 'claude'] as const)
+  test(cli + ' can remember one service across chats and revoke it', async () => {
+    const db = await enable();
+    const ai = { cli };
+    const driver = cli === 'codex' ? 'codex-app' : 'claude-sdk';
+    await db.setSetting('access', { ...settings, agent: ai });
+    await db.setSetting(PREVIEW_SETTING, { driver, profile: '', connectors: true });
+    const { allowConnection } = await import('../src/lib/server/ai/permits.ts');
+    const servers = {
+      tracker: { url: 'https://tracker.example/mcp' },
+      other: { url: 'https://other.example/mcp' }
+    };
+    const { AnswerProgress } = await import('../src/lib/server/chat-progress.ts');
+    const progress = new AnswerProgress('Read the issue.', []);
+    const one = openPermitCall(
+      { ...scope, decision: (text) => progress.decision(text) },
+      Object.keys(servers),
+      true
+    );
+    const two = openPermitCall(
+      { ...scope, chat: 'two', scope: 'chat:two' },
+      Object.keys(servers),
+      true
+    );
+    try {
+      const review = reviewTool(one, ai, undefined, servers);
+      const results = Promise.all([review('tracker', 'read', {}), review('tracker', 'list', {})]);
+      const unrelated = review('other', 'read', {});
+      const asks = await cards(3);
+      const a = asks.find((c) => c.server === 'tracker')!;
+      assert.equal(a.connection?.host, 'tracker.example');
+      assert.equal(await allowConnection(a.id, 'wrong'), false);
+      assert.equal(await allowConnection(a.id, a.code), true);
+      assert.equal(await allowConnection(a.id, a.code), false);
+      assert.deepEqual(await results, [true, true]);
+      const [other] = await cards(1);
+      assert.equal(other.server, 'other');
+      answerPermit(other.id, other.code, false);
+      assert.equal(await unrelated, false);
+      const once = review('other', 'get_issue', { id: 'DO-NOT-KEEP' });
+      const [single] = await cards(1);
+      answerPermit(single.id, single.code, true);
+      assert.equal(await once, true);
+      const receipts = [
+        'You chose to always allow all Tracker tools for this ' +
+          (cli === 'codex' ? 'Codex' : 'Claude') +
+          ' profile.',
+        'You declined “read” on Other.',
+        'You allowed “get issue” on Other once.'
+      ];
+      assert.deepEqual(progress.view().decisions, receipts);
+      assert.deepEqual(progress.finish().decisions, receipts);
+      const next = reviewTool(two, ai, undefined, servers);
+      const edit = next('tracker', 'edit', { id: 'TEST-123' });
+      await new Promise((r) => setTimeout(r, 80));
+      assert.equal(permitAsks().length, 0);
+      assert.equal(await edit, true);
+      const moved = reviewTool(two, ai, undefined, {
+        tracker: { url: 'https://changed.example/mcp' }
+      })('tracker', 'edit', {});
+      const [changed] = await cards(1);
+      answerPermit(changed.id, changed.code, false);
+      assert.equal(await moved, false);
+      const [id] = Object.keys((await chatPreview(ai))!.grants!);
+      await POST({
+        request: new Request('http://localhost/api/agent-tools', {
+          method: 'POST',
+          body: JSON.stringify({ driver, revoke: id })
+        })
+      } as Parameters<typeof POST>[0]);
+      const retry = next('tracker', 'list', {});
+      const [again] = await cards(1);
+      closePermitCall(two);
+      assert.equal(await allowConnection(again.id, again.code), false);
+      assert.equal(await retry, false);
+      assert.deepEqual((await chatPreview(ai))!.grants, {});
+    } finally {
+      closePermitCall(one);
+      closePermitCall(two);
+      await db.setSetting(PREVIEW_SETTING, null);
+    }
+  });
+
+const linear = { linear: { url: 'https://mcp.linear.app/mcp' } };
+const issueId = 'TASK-42';
+const marker = '[#Image 1]';
+const uploadArgs = { attachment: marker, issueId };
+const assetPath = '/d37bb235-e134-4bb9-b10d-b8a95abe7b6b'.repeat(3);
+const asset = 'https://uploads.linear.app' + assetPath;
+function prepared(size: number) {
+  return {
+    assetUrl: asset,
+    uploadRequest: {
+      method: 'PUT',
+      url:
+        'https://storage.googleapis.com/linear-uploads-us-central1' +
+        assetPath +
+        '?X-Goog-Signature=example',
+      headers: {
+        'content-type': 'image/png',
+        'cache-control': 'public, max-age=31536000',
+        'x-goog-content-length-range': size + ',' + size,
+        'Content-Disposition': 'attachment; filename="image-1.png"'
+      }
+    }
+  };
+}
+async function waitForUpload<T>(read: () => T | undefined) {
+  for (let i = 0; i < 300; i++) {
+    const item = read();
+    if (item !== undefined) return item;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw Error('Missing upload event');
+}
+test('Claude uses its own Linear connection only after a separate file approval, even with a saved grant', async (t) => {
+  const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
+  const { linearUploads } = await import('../src/lib/server/ai/linear-upload.ts');
+  const { allowConnection } = await import('../src/lib/server/ai/permits.ts');
+  const db = await enable();
+  const ai = { cli: 'claude' } as const;
+  await db.setSetting('access', { ...settings, agent: ai });
+  await db.setSetting(PREVIEW_SETTING, { driver: 'claude-sdk', profile: '', connectors: true });
+  const call = openPermitCall(scope, ['linear'], true);
+  t.after(() => closePermitCall(call));
+  const read = reviewTool(call, ai, undefined, linear)('linear', 'get_issue', { id: issueId });
+  const [grant] = await cards(1);
+  assert.ok(await allowConnection(grant.id, grant.code));
+  assert.ok(await read);
+  const data = Buffer.from('test png');
+  const file = { data, extension: 'png', contentType: 'image/png' } as const;
+  const files = [{ marker, transfer: () => file, text: 'Sample' }];
+  let puts = 0;
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+    assert.equal(String(url), prepared(data.length).uploadRequest.url);
+    assert.deepEqual(Buffer.from(init.body as Uint8Array), data);
+    puts++;
+    return new Response(null, { status: 200 });
+  });
+  for (const approve of [false, true]) {
+    const uploads = linearUploads(call, ai, linear, files)!;
+    const review = reviewTool(call, ai, undefined, linear, uploads);
+    const frames: Record<string, any>[] = [];
+    const { child, stdout, push } = await claudeWire((msg) => frames.push(msg));
+    const run = claudeSdk({
+      cwd: process.env.HOME!,
+      system: 'Test',
+      schema: null,
+      local: false,
+      uploads,
+      review,
+      input: JSON.stringify({ type: 'user', message: { role: 'user', content: 'Upload it.' } })
+    })({
+      signal: AbortSignal.timeout(6000),
+      env: { HOME: process.env.HOME },
+      executable: 'claude',
+      start: () => child as unknown as ReturnType<DriverHost['start']>,
+      emit: () => {}
+    });
+    await waitForUpload(() => frames.find((f) => f.type === 'user'));
+    const permission = async (source: string) => {
+      push({
+        type: 'control_request',
+        request_id: source,
+        request: {
+          subtype: 'can_use_tool',
+          tool_name: 'mcp__uuli-transfer__upload_to_linear',
+          input: uploadArgs,
+          tool_use_id: 'tool-' + source,
+          mcp_server: { name: 'uuli-transfer', source }
+        }
+      });
+      return await waitForUpload(
+        () => frames.find((f) => f.response?.request_id === source)?.response.response?.behavior
+      );
+    };
+    assert.equal(await permission('dynamic'), 'deny');
+    assert.equal(await permission('sdk'), 'allow');
+    push({
+      type: 'control_request',
+      request_id: 'file',
+      request: {
+        subtype: 'mcp_message',
+        server_name: 'uuli-transfer',
+        message: {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'upload_to_linear', arguments: uploadArgs }
+        }
+      }
+    });
+    const card = await waitForUpload(() => permitAsks().find((c) => c.upload));
+    assert.equal(card.upload?.issue, issueId);
+    assert.equal(card.connection, undefined);
+    const prepare = () => frames.find((f) => f.request?.subtype === 'mcp_call');
+    assert.equal(prepare(), undefined);
+    assert.ok(answerPermit(card.id, card.code, approve));
+    if (approve) {
+      const req = await waitForUpload(prepare);
+      assert.deepEqual(req.request, {
+        subtype: 'mcp_call',
+        tool: 'mcp__linear__prepare_file_upload',
+        arguments: { filename: 'image-1.png', contentType: 'image/png', size: data.length },
+        result_not_for_model: true
+      });
+      push({
+        type: 'control_response',
+        response: {
+          subtype: 'success',
+          request_id: req.request_id,
+          response: { content: [{ type: 'text', text: JSON.stringify(prepared(data.length)) }] }
+        }
+      });
+    }
+    const result = await waitForUpload(
+      () =>
+        frames.find((f) => f.response?.request_id === 'file')?.response.response?.mcp_response
+          ?.result
+    );
+    const comment = (id: string, body: string) =>
+      review('linear', 'save_comment', { issueId: id, body });
+    assert.equal(await comment(issueId, 'Caption only'), false);
+    assert.equal(await review('linear', 'prepare_file_upload', {}), false);
+    assert.equal(puts, Number(approve));
+    assert.doesNotMatch(JSON.stringify(frames), /X-Goog|storage\.googleapis/);
+    if (approve) {
+      const body = '![image-1.png](' + asset + ')';
+      assert.deepEqual(JSON.parse(result.content[0].text), {
+        issueId,
+        markdown: body,
+        posted: false
+      });
+      assert.equal(await comment('TASK-9', body), false);
+      assert.equal(await comment(issueId, body + ' password: fake-password'), false);
+      assert.equal(await comment(issueId, body), true);
+    } else {
+      assert.equal(prepare(), undefined);
+      assert.ok(result.isError);
+      assert.match(result.content[0].text, /not approved/);
+    }
+    push({
+      type: 'result',
+      subtype: 'success',
+      result: 'finished',
+      is_error: false,
+      session_id: 'fake'
+    });
+    assert.ok(await run);
+    stdout.end();
+    child.emit('exit', 0);
+  }
+});
+
+test('Codex transfers only the approved PNG, records it first and can request a comment on that issue', async (t) => {
+  const db = await enable();
+  const { linearUploads } = await import('../src/lib/server/ai/linear-upload.ts');
+  const decisions: string[] = [];
+  const call = openPermitCall({ ...scope, decision: (s) => decisions.push(s) }, [], true);
+  t.after(() => closePermitCall(call));
+  const { PNG } = await import('pngjs');
+  const data = PNG.sync.write(new PNG({ width: 32, height: 32 }));
+  const file = { data, extension: 'png', contentType: 'image/png' } as const;
+  const uploads = linearUploads(call, agent, linear, [
+    { marker, transfer: () => file, text: 'Plant a garden' }
+  ])!;
+  assert.deepEqual(uploads.spec.outputSchema.required, ['issueId', 'markdown', 'posted']);
+  const review = reviewTool(call, agent, undefined, linear, uploads);
+  let puts = 0;
+  const transfer = Promise.withResolvers<Response>();
+  const dest = prepared(data.length);
+  const rows = async () =>
+    (await db.egress({ limit: 50 })).filter((r) => r.purpose === 'connector-upload');
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+    puts++;
+    const [row] = await rows();
+    assert.equal(row.to, 'Linear');
+    assert.equal(row.bytes, data.length);
+    assert.equal(row.ok, null);
+    assert.equal(String(url), dest.uploadRequest.url);
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.method, 'PUT');
+    assert.deepEqual(init.headers, dest.uploadRequest.headers);
+    assert.deepEqual(Buffer.from(init.body as Uint8Array), data);
+    return transfer.promise;
+  });
+  const w = wire();
+  const events: unknown[] = [];
+  const result = codexApp({ ...base, servers: linear, uploads, review })({
+    start: w.start,
+    signal: w.controller.signal,
+    env: {},
+    executable: 'codex',
+    emit: (e) => events.push(e)
+  });
+  w.ready();
+  const invoke = (id: number) =>
+    w.receive({
+      id,
+      method: 'item/tool/call',
+      params: {
+        ...ids,
+        callId: 'file' + id,
+        tool: 'upload_to_linear',
+        arguments: uploadArgs,
+        supportedResultFormat: 'structuredContent'
+      }
+    });
+  invoke(120);
+  const card = await waitForUpload(() => permitAsks().find((c) => c.upload));
+  assert.equal(card.connection, undefined);
+  assert.equal(card.upload?.issue, issueId);
+  assert.equal(card.upload?.marker, marker);
+  assert.ok(!w.writes.some((f) => f.method === 'mcpServer/tool/call'));
+  assert.ok(answerPermit(card.id, card.code, true));
+  assert.match(decisions[0], /one upload/);
+  const prep = await waitForUpload(() => w.writes.find((f) => f.method === 'mcpServer/tool/call'));
+  assert.deepEqual(prep.params, {
+    threadId: ids.threadId,
+    server: 'linear',
+    tool: 'prepare_file_upload',
+    arguments: { filename: 'image-1.png', contentType: 'image/png', size: data.length }
+  });
+  w.receive({ id: prep.id, result: { content: [{ type: 'text', text: JSON.stringify(dest) }] } });
+  await waitForUpload(() => (puts === 1 ? true : undefined));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(
+    w.writes.some((f) => f.id === 120),
+    false
+  );
+  assert.equal(uploads.assets.size, 0);
+  assert.equal(decisions.length, 1);
+  transfer.resolve(new Response(null, { status: 200 }));
+  const answer = await waitForUpload(() => w.writes.find((f) => f.id === 120));
+  assert.deepEqual(answer.result, {
+    success: true,
+    structuredContent: { issueId, markdown: '![image-1.png](' + asset + ')', posted: false }
+  });
+  assert.equal((await rows())[0].ok, true);
+  assert.doesNotMatch(
+    JSON.stringify([events, w.writes, await rows()]),
+    /X-Goog|storage\.googleapis/
+  );
+  invoke(121);
+  const again = await waitForUpload(() => w.writes.find((f) => f.id === 121));
+  assert.deepEqual(again.result, {
+    success: false,
+    errorMessage: 'No upload confirmed. Do not retry or post a comment. Tell the user.'
+  });
+  assert.equal(puts, 1);
+  const comment = (issueId: string, extra = '') =>
+    review(
+      'linear',
+      'save_comment',
+      { arguments: { issueId, body: '![image](' + asset + ')' + extra } },
+      undefined,
+      { server: 'linear', account: '', connectorId: '' }
+    );
+  assert.equal(await comment('TASK-43'), false);
+  assert.equal(await comment(issueId, ' password: fake-password'), false);
+  const request = comment(issueId);
+  const post = await waitForUpload(() => permitAsks().find((c) => c.tool === 'save_comment'));
+  assert.ok(post.fields[0].value.includes(asset));
+  assert.ok(answerPermit(post.id, post.code, true));
+  assert.equal(await request, true);
+  w.done();
+  assert.ok(await result);
+});
+
+test('a transfer cannot choose another file, skip permission, follow an arbitrary address or outlive access', async (t) => {
+  const db = await enable();
+  const { linearUploads } = await import('../src/lib/server/ai/linear-upload.ts');
+  const call = openPermitCall(scope, [], true);
+  t.after(() => closePermitCall(call));
+  const file = { data: Buffer.from('sample'), contentType: 'image/png', extension: 'png' } as const;
+  const files = [{ marker, transfer: () => file, text: 'Garden' }];
+  const service = () => linearUploads(call, agent, linear, files)!;
+  assert.equal(
+    linearUploads(call, agent, { linear: { url: 'https://other.example/mcp' } }, files),
+    undefined
+  );
+  assert.equal(linearUploads(call, agent, linear, []), undefined);
+  const controller = new AbortController();
+  const never = async () => assert.fail('did not expect an upload request');
+  for (const args of [
+    { ...uploadArgs, path: '/tmp/other' },
+    { ...uploadArgs, attachment: '[#Image 2]' },
+    { ...uploadArgs, issueId: 'invalid' }
+  ])
+    assert.equal(await service().upload(args, controller.signal, never), undefined);
+  const decline = service().upload(uploadArgs, controller.signal, never);
+  const first = await waitForUpload(() => permitAsks().find((c) => c.upload));
+  answerPermit(first.id, first.code, false);
+  assert.equal(await decline, undefined);
+  let puts = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    puts++;
+    return new Response(null, { status: 403 });
+  });
+  for (const mode of ['address', 'headers', 'mismatch', 'failed', 'revoked', 'cancel']) {
+    const pending = service().upload(uploadArgs, controller.signal, async () => {
+      const ticket = prepared(file.data.length);
+      if (mode === 'address') ticket.uploadRequest.url = 'https://other.example/';
+      if (mode === 'headers') ticket.uploadRequest.headers['content-type'] = 'text/html';
+      if (mode === 'mismatch') ticket.assetUrl = asset.replace('d37', 'e37');
+      if (mode === 'revoked') await db.setSetting('access', { ...settings, privateMode: true });
+      return { structuredContent: ticket };
+    });
+    const card = await waitForUpload(() => permitAsks().find((c) => c.upload));
+    if (mode === 'cancel') controller.abort();
+    else answerPermit(card.id, card.code, true);
+    assert.equal(await pending, undefined);
+    await db.setSetting('access', settings);
+  }
+  assert.equal(puts, 1);
+  assert.deepEqual(permitAsks(), []);
+});
+
+test('a multipart chat exposes only checked files to the dynamic tool and keeps its decision', async (t) => {
+  const db = await enable();
+  const { mkdirSync, writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { ownAxes } = await import('./fake-embed.ts');
+  const { useEmbedder, useReactor } = await import('@uuli/models');
+  const { createChat, getChat } = await import('../src/lib/server/chats.ts');
+  const { POST: post } = await import('../src/routes/api/chats/[id]/+server.ts');
+  const { zipSync, strToU8 } = await import('fflate');
+  useEmbedder(ownAxes());
+  useReactor(async () => null);
+  t.after(() => {
+    useEmbedder(null);
+    useReactor(null);
+  });
+  const profileDir = join(process.env.HOME!, 'test-linear');
+  mkdirSync(profileDir);
+  writeFileSync(
+    join(profileDir, 'config.toml'),
+    '[mcp_servers.linear]\nurl="https://mcp.linear.app/mcp"\n'
+  );
+  await db.setSetting('access', { ...settings, agent: { ...agent, profileDir } });
+  await db.setSetting(PREVIEW_SETTING, {
+    driver: 'codex-app',
+    profile: profileDir,
+    connectors: true
+  });
+  const { id } = await createChat({ title: 'Test upload' });
+  const form = new FormData();
+  form.set('text', 'Post [#File 1] on TASK-42 using Linear. Read [#File 2] for background.');
+  form.set('[#File 1]', new Blob(['Garden beds']), 'item.md');
+  form.set(
+    '[#File 2]',
+    new Blob([
+      new Uint8Array(
+        zipSync({ 'ppt/slides/slide1.xml': strToU8('<slide><a:t>flowers</a:t></slide>') })
+      )
+    ]),
+    'item.pptx'
+  );
+  let checked = false;
+  useCliRunner(async (run) => {
+    assert.ok(run.driver);
+    const w = wire();
+    const events: string[] = [];
+    const result = run.driver({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: (e) => {
+        events.push(JSON.stringify(e));
+        run.onLine?.(JSON.stringify(e));
+      }
+    });
+    w.ready();
+    const frame = await waitForUpload(() => w.writes.find((f) => f.method === 'thread/start'));
+    const start = frame.params as {
+      dynamicTools: { inputSchema: { properties: { attachment: { enum: string[] } } } }[];
+    };
+    assert.deepEqual(start.dynamicTools[0].inputSchema.properties.attachment.enum, ['[#File 1]']);
+    w.receive({
+      id: 125,
+      method: 'item/tool/call',
+      params: {
+        ...ids,
+        tool: 'upload_to_linear',
+        callId: 'upload-1',
+        arguments: { attachment: '[#File 1]', issueId }
+      }
+    });
+    const card = await waitForUpload(() => permitAsks().find((c) => c.upload));
+    assert.equal(card.chat, id);
+    assert.equal(card.upload?.format, 'MD');
+    answerPermit(card.id, card.code, false);
+    await waitForUpload(() => w.writes.find((f) => f.id === 125));
+    assert.ok(!w.writes.some((f) => f.method === 'mcpServer/tool/call'));
+    w.done();
+    assert.ok(await result);
+    checked = true;
+    return { code: 0, stdout: events.join('\n'), stderr: '', timedOut: false };
+  });
+  await post({
+    params: { id },
+    request: new Request('http://localhost/api/chats/' + id, { method: 'POST', body: form })
+  } as never);
+  assert.ok(checked);
+  const chat = await getChat(id);
+  assert.ok(
+    chat?.messages.at(-1)?.trail?.decisions?.some((s) => s.includes('declined the upload'))
+  );
+  assert.doesNotMatch(JSON.stringify(chat), /Garden beds|flowers/);
+});
+
+test('Codex with remembered Linear access checks a lost write instead of replaying it', async (t) => {
+  const db = await enable();
+  const { createChat } = await import('../src/lib/server/chats.ts');
+  const { connectorWrites } = await import('../src/lib/server/ai/connector-writes.ts');
+  const { allowConnection } = await import('../src/lib/server/ai/permits.ts');
+  const chat = (await createChat({})).id;
+  const line = crypto.randomUUID();
+  await db.db.query(
+    "insert into chat_messages(id,chat_id,role,text) values($1,$2,'you','Add the schedule')",
+    [line, chat]
+  );
+  const decisions: string[] = [];
+  const call = openPermitCall(
+    {
+      chat,
+      line,
+      question: 'Add the schedule',
+      scope: 'chat:' + chat,
+      where: 'A chat',
+      decision: (text) => decisions.push(text)
+    },
+    [],
+    true
+  );
+  t.after(() => closePermitCall(call));
+  call.writes = connectorWrites(call);
+  const w = wire();
+  const events: unknown[] = [];
+  const result = codexApp({
+    ...base,
+    servers: linear,
+    review: reviewTool(call, agent, undefined, linear),
+    writes: call.writes
+  })({
+    start: w.start,
+    signal: w.controller.signal,
+    env: {},
+    executable: 'codex',
+    emit: (e) => events.push(e)
+  });
+  const args = { issueId, body: 'Meet at the west entrance.' };
+  const send = (id: number) => {
+    const item = {
+      type: 'mcpToolCall',
+      server: 'linear',
+      tool: 'save_comment',
+      arguments: args,
+      id: 'call' + id
+    };
+    w.send('item/started', { ...ids, item });
+    w.ask(id, {
+      serverName: 'linear',
+      _meta: { codex_approval_kind: 'mcp_tool_call', tool_name: item.tool, tool_params: args }
+    });
+    return item;
+  };
+  w.ready();
+  const original = send(101);
+  const card = await waitForUpload(() => permitAsks().find((c) => c.tool === 'save_comment'));
+  assert.ok(await allowConnection(card.id, card.code));
+  const first = await waitForUpload(() => w.writes.find((f) => f.id === 101));
+  assert.equal((first.result as { action: string }).action, 'accept');
+  w.send('item/completed', {
+    ...ids,
+    item: { ...original, status: 'failed', error: { message: 'timeout' } }
+  });
+  send(102);
+  const lookup = await waitForUpload(() =>
+    w.writes.find((f) => f.method === 'mcpServer/tool/call')
+  );
+  assert.deepEqual(lookup.params, {
+    threadId: 'thread',
+    server: 'linear',
+    tool: 'list_comments',
+    arguments: { issueId, limit: 100 }
+  });
+  const ref = crypto.randomUUID();
+  w.receive({
+    id: lookup.id,
+    result: {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            comments: [{ id: ref, createdAt: new Date().toISOString(), body: args.body }]
+          })
+        }
+      ]
+    }
+  });
+  const duplicate = await waitForUpload(() => w.writes.find((f) => f.id === 102));
+  assert.equal((duplicate.result as { action: string }).action, 'decline');
+  assert.ok(decisions.at(-1)?.includes(ref));
+  assert.equal(permitAsks().length, 0);
+  w.done();
+  assert.ok(await result);
+});
+
+test('Linear upload diagnostics separate a malformed comment from a successful second call', async (t) => {
+  const { openHistory } = await import('#lib/server/diagnostic-store.ts');
+  const { withHistory, trace } = await import('#lib/server/diagnostics.ts');
+  const { linearUploads } = await import('../src/lib/server/ai/linear-upload.ts');
+  const db = openHistory(process.env.HOME! + '/comment-diagnostic');
+  t.after(() => db.close());
+  const call = openPermitCall(scope, [], true);
+  t.after(() => closePermitCall(call));
+  const uploads = linearUploads(call, agent, linear, [
+    { marker, text: '', transfer: () => undefined }
+  ])!;
+  const resultReady =
+    Promise.withResolvers<NonNullable<Awaited<ReturnType<typeof uploads.upload>>>>();
+  uploads.upload = async () => {
+    const result = await resultReady.promise;
+    uploads.assets.set(asset, issueId);
+    return result;
+  };
+  const w = wire();
+  const secret = 'fictional-text@example.invalid';
+  await withHistory(db, () =>
+    trace(async () => {
+      const result = codexApp({ ...base, servers: linear, uploads, review: async () => true })({
+        start: w.start,
+        signal: w.controller.signal,
+        env: {},
+        executable: 'codex',
+        emit: () => {}
+      });
+      w.ready();
+      async function attempt(
+        id: number,
+        args: Record<string, string>,
+        completion?: Record<string, unknown>
+      ) {
+        const item = {
+          type: 'mcpToolCall',
+          server: 'linear',
+          tool: 'save_comment',
+          arguments: args,
+          id: 'c' + id
+        };
+        w.send('item/started', { ...ids, item });
+        w.ask(id, {
+          serverName: 'linear',
+          _meta: { codex_approval_kind: 'mcp_tool_call', tool_name: item.tool, tool_params: args }
+        });
+        const reply = await waitForUpload(() => w.writes.find((f) => f.id === id));
+        assert.equal((reply.result as { action: string }).action, 'accept');
+        if (completion) w.send('item/completed', { ...ids, item: { ...item, ...completion } });
+      }
+      w.receive({
+        id: 39,
+        method: 'item/tool/call',
+        params: { ...ids, callId: 'upload', tool: 'upload_to_linear', arguments: uploadArgs }
+      });
+      await attempt(38, { body: secret }, { status: 'failed' });
+      resultReady.resolve({ issueId, markdown: asset, posted: false });
+      const legacy = await waitForUpload(() => w.writes.find((f) => f.id === 39));
+      assert.deepEqual(legacy.result, {
+        success: true,
+        contentItems: [
+          { type: 'inputText', text: JSON.stringify({ issueId, markdown: asset, posted: false }) }
+        ]
+      });
+      await attempt(
+        40,
+        { body: secret, unknown: secret },
+        { status: 'failed', error: { message: 'Invalid arguments ' + secret } }
+      );
+      w.send('thread/tokenUsage/updated', { ...ids, tokenUsage: { total: { totalTokens: 100 } } });
+      await attempt(
+        41,
+        { issueId, body: secret + ' ' + asset },
+        { status: 'completed', result: { content: [{ text: secret }] } }
+      );
+      await attempt(
+        42,
+        { issueId, body: secret },
+        {
+          status: 'completed',
+          result: { isError: true, content: [{ text: 'Timed out ' + secret }] }
+        }
+      );
+      await attempt(43, { issueId, body: secret });
+      w.done();
+      assert.ok(await result);
+    })
+  );
+  const rows = db.read(0);
+  assert.equal('uploadOrder' in rows[0].data && rows[0].data.uploadOrder, 'pending');
+  assert.equal(rows[2].event, 'chat.linearUpload');
+  const entries = rows.slice(3);
+  const first = {
+    attempt: 2,
+    target: 'missing',
+    body: 'text',
+    otherFields: true,
+    uploadOrder: 'before-usage-update'
+  };
+  const next = {
+    attempt: 3,
+    target: 'approved-issue',
+    body: 'uploaded-file',
+    otherFields: false,
+    uploadOrder: 'after-usage-update'
+  };
+  assert.deepEqual(
+    entries.slice(0, 4).map((e) => e.data),
+    [
+      { ...first, outcome: 'allowed' },
+      { ...first, outcome: 'invalid-input' },
+      { ...next, outcome: 'allowed' },
+      { ...next, outcome: 'completed' }
+    ]
+  );
+  assert.deepEqual(
+    entries.slice(4).map((e) => 'outcome' in e.data && e.data.outcome),
+    ['allowed', 'timeout', 'allowed', 'unconfirmed']
+  );
+  assert.equal(new Set(entries.map((e) => e.request)).size, 1);
+  for (const text of [secret, asset, issueId]) assert.ok(!JSON.stringify(rows).includes(text));
+});

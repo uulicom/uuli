@@ -11,7 +11,8 @@
   import { toast } from '#lib/ui/toast.svelte.ts';
   import type { ScamFollowUp } from './scam-steps.ts';
 
-  let { offer }: { offer: ScamFollowUp } = $props();
+  import { noteCard } from './store.svelte.ts';
+  let { offer, chat, line }: { offer: ScamFollowUp; chat: string; line: string } = $props();
 
   type ItemState = 'open' | 'done' | 'gone';
   /** The items Add made on this page, by the step's place on the card. */
@@ -60,6 +61,7 @@
       added[i] = r.id;
       states[r.id] = 'open';
       if (r.undo) undos[i] = r.undo;
+      await noteCard(chat, line, 'stepAdded', i);
     } catch {
       toast("Couldn't add that to your list. Try again.");
     } finally {
@@ -77,6 +79,7 @@
       if (!r.ok) throw new Error('nothing put back');
       delete undos[i];
       states[id] = 'gone';
+      await noteCard(chat, line, 'stepRemoved', i);
     } catch {
       toast("Couldn't take that back. You can clear it in Tasks.");
     } finally {

@@ -668,6 +668,36 @@ export function openTarget(item: Item): { path: string; open: boolean } | null {
   return { path, open: !runs };
 }
 
+// The card can show only the bytes Uuli made for this item. Never open a path from the request.
+function previewHash(item: Item) {
+  if (
+    !item.binary ||
+    !item.doc ||
+    !['create', 'write'].includes(item.kind) ||
+    !/\.(png|jpe?g|gif|webp)$/i.test(item.path)
+  )
+    return null;
+  const hash = item.state === 'waiting' ? item.blob : item.state === 'applied' ? item.last : null;
+  return hash && /^[0-9a-f]{64}$/.test(hash) ? hash : null;
+}
+
+export function pictureOf(set: ChangeSet, id: string) {
+  const item = set.items.find((i) => i.id === id);
+  const hash = item && previewHash(item);
+  const bytes = hash && image(hash);
+  if (!bytes) return null;
+  const type = bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
+    ? 'image/png'
+    : bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'))
+      ? 'image/jpeg'
+      : /^GIF8[79]a/.test(bytes.toString('latin1', 0, 6))
+        ? 'image/gif'
+        : bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP'
+          ? 'image/webp'
+          : null;
+  return type ? { type, bytes } : null;
+}
+
 /** The most review text the card shows. */
 const SOURCE_SHOWN = 200_000;
 
@@ -690,9 +720,12 @@ export function setView(set: ChangeSet) {
         rest.why = rest.why.startsWith("Someone else's words")
           ? SET_WORDS.othersRead
           : rest.why.replace('your Apply', 'your approval');
-      const source = doc ? image(doc.source)?.toString('utf8').slice(0, SOURCE_SHOWN) : undefined;
+      const picture = !!previewHash(i);
+      const source =
+        doc && !picture ? image(doc.source)?.toString('utf8').slice(0, SOURCE_SHOWN) : undefined;
       return {
         ...rest,
+        ...(picture ? { picture: true } : {}),
         ...(doc
           ? {
               doc: {

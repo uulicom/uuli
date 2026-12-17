@@ -8,6 +8,11 @@ export interface PermitField {
   value: string;
 }
 
+export type ChatSetup = {
+  provider: 'Codex' | 'Claude';
+  setting: 'interactive' | 'connectors' | 'keychain';
+};
+
 /** A tool waiting for the user's answer. */
 export interface PermitAsk {
   id: string;
@@ -24,6 +29,11 @@ export interface PermitAsk {
   fields: PermitField[];
   /** The input was longer than a card carries, and the rest is not shown. */
   cut?: true;
+  once?: true;
+  /** The connection this card can remember. The server keeps its identity. */
+  connection?: { label: string; host: string; provider: 'Codex' | 'Claude' };
+  setup?: ChatSetup;
+  upload?: { marker: string; issue: string; format: string; bytes: number };
   /** When the card stops waiting and counts as no, in ms since 1970. */
   until: number;
 }

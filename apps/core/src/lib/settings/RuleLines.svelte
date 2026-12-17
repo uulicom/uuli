@@ -16,10 +16,12 @@
 
   let {
     rule = $bindable(),
+    onsaved,
     disabled = false
   }: {
     rule: Rule;
     /** The rule was taken back: the lines show, the switches do not. */
+    onsaved?: (undo: boolean) => void;
     disabled?: boolean;
   } = $props();
 
@@ -80,6 +82,7 @@
       const r = await api.saveGuardrail({ id: rule.id, ...next });
       if (r.guardrail) rule = r.guardrail as Rule;
       last = undo ? null : was;
+      onsaved?.(undo);
     } catch {
       toast("Couldn't change that rule. Try again, or change it in Settings, Your rules.");
     } finally {

@@ -449,6 +449,8 @@ fn open_main(app: &AppHandle, url: &Url) {
     }
     startup::step(Step::Window);
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(home))
+        // Let the chat receive dropped files through WebKit, just like the file picker.
+        .disable_drag_drop_handler()
         .title(if desktop_dev(app) { "Uuli Dev" } else { "Uuli" })
         .inner_size(1280.0, 820.0)
         .min_inner_size(860.0, 620.0)

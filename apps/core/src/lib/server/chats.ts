@@ -11,7 +11,7 @@ import { stepsOf } from '../chats/scam-steps.ts';
 import { MAKE_IDEA_CONTEXT } from '../ideas/types.ts';
 import { withDrafts } from '../draft-cards.ts';
 import { joinQuestions, type ChatAttachment } from './chat-attachments.ts';
-import { answerQuestion } from './ask.ts';
+import { answerQuestion, type Turn } from './ask.ts';
 import { AnswerProgress } from './chat-progress.ts';
 import { saveFromChat } from './chat-saves.ts';
 import { rulesOfTurn, type RuleMade } from './chat-rules.ts';
@@ -174,6 +174,10 @@ export async function chatFromScreen(turns: { question: string; answer: string }
 }
 
 export async function getChat(id: string): Promise<{ chat: Chat; messages: ChatMessage[] } | null> {
+  return loadChat(id);
+}
+
+async function loadChat(id: string, outcomes?: Map<string, NonNullable<Turn['writes']>>) {
   const db = (await memory()).db;
   const c = await db.query<Chat>(`select * from chats where id = $1`, [id]);
   if (!c.rows[0]) return null;
@@ -181,6 +185,18 @@ export async function getChat(id: string): Promise<{ chat: Chat; messages: ChatM
     `select * from chat_messages where chat_id = $1 order by created_at`,
     [id]
   );
+  // The prompt can use outcome counts. No receipt, reference or fingerprint leaves here.
+  for (const row of m.rows) {
+    if (!row.trail || !('connectorWrites' in row.trail)) continue;
+    const writes = row.trail.connectorWrites;
+    delete row.trail.connectorWrites;
+    if (outcomes && row.role === 'you' && writes && typeof writes === 'object') {
+      const receipts = Object.values(writes);
+      if (!receipts.length) continue;
+      const confirmed = receipts.filter((r) => r?.confirmed === true).length;
+      outcomes.set(row.id, { confirmed, unconfirmed: receipts.length - confirmed });
+    }
+  }
   return { chat: c.rows[0], messages: await withStillRight(m.rows) };
 }
 
@@ -307,8 +323,15 @@ export async function say(
     const { chat, messages } = found;
     const line = randomUUID();
     await db.query(
-      `insert into chat_messages (id, chat_id, role, text) values ($1, $2, 'you', $3)`,
-      [line, id, text]
+      `insert into chat_messages (id, chat_id, role, text,trail) values ($1, $2, 'you', $3,$4::jsonb)`,
+      [
+        line,
+        id,
+        text,
+        opts.attachments?.length
+          ? JSON.stringify({ steps: [], ms: 0, summary: '', hasFiles: true })
+          : null
+      ]
     );
     // A Make idea has started only once its first line is safely in the chat.
     if (!messages.length && chat.context?.startsWith(MAKE_IDEA_CONTEXT)) {
@@ -485,9 +508,9 @@ export async function answerReadAsk(
   };
   await (
     await memory()
-  ).db.query(`update chat_messages set trail = $2::jsonb where id = $1`, [
+  ).db.query(`update chat_messages set trail = trail || $2::jsonb where id = $1`, [
     answer,
-    JSON.stringify(kept)
+    JSON.stringify({ readAsks: kept.readAsks })
   ]);
   return { ok: true, again: yes && found.messages.at(-1)?.id === answer && !live.has(id) };
 }
@@ -507,7 +530,8 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         l.stop = stop;
         const asking = new Set(l.asking.map((w) => w.line));
         const waitingLines = new Set(l.queued.map((w) => w.line));
-        const found = await getChat(id);
+        const outcomes = new Map<string, NonNullable<Turn['writes']>>();
+        const found = await loadChat(id, outcomes);
         if (!found) return false;
         // History leaves out this turn, what waits, and failed lines.
         const history = found.messages
@@ -516,7 +540,13 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             role: m.role,
             // Under one of Uuli's answers, the cards its `draft` calls made, as the person sees them.
             text: m.role === 'uuli' ? withDrafts(m.text, m.trail) : m.text,
-            ...(m.role === 'uuli' ? stepsOf(m.trail) : {})
+            ...(m.role === 'uuli'
+              ? {
+                  provider: m.trail?.steps?.findLast((s) => s.kind === 'ask' && s.provider)
+                    ?.provider,
+                  ...stepsOf(m.trail)
+                }
+              : { writes: outcomes.get(m.id) })
           }));
         // The working set: what the last answer cited, read again first for this one.
         const refs = await lastRefs(id).catch(() => []);
@@ -643,6 +673,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             trail.stopped ||
             trail.diagnostic ||
             trail.steps.length ||
+            trail.decisions?.length ||
             trail.asides?.length ||
             trail.readAsks?.length ||
             trail.permissions?.length
@@ -692,10 +723,10 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             ...trail,
             asides: [...(trail.asides ?? []), ...after.map((text) => ({ text }))]
           };
-          await db.query(`update chat_messages set trail = $2::jsonb where id = $1`, [
-            r.rows[0].id,
-            JSON.stringify(kept)
-          ]);
+          await db.query(
+            `update chat_messages set trail = coalesce(trail,'{}'::jsonb) || $2::jsonb where id = $1`,
+            [r.rows[0].id, JSON.stringify(kept)]
+          );
           r.rows[0].trail = kept;
         }
         // What the user told is kept by the note tool with the answer (`keepNotes`), never as a

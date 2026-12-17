@@ -130,15 +130,56 @@ describe('what a chat sends its AI and keeps of a turn', () => {
     );
     assert.match(
       built.text,
-      /You \(Uuli\) said, not a source: The gate code is \[private code P\d-[A-Z2-9]{4}\]\.\nThe bread is a Saturday thing\./
+      /Uuli said, not a source: The gate code is \[private code P\d-[A-Z2-9]{4}\]\.\nThe bread is a Saturday thing\./
     );
-    assert.match(built.text, /You \(Uuli\) said, not a source: You bake on Saturdays\./);
+    assert.match(built.text, /Uuli said, not a source: You bake on Saturdays\./);
     assert.ok(built.system.includes(STAND_IN_RULE));
     // A stand-in says where the held thing is, so the held line does not count it again.
     assert.ok(!built.system.includes(HELD_LINE));
     // The question being asked goes as typed.
     const asking = await chatPrompt({ question: 'Do I still play futsal?', history });
     assert.match(asking.text, /Question: Do I still play futsal\?/);
+  });
+
+  test('Claude inherits the earlier providers and write outcomes without private receipts', async () => {
+    const { id } = await createChat({});
+    const first = { confirmed: true, ref: 'hidden-ref', prompt: 'hidden-digest' };
+    const rows = [
+      ['you', 'Post the garden plan.', { connectorWrites: { a: first } }],
+      ['uuli', 'Posted it.', { steps: [{ kind: 'ask', provider: 'codex' }] }],
+      ['you', 'Check for a duplicate.', null],
+      ['uuli', 'I found one copy.', { steps: [{ kind: 'ask', provider: 'codex' }] }],
+      ['you', 'Send the reminder.', { connectorWrites: { b: { target: 'hidden-target' } } }],
+      ['uuli', 'I lost the connection.', { steps: [{ kind: 'ask', provider: 'grok' }] }],
+      ['you', 'Any update?', null],
+      ['uuli', 'Nothing was sent.', { steps: [{ kind: 'ask', provider: 'claude' }] }]
+    ];
+    for (const [i, [role, text, trail]] of rows.entries()) {
+      await db.query(
+        "insert into chat_messages(id,chat_id,role,text,trail,created_at) values ($1,$2,$3,$4,$5::jsonb,now() - $6::int * interval '1 minute')",
+        ['history-' + i, id, role, text, JSON.stringify(trail), rows.length - i]
+      );
+    }
+    let system = '';
+    reply = (run) => {
+      system = run.args[run.args.indexOf('--system-prompt') + 1] ?? '';
+      return { text: 'Here is the recap.' };
+    };
+    await say(id, 'What happened in this chat?');
+    assert.match(system, /answering for Uuli now is Claude/);
+    assert.ok(system.includes(EARLIER_ANSWERS_RULE));
+    assert.match(asked[0], /\[Request 1\] They said: Post the garden plan/);
+    assert.match(asked[0], /Uuli via Codex said, not a source: Posted it\./);
+    assert.match(asked[0], /Uuli via Codex said, not a source: I found one copy/);
+    assert.match(asked[0], /Uuli via Grok Build said, not a source: I lost the connection/);
+    assert.match(asked[0], /Uuli via Claude said, not a source: Nothing was sent/);
+    assert.match(system, /Request 1: 1 confirmed, 0 unconfirmed/);
+    assert.match(system, /Request 5: 0 confirmed, 1 unconfirmed/);
+    assert.doesNotMatch(system, /Request 3:/);
+    assert.doesNotMatch(
+      system + asked[0] + JSON.stringify(await getChat(id)),
+      /hidden-|connectorWrites/
+    );
   });
 
   test("a follow-up in the same chat sees Uuli's own draft and can change it, a secret in it a stand-in", async () => {
@@ -162,7 +203,7 @@ describe('what a chat sends its AI and keeps of a turn', () => {
     assert.equal(asked.length, 2);
     const second = asked[1];
     // The first answer is there as written, the code in it masked.
-    assert.match(second, /You \(Uuli\) said, not a source: \*\*Note to Ines:\*\*/);
+    assert.match(second, /Uuli via Claude said, not a source: \*\*Note to Ines:\*\*/);
     assert.match(
       second,
       /> Hi Ines, thanks for covering the gate\. Sorry I was late this morning\. The payroll PIN is \[private code P\d-[A-Z2-9]{4}\]\./
@@ -340,7 +381,7 @@ describe('what a chat sends its AI and keeps of a turn', () => {
     assert.ok(asked[1].includes(APP_QUESTION), 'the question still identifies the period to check');
     assert.match(evidence, /Their app time/);
     assert.match(evidence, /Warp/);
-    assert.match(asked[1], /You \(Uuli\) said, not a source: About 2h 30m, mostly in Warp\./);
+    assert.match(asked[1], /Uuli via Claude said, not a source: About 2h 30m, mostly in Warp\./);
   });
 
   test('lines joined by Send now get one answer, and nothing is kept as failed', async () => {

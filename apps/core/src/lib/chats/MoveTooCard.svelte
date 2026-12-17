@@ -1,7 +1,7 @@
 <script lang="ts">
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import { send } from '#lib/api.ts';
-  import { readAgain } from '#lib/chats/store.svelte.ts';
+  import { readAgain, noteCard } from '#lib/chats/store.svelte.ts';
 
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { runSave } from '#lib/ui/undo.ts';
@@ -51,7 +51,9 @@
               ? 'Moved on your list.'
               : 'Done on your list.'
       );
-    await readAgain(chat);
+    if (r?.value.ok && what === 'no')
+      await noteCard(chat, line, note.where === 'A web page' ? 'pageNo' : 'taskNo');
+    else await readAgain(chat);
     busy = false;
   }
 </script>

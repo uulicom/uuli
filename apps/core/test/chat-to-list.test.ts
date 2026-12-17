@@ -192,3 +192,95 @@ test('a chat keeps its notes the moment the AI answers, once, and a note changes
   const yours = (await getChat(chat.id))!.messages.find((m) => m.role === 'you')!;
   assert.equal(yours.noted?.length, 1);
 });
+
+for (const role of ['you', 'uuli'] as const)
+  test(
+    'A message from ' + role + ' keeps a note and a task independently across chat reloads',
+    async () => {
+      const { POST } = await import('../src/routes/api/chats/[id]/+server.ts');
+      const { chat, line } = await userLine('Order **new clay** for the kiln.');
+      await db.query('update chat_messages set role=$1 where id=$2', [role, line]);
+      const press = async (kind: string, undo?: string) => {
+        const response = await POST({
+          params: { id: chat },
+          request: new Request('http://localhost/api/chats/' + chat, {
+            method: 'POST',
+            body: JSON.stringify({ saveLine: { line, kind, undo } })
+          })
+        } as Parameters<typeof POST>[0]);
+        return response.json();
+      };
+      const reread = async () => (await getChat(chat))!.messages[0].trail;
+      const note = await press('savedNote');
+      const task = await press('savedTask');
+      assert.ok(note.saved && task.saved);
+      const { standing } = await import('#lib/server/truth/now.ts');
+      const { toldLines } = await import('#lib/server/recall/truth-lines.ts');
+      const claim = (await standing()).find((c) => c.evidence.includes(note.saved));
+      assert.ok(claim);
+      assert.equal(claim.source, role === 'you' ? 'you' : 'uuli.chat');
+      assert.equal(claim.wordsBy, role);
+      const recalled = (await toldLines(null, new Date())).find((row) =>
+        row.text.includes('Order new clay for the kiln.')
+      );
+      assert.ok(recalled);
+      assert.equal(!!recalled.mine, role === 'you');
+      assert.equal(recalled.text.includes('They told Uuli'), role === 'you');
+      assert.equal(recalled.text.includes('Saved from Uuli’s answer'), role === 'uuli');
+      assert.equal((await press('savedTask')).saved, task.saved);
+      assert.equal((await reread())?.savedNote?.id, note.saved);
+      assert.equal((await reread())?.savedTask?.id, task.saved);
+      const tasks = async () =>
+        (await db.query('select title,title_by from keepers where id=$1', [task.saved])).rows;
+      assert.deepEqual(await tasks(), [
+        { title: 'Order new clay for the kiln.', title_by: role === 'you' ? 'you' : 'them' }
+      ]);
+      await assert.rejects(press('savedNote', task.saved));
+      assert.ok((await press('savedNote', note.saved)).removed);
+      assert.equal((await reread())?.savedNote, undefined);
+      assert.equal((await reread())?.savedTask?.id, task.saved);
+      assert.equal(
+        (
+          await db.query("select id from claims where status='standing' and $1=any(evidence)", [
+            note.saved
+          ])
+        ).rows.length,
+        0
+      );
+      const next = await press('savedNote');
+      assert.ok(next.saved && next.saved !== note.saved);
+      await assert.rejects(press('savedNote', note.saved));
+      assert.ok((await press('savedTask', task.saved)).removed);
+      assert.equal((await reread())?.savedTask, undefined);
+      assert.equal((await reread())?.savedNote?.id, next.saved);
+      assert.deepEqual(await tasks(), []);
+    }
+  );
+
+test('a second chat cannot remove an earlier save and an edited task stays intact', async () => {
+  const { saveChatLine } = await import('../src/lib/server/truth/chat-line-saves.ts');
+  const first = await userLine('Get more clay.');
+  const second = await userLine('Get more clay.');
+  for (const kind of ['savedNote', 'savedTask'] as const) {
+    const created = await saveChatLine(first.chat, { line: first.line, kind });
+    assert.ok(created?.saved);
+    const again = await saveChatLine(second.chat, { line: second.line, kind });
+    assert.ok(again?.already);
+    assert.equal(
+      await saveChatLine(second.chat, { line: second.line, kind, undo: created.saved }),
+      null
+    );
+    if (kind === 'savedTask') {
+      await db.query("update keepers set title='Order clay next week' where id=$1", [
+        created.saved
+      ]);
+      assert.ok(
+        (await saveChatLine(first.chat, { line: first.line, kind, undo: created.saved }))?.changed
+      );
+      assert.equal(
+        (await db.query('select title from keepers where id=$1', [created.saved])).rows[0].title,
+        'Order clay next week'
+      );
+    }
+  }
+});

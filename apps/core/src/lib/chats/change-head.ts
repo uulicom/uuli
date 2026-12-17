@@ -80,3 +80,37 @@ export function changeGroups(set: Pick<WorkSet, 'items' | 'asks'>) {
 export function discardLabel(count: number) {
   return `Discard ${count} pending ${count === 1 ? 'change' : 'changes'}`;
 }
+
+export function previewLabel(item: WorkItem, expanded: boolean) {
+  if (item.source !== undefined)
+    return expanded ? 'Hide what it came from' : 'Show what it came from';
+  if (!item.diff.length) return null;
+  if (item.kind === 'create') {
+    if (item.state === 'waiting') return expanded ? 'Hide preview' : 'Preview file';
+    return expanded ? 'Hide lines' : 'Show lines';
+  }
+  return expanded ? 'Hide changes' : 'Show changes';
+}
+
+export function savedFileLabel(item: WorkItem) {
+  if (item.state !== 'applied' || !['create', 'edit', 'write'].includes(item.kind)) return null;
+  if (item.kind !== 'create' || item.doc || item.binary) return 'File saved';
+  return 'File saved · ' + item.added + (item.added === 1 ? ' line' : ' lines');
+}
+
+/** Only a complete new file in the same answer can stand in for a draft. */
+export function draftMatches(text: string, item: WorkItem) {
+  const normalize = (s: string) => s.replace(/\r\n/g, '\n').replace(/\n$/, '');
+  return (
+    item.kind === 'create' &&
+    !item.binary &&
+    (item.state === 'waiting' || item.state === 'applied') &&
+    item.diff.length > 0 &&
+    item.diff.every((line) => line.op === '+') &&
+    normalize(text) === normalize(item.diff.map((line) => line.text).join('\n'))
+  );
+}
+
+export function draftInFile(text: string, sets: WorkSet[]) {
+  return sets.some((set) => set.items.some((item) => draftMatches(text, item)));
+}

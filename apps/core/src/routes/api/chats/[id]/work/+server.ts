@@ -1,3 +1,4 @@
+import { keepCardAction } from '#lib/server/chat-actions.ts';
 import { error, json } from '@sveltejs/kit';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
@@ -62,9 +63,13 @@ export async function GET({ params }) {
  * the bar needs no second read.
  */
 export async function POST({ params, request }) {
-  if (!(await getChat(params.id))) error(404);
+  const chat = await getChat(params.id);
+  if (!chat) error(404);
+  const line = chat.messages.at(-1)?.id;
   const body = (await request.json()) as Record<string, unknown>;
-  const done = await change(params.id, body);
+  const { receipt, ...done } = await change(params.id, body);
+  if (done.ok && line && receipt)
+    await keepCardAction(params.id, line, crypto.randomUUID(), receipt);
   return json({ ...done, view: await viewOf(params.id) });
 }
 
@@ -72,7 +77,7 @@ export async function POST({ params, request }) {
 async function change(
   chat: string,
   body: Record<string, unknown>
-): Promise<{ ok: boolean; message?: string; [k: string]: unknown }> {
+): Promise<{ ok: boolean; message?: string; receipt?: string; [k: string]: unknown }> {
   if (typeof body.start === 'string') {
     const access = await (await memory()).getSetting<AccessChoice>('access');
     if (access?.liveWrites !== true)
@@ -80,12 +85,13 @@ async function change(
     const r = startSession(chat, body.start, access);
     if (!r.ok) return r;
     clearOffers(chat);
-    return { ok: true };
+    return { ok: true, receipt: 'You started a work session in ' + r.session.shown + '.' };
   }
-  if (body.stop === true) return { ok: stopSession(chat) };
+  if (body.stop === true)
+    return { ok: stopSession(chat), receipt: 'You stopped the work session.' };
   if (body.notNow === true) {
     clearOffers(chat);
-    return { ok: true };
+    return { ok: true, receipt: 'You declined a work session.' };
   }
   if (typeof body.commandsFine === 'boolean' && typeof body.session === 'string') {
     const access = await (await memory()).getSetting<AccessChoice>('access');
@@ -94,10 +100,20 @@ async function change(
       (access?.liveReads !== true || access.liveWrites !== true || boxMissing())
     )
       return { ok: false, message: 'File access and a sandbox are required.' };
-    return { ok: setCommandsFine(chat, body.session, body.commandsFine) };
+    return {
+      ok: setCommandsFine(chat, body.session, body.commandsFine),
+      receipt: body.commandsFine
+        ? 'You allowed checks and commands for this session.'
+        : 'You stopped allowing checks and commands.'
+    };
   }
   if (typeof body.commitsFine === 'boolean')
-    return { ok: !!setCommitsFine(chat, body.commitsFine) };
+    return {
+      ok: !!setCommitsFine(chat, body.commitsFine),
+      receipt: body.commitsFine
+        ? 'You allowed commits for this session.'
+        : 'You stopped allowing commits.'
+    };
   // Package downloads in this session, on the user's click
   // (docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md).
   if (typeof body.fetchesFine === 'boolean') {
@@ -107,7 +123,12 @@ async function change(
         ok: false,
         message: 'Turn on "Let Uuli install tools when you say yes" first.'
       };
-    return { ok: !!setFetchesFine(chat, body.fetchesFine) };
+    return {
+      ok: !!setFetchesFine(chat, body.fetchesFine),
+      receipt: body.fetchesFine
+        ? 'You allowed package downloads for this session.'
+        : 'You stopped allowing package downloads.'
+    };
   }
   if (typeof body.commit === 'string') {
     const s = sessionOf(chat);
@@ -137,7 +158,7 @@ async function change(
       changed: files,
       steps: [r.step]
     });
-    return { ok: true, sha: r.sha, files: r.files };
+    return { ok: true, sha: r.sha, files: r.files, receipt: 'You committed the changes locally.' };
   }
   error(400, 'start, stop, notNow, commitsFine, fetchesFine or commit');
 }

@@ -189,10 +189,7 @@ test("a chat tells its AI what Uuli reads by the user's switches, and that its o
     });
     assert.ok(built.system.includes(sourcesRule({ sources: { files: true }, deep }, here)));
     assert.match(built.system, /is not a source/);
-    assert.match(
-      built.text,
-      /You \(Uuli\) said, not a source: Yes, he wrote that he paid you back\./
-    );
+    assert.match(built.text, /Uuli said, not a source: Yes, he wrote that he paid you back\./);
   } finally {
     await mem.setSetting('access', null);
   }
@@ -251,7 +248,17 @@ test('the ask route answers a body that carries a signal, and hands the AI no si
   try {
     for (const body of [
       { question: 'What is on today?', signal: {} },
-      { question: 'What is on today?' }
+      {
+        question: 'What is on today?',
+        history: [
+          {
+            role: 'you',
+            text: 'Share the plan',
+            writes: { confirmed: 'injected', unconfirmed: 0 }
+          },
+          { role: 'uuli', text: 'Earlier answer', provider: 'codex', lead: 'injected' }
+        ]
+      }
     ]) {
       const res = await ask(body);
       assert.equal(res.status, 200);
@@ -264,6 +271,9 @@ test('the ask route answers a body that carries a signal, and hands the AI no si
       );
     }
     assert.equal(ai.runs.length, 2);
+    const last = ai.runs[1];
+    assert.match(last.input, /Uuli said, not a source: Earlier answer/);
+    assert.doesNotMatch([last.input, ...last.args].join(' '), /injected|Uuli via Codex|Request 1:/);
   } finally {
     useCliRunner(null);
     await mem.setSetting('access', null);

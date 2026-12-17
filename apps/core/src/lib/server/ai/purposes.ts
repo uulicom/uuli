@@ -33,6 +33,7 @@ export const AI_PURPOSES = {
   'provider-login': { label: 'Signing in to your AI', tools: false },
   install: { label: 'A tool you approved, installed', tools: false },
   models: { label: 'Downloading a model to run on this Mac', tools: false },
+  'connector-upload': { label: 'A file you shared from chat', tools: false },
   'open-brain': { label: 'Importing your Open Brain thoughts', tools: false },
   fetch: { label: 'Packages or models you chose to download', tools: false },
   // A page's address to its own site, when a chat asked to read it
@@ -60,6 +61,7 @@ export type AiPurpose = Exclude<
   | 'provider-login'
   | 'install'
   | 'models'
+  | 'connector-upload'
   | 'open-brain'
   | 'fetch'
   | 'page'
@@ -130,6 +132,7 @@ export function toLabel(to: string, profile: string | null): string {
   if (to.startsWith('installer:')) return 'To the ' + AI_APPS[to.slice(10)] + ' installer';
   if (to.startsWith('login:')) return 'To ' + AI_APPS[to.slice(6)];
   if (to === 'mcp') return profile ? 'To ' + profile : 'To an AI you connected';
+  if (to === 'Linear') return 'To Linear';
   if (to === 'open-brain') return 'To Supabase for Open Brain';
   if (to === 'elevenlabs') return 'To ElevenLabs';
   if (to === 'messages') return 'To the person, in Messages';

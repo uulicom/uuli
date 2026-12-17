@@ -12,6 +12,7 @@ import {
   joinNow,
   type Line,
   lineActions,
+  repeatPrompt,
   putBack,
   refresh,
   sendLine,
@@ -724,16 +725,16 @@ test('a new chat the core makes is sent with its first line and its day', async 
 
 // "That's wrong" on an answer, and the line under it for what the rules held back.
 
-test("a chat line offers Copy, Remember this and That's wrong only under an answer the AI wrote", () => {
+test('chat lines offer separate note and task toggles and only prompts run again', () => {
   const cases: [Pick<Line, 'role' | 'cites' | 'failed'>, string[]][] = [
-    [{ role: 'uuli', cites: [] }, ['copy', 'remember', 'wrong']],
-    [{ role: 'uuli', cites: ['b1'], failed: false }, ['copy', 'remember', 'wrong']],
+    [{ role: 'uuli', cites: [] }, ['copy', 'savedNote', 'savedTask', 'wrong']],
+    [{ role: 'uuli', cites: ['b1'], failed: false }, ['copy', 'savedNote', 'savedTask', 'wrong']],
     // An answer saved before cites were kept has no belief to correct.
-    [{ role: 'uuli', cites: null }, ['copy', 'remember']],
+    [{ role: 'uuli', cites: null }, ['copy', 'savedNote', 'savedTask']],
     // The no-AI line and "I couldn't answer that just now." are not answers.
     [{ role: 'uuli', cites: null, failed: true }, []],
     [{ role: 'uuli', cites: [], failed: true }, []],
-    [{ role: 'you', cites: null }, []]
+    [{ role: 'you', cites: null }, ['copy', 'run', 'savedNote', 'savedTask']]
   ];
   for (const [line, want] of cases)
     assert.deepEqual(lineActions({ ...line, text: 'The answer.' }), want, JSON.stringify(line));
@@ -748,16 +749,36 @@ test("a chat line offers Copy, Remember this and That's wrong only under an answ
   );
   assert.match(page, /\{@const actions = lineActions\(l\)\}/);
   assert.match(page, /\{#if actions\.length\}/);
-  for (const [action, words] of [
-    ['copy', 'Copy'],
-    ['remember', 'Remember this'],
-    ['wrong', "That's wrong"]
+  for (const words of [
+    'Copy',
+    'Run again',
+    'Remember This',
+    'Add to Tasks',
+    'Remembered',
+    'Added to Tasks',
+    "That's wrong"
   ])
-    assert.match(
-      page,
-      new RegExp(`actions\\.includes\\('${action}'\\)\\}[^]*?${words}`),
-      `${words} is drawn under actions.includes('${action}')`
-    );
+    assert.ok(page.includes(words));
+});
+
+test('Run again keeps the prompt intact and asks to reattach files before sending', () => {
+  const prompt: Line = { id: 'q', role: 'you', text: 'Summarize the report.' };
+  assert.deepEqual(repeatPrompt(prompt), { attach: false, text: prompt.text });
+  const file = { ...prompt, text: prompt.text + ' [#File 1] [#Image 2]' };
+  const trail = { steps: [], ms: 1, summary: '' };
+  assert.deepEqual(repeatPrompt({ ...file, trail: { ...trail, hasFiles: true } }), {
+    attach: true,
+    text: prompt.text
+  });
+  assert.deepEqual(
+    repeatPrompt(file, {
+      id: 'a',
+      role: 'uuli',
+      text: 'Here.',
+      trail: { ...trail, attachments: true }
+    }),
+    { attach: true, text: prompt.text }
+  );
 });
 
 test('the line under an answer says what the rules held back by category and count, and nothing when nothing was', () => {

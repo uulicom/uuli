@@ -32,6 +32,14 @@ function randomIndex(text: string): number {
     if (UUID.test(s) || GIT_HASH.test(s)) continue;
     // Words joined by dashes or underscores (a slug, a file name) are not keys.
     if (/^[a-z]+(?:[-_][a-z]+)+$/i.test(s)) continue;
+    // The dot in linear.app starts a new run at "app". Match only a complete issue path.
+    if (
+      /^app\/[a-z][a-z0-9-]{0,22}\/issue\/[A-Z]{1,10}-\d{1,10}(?:\/[a-z]{1,23}(?:-[a-z]{1,23})*)?$/.test(
+        s
+      ) &&
+      /\blinear\.$/i.test(text.slice(Math.max(0, m.index - 8), m.index))
+    )
+      continue;
     const classes = Number(/[a-z]/.test(s)) + Number(/[A-Z]/.test(s)) + Number(/[0-9]/.test(s));
     if (classes < 2) continue;
     if (entropy(s) >= 3.5) return m.index;

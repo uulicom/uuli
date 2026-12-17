@@ -92,6 +92,11 @@ export const events = {
     reason: z.enum(['version', 'space', 'access', 'core']).optional()
   }),
   'ui.failed': z.strictObject({ area: z.enum(['page', 'chat']).optional() }),
+  'chat.card': z.strictObject({ outcome: z.enum(['saved', 'missed']) }),
+  'chat.save': z.strictObject({
+    kind: z.enum(['savedNote', 'savedTask']),
+    outcome: z.enum(['saved', 'removed', 'already', 'held', 'changed', 'failed'])
+  }),
   'chat.attachments': z.strictObject({ files: count, images: count }),
   'input.blocked': z.strictObject({
     field: z.enum([

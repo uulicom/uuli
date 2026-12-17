@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
+  copyFileSync,
   existsSync,
   readFileSync,
   readlinkSync,
@@ -119,7 +120,7 @@ test('a prompt has disposable settings while the selected sign-in stays in place
     if (cli === 'codex') {
       writeFileSync(
         join(profile, 'config.toml'),
-        'model="fixture"\ndeveloper_instructions="personal"\n[mcp_servers.work]\ncommand="not-run"'
+        'model="fixture"\ndeveloper_instructions="personal"\n[mcp_servers.work]\ncommand="not-run"\n[apps.sample]\ndefault_tools_approval_mode="auto"'
       );
       writeFileSync(join(profile, 'auth.json'), 'fixture');
     }
@@ -153,7 +154,7 @@ test('a prompt has disposable settings while the selected sign-in stays in place
       assert.equal(readlinkSync(join(env.CODEX_HOME!, 'auth.json')), join(profile, 'auth.json'));
       const config = readFileSync(join(env.CODEX_HOME!, 'config.toml'), 'utf8');
       assert.match(config, /fixture/);
-      assert.doesNotMatch(config, /personal|not-run/);
+      assert.doesNotMatch(config, /personal|not-run|apps|approval_mode/);
       writeFileSync(join(profile, 'config.toml'), 'cli_auth_credentials_store="keyring"');
       turnHome(cli, home, profile, folder, env);
       assert.equal(env.CODEX_HOME, profile);
@@ -272,5 +273,52 @@ test(
     assert.equal(checked.status, 0, checked.stderr);
     assert.equal(checked.stdout.trim(), '1.2.3');
     assert.ok(!existsSync(binary + '.changed'));
+  }
+);
+
+test(
+  'only the selected executable in a connected App Server turn can read the dummy login file',
+  { skip: process.platform !== 'darwin' },
+  () => {
+    const home = join(root, 'dummy-codex');
+    const profile = join(home, '.codex');
+    const folder = join(root, 'uuli-ai-login');
+    const signed = join(folder, 'signed');
+    const bin = join(signed, 'codex');
+    const host = join(signed, 'codex-code-mode-host');
+    const keychains = join(home, 'Library/Keychains');
+    const file = join(keychains, 'login.keychain-db');
+    const other = join(keychains, 'other');
+    mkdirSync(signed, { recursive: true });
+    mkdirSync(keychains, { recursive: true });
+    for (const executable of [bin, host]) copyFileSync(process.execPath, executable);
+    for (const target of [file, other]) writeFileSync(target, 'fixture');
+    const read = (program: string, target: string, options: Parameters<typeof providerBox>[4]) =>
+      spawnSync(
+        '/usr/bin/sandbox-exec',
+        [
+          ...providerBox('codex', home, profile, folder, options),
+          program,
+          '-e',
+          "process.stdout.write(require('node:fs').readFileSync(process.argv[1]))",
+          target
+        ],
+        { cwd: folder, encoding: 'utf8' }
+      );
+    const opt = { command: ['app-server'], verifiedCodex: bin };
+    const ok = read(bin, file, opt);
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.equal(ok.stdout, 'fixture');
+    const refused = read(host, file, opt);
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr, /EPERM|EACCES/);
+    assert.notEqual(read(bin, other, opt).status, 0);
+    for (const options of [
+      { command: ['app-server'] },
+      { ...opt, command: ['exec'] },
+      { ...opt, bound: true },
+      { ...opt, setup: true }
+    ])
+      assert.notEqual(read(bin, file, options).status, 0);
   }
 );

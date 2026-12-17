@@ -117,6 +117,10 @@ test('a tool call is said in plain words: its service, plain dates and only the 
   );
   // One server with several services: the tool names which.
   assert.equal(toolWords('mcp__gmail__get_events', {}, quote).text, 'Checking your calendar');
+  assert.equal(
+    toolWords('mcp__uuli-transfer__upload_to_linear', {}, quote).text,
+    'Uploading to Linear'
+  );
   assert.equal(toolWords('mcp__plaud__transcribe', {}, quote).text, 'Using Plaud: transcribe');
   // The user's own words the secret check holds do not show.
   const held = new AnswerProgress('Put wifi password: orchard42 on my calendar', say);

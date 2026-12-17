@@ -31,7 +31,7 @@
   }: {
     still: StillRight;
     /** The answer was kept. */
-    onanswered?: () => void;
+    onanswered?: (right: boolean) => void;
     /** Its Undo went back: the chip asks again. */
     onundone?: () => void;
     class?: string;
@@ -75,7 +75,7 @@
         : null;
     answered = { right, change: got.change, text: marked ?? still.text };
     parts = null;
-    onanswered?.();
+    onanswered?.(right);
   }
 
   async function undo() {

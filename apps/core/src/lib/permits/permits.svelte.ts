@@ -40,7 +40,11 @@ export function followPermits(): () => void {
 }
 
 /** The user's answer to one card. Throws when the core refuses, so the card can say so. */
-export async function answer(ask: PermitAsk, allow: boolean): Promise<void> {
-  await send(`/api/permits/${encodeURIComponent(ask.id)}`, 'POST', { allow, code: ask.code });
+export async function answer(ask: PermitAsk, allow: boolean, remember = false): Promise<void> {
+  await send(`/api/permits/${encodeURIComponent(ask.id)}`, 'POST', {
+    allow,
+    code: ask.code,
+    ...(remember ? { remember: true } : {})
+  });
   permits.asks = permits.asks.filter((a) => a.id !== ask.id);
 }

@@ -109,6 +109,17 @@ test('looksSecret catches keys, tokens, passwords and random strings, not plain 
   assert.equal(hasRandomString('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'), false);
 });
 
+test('Linear issue links in screenshots still check credentials in and around the link', () => {
+  const issue = 'linear.app/bluegarden/issue/PLANT-3721';
+  const key = 'Zx8qP2mN7vR4tY1u' + 'W9sK3jH6gF5dA0bC';
+  assert.equal(looksSecret('Posted a comment (' + issue + '/test-issu...)'), false);
+  assert.equal(looksSecret('https://' + issue + '/test-issue-for-garden'), false);
+  assert.equal(looksSecret(issue + '/' + key), true);
+  assert.equal(looksSecret(issue + '?token=' + key), true);
+  assert.equal(looksSecret(issue + ' and ' + key), true);
+  assert.equal(looksSecret('password: ' + issue), true);
+});
+
 test('credential values hold, and ordinary prose can discuss credentials', () => {
   const rules = BUILTIN_GUARDRAILS.filter((r) => r.category === 'credentials');
   for (const [held, examples] of [

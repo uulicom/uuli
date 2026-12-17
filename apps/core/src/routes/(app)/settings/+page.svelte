@@ -36,6 +36,7 @@
   import DictationModels from '#lib/settings/DictationModels.svelte';
   import Vocabulary from '#lib/settings/Vocabulary.svelte';
   import Setup from '#lib/flow/Setup.svelte';
+  import ChatPreview from '#lib/settings/ChatPreview.svelte';
   import AgentTools from '#lib/settings/AgentTools.svelte';
   import LiveReads from '#lib/settings/LiveReads.svelte';
   import LiveWrites from '#lib/settings/LiveWrites.svelte';
@@ -799,7 +800,11 @@
             <div id="list" tabindex="-1"><AiSeesList /></div>
             <div id="access" tabindex="-1"><AiAccess ontext={(value) => (fullText = value)} /></div>
             <div id="tools" tabindex="-1" class="card divide-border-subtle divide-y">
-              {#if !devProfile}<AgentTools save />{/if}<OwnSetup />
+              {#if !devProfile}<AgentTools
+                  save
+                />{:else if devProfile === 'daily'}{#key profileRevision}<ChatPreview
+                    {fullText}
+                  />{/key}{/if}<OwnSetup />
             </div>
           </section>
         {/if}

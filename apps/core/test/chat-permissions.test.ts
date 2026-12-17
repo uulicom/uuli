@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  offeredPermissions,
+  permissionChoices,
+  permissionIds,
   missingPermissions,
   permissionRequests,
   permissionsIn
@@ -64,4 +67,21 @@ test('an explicit change to one permission posts only that Settings operation', 
   });
   await savePermission('liveWrites', true);
   assert.deepEqual(calls, [['/api/live-writes', 'POST', { on: true }]]);
+});
+
+test('each setting has a single action and a receipt, with prerequisites asked separately', () => {
+  assert.equal(permissionIds.length, 17);
+  for (const id of permissionIds) {
+    const [label, receipt] = permissionChoices[id];
+    assert.ok(label && label !== 'Done');
+    assert.match(receipt, /^You .+\.$/);
+  }
+  const off = { liveInstalls: false, liveReads: false, liveWrites: false };
+  assert.deepEqual(offeredPermissions(['liveInstalls'], off, []), ['liveReads']);
+  assert.deepEqual(offeredPermissions(['liveInstalls'], off, ['liveReads']), []);
+  assert.deepEqual(
+    offeredPermissions(['liveInstalls'], { ...off, liveReads: true }, ['liveReads']),
+    ['liveWrites']
+  );
+  assert.deepEqual(offeredPermissions(['liveWrites'], { liveWrites: false }, []), []);
 });

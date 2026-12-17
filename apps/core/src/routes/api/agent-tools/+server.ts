@@ -1,3 +1,11 @@
+import { record } from '#lib/server/diagnostics.ts';
+import {
+  changeKeychain,
+  availableDriver,
+  chatPreview,
+  PREVIEW_SETTING
+} from '#lib/server/ai/chat-driver.ts';
+import { fullTextAllowed, stopSharing } from '#lib/server/mcp-grants.ts';
 import { error, json } from '@sveltejs/kit';
 import type { AccessChoice, AgentChoice, AgentCli } from '@uuli/contract';
 import { detectAgents } from '@uuli/funnel';
@@ -45,6 +53,27 @@ export async function GET({ url }) {
       { headers: { 'cache-control': 'no-store' } }
     );
   }
+  if (url.searchParams.has('preview')) {
+    const driver = availableDriver(access?.agent);
+    const preview = await chatPreview(access?.agent);
+    return json(
+      {
+        driver,
+        cli: access?.agent?.cli ?? null,
+        enabled: !!preview,
+        grants: Object.entries(preview?.grants ?? {}).map(([id, { label, host }]) => ({
+          id,
+          label,
+          host
+        })),
+        connectors: preview?.connectors === true,
+        keychain:
+          driver === 'codex-app' && preview?.connectors === true && preview.keychain === true,
+        allowed: !!driver && (await fullTextAllowed(access))
+      },
+      { headers: { 'cache-control': 'no-store' } }
+    );
+  }
   const cli = (url.searchParams.get('cli') as AgentCli | null) ?? access?.agent?.cli;
   const dir = url.searchParams.has('cli')
     ? url.searchParams.get('dir') || undefined
@@ -68,7 +97,70 @@ export async function POST({ request }) {
   const mem = await memory();
   if ((await mem.getSetting<AccessChoice>('access'))?.privateMode)
     error(403, 'Leave Private mode in Settings before using AI.');
-  const body = (await request.json()) as { on?: unknown; ownSetup?: unknown; agent?: unknown };
+  const body = (await request.json()) as {
+    on?: unknown;
+    ownSetup?: unknown;
+    agent?: unknown;
+    revoke?: unknown;
+    preview?: unknown;
+    connectors?: unknown;
+    keychain?: unknown;
+    driver?: unknown;
+  };
+  if (body.revoke !== undefined) {
+    const access = await mem.getSetting<AccessChoice>('access');
+    const preview = await chatPreview(access?.agent);
+    if (
+      !preview?.connectors ||
+      preview.driver !== body.driver ||
+      typeof body.revoke !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(body.revoke) ||
+      !preview.grants?.[body.revoke]
+    )
+      error(404, 'Permission not found.');
+    await mem.db.query(`update settings set value=value #- ARRAY['grants',$2::text] where key=$1`, [
+      PREVIEW_SETTING,
+      body.revoke
+    ]);
+    stopSharing();
+    record('chat.connection', { driver: preview.driver, outcome: 'revoked' });
+    return json({ ok: true });
+  }
+  if (body.preview !== undefined) {
+    const access = await mem.getSetting<AccessChoice>('access');
+    const driver = availableDriver(access?.agent);
+    if (
+      !access?.agent ||
+      access.privateMode ||
+      !driver ||
+      body.driver !== driver ||
+      typeof body.preview !== 'boolean' ||
+      typeof body.connectors !== 'boolean' ||
+      (body.connectors && !body.preview) ||
+      (body.keychain !== undefined && typeof body.keychain !== 'boolean') ||
+      (body.keychain && (driver !== 'codex-app' || !body.connectors)) ||
+      (body.preview && !(await fullTextAllowed(access)))
+    )
+      error(403, 'Check the selected AI and sharing settings.');
+    const current = await chatPreview(access.agent);
+    if (body.connectors && current?.connectors) {
+      if (!(await changeKeychain({ ...current, keychain: body.keychain === true })))
+        error(409, 'Check the selected AI.');
+    } else
+      await mem.setSetting(
+        PREVIEW_SETTING,
+        body.preview
+          ? {
+              driver,
+              profile: access.agent.profileDir ?? '',
+              connectors: body.connectors,
+              keychain: body.keychain === true
+            }
+          : null
+      );
+    stopSharing();
+    return json({ ok: true });
+  }
   for (const field of ['on', 'ownSetup'] as const)
     if (body[field] !== undefined && typeof body[field] !== 'boolean')
       error(400, `${field}: not true or false`);
@@ -89,6 +181,10 @@ export async function POST({ request }) {
   if (typeof body.on === 'boolean') next.agentTools = body.on;
   if (typeof body.ownSetup === 'boolean') next.agentOwnSetup = body.ownSetup;
   // None leaves the tools switch as stored: no tool runs without an AI (`toolsAllowed`).
+  if (picked && availableDriver(access.agent)) {
+    await mem.setSetting(PREVIEW_SETTING, null);
+    stopSharing();
+  }
   if (picked?.agent) next.agent = picked.agent;
   if (picked && !picked.agent) {
     await mem.db.query(

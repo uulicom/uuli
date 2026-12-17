@@ -8,6 +8,8 @@ import { strToU8, zipSync } from 'fflate';
 import { useThrowawayHome } from './home.ts';
 import {
   attachmentReasons,
+  isFileDrag,
+  droppedFiles,
   insertFiles,
   withoutMarkers,
   withMarkers,
@@ -24,6 +26,21 @@ const models = await import('@uuli/models');
 const { useCliRunner } = await import('#lib/server/ai/run.ts');
 const { createChat, getChat } = await import('#lib/server/chats.ts');
 const { POST } = await import('../src/routes/api/chats/[id]/+server.ts');
+
+test('file drags preserve order, reject folders and leave text drags alone', () => {
+  const note = new File(['brief'], 'brief.txt');
+  const image = new File(['image'], 'flyer.png', { type: 'image/png' });
+  const drag = (types: string[], files: File[] = [], items: unknown[] = []) =>
+    ({ types, files, items }) as unknown as DataTransfer;
+  assert.equal(isFileDrag(null), false);
+  assert.equal(isFileDrag(drag(['text/plain', 'text/uri-list'])), false);
+  assert.equal(isFileDrag(drag(['Files'])), true);
+  const batch = drag(['Files'], [note, image]);
+  assert.deepEqual(droppedFiles(batch), [note, image]);
+  const dir = { webkitGetAsEntry: () => ({ isDirectory: true }) };
+  assert.throws(() => droppedFiles(drag(['Files'], [note], [{}, dir])), /folder/);
+  assert.throws(() => droppedFiles(drag(['Files'])), /paperclip/);
+});
 
 test('insert at the caret, preserve the other numbers and leave only user text for draft storage', async () => {
   const note = new File(['text'], 'Private.txt');
@@ -185,7 +202,7 @@ test('current files reach the selected provider, with no filename, local path or
   });
   stub('Your verification code is 777777');
   await assert.rejects(post(id, picture()), { status: 422 });
-  stub('Green leaves');
+  stub('Posted a comment (linear.app/bluegarden/issue/PLANT-3721/test-issu...)');
   for (const cli of ['codex', 'claude']) {
     await set(cli);
     const start: number = fake.runs.length;

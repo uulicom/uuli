@@ -1,0 +1,538 @@
+import { isDeepStrictEqual } from 'node:util';
+import { createInterface } from 'node:readline';
+import { record } from '../diagnostics.ts';
+import type { Fields } from '../diagnostic-events.ts';
+import type { LinearUploads } from './linear-upload.ts';
+import type { ChatDriver, ToolApproval } from './chat-driver.ts';
+
+type Frame = Record<string, unknown>;
+const obj = (value: unknown): Frame =>
+  value && typeof value === 'object' && !Array.isArray(value) ? (value as Frame) : {};
+const name = (value: unknown) => (typeof value === 'string' && value.trim() ? value : '');
+
+// Check the effective settings after system and managed layers have been merged.
+// Never pass this response to the transcript or diagnostics. It can contain credentials.
+function promptsForApps(config: Frame) {
+  const apps = obj(config.apps);
+  if (
+    obj(config.features).tool_call_mcp_elicitation !== true ||
+    obj(apps._default).default_tools_approval_mode !== 'prompt'
+  )
+    return false;
+  const safe = (mode: unknown, reviewer: unknown) =>
+    (mode == null || mode === 'prompt') && (reviewer == null || reviewer === 'user');
+  // Only Uuli's own servers may already be running. The reviewed HTTP
+  // servers are supplied separately at thread/start.
+  for (const [key, server] of Object.entries(obj(config.mcp_servers))) {
+    if (key === 'uuli-local' || key === 'uuli-lookups') continue;
+    if (obj(server).enabled !== false) return false;
+  }
+  return Object.values(apps).every((value) => {
+    const app = obj(value);
+    return (
+      safe(app.default_tools_approval_mode, app.approvals_reviewer) &&
+      Object.values(obj(app.tools)).every((entry) =>
+        safe(obj(entry).approval_mode, obj(entry).approvals_reviewer)
+      )
+    );
+  });
+}
+
+type Comment = Fields<'chat.linearComment'>;
+
+// Keep only the shape of each request. An upload and a comment are separate writes.
+function commentShape(
+  args: Frame,
+  assets: ReadonlyMap<string, string>,
+  attempt: number
+): Omit<Comment, 'outcome'> {
+  const parents = [
+    'projectId',
+    'documentId',
+    'initiativeId',
+    'projectMilestoneId',
+    'statusUpdateId'
+  ];
+  const issue = name(args.issueId);
+  const body = name(args.body);
+  return {
+    attempt,
+    target: name(args.id)
+      ? 'edit'
+      : issue
+        ? Array.from(assets.values()).includes(issue)
+          ? 'approved-issue'
+          : 'different-issue'
+        : parents.some((key) => name(args[key]))
+          ? 'other-parent'
+          : 'missing',
+    body:
+      typeof args.body !== 'string'
+        ? 'missing'
+        : !body
+          ? 'empty'
+          : Array.from(assets.keys()).some((url) => body.includes(url))
+            ? 'uploaded-file'
+            : 'text',
+    otherFields: Object.keys(args).some(
+      (key) => !['issueId', 'body', 'id', 'parentId', 'statusUpdateType', ...parents].includes(key)
+    )
+  };
+}
+
+function commentOutcome(item: Frame): Comment['outcome'] {
+  const result = obj(item.result);
+  const toolError = result.isError === true || result.is_error === true;
+  if (item.status === 'completed' && !item.error && item.result && !toolError) return 'completed';
+  const error = obj(item.error);
+  const content = Array.isArray(result.content) ? obj(result.content[0]) : {};
+  const message = name(error.message) || name(item.error) || (toolError ? name(content.text) : '');
+  if (
+    error.code === -32602 ||
+    /invalid (?:input|params|arguments)|validation|missing required|exactly one|must provide|is required/i.test(
+      message
+    )
+  )
+    return 'invalid-input';
+  if (/timed? ?out|deadline exceeded/i.test(message)) return 'timeout';
+  if (/unauthorized|forbidden|permission denied|authentication/i.test(message)) return 'access';
+  if (/transport|connection (?:closed|reset)|network error/i.test(message)) return 'transport';
+  return toolError || item.error ? 'tool-error' : 'unconfirmed';
+}
+
+interface Turn {
+  cwd: string;
+  system: string;
+  prompt: string;
+  model?: string;
+  images: string[];
+  schema: string | null;
+  review?: ToolApproval;
+  writes?: import('./connector-writes.ts').ConnectorWrites;
+  uploads?: LinearUploads;
+  onLoginRequired?: (server: string) => void;
+  servers?: Record<string, unknown>;
+}
+
+// One connection, one ephemeral thread, one turn. Never replay a failed turn.
+export function codexApp(turn: Turn): ChatDriver {
+  return async ({ start, emit, signal }) => {
+    const child = start();
+    const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+    const write = (frame: Frame) => {
+      if (!signal.aborted && child.stdin.writable) child.stdin.write(JSON.stringify(frame) + '\n');
+    };
+    let thread = '',
+      active = '',
+      phase = 0;
+    let usage: Frame | undefined;
+    const pending = new Map<string | number, AbortController>();
+    const running = new Map<string, Frame>();
+    const seen = new Set<string | number>();
+    const uploads = turn.review ? turn.uploads : undefined;
+    const comments = new Map<string, Omit<Comment, 'outcome'>>();
+    let attempt = 0;
+    let uploading = 0;
+    // Codex can queue two tools in one response. Observe the usage event between them.
+    // It is a timing clue only, never an approval or a reason to retry.
+    let uploadOrder: Comment['uploadOrder'] = 'no-confirmation';
+    // Replies to client requests are separate from the server's permission request IDs.
+    let nextId = 4;
+    const preparing = new Map<number, (result: unknown) => void>();
+    const remote = (
+      server: string,
+      tool: string,
+      args: Frame,
+      stop: AbortSignal
+    ): Promise<unknown> =>
+      new Promise((resolve) => {
+        if (stop.aborted || signal.aborted) return resolve(null);
+        const id = nextId++;
+        const abort = () => done(null);
+        const done = (result: unknown) => {
+          preparing.delete(id);
+          stop.removeEventListener('abort', abort);
+          resolve(result);
+        };
+        preparing.set(id, done);
+        stop.addEventListener('abort', abort, { once: true });
+        write({
+          id,
+          method: 'mcpServer/tool/call',
+          params: {
+            threadId: thread,
+            server,
+            tool,
+            arguments: args
+          }
+        });
+      });
+    const cancel = () => {
+      for (const request of pending.values()) request.abort();
+      pending.clear();
+    };
+    signal.addEventListener('abort', cancel, { once: true });
+    const request = async (id: string | number, method: string, p: Frame) => {
+      if (seen.has(id)) throw new Error('Repeated request');
+      seen.add(id);
+      const controller = new AbortController();
+      pending.set(id, controller);
+      let result: Frame;
+      if (
+        method === 'item/tool/call' &&
+        uploads &&
+        p.tool === uploads.spec.name &&
+        !p.namespace &&
+        thread &&
+        active &&
+        p.threadId === thread &&
+        p.turnId === active &&
+        name(p.callId)
+      ) {
+        const step = {
+          type: 'mcp_tool_call',
+          server: uploads.server,
+          tool: 'upload',
+          id: p.callId
+        };
+        emit({ type: 'item.started', item: step });
+        uploading++;
+        const outcome = await uploads
+          .upload(obj(p.arguments), controller.signal, (args, stop) =>
+            remote(uploads.server, 'prepare_file_upload', args, stop)
+          )
+          .catch(() => undefined);
+        uploading--;
+        if (outcome) uploadOrder = 'before-usage-update';
+        record('chat.linearUpload', { outcome: outcome ? 'confirmed' : 'unconfirmed' });
+        emit({
+          type: 'item.completed',
+          item: { ...step, status: outcome ? 'completed' : 'failed' }
+        });
+        // In Code Mode, inputText stays a string even when it contains valid JSON.
+        const errorMessage = uploads.failure(obj(p.arguments).attachment);
+        if (p.supportedResultFormat === 'structuredContent') {
+          result = outcome
+            ? { success: true, structuredContent: outcome }
+            : { success: false, errorMessage };
+        } else {
+          result = {
+            success: !!outcome,
+            contentItems: [
+              { type: 'inputText', text: outcome ? JSON.stringify(outcome) : errorMessage }
+            ]
+          };
+        }
+      } else if (method === 'mcpServer/elicitation/request') {
+        const meta = obj(p._meta);
+        const args = obj(meta.tool_params);
+        const tool = name(meta.tool_name);
+        const server = name(p.serverName);
+        const service = server === 'codex_apps' ? name(meta.connector_name) || server : server;
+        const account = name(meta.connected_account_email);
+        let allow = false;
+        const match = [...running.entries()].find(
+          ([, item]) =>
+            item.server === server && item.tool === tool && isDeepStrictEqual(item.arguments, args)
+        );
+        if (
+          match &&
+          turn.review &&
+          active &&
+          thread === p.threadId &&
+          active === p.turnId &&
+          p.mode === 'form' &&
+          meta.codex_approval_kind === 'mcp_tool_call' &&
+          server &&
+          tool &&
+          args === meta.tool_params &&
+          !service.includes('__') &&
+          server !== 'uuli-local' &&
+          server !== 'uuli-lookups'
+        ) {
+          running.delete(match[0]);
+          const origin = { server, connectorId: name(meta.connector_id), account };
+          const lookup = async (read: string, params: Frame) => {
+            if (!['list_issues', 'list_comments'].includes(read)) return;
+            if (
+              !(await turn.review?.(
+                service,
+                read,
+                { ...(account ? { account } : {}), arguments: params },
+                controller.signal,
+                origin,
+                'check:' + match[0]
+              ))
+            )
+              return;
+            const step = { type: 'mcp_tool_call', server, tool: read, id: 'check:' + match[0] };
+            emit({ type: 'item.started', item: step });
+            const response = await remote(
+              server,
+              read,
+              params,
+              AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
+            );
+            emit({
+              type: 'item.completed',
+              item: { ...step, status: response && !obj(response).isError ? 'completed' : 'failed' }
+            });
+            return response;
+          };
+          const comment =
+            uploads && server === uploads.server && tool === 'save_comment'
+              ? {
+                  ...commentShape(args, uploads.assets, ++attempt),
+                  uploadOrder: uploading ? ('pending' as const) : uploadOrder
+                }
+              : undefined;
+          allow = await turn
+            .review(
+              service,
+              tool,
+              { ...(account ? { account } : {}), arguments: args },
+              controller.signal,
+              origin,
+              match[0],
+              lookup
+            )
+            .catch(() => false);
+          if (comment) {
+            const accepted = allow && !controller.signal.aborted;
+            record('chat.linearComment', {
+              ...comment,
+              outcome: accepted ? 'allowed' : 'declined'
+            });
+            if (accepted) comments.set(match[0], comment);
+          }
+        }
+        result = { action: allow ? 'accept' : 'decline', content: allow ? {} : null };
+      } else if (method === 'item/permissions/requestApproval')
+        result = { permissions: {}, scope: 'turn' };
+      else if (
+        method === 'item/commandExecution/requestApproval' ||
+        method === 'item/fileChange/requestApproval'
+      )
+        result = { decision: 'decline' };
+      else if (method === 'item/tool/requestUserInput') result = { answers: {} };
+      else {
+        pending.delete(id);
+        write({ id, error: { code: -32601, message: 'Unsupported request' } });
+        return;
+      }
+      if (pending.delete(id) && !controller.signal.aborted) write({ id, result });
+    };
+    try {
+      write({
+        id: 0,
+        method: 'initialize',
+        params: {
+          clientInfo: { name: 'uuli_dev', title: 'Uuli Dev', version: '1.0.0' },
+          capabilities: { experimentalApi: true }
+        }
+      });
+      for await (const line of lines) {
+        if (signal.aborted) return false;
+        if (!line.trim()) continue;
+        const frame = obj(JSON.parse(line));
+        const method = name(frame.method),
+          id = frame.id;
+        const p = obj(frame.params);
+        if (method && (typeof id === 'number' || typeof id === 'string')) {
+          if (seen.has(id)) return false;
+          void request(id, method, p).catch(() => child.stdin.end());
+          continue;
+        }
+        if (!method) {
+          if (typeof id === 'number' && id >= 4 && id < nextId) {
+            preparing.get(id)?.(frame.error ? null : frame.result);
+            continue;
+          }
+          if (id !== phase || frame.error || !frame.result) return false;
+          const data = obj(frame.result);
+          if (phase === 0) {
+            write({ method: 'initialized' });
+            write({
+              id: 1,
+              method: 'config/read',
+              params: { cwd: turn.cwd, includeLayers: false }
+            });
+          } else if (phase === 1) {
+            if (!promptsForApps(obj(data.config))) return false;
+            write({
+              id: 2,
+              method: 'thread/start',
+              params: {
+                cwd: turn.cwd,
+                ephemeral: true,
+                config:
+                  turn.review && turn.servers
+                    ? Object.fromEntries(
+                        Object.entries(turn.servers).map(([key, value]) => [
+                          'mcp_servers.' + key,
+                          value
+                        ])
+                      )
+                    : undefined,
+                model: turn.model,
+                approvalPolicy: 'on-request',
+                approvalsReviewer: 'user',
+                sandbox: 'read-only',
+                dynamicTools: uploads ? [uploads.spec] : undefined,
+                developerInstructions: uploads
+                  ? turn.system +
+                    '\nFor an explicit request to put an attached file in a Linear comment, use upload_to_linear with the exact current marker and issue identifier. Do not call prepare_file_upload yourself. On success, include the returned Markdown unchanged in save_comment on that issue. An upload alone does not post a comment.'
+                  : turn.system
+              }
+            });
+          } else if (phase === 2) {
+            thread = name(obj(data.thread).id);
+            if (
+              !thread ||
+              obj(data.thread).ephemeral !== true ||
+              data.approvalPolicy !== 'on-request' ||
+              data.approvalsReviewer !== 'user' ||
+              obj(data.sandbox).type !== 'readOnly' ||
+              obj(data.sandbox).networkAccess !== false
+            )
+              return false;
+            emit({ type: 'thread.started', thread_id: thread });
+            const input = [
+              ...turn.images.map((path) => ({ type: 'localImage', path })),
+              { type: 'text', text: turn.prompt, text_elements: [] }
+            ];
+            write({
+              id: 3,
+              method: 'turn/start',
+              params: {
+                threadId: thread,
+                input,
+                outputSchema: turn.schema ? JSON.parse(turn.schema) : null
+              }
+            });
+          } else if (phase === 3) {
+            const next = name(obj(data.turn).id);
+            if (!next || (active && active !== next)) return false;
+            active = next;
+          } else return false;
+          phase++;
+          continue;
+        }
+        if (
+          method === 'mcpServer/startupStatus/updated' &&
+          turn.review &&
+          turn.servers &&
+          p.status === 'failed' &&
+          Object.hasOwn(turn.servers, name(p.name)) &&
+          /\b(login|log in|sign in|not authenticated|authentication required|unauthorized)\b/i.test(
+            name(p.error)
+          )
+        ) {
+          turn.onLoginRequired?.(name(p.name));
+        }
+        if (!thread || p.threadId !== thread) continue;
+        if (method === 'serverRequest/resolved') {
+          const key = p.requestId as string | number;
+          pending.get(key)?.abort();
+          pending.delete(key);
+          continue;
+        }
+        if (method === 'turn/started') {
+          const next = name(obj(p.turn).id);
+          if (!next || (active && active !== next)) return false;
+          active = next;
+          emit({ type: 'turn.started' });
+          continue;
+        }
+        if (!active) continue;
+        if (method === 'turn/completed' && obj(p.turn).id === active) {
+          if (obj(p.turn).status !== 'completed' || pending.size) return false;
+          emit({ type: 'turn.completed', usage });
+          return true;
+        }
+        if (p.turnId !== active) continue;
+        if (method === 'thread/tokenUsage/updated') {
+          if (uploads?.assets.size) uploadOrder = 'after-usage-update';
+          const counts = obj(obj(p.tokenUsage).total);
+          usage = {
+            input_tokens: counts.inputTokens,
+            output_tokens: counts.outputTokens,
+            total_tokens: counts.totalTokens
+          };
+        }
+        if (method === 'item/agentMessage/delta' || method === 'item/reasoning/summaryTextDelta') {
+          emit({
+            type: 'item.updated',
+            item: {
+              id: p.itemId,
+              type: method.includes('reasoning') ? 'reasoning' : 'agent_message'
+            }
+          });
+        }
+        if (method === 'item/started' || method === 'item/completed') {
+          const item = obj(p.item);
+          const type = (
+            {
+              agentMessage: 'agent_message',
+              mcpToolCall: 'mcp_tool_call',
+              reasoning: 'reasoning',
+              commandExecution: 'command_execution',
+              fileChange: 'file_change',
+              webSearch: 'web_search'
+            } as Record<string, string>
+          )[name(item.type)];
+          if (!type) continue;
+          if (type === 'mcp_tool_call' && name(item.id)) {
+            if (method === 'item/started') running.set(name(item.id), item);
+            else {
+              const id = name(item.id);
+              running.delete(id);
+              const comment = comments.get(id);
+              if (comment) {
+                record('chat.linearComment', { ...comment, outcome: commentOutcome(item) });
+                comments.delete(id);
+              }
+            }
+          }
+          if (type === 'mcp_tool_call' && method === 'item/completed' && turn.writes) {
+            await turn.writes.complete(
+              name(item.id),
+              item.status === 'completed' && !item.error && !!item.result,
+              item.result
+            );
+          }
+          const result = obj(item.result);
+          emit({
+            type: method.replace('/', '.'),
+            item: {
+              type,
+              id: item.id,
+              server: item.server,
+              tool: item.tool,
+              arguments: item.arguments,
+              status: item.status,
+              error: item.error,
+              text: item.text,
+              exit_code: item.exitCode,
+              result: item.result
+                ? {
+                    content: result.content,
+                    structured_content: result.structuredContent,
+                    _meta: result._meta
+                  }
+                : undefined
+            }
+          });
+        }
+      }
+      return false;
+    } finally {
+      for (const comment of comments.values())
+        record('chat.linearComment', { ...comment, outcome: 'unconfirmed' });
+      signal.removeEventListener('abort', cancel);
+      cancel();
+      lines.close();
+      child.stdin.end();
+    }
+  };
+}

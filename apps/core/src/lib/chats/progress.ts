@@ -44,6 +44,7 @@ export interface Step {
 
 /** The answer being made, as the page gets it. */
 export interface ProgressView {
+  decisions?: string[];
   stopLine?: string;
   steps: Step[];
   /** The answer so far, as the AI writes it, with Uuli's own control lines held back. */
@@ -70,6 +71,12 @@ export interface PageVisit {
 }
 
 export interface Trail {
+  /** Confirmed clicks after a line was saved. Kept out of the words sent to the AI. */
+  cardActions?: { key: string; text: string }[];
+  savedNote?: { id: string; change: number };
+  savedTask?: { id: string; version: string };
+  hasFiles?: boolean;
+  decisions?: string[];
   attachments?: boolean;
   stopped?: boolean;
   diagnostic?: { reference: string; request: string };

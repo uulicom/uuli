@@ -3,7 +3,7 @@
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import Button from '#lib/ui/Button.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
-  let { slot }: { slot: string } = $props();
+  let { slot, onsaved }: { slot: string; onsaved?: () => void } = $props();
   const draft = $derived(unfinished(slot));
   let open = $state(false),
     busy = $state(false),
@@ -23,6 +23,7 @@
       }
       draft.clear();
       open = false;
+      onsaved?.();
       toast('Writing correction saved.');
     } catch {
       error = 'Uuli could not save your correction.';

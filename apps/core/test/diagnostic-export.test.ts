@@ -281,3 +281,193 @@ test('blocked input records the field and rule only in storage and in both expor
     }
   });
 });
+
+test('chat driver diagnostics keep only the known driver and switch state', async (t) => {
+  const db = openHistory(join(root, 'driver'));
+  t.after(() => db.close());
+  const data = {
+    provider: 'codex',
+    purpose: 'chat',
+    bytes: 20,
+    promptChars: 10,
+    systemChars: 10,
+    schemaChars: 0,
+    pieces: null,
+    tools: true,
+    live: false,
+    driver: 'codex-app',
+    keychain: true
+  } as const;
+  await withHistory(db, async () => {
+    trace(() => {
+      record('ai.sent', data);
+      for (const extra of [
+        { driver: secret },
+        { keychain: secret },
+        { account: secret },
+        { arguments: secret }
+      ]) {
+        record('ai.sent', { ...data, ...extra } as typeof data);
+      }
+    });
+    const rows = db.read(0);
+    assert.deepEqual(
+      rows.map((r) => r.data),
+      [data]
+    );
+    const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+    assert.deepEqual(JSON.parse(strFromU8(files['events.jsonl']).trim()).data, data);
+    for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
+  });
+});
+
+test('setup diagnostics omit connector details in history and exports', async (t) => {
+  const db = openHistory(join(root, 'setup'));
+  t.after(() => db.close());
+  const data = { driver: 'codex-app', setting: 'keychain', outcome: 'declined' } as const;
+  await withHistory(db, async () => {
+    trace(() => {
+      record('chat.setup', data);
+      for (const extra of [
+        { setting: secret },
+        { outcome: secret },
+        { driver: secret },
+        { server: secret },
+        { input: secret }
+      ])
+        record('chat.setup', { ...data, ...extra } as typeof data);
+    });
+    assert.deepEqual(
+      db.read(0).map((r) => r.data),
+      [data]
+    );
+    const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+    assert.deepEqual(JSON.parse(strFromU8(files['events.jsonl']).trim()).data, data);
+    for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
+  });
+});
+
+test('connection diagnostics omit connector details in history and exports', async (t) => {
+  const db = openHistory(join(root, 'connection'));
+  t.after(() => db.close());
+  const data = { driver: 'codex-app', outcome: 'saved' } as const;
+  await withHistory(db, async () => {
+    trace(() => {
+      record('chat.connection', data);
+      for (const extra of [
+        { setting: secret },
+        { outcome: secret },
+        { driver: secret },
+        { server: secret },
+        { input: secret }
+      ])
+        record('chat.connection', { ...data, ...extra } as typeof data);
+    });
+    assert.deepEqual(
+      db.read(0).map((r) => r.data),
+      [data]
+    );
+    const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+    assert.deepEqual(JSON.parse(strFromU8(files['events.jsonl']).trim()).data, data);
+    for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
+  });
+});
+
+test('chat save diagnostics omit words and ids in history and exports', async (t) => {
+  const db = openHistory(join(root, 'chat-save'));
+  t.after(() => db.close());
+  const data = { kind: 'savedNote', outcome: 'saved' } as const;
+  await withHistory(db, async () => {
+    trace(() => {
+      record('chat.save', data);
+      for (const extra of [
+        { kind: secret },
+        { outcome: secret },
+        { message: secret },
+        { text: secret },
+        { id: secret }
+      ])
+        record('chat.save', { ...data, ...extra } as typeof data);
+    });
+    assert.deepEqual(
+      db.read(0).map((r) => r.data),
+      [data]
+    );
+    const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+    assert.deepEqual(JSON.parse(strFromU8(files['events.jsonl']).trim()).data, data);
+    for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
+  });
+});
+
+test('chat card diagnostics omit words and ids in history and exports', async (t) => {
+  const db = openHistory(join(root, 'chat-card'));
+  t.after(() => db.close());
+  const data = { outcome: 'saved' } as const;
+  await withHistory(db, async () => {
+    trace(() => {
+      record('chat.card', data);
+      for (const extra of [
+        { kind: secret },
+        { outcome: secret },
+        { message: secret },
+        { text: secret },
+        { id: secret }
+      ])
+        record('chat.card', { ...data, ...extra } as typeof data);
+    });
+    assert.deepEqual(
+      db.read(0).map((r) => r.data),
+      [data]
+    );
+    const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+    assert.deepEqual(JSON.parse(strFromU8(files['events.jsonl']).trim()).data, data);
+    for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
+  });
+});
+
+test('Linear attachment diagnostics never store or export comment details', async (t) => {
+  const db = openHistory(join(root, 'linear-attachment'));
+  t.after(() => db.close());
+  const upload = { outcome: 'confirmed' } as const;
+  const comment = {
+    attempt: 1,
+    uploadOrder: 'before-usage-update',
+    target: 'missing',
+    body: 'text',
+    otherFields: false,
+    outcome: 'invalid-input'
+  } as const;
+  await withHistory(db, async () => {
+    trace(() => {
+      record('chat.linearUpload', upload);
+      record('chat.linearComment', comment);
+      for (const field of [
+        'outcome',
+        'message',
+        'url',
+        'body',
+        'target',
+        'issueId',
+        'otherFields',
+        'uploadOrder',
+        'attempt'
+      ]) {
+        record('chat.linearComment', { ...comment, [field]: secret } as typeof comment);
+        record('chat.linearUpload', { ...upload, [field]: secret } as typeof upload);
+      }
+    });
+    assert.deepEqual(
+      db.read(0).map((r) => r.data),
+      [upload, comment]
+    );
+    const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+    assert.deepEqual(
+      strFromU8(files['events.jsonl'])
+        .trim()
+        .split('\n')
+        .map((s) => JSON.parse(s).data),
+      [upload, comment]
+    );
+    for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
+  });
+});

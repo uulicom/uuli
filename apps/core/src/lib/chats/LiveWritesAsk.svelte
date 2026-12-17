@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { readAgain } from './store.svelte.ts';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import { send } from '#lib/api.ts';
   import Button from '#lib/ui/Button.svelte';
@@ -10,6 +11,7 @@
    * docs/decisions/2026-12-07_uuli-writes-on-the-mac.md). Shown only once reads are on. Either
    * answer is saved, so it is never asked again; Settings, Your AI changes it later.
    */
+  let { chat, line }: { chat: string; line: string } = $props();
   let show = $state(false);
   let busy = $state(false);
 
@@ -24,7 +26,24 @@
 
   async function answer(on: boolean) {
     busy = true;
-    if (await runSave(() => send('/api/live-writes', 'POST', { on }), toast)) show = false;
+    const target = chat;
+    const saved = await runSave(
+      () =>
+        send<{ recorded: boolean }>('/api/settings/permissions', 'POST', {
+          chat: target,
+          line,
+          id: 'liveWrites',
+          allow: on,
+          setup: true
+        }),
+      toast
+    );
+    if (saved) {
+      show = false;
+      if (!saved.value.recorded)
+        toast('Choice saved. Uuli couldn’t add the confirmation to this chat.');
+      else if (!(await readAgain(target))) toast('Choice saved. Reopen the chat to see it.');
+    }
     busy = false;
   }
 </script>
