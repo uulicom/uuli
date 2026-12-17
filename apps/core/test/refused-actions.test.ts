@@ -7,6 +7,7 @@ import { api, CORRECTION_NOT_SAVED, KeychainRefused, Refused } from '../src/lib/
 import {
   createChat,
   doneButton,
+  hasChatActivity,
   heldLine,
   heldLink,
   joinNow,
@@ -327,6 +328,31 @@ const chatCore = (
   }) as typeof fetch;
   return sent;
 };
+
+test('a new chat stays reachable on Home through a pending answer and a queued second message', async () => {
+  const t = thread('c1');
+  const row = { id: 'c1', count: 0 };
+  assert.equal(hasChatActivity(t, row), false);
+  const release = Promise.withResolvers<void>();
+  const kept: Line[] = [
+    { id: 'q', role: 'you', text: 'First' },
+    { id: 'q2', role: 'you', text: 'Second' }
+  ];
+  const sent = chatCore(200, {}, kept, () => release.promise);
+  const first = sendLine(t, row.id, 'First');
+  const second = sendLine(t, row.id, 'Second');
+  t.open = null;
+  assert.equal(t.lines.c1[1].queued, true);
+  assert.equal(hasChatActivity(t, row), true);
+  assert.equal(hasChatActivity(t, { id: 'c2', count: 0 }), false);
+  release.resolve();
+  await Promise.all([first, second]);
+  assert.equal(sent.length, 2);
+  assert.equal(t.thinking.c1, undefined);
+  assert.equal(hasChatActivity(t, row), true);
+  t.lines.c1 = [{ id: 'local-blocked', role: 'you', text: '', blocked: true }];
+  assert.equal(hasChatActivity(t, row), false);
+});
 
 test('only the refused attachment gets a frame, and retry clears it even when names match', async () => {
   const t = thread('c1');

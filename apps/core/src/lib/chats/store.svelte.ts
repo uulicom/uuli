@@ -47,9 +47,19 @@ export const chats = $state<
   titles: {}
 });
 
+let listRevision = 0;
 export async function loadChats() {
+  const revision = ++listRevision;
   const r = await fetch('/api/chats');
-  if (r.ok) chats.list = ((await r.json()) as { chats: ChatRow[] }).chats;
+  if (!r.ok) return;
+  const { chats: rows } = (await r.json()) as { chats: ChatRow[] };
+  if (revision === listRevision) chats.list = rows;
+}
+
+// The title inside the chat can be private. Always get the sidebar version from
+// the list endpoint as soon as the first message reaches the server.
+function refreshNewRow(id: string) {
+  if (!chats.list.find((c) => c.id === id)?.count) void loadChats().catch(() => {});
 }
 
 /**
@@ -72,7 +82,12 @@ export function followAnswer(id: string): () => void {
     if (stopped || typeof EventSource === 'undefined') return;
     const s = new EventSource(`/api/chats/${id}/progress`);
     source = s;
+    let first = true;
     s.onmessage = (e: MessageEvent<string>) => {
+      if (first) {
+        first = false;
+        refreshNewRow(id);
+      }
       try {
         chats.progress[id] = { ...(JSON.parse(e.data) as ProgressView), heard: performance.now() };
       } catch {
@@ -105,7 +120,12 @@ export async function openChat(id: string) {
 export async function send(id: string, text: string, now = false, files: Attachment[] = []) {
   // Uuli's reaction is read on this computer as the line is saved, well before the answer: look
   // for it shortly, and once more in case the model was still waking up.
-  for (const ms of [400, 1500]) setTimeout(() => void refresh(chats, id), ms);
+  for (const ms of [400, 1500]) {
+    setTimeout(async () => {
+      // Progress only streams in the open chat. Also update the title after leaving for Home.
+      if (await refresh(chats, id)) refreshNewRow(id);
+    }, ms);
+  }
   const accepted = await sendLine(chats, id, text, now, files);
   void loadChats();
   return accepted;
@@ -132,9 +152,10 @@ export async function startChat(text: string, context?: string, from?: 'home' | 
   if (files.length) text = withMarkers(text, files);
   const made = await runSave(() => createChat(files.length ? '' : text, context), toast);
   if (!made) return null;
-  // No line yet: the list shows it only while it is open, and the core keeps it from its first line.
+  // Empty until the first send. The sidebar also checks the live thread while this count is stale.
   const chat = { ...made.value, count: 0 };
-  chats.list = [chat, ...chats.list];
+  listRevision++;
+  chats.list = [chat, ...chats.list.filter((row) => row.id !== chat.id)];
   chats.lines[chat.id] = [];
   await goto(`/chats/${chat.id}`);
   if (text.trim()) {
