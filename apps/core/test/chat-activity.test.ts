@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { activityLabel, chatStatus, elapsed } from '../src/lib/chats/activity.ts';
+import type { Line } from '../src/lib/chats/thread.ts';
+
+test('approval takes precedence, and finished work clears on reading', () => {
+  const line: Line = {
+    id: '1',
+    role: 'uuli',
+    text: 'Done',
+    trail: { ms: 3200, steps: [], summary: '' }
+  };
+  assert.equal(chatStatus(true, true, false)?.group, 'Needs you');
+  assert.equal(chatStatus(true, false, true, [line])?.group, 'Running');
+  assert.equal(chatStatus(false, false, true, [line])?.duration, 3200);
+  assert.equal(chatStatus(false, false, false, [line]), undefined);
+  line.failed = true;
+  assert.equal(chatStatus(false, false, true, [line])?.group, 'Needs you');
+  line.trail!.signIn = { cli: 'codex' };
+  assert.equal(chatStatus(false, false, true, [line])?.label, 'Sign in');
+  line.trail!.stopped = true;
+  assert.equal(chatStatus(false, false, true, [line])?.label, 'Stopped');
+});
+test('the clock measures total runtime independently from the last activity', () => {
+  const status = chatStatus(true, false, false)!;
+  const active = { started: 10, last: 1000, updates: 2 };
+  assert.match(activityLabel(status, active, 1500), /Running.*2 updates/);
+  assert.equal(activityLabel(status, active, 61000), 'Quiet');
+  assert.equal(elapsed(-100), '0:00');
+  assert.equal(elapsed(65000), '1:05');
+  assert.equal(elapsed(3661000), '1:01:01');
+});
+
+test('a follow-up stays between updates during a restart and after reloading', async () => {
+  const { threadLines, sentTime } = await import('../src/lib/chats/thread.ts');
+  const first: Line = { role: 'you', id: 'one', text: 'Check the kiln.' };
+  const follow: Line = {
+    role: 'you',
+    id: 'two',
+    text: 'And the shed.',
+    created_at: new Date(4000).toISOString(),
+    trail: { steps: [], summary: '', ms: 0, sentAt: 3000 }
+  };
+  const earlier = {
+    provider: 'codex' as const,
+    id: 'a',
+    after: first.id,
+    at: 1000,
+    sentAt: 2000,
+    text: 'The kiln is ready.'
+  };
+  const later = {
+    ...earlier,
+    id: 'b',
+    at: 4000,
+    sentAt: 5000,
+    after: follow.id,
+    text: 'The shed needs a key.'
+  };
+  const live = [earlier, later];
+  const order = [first.text, earlier.text, follow.text, later.text];
+  assert.equal(sentTime(follow), 3000);
+  const render = () => threadLines([first, follow], live).map((l) => l.text);
+  assert.deepEqual(render(), order);
+  const trail = { steps: [], summary: '', ms: 5000 };
+  first.trail = { ...trail, posts: [earlier] };
+  follow.trail = { ...follow.trail!, posts: [later] };
+  assert.deepEqual(render(), order);
+  const answer: Line = {
+    role: 'uuli',
+    id: 'answer',
+    text: 'All done.',
+    created_at: new Date(6000).toISOString(),
+    trail: { ...trail, postIds: ['a', 'b'] }
+  };
+  assert.deepEqual(
+    threadLines([first, follow, answer]).map((l) => l.text),
+    [...order, answer.text]
+  );
+  delete first.trail.posts;
+  delete follow.trail.posts;
+  answer.trail = {
+    ...trail,
+    updates: live.map(({ provider, at, text }) => ({ provider, at, text }))
+  };
+  assert.deepEqual(
+    threadLines([first, follow, answer]).map((l) => l.text),
+    [...order, answer.text]
+  );
+});

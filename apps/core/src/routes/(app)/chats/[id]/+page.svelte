@@ -6,7 +6,7 @@
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import { suggestedPreference } from '#lib/settings/preferences.ts';
-  import { dateWords, isDay, type AgentCli } from '@uuli/contract';
+  import { dateWords, isDay, messageTime, longDayWords, type AgentCli } from '@uuli/contract';
   import { platform } from '#lib/platform.svelte.ts';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
@@ -42,6 +42,9 @@
     doneButton,
     heldLink,
     lineActions,
+    threadLines,
+    sentTime,
+    type ThreadLine,
     refresh,
     repeatPrompt,
     type DoneButton,
@@ -116,6 +119,22 @@
     };
   });
   const chat = $derived(chats.list.find((c) => c.id === id));
+  // Request history before the provider settings and the long-lived progress stream.
+  // On a warm open keep displaying the cached thread during the refresh.
+  const historyReady = $derived(chats.lines[id] !== undefined);
+  let loadFailed = $state('');
+  async function loadThread(current: string) {
+    loadFailed = '';
+    if (!(await openChat(current)) && id === current) loadFailed = current;
+  }
+  $effect(() => {
+    const current = id;
+    if (current) void loadThread(current);
+    return () => {
+      if (chats.open === current) chats.open = null;
+    };
+  });
+
   const all = $derived(chats.lines[id] ?? []);
   /** The conversation so far; what waits for the next turn shows under the thinking line. */
   const lines = $derived(all.filter((l) => !l.queued && !l.blocked));
@@ -166,13 +185,40 @@
       window.removeEventListener('focus', refreshProvider);
     };
   });
-  const liveRows = $derived(liveActivityRows(progress?.steps ?? []));
+  const lastLine = $derived(lines.at(-1));
+  const liveLine = $derived(progress?.stopLine);
+  let showAll = $state(false);
+  const activities = $derived(liveActivityRows(progress?.steps ?? [], true));
+  const liveRows = $derived(showAll ? activities : activities.slice(-ACTIVITY_PAGE));
+  const timeline = $derived(threadLines(lines, progress?.updates, chats.active[id]?.started));
+  const updateCount = $derived(
+    thinking
+      ? (progress?.updates?.length ?? 0)
+      : (lastLine?.trail?.updates?.length ?? 0) + (lastLine?.trail?.postIds?.length ?? 0)
+  );
+  function jumpToUpdates() {
+    if (!scroller || !updateCount) return;
+    const posts = scroller.querySelectorAll('[data-chat-update]');
+    posts[posts.length - updateCount]?.scrollIntoView({ block: 'start' });
+  }
+  $effect(() => {
+    void id;
+    void liveLine;
+    showAll = false;
+  });
   let earlierSteps = $state<Record<string, number>>({});
   const current = $derived(liveRows.at(-1));
   const chatAsks = $derived(permits.asks.filter((a) => a.chat === id));
   const waitingForSetup = $derived(chatAsks.some((ask) => ask.setup));
   /** The clock for "so far", ticking while Uuli answers. */
   let clock = $state(0);
+  const elapsed = $derived(progress ? progress.ms + Math.max(0, clock - progress.heard) : 0);
+  const quiet = $derived.by(() => {
+    const latest = chats.active[id]?.last;
+    // The sidebar snapshot can be several seconds behind the stream.
+    const sinceProgress = elapsed - (progress?.lastActivity ?? progress?.ms ?? 0);
+    return latest ? Math.min(sinceProgress, Date.now() - latest) : sinceProgress;
+  });
   /** The answers whose steps are open. */
   let trailOpen = $state<Record<string, boolean>>({});
   /** The chat whose answer was showing as it was written: that answer is already there, so it does not rise in. */
@@ -297,7 +343,7 @@
 
   // While Uuli answers, hear its steps.
   $effect(() => {
-    if (!thinking || !id) return;
+    if (!thinking || !id || !historyReady) return;
     return followAnswer(id);
   });
   $effect(() => {
@@ -312,6 +358,7 @@
   // The answer as it is written stays in view, unless you have scrolled up to read.
   $effect.pre(() => {
     void chatAsks.at(-1)?.id;
+    void progress?.updates?.length;
     void progress?.draft.length;
     void progress?.steps.length;
     const s = scroller;
@@ -327,14 +374,6 @@
     }
     return 380;
   }
-
-  $effect(() => {
-    const current = id;
-    if (current) void openChat(current);
-    return () => {
-      if (chats.open === current) chats.open = null;
-    };
-  });
 
   // The box is ready the moment a chat opens.
   $effect(() => {
@@ -367,10 +406,15 @@
     };
   });
 
-  // Keep the newest line in view.
-  $effect(() => {
+  // A finished reply must not pull someone away from an earlier update.
+  let viewing = '';
+  $effect.pre(() => {
     void all.length;
     void thinking;
+    const s = scroller;
+    const entering = viewing !== id;
+    viewing = id;
+    if (!entering && s && s.scrollHeight - s.scrollTop - s.clientHeight > 120) return;
     void tick().then(() =>
       scroller?.scrollTo({ top: scroller.scrollHeight, behavior: ms(1) ? 'smooth' : 'auto' })
     );
@@ -548,7 +592,8 @@
     line: string,
     kind: 'savedNote' | 'savedTask',
     undo?: string,
-    edit?: string
+    edit?: string,
+    post?: ThreadLine['post']
   ) {
     const key = kind + line;
     if (savingLine[key]) return;
@@ -557,7 +602,7 @@
       const result = await runSave(
         () =>
           postChat<LineSaveResult>('/api/chats/' + encodeURIComponent(chatId), 'POST', {
-            saveLine: { line, kind, undo, edit }
+            saveLine: { line: post?.line ?? line, update: post?.update, kind, undo, edit }
           }),
         toast
       );
@@ -587,7 +632,7 @@
               ? 'Note saved.'
               : 'Added to Tasks.',
           async () => {
-            await saveLine(chatId, line, kind, r.saved);
+            await saveLine(chatId, line, kind, r.saved, undefined, post);
           }
         );
       return !!r.saved;
@@ -653,7 +698,6 @@
   const firstUnstudied = $derived(
     lines.find((l) => l.role === 'uuli' && draftsIn(l.trail).some((d) => d.unstudied))?.id ?? null
   );
-  const lastLine = $derived(lines.at(-1));
   $effect(() => {
     if (
       lastLine?.role === 'uuli' &&
@@ -678,7 +722,7 @@
       endsOnPiece(lines, (line, n) => !!unfinished(draftSlot(id, line, n)).entry)
   );
   const QUIET_ACTION =
-    'text-content-muted hover:text-content-primary hover:bg-surface-card-hover text-small pressable flex h-7 items-center gap-1.5 rounded-8 px-2 font-medium';
+    'text-content-muted hover:text-content-primary hover:bg-surface-card-hover text-small pressable flex h-7 items-center gap-0.75 rounded-8 px-2 font-medium';
 </script>
 
 <svelte:window
@@ -693,6 +737,20 @@
       cancelConfirm();
   }}
 />
+
+{#snippet timestamp(l: Line)}
+  {@const at = sentTime(l)}
+  {#if Number.isFinite(at)}
+    {@const when = new Date(at)}
+    <time
+      class="text-caption text-content-muted whitespace-nowrap tabular-nums"
+      datetime={when.toISOString()}
+      title={longDayWords(when)}
+    >
+      {messageTime(when)}
+    </time>
+  {/if}
+{/snippet}
 
 {#snippet decisions(receipts?: string[], actions = false)}
   {#if receipts?.length}
@@ -727,7 +785,7 @@
   {/if}
 {/snippet}
 
-{#snippet keepActions(l: Line, actions: LineAction[])}
+{#snippet keepActions(l: ThreadLine, actions: LineAction[])}
   {#if actions.includes('copy')}
     <button type="button" class={QUIET_ACTION} onclick={() => copy(l.id, l.text)}>
       {#if copied === l.id}
@@ -754,8 +812,8 @@
         class={QUIET_ACTION}
         aria-pressed={!!saved}
         title={saved ? (note ? 'Undo Remember This' : 'Undo Add to Tasks') : undefined}
-        disabled={l.id.startsWith('local-') || savingLine[kind + l.id]}
-        onclick={() => void saveLine(id, l.id, kind, saved?.id)}
+        disabled={l.id.startsWith('local-') || l.post?.line === '' || savingLine[kind + l.id]}
+        onclick={() => void saveLine(id, l.id, kind, saved?.id, undefined, l.post)}
       >
         {#if saved}
           <span class="pop-in text-accent-label flex">
@@ -1102,11 +1160,30 @@
 
   <div bind:this={scroller} class="min-h-0 flex-1 overflow-y-auto px-6 py-6 md:px-9">
     <div class="@container mx-auto flex min-h-full max-w-[44rem] flex-col gap-5">
-      {#each lines as l, li (l.key ?? l.id)}
+      {#each timeline as l (l.key ?? l.id)}
         <!-- One line that cannot be shown never takes the chat with it: it shows plainly, and the
              error goes to the server's log. -->
         <svelte:boundary onerror={(e) => reportError(e, 'a chat line')}>
-          {#if l.role === 'you'}
+          {#if l.post}
+            <article
+              data-chat-update
+              class="flex min-w-0 scroll-mt-4 flex-col gap-1.5"
+              aria-label={AI_NAME[l.post.provider] + ' update'}
+            >
+              <header class="text-caption text-content-muted flex flex-wrap items-center gap-1.5">
+                <span class="text-accent-label font-semibold">{AI_NAME[l.post.provider]}</span>
+                <span>Update</span>
+                <span aria-hidden="true">·</span>
+                {#if Number.isFinite(sentTime(l))}{@render timestamp(l)}{:else}{took(l.post.at)} in{/if}
+              </header>
+              <div class="markdown text-reading copyable break-words">
+                {@html renderMarkdown(l.text)}
+              </div>
+              <div class="-ms-2 flex flex-wrap items-center gap-0.5">
+                {@render keepActions(l, lineActions(l))}
+              </div>
+            </article>
+          {:else if l.role === 'you'}
             <div
               class="group ms-auto flex max-w-[85%] flex-col items-end gap-1"
               in:land={{ duration: 200 }}
@@ -1163,6 +1240,7 @@
                   ? 'mt-3'
                   : ''}"
               >
+                <span class="me-2">{@render timestamp(l)}</span>
                 {@render keepActions(l, lineActions(l))}
               </div>
             </div>
@@ -1367,6 +1445,7 @@
               {/if}
               {#if actions.length}
                 <div class="-ms-2 flex flex-wrap items-center gap-0.5">
+                  <span class="mx-2">{@render timestamp(l)}</span>
                   {@render keepActions(l, actions)}
                   {#if corrected.includes(l.id)}
                     <span class="text-content-muted text-small px-2" aria-live="polite">
@@ -1385,6 +1464,8 @@
                     {/if}
                   {/if}
                 </div>
+              {:else}
+                {@render timestamp(l)}
               {/if}
               {#if wrong === l.id}
                 <ActionCard
@@ -1429,7 +1510,18 @@
           {/snippet}
         </svelte:boundary>
       {:else}
-        {#if !thinking}
+        {#if !historyReady}
+          <div class="text-content-secondary text-small flex items-center gap-2" role="status">
+            {#if loadFailed === id}
+              Uuli couldn’t load this conversation.
+              <Button variant="secondary" size="sm" onclick={() => void loadThread(id)}>
+                Try again
+              </Button>
+            {:else}
+              Loading messages…
+            {/if}
+          </div>
+        {:else if !thinking}
           <div
             class="settle-in m-auto flex max-w-[30rem] flex-col items-center gap-4 py-6 text-center"
           >
@@ -1448,13 +1540,14 @@
         {/if}
       {/each}
       <div class="empty:hidden" aria-live="polite">{@render decisions(progress?.decisions)}</div>
+      <span class="sr-only" aria-live="polite">{progress?.updates?.at(-1)?.text ?? ''}</span>
       {#if waitingForSetup}
         {#if progress?.draft}
           <div class="markdown text-reading break-words" role="status">
             {@html renderMarkdown(progress.draft)}
           </div>
         {/if}
-      {:else if thinking}
+      {:else if thinking && historyReady}
         {#if progress?.steps.length}
           <!-- What Uuli is really doing: each step as it happens, then the answer as the AI writes
                it. Screen readers hear the step under way, not every word. -->
@@ -1466,22 +1559,20 @@
                 {@render stepRow(s, true)}
               {/each}
             </ol>
+            {#if activities.length > ACTIVITY_PAGE}
+              <button
+                type="button"
+                class="text-accent-label text-caption self-start rounded-4 font-medium hover:underline"
+                aria-expanded={showAll}
+                onclick={() => (showAll = !showAll)}
+              >
+                {showAll ? 'Show recent activity' : 'Show all activity'}
+              </button>
+            {/if}
             <p class="sr-only" role="status">{current?.text ?? ''}</p>
             {#if progress.draft}
               <div class="markdown text-reading break-words" aria-hidden="true">
                 {@html renderMarkdown(progress.draft)}
-              </div>
-            {/if}
-            <p class="text-content-muted text-caption" aria-hidden="true">
-              {took(progress.ms + Math.max(0, clock - progress.heard))} so far. You can open another chat
-              meanwhile.
-            </p>
-            {#if progress.stopLine}
-              {@const line = progress.stopLine}
-              <div>
-                <Button size="sm" variant="secondary" onclick={() => void stopAnswer(line)}>
-                  Stop answering
-                </Button>
               </div>
             {/if}
           </div>
@@ -1508,14 +1599,6 @@
           <PermitCard {ask} />
         </div>
       {/each}
-      {#if waitingForSetup && progress?.stopLine}
-        {@const line = progress.stopLine}
-        <div>
-          <Button size="sm" variant="secondary" onclick={() => void stopAnswer(line)}>
-            Stop answering
-          </Button>
-        </div>
-      {/if}
       {#each queued as l (l.key ?? l.id)}
         <div class="ms-auto flex max-w-[85%] flex-col items-end gap-1" in:land={{ duration: 200 }}>
           <div class="relative">
@@ -1539,12 +1622,46 @@
               Send now
             </button>
           </p>
+          <div class="-me-2 flex flex-wrap items-center justify-end gap-0.5">
+            <span class="me-2">{@render timestamp(l)}</span>
+            {@render keepActions(
+              l,
+              lineActions(l).filter((a) => a !== 'run')
+            )}
+          </div>
         </div>
       {/each}
     </div>
   </div>
 
   <div class="max-h-[50vh] overflow-y-auto px-6 pt-1 pb-3 md:px-9">
+    {#if liveLine || updateCount}
+      <div class="mx-auto mb-1 flex max-w-[44rem] flex-wrap items-center justify-end gap-2">
+        {#if liveLine}
+          <span class="text-content-secondary text-caption me-auto">
+            {chatAsks.length ? 'Waiting for your approval' : 'Working'} · {took(elapsed)}
+            {#if !chatAsks.length && quiet >= 60000}
+              · Last activity {took(quiet)} ago
+            {/if}
+          </span>
+        {/if}
+        {#if updateCount}
+          <button
+            type="button"
+            class="text-accent-label text-caption rounded-6 px-2 py-1 font-medium hover:underline"
+            onclick={jumpToUpdates}
+          >
+            {updateCount === 1 ? 'View update' : 'View ' + updateCount + ' updates'}
+          </button>
+        {/if}
+        {#if liveLine}
+          {@const line = liveLine}
+          <Button size="sm" variant="secondary" onclick={() => void stopAnswer(line)}>
+            Stop answering
+          </Button>
+        {/if}
+      </div>
+    {/if}
     {#if transcribing}
       <p class="text-small text-content-secondary mx-auto max-w-[44rem]" role="status">
         Transcribing on this Mac…

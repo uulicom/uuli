@@ -146,6 +146,7 @@ export const TOOL_MS: Record<LiveTool, number> = {
   rename_event: 150_000,
   remove_event: 150_000,
   // The card of steps after a scam: each step's item read by id, older cards marked replaced.
+  share_update: 5_000,
   scam_steps: 5_000,
   // What the user told Uuli: kept on the turn, a relation or a style written at once.
   note: 10_000,
@@ -472,6 +473,29 @@ function buildServer(turn: LiveTurn, scope: string | null): McpServer {
         inputSchema: { excerpts: z.array(z.string().trim().min(1).max(500)).min(1).max(5) }
       },
       ({ excerpts }) => answer(turn, 'search_web', () => searchWeb(turn, excerpts), { excerpts })
+    );
+  const share = turn.shareUpdate;
+  if (share)
+    server.registerTool(
+      'share_update' satisfies LiveTool,
+      {
+        title: 'Share a finding in this chat',
+        description:
+          'During long tasks, use this to leave an important finding, completed milestone or blocker in the conversation and keep working. Write a short message for the user. Skip routine steps, private reasoning, sensitive data and anything already shared. Still provide a final answer.',
+        inputSchema: { text: z.string().trim().min(1).max(2000) }
+      },
+      ({ text }) => {
+        const ok = !turn.signal.aborted && share(text);
+        return {
+          isError: !ok,
+          content: [
+            {
+              type: 'text' as const,
+              text: ok ? 'Shared in this chat.' : 'Update skipped. Continue the task.'
+            }
+          ]
+        };
+      }
     );
   if (list) registerScamSteps(server, turn);
   // What a kept telling bears on goes back through the tool's gate and the ledger, like any read.

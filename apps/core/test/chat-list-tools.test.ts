@@ -639,3 +639,23 @@ describe('what a chat says reaches the item it is about', () => {
     closeTurn(turn);
   });
 });
+
+test('a progress tool belongs to its live turn and returns no chat text', async () => {
+  const turn = turnFor('Check a report');
+  try {
+    const tools = async () => JSON.stringify(await (await rpc(turn.token, 'tools/list')).json());
+    assert.doesNotMatch(await tools(), /share_update/);
+    const posts: string[] = [];
+    turn.shareUpdate = (text) => {
+      posts.push(text);
+      return true;
+    };
+    assert.match(await tools(), /share_update/);
+    const result = await call(turn.token, 'share_update', { text: 'One section is complete.' });
+    assert.equal(result.error, false);
+    assert.deepEqual(posts, ['One section is complete.']);
+    assert.doesNotMatch(result.text, /One section/);
+  } finally {
+    closeTurn(turn);
+  }
+});

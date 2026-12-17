@@ -285,6 +285,9 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
   'live:move_event': { unitOnly: CALENDAR_UNIT },
   'live:rename_event': { unitOnly: CALENDAR_UNIT },
   'live:remove_event': { unitOnly: CALENDAR_UNIT },
+  'live:share_update': {
+    unitOnly: 'a running chat can show an interim message, covered by test/chat-list-tools.test.ts'
+  },
   'live:scam_steps': {
     unitOnly:
       'the steps after a scam are offered only in a chat turn whose own words say the user acted on one, never in an eval; test/chat-list-tools.test.ts checks it is offered in every chat turn with its line in What left this Mac, and test/scams.test.ts checks each step'

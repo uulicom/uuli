@@ -1600,3 +1600,27 @@ test('Linear upload diagnostics separate a malformed comment from a successful s
   assert.equal(new Set(entries.map((e) => e.request)).size, 1);
   for (const text of [secret, asset, issueId]) assert.ok(!JSON.stringify(rows).includes(text));
 });
+
+test('Codex App Server preserves public commentary without making it the answer', async () => {
+  const { turnSteps, turnText } = await import('../src/lib/server/ai/turn-text.ts');
+  const w = wire();
+  const seen: Record<string, unknown>[] = [];
+  const result = codexApp(base)({
+    start: w.start,
+    signal: w.controller.signal,
+    env: {},
+    executable: 'codex',
+    emit: (e) => {
+      seen.push(e);
+    }
+  });
+  w.ready();
+  w.send('item/completed', {
+    ...ids,
+    item: { id: 'update', type: 'agentMessage', phase: 'commentary', text: 'First progress.' }
+  });
+  w.done();
+  assert.equal(await result, true);
+  assert.ok(seen.some((e) => (e.item as { phase?: string })?.phase === 'commentary'));
+  assert.equal(turnText(turnSteps(seen)), '{"answer":"TEST-1"}');
+});

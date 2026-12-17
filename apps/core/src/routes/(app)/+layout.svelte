@@ -9,7 +9,7 @@
   import { tick } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { fade } from 'svelte/transition';
-  import { startChat } from '#lib/chats/store.svelte.ts';
+  import { startChat, watchActivity } from '#lib/chats/store.svelte.ts';
   import { refreshKept } from '#lib/keepers/store.svelte.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import PermitLayer from '#lib/permits/PermitLayer.svelte';
@@ -28,6 +28,7 @@
   let { children } = $props();
 
   $effect(() => pollWatch());
+  onMount(watchActivity);
 
   // Refresh the sidebar, Home and list as soon as sorting finishes. Poll as a fallback
   // for a sleeping window, a lost stream or a change made by a different screen.

@@ -354,6 +354,46 @@ test('a new chat stays reachable on Home through a pending answer and a queued s
   assert.equal(hasChatActivity(t, row), false);
 });
 
+test('a saved send keeps running off screen and a failed attachment answer restores its draft', async () => {
+  const t = thread('c1');
+  t.open = null;
+  const { files, text } = insertFiles('', [], [new File(['notes'], 'brief.txt')], 0, 0);
+  const messages: Line[] = [{ id: 'first', role: 'you', text: 'Review this' }];
+  let thinking = true;
+  globalThis.fetch = async (_, init) => {
+    if (!init?.method) return Response.json({ messages, thinking });
+    assert.equal(new Headers(init.headers).get('Prefer'), 'respond-async');
+    return Response.json({ accepted: messages.at(-1)!.id }, { status: 202 });
+  };
+  assert.equal(await sendLine(t, 'c1', 'Review this'), true);
+  assert.equal(t.thinking.c1, true);
+  assert.equal(t.unread.c1, undefined);
+  messages.push({ id: 'more', role: 'you', text });
+  const sent = sendLine(t, 'c1', text, true, files);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(t.lines.c1.at(-1)?.id, 'more');
+  thinking = false;
+  messages.push({ id: 'response', role: 'uuli', text: 'Try again', failed: true });
+  await refresh(t, 'c1');
+  assert.equal(await sent, false);
+  assert.equal(t.thinking.c1, undefined);
+  assert.equal(t.unread.c1, true);
+});
+
+test('a delayed history read cannot replace a completed reply with a running chat', async () => {
+  const t = thread('c1');
+  const old = Promise.withResolvers<Response>();
+  globalThis.fetch = () => old.promise;
+  const opening = refresh(t, 'c1');
+  const messages: Line[] = [{ id: 'a', role: 'uuli', text: 'Finished' }];
+  globalThis.fetch = async () => Response.json({ messages, thinking: false });
+  await refresh(t, 'c1');
+  old.resolve(Response.json({ messages: [], thinking: true }));
+  await opening;
+  assert.equal(t.lines.c1.at(-1)?.text, 'Finished');
+  assert.equal(t.thinking.c1, undefined);
+});
+
 test('only the refused attachment gets a frame, and retry clears it even when names match', async () => {
   const t = thread('c1');
   const { files, text } = insertFiles(

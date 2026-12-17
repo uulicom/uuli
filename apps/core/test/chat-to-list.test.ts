@@ -284,3 +284,38 @@ test('a second chat cannot remove an earlier save and an edited task stays intac
     }
   }
 });
+
+test('saving a live update uses only its AI words, independent of its prompt and other updates', async () => {
+  const { saveChatLine } = await import('../src/lib/server/truth/chat-line-saves.ts');
+  const { chat, line } = await userLine('Look at the report');
+  const posts = ['Order clay for the kiln', 'Inspect the shed'].map((text, i) => ({
+    id: 'u' + i,
+    text,
+    at: 1000 + i,
+    provider: 'codex',
+    after: line
+  }));
+  await db.query('update chat_messages set trail=$2::jsonb where id=$1', [
+    line,
+    JSON.stringify({ steps: [], ms: 0, summary: '', posts })
+  ]);
+  const press = (update: string, kind: 'savedNote' | 'savedTask', undo?: string) =>
+    saveChatLine(chat, { line, update, kind, undo });
+  assert.equal(await press('missing', 'savedNote'), null);
+  const note = await press('u0', 'savedNote');
+  const task = await press('u0', 'savedTask');
+  assert.ok(note?.saved && task?.saved);
+  assert.equal((await mine())[0].title, posts[0].text);
+  const trail = (await getChat(chat))!.messages[0].trail!;
+  assert.equal(trail.posts![0].savedTask?.id, task.saved);
+  assert.equal(trail.savedNote, undefined);
+  assert.equal(trail.posts![1].savedNote, undefined);
+  const change = await mem.truthChange(trail.posts![0].savedNote!.change);
+  const [claim] = await mem.claims({ ids: change!.undo.added });
+  assert.equal(claim.wordsBy, 'uuli');
+  assert.ok(claim.text.includes(posts[0].text));
+  assert.equal(await press('u1', 'savedTask', task.saved), null);
+  assert.ok((await press('u0', 'savedTask', task.saved))?.removed);
+  assert.ok((await press('u0', 'savedNote', note.saved))?.removed);
+  assert.deepEqual((await getChat(chat))!.messages[0].trail!.posts, posts);
+});

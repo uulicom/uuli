@@ -146,11 +146,18 @@ export async function get<T>(path: string): Promise<T> {
 }
 
 /** A call that changes something. A refused answer throws, so the caller can say it did not save. */
-export async function send<T>(path: string, method: string, body?: unknown): Promise<T> {
+export async function send<T>(
+  path: string,
+  method: string,
+  body?: unknown,
+  headers?: Record<string, string>
+): Promise<T> {
   const r = await fetch(path, {
     method,
     headers:
-      body && !(body instanceof FormData) ? { 'content-type': 'application/json' } : undefined,
+      body && !(body instanceof FormData)
+        ? { ...headers, 'content-type': 'application/json' }
+        : headers,
     body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined
   });
   if (!r.ok)

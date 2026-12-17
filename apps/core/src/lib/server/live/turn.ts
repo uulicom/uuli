@@ -102,6 +102,7 @@ export interface WriteTurn {
 export interface LiveTurn {
   diagnostics?: ReturnType<typeof scope>;
   onTool?: () => void;
+  shareUpdate?: (text: string) => boolean;
   pages?: PageVisit[];
   readonly token: string;
   readonly agent: AgentChoice;

@@ -19,6 +19,9 @@
     type ChatFolder
   } from '#lib/chats/folders.svelte.ts';
   import { chats, loadChats, startChat, type ChatRow } from '#lib/chats/store.svelte.ts';
+  import { groups, chatStatus, activityLabel, elapsed, type Group } from '#lib/chats/activity.ts';
+  import { AI_NAME } from '#lib/chats/progress.ts';
+  import { permits } from '#lib/permits/permits.svelte.ts';
   import { hasChatActivity } from '#lib/chats/thread.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import Confirm from '#lib/ui/Confirm.svelte';
@@ -38,6 +41,15 @@
   let { hereMark }: { hereMark: Snippet } = $props();
 
   const keys = $derived(platform.shortcut);
+
+  let now = $state(Date.now());
+  const ticking = $derived(Object.keys(chats.thinking).length > 0);
+  $effect(() => {
+    if (!ticking) return;
+    now = Date.now();
+    const timer = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(timer);
+  });
 
   $effect(() => {
     void loadChats();
@@ -125,15 +137,40 @@
   );
   /** The chats a folder shows: the ones in it that are not archived. */
   const inside = (id: string) => current.filter((c) => c.folder_id === id);
-  const shown = $derived(current.filter(match));
-  const loose = $derived(shown.filter((c) => !c.folder_id || !known.has(c.folder_id)));
+  const statuses = $derived.by(() => {
+    const approvals = new Set(permits.asks.map((a) => a.chat));
+    return new Map(
+      current.map(({ id }) => [
+        id,
+        chatStatus(!!chats.thinking[id], approvals.has(id), !!chats.unread[id], chats.lines[id])
+      ])
+    );
+  });
+  const counts = $derived(
+    groups
+      .map((group) => ({
+        group,
+        count: current.filter((c) => statuses.get(c.id)?.group === group).length
+      }))
+      .filter((g) => g.count)
+  );
+  let filter = $state<Group>();
+  $effect(() => {
+    if (searching || !counts.some((g) => g.group === filter)) filter = undefined;
+  });
+  const shown = $derived(
+    current.filter((c) => (filter ? statuses.get(c.id)?.group === filter : match(c)))
+  );
+  const loose = $derived(shown.filter((c) => filter || !c.folder_id || !known.has(c.folder_id)));
   const archived = $derived(chats.list.filter((c) => c.archived_at));
-  const archivedShown = $derived(archived.filter(match));
+  const archivedShown = $derived(filter ? [] : archived.filter(match));
   /** Folders with their rows. A search shows only folders that hold a match, opened. */
   const filed = $derived(
-    folders.list
-      .map((f) => ({ f, rows: shown.filter((c) => c.folder_id === f.id) }))
-      .filter((x) => !q || x.rows.length)
+    filter
+      ? []
+      : folders.list
+          .map((f) => ({ f, rows: shown.filter((c) => c.folder_id === f.id) }))
+          .filter((x) => !q || x.rows.length)
   );
   const isOpen = (id: string) => !!q || !closed.has(id);
   const showArchive = $derived(!!q || archiveOpen);
@@ -455,6 +492,12 @@
   const BOX = 'accent-(--color-accent) size-3.5';
   const DOTS =
     'text-content-muted hover:text-content-primary hover:bg-surface-card-hover pressable me-0.5 size-6 shrink-0 items-center justify-center rounded-6';
+  const tone = (group: Group) =>
+    group === 'Needs you'
+      ? 'text-status-caution-label'
+      : group === 'Running'
+        ? 'text-accent-label'
+        : 'text-status-success-label';
   const HEAD_BUTTON =
     'text-content-muted hover:text-content-primary hover:bg-surface-card pressable flex size-6 items-center justify-center rounded-6';
   const BAR_BUTTON =
@@ -465,12 +508,14 @@
 
 {#snippet row(c: ChatRow)}
   {@const on = page.url.pathname === `/chats/${c.id}`}
+  {@const status = statuses.get(c.id)}
+  {@const active = chats.thinking[c.id] ? chats.active[c.id] : undefined}
   {@const sel = picked.has(c.id)}
   {@const menuOpen = menu?.kind === 'chat' && menu.id === c.id}
   {@const said =
     q && (c.private || !titleOf(c).toLowerCase().includes(q)) ? saidIn.get(c.id) : null}
   <div
-    class="group/row relative isolate flex {said
+    class="group/row relative isolate flex {said || status
       ? 'min-h-7.5 py-1'
       : 'h-7.5'} items-center rounded-8 {on
       ? 'text-content-primary'
@@ -495,33 +540,36 @@
       class="text-small pressable flex h-full min-w-0 flex-1 items-center gap-2 rounded-8 pe-2 {shift}"
       aria-current={on ? 'page' : undefined}
     >
-      {#if said}
-        <span class="flex min-w-0 flex-1 flex-col">
-          <span class="truncate">{titleOf(c)}</span>
-          <span class="text-content-muted text-caption line-clamp-2 font-normal">{said}</span>
+      <span class="flex min-w-0 flex-1 flex-col">
+        <span class="flex items-center gap-1">
+          <span class="min-w-0 flex-1 truncate">{titleOf(c)}</span>
+          {#if unfinished('chat:' + c.id).entry}
+            <span class="text-accent-label text-caption">Draft</span>
+          {/if}
         </span>
-      {:else}
-        <span class="min-w-0 flex-1 truncate">{titleOf(c)}</span>
-      {/if}
-      {#if unfinished('chat:' + c.id).entry}
-        <span class="text-accent-label text-caption">Draft</span>
-      {/if}
-      {#if chats.thinking[c.id]}
-        <span class="flex gap-0.5" role="status" aria-label="Uuli is answering">
-          {#each [0, 1, 2] as d (d)}
-            <span
-              class="think-dot bg-accent size-1 rounded-full"
-              style:animation-delay="{d * 160}ms"
-            ></span>
-          {/each}
-        </span>
-      {:else if chats.unread[c.id]}
-        <span
-          class="bg-accent pop-in size-1.5 shrink-0 rounded-full"
-          role="status"
-          aria-label="New answer"
-        ></span>
-      {/if}
+        {#if said}<span class="text-content-muted text-caption line-clamp-2 font-normal">
+            {said}
+          </span>{/if}
+        {#if status}
+          {@const label = activityLabel(status, active, now)}
+          {@const duration = active ? now - active.started : status.duration}
+          <span
+            class="text-caption flex min-w-0 items-center gap-1 font-medium {tone(status.group)}"
+            title={active
+              ? (active.provider ? AI_NAME[active.provider] + ' · ' : '') +
+                'Last activity ' +
+                elapsed(now - active.last) +
+                ' ago'
+              : label}
+          >
+            <Icon name={status.icon} size={13} />
+            <span class="truncate">{label}</span>
+            {#if duration != null}
+              <span class="ms-auto shrink-0 tabular-nums">{elapsed(duration)}</span>
+            {/if}
+          </span>
+        {/if}
+      </span>
     </a>
     <button
       type="button"
@@ -615,6 +663,28 @@
     </button>
   </div>
 
+  {#if !searching && counts.length}
+    <div
+      class="flex flex-wrap items-center gap-1 px-1 pb-2"
+      role="group"
+      aria-label="Filter chats by status"
+    >
+      {#each counts as entry (entry.group)}
+        <button
+          type="button"
+          aria-pressed={filter === entry.group}
+          disabled={selecting}
+          class="text-caption pressable hover:bg-surface-card bg-surface-inset flex flex-auto flex-col-reverse items-center rounded-8 px-1 py-1 font-medium {tone(
+            entry.group
+          )} {filter === entry.group ? 'bg-surface-card ring-border-control ring-1' : ''}"
+          onclick={() => (filter = filter === entry.group ? undefined : entry.group)}
+        >
+          <span>{entry.group}</span>
+          <span class="text-small font-semibold tabular-nums">{entry.count}</span>
+        </button>
+      {/each}
+    </div>
+  {/if}
   {#if searching}
     <div class="px-1 pb-1" in:land>
       <input
@@ -787,7 +857,7 @@
     {:else if !chats.list.length && !folders.list.length && !naming}
       <li class="text-content-muted text-small px-2.5 py-1">Nothing yet. Ask Uuli anything.</li>
     {/if}
-    {#if q ? archivedShown.length : archived.length}
+    {#if !filter && (q ? archivedShown.length : archived.length)}
       <li class="mt-1">
         <button
           type="button"

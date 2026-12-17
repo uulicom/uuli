@@ -47,7 +47,11 @@ export function turnSteps(events: readonly Record<string, unknown>[]): TurnStep[
     }
     if (e.type === 'item.completed') {
       const item = obj(e.item);
-      if (item.type === 'agent_message' && typeof item.text === 'string')
+      if (
+        item.type === 'agent_message' &&
+        item.phase !== 'commentary' &&
+        typeof item.text === 'string'
+      )
         steps.push({ text: item.text });
       else if (item.type === 'mcp_tool_call')
         steps.push({ tool: `mcp__${String(item.server)}__${String(item.tool)}` });

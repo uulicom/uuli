@@ -33,6 +33,7 @@ import {
   isMonth,
   longDateWords,
   longDayWords,
+  messageTime,
   monthBounds,
   monthOf,
   MONTHS,
@@ -91,6 +92,14 @@ test('an instant falls on the local date it shows, to the last millisecond befor
   assert.equal(dayOf(Date.parse('2026-11-17T22:00:00Z')), '2026-11-18');
   process.env.TZ = 'Pacific/Pago_Pago';
   assert.equal(dayOf(Date.parse('2026-11-18T05:00:00Z')), '2026-11-17');
+});
+
+test('messages use local seconds and date earlier days even across midnight', () => {
+  inEachZone(() => {
+    const now = new Date(2026, 0, 1, 0, 0, 7);
+    assert.equal(messageTime(now, now), '12:00:07 AM');
+    assert.equal(messageTime(new Date(2025, 11, 31, 23, 59, 58), now), '31 Dec 2025, 11:59:58 PM');
+  });
 });
 
 test('the last half hour of July is July on the local clock, whatever Greenwich says', () => {

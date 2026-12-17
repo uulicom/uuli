@@ -265,6 +265,13 @@ const g = globalThis as typeof globalThis & { uuliChatsLive?: Map<string, Live> 
 const live = (g.uuliChatsLive ??= new Map<string, Live>());
 export const chatsRunning = () => live.size > 0;
 
+/** A single lightweight snapshot for the sidebar, without any answer or tool contents. */
+export function activeChats() {
+  return Object.fromEntries(
+    Array.from(live, ([id, turn]) => [id, turn.progress?.activity() ?? null])
+  );
+}
+
 /** Which lines are being answered and which wait their turn, for a chat opened meanwhile. */
 export function waiting(id: string): { thinking: boolean; queued: string[] } {
   const l = live.get(id);
@@ -311,6 +318,7 @@ export async function say(
   text: string,
   opts: {
     target?: ChatTarget;
+    onAccepted?: (line: string) => void;
     now?: boolean;
     screenContext?: string;
     spoken?: boolean;
@@ -318,6 +326,7 @@ export async function say(
     signal?: AbortSignal;
   } = {}
 ): Promise<Said | null> {
+  const sentAt = Date.now();
   const previous = inserts.get(id);
   const turn = Promise.withResolvers<void>();
   inserts.set(id, turn.promise);
@@ -338,8 +347,14 @@ export async function say(
         line,
         id,
         text,
-        opts.attachments?.length
-          ? JSON.stringify({ steps: [], ms: 0, summary: '', hasFiles: true })
+        busy || opts.attachments?.length
+          ? JSON.stringify({
+              steps: [],
+              ms: 0,
+              summary: '',
+              sentAt,
+              ...(opts.attachments?.length ? { hasFiles: true } : {})
+            })
           : null
       ]
     );
@@ -376,6 +391,8 @@ export async function say(
         l.queued = [];
         l.stop.abort();
       } else l.queued.push(w);
+      // The line is durable and belongs to a turn. Never acknowledge before both are true.
+      opts.onAccepted?.(line);
     });
   } finally {
     turn.resolve();
@@ -398,7 +415,8 @@ export function sendNow(id: string): boolean {
 
 // A delayed click must never stop the next question. Send now uses a different
 // abort reason because it restarts the turn, while Stop must never replay it.
-const STOP_ANSWER = Symbol('stop answer');
+// A reloaded route must send the same stop reason the running turn recognizes.
+const STOP_ANSWER = Symbol.for('uuli.chat.stopAnswer');
 export function stopAnswer(id: string, line: string) {
   const l = live.get(id);
   if (!l?.stop || l.stop.signal.aborted || l.asking.at(-1)?.line !== line) return false;
@@ -578,6 +596,20 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           );
           progress = l.progress = made;
         }
+        // Capture the line for this attempt. A later Send now must not move existing posts.
+        const anchor = found.messages.findLast(
+          (m) => !waitingLines.has(m.id) && (asking.has(m.id) || m.role === 'uuli')
+        );
+        if (anchor)
+          progress.postAfter(anchor.id, async (post) => {
+            await db.query(
+              `update chat_messages set trail=jsonb_set(
+               coalesce(trail,'{"steps":[],"ms":0,"summary":""}'::jsonb),'{posts}',
+               coalesce(trail->'posts','[]'::jsonb) || $2::jsonb)
+             where id=$1 and chat_id=$3`,
+              [post.after, JSON.stringify([post]), id]
+            );
+          });
         let a: Awaited<ReturnType<typeof answerQuestion>> | null = null;
         let failure: string | undefined;
         record('chat.submitted', {});
@@ -640,6 +672,9 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         if (stopped && a) a.failed = true;
         l.stop = null;
         const finished = progress.finish();
+        await progress.finishPosts(finished);
+        if (!stopped && a?.answer && finished.updates)
+          finished.updates = finished.updates.filter((post) => post.text !== a.answer.trim());
         // Uuli's own lines about the answer sit beside it, kept with its trail, never in its text.
         // The urgent steps after a scam the AI offered (`scam_steps`) are kept with it too.
         if (stopped) record('chat.stopped', { ms: Math.round(finished.ms) });
@@ -690,6 +725,8 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             trail.stopped ||
             trail.signIn ||
             trail.diagnostic ||
+            trail.postIds?.length ||
+            trail.updates?.length ||
             trail.steps.length ||
             trail.decisions?.length ||
             trail.asides?.length ||

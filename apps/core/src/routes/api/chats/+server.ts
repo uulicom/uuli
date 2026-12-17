@@ -3,7 +3,7 @@ import { checkInput } from '#lib/server/direct-input.ts';
 import { error, json } from '@sveltejs/kit';
 import { memory } from '@uuli/memory';
 import { shownChats } from '#lib/server/chat-privacy.ts';
-import { createChat, deleteChat, listChats } from '#lib/server/chats.ts';
+import { activeChats, createChat, deleteChat, listChats } from '#lib/server/chats.ts';
 
 /** How long a chat with no line yet is kept, so one open in another window is not taken. */
 const EMPTY_KEPT = '10 minutes';
@@ -13,7 +13,9 @@ const EMPTY_KEPT = '10 minutes';
  * chat comes as "Private chat, <day>" with no last line (`chat-privacy.ts`): its real title is
  * only in the chat itself.
  */
-export async function GET() {
+export async function GET(event?: { url: URL }) {
+  if (event?.url.searchParams.has('activity'))
+    return json({ active: activeChats() }, { headers: { 'cache-control': 'no-store' } });
   return json({ chats: await shownChats(await listChats()) });
 }
 
