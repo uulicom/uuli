@@ -6,7 +6,13 @@ import {
   AttachmentError,
   type Attachment
 } from './attachments.ts';
-import { INPUT_WARNING, reviewInput } from '../input-warning.ts';
+import {
+  INPUT_RULES,
+  INPUT_WARNING,
+  REVIEWED_MESSAGE,
+  reviewInput,
+  type InputHint
+} from '../input-warning.ts';
 // A chat's lines and the requests that change them, plain TypeScript so a test can drive them;
 // `store.svelte.ts` holds the page's state. Uuli answers one turn at a time per chat; the server
 // keeps the turns and the page reads its lines back after each send.
@@ -191,7 +197,10 @@ export function threadLines(lines: Line[], live?: ChatUpdate[], started?: number
 /** What a chat line offers under it, in the order the row shows them. */
 export type LineAction = 'copy' | 'run' | 'savedNote' | 'savedTask' | 'wrong';
 
-export function lineActions(l: Pick<Line, 'role' | 'cites' | 'failed' | 'text'>): LineAction[] {
+export function lineActions(
+  l: Pick<Line, 'role' | 'cites' | 'failed' | 'text' | 'trail'>
+): LineAction[] {
+  if (l.role === 'you' && l.trail?.reviewed) return [];
   if (l.role === 'you') return l.text.trim() ? ['copy', 'run', 'savedNote', 'savedTask'] : [];
   if (l.failed) return [];
   const actions: LineAction[] = l.text.trim() ? ['copy', 'savedNote', 'savedTask'] : [];
@@ -374,15 +383,26 @@ export async function sendLine(
   id: string,
   text: string,
   now = false,
-  files: Attachment[] = []
+  files: Attachment[] = [],
+  options?: { review?: string; onHint?: (hint: InputHint) => void }
 ) {
   const busy = !!state.thinking[id];
   const line: Line = {
     created_at: new Date().toISOString(),
     id: `local-${crypto.randomUUID()}`,
     role: 'you',
-    text,
-    ...(files.length ? { trail: { steps: [], summary: '', ms: 0, hasFiles: true } } : {}),
+    text: options?.review ? REVIEWED_MESSAGE : text,
+    ...(files.length || options?.review
+      ? {
+          trail: {
+            steps: [],
+            summary: '',
+            ms: 0,
+            ...(files.length ? { hasFiles: true } : {}),
+            ...(options?.review ? { reviewed: true } : {})
+          }
+        }
+      : {}),
     queued: busy && !now
   };
   const lines = (state.lines[id] ?? []).filter((l) => !l.blocked);
@@ -396,10 +416,20 @@ export async function sendLine(
       try {
         const body = files.length ? await attachmentForm(text, now, files) : { text, now };
         return await send<{ reply?: Line; accepted?: string }>(chatPath(id), 'POST', body, {
-          Prefer: 'respond-async'
+          Prefer: 'respond-async',
+          ...(options?.review ? { 'x-uuli-chat-review': options.review } : {})
         });
       } catch (e) {
-        if (e instanceof AttachmentError) warning = e.message;
+        if (e instanceof Refused && e.hint?.review) options?.onHint?.(e.hint);
+        if (e instanceof Refused && e.hint?.attachment) {
+          const item = files.find((f) => f.marker === e.hint?.attachment);
+          if (item)
+            item.problem =
+              'This file may contain ' +
+              INPUT_RULES[e.hint.rule] +
+              '. Remove or replace it to send.';
+          warning = checkMarkedFiles(files) ?? reviewInput(e.hint, 'your file');
+        } else if (e instanceof AttachmentError) warning = e.message;
         else if (files.length && e instanceof Refused && !e.hint) {
           const problems = new Map(
             e.issues?.map(({ marker, reason }) => [marker, attachmentReasons[reason]])

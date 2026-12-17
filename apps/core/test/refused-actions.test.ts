@@ -2172,6 +2172,44 @@ test('a refusal locates the issue without copying the message, and an edited sen
   assert.equal(t.lines.c1[0].failed, undefined);
 });
 
+test('the composer sends a review only on explicit queue or send now', async () => {
+  for (const now of [false, true]) {
+    const t = thread('c1');
+    t.thinking.c1 = true;
+    const hint = { rule: 'random-string', line: 1, column: 1, review: 'a'.repeat(32) };
+    let review: string | undefined;
+    chatCore(422, { hint });
+    assert.equal(
+      await sendLine(t, 'c1', 'Flagged', now, [], {
+        onHint: (issue) => {
+          review = issue.review;
+        }
+      }),
+      false
+    );
+    assert.equal(review, hint.review);
+    const kept: Line = {
+      id: 'q1',
+      role: 'you',
+      text: 'Reviewed message (text omitted)',
+      trail: { reviewed: true, steps: [], ms: 0, summary: '' }
+    };
+    assert.deepEqual(lineActions(kept), []);
+    const requests = chatCore(200, {}, [kept]);
+    const reply = globalThis.fetch;
+    const headers: (string | null)[] = [];
+    globalThis.fetch = (path, init) => {
+      if (init?.method === 'POST')
+        headers.push(new Headers(init.headers).get('x-uuli-chat-review'));
+      return reply(path, init);
+    };
+    assert.equal(await sendLine(t, 'c1', 'Flagged', now, [], { review }), true);
+    assert.deepEqual(requests[0].body, { text: 'Flagged', now });
+    await sendLine(t, 'c1', 'Next');
+    assert.deepEqual(headers, [review, null]);
+  }
+});
+
 test('a malformed warning never supplies words to the chat', async () => {
   const t = thread('c1');
   chatCore(422, { hint: { rule: 'fictional private phrase', line: 1, column: 1 } });

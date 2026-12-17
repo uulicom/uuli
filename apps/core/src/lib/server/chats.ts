@@ -9,6 +9,7 @@ import type { Withheld } from '@uuli/contract';
 import { rulesFor } from '@uuli/funnel';
 import { memory } from '@uuli/memory';
 import type { ProgressView, Trail } from '../chats/progress.ts';
+import { REVIEWED_MESSAGE } from '../input-warning.ts';
 import { readAsksIn } from '../chats/read-asks.ts';
 import { stepsOf } from '../chats/scam-steps.ts';
 import { MAKE_IDEA_CONTEXT } from '../ideas/types.ts';
@@ -249,6 +250,7 @@ export interface Said {
  * answered together as the next turn. "Send now" stops the current answer and asks again with all.
  */
 interface Waiting {
+  reviewed?: boolean;
   target: ChatTarget;
   attachments?: ChatAttachment[];
   signal?: AbortSignal;
@@ -341,6 +343,7 @@ export async function say(
     target?: ChatTarget;
     onAccepted?: (line: string) => void;
     now?: boolean;
+    reviewed?: boolean;
     screenContext?: string;
     spoken?: boolean;
     attachments?: ChatAttachment[];
@@ -361,19 +364,23 @@ export async function say(
     if (busy && JSON.stringify(busy.asking[0]?.target) !== JSON.stringify(target))
       error(409, 'Wait for the current answer before switching AI.');
     const { chat, messages } = found;
+    // Only the in-memory turn gets the approved words. Never use them as a
+    // title, reaction input or text for future chats.
+    const stored = opts.reviewed ? REVIEWED_MESSAGE : text;
     const line = randomUUID();
     await db.query(
       `insert into chat_messages (id, chat_id, role, text,trail) values ($1, $2, 'you', $3,$4::jsonb)`,
       [
         line,
         id,
-        text,
-        busy || opts.attachments?.length
+        stored,
+        busy || opts.attachments?.length || opts.reviewed
           ? JSON.stringify({
               steps: [],
               ms: 0,
               summary: '',
               sentAt,
+              ...(opts.reviewed ? { reviewed: true } : {}),
               ...(opts.attachments?.length ? { hasFiles: true } : {})
             })
           : null
@@ -388,9 +395,12 @@ export async function say(
     }
     // A chat named "New chat" takes its first line as its name.
     if (!messages.length && (chat.title === 'New chat' || !chat.title))
-      await db.query(`update chats set title = $2 where id = $1`, [id, titleOf(text)]);
+      await db.query(`update chats set title = $2 where id = $1`, [
+        id,
+        opts.reviewed ? 'Reviewed message' : titleOf(text)
+      ]);
     // Uuli's reaction, picked on the Mac; the page picks it up on its next look.
-    void reactToLine(id, line, text);
+    if (!opts.reviewed) void reactToLine(id, line, text);
     return new Promise<Said | null>((done) => {
       const w: Waiting = {
         diagnosticScope: scope(),
@@ -398,6 +408,7 @@ export async function say(
         text,
         done,
         target,
+        reviewed: opts.reviewed,
         attachments: opts.attachments,
         spoken: opts.spoken,
         signal: opts.signal,
@@ -494,7 +505,7 @@ async function answerAgain(
   const { chat, messages } = found;
   const last = messages.at(-1);
   if (!last || last.id !== answer || last.role !== 'uuli') return null;
-  if ((!keepAnswer && !last.failed) || last.trail?.attachments) return null;
+  if ((!keepAnswer && !last.failed) || last.trail?.attachments || last.trail?.reviewed) return null;
   // The lines it answered: the user's, back to the answer before it.
   const lines: ChatMessage[] = [];
   for (const m of messages.slice(0, -1).reverse()) {
@@ -603,17 +614,22 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         // The working set: what the last answer cited, read again first for this one.
         const refs = await lastRefs(id).catch(() => []);
         const { question, attachments } = joinQuestions(l.asking);
+        const reviewed = l.asking.some((w) => w.reviewed);
+        // Check the rest of a combined turn independently of the reviewed text.
+        const unreviewed = reviewed
+          ? joinQuestions(l.asking.filter((w) => !w.reviewed)).question
+          : undefined;
         // The steps the answer takes, as they happen. After Send now the same steps go on, so the
         // page shows that it started again; a word from the question shows only if no rule holds it.
         let progress = l.progress;
         const restarted = !!progress;
-        if (progress) progress.again(question);
+        if (progress) progress.again(unreviewed ?? question);
         else {
           // Rules that cannot be read mean no word of the question shows in a step.
           const say = await memory()
             .then(async (m) => rulesFor('say', await m.guardrails()))
             .catch(() => null);
-          const made: AnswerProgress = new AnswerProgress(question, say, () =>
+          const made: AnswerProgress = new AnswerProgress(unreviewed ?? question, say, () =>
             tell(l, made.view())
           );
           progress = l.progress = made;
@@ -671,12 +687,13 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
                 spoken: l.asking.some((w) => w.spoken),
                 screenContext: l.asking.find((w) => w.screenContext)?.screenContext,
                 question,
+                unreviewed,
                 history,
                 context,
                 signal: stop.signal,
                 progress,
                 refs,
-                keep,
+                keep: reviewed ? undefined : keep,
                 chat: id,
                 // A list tool's change shows under the turn's last line, with Undo.
                 line: l.asking[l.asking.length - 1].line
@@ -705,6 +722,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           failure ??= record('chat.failed', { reason: 'incomplete' }, 'error');
         else record('chat.answered', { ms: Math.round(finished.ms) });
         const trail: Trail = {
+          ...(reviewed ? { reviewed: true } : {}),
           ...(l.asking.some((w) => w.attachments?.length) ? { attachments: true } : {}),
           ...(stopped ? { stopped: true } : {}),
           ...(!stopped && a?.signIn
@@ -745,6 +763,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             JSON.stringify(a?.cites ?? null),
             !a || a.failed === true,
             JSON.stringify(a?.held ?? null),
+            trail.reviewed ||
             trail.stopped ||
             trail.signIn ||
             trail.diagnostic ||

@@ -115,6 +115,7 @@ export interface Trail {
   cardActions?: { key: string; text: string }[];
   savedNote?: { id: string; change: number };
   savedTask?: { id: string; version: string };
+  reviewed?: boolean;
   hasFiles?: boolean;
   decisions?: string[];
   attachments?: boolean;

@@ -12,7 +12,7 @@ import { memory } from '@uuli/memory';
 import { attachmentLimits, fitsChat, type PictureSize } from './attachment-limits.ts';
 import { MAX_BYTES, type AttachmentIssue } from '../chats/attachments.ts';
 import { fullTextAllowed } from './mcp-grants.ts';
-import { checkInput, inputIssue, refuseInput } from './direct-input.ts';
+import { checkChatText, inputIssue, refuseInput } from './direct-input.ts';
 import { record } from './diagnostics.ts';
 import { openMatcher } from './gate/match.ts';
 
@@ -132,13 +132,14 @@ async function picture(
 // Accept uploaded bytes only. Never use a supplied name as a path or log file content.
 export async function withAttachments<T>(
   request: Request,
-  run: (text: string, now: boolean, files: ChatAttachment[]) => Promise<T>
+  chat: string,
+  run: (text: string, now: boolean, files: ChatAttachment[], reviewed: boolean) => Promise<T>
 ) {
   if (Number(request.headers.get('content-length')) > MAX_BYTES + 1024 * 1024) error(413);
   const form = await request.formData().catch(() => error(400));
   const text = form.get('text');
   if (typeof text !== 'string' || !text.trim()) error(400);
-  checkInput('chat', text);
+  const reviewed = checkChatText(chat, text, request);
   const access = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
   if (!access?.agent || !(await fullTextAllowed(access))) error(403);
   const limit = attachmentLimits(access.agent);
@@ -249,7 +250,7 @@ export async function withAttachments<T>(
       files: files.length,
       images: files.filter((f) => f.picture).length
     });
-    return await run(text.trim(), form.get('now') === 'true', files);
+    return await run(text.trim(), form.get('now') === 'true', files, reviewed);
   } finally {
     checked.clear();
     await rm(dir, { recursive: true, force: true });

@@ -5,7 +5,7 @@ import { keepCardAction } from '#lib/server/chat-actions.ts';
 import { saveChatLine } from '#lib/server/truth/chat-line-saves.ts';
 import { withAttachments } from '#lib/server/chat-attachments.ts';
 import { record } from '#lib/server/diagnostics.ts';
-import { checkInput } from '#lib/server/direct-input.ts';
+import { checkChatText, checkInput } from '#lib/server/direct-input.ts';
 import { DRAFT_CHARS } from '#lib/draft-cards.ts';
 import { error, json } from '@sveltejs/kit';
 import {
@@ -113,8 +113,8 @@ export async function POST({ params, request }) {
     const target = await chatTarget(params.id);
     return submit((onAccepted) =>
       withChatTarget(target, () =>
-        withAttachments(request, (text, now, attachments) =>
-          say(params.id, text, { now, attachments, target, onAccepted })
+        withAttachments(request, params.id, (text, now, attachments, reviewed) =>
+          say(params.id, text, { now, attachments, target, onAccepted, reviewed })
         )
       )
     );
@@ -252,10 +252,11 @@ export async function POST({ params, request }) {
     return json(withAnswerSets(params.id, said));
   }
   if (!body.text?.trim()) error(400);
-  // Reject before saving a chat line or using its words as the title.
-  checkInput('chat', body.text);
+  const reviewed = checkChatText(params.id, body.text, request);
   const text = body.text.trim();
-  return submit((onAccepted) => say(params.id, text, { now: body.now === true, onAccepted }));
+  return submit((onAccepted) =>
+    say(params.id, text, { now: body.now === true, onAccepted, reviewed })
+  );
 }
 
 export async function DELETE({ params }) {

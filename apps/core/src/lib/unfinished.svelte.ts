@@ -1,9 +1,15 @@
-import { withoutMarkers, type Attachment } from './chats/attachments.ts';
+import { withMarkers, withoutMarkers, type Attachment } from './chats/attachments.ts';
 import { readInputHint, reviewInput, type InputHint } from './input-warning.ts';
 import { get, Refused } from '#lib/api.ts';
 import { toast } from '#lib/ui/toast.svelte.ts';
 
-type Entry = { body: string; original: string | null; hint?: InputHint; files?: Attachment[] };
+type Entry = {
+  submittedHint?: InputHint;
+  body: string;
+  original: string | null;
+  hint?: InputHint;
+  files?: Attachment[];
+};
 const entries = $state<Record<string, Entry | null>>({});
 const submitting = new Map<string, Entry>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -47,7 +53,17 @@ function save(slot: string) {
       const saved = entry?.files?.length
         ? withoutMarkers(entry.body, entry.files).trim()
         : entry?.body;
-      const body = JSON.stringify({ slot, body: saved || null, original: entry?.original });
+      // Review the exact message the user can send, including file markers.
+      const reviewText =
+        entry?.files?.length && slot.startsWith('chat:')
+          ? withMarkers(entry.body, entry.files)
+          : undefined;
+      const body = JSON.stringify({
+        slot,
+        body: saved || null,
+        original: entry?.original,
+        reviewText
+      });
       const result = await fetch(endpoint, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -101,6 +117,9 @@ export function unfinished(slot: string) {
     get entry() {
       return entries[slot];
     },
+    get hint() {
+      return entries[slot]?.submittedHint ?? entries[slot]?.hint;
+    },
     get text() {
       return entries[slot]?.body ?? '';
     },
@@ -120,6 +139,10 @@ export function unfinished(slot: string) {
     },
     clear() {
       update(null);
+    },
+    review(hint: InputHint) {
+      const entry = submitting.get(slot);
+      if (entry) entry.submittedHint = hint;
     },
     // A later answer must not clear what the user is already typing next.
     submit() {

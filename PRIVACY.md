@@ -53,7 +53,7 @@ Everything below is read on your Mac and kept on your Mac. "Default" is how a ne
 Before anything is kept, two checks run:
 
 - **Places you leave out** (a folder, an app, a person, a source) are dropped before memory sees them.
-- **Secrets and one-time codes** (passwords, keys, tokens, sign-in codes) are screened before storage and checked again on the way out. Uuli also checks direct questions, selected text and draft fields before asking your AI. If it detects a credential or access code, it asks you to remove it. This is a best-effort filter.
+- **Secrets and one-time codes** (passwords, keys, tokens, sign-in codes) are screened before storage and checked again on the way out. Uuli also checks direct questions, selected text and draft fields before asking your AI. If your typed chat message triggers a warning, you can edit it or choose to send it anyway. Sending shares the full message with your selected AI, which may retain it. Uuli omits the flagged message text from saved drafts and chat history. The AI’s reply is saved and may repeat what you sent. Files are checked separately. This is a best-effort filter.
 
 ## Where it is kept
 

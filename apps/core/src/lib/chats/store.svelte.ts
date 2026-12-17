@@ -7,7 +7,7 @@ import { dropChatTyping, unfinished } from '#lib/unfinished.svelte.ts';
 import { sayChoice } from '#lib/truth/fix.ts';
 import { pickedLine } from '#lib/truth/asking.ts';
 import { goto } from '$app/navigation';
-import { api, send as postAction } from '#lib/api.ts';
+import { api, Refused, send as postAction } from '#lib/api.ts';
 import type { Notice } from './card-notices.ts';
 import { learnedLine } from '#lib/lessons/learned.ts';
 import { toast } from '#lib/ui/toast.svelte.ts';
@@ -168,7 +168,13 @@ export async function openChat(id: string) {
  * Sends a line and keeps going while the user does something else. While Uuli is answering it
  * waits its turn; with `now` it joins the answer being written, and so does all that waited.
  */
-export async function send(id: string, text: string, now = false, files: Attachment[] = []) {
+export async function send(
+  id: string,
+  text: string,
+  now = false,
+  files: Attachment[] = [],
+  review?: string
+) {
   // Uuli's reaction is read on this computer as the line is saved, well before the answer: look
   // for it shortly, and once more in case the model was still waking up.
   for (const ms of [400, 1500]) {
@@ -177,7 +183,10 @@ export async function send(id: string, text: string, now = false, files: Attachm
       if (await refresh(chats, id)) refreshNewRow(id);
     }, ms);
   }
-  const accepted = await sendLine(chats, id, text, now, files);
+  const accepted = await sendLine(chats, id, text, now, files, {
+    review,
+    onHint: unfinished('chat:' + id).review
+  });
   void loadChats();
   return accepted;
 }
@@ -206,16 +215,30 @@ export async function startChat(
   const home = from === 'home' ? unfinished('home') : undefined;
   const files = home?.files ?? [];
   if (files.length) text = withMarkers(text, files);
-  const made = await runSave(
-    () =>
-      createChat(
-        files.length ? '' : text,
+  let moveDraft = files.length > 0;
+  const made = await runSave(async () => {
+    try {
+      return await createChat(
+        moveDraft ? '' : text,
         context,
         choice,
         typeof from === 'object' ? from.folder : undefined
-      ),
-    toast
-  );
+      );
+    } catch (e) {
+      // A flagged first message cannot become the title. Open an empty chat
+      // and let its composer offer the same review as any later message.
+      if (!(
+        e instanceof Refused &&
+        e.status === 422 &&
+        e.hint &&
+        typeof from === 'string' &&
+        !moveDraft
+      ))
+        throw e;
+      moveDraft = true;
+      return createChat('', context, choice);
+    }
+  }, toast);
   if (!made) return null;
   // Empty until the first send. The sidebar also checks the live thread while this count is stale.
   const chat = { ...made.value, count: 0 };
@@ -228,7 +251,7 @@ export async function startChat(
     const done =
       draft && withMarkers(draft.text, draft.files) === text.trim() ? draft.submit() : undefined;
     // Move attachments into the opened chat so a refusal restores them where the user is.
-    if (files.length) {
+    if (moveDraft) {
       const target = unfinished('chat:' + chat.id);
       target.attach(text, files);
       done?.(true);

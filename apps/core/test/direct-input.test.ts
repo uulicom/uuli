@@ -89,7 +89,9 @@ test('a transcript can be saved and sent, a protected draft stays local, and a c
     const first = 'Host: I think so too.\nGuest: Okay, bye. Talk to you later.';
     const next =
       'Host: We wrote code for the 2026 campaign.\nGuest: What are the key ideas behind the campaign?';
-    for (const text of [first, next]) {
+    const page =
+      'Find photos at https://www.example.com/garden-school-river-park-club/class-1984/ for the reunion.';
+    for (const text of [first, next, page]) {
       assert.equal((await save(text)).status, 200);
       const before = fake.runs.length;
       assert.equal((await send(text)).status, 200);
@@ -123,6 +125,71 @@ test('a transcript can be saved and sent, a protected draft stays local, and a c
     assert.equal((await send('Find the key scripts behind the recordings.')).status, 200);
     assert.ok(fake.runs.length > before);
   }
+});
+
+test('Send anyway reviews one typed message in one chat and keeps it out of the saved transcript', async (t) => {
+  const { ownAxes } = await import('./fake-embed.ts');
+  const { fakeCli } = await import('./fake-cli.ts');
+  const { useCliRunner } = await import('#lib/server/ai/run.ts');
+  const models = await import('@uuli/models');
+  const { createChat, getChat, askAgain } = await import('#lib/server/chats.ts');
+  const drafts = await import('../src/routes/api/unfinished/+server.ts');
+  const fake = fakeCli(() => ({ text: 'Received.' }));
+  useCliRunner(fake.runner);
+  models.useEmbedder(ownAxes());
+  models.useReactor(async () => null);
+  t.after(() => {
+    useCliRunner(null);
+    models.useEmbedder(null);
+    models.useReactor(null);
+  });
+  const mem = await memory();
+  await mem.setSetting('access', {
+    sources: {},
+    folders: [],
+    agent: { cli: 'codex' },
+    aiReadsText: true
+  });
+  const { id } = await createChat({});
+  const other = await createChat({});
+  const text = 'Look up aB79pLm0F8VhJc5rD42KxZ3q';
+  const post = (chat: string, body: string, review?: string) =>
+    POST({
+      params: { id: chat },
+      request: new Request('http://localhost/api/chats/' + chat, {
+        method: 'POST',
+        headers: review ? { 'x-uuli-chat-review': review } : {},
+        body: JSON.stringify({ text: body, now: true })
+      })
+    } as never);
+  let ticket = '';
+  await assert.rejects(
+    drafts.POST({
+      request: new Request('http://localhost/api/unfinished', {
+        method: 'POST',
+        body: JSON.stringify({ slot: 'chat:' + id, body: text })
+      })
+    } as never),
+    (e: unknown) => {
+      ticket = (e as { body: { hint: { review: string } } }).body.hint.review;
+      assert.match(ticket, /^[a-f0-9]{32}$/);
+      return true;
+    }
+  );
+  await assert.rejects(post(id, text), { status: 422 });
+  await assert.rejects(post(other.id, text, ticket), { status: 422 });
+  await assert.rejects(post(id, text + ' changed', ticket), { status: 422 });
+  assert.equal(fake.runs.length, 0);
+  assert.equal((await post(id, text, ticket)).status, 200);
+  assert.ok(fake.runs.some((r) => r.input?.includes(text)));
+  const saved = (await getChat(id))!;
+  assert.equal(saved.messages[0].trail?.reviewed, true);
+  assert.ok(!JSON.stringify(saved).includes(text));
+  assert.equal(await askAgain(id, saved.messages.at(-1)!.id), null);
+  await assert.rejects(post(id, text, ticket), { status: 422 });
+  const before = fake.runs.length;
+  await post(id, 'Another question');
+  assert.ok(!fake.runs.slice(before).some((r) => r.input?.includes(text)));
 });
 
 test('a location refers to the original text even when whitespace spans lines', async () => {

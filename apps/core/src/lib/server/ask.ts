@@ -203,6 +203,8 @@ export interface AskInput {
   /** A tool-free description for this turn only. Never part of the user's question. */
   screenContext?: string;
   question?: string;
+  /** Only for chat lines with a consumed review ticket. All other lines still need checking. */
+  unreviewed?: string;
   /** The conversation so far, oldest first, so "and why?" works. */
   history?: Turn[];
   /** A chat's context: 'day:YYYY-MM-DD' brings that day's moments and keepers. */
@@ -911,7 +913,7 @@ const nothing = (): AskAnswer => ({ answer: '', sources: [], cites: null, held: 
  */
 export async function answerQuestion(input: AskInput): Promise<AskAnswer> {
   if (!input.question?.trim()) return nothing();
-  const warning = inputWarning('question', input.question, 'your question');
+  const warning = inputWarning('question', input.unreviewed ?? input.question, 'your question');
   if (warning) return { answer: warning, sources: [], cites: null, held: [], failed: true };
   // No AI picked: nothing is recalled, no gate opens, no ledger row is written.
   const choice = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
@@ -919,6 +921,7 @@ export async function answerQuestion(input: AskInput): Promise<AskAnswer> {
   if (!agent) return { answer: NO_AI, sources: [], cites: null, held: [], failed: true };
   // The debug trace is a chat's only, read before recall so recall keeps its own.
   const debug =
+    input.unreviewed === undefined &&
     !input.attachments?.length &&
     !input.screenContext &&
     !!input.chat &&

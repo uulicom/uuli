@@ -109,6 +109,16 @@ test('looksSecret catches keys, tokens, passwords and random strings, not plain 
   assert.equal(hasRandomString('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'), false);
 });
 
+test('a public URL with word slugs and a year still checks for secrets in and around it', () => {
+  const page = 'https://www.example.com/garden-school-river-park-club/class-1984/';
+  const key = 'Zx8qP2mN7vR4tY1u' + 'W9sK3jH6gF5dA0bC';
+  assert.equal(looksSecret('Can you find the class photos on ' + page + ' for tomorrow?'), false);
+  for (const suffix of [key, '?id=' + key, '#' + key, ' and ' + key, '?token=sample']) {
+    assert.equal(looksSecret(page + suffix), true);
+  }
+  assert.equal(looksSecret('password: ' + page), true);
+});
+
 test('Linear issue links in screenshots still check credentials in and around the link', () => {
   const issue = 'linear.app/bluegarden/issue/PLANT-3721';
   const key = 'Zx8qP2mN7vR4tY1u' + 'W9sK3jH6gF5dA0bC';
