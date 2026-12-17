@@ -9,6 +9,7 @@
     driver: 'codex-app' | 'claude-sdk' | null;
     enabled: boolean;
     otherPreviews?: boolean;
+    commands: string | null;
     skills: string | null;
     connectors: boolean;
     keychain: boolean;
@@ -38,12 +39,25 @@
       });
     return () => controller.abort();
   });
+  async function revokeCommands() {
+    if (!previewState?.commands || busy) return;
+    busy = true;
+    try {
+      await send('/api/agent-tools', 'POST', { revokeCommands: previewState.commands });
+      previewState.commands = null;
+    } catch {
+      toast('Could not clear command permissions. Check the selected AI profile.');
+    } finally {
+      busy = false;
+    }
+  }
   async function revokeSkills() {
     if (!previewState?.skills || busy) return;
     busy = true;
     try {
       await send('/api/agent-tools', 'POST', { revokeSkills: previewState.skills });
       previewState.skills = null;
+      previewState.commands = null;
     } catch {
       toast('Could not remove skill access. Check the selected AI profile.');
     } finally {
@@ -222,6 +236,27 @@
       type="button"
       disabled={busy}
       onclick={revokeSkills}
+    >
+      Ask each time
+    </button>
+  </div>
+{/if}
+{#if previewState?.commands}
+  <div class="flex items-center gap-4 px-4 py-3">
+    <div class="min-w-0 flex-1">
+      <div class="text-body font-medium">
+        <Icon name="rocket" size={16} class="inline-block align-text-bottom" /> Saved skill commands
+      </div>
+      <p class="text-content-muted text-small mt-0.5">
+        This profile can repeat approved commands for the same request. Clear all command approvals
+        for this profile here.
+      </p>
+    </div>
+    <button
+      class="pressable text-accent-label text-small rounded-8 px-2 py-1 font-medium hover:underline"
+      type="button"
+      disabled={busy}
+      onclick={revokeCommands}
     >
       Ask each time
     </button>

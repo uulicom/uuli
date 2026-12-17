@@ -73,16 +73,18 @@ export async function GET({ url }) {
         driver,
         cli: access?.agent?.cli ?? null,
         enabled: !!preview,
+        commands: skills && (await (await memory()).getSetting(skills + ':runs')) ? skills : null,
         skills: skills && (await (await memory()).getSetting(skills)) === true ? skills : null,
         otherPreviews: !!(
           await (
             await memory()
           ).db.query(
-            "select 1 from settings where key like $1 and key not in ($2,$3) and value <> 'null'::jsonb limit 1",
+            "select 1 from settings where key like $1 and key not in ($2,$3,$4) and value <> 'null'::jsonb limit 1",
             [
               PREVIEW_SETTING + ':%',
               selected ? previewKey(selected) : '',
-              selected ? skillKey(selected) : ''
+              selected ? skillKey(selected) : '',
+              selected ? skillKey(selected) + ':runs' : ''
             ]
           )
         ).rows.length,
@@ -131,17 +133,29 @@ export async function POST({ request }) {
     agent?: unknown;
     revoke?: unknown;
     revokeSkills?: unknown;
+    revokeCommands?: unknown;
     resetOthers?: unknown;
     preview?: unknown;
     connectors?: unknown;
     keychain?: unknown;
     driver?: unknown;
   };
+  if (body.revokeCommands !== undefined) {
+    const access = await mem.getSetting<AccessChoice>('access');
+    if (!dailyPreview() || !access?.agent || body.revokeCommands !== skillKey(access.agent))
+      error(409, 'Check the selected AI profile.');
+    await mem.db.query('delete from settings where key=$1', [skillKey(access.agent) + ':runs']);
+    stopSharing();
+    return json({ ok: true });
+  }
   if (body.revokeSkills !== undefined) {
     const access = await mem.getSetting<AccessChoice>('access');
     if (!dailyPreview() || !access?.agent || body.revokeSkills !== skillKey(access.agent))
       error(409, 'Check the selected AI profile.');
-    await mem.db.query('delete from settings where key=$1', [skillKey(access.agent)]);
+    await mem.db.query('delete from settings where key in ($1,$2)', [
+      skillKey(access.agent),
+      skillKey(access.agent) + ':runs'
+    ]);
     stopSharing();
     return json({ ok: true });
   }

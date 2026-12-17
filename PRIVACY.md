@@ -156,6 +156,7 @@ Uuli acts only on your request, keeps the old copy, and gives you Undo.
 
 - **Organize** moves files into folders or to the Trash through Finder, so Put Back works, group by group after your yes. Never a permanent delete.
 - **A chat** can create, change, move and delete files in your write folders (Documents, Desktop and Downloads unless you change the list). Never inside `.git`, `~/Library`, a secrets file or Uuli's own data. The old copy is kept for 30 days. Creating and editing files have separate shortcuts, both off by default. File tools wait for Apply on every move or deletion.
+- **Installed skill scripts in daily Dev** need a separate approval. The card shows the script, folder and arguments. Approve only scripts you trust. They can use your Mac account to access files, launch apps or send data outside Uuli. Uuli cannot undo those actions. The AI receives the exit status and filtered output. Always allow covers an exact repeat on that profile. Clear saved commands under Settings → Clients.
 - **A work session** (your yes for one chat and one repo, up to 8 hours) needs a separate click on Allow checks and commands. These can change or delete files in the repo without the file review cards. They run in a sandbox that writes only in that folder and reaches only your Mac's localhost, never a port another program listens on. A download you allowed reaches only its package registry or the repo's own git host, through Uuli, with package scripts off.
 - **Your calendar** changes only when you ask in a chat, with "Change your calendar when you ask" on, each change with Undo. Removing an event also needs a click on its card. macOS asks you the first time.
 - **A message** is sent only after you approve that exact message, and only if Messages is already open.
@@ -174,7 +175,7 @@ A stranger can send you a message, a mail or a page written to trick an AI. Uuli
 - **In a work session you started,** ordinary file edits inside that repo can apply directly with Undo if you have enabled the editing shortcut and the chat contains no outside text. Files that run code or configure tools (package scripts, git hooks, editor and AI settings) always wait for Apply.
 - **What your AI notes about you** (a note, who someone is to you) is saved without a card, marked as saved by your AI, with Undo.
 - **Fenced text is labelled as found text,** never as your words.
-- **The sandbox for commands** cannot open apps, run AppleScript, change system preferences or reach the internet. A download you allowed reaches only its package registry or the repo's own git host.
+- **The work session sandbox** cannot open apps, run AppleScript, change system preferences or reach the internet. A download you allowed reaches only its package registry or the repo's own git host.
 
 No AI defence is perfect. This one keeps you as the last step before anything changes or leaves.
 

@@ -407,7 +407,7 @@ export async function askLocal(
     new Set(),
     signal,
     undefined,
-    local.skills || local.navigation ? saveLocal : undefined
+    local.skills || local.navigation || local.command ? saveLocal : undefined
   );
   if (answer.why === NO_ANSWER) return null;
   if (answer.allow) othersEntered(call.scope);

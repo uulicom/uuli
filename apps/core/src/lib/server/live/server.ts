@@ -108,6 +108,7 @@ export const TOOL_MS: Record<LiveTool, number> = {
   inspect_window: 320_000,
   use_control: 320_000,
   use_skill: 320_000,
+  run_skill: 390_000,
   repo_history: 6_000,
   read_calendar: 5_000,
   search_messages: 5_000,
@@ -830,6 +831,7 @@ function hearTurn(server: McpServer, turn: LiveTurn, pending: LiveTool[]): void 
             'open_application',
             'list_skills',
             'use_skill',
+            'run_skill',
             'inspect_window',
             'use_control'
           ].includes(tool)

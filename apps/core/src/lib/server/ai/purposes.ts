@@ -189,6 +189,7 @@ export const LIVE_TOOLS = {
   list_skills: { label: 'Your chat listed your installed skills', does: 'read' },
   inspect_window: { label: 'Your chat read a Mac window', does: 'read' },
   use_control: { label: 'Your chat used a Mac control', does: 'change' },
+  run_skill: { label: 'Your chat requested a skill command', does: 'change' },
   use_skill: { label: 'Your chat read an installed skill', does: 'read' },
   search_files: { label: 'Your chat searched your files', does: 'read' },
   repo_history: { label: "Your chat read a repo's history", does: 'read' },

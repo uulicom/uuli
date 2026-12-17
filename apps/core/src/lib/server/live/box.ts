@@ -8,7 +8,7 @@
 // developer tools', the PATH's and the folder's own places. Nothing that opens, brings forward or
 // plays anything (hard rule 4), writes preferences through cfprefsd, asks Spotlight, or signals a
 // process outside the box. A clean environment, a time limit that ends the whole process group,
-// and a cap on what is kept of the output. Uuli never runs a command unboxed: off the Mac, or when
+// and a cap on what is kept of the output. Work session commands stay boxed: off the Mac, or when
 // the box cannot start, nothing runs. A package download the user allowed (`fetches.ts`) runs as
 // its own words, scripts off, and reaches only its registry's hosts, through Uuli's proxy
 // (`proxy.ts`). docs/decisions/2026-12-07_uuli-writes-on-the-mac.md,
@@ -420,7 +420,7 @@ export function boxMissing(): string | null {
   const off = unavailable('live-commands');
   if (off) return 'Uuli runs checks and commands only on a Mac, in a box. This computer has none.';
   if (!existsSync(SANDBOX_EXEC))
-    return "This Mac's sandbox is missing, so Uuli runs no command. Uuli never runs one unboxed.";
+    return "This Mac's sandbox is missing. Work session commands need the sandbox.";
   return null;
 }
 
