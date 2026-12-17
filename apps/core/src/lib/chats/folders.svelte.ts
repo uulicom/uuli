@@ -12,6 +12,7 @@ export interface ChatFolder {
   id: string;
   name: string;
   position: number;
+  parent_id: string | null;
   created_at: string;
 }
 
@@ -124,14 +125,26 @@ export async function deleteChats(ids: string[], folderIds: string[] = []) {
 }
 
 /** A new folder at the end of the folders. Null when it could not be made. */
-export async function createFolder(name: string): Promise<ChatFolder | null> {
-  const r = (await call('/api/chats/folders', 'POST', { name })) as { folder: ChatFolder } | null;
+export async function createFolder(
+  name: string,
+  parent: string | null = null
+): Promise<ChatFolder | null> {
+  const r = (await call('/api/chats/folders', 'POST', { name, parent })) as {
+    folder: ChatFolder;
+  } | null;
   if (!r) {
     toast(FAILED);
     return null;
   }
   folders.list = [...folders.list, r.folder];
   return r.folder;
+}
+
+export async function moveFolder(id: string, parent: string | null) {
+  const moved = await call('/api/chats/folders/' + encodeURIComponent(id), 'PATCH', { parent });
+  await loadFolders();
+  toast(moved ? 'Folder moved.' : 'Couldn’t move this folder. Choose another location.');
+  return !!moved;
 }
 
 export async function renameFolder(id: string, name: string) {

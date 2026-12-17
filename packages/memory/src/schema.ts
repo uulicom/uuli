@@ -353,6 +353,9 @@ create table if not exists chat_folders (
   position int not null default 0,
   created_at timestamptz not null default now()
 );
+-- Child folders survive deletion of a parent, including bulk deletes.
+alter table chat_folders add column if not exists parent_id text references chat_folders(id) on delete set null;
+create index if not exists chat_folder_parent on chat_folders(parent_id);
 alter table chats add column if not exists archived_at timestamptz;
 alter table chats add column if not exists folder_id text;
 -- A chat's title in the sidebar and lists: null follows the user's rules (a chat that made one, or
