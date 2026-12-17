@@ -210,6 +210,52 @@ test(
   }
 );
 
+for (const cli of ['codex', 'claude'] as const) {
+  test(
+    cli + ' resumes the same chat answer after page approval without a new user message',
+    { timeout: 15000 },
+    async (t) => {
+      const { createChat, say, deleteChat } = await import('#lib/server/chats.ts');
+      const { permitAsks, rememberPermit } = await import('#lib/server/ai/permits.ts');
+      const { pageAccess } = await import('#lib/server/live/page-access.ts');
+      const { idOf } = await import('#lib/server/chat-models.ts');
+      const agent = { cli };
+      const profile = idOf(agent);
+      await (await memory()).setSetting('access', { ...ACCESS, agent });
+      const { id } = await createChat({});
+      const site = join(home, 'Sites', 'web', 'orchard.example');
+      mkdirSync(site, { recursive: true });
+      writeFileSync(join(site, 'fruit.html'), '<p>The orchard grows pears.</p>');
+      let given = '';
+      let runs = 0;
+      const driver = fakeCli(async (run) => {
+        if (!run.env?.UULI_LOCAL_TOKEN && !run.args.includes('--mcp-config')) return { text: 'ok' };
+        runs++;
+        await readThrough(run, { path: '~/Documents/flat/tenancy.md' });
+        given = await callThrough(run, 'read_page', {
+          url: 'https://orchard.example/fruit?provider=' + cli
+        });
+        return { text: 'The orchard grows pears.' };
+      });
+      useCliRunner(driver.runner);
+      t.after(() => useCliRunner(null));
+      const result = say(id, 'Read the tenancy file, then look up the orchard.');
+      for (let i = 0; i < 400 && !permitAsks().length; i++)
+        await new Promise((r) => setTimeout(r, 10));
+      const [card] = permitAsks();
+      assert.ok(card?.local?.pages, given);
+      assert.equal(card.chat, id);
+      assert.ok(await rememberPermit(card.id, card.code, true));
+      assert.ok(await result);
+      assert.match(given, /orchard grows pears/);
+      assert.equal(runs, 1);
+      assert.equal(await pageAccess(profile, id), 'chat');
+      await deleteChat(id);
+      assert.equal(await pageAccess(profile, id), undefined);
+    }
+  );
+}
+
 test('a chat opens a file during its turn, cites the line, and the answer stands checked', async () => {
   let given = '';
   let cited = '';

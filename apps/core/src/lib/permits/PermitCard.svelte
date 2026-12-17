@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from '#lib/ui/Icon.svelte';
+  import PageOptions from '#lib/chats/PageOptions.svelte';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import Button from '#lib/ui/Button.svelte';
 
@@ -79,6 +80,7 @@
         launchScope,
         allow && ask.launch && selected >= 0 ? selected : undefined
       );
+      if (ask.local?.pages && remember) window.dispatchEvent(new Event('uuli-page-access'));
     } catch {
       toast('That ask is no longer waiting, so nothing ran.');
     }
@@ -164,6 +166,18 @@
         Not now
       </Button>
     </div>
+  </ActionCard>
+{:else if ask.local?.pages}
+  <ActionCard
+    icon="key"
+    label={minutes > 0 ? 'A web page · Expires in ' + minutes + ' min' : 'Permission expired'}
+    title={ask.local.title}
+  >
+    <PageOptions
+      {busy}
+      choose={(answer) =>
+        void reply(answer !== 'no', answer === 'chat' ? 'chat' : answer === 'always')}
+    />
   </ActionCard>
 {:else if ask.local?.navigation}
   <ActionCard

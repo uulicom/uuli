@@ -8,6 +8,7 @@ export interface ModelOption {
   defaultEffort: string;
 }
 export interface ChatProfile {
+  pageAccess?: 'chat' | 'always';
   id: string;
   cli: AgentCli;
   signInId?: string;

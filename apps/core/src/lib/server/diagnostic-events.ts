@@ -92,6 +92,10 @@ export const events = {
     reason: z.enum(['version', 'space', 'access', 'core']).optional()
   }),
   'ui.failed': z.strictObject({ area: z.enum(['page', 'chat']).optional() }),
+  'chat.pagePermission': z.strictObject({
+    scope: z.enum(['chat', 'always']),
+    outcome: z.enum(['saved', 'revoked', 'missed'])
+  }),
   'chat.card': z.strictObject({ outcome: z.enum(['saved', 'missed']) }),
   'chat.save': z.strictObject({
     kind: z.enum(['savedNote', 'savedTask']),

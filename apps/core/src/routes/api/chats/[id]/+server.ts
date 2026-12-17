@@ -130,7 +130,7 @@ export async function POST({ params, request }) {
     takeBack?: string;
     restore?: { line?: string; emoji?: string };
     unnote?: { line?: string; id?: string };
-    moveToo?: { line?: string; id?: string };
+    moveToo?: { line?: string; id?: string; pages?: unknown };
     again?: string;
     readFolder?: { answer?: unknown; path?: unknown; yes?: unknown };
     titlePrivate?: unknown;
@@ -243,7 +243,11 @@ export async function POST({ params, request }) {
   if (body.moveToo) {
     const { line, id } = body.moveToo;
     if (typeof line !== 'string' || typeof id !== 'string') error(400, 'line and id expected');
-    return json((await pressPage(params.id, line, id)) ?? (await moveToo(params.id, line, id)));
+    const pages = body.moveToo.pages;
+    if (pages !== undefined && pages !== 'chat' && pages !== 'always') error(400);
+    const page = await pressPage(params.id, line, id, new Date(), pages);
+    if (pages && !page) error(409);
+    return json(page ?? (await moveToo(params.id, line, id)));
   }
   if (typeof body.again === 'string') {
     const said = await tryAgain(params.id, body.again);

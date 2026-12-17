@@ -131,6 +131,8 @@ Claude and Codex can pause to ask permission in chat. Interactive chats and conn
 
 ### To other places
 
+- **Public web pages.** When Uuli asks before following a new link, you can approve one page, allow public pages for this chat with the selected AI profile or always allow them for that profile. A site receives the requested address. A suggestion in a file, message or web page could lead your AI to put private details in that address. Choose **Ask each time** below the chat’s model picker to turn off automatic access.
+
 - **Open Brain.** When you choose Import thoughts, Uuli sends your project reference, the token you enter and read-only queries to the Supabase Management API. Use a short-lived token scoped to your Open Brain project with only Database read access. This permission can read the project's database. Uuli queries only the thoughts table and excludes restricted content. Uuli never saves your token or includes it in the activity log. Your import stays on this Mac and follows the same privacy rules as other thoughts. Revoke the token in Supabase after the import.
 
 | Where                                                     | What goes                                                                                                                          | When                                                                                              | Default                                                                      |

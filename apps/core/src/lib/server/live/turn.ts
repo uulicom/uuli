@@ -107,6 +107,7 @@ export interface LiveTurn {
   onTool?: () => void;
   shareUpdate?: (text: string) => boolean;
   devTools?: import('./dev-tools.ts').DevTools;
+  pagePermit?: import('../ai/permits.ts').PermitCall;
   webModel?: string;
   pages?: PageVisit[];
   readonly token: string;

@@ -230,7 +230,7 @@ export async function deleteChat(id: string) {
     await nameByDate(tx);
     await tx.query('delete from settings where key=$1', [chatChoiceKey(id)]);
     await tx.query(
-      "update settings set value=value - $1::text where key like 'file-saving:%' and value ? $1",
+      "update settings set value=value - $1::text where (key like 'file-saving:%' or key like 'web-pages:%') and value ? $1",
       ['chat:' + id]
     );
     await tx.query(`delete from chats where id = $1`, [id]);

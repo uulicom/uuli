@@ -239,6 +239,7 @@ export interface KeptNote {
    * waits with Read it and Not now, and Read it reads it (`pressPage`).
    */
   page?: string;
+  pageProfile?: string;
 }
 
 /** A note as the user's line shows it: with the "Still right?" chips that still ask, read now. */

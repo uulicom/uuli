@@ -701,7 +701,13 @@ async function send<T>(
         ? permit
         : openPermitCall(req.permit, [], true)
       : null;
+  // Page reads are Uuli tools even when no external connector is enabled.
+  const pagePermit =
+    req.permit && interactiveChat(req) && req.live?.tools.pages
+      ? (localPermit ?? openPermitCall(req.permit, [], true))
+      : null;
   try {
+    if (req.live && pagePermit) req.live.pagePermit = pagePermit;
     if (permit && req.preview && interactiveChat(req)) permit.writes = connectorWrites(permit);
     if (localPermit && req.live)
       req.live.devTools = devTools(req.live, localPermit, !!(tools && req.preview), req.signal);
@@ -838,7 +844,7 @@ async function send<T>(
                 // With tools, a card may wait for the user longer than Claude's idle limit on a tool.
                 env: {
                   ...(!tools ? CLAUDEAI_CONNECTORS_OFF : {}),
-                  ...(tools || localPermit
+                  ...(tools || localPermit || pagePermit
                     ? { CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: String(PERMIT_SERVER_MS) }
                     : {})
                 },
@@ -1012,6 +1018,7 @@ async function send<T>(
     // Every card the call still shows counts as no, and its token answers nothing more.
     if (req.live?.write) delete req.live.write.imageHome;
     permit?.writes?.finish();
+    if (pagePermit && pagePermit !== localPermit) closePermitCall(pagePermit);
     if (localPermit && localPermit !== permit) closePermitCall(localPermit);
     if (permit) closePermitCall(permit);
     rmSync(cwd, { recursive: true, force: true });

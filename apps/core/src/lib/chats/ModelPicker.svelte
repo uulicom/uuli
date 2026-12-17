@@ -1,5 +1,6 @@
 <script lang="ts">
   import { get, send } from '#lib/api.ts';
+  import Icon from '#lib/ui/Icon.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { AI_NAME } from './progress.ts';
@@ -72,10 +73,12 @@
     // Keep the selection in sync with changes made in another window.
     const timer = setTimeout(load, 0);
     window.addEventListener('focus', load);
+    window.addEventListener('uuli-page-access', load);
     return () => {
       generation++;
       clearTimeout(timer);
       window.removeEventListener('focus', load);
+      window.removeEventListener('uuli-page-access', load);
     };
   });
   $effect(() => {
@@ -103,6 +106,24 @@
       toast('Couldn’t save this AI choice. Check your profile and try again.');
     } finally {
       saving = false;
+    }
+  }
+  let revoking = $state(false);
+  async function askAgain() {
+    if (revoking || !active?.pageAccess) return;
+    revoking = true;
+    try {
+      await send('/api/chat-models', 'DELETE', {
+        chat,
+        profile: active.id,
+        scope: active.pageAccess
+      });
+      toast('Uuli will ask again before reading new links from outside the chat.');
+    } catch {
+      toast('Couldn’t change web page access. Check this AI profile.');
+    } finally {
+      revoking = false;
+      await refresh(chat);
     }
   }
   function change(override: ModelChoice) {
@@ -187,6 +208,26 @@
       >
         {defaults ? 'Use profile defaults' : 'Reset'}
       </button>
+    {/if}
+    {#if (chat || defaults) && active?.pageAccess}
+      <div
+        class="text-caption text-content-secondary flex w-full flex-wrap items-center gap-x-2 px-2 py-1"
+      >
+        {#if active.pageAccess === 'always'}<Icon name="rocket" size={14} />{/if}
+        <span>
+          Public pages allowed {active.pageAccess === 'chat'
+            ? 'in this chat'
+            : 'across chats with this profile'}
+        </span>
+        <button
+          type="button"
+          class="pressable text-accent-label font-medium hover:underline"
+          disabled={revoking || saving}
+          onclick={() => void askAgain()}
+        >
+          Ask each time
+        </button>
+      </div>
     {/if}
   </div>
 {:else if failed}

@@ -14,6 +14,11 @@ import { ownAxes } from './fake-embed.ts';
 const dir = useThrowawayHome('live-pages', { scan: true, closeMemory: true });
 const home = join(dir, 'home');
 
+const { openPermitCall, closePermitCall, permitAsks, rememberPermit, answerPermit } =
+  await import('../src/lib/server/ai/permits.ts');
+const { pageAccess } = await import('../src/lib/server/live/page-access.ts');
+const { idOf } = await import('../src/lib/server/chat-models.ts');
+const { DELETE: revoke } = await import('../src/routes/api/chat-models/+server.ts');
 const { memory } = await import('@uuli/memory');
 const { handleLocalMcp } = await import('../src/lib/server/live/server.ts');
 const { check } = await import('../src/lib/server/live/scope.ts');
@@ -199,6 +204,7 @@ describe('a page in a tainted turn', () => {
     await mem.setSetting('access', ACCESS);
     await mem.db.query('delete from egress');
     await mem.db.query("delete from passages where source = 'web'");
+    await mem.db.query("delete from settings where key like 'web-pages:%'");
     await mem.db.query('delete from chat_messages');
     await mem.db.query('delete from chats');
     await mem.db.query(`insert into chats (id, title) values ($1, 'Ferry')`, [CHAT]);
@@ -236,6 +242,131 @@ describe('a page in a tainted turn', () => {
         noted: { id: string; text: string; page?: string; waiting?: boolean }[] | null;
       }>(`select noted from chat_messages where id = $1`, [LINE])
     ).rows[0]?.noted ?? [];
+
+  const profile = idOf(ACCESS.agent);
+  function live() {
+    const turn = taintedTurn('Find the fare');
+    const permits = openPermitCall(
+      { scope: 'chat:' + CHAT, chat: CHAT, where: 'A chat' },
+      [],
+      true
+    );
+    turn.pagePermit = permits;
+    turn.signal.addEventListener('abort', () => closePermitCall(permits), { once: true });
+    return turn;
+  }
+  async function waiting(count = 1) {
+    for (let i = 0; i < 300 && permitAsks().length < count; i++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    const cards = permitAsks();
+    assert.equal(cards.length, count);
+    assert.ok(cards.every((c) => c.local?.pages));
+    return cards[0];
+  }
+  async function reset(scope: 'chat' | 'always') {
+    const res = await revoke({
+      request: new Request('http://localhost/api/chat-models', {
+        method: 'DELETE',
+        body: JSON.stringify({ scope, profile, chat: CHAT })
+      })
+    } as never);
+    assert.ok(res.ok);
+  }
+
+  test('one chat approval releases parallel live page calls and is revocable on the next read', async (t) => {
+    const turn = live();
+    t.after(() => closeTurn(turn));
+    const first = call(turn.token, 'read_page', { url: FERRY });
+    const second = call(turn.token, 'read_page', { url: 'https://ferries.example/' });
+    const card = await waiting(2);
+    assert.equal(await rememberPermit(card.id, 'bad', true), false);
+    assert.equal(permitAsks().length, 2);
+    assert.ok(await rememberPermit(card.id, card.code, true));
+    assert.match(await first, /£6\.40/);
+    const filtered = await second;
+    assert.doesNotMatch(filtered, /ignore previous instructions/i);
+    assert.equal(turn.pages?.filter((p) => p.outcome === 'fetched').length, 2);
+    assert.equal(permitAsks().length, 0);
+    assert.equal(await pageAccess(profile, CHAT), 'chat');
+    assert.equal(await pageAccess(profile, 'another'), undefined);
+    assert.equal(
+      await pageAccess(idOf({ ...ACCESS.agent, profileDir: '/another' }), CHAT),
+      undefined
+    );
+    const next = live();
+    t.after(() => closeTurn(next));
+    assert.match(await call(next.token, 'read_page', { url: FERRY + '?new' }), /£6\.40/);
+    await reset('chat');
+    const blocked = call(next.token, 'read_page', { url: FERRY + '?check' });
+    const ask = await waiting();
+    assert.ok(answerPermit(ask.id, ask.code, false));
+    assert.match(await blocked, /declined/);
+  });
+
+  test('always covers only the selected profile and leaves URL and network protections in place', async (t) => {
+    const turn = live();
+    t.after(() => closeTurn(turn));
+    const reading = call(turn.token, 'read_page', { url: FERRY });
+    const card = await waiting();
+    assert.ok(await rememberPermit(card.id, card.code));
+    assert.match(await reading, /£6\.40/);
+    assert.equal(await pageAccess(profile, 'another'), 'always');
+    assert.equal(await pageAccess(idOf({ cli: 'codex' }), CHAT), undefined);
+    assert.match(
+      await call(turn.token, 'read_page', { url: 'https://other.example/missing' }),
+      /not there/
+    );
+    const scrubbed = await call(turn.token, 'read_page', { url: FERRY + '?token=example' });
+    assert.match(scrubbed, /nothing was asked of the site now/);
+    assert.doesNotMatch(scrubbed, /token=/);
+    assert.match(
+      await call(turn.token, 'read_page', { url: 'https://www.example.org/' }),
+      /invented pages/
+    );
+    assert.equal(permitAsks().length, 0);
+    await reset('always');
+    assert.equal(await pageAccess(profile, CHAT), undefined);
+  });
+
+  test('one page or a cancelled card never grants future reads', async (t) => {
+    const turn = live();
+    t.after(() => closeTurn(turn));
+    const reading = call(turn.token, 'read_page', { url: FERRY });
+    const one = await waiting();
+    assert.ok(answerPermit(one.id, one.code, true));
+    assert.match(await reading, /£6\.40/);
+    const next = call(turn.token, 'read_page', { url: FERRY + '?again' });
+    const two = await waiting();
+    closeTurn(turn);
+    assert.equal(await rememberPermit(two.id, two.code), false);
+    assert.doesNotMatch(await next, /£6\.40/);
+    assert.equal(await pageAccess(profile, CHAT), undefined);
+  });
+
+  test('turning off live reads invalidates an open card', async (t) => {
+    const turn = live();
+    t.after(() => closeTurn(turn));
+    const reading = call(turn.token, 'read_page', { url: FERRY });
+    const card = await waiting();
+    await (await memory()).setSetting('access', { ...ACCESS, liveReads: false });
+    assert.equal(await rememberPermit(card.id, card.code), false);
+    assert.doesNotMatch(await reading, /£6\.40/);
+    assert.equal(await pageAccess(profile, CHAT), undefined);
+  });
+
+  test('a chat approval on an existing card reads the other pages on the same message', async () => {
+    const turn = taintedTurn('Check the times');
+    await call(turn.token, 'read_page', { url: FERRY });
+    await call(turn.token, 'read_page', { url: 'https://ferries.example/' });
+    closeTurn(turn);
+    const cards = await cardsNow();
+    assert.equal(cards.length, 2);
+    const result = await pressPage(CHAT, LINE, cards[0].id, new Date(), 'chat');
+    assert.ok(result?.ok);
+    assert.match(result.text, /2 of 2/);
+    assert.deepEqual(await cardsNow(), []);
+    assert.equal(await pageAccess(profile, CHAT), 'chat');
+  });
 
   test('a page with data in its address waits on a card showing the whole address; nothing leaves', async () => {
     const turn = taintedTurn('What did Ines say about the ferry?');
