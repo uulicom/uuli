@@ -6,7 +6,7 @@ Why: a heavy run on 8 Dec held the server's thread nine times, 22 seconds in all
 
 What holds:
 
-- CPU work that takes a whole set at once runs on a worker thread, a worker per job type, with the same work on the calling thread only if the worker cannot start. Typed arrays and shared memory go across, never a large set by clone. Now: the topic clustering (`@uuli/topics` `clusterVectors`), the embedding model, and the reaction, moment and heads models and Whisper (`@uuli/models` `model-worker.ts`).
+- CPU work that takes a whole set at once runs on a worker thread, a worker per job type, with the same work on the calling thread only if the worker cannot start. Typed arrays and shared memory go across, never a large set by clone. Topic clustering uses `@uuli/topics` `clusterVectors`. Speech and the background models use local processes. See `2026-12-16_speech-memory.md` and `2026-12-16_background-model-memory.md`.
 - The scan runs on a worker of its own (`scan-thread.ts`). Where it cannot (under `node --test`, or when the worker cannot start), it runs on the server's thread, so a scanner's loop over thousands of rows gives the thread back every 15 ms too (`breathe` in `packages/funnel/src/util/breathe.ts`, used by the browser scanner).
 - Work that must stay with the database (PGlite cannot be shared between threads, and a second PGlite on the same folder corrupts it) gives the thread back every 15 ms (`breathe`), or reads what it needs once instead of once per item.
 - What a run never waits on (reading passages for meaning, the parts of the user's life) waits for the reveal to finish playing when the screen started the run, at most 10 minutes; the watcher reads no passages for meaning while a reveal plays.

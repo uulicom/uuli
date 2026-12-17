@@ -15,15 +15,28 @@ function start() {
   // A separate process returns ONNX's native allocations to macOS on exit.
   const file = import.meta.url.endsWith('.ts') ? 'speech-worker.ts' : 'speech-worker.js';
   return fork(join(import.meta.dirname, file), [], {
-    env: {},
+    // Return large temporary model buffers to macOS between requests.
+    env: process.platform === 'darwin' ? { MallocLargeCache: '0' } : {},
     execArgv: [],
     serialization: 'advanced',
     stdio: ['ignore', 'ignore', 'ignore', 'ipc']
   });
 }
 
-export function speechService(spawn: () => ChildProcess = start, ram = totalmem()) {
-  const idleMs = (ram <= 8 * 2 ** 30 ? 5 : ram <= 16 * 2 ** 30 ? 10 : 15) * 60_000;
+export function idleModelMs(ram = totalmem()) {
+  return (ram <= 8 * 2 ** 30 ? 1 : 2) * 60_000;
+}
+
+export function speechService({
+  spawn = start,
+  ram = totalmem(),
+  makeRoom
+}: {
+  spawn?: () => ChildProcess;
+  ram?: number;
+  makeRoom?: () => void;
+} = {}) {
+  const idleMs = idleModelMs(ram);
   let pressure: Pressure = 'normal';
   let active: ReturnType<typeof connect> | undefined;
   let next = 0;
@@ -49,14 +62,13 @@ export function speechService(spawn: () => ChildProcess = start, ram = totalmem(
       child.channel?.unref();
       clearTimeout(timer);
       // A press can precede the final audio by the full two-minute shortcut hold.
-      const delay =
-        pressure === 'normal'
+      const delay = recording
+        ? 125_000
+        : pressure === 'normal'
           ? idleMs
-          : recording
-            ? 125_000
-            : pressure === 'warning'
-              ? 15_000
-              : 1000;
+          : pressure === 'warning'
+            ? 15_000
+            : 1000;
       timer = setTimeout(stop, delay);
       timer.unref();
     }
@@ -72,16 +84,18 @@ export function speechService(spawn: () => ChildProcess = start, ram = totalmem(
     });
     return {
       child,
+      busy: () => recording || pending.size > 0,
       pressureChanged() {
         if (pending.size) return;
         if (pressure !== 'normal' && !recording) stop();
         else idle();
       },
-      request(payload: Omit<SpeechRequest, 'id'>) {
+      request(payload: Omit<SpeechRequest, 'id'>, preview: boolean) {
         clearTimeout(timer);
         child.ref();
         child.channel?.ref();
-        recording = !payload.samples;
+        // A partial transcript neither ends a hold nor reopens one after the final audio.
+        if (!preview) recording = !payload.samples;
         const id = ++next;
         return new Promise<string>((resolve, reject) => {
           pending.set(id, { resolve, reject });
@@ -97,27 +111,20 @@ export function speechService(spawn: () => ChildProcess = start, ram = totalmem(
     };
   }
   return {
+    deferIndexing: () => !!active?.busy(),
     pressure(level: Pressure) {
       if (level === pressure) return;
       pressure = level;
       active?.pressureChanged();
     },
-    async run(model: SpeechModel, samples?: Float32Array, hintUuli = false) {
+    async run(
+      model: SpeechModel,
+      samples?: Float32Array,
+      { hintUuli = false, preview = false } = {}
+    ) {
+      if (ram <= 16 * 2 ** 30 || pressure !== 'normal') makeRoom?.();
       active ??= connect();
-      return active.request({ model, samples, hintUuli });
+      return active.request({ model, samples, hintUuli }, preview);
     }
   };
-}
-
-const speech = speechService();
-export const speechPressure = speech.pressure;
-export async function prepareSpeech(model: SpeechModel) {
-  await speech.run(model);
-}
-
-export function transcribe(
-  samples: Float32Array,
-  { model, hintUuli }: { model: SpeechModel; hintUuli?: boolean }
-) {
-  return speech.run(model, samples, hintUuli);
 }

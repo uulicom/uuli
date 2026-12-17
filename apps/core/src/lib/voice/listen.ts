@@ -50,7 +50,7 @@ class Preview {
       const decoded = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(bytes);
       const samples = decoded.getChannelData(0).subarray(this.from);
       if (signal.aborted || !hasSpeech(samples, 9)) return;
-      const heard = (await transcribe(samples, { signal })).trim();
+      const heard = (await transcribe(samples, { signal, preview: true })).trim();
       // On a fragment of a syllable the model can loop on the same word.
       if (signal.aborted || !heard || heard.length > 48 * Math.max(1, samples.length / 16000))
         return;
@@ -229,15 +229,20 @@ export async function transcribe(
   {
     signal,
     dictation = false,
+    preview = false,
     trace
-  }: { signal?: AbortSignal; dictation?: boolean; trace?: string } = {}
+  }: { signal?: AbortSignal; dictation?: boolean; preview?: boolean; trace?: string } = {}
 ): Promise<string> {
   // Give the model a quiet lead-in when speech is already present at the start.
   // This only pads the model input. Recording and the preview never wait for it.
   const lead = samples.subarray(0, 160).some((v) => Math.abs(v) > 0.003) ? 1600 : 0;
   const audio = new Float32Array(lead + samples.length);
   audio.set(samples, lead);
-  const path = dictation ? '/api/listen?mode=dictation' : '/api/listen';
+  const path = preview
+    ? '/api/listen?mode=preview'
+    : dictation
+      ? '/api/listen?mode=dictation'
+      : '/api/listen';
   const r = await fetch(path, {
     method: 'POST',
     headers: voiceHeaders(trace),

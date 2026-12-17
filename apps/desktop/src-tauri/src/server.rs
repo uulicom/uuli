@@ -215,6 +215,9 @@ impl Server {
         #[cfg(windows)]
         windows::no_console(&mut command);
         clean_env(&mut command);
+        // Let macOS reclaim large temporary buffers after Core startup.
+        #[cfg(target_os = "macos")]
+        command.env("MallocLargeCache", "0");
         command.env("UULI_RESTARTS", attempt.to_string());
         if let Some(code) = previous {
             command.env("UULI_PREVIOUS_EXIT", code.to_string());

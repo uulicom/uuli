@@ -315,6 +315,8 @@ describe('what may start a process or fetch', () => {
    * prompt; a new file that starts a process joins this list with its reason, or the guard fails.
    */
   const PROCESS_FILES: Record<string, string> = {
+    'packages/models/src/background.ts':
+      'runs one local search and classification process with no inherited environment',
     'packages/models/src/speech.ts':
       'runs the local speech recognizer in the same Node with no inherited environment',
     'packages/models/src/decision.ts':
@@ -361,6 +363,8 @@ describe('what may start a process or fetch', () => {
    * it runs. None but the runner gives `claude` or `codex` a prompt.
    */
   const VARIABLE_COMMANDS: Record<string, string> = {
+    'packages/models/src/background.ts#start':
+      'only the bundled model worker, private IPC and no command-line arguments',
     'packages/models/src/speech.ts#start':
       'only the bundled speech worker, local audio over IPC and no command-line arguments',
     'packages/models/src/decision.ts#start':

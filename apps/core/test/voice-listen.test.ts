@@ -174,7 +174,7 @@ test('live words update during capture, with one request at a time and none afte
   );
   const answers: ((words: string) => void)[] = [];
   stub(globalThis, 'fetch', (url: string) => {
-    assert.equal(url, '/api/listen');
+    assert.equal(url, '/api/listen?mode=preview');
     return new Promise<Response>((resolve) =>
       answers.push((text) => resolve(Response.json({ text })))
     );

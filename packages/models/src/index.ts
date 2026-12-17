@@ -1,19 +1,16 @@
 // Models run on this Mac. Inference only reads local files.
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { Worker } from 'node:worker_threads';
-import { env, pipeline } from '@huggingface/transformers';
+import { join } from 'node:path';
+import { background } from './background.ts';
+import type { Input, infer } from './inference.ts';
 import { uuliVoiceFiles } from './voice.ts';
 import { decisionPressure } from './decision.ts';
-import { speechPressure, type Pressure } from './speech.ts';
-export { prepareSpeech, transcribe } from './speech.ts';
+import { speechService, type Pressure } from './speech.ts';
+import type { SpeechModel } from './whisper.ts';
 import { EMBEDDERS, embedderName, embedderSpec, onEmbedderChange, onScale } from './scale.ts';
-import { eachAlone } from './alone.ts';
-import { letGoOfWordList, lightenTokenizers, mappedOptions } from './light.ts';
-import { runPairHere, type PairAsk, type PairOut } from './pair.ts';
+import type { PairAsk, PairOut } from './pair.ts';
 import { loadAskHead, scoreAsk, type AskHead, type AskRead } from './asks.ts';
-import { loadLock, releaseHeldBy, underLoadLock } from './load-lock.ts';
 
 export { decideLaunch, decisionPressure, prepareDecision } from './decision.ts';
 export { dictationFiles } from './dictation-files.ts';
@@ -45,52 +42,32 @@ export const WHISPER_MODEL = 'onnx-community/whisper-base.en';
 import { assetsDir, prepareEmbedding } from './runtime.ts';
 export { assetsDir, bundledAssets, activeStore, usesPacks, type ModelPack } from './runtime.ts';
 
-let configured = false;
-function configure(): void {
-  if (configured) return;
-  env.allowRemoteModels = false;
-  env.allowLocalModels = true;
-  env.localModelPath = assetsDir() + '/';
-  env.cacheDir = assetsDir();
-  configured = true;
+const models = background<{ input: Input }, Awaited<ReturnType<typeof infer>>>();
+const speech = speechService({ makeRoom: models.retireWhenIdle });
+
+export const deferIndexing = speech.deferIndexing;
+export async function prepareSpeech(model: SpeechModel) {
+  await speech.run(model);
 }
 
-type FeatureExtractor = (
-  texts: string | string[],
-  opts: { pooling: 'mean' | 'cls'; normalize: boolean }
-) => Promise<{ data: Float32Array; dims: number[] }>;
-
-let extractor: Promise<FeatureExtractor> | null = null;
-
-function getExtractor(): Promise<FeatureExtractor> {
-  configure();
-  lightenTokenizers();
-  const model = embedderSpec().model;
-  // One load at a time in the process, across every thread (`load-lock.ts`).
-  extractor ??= underLoadLock(() =>
-    pipeline('feature-extraction', model, {
-      dtype: 'q8',
-      ...mappedOptions(model)
-    })
-  ).then((fe) => {
-    letGoOfWordList(fe.tokenizer);
-    return fe;
-  }) as unknown as Promise<FeatureExtractor>;
-  return extractor;
+export function transcribe(
+  samples: Float32Array,
+  { model, hintUuli, preview }: { model: SpeechModel; hintUuli?: boolean; preview?: boolean }
+) {
+  return speech.run(model, samples, { hintUuli, preview });
 }
 
-// A new model: what was loaded and remembered for the old one goes.
+let generation = 0;
+
 onEmbedderChange(() => {
-  extractor = null;
+  generation++;
   recent.clear();
-  if (thread) {
-    const old = thread;
-    thread = null;
-    for (const p of waiting.values()) p.reject(new Error('embed: the model changed'));
-    waiting.clear();
-    void old.terminate();
-  }
+  models.retireWhenIdle();
 });
+
+function request(input: Input) {
+  return models.run({ input }, async () => (await import('./inference.ts')).infer(input));
+}
 
 type Embedder = (texts: string[], opts: { query?: boolean }) => Promise<number[][]>;
 
@@ -125,6 +102,7 @@ export async function embed(texts: string[], opts: { query?: boolean } = {}): Pr
   if (process.env.NODE_TEST_CONTEXT) {
     throw new Error('embed runs no model under a test: set a fake with useEmbedder first');
   }
+  const started = generation;
   const spec = embedderSpec();
   await prepareEmbedding(spec.name === 'bge-small-en');
   const inputs = texts.map((t) =>
@@ -135,8 +113,10 @@ export async function embed(texts: string[], opts: { query?: boolean } = {}): Pr
   const fresh = new Map<string, number[]>();
   const BATCH = 32;
   for (let i = 0; i < missing.length; i += BATCH) {
+    if (started !== generation) throw new Error('embed: the model changed');
     const batch = missing.slice(i, i + BATCH);
     const res = await embedBatch(batch);
+    if (started !== generation) throw new Error('embed: the model changed');
     const [n, d] = res.dims;
     for (let r = 0; r < n; r++) {
       const v = res.data.slice(r * d, (r + 1) * d);
@@ -154,36 +134,11 @@ export function memoryPressure() {
 
 export function setMemoryPressure(level: Pressure) {
   if (pressure === level) return;
-  clearTimeout(releaseTimer);
   pressure = level;
   decisionPressure(level !== 'normal');
-  if (level !== 'normal') {
-    recent.clear();
-    releaseIdleThreads();
-  }
-  speechPressure(level);
-}
-
-// A model in use during the notification gets another chance to retire once idle.
-let releaseTimer: NodeJS.Timeout | undefined;
-function afterBackgroundWork() {
-  if (pressure === 'normal') return;
-  clearTimeout(releaseTimer);
-  releaseTimer = setTimeout(releaseIdleThreads, pressure === 'critical' ? 1000 : 15_000);
-  releaseTimer.unref();
-}
-
-function releaseIdleThreads() {
-  if (thread && !waiting.size) {
-    const old = thread;
-    thread = null;
-    void old.terminate();
-  }
-  if (modelWorker && !modelWaiting.size) {
-    const old = modelWorker;
-    modelWorker = null;
-    void old.terminate();
-  }
+  if (level !== 'normal') recent.clear();
+  models.pressure(level);
+  speech.pressure(level);
 }
 
 // The vectors of the last texts embedded, by the exact text the model read. A run embeds each
@@ -192,91 +147,29 @@ function releaseIdleThreads() {
 const KEEP_VECTORS = 20_000;
 const recent = new Map<string, Float32Array>();
 
+// A sliced string can retain its whole source document. Hash the exact JS code units.
+function vectorKey(text: string) {
+  return createHash('sha256').update(text, 'utf16le').digest('hex');
+}
+
 function remembered(text: string): number[] | undefined {
-  const v = recent.get(text);
+  const v = recent.get(vectorKey(text));
   return v ? Array.from(v) : undefined;
 }
 
 function remember(text: string, v: Float32Array): void {
   if (pressure !== 'normal') return;
-  recent.delete(text);
-  recent.set(text, v);
+  const key = vectorKey(text);
+  recent.delete(key);
+  recent.set(key, v);
   if (recent.size > KEEP_VECTORS) recent.delete(recent.keys().next().value!);
 }
 
-// The model runs on a thread of its own (`embed-worker.ts`): a batch holds the thread it runs on
-// until it is done, so on the server's thread every request would wait behind it. If the thread
-// cannot start, the model runs here, so meaning search never stops working.
 type Batch = { data: Float32Array; dims: number[] };
-type Reply = { id: number; data?: Float32Array; dims?: number[]; error?: string };
-
-let thread: Worker | null = null;
-let threadFailed = false;
-let nextId = 0;
-const waiting = new Map<number, { resolve: (b: Batch) => void; reject: (e: Error) => void }>();
-
-function embedThread(): Worker | null {
-  if (thread || threadFailed) return thread;
-  const here = fileURLToPath(import.meta.url);
-  // In development this file is TypeScript; in the app it was staged as JavaScript beside it.
-  const file = join(dirname(here), here.endsWith('.ts') ? 'embed-worker.ts' : 'embed-worker.js');
-  if (!existsSync(file)) {
-    threadFailed = true;
-    return null;
-  }
-  const spec = embedderSpec();
-  const w = new Worker(file, {
-    workerData: { assets: assetsDir(), model: spec.model, pooling: spec.pooling, loadLock },
-    // A thread inherits the process's flags, and `--input-type` is refused for a file.
-    execArgv: process.execArgv.filter((a) => !a.startsWith('--input-type'))
-  });
-  w.on('message', (m: Reply) => {
-    const p = waiting.get(m.id);
-    if (!p) return;
-    waiting.delete(m.id);
-    if (!waiting.size) {
-      w.unref();
-      afterBackgroundWork();
-    }
-    if (m.error || !m.data || !m.dims) p.reject(new Error(m.error ?? 'embed: no answer'));
-    else p.resolve({ data: m.data, dims: m.dims });
-  });
-  const fail = (e: Error) => {
-    if (thread !== w) return;
-    // The thread is gone: what it was asked fails, and from here the model runs on this thread.
-    console.error('uuli: the embedding thread stopped, embedding on the main thread', e);
-    threadFailed = true;
-    thread = null;
-    for (const p of waiting.values()) p.reject(e);
-    waiting.clear();
-  };
-  w.on('error', fail);
-  const id = w.threadId;
-  w.on('exit', (code) => {
-    // A thread stopped while it loaded a model gives the load lock back.
-    releaseHeldBy(id);
-    if (thread === w) fail(new Error(`embedding thread exited with ${code}`));
-  });
-  // Idle, it never keeps the process alive; while a batch is out, it does.
-  w.unref();
-  thread = w;
-  return w;
-}
-
-async function embedBatch(batch: string[]): Promise<Batch> {
-  const w = embedThread();
-  if (!w) return eachAlone(await getExtractor(), batch, embedderSpec().pooling);
-  const id = nextId++;
-  const done = new Promise<Batch>((resolve, reject) => waiting.set(id, { resolve, reject }));
-  w.ref();
-  w.postMessage({ id, texts: batch });
-  try {
-    return await done;
-  } catch (e) {
-    // The thread died under this batch: it runs here instead. A model error is thrown as before.
-    if (!threadFailed) throw e;
-    return embedBatch(batch);
-  }
+async function embedBatch(texts: string[]): Promise<Batch> {
+  const { model, pooling } = embedderSpec();
+  const result = await request({ kind: 'embed', model, pooling, assets: assetsDir(), texts });
+  return result as Batch;
 }
 
 export async function embedOne(text: string, opts: { query?: boolean } = {}): Promise<number[]> {
@@ -635,84 +528,8 @@ async function runHeads(first: string, text: string): Promise<HeadsOut> {
   return (await headsRun)(first, text);
 }
 
-// The reaction, moment and heads models run on a thread of their own.
-type ModelAsk = { kind: 'pair'; ask: PairAsk };
-type ModelReply = { id: number; out?: PairOut; error?: string };
-
-let modelWorker: Worker | null = null;
-let modelThreadFailed = false;
-let nextModelId = 0;
-const modelWaiting = new Map<
-  number,
-  { resolve: (r: ModelReply) => void; reject: (e: Error) => void }
->();
-
-function modelThread(): Worker | null {
-  if (modelWorker || modelThreadFailed) return modelWorker;
-  const here = fileURLToPath(import.meta.url);
-  // In development this file is TypeScript; in the app it was staged as JavaScript beside it.
-  const file = join(dirname(here), here.endsWith('.ts') ? 'model-worker.ts' : 'model-worker.js');
-  if (!existsSync(file)) {
-    modelThreadFailed = true;
-    return null;
-  }
-  const w = new Worker(file, {
-    workerData: { assets: assetsDir(), loadLock },
-    execArgv: process.execArgv.filter((a) => !a.startsWith('--input-type'))
-  });
-  w.on('message', (m: ModelReply) => {
-    const p = modelWaiting.get(m.id);
-    if (!p) return;
-    modelWaiting.delete(m.id);
-    if (!modelWaiting.size) {
-      w.unref();
-      afterBackgroundWork();
-    }
-    if (m.error) p.reject(new Error(m.error));
-    else p.resolve(m);
-  });
-  const fail = (e: Error) => {
-    if (modelWorker !== w) return;
-    console.error('uuli: the models thread stopped, running the models on the main thread', e);
-    modelThreadFailed = true;
-    modelWorker = null;
-    for (const p of modelWaiting.values()) p.reject(e);
-    modelWaiting.clear();
-  };
-  w.on('error', fail);
-  const id = w.threadId;
-  w.on('exit', (code) => {
-    releaseHeldBy(id);
-    if (modelWorker === w) fail(new Error(`models thread exited with ${code}`));
-  });
-  w.unref();
-  modelWorker = w;
-  return w;
-}
-
-function askModelThread(w: Worker, ask: ModelAsk): Promise<ModelReply> {
-  const id = nextModelId++;
-  const done = new Promise<ModelReply>((resolve, reject) =>
-    modelWaiting.set(id, { resolve, reject })
-  );
-  w.ref();
-  w.postMessage({ id, ...ask });
-  return done;
-}
-
-/** One ask of a fine-tuned model, on the models' thread, or here when it cannot run there. */
 async function runPair(ask: PairAsk): Promise<PairOut> {
-  const w = modelThread();
-  if (w) {
-    try {
-      return (await askModelThread(w, { kind: 'pair', ask })).out!;
-    } catch (e) {
-      // A model error is thrown as before; a thread that died hands the ask to this one.
-      if (!modelThreadFailed) throw e;
-    }
-  }
-  configure();
-  return runPairHere(ask);
+  return (await request({ kind: 'pair', ask, assets: assetsDir() })) as PairOut;
 }
 
 /** What the question heads read in a message the user sent Uuli. */

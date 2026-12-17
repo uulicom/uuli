@@ -169,6 +169,7 @@ window on `http://127.0.0.1:*` (dev on 4600 and the app on its port).
 
 | Variable           | Value                                                                                                                                    |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `MallocLargeCache` | Mac only, `0` at Core launch. Core removes it before launching external tools.                                                           |
 | `PORT`             | the port, 4600 unless the shell's env sets `UULI_PORT`                                                                                   |
 | `UULI_PORT`        | the same                                                                                                                                 |
 | `HOST`             | `127.0.0.1`                                                                                                                              |
