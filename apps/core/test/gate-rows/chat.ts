@@ -10,7 +10,7 @@ import type { EgressEntry } from '@uuli/contract';
 import { writeDraft } from '../../src/lib/server/drafts.ts';
 import { HELD_LINE, openGate } from '../../src/lib/server/gate/index.ts';
 import type { Exit } from '../../src/lib/server/gate/types.ts';
-import { savePeopleSettings, sphereLines } from '../../src/lib/server/people.ts';
+import { peopleSettings, savePeopleSettings, sphereLines } from '../../src/lib/server/people.ts';
 import { AIMED_AT_AI, wordsRule } from '../../src/lib/server/their-words.ts';
 import { FINE, HELD, install, mem, type Builder } from './core.ts';
 
@@ -111,7 +111,8 @@ execFileSync('/usr/bin/sqlite3', [
 ]);
 
 test("the people's lines pass the exit's gate, which counts the note it holds", async (t) => {
-  t.after(() => savePeopleSettings({ about: {}, shareNames: false }));
+  const before = await peopleSettings();
+  t.after(() => savePeopleSettings(before));
   await savePeopleSettings({
     about: {
       'p-ana': { relationship: 'friend', note: HELD },

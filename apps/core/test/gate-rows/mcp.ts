@@ -14,6 +14,7 @@ import { MODEL_CHARS } from '../../src/lib/server/person-model.ts';
 import { AIMED_AT_AI, wordsRule } from '../../src/lib/server/their-words.ts';
 import { GET as peopleRoute } from '../../src/routes/api/people/+server.ts';
 import { seedBeliefs } from '../claims-seed.ts';
+import { namesOff } from '../home.ts';
 import { call } from '../mcp-call.ts';
 import { access, mem, type Builder } from './core.ts';
 
@@ -407,7 +408,8 @@ test('who_am_i with more than its room holds stays within its room and says what
   assert.ok(not_included.length > 0, 'the answer says what it cut');
 });
 
-test('who_am_i names no one: a person they message goes as a contact number', async () => {
+test('who_am_i names no one: a person they message goes as a contact number', async (t) => {
+  await namesOff(t);
   await met();
   await mem.upsertNodes([
     {
@@ -439,7 +441,8 @@ test('who_am_i names no one: a person they message goes as a contact number', as
   }
 });
 
-test('People shows an unlabelled person by the contact number my_list gives them, never "a contact"', async () => {
+test('People shows an unlabelled person by the contact number my_list gives them, never "a contact"', async (t) => {
+  await namesOff(t);
   // One more person in the runner's made-up Photos library, with only the tables and columns
   // the People page reads, taken out again after.
   const photos = join(
@@ -521,7 +524,8 @@ async function careAboutOdile() {
   };
 }
 
-test('how_i_work names someone in a care the user never described by the contact number who_am_i gives them', async () => {
+test('how_i_work names someone in a care the user never described by the contact number who_am_i gives them', async (t) => {
+  await namesOff(t);
   const done = await careAboutOdile();
   try {
     const label = await odileLabel();
@@ -537,7 +541,8 @@ test('how_i_work names someone in a care the user never described by the contact
   }
 });
 
-test('search_thoughts names someone in a care the user never described by the contact number who_am_i gives them', async () => {
+test('search_thoughts names someone in a care the user never described by the contact number who_am_i gives them', async (t) => {
+  await namesOff(t);
   const done = await careAboutOdile();
   try {
     const label = await odileLabel();
@@ -549,7 +554,8 @@ test('search_thoughts names someone in a care the user never described by the co
   }
 });
 
-test('my_day names who a chat was with, someone the user never described, by the contact number who_am_i gives them', async () => {
+test('my_day names who a chat was with, someone the user never described, by the contact number who_am_i gives them', async (t) => {
+  await namesOff(t);
   await mem.db.query(
     `insert into moments (id, at, source, app, kind, title, detail, who, conversation, from_me) values
      ('gate-odile-msg', $1, 'messages', 'Messages', 'message', $2, 'See you at the boathouse', $2, '+15550199', false)`,
