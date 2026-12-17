@@ -238,6 +238,8 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
   'live:read_file': { unitOnly: LIVE_UNIT },
   'live:list_skills': { unitOnly: DEV_UNIT },
   'live:use_skill': { unitOnly: DEV_UNIT },
+  'live:inspect_window': { unitOnly: DEV_UNIT },
+  'live:use_control': { unitOnly: DEV_UNIT },
   'live:search_files': { unitOnly: LIVE_UNIT },
   'live:repo_history': { unitOnly: LIVE_UNIT },
   'live:read_calendar': { unitOnly: LIVE_UNIT },

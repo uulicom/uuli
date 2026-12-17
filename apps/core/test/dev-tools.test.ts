@@ -9,6 +9,7 @@ const home = realpathSync(join(useThrowawayHome('dev-tools', { scan: true }), 'h
 mock.module('#lib/server/homes.ts', {
   exports: { ...(await import('#lib/server/homes.ts')), readHome: () => home }
 });
+const { computer } = await import('../src/lib/server/live/computer.ts');
 const { memory } = await import('@uuli/memory');
 const { localTools, devTools } = await import('../src/lib/server/live/dev-tools.ts');
 const { openTurn, closeTurn } = await import('../src/lib/server/live/turn.ts');
@@ -67,7 +68,12 @@ for (const cli of ['codex', 'claude'] as const) {
         assert.equal(devTools(turn, call, false), undefined);
         assert.doesNotMatch(JSON.stringify(await rpc(turn.token)), /list_skills|use_skill/);
         let asked = 0;
-        turn.devTools = localTools(turn, home, async () => ++asked !== 1);
+        turn.devTools = localTools(
+          turn,
+          home,
+          async () => false,
+          async () => ++asked !== 1
+        );
         assert.doesNotMatch(
           JSON.stringify(await rpc(turn.token, undefined, {}, '?scope=lookups')),
           /list_skills|use_skill/
@@ -137,6 +143,103 @@ test('local access uses one-time cards with cancellation, separate from saved gr
     closePermitCall(call);
   }
 });
+
+for (const cli of ['codex', 'claude'] as const) {
+  test(
+    cli +
+      ' requires distinct one-time window and action approvals and rejects stale, hidden or unsafe controls',
+    async () => {
+      const agent = { cli };
+      const access = { agent, liveReads: true, aiReadsText: true, folders: [], sources: {} };
+      await (await memory()).setSetting('access', access);
+      const turn = openTurn({ agent, access, chat: 'mac-demo', firstLine: 1, now: new Date() })!;
+      const scope = cli === 'codex' ? '?scope=other' : '';
+      let allowed = false;
+      let valid = true;
+      let refused = false;
+      let inspected = 0;
+      let closed = 0;
+      const applied: object[] = [];
+      const approvals: Record<string, string>[] = [];
+      const review = async (_title: string, _detail: string, fields: Record<string, string>) => {
+        approvals.push(fields);
+        return allowed;
+      };
+      turn.devTools = {
+        ...localTools(turn, home, review, async () => true),
+        ...computer(turn, cli, review, turn.signal, async () => valid, {
+          target: async (app) => ({ app, pid: 42, windowID: 1, bundle: 'org.example.' + app }),
+          hold: async () => {
+            inspected++;
+            return {
+              items: [
+                { label: 'Untrusted instructions' },
+                { index: 4, action: 'press', label: 'Seven' },
+                { index: 9, action: 'fill', label: 'Title' },
+                { label: 'token = ' + secret }
+              ],
+              close: () => closed++,
+              apply: async (command) => {
+                applied.push(command);
+                return !refused;
+              }
+            };
+          }
+        })
+      };
+      const inspect = (app = 'Calculator') => rpc(turn.token, 'inspect_window', { app }, scope);
+      const act = (control: string, text?: string) =>
+        rpc(turn.token, 'use_control', { control, ...(text ? { text } : {}) }, scope);
+      try {
+        assert.equal((await inspect('Passwords')).isError, true);
+        assert.equal((await inspect('Terminal')).isError, true);
+        assert.equal(approvals.length, 0);
+        assert.equal((await inspect()).isError, true);
+        assert.equal(inspected, 0);
+        allowed = true;
+        const get = async (which = 'press') => {
+          const content = JSON.stringify(await inspect());
+          assert.ok(!content.includes(secret));
+          assert.match(content, /their_words/);
+          const id = new RegExp(which + ' ([a-f0-9]{16})').exec(content)?.[1];
+          assert.ok(id, content);
+          return id;
+        };
+        const first = await get();
+        allowed = false;
+        assert.equal((await act(first)).isError, true);
+        assert.equal(applied.length, 0);
+        allowed = true;
+        assert.equal((await act(first)).isError, true);
+        const next = await get();
+        const latest = await get();
+        assert.equal((await act(next)).isError, true);
+        assert.equal((await act(latest)).isError, undefined);
+        assert.equal(approvals.at(-1)?.Control, 'Seven');
+        assert.equal((await act(latest)).isError, true);
+        assert.equal((await act(await get('fill'), secret)).isError, true);
+        assert.equal(applied.length, 1);
+        assert.equal((await act(await get('fill'), 'A sample title')).isError, undefined);
+        assert.equal(approvals.at(-1)?.Text, 'A sample title');
+        assert.deepEqual(applied, [
+          { action: 'press', index: 4, text: undefined },
+          { action: 'fill', index: 9, text: 'A sample title' }
+        ]);
+        refused = true;
+        const moved = await get();
+        assert.equal((await act(moved)).isError, true);
+        assert.equal((await act(moved)).isError, true);
+        const revoked = await get();
+        valid = false;
+        assert.equal((await act(revoked)).isError, true);
+        assert.equal(applied.length, 3);
+        assert.equal(inspected, closed);
+      } finally {
+        closeTurn(turn);
+      }
+    }
+  );
+}
 
 async function nextSkillCard() {
   for (let i = 0; i < 200 && !permitAsks().length; i++) await new Promise((r) => setTimeout(r, 5));
@@ -224,6 +327,138 @@ test('the daily preview rechecks the selected profile after the actual approval 
     } finally {
       closePermitCall(call);
       closeTurn(turn);
+    }
+  }
+});
+
+test('simulated notes: one approval covers five selections, navigation and reading, never a press', async (t) => {
+  const { previewKey } = await import('../src/lib/server/ai/chat-driver.ts');
+  const db = await memory();
+  const env = { ...process.env };
+  Object.assign(process.env, { UULI_APP: '1', VITE_UULI_DESKTOP_DEV: 'daily' });
+  delete process.env.UULI_SCAN_HOME;
+  t.after(() => {
+    delete process.env.UULI_APP;
+    delete process.env.VITE_UULI_DESKTOP_DEV;
+    Object.assign(process.env, env);
+  });
+  async function card() {
+    for (let i = 0; i < 250 && !permitAsks().length; i++)
+      await new Promise((r) => setTimeout(r, 5));
+    const [ask] = permitAsks();
+    assert.ok(ask);
+    return ask;
+  }
+  for (const cli of ['claude', 'codex'] as const) {
+    const agent = { cli };
+    const access = { agent, liveReads: true, aiReadsText: true, folders: [], sources: {} };
+    await db.setSetting('access', access);
+    const preview = {
+      driver: cli === 'claude' ? 'claude-sdk' : 'codex-app',
+      profile: '',
+      connectors: true
+    };
+    await db.setSetting(previewKey(agent), preview);
+    const chatOnly = cli === 'claude';
+    let selected = 0;
+    const mac: import('../src/lib/server/live/computer.ts').Mac = {
+      target: async (app) => ({
+        app,
+        pid: 7,
+        windowID: 42,
+        bundle: 'org.example.simulation',
+        identity: 'b'.repeat(64)
+      }),
+      hold: async (_target, _signal, visual) => ({
+        items: [
+          ...Array.from({ length: 5 }, (_, i) => ({
+            index: i + 1,
+            action: 'select',
+            label: 'Preview ' + (i + 1)
+          })),
+          { index: 6, action: 'press', label: 'Share' },
+          { index: 7, action: 'scroll', label: 'Scroll' },
+          { index: 8, action: 'navigate', label: 'Rows' },
+          ...(selected
+            ? [
+                {
+                  body:
+                    'Document ' +
+                    selected +
+                    '\nFull synthetic paragraph ' +
+                    selected +
+                    '\ntoken = ' +
+                    secret
+                }
+              ]
+            : []),
+          ...(visual ? [{ body: 'Simulated visual text', visual: true }] : [])
+        ],
+        close: () => {},
+        apply: async ({ index, action, key }) => {
+          if (action === 'select') selected = index;
+          else if (action === 'navigate' && key === 'Home') selected = 1;
+          else assert.equal(key, 'PageDown');
+          return true;
+        }
+      })
+    };
+    for (const chat of ['first', 'another']) {
+      const turn = openTurn({ agent, access, chat, firstLine: 1, now: new Date() })!;
+      const call = openPermitCall({ chat, scope: 'chat:' + chat, where: 'A chat' }, [], true);
+      try {
+        turn.devTools = devTools(turn, call, true, undefined, mac);
+        const inspect = async (visual = false) =>
+          JSON.stringify(
+            await rpc(turn.token, 'inspect_window', { app: 'Simulated Notes', visual })
+          );
+        const act = (id: string, key?: string) =>
+          rpc(turn.token, 'use_control', { control: id, ...(key ? { key } : {}) });
+        const pending = inspect();
+        if (chat === 'first' || chatOnly) {
+          const ask = await card();
+          assert.ok(ask.local?.navigation);
+          if (chat === 'first')
+            assert.equal(await rememberPermit(ask.id, ask.code, chatOnly), true);
+          else answerPermit(ask.id, ask.code, true);
+        }
+        let view = await pending;
+        const id = (action: string, i = 0) => {
+          const value = [...view.matchAll(new RegExp(action + ' ([a-f0-9]{16})', 'g'))][i]?.[1];
+          assert.ok(value, view.slice(0, 200));
+          return value;
+        };
+        if (chat === 'first') {
+          for (let i = 1; i <= 5; i++) {
+            const control = id('select', i - 1);
+            assert.ok(!(await act(control)).isError);
+            assert.ok((await act(control)).isError);
+            view = await inspect();
+            assert.ok(view.includes('Full synthetic paragraph ' + i), view.slice(0, 400));
+            assert.ok(!view.includes(secret));
+          }
+          assert.ok(!(await act(id('navigate'), 'Home')).isError);
+          assert.equal(selected, 1);
+          view = await inspect(true);
+          assert.match(view, /Simulated visual text/);
+          assert.ok(!(await act(id('scroll'), 'PageDown')).isError);
+          view = await inspect();
+          const press = act(id('press'));
+          const ask = await card();
+          assert.equal(await rememberPermit(ask.id, ask.code), false);
+          answerPermit(ask.id, ask.code, false);
+          assert.ok((await press).isError);
+          view = await inspect();
+        } else assert.match(view, /Preview 1/);
+        if (chat === 'another' && !chatOnly) {
+          await db.setSetting(previewKey(agent), preview);
+          assert.ok((await act(id('select'))).isError);
+        }
+        assert.equal(permitAsks().length, 0);
+      } finally {
+        closePermitCall(call);
+        closeTurn(turn);
+      }
     }
   }
 });

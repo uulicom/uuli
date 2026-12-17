@@ -207,6 +207,8 @@ export const BUILDERS = {
   'live:read_file': viaLive('live:read_file'),
   'live:list_skills': viaLive('live:list_skills'),
   'live:use_skill': viaLive('live:use_skill'),
+  'live:inspect_window': viaLive('live:inspect_window'),
+  'live:use_control': viaLive('live:use_control'),
   'live:search_files': viaLive('live:search_files'),
   'live:repo_history': viaLive('live:repo_history'),
   'live:read_calendar': viaLive('live:read_calendar'),

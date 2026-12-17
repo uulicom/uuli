@@ -7,7 +7,8 @@
 // ask" is checked at both steps.
 import { randomUUID } from 'node:crypto';
 import type { AccessChoice } from '@uuli/contract';
-import { namesSecret } from '@uuli/funnel';
+import { neverPictured } from './screen/protected.ts';
+export { neverPictured, neverLooksAt } from './screen/protected.ts';
 import { memory } from '@uuli/memory';
 import { destinations, isDestination, type Destination } from '#lib/screen/destination.ts';
 import { requestedNames } from './screen/message-draft.ts';
@@ -29,8 +30,7 @@ import {
   takeLook,
   markedWindows,
   type Look,
-  type NoLook,
-  type OnScreen
+  type NoLook
 } from './screen/look.ts';
 
 /** What the shell saw, with the process to take the window's picture of. */
@@ -47,33 +47,6 @@ export interface PillLook extends Shot {
 
 /** The most looks one ask may carry. */
 export const MOST_LOOKS = 6;
-
-/**
- * Apps whose windows hold other secrets than the ones on screen: Uuli takes no picture of them,
- * whatever is showing, as the app in front or as a window inside a region. The secrets check
- * still covers a password in any other window.
- */
-const NEVER_LOOK = [
-  /^com\.apple\.keychainaccess$/i,
-  /^com\.apple\.Passwords$/i,
-  /^com\.1password\./i,
-  /^com\.agilebits\./i,
-  /^com\.bitwarden\./i,
-  /^com\.lastpass\./i,
-  /^com\.dashlane\./i,
-  /^org\.keepassxc\./i,
-  /^com\.apple\.systempreferences$/i
-];
-
-export const neverLooksAt = (bundle: string | undefined): boolean =>
-  !!bundle && NEVER_LOOK.some((p) => p.test(bundle));
-
-/**
- * Whether an app is never pictured: one on the list above, or one the secrets check names by its
- * name or bundle id ("Passwords"), the same check that holds a line (`packages/funnel`).
- */
-export const neverPictured = (app: Partial<OnScreen>): boolean =>
-  neverLooksAt(app.bundle) || [app.bundle, app.app].some((name) => !!name && namesSecret(name));
 
 const WHY: Record<Exclude<NoLook, 'blocked'>, string> = {
   denied: `In System Settings, open Privacy & Security, then Screen & System Audio Recording. Turn on ${desktopDev() ? 'Uuli Dev' : 'Uuli'} and reopen it if asked. Return to your window and try again.`,

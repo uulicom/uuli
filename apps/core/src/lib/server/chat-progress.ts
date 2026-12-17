@@ -811,6 +811,10 @@ function liveWords(
       };
     case 'list_skills':
       return { kind, text: 'Finding your skills', done: 'listed your skills', verb: 'check' };
+    case 'inspect_window':
+      return { kind, text: 'Reading a Mac window', done: 'read a Mac window', verb: 'read' };
+    case 'use_control':
+      return { kind, text: 'Using a Mac control', done: 'used a Mac control', verb: 'use' };
     case 'use_skill':
       return { kind, text: 'Reading a skill', done: 'read a skill', verb: 'read' };
     case 'search_files':
