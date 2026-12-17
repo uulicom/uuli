@@ -3,7 +3,7 @@ import {
   changeKeychain,
   clearPreviews,
   availableDriver,
-  dailyPreview,
+  chatToolsAvailable,
   chatPreview,
   PREVIEW_SETTING,
   previewKey,
@@ -63,13 +63,14 @@ export async function GET({ url }) {
     const selected = access?.agent;
     const skills =
       selected &&
-      dailyPreview() &&
+      chatToolsAvailable() &&
       !access.privateMode &&
       (selected.cli === 'codex' || selected.cli === 'claude')
         ? skillKey(selected)
         : null;
     return json(
       {
+        available: chatToolsAvailable(),
         driver,
         cli: access?.agent?.cli ?? null,
         enabled: !!preview,
@@ -142,7 +143,7 @@ export async function POST({ request }) {
   };
   if (body.revokeCommands !== undefined) {
     const access = await mem.getSetting<AccessChoice>('access');
-    if (!dailyPreview() || !access?.agent || body.revokeCommands !== skillKey(access.agent))
+    if (!chatToolsAvailable() || !access?.agent || body.revokeCommands !== skillKey(access.agent))
       error(409, 'Check the selected AI profile.');
     await mem.db.query('delete from settings where key=$1', [skillKey(access.agent) + ':runs']);
     stopSharing();
@@ -150,7 +151,7 @@ export async function POST({ request }) {
   }
   if (body.revokeSkills !== undefined) {
     const access = await mem.getSetting<AccessChoice>('access');
-    if (!dailyPreview() || !access?.agent || body.revokeSkills !== skillKey(access.agent))
+    if (!chatToolsAvailable() || !access?.agent || body.revokeSkills !== skillKey(access.agent))
       error(409, 'Check the selected AI profile.');
     await mem.db.query('delete from settings where key in ($1,$2)', [
       skillKey(access.agent),
@@ -241,7 +242,7 @@ export async function POST({ request }) {
   if (typeof body.ownSetup === 'boolean') next.agentOwnSetup = body.ownSetup;
   // None leaves the tools switch as stored: no tool runs without an AI (`toolsAllowed`).
   // Cancel in-flight requests on a switch. A login keeps its own permissions.
-  if (picked && dailyPreview()) {
+  if (picked && chatToolsAvailable()) {
     await chatPreview(access.agent);
     stopSharing();
   }

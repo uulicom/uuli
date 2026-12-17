@@ -2,7 +2,7 @@ import { chatAccess, sameProfile } from '../chat-context.ts';
 import { createHash } from 'node:crypto';
 import type { AccessChoice, AgentChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
-import { isLiveScratchCopy } from '../homes.ts';
+import { isSandboxed } from '@uuli/platform';
 import { fullTextAllowed, sharingSignal } from '../mcp-grants.ts';
 import { openMatcher } from '../gate/match.ts';
 import { record } from '../diagnostics.ts';
@@ -25,21 +25,17 @@ export interface Preview {
   grants?: Record<string, { label: string; host: string }>;
 }
 
-// Only the daily launcher can opt in. Fresh Start and borrowed logins stay isolated.
-export function dailyPreview() {
-  if (
-    import.meta.env?.PROD ||
-    process.env.VITE_UULI_DESKTOP_DEV !== 'daily' ||
-    process.env.UULI_APP !== '1' ||
-    process.env.UULI_SCAN_HOME ||
-    isLiveScratchCopy()
-  )
-    return false;
-  return true;
+// The desktop shell supplies resources to both builds. Fresh Start must never
+// fall through to the installed Mac path, even if its resources are present.
+export function chatToolsAvailable(env = process.env, os = process.platform) {
+  if (env.UULI_APP !== '1' || env.UULI_SCAN_HOME || env.UULI_SANDBOX === '1') return false;
+  if (env.VITE_UULI_DESKTOP_DEV !== undefined)
+    return !import.meta.env?.PROD && env.VITE_UULI_DESKTOP_DEV === 'daily';
+  return os === 'darwin' && !!env.UULI_RESOURCES && !isSandboxed(env);
 }
 
 export function availableDriver(agent?: AgentChoice | null): Driver | null {
-  if (!dailyPreview()) return null;
+  if (!chatToolsAvailable()) return null;
   if (agent?.cli === 'codex') return 'codex-app';
   if (agent?.cli === 'claude' && !process.env.CLAUDE_CODE_OAUTH_TOKEN) return 'claude-sdk';
   return null;

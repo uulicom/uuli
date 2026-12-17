@@ -151,12 +151,12 @@ Decision: `docs/decisions/2026-11-21_what-left-this-mac.md`.
 
 ## Your AI's tools (`agent-tools.ts`)
 
-The following describes the usual CLI path. For the daily Dev chat preview see `ai/CLAUDE.md` and `docs/decisions/2026-12-16_preview-interactive-chat-drivers.md`.
+The following describes the usual CLI path. For interactive Mac chats see `ai/CLAUDE.md` and `docs/decisions/2026-12-16_preview-interactive-chat-drivers.md`.
 
 Decisions: `docs/decisions/2026-11-20_your-ais-tools-only-when-you-ask.md`, and `docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md` for asking first.
 
 - `AccessChoice.agentTools`, set on the access screen and in Settings (`lib/settings/AgentTools.svelte`, `/api/agent-tools`).
-- In daily Dev, `agent-tools.ts` also reads enabled Claude plugin endpoints for connected chats. See `docs/decisions/2026-12-16_preview-interactive-chat-drivers.md`.
+- On Mac, `agent-tools.ts` also reads enabled Claude plugin endpoints for connected chats. See `docs/decisions/2026-12-16_preview-interactive-chat-drivers.md`.
 - `lib/server/agent-tools.ts`: `toolServers`, `toolsAllowed` (false with Codex: it cannot stop to ask), `toolArgs`, `TOOLS_RULE`.
   - `toolServers` lists the login's user-scope MCP servers: `~/.claude.json` (or `<folder>/.claude.json`); for Codex, `mcp_servers` from `/etc/codex/config.toml`, the login's `config.toml` and `/etc/codex/managed_config.toml`, merged per server key by key, read with `smol-toml`. A missing or broken file adds none. It still lists `uuli` and disabled servers.
   - Codex's device-profile, cloud and plugin layers are not read (the decision doc's limits).

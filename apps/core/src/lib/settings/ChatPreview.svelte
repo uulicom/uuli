@@ -3,8 +3,10 @@
   import { send, READ_FAILED } from '#lib/api.ts';
   import Toggle from '#lib/ui/Toggle.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
-  let { fullText }: { fullText: boolean } = $props();
+  import AgentTools from './AgentTools.svelte';
+  let { fullText, legacy }: { fullText: boolean; legacy: boolean } = $props();
   type State = {
+    available: boolean;
     cli: string | null;
     driver: 'codex-app' | 'claude-sdk' | null;
     enabled: boolean;
@@ -109,7 +111,7 @@
       };
     } catch {
       previewState = { ...previewState };
-      toast('Could not change the chat preview. Check your AI and sharing settings.');
+      toast('Could not change interactive chats. Check your AI and sharing settings.');
     } finally {
       busy = false;
     }
@@ -121,17 +123,18 @@
 {:else if previewState?.driver}
   <div class="flex items-center gap-4 px-4 py-3">
     <div class="min-w-0 flex-1">
-      <div class="text-body font-medium">Test interactive chats</div>
+      <div class="text-body font-medium">Interactive chats</div>
       <p class="text-content-muted text-small mt-0.5 max-w-[34rem]">
-        {#if previewState.driver === 'codex-app'}Use Codex App Server for chats in Uuli Dev.{:else}Test
-          the Claude Agent SDK with your installed Claude Code. Usage counts against its configured
+        {#if previewState.driver === 'codex-app'}Use Codex App Server for chats.{:else}Use the
+          Claude Agent SDK with your installed Claude Code. Usage counts against its configured
           account. API charges may apply.{/if}
-        These settings stay with this profile when you switch AIs. Changing them stops current requests.
+        The enhanced connector lets your AI pause for approval. These settings stay with this profile
+        when you switch AIs. Changing them stops current requests.
         {#if !previewState.allowed}Allow your AI to read text for this profile first.{/if}
       </p>
     </div>
     {#key busy}<Toggle
-        label="Test interactive chats"
+        label="Interactive chats"
         checked={previewState.enabled}
         disabled={busy || (!previewState.allowed && !previewState.enabled)}
         onchange={(on) => change(on, false)}
@@ -145,7 +148,8 @@
           {previewState.driver === 'codex-app'
             ? 'Use Codex apps and supported HTTPS connections. Some connections that need Mac Keychain access may appear signed out.'
             : 'Use supported HTTPS servers from Claude Code. Local programs and servers with custom headers stay off.'}
-          Uuli asks each time unless you always allow a service. Turning tools off clears saved permissions.
+          Uuli asks before a service runs unless you always allow it. Computer Use also needs file access
+          and your approval for the app. Turning tools off clears saved service and window permissions.
         </p>
       </div>
       {#key busy}<Toggle
@@ -214,13 +218,22 @@
       </div>
     {/if}
   {/if}
-{:else if previewState?.cli === 'claude'}
+{:else if previewState?.available && previewState.cli === 'claude'}
   <p class="text-small text-content-muted px-4 py-3">
-    Claude Code uses your existing sign-in. The SDK preview is unavailable with an injected OAuth
+    Claude Code uses your existing sign-in. Interactive chats are unavailable with an injected OAuth
     token.
   </p>
 {/if}
 
+{#if previewState?.available && (previewState.cli === 'claude' || previewState.cli === 'codex')}
+  <div class="px-4 py-3">
+    <div class="text-body font-medium">Installed skills</div>
+    <p class="text-content-muted text-small mt-0.5 max-w-[34rem]">
+      With full text and file access on, ask in chat to find or use a skill. Running a script also
+      needs file changes turned on and a separate approval.
+    </p>
+  </div>
+{/if}
 {#if previewState?.skills}
   <div class="flex items-center gap-4 px-4 py-3">
     <div class="min-w-0 flex-1">
@@ -280,4 +293,8 @@
       Reset permissions
     </button>
   </div>
+{/if}
+
+{#if legacy && previewState && (!previewState.driver || previewState.driver === 'claude-sdk')}
+  <AgentTools save interactive={previewState.driver === 'claude-sdk'} />
 {/if}

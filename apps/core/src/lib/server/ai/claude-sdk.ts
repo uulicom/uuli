@@ -85,8 +85,8 @@ async function uploadServer(uploads: LinearUploads, current: () => Query, signal
 // Keep credentials and MCP configuration out of the SDK's generated arguments.
 export function claudeSdk(turn: Turn): ChatDriver {
   return async ({ start, emit, signal, env, executable }) => {
-    // The developer's installed binary handles its own sign-in. Do not inject OAuth tokens.
-    if (import.meta.env?.PROD || !executable || env.CLAUDE_CODE_OAUTH_TOKEN) return false;
+    // The user's installed binary handles its own sign-in. Do not inject OAuth tokens.
+    if (!executable || env.CLAUDE_CODE_OAUTH_TOKEN) return false;
     const { query } = await import('@anthropic-ai/claude-agent-sdk');
     const uploads = turn.review ? turn.uploads : undefined;
     const abortController = new AbortController();

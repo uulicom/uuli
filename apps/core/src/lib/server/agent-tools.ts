@@ -234,7 +234,7 @@ function claudePluginServers(agent: AgentChoice, login: Table): Table {
   return servers;
 }
 
-/** Preview only. Never start configured programs or copy headers and credential helpers. */
+/** Interactive chats only. Never start configured programs or copy headers and credential helpers. */
 export function chatServers(agent: AgentChoice) {
   if (agent.cli === 'grok') return {};
   const sdk = agent.cli === 'claude';
@@ -330,8 +330,8 @@ export function isPick(asked: unknown): asked is { cli: string; profileDir: stri
 }
 
 /**
- * Whether the user turned tools on, with Claude as their AI. Codex cannot stop to ask before a
- * tool runs, so with Codex the switch does nothing.
+ * Interactive chats use the selected profile’s connected tools switch.
+ * Standard requests use the original Claude tools setting.
  */
 export async function toolsAllowed(chat = false): Promise<boolean> {
   const access = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));

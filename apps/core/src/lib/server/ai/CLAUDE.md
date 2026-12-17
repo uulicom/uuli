@@ -2,9 +2,9 @@
 
 The only way a request leaves the Mac for an AI or ElevenLabs, each recorded first. Paths are from `apps/core/`. Decision: `docs/decisions/2026-11-21_what-left-this-mac.md`.
 
-- `chat-driver.ts` selects the daily Dev preview for one profile and checks each external request. `offerChatSetup` uses the chat’s pending cards for Dev settings. `ask.ts` continues an untouched turn with its original inputs. `codex-app.ts` and `claude-sdk.ts` adapt a turn to the events of `call.ts`. `run.ts` owns process launch and the optional Codex signing check. See `docs/decisions/2026-12-16_preview-interactive-chat-drivers.md`.
-- `connector-writes.ts` checks for earlier requests in the chat before an approved Dev connector write. `codex-app.ts` can check Linear for a missing result. See `docs/decisions/2026-12-16_connector-write-retries.md`.
-- `linear-upload.ts` handles the daily Codex and Claude previews’ one-time transfer of a checked chat attachment to Linear (`docs/decisions/2026-12-16_linear-chat-uploads.md`).
+- `chat-driver.ts` selects the interactive chat driver for one profile and checks each external request. `offerChatSetup` uses the chat’s pending cards for profile settings. `ask.ts` continues an untouched turn with its original inputs. `codex-app.ts` and `claude-sdk.ts` adapt a turn to the events of `call.ts`. `run.ts` owns process launch and the optional Codex signing check. See `docs/decisions/2026-12-16_preview-interactive-chat-drivers.md`.
+- `connector-writes.ts` checks for earlier requests in the chat before an approved connector write. `codex-app.ts` can check Linear for a missing result. See `docs/decisions/2026-12-16_connector-write-retries.md`.
+- `linear-upload.ts` handles the approved transfer in Codex and Claude chats of a checked chat attachment to Linear (`docs/decisions/2026-12-16_linear-chat-uploads.md`).
 - `turn-time.ts` tracks startup and idle time for foreground chats (`docs/decisions/2026-12-15_chat-progress-and-stop.md`).
 - `call.ts` `callAi(req)` is the one way Uuli asks the user's AI app (the reveal, chats, the panel, the pill, Make, the Mirror, Change, the sorter, the list read, Get it ready, the voice guide, the developer judge).
   - `AiRequest` carries its system text and prompt as `SealedText` from one gate (`openGate(exit)` then `seal`), never a plain string. Texts sealed by different gates throw.

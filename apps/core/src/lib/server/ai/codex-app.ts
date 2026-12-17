@@ -327,7 +327,11 @@ export function codexApp(turn: Turn): ChatDriver {
         id: 0,
         method: 'initialize',
         params: {
-          clientInfo: { name: 'uuli_dev', title: 'Uuli Dev', version: '1.0.0' },
+          clientInfo: {
+            name: import.meta.env?.PROD ? 'uuli' : 'uuli_dev',
+            title: import.meta.env?.PROD ? 'Uuli' : 'Uuli Dev',
+            version: '1.0.0'
+          },
           capabilities: { experimentalApi: true }
         }
       });

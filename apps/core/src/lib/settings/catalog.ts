@@ -217,7 +217,7 @@ export const settings = [
     'tools',
     'Agent tools & plugins',
     'Manage your AI app’s own setup and tools.',
-    'hooks mcp'
+    'hooks mcp interactive chats enhanced connector skills computer use'
   ),
   entry('actions', 'files', 'Open files when I ask', 'Read files in a chat.', 'live reads'),
   entry(

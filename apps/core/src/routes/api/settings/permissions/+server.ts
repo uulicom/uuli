@@ -15,7 +15,7 @@ import { memory } from '@uuli/memory';
 import { available } from '@uuli/platform';
 import type { PermissionState } from '#lib/chats/permissions.ts';
 import { fullTextAllowed } from '#lib/server/mcp-grants.ts';
-import { dailyPreview } from '#lib/server/ai/chat-driver.ts';
+import { chatToolsAvailable } from '#lib/server/ai/chat-driver.ts';
 import { toolsCanAsk } from '#lib/server/agent-tools.ts';
 import { watchState } from '#lib/server/watch/state.ts';
 import { learningOn } from '#lib/server/learned.ts';
@@ -53,7 +53,7 @@ async function permissionState(): Promise<PermissionState> {
     state.liveWrites = a.liveWrites === true;
     state.liveInstalls = a.liveInstalls === true;
   }
-  if (!dailyPreview() && toolsCanAsk(a.agent.cli)) state.agentTools = !!a.agentTools;
+  if (!chatToolsAvailable() && toolsCanAsk(a.agent.cli)) state.agentTools = !!a.agentTools;
   if (available('calendar')) {
     state.calendar = (a.deep?.calendar ?? a.sources?.calendar) === true;
     state.liveCalendar = a.liveCalendar !== false;
