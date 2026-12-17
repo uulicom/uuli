@@ -19,6 +19,7 @@ import {
   applyFile,
   applyMove,
   changesDir,
+  KEEP_DAYS,
   hashNow,
   image,
   keepImage,
@@ -108,7 +109,11 @@ export interface ChangeSet {
 }
 
 const dir = () => join(changesDir(), 'sets');
-const cache = new Map<string, ChangeSet>();
+// Keep a running writer and its review card on the same object across a Dev reload.
+const cache = ((globalThis as { uuliFileSets?: Map<string, ChangeSet> }).uuliFileSets ??= new Map<
+  string,
+  ChangeSet
+>());
 
 export function saveSet(set: ChangeSet): void {
   cache.set(set.id, set);
@@ -201,24 +206,23 @@ const given: Map<string, string> = ((
   globalThis as { uuliApplyCodes?: Map<string, string> }
 ).uuliApplyCodes ??= new Map());
 
-/**
- * The one-time Apply code for the page; the set keeps only its hash. Every read of the chat's work
- * gets the same code until an Apply or Discard spends it. A second read (the chat reading again,
- * another window) used to make a new code and leave the page holding a dead one, so its Apply did
- * nothing until the card read again.
- */
+// Bind the click to the exact proposal, including later edits to the same item.
+// Linking the final answer and rereading an unchanged card preserve its code.
+const approvalHash = (set: ChangeSet, code: string) =>
+  hash(JSON.stringify([code, set.id, set.items.filter((item) => item.state === 'waiting')]));
+
 export function codeFor(set: ChangeSet): string {
   const had = given.get(set.id);
-  if (had && set.code && hash(had) === set.code) return had;
+  if (had && codeOk(set, had)) return had;
   const code = randomBytes(18).toString('base64url');
   given.set(set.id, code);
-  set.code = hash(code);
+  set.code = approvalHash(set, code);
   saveSet(set);
   return code;
 }
 
 const codeOk = (set: ChangeSet, code: unknown) =>
-  typeof code === 'string' && !!set.code && hash(code) === set.code;
+  typeof code === 'string' && !!set.code && approvalHash(set, code) === set.code;
 
 /** What a waiting change makes a file read as, in this turn: its text, gone, or nothing waiting. */
 export function overlay(
@@ -446,7 +450,7 @@ export function addItem(set: ChangeSet, item: Omit<Item, 'id'>): Item {
 
 export const SET_WORDS = {
   othersRead: 'Uuli read content from other sources in this chat. Please review before approving.',
-  code: 'Uuli could not verify your approval. No files changed.',
+  code: 'Uuli could not verify that version. No files changed. Review the latest changes and try again.',
   none: 'No changes are waiting for approval.'
 } as const;
 
@@ -570,6 +574,8 @@ export async function undoItem(
 ): Promise<{ ok: boolean; message?: string }> {
   if (item.state !== 'applied') return { ok: false, message: 'That change is not applied.' };
   const byId = new Map(steps().map((s) => [s.id, s]));
+  if (item.steps?.some((id) => !byId.has(id)))
+    return finish(set, item, false, 'The Undo history for this change has expired.');
   for (const id of [...(item.steps ?? [])].reverse()) {
     const s = byId.get(id);
     if (!s || s.undone || !s.done) continue;
@@ -706,7 +712,9 @@ const SOURCE_SHOWN = 200_000;
  * with its review text.
  */
 export function setView(set: ChangeSet) {
+  const expired = Date.parse(set.at) < Date.now() - KEEP_DAYS * 86_400_000;
   return {
+    ...(expired ? { expired: true } : {}),
     id: set.id,
     message: set.message,
     at: set.at,
@@ -738,7 +746,7 @@ export function setView(set: ChangeSet) {
             }
           : {}),
         opens: ((t) => (t ? (t.open ? 'open' : 'show') : null))(openTarget(i)),
-        diff: diffOf(set, i)
+        diff: expired ? [] : diffOf(set, i)
       };
     })
   };

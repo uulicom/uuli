@@ -5,6 +5,7 @@
   import Icon from '#lib/ui/Icon.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import Toggle from '#lib/ui/Toggle.svelte';
+  import FileSaving from '#lib/chats/FileSaving.svelte';
   import { runSave } from '#lib/ui/undo.ts';
   import { platform } from '#lib/platform.svelte.ts';
 
@@ -24,6 +25,24 @@
   }: { checked?: boolean; readsOn?: boolean; save?: boolean; compact?: boolean } = $props();
 
   type Folder = { path: string; shown: string; kind: 'code' | 'everyday' };
+  let storage = $state('');
+  async function measure() {
+    storage = 'Measuring…';
+    try {
+      const response = await fetch('/api/live-writes?storage=1');
+      if (!response.ok) throw new Error();
+      const { bytes, days } = await response.json();
+      if (typeof bytes !== 'number') throw new Error();
+      const mb = bytes / 1_000_000;
+      storage =
+        (mb < 0.1 ? 'Under 0.1' : mb.toFixed(1)) +
+        ' MB of change history. Undo backups last ' +
+        days +
+        ' days. Shared files can take less space on disk.';
+    } catch {
+      storage = 'Couldn’t measure change history.';
+    }
+  }
   let create = $state(false);
   let edit = $state(false);
   let failed = $state(false);
@@ -136,13 +155,21 @@
       </div>
       <Toggle bind:checked disabled={failed} label={writeSwitch} onchange={changed} />
     </div>
+    {#if save}
+      <div class="text-caption text-content-muted flex flex-wrap items-center gap-2">
+        <Button size="sm" variant="quiet" disabled={storage === 'Measuring…'} onclick={measure}>
+          Measure change history
+        </Button>
+        <span role="status">{storage}</span>
+      </div>
+    {/if}
     {#if checked && !failed}
       {#if save}
         <div class="bg-surface-inset/50 flex flex-col gap-2 rounded-12 px-3 py-2">
-          <div class="text-small font-medium">Skip Apply for changes I request</div>
+          <div class="text-small font-medium">Shortcuts for direct requests</div>
           <p class="text-caption text-content-muted">
-            Only in allowed folders and work sessions. Moves, deletions and sensitive files always
-            wait for review.
+            These shortcuts apply before reading outside content. Use automatic file saving below
+            for research chats.
           </p>
           <div
             id="create-files"
@@ -171,6 +198,9 @@
             />
           </div>
         </div>
+      {/if}
+      {#if save && readsOn}
+        {#key JSON.stringify([folders, create, edit])}<FileSaving />{/key}
       {/if}
       <ul class="flex flex-col gap-1">
         {#each folders as f (f.path)}

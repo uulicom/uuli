@@ -494,14 +494,15 @@ export function codexApp(turn: Turn): ChatDriver {
               }
             }
           }
+          const result = obj(item.result);
+          const isError = result.isError === true || result.is_error === true;
           if (type === 'mcp_tool_call' && method === 'item/completed' && turn.writes) {
             await turn.writes.complete(
               name(item.id),
-              item.status === 'completed' && !item.error && !!item.result,
+              item.status === 'completed' && !item.error && !!item.result && !isError,
               item.result
             );
           }
-          const result = obj(item.result);
           emit({
             type: method.replace('/', '.'),
             item: {
@@ -520,6 +521,7 @@ export function codexApp(turn: Turn): ChatDriver {
               result: item.result
                 ? {
                     content: result.content,
+                    ...(isError ? { is_error: true } : {}),
                     structured_content: result.structuredContent,
                     _meta: result._meta
                   }

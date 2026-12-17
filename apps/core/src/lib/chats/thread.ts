@@ -111,6 +111,8 @@ export interface Thread {
   unread: Record<string, boolean>;
   /** Lines per chat, once opened or sent to. */
   lines: Record<string, Line[]>;
+  /** Review cards move to the saved answer in the same history read that returns it. */
+  liveSets?: Record<string, NonNullable<Line['sets']>>;
   /** The chat on screen. */
   open: string | null;
   /** What the answer each chat is making is doing, while a page watches it. */
@@ -324,6 +326,7 @@ export async function refresh(state: Thread, id: string): Promise<boolean> {
     if (reading.get(id) !== read) return true;
     if (r.status === 404) {
       settleFiles(id, []);
+      delete state.liveSets?.[id];
       delete state.thinking[id];
       delete state.progress?.[id];
     }
@@ -331,11 +334,16 @@ export async function refresh(state: Thread, id: string): Promise<boolean> {
     const j = (await r.json()) as {
       chat?: { title?: string };
       messages: Line[];
+      liveSets?: Line['sets'];
       thinking?: boolean;
       queued?: string[];
     };
     if (reading.get(id) !== read) return true;
     state.lines[id] = merge(id, state.lines[id] ?? [], j.messages, new Set(j.queued ?? []));
+    if (state.liveSets) {
+      if (j.thinking && j.liveSets?.length) state.liveSets[id] = j.liveSets;
+      else delete state.liveSets[id];
+    }
     if (state.titles && j.chat?.title) state.titles[id] = j.chat.title;
     if (!j.thinking) settleFiles(id, j.messages);
     if (j.thinking || sending.get(id)?.size) state.thinking[id] = true;

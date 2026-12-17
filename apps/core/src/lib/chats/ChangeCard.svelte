@@ -216,6 +216,9 @@
       </div>
     {/if}
   {/snippet}
+  {#if set.expired && grouped.completed}
+    <p class="text-caption text-content-muted">Undo history has expired.</p>
+  {/if}
   {#each grouped.groups as group (group.label + ('folder' in group ? group.folder.path : ''))}
     {#if grouped.groups.length > 1}
       <h4 class="text-small font-semibold">{group.label}</h4>
@@ -247,6 +250,8 @@
     <ul class="flex flex-col gap-1.5">
       {#each group.items as i (i.id)}
         {@const preview = i.kind === 'create'}
+        {@const showPath =
+          !saved && i.kind !== 'command' && i.kind !== 'check' && i.kind !== 'commit'}
         {@const toggle = previewLabel(i, expanded(i))}
         <li class="flex min-w-0 flex-col gap-2 {saved ? '' : 'action-detail'}">
           {#if !saved || (i.kind !== 'create' && !i.doc && !i.binary)}
@@ -289,16 +294,18 @@
                         : STATE.waiting}
                 </span>
               {/if}
+              {#if showPath}
+                <div class="ms-auto min-w-0 max-w-full text-end">
+                  {@render pathLine(i.shown, i.path)}
+                </div>
+              {/if}
             </div>
           {/if}
-          {#if !saved && i.kind !== 'command' && i.kind !== 'check' && i.kind !== 'commit'}
-            {@render pathLine(i.shown, i.path)}
-            {#if i.toShown}
-              <div class="flex items-center gap-2">
-                <span class="text-caption text-content-muted">to</span>
-                {@render pathLine(i.toShown, i.to)}
-              </div>
-            {/if}
+          {#if showPath && i.toShown}
+            <div class="ms-auto flex min-w-0 max-w-full items-center gap-2 text-end">
+              <span class="text-caption text-content-muted">to</span>
+              {@render pathLine(i.toShown, i.to)}
+            </div>
           {/if}
           {#if i.picture}
             {#if missing[i.id]}
@@ -347,7 +354,7 @@
                   {toggle}
                 </Button>
               {/if}
-              {#if changedSomething(i)}
+              {#if !set.expired && changedSomething(i)}
                 <Button
                   variant="quiet"
                   size="sm"
@@ -387,7 +394,7 @@
       {/each}
     </ul>
   {/each}
-  {#if card.button || grouped.completed > 1}
+  {#if card.button || (!set.expired && grouped.completed > 1)}
     <div class="action-footer">
       {#if card.button && set.code}
         <Button size="sm" disabled={blocked} onclick={() => void act({ apply: set.code })}>
@@ -402,7 +409,7 @@
           {set.items.length > 1 ? discardLabel(grouped.pending) : 'Discard'}
         </Button>
       {/if}
-      {#if grouped.completed > 1}
+      {#if !set.expired && grouped.completed > 1}
         <Button
           variant="quiet"
           size="sm"

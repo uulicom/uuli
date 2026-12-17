@@ -214,6 +214,10 @@ export async function deleteChat(id: string) {
   await db.transaction(async (tx) => {
     await nameByDate(tx);
     await tx.query('delete from settings where key=$1', [chatChoiceKey(id)]);
+    await tx.query(
+      "update settings set value=value - $1::text where key like 'file-saving:%' and value ? $1",
+      ['chat:' + id]
+    );
     await tx.query(`delete from chats where id = $1`, [id]);
   });
   await removeChatTraces([id]);
@@ -264,6 +268,9 @@ interface Live {
 const g = globalThis as typeof globalThis & { uuliChatsLive?: Map<string, Live> };
 const live = (g.uuliChatsLive ??= new Map<string, Live>());
 export const chatsRunning = () => live.size > 0;
+
+/** Only this answer's work, including changes made before it restarted. */
+export const liveFileSets = (id: string) => live.get(id)?.progress?.fileSets() ?? [];
 
 /** A single lightweight snapshot for the sidebar, without any answer or tool contents. */
 export function activeChats() {
@@ -585,6 +592,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         // The steps the answer takes, as they happen. After Send now the same steps go on, so the
         // page shows that it started again; a word from the question shows only if no rule holds it.
         let progress = l.progress;
+        const restarted = !!progress;
         if (progress) progress.again(question);
         else {
           // Rules that cannot be read mean no word of the question shows in a step.
@@ -645,6 +653,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             a = await withChatTarget(l.asking[0].target, () =>
               answerQuestion({
                 attachments,
+                restarted,
                 spoken: l.asking.some((w) => w.spoken),
                 screenContext: l.asking.find((w) => w.screenContext)?.screenContext,
                 question,

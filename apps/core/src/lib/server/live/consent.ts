@@ -186,7 +186,7 @@ export function whyWaiting(v: ConsentVerdict): string {
     case 'not-undoable':
       return 'This cannot be undone, so it waits on a card for their Yes.';
     case 'others-read':
-      return "Someone else's words (a message, a mail, a page or a file) were read in this chat, so every change waits on a card for their Yes.";
+      return "Someone else's words (a message, a mail, a page or a file) were read in this chat, so this change waits on a card for their Yes.";
     case 'no-because':
     case 'not-typed':
       return 'No words they typed this turn were given as the reason (because, at least three of their own words copied exactly), so it waits on a card for their Yes.';
@@ -227,7 +227,8 @@ export interface ChatCall extends BecauseSaid {
 export function chatConsent(
   turn: TurnTaint | undefined,
   typed: string,
-  call: ChatCall
+  call: ChatCall,
+  folderApproved = false
 ): ConsentVerdict {
   return consent(
     {
@@ -237,7 +238,13 @@ export function chatConsent(
       typed,
       undoable: call.undoable,
       loosens: call.loosens ?? false,
-      othersRead: tainted(turn),
+      othersRead:
+        tainted(turn) &&
+        !(
+          folderApproved &&
+          call.kind === 'file' &&
+          ['create', 'edit', 'write'].includes(call.tool)
+        ),
       ...(call.because !== undefined ? { because: call.because } : {}),
       ...(call.said ? { said: call.said } : {}),
       ...(call.forbidden ? { forbidden: call.forbidden } : {})

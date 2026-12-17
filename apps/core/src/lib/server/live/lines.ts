@@ -31,8 +31,11 @@ export interface LiveLine {
 /** What one tool call read: its lines under a heading, and Uuli's own words about them. */
 export interface LiveRead {
   failed?: true;
+  refused?: true;
+  webFailure?: 'timeout' | 'limit' | 'unverified' | 'cancelled';
   /** This call created an approval the user can act on. */
   waiting?: true;
+  appliedFile?: true;
   page?: PageVisit;
   heading: string;
   lines: LiveLine[];

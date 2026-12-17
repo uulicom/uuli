@@ -142,7 +142,13 @@
     return new Map(
       current.map(({ id }) => [
         id,
-        chatStatus(!!chats.thinking[id], approvals.has(id), !!chats.unread[id], chats.lines[id])
+        chatStatus(
+          !!chats.thinking[id],
+          approvals.has(id),
+          !!chats.unread[id],
+          chats.lines[id],
+          chats.active[id]?.review
+        )
       ])
     );
   });

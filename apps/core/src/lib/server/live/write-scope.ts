@@ -209,7 +209,10 @@ export function checkWrite(
   const path = existsSync(c.path) ? c.path : realOfNew(c.path);
   const again = check(path, access, bytes);
   if (!again.ok) return { ok: false, why: again.why as Refusal };
-  const root = writable.find((r) => inside(r.path, path));
+  // A nested folder has its own permission. An active work session keeps priority.
+  const root = writable
+    .filter((r) => inside(r.path, path))
+    .sort((a, b) => Number(!!b.session) - Number(!!a.session) || b.path.length - a.path.length)[0];
   if (!root) return { ok: false, why: 'notAdded' };
   if (path === root.path) return { ok: false, why: 'root' };
   const parts = relative(root.path, path).split(sep);

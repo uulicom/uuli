@@ -307,6 +307,53 @@ describe('documents and files that are not text', () => {
     assert.match(html, /<td>4\.2 m<\/td>/);
   });
 
+  test('persistent reads give a bounded reminder, then allow repeated edits and approval without closing the turn', async () => {
+    const path = '~/Notes/habitat.html';
+    const file = join(notes, 'habitat.html');
+    writeFileSync(file, '<main>Herons</main>\n' + 'A row\n'.repeat(220));
+    const turn = turnFor('Change the habitat page', 'habitat-review');
+    turn.shareUpdate = () => true;
+    const edit = (old_text: string, new_text: string) =>
+      call(turn.token, 'edit_file', { path, old_text, new_text });
+    try {
+      const first = await call(turn.token, 'read_file', { path, lines: 900 });
+      assert.match(first, /from_line 201/);
+      assert.match(first, /edit_file/);
+      const replies = [];
+      for (let i = 0; i < 12; i++)
+        replies.push(
+          await call(turn.token, 'search_files', {
+            query: 'habitat' + i,
+            in: '~/Notes',
+            what: 'names'
+          })
+        );
+      assert.equal(
+        replies.filter((answer) => answer.includes('No file change has been proposed')).length,
+        1
+      );
+      await edit('Herons', 'Egrets');
+      const set = turn.write!.set!;
+      const firstCode = codeFor(set);
+      const preview = await call(turn.token, 'read_file', { path });
+      assert.match(preview, /pending preview/);
+      assert.doesNotMatch(preview, /No file change has been proposed/);
+      await edit('Egrets', 'Plovers');
+      assert.equal(applySet(set, firstCode, ACCESS).ok, false);
+      assert.equal(applySet(set, codeFor(set), ACCESS).applied, 1);
+      const saved = await call(turn.token, 'read_file', { path });
+      assert.doesNotMatch(saved, /pending preview/);
+      assert.match(saved, /Plovers/);
+      await edit('Plovers', 'Waders');
+      assert.match(readFileSync(file, 'utf8'), /Plovers/);
+      assert.equal(set.items.filter((i) => i.state === 'waiting').length, 1);
+      assert.equal(applySet(set, codeFor(set), ACCESS).applied, 1);
+      assert.match(readFileSync(file, 'utf8'), /Waders/);
+    } finally {
+      closeTurn(turn);
+    }
+  });
+
   test('a failed design is reported as a tool error and leaves no pending file', async () => {
     const turn = turnFor();
     try {
@@ -1444,16 +1491,39 @@ describe('a work session', () => {
     closeTurn(turn);
     const pending = setsOf(`${CHAT}-later`).at(-1)!;
     assert.equal(applySet(pending, codeFor(pending), ACCESS).applied, 1);
+    const { keepImage, image, steps, changeBytes, journalFile } =
+      await import('#lib/server/live/journal.ts');
+    const orphan = keepImage(Buffer.from('old preview'));
+    const packed = Buffer.from('sample line\n'.repeat(500));
+    const hash = keepImage(packed);
+    assert.deepEqual(image(hash), packed);
+    assert.ok(existsSync(join(dir, 'uuli', 'changes', 'images', hash + '.gz')));
+    assert.ok((await changeBytes())! > 0);
+    const before = readFileSync(journalFile(), 'utf8');
     const kept = readdirSync(join(dir, 'uuli', 'changes', 'images')).length;
     const later = Date.now() + 31 * 86_400_000;
     // The Trash took nothing: everything stays for the next try.
     await prune(async (paths) => paths.map(() => null), later);
     assert.equal(readdirSync(join(dir, 'uuli', 'changes', 'images')).length, kept);
+    assert.equal(readFileSync(journalFile(), 'utf8'), before);
     const trashed: string[] = [];
     await prune(async (paths) => {
+      const { newSet, saveSet } = await import('#lib/server/live/changes.ts');
+      const review = newSet('future', 'ask');
+      review.at = new Date(later).toISOString();
+      review.items = [{ ...pending.items[0], state: 'waiting', kind: 'create', blob: hash }];
+      saveSet(review);
       trashed.push(...paths);
       return paths.map((p) => `/Trash/${basename(p)}`);
     }, later);
+    assert.equal(image(orphan), null);
+    assert.deepEqual(image(hash), packed);
+    assert.equal(
+      steps().some((s) => s.set === pending.id),
+      false
+    );
+    assert.equal((await undoItem(pending, pending.items[0])).ok, false);
+    assert.equal(pending.items[0].state, 'applied');
     assert.ok(trashed.some((p) => p.endsWith('drift.js')));
     assert.equal(
       readFileSync(
@@ -1631,6 +1701,125 @@ describe('Uuli’s own pages while a command runs', () => {
     const later = jar();
     assert.equal(whileCommandsRun(ev('/api/x', later)), null);
   });
+});
+
+test('a folder grant survives research, stays scoped, and can be revoked while writing', async () => {
+  const { createChat, deleteChat } = await import('#lib/server/chats.ts');
+  const route = await import('../src/routes/api/live-writes/+server.ts');
+  const { savingKey } = await import('#lib/server/live/file-saving.ts');
+  const mem = await memory();
+  const folder = join(realpathSync(notes), 'Reports');
+  mkdirSync(folder, { recursive: true });
+  const access = {
+    ...ACCESS,
+    autoCreateFiles: false,
+    autoEditFiles: false,
+    writeFolders: [...ACCESS.writeFolders, { path: folder, kind: 'everyday' as const }]
+  };
+  await mem.setSetting('access', access);
+  const a = (await createChat({})).id;
+  const b = (await createChat({})).id;
+  const post = async (data: object) =>
+    route.POST({
+      request: new Request('http://localhost/api/live-writes', {
+        method: 'POST',
+        body: JSON.stringify(data)
+      })
+    } as never);
+  const mode = async (chat: string) =>
+    (
+      await (
+        await route.GET({ url: new URL('http://localhost/api/live-writes?chat=' + chat) })
+      ).json()
+    ).folders.find((f: { path: string }) => f.path === folder)?.mode;
+  const question = 'Create and update the garden page';
+  const open = (chat: string) =>
+    openTurn({
+      chat,
+      question,
+      agent: access.agent,
+      access,
+      firstLine: 1,
+      now: new Date(),
+      othersBefore: { chat: true, prompt: false }
+    })!;
+  const first = open(a),
+    other = open(b);
+  const path = '~/Notes/Reports/beds.html';
+  const file = join(folder, 'beds.html');
+  const edit = (old_text: string, new_text: string) =>
+    call(first.token, 'edit_file', {
+      path,
+      old_text,
+      new_text,
+      because: question,
+      said: 'to_uuli'
+    });
+  try {
+    await assert.rejects(post({ saving: 'chat', folder }));
+    await assert.rejects(post({ saving: 'always', folder: home }));
+    await assert.rejects(post({ saving: 'chat', chat: 'unknown', folder }));
+    await assert.rejects(post({ saving: 'unsafe', folder }));
+    assert.equal(await mode(a), null);
+    await post({ saving: 'chat', chat: a, folder });
+    assert.equal(await mode(a), 'chat');
+    assert.equal(await mode(b), null);
+    await call(first.token, 'read_file', { path: '~/Notes/heron.md' });
+    const html = '<main>North</main>';
+    const design = await call(first.token, 'design_file', {
+      format: 'html',
+      code: 'return ' + JSON.stringify(html)
+    });
+    const finished = await call(first.token, 'finish_file', {
+      version: design.split(',')[0],
+      path,
+      because: question,
+      said: 'to_uuli'
+    });
+    assert.match(finished, /Done now/);
+    assert.equal(readFileSync(file, 'utf8'), html);
+    await call(first.token, 'read_file', { path });
+    assert.match(await edit('North', 'East'), /Done now/);
+    assert.match(await edit('East', 'West'), /Done now/);
+    assert.equal(readFileSync(file, 'utf8'), '<main>West</main>');
+    assert.equal(first.write!.set!.items[0].steps?.length, 3);
+    const save = (token: string, target: string, because = question) =>
+      call(token, 'write_file', { path: target, text: '<main>New</main>', because });
+    assert.match(await save(other.token, '~/Notes/Reports/other.html'), /Waiting for/);
+    assert.match(await save(first.token, '~/Notes/outside.html'), /Waiting for/);
+    assert.match(
+      await save(first.token, '~/Notes/Reports/unasked.html', 'Not their words'),
+      /Waiting for/
+    );
+    assert.match(await save(first.token, '~/Notes/Reports/start.sh'), /Waiting for/);
+    assert.match(await save(first.token, '~/Notes/Reports/AGENTS.md'), /Waiting for/);
+    assert.match(
+      await call(first.token, 'delete_file', { path, because: question }),
+      /Waiting for/
+    );
+    assert.equal(readFileSync(file, 'utf8'), '<main>West</main>');
+    await post({ saving: 'always', folder });
+    assert.equal(await mode(b), 'always');
+    assert.match(await save(other.token, '~/Notes/Reports/new.html'), /Done now/);
+    await post({ saving: 'ask', folder, chat: b });
+    assert.equal(await mode(b), 'ask');
+    assert.equal(await mode(a), 'always');
+    assert.match(await save(other.token, '~/Notes/Reports/revoked.html'), /Waiting for/);
+    await deleteChat(b);
+    assert.ok(!JSON.stringify(await mem.getSetting(savingKey(folder))).includes(b));
+    await post({ saving: 'ask', folder });
+    assert.match(await save(first.token, '~/Notes/Reports/revoked-all.html'), /Waiting for/);
+    await post({ saving: 'always', folder });
+    await post({ remove: folder });
+    assert.equal(await mem.getSetting(savingKey(folder)), null);
+    assert.match(await save(first.token, '~/Notes/Reports/removed.html'), /Waiting for/);
+    assert.equal((await undoItem(first.write!.set!, first.write!.set!.items[0])).ok, true);
+    assert.equal(existsSync(file), false);
+  } finally {
+    closeTurn(first);
+    closeTurn(other);
+    await mem.setSetting('access', ACCESS);
+  }
 });
 
 describe('a tainted turn', () => {

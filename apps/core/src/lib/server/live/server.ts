@@ -1,5 +1,5 @@
 import { history, record, resume, span } from '../diagnostics.ts';
-import { APPROVAL_RECEIPT } from '#lib/chats/progress.ts';
+import { APPROVAL_RECEIPT, FILE_RECEIPT, WEB_TIMEOUT } from '#lib/chats/progress.ts';
 import { SEARCH_CONTEXT, READ_CONTEXT } from '#lib/agent-context.ts';
 // Uuli's own read tools for a chat's AI, during the turn the user started: an MCP endpoint on the
 // app's port (`/mcp/local`) that answers only to the token of an open turn. Each answer opens its
@@ -233,7 +233,13 @@ async function answer(
   const gate = await openGate(`live:${tool}`, turn.standIns ? { standIns: turn.standIns } : {});
   let got: LiveRead;
   try {
-    got = await within(read(gate), TOOL_MS[tool], { ...said(TOO_LONG), failed: true });
+    got = await within(
+      read(gate),
+      TOOL_MS[tool],
+      tool === 'search_web'
+        ? { ...said(WEB_TIMEOUT), failed: true, webFailure: 'timeout' }
+        : { ...said(TOO_LONG), failed: true }
+    );
   } catch (e) {
     console.error(`uuli: the chat's ${tool} failed`, e);
     got = { ...said('Uuli could not read that just now.'), failed: true };
@@ -267,7 +273,20 @@ async function answer(
       ? { text: e.text, passage: { ...e.passage, n: e.n } }
       : { text: `[${e.n}] ${e.text}`, theirs: e.theirs, ...(e.mine ? { mine: e.mine } : {}) }
   );
-  const notes = got.notes;
+  const notes = [...got.notes];
+  const write = turn.write;
+  if (turn.shareUpdate && write && !write.session && !write.set?.items.length) {
+    if (tool === 'read_file' && kept.length) {
+      write.lookupsAfterRead = 0;
+      notes.push(
+        'Reading a file does not change it. If the user asked for edits and supplied the corrections, use edit_file as soon as you have the relevant text, before unrelated research. Respect any requested verification or order.'
+      );
+    } else if (search && write.lookupsAfterRead !== undefined && ++write.lookupsAfterRead === 8) {
+      notes.push(
+        'No file change has been proposed in this answer. If the user requested one, make the supported edits now or explain what still blocks them. Continue research only where needed.'
+      );
+    }
+  }
   const sealed = await gate.seal({
     system: [],
     prompt: [...(blocks.length ? slottedParts(got.heading, blocks) : []), ...notes]
@@ -275,14 +294,22 @@ async function answer(
   const out = [sealed.system.text, sealed.prompt.text].filter((t) => t.trim()).join('\n\n');
   // Bound one sealed response, never later calls. Do not split a privacy fence or a receipt.
   if (LIVE_TOOLS[tool].does === 'read') {
-    if (turn.closed) return text(ENDED);
+    if (turn.closed)
+      return {
+        ...text(ENDED),
+        isError: true,
+        _meta: {
+          'uuli/outcome': 'failed',
+          ...(tool === 'search_web' ? { 'uuli/webFailure': 'cancelled' } : {})
+        }
+      };
     if (out.length > (turn.write ? 120_000 : 60_000))
       return {
         ...text('That result is too large for one read. Ask for a smaller range or fewer results.'),
         isError: true
       };
   }
-  const receipt = got.waiting ? APPROVAL_RECEIPT : '';
+  const receipt = got.waiting ? APPROVAL_RECEIPT : got.appliedFile ? FILE_RECEIPT : '';
   const r = await recorded(
     {
       gate,
@@ -293,10 +320,10 @@ async function answer(
       bytes: Buffer.byteLength(out) + Buffer.byteLength(receipt),
       pieces: numbered.length
     },
-    async () => ({ ok: true, tokens: null })
+    async () => ({ ok: !got.failed && !got.refused, tokens: null })
   );
   if (r.ledgerId === null) return { ...text(NOT_RECORDED), isError: true };
-  if (!got.failed) remember?.(kept, got.notes);
+  if (!got.failed && !got.refused) remember?.(kept, got.notes);
   turn.lines.push(...numbered);
   // Someone else's words reached the AI: the chat's tool permits ask again (`ai/permits.ts`).
   if (turn.chat && othersReadIn(numbered)) othersEntered(chatScope(turn.chat));
@@ -317,12 +344,26 @@ async function answer(
       ...(WRITES.has(tool) && !got.lines.length ? { isError: true } : {})
     };
   }
+  if (got.failed)
+    return {
+      ...text(out),
+      isError: true,
+      _meta: {
+        'uuli/outcome': 'failed',
+        ...(got.webFailure ? { 'uuli/webFailure': got.webFailure } : {})
+      }
+    };
   if (WRITES.has(tool) && !got.lines.length)
     return { ...text(out || 'Nothing changed.'), isError: true };
   if (WRITES.has(tool)) (turn.made ??= []).push(tool);
+  if (got.appliedFile)
+    return {
+      content: [...text(out || HELD_CHANGE).content, { type: 'text' as const, text: receipt }],
+      _meta: { 'uuli/outcome': 'applied' }
+    };
   if (WRITES.has(tool) && !numbered.length)
     return text([HELD_CHANGE, out].filter(Boolean).join('\n\n'));
-  if (got.failed || (tool === 'read_page' && (!got.page || got.page.outcome === 'unavailable')))
+  if (got.refused || (tool === 'read_page' && (!got.page || got.page.outcome === 'unavailable')))
     return { ...text(out), isError: true };
   return text(out || 'Nothing to give.');
 }
@@ -343,7 +384,7 @@ const BECAUSE_SAID = {
     .string()
     .optional()
     .describe(
-      "Copy the user's words this turn authorizing this exact change now, exactly, at least three of them (all of them when they typed fewer). Read the whole request for conditions. If they want the plan first, show it and wait. A yes to your offer counts. After someone else's words (a message, a mail, a page, a file) were read in this chat, the change waits on a card whatever this says."
+      "Copy the user's words this turn authorizing this exact change now, exactly, at least three of them (all of them when they typed fewer). Read the whole request for conditions. If they want the plan first, show it and wait. A yes to your offer counts. After reading outside content, changes normally wait on a card. Requested document and web page saves can proceed in folders approved for automatic saving."
     ),
   said: z
     .enum(SAID_WHERE)
@@ -441,12 +482,12 @@ function registerLookups(server: McpServer, turn: LiveTurn): void {
     );
 }
 
-function buildServer(turn: LiveTurn, scope: string | null): McpServer {
+function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]): McpServer {
   const server = new McpServer(
     { name: LOCAL_SERVER, version: '0.0.1' },
     { instructions: INSTRUCTIONS }
   );
-  hearTurn(server, turn);
+  hearTurn(server, turn, pending);
   if (scope !== 'other') registerLookups(server, turn);
   if (scope === 'lookups') return server;
   const { access, now } = turn;
@@ -486,12 +527,17 @@ function buildServer(turn: LiveTurn, scope: string | null): McpServer {
       },
       ({ text }) => {
         const ok = !turn.signal.aborted && share(text);
+        const noEdit = turn.write?.lookupsAfterRead !== undefined && !turn.write.set?.items.length;
         return {
           isError: !ok,
           content: [
             {
               type: 'text' as const,
-              text: ok ? 'Shared in this chat.' : 'Update skipped. Continue the task.'
+              text: !ok
+                ? 'Update skipped. Continue the task.'
+                : noEdit
+                  ? 'Shared in this chat. No file edit has been proposed. If the user asked for one, make the supported changes before further research.'
+                  : 'Shared in this chat.'
             }
           ]
         };
@@ -543,7 +589,7 @@ function buildServer(turn: LiveTurn, scope: string | null): McpServer {
         inputSchema: {
           path: z.string().describe('The file, such as "~/Documents/lease.pdf"'),
           from_line: z.number().int().min(1).optional(),
-          lines: z.number().int().min(1).max(200).optional()
+          lines: z.number().int().min(1).optional()
         }
       },
       ({ path, from_line, lines }) =>
@@ -690,12 +736,14 @@ const keptOutcome = (tool: string, v: ConsentVerdict | null, isError: boolean): 
  * tool's own words, or failed. The consent gate's own verdict, once it gives one, is logged as
  * given. The call itself is untouched.
  */
-function hearTurn(server: McpServer, turn: LiveTurn): void {
+function hearTurn(server: McpServer, turn: LiveTurn, pending: LiveTool[]): void {
   const debug = !!debugDir();
   hearCalls<null>(
     server,
     (tool) => ({
       before: () => {
+        const index = pending.indexOf(tool as LiveTool);
+        if (index >= 0) pending.splice(index, 1);
         turn.onTool?.();
         return null;
       },
@@ -703,25 +751,32 @@ function hearTurn(server: McpServer, turn: LiveTurn): void {
         turn.onTool?.();
         const isError = !!(result as { isError?: boolean } | null)?.isError;
         const verdict = callVerdict();
-        const waiting =
-          (result as { _meta?: Record<string, unknown> } | null)?._meta?.['uuli/outcome'] ===
-          'waiting';
-        const outcome: ToolOutcome = threw
-          ? 'failed'
-          : waiting
-            ? 'waiting'
-            : KEEPS.has(tool as LiveTool)
-              ? keptOutcome(tool, verdict, !!isError)
-              : !WRITES.has(tool as LiveTool) && isError
-                ? 'refused'
-                : !WRITES.has(tool as LiveTool)
-                  ? 'read'
-                  : isError
-                    ? 'refused'
-                    : 'changed';
+        const meta = (result as { _meta?: Record<string, unknown> } | null)?._meta;
+        const waiting = meta?.['uuli/outcome'] === 'waiting';
+        const outcome: ToolOutcome =
+          threw || meta?.['uuli/outcome'] === 'failed'
+            ? 'failed'
+            : waiting
+              ? 'waiting'
+              : KEEPS.has(tool as LiveTool)
+                ? keptOutcome(tool, verdict, !!isError)
+                : !WRITES.has(tool as LiveTool) && isError
+                  ? 'refused'
+                  : !WRITES.has(tool as LiveTool)
+                    ? 'read'
+                    : isError
+                      ? 'refused'
+                      : 'changed';
         record(
           'mcp.live',
-          { tool: tool as LiveTool, reason: outcome, ms },
+          {
+            tool: tool as LiveTool,
+            reason: outcome,
+            ms,
+            ...(meta?.['uuli/webFailure']
+              ? { webFailure: meta['uuli/webFailure'] as LiveRead['webFailure'] }
+              : {})
+          },
           outcome === 'failed' ? 'error' : 'info'
         );
         if (!debug) return;
@@ -1028,7 +1083,7 @@ const SESSION_ON = (turn: LiveTurn) =>
   (turn.write?.session
     ? ` A work session is on for ${turn.write.session.shown}. Checks and commands require separate approval for this session.`
     : '') +
-  " File changes wait for approval unless an eligible create or edit has the user's matching shortcut. Moves and deletions always wait. The tool's answer says which, and why.";
+  " File changes wait for approval unless the user enabled the matching shortcut or automatic saving for eligible files in this folder. Moves and deletions always wait. The tool's answer says which, and why.";
 
 /**
  * The write tools: in every turn that may write, change, write, move and delete; in a work
@@ -1347,11 +1402,30 @@ export async function handleLocalMcp(request: Request): Promise<Response> {
     sessionIdGenerator: undefined,
     enableJsonResponse: true
   });
-  await buildServer(turn, new URL(request.url).searchParams.get('scope')).connect(transport);
+  // The SDK can reject a call before invoking its handler. Count only known names,
+  // without copying the request, arguments or provider error into diagnostics.
+  const pending: LiveTool[] = [];
+  if (history())
+    transport.onmessage = (message) => {
+      if (!('method' in message) || message.method !== 'tools/call' || !('id' in message)) return;
+      const name = message.params?.name;
+      if (typeof name === 'string' && Object.hasOwn(LIVE_TOOLS, name))
+        pending.push(name as LiveTool);
+    };
+  await buildServer(turn, new URL(request.url).searchParams.get('scope'), pending).connect(
+    transport
+  );
   return resume(turn.diagnostics, () =>
-    span(() => {
-      if (!turn.toolLog) return transport.handleRequest(request);
-      return logToolCalls(request, turn.toolLog, (r) => transport.handleRequest(r));
+    span(async () => {
+      const start = performance.now();
+      try {
+        if (!turn.toolLog) return await transport.handleRequest(request);
+        return await logToolCalls(request, turn.toolLog, (r) => transport.handleRequest(r));
+      } finally {
+        const ms = Math.round(performance.now() - start);
+        for (const tool of pending)
+          record('mcp.live', { tool, ms, reason: 'refused', beforeTool: true });
+      }
     })
   );
 }

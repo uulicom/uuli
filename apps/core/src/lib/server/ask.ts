@@ -68,7 +68,7 @@ import { RECALL_BUDGET } from './recall/budget.ts';
 import { recall, type Recalled, type SentLine } from './recall/index.ts';
 import { turnTools, openTurn, type LiveTurn, type TurnTools } from './live/turn.ts';
 import { wordsOf } from './live/consent.ts';
-import { othersReadIn, tainted } from './live/taint.ts';
+import { chatScope, othersCount, othersReadIn, tainted } from './live/taint.ts';
 import { NOT_INCLUDED, notIncluded, recallParts } from './recall/prompt.ts';
 import { refsUsed, sourcesUsed, withoutToolTags } from './recall/used.ts';
 import { forgetsOf } from './chat/forget.ts';
@@ -112,7 +112,7 @@ export const lookupRule = (reads: boolean): string =>
   [
     'You are given the conversation, their question, a few lines on who they are, and a map of what Uuli keeps: what there is, not what it says.',
     reads
-      ? "When their question, note or requested change depends on a fact from their life (their day, plans, list, people, communications or files), look it up before answering or acting; an item they want to change may already be on their list. If the task is fully specified and needs no personal fact, proceed without a context lookup. Choose the source for the fact you need: list_items for their list, use the offered calendar tool for dates when available, read_day for a day gone by, app_time for time in apps, search_memory and read_text for what Uuli keeps word for word, search_chats for what they said, settled or did in their earlier chats with Uuli, and the other tools the map names. When they ask to change a privacy rule, call that rule's tool first, before list_items or any other read: once someone else's words (a message, a mail, a page, a file) are read in a chat, every change waits on a card for their Yes. Before any tool that takes an item's id (change_item, the item of a scam step), call list_items for it. A draft for someone is written the way they write to that person: look up what they sent them first. Give each day as a date from the calendar of days you are given, never by counting."
+      ? "Use facts and corrections they give you directly in this request. When their question, note or requested change depends on a missing fact from their life (their day, plans, list, people, communications or files), look it up before answering or acting; an item they want to change may already be on their list. If the task is fully specified and needs no personal fact, proceed without a context lookup. Choose the source for the fact you need: list_items for their list, use the offered calendar tool for dates when available, read_day for a day gone by, app_time for time in apps, search_memory and read_text for what Uuli keeps word for word, search_chats for what they said, settled or did in their earlier chats with Uuli, and the other tools the map names. When they ask to change a privacy rule, call that rule's tool first, before list_items or any other read: after reading other sources, changes need approval except for eligible file saves in folders they explicitly authorized. Before any tool that takes an item's id (change_item, the item of a scam step), call list_items for it. A draft for someone is written the way they write to that person: look up what they sent them first. Give each day as a date from the calendar of days you are given, never by counting."
       : '',
     `For facts about them use only a line you are given or a tool's answer this turn, and quote only words a line holds, with its date. When a lookup finds nothing, say what Uuli looked in. An earlier answer in this conversation is not a source: look a fact up again before you repeat it. When "${NOT_INCLUDED}" names part of what they asked about, say Uuli could not include it here.`
   ]
@@ -191,6 +191,7 @@ export const UNREACHABLE = "I couldn't reach your AI just now.";
 /** A question for Uuli: recalled from memory on the Mac, answered by the user's own AI. */
 export interface AskInput {
   attachments?: ChatAttachment[];
+  restarted?: boolean;
   spoken?: boolean;
   /** A tool-free description for this turn only. Never part of the user's question. */
   screenContext?: string;
@@ -676,10 +677,12 @@ async function compose(
     note,
     reads = true,
     spoken = false,
+    restarted = false,
     provider = access?.agent?.cli
   }: {
     provider?: AgentChoice['cli'];
     spoken?: boolean;
+    restarted?: boolean;
     /** A re-ask's note: the lines the first answer did not fit (`reaskNote`). */
     note?: string;
     /** False for a re-ask: it has the lines the tools gave, and no tools. */
@@ -729,9 +732,12 @@ async function compose(
       : undefined;
   const noteRule = (await learningOn()) ? NOTED_RULE : NOTES_OFF;
   const progressHelp =
-    chat && access?.agent?.cli === 'codex' && currentTarget()?.effort === 'persistent'
-      ? ' On longer tasks, use share_update when available to tell the user an important finding, milestone or blocker as it happens. Keep working after each update. Skip routine activity, private reasoning and sensitive details. Still give a final answer.'
-      : '';
+    (restarted
+      ? ' The user interrupted the previous attempt to add a message. Prioritize their latest instructions. Check the current state of any requested work before repeating it. Do not restart broad research when a requested correction is ready.'
+      : '') +
+    (chat && access?.agent?.cli === 'codex' && currentTarget()?.effort === 'persistent'
+      ? ' On longer tasks, use share_update when available to tell the user an important finding, milestone or blocker as it happens. A chat update does not change a file. If they asked for edits and further research, make the edits you can support now before independent research, unless they asked for a different order. Keep working after each update. Skip routine activity, private reasoning and sensitive details. Still give a final answer.'
+      : '');
   const memoryHelp = chat ? externalMemoryHelp(access, desktopDev()) : '';
   // An answer's background is numbered for its Used line. Recall's closing block is replaced by
   // the one below, which also says what Uuli cannot see.
@@ -964,7 +970,11 @@ async function answerTurn(
   // Stand-ins made from here on are the earlier turns' (`chat/history.ts`) and what sealing masks
   // in any part (`turnTrace` places those), then the read tools'.
   g.heldFrom.push({ at: gate.standIns.size, section: 'conversation' });
-  const { request, parts } = await compose(g, { spoken: input.spoken, provider: agent.cli });
+  const { request, parts } = await compose(g, {
+    spoken: input.spoken,
+    provider: agent.cli,
+    restarted: input.restarted
+  });
   // Check again after queued messages, history and recalled context have been combined.
   if (
     input.attachments?.length &&
@@ -986,6 +996,9 @@ async function answerTurn(
   g.heldFrom.push({ at: gate.standIns.size, section: 'tools' });
   // Stopped while the question was being put together: nothing is sent.
   if (input.signal?.aborted) return nothing();
+  // An interrupted attempt has no saved answer yet to carry its review requirement.
+  if (input.restarted && input.chat && othersCount(chatScope(input.chat)))
+    g.othersBefore.chat = true;
   // Uuli's read tools for this one call: a token made for it, lines numbered after the prompt's.
   // A chat's list tools come in every chat turn, with or without the read switch
   // (docs/decisions/2026-12-07_chat-edits-the-list.md).
@@ -1028,6 +1041,7 @@ async function answerTurn(
       : null;
   // The note tool reads the prompt's numbered lines: a fix by number, and what a telling bears on.
   if (turn) promptLinesOn(turn, () => recalled.evidence);
+  if (turn) turn.webModel = currentTarget()?.model;
   // A card's "Before you send" names prompt lines by number, said from state (`beforeYouSend`).
   if (turn) draftLinesOn(turn, () => recalled.evidence);
   if (
@@ -1042,6 +1056,16 @@ async function answerTurn(
   // A new file whose folder the user did not name goes in their Uuli Drafts, named in the write
   // rule. A file stays on this Mac: it is the user's own, checked for no reader.
   if (turn?.write) {
+    if (progress && !turn.write.session) {
+      const previous = progress
+        .fileSets()
+        .find((set) => set.chat === input.chat && set.mode === 'ask');
+      if (previous) {
+        turn.write.set = previous;
+        for (const item of previous.items) turn.write.files.add(item.path);
+      }
+      turn.write.onChange = (set) => progress.fileChanged(set);
+    }
     const drafts = await draftsFolderFor(turn.write.roots, g.access).catch(() => null);
     if (drafts) turn.write.drafts = drafts;
   }

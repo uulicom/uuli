@@ -43,6 +43,7 @@ export const chats = $state<
   thinking: {},
   unread: {},
   lines: {},
+  liveSets: {},
   open: null,
   progress: {},
   active: {},
@@ -131,10 +132,14 @@ export function followAnswer(id: string): () => void {
       }
       try {
         const next = JSON.parse(e.data) as ProgressView;
-        const previous = chats.progress[id]?.stopLine;
+        const previous = chats.progress[id];
         chats.progress[id] = { ...next, heard: performance.now() };
-        // A queued turn can start without closing the stream. Show the previous answer now.
-        if (previous && previous !== next.stopLine) void refresh(chats, id);
+        // A queued turn can start without closing the stream. A review can arrive mid-answer.
+        if (
+          (previous?.stopLine && previous.stopLine !== next.stopLine) ||
+          (next.fileRevision && previous?.fileRevision !== next.fileRevision)
+        )
+          void refresh(chats, id);
       } catch {
         // A message it cannot read: the next one says it all again.
       }
@@ -230,6 +235,7 @@ export async function removeChat(id: string) {
   dropChatTyping(id);
   chats.list = chats.list.filter((c) => c.id !== id);
   delete chats.lines[id];
+  delete chats.liveSets?.[id];
   delete chats.progress[id];
   delete chats.active[id];
   delete chats.thinking[id];

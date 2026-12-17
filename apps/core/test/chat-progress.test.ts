@@ -284,6 +284,54 @@ test('a pending approval in either CLI has its own trail, even when the requeste
   }
 });
 
+test('a timeout, an interrupted call or a response without a file receipt cannot claim a save', async () => {
+  const { FILE_RECEIPT, WEB_LIMIT, WEB_TIMEOUT } = await import('../src/lib/chats/progress.ts');
+  const progress = new AnswerProgress('Edit the garden page', []);
+  const base = { type: 'mcp_tool_call', server: 'uuli-local' };
+  const tool = (id: string, name: string, result?: object) =>
+    progress.line({
+      type: result ? 'item.completed' : 'item.started',
+      item: { ...base, id, tool: name, status: result ? 'completed' : 'running', result }
+    });
+  tool('t', 'search_web', { is_error: true, _meta: { 'uuli/webFailure': 'timeout' } });
+  tool('w', 'write_file', { content: [{ type: 'text', text: 'This question has ended.' }] });
+  tool('e', 'edit_file');
+  progress.again('Add a second correction');
+  tool('s', 'search_web', { content: [{ type: 'text', text: WEB_TIMEOUT }] });
+  tool('r', 'search_web', { content: [{ type: 'text', text: WEB_LIMIT }] });
+  tool('f', 'finish_file');
+  const trail = progress.finish();
+  assert.deepEqual(
+    trail.steps.filter((s) => s.kind === 'tool').map((s) => [s.failed, s.detail]),
+    [
+      [true, 'timed out'],
+      [true, 'no file change confirmed'],
+      [true, 'interrupted'],
+      [true, 'timed out'],
+      [true, 'search limit reached'],
+      [true, 'interrupted']
+    ]
+  );
+  assert.doesNotMatch(trail.summary, /changed|made|searched/i);
+  const confirmed = new AnswerProgress('Change the page', []);
+  confirmed.line({
+    type: 'item.completed',
+    item: {
+      ...base,
+      id: 'ok',
+      tool: 'edit_file',
+      status: 'completed',
+      result: {
+        content: [
+          { type: 'text', text: 'One edit.' },
+          { type: 'text', text: FILE_RECEIPT }
+        ]
+      }
+    }
+  });
+  assert.match(confirmed.finish().summary, /changed a file/i);
+});
+
 test('an AI that gives nothing back says so on its step', async () => {
   await useAgent('claude');
   next = { code: 1 };

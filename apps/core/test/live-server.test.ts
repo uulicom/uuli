@@ -266,6 +266,117 @@ describe('the local endpoint', () => {
     }
   });
 
+  test('web failures stay separate from empty searches and never stop file work', async () => {
+    const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
+    const { fakeCli, codexStream } = await import('./fake-cli.ts');
+    const { openHistory } = await import('#lib/server/diagnostic-store.ts');
+    const { withHistory } = await import('#lib/server/diagnostics.ts');
+    const db = openHistory(join(dir, 'search-events'));
+    const profileDir = join(home, '.codex');
+    mkdirSync(profileDir, { recursive: true });
+    writeFileSync(
+      join(profileDir, 'models_cache.json'),
+      JSON.stringify({
+        models: [
+          {
+            slug: 'garden',
+            visibility: 'list',
+            supported_reasoning_levels: [{ effort: 'low' }, { effort: 'persistent' }]
+          }
+        ]
+      })
+    );
+    const access = {
+      ...ACCESS,
+      agent: { cli: 'codex' as const, profileDir },
+      liveWrites: true,
+      writeFolders: [{ path: join(home, 'Notes'), kind: 'everyday' as const }]
+    };
+    const mem = await memory();
+    await mem.setSetting('access', access);
+    const chat = 'orchard-research';
+    const question = 'Research quince varieties and update the orchard page';
+    const turn = openTurn({
+      chat,
+      agent: access.agent,
+      access,
+      firstLine: 1,
+      now: new Date(),
+      question,
+      searchQuestions: [question]
+    })!;
+    turn.webModel = 'garden';
+    turn.shareUpdate = () => true;
+    let n = 0;
+    const fake = fakeCli((run) => {
+      n++;
+      if (n === 1) return { timedOut: true };
+      if (n === 2) return { text: 'Unsupported claim.' };
+      const text = 'Some varieties bloom in spring. [Source](https://trees.example/)';
+      return {
+        text,
+        stream: [
+          ...Array.from({ length: n === 3 ? 10 : 2 }, (_, i) => ({
+            type: 'item.completed',
+            item: { type: 'web_search', id: n === 3 ? String(i) : 'repeat' }
+          })),
+          ...codexStream({ text })
+        ]
+      };
+    });
+    useCliRunner(fake.runner);
+    const lookup = async (text: string) =>
+      (
+        await (
+          await rpc(turn.token, 'tools/call', {
+            name: 'search_web',
+            arguments: { excerpts: [text] }
+          })
+        ).json()
+      ).result;
+    try {
+      await withHistory(db, async () => {
+        assert.equal((await lookup('words from a file')).isError, true);
+        assert.equal(n, 0);
+        for (const [topic, reason] of [
+          ['quince', 'timeout'],
+          ['varieties', 'unverified'],
+          ['quince varieties', 'limit']
+        ]) {
+          const result = await lookup(topic);
+          assert.equal(result.isError, true);
+          assert.equal(result._meta['uuli/webFailure'], reason);
+          assert.equal(turn.signal.aborted, false);
+          assert.equal(turn.lines.length, 0);
+        }
+        assert.ok(fake.runs[0].args.includes('model_reasoning_effort="low"'));
+        assert.ok(fake.runs[0].args.includes('garden'));
+        assert.ok(fake.runs[2].signal?.aborted);
+        const recovered = await lookup('orchard');
+        assert.match(recovered.content[0].text, /trees.example/);
+        assert.equal(turn.lines.length, 1);
+        const edit = await call(turn.token, 'write_file', {
+          path: '~/Notes/orchard.html',
+          text: '<h1>Quince</h1>'
+        });
+        assert.match(edit, /Waiting for the user's approval/);
+        const rows = (await mem.egress({ limit: 20 })).filter(
+          (r) => r.purpose === 'live:search_web'
+        );
+        assert.equal(rows.filter((r) => r.ok).length, 1);
+        assert.equal(rows.filter((r) => !r.ok).length, 4);
+      });
+      const events = JSON.stringify(db.read(0));
+      assert.match(events, /"webFailure":"timeout"/);
+      assert.match(events, /"webFailure":"limit"/);
+      assert.doesNotMatch(events, /trees.example|quince|orchard.html/);
+    } finally {
+      closeTurn(turn);
+      useCliRunner(null);
+      db.close();
+    }
+  });
+
   test('a Make idea gets only stored reads and draft cards, even with file access on', async () => {
     const chat = 'make-a-brief';
     const turn = openTurn({
@@ -423,6 +534,30 @@ describe('the local endpoint', () => {
     closeTurn(turn);
     assert.match(named, /~\/Notes\/orchard\.md/);
     assert.match(worded, /~\/Notes\/orchard\.md, line 4: Order two pear whips/);
+  });
+
+  test('a rejected tool argument records only the known tool and where it stopped', async () => {
+    const { openHistory } = await import('#lib/server/diagnostic-store.ts');
+    const { withHistory } = await import('#lib/server/diagnostics.ts');
+    const db = openHistory(join(dir, 'refused-events'));
+    const turn = openTurn({ agent: ACCESS.agent, access: ACCESS, firstLine: 1, now: new Date() })!;
+    try {
+      await withHistory(db, async () => {
+        await rpc(turn.token, 'tools/call', {
+          name: 'read_file',
+          arguments: { path: '~/Notes/orchard.md', from_line: -1 }
+        });
+        await rpc(turn.token, 'tools/call', { name: 'invented-private-name', arguments: {} });
+        await call(turn.token, 'read_file', { path: '~/Notes/orchard.md' });
+      });
+      const events = JSON.stringify(db.read(0));
+      assert.equal(events.match(/"beforeTool":true/g)?.length, 1);
+      assert.equal(events.match(/"mcp.live"/g)?.length, 2);
+      assert.doesNotMatch(events, /orchard|invented-private-name|from_line/);
+    } finally {
+      closeTurn(turn);
+      db.close();
+    }
   });
 
   test('with the debug log on, every tool call is kept with its arguments as sent, a refused one marked, and a listing not at all', async () => {

@@ -2,6 +2,9 @@ import { error, json } from '@sveltejs/kit';
 import type { AccessChoice, WriteFolder } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { readHome } from '#lib/server/homes.ts';
+import { record } from '#lib/server/diagnostics.ts';
+import { changeBytes, KEEP_DAYS } from '#lib/server/live/journal.ts';
+import { savingKey, chatField, fileSaving } from '#lib/server/live/file-saving.ts';
 import { shown } from '#lib/server/live/scope.ts';
 import { ADD_REFUSED, addable, writeFoldersOf } from '#lib/server/live/write-scope.ts';
 
@@ -10,7 +13,10 @@ import { ADD_REFUSED, addable, writeFoldersOf } from '#lib/server/live/write-sco
  * (docs/decisions/2026-12-07_uuli-writes-on-the-mac.md). `asked` is false on an older setup that
  * has not been asked yet, so a chat asks once.
  */
-export async function GET() {
+export async function GET(event?: { url: URL }) {
+  if (event?.url.searchParams.has('storage'))
+    return json({ bytes: await changeBytes(), days: KEEP_DAYS });
+  const chat = event?.url.searchParams.get('chat') || undefined;
   const access = await (await memory()).getSetting<AccessChoice>('access');
   const home = readHome();
   return json({
@@ -20,7 +26,13 @@ export async function GET() {
     picked: !!access?.agent,
     create: access?.autoCreateFiles === true,
     edit: access?.autoEditFiles === true,
-    folders: writeFoldersOf(access).map((f) => ({ ...f, shown: shown(f.path, home) }))
+    folders: await Promise.all(
+      writeFoldersOf(access).map(async (f) => ({
+        ...f,
+        shown: shown(f.path, home),
+        ...(await fileSaving(f.path, chat))
+      }))
+    )
   });
 }
 
@@ -35,8 +47,61 @@ export async function POST({ request }) {
     remove?: unknown;
     action?: unknown;
     allow?: unknown;
+    saving?: unknown;
+    folder?: unknown;
+    chat?: unknown;
   };
   const mem = await memory();
+  if (body.saving !== undefined) {
+    const { saving, folder, chat } = body;
+    if (
+      (saving !== 'ask' && saving !== 'chat' && saving !== 'always') ||
+      typeof folder !== 'string' ||
+      (chat !== undefined && (typeof chat !== 'string' || !chat)) ||
+      (saving === 'chat' && !chat)
+    )
+      error(400, 'Choose a file permission and folder.');
+    try {
+      const access = await mem.getSetting<AccessChoice>('access');
+      const allowed = writeFoldersOf(access).some(
+        (f) => f.path === folder && f.kind === 'everyday'
+      );
+      const root = addable(folder, access);
+      if (
+        !allowed ||
+        (saving !== 'ask' &&
+          (!access?.liveReads ||
+            !access.liveWrites ||
+            access.privateMode ||
+            !root.ok ||
+            root.kind !== 'everyday' ||
+            root.path !== folder))
+      )
+        error(409, 'Choose an available everyday folder with file access enabled.');
+      if (chat && !(await mem.db.query('select 1 from chats where id=$1', [chat])).rows.length)
+        error(404, 'Chat not found.');
+      const key = savingKey(folder);
+      if (chat)
+        await mem.mergeSetting(key, {
+          [chatField(chat)]: saving !== 'ask',
+          ...(saving === 'always' ? { all: true } : {})
+        });
+      else await mem.setSetting(key, { all: saving === 'always' });
+      record('chat.fileSaving', {
+        mode: saving,
+        scope: chat && saving !== 'always' ? 'chat' : 'all',
+        outcome: 'saved'
+      });
+      return json({ ok: true });
+    } catch (e) {
+      record(
+        'chat.fileSaving',
+        { mode: saving, scope: chat && saving !== 'always' ? 'chat' : 'all', outcome: 'failed' },
+        'error'
+      );
+      throw e;
+    }
+  }
   if (body.action !== undefined) {
     if ((body.action !== 'create' && body.action !== 'edit') || typeof body.allow !== 'boolean')
       error(400, 'Choose create or edit');
@@ -45,6 +110,7 @@ export async function POST({ request }) {
     return json({ ok: true });
   }
   if (typeof body.on === 'boolean') {
+    if (!body.on) await mem.db.query("delete from settings where key like 'file-saving:%'");
     await mem.mergeSetting('access', { liveWrites: body.on });
     return json({ ok: true });
   }
@@ -62,6 +128,7 @@ export async function POST({ request }) {
     return json({ ok: true, folder: { path: a.path, kind: a.kind, shown: a.shown } });
   }
   if (typeof body.remove === 'string') {
+    await mem.db.query('delete from settings where key=$1', [savingKey(body.remove)]);
     await mem.mergeSetting('access', {
       writeFolders: folders.filter((f) => f.path !== body.remove),
       writeDefaults: true

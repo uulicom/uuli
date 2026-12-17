@@ -11,6 +11,7 @@ test('approval takes precedence, and finished work clears on reading', () => {
     trail: { ms: 3200, steps: [], summary: '' }
   };
   assert.equal(chatStatus(true, true, false)?.group, 'Needs you');
+  assert.equal(chatStatus(true, false, false, [], true)?.label, 'Review needed');
   assert.equal(chatStatus(true, false, true, [line])?.group, 'Running');
   assert.equal(chatStatus(false, false, true, [line])?.duration, 3200);
   assert.equal(chatStatus(false, false, false, [line]), undefined);

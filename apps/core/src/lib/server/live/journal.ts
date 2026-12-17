@@ -2,6 +2,10 @@
 // step's intent line is written before the change; the file as it was and as Uuli left it are
 // kept by their hash in Uuli's data (mode 0600), never in memory and never read by a chat. Lines
 // hold paths, sizes and hashes, never words. docs/decisions/2026-12-07_uuli-writes-on-the-mac.md
+import { gzipSync, gunzipSync } from 'node:zlib';
+import { opendir, lstat } from 'node:fs/promises';
+import { record } from '../diagnostics.ts';
+import type { ChangeSet } from './changes.ts';
 import { createHash, randomBytes } from 'node:crypto';
 import {
   appendFileSync,
@@ -129,9 +133,15 @@ export function steps(): StepState[] {
 export function keepImage(bytes: Buffer): string {
   const h = hashOf(bytes);
   const p = join(imagesDir(), h);
-  if (!existsSync(p)) {
+  if (!existsSync(p) && !existsSync(p + '.gz')) {
     mkdirSync(imagesDir(), { recursive: true, mode: 0o700 });
-    writeFileSync(p, bytes, { mode: 0o600 });
+    // Keep large binary files off the synchronous compression path.
+    const packed =
+      bytes.length >= 1024 && bytes.length <= 4 * 1024 * 1024
+        ? gzipSync(bytes, { level: 1 })
+        : null;
+    if (packed && packed.length < bytes.length * 0.9) writeWhole(p + '.gz', packed, 0o600);
+    else writeWhole(p, bytes, 0o600);
   }
   return h;
 }
@@ -139,7 +149,9 @@ export function keepImage(bytes: Buffer): string {
 /** A kept file's bytes, or null when it is gone. */
 export function image(hash: string): Buffer | null {
   try {
-    return readFileSync(join(imagesDir(), hash));
+    if (!/^[a-f0-9]{64}$/.test(hash)) return null;
+    const p = join(imagesDir(), hash);
+    return existsSync(p) ? readFileSync(p) : gunzipSync(readFileSync(p + '.gz'));
   } catch {
     return null;
   }
@@ -393,58 +405,118 @@ export function undoFile(s: StepState): Undone {
   return { ok: true };
 }
 
-/** Whether a Trash move took every file: `trashFiles` answers where each landed, null for none. */
-const moved = (r: unknown): boolean => Array.isArray(r) && r.every((x) => typeof x === 'string');
+/** Logical sizes. APFS clones can share blocks with the working tree. */
+export async function changeBytes(): Promise<number | null> {
+  async function size(dir: string): Promise<number> {
+    let bytes = 0;
+    for await (const entry of await opendir(dir)) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) bytes += await size(path);
+      else if (entry.isFile()) bytes += (await lstat(path)).size;
+    }
+    return bytes;
+  }
+  try {
+    const bytes = existsSync(changesDir()) ? await size(changesDir()) : 0;
+    record('chat.changeHistory', { action: 'measure', outcome: 'done' });
+    return bytes;
+  } catch {
+    record('chat.changeHistory', { action: 'measure', outcome: 'failed' }, 'warn');
+    return null;
+  }
+}
 
-/**
- * Drops what is kept for changes older than `KEEP_DAYS`. The file as it was before a delete, and
- * what an Undo of a command set aside, go to the Trash through `trash` instead, so nothing Uuli
- * took away is lost for good while the Trash keeps it. Never throws.
- */
+// A proposal and its review text can exist before any journal step does.
+function protectCards(keep: Set<string>, cut: number) {
+  const dir = join(changesDir(), 'sets');
+  if (!existsSync(dir)) return;
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith('.json')) continue;
+    const set = JSON.parse(readFileSync(join(dir, name), 'utf8')) as ChangeSet;
+    for (const i of set.items) {
+      if (Date.parse(set.at) < cut && i.state !== 'waiting') continue;
+      for (const h of [i.base, i.last, i.blob, i.doc?.source]) if (h) keep.add(h);
+    }
+  }
+}
+
+let pruning = false;
+/** Expire completed steps only after any required Trash moves succeed. */
 export async function prune(
   trash: (paths: string[]) => Promise<unknown>,
   now = Date.now()
 ): Promise<void> {
+  if (pruning) return;
+  pruning = true;
   try {
-    const all = steps();
     const cut = now - KEEP_DAYS * 86_400_000;
-    const keep = new Set<string>();
-    const old: StepState[] = [];
-    for (const s of all) {
-      if (Date.parse(s.at) >= cut) {
-        for (const h of [s.before, s.after]) if (h) keep.add(h);
-      } else old.push(s);
-    }
+    const old = steps().filter((s) => s.done && Date.parse(s.at) < cut);
+    const expired = new Set(old.map((s) => s.id));
     const toTrash: string[] = [];
-    const shelf = join(changesDir(), 'to-trash');
+    const snaps = join(changesDir(), 'snapshots');
     for (const s of old) {
-      if (s.kind === 'delete' && s.before && !keep.has(s.before) && !s.undone) {
+      if (s.kind === 'delete' && s.ok && s.before && !s.undone) {
         const was = image(s.before);
+        const p0 = join(imagesDir(), s.before);
+        if (!was && (existsSync(p0) || existsSync(p0 + '.gz')))
+          throw new Error('Unreadable backup');
         if (was) {
-          const p = join(shelf, s.id, basename(s.path));
+          if (!/^s[a-z0-9]+$/.test(s.id)) return;
+          const p = join(changesDir(), 'to-trash', s.id, basename(s.path));
           mkdirSync(dirname(p), { recursive: true });
-          writeFileSync(p, was, { mode: 0o600 });
+          writeWhole(p, was, 0o600);
           toTrash.push(p);
         }
       }
+      if (s.snapshot && /^k[a-z0-9]+$/.test(s.snapshot)) {
+        const aside = join(snaps, s.snapshot + '-aside');
+        if (existsSync(aside)) toTrash.push(aside);
+      }
     }
-    // When the Trash took none or only some, nothing more goes now: the next prune tries again.
-    if (toTrash.length && !moved(await trash(toTrash))) return;
-    for (const s of old)
-      for (const h of [s.before, s.after])
-        if (h && !keep.has(h)) rmSync(join(imagesDir(), h), { force: true });
-    const snaps = join(changesDir(), 'snapshots');
-    if (existsSync(snaps)) {
-      const set = new Set(old.map((s) => s.snapshot).filter(Boolean));
-      const aside: string[] = [];
-      for (const name of readdirSync(snaps))
-        if (set.has(name.replace(/(-aside|\.json)$/, ''))) {
-          if (name.endsWith('-aside')) aside.push(join(snaps, name));
-          else rmSync(join(snaps, name), { recursive: true, force: true });
-        }
-      if (aside.length && !moved(await trash(aside))) return;
+    if (toTrash.length) {
+      const result = await trash(toTrash);
+      if (
+        !Array.isArray(result) ||
+        result.length !== toTrash.length ||
+        !result.every((x) => typeof x === 'string')
+      ) {
+        record('chat.changeHistory', { action: 'prune', outcome: 'deferred' }, 'warn');
+        return;
+      }
     }
-  } catch (e) {
-    console.error('uuli: could not prune what changes kept', e);
+    // Trash can yield to another writer. Re-read before the synchronous sweep and atomic swap.
+    const raw = existsSync(journalFile()) ? readFileSync(journalFile(), 'utf8') : '';
+    const lines = raw
+      .split('\n')
+      .filter(Boolean)
+      .filter((rawLine) => {
+        const line = JSON.parse(rawLine) as Line;
+        return !expired.has(line.id);
+      });
+    const keep = new Set<string>();
+    for (const s of steps()) {
+      if (expired.has(s.id)) continue;
+      for (const h of [s.before, s.after]) if (h) keep.add(h);
+    }
+    protectCards(keep, cut);
+    if (existsSync(imagesDir()))
+      for (const name of readdirSync(imagesDir())) {
+        const hash = name.match(/^([a-f0-9]{64})(?:\.gz)?$/)?.[1];
+        if (!hash || keep.has(hash)) continue;
+        const p = join(imagesDir(), name);
+        if (lstatSync(p).mtimeMs < cut) rmSync(p, { force: true });
+      }
+    for (const s of old) {
+      if (!s.snapshot || !/^k[a-z0-9]+$/.test(s.snapshot)) continue;
+      rmSync(join(snaps, s.snapshot), { recursive: true, force: true });
+      rmSync(join(snaps, s.snapshot + '.json'), { force: true });
+    }
+    if (expired.size)
+      writeWhole(journalFile(), Buffer.from(lines.length ? lines.join('\n') + '\n' : ''), 0o600);
+    record('chat.changeHistory', { action: 'prune', outcome: 'done' });
+  } catch {
+    record('chat.changeHistory', { action: 'prune', outcome: 'failed' }, 'warn');
+  } finally {
+    pruning = false;
   }
 }
