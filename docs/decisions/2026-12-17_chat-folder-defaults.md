@@ -1,0 +1,7 @@
+Decision (2026-12-17, product owner): Each chat folder can set a starting AI profile, model, reasoning level and project folder. New chats copy these choices. Without an override, Uuli uses the person's usual settings.
+
+Changing a folder leaves existing conversations alone. When moving one or more chats, the person chooses which settings to apply. A reasoning level belongs to its model and a model belongs to its profile. Moving alone keeps current choices.
+
+A project folder sets the starting point for local file tools. Access checks, approvals and the boundaries of an active work session still apply. Folder paths stay out of the system prompt and diagnostics.
+
+See `apps/core/src/lib/server/folder-defaults.ts` and `apps/core/src/lib/chats/FolderSettings.svelte`.

@@ -8,7 +8,7 @@ import { SEARCH_CONTEXT, READ_CONTEXT } from '#lib/agent-context.ts';
 // fenced) and recorded in the ledger before it is given. Nothing here changes the Mac or memory.
 // docs/decisions/2026-12-07_a-chat-reads-the-mac-live.md
 import { createHash } from 'node:crypto';
-import { basename } from 'node:path';
+import { basename, isAbsolute, join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
@@ -491,6 +491,23 @@ function registerLookups(server: McpServer, turn: LiveTurn): void {
     );
 }
 
+// Resolve locally, before the normal read, write and session checks. A path is never
+// interpolated into the system prompt or treated as permission to use the folder.
+function filePath(turn: LiveTurn) {
+  return z
+    .string()
+    .refine(
+      (value) => turn.project !== null || isAbsolute(value.trim()) || /^~(\/|$)/.test(value.trim()),
+      'Project folder unavailable.'
+    )
+    .overwrite((value) => {
+      const path = value.trim();
+      return turn.project && !isAbsolute(path) && !/^~(\/|$)/.test(path)
+        ? join(turn.project, path)
+        : value;
+    });
+}
+
 function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]): McpServer {
   const server = new McpServer(
     { name: LOCAL_SERVER, version: '0.0.1' },
@@ -613,7 +630,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
         title: 'List a folder',
         description: `The files and folders in one folder on the user's Mac, with sizes and changed dates. Path like "~/Documents" or "~/code/app". depth 2 also lists one level inside each folder. Reaches the home folder and the folders the user picked, except Library, private settings, keys and Uuli's own data.${skillHint} ${FENCED}`,
         inputSchema: {
-          path: z.string().describe('The folder, such as "~/Documents"'),
+          path: filePath(turn).describe('The folder, such as "~/Documents"'),
           depth: z.number().int().min(1).max(2).optional(),
           offset: pageOffset
         }
@@ -630,7 +647,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
         title: "Open a file's text",
         description: `Part of one file's text on the user's Mac: from from_line (1 is the first), at most 200 lines a call. Text and code files up to 2 MB, slide text of unchanged presentations made in this chat, PDF, Word, RTF and OpenDocument documents, and the words in a scanned PDF or a photo or image of paper (png, jpg, heic), read on the Mac by its own text recognition. Says when more follows and when words came from a scan.${skillHint} ${FENCED}`,
         inputSchema: {
-          path: z.string().describe('The file, such as "~/Documents/lease.pdf"'),
+          path: filePath(turn).describe('The file, such as "~/Documents/lease.pdf"'),
           from_line: z.number().int().min(1).optional(),
           lines: z.number().int().min(1).optional()
         }
@@ -654,26 +671,35 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
       'search_files' satisfies LiveTool,
       {
         title: 'Search file names and text',
-        description: `Files on the user's Mac whose name or text holds some words, in one folder (the home folder when left out). what: names, text or both (the default). At most 30 hits, each with its path and, for text, the line number and line.${skillHint} ${FENCED}`,
+        description: `Files on the user's Mac whose name or text holds some words, in one folder (the ${turn.project !== undefined ? 'project' : 'home'} folder when left out). what: names, text or both (the default). At most 30 hits, each with its path and, for text, the line number and line.${skillHint} ${FENCED}`,
         inputSchema: {
           query: z.string().describe('The words to find'),
-          in: z.string().optional().describe('The folder to search, such as "~/code"'),
+          in: filePath(turn).optional().describe('The folder to search, such as "~/code"'),
           what: z.enum(['names', 'text', 'both']).optional(),
           limit: z.number().int().min(1).max(30).optional(),
           offset: pageOffset
         }
       },
-      (q) =>
-        installed(q.in) ??
-        answer(
-          turn,
-          'search_files',
-          () =>
-            withReadOffer(turn, q.in ?? '~', false, () =>
-              searchFiles(q.query, q.in, q.what ?? 'both', q.limit ?? 30, access, q.offset)
-            ),
-          q
-        )
+      (q) => {
+        if (q.in === undefined && turn.project === null)
+          return {
+            isError: true,
+            content: [{ type: 'text' as const, text: 'Project folder unavailable.' }]
+          };
+        const folder = q.in ?? turn.project ?? undefined;
+        return (
+          installed(folder) ??
+          answer(
+            turn,
+            'search_files',
+            () =>
+              withReadOffer(turn, folder ?? '~', false, () =>
+                searchFiles(q.query, folder, q.what ?? 'both', q.limit ?? 30, access, q.offset)
+              ),
+            q
+          )
+        );
+      }
     );
     server.registerTool(
       'repo_history' satisfies LiveTool,
@@ -681,7 +707,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
         title: "A repo's history",
         description: `A git repo on the user's Mac, from any folder in it. what: log (commits with date, author, subject and files; since a date, at most limit), status (branch and changed files) or changes (how much each file changed since the last commit, never the changed lines). ${FENCED}`,
         inputSchema: {
-          path: z.string().describe('A folder in the repo, such as "~/code/app"'),
+          path: filePath(turn).describe('A folder in the repo, such as "~/code/app"'),
           what: z.enum(['log', 'status', 'changes']).optional(),
           since: z.string().optional().describe('A date, such as "2026-12-01"'),
           limit: z.number().int().min(1).max(50).optional()
@@ -1154,7 +1180,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
       title: 'Change part of a file',
       description: `Replaces old_text with new_text in one text file on the user's Mac. old_text must be in the file exactly once, spaces and line breaks too, unless all is true. Read the file first. ${where}`,
       inputSchema: {
-        path: z.string().describe('The file, such as "~/code/app/src/list.ts"'),
+        path: filePath(turn).describe('The file, such as "~/code/app/src/list.ts"'),
         old_text: z.string(),
         new_text: z.string(),
         all: z.boolean().optional(),
@@ -1172,7 +1198,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
       title: 'Write a whole file',
       description: `Creates a text file of any kind (.md, .txt, .csv, .html, .py, .ics and the like), or replaces a whole one, with text. Prefer edit_file for a change to part of a file. For a PDF or a Word, RTF or ODT document use make_document. ${where}`,
       inputSchema: {
-        path: z.string().describe('The file, such as "~/code/app/src/new.ts"'),
+        path: filePath(turn).describe('The file, such as "~/code/app/src/new.ts"'),
         text: z.string(),
         ...BECAUSE_SAID
       }
@@ -1185,7 +1211,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     {
       title: 'Delete a file',
       description: `Deletes one file of any kind. Uuli keeps it whole first, so Undo brings it back. ${where}`,
-      inputSchema: { path: z.string(), ...BECAUSE_SAID }
+      inputSchema: { path: filePath(turn), ...BECAUSE_SAID }
     },
     ({ path, because, said }) =>
       answer(turn, 'delete_file', () => deleteFile(turn, path, { because, said }))
@@ -1195,7 +1221,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     {
       title: 'Move or rename a file',
       description: `Moves or renames one file of any kind and size, within a folder or from one to another (such as from Downloads into a new folder in Documents), never over another file. A rename on disk: the file is not read. A folder the new place needs is made. A "to" that is a folder keeps the file's name. ${where}`,
-      inputSchema: { from: z.string(), to: z.string(), ...BECAUSE_SAID }
+      inputSchema: { from: filePath(turn), to: filePath(turn), ...BECAUSE_SAID }
     },
     ({ from, to, because, said }) =>
       answer(turn, 'move_file', () => moveFile(turn, from, to, { because, said }))
@@ -1244,7 +1270,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     {
       title: 'Return a designed file',
       description: `Offer the exact bytes of the latest checked design_file version to the user. Keep the requested extension. No need to run the code again. ${where}`,
-      inputSchema: { version: z.string().max(32), path: z.string(), ...BECAUSE_SAID }
+      inputSchema: { version: z.string().max(32), path: filePath(turn), ...BECAUSE_SAID }
     },
     ({ path, version, because, said }) =>
       answer(turn, 'finish_file', () => finishFile(turn, path, version, { because, said }))
@@ -1255,7 +1281,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
       title: 'Make a document',
       description: `Makes a simple PDF, a Word document (.docx), an RTF or ODT document, or a web page (.html) on the user's Mac from Markdown you write: headings, paragraphs, bold and italic, lists, tables, quotes and code, and a line of only \\newpage to start a new page. The kind comes from the path's extension. For custom layouts and presentations use design_file instead. For PDF, HTML, or a standalone .png, put each picture on its own line with ![description](drawing:1) for the first SVG in drawings.${turn.write?.imageHome ? ' You can use your native image generation tool if available. Generate one image at a time before this call, then use ![description](generated:1), ![description](generated:2), etc. in creation order from this turn only. Never use paths or URLs. If earlier images expired, generate them again.' : ''} Use one reference alone for a standalone PNG. No remote images are loaded. To revise a document, make it again at the same path: it replaces the file, the old one kept for Undo. ${where}`,
       inputSchema: {
-        path: z.string().describe('The file, such as "~/Downloads/Week plan.pdf"'),
+        path: filePath(turn).describe('The file, such as "~/Downloads/Week plan.pdf"'),
         markdown: z
           .string()
           .describe(
@@ -1291,7 +1317,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
       title: 'Make a spreadsheet',
       description: `Makes an Excel workbook (.xlsx, one or more sheets) or a CSV file (one sheet) from rows you give: each row a list of cells, each cell text, a number, true or false, or null. The first row is the header, bold in a workbook. A cell starting with "=" is a formula, unless it reaches outside the workbook. ${where}`,
       inputSchema: {
-        path: z.string().describe('The file, such as "~/Documents/Budget.xlsx"'),
+        path: filePath(turn).describe('The file, such as "~/Documents/Budget.xlsx"'),
         sheets: z.array(z.object({ name: z.string().optional(), rows: z.array(z.array(cell)) })),
         ...BECAUSE_SAID
       }
@@ -1307,8 +1333,8 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
       title: 'Convert, resize or crop an image',
       description: `Makes an image from another: to another kind by the new path's extension (.jpg, .png, .heic, .tiff, .gif, .bmp), cut around its middle to crop_width × crop_height, resized to width and/or height, or to at most max pixels on its longest side. The new path may be the same file, kept first for Undo. ${where}`,
       inputSchema: {
-        from: z.string(),
-        to: z.string(),
+        from: filePath(turn),
+        to: filePath(turn),
         max: z.number().int().optional(),
         width: z.number().int().optional(),
         height: z.number().int().optional(),
@@ -1340,8 +1366,8 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
       title: 'Merge, split or take pages from PDFs',
       description: `Makes one PDF from pages of one or more PDFs, in the order given: a merge (several sources), a split or pages taken out (one source with pages such as "1-3, 7" or "4-"). Call it once per PDF to make. ${where}`,
       inputSchema: {
-        sources: z.array(z.object({ path: z.string(), pages: z.string().optional() })),
-        to: z.string(),
+        sources: z.array(z.object({ path: filePath(turn), pages: z.string().optional() })),
+        to: filePath(turn),
         ...BECAUSE_SAID
       }
     },
@@ -1358,7 +1384,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
         title: 'Offer a work session',
         description:
           'Shows the user a "Let Uuli work here" button above the chat box for one repo (a folder with git). Call it when they ask for work in a repo that needs a session: running its tests, checks or commands, committing, or changes inside the repo. Only their click starts the session; then ask again.',
-        inputSchema: { path: z.string().describe('The repo, such as "~/code/app"') }
+        inputSchema: { path: filePath(turn).describe('The repo, such as "~/code/app"') }
       },
       ({ path }) => answer(turn, 'offer_work_session', async () => offerSession(turn, path))
     );

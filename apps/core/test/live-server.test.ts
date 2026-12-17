@@ -511,6 +511,22 @@ describe('the local endpoint', () => {
     assert.equal(turn.lines.length, 0);
   });
 
+  test('chat projects anchor relative file tools without changing read permissions', async () => {
+    const turn = openTurn({ agent: ACCESS.agent, access: ACCESS, firstLine: 7, now: new Date() })!;
+    turn.project = join(process.env.UULI_SCAN_HOME!, 'Projects', 'kettle');
+    try {
+      assert.match(await call(turn.token, 'list_folder', { path: '.' }), /README\.md/);
+      assert.match(await call(turn.token, 'read_file', { path: 'README.md' }), /Kettle boils/);
+      assert.match(await call(turn.token, 'read_file', { path: '.env' }), /never opens key/);
+      assert.match(
+        await call(turn.token, 'search_files', { query: 'README', what: 'names' }),
+        /README\.md/
+      );
+    } finally {
+      closeTurn(turn);
+    }
+  });
+
   test('a listing leaves out what it may not open, and an AI instruction file reads as data', async () => {
     const turn = openTurn({ agent: ACCESS.agent, access: ACCESS, firstLine: 7, now: new Date() })!;
     const listed = await call(turn.token, 'list_folder', { path: '~/Projects/kettle' });

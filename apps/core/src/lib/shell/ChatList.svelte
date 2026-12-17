@@ -31,6 +31,10 @@
   import { permits } from '#lib/permits/permits.svelte.ts';
   import { hasChatActivity } from '#lib/chats/thread.ts';
   import { platform } from '#lib/platform.svelte.ts';
+  import FolderSettings from '#lib/chats/FolderSettings.svelte';
+  import type { FolderDefaults } from '#lib/chats/models.ts';
+  import { get } from '#lib/api.ts';
+  import { toast } from '#lib/ui/toast.svelte.ts';
   import Confirm from '#lib/ui/Confirm.svelte';
   import Icon, { type IconName } from '#lib/ui/Icon.svelte';
   import { FLIP, land } from '#lib/ui/motion.ts';
@@ -336,16 +340,30 @@
     menu = null;
     if (refocus) from?.focus();
   }
+  let settings = $state<{
+    folder: ChatFolder;
+    defaults: FolderDefaults;
+    ids?: string[];
+    done?: () => void;
+  }>();
+  async function review(folder: ChatFolder, ids?: string[], done?: () => void) {
+    const defaults = await get<FolderDefaults>(
+      '/api/chats/folders/' + encodeURIComponent(folder.id)
+    ).catch(() => null);
+    if (!defaults) return toast('Couldn’t load folder settings. Try again.');
+    if (ids && !defaults.choice && !defaults.project) {
+      if (await moveChats(ids, folder.id)) done?.();
+      return;
+    }
+    settings = { folder, defaults, ids, done };
+  }
   const moveItems = (ids: string[], at: string | null | undefined, done: () => void): Item[] => [
     { head: 'Move to' },
     ...folders.list.map((f): Item => ({
       label: f.name,
       icon: 'folder',
       on: at === f.id,
-      run: async () => {
-        await moveChats(ids, f.id);
-        done();
-      }
+      run: () => review(f, ids, done)
     })),
     { label: 'New folder…', icon: 'folder-plus', run: () => newFolder(ids) },
     ...(at !== null
@@ -375,6 +393,7 @@
       if (!f) return [];
       return [
         { label: 'New chat here', icon: 'plus', run: () => newChatHere(f.id) },
+        { label: 'Settings…', icon: 'settings', run: () => review(f) },
         { label: 'Rename', icon: 'pencil', run: () => (naming = { id: f.id, text: f.name }) },
         {
           label: 'Delete folder…',
@@ -994,6 +1013,11 @@
   </div>
 {/if}
 
+{#if settings}
+  {#key settings}
+    <FolderSettings {...settings} close={() => (settings = undefined)} />
+  {/key}
+{/if}
 {#if ask && asked}
   <Confirm
     title={asked.title}

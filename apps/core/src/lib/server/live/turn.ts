@@ -109,6 +109,8 @@ export interface LiveTurn {
   devTools?: import('./dev-tools.ts').DevTools;
   pagePermit?: import('../ai/permits.ts').PermitCall;
   webModel?: string;
+  /** Default for relative paths only. Null if a saved location became unavailable. */
+  project?: string | null;
   pages?: PageVisit[];
   readonly token: string;
   readonly agent: AgentChoice;

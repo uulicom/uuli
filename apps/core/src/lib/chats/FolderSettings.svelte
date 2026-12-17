@@ -1,0 +1,291 @@
+<script lang="ts">
+  import { onMount, untrack } from 'svelte';
+  import { get, send, Refused } from '#lib/api.ts';
+  import Confirm from '#lib/ui/Confirm.svelte';
+  import Dropdown from '#lib/ui/Dropdown.svelte';
+  import { toast } from '#lib/ui/toast.svelte.ts';
+  import { AI_NAME } from './progress.ts';
+  import { chatsWord, moveChats, type ChatFolder } from './folders.svelte.ts';
+  import {
+    modelOf,
+    reasoningOf,
+    type ChatModels,
+    type ChatProfile,
+    type FolderDefaults
+  } from './models.ts';
+
+  let {
+    folder,
+    defaults,
+    ids,
+    done,
+    close
+  }: {
+    folder: ChatFolder;
+    defaults: FolderDefaults;
+    ids?: string[];
+    done?: () => void;
+    close: () => void;
+  } = $props();
+  const initial = untrack(() => defaults);
+  let profile = $state(initial.choice?.profile ?? '');
+  let model = $state(initial.choice?.override?.model ?? '');
+  let effort = $state(initial.choice?.override?.effort ?? '');
+  let project = $state(initial.project ?? '');
+  let useAI = $state(false);
+  let useModel = $state(false);
+  let useEffort = $state(false);
+  let useFolder = $state(false);
+  let data = $state<ChatModels>();
+  let locations = $state<string[]>([]);
+  let busy = $state(false);
+  let failure = $state('');
+  const label = (p: ChatProfile) => AI_NAME[p.cli] + (p.label === 'Default' ? '' : ' · ' + p.label);
+  const primary = $derived(data?.profiles.find((p) => p.id === data?.primary));
+  const active = $derived(profile ? data?.profiles.find((p) => p.id === profile) : primary);
+  const effective = $derived(
+    active && modelOf(active, model ? { model, effort: '' } : active.saved)
+  );
+  const fallback = $derived(
+    active && reasoningOf(active, model ? { model, effort: '' } : active.saved)
+  );
+  const level = (s: string) =>
+    s === 'xhigh' ? 'Extra high' : s.charAt(0).toUpperCase() + s.slice(1);
+  const apply = $derived(useAI || useFolder);
+  const box = 'accent-(--color-accent) size-4 shrink-0';
+  const row =
+    'bg-surface-window text-content-primary flex items-center gap-3 rounded-8 px-3 py-2 text-small';
+  onMount(() => {
+    void get<ChatModels>('/api/chat-models')
+      .then((v) => (data = v))
+      .catch(() => (failure = 'Couldn’t load AI profiles. Close and try again.'));
+    if (!ids)
+      void get<{ folders: { shown: string }[] }>('/api/live-writes')
+        .then((v) => (locations = v.folders.map((f) => f.shown)))
+        .catch(() => {});
+  });
+
+  function pickProfile(value: string) {
+    profile = value;
+    model = '';
+    effort = '';
+  }
+  function pickModel(value: string) {
+    if (value && active) profile = active.id;
+    model = value;
+    effort = '';
+  }
+  function pickEffort(value: string) {
+    if (value && active && effective) {
+      profile = active.id;
+      model = effective.id;
+    }
+    effort = value;
+  }
+  async function submit() {
+    if (busy || (!ids && !data)) return;
+    busy = true;
+    failure = '';
+    try {
+      if (ids) {
+        const selected: FolderDefaults = {};
+        if (useFolder) selected.project = project;
+        if (useAI)
+          selected.choice = {
+            profile,
+            ...(useModel && model ? { override: { model, effort: useEffort ? effort : '' } } : {})
+          };
+        if (!(await moveChats(ids, folder.id, apply ? selected : undefined))) {
+          failure =
+            'Couldn’t move. Wait for any answers to finish and check the folder settings, or move without changes.';
+          return;
+        }
+        done?.();
+      } else {
+        const next: FolderDefaults = {};
+        if (profile) next.choice = { profile, ...(model ? { override: { model, effort } } : {}) };
+        if (project.trim()) next.project = project.trim();
+        await send('/api/chats/folders/' + encodeURIComponent(folder.id), 'PUT', next);
+        toast('Folder settings saved.');
+      }
+      close();
+    } catch (e) {
+      failure =
+        e instanceof Refused && e.status === 400 && project.trim()
+          ? 'Enter an existing project folder Uuli can read, or clear the path.'
+          : 'Couldn’t save. Check the folder and AI settings and try again.';
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<Confirm
+  title={ids
+    ? 'Move ' + chatsWord(ids.length) + ' to ' + folder.name + '?'
+    : 'Settings for ' + folder.name}
+  confirm={ids ? (apply ? 'Move and apply' : 'Move only') : 'Save settings'}
+  danger={false}
+  busy={busy || (!data && !failure && !ids)}
+  onconfirm={submit}
+  oncancel={() => {
+    if (!busy) close();
+  }}
+>
+  <div
+    class="flex min-w-0 flex-col gap-3 overflow-y-auto pe-1 text-small"
+    style="max-block-size: max(8rem, 100dvh - 13rem)"
+  >
+    {#if ids}
+      <p>
+        Choose which settings to apply. Leave everything unchecked to keep the current settings.
+      </p>
+      {#if profile}
+        <label class={row}>
+          <input
+            type="checkbox"
+            class={box}
+            disabled={!active}
+            checked={useAI}
+            onchange={(e) => {
+              useAI = e.currentTarget.checked;
+              if (!useAI) useModel = useEffort = false;
+            }}
+          />
+          AI · {active ? label(active) : 'Profile unavailable'}
+        </label>
+        {#if model}
+          <label class={row}>
+            <input
+              type="checkbox"
+              class={box}
+              disabled={!active}
+              checked={useAI && useModel}
+              onchange={(e) => {
+                useModel = e.currentTarget.checked;
+                if (useModel) useAI = true;
+                else useEffort = false;
+              }}
+            />
+            Model · {model}
+          </label>
+          {#if effort}
+            <label class={row}>
+              <input
+                type="checkbox"
+                class={box}
+                disabled={!active}
+                checked={useAI && useModel && useEffort}
+                onchange={(e) => {
+                  useEffort = e.currentTarget.checked;
+                  if (useEffort) useAI = useModel = true;
+                }}
+              />
+              Reasoning · {level(effort)}
+            </label>
+          {/if}
+        {/if}
+        <p class="text-caption">
+          Choosing a model also selects its AI. Changing AI or model resets incompatible choices to
+          their defaults.
+        </p>
+      {/if}
+      {#if project}
+        <label class={row}>
+          <input type="checkbox" class={box} bind:checked={useFolder} />
+          <span class="wrap-anywhere">Project folder · {project}</span>
+        </label>
+      {/if}
+    {:else if data}
+      <p>New chats in this folder start with these settings. Existing chats stay as they are.</p>
+      <div class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2">
+        <span>AI profile</span>
+        <Dropdown
+          label="AI profile"
+          value={profile}
+          onchange={pickProfile}
+          options={[
+            { value: '', label: primary ? 'Uuli default · ' + label(primary) : 'Uuli default' },
+            ...data.profiles.map((p) => ({ value: p.id, label: label(p) })),
+            ...(profile && !active
+              ? [{ value: profile, label: 'Unavailable profile', disabled: true }]
+              : [])
+          ]}
+        />
+        {#if active}
+          <span>Model</span>
+          <Dropdown
+            label="Model"
+            value={model}
+            onchange={pickModel}
+            options={[
+              {
+                value: '',
+                label:
+                  'Default' +
+                  (modelOf(active, active.saved) ? ' · ' + modelOf(active, active.saved)?.id : '')
+              },
+              ...active.models.map((m) => ({ value: m.id, label: m.id }))
+            ]}
+          />
+          {#if effective?.efforts.length}
+            <span>Reasoning</span>
+            <Dropdown
+              label="Reasoning level"
+              value={effort}
+              onchange={pickEffort}
+              options={[
+                { value: '', label: fallback ? 'Default · ' + level(fallback) : 'Model default' },
+                ...effective.efforts.map((v) => ({ value: v, label: level(v) }))
+              ]}
+            />
+          {/if}
+        {/if}
+      </div>
+      {#if (profile && !active) || (model && !effective)}
+        <p class="text-status-danger-label">
+          This selection is unavailable. Choose another AI or model.
+        </p>
+      {/if}
+      <div class="border-border-subtle flex flex-col gap-2 border-t pt-3">
+        <label class="flex flex-col gap-1">
+          Project folder
+          <input
+            class="field text-content-primary h-8 min-w-0 px-2.5"
+            placeholder="Use Uuli’s default"
+            bind:value={project}
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </label>
+        {#if locations.length}
+          <Dropdown
+            label="Choose a saved folder"
+            value=""
+            onchange={(v) => (project = v)}
+            options={[
+              { value: '', label: 'Choose a saved folder…' },
+              ...locations.map((v) => ({ value: v, label: v }))
+            ]}
+          />
+        {/if}
+        <p class="text-caption">
+          Enter a path like ~/Documents/Plans or leave it blank. File access and work sessions still
+          need permission.
+        </p>
+      </div>
+      <button
+        type="button"
+        class="text-accent-label self-start font-medium hover:underline"
+        onclick={() => {
+          pickProfile('');
+          project = '';
+          failure = '';
+        }}
+      >
+        Use Uuli defaults
+      </button>
+    {/if}
+    {#if failure}<p role="alert" class="text-status-danger-label">{failure}</p>{/if}
+  </div>
+</Confirm>

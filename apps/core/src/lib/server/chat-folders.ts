@@ -2,6 +2,9 @@
 // archive or file them). A chat can be archived (tucked away, still found by search) and can sit
 // in one folder. Everything here takes many ids and says how many chats it changed, so the screen
 // can say the number it acted on.
+import { error } from '@sveltejs/kit';
+import { APPLY_DEFAULTS, checkDefaults, folderKey, projectKey } from './folder-defaults.ts';
+import { chatChoiceKey } from './chat-models.ts';
 import { randomUUID } from 'node:crypto';
 import { memory } from '@uuli/memory';
 import { removeChatTraces } from './chat/debug.ts';
@@ -100,6 +103,9 @@ export async function deleteFolder(
       `delete from chat_folders where id = $1 returning id`,
       [id]
     );
+    await tx.query('delete from settings where key=any($1::text[])', [
+      [folderKey(id), ...gone.flatMap((id) => [chatChoiceKey(id), projectKey(id)])]
+    ]);
     return { ok: f.rows.length > 0, deleted: gone.length, released };
   });
   // Once the chats are gone, their debug traces, which hold their words (`chat/debug.ts`).
@@ -137,19 +143,39 @@ export async function unarchiveChats(ids: unknown): Promise<number> {
  * Moves chats into a folder, or out of any folder with null. A chat moved from the archive comes
  * back with it. Returns how many chats are now there, or null when the folder does not exist.
  */
-export async function moveChats(ids: unknown, folder: string | null): Promise<number | null> {
+export async function moveChats(
+  ids: unknown,
+  folder: string | null,
+  apply?: unknown
+): Promise<number | null> {
   const list = idsOf(ids);
   const db = (await memory()).db;
-  if (folder !== null) {
-    const f = await db.query(`select 1 from chat_folders where id = $1`, [folder]);
-    if (!f.rows.length) return null;
-  }
-  if (!list.length) return 0;
-  const r = await db.query<{ id: string }>(
-    `update chats set folder_id = $2, archived_at = null where id = any($1::text[]) returning id`,
-    [list, folder]
-  );
-  return r.rows.length;
+  const selected = apply === undefined ? undefined : await checkDefaults(apply);
+  if (selected && !folder) error(400);
+  return db.transaction(async (tx) => {
+    if (folder !== null) {
+      const f = await tx.query<{ matches: boolean }>(
+        'select s.value @> $3::jsonb as matches from chat_folders f left join settings s on s.key=$2 where f.id=$1',
+        [
+          folder,
+          folderKey(folder),
+          JSON.stringify(selected, (key, value) =>
+            key === 'effort' && value === '' ? undefined : value
+          ) ?? '{}'
+        ]
+      );
+      if (!f.rows.length) return null;
+      if (selected && !f.rows[0].matches) error(409, 'The folder settings changed.');
+    }
+    if (!list.length) return 0;
+    const r = await tx.query<{ id: string }>(
+      `update chats set folder_id = $2, archived_at = null where id = any($1::text[]) returning id`,
+      [list, folder]
+    );
+    if (selected)
+      await tx.query(APPLY_DEFAULTS, [r.rows.map((c) => c.id), JSON.stringify(selected)]);
+    return r.rows.length;
+  });
 }
 
 /**
@@ -178,6 +204,9 @@ export async function deleteChats(
       "update settings set value=value - $1::text[] where (key like 'file-saving:%' or key like 'web-pages:%') and value ?| $1::text[]",
       [deleted.map((id) => 'chat:' + id)]
     );
+    await tx.query('delete from settings where key=any($1::text[])', [
+      [...gone.map(folderKey), ...deleted.flatMap((id) => [chatChoiceKey(id), projectKey(id)])]
+    ]);
     if (!gone.length) return { chats: c.rows.length, folders: 0 };
     await tx.query(`update chats set folder_id = null where folder_id = any($1::text[])`, [gone]);
     const f = await tx.query<{ id: string }>(

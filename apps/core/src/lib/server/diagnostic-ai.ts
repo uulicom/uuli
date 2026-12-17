@@ -202,7 +202,7 @@ export const aiEvents = {
     outcome: z.enum(['saved', 'failed'])
   }),
   'chat.modelChoice': z.strictObject({
-    scope: z.enum(['chat', 'defaults']),
+    scope: z.enum(['chat', 'defaults', 'folder']),
     outcome: z.enum(['saved', 'reset', 'failed'])
   }),
   'chat.connection': z.strictObject({

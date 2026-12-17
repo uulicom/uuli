@@ -105,6 +105,57 @@ after(() => {
   useEmbedder(null);
   useReactor(null);
 });
+test('folder settings are copied at creation, optional on moves and never grant access', async () => {
+  const { createFolder, moveChats, deleteFolder, deleteChats } =
+    await import('../src/lib/server/chat-folders.ts');
+  const { saveDefaults, folderDefaults, projectKey, folderKey } =
+    await import('../src/lib/server/folder-defaults.ts');
+  const folder = (await createFolder('Kitchen'))!.id;
+  const project = '~/Kitchen';
+  mkdirSync(join(home, 'Kitchen'));
+  const profile = (await catalog()).profiles.find((p) => p.cli === 'codex')!.id;
+  const choice = { profile, override: { model: 'example', effort: 'xhigh' } };
+  const original = await createChat({ folder });
+  assert.equal((await chatTarget(original.id))?.agent.cli, 'claude');
+  await assert.rejects(saveDefaults(folder, { project: '~/.codex' }), { status: 400 });
+  await assert.rejects(saveDefaults(folder, { project: '~/missing' }), { status: 400 });
+  await assert.rejects(
+    saveDefaults(folder, { choice: { profile, override: { model: 'second', effort: 'max' } } }),
+    { status: 400 }
+  );
+  await saveDefaults(folder, { choice, project });
+  assert.deepEqual(await folderDefaults(folder), { choice, project });
+  const created = await createChat({ folder });
+  assert.equal((await chatTarget(created.id))?.effort, 'xhigh');
+  assert.equal((await chatTarget(created.id))?.agent.cli, 'codex');
+  assert.equal(await mem.getSetting(projectKey(created.id)), project);
+  assert.deepEqual(await mem.getSetting('access'), access);
+  const moved = await createChat({});
+  const ids = [original.id, moved.id];
+  await moveChats(ids, folder);
+  assert.equal(await mem.getSetting(chatChoiceKey(moved.id)), null);
+  await moveChats(ids, folder, { project });
+  assert.equal(await mem.getSetting(projectKey(moved.id)), project);
+  assert.equal(await mem.getSetting(chatChoiceKey(moved.id)), null);
+  await moveChats(ids, folder, { choice: { profile, override: { model: 'example', effort: '' } } });
+  assert.equal((await chatTarget(moved.id))?.effort, 'medium');
+  await moveChats(ids, folder, { choice });
+  assert.equal((await chatTarget(original.id))?.effort, 'xhigh');
+  await saveDefaults(folder, {});
+  await moveChats(ids, null);
+  await assert.rejects(moveChats(ids, folder, { project }), { status: 409 });
+  assert.equal((await chatTarget(created.id))?.effort, 'xhigh');
+  assert.equal((await chatTarget((await createChat({ folder })).id))?.agent.cli, 'claude');
+  await saveDefaults(folder, { project });
+  await deleteFolder(folder, { chats: 'delete' });
+  assert.equal(await mem.getSetting(folderKey(folder)), null);
+  assert.equal(await mem.getSetting(projectKey(created.id)), null);
+  assert.equal(await mem.getSetting(projectKey(original.id)), project);
+  await deleteChats(ids);
+  assert.equal(await mem.getSetting(projectKey(moved.id)), null);
+  assert.equal(await mem.getSetting(chatChoiceKey(original.id)), null);
+});
+
 test('only connected profiles and supported model options reach the picker', async () => {
   const { profiles } = await catalog();
   assert.deepEqual(
