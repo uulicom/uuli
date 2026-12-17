@@ -384,7 +384,9 @@ describe('what may start a process or fetch', () => {
     [`${TOOLS}#spawnTool`]:
       "a user's tool by name: the AI runner's app and Connect's `mcp` commands",
     [`${GROUPED}#runGrouped`]:
-      "the Mac's sandbox-exec, which runs a work session's check or command boxed (live/box.ts)",
+      "the Mac's sandbox-exec for work sessions or the fixed interpreter for an approved skill script",
+    'apps/core/src/lib/server/live/skill-run.ts#execute':
+      'a private copy of an installed script named by a skill, with separate approval for its bytes and literal arguments',
     'apps/core/src/lib/server/live/box.ts#runBoxed':
       "a work session's check or shell command, inside sandbox-exec with a profile made for its folder",
     'apps/core/src/lib/server/screen/look.ts#startEditor':
