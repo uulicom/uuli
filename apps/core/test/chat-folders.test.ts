@@ -252,3 +252,26 @@ test('a new chat clears chats left with no line, and keeps one just opened', asy
   assert.deepEqual(ids, [kept, fresh, made].sort(), 'only the old empty chat went');
   assert.equal((await row(made))?.count, 0);
 });
+
+test('renaming a blank chat keeps it in its folder through cleanup, even with the placeholder name', async () => {
+  const { renameChat } = await import('../src/lib/server/chat-privacy.ts');
+  const { deleteChat } = await import('../src/lib/server/chats.ts');
+  const { POST, GET } = await import('../src/routes/api/chats/+server.ts');
+  const folder = (await createFolder('Cooking'))!.id;
+  for (const title of ['Baking', 'New chat']) {
+    const { id } = await createChat({ folder });
+    await db.query("update chats set updated_at=now()-interval '1 hour' where id=$1", [id]);
+    assert.equal(await renameChat(id, title), true);
+    await deleteChat(id, { onlyEmpty: true });
+    await POST({
+      request: new Request('http://x/api/chats', { method: 'POST', body: '{}' })
+    } as never);
+    const found = (await (await GET()).json()).chats.find((c: { id: string }) => c.id === id);
+    assert.equal(found.title_renamed, true);
+    assert.equal(found.title, title);
+    assert.equal(found.folder_id, folder);
+    assert.equal(found.count, 0);
+    await deleteChat(id);
+    assert.equal(await row(id), undefined);
+  }
+});

@@ -36,12 +36,12 @@ export async function POST({ request }) {
   const empty = await (
     await memory()
   ).db.query<{ id: string }>(
-    `select id from chats c where updated_at < now() - $1::interval
+    `select id from chats c where not title_renamed and updated_at < now() - $1::interval
        and not exists (select 1 from chat_messages m where m.chat_id = c.id)
        and not exists (select 1 from unfinished u where u.chat_id = c.id)`,
     [EMPTY_KEPT]
   );
-  for (const { id } of empty.rows) await deleteChat(id);
+  for (const { id } of empty.rows) await deleteChat(id, { onlyEmpty: true });
   const choice = body.choice != null ? await checkedChoice(body.choice) : null;
   const chat = await createChat(body);
   if (choice) await (await memory()).setSetting(chatChoiceKey(chat.id), choice);
