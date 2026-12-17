@@ -17,6 +17,7 @@
   /** A value longer than this shows cut, with Show all. */
   const SHORT = 400;
 
+  let confirming = $state(false);
   let busy = $state(false);
   let whole = $state<Record<string, boolean>>({});
   let now = $state(Date.now());
@@ -27,12 +28,44 @@
   });
 
   const minutes = $derived(Math.max(0, Math.ceil((ask.until - now) / 60_000)));
-  const allowWords = $derived(ask.chat ? 'Allow in this chat' : 'Allow for this request');
+  const allowWords = $derived(
+    ask.once ? 'Allow once' : ask.chat ? 'Allow in this chat' : 'Allow for this request'
+  );
 
-  async function reply(allow: boolean) {
+  const fields = $derived(
+    ask.once ? ask.fields.filter((f) => f.name !== 'arguments' || f.value !== '{}') : ask.fields
+  );
+  const setup = $derived(ask.setup);
+  const copy = $derived(
+    setup &&
+      {
+        interactive: {
+          title: 'Enable interactive chats with ' + setup.provider + '?',
+          detail:
+            setup.provider === 'Claude'
+              ? 'Required for connected tools across this profile’s chats. Claude usage charges may apply.'
+              : 'Required for connected tools across this profile’s chats.',
+          action: 'Enable'
+        },
+        connectors: {
+          title: 'Let ' + setup.provider + ' use connected tools?',
+          detail:
+            'Choose which services to always allow as you go. Changes affect your real accounts.',
+          action: 'Enable connected tools'
+        },
+        keychain: {
+          title: 'Let Codex use the login Keychain?',
+          detail:
+            'Codex couldn’t use the saved sign-in. During connected chats, the verified Codex app can read your entire login Keychain database file. This goes beyond one service. Uuli does not read or copy it.',
+          action: 'Allow Keychain access'
+        }
+      }[setup.setting]
+  );
+  async function reply(allow: boolean, remember = false) {
+    if (busy) return;
     busy = true;
     try {
-      await answer(ask, allow);
+      await answer(ask, allow, remember);
     } catch {
       toast('That ask is no longer waiting, so nothing ran.');
     }
@@ -40,56 +73,121 @@
   }
 </script>
 
-<ActionCard
-  icon="key"
-  label={ask.chat ? 'Permission for this chat' : 'One-time permission'}
-  title={`Allow ${ask.tool} on ${ask.server}?`}
-  meta={minutes > 0 ? `Automatically declines in ${minutes} min` : 'Permission expired'}
->
-  {#if where}<p class="text-content-muted text-caption">From: {ask.where}</p>{/if}
-  {#if ask.fields.length}
-    <p class="text-content-muted text-caption">What it would send:</p>
-    <dl class="action-detail text-small flex flex-col gap-1.5">
-      {#each ask.fields as f (f.name)}
-        {@const long = f.value.length > SHORT}
-        <div class="flex flex-col gap-0.5">
-          <dt class="text-content-muted">{f.name}</dt>
-          <dd>
-            <pre
-              class="bg-surface-inset max-h-80 overflow-auto rounded-8 px-2 py-1.5 font-mono break-words whitespace-pre-wrap">{long &&
-              !whole[f.name]
-                ? `${f.value.slice(0, SHORT)}…`
-                : f.value}</pre>
-            {#if long}
-              <button
-                type="button"
-                class="pressable text-content-muted hover:text-content-primary text-caption mt-0.5 rounded-4"
-                aria-expanded={!!whole[f.name]}
-                onclick={() => (whole[f.name] = !whole[f.name])}
-              >
-                {whole[f.name] ? 'Show less' : `Show all ${f.value.length} characters`}
-              </button>
-            {/if}
-          </dd>
-        </div>
-      {/each}
-    </dl>
-    {#if ask.cut}
-      <p class="text-content-muted text-caption">
-        It is longer than a card can show. The rest is not shown here.
+{#if ask.upload}
+  {@const file = ask.upload}
+  <ActionCard
+    icon="file"
+    label={minutes > 0 ? 'One-time upload · Expires in ' + minutes + ' min' : 'Permission expired'}
+    title={'Upload ' + file.marker + ' to Linear?'}
+    meta={file.format + ' · ' + Math.ceil(file.bytes / 1024) + ' KB · For ' + file.issue}
+  >
+    <p class="text-small text-content-muted">
+      This shares the file with Linear. Posting the comment uses your existing permissions.
+    </p>
+    <div class="action-footer">
+      <Button size="sm" disabled={busy} onclick={() => void reply(true)}>Upload once</Button>
+      <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
+        Not now
+      </Button>
+    </div>
+  </ActionCard>
+{:else if copy}
+  <ActionCard
+    icon="key"
+    label={minutes > 0 ? `Chat settings · Expires in ${minutes} min` : 'Permission expired'}
+    title={copy.title}
+    meta={copy.detail}
+  >
+    {#if where}<p class="text-content-muted text-caption">From a chat</p>{/if}
+    {#if setup?.setting !== 'interactive'}
+      <p class="text-small text-content-muted">
+        Applies to this profile’s chats. Turn off in Settings → Clients.
       </p>
     {/if}
-  {:else}
-    <p class="text-content-muted text-caption">It would send nothing.</p>
-  {/if}
-  <p class="text-content-muted text-caption">
-    Allow it only if it is what you asked for. Words from messages or pages can try to steer your
-    AI.
-  </p>
-  <div class="action-footer">
-    <Button size="sm" disabled={busy} onclick={() => void reply(true)}>{allowWords}</Button>
-    <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
-      Not now
-    </Button>
-  </div>
-</ActionCard>
+    <div class="action-footer">
+      <Button size="sm" disabled={busy} onclick={() => void reply(true)}>{copy.action}</Button>
+      <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
+        Not now
+      </Button>
+    </div>
+  </ActionCard>
+{:else}
+  <ActionCard
+    icon="key"
+    label={ask.connection
+      ? 'Connected tool'
+      : ask.chat && !ask.once
+        ? 'Permission for this chat'
+        : 'One-time permission'}
+    title={`Allow ${ask.tool} on ${ask.connection?.label ?? ask.server}?`}
+    meta={minutes > 0 ? `Automatically declines in ${minutes} min` : 'Permission expired'}
+  >
+    {#if where}<p class="text-content-muted text-caption">From: {ask.where}</p>{/if}
+    {#if fields.length}
+      <p class="text-content-muted text-caption">What it would send:</p>
+      <dl class="action-detail text-small flex flex-col gap-1.5">
+        {#each fields as f (f.name)}
+          {@const long = f.value.length > SHORT}
+          <div class="flex flex-col gap-0.5">
+            <dt class="text-content-muted">{f.name}</dt>
+            <dd>
+              <pre
+                class="bg-surface-inset max-h-80 overflow-auto rounded-8 px-2 py-1.5 font-mono break-words whitespace-pre-wrap">{long &&
+                !whole[f.name]
+                  ? `${f.value.slice(0, SHORT)}…`
+                  : f.value}</pre>
+              {#if long}
+                <button
+                  type="button"
+                  class="pressable text-content-muted hover:text-content-primary text-caption mt-0.5 rounded-4"
+                  aria-expanded={!!whole[f.name]}
+                  onclick={() => (whole[f.name] = !whole[f.name])}
+                >
+                  {whole[f.name] ? 'Show less' : `Show all ${f.value.length} characters`}
+                </button>
+              {/if}
+            </dd>
+          </div>
+        {/each}
+      </dl>
+      {#if ask.cut}
+        <p class="text-content-muted text-caption">
+          It is longer than a card can show. The rest is not shown here.
+        </p>
+      {/if}
+    {:else if !ask.once}
+      <p class="text-content-muted text-caption">It would send nothing.</p>
+    {/if}
+    {#if confirming && ask.connection}
+      <p class="text-small">
+        Allow all {ask.connection.label} tools ({ask.connection.host}) across chats with this {ask
+          .connection.provider} profile? This approves pending {ask.connection.label} requests in this
+        turn and future reads, edits and deletions without asking again. Change this in Settings → Clients.
+      </p>
+      <div class="action-footer">
+        <Button size="sm" disabled={busy} onclick={() => void reply(true, true)}>
+          Always allow
+        </Button>
+        <Button variant="quiet" size="sm" disabled={busy} onclick={() => (confirming = false)}>
+          Back
+        </Button>
+      </div>
+    {:else}
+      <p class="text-content-muted text-caption">
+        Allow it only if it is what you asked for. Words from messages or pages can try to steer
+        your AI.
+      </p>
+      <div class="action-footer">
+        <Button size="sm" disabled={busy} onclick={() => void reply(true)}>{allowWords}</Button>
+        {#if ask.connection}
+          <Button variant="secondary" size="sm" disabled={busy} onclick={() => (confirming = true)}>
+            Always allow all {ask.connection.label} tools
+          </Button>
+        {/if}
+        <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
+          Not now
+        </Button>
+      </div>
+    {/if}
+  </ActionCard>
+{/if}

@@ -1,5 +1,5 @@
 import { error, json } from '@sveltejs/kit';
-import { answerPermit } from '#lib/server/ai/permits.ts';
+import { allowConnection, answerPermit } from '#lib/server/ai/permits.ts';
 
 /**
  * { allow, code }: the user's answer to one card. `allow: true` lets that tool run for the rest of
@@ -9,10 +9,17 @@ import { answerPermit } from '#lib/server/ai/permits.ts';
 export async function POST({ params, request }) {
   const body = (await request.json().catch(() => null)) as {
     allow?: unknown;
+    remember?: unknown;
     code?: unknown;
   } | null;
   if (typeof body?.allow !== 'boolean') error(400, 'allow: not true or false');
   if (typeof body.code !== 'string') error(400, 'code: missing');
-  if (!answerPermit(params.id, body.code, body.allow)) error(404, 'That ask is no longer waiting.');
+  if (body.remember !== undefined && (body.remember !== true || !body.allow))
+    error(400, 'Invalid permission choice.');
+  const ok =
+    body.remember === true
+      ? await allowConnection(params.id, body.code)
+      : answerPermit(params.id, body.code, body.allow);
+  if (!ok) error(404, 'That ask is no longer waiting.');
   return json({ ok: true });
 }

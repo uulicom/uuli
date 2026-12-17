@@ -1,4 +1,4 @@
-import { api, send } from '../api.ts';
+import { send as defaultSend } from '../api.ts';
 import type { Permission } from './permissions.ts';
 
 export const scope: Record<Permission, string> = {
@@ -24,7 +24,7 @@ export const scope: Record<Permission, string> = {
   agentTools:
     'Claude can use its connected tools. Each tool asks for approval before its first use in a chat.',
   writingStudy:
-    'Keep examples of your writing locally, including up to a year of sent messages from allowed sources. Your AI gets samples to learn your style. Turning this off clears the collection and guide.',
+    'Uuli keeps up to a year of sent messages from allowed sources on this Mac and sends samples to your AI. Turning this off clears the examples and style guide.',
   noteDay:
     'Keep checking allowed sources and tracking the app in front until you pause or turn this off.',
   aiSort:
@@ -34,7 +34,11 @@ export const scope: Record<Permission, string> = {
 };
 
 // Reuse the same operations as Settings. No URL, body or action is supplied by the model.
-export function savePermission(id: Permission, on: boolean): Promise<unknown> {
+export function savePermission(
+  id: Permission,
+  on: boolean,
+  send: (path: string, method: string, body: unknown) => Promise<unknown> = defaultSend
+): Promise<unknown> {
   switch (id) {
     case 'liveReads':
       return send('/api/live-reads', 'POST', { on });
@@ -45,21 +49,21 @@ export function savePermission(id: Permission, on: boolean): Promise<unknown> {
     case 'liveCalendar':
       return send('/api/calendar', 'POST', { on });
     case 'agentTools':
-      return api.setAgentTools(on);
+      return send('/api/agent-tools', 'POST', { on });
     case 'aiReadsText':
       return send('/api/ai-access', 'POST', { readsText: on });
     case 'writingStudy':
-      return api.setWritingStudy(on);
+      return send('/api/writing', 'POST', { action: 'study', on });
     case 'noteDay':
-      return api.setWatch({ action: on ? 'on' : 'off' });
+      return send('/api/watch', 'POST', { action: on ? 'on' : 'off' });
     case 'aiSort':
-      return api.setWatch({ aiSort: on });
+      return send('/api/watch', 'POST', { aiSort: on });
     case 'calendar':
-      return api.setWatch({ calendar: on });
+      return send('/api/watch', 'POST', { calendar: on });
     case 'mail':
-      return api.setWatch({ mail: on });
+      return send('/api/watch', 'POST', { mail: on });
     case 'messages':
-      return api.setWatch({ messages: on });
+      return send('/api/watch', 'POST', { messages: on });
     case 'mailAttachments':
       return send('/api/mail-attachments', 'POST', { on });
     case 'browser':

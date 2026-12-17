@@ -108,6 +108,7 @@ const viaValue =
       | 'login:claude'
       | 'mcp'
       | 'elevenlabs'
+      | 'Linear'
       | 'open-brain'
       | 'messages'
       | 'npm'
@@ -177,6 +178,7 @@ export const BUILDERS = {
   'provider-login': viaValue('provider-login', 'login:claude'),
   install: viaValue('install', 'homebrew'),
   models: viaValue('models', 'models.uuli.com'),
+  'connector-upload': viaValue('connector-upload', 'Linear'),
   'open-brain': viaValue('open-brain', 'open-brain'),
   fetch: viaValue('fetch', 'npm'),
   page: viaValue('page', 'web:trains.example'),

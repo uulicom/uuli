@@ -20,6 +20,7 @@ export async function POST({ request }: { request: Request }) {
       liveCalendar: false,
       pillSees: false
     });
+    await mem.setSetting('chatDriverPreview', null);
     stopSharing();
     return json({ ok: true });
   }

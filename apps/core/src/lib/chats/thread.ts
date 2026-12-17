@@ -121,18 +121,24 @@ export interface Thread {
 export type Progress = ProgressView & { heard: number };
 
 /** What a chat line offers under it, in the order the row shows them. */
-export type LineAction = 'copy' | 'remember' | 'note' | 'wrong';
+export type LineAction = 'copy' | 'run' | 'savedNote' | 'savedTask' | 'wrong';
 
-/**
- * What a chat line offers. Only an answer from the user's AI offers anything: Copy, Remember this,
- * and That's wrong when its cites are a list, even empty. A failed line is not an answer, so it
- * offers nothing (Remember this would keep it as a to-do).
- */
 export function lineActions(l: Pick<Line, 'role' | 'cites' | 'failed' | 'text'>): LineAction[] {
-  if (l.role !== 'uuli' || l.failed) return [];
-  const actions: LineAction[] = l.text.trim() ? ['copy', 'remember'] : [];
+  if (l.role === 'you') return l.text.trim() ? ['copy', 'run', 'savedNote', 'savedTask'] : [];
+  if (l.failed) return [];
+  const actions: LineAction[] = l.text.trim() ? ['copy', 'savedNote', 'savedTask'] : [];
   if (Array.isArray(l.cites)) actions.push('wrong');
   return actions;
+}
+
+/** Files only travel with the original request. Older messages have just their inline labels. */
+export function repeatPrompt(line: Line, answer?: Line) {
+  const files =
+    line.trail?.hasFiles ||
+    (answer?.trail?.attachments && /\[#(?:Image|File) \d+\]/.test(line.text));
+  return files
+    ? { attach: true, text: line.text.replace(/\[#(?:Image|File) \d+\] ?/g, '').trim() }
+    : { attach: false, text: line.text };
 }
 
 /** What the rules held back from an answer, by category and count only; null when nothing. */
@@ -260,6 +266,7 @@ export async function sendLine(
     id: `local-${crypto.randomUUID()}`,
     role: 'you',
     text,
+    ...(files.length ? { trail: { steps: [], summary: '', ms: 0, hasFiles: true } } : {}),
     queued: busy && !now
   };
   const lines = (state.lines[id] ?? []).filter((l) => !l.blocked);

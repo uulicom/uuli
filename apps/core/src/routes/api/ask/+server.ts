@@ -10,5 +10,7 @@ export async function POST({ request }) {
   // Only the fields a caller may set. A `signal` in the body is no AbortSignal, and handed on it
   // would make the AI's run fail; nothing here stops an answer.
   const { question, history, context } = (await request.json()) as Omit<AskInput, 'signal'>;
-  return json(await answerQuestion({ question, history, context }));
+  // Only saved chat history can attest to providers or connector outcomes.
+  const turns = history?.map(({ role, text }) => ({ role, text }));
+  return json(await answerQuestion({ question, history: turns, context }));
 }

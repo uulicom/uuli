@@ -1,3 +1,6 @@
+import { shown } from '#lib/server/live/scope.ts';
+import { readHome } from '#lib/server/homes.ts';
+import { keepCardAction } from '#lib/server/chat-actions.ts';
 import { error, json } from '@sveltejs/kit';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
@@ -10,15 +13,30 @@ import {
   foldersAsked,
   getSet,
   openTarget,
+  pictureOf,
   setView,
   undoItem,
   undoSet
 } from '#lib/server/live/changes.ts';
 
 /** One change set as the page shows it, with each file's diff. */
-export async function GET({ params }) {
+export async function GET({ params, url }) {
   const set = getSet(params.id);
   if (!set) error(404);
+  const id = url.searchParams.get('picture');
+  if (id !== null) {
+    const picture = pictureOf(set, id);
+    if (!picture) error(404);
+    return new Response(new Uint8Array(picture.bytes), {
+      headers: {
+        'content-type': picture.type,
+        'cache-control': 'private, no-store',
+        'x-content-type-options': 'nosniff',
+        'cross-origin-resource-policy': 'same-origin',
+        'content-security-policy': "default-src 'none'; sandbox"
+      }
+    });
+  }
   return json(setView(set));
 }
 
@@ -62,7 +80,19 @@ export async function POST({ params, request }) {
           writeDefaults: true
         });
     }
-    return json({ ok: true, changes: answerFolder(set, folder, body.yes === true) });
+    const display = shown(folder, readHome());
+    const item = set.items.find((i) => i.folder === folder);
+    const changes = answerFolder(set, folder, body.yes === true);
+    if (changes && set.message && item)
+      await keepCardAction(
+        set.chat,
+        set.message,
+        'folder:' + set.id + ':' + item.id,
+        body.yes === true
+          ? 'You let Uuli save files in ' + display + '.'
+          : 'You declined file access to ' + display + '.'
+      );
+    return json({ ok: true, changes });
   }
   for (const how of ['open', 'show'] as const) {
     const id = body[how];

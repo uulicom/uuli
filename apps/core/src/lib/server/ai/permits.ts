@@ -7,7 +7,7 @@ import { scope as diagnosticScope, resume, span, record } from '../diagnostics.t
 // `PERMIT_WAIT_MS`, or the call ending, is no.
 // docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import type { PermitAsk, PermitField } from '#lib/permits/types.ts';
+import type { ChatSetup, PermitAsk, PermitField } from '#lib/permits/types.ts';
 import { PERMIT_SERVER } from '../agent-tools.ts';
 import { othersCount, othersEntered } from '../live/taint.ts';
 import { localUrl } from '../live/turn.ts';
@@ -23,6 +23,10 @@ const KEPT_SCOPES = 500;
 
 /** Who the card is for and where it shows. */
 export interface PermitScope {
+  line?: string;
+  question?: string;
+  blocked?: (text: string) => void;
+  decision?: (text: string) => void;
   /** What one yes covers: `chat:<id>` for a chat, a new one per call for Make and a Change. */
   scope: string;
   /** The chat it shows in, when the call is a chat's. */
@@ -33,10 +37,12 @@ export interface PermitScope {
 
 /** One call to the AI that may ask: its token, and the names of the servers it was given. */
 export interface PermitCall extends PermitScope {
+  writes?: import('./connector-writes.ts').ConnectorWrites;
   diagnostics?: ReturnType<typeof diagnosticScope>;
   readonly token: string;
   /** The login's server names as Claude was given them, for the card's words. */
   readonly servers: readonly string[];
+  once?: boolean;
   closed: boolean;
 }
 
@@ -54,7 +60,16 @@ export const NO_ANSWER =
 /** Said to the AI for a tool that is not one of the user's own. */
 export const NOT_THEIRS = "Only the user's own connected tools may run here.";
 
+export interface ConnectionPermission {
+  id: string;
+  display: NonNullable<PermitAsk['connection']>;
+  allowed: () => Promise<boolean>;
+  save: (stillPending: () => boolean) => Promise<boolean>;
+}
+
 interface Pending {
+  connection?: ConnectionPermission;
+  saving?: boolean;
   view: PermitAsk;
   call: PermitCall;
   /** The tool's full name, as Claude gave it. */
@@ -201,12 +216,17 @@ const keyOf = (token: string) => createHash('sha256').update(token).digest('hex'
 export const permitUrl = (): string => localUrl().replace(/\/mcp\/local$/, '/mcp/ask');
 
 /** Opens a call that may ask, with a token made for it alone. */
-export function openPermitCall(scope: PermitScope, servers: readonly string[]): PermitCall {
+export function openPermitCall(
+  scope: PermitScope,
+  servers: readonly string[],
+  once = false
+): PermitCall {
   const call: PermitCall = {
     ...scope,
     diagnostics: diagnosticScope(),
     token: randomBytes(32).toString('base64url'),
     servers: [...servers],
+    once,
     closed: false
   };
   state.calls.set(keyOf(call.token), call);
@@ -284,12 +304,19 @@ export async function decide(
   call: PermitCall,
   name: string,
   input: Record<string, unknown>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  connection?: ConnectionPermission
 ): Promise<PermitDecision> {
   return resume(call.diagnostics, () =>
     span(async () => {
       const start = performance.now();
-      const decision = await permission(call, name, input, signal);
+      const decision = await permission(
+        call,
+        name,
+        input,
+        signal,
+        call.once && call.chat ? connection : undefined
+      );
       record('mcp.permit', {
         reason: decision.behavior,
         ms: Math.round(performance.now() - start)
@@ -303,7 +330,8 @@ async function permission(
   call: PermitCall,
   name: string,
   input: Record<string, unknown>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  connection?: ConnectionPermission
 ): Promise<PermitDecision> {
   const allow = (): PermitDecision => ({ behavior: 'allow', updatedInput: input });
   const deny = (message: string): PermitDecision => ({ behavior: 'deny', message });
@@ -313,14 +341,22 @@ async function permission(
   const targets = targetsOf(input);
   const yes = state.allowed.get(call.scope)?.get(name);
   // A yes holds while no one else's words entered after it and the call reaches no new target.
-  if (yes && yes.at === othersCount(call.scope) && within(targets, yes.targets))
+  if (!call.once && yes && yes.at === othersCount(call.scope) && within(targets, yes.targets))
     return ran(call.scope, name, allow());
   const { fields, cut } = fieldsOf(input);
+  if (cut && call.once) return deny('The request was too large to review. Nothing was sent.');
+  if (connection && (await connection.allowed())) {
+    if (call.closed || signal?.aborted) return deny(NO_ANSWER);
+    othersEntered(call.scope);
+    return allow();
+  }
   const id = randomBytes(12).toString('base64url');
   const view: PermitAsk = {
     id,
     code: randomBytes(18).toString('base64url'),
     chat: call.chat,
+    ...(call.once ? { once: true as const } : {}),
+    ...(connection ? { connection: connection.display } : {}),
     where: call.where,
     server: parts.server,
     tool: parts.tool,
@@ -328,7 +364,70 @@ async function permission(
     ...(cut ? { cut: true } : {}),
     until: Date.now() + PERMIT_WAIT_MS
   };
-  const answer = await new Promise<{ allow: boolean; why?: string }>((resolve) => {
+  const answer = await waitForAnswer(view, call, name, targets, signal, connection);
+  if (answer.allow && call.once) {
+    othersEntered(call.scope);
+    return allow();
+  }
+  return answer.allow ? ran(call.scope, name, allow()) : deny(answer.why ?? NOT_ALLOWED);
+}
+
+// A saved tool permission never grants access to an attachment.
+export async function askUpload(
+  call: PermitCall,
+  upload: NonNullable<PermitAsk['upload']>,
+  signal: AbortSignal
+) {
+  if (!call.chat || !call.once || call.closed || signal.aborted) return false;
+  const view: PermitAsk = {
+    id: randomBytes(12).toString('base64url'),
+    code: randomBytes(18).toString('base64url'),
+    chat: call.chat,
+    where: call.where,
+    server: 'Linear',
+    tool: 'upload',
+    fields: [],
+    upload,
+    once: true,
+    until: Date.now() + PERMIT_WAIT_MS
+  };
+  const answer = await waitForAnswer(view, call, 'upload', new Set(), signal);
+  if (answer.allow) othersEntered(call.scope);
+  return answer.allow;
+}
+
+// Setup cards carry no tool approval. Only the server can choose the next setting.
+export async function askChatSetup(chat: string, setup: ChatSetup, signal: AbortSignal) {
+  const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
+  try {
+    const view: PermitAsk = {
+      id: randomBytes(12).toString('base64url'),
+      code: randomBytes(18).toString('base64url'),
+      chat,
+      where: call.where,
+      server: setup.provider,
+      tool: '',
+      fields: [],
+      setup,
+      once: true,
+      until: Date.now() + PERMIT_WAIT_MS
+    };
+    return await waitForAnswer(view, call, '', new Set(), signal);
+  } finally {
+    closePermitCall(call);
+  }
+}
+
+function waitForAnswer(
+  view: PermitAsk,
+  call: PermitCall,
+  name: string,
+  targets: Set<string>,
+  signal?: AbortSignal,
+  connection?: ConnectionPermission
+) {
+  const { id } = view;
+  return new Promise<{ allow: boolean; why?: string }>((resolve) => {
     let done = false;
     const settle = (yes: boolean, why?: string) => {
       if (done) return;
@@ -342,11 +441,10 @@ async function permission(
     const timer = setTimeout(() => settle(false, NO_ANSWER), PERMIT_WAIT_MS);
     const gone = () => settle(false, NO_ANSWER);
     signal?.addEventListener('abort', gone, { once: true });
-    state.pending.set(id, { view, call, name, targets, settle });
+    state.pending.set(id, { view, call, name, targets, settle, connection });
     tell();
     if (signal?.aborted) gone();
   });
-  return answer.allow ? ran(call.scope, name, allow()) : deny(answer.why ?? NOT_ALLOWED);
 }
 
 /**
@@ -369,20 +467,67 @@ function ran(scope: string, name: string, d: PermitDecision): PermitDecision {
  */
 export function answerPermit(id: string, code: string, allow: boolean): boolean {
   const p = state.pending.get(id);
-  if (!p || typeof code !== 'string' || !sameCode(p.view.code, code)) return false;
-  if (allow) {
+  if (!p || p.saving || typeof code !== 'string' || !sameCode(p.view.code, code)) return false;
+  if (allow && !p.call.once) {
     keepAllowed(p.call.scope, p.name, p.targets);
     for (const other of [...state.pending.values()])
       if (
         other !== p &&
+        !other.call.once &&
         other.call.scope === p.call.scope &&
         other.name === p.name &&
         within(other.targets, p.targets)
       )
         other.settle(true);
   }
+  if (p.view.upload) {
+    const { marker, issue } = p.view.upload;
+    p.call.decision?.(
+      allow
+        ? 'You allowed one upload of ' + marker + ' to Linear for ' + issue + '.'
+        : 'You declined the upload of ' + marker + ' to Linear.'
+    );
+  } else if (!p.view.setup) {
+    const service =
+      p.view.connection?.label ??
+      (/^[a-zA-Z0-9_.-]{1,60}$/.test(p.view.server) ? p.view.server : 'the connected service');
+    const action = /^[a-zA-Z0-9_-]{1,80}$/.test(p.view.tool)
+      ? p.view.tool.replaceAll('_', ' ')
+      : 'request';
+    p.call.decision?.(
+      allow
+        ? `You allowed “${action}” on ${service} ${p.call.once ? 'once' : 'in this chat'}.`
+        : `You declined “${action}” on ${service}.`
+    );
+  }
   p.settle(allow, allow ? undefined : NOT_ALLOWED);
   return true;
+}
+
+// Resolve only the matching requests in this turn. Other open chats keep their own decisions.
+export async function allowConnection(id: string, code: string): Promise<boolean> {
+  const p = state.pending.get(id);
+  if (!p?.connection || p.saving || !sameCode(p.view.code, code)) return false;
+  const current = () => state.pending.get(id) === p && !p.call.closed && Date.now() < p.view.until;
+  if (!current()) return false;
+  p.saving = true;
+  try {
+    if (!(await p.connection.save(current)) || !current()) return false;
+    p.call.decision?.(
+      `You chose to always allow all ${p.connection.display.label} tools for this ${p.connection.display.provider} profile.`
+    );
+    for (const other of [...state.pending.values()]) {
+      if (
+        other.call === p.call &&
+        other.connection?.id === p.connection.id &&
+        Date.now() < other.view.until
+      )
+        other.settle(true);
+    }
+    return true;
+  } finally {
+    p.saving = false;
+  }
 }
 
 function sameCode(a: string, b: string): boolean {

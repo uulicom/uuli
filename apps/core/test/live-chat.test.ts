@@ -451,8 +451,10 @@ test('the rendered chat names real destinations and distinguishes live access fr
         assert.equal(names.includes('design_file'), reads && writes);
         assert.equal(names.includes('finish_file'), reads && writes);
         assert.doesNotMatch(system, /in Settings > Actions & permissions/);
-        assert.match(system, /point to the switch below/);
-        assert.match(system, /Never ask them to upload or attach a file/);
+        assert.match(system, /point to the button below/);
+        assert.doesNotMatch(system, /no upload or attachment control/);
+        assert.match(system, /Chat attachments give you images or extracted document text/);
+        assert.match(system, /Only report an upload after confirmation/);
         assert.match(system, /ask before substituting another format/);
         if (reads && writes) {
           assert.match(system, /use your native image tool if available/);
@@ -581,4 +583,141 @@ test('a permission request offers a switch and grants nothing', async () => {
   assert.deepEqual(await mem.getSetting('access'), { ...ACCESS, liveWrites: true });
   await mem.setSetting('access', { ...ACCESS, privateMode: true });
   assert.deepEqual(await view(), {});
+});
+
+test('one click on the first unstudied draft enables study and keeps one local receipt', async () => {
+  const { createChat, getChat } = await import('#lib/server/chats.ts');
+  const { POST } = await import('../src/routes/api/settings/permissions/+server.ts');
+  const { saveChoice, writingChoice } = await import('#lib/server/writing/state.ts');
+  const mem = await memory();
+  const chat = (await createChat({})).id;
+  const line = crypto.randomUUID();
+  const trail = {
+    steps: [],
+    ms: 5,
+    summary: '',
+    decisions: ['You enabled connected tools.'],
+    permissions: ['liveWrites'],
+    drafts: [{ n: 1, as: 'post', text: 'Here is a draft.', unstudied: true }]
+  };
+  await mem.db.query(
+    `insert into chat_messages(id,chat_id,role,text,trail) values($1,$2,'uuli','All ready',$3::jsonb)`,
+    [line, chat, JSON.stringify(trail)]
+  );
+  const calls: string[] = [];
+  const choose = (id: string, allow: boolean, confirm = true) =>
+    POST({
+      request: new Request('http://127.0.0.1/api/settings/permissions', {
+        method: 'POST',
+        headers: { host: '127.0.0.1' },
+        body: JSON.stringify({ chat, line, id, allow })
+      }),
+      fetch: async (path: string, init: RequestInit) => {
+        calls.push(path);
+        assert.equal(path, '/api/writing');
+        assert.deepEqual(JSON.parse(String(init.body)), { action: 'study', on: true });
+        if (confirm) await saveChoice({ study: true });
+        return Response.json({ ok: true });
+      }
+    } as never);
+  const read = async () => (await getChat(chat))!.messages[0];
+  await saveChoice({ study: false });
+  try {
+    await assert.rejects(choose('mail', true), { status: 409 });
+    await assert.rejects(choose('writingStudy', true, false), { status: 409 });
+    assert.equal((await read()).trail?.cardActions, undefined);
+    await choose('writingStudy', true);
+    assert.equal((await writingChoice()).study, true);
+    await assert.rejects(choose('writingStudy', true), { status: 409 });
+    await choose('liveWrites', false);
+    assert.deepEqual(calls, ['/api/writing', '/api/writing']);
+    assert.deepEqual(await mem.getSetting('access'), ACCESS);
+    const answer = await read();
+    assert.deepEqual(answer.trail?.decisions, trail.decisions);
+    assert.equal(answer.text, 'All ready');
+    assert.equal(draftsIn(answer.trail)[0].text, 'Here is a draft.');
+    assert.deepEqual(
+      answer.trail?.cardActions?.map((a) => a.key),
+      ['writingStudy', 'liveWrites']
+    );
+    assert.equal(answer.trail?.cardActions?.[0].text, 'You let your AI learn your writing style.');
+    assert.match(answer.trail?.cardActions?.[1].text ?? '', /Not now/);
+    await mem.setSetting('access', { ...ACCESS, privateMode: true });
+    await assert.rejects(choose('liveWrites', true), { status: 409 });
+  } finally {
+    await saveChoice({ study: false });
+  }
+});
+
+test('card actions stay with the right line and accept only fixed notices', async () => {
+  const { createChat, getChat } = await import('#lib/server/chats.ts');
+  const { POST } = await import('../src/routes/api/chats/[id]/+server.ts');
+  const { keepCardAction } = await import('#lib/server/chat-actions.ts');
+  const chat = (await createChat({})).id;
+  const line = crypto.randomUUID();
+  await (
+    await memory()
+  ).db.query(`insert into chat_messages(id,chat_id,role,text) values($1,$2,'you','Hello')`, [
+    line,
+    chat
+  ]);
+  const key = crypto.randomUUID();
+  const click = (kind: string, id = chat) =>
+    POST({
+      params: { id },
+      request: new Request('http://127.0.0.1/', {
+        method: 'POST',
+        body: JSON.stringify({ notice: { line, kind, key, index: 0, text: 'Untrusted text' } })
+      })
+    } as never);
+  await assert.rejects(click('writingStudy'), { status: 400 });
+  await assert.rejects(click('__proto__'), { status: 400 });
+  await assert.rejects(click('feedback', (await createChat({})).id), { status: 409 });
+  await Promise.all([
+    click('feedback'),
+    keepCardAction(chat, line, 'test-choice', 'You enabled a second choice.')
+  ]);
+  await assert.rejects(click('feedback'), { status: 409 });
+  const [saved] = (await getChat(chat))!.messages;
+  assert.equal(saved.text, 'Hello');
+  assert.deepEqual(saved.trail?.steps, []);
+  assert.deepEqual(saved.trail?.cardActions?.map((a) => a.text).sort(), [
+    'You enabled a second choice.',
+    'You saved feedback about your writing style.'
+  ]);
+});
+
+test('file access decisions go through the Settings handler once and do not replay the question', async () => {
+  const { createChat, getChat } = await import('#lib/server/chats.ts');
+  const { POST } = await import('../src/routes/api/settings/permissions/+server.ts');
+  const writes = await import('../src/routes/api/live-writes/+server.ts');
+  const chat = (await createChat({})).id;
+  const line = crypto.randomUUID();
+  await (
+    await memory()
+  ).db.query(
+    `insert into chat_messages(id,chat_id,role,text,trail) values($1,$2,'uuli','Ready',$3::jsonb)`,
+    [line, chat, JSON.stringify({ steps: [], summary: '', ms: 2, permissions: ['liveWrites'] })]
+  );
+  const choose = () =>
+    POST({
+      request: new Request('http://127.0.0.1/api/settings/permissions', {
+        method: 'POST',
+        headers: { host: '127.0.0.1' },
+        body: JSON.stringify({ chat, line, id: 'liveWrites', allow: true })
+      }),
+      fetch: async (path: string, init: RequestInit) => {
+        assert.equal(path, '/api/live-writes');
+        return writes.POST({ request: new Request('http://127.0.0.1' + path, init) } as never);
+      }
+    } as never);
+  await choose();
+  await assert.rejects(choose(), { status: 409 });
+  const chatAfter = await getChat(chat);
+  assert.equal(chatAfter?.messages.length, 1);
+  assert.equal(
+    chatAfter?.messages[0].trail?.cardActions?.[0].text,
+    'You let Uuli change files when you ask.'
+  );
+  assert.deepEqual(await (await memory()).getSetting('access'), { ...ACCESS, liveWrites: true });
 });

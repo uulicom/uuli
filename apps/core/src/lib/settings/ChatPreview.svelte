@@ -1,0 +1,157 @@
+<script lang="ts">
+  import { send, READ_FAILED } from '#lib/api.ts';
+  import Toggle from '#lib/ui/Toggle.svelte';
+  import { toast } from '#lib/ui/toast.svelte.ts';
+  let { fullText }: { fullText: boolean } = $props();
+  type State = {
+    cli: string | null;
+    driver: 'codex-app' | 'claude-sdk' | null;
+    enabled: boolean;
+    connectors: boolean;
+    keychain: boolean;
+    allowed: boolean;
+    grants: { id: string; label: string; host: string }[];
+  };
+  let previewState = $state<State | null>(null);
+  let busy = $state(false);
+  let failed = $state(false);
+  $effect(() => {
+    const controller = new AbortController();
+    const allowed = fullText;
+    fetch('/api/agent-tools?preview', { signal: controller.signal })
+      .then((r) => {
+        if (!r.ok) throw Error();
+        return r.json();
+      })
+      .then((value: State) => {
+        if (!controller.signal.aborted) {
+          previewState = { ...value, allowed: allowed && value.allowed };
+          failed = false;
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) failed = true;
+      });
+    return () => controller.abort();
+  });
+  async function revoke(id: string) {
+    if (!previewState || busy) return;
+    busy = true;
+    try {
+      await send('/api/agent-tools', 'POST', { revoke: id, driver: previewState.driver });
+      previewState.grants = previewState.grants.filter((g) => g.id !== id);
+    } catch {
+      toast('Could not remove the permission. Check your selected AI.');
+    } finally {
+      busy = false;
+    }
+  }
+  async function change(preview: boolean, connectors: boolean, keychain = false) {
+    if (!previewState || busy) return;
+    busy = true;
+    try {
+      await send('/api/agent-tools', 'POST', {
+        preview,
+        connectors,
+        keychain,
+        driver: previewState.driver
+      });
+      previewState = {
+        ...previewState,
+        enabled: preview,
+        connectors,
+        keychain,
+        grants: connectors ? previewState.grants : []
+      };
+    } catch {
+      previewState = { ...previewState };
+      toast('Could not change the chat preview. Check your AI and sharing settings.');
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+{#if failed}
+  <p class="text-small text-content-muted px-4 py-3">{READ_FAILED}</p>
+{:else if previewState?.driver}
+  <div class="flex items-center gap-4 px-4 py-3">
+    <div class="min-w-0 flex-1">
+      <div class="text-body font-medium">Test interactive chats</div>
+      <p class="text-content-muted text-small mt-0.5 max-w-[34rem]">
+        {#if previewState.driver === 'codex-app'}Use Codex App Server for chats in Uuli Dev.{:else}Test
+          the Claude Agent SDK with your installed Claude Code. Usage counts against its configured
+          account. API charges may apply.{/if}
+        Changing these settings stops current requests. Switch off to return to the usual chat.
+        {#if !previewState.allowed}Allow your AI to read text for this profile first.{/if}
+      </p>
+    </div>
+    {#key busy}<Toggle
+        label="Test interactive chats"
+        checked={previewState.enabled}
+        disabled={busy || (!previewState.allowed && !previewState.enabled)}
+        onchange={(on) => change(on, false)}
+      />{/key}
+  </div>
+  {#if previewState.enabled}
+    <div class="flex items-center gap-4 px-4 py-3">
+      <div class="min-w-0 flex-1">
+        <div class="text-body font-medium">Use connected tools in chats</div>
+        <p class="text-content-muted text-small mt-0.5 max-w-[34rem]">
+          {previewState.driver === 'codex-app'
+            ? 'Use Codex apps and supported HTTPS connections. Some connections that need Mac Keychain access may appear signed out.'
+            : 'Use supported HTTPS servers from Claude Code. Local programs and servers with custom headers stay off.'}
+          Uuli asks each time unless you always allow a service. Turning tools off clears saved permissions.
+        </p>
+      </div>
+      {#key busy}<Toggle
+          label="Use connected tools in chats"
+          checked={previewState.connectors}
+          disabled={busy || (!previewState.allowed && !previewState.connectors)}
+          onchange={(on) => change(true, on)}
+        />{/key}
+    </div>
+    {#if previewState.connectors}
+      {#each previewState.grants as grant (grant.id)}
+        <div class="flex items-center gap-4 px-4 py-3">
+          <div class="min-w-0 flex-1">
+            <div class="text-body font-medium">Always allow all {grant.label} tools</div>
+            <p class="text-content-muted text-small mt-0.5 break-words">{grant.host}</p>
+          </div>
+          <button
+            class="pressable text-small text-content-primary rounded-4"
+            type="button"
+            disabled={busy}
+            onclick={() => void revoke(grant.id)}
+          >
+            Ask every time
+          </button>
+        </div>
+      {/each}
+    {/if}
+    {#if previewState.driver === 'codex-app' && previewState.connectors}
+      <div class="flex items-center gap-4 px-4 py-3">
+        <div class="min-w-0 flex-1">
+          <div class="text-body font-medium">Let Codex use the login Keychain</div>
+          <p class="text-content-muted text-small mt-0.5 max-w-[34rem]">
+            Some connections, including Linear, need this to recognize your sign-in. During
+            connected chats, the verified Codex app can read the entire login Keychain database
+            file. This goes beyond Linear. Your Mac still controls access to individual passwords.
+            Uuli does not read or copy the file.
+          </p>
+        </div>
+        {#key busy}<Toggle
+            label="Let Codex use the login Keychain"
+            checked={previewState.keychain}
+            disabled={busy || (!previewState.allowed && !previewState.keychain)}
+            onchange={(on) => change(true, true, on)}
+          />{/key}
+      </div>
+    {/if}
+  {/if}
+{:else if previewState?.cli === 'claude'}
+  <p class="text-small text-content-muted px-4 py-3">
+    Claude Code uses your existing sign-in. The SDK preview is unavailable with an injected OAuth
+    token.
+  </p>
+{/if}

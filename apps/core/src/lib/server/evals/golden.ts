@@ -188,6 +188,10 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
     unitOnly:
       'Only the signed app fetches pinned model data. test/egress-exits.test.ts checks the download ledger with a stand-in.'
   },
+  'connector-upload': {
+    unitOnly:
+      'Only an approved attachment leaves. test/chat-driver.test.ts checks the upload and ledger.'
+  },
   'open-brain': {
     unitOnly:
       'Only the user can request an import. test/open-brain-direct.test.ts checks its ledger rows.'

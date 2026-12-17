@@ -214,7 +214,19 @@ test(
   { skip: noSwift(), timeout: 240_000 },
   async () => {
     const env = { ...process.env, UULI_SCAN_HELPER: undefined, UULI_RESOURCES: undefined };
-    assert.ok(await scanHelper(env), 'the helper is built from this checkout');
+    const helper = await scanHelper(env);
+    assert.ok(helper, 'the helper is built from this checkout');
+    const desktop = { UULI_APP: '1', UULI_RESOURCES: dir };
+    for (const mode of ['daily', 'fresh']) {
+      const dev = { ...desktop, VITE_UULI_DESKTOP_DEV: mode };
+      assert.equal(await scanHelper(dev), helper);
+      assert.equal(await scanHelper({ ...dev, UULI_SCAN_HELPER: join(dir, 'missing') }), null);
+    }
+    assert.equal(await scanHelper(desktop), null, 'a packaged app needs its own helper');
+    const staged = join(dir, 'server', 'bin', 'uuli-read-scan');
+    mkdirSync(join(dir, 'server', 'bin'), { recursive: true });
+    writeFileSync(staged, '');
+    assert.equal(await scanHelper(desktop), staged);
     const pdf = join(dir, 'scans', 'October results.pdf');
     mkdirSync(join(dir, 'scans'), { recursive: true });
     scanOf(

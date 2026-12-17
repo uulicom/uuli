@@ -32,7 +32,13 @@
   }
   type Rule = Guardrail & { effect?: RuleEffect };
 
-  let { rules }: { rules: Made[] } = $props();
+  import { noteCard } from './store.svelte.ts';
+  let {
+    rules,
+    chat,
+    line,
+    actions
+  }: { rules: Made[]; chat: string; line: string; actions: { key: string }[] } = $props();
 
   /** Each card as it stands here: the rule as saved now, whether it was taken back or let be. */
   let now = $state<Record<number, { rule?: Rule; undone?: boolean; done?: boolean; no?: boolean }>>(
@@ -40,7 +46,23 @@
   );
   let busy = $state(false);
 
-  const cards = $derived(rules.map((r, i) => ({ r, i })).filter(({ r }) => !r.left));
+  // Once a suggestion is answered it must not ask again on reopen. Live cards retain Undo.
+  const cards = $derived(
+    rules
+      .map((r, i) => ({ r, i }))
+      .filter(
+        ({ r, i }) =>
+          !r.left &&
+          (now[i] ||
+            !actions.some(
+              (a) =>
+                a.key.startsWith('ruleUndo:' + i + ':') ||
+                (r.offer &&
+                  /^rule(Kept|Changed|Removed|No)$/.test(a.key.split(':')[0]) &&
+                  a.key.split(':')[1] === String(i))
+            ))
+      )
+  );
   const lefts = $derived(rules.map((r, i) => ({ r, i })).filter(({ r }) => !!r.left));
 
   /** A card's rule as a save sends it: every answer, so the rule stored is the one shown. */
@@ -64,6 +86,7 @@
     try {
       const saved = await api.saveGuardrail(sent(rules[i]));
       now[i] = { rule: saved.guardrail as Rule, done: true };
+      await noteCard(chat, line, 'ruleKept', i);
     } catch {
       toast("Couldn't add that rule. You can add it in Settings, Your rules.");
     } finally {
@@ -83,6 +106,7 @@
         const saved = await api.saveGuardrail(sent(r));
         now[i] = { rule: saved.guardrail as Rule, done: true };
       }
+      await noteCard(chat, line, r.act === 'removed' ? 'ruleRemoved' : 'ruleChanged', i);
     } catch {
       toast("Couldn't change that rule. Try Settings, Your rules.");
     } finally {
@@ -102,6 +126,7 @@
         await api.saveGuardrail(sent(r.before));
       else await api.deleteGuardrail(now[i]?.rule?.id || r.id);
       now[i] = { ...now[i], undone: true };
+      await noteCard(chat, line, 'ruleUndo', i);
     } catch {
       toast("Couldn't take that back. You can change it in Settings, Your rules.");
     } finally {
@@ -172,7 +197,10 @@
           type="button"
           class={BUTTON}
           disabled={busy}
-          onclick={() => (now[i] = { no: true })}
+          onclick={() => {
+            now[i] = { no: true };
+            void noteCard(chat, line, 'ruleNo', i);
+          }}
         >
           Not now
         </button>
@@ -191,11 +219,17 @@
         </div>
       {:else if now[i]?.rule}
         <div class="ps-1">
-          <RuleLines bind:rule={now[i].rule!} />
+          <RuleLines
+            onsaved={(undo) => void noteCard(chat, line, undo ? 'ruleEditUndo' : 'ruleChanged', i)}
+            bind:rule={now[i].rule!}
+          />
         </div>
       {:else}
         <div class="ps-1">
-          <RuleLines rule={ruleOf(i)} />
+          <RuleLines
+            onsaved={(undo) => void noteCard(chat, line, undo ? 'ruleEditUndo' : 'ruleChanged', i)}
+            rule={ruleOf(i)}
+          />
         </div>
       {/if}
     {/if}

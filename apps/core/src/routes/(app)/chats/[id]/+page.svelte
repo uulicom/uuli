@@ -1,6 +1,6 @@
 <script lang="ts">
   import Attachments from '#lib/chats/Attachments.svelte';
-  import { withMarkers } from '#lib/chats/attachments.ts';
+  import { checkMarkedFiles, withMarkers } from '#lib/chats/attachments.ts';
   import { reviewInput, inputOffset } from '#lib/input-warning.ts';
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import ActionCard from '#lib/chats/ActionCard.svelte';
@@ -40,19 +40,25 @@
     doneButton,
     heldLink,
     lineActions,
+    refresh,
+    repeatPrompt,
     type DoneButton,
     type LineAction
   } from '#lib/chats/thread.ts';
   import { api, CORRECTION_NOT_SAVED, get, send as postChat, type Learned } from '#lib/api.ts';
   import { TOLD } from '#lib/cares/told-words.ts';
-  import { itemSaves, saveItem } from '#lib/keepers/nudge.ts';
+  import type { LineSaveResult } from '#lib/server/chat-line-saves.ts';
+  import { heldLine as heldSave } from '#lib/keepers/remember.ts';
+  import { saveItem } from '#lib/keepers/nudge.ts';
   import { NO_AI, NO_AI_LINE } from '#lib/no-ai.ts';
   import Button from '#lib/ui/Button.svelte';
   import { refreshWatch, watch } from '#lib/shell/watch.svelte.ts';
+  import { noteCard } from '#lib/chats/store.svelte.ts';
   import PermissionCard from '#lib/chats/PermissionCard.svelte';
   import { permissionsIn } from '#lib/chats/permissions.ts';
   import LiveReadsAsk from '#lib/chats/LiveReadsAsk.svelte';
   import LiveWritesAsk from '#lib/chats/LiveWritesAsk.svelte';
+  import { draftInFile } from '#lib/chats/change-head.ts';
   import ChangeCard from '#lib/chats/ChangeCard.svelte';
   import ReadAskCard from '#lib/chats/ReadAskCard.svelte';
   import { readAsksIn } from '#lib/chats/read-asks.ts';
@@ -110,7 +116,7 @@
   const chat = $derived(chats.list.find((c) => c.id === id));
   const all = $derived(chats.lines[id] ?? []);
   /** The conversation so far; what waits for the next turn shows under the thinking line. */
-  const lines = $derived(all.filter((l) => !l.queued));
+  const lines = $derived(all.filter((l) => !l.queued && !l.blocked));
   const queued = $derived(all.filter((l) => l.queued));
   const thinking = $derived(!!chats.thinking[id]);
   /**
@@ -156,11 +162,8 @@
   const liveRows = $derived(liveActivityRows(progress?.steps ?? []));
   let earlierSteps = $state<Record<string, number>>({});
   const current = $derived(liveRows.at(-1));
-  const tucked = $derived(
-    lines.at(-1)?.role === 'you' &&
-      !lines.at(-1)?.failed &&
-      !permits.asks.some((a) => a.chat === id)
-  );
+  const chatAsks = $derived(permits.asks.filter((a) => a.chat === id));
+  const waitingForSetup = $derived(chatAsks.some((ask) => ask.setup));
   /** The clock for "so far", ticking while Uuli answers. */
   let clock = $state(0);
   /** The answers whose steps are open. */
@@ -171,6 +174,10 @@
   const composer = $derived(unfinished('chat:' + id));
   const text = $derived(composer.text);
   const hint = $derived(composer.entry?.hint);
+  // File errors stay with the attachment even when the user edits the message.
+  const composerWarning = $derived(
+    checkMarkedFiles(composer.files) ?? (hint ? undefined : all.findLast((l) => l.blocked)?.failed)
+  );
   let scroller = $state<HTMLElement | undefined>();
   let box = $state<HTMLTextAreaElement | undefined>();
   let form = $state<HTMLFormElement | undefined>();
@@ -188,7 +195,7 @@
 
   /** The answer whose Copy was just pressed: its button says so for a moment. */
   let copied = $state('');
-  let kept = $state('');
+  let savingLine = $state<Record<string, boolean>>({});
   let offer = $state<{ chat: string; words: string } | null>(null);
   let edit = $state('');
   let editingNote = $state(false);
@@ -209,8 +216,8 @@
     const before = offer;
     noteBusy = true;
     try {
-      await remember({ ...line, text: edit.trim() }, 'note');
-      if (before === offer && kept === 'note:' + line.id) offer = null;
+      const saved = await saveLine(id, line.id, 'savedNote', undefined, edit.trim());
+      if (before === offer && saved) offer = null;
     } finally {
       noteBusy = false;
     }
@@ -276,6 +283,8 @@
   function toggleReading() {
     readThrough = newest?.id ?? '';
     speakAloud = !speakAloud;
+    if (lastLine && !lastLine.id.startsWith('local-'))
+      void noteCard(id, lastLine.id, speakAloud ? 'readingOn' : 'readingOff');
     voicePrompt = false;
   }
 
@@ -294,7 +303,8 @@
     if (progress?.draft) written.chat = id;
   });
   // The answer as it is written stays in view, unless you have scrolled up to read.
-  $effect(() => {
+  $effect.pre(() => {
+    void chatAsks.at(-1)?.id;
     void progress?.draft.length;
     void progress?.steps.length;
     const s = scroller;
@@ -510,31 +520,82 @@
     });
   }
 
-  /**
-   * Remember this on an answer, or on your own line Add to list or Keep as a note: you choose, and
-   * nothing reads the words to choose for you. The button ticks once it is kept, and stays as it
-   * was when Uuli kept it out or it did not save. Your own line counts as typed. Undo takes it back,
-   * so the button reads as before again.
-   */
-  async function remember(
-    line: { id: string; text: string; role: Line['role'] },
-    kind: 'note' | 'item' = 'item'
+  function repeat(line: Line) {
+    const answer = lines.slice(lines.indexOf(line) + 1).find((l) => l.role === 'uuli');
+    const prompt = repeatPrompt(line, answer);
+    if (!prompt.attach) {
+      submit(prompt.text);
+      return;
+    }
+    if (text.trim() || composer.files.length) {
+      toast('Finish your draft first, then reattach the files to run this prompt again.');
+      return;
+    }
+    composer.text = prompt.text;
+    box?.focus();
+    toast('Reattach the original files before sending this prompt again.');
+  }
+
+  async function saveLine(
+    chatId: string,
+    line: string,
+    kind: 'savedNote' | 'savedTask',
+    undo?: string,
+    edit?: string
   ) {
-    const text = plainText(line.text).slice(0, 200);
-    const typed = line.role === 'you';
-    const saved = await saveItem(itemSaves.remember({ text, app: 'Uuli chat', typed, kind }), {
-      // Runs after the save, before `kept` is set below, and again only after an Undo the core took.
-      // The check leaves another line's tick alone when an older Undo lands.
-      reload: () => {
-        if (kept === `${kind}:${line.id}`) kept = '';
-      },
-      toast
-    });
-    if (saved?.undo) kept = `${kind}:${line.id}`;
+    const key = kind + line;
+    if (savingLine[key]) return;
+    savingLine[key] = true;
+    try {
+      const result = await runSave(
+        () =>
+          postChat<LineSaveResult>('/api/chats/' + encodeURIComponent(chatId), 'POST', {
+            saveLine: { line, kind, undo, edit }
+          }),
+        toast
+      );
+      if (!result) return;
+      const r = result.value;
+      if (r.held) {
+        toast(heldSave(r.held));
+        return;
+      }
+      const note = kind === 'savedNote';
+      if (r.already) {
+        toast(note ? 'You already have this note.' : 'This task is already in Tasks.');
+        return;
+      }
+      if (r.changed) {
+        toast('This task has changed. You can review it in Tasks.');
+        return;
+      }
+      await refresh(chats, chatId);
+      if (!note) void refreshWatch();
+      if (r.removed) toast(note ? 'Note removed.' : 'Task removed.');
+      if (r.saved)
+        toast(
+          r.limit
+            ? `Saved the first ${r.limit} characters ${note ? 'as a note' : 'to Tasks'}.`
+            : note
+              ? 'Note saved.'
+              : 'Added to Tasks.',
+          async () => {
+            await saveLine(chatId, line, kind, r.saved);
+          }
+        );
+      return !!r.saved;
+    } finally {
+      delete savingLine[key];
+    }
   }
 
   async function copy(lineId: string, t: string) {
-    await navigator.clipboard.writeText(t);
+    try {
+      await navigator.clipboard.writeText(t);
+    } catch {
+      toast('Couldn’t copy this message.');
+      return;
+    }
     copied = lineId;
     setTimeout(() => copied === lineId && (copied = ''), 1600);
   }
@@ -544,6 +605,7 @@
    * cited one open item and the words say it is done, the row offers Mark done for it.
    */
   async function sayWrong(lineId: string) {
+    const target = id;
     const field = truth;
     const words = field.text.trim();
     if (!words) return;
@@ -552,6 +614,7 @@
       const button = doneButton(await api.correct({ message: lineId, action: 'answer', words }));
       if (button) offers[lineId] = button;
       corrected = [...corrected, lineId];
+      void noteCard(target, lineId, 'corrected');
       if (field.text.trim() === words) field.clear();
       if (wrong === lineId) wrong = '';
     } catch {
@@ -564,7 +627,11 @@
   /** Closes the offered item with the list's own Done: its words, its Undo. */
   async function markDone(lineId: string, button: DoneButton) {
     const view = { reload: () => {}, toast, busy: (on: boolean) => (marking = on) };
-    if (await saveItem(button.save, view)) delete offers[lineId];
+    const target = id;
+    if (await saveItem(button.save, view)) {
+      delete offers[lineId];
+      void noteCard(target, lineId, 'completed');
+    }
   }
 
   /** The day a "tell me about my day" chat is about, when its context names one. */
@@ -574,8 +641,6 @@
       ? ["What's on today?", 'What do I owe people?', "What's coming up this week?"]
       : ['Tell me about my day', 'What do I owe people?', "What's coming up this week?"];
 
-  /** What your own line offers, quiet until hovered. */
-  const OWN_LINE: LineAction[] = ['copy', 'note', 'remember'];
   const ICON_BTN = 'pressable flex size-8 shrink-0 items-center justify-center rounded-8';
   // "Uuli has not studied how you write" is said once a chat, under its first card written so.
   const firstUnstudied = $derived(
@@ -622,6 +687,39 @@
   }}
 />
 
+{#snippet decisions(receipts?: string[], actions = false)}
+  {#if receipts?.length}
+    <ul
+      class="text-small text-content-secondary flex flex-col gap-1.5"
+      aria-label={actions ? 'Your actions' : 'Your permission choices'}
+    >
+      {#each receipts as receipt}
+        <li class="flex items-start gap-2">
+          <span class="mt-0.5 shrink-0"><Icon name={actions ? 'check' : 'key'} size={15} /></span>
+          <span class="copyable break-words">{receipt}</span>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+{/snippet}
+
+{#snippet correction(l: Line, actions: LineAction[])}
+  {#if !corrected.includes(l.id)}
+    {#if actions.includes('wrong')}
+      <button
+        type="button"
+        class={QUIET_ACTION}
+        aria-expanded={wrong === l.id}
+        onclick={() => {
+          wrong = wrong === l.id ? '' : l.id;
+        }}
+      >
+        <Icon name="pencil" size={14} /> That's wrong
+      </button>
+    {/if}
+  {/if}
+{/snippet}
+
 {#snippet keepActions(l: Line, actions: LineAction[])}
   {#if actions.includes('copy')}
     <button type="button" class={QUIET_ACTION} onclick={() => copy(l.id, l.text)}>
@@ -631,35 +729,40 @@
         </span>
         <span aria-live="polite">Copied</span>
       {:else}
-        <Icon name="copy" size={14} /> {draftsIn(l.trail).length ? 'Copy answer' : 'Copy'}
+        <Icon name="copy" size={14} /> Copy
       {/if}
     </button>
   {/if}
-  {#if actions.includes('note')}
-    <button type="button" class={QUIET_ACTION} onclick={() => remember(l, 'note')}>
-      {#if kept === `note:${l.id}`}
-        <span class="pop-in text-accent-label flex">
-          <Icon name="check" size={14} stroke={2.4} />
-        </span>
-        Kept
-      {:else}
-        <Icon name="bookmark" size={14} /> Keep as a note
-      {/if}
+  {#if actions.includes('run')}
+    <button type="button" class={QUIET_ACTION} onclick={() => repeat(l)}>
+      <Icon name="refresh" size={14} /> Run again
     </button>
   {/if}
-  {#if actions.includes('remember')}
-    <button type="button" class={QUIET_ACTION} onclick={() => remember(l)}>
-      {#if kept === `item:${l.id}`}
-        <span class="pop-in text-accent-label flex">
-          <Icon name="check" size={14} stroke={2.4} />
-        </span>
-        {l.role === 'you' ? 'Added' : 'Remembered'}
-      {:else}
-        <Icon name={l.role === 'you' ? 'plus' : 'bookmark'} size={14} />
-        {l.role === 'you' ? 'Add to list' : 'Remember this'}
-      {/if}
-    </button>
-  {/if}
+  {#each ['savedNote', 'savedTask'] as const as kind}
+    {#if actions.includes(kind)}
+      {@const saved = l.trail?.[kind]}
+      {@const note = kind === 'savedNote'}
+      <button
+        type="button"
+        class={QUIET_ACTION}
+        aria-pressed={!!saved}
+        title={saved ? (note ? 'Undo Remember This' : 'Undo Add to Tasks') : undefined}
+        disabled={l.id.startsWith('local-') || savingLine[kind + l.id]}
+        onclick={() => void saveLine(id, l.id, kind, saved?.id)}
+      >
+        {#if saved}
+          <span class="pop-in text-accent-label flex">
+            <Icon name="check" size={14} stroke={2.4} />
+          </span>
+          {note ? 'Remembered' : 'Added to Tasks'}
+        {:else}
+          <Icon name={note ? 'bookmark' : 'plus'} size={14} />{note
+            ? 'Remember This'
+            : 'Add to Tasks'}
+        {/if}
+      </button>
+    {/if}
+  {/each}
 {/snippet}
 
 {#snippet notedLines(l: Line)}
@@ -667,7 +770,12 @@
   {#each l.noted ?? [] as n (n.id)}
     {#if n.calendar}
       <!-- A change to the calendar, with Undo, or one waiting for a Yes (2026-12-08). -->
-      <CalendarCard chat={id} note={{ ...n, calendar: n.calendar }} spaced={!!l.reaction} />
+      <CalendarCard
+        chat={id}
+        line={l.id}
+        note={{ ...n, calendar: n.calendar }}
+        spaced={!!l.reaction}
+      />
     {:else if n.tool && n.waiting}
       <!-- "Move this too?" after a Yes moved an event: Move or Not now (2026-12-08). -->
       <MoveTooCard chat={id} line={l.id} note={n} spaced={!!l.reaction} />
@@ -782,7 +890,12 @@
         {#each more ? n.stillRight.slice(0, STILL_SHOWN) : n.stillRight as s (s.claim)}
           <!-- Answered, the chip stays as a line saying what the answer did, with its Undo. A
                reload shows it no more: the core shows only those still asking. -->
-          <StillRightChip still={s} class="max-w-[34rem]" />
+          <StillRightChip
+            onanswered={(right) => void noteCard(id, l.id, right ? 'confirmed' : 'rejected')}
+            onundone={() => void noteCard(id, l.id, 'restored')}
+            still={s}
+            class="max-w-[34rem]"
+          />
         {/each}
         {#if more}
           <button
@@ -986,11 +1099,7 @@
         <!-- One line that cannot be shown never takes the chat with it: it shows plainly, and the
              error goes to the server's log. -->
         <svelte:boundary onerror={(e) => reportError(e, 'a chat line')}>
-          {#if l.blocked}
-            {#if !hint}
-              <p class="text-status-danger-label text-small ms-auto" role="status">{l.failed}</p>
-            {/if}
-          {:else if l.role === 'you'}
+          {#if l.role === 'you'}
             <div
               class="group ms-auto flex max-w-[85%] flex-col items-end gap-1"
               in:land={{ duration: 200 }}
@@ -1004,7 +1113,7 @@
                 {@render reaction(l)}
               </div>
               {@render notedLines(l)}
-              {#if offer?.chat === id && !l.failed && l.text === offer.words && !l.noted?.length && lines.findLast((x) => x.role === 'you') === l && kept !== 'note:' + l.id}
+              {#if offer?.chat === id && !l.failed && l.text === offer.words && !l.noted?.length && lines.findLast((x) => x.role === 'you') === l && !l.trail?.savedNote}
                 <ActionCard
                   icon="memory"
                   label="Suggested memory"
@@ -1040,16 +1149,14 @@
                   </div>
                 </ActionCard>
               {/if}
-              <!-- Copy and Remember this on your own line too. Under a reaction
-                 the row starts below the badge, which hangs past a short bubble; a Noted line
-                 already clears it. -->
+              <!-- Leave room below the reaction badge on a short prompt. -->
               <div
-                class="ease-out-soft relative -me-2 flex flex-wrap justify-end items-center gap-0.5 transition-opacity duration-(--motion-fast) group-focus-within:opacity-100 group-hover:opacity-100 {l.reaction &&
+                class="relative -me-2 flex flex-wrap justify-end items-center gap-0.5 {l.reaction &&
                 !l.noted?.length
                   ? 'mt-3'
                   : ''}"
               >
-                {@render keepActions(l, OWN_LINE)}
+                {@render keepActions(l, lineActions(l))}
               </div>
             </div>
             {#if l.failed}
@@ -1057,9 +1164,14 @@
                 {l.failed}
               </p>
             {/if}
+            {@render decisions(
+              l.trail?.cardActions?.map((a) => a.text),
+              true
+            )}
           {:else}
             {@const held = heldLink(l.held)}
             {@const actions = lineActions(l)}
+            {@render decisions(l.trail?.decisions)}
             <article
               class="group flex min-w-0 flex-col gap-3"
               aria-label="Uuli's answer"
@@ -1077,13 +1189,23 @@
                 {#each draftsIn(l.trail) as draft (draft.n)}
                   <DraftCard
                     {draft}
+                    inFile={draftInFile(draft.text, work.setsFor(id, l.id))}
                     chat={id}
                     line={l.id}
                     older={older.has(`${l.id}:${draft.n}`)}
                   />
                 {/each}
+                {@render decisions(
+                  l.trail?.cardActions?.map((a) => a.text),
+                  true
+                )}
                 {#if l === lastLine && requested.length}
-                  {#key l.id}<PermissionCard {requested} />{/key}
+                  {#key l.id}<PermissionCard
+                      {requested}
+                      chat={id}
+                      line={l.id}
+                      answered={l.trail?.cardActions?.map((a) => a.key) ?? []}
+                    />{/key}
                 {/if}
                 {#if l.trail?.asides?.length}
                   <!-- Uuli's own lines about the answer: beside it, never written into it. -->
@@ -1179,19 +1301,28 @@
                         </button>
                       </div>
                     {/if}
+                    {@render correction(l, actions)}
                   {/if}
                 </div>
+              {/if}
+              {#if !l.trail?.steps.length}
+                {@render correction(l, actions)}
               {/if}
               {#if debugOn}
                 <TurnTraceLink chat={id} message={l.id} />
               {/if}
               {#if l.rules?.length}
-                <RuleMade rules={l.rules} />
+                <RuleMade
+                  rules={l.rules}
+                  chat={id}
+                  line={l.id}
+                  actions={l.trail?.cardActions ?? []}
+                />
               {/if}
               <!-- After acting on a scam: the urgent steps, each one tap onto the list. -->
               {#if scamStepsIn(l.trail)}
                 {@const scamOffer = scamStepsIn(l.trail)!}
-                <ScamSteps offer={scamOffer} />
+                <ScamSteps chat={id} line={l.id} offer={scamOffer} />
               {/if}
               <!-- A folder this answer could not read, with one press to add it (2026-12-10). -->
               {#if readAsksIn(l.trail).length}
@@ -1199,7 +1330,7 @@
               {/if}
               <!-- What this answer changed on the Mac, with Apply or Undo (2026-12-07). -->
               {#each work.setsFor(id, l.id) as set (set.id)}
-                <ChangeCard {set} chat={id} />
+                <ChangeCard {set} chat={id} drafts={draftsIn(l.trail)} />
               {/each}
               <!-- A tool this answer asked to install, with Install or Uninstall (2026-12-07). -->
               {#each installs.for(id, l.id) as item (item.id)}
@@ -1210,15 +1341,8 @@
                   {#if typeof held === 'string'}{held}{:else}<LinkLine line={held} />{/if}
                 </p>
               {/if}
-              <!-- `lineActions` says what each line offers: a failed line, the no-AI line among them, has no row.
-                 The row stays in view while its field is open or once it says the answer was corrected. -->
               {#if actions.length}
-                <div
-                  class="ease-out-soft -ms-2 flex flex-wrap items-center gap-0.5 transition-opacity duration-(--motion-fast) group-focus-within:opacity-100 group-hover:opacity-100 {wrong ===
-                    l.id || corrected.includes(l.id)
-                    ? 'opacity-100'
-                    : 'hide-until-hover'}"
-                >
+                <div class="-ms-2 flex flex-wrap items-center gap-0.5">
                   {@render keepActions(l, actions)}
                   {#if corrected.includes(l.id)}
                     <span class="text-content-muted text-small px-2" aria-live="polite">
@@ -1235,17 +1359,6 @@
                         <span class="truncate">{offers[l.id].label}</span>
                       </button>
                     {/if}
-                  {:else if actions.includes('wrong')}
-                    <button
-                      type="button"
-                      class={QUIET_ACTION}
-                      aria-expanded={wrong === l.id}
-                      onclick={() => {
-                        wrong = wrong === l.id ? '' : l.id;
-                      }}
-                    >
-                      <Icon name="pencil" size={14} /> That's wrong
-                    </button>
                   {/if}
                 </div>
               {/if}
@@ -1310,18 +1423,20 @@
           </div>
         {/if}
       {/each}
-      {#each permits.asks.filter((a) => a.chat === id) as ask (ask.id)}
-        <div class="max-w-[85%]" in:land={{ duration: 200 }}>
-          <PermitCard {ask} />
-        </div>
-      {/each}
-      {#if thinking}
+      <div class="empty:hidden" aria-live="polite">{@render decisions(progress?.decisions)}</div>
+      {#if waitingForSetup}
+        {#if progress?.draft}
+          <div class="markdown text-reading break-words" role="status">
+            {@html renderMarkdown(progress.draft)}
+          </div>
+        {/if}
+      {:else if thinking}
         {#if progress?.steps.length}
           <!-- What Uuli is really doing: each step as it happens, then the answer as the AI writes
                it. Screen readers hear the step under way, not every word. -->
-          <div class:tucked class="flex flex-col gap-3" in:land={{ duration: 200 }}>
+          <div class="flex min-w-0 flex-col gap-3" in:land={{ duration: 200 }}>
             <ol
-              class="text-content-secondary text-small flex flex-col gap-1.5 border-s-2 border-accent-line ps-3"
+              class="text-content-secondary text-small flex flex-col gap-1.5 border-s-2 border-accent-line ps-3 wrap-anywhere"
             >
               {#each liveRows as s (s.key)}
                 {@render stepRow(s, true)}
@@ -1348,8 +1463,7 @@
           </div>
         {:else}
           <div
-            class:tucked
-            class="text-content-secondary text-small flex items-center gap-2.5"
+            class="text-content-secondary text-small flex items-center gap-2.5 wrap-anywhere"
             role="status"
             in:land={{ duration: 200 }}
           >
@@ -1364,6 +1478,19 @@
             Uuli is thinking. You can open another chat meanwhile.
           </div>
         {/if}
+      {/if}
+      {#each chatAsks as ask (ask.id)}
+        <div class="max-w-[85%]" in:land={{ duration: 200 }}>
+          <PermitCard {ask} />
+        </div>
+      {/each}
+      {#if waitingForSetup && progress?.stopLine}
+        {@const line = progress.stopLine}
+        <div>
+          <Button size="sm" variant="secondary" onclick={() => void stopAnswer(line)}>
+            Stop answering
+          </Button>
+        </div>
       {/if}
       {#each queued as l (l.key ?? l.id)}
         <div class="ms-auto flex max-w-[85%] flex-col items-end gap-1" in:land={{ duration: 200 }}>
@@ -1416,9 +1543,9 @@
         </div>
       </ActionCard>
     {/if}
-    {#if !requested.length}
-      <LiveReadsAsk />
-      <LiveWritesAsk />
+    {#if !requested.length && lastLine && !thinking && !lastLine.failed}
+      <LiveReadsAsk chat={id} line={lastLine.id} />
+      <LiveWritesAsk chat={id} line={lastLine.id} />
     {/if}
     <!-- Reads the work again whenever an answer starts or lands, so its Apply shows with it. -->
     <WorkBar chat={id} answers={lines.length * 2 + (thinking ? 1 : 0)} />
@@ -1503,7 +1630,9 @@
       </Button>
     </form>
     <p class="text-content-muted text-caption mx-auto mt-2 max-w-[44rem] text-center">
-      {#if thinking}
+      {#if composerWarning}
+        <span class="text-status-danger-label" role="status">{composerWarning}</span>
+      {:else if thinking}
         Uuli is answering. Enter sends your message after this answer; {platform.shortcut.label(
           'Enter'
         )} adds it to this one.
@@ -1519,20 +1648,3 @@
     </p>
   </div>
 </main>
-
-<style>
-  .tucked {
-    margin-block-start: -1rem;
-  }
-  /* On a wide chat the activity can sit beside the bubble's hover actions. Keep the draft full width. */
-  @container (min-width: 38rem) {
-    .tucked {
-      margin-block-start: -2.25rem;
-    }
-    .tucked > ol,
-    .tucked[role='status'] {
-      margin-inline-end: 21rem;
-      overflow-wrap: anywhere;
-    }
-  }
-</style>

@@ -2,7 +2,7 @@
 // as HTML.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { plainText, renderMarkdown } from '../src/lib/ui/markdown.ts';
+import { plainText, renderFilePreview, renderMarkdown } from '../src/lib/ui/markdown.ts';
 
 test('a table becomes a table, its cells read their marks, a short row is filled', () => {
   const html = renderMarkdown(
@@ -206,4 +206,34 @@ test('a page link shows its address beside its words: short, no query, never twi
     renderMarkdown('[https://tools.example/a](https://tools.example/a)'),
     /link-address/
   );
+});
+
+test('file previews format Markdown and keep embedded markup inert', () => {
+  const html = renderFilePreview('~/New notes/Plan.MD', '# Garden\n\n- **Sow**\n\n<img src="bad">');
+  assert.match(html, /<h3>Garden<\/h3>/);
+  assert.ok(html.includes('<li><strong>Sow</strong></li>'));
+  assert.ok(!html.includes('<img'));
+  assert.ok(html.includes('&lt;img'));
+});
+
+test('code uses the filename for highlighting and never runs as markup', () => {
+  for (const [ext, body] of [
+    ['tsx', 'const n = 1'],
+    ['py', 'def run(): pass'],
+    ['js', 'let n = 1'],
+    ['java', 'public class Test {}']
+  ]) {
+    assert.ok(renderFilePreview('test.' + ext, body).includes('hljs-keyword'), ext);
+  }
+  const html = renderFilePreview('site.html', '<script>alert(1)</script>');
+  assert.ok(html.includes('hljs-tag'));
+  assert.ok(!html.includes('<script>'));
+});
+
+test('plain, unknown and oversized files stay escaped and preserve whitespace', () => {
+  for (const path of ['README', 'log.txt', 'file.unknown']) {
+    const html = renderFilePreview(path, '# Title\n  <b>');
+    assert.ok(html.includes('# Title\n  &lt;b&gt;'));
+  }
+  assert.ok(!renderFilePreview('large.md', '# ' + 'a'.repeat(200_000)).includes('<h3>'));
 });

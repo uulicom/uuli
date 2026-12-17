@@ -43,6 +43,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.351",
     "@internationalized/date": "3.12.4",
     "@sveltejs/adapter-node": "^6.0.7",
     "@sveltejs/kit": "^3.5.1",

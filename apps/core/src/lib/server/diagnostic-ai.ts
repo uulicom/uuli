@@ -45,6 +45,8 @@ export const aiEvents = {
     pictures: count
   }),
   'ai.sent': z.strictObject({
+    driver: z.enum(['codex-app', 'claude-sdk']).optional(),
+    keychain: z.boolean().optional(),
     provider,
     purpose,
     bytes: count,
@@ -162,6 +164,36 @@ export const aiEvents = {
     tool: z.enum(Object.keys(LIVE_TOOLS) as LiveTool[]),
     ms: count,
     reason: z.enum(['read', 'changed', 'waiting', 'failed', 'refused'])
+  }),
+  'chat.linearUpload': z.strictObject({ outcome: z.enum(['confirmed', 'unconfirmed']) }),
+  'chat.linearComment': z.strictObject({
+    attempt: count,
+    uploadOrder: z
+      .enum(['pending', 'no-confirmation', 'before-usage-update', 'after-usage-update'])
+      .optional(),
+    target: z.enum(['approved-issue', 'different-issue', 'other-parent', 'edit', 'missing']),
+    body: z.enum(['missing', 'empty', 'text', 'uploaded-file']),
+    otherFields: z.boolean(),
+    outcome: z.enum([
+      'allowed',
+      'declined',
+      'completed',
+      'invalid-input',
+      'access',
+      'timeout',
+      'transport',
+      'tool-error',
+      'unconfirmed'
+    ])
+  }),
+  'chat.connection': z.strictObject({
+    driver: z.enum(['codex-app', 'claude-sdk']),
+    outcome: z.enum(['saved', 'used', 'revoked'])
+  }),
+  'chat.setup': z.strictObject({
+    driver: z.enum(['codex-app', 'claude-sdk']),
+    setting: z.enum(['interactive', 'connectors', 'keychain']),
+    outcome: z.enum(['enabled', 'declined', 'expired', 'cancelled'])
   }),
   'mcp.permit': z.strictObject({ ms: count, reason: z.enum(['allow', 'deny']) })
 };

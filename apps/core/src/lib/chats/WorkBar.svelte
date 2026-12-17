@@ -5,6 +5,7 @@
   import Button from '#lib/ui/Button.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { runSave } from '#lib/ui/undo.ts';
+  import { readAgain } from './store.svelte.ts';
   import { installs } from './installs.svelte.ts';
   import { work, type WorkView } from './work.svelte.ts';
 
@@ -37,6 +38,7 @@
 
   async function post(body: Record<string, unknown>) {
     busy = true;
+    const target = chat;
     const r = await runSave(
       () =>
         send<{ ok: boolean; message?: string; view?: WorkView }>(
@@ -47,8 +49,9 @@
       toast
     );
     if (r && !r.value.ok && r.value.message) toast(r.value.message);
-    if (r?.value.view) work.take(chat, r.value.view);
+    if (r?.value.view && target === chat) work.take(target, r.value.view);
     else await read();
+    if (r?.value.ok && !(await readAgain(target))) toast('Reopen the chat to see your choice.');
     busy = false;
     return r?.value.ok ?? false;
   }

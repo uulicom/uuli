@@ -36,6 +36,13 @@ export class AnswerProgress {
   /** The stream block that holds it. */
   private shapeBlock = -1;
   private steps: Step[] = [];
+  private decisions: string[] = [];
+
+  // Uuli's permission receipts stay separate from model text and the folded steps.
+  decision(text: string) {
+    this.decisions.push(text);
+    this.notify();
+  }
   /**
    * The AI's stream so far: the text shown is the turn's (`turnText`), the same as the answer kept,
    * and only what `shownDraft` lets out of it.
@@ -72,6 +79,7 @@ export class AnswerProgress {
     const raw = this.shape ? this.shapedSoFar() : turnText(turnSteps(this.events));
     const draft = shownDraft(raw);
     return {
+      ...(this.decisions.length ? { decisions: [...this.decisions] } : {}),
       steps: this.steps.map((s) => ({ ...s })),
       draft: this.swap ? this.swap(draft) : draft,
       ms: this.now()
@@ -156,7 +164,7 @@ export class AnswerProgress {
   }
 
   /** "Send now": the answer being made stops and starts again with what was added. */
-  again(question: string): void {
+  again(question: string, setup = false): void {
     this.safely(() => {
       this.question = question;
       for (const s of this.steps) if (s.end === undefined) s.end = this.now();
@@ -165,7 +173,12 @@ export class AnswerProgress {
       this.shapeBlock = -1;
       this.calls.clear();
       this.blocks.clear();
-      this.close(this.begin('read', 'Starting again with what you added'));
+      this.close(
+        this.begin(
+          'read',
+          setup ? 'Continuing with your new settings' : 'Starting again with what you added'
+        )
+      );
     });
   }
 
@@ -186,6 +199,7 @@ export class AnswerProgress {
     const ms = this.now();
     for (const s of this.steps) if (s.end === undefined) s.end = ms;
     return {
+      ...(this.decisions.length ? { decisions: [...this.decisions] } : {}),
       steps: this.steps.map((s) => ({ ...s })),
       ms,
       summary: this.summary()
@@ -825,6 +839,8 @@ export function toolWords(
   const m = /^mcp__(.+?)__(.+)$/.exec(name);
   const server = m ? m[1] : '';
   const tool = m ? m[2] : name;
+  if (name === 'mcp__uuli-transfer__upload_to_linear')
+    return { kind: 'tool', verb: 'send', text: 'Uploading to Linear', done: 'uploaded to Linear' };
   if (server === LIVE_SERVER || server === LOOKUP_SERVER) return liveWords(tool, input, quote);
   const own = server ? serviceName(server) : '';
   const area = AREAS.find(([t, , has]) => t.test(tool) && !has.test(own));

@@ -1,6 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
+import { keepCardAction } from '#lib/server/chat-actions.ts';
 import { getChat } from '#lib/server/chats.ts';
 import {
   dismissInstall,
@@ -45,7 +46,17 @@ export async function POST({ params, request }) {
       r.ok ? { ok: true, install: installView(r.item) } : { ok: false, message: r.message }
     );
   }
-  if (typeof body.dismiss === 'string') return json({ ok: dismissInstall(id) });
+  if (typeof body.dismiss === 'string') {
+    const ok = item.state === 'waiting' && dismissInstall(id);
+    if (ok && item.message)
+      await keepCardAction(
+        params.id,
+        item.message,
+        'install:' + id,
+        'You declined to install ' + item.name + '.'
+      );
+    return json({ ok });
+  }
   const r = await uninstall(id);
   return json(
     r.ok ? { ok: true, install: installView(r.item) } : { ok: false, message: r.message }

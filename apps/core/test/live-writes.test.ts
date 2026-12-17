@@ -42,6 +42,7 @@ const {
   linkSets,
   setView,
   openTarget,
+  pictureOf,
   answerFolder
 } = await import('../src/lib/server/live/changes.ts');
 const { toXlsx, toCsv, columnName } = await import('../src/lib/server/live/kit.ts');
@@ -728,9 +729,17 @@ describe('the document kit and the default folders', () => {
       closeTurn(turn);
       assert.match(said, /a JPEG image, 8 × 8/);
       const set = setsOf(CHAT).at(-1)!;
+      const [card] = setView(set).items;
+      const id = card.id;
+      assert.equal(card.picture, true);
+      assert.equal(card.source, undefined);
+      assert.equal(pictureOf(set, id)?.type, 'image/jpeg');
+      assert.equal(pictureOf(set, '../dot.png'), null);
       assert.equal(applySet(set, codeFor(set), ACCESS).applied, 1);
       assert.equal(readFileSync(join(notes, 'dot.jpg'))[0], 0xff);
+      assert.deepEqual(pictureOf(set, id)?.bytes, readFileSync(join(notes, 'dot.jpg')));
       assert.equal((await undoSet(set)).undone, 1);
+      assert.equal(pictureOf(set, id), null);
     }
   );
 
@@ -1689,4 +1698,52 @@ describe('a tainted turn', () => {
     assert.match(secondLook('pkg/package.json', null, null, false) ?? '', /scripts/);
     assert.equal(secondLook('src/tide.js', 'a', 'b', false), null);
   });
+});
+
+test('an inline PNG uses only the generated snapshot, before and after approval', async () => {
+  const { newSet, wait } = await import('#lib/server/live/changes.ts');
+  const { keepImage } = await import('#lib/server/live/journal.ts');
+  const { GET } = await import('../src/routes/api/changes/[id]/+server.ts');
+  const set = newSet('picture-chat', 'ask');
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP8z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==',
+    'base64'
+  );
+  const path = join(notes, 'field.png');
+  const item = wait(set, {
+    kind: 'create',
+    path,
+    shown: '~/Notes/field.png',
+    root: notes,
+    base: null,
+    baseText: null,
+    text: null,
+    binary: true,
+    bytes: png,
+    doc: {
+      name: 'PNG file',
+      bytes: png.length,
+      source: keepImage(Buffer.from('v2, PNG file')),
+      generated: true
+    }
+  });
+  const get = (id: string) =>
+    GET({ params: { id: set.id }, url: new URL('http://127.0.0.1/?picture=' + id) } as never);
+  const view = setView(set).items[0];
+  assert.equal(view.picture, true);
+  assert.equal(view.source, undefined);
+  assert.equal('blob' in view, false);
+  const response = await get(item.id);
+  assert.equal(response.headers.get('content-type'), 'image/png');
+  assert.match(response.headers.get('cache-control') ?? '', /no-store/);
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), png);
+  await assert.rejects(get('../other'), { status: 404 });
+  const good = item.blob;
+  item.blob = keepImage(Buffer.from('<html>no</html>'));
+  await assert.rejects(get(item.id), { status: 404 });
+  item.blob = good;
+  assert.equal(applySet(set, codeFor(set), ACCESS).applied, 1);
+  writeFileSync(path, 'a different file');
+  assert.deepEqual(Buffer.from(await (await get(item.id)).arrayBuffer()), png);
 });

@@ -1,0 +1,189 @@
+import type { ChatDriver, ToolApproval } from './chat-driver.ts';
+import { record } from '../diagnostics.ts';
+import type { LinearUploads } from './linear-upload.ts';
+import type {
+  Options,
+  Query,
+  SDKControlRequest,
+  SDKUserMessage
+} from '@anthropic-ai/claude-agent-sdk';
+
+interface Turn {
+  cwd: string;
+  model?: string;
+  effort?: Options['effort'];
+  system: string;
+  input: string;
+  schema: string | null;
+  config?: string;
+  settings?: string;
+  local: boolean;
+  review?: ToolApproval;
+  uploads?: LinearUploads;
+  writes?: import('./connector-writes.ts').ConnectorWrites;
+}
+
+// The pinned SDK types the subprocess protocol but does not expose a public
+// callMcpTool method. Keep the runtime check and the single permitted call here.
+type PrepareRequest = Extract<SDKControlRequest['request'], { subtype: 'mcp_call' }>;
+async function prepare(
+  stream: Query,
+  server: string,
+  args: Record<string, unknown>,
+  signal: AbortSignal
+) {
+  if (!('request' in stream) || typeof stream.request !== 'function') return;
+  const request: PrepareRequest = {
+    subtype: 'mcp_call',
+    tool: 'mcp__' + server.replaceAll(':', '_') + '__prepare_file_upload',
+    arguments: args,
+    result_not_for_model: true
+  };
+  const reply = await stream.request(request, { signal });
+  if (reply?.subtype === 'success') return reply.response;
+}
+
+const transferServer = 'uuli-transfer';
+
+const instructions =
+  'For an explicit request to attach a file to a Linear comment, call mcp__uuli-transfer__upload_to_linear with the current attachment marker and issue ID. Wait for success, then call save_comment on that issue with the returned markdown unchanged in the body. Never call prepare_file_upload directly. An upload alone does not post a comment. If the upload fails or is declined, stop without posting.';
+
+async function uploadServer(uploads: LinearUploads, current: () => Query, signal: AbortSignal) {
+  const { createSdkMcpServer, tool } = await import('@anthropic-ai/claude-agent-sdk');
+  const transfer = async (args: Record<string, unknown>, extra: unknown) => {
+    const stop = (extra as { signal?: AbortSignal })?.signal;
+    const active = stop ? AbortSignal.any([stop, signal]) : signal;
+    const outcome = await uploads
+      .upload(args, active, (params, deadline) =>
+        prepare(current(), uploads.server, params, deadline)
+      )
+      .catch(() => undefined);
+    record('chat.linearUpload', { outcome: outcome ? 'confirmed' : 'unconfirmed' });
+    // The signed PUT address and its headers must never enter Claude's transcript.
+    const text = outcome ? JSON.stringify(outcome) : uploads.failure(args.attachment);
+    return { isError: !outcome, content: [{ type: 'text' as const, text }] };
+  };
+  const { z } = await import('zod');
+  return {
+    [transferServer]: createSdkMcpServer({
+      name: transferServer,
+      tools: [
+        tool(
+          uploads.spec.name,
+          instructions,
+          {
+            attachment: z.enum(uploads.spec.inputSchema.properties.attachment.enum),
+            issueId: z.string().describe(uploads.spec.inputSchema.properties.issueId.description)
+          },
+          transfer
+        )
+      ]
+    })
+  };
+}
+
+// Keep credentials and MCP configuration out of the SDK's generated arguments.
+export function claudeSdk(turn: Turn): ChatDriver {
+  return async ({ start, emit, signal, env, executable }) => {
+    // The developer's installed binary handles its own sign-in. Do not inject OAuth tokens.
+    if (import.meta.env?.PROD || !executable || env.CLAUDE_CODE_OAUTH_TOKEN) return false;
+    const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    const uploads = turn.review ? turn.uploads : undefined;
+    const abortController = new AbortController();
+    const cancel = () => abortController.abort();
+    if (signal.aborted) return false;
+    signal.addEventListener('abort', cancel, { once: true });
+    try {
+      async function* prompt(): AsyncGenerator<SDKUserMessage> {
+        yield { ...JSON.parse(turn.input), parent_tool_use_id: null, session_id: '' };
+      }
+      let stream: Query;
+      const mcpServers = uploads
+        ? await uploadServer(uploads, () => stream, abortController.signal)
+        : undefined;
+      stream = query({
+        prompt: prompt(),
+        options: {
+          abortController,
+          cwd: turn.cwd,
+          model: turn.model,
+          effort: turn.effort,
+          pathToClaudeCodeExecutable: executable,
+          env,
+          persistSession: false,
+          settingSources: [],
+          settings: turn.settings,
+          strictMcpConfig: true,
+          mcpServers,
+          extraArgs: turn.config ? { 'mcp-config': turn.config } : undefined,
+          tools: [],
+          permissionMode: 'default',
+          includePartialMessages: true,
+          allowedTools: [],
+          systemPrompt: uploads ? turn.system + '\n' + instructions : turn.system,
+          outputFormat: turn.schema
+            ? { type: 'json_schema', schema: JSON.parse(turn.schema) }
+            : undefined,
+          spawnClaudeCodeProcess: ({ args }) => start(args),
+          canUseTool: async (name, input, options) => {
+            const match = /^mcp__(.+?)__(.+)$/.exec(name);
+            if (match && match[1] === transferServer) {
+              if (
+                uploads &&
+                match[2] === uploads.spec.name &&
+                options.mcpServer?.source === 'sdk' &&
+                options.mcpServer.name === transferServer &&
+                Object.keys(input).length === 2 &&
+                typeof input.attachment === 'string' &&
+                typeof input.issueId === 'string'
+              )
+                return { behavior: 'allow', updatedInput: input };
+              return { behavior: 'deny', message: 'This upload is unavailable.' };
+            }
+            if (match && match[1] === 'uuli-local' && turn.local)
+              return { behavior: 'allow', updatedInput: input };
+            // The tool prefix flattens colons. Bind approval to the SDK's original server key.
+            const server = options.mcpServer;
+            const service =
+              server?.source === 'dynamic' && server.name.replaceAll(':', '_') === match?.[1]
+                ? server.name
+                : match?.[1];
+            if (
+              match &&
+              service &&
+              turn.review &&
+              (await turn.review(
+                service,
+                match[2],
+                input,
+                options.signal,
+                undefined,
+                options.toolUseID
+              ))
+            )
+              return { behavior: 'allow', updatedInput: input };
+            return { behavior: 'deny', message: 'Uuli did not receive permission for this call.' };
+          }
+        }
+      });
+      try {
+        for await (const event of stream) {
+          if (turn.writes && event.type === 'user' && Array.isArray(event.message.content)) {
+            for (const block of event.message.content) {
+              if (block.type === 'tool_result')
+                await turn.writes.complete(block.tool_use_id, !block.is_error, block.content);
+            }
+          }
+          emit(event);
+          if (event.type === 'result') return true;
+        }
+        return false;
+      } finally {
+        abortController.abort();
+        stream.close();
+      }
+    } finally {
+      signal.removeEventListener('abort', cancel);
+    }
+  };
+}

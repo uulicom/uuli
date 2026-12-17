@@ -7,7 +7,7 @@ export const attachmentReasons = {
   pdf: 'Uuli couldn’t extract text from this PDF. Try an unlocked copy with selectable text.',
   image: 'Uuli couldn’t open this image. Try a PNG or JPEG copy.',
   small: 'This image is too small for Grok. Choose a larger image.',
-  scan: 'Uuli couldn’t check this image for sensitive text. Try again or choose another image.'
+  scan: 'Uuli couldn’t finish checking this image for sensitive text on your Mac. Nothing was sent. Try again.'
 };
 
 export type AttachmentIssue = { marker: string; reason: keyof typeof attachmentReasons };
@@ -26,6 +26,19 @@ export async function readAttachmentIssues(response: Response): Promise<Attachme
       ? [{ marker, reason: reason as AttachmentIssue['reason'] }]
       : [];
   });
+}
+
+export function isFileDrag(data: DataTransfer | null) {
+  // File contents are unavailable until drop. Leave ordinary text and links alone.
+  return !!data && (data.types.includes('Files') || data.files.length > 0);
+}
+
+export function droppedFiles(data: DataTransfer) {
+  if (Array.from(data.items).some((item) => item.webkitGetAsEntry?.()?.isDirectory))
+    throw new Error('Choose individual files from the folder to attach.');
+  if (!data.files.length)
+    throw new Error('Uuli couldn’t read this drop. Try the paperclip to choose files.');
+  return Array.from(data.files);
 }
 
 function localProblem(file: File, image: boolean) {
@@ -158,7 +171,7 @@ export function attachmentWarning(status: number) {
     case 422:
       return 'An attachment may contain a password, key or access code. Check the files before sending.';
     case 424:
-      return 'Uuli couldn’t check the image for sensitive text. Try another image.';
+      return attachmentReasons.scan;
     default:
       return 'Uuli couldn’t send the attachments. Try again.';
   }

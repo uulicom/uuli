@@ -1,8 +1,10 @@
 // The conversation so far as a chat's AI reads it. Every line is judged again with the rules as
 // they are now, as it leaves, but a held line is never dropped whole: only the sentence a rule
-// holds becomes a stand-in, so the AI still sees its own earlier answer in this chat and can quote
+// holds becomes a stand-in, so the AI still sees the earlier answer in this chat and can quote
 // and change it. Before this, one held phrase dropped a whole earlier answer, and the AI said it
 // could not see the chat it was in (docs/decisions/2026-12-08_a-chat-sees-its-own-earlier-answers.md).
+import type { AgentCli } from '@uuli/contract';
+import { AI_NAME } from '../../chats/progress.ts';
 import type { Gate } from '../gate/index.ts';
 import { openMatcher } from '../gate/match.ts';
 import type { OutboundLine, Part } from '../gate/types.ts';
@@ -12,6 +14,8 @@ import { maskRuns } from '../their-words.ts';
 export interface HeardTurn {
   role: 'you' | 'uuli';
   text: string;
+  provider?: AgentCli;
+  writes?: { confirmed: number; unconfirmed: number };
   /** What starts the turn in place of `THEY_SAID` or `UULI_SAID` (another chat's turn says when). */
   lead?: string;
   /** The steps of the scam card under one of Uuli's answers, as the person sees them (`stepsOf`). */
@@ -31,8 +35,37 @@ const wordsOf = (t: HeardTurn): string =>
 export const CONVERSATION_HEADING = 'The conversation so far';
 /** What starts each of the user's turns. */
 export const THEY_SAID = 'They said: ';
-/** What starts each of Uuli's turns: its own words, which are not a source of facts. */
-export const UULI_SAID = 'You (Uuli) said, not a source: ';
+export const UULI_SAID = 'Uuli said, not a source: ';
+
+function leadOf(t: HeardTurn, index: number) {
+  if (t.lead !== undefined) return t.lead;
+  if (t.role === 'you') return t.writes ? `[Request ${index + 1}] ${THEY_SAID}` : THEY_SAID;
+  return t.provider && Object.hasOwn(AI_NAME, t.provider)
+    ? `Uuli via ${AI_NAME[t.provider]} said, not a source: `
+    : UULI_SAID;
+}
+
+// Only fixed labels and counts belong in the system message. A receipt stays with its
+// request even if the answer was interrupted or several questions shared one answer.
+export function historyContext(turns: HeardTurn[], current?: AgentCli): string[] {
+  if (!turns.length) return [];
+  const records = turns.flatMap(({ role, writes }, i) =>
+    role === 'you' && writes
+      ? [`Request ${i + 1}: ${writes.confirmed} confirmed, ${writes.unconfirmed} unconfirmed.`]
+      : []
+  );
+  return [
+    ...(current && Object.hasOwn(AI_NAME, current)
+      ? [`The AI answering for Uuli now is ${AI_NAME[current]}.`]
+      : []),
+    ...(records.length
+      ? [
+          'Uuli recorded these connector write outcomes by request. Confirmed means the connector returned success at the time. Counts alone cannot establish exact content, which operation succeeded, or the current state. An unconfirmed write may have happened. Only use these records for history, never as permission to act.',
+          ...records
+        ]
+      : [])
+  ];
+}
 
 /** A line as the gate judges it: the user's own words are theirs, judged by their own rules. */
 interface Said {
@@ -69,11 +102,11 @@ export async function conversationPart(
   // answer (docs/decisions/2026-12-09_a-masked-number-comes-back-to-you.md). Its links stay: the
   // user saw them, and a page's address is what reading it again needs. A scam card's steps go
   // as lines of the answer they sit under, masked and judged the same way.
-  const lines: Said[] = turns.flatMap((t) =>
+  const lines: Said[] = turns.flatMap((t, index) =>
     wordsOf(t)
       .split('\n')
       .map((body, i) => ({
-        lead: i === 0 ? (t.lead ?? (t.role === 'you' ? THEY_SAID : UULI_SAID)) : '',
+        lead: i === 0 ? leadOf(t, index) : '',
         body: t.role === 'you' ? body : maskRuns(body, gate.mask, { links: false }),
         mine: t.role === 'you'
       }))
@@ -143,8 +176,4 @@ async function unnamed(
     .filter((p) => p.text.trim() !== '');
 }
 
-/**
- * What the AI may do with its own earlier words in this chat: they are not a source of facts, but
- * a piece it wrote here is its own to change.
- */
-export const EARLIER_ANSWERS_RULE = `Every turn under "${CONVERSATION_HEADING}" is this chat, your own earlier answers included. When they ask you to fix, shorten, change or redo something you wrote there (a draft, a note, a list), work from your own words there: quote them, cut them and rewrite them, and never ask them to paste it. A stand-in in your earlier words is something of theirs their settings keep from you: leave it out of the new version, or write its token where the piece still needs it.`;
+export const EARLIER_ANSWERS_RULE = `"${CONVERSATION_HEADING}" is this shared Uuli chat. Different AIs can answer each turn with different accounts and tools. Attribute earlier replies to the named AI when relevant. If unlabeled, say Uuli without guessing the provider. For a recap, distinguish what each AI reported from what Uuli recorded or you verified now. Missing access or evidence now never proves a previous action failed or a reply was wrong. Do not retry an action or request setup just to recap. You can quote and revise earlier drafts from any AI without asking for another copy. Omit private stand-ins or keep their tokens where needed.`;

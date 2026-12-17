@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { readAgain } from './store.svelte.ts';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import { send } from '#lib/api.ts';
   import { platform } from '#lib/platform.svelte.ts';
@@ -12,6 +13,7 @@
    * never asked again; Settings, Your AI changes it later. A new setup was asked on its access
    * screen, so this never shows there.
    */
+  let { chat, line }: { chat: string; line: string } = $props();
   let show = $state(false);
   let busy = $state(false);
   const w = $derived(platform.words);
@@ -25,7 +27,23 @@
 
   async function answer(on: boolean) {
     busy = true;
-    if (await runSave(() => send('/api/live-reads', 'POST', { on }), toast)) show = false;
+    const target = chat;
+    if (
+      await runSave(
+        () =>
+          send('/api/settings/permissions', 'POST', {
+            chat: target,
+            line,
+            id: 'liveReads',
+            allow: on,
+            setup: true
+          }),
+        toast
+      )
+    ) {
+      show = false;
+      if (!(await readAgain(target))) toast('Choice saved. Reopen the chat to see it.');
+    }
     busy = false;
   }
 </script>

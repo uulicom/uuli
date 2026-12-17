@@ -7,6 +7,7 @@
     label,
     title,
     meta,
+    headerEnd,
     children,
     tone = 'review',
     class: className = ''
@@ -15,6 +16,7 @@
     label: string;
     title: string;
     meta?: string;
+    headerEnd?: Snippet;
     children?: Snippet;
     tone?: 'review' | 'done' | 'danger' | 'neutral';
     class?: string;
@@ -22,12 +24,15 @@
 </script>
 
 <section class="chat-action {className}" data-tone={tone} aria-label={title}>
-  <div class="flex items-start gap-3">
+  <div class="@container flex items-start gap-3">
     <span class="tile"><Icon name={icon} size={21} /></span>
-    <div class="min-w-0">
-      <p class="label text-caption font-semibold">{label}</p>
-      <h3 class="font-display text-body font-bold">{title}</h3>
-      {#if meta}<p class="text-small text-content-secondary mt-1">{meta}</p>{/if}
+    <div class="flex min-w-0 flex-1 flex-col gap-x-3 gap-y-1 @md:flex-row @md:items-start">
+      <div class="min-w-0">
+        <p class="label text-caption font-semibold">{label}</p>
+        <h3 class="font-display text-body font-bold">{title}</h3>
+        {#if meta}<p class="text-small text-content-secondary mt-1">{meta}</p>{/if}
+      </div>
+      {@render headerEnd?.()}
     </div>
   </div>
   {@render children?.()}

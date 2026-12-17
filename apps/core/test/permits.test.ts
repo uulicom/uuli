@@ -61,6 +61,8 @@ afterEach(() => mock.timers.reset());
 
 test('the first call to a tool shows a card with the server, the tool and exactly what it sends', async () => {
   const c = call();
+  const actions: string[] = [];
+  c.decision = (text) => actions.push(text);
   const decision = decide(c, SEND, INPUT);
   const card = await nextCard(0);
   assert.equal(card.server, 'acme.mail');
@@ -75,6 +77,7 @@ test('the first call to a tool shows a card with the server, the tool and exactl
   assert.equal(answerPermit(card.id, card.code, true), true);
   assert.deepEqual(await decision, { behavior: 'allow', updatedInput: INPUT });
   assert.equal(permitAsks().length, 0, 'the card is gone once answered');
+  assert.deepEqual(actions, ['You allowed “send message” on acme.mail in this chat.']);
 });
 
 test('once allowed, the same tool in the same chat runs without asking, on a later call too', async () => {

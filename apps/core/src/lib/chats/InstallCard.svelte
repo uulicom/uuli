@@ -5,6 +5,7 @@
   import Icon from '#lib/ui/Icon.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { runSave, runUndo } from '#lib/ui/undo.ts';
+  import { readAgain } from './store.svelte.ts';
   import { installs, type InstallCardView } from './installs.svelte.ts';
 
   /**
@@ -39,6 +40,7 @@
       );
     const r = undo ? await runUndo(run, toast) : await runSave(run, toast);
     if (r && !r.value.ok && r.value.message) toast(r.value.message);
+    if (r?.value.ok && body.dismiss) await readAgain(chat);
     await installs.load(chat);
     busy = false;
   }

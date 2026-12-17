@@ -1,9 +1,16 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { Tooltip } from 'bits-ui';
+  import { Portal, Tooltip } from 'bits-ui';
   import type { unfinished } from '#lib/unfinished.svelte.ts';
   import Icon from '#lib/ui/Icon.svelte';
-  import { insertFiles, withoutMarkers, type Attachment } from './attachments.ts';
+  import {
+    attachmentReasons,
+    droppedFiles,
+    insertFiles,
+    isFileDrag,
+    withoutMarkers,
+    type Attachment
+  } from './attachments.ts';
 
   let {
     composer,
@@ -23,14 +30,16 @@
       row?.querySelector('[data-problem]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   });
   let problem = $state('');
-  function add(files: File[]) {
+  let target = $state<DOMRect>();
+  function add(files: File[], drop = false) {
     if (!box || !files.length || disabled) return;
     try {
       const next = insertFiles(
         composer.text,
         composer.files,
         files,
-        box.selectionStart,
+        // Dropping anywhere on the page should preserve selected draft text.
+        drop ? box.selectionEnd : box.selectionStart,
         box.selectionEnd
       );
       composer.attach(next.text, next.files);
@@ -68,6 +77,48 @@
     area.addEventListener('paste', paste);
     return () => area.removeEventListener('paste', paste);
   });
+  $effect(() => {
+    const main = box?.closest('main');
+    if (!main || disabled) return;
+    const area = main;
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    function clear() {
+      target = undefined;
+    }
+    function over(event: DragEvent) {
+      if (!isFileDrag(event.dataTransfer) || !event.dataTransfer) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+      target ??= area.getBoundingClientRect();
+    }
+    function leave(event: DragEvent) {
+      if (event.relatedTarget instanceof Node && area.contains(event.relatedTarget)) return;
+      clear();
+    }
+    function drop(event: DragEvent) {
+      clear();
+      const data = event.dataTransfer;
+      if (!data || !isFileDrag(data)) return;
+      event.preventDefault();
+      try {
+        add(droppedFiles(data), true);
+      } catch (e) {
+        problem = (e as Error).message;
+        box?.focus();
+      }
+    }
+    area.addEventListener('dragenter', over, options);
+    area.addEventListener('dragover', over, options);
+    area.addEventListener('dragleave', leave, options);
+    area.addEventListener('drop', drop, options);
+    window.addEventListener('dragend', clear, options);
+    window.addEventListener('blur', clear, options);
+    return () => {
+      controller.abort();
+      clear();
+    };
+  });
   function preview(img: HTMLImageElement, file: File) {
     const url = URL.createObjectURL(file);
     img.src = url;
@@ -91,11 +142,37 @@
       class="block text-caption {item.problem ? 'text-status-danger-label' : 'text-content-muted'}"
     >
       {item.marker.slice(2, -1)} · {item.problem
-        ? 'Can’t read'
+        ? item.problem === attachmentReasons.scan
+          ? 'Check failed'
+          : 'Can’t read'
         : Math.ceil(item.file.size / 1024) + ' KB'}
     </span>
   </span>
 {/snippet}
+
+{#if target}
+  <Portal>
+    <div
+      class="pointer-events-none fixed z-40 p-3"
+      style:inset-block-start={target.y + 'px'}
+      style:inset-inline-start={target.x + 'px'}
+      style:inline-size={target.width + 'px'}
+      style:block-size={target.height + 'px'}
+    >
+      <div
+        class="border-accent-line bg-surface-card/80 grid h-full place-items-center rounded-14 border-2 border-dashed backdrop-blur-sm"
+      >
+        <div
+          role="status"
+          class="text-accent-label bg-surface-card flex items-center gap-3 rounded-14 px-5 py-4 font-semibold shadow-2"
+        >
+          <Icon name="file" size={22} />
+          Drop files to attach
+        </div>
+      </div>
+    </div>
+  </Portal>
+{/if}
 
 {#if composer.files.length || problem}
   <div class="min-w-0 basis-full pt-2">
@@ -173,7 +250,7 @@
   type="button"
   {disabled}
   aria-label="Attach files"
-  title="Attach files or paste into the message"
+  title="Choose files, paste, or drag them into the chat"
   class="pressable text-content-muted hover:text-content-primary hover:bg-surface-card-hover grid size-9 shrink-0 place-items-center rounded-10"
   onclick={() => picker.click()}
 >

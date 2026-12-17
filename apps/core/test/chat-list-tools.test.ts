@@ -560,7 +560,7 @@ describe('what a chat says reaches the item it is about', () => {
       const turn = turnFor(said);
       const refused = await call(turn.token, 'note', { text: said });
       assert.equal(refused.error, true);
-      assert.match(refused.text, /Keep as a note/);
+      assert.match(refused.text, /Remember This/);
       assert.equal(notesOf(turn).length, 0);
       closeTurn(turn);
       const post = (body: object) => ({

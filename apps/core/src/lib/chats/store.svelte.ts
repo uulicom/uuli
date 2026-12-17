@@ -7,7 +7,8 @@ import { dropChatTyping, unfinished } from '#lib/unfinished.svelte.ts';
 import { sayChoice } from '#lib/truth/fix.ts';
 import { pickedLine } from '#lib/truth/asking.ts';
 import { goto } from '$app/navigation';
-import { api } from '#lib/api.ts';
+import { api, send as postAction } from '#lib/api.ts';
+import type { Notice } from './card-notices.ts';
 import { learnedLine } from '#lib/lessons/learned.ts';
 import { toast } from '#lib/ui/toast.svelte.ts';
 import { runSave } from '#lib/ui/undo.ts';
@@ -255,5 +256,17 @@ export async function forgetNote(id: string, line: Line, note: string) {
   else {
     set(was);
     toast('That did not save. Try again.');
+  }
+}
+
+/** Called only after the control confirms its change. Never retry the underlying action here. */
+export async function noteCard(chat: string, line: string, kind: Notice, index = 0) {
+  try {
+    await postAction('/api/chats/' + encodeURIComponent(chat), 'POST', {
+      notice: { line, kind, index, key: crypto.randomUUID() }
+    });
+    if (!(await readAgain(chat))) toast('Reopen this chat to see your choice.');
+  } catch {
+    toast('Your choice took effect, but Uuli couldn’t record it in chat.');
   }
 }

@@ -77,3 +77,34 @@ export function missingPermissions(requested: Permission[], state: PermissionSta
   for (const id of requested) add(id);
   return [...result];
 }
+
+/** The action on the button and the sentence left in the conversation. */
+export const permissionChoices: Record<Permission, [string, string]> = {
+  liveReads: ['Allow file access', 'You let Uuli open files when you ask.'],
+  liveWrites: ['Allow file changes', 'You let Uuli change files when you ask.'],
+  liveInstalls: ['Enable install requests', 'You enabled software install requests.'],
+  calendar: ['Allow calendar access', 'You let Uuli read your calendar.'],
+  liveCalendar: ['Allow calendar changes', 'You let Uuli change your calendar when you ask.'],
+  messages: ['Allow message access', 'You let Uuli read messages and chats.'],
+  mail: ['Allow mail access', 'You let Uuli read your mail.'],
+  mailAttachments: ['Allow attachment access', 'You let Uuli read mail attachments.'],
+  browser: ['Include browser history', 'You included browser history in future scans.'],
+  searches: ['Include searches and pages', 'You included searches and pages in future scans.'],
+  files: ['Include selected folders', 'You included selected folders in future scans.'],
+  documents: ['Allow document access', 'You let Uuli read the contents of your documents.'],
+  agentTools: ['Enable connected tools', 'You enabled connected tools for Claude.'],
+  writingStudy: ['Learn my writing style', 'You let your AI learn your writing style.'],
+  noteDay: ['Turn on Note my day', 'You turned on Note my day.'],
+  aiSort: ['Enable AI sorting', 'You let your AI sort what Uuli flags.'],
+  aiReadsText: ['Allow full text access', 'You let your AI read the full text.']
+};
+
+export function offeredPermissions(
+  requested: Permission[],
+  state: PermissionState,
+  answered: readonly string[]
+) {
+  return missingPermissions(requested, state).filter(
+    (id) => !answered.includes(id) && (needs[id] ?? []).every((parent) => state[parent] === true)
+  );
+}

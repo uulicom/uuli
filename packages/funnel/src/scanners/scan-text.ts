@@ -103,12 +103,16 @@ async function buildHelper(): Promise<string | null> {
 export async function scanHelper(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
   if (!available('scan-text')) return null;
   if (env.UULI_SCAN_HELPER) return existsSync(env.UULI_SCAN_HELPER) ? env.UULI_SCAN_HELPER : null;
-  if (env.UULI_RESOURCES) {
+  // Daily and Fresh Dev point UULI_RESOURCES at the checkout, which has no staged server.
+  const dev = env.VITE_UULI_DESKTOP_DEV === 'daily' || env.VITE_UULI_DESKTOP_DEV === 'fresh';
+  if (env.UULI_RESOURCES && !dev) {
     const bin = join(env.UULI_RESOURCES, 'server', 'bin', 'uuli-read-scan');
     return existsSync(bin) ? bin : null;
   }
-  built ??= buildHelper().catch(() => null);
-  return built;
+  const pending = (built ??= buildHelper().catch(() => null));
+  const helper = await pending;
+  if (!helper && built === pending) built = null;
+  return helper;
 }
 
 // ---------------------------------------------------------------------------------------------

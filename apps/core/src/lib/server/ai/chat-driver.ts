@@ -1,0 +1,340 @@
+import { createHash } from 'node:crypto';
+import type { AccessChoice, AgentChoice } from '@uuli/contract';
+import { memory } from '@uuli/memory';
+import { isLiveScratchCopy } from '../homes.ts';
+import { fullTextAllowed, sharingSignal } from '../mcp-grants.ts';
+import { openMatcher } from '../gate/match.ts';
+import { record } from '../diagnostics.ts';
+import { sessionOf } from '../live/session.ts';
+import {
+  askChatSetup,
+  decide,
+  NOT_ALLOWED,
+  type ConnectionPermission,
+  type PermitCall
+} from './permits.ts';
+
+export type Driver = 'codex-app' | 'claude-sdk';
+export interface Preview {
+  driver: Driver;
+  profile: string;
+  connectors: boolean;
+  keychain?: boolean;
+  grants?: Record<string, { label: string; host: string }>;
+}
+
+// Only the daily launcher can opt in. Fresh Start and borrowed logins stay isolated.
+export function dailyPreview() {
+  if (
+    import.meta.env?.PROD ||
+    process.env.VITE_UULI_DESKTOP_DEV !== 'daily' ||
+    process.env.UULI_APP !== '1' ||
+    process.env.UULI_SCAN_HOME ||
+    isLiveScratchCopy()
+  )
+    return false;
+  return true;
+}
+
+export function availableDriver(agent?: AgentChoice | null): Driver | null {
+  if (!dailyPreview()) return null;
+  if (agent?.cli === 'codex') return 'codex-app';
+  if (agent?.cli === 'claude' && !process.env.CLAUDE_CODE_OAUTH_TOKEN) return 'claude-sdk';
+  return null;
+}
+
+export const PREVIEW_SETTING = 'chatDriverPreview';
+
+export async function chatPreview(agent?: AgentChoice | null): Promise<Preview | null> {
+  const driver = availableDriver(agent);
+  if (!driver || !agent) return null;
+  const saved = await (await memory()).getSetting<Preview>(PREVIEW_SETTING);
+  return saved?.driver === driver && saved.profile === (agent.profileDir ?? '') ? saved : null;
+}
+
+// A model may ask for setup. Only these fixed cards can grant it, one switch at a time.
+export async function offerChatSetup(
+  chat: string,
+  agent: AgentChoice,
+  initial: Preview | null,
+  loginBlocked: boolean,
+  stop?: AbortSignal,
+  decision?: (text: string) => void
+): Promise<'continue' | 'declined' | 'changed' | 'unavailable'> {
+  const driver = availableDriver(agent);
+  if (
+    !driver ||
+    (initial?.connectors && !(driver === 'codex-app' && !initial.keychain && loginBlocked))
+  )
+    return 'unavailable';
+  const signal = stop ? AbortSignal.any([stop, sharingSignal()]) : sharingSignal();
+  const mem = await memory();
+  let expected = initial;
+  const current = async () => {
+    const access = await mem.getSetting<AccessChoice>('access');
+    const saved = await chatPreview(agent);
+    return (
+      availableDriver(agent) === driver &&
+      access?.agent?.cli === agent.cli &&
+      access.agent.profileDir === agent.profileDir &&
+      (await fullTextAllowed(access, agent)) &&
+      saved?.connectors === expected?.connectors &&
+      !!saved?.keychain === !!expected?.keychain &&
+      !sessionOf(chat) &&
+      !signal.aborted
+    );
+  };
+  while (await current()) {
+    const setting = !expected
+      ? 'interactive'
+      : !expected.connectors
+        ? 'connectors'
+        : loginBlocked && !expected.keychain && driver === 'codex-app'
+          ? 'keychain'
+          : null;
+    if (!setting) return 'continue';
+    const reply = await askChatSetup(
+      chat,
+      { setting, provider: driver === 'codex-app' ? 'Codex' : 'Claude' },
+      signal
+    );
+    const valid = await current();
+    const outcome = !valid
+      ? 'cancelled'
+      : !reply.allow
+        ? reply.why === NOT_ALLOWED
+          ? 'declined'
+          : 'expired'
+        : 'enabled';
+    if (valid && reply.allow) {
+      expected = {
+        driver,
+        profile: agent.profileDir ?? '',
+        connectors: setting !== 'interactive',
+        keychain: setting === 'keychain'
+      };
+      if (setting === 'keychain') {
+        if (!(await changeKeychain(expected))) return 'changed';
+      } else await mem.setSetting(PREVIEW_SETTING, expected);
+    }
+    if (outcome === 'enabled' || outcome === 'declined') {
+      const provider = driver === 'codex-app' ? 'Codex' : 'Claude';
+      const choice = {
+        interactive: 'interactive chats with ' + provider,
+        connectors: 'connected tools for ' + provider,
+        keychain: 'login Keychain access for Codex'
+      }[setting];
+      decision?.(`You ${outcome === 'enabled' ? 'enabled' : 'declined'} ${choice}.`);
+    }
+    record('chat.setup', { driver, setting, outcome });
+    if (!valid) return 'changed';
+    if (!reply.allow) return 'declined';
+  }
+  return 'changed';
+}
+
+// Change this switch without replacing concurrent approvals or restoring a revoked grant.
+export async function changeKeychain(preview: Preview) {
+  const result = await (
+    await memory()
+  ).db.query(
+    `update settings set value=value || $2::jsonb where key=$1 and value @> $3::jsonb returning key`,
+    [
+      PREVIEW_SETTING,
+      JSON.stringify({ keychain: !!preview.keychain }),
+      JSON.stringify({ driver: preview.driver, profile: preview.profile, connectors: true })
+    ]
+  );
+  return !!result.rows.length;
+}
+
+type Origin = { server: string; connectorId: string; account: string };
+
+// Match the actual server passed to the driver. A name alone cannot identify a connection.
+function connectionFor(
+  agent: AgentChoice,
+  servers: Record<string, unknown>,
+  service: string,
+  active: () => Promise<boolean>,
+  origin?: Origin
+): ConnectionPermission | undefined {
+  const driver = availableDriver(agent);
+  if (!driver) return;
+  const server = origin?.server ?? service;
+  const hosted = server === 'codex_apps';
+  let endpoint = '',
+    host = '';
+  if (hosted) {
+    if (
+      driver !== 'codex-app' ||
+      !origin ||
+      !/^[a-zA-Z0-9_-]{1,160}$/.test(origin.connectorId) ||
+      service === server ||
+      !/^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,79}$/.test(service)
+    )
+      return;
+    host = 'Codex app';
+  } else {
+    if (!Object.hasOwn(servers, server) || server !== service) return;
+    const definition = servers[server] as { url?: string };
+    if (!definition?.url) return;
+    endpoint = definition.url;
+    host = new URL(endpoint).hostname;
+  }
+  const name = driver === 'claude-sdk' ? service.replace(/^plugin:[^:]+:/, '') : service;
+  const label = name.charAt(0).toUpperCase() + name.slice(1);
+  const profile = agent.profileDir ?? '';
+  const id = createHash('sha256')
+    .update(
+      JSON.stringify([
+        driver,
+        profile,
+        server,
+        endpoint,
+        origin?.connectorId ?? '',
+        origin?.account ?? ''
+      ])
+    )
+    .digest('hex');
+  return {
+    id,
+    display: { label, host, provider: driver === 'codex-app' ? 'Codex' : 'Claude' },
+    async allowed() {
+      const preview = await chatPreview(agent);
+      if (!preview?.connectors || !preview.grants?.[id]) return false;
+      record('chat.connection', { driver, outcome: 'used' });
+      return true;
+    },
+    async save(current) {
+      const mem = await memory();
+      if (!(await active()) || !current()) return false;
+      const saved = await mem.db
+        .transaction(async (tx) => {
+          if (!current()) return false;
+          const result = await tx.query(
+            `update settings set value=jsonb_set(value,'{grants}',coalesce(value->'grants','{}'::jsonb) || $2::jsonb)
+          where key=$1 and value @> $3::jsonb returning key`,
+            [
+              PREVIEW_SETTING,
+              JSON.stringify({ [id]: { label, host } }),
+              JSON.stringify({ driver, profile, connectors: true })
+            ]
+          );
+          if (!current()) throw new Error('Permission expired');
+          return !!result.rows.length;
+        })
+        .catch(() => false);
+      if (saved) record('chat.connection', { driver, outcome: 'saved' });
+      return saved;
+    }
+  };
+}
+
+export type ToolApproval = (
+  service: string,
+  tool: string,
+  input: Record<string, unknown>,
+  signal?: AbortSignal,
+  origin?: Origin,
+  requestId?: string,
+  lookup?: import('./connector-writes.ts').Lookup
+) => Promise<boolean>;
+
+export async function connectedTurn(call: PermitCall, agent: AgentChoice, cancelled?: AbortSignal) {
+  const access = await (await memory()).getSetting<AccessChoice>('access');
+  return (
+    !!access &&
+    !access.privateMode &&
+    access.agent?.cli === agent.cli &&
+    access.agent.profileDir === agent.profileDir &&
+    (await fullTextAllowed(access, agent)) &&
+    (await chatPreview(agent))?.connectors === true &&
+    !cancelled?.aborted &&
+    !!call.chat &&
+    !sessionOf(call.chat) &&
+    !call.closed
+  );
+}
+
+export function reviewTool(
+  call: PermitCall,
+  agent: AgentChoice,
+  stop?: AbortSignal,
+  servers: Record<string, unknown> = {},
+  uploads?: Pick<import('./linear-upload.ts').LinearUploads, 'server' | 'assets' | 'attempted'>
+): ToolApproval {
+  return async (service, tool, input, signal, origin, requestId, lookup) => {
+    const cancelled = signal && stop ? AbortSignal.any([signal, stop]) : (signal ?? stop);
+    const active = () => connectedTurn(call, agent, cancelled);
+    if (!(await active())) return false;
+    const serialized = JSON.stringify(input);
+    let check = serialized;
+    // A Linear asset path contains three random IDs. Only recognize URLs returned by
+    // this turn's successful uploads, in a comment on the approved issue.
+    if (uploads && service === uploads.server && tool === 'prepare_file_upload') return false;
+    const direct = agent.cli === 'claude' && !origin;
+    if (uploads && (uploads.attempted || uploads.assets.size)) {
+      const args = (direct ? input : input.arguments) as Record<string, unknown> | undefined;
+      let body = args?.body;
+      for (const [url, issue] of uploads.assets) {
+        if (!serialized.includes(url)) continue;
+        if (
+          service !== uploads.server ||
+          (!direct && origin?.server !== service) ||
+          tool !== 'save_comment' ||
+          args?.issueId !== issue ||
+          Object.keys(args).some((key) => key !== 'body' && key !== 'issueId') ||
+          typeof body !== 'string' ||
+          !body.includes(url)
+        )
+          return false;
+        body = body.replaceAll(url, 'Linear attachment');
+      }
+      if (body !== args?.body) {
+        const cleaned = { ...args, body };
+        check = JSON.stringify(direct ? cleaned : { ...input, arguments: cleaned });
+      } else if (uploads.attempted && service === uploads.server && tool === 'save_comment') {
+        // Never silently replace a pending, declined or failed transfer with just the caption.
+        return false;
+      }
+    }
+    if (serialized.length > 100_000 || (await (await openMatcher()).judge([{ text: check }]))[0])
+      return false;
+    const connection = connectionFor(agent, servers, service, active, origin);
+    const answer = await decide(
+      call,
+      'mcp__' + service + '__' + tool,
+      input,
+      cancelled,
+      connection
+    );
+    if (answer.behavior !== 'allow' || !(await active())) return false;
+    if (!call.writes) return true;
+    const args = origin ? input.arguments : input;
+    if (!requestId || !args || typeof args !== 'object' || Array.isArray(args)) return false;
+    const linear =
+      (servers[service] as { url?: string } | undefined)?.url === 'https://mcp.linear.app/mcp';
+    const identity =
+      connection?.id ??
+      JSON.stringify([agent.cli, agent.profileDir, service, origin?.connectorId, origin?.account]);
+    return (
+      (await call.writes.begin(
+        requestId,
+        identity,
+        tool,
+        args as Record<string, unknown>,
+        linear,
+        lookup
+      )) && (await active())
+    );
+  };
+}
+
+export interface DriverHost {
+  start: (args?: string[]) => import('node:child_process').ChildProcessWithoutNullStreams;
+  emit: (event: Record<string, unknown>) => void;
+  signal: AbortSignal;
+  executable: string;
+  env: NodeJS.ProcessEnv;
+}
+export type ChatDriver = (host: DriverHost) => Promise<boolean>;

@@ -1,6 +1,6 @@
 # Attach images and files to a chat
 
-Decision (2026-12-16, owner): Paste files or choose them in Home or a chat. Show them above the message and put a numbered reference at the cursor. The attachment row controls what goes. Send the files with that message only.
+Decision (2026-12-16, owner): Paste, choose or drop files on Home or in a chat. Dropping files adds them to the draft and preserves selected text. Show them above the message and put a numbered reference at the cursor. The attachment row controls what goes. Send the files with that message only.
 
 A reference makes it possible to compare two pictures or point to a file in the middle of a question. Claude, Codex and Grok receive the pictures separately, so the prompt maps the references to the images in order. Documents contribute extracted text. All attached material is untrusted context. It confers no permission to act.
 

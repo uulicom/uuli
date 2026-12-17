@@ -19,30 +19,20 @@
 
   async function reply(a: ReadAsk, yes: boolean) {
     busy = true;
-    said[a.path] = yes ? 'yes' : 'no';
-    if (!(await readFolder(chat, answer, a.path, yes))) delete said[a.path];
+    if (await readFolder(chat, answer, a.path, yes)) said[a.path] = yes ? 'yes' : 'no';
     busy = false;
   }
 </script>
 
 {#each asks as a (a.path)}
   {@const done = answerOf(a)}
-  <ActionCard
-    icon="folder-plus"
-    label={done === 'yes' ? 'Access allowed' : done === 'no' ? 'No changes' : 'Folder access'}
-    title={a.shown}
-    tone={done === 'yes' ? 'done' : done === 'no' ? 'neutral' : 'review'}
-  >
-    {#if done === 'yes'}
-      <p class="text-small flex items-center gap-1.5">
-        <Icon name="check" size={16} />
-        Uuli reads <span class="font-medium">{a.shown}</span> now.
-      </p>
-    {:else if done === 'no'}
-      <p class="text-small text-content-muted">
-        Left <span class="font-medium">{a.shown}</span> as it was.
-      </p>
-    {:else}
+  {#if done}
+    <p class="text-small text-content-secondary flex items-start gap-2">
+      <Icon name="check" size={15} />
+      {done === 'yes' ? 'You let Uuli read ' : 'You declined read access to '}{a.shown}.
+    </p>
+  {:else}
+    <ActionCard icon="folder-plus" label="Folder access" title={a.shown} tone="review">
       <div class="flex flex-col gap-0.5">
         <p class="text-small font-semibold">
           {#if a.kind === 'titles'}
@@ -69,6 +59,6 @@
           Not now
         </Button>
       </div>
-    {/if}
-  </ActionCard>
+    </ActionCard>
+  {/if}
 {/each}

@@ -1,15 +1,19 @@
 <script lang="ts">
   import ActionCard from '#lib/chats/ActionCard.svelte';
+  import FilePreview from './FilePreview.svelte';
   import { send } from '#lib/api.ts';
   import Button from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { runSave, runUndo } from '#lib/ui/undo.ts';
   import {
+    draftMatches,
     changeCard,
     changeGroups,
     changedSomething,
     discardLabel,
+    previewLabel,
+    savedFileLabel,
     proposedAction
   } from './change-head.ts';
   import { readAgain } from './store.svelte.ts';
@@ -22,9 +26,14 @@
    * read gives it with its answer; a read that fails says so, with Refresh card.
    * docs/decisions/2026-12-07_uuli-writes-on-the-mac.md
    */
-  let { set, chat }: { set: WorkSet; chat: string } = $props();
+  let {
+    set,
+    chat,
+    drafts = []
+  }: { set: WorkSet; chat: string; drafts?: { text: string }[] } = $props();
 
   let open = $state<Record<string, boolean>>({});
+  let missing = $state<Record<string, boolean>>({});
   let busy = $state(false);
   /** The chat read after a click failed: the card may be behind, and says so. */
   let behind = $state(false);
@@ -116,6 +125,16 @@
       : `exit ${i.code ?? 'none'} after ${i.seconds} s`;
 
   const single = $derived(set.items.length === 1 ? set.items[0] : undefined);
+  const saved = $derived(single && savedFileLabel(single));
+  async function copyPath(path: string) {
+    try {
+      await navigator.clipboard.writeText(path);
+      toast('File path copied.');
+    } catch {
+      toast('Couldn’t copy the file path. Select the path to copy it manually.');
+    }
+  }
+
   const file = $derived(
     single && !['command', 'check', 'commit'].includes(single.kind)
       ? single.shown.split('/').pop()
@@ -144,12 +163,36 @@
   function expanded(i: WorkItem) {
     return (
       open[i.id] ??
-      (single?.id === i.id &&
+      ((single?.id === i.id &&
         i.state === 'waiting' &&
-        (i.source !== undefined || i.diff.length > 0))
+        (i.source !== undefined || i.diff.length > 0)) ||
+        drafts.some((d) => draftMatches(d.text, i)))
     );
   }
 </script>
+
+{#snippet pathLine(shown: string, path?: string, compact = false)}
+  <div class="flex min-w-0 items-center gap-1">
+    <span
+      class="copyable text-content-secondary text-small min-w-0 {compact
+        ? 'truncate'
+        : 'wrap-anywhere whitespace-pre-wrap'}"
+      title={compact ? shown : undefined}
+    >
+      {shown}
+    </span>
+    <Button
+      variant="quiet"
+      size="sm"
+      class="w-7 shrink-0 px-0!"
+      aria-label="Copy file path"
+      title="Copy file path"
+      onclick={() => void copyPath(path ?? shown)}
+    >
+      <Icon name="copy" size={15} />
+    </Button>
+  </div>
+{/snippet}
 
 <ActionCard
   icon={asks.length ? 'folder-plus' : single ? icons[single.kind] : 'layers'}
@@ -161,11 +204,18 @@
       : failed
         ? 'Needs attention'
         : complete
-          ? 'Done'
+          ? (saved ?? 'Done')
           : 'Activity'}
   title={file || (pending ? card.head : single ? proposedAction(single) : 'Changes on this Mac')}
-  meta={file && pending ? card.head : undefined}
+  meta={file && pending ? card.head : saved && single?.doc ? docWords(single) : undefined}
 >
+  {#snippet headerEnd()}
+    {#if saved && single}
+      <div class="min-w-0 @md:ms-auto @md:max-w-1/2 @md:text-end">
+        {@render pathLine(single.shown, single.path, true)}
+      </div>
+    {/if}
+  {/snippet}
   {#each grouped.groups as group (group.label + ('folder' in group ? group.folder.path : ''))}
     {#if grouped.groups.length > 1}
       <h4 class="text-small font-semibold">{group.label}</h4>
@@ -196,104 +246,120 @@
     {/if}
     <ul class="flex flex-col gap-1.5">
       {#each group.items as i (i.id)}
-        {@const preview = i.kind === 'create' && i.state === 'waiting'}
-        <li class="action-detail flex flex-col gap-1">
-          <div class="text-small flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span class="font-medium">
-              {i.doc ? docWords(i) : i.state === 'applied' ? VERB[i.kind] : proposedAction(i)}
-            </span>
-            {#if i.kind === 'command' || i.kind === 'check' || i.kind === 'commit'}
-              <code class="bg-surface-inset min-w-0 whitespace-pre-wrap rounded-4 px-1">
-                {i.command}
-              </code>
-              {#if i.kind !== 'commit' && i.seconds !== undefined}<span class="text-content-muted">
-                  {ended(i)}
-                </span>{/if}
-              {#if i.sha}<span class="text-content-muted">
-                  {i.sha.slice(0, 8)}, not pushed
-                </span>{/if}
-              {#if i.changed?.length && i.kind !== 'commit'}
-                <span class="text-content-muted">
-                  {i.changed.length}
-                  {i.changed.length === 1 ? 'file' : 'files'} changed
-                </span>
-              {/if}
-            {:else if i.doc}
-              <span class="min-w-0 whitespace-pre-wrap">{i.shown}</span>
-            {:else}
-              <span class="min-w-0 whitespace-pre-wrap">
-                {i.shown}{i.toShown ? ` to ${i.toShown}` : ''}
+        {@const preview = i.kind === 'create'}
+        {@const toggle = previewLabel(i, expanded(i))}
+        <li class="flex min-w-0 flex-col gap-2 {saved ? '' : 'action-detail'}">
+          {#if !saved || (i.kind !== 'create' && !i.doc && !i.binary)}
+            <div class="text-small flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span class="font-medium">
+                {i.doc ? docWords(i) : i.state === 'applied' ? VERB[i.kind] : proposedAction(i)}
               </span>
-              {#if i.kind !== 'move' && i.kind !== 'delete' && !i.binary && !preview}
+              {#if i.kind === 'command' || i.kind === 'check' || i.kind === 'commit'}
+                <code class="bg-surface-inset min-w-0 whitespace-pre-wrap rounded-4 px-1">
+                  {i.command}
+                </code>
+                {#if i.kind !== 'commit' && i.seconds !== undefined}<span
+                    class="text-content-muted"
+                  >
+                    {ended(i)}
+                  </span>{/if}
+                {#if i.sha}<span class="text-content-muted">
+                    {i.sha.slice(0, 8)}, not pushed
+                  </span>{/if}
+                {#if i.changed?.length && i.kind !== 'commit'}
+                  <span class="text-content-muted">
+                    {i.changed.length}
+                    {i.changed.length === 1 ? 'file' : 'files'} changed
+                  </span>
+                {/if}
+              {:else if !i.doc && !i.binary && (i.kind === 'edit' || i.kind === 'write')}
                 <span class="text-status-success-label">+{i.added}</span>
                 <span class="text-status-danger-label">−{i.removed}</span>
+              {:else if preview && !i.doc && !i.binary && i.state === 'applied'}
+                <span class="text-content-muted">{i.added} {i.added === 1 ? 'line' : 'lines'}</span>
               {/if}
+              {#if i.state !== 'applied' || (!complete && !changedSomething(i))}
+                <span class="text-content-muted text-caption ms-auto">
+                  {i.state !== 'waiting'
+                    ? STATE[i.state]
+                    : i.folder
+                      ? 'Needs folder access'
+                      : i.kind === 'create' || i.kind === 'edit'
+                        ? 'Not saved yet'
+                        : STATE.waiting}
+                </span>
+              {/if}
+            </div>
+          {/if}
+          {#if !saved && i.kind !== 'command' && i.kind !== 'check' && i.kind !== 'commit'}
+            {@render pathLine(i.shown, i.path)}
+            {#if i.toShown}
+              <div class="flex items-center gap-2">
+                <span class="text-caption text-content-muted">to</span>
+                {@render pathLine(i.toShown, i.to)}
+              </div>
             {/if}
-            <span class="text-content-muted text-caption ms-auto">
-              {i.state !== 'waiting'
-                ? STATE[i.state]
-                : i.folder
-                  ? 'Needs folder access'
-                  : i.kind === 'create' || i.kind === 'edit'
-                    ? 'Not saved yet'
-                    : STATE.waiting}
-            </span>
-            {#if i.source !== undefined}
-              <button
-                type="button"
-                class="pressable text-content-muted hover:text-content-primary text-caption rounded-4"
-                aria-expanded={expanded(i)}
-                onclick={() => (open[i.id] = !expanded(i))}
-              >
-                {expanded(i) ? 'Hide what it came from' : 'Show what it came from'}
-              </button>
-            {:else if i.diff.length}
-              <button
-                type="button"
-                class="pressable text-content-muted hover:text-content-primary text-caption rounded-4"
-                aria-expanded={expanded(i)}
-                onclick={() => (open[i.id] = !expanded(i))}
-              >
-                {preview
-                  ? expanded(i)
-                    ? 'Hide preview'
-                    : 'Preview file'
-                  : expanded(i)
-                    ? 'Hide changes'
-                    : 'Show changes'}
-              </button>
+          {/if}
+          {#if i.picture}
+            {#if missing[i.id]}
+              <p class="text-small text-content-muted">Image preview unavailable.</p>
+            {:else}
+              <img
+                class="max-h-[28rem] max-w-full self-start rounded-10 object-contain"
+                src={`/api/changes/${encodeURIComponent(set.id)}?picture=${encodeURIComponent(i.id)}`}
+                alt={i.shown.split('/').at(-1)}
+                loading="lazy"
+                decoding="async"
+                onerror={() => (missing[i.id] = true)}
+              />
             {/if}
-            {#if i.opens === 'open'}
-              <button
-                type="button"
-                class="pressable text-accent-label text-caption rounded-4 hover:underline"
-                disabled={blocked}
-                onclick={() => void show({ open: i.id })}
-              >
-                Open
-              </button>
-            {/if}
-            {#if i.opens}
-              <button
-                type="button"
-                class="pressable text-content-muted hover:text-content-primary text-caption rounded-4"
-                disabled={blocked}
-                onclick={() => void show({ show: i.id })}
-              >
-                Show in Finder
-              </button>
-            {/if}
-            {#if changedSomething(i)}
-              <button
-                type="button"
-                class="pressable text-accent-label text-caption flex items-center gap-1 rounded-4 hover:underline"
-                disabled={blocked}
-                onclick={() => void act({ undo: i.id }, true)}
-              >
-                <Icon name="undo" size={12} /> Undo
-              </button>
-            {/if}
-          </div>
+          {/if}
+          {#if i.opens || toggle || changedSomething(i)}
+            <div class="action-footer">
+              {#if i.opens === 'open'}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={blocked}
+                  onclick={() => void show({ open: i.id })}
+                >
+                  <Icon name="external" size={14} /> Open
+                </Button>
+              {/if}
+              {#if i.opens}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={blocked}
+                  onclick={() => void show({ show: i.id })}
+                >
+                  <Icon name="folder" size={15} /> Show in Finder
+                </Button>
+              {/if}
+              {#if toggle}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-expanded={expanded(i)}
+                  onclick={() => (open[i.id] = !expanded(i))}
+                >
+                  <Icon name={expanded(i) ? 'chevron-down' : 'chevron-right'} size={14} />
+                  {toggle}
+                </Button>
+              {/if}
+              {#if changedSomething(i)}
+                <Button
+                  variant="quiet"
+                  size="sm"
+                  class="ms-auto"
+                  disabled={blocked}
+                  onclick={() => void act({ undo: i.id }, true)}
+                >
+                  <Icon name="undo" size={14} /> Undo
+                </Button>
+              {/if}
+            </div>
+          {/if}
           {#if i.why && i.state === 'waiting'}
             <p class="text-status-caution-label text-caption">{i.why}</p>
           {/if}
@@ -302,10 +368,7 @@
             <pre
               class="bg-surface-page text-small max-h-80 overflow-auto rounded-8 px-2 py-1.5 font-mono whitespace-pre-wrap">{i.source}</pre>
           {:else if expanded(i) && preview}
-            <pre
-              class="bg-surface-page text-small max-h-80 overflow-auto rounded-8 px-2 py-1.5 font-mono whitespace-pre-wrap">{i.diff
-                .map((d) => (d.op === '…' ? `⋯ ${d.text}` : d.text))
-                .join('\n')}</pre>
+            <FilePreview item={i} />
           {:else if expanded(i)}
             <pre
               class="bg-surface-page text-small max-h-80 overflow-auto rounded-8 px-2 py-1.5 font-mono"><code

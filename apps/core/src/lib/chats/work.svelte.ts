@@ -13,6 +13,8 @@ export interface WorkDiffLine {
 export interface WorkItem {
   id: string;
   kind: 'edit' | 'write' | 'create' | 'delete' | 'move' | 'command' | 'check' | 'commit';
+  path?: string;
+  to?: string;
   shown: string;
   toShown?: string;
   state: 'waiting' | 'applied' | 'skipped' | 'undone' | 'discarded' | 'failed';
@@ -28,6 +30,7 @@ export interface WorkItem {
   sha?: string;
   /** The file is not text: no line counts and no diff. */
   binary?: boolean;
+  picture?: boolean;
   /** A document Uuli made, and the Markdown it came from. */
   doc?: { name: string; bytes: number; pages?: number; detail?: string };
   source?: string;

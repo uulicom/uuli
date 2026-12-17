@@ -1,3 +1,6 @@
+import { notices, type Notice } from '#lib/chats/card-notices.ts';
+import { keepCardAction } from '#lib/server/chat-actions.ts';
+import { saveChatLine } from '#lib/server/chat-line-saves.ts';
 import { withAttachments } from '#lib/server/chat-attachments.ts';
 import { checkInput } from '#lib/server/direct-input.ts';
 import { DRAFT_CHARS } from '#lib/draft-cards.ts';
@@ -97,6 +100,8 @@ export async function POST({ params, request }) {
   const body = (await request.json()) as {
     text?: string;
     now?: boolean;
+    notice?: { line: string; kind: Notice; index: number; key: string };
+    saveLine?: { line?: unknown; kind?: unknown; undo?: unknown; edit?: unknown };
     sendNow?: boolean;
     stopLine?: string;
     editDraft?: { line: string; n: number; previous: string; text: string };
@@ -108,6 +113,41 @@ export async function POST({ params, request }) {
     readFolder?: { answer?: unknown; path?: unknown; yes?: unknown };
     titlePrivate?: unknown;
   };
+  if (body.notice) {
+    const { line, kind, index, key } = body.notice;
+    if (
+      typeof line !== 'string' ||
+      typeof kind !== 'string' ||
+      !Object.hasOwn(notices, kind) ||
+      !Number.isSafeInteger(index) ||
+      index < 0 ||
+      index > 1000 ||
+      typeof key !== 'string' ||
+      !/^[0-9a-f-]{36}$/.test(key)
+    )
+      error(400);
+    const saved = await keepCardAction(
+      params.id,
+      line,
+      kind + ':' + index + ':' + key,
+      notices[kind]
+    );
+    if (!saved) error(409);
+    return json({ ok: true });
+  }
+  if (body.saveLine) {
+    const { line, kind, undo, edit } = body.saveLine;
+    if (
+      typeof line !== 'string' ||
+      (kind !== 'savedNote' && kind !== 'savedTask') ||
+      (undo !== undefined && typeof undo !== 'string') ||
+      (edit !== undefined && typeof edit !== 'string')
+    )
+      error(400, 'Invalid chat action.');
+    const result = await saveChatLine(params.id, { line, kind, undo, edit });
+    if (!result) error(409, 'Check this message and try again.');
+    return json(result);
+  }
   if (body.readFolder) {
     const { answer, path, yes } = body.readFolder;
     if (typeof answer !== 'string' || typeof path !== 'string' || typeof yes !== 'boolean')
@@ -138,6 +178,12 @@ export async function POST({ params, request }) {
       error(400);
     checkInput('edit', text);
     if (!(await editChatDraft(params.id, line, n, previous, text))) error(409);
+    await keepCardAction(
+      params.id,
+      line,
+      crypto.randomUUID(),
+      'You saved edits to the draft in chat.'
+    );
     return json({ ok: true });
   }
   if (typeof body.stopLine === 'string') return json({ ok: stopAnswer(params.id, body.stopLine) });

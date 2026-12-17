@@ -15,7 +15,15 @@ import { checkInput, inputIssue, refuseInput } from './direct-input.ts';
 import { record } from './diagnostics.ts';
 import { openMatcher } from './gate/match.ts';
 
+// Keep the exact checked bytes out of serialized history and never reopen a path for upload.
+export type CheckedFile = {
+  contentType: 'image/png' | 'text/plain' | 'text/markdown';
+  extension: 'png' | 'txt' | 'md';
+  data: Buffer;
+};
+
 export type ChatAttachment = {
+  transfer?: () => CheckedFile | undefined;
   marker: string;
   text: string;
   picture?: PictureSize & { path: string };
@@ -117,7 +125,7 @@ async function picture(
   await writeFile(path, clean, { mode: 0o600 });
   const scan = await readScan(path, { env: { ...process.env, UULI_HOME: dir } });
   if (scan?.kind !== 'image' || scan.stopped || scan.pages.length !== 1) error(424);
-  return { text: scan.pages[0].text, picture: { path, bytes: clean.length, width, height } };
+  return { text: scan.pages[0].text, picture: { path, bytes: clean.length, width, height }, clean };
 }
 
 // Accept uploaded bytes only. Never use a supplied name as a path or log file content.
@@ -143,6 +151,7 @@ export async function withAttachments<T>(
   if (images > limit.images || !fitsChat(access.agent, Buffer.byteLength(text), [])) error(413);
   const dir = await mkdtemp(join(tmpdir(), 'uuli-files-'));
   const files: ChatAttachment[] = [];
+  const checked = new Map<string, CheckedFile>();
   const issues: AttachmentIssue[] = [];
   try {
     let bytes = 0,
@@ -176,13 +185,22 @@ export async function withAttachments<T>(
             issues.push({ marker, reason: 'small' });
             continue;
           }
-          part = { marker, ...read };
+          const { clean, ...image } = read;
+          part = { marker, ...image };
+          checked.set(marker, { data: clean, contentType: 'image/png', extension: 'png' });
         } else {
           part = {
             marker,
             text: await documentText(data, ext, path, limit.context * 3 - textBytes)
           };
           if (!part.text.trim()) error(415);
+          // Extracted document text cannot vouch for an Office file or PDF's other contents.
+          if ((ext === 'md' || ext === 'txt') && data.equals(Buffer.from(part.text)))
+            checked.set(marker, {
+              data,
+              contentType: ext === 'md' ? 'text/markdown' : 'text/plain',
+              extension: ext
+            });
         }
       } catch (e) {
         if (isHttpError(e) && e.status !== 415 && e.status !== 424) throw e;
@@ -222,12 +240,17 @@ export async function withAttachments<T>(
       )
     )
       error(422);
+    for (const file of files) {
+      const marker = file.marker;
+      if (checked.has(marker)) file.transfer = () => checked.get(marker);
+    }
     record('chat.attachments', {
       files: files.length,
       images: files.filter((f) => f.picture).length
     });
     return await run(text.trim(), form.get('now') === 'true', files);
   } finally {
+    checked.clear();
     await rm(dir, { recursive: true, force: true });
   }
 }

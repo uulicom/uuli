@@ -107,7 +107,7 @@
       <div class="flex flex-col gap-3 px-4 py-3">
         <fieldset disabled={saving}>
           <legend class="text-body mb-2 font-medium">{LEARN}</legend>
-          {#each [['manual', 'Manual', 'Use Keep as a note on a message you choose.'], ['ask', 'Ask first', 'Suggest a note for simple preferences like “I prefer morning meetings.” You decide what to save.'], ['automatic', 'Automatic', 'Let Uuli save facts you tell it in new chats without asking each time.']] as const as option}
+          {#each [['manual', 'Manual', 'Use Remember This on a message you choose.'], ['ask', 'Ask first', 'Suggest a note for simple preferences like “I prefer morning meetings.” You decide what to save.'], ['automatic', 'Automatic', 'Let Uuli save facts you tell it in new chats without asking each time.']] as const as option}
             <label
               class="flex cursor-pointer items-center gap-3 rounded-8 px-3 py-2 {mode === option[0]
                 ? 'bg-surface-inset'

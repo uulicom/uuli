@@ -8,6 +8,7 @@
   import { page } from '$app/state';
   import { platform } from '#lib/platform.svelte.ts';
   import { copySelection } from '#lib/ui/copy-selection.ts';
+  import { isFileDrag } from '#lib/chats/attachments.ts';
   import { installTitleBar } from '#lib/shell/title-bar.ts';
 
   const devProfile = import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV;
@@ -54,8 +55,15 @@
   onMount(() => {
     if (platform.os === 'darwin') return installTitleBar();
   });
+  // A file dropped outside a composer must never replace the app with a document.
+  function preventFileNavigation(event: DragEvent) {
+    if (event.defaultPrevented || !isFileDrag(event.dataTransfer)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'none';
+  }
 </script>
 
+<svelte:window ondragover={preventFileNavigation} ondrop={preventFileNavigation} />
 <svelte:document oncopy={copySelection} />
 
 <div class="relative h-full">

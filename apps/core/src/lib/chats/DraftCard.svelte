@@ -10,7 +10,7 @@
   // Decisions: docs/decisions/2026-12-09_a-piece-is-what-the-ai-declared.md,
   // docs/decisions/2026-12-09_rules-are-topics-your-ai-applies.md.
   import { DRAFT_CHARS, draftSlot, type ChatDraft } from '#lib/draft-cards.ts';
-  import { readAgain } from './store.svelte.ts';
+  import { readAgain, noteCard } from './store.svelte.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import VoiceFeedback from './VoiceFeedback.svelte';
   import { renderMarkdown } from '#lib/ui/markdown.ts';
@@ -19,12 +19,14 @@
     draft,
     chat,
     line,
+    inFile = false,
     older = false
   }: {
     draft: ChatDraft;
     chat: string;
     line: string;
     /** A later answer wrote this piece again: it rests as one line until opened. */
+    inFile?: boolean;
     older?: boolean;
   } = $props();
 
@@ -119,7 +121,22 @@
   }
 </script>
 
-{#if older && !opened}
+{#if inFile && !opened && !local.entry}
+  <div class="text-small flex flex-wrap items-center gap-3">
+    <button type="button" class="pressable flex items-center gap-1.5 font-semibold" onclick={copy}>
+      <Icon name={copied ? 'check' : 'copy'} size={14} />{copied ? 'Copied' : 'Copy draft'}
+    </button>
+    <button type="button" class="pressable font-semibold" onclick={() => (opened = true)}>
+      Edit draft in chat
+    </button>
+    <VoiceFeedback
+      onsaved={() => void noteCard(chat, line, 'feedback')}
+      slot={'feedback:' + chat + ':' + line + ':' + draft.n}
+    />
+  </div>
+  {#if issue}<p class="text-status-danger-label text-small" role="alert">{issue}</p>{/if}
+  {#if draft.before}<p class="text-content-muted text-caption">{draft.before}</p>{/if}
+{:else if older && !opened && !local.entry}
   <button
     type="button"
     class="card text-content-muted hover:text-content-secondary hover:bg-surface-card-hover text-small pressable flex w-full items-center gap-3 px-3.5 py-2 text-start"
@@ -131,7 +148,12 @@
   </button>
 {:else}
   <ActionCard icon="pencil" label={older ? 'Earlier draft' : 'Draft'} title={heading}>
-    {#if older}
+    {#if inFile}
+      <p class="text-small text-content-secondary">
+        Editing this draft won’t change the file below.
+      </p>
+    {/if}
+    {#if older || inFile}
       <button
         type="button"
         class="pressable hover:text-content-primary"
@@ -203,7 +225,10 @@
           Discard edits
         </button>
       {/if}
-      <VoiceFeedback slot={'feedback:' + chat + ':' + line + ':' + draft.n} />
+      <VoiceFeedback
+        onsaved={() => void noteCard(chat, line, 'feedback')}
+        slot={'feedback:' + chat + ':' + line + ':' + draft.n}
+      />
     </div>
     {#if conflict && !behind}
       <p class="text-status-caution-label text-small" role="alert">
