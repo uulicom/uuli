@@ -18,6 +18,11 @@ import {
   rulesFor
 } from '@uuli/funnel';
 import { memory, type PassageInput, type PassageRow } from '@uuli/memory';
+import type { AccessChoice, AgentChoice } from '@uuli/contract';
+import { askLocal, type PermitCall } from '../ai/permits.ts';
+import { chatChoiceKey, chatTarget, idOf } from '../chat-models.ts';
+import { fullTextAllowed } from '../mcp-grants.ts';
+import { allowPages, pageAccess, type PageScope } from './page-access.ts';
 import { getPage } from '../ai/page.ts';
 import { openGate, type Gate } from '../gate/index.ts';
 import type { KeptNote } from '../noted.ts';
@@ -294,6 +299,9 @@ export async function readPage(
 
 /** What read_page needs of its turn: whether it is tainted, what the user typed, where a card goes. */
 export interface PageTurn extends TurnTaint {
+  agent: AgentChoice;
+  signal: AbortSignal;
+  pagePermit?: PermitCall;
   typed: string;
   list?: { chat: string | null; line: string | null };
 }
@@ -333,8 +341,53 @@ export function pageWait(
   return async (address) => {
     if (passageAsked(asked) || !tainted(turn)) return null;
     if (typedAddresses(turn.typed).has(address)) return null;
-    return offerPage(turn, address);
+    const chat = turn.chat;
+    if (!chat) return offerPage(turn, address);
+    const profile = idOf(turn.agent);
+    const call = turn.pagePermit;
+    const active = async () =>
+      !turn.signal.aborted && !call?.closed && (await current(chat, turn.agent));
+    if (!(await active())) return said('Page access changed. This page was not opened.');
+    if (await pageAccess(profile, chat)) return null;
+    if (!call || call.chat !== chat) return offerPage(turn, address);
+
+    // Leave the tool call open so an approval returns the page to this answer.
+    const allowed = await askLocal(
+      call,
+      {
+        pages: true,
+        title: 'Read ' + address + '?',
+        detail:
+          'Allow public pages for this chat or always for this AI profile. Sites receive the full address, which could include private details.'
+      },
+      {},
+      turn.signal,
+      async (pending, chatOnly) => {
+        if (!(await active())) return false;
+        const scope = chatOnly ? 'chat' : 'always';
+        const saved = await allowPages(profile, chat, scope, pending);
+        if (saved)
+          call.decision?.(
+            chatOnly
+              ? 'You allowed public web pages for this chat with this AI profile.'
+              : 'You always allow public web pages for this AI profile.'
+          );
+        return saved;
+      }
+    );
+    if (!allowed || !(await active()))
+      return said('The page was declined, expired or is no longer available. Do not retry it.');
+    return null;
   };
+}
+
+// Tool requests arrive outside the chat's async context. Check the actual selected login.
+async function current(chat: string, agent: AgentChoice) {
+  const mem = await memory();
+  const access = await mem.getSetting<AccessChoice>('access');
+  if (!access?.agent || !access.liveReads || !(await fullTextAllowed(access, agent))) return false;
+  const choice = await mem.getSetting<{ profile: string }>(chatChoiceKey(chat));
+  return (choice?.profile ?? idOf(access.agent)) === idOf(agent);
 }
 
 /** A card under the user's line: "Read <address>?", with Read it and Not now. */
@@ -361,6 +414,7 @@ async function offerPage(turn: PageTurn, address: string): Promise<LiveRead> {
       where: PAGE_WHERE,
       waiting: true,
       act: PAGE_ACT,
+      pageProfile: idOf(turn.agent),
       page: address
     };
     await db.query(
@@ -383,7 +437,8 @@ export async function pressPage(
   chat: string,
   line: string,
   id: string,
-  now = new Date()
+  now = new Date(),
+  scope?: PageScope
 ): Promise<{ ok: true; text: string } | { ok: false; why: string } | null> {
   const db = (await memory()).db;
   const r = await db.query<{ noted: KeptNote[] | null }>(
@@ -394,16 +449,45 @@ export async function pressPage(
   const card = all.find((n) => n.id === id);
   if (!card?.page) return null;
   if (!card.waiting) return { ok: false, why: 'That card is no longer here.' };
-  const read = await readPage(card.page, await openGate('live:read_page'), now);
-  const rest = all.filter((n) => n.id !== id);
-  await db.query(`update chat_messages set noted = $2::jsonb where id = $1`, [
-    line,
-    rest.length ? JSON.stringify(rest) : null
-  ]);
-  if (!read.lines.length)
-    return { ok: false, why: read.notes[0] ?? 'Uuli could not read that page.' };
+  const agent = (await chatTarget(chat))?.agent;
+  if (
+    !agent ||
+    !(await current(chat, agent)) ||
+    (card.pageProfile && card.pageProfile !== idOf(agent))
+  )
+    return { ok: false, why: 'Check the AI profile and page access for this chat.' };
+  // Existing cards have already returned to the AI. Read the pending pages on
+  // this message into the local cache, without re-running the original turn.
+  const batch = all.filter(
+    (n) =>
+      n.id === id ||
+      (scope && n.waiting && n.page && (!n.pageProfile || n.pageProfile === idOf(agent)))
+  );
+  if (scope && !(await allowPages(idOf(agent), chat, scope, () => true)))
+    return { ok: false, why: 'Couldn’t save web page access. Try again.' };
+  const done: string[] = [];
+  let count = 0;
+  let why = '';
+  for (const item of batch) {
+    if (!item.page || !(await current(chat, agent))) break;
+    if (scope && !(await pageAccess(idOf(agent), chat))) break;
+    const read = await readPage(item.page, await openGate('live:read_page'), now);
+    if (read.lines.length) count++;
+    else why = read.notes[0] ?? 'Uuli could not read that page.';
+    done.push(item.id);
+  }
+  // Keep any unrelated cards that arrived during the fetch.
+  await db.query(
+    `update chat_messages set noted = (select jsonb_agg(n) from jsonb_array_elements(noted) n
+    where not (n->>'id' = any($2::text[]))) where id=$1 and chat_id=$3`,
+    [line, done, chat]
+  );
+  if (!count) return { ok: false, why: why || 'Page access changed.' };
   return {
     ok: true,
-    text: `Read ${new URL(card.page).hostname}. Uuli keeps it on this Mac for a week: ask again and the answer uses it.`
+    text:
+      batch.length === 1
+        ? `Read ${new URL(card.page).hostname}. Ask again to use the saved page.`
+        : `Read ${count} of ${batch.length} pages. Ask again to use the saved pages.`
   };
 }

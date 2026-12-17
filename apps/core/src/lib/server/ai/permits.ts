@@ -407,7 +407,7 @@ export async function askLocal(
     new Set(),
     signal,
     undefined,
-    local.skills || local.navigation || local.command ? saveLocal : undefined
+    local.skills || local.navigation || local.pages || local.command ? saveLocal : undefined
   );
   if (answer.why === NO_ANSWER) return null;
   if (answer.allow) othersEntered(call.scope);
@@ -604,7 +604,12 @@ export function answerPermit(
 // Resolve only the matching requests in this turn. Other open chats keep their own decisions.
 export async function rememberPermit(id: string, code: string, chatOnly = false): Promise<boolean> {
   const p = state.pending.get(id);
-  if (!p || p.saving || !sameCode(p.view.code, code) || (chatOnly && !p.view.local?.navigation))
+  if (
+    !p ||
+    p.saving ||
+    !sameCode(p.view.code, code) ||
+    (chatOnly && !p.view.local?.navigation && !p.view.local?.pages)
+  )
     return false;
   const current = () => state.pending.get(id) === p && !p.call.closed && Date.now() < p.view.until;
   if (!current()) return false;
@@ -615,7 +620,12 @@ export async function rememberPermit(id: string, code: string, chatOnly = false)
         p.settle(false, NO_ANSWER);
         return false;
       }
-      p.settle(true);
+      if (p.view.local?.pages) {
+        for (const other of [...state.pending.values()]) {
+          if (other.call === p.call && other.view.local?.pages && Date.now() < other.view.until)
+            other.settle(true);
+        }
+      } else p.settle(true);
       return true;
     }
     if (!p.connection || !(await p.connection.save(current)) || !current()) return false;

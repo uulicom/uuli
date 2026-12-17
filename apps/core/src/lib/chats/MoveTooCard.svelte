@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageOptions from './PageOptions.svelte';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import { send } from '#lib/api.ts';
   import { readAgain, noteCard } from '#lib/chats/store.svelte.ts';
@@ -29,17 +30,21 @@
 
   let busy = $state(false);
 
-  async function act(what: 'move' | 'no') {
+  async function act(what: 'move' | 'no', pages?: 'chat' | 'always') {
+    if (busy) return;
     busy = true;
     const r = await runSave(
       () =>
         send<{ ok: boolean; why?: string; text?: string }>(
           `/api/chats/${chat}`,
           'POST',
-          what === 'move' ? { moveToo: { line, id: note.id } } : { unnote: { line, id: note.id } }
+          what === 'move'
+            ? { moveToo: { line, id: note.id, pages } }
+            : { unnote: { line, id: note.id } }
         ),
       toast
     );
+    if (pages) window.dispatchEvent(new Event('uuli-page-access'));
     if (r && !r.value.ok) toast(r.value.why ?? 'That did not save. Try again.');
     else if (r)
       toast(
@@ -64,23 +69,34 @@
   title={note.text}
   class="ms-auto w-full max-w-[92%] {spaced ? 'mt-2' : ''}"
 >
-  <div class="action-footer">
-    <button
-      type="button"
-      class="action-primary pressable"
-      disabled={busy}
-      aria-label="{note.act ?? 'Move'}: {note.text}"
-      onclick={() => void act('move')}
-    >
-      {note.act ?? 'Move'}
-    </button>
-    <button
-      type="button"
-      class="text-content-muted pressable rounded-4 hover:underline"
-      disabled={busy}
-      onclick={() => void act('no')}
-    >
-      Not now
-    </button>
-  </div>
+  {#if note.where === 'A web page'}
+    <PageOptions
+      {busy}
+      choose={(answer) =>
+        void act(
+          answer === 'no' ? 'no' : 'move',
+          answer === 'chat' || answer === 'always' ? answer : undefined
+        )}
+    />
+  {:else}
+    <div class="action-footer">
+      <button
+        type="button"
+        class="action-primary pressable"
+        disabled={busy}
+        aria-label="{note.act ?? 'Move'}: {note.text}"
+        onclick={() => void act('move')}
+      >
+        {note.act ?? 'Move'}
+      </button>
+      <button
+        type="button"
+        class="text-content-muted pressable rounded-4 hover:underline"
+        disabled={busy}
+        onclick={() => void act('no')}
+      >
+        Not now
+      </button>
+    </div>
+  {/if}
 </ActionCard>

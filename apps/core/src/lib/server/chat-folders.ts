@@ -87,7 +87,7 @@ export async function deleteFolder(
       );
       gone.push(...d.rows.map((r) => r.id));
       await tx.query(
-        "update settings set value=value - $1::text[] where key like 'file-saving:%' and value ?| $1::text[]",
+        "update settings set value=value - $1::text[] where (key like 'file-saving:%' or key like 'web-pages:%') and value ?| $1::text[]",
         [gone.map((id) => 'chat:' + id)]
       );
     }
@@ -175,7 +175,7 @@ export async function deleteChats(
       : { rows: [] };
     deleted.push(...c.rows.map((r) => r.id));
     await tx.query(
-      "update settings set value=value - $1::text[] where key like 'file-saving:%' and value ?| $1::text[]",
+      "update settings set value=value - $1::text[] where (key like 'file-saving:%' or key like 'web-pages:%') and value ?| $1::text[]",
       [deleted.map((id) => 'chat:' + id)]
     );
     if (!gone.length) return { chats: c.rows.length, folders: 0 };

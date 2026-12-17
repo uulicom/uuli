@@ -1,6 +1,6 @@
 # After someone else's words, changes wait by default
 
-Decision (2026-12-10, @joshxpierce, after a prompt-injection audit): once a line that is not the user's own has reached their AI in a chat, the turn is tainted. In a tainted turn every change to the list, a rule, the calendar, a file or a commit waits on a card the user clicks, and a page the user did not give waits on a card showing its whole address. An install always waits on its card. Code decides this from where each line came from, never from what it says.
+Decision (2026-12-10, @joshxpierce, after a prompt-injection audit): once a line that is not the user's own has reached their AI in a chat, the turn is tainted. In a tainted turn every change to the list, a rule, the calendar, a file or a commit waits on a card the user clicks, and a page the user did not give waits on a card showing its whole address unless they approved public pages for this chat or AI profile (`2026-12-17_web-page-permissions.md`). An install always waits on its card. Code decides this from where each line came from, never from what it says.
 
 Why: the consent gate acted when the AI's `because` held any words the user typed, in order. One word such as "the" was enough, and the AI writes `because`. So a line planted in a message, a mail, a file or a page could make the AI change things "because the user asked". Holding back only changes that share more, and only after this turn's tool lines, missed the rest: chat history, background lines, and the user's own AI tools.
 
@@ -20,7 +20,7 @@ For an explicitly approved folder, see `2026-12-17_automatic-saving-in-approved-
 - A change to the list, a rule, the calendar, a file or a commit: offered on its usual card (Move, Join or Do it; Keep it private; Yes; Apply; Commit). A note, a relation, a style, a bucket's use and a forget keep what the user told, rest on `because`, and have Undo under their line. They have no card to wait on, so they are not held by the taint.
 - A work session's ordinary edits still apply at once: the session is the user's own yes for that folder, with its snapshot and Undo. A file that runs or configures a tool waits for Apply even in a session (below).
 - An install never acts from words, tainted or not: an install script runs as the user, outside the box, and Uninstall cannot undo what it did. Only Install on the card runs it.
-- `read_page`, tainted: a page the user typed this turn (the whole address, as typed), a `passage:` id Uuli keeps, or a page read from the Mac in the last week goes on. Any other address waits on a card under the user's line with the whole address, Read it and Not now. Read it reads the page then and keeps it for a week, so the next answer reads it from the Mac. An address the AI made up could carry what it read to any site, in its path, query or host.
+- `read_page`, tainted: a page the user typed this turn (the whole address, as typed), a `passage:` id Uuli keeps, or a page read from the Mac in the last week goes on. Other addresses follow the page permissions in `2026-12-17_web-page-permissions.md`. An address the AI made up could carry what it read to any site, in its path, query or host.
 
 ## A stricter `because`, even untainted
 

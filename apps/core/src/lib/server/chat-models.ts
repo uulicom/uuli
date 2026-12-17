@@ -6,6 +6,7 @@ import { detectAgents } from '@uuli/funnel';
 import type { AccessChoice, AgentChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { providerHealth } from './ai/health.ts';
+import { pageAccess } from './live/page-access.ts';
 import { profileId, grants } from './mcp-grants.ts';
 import { ownProfileDir, grokProfile } from './agent-env.ts';
 import { readHome, NO_HOME, desktopDev } from './homes.ts';
@@ -114,7 +115,7 @@ export async function modelOptions(agent: AgentChoice) {
 
 export const chatChoiceKey = (chat: string) => 'chat-model:' + chat;
 export const defaultsKey = (id: string) => 'chat-defaults:' + id;
-const idOf = (agent: AgentChoice) =>
+export const idOf = (agent: AgentChoice) =>
   profileId({
     cli: agent.cli,
     profileDir: agent.profileDir ?? join(readHome() ?? NO_HOME, '.' + agent.cli)
@@ -173,7 +174,12 @@ export async function catalog(chat?: string) {
   return {
     primary: idOf(access.agent),
     profiles: await Promise.all(
-      (await profiles(access.agent)).map((p) => details(p.agent, p.label))
+      (await profiles(access.agent)).map(async (p) => {
+        const profile = await details(p.agent, p.label);
+        const scope = await pageAccess(profile.id, chat);
+        if (scope) profile.pageAccess = scope;
+        return profile;
+      })
     ),
     choice: chat ? await mem.getSetting<ChatChoice>(chatChoiceKey(chat)) : null
   };
