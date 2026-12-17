@@ -18,7 +18,7 @@
     text: string;
   }
 
-  let { ontext }: { ontext?: (allowed: boolean) => void } = $props();
+  let { ontext, dev = false }: { ontext?: (allowed: boolean) => void; dev?: boolean } = $props();
   let saves = $state(false);
   let readsText = $state(false);
   let changes = $state<Change[]>([]);
@@ -79,15 +79,20 @@
     <div class="min-w-0 flex-1">
       <div class="text-body font-medium">Let my AI save to Uuli</div>
       <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
-        When you tell the AI you connected something worth keeping, it can save it here. It can
-        change or forget a saved thought when you ask. You see each one below, with Undo.
+        {#if dev}
+          External AI apps save to the installed Uuli. Open AI connections there to manage this
+          setting.
+        {:else}
+          Connected AI profiles with “Allow changes” under Profile access can save, update and
+          forget thoughts. You can undo each change below for a week.
+        {/if}
       </div>
     </div>
-    <Toggle
-      bind:checked={saves}
-      label="Let my AI save to Uuli"
-      onchange={(on) => set('saves', on)}
-    />
+    {#if !dev}<Toggle
+        bind:checked={saves}
+        label="Let my AI save to Uuli"
+        onchange={(on) => set('saves', on)}
+      />{/if}
   </div>
 
   <div id="full-text" tabindex="-1" class="flex items-center gap-4">

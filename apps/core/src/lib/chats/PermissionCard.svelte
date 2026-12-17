@@ -74,6 +74,9 @@
       <p class="text-small text-content-muted">
         {#if id === 'writingStudy'}
           Optional for future drafts. You can still save files without it.
+        {:else if id === 'aiSaves'}
+          Check “Allow changes” under Settings → AI connections → Profile access. Then ask your AI
+          app to save the thought again.
         {:else}
           Applies across chats. Send a follow-up to continue.
         {/if}

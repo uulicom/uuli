@@ -798,7 +798,9 @@
             <h2 class="text-heading font-semibold">Sharing & tools</h2>
             <div id="names" tabindex="-1"><AiKnowsNames /></div>
             <div id="list" tabindex="-1"><AiSeesList /></div>
-            <div id="access" tabindex="-1"><AiAccess ontext={(value) => (fullText = value)} /></div>
+            <div id="access" tabindex="-1">
+              <AiAccess dev={!!devProfile} ontext={(value) => (fullText = value)} />
+            </div>
             <div id="tools" tabindex="-1" class="card divide-border-subtle divide-y">
               {#if !devProfile}<AgentTools
                   save

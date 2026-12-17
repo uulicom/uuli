@@ -551,6 +551,58 @@ test('a stored-only chat leaves other people’s passages out until the question
   }
 });
 
+test('external memory help distinguishes passive imports and requires a click for thought writes', async () => {
+  const { createChat, getChat, say } = await import('#lib/server/chats.ts');
+  const { GET, POST } = await import('../src/routes/api/settings/permissions/+server.ts');
+  const ai = await import('../src/routes/api/ai-access/+server.ts');
+  const mem = await memory();
+  const chat = (await createChat({})).id;
+  const client = fakeCli(() => ({
+    value: { answer: 'Allow saving below.', sources: [], permissions: ['aiSaves'] }
+  }));
+  useCliRunner(client.runner);
+  const question = 'Why are my memories from Claude Code missing?';
+  const result = await say(chat, question);
+  const line = result!.reply.id;
+  assert.deepEqual(result?.reply.trail?.permissions, ['aiSaves']);
+  const system = client.runs.map(systemOf).join(' ');
+  assert.match(system, /Saving is off/);
+  assert.match(system, /Allow changes/);
+  assert.match(system, /AI sessions off/);
+  assert.equal((await (await GET()).json()).aiSaves, false);
+  assert.deepEqual(await mem.getSetting('access'), ACCESS);
+  const click = () =>
+    POST({
+      request: new Request('http://localhost/api/settings/permissions', {
+        method: 'POST',
+        body: JSON.stringify({ chat, line, id: 'aiSaves', allow: true })
+      }),
+      fetch: async (path: string, init: RequestInit) => {
+        assert.equal(path, '/api/ai-access');
+        assert.deepEqual(JSON.parse(String(init.body)), { saves: true });
+        return ai.POST({ request: new Request('http://localhost' + path, init) } as never);
+      }
+    } as never);
+  const dev = process.env.VITE_UULI_DESKTOP_DEV;
+  try {
+    process.env.VITE_UULI_DESKTOP_DEV = 'daily';
+    assert.equal((await (await GET()).json()).aiSaves, undefined);
+    await assert.rejects(click(), { status: 409 });
+    const answer = await answerQuestion({ chat, question });
+    assert.equal(answer.permissions, undefined);
+    assert.match(systemOf(client.runs.at(-1)!), /Dev cannot receive external saves/);
+  } finally {
+    if (dev === undefined) delete process.env.VITE_UULI_DESKTOP_DEV;
+    else process.env.VITE_UULI_DESKTOP_DEV = dev;
+  }
+  await click();
+  assert.deepEqual(await mem.getSetting('access'), { ...ACCESS, aiSaves: true });
+  assert.equal((await getChat(chat))?.messages.at(-1)?.trail?.cardActions?.[0]?.key, 'aiSaves');
+  await assert.rejects(click(), { status: 409 });
+  assert.equal((await answerQuestion({ chat, question })).permissions, undefined);
+  assert.match(systemOf(client.runs.at(-1)!), /Saving is on/);
+});
+
 test('a permission request offers a switch and grants nothing', async () => {
   const mem = await memory();
   const client = fakeCli(() => ({

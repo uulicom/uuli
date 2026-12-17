@@ -5,7 +5,7 @@ import { fullTextAllowed } from './mcp-grants.ts';
 // change one, forget one, list them and count them. The tools carry Open Brain's names, so an
 // Open Brain user's prompts keep working.
 //
-// On unless "Let my AI save to Uuli" is off. Every save passes the door like anything the user
+// Off unless "Let my AI save to Uuli" is on. Every save passes the door like anything the user
 // types, so a never-store rule or a pasted key keeps it out. Each tool works out its change first
 // (`prepare`), the MCP server records the answer in the ledger, and only then is it written. Every
 // change is kept in the `ai-thoughts` setting for 7 days, so the user sees it with Undo. What the
@@ -36,7 +36,7 @@ const CHANGES_KEPT = 300;
 const SETTING = 'ai-thoughts';
 
 export const SAVES_OFF =
-  'The user turned off "Let my AI save to Uuli". They can turn it on in Uuli\'s Settings, under Your AI.';
+  '“Let my AI save to Uuli” is turned off. Enable it in Uuli Settings > AI connections > Sharing & tools.';
 
 /** Whether "Let my AI save to Uuli" is on. Absent counts as off. */
 export async function aiSaves(): Promise<boolean> {

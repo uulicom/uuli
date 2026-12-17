@@ -6,6 +6,24 @@ import { joinNames } from '#lib/reveal/sources.ts';
 import { cannotSee, type MailState } from '../cannot-see.ts';
 import type { Words } from '../platform.ts';
 
+// External AI writes and passive session imports are independent. Never infer
+// the installed app's state from the separate Dev database.
+export function externalMemoryHelp(access: AccessChoice | null, dev: boolean) {
+  const saves = dev
+    ? 'Uuli Dev cannot receive external saves or check installed settings. Direct them to the installed Uuli. Never offer aiSaves here.'
+    : access?.aiSaves === true
+      ? 'Saving is on. Never offer aiSaves.'
+      : 'Saving is off. When they ask about missing or enabling external AI saves, offer aiSaves in permissions.';
+  const prompts = !access?.sources?.agents
+    ? 'AI sessions off'
+    : !access.deep?.aiPrompts
+      ? 'session activity only'
+      : access.deep.aiTurns
+        ? 'all typed prompts'
+        : 'first prompt only';
+  return `For missing memories from Claude Code, Codex or another AI app, distinguish both paths. Direct saves require a connected profile with Allow changes under Settings > AI connections > Profile access and “Let my AI save to Uuli” under Sharing & tools. ${saves} This permits explicit thought writes and does not sync native memory files or backfill history. Separate session imports (${prompts}) use Settings > Sources & folders > What you ask your AI and Everything you type to your AI. Learn from my chats covers Uuli chats only. Search results alone cannot establish that imports stopped.`;
+}
+
 /** What the user brings themselves is theirs to talk about. */
 export const OWN_WORDS_RULE =
   'What the user says to you in this conversation, and what they told Uuli themselves, is theirs: use it as they gave it, on any topic, figures and sums included.';

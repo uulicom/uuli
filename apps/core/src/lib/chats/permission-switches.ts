@@ -29,6 +29,8 @@ export const scope: Record<Permission, string> = {
     'Keep checking allowed sources and tracking the app in front until you pause or turn this off.',
   aiSort:
     'Your AI can read new messages and mail from allowed sources to find requests and promises.',
+  aiSaves:
+    'All connected AI profiles with “Allow changes” can save, update and forget thoughts in Uuli. You can undo each change for a week.',
   aiReadsText:
     'Allow your AI to use saved passages, including other people’s messages, for answers and background work. This applies across profiles within their individual limits.'
 };
@@ -50,6 +52,8 @@ export function savePermission(
       return send('/api/calendar', 'POST', { on });
     case 'agentTools':
       return send('/api/agent-tools', 'POST', { on });
+    case 'aiSaves':
+      return send('/api/ai-access', 'POST', { saves: on });
     case 'aiReadsText':
       return send('/api/ai-access', 'POST', { readsText: on });
     case 'writingStudy':
