@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '#lib/ui/Icon.svelte';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import Button from '#lib/ui/Button.svelte';
 
@@ -63,7 +64,11 @@
   );
   let selected = $state(-1);
   const needsChoice = $derived(!!ask.launch && ask.launch.choices.length > 1 && selected < 0);
-  async function reply(allow: boolean, remember = false, launchScope?: 'chat' | 'always') {
+  async function reply(
+    allow: boolean,
+    remember: boolean | 'chat' = false,
+    launchScope?: 'chat' | 'always'
+  ) {
     if (busy) return;
     busy = true;
     try {
@@ -122,7 +127,7 @@
         disabled={busy || needsChoice}
         onclick={() => void reply(true, false, 'always')}
       >
-        Always allow this app
+        <Icon name="rocket" size={16} class="inline-block align-text-bottom" /> Always allow this app
       </Button>
       <Button size="sm" variant="quiet" disabled={busy} onclick={() => void reply(false)}>
         Not now
@@ -133,15 +138,70 @@
   {@const file = ask.upload}
   <ActionCard
     icon="file"
-    label={minutes > 0 ? 'One-time upload · Expires in ' + minutes + ' min' : 'Permission expired'}
+    label={minutes > 0 ? 'Linear upload · Expires in ' + minutes + ' min' : 'Permission expired'}
     title={'Upload ' + file.marker + ' to Linear?'}
     meta={file.format + ' · ' + Math.ceil(file.bytes / 1024) + ' KB · For ' + file.issue}
   >
     <p class="text-small text-content-muted">
       This shares the file with Linear. Posting the comment uses your existing permissions.
+      {#if file.remember}
+        Always allow covers future checked attachments for this issue with this profile.{/if}
     </p>
     <div class="action-footer">
       <Button size="sm" disabled={busy} onclick={() => void reply(true)}>Upload once</Button>
+      {#if file.remember}
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={busy}
+          onclick={() => void reply(true, true)}
+        >
+          <Icon name="rocket" size={16} class="inline-block align-text-bottom" /> Always allow uploads
+          to {file.issue}
+        </Button>
+      {/if}
+      <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
+        Not now
+      </Button>
+    </div>
+  </ActionCard>
+{:else if ask.local?.navigation}
+  <ActionCard
+    icon="key"
+    label={minutes > 0 ? 'Computer use · Expires in ' + minutes + ' min' : 'Permission expired'}
+    title={ask.local.title}
+    meta={ask.local.detail}
+  >
+    <div class="action-footer">
+      <Button size="sm" disabled={busy} onclick={() => void reply(true)}>Allow this request</Button>
+      <Button
+        variant="secondary"
+        size="sm"
+        disabled={busy}
+        onclick={() => void reply(true, 'chat')}
+      >
+        Allow for this chat
+      </Button>
+      <Button variant="secondary" size="sm" disabled={busy} onclick={() => void reply(true, true)}>
+        <Icon name="rocket" size={16} class="inline-block align-text-bottom" /> Always allow
+      </Button>
+      <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
+        Not now
+      </Button>
+    </div>
+  </ActionCard>
+{:else if ask.local?.skills}
+  <ActionCard
+    icon="key"
+    label={minutes > 0 ? 'Skills · Expires in ' + minutes + ' min' : 'Permission expired'}
+    title={ask.local.title}
+    meta={ask.local.detail}
+  >
+    <div class="action-footer">
+      <Button size="sm" disabled={busy} onclick={() => void reply(true)}>Allow this time</Button>
+      <Button variant="secondary" size="sm" disabled={busy} onclick={() => void reply(true, true)}>
+        <Icon name="rocket" size={16} class="inline-block align-text-bottom" /> Always allow skills
+      </Button>
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
         Not now
       </Button>
@@ -175,15 +235,16 @@
       : ask.chat && !ask.once
         ? 'Permission for this chat'
         : 'One-time permission'}
-    title={`Allow ${ask.tool} on ${ask.connection?.label ?? ask.server}?`}
+    title={ask.local?.title ?? `Allow ${ask.tool} on ${ask.connection?.label ?? ask.server}?`}
     meta={minutes > 0 ? `Automatically declines in ${minutes} min` : 'Permission expired'}
   >
     {#if where}<p class="text-content-muted text-caption">From: {ask.where}</p>{/if}
+    {#if ask.local}<p class="text-small text-content-muted">{ask.local.detail}</p>{/if}
     {#if fields.length}
-      <p class="text-content-muted text-caption">What it would send:</p>
+      {#if !ask.local}<p class="text-content-muted text-caption">What it would send:</p>{/if}
       <dl class="action-detail text-small flex flex-col gap-1.5">
         {#each fields as f (f.name)}
-          {@const long = f.value.length > SHORT}
+          {@const long = !ask.local && f.value.length > SHORT}
           <div class="flex flex-col gap-0.5">
             <dt class="text-content-muted">{f.name}</dt>
             <dd>
@@ -222,7 +283,7 @@
       </p>
       <div class="action-footer">
         <Button size="sm" disabled={busy} onclick={() => void reply(true, true)}>
-          Always allow
+          <Icon name="rocket" size={16} class="inline-block align-text-bottom" /> Always allow
         </Button>
         <Button variant="quiet" size="sm" disabled={busy} onclick={() => (confirming = false)}>
           Back
@@ -237,7 +298,8 @@
         <Button size="sm" disabled={busy} onclick={() => void reply(true)}>{allowWords}</Button>
         {#if ask.connection}
           <Button variant="secondary" size="sm" disabled={busy} onclick={() => (confirming = true)}>
-            Always allow all {ask.connection.label} tools
+            <Icon name="rocket" size={16} class="inline-block align-text-bottom" /> Always allow all {ask
+              .connection.label} tools
           </Button>
         {/if}
         <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>

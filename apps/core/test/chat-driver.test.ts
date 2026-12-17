@@ -11,7 +11,7 @@ const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
 const { callAi } = await import('../src/lib/server/ai/call.ts');
 const { openPermitCall, closePermitCall, answerPermit, permitAsks, decide } =
   await import('../src/lib/server/ai/permits.ts');
-const { availableDriver, PREVIEW_SETTING, chatPreview, reviewTool } =
+const { availableDriver, PREVIEW_SETTING, previewKey, clearPreviews, chatPreview, reviewTool } =
   await import('../src/lib/server/ai/chat-driver.ts');
 const { codexApp } = await import('../src/lib/server/ai/codex-app.ts');
 const { POST } = await import('../src/routes/api/agent-tools/+server.ts');
@@ -49,7 +49,7 @@ test('preview needs the daily launcher, the selected profile and a separate opt-
   delete process.env.UULI_SCAN_HOME;
   delete process.env.VITE_UULI_DESKTOP_DEV;
   assert.equal(availableDriver(agent), null);
-  await db.setSetting(PREVIEW_SETTING, null);
+  await clearPreviews();
 });
 
 test('the Keychain switch is a separate, revocable Codex-only permission', async () => {
@@ -583,7 +583,11 @@ test('Claude plugin tools ask for the right connection before running', async (t
   const ai = { cli: 'claude' } as const;
   const db = await enable();
   await db.setSetting('access', { ...settings, agent: ai });
-  await db.setSetting(PREVIEW_SETTING, { driver: 'claude-sdk', profile: '', connectors: true });
+  await db.setSetting(previewKey({ cli: 'claude' }), {
+    driver: 'claude-sdk',
+    profile: '',
+    connectors: true
+  });
   const server = 'plugin:inbox:inbox';
   const call = openPermitCall(scope, [server], true);
   t.after(() => closePermitCall(call));
@@ -661,6 +665,8 @@ test('a setup grant cannot answer another setting, a future tool call, or a stal
   await db.setSetting('access', { ...settings, agent: { ...agent, profileDir: 'elsewhere' } });
   assert.ok(answerPermit(key.id, key.code, true));
   assert.equal(await login, 'changed');
+  assert.equal(await chatPreview(agent), null);
+  await db.setSetting('access', settings);
   assert.equal((await chatPreview(agent))?.keychain, false);
   const call = openPermitCall(scope, [], true);
   t.after(() => closePermitCall(call));
@@ -670,6 +676,54 @@ test('a setup grant cannot answer another setting, a future tool call, or a stal
   assert.equal(answerPermit(action.id, key.code, true), false);
   answerPermit(action.id, action.code, false);
   assert.equal((await ask).behavior, 'deny');
+});
+
+test('switching the main AI retains only the selected profile’s driver, grants and Keychain choice', async () => {
+  const db = await enable();
+  await clearPreviews();
+  const post = (body: object) =>
+    POST({
+      request: new Request('http://localhost/api/agent-tools', {
+        method: 'POST',
+        body: JSON.stringify(body)
+      })
+    } as Parameters<typeof POST>[0]);
+  const id = 'a'.repeat(64);
+  const codex = {
+    driver: 'codex-app',
+    profile: '',
+    connectors: true,
+    keychain: true,
+    grants: { [id]: { label: 'Tracker', host: 'tracker.example' } }
+  };
+  await db.setSetting(PREVIEW_SETTING, codex);
+  await post({ agent: null });
+  assert.equal(await db.getSetting(PREVIEW_SETTING), null);
+  assert.equal(await chatPreview(agent), null);
+  const claude = { cli: 'claude' } as const;
+  await db.setSetting('access', { ...settings, agent: claude });
+  assert.equal(await chatPreview(claude), null);
+  const enableClaude = { preview: true, driver: 'claude-sdk', connectors: true };
+  await post(enableClaude);
+  await post(enableClaude);
+  await post({ agent: null });
+  await db.setSetting('access', settings);
+  assert.deepEqual(await chatPreview(agent), codex);
+  await post({ driver: codex.driver, revoke: id });
+  await db.setSetting('access', { ...settings, agent: claude });
+  assert.deepEqual(await chatPreview(claude), {
+    driver: 'claude-sdk',
+    profile: '',
+    keychain: false,
+    connectors: true
+  });
+  await db.setSetting('access', settings);
+  assert.deepEqual(await chatPreview(agent), { ...codex, grants: {} });
+  await post({ resetOthers: true });
+  assert.equal((await chatPreview(agent))?.keychain, true);
+  await db.setSetting('access', { ...settings, agent: claude });
+  assert.equal(await chatPreview(claude), null);
+  await clearPreviews();
 });
 
 test('setting up another chat profile keeps both approvals separate and revocable', async () => {
@@ -719,6 +773,10 @@ test('Not now, Stop and Private mode leave the pending switch off', async () => 
       answerPermit(card.id, card.code, true);
     } else answerPermit(card.id, card.code, false);
     assert.equal(await pending, how === 'decline' ? 'declined' : 'changed');
+    if (how === 'private') {
+      assert.equal(await chatPreview(agent), null);
+      await db.setSetting('access', settings);
+    }
     assert.equal((await chatPreview(agent))?.connectors, false);
     assert.deepEqual(permitAsks(), []);
   }
@@ -754,7 +812,7 @@ for (const cli of ['claude', 'codex'] as const)
     useEmbedder(async (texts) => texts.map(() => axis(0)));
     t.after(() => useEmbedder(null));
     const db = await enable(false);
-    await db.setSetting(PREVIEW_SETTING, null);
+    await clearPreviews();
     await db.setSetting('access', { ...settings, agent: { cli } });
     const seen: string[] = [];
     const stop = watchPermits((cards) => {
@@ -793,7 +851,7 @@ for (const cli of ['claude', 'codex'] as const)
     assert.ok(fake.runs[1].driver);
     assert.ok(fake.runs.every((run) => run.input.includes(question)));
     assert.equal((await chatPreview({ cli }))?.keychain, false);
-    await db.setSetting(PREVIEW_SETTING, null);
+    await clearPreviews();
     const { useReactor } = await import('@uuli/models');
     useReactor(async () => null);
     t.after(() => useReactor(null));
@@ -818,7 +876,11 @@ test('Claude cannot promise automatic setup when connected tools are already on'
   t.after(() => useEmbedder(null));
   const db = await enable();
   await db.setSetting('access', { ...settings, agent: { cli: 'claude' } });
-  await db.setSetting(PREVIEW_SETTING, { driver: 'claude-sdk', profile: '', connectors: true });
+  await db.setSetting(previewKey({ cli: 'claude' }), {
+    driver: 'claude-sdk',
+    profile: '',
+    connectors: true
+  });
   const fake = fakeCli(() => ({
     value: { answer: 'Setup is running now.', sources: [], permissions: ['agentTools'] }
   }));
@@ -873,8 +935,8 @@ for (const cli of ['codex', 'claude'] as const)
     const ai = { cli };
     const driver = cli === 'codex' ? 'codex-app' : 'claude-sdk';
     await db.setSetting('access', { ...settings, agent: ai });
-    await db.setSetting(PREVIEW_SETTING, { driver, profile: '', connectors: true });
-    const { allowConnection } = await import('../src/lib/server/ai/permits.ts');
+    await db.setSetting(previewKey(ai), { driver, profile: '', connectors: true });
+    const { rememberPermit } = await import('../src/lib/server/ai/permits.ts');
     const servers = {
       tracker: { url: 'https://tracker.example/mcp' },
       other: { url: 'https://other.example/mcp' }
@@ -898,9 +960,9 @@ for (const cli of ['codex', 'claude'] as const)
       const asks = await cards(3);
       const a = asks.find((c) => c.server === 'tracker')!;
       assert.equal(a.connection?.host, 'tracker.example');
-      assert.equal(await allowConnection(a.id, 'wrong'), false);
-      assert.equal(await allowConnection(a.id, a.code), true);
-      assert.equal(await allowConnection(a.id, a.code), false);
+      assert.equal(await rememberPermit(a.id, 'wrong'), false);
+      assert.equal(await rememberPermit(a.id, a.code), true);
+      assert.equal(await rememberPermit(a.id, a.code), false);
       assert.deepEqual(await results, [true, true]);
       const [other] = await cards(1);
       assert.equal(other.server, 'other');
@@ -940,13 +1002,13 @@ for (const cli of ['codex', 'claude'] as const)
       const retry = next('tracker', 'list', {});
       const [again] = await cards(1);
       closePermitCall(two);
-      assert.equal(await allowConnection(again.id, again.code), false);
+      assert.equal(await rememberPermit(again.id, again.code), false);
       assert.equal(await retry, false);
       assert.deepEqual((await chatPreview(ai))!.grants, {});
     } finally {
       closePermitCall(one);
       closePermitCall(two);
-      await db.setSetting(PREVIEW_SETTING, null);
+      await clearPreviews();
     }
   });
 
@@ -985,16 +1047,20 @@ async function waitForUpload<T>(read: () => T | undefined) {
 test('Claude uses its own Linear connection only after a separate file approval, even with a saved grant', async (t) => {
   const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
   const { linearUploads } = await import('../src/lib/server/ai/linear-upload.ts');
-  const { allowConnection } = await import('../src/lib/server/ai/permits.ts');
+  const { rememberPermit } = await import('../src/lib/server/ai/permits.ts');
   const db = await enable();
   const ai = { cli: 'claude' } as const;
   await db.setSetting('access', { ...settings, agent: ai });
-  await db.setSetting(PREVIEW_SETTING, { driver: 'claude-sdk', profile: '', connectors: true });
+  await db.setSetting(previewKey({ cli: 'claude' }), {
+    driver: 'claude-sdk',
+    profile: '',
+    connectors: true
+  });
   const call = openPermitCall(scope, ['linear'], true);
   t.after(() => closePermitCall(call));
   const read = reviewTool(call, ai, undefined, linear)('linear', 'get_issue', { id: issueId });
   const [grant] = await cards(1);
-  assert.ok(await allowConnection(grant.id, grant.code));
+  assert.ok(await rememberPermit(grant.id, grant.code));
   assert.ok(await read);
   const data = Buffer.from('test png');
   const file = { data, extension: 'png', contentType: 'image/png' } as const;
@@ -1285,6 +1351,47 @@ test('a transfer cannot choose another file, skip permission, follow an arbitrar
   assert.deepEqual(permitAsks(), []);
 });
 
+test('remembered uploads only cover direct requests for one checked file on the approved issue', async (t) => {
+  const db = await enable();
+  const { rememberPermit } = await import('../src/lib/server/ai/permits.ts');
+  const { linearUploads } = await import('../src/lib/server/ai/linear-upload.ts');
+  const file = { data: Buffer.from('sample'), contentType: 'image/png', extension: 'png' } as const;
+  const call = openPermitCall(scope, [], true);
+  t.after(async () => {
+    closePermitCall(call);
+    await db.setSetting(previewKey(agent), null);
+  });
+  let prepared = 0;
+  const attempt = (question: string, issue = issueId) => {
+    call.question = question;
+    return linearUploads(call, agent, linear, [
+      { marker, transfer: () => file, text: 'Garden' }
+    ])!.upload({ ...uploadArgs, issueId: issue }, new AbortController().signal, async () => {
+      prepared++;
+      return {};
+    });
+  };
+  const prompt = marker + ' Upload this image to ' + issueId;
+  const first = attempt(prompt);
+  const card = await waitForUpload(() => permitAsks().find((c) => c.upload));
+  assert.equal(await rememberPermit(card.id, card.code, true), false);
+  assert.equal(await rememberPermit(card.id, card.code), true);
+  await first;
+  await attempt(prompt);
+  assert.equal(prepared, 2);
+  for (const [text, issue] of [
+    [prompt.replace(issueId, 'TASK-43'), 'TASK-43'],
+    ['Do not ' + prompt, issueId],
+    [marker + ' Post a summary of the image on ' + issueId, issueId]
+  ]) {
+    const pending = attempt(text, issue);
+    const ask = await waitForUpload(() => permitAsks().find((c) => c.upload));
+    answerPermit(ask.id, ask.code, false);
+    await pending;
+  }
+  assert.equal(prepared, 2);
+});
+
 test('a multipart chat exposes only checked files to the dynamic tool and keeps its decision', async (t) => {
   const db = await enable();
   const { mkdirSync, writeFileSync } = await import('node:fs');
@@ -1383,7 +1490,7 @@ test('Codex with remembered Linear access checks a lost write instead of replayi
   const db = await enable();
   const { createChat } = await import('../src/lib/server/chats.ts');
   const { connectorWrites } = await import('../src/lib/server/ai/connector-writes.ts');
-  const { allowConnection } = await import('../src/lib/server/ai/permits.ts');
+  const { rememberPermit } = await import('../src/lib/server/ai/permits.ts');
   const chat = (await createChat({})).id;
   const line = crypto.randomUUID();
   await db.db.query(
@@ -1438,7 +1545,7 @@ test('Codex with remembered Linear access checks a lost write instead of replayi
   w.ready();
   const original = send(101);
   const card = await waitForUpload(() => permitAsks().find((c) => c.tool === 'save_comment'));
-  assert.ok(await allowConnection(card.id, card.code));
+  assert.ok(await rememberPermit(card.id, card.code));
   const first = await waitForUpload(() => w.writes.find((f) => f.id === 101));
   assert.equal((first.result as { action: string }).action, 'accept');
   w.send('item/completed', {

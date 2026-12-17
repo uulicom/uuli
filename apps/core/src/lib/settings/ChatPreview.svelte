@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '#lib/ui/Icon.svelte';
   import { send, READ_FAILED } from '#lib/api.ts';
   import Toggle from '#lib/ui/Toggle.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
@@ -8,9 +9,11 @@
     driver: 'codex-app' | 'claude-sdk' | null;
     enabled: boolean;
     otherPreviews?: boolean;
+    skills: string | null;
     connectors: boolean;
     keychain: boolean;
     allowed: boolean;
+    permissions: { id: string; label: string; chatOnly: boolean }[];
     grants: { id: string; label: string; host: string }[];
   };
   let previewState = $state<State | null>(null);
@@ -35,6 +38,18 @@
       });
     return () => controller.abort();
   });
+  async function revokeSkills() {
+    if (!previewState?.skills || busy) return;
+    busy = true;
+    try {
+      await send('/api/agent-tools', 'POST', { revokeSkills: previewState.skills });
+      previewState.skills = null;
+    } catch {
+      toast('Could not remove skill access. Check the selected AI profile.');
+    } finally {
+      busy = false;
+    }
+  }
   async function resetOthers() {
     if (!previewState || busy) return;
     busy = true;
@@ -52,6 +67,7 @@
     busy = true;
     try {
       await send('/api/agent-tools', 'POST', { revoke: id, driver: previewState.driver });
+      previewState.permissions = previewState.permissions.filter((g) => g.id !== id);
       previewState.grants = previewState.grants.filter((g) => g.id !== id);
     } catch {
       toast('Could not remove the permission. Check your selected AI.');
@@ -74,6 +90,7 @@
         enabled: preview,
         connectors,
         keychain,
+        permissions: connectors ? previewState.permissions : [],
         grants: connectors ? previewState.grants : []
       };
     } catch {
@@ -95,7 +112,7 @@
         {#if previewState.driver === 'codex-app'}Use Codex App Server for chats in Uuli Dev.{:else}Test
           the Claude Agent SDK with your installed Claude Code. Usage counts against its configured
           account. API charges may apply.{/if}
-        Changing these settings stops current requests. Switch off to return to the usual chat.
+        These settings stay with this profile when you switch AIs. Changing them stops current requests.
         {#if !previewState.allowed}Allow your AI to read text for this profile first.{/if}
       </p>
     </div>
@@ -125,10 +142,31 @@
         />{/key}
     </div>
     {#if previewState.connectors}
+      {#each previewState.permissions as grant (grant.id)}
+        <div class="flex items-center gap-4 px-4 py-3">
+          <div class="min-w-0 flex-1">
+            <div class="text-body font-medium">{grant.label}</div>
+            <p class="text-content-muted text-small mt-0.5">
+              {grant.chatOnly ? 'Allowed in one chat' : 'Always allowed for this profile'}
+            </p>
+          </div>
+          <button
+            class="pressable text-small text-content-primary rounded-4"
+            type="button"
+            disabled={busy}
+            onclick={() => void revoke(grant.id)}
+          >
+            Ask each time
+          </button>
+        </div>
+      {/each}
       {#each previewState.grants as grant (grant.id)}
         <div class="flex items-center gap-4 px-4 py-3">
           <div class="min-w-0 flex-1">
-            <div class="text-body font-medium">Always allow all {grant.label} tools</div>
+            <div class="text-body font-medium">
+              <Icon name="rocket" size={16} class="inline-block align-text-bottom" /> Always allow all
+              {grant.label} tools
+            </div>
             <p class="text-content-muted text-small mt-0.5 break-words">{grant.host}</p>
           </div>
           <button
@@ -169,13 +207,33 @@
   </p>
 {/if}
 
+{#if previewState?.skills}
+  <div class="flex items-center gap-4 px-4 py-3">
+    <div class="min-w-0 flex-1">
+      <div class="text-body font-medium">
+        <Icon name="rocket" size={16} class="inline-block align-text-bottom" /> Always allow skills
+      </div>
+      <p class="text-content-muted text-small mt-0.5">
+        This profile can find installed skills and read their instructions across chats.
+      </p>
+    </div>
+    <button
+      class="pressable text-accent-label text-small rounded-8 px-2 py-1 font-medium hover:underline"
+      type="button"
+      disabled={busy}
+      onclick={revokeSkills}
+    >
+      Ask each time
+    </button>
+  </div>
+{/if}
 {#if previewState?.otherPreviews}
   <div class="flex items-center gap-4 px-4 py-3">
     <div class="min-w-0 flex-1">
       <div class="text-body font-medium">Other AI profiles</div>
       <p class="text-content-muted text-small mt-0.5">
-        Reset interactive chat and tool permissions for all other profiles. This stops current
-        requests.
+        Reset interactive chat, skill and tool permissions for all other profiles. This stops
+        current requests.
       </p>
     </div>
     <button

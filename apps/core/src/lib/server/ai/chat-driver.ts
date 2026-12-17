@@ -1,4 +1,4 @@
-import { chatAccess, currentTarget, sameProfile } from '../chat-context.ts';
+import { chatAccess, sameProfile } from '../chat-context.ts';
 import { createHash } from 'node:crypto';
 import type { AccessChoice, AgentChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
@@ -21,6 +21,7 @@ export interface Preview {
   profile: string;
   connectors: boolean;
   keychain?: boolean;
+  permissions?: Record<string, { label: string; chatOnly: boolean }>;
   grants?: Record<string, { label: string; host: string }>;
 }
 
@@ -46,31 +47,94 @@ export function availableDriver(agent?: AgentChoice | null): Driver | null {
 
 export const PREVIEW_SETTING = 'chatDriverPreview';
 
-// Never overwrite the default profile's approvals when a chat uses another login.
-function previewKey() {
-  const t = currentTarget();
-  if (!t || sameProfile(t.primary, t.agent)) return PREVIEW_SETTING;
+// Use the same key in Settings and the composer, even after switching the main AI.
+// Keep the key format already used for secondary logins.
+export function previewKey(agent: Pick<AgentChoice, 'cli' | 'profileDir'>) {
   return (
     PREVIEW_SETTING +
     ':' +
     createHash('sha256')
-      .update(JSON.stringify([t.agent.cli, t.agent.profileDir]))
+      .update(JSON.stringify([agent.cli, agent.profileDir || undefined]))
       .digest('hex')
   );
 }
-export async function clearPreviews(othersOnly = false) {
-  const mem = await memory();
-  await mem.db.query('delete from settings where key=$1 or key like $2', [
-    othersOnly ? null : PREVIEW_SETTING,
-    PREVIEW_SETTING + ':%'
+
+// Skill access can be saved without enabling a driver or a connected service.
+export const skillKey = (agent: AgentChoice) => previewKey(agent) + ':skills';
+
+export async function clearPreviews(keep?: AgentChoice) {
+  if (keep) await chatPreview(keep);
+  await (
+    await memory()
+  ).db.query('delete from settings where (key=$1 or key like $2) and key not in ($3,$4)', [
+    PREVIEW_SETTING,
+    PREVIEW_SETTING + ':%',
+    keep ? previewKey(keep) : '',
+    keep ? skillKey(keep) : ''
   ]);
 }
 
 export async function chatPreview(agent?: AgentChoice | null): Promise<Preview | null> {
   const driver = availableDriver(agent);
   if (!driver || !agent) return null;
-  const saved = await (await memory()).getSetting<Preview>(previewKey());
-  return saved?.driver === driver && saved.profile === (agent.profileDir ?? '') ? saved : null;
+  const mem = await memory();
+  const access = chatAccess(await mem.getSetting<AccessChoice>('access'));
+  if (access?.privateMode || !sameProfile(access?.agent, agent)) return null;
+  const key = previewKey(agent);
+  const profile = agent.profileDir ?? '';
+  const saved = await mem.getSetting<Preview>(key);
+  if (saved) return saved.driver === driver && saved.profile === profile ? saved : null;
+  // Upgrade an existing primary login once. A more recent profile choice always wins.
+  const legacy = await mem.getSetting<Preview>(PREVIEW_SETTING);
+  if (legacy?.driver !== driver || legacy.profile !== profile) return null;
+  await mem.db.query(
+    `with old as (delete from settings where key=$1 and value @> $2::jsonb returning value)
+     insert into settings (key,value) select $3,value from old on conflict(key) do nothing`,
+    [PREVIEW_SETTING, JSON.stringify({ driver, profile }), key]
+  );
+  const migrated = await mem.getSetting<Preview>(key);
+  return migrated?.driver === driver && migrated.profile === profile ? migrated : null;
+}
+
+// Grants live inside the selected interactive profile. Switching off tools removes them.
+export function scopedPermission(
+  agent: AgentChoice,
+  chat: string,
+  identity: string[],
+  label: string,
+  active: () => Promise<boolean>
+) {
+  const id = (chatOnly: boolean) =>
+    createHash('sha256')
+      .update(JSON.stringify([previewKey(agent), ...identity, chatOnly ? chat : null]))
+      .digest('hex');
+  async function allowed() {
+    if (!(await active())) return false;
+    const saved = (await chatPreview(agent))?.permissions;
+    return !!(saved?.[id(false)] || saved?.[id(true)]);
+  }
+  async function save(pending: () => boolean, chatOnly: boolean) {
+    const mem = await memory();
+    const driver = availableDriver(agent);
+    if (!driver || !(await active()) || !pending()) return false;
+    return mem.db
+      .transaction(async (tx) => {
+        if (!pending()) return false;
+        const result = await tx.query(
+          `update settings set value=jsonb_set(value,'{permissions}',coalesce(value->'permissions','{}'::jsonb) || $2::jsonb)
+          where key=$1 and value @> $3::jsonb returning key`,
+          [
+            previewKey(agent),
+            JSON.stringify({ [id(chatOnly)]: { label, chatOnly } }),
+            JSON.stringify({ driver, profile: agent.profileDir ?? '', connectors: true })
+          ]
+        );
+        if (!pending()) throw new Error('Permission expired');
+        return !!result.rows.length;
+      })
+      .catch(() => false);
+  }
+  return { allowed, save };
 }
 
 // A model may ask for setup. Only these fixed cards can grant it, one switch at a time.
@@ -136,7 +200,7 @@ export async function offerChatSetup(
       };
       if (setting === 'keychain') {
         if (!(await changeKeychain(expected))) return 'changed';
-      } else await mem.setSetting(previewKey(), expected);
+      } else await mem.setSetting(previewKey(agent), expected);
     }
     if (outcome === 'enabled' || outcome === 'declined') {
       const provider = driver === 'codex-app' ? 'Codex' : 'Claude';
@@ -161,7 +225,10 @@ export async function changeKeychain(preview: Preview) {
   ).db.query(
     `update settings set value=value || $2::jsonb where key=$1 and value @> $3::jsonb returning key`,
     [
-      previewKey(),
+      previewKey({
+        cli: preview.driver === 'codex-app' ? 'codex' : 'claude',
+        profileDir: preview.profile
+      }),
       JSON.stringify({ keychain: !!preview.keychain }),
       JSON.stringify({ driver: preview.driver, profile: preview.profile, connectors: true })
     ]
@@ -236,7 +303,7 @@ function connectionFor(
             `update settings set value=jsonb_set(value,'{grants}',coalesce(value->'grants','{}'::jsonb) || $2::jsonb)
           where key=$1 and value @> $3::jsonb returning key`,
             [
-              previewKey(),
+              previewKey(agent),
               JSON.stringify({ [id]: { label, host } }),
               JSON.stringify({ driver, profile, connectors: true })
             ]
@@ -262,6 +329,17 @@ export type ToolApproval = (
 ) => Promise<boolean>;
 
 export async function connectedTurn(call: PermitCall, agent: AgentChoice, cancelled?: AbortSignal) {
+  return (
+    (await chatPreview(agent))?.connectors === true &&
+    (await currentChatProfile(call, agent, cancelled))
+  );
+}
+
+export async function currentChatProfile(
+  call: PermitCall,
+  agent: AgentChoice,
+  cancelled?: AbortSignal
+) {
   const access = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
   return (
     !!access &&
@@ -269,7 +347,6 @@ export async function connectedTurn(call: PermitCall, agent: AgentChoice, cancel
     access.agent?.cli === agent.cli &&
     access.agent.profileDir === agent.profileDir &&
     (await fullTextAllowed(access, agent)) &&
-    (await chatPreview(agent))?.connectors === true &&
     !cancelled?.aborted &&
     !!call.chat &&
     !sessionOf(call.chat) &&
