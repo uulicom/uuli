@@ -359,6 +359,7 @@ alter table chats add column if not exists folder_id text;
 -- whose first words a rule names, shows "Private chat, <day>"), true the user marked it private,
 -- false they chose to show its title (apps/core chat-privacy.ts).
 alter table chats add column if not exists title_private boolean;
+alter table chats add column if not exists title_renamed boolean not null default false;
 create index if not exists chats_folder on chats (folder_id);
 
 -- What left this Mac for an AI: one row per request, written before it is sent.

@@ -93,6 +93,9 @@ export async function markPrivate(id: string, on: boolean | null): Promise<boole
 export async function renameChat(id: string, title: string): Promise<boolean> {
   const r = await (
     await memory()
-  ).db.query('update chats set title = $2 where id = $1 returning id', [id, title]);
+  ).db.query('update chats set title = $2, title_renamed = true where id = $1 returning id', [
+    id,
+    title
+  ]);
   return r.rows.length > 0;
 }

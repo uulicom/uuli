@@ -223,10 +223,23 @@ async function loadChat(id: string, outcomes?: Map<string, NonNullable<Turn['wri
  * transaction its learned lines' receipts name the chat by a day, so no copy of its title is left;
  * then its debug traces go, which hold its words (`chat/debug.ts`).
  */
-export async function deleteChat(id: string) {
+export async function deleteChat(id: string, opts: { onlyEmpty?: boolean } = {}) {
   const db = (await memory()).db;
   const nameByDate = await nameChatByDate(id);
-  await db.transaction(async (tx) => {
+  const removed = await db.transaction(async (tx) => {
+    // Another window may have named the chat or started a draft since cleanup listed it.
+    if (
+      opts.onlyEmpty &&
+      !(
+        await tx.query(
+          `select 1 from chats c where id=$1 and not title_renamed
+       and not exists (select 1 from chat_messages m where m.chat_id = c.id)
+       and not exists (select 1 from unfinished u where u.chat_id = c.id) for update`,
+          [id]
+        )
+      ).rows.length
+    )
+      return false;
     await nameByDate(tx);
     await tx.query('delete from settings where key=$1', [chatChoiceKey(id)]);
     await tx.query(
@@ -234,8 +247,9 @@ export async function deleteChat(id: string) {
       ['chat:' + id]
     );
     await tx.query(`delete from chats where id = $1`, [id]);
+    return true;
   });
-  await removeChatTraces([id]);
+  if (removed) await removeChatTraces([id]);
 }
 
 /** What a turn's answer is, and the lines of the user's it kept, for the page to say. */
@@ -395,7 +409,7 @@ export async function say(
     }
     // A chat named "New chat" takes its first line as its name.
     if (!messages.length && (chat.title === 'New chat' || !chat.title))
-      await db.query(`update chats set title = $2 where id = $1`, [
+      await db.query(`update chats set title = $2 where id = $1 and not title_renamed`, [
         id,
         opts.reviewed ? 'Reviewed message' : titleOf(text)
       ]);

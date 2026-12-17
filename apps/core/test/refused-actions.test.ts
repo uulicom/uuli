@@ -334,6 +334,7 @@ test('a new chat stays reachable on Home through a pending answer and a queued s
   const t = thread('c1');
   const row = { id: 'c1', count: 0 };
   assert.equal(hasChatActivity(t, row), false);
+  assert.equal(hasChatActivity(t, { ...row, title_renamed: true }), true);
   const release = Promise.withResolvers<void>();
   const kept: Line[] = [
     { id: 'q', role: 'you', text: 'First' },
