@@ -1,6 +1,6 @@
 // One text, or a pair of texts, through one of Uuli's fine-tuned models (the reaction, moment and
-// shared heads models): its outputs by name. The same code runs on the models' thread
-// (`model-worker.ts`) and, only if that thread cannot start, on the calling thread.
+// shared heads models): its outputs by name. The same code runs in the model process
+// (`model-worker.ts`) and in the core if that process fails.
 import { AutoModel } from '@huggingface/transformers';
 import { mappedOptions, tokenizerFor } from './light.ts';
 import { underLoadLock } from './load-lock.ts';

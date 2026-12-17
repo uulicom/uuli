@@ -35,6 +35,8 @@ import { memorySecrets, trashFiles, useSecretStore } from '@uuli/platform';
 if (desktopDev() || isScratchCopy()) useSecretStore(memorySecrets());
 
 if (process.env.UULI_APP === '1') {
+  // The allocator has read its launch setting. Keep it out of tools the user runs.
+  if (process.platform === 'darwin') delete process.env.MallocLargeCache;
   process.on('sveltekit:shutdown', () => process.exit(0));
   process.stdin.on('close', () => process.exit(0)).resume();
 }

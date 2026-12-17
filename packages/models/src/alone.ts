@@ -14,7 +14,11 @@ export async function eachAlone(
   pooling: 'mean' | 'cls'
 ): Promise<{ data: Float32Array; dims: number[] }> {
   const parts: Float32Array[] = [];
-  for (const t of texts) parts.push((await run([t], { pooling, normalize: true })).data);
+  for (const t of texts) {
+    // Give a short interactive request a turn between items in an indexing batch.
+    if (parts.length) await new Promise<void>((resolve) => setImmediate(resolve));
+    parts.push((await run([t], { pooling, normalize: true })).data);
+  }
   const d = parts[0]?.length ?? 0;
   const data = new Float32Array(parts.length * d);
   parts.forEach((p, i) => data.set(p, i * d));

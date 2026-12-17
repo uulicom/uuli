@@ -2,7 +2,7 @@
 // ONNX Runtime leaks one model's weights-file path into another's when two sessions start at once
 // on two threads (`src/load-lock.ts`); before the lock, five threads loading at once failed about
 // one load in 75 ("file_size: No such file or directory [.../Xenova/bge-small-/...onnx_data]").
-// This runs the app's own threads (`embed-worker.ts`, `model-worker.ts`) on the real weights,
+// This runs the app's inference code on concurrent threads on the real weights,
 // started together, many times over, in a child process without the test runner's mark.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,11 +15,10 @@ const CHILD = `
 import { Worker } from 'node:worker_threads';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { assetsDir } from ${JSON.stringify(SRC + 'index.ts')};
 import { loadLock } from ${JSON.stringify(SRC + 'load-lock.ts')};
 const assets = assetsDir();
-const src = fileURLToPath(${JSON.stringify(SRC)});
+const worker = new URL(${JSON.stringify(new URL('parallel-load.ts', import.meta.url).href)});
 const embedders = [
   ['Xenova/multilingual-e5-small', 'mean'],
   ['Xenova/bge-small-en-v1.5', 'cls']
@@ -33,10 +32,10 @@ if (embedders.length + pairs.length < 2) {
   console.error('Fewer than two models here. Fetch them once: npm run fetch -w @uuli/models');
   process.exit(2);
 }
-const ask = (file, data, message) =>
+const ask = (message) =>
   new Promise((done) => {
-    const w = new Worker(join(src, file), {
-      workerData: { ...data, assets, loadLock },
+    const w = new Worker(worker, {
+      workerData: { assets, loadLock },
       execArgv: process.execArgv.filter((a) => !a.startsWith('--input-type'))
     });
     w.on('message', (m) => {
@@ -50,9 +49,9 @@ const failed = [];
 for (let round = 0; round < ${ROUNDS}; round++) {
   const out = await Promise.all([
     ...embedders.map(([model, pooling]) =>
-      ask('embed-worker.ts', { model, pooling }, { id: 0, texts: ['a line to read'] })
+      ask({ kind: 'embed', model, pooling, texts: ['a line to read'] })
     ),
-    ...pairs.map((p) => ask('model-worker.ts', {}, { id: 0, kind: 'pair', ask: p }))
+    ...pairs.map((p) => ask({ kind: 'pair', ask: p }))
   ]);
   failed.push(...out.filter(Boolean).map((e) => String(e).slice(0, 300)));
 }

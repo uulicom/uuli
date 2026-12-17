@@ -7,7 +7,8 @@ import { applyVocabulary, refineUuli, vocabulary } from '#lib/server/vocabulary.
 
 /** Hold to talk: the page posts 16 kHz mono float samples; Uuli hears them on this Mac. */
 export async function POST({ request, url }) {
-  const dictation = url.searchParams.get('mode') === 'dictation';
+  const mode = url.searchParams.get('mode');
+  const dictation = mode === 'dictation';
   const started = performance.now();
   let reason: Fields<'voice.transcription'>['reason'] = 'failed';
   try {
@@ -20,7 +21,10 @@ export async function POST({ request, url }) {
     const samples = new Float32Array(buf);
     try {
       const model = await selectedSpeechModel();
-      const first = applyVocabulary(await transcribe(samples, { model }), entries);
+      const first = applyVocabulary(
+        await transcribe(samples, { model, preview: mode === 'preview' }),
+        entries
+      );
       const text =
         dictation && model.engine === 'english'
           ? await refineUuli(first, entries, () => transcribe(samples, { model, hintUuli: true }))
