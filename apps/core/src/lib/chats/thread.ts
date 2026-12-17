@@ -117,6 +117,15 @@ export interface Thread {
   titles?: Record<string, string>;
 }
 
+// The list count can stay zero from chat creation through the first answer.
+export function hasChatActivity(state: Thread, row: Pick<ChatRow, 'id' | 'count'>) {
+  return (
+    row.count !== 0 ||
+    !!state.thinking[row.id] ||
+    !!state.lines[row.id]?.some((line) => !line.blocked)
+  );
+}
+
 /** The answer being made, as last heard, and when it was heard (`performance.now()`). */
 export type Progress = ProgressView & { heard: number };
 

@@ -19,6 +19,7 @@
     type ChatFolder
   } from '#lib/chats/folders.svelte.ts';
   import { chats, loadChats, startChat, type ChatRow } from '#lib/chats/store.svelte.ts';
+  import { hasChatActivity } from '#lib/chats/thread.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import Confirm from '#lib/ui/Confirm.svelte';
   import Icon, { type IconName } from '#lib/ui/Icon.svelte';
@@ -111,12 +112,13 @@
   }
 
   const known = $derived(new Set(folders.list.map((f) => f.id)));
-  /** An unsent first line keeps its chat reachable without exposing the words. */
+  // A new row still has count 0 until the first answer finishes. Keep it
+  // reachable while sending, between the reply and list refresh, and for drafts.
   const current = $derived(
     chats.list.filter(
       (c) =>
         !c.archived_at &&
-        (c.count !== 0 ||
+        (hasChatActivity(chats, c) ||
           unfinished('chat:' + c.id).entry ||
           page.url.pathname === `/chats/${c.id}`)
     )
