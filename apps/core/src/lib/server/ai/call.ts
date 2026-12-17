@@ -1,3 +1,4 @@
+import { devTools, hasSkillTools, SKILL_RULE } from '../live/dev-tools.ts';
 import { chatAccess } from '../chat-context.ts';
 import { requestedModel } from '../diagnostic-ai.ts';
 import { record, scope, span, framesOf } from '../diagnostics.ts';
@@ -310,6 +311,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       ? 'This login has no external MCP servers configured. Use a provider connector only if its tool is offered on this call.'
       : '',
     live ? LIVE_RULE : '',
+    interactiveChat(asked) && hasSkillTools(live) ? SKILL_RULE : '',
     // A turn that may change files (docs/decisions/2026-12-07_uuli-writes-on-the-mac.md).
     live?.write ? writeRuleFor(live.write.drafts) : '',
     // A chat's list tools (docs/decisions/2026-12-07_chat-edits-the-list.md).
@@ -684,8 +686,17 @@ async function send<T>(
           !!req.preview
         )
       : null;
+  // Local skills use Uuli’s own MCP server. No account connector or login token is needed.
+  const localPermit =
+    req.permit && interactiveChat(req) && hasSkillTools(req.live)
+      ? permit?.once
+        ? permit
+        : openPermitCall(req.permit, [], true)
+      : null;
   try {
     if (permit && req.preview && interactiveChat(req)) permit.writes = connectorWrites(permit);
+    if (localPermit && req.live)
+      req.live.devTools = devTools(req.live, localPermit, !!(tools && req.preview), req.signal);
     const uploads =
       permit && servers && req.preview && interactiveChat(req) && req.transfers
         ? linearUploads(permit, req.agent, servers, req.transfers)
@@ -817,9 +828,12 @@ async function send<T>(
                 // The login's claude.ai connectors too: fetched and connected at start unless this is off.
                 // A call with only Uuli's read tools keeps them off: Uuli's own server is all it gets.
                 // With tools, a card may wait for the user longer than Claude's idle limit on a tool.
-                env: tools
-                  ? { CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: String(PERMIT_SERVER_MS) }
-                  : { ...CLAUDEAI_CONNECTORS_OFF },
+                env: {
+                  ...(!tools ? CLAUDEAI_CONNECTORS_OFF : {}),
+                  ...(tools || localPermit
+                    ? { CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: String(PERMIT_SERVER_MS) }
+                    : {})
+                },
                 ownSetup: !tools && own.length === 0,
                 input: pictured ? claudeTurn(req.prompt, req.pictures) : req.prompt,
                 cwd,
@@ -990,6 +1004,7 @@ async function send<T>(
     // Every card the call still shows counts as no, and its token answers nothing more.
     if (req.live?.write) delete req.live.write.imageHome;
     permit?.writes?.finish();
+    if (localPermit && localPermit !== permit) closePermitCall(localPermit);
     if (permit) closePermitCall(permit);
     rmSync(cwd, { recursive: true, force: true });
   }

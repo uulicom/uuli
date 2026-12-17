@@ -1,4 +1,5 @@
 import { history, record, resume, span } from '../diagnostics.ts';
+import { registerDevTools } from './dev-tools.ts';
 import { APPROVAL_RECEIPT, FILE_RECEIPT, WEB_TIMEOUT } from '#lib/chats/progress.ts';
 import { SEARCH_CONTEXT, READ_CONTEXT } from '#lib/agent-context.ts';
 // Uuli's own read tools for a chat's AI, during the turn the user started: an MCP endpoint on the
@@ -103,6 +104,8 @@ export const TOOL_MS: Record<LiveTool, number> = {
   list_folder: 3_000,
   read_file: 10_000,
   search_files: 9_000,
+  list_skills: 320_000,
+  use_skill: 320_000,
   repo_history: 6_000,
   read_calendar: 5_000,
   search_messages: 5_000,
@@ -507,6 +510,8 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
   }
   // A Make idea ends with a draft in this chat. Only stored reads and drafting are available.
   if (turn.tools.makeIdea) return server;
+  if (turn.devTools)
+    registerDevTools(server, turn.devTools, (tool, read) => answer(turn, tool, read));
   if (turn.chat && canLaunch() && !turn.access?.privateMode)
     server.registerTool(
       'open_application' satisfies LiveTool,
@@ -587,11 +592,23 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
   // With the read switch off a chat has these tools and nothing that reads the Mac live.
   if (turn.tools.listOnly) return server;
   if (turn.tools.files) {
+    const skills = turn.devTools;
+    const skillHint = skills
+      ? ' For installed skills, use list_skills or use_skill. These can read approved skill folders even when hidden.'
+      : '';
+    function installed(path: string | undefined, read = false) {
+      if (!skills || !path) return;
+      const found = skills.path(path);
+      if (!found) return;
+      const { root, input } = found;
+      if (read && input) return answer(turn, 'use_skill', () => skills.skill(input, root));
+      if (!read && !input) return answer(turn, 'list_skills', () => skills.list(root));
+    }
     server.registerTool(
       'list_folder' satisfies LiveTool,
       {
         title: 'List a folder',
-        description: `The files and folders in one folder on the user's Mac, with sizes and changed dates. Path like "~/Documents" or "~/code/app". depth 2 also lists one level inside each folder. Reaches the home folder and the folders the user picked, never Library, hidden settings folders, keys or Uuli's own data. ${FENCED}`,
+        description: `The files and folders in one folder on the user's Mac, with sizes and changed dates. Path like "~/Documents" or "~/code/app". depth 2 also lists one level inside each folder. Reaches the home folder and the folders the user picked, except Library, private settings, keys and Uuli's own data.${skillHint} ${FENCED}`,
         inputSchema: {
           path: z.string().describe('The folder, such as "~/Documents"'),
           depth: z.number().int().min(1).max(2).optional(),
@@ -599,6 +616,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
         }
       },
       ({ path, depth, offset }) =>
+        installed(path) ??
         answer(turn, 'list_folder', () =>
           withReadOffer(turn, path, false, () => listFolder(path, depth ?? 1, access, offset))
         )
@@ -607,7 +625,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
       'read_file' satisfies LiveTool,
       {
         title: "Open a file's text",
-        description: `Part of one file's text on the user's Mac: from from_line (1 is the first), at most 200 lines a call. Text and code files up to 2 MB, slide text of unchanged presentations made in this chat, PDF, Word, RTF and OpenDocument documents, and the words in a scanned PDF or a photo or image of paper (png, jpg, heic), read on the Mac by its own text recognition. Says when more follows and when words came from a scan. ${FENCED}`,
+        description: `Part of one file's text on the user's Mac: from from_line (1 is the first), at most 200 lines a call. Text and code files up to 2 MB, slide text of unchanged presentations made in this chat, PDF, Word, RTF and OpenDocument documents, and the words in a scanned PDF or a photo or image of paper (png, jpg, heic), read on the Mac by its own text recognition. Says when more follows and when words came from a scan.${skillHint} ${FENCED}`,
         inputSchema: {
           path: z.string().describe('The file, such as "~/Documents/lease.pdf"'),
           from_line: z.number().int().min(1).optional(),
@@ -615,6 +633,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
         }
       },
       ({ path, from_line, lines }) =>
+        installed(path, true) ??
         answer(turn, 'read_file', () =>
           withReadOffer(turn, path, true, () =>
             readFile(
@@ -632,7 +651,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
       'search_files' satisfies LiveTool,
       {
         title: 'Search file names and text',
-        description: `Files on the user's Mac whose name or text holds some words, in one folder (the home folder when left out). what: names, text or both (the default). At most 30 hits, each with its path and, for text, the line number and line. ${FENCED}`,
+        description: `Files on the user's Mac whose name or text holds some words, in one folder (the home folder when left out). what: names, text or both (the default). At most 30 hits, each with its path and, for text, the line number and line.${skillHint} ${FENCED}`,
         inputSchema: {
           query: z.string().describe('The words to find'),
           in: z.string().optional().describe('The folder to search, such as "~/code"'),
@@ -642,6 +661,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
         }
       },
       (q) =>
+        installed(q.in) ??
         answer(
           turn,
           'search_files',
@@ -801,7 +821,8 @@ function hearTurn(server: McpServer, turn: LiveTurn, pending: LiveTool[]): void 
           },
           outcome === 'failed' ? 'error' : 'info'
         );
-        if (!debug || tool === 'open_application') return;
+        // Never put a window, a typed value or a skill document into the Dev tool log.
+        if (!debug || ['open_application', 'list_skills', 'use_skill'].includes(tool)) return;
         const { text } = resultText(result);
         const shown =
           outcome === 'changed'

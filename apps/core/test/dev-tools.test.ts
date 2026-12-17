@@ -1,0 +1,430 @@
+import { mock, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync, symlinkSync, linkSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
+import { useThrowawayHome } from './home.ts';
+
+const home = realpathSync(join(useThrowawayHome('dev-tools', { scan: true }), 'home'));
+// A daily launch has no scan override. Keep reads inside our test home even then.
+mock.module('#lib/server/homes.ts', {
+  exports: { ...(await import('#lib/server/homes.ts')), readHome: () => home }
+});
+const { memory } = await import('@uuli/memory');
+const { localTools, devTools } = await import('../src/lib/server/live/dev-tools.ts');
+const { openTurn, closeTurn } = await import('../src/lib/server/live/turn.ts');
+const { handleLocalMcp } = await import('../src/lib/server/live/server.ts');
+const { openPermitCall, closePermitCall, permitAsks, answerPermit, askLocal, rememberPermit } =
+  await import('../src/lib/server/ai/permits.ts');
+
+async function rpc(
+  token: string,
+  name?: string,
+  args: Record<string, string | boolean> = {},
+  scope = ''
+) {
+  const res = await handleLocalMcp(
+    new Request('http://localhost/mcp/local' + scope, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer ' + token,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': '2025-06-18'
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: name ? 'tools/call' : 'tools/list',
+        params: name ? { name, arguments: args } : {}
+      })
+    })
+  );
+  return (await res.json()).result;
+}
+const secret = 'ghp' + '_Q9xLm2Vb7Rt4Wk8Zp1Nc6Hy3Jd5Fs0Ag2Ue7';
+for (const cli of ['codex', 'claude'] as const) {
+  test(
+    cli + ' only shares approved Markdown for this turn and profile through the gated MCP endpoint',
+    async () => {
+      const agent = { cli };
+      const access = { agent, liveReads: true, aiReadsText: true, folders: [], sources: {} };
+      await (await memory()).setSetting('access', access);
+      const dir = join(home, '.' + cli, 'skills', 'writing');
+      mkdirSync(join(dir, 'references'), { recursive: true });
+      writeFileSync(
+        join(dir, 'SKILL.md'),
+        '---\nname: writing\ndescription: Revise a draft\n---\nKeep the first sentence short.\ntoken = ' +
+          secret
+      );
+      writeFileSync(join(dir, 'references', 'check.md'), 'Check the punctuation.');
+      const other = join(home, cli + '-private.md');
+      writeFileSync(other, 'Not in a skill.');
+      symlinkSync(other, join(dir, 'references', 'outside.md'));
+      linkSync(other, join(dir, 'references', 'alias.md'));
+      const turn = openTurn({ agent, access, chat: 'demo', firstLine: 1, now: new Date() })!;
+      const call = openPermitCall({ chat: 'demo', scope: 'chat:demo', where: 'A chat' }, [], true);
+      try {
+        assert.equal(devTools(turn, call, false), undefined);
+        assert.doesNotMatch(JSON.stringify(await rpc(turn.token)), /list_skills|use_skill/);
+        let asked = 0;
+        turn.devTools = localTools(turn, home, async () => ++asked !== 1);
+        assert.doesNotMatch(
+          JSON.stringify(await rpc(turn.token, undefined, {}, '?scope=lookups')),
+          /list_skills|use_skill/
+        );
+        const scope = cli === 'codex' ? '?scope=other' : '';
+        assert.match(JSON.stringify(await rpc(turn.token, undefined, {}, scope)), /use_skill/);
+        const use = (name: string, file?: string) =>
+          rpc(turn.token, 'use_skill', { name, ...(file ? { file } : {}) }, scope);
+        const denied = await use('writing');
+        assert.equal(denied.isError, true);
+        assert.doesNotMatch(JSON.stringify(denied), /first sentence/);
+        assert.match(
+          JSON.stringify(await rpc(turn.token, 'list_skills', {}, scope)),
+          /Revise a draft/
+        );
+        const loaded = JSON.stringify(await use('writing'));
+        assert.match(loaded, /first sentence/);
+        assert.match(loaded, /their_words/);
+        assert.ok(!loaded.includes(secret));
+        assert.match(JSON.stringify(await use('writing', 'references/check.md')), /punctuation/);
+        for (const file of [
+          'references/outside.md',
+          'references/alias.md',
+          '../SKILL.md',
+          'scripts/run.js'
+        ]) {
+          assert.equal((await use('writing', file)).isError, true);
+        }
+        assert.equal((await use('../writing')).isError, true);
+        assert.equal(asked, 6);
+        const rows = await (
+          await memory()
+        ).db.query("select purpose from egress where purpose='live:use_skill'");
+        assert.ok(rows.rows.length > 0);
+      } finally {
+        closePermitCall(call);
+        closeTurn(turn);
+      }
+    }
+  );
+}
+
+test('local access uses one-time cards with cancellation, separate from saved grants', async () => {
+  const call = openPermitCall({ chat: 'demo', scope: 'chat:demo', where: 'A chat' }, [], true);
+  const stop = new AbortController();
+  const ask = () =>
+    askLocal(
+      call,
+      { title: 'Inspect this window?', detail: 'Share once.' },
+      { App: 'Example' },
+      stop.signal
+    );
+  try {
+    const first = ask();
+    const [card] = permitAsks();
+    assert.ok(card.once && card.local && !card.connection);
+    assert.equal(await rememberPermit(card.id, card.code), false);
+    assert.equal(answerPermit(card.id, card.code, true), true);
+    assert.equal(await first, true);
+    assert.equal(answerPermit(card.id, card.code, true), false);
+    const again = ask();
+    assert.equal(permitAsks().length, 1);
+    stop.abort();
+    assert.equal(await again, null);
+    assert.equal(permitAsks().length, 0);
+  } finally {
+    closePermitCall(call);
+  }
+});
+
+async function nextSkillCard() {
+  for (let i = 0; i < 200 && !permitAsks().length; i++) await new Promise((r) => setTimeout(r, 5));
+  const [card] = permitAsks();
+  assert.ok(card?.local?.skills);
+  return card;
+}
+
+test('the daily preview rechecks the selected profile after the actual approval card', async (t) => {
+  const { previewKey } = await import('../src/lib/server/ai/chat-driver.ts');
+
+  const db = await memory();
+  const env = { ...process.env };
+
+  Object.assign(process.env, { UULI_APP: '1', VITE_UULI_DESKTOP_DEV: 'daily' });
+  t.after(() => {
+    delete process.env.UULI_APP;
+    delete process.env.VITE_UULI_DESKTOP_DEV;
+    Object.assign(process.env, env);
+  });
+  for (const cli of ['codex', 'claude'] as const) {
+    const agent = { cli };
+    const access = { agent, liveReads: true, aiReadsText: true, folders: [], sources: {} };
+    await db.setSetting('access', access);
+    process.env.UULI_SCAN_HOME = home;
+    const profile = join(home, '.' + cli, 'skills', 'new-skill');
+    mkdirSync(profile, { recursive: true });
+    writeFileSync(join(profile, 'SKILL.md'), 'A fictional opening sentence.');
+    const driver = cli === 'codex' ? 'codex-app' : 'claude-sdk';
+    await db.setSetting(previewKey(agent), { driver, profile: '', connectors: true });
+    const decisions: string[] = [];
+    const turn = openTurn({ agent, access, chat: 'preview', firstLine: 1, now: new Date() })!;
+    const call = openPermitCall(
+      {
+        chat: 'preview',
+        scope: 'chat:preview',
+        where: 'A chat',
+        decision: (line) => decisions.push(line)
+      },
+      [],
+      true
+    );
+    try {
+      delete process.env.UULI_SCAN_HOME;
+      turn.devTools = devTools(turn, call, true);
+      assert.ok(turn.devTools);
+      for (const revoke of [false, true]) {
+        turn.devTools = devTools(turn, call, true);
+        const pending = rpc(turn.token, 'use_skill', { name: 'new-skill' });
+        for (let i = 0; i < 200 && !permitAsks().length; i++)
+          await new Promise((r) => setTimeout(r, 5));
+        const [card] = permitAsks();
+        assert.equal(card?.local?.skills, true);
+        if (revoke) await db.setSetting(previewKey(agent), null);
+        answerPermit(card.id, card.code, true);
+        const body = JSON.stringify(await pending);
+        assert.equal(body.includes('fictional opening'), !revoke, body);
+      }
+      assert.equal(decisions.length, 1);
+      // A normal chat can use the selected skills folder with no connected tools.
+      turn.devTools = devTools(turn, call, false);
+      const tools = JSON.stringify(await rpc(turn.token));
+      assert.match(tools, /list_skills/);
+      assert.doesNotMatch(tools, /inspect_window|use_control/);
+      const path = '~/.' + cli + '/skills';
+      const read = { path: path + '/new-skill/SKILL.md' };
+      for (const [name, args, expected] of [
+        ['list_folder', { path }, /new-skill/],
+        ['search_files', { in: path, query: 'SKILL.md' }, /new-skill/],
+        ['read_file', read, /fictional opening/],
+        ['use_skill', { name: 'new-skill' }, /fictional opening/]
+      ] as const) {
+        const pending = rpc(turn.token, name, args);
+        if (name === 'list_folder') {
+          const card = await nextSkillCard();
+          answerPermit(card.id, card.code, true);
+        }
+        assert.match(JSON.stringify(await pending), expected);
+      }
+      assert.equal(decisions.length, 2);
+      assert.match(decisions[1], /for this request/);
+      await db.setSetting('access', { ...access, agent: { ...agent, profileDir: 'other' } });
+      assert.equal((await rpc(turn.token, 'read_file', read)).isError, true);
+      assert.equal(permitAsks().length, 0);
+    } finally {
+      closePermitCall(call);
+      closeTurn(turn);
+    }
+  }
+});
+
+test('ordinary Claude chat offers a skill card with no SDK or connector opt-in', async (t) => {
+  const { fakeCli, claudeStream } = await import('./fake-cli.ts');
+  const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
+  const { answerQuestion } = await import('../src/lib/server/ask.ts');
+  const { useEmbedder, useReactor } = await import('@uuli/models');
+  const { ownAxes } = await import('./fake-embed.ts');
+  const { clearPreviews } = await import('../src/lib/server/ai/chat-driver.ts');
+  const { readFileSync } = await import('node:fs');
+  const env = { ...process.env };
+  t.after(() => {
+    useCliRunner(null);
+    useEmbedder(null);
+    useReactor(null);
+    delete process.env.UULI_APP;
+    delete process.env.VITE_UULI_DESKTOP_DEV;
+    Object.assign(process.env, env);
+  });
+  useEmbedder(ownAxes());
+  useReactor(async () => null);
+  Object.assign(process.env, { UULI_APP: '1', VITE_UULI_DESKTOP_DEV: 'daily' });
+  delete process.env.UULI_SCAN_HOME;
+  await clearPreviews();
+  await (
+    await memory()
+  ).setSetting('access', {
+    agent: { cli: 'claude' },
+    aiReadsText: true,
+    liveReads: true,
+    sources: {},
+    folders: []
+  });
+  const dir = join(home, '.claude', 'skills', 'garden');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'SKILL.md'), 'A made-up skill.');
+  let listed = '';
+  const fake = fakeCli(async (run) => {
+    const index = run.args.indexOf('--mcp-config');
+    if (index < 0) return { text: 'ok' };
+    assert.ok(!run.driver);
+    assert.match(run.args[run.args.indexOf('--system-prompt') + 1], /call list_skills first/);
+    assert.match(
+      run.args[run.args.indexOf('--system-prompt') + 1],
+      /check list_skills for a matching workflow/
+    );
+    const config = JSON.parse(readFileSync(run.args[index + 1], 'utf8'));
+    assert.deepEqual(Object.keys(config.mcpServers), ['uuli-local']);
+    const token = config.mcpServers['uuli-local'].headers.Authorization.slice('Bearer '.length);
+    const pending = rpc(token, 'list_folder', { path: '~/.claude/skills' });
+    for (let i = 0; i < 200 && !permitAsks().length; i++)
+      await new Promise((r) => setTimeout(r, 5));
+    const [card] = permitAsks();
+    assert.ok(card?.local);
+    answerPermit(card.id, card.code, true);
+    listed = JSON.stringify(await pending);
+    const text = 'You have a garden skill.';
+    return { text, stream: claudeStream({ text }) };
+  });
+  useCliRunner(fake.runner);
+  await answerQuestion({ question: 'Can you read my custom skills?', chat: 'ordinary' });
+  assert.match(listed, /garden/);
+  assert.equal(permitAsks().length, 0);
+});
+
+for (const cli of ['claude', 'codex'] as const) {
+  test(
+    cli + ' shares explicitly linked skills with one revocable profile decision',
+    { timeout: 12000 },
+    async (t) => {
+      const { clearPreviews, skillKey, chatPreview } =
+        await import('../src/lib/server/ai/chat-driver.ts');
+      const { GET, POST } = await import('../src/routes/api/agent-tools/+server.ts');
+      const { POST: reply } = await import('../src/routes/api/permits/[id]/+server.ts');
+      const db = await memory();
+      const env = { ...process.env };
+      t.after(() => {
+        delete process.env.UULI_APP;
+        delete process.env.VITE_UULI_DESKTOP_DEV;
+        Object.assign(process.env, env);
+      });
+      Object.assign(process.env, { UULI_APP: '1', VITE_UULI_DESKTOP_DEV: 'daily' });
+      delete process.env.UULI_SCAN_HOME;
+      await clearPreviews();
+      const shared = join(home, '.' + cli, 'skills');
+      const profileDir = join(home, '.' + cli + '-garden');
+      const folder = join(profileDir, 'skills');
+      const agent = { cli, profileDir };
+      const access = { agent, liveReads: true, aiReadsText: true, sources: {}, folders: [] };
+      await db.setSetting('access', access);
+      function write(dir: string, name: string) {
+        mkdirSync(join(dir, name), { recursive: true });
+        writeFileSync(join(dir, name, 'SKILL.md'), 'Guide to ' + name);
+      }
+      write(folder, 'regular');
+      write(shared, 'flowers');
+      write(shared, 'herbs');
+      write(shared, 'unlinked');
+      write(home, 'outside');
+      symlinkSync(join(shared, 'flowers'), join(folder, 'flowers'));
+      symlinkSync('../../.' + cli + '/skills/herbs', join(folder, 'herbs'));
+      symlinkSync(join(shared, 'unlinked'), join(folder, 'alias'));
+      symlinkSync(join(home, 'outside'), join(folder, 'outside'));
+      symlinkSync(join(shared, 'missing'), join(folder, 'missing'));
+      const url = new URL('http://localhost/api/agent-tools?preview');
+      const settings = async () => (await GET({ url } as Parameters<typeof GET>[0])).json();
+      const post = (body: object) =>
+        POST({
+          request: new Request(url, { method: 'POST', body: JSON.stringify(body) })
+        } as Parameters<typeof POST>[0]);
+      const decisions: string[] = [];
+      function start(chat: string) {
+        const turn = openTurn({ agent, access, chat, firstLine: 1, now: new Date() })!;
+        const call = openPermitCall(
+          {
+            chat,
+            scope: 'chat:' + chat,
+            where: 'A chat',
+            decision: (line) => decisions.push(line)
+          },
+          [],
+          true
+        );
+        turn.devTools = devTools(turn, call, false);
+        const close = () => {
+          closePermitCall(call);
+          closeTurn(turn);
+        };
+        t.after(close);
+        return {
+          list: () => rpc(turn.token, 'list_skills'),
+          use: (name: string) => rpc(turn.token, 'use_skill', { name }),
+          close
+        };
+      }
+      const once = start('once');
+      const results = Promise.all([once.list(), once.use('flowers'), once.use('herbs')]);
+      const first = await nextSkillCard();
+      assert.equal(permitAsks().length, 1);
+      assert.equal(answerPermit(first.id, first.code, true), true);
+      const [list, flowers, herbs] = await results;
+      for (const name of ['regular', 'flowers', 'herbs'])
+        assert.match(JSON.stringify(list), new RegExp(name));
+      assert.doesNotMatch(JSON.stringify(list), /unlinked|alias|outside|missing/);
+      assert.match(JSON.stringify(flowers), /Guide to flowers/);
+      assert.match(JSON.stringify(herbs), /Guide to herbs/);
+      for (const name of ['outside', 'unlinked', 'alias'])
+        assert.equal((await once.use(name)).isError, true);
+      assert.equal(decisions.length, 1);
+      assert.equal((await settings()).skills, null);
+      once.close();
+      const deny = start('deny');
+      const denied = deny.list();
+      const card = await nextSkillCard();
+      answerPermit(card.id, card.code, false);
+      assert.equal((await denied).isError, true);
+      assert.equal((await deny.use('herbs')).isError, true);
+      assert.equal(permitAsks().length, 0);
+      deny.close();
+      const always = start('always');
+      const pending = always.use('flowers');
+      const grant = await nextSkillCard();
+      assert.equal(await rememberPermit(grant.id, 'wrong'), false);
+      await reply({
+        params: { id: grant.id },
+        request: new Request('http://localhost/api/permits/' + grant.id, {
+          method: 'POST',
+          body: JSON.stringify({ code: grant.code, allow: true, remember: true })
+        })
+      } as Parameters<typeof reply>[0]);
+      assert.match(JSON.stringify(await pending), /Guide to flowers/);
+      assert.equal(await rememberPermit(grant.id, grant.code), false);
+      assert.match(decisions.at(-1)!, /always allow skills/);
+      assert.equal(await chatPreview(agent), null);
+      const key = skillKey(agent);
+      assert.equal((await settings()).skills, key);
+      assert.equal((await settings()).otherPreviews, false);
+      always.close();
+      await db.setSetting('access', { ...access, agent: { cli } });
+      assert.equal((await settings()).skills, null);
+      assert.equal((await settings()).otherPreviews, true);
+      await assert.rejects(post({ revokeSkills: key }));
+      await db.setSetting('access', access);
+      await post({ resetOthers: true });
+      const next = start('next');
+      assert.match(JSON.stringify(await next.use('herbs')), /Guide to herbs/);
+      assert.equal(permitAsks().length, 0);
+      assert.equal(decisions.length, 3);
+      await post({ revokeSkills: key });
+      assert.equal((await next.list()).isError, true);
+      assert.equal((await settings()).skills, null);
+      next.close();
+      const stale = start('stale');
+      const retry = stale.list();
+      const revoked = await nextSkillCard();
+      await db.setSetting('access', { ...access, liveReads: false });
+      assert.equal(await rememberPermit(revoked.id, revoked.code), false);
+      assert.equal((await retry).isError, true);
+      assert.equal((await settings()).skills, null);
+    }
+  );
+}

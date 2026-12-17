@@ -809,6 +809,10 @@ function liveWords(
         text: `Opening ${named ? `“${named}”` : 'a file'}`,
         done: 'opened a file'
       };
+    case 'list_skills':
+      return { kind, text: 'Finding your skills', done: 'listed your skills', verb: 'check' };
+    case 'use_skill':
+      return { kind, text: 'Reading a skill', done: 'read a skill', verb: 'read' };
     case 'search_files':
       return {
         kind,
