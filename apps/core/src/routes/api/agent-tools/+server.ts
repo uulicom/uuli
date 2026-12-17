@@ -5,7 +5,9 @@ import {
   availableDriver,
   dailyPreview,
   chatPreview,
-  PREVIEW_SETTING
+  PREVIEW_SETTING,
+  previewKey,
+  skillKey
 } from '#lib/server/ai/chat-driver.ts';
 import { fullTextAllowed, stopSharing } from '#lib/server/mcp-grants.ts';
 import { error, json } from '@sveltejs/kit';
@@ -58,16 +60,35 @@ export async function GET({ url }) {
   if (url.searchParams.has('preview')) {
     const driver = availableDriver(access?.agent);
     const preview = await chatPreview(access?.agent);
+    const selected = access?.agent;
+    const skills =
+      selected &&
+      dailyPreview() &&
+      !access.privateMode &&
+      (selected.cli === 'codex' || selected.cli === 'claude')
+        ? skillKey(selected)
+        : null;
     return json(
       {
         driver,
         cli: access?.agent?.cli ?? null,
         enabled: !!preview,
+        skills: skills && (await (await memory()).getSetting(skills)) === true ? skills : null,
         otherPreviews: !!(
           await (
             await memory()
-          ).db.query('select 1 from settings where key like $1 limit 1', [PREVIEW_SETTING + ':%'])
+          ).db.query(
+            "select 1 from settings where key like $1 and key not in ($2,$3) and value <> 'null'::jsonb limit 1",
+            [
+              PREVIEW_SETTING + ':%',
+              selected ? previewKey(selected) : '',
+              selected ? skillKey(selected) : ''
+            ]
+          )
         ).rows.length,
+        permissions: Object.entries(preview?.permissions ?? {}).map(
+          ([id, { label, chatOnly }]) => ({ id, label, chatOnly })
+        ),
         grants: Object.entries(preview?.grants ?? {}).map(([id, { label, host }]) => ({
           id,
           label,
@@ -109,14 +130,24 @@ export async function POST({ request }) {
     ownSetup?: unknown;
     agent?: unknown;
     revoke?: unknown;
+    revokeSkills?: unknown;
     resetOthers?: unknown;
     preview?: unknown;
     connectors?: unknown;
     keychain?: unknown;
     driver?: unknown;
   };
+  if (body.revokeSkills !== undefined) {
+    const access = await mem.getSetting<AccessChoice>('access');
+    if (!dailyPreview() || !access?.agent || body.revokeSkills !== skillKey(access.agent))
+      error(409, 'Check the selected AI profile.');
+    await mem.db.query('delete from settings where key=$1', [skillKey(access.agent)]);
+    stopSharing();
+    return json({ ok: true });
+  }
   if (body.resetOthers === true) {
-    await clearPreviews(true);
+    const access = await mem.getSetting<AccessChoice>('access');
+    await clearPreviews(access?.agent);
     stopSharing();
     return json({ ok: true });
   }
@@ -124,17 +155,18 @@ export async function POST({ request }) {
     const access = await mem.getSetting<AccessChoice>('access');
     const preview = await chatPreview(access?.agent);
     if (
+      !access?.agent ||
       !preview?.connectors ||
       preview.driver !== body.driver ||
       typeof body.revoke !== 'string' ||
       !/^[a-f0-9]{64}$/.test(body.revoke) ||
-      !preview.grants?.[body.revoke]
+      !(preview.grants?.[body.revoke] || preview.permissions?.[body.revoke])
     )
       error(404, 'Permission not found.');
-    await mem.db.query(`update settings set value=value #- ARRAY['grants',$2::text] where key=$1`, [
-      PREVIEW_SETTING,
-      body.revoke
-    ]);
+    await mem.db.query(
+      `update settings set value=(value #- ARRAY['grants',$2::text]) #- ARRAY['permissions',$2::text] where key=$1`,
+      [previewKey(access.agent), body.revoke]
+    );
     stopSharing();
     record('chat.connection', { driver: preview.driver, outcome: 'revoked' });
     return json({ ok: true });
@@ -161,7 +193,7 @@ export async function POST({ request }) {
         error(409, 'Check the selected AI.');
     } else
       await mem.setSetting(
-        PREVIEW_SETTING,
+        previewKey(access.agent),
         body.preview
           ? {
               driver,
@@ -194,8 +226,9 @@ export async function POST({ request }) {
   if (typeof body.on === 'boolean') next.agentTools = body.on;
   if (typeof body.ownSetup === 'boolean') next.agentOwnSetup = body.ownSetup;
   // None leaves the tools switch as stored: no tool runs without an AI (`toolsAllowed`).
+  // Cancel in-flight requests on a switch. A login keeps its own permissions.
   if (picked && dailyPreview()) {
-    await clearPreviews();
+    await chatPreview(access.agent);
     stopSharing();
   }
   if (picked?.agent) next.agent = picked.agent;

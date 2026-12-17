@@ -43,7 +43,7 @@ export function followPermits(): () => void {
 export async function answer(
   ask: PermitAsk,
   allow: boolean,
-  remember = false,
+  remember: boolean | 'chat' = false,
   launchScope?: 'chat' | 'always',
   launchIndex?: number
 ): Promise<void> {
@@ -52,7 +52,7 @@ export async function answer(
     code: ask.code,
     launchScope,
     launchIndex,
-    ...(remember ? { remember: true } : {})
+    ...(remember ? { remember } : {})
   });
   permits.asks = permits.asks.filter((a) => a.id !== ask.id);
 }

@@ -3,7 +3,7 @@ import type { AgentChoice } from '@uuli/contract';
 import type { CheckedFile } from '../chat-attachments.ts';
 import { openGate } from '../gate/index.ts';
 import { openMatcher } from '../gate/match.ts';
-import { connectedTurn } from './chat-driver.ts';
+import { scopedPermission, connectedTurn } from './chat-driver.ts';
 import { recorded } from './ledger.ts';
 import { askUpload, type PermitCall } from './permits.ts';
 
@@ -75,6 +75,7 @@ export function linearUploads(
   )
     return;
   const server = matches[0];
+  const chat = call.chat;
   const used = new Set<string>();
   const notApproved = new Set<string>();
   const assets = new Map<string, string>();
@@ -82,7 +83,7 @@ export function linearUploads(
     type: 'function',
     name: 'upload_to_linear',
     description:
-      'Upload a checked chat attachment for a Linear issue comment, only at the user’s request. Uuli asks for approval and transfers the bytes. Use this instead of prepare_file_upload. Read issueId and markdown from result.structuredContent (parse JSON if the result is a string). Pass issueId and the body containing that exact markdown to save_comment. Never retry a failed upload or post a substitute comment.',
+      'Upload a checked chat attachment for a Linear issue comment, only at the user’s request. Uuli checks upload permission and transfers the bytes. Use this instead of prepare_file_upload. Read issueId and markdown from result.structuredContent (parse JSON if the result is a string). Pass issueId and the body containing that exact markdown to save_comment. Never retry a failed upload or post a substitute comment.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -117,20 +118,53 @@ export function linearUploads(
     )
       return;
     used.add(source.marker);
-    const current = async () =>
+    const active = async () =>
       source.transfer() === file && (await connectedTurn(call, agent, signal));
+    const permission = scopedPermission(
+      agent,
+      chat,
+      ['linear-upload', server, issueId],
+      'Uploads to Linear · ' + issueId,
+      active
+    );
+    // Without a specific issue and an explicit sharing request, always show the transfer.
+    const request = call.question ?? '';
+    const explicit = request
+      .replace(source.marker, '')
+      .trim()
+      .match(
+        /^(?:please\s+)?(?:attach|upload|post|share|send|add)\s+(?:(?:this|the|my|attached)\s+)*(?:image|file|attachment|photo|flyer|screenshot)?\s*(?:as a comment\s+)?(?:to|on)\s+(?:linear\s+)?(?:issue\s+)?([A-Z][A-Z0-9]{0,14}-[1-9]\d{0,9})[.!]?$/i
+      );
+    let remembered =
+      files.length === 1 &&
+      request.includes(source.marker) &&
+      explicit?.[1].toUpperCase() === issueId &&
+      (await permission.allowed());
+    const current = async () => (await active()) && (!remembered || (await permission.allowed()));
     const size = file.data.length;
     if (!(await current())) return;
     if (
+      !remembered &&
       !(await askUpload(
         call,
         {
           marker: source.marker,
           issue: issueId,
           format: file.extension.toUpperCase(),
-          bytes: size
+          bytes: size,
+          remember: true
         },
-        signal
+        signal,
+        async (pending) => {
+          remembered = await permission.save(pending, false);
+          if (remembered)
+            call.decision?.(
+              'You chose to always allow requested attachment uploads to Linear for ' +
+                issueId +
+                ' with this profile.'
+            );
+          return remembered;
+        }
       ))
     ) {
       notApproved.add(source.marker);

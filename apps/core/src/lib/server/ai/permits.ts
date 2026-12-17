@@ -68,8 +68,11 @@ export interface ConnectionPermission {
   save: (stillPending: () => boolean) => Promise<boolean>;
 }
 
+export type SavePermission = (pending: () => boolean, chatOnly: boolean) => Promise<boolean>;
+
 interface Pending {
   connection?: ConnectionPermission;
+  saveLocal?: SavePermission;
   saving?: boolean;
 
   view: PermitAsk;
@@ -374,11 +377,49 @@ async function permission(
   return answer.allow ? ran(call.scope, name, allow()) : deny(answer.why ?? NOT_ALLOWED);
 }
 
+// Always ask for exactly this local operation, even with a saved connector approval.
+export async function askLocal(
+  call: PermitCall,
+  local: NonNullable<PermitAsk['local']>,
+  input: Record<string, string>,
+  signal: AbortSignal,
+  saveLocal?: SavePermission
+) {
+  if (!call.chat || !call.once || call.closed || signal.aborted) return false;
+  const { fields, cut } = fieldsOf(input);
+  if (cut) return false;
+  const view: PermitAsk = {
+    id: randomBytes(12).toString('base64url'),
+    code: randomBytes(18).toString('base64url'),
+    chat: call.chat,
+    where: call.where,
+    server: 'Uuli',
+    tool: 'local',
+    local,
+    fields,
+    once: true,
+    until: Date.now() + PERMIT_WAIT_MS
+  };
+  const answer = await waitForAnswer(
+    view,
+    call,
+    'local',
+    new Set(),
+    signal,
+    undefined,
+    local.skills || local.navigation ? saveLocal : undefined
+  );
+  if (answer.why === NO_ANSWER) return null;
+  if (answer.allow) othersEntered(call.scope);
+  return answer.allow;
+}
+
 // A saved tool permission never grants access to an attachment.
 export async function askUpload(
   call: PermitCall,
   upload: NonNullable<PermitAsk['upload']>,
-  signal: AbortSignal
+  signal: AbortSignal,
+  saveLocal?: SavePermission
 ) {
   if (!call.chat || !call.once || call.closed || signal.aborted) return false;
   const view: PermitAsk = {
@@ -393,7 +434,7 @@ export async function askUpload(
     once: true,
     until: Date.now() + PERMIT_WAIT_MS
   };
-  const answer = await waitForAnswer(view, call, 'upload', new Set(), signal);
+  const answer = await waitForAnswer(view, call, 'upload', new Set(), signal, undefined, saveLocal);
   if (answer.allow) othersEntered(call.scope);
   return answer.allow;
 }
@@ -456,7 +497,8 @@ function waitForAnswer(
   name: string,
   targets: Set<string>,
   signal?: AbortSignal,
-  connection?: ConnectionPermission
+  connection?: ConnectionPermission,
+  saveLocal?: SavePermission
 ) {
   const { id } = view;
   return new Promise<{ allow: boolean; why?: string; launchScope?: 'chat' | 'always' }>(
@@ -474,7 +516,7 @@ function waitForAnswer(
       const timer = setTimeout(() => settle(false, NO_ANSWER), PERMIT_WAIT_MS);
       const gone = () => settle(false, NO_ANSWER);
       signal?.addEventListener('abort', gone, { once: true });
-      state.pending.set(id, { view, call, name, targets, settle, connection });
+      state.pending.set(id, { view, call, name, targets, settle, connection, saveLocal });
       tell();
       if (signal?.aborted) gone();
     }
@@ -542,7 +584,7 @@ export function answerPermit(
         ? 'You allowed one upload of ' + marker + ' to Linear for ' + issue + '.'
         : 'You declined the upload of ' + marker + ' to Linear.'
     );
-  } else if (!p.view.setup) {
+  } else if (!p.view.setup && !p.view.local) {
     const service =
       p.view.connection?.label ??
       (/^[a-zA-Z0-9_.-]{1,60}$/.test(p.view.server) ? p.view.server : 'the connected service');
@@ -560,14 +602,23 @@ export function answerPermit(
 }
 
 // Resolve only the matching requests in this turn. Other open chats keep their own decisions.
-export async function allowConnection(id: string, code: string): Promise<boolean> {
+export async function rememberPermit(id: string, code: string, chatOnly = false): Promise<boolean> {
   const p = state.pending.get(id);
-  if (!p?.connection || p.saving || !sameCode(p.view.code, code)) return false;
+  if (!p || p.saving || !sameCode(p.view.code, code) || (chatOnly && !p.view.local?.navigation))
+    return false;
   const current = () => state.pending.get(id) === p && !p.call.closed && Date.now() < p.view.until;
   if (!current()) return false;
   p.saving = true;
   try {
-    if (!(await p.connection.save(current)) || !current()) return false;
+    if (p.saveLocal) {
+      if (!(await p.saveLocal(current, chatOnly)) || !current()) {
+        p.settle(false, NO_ANSWER);
+        return false;
+      }
+      p.settle(true);
+      return true;
+    }
+    if (!p.connection || !(await p.connection.save(current)) || !current()) return false;
     p.call.decision?.(
       `You chose to always allow all ${p.connection.display.label} tools for this ${p.connection.display.provider} profile.`
     );

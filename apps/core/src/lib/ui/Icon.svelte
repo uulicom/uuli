@@ -4,6 +4,8 @@
    * every screen's marks agree and none ships a logo. Add a name here, never an inline path.
    */
   const PATHS = {
+    rocket:
+      'M7.5 13.5C10 6.5 15 3 21 3c0 6-3.5 11-10.5 13.5l-3-3ZM9.5 9H6L3 12l4.5 1.5M15 14.5V18l-3 3-1.5-4.5M6.5 16.5C4.5 17 4 18.5 3.5 20.5c2-.5 3.5-1 4-3M16.8 9a1.8 1.8 0 1 1-3.6 0 1.8 1.8 0 1 1 3.6 0Z',
     usage: 'M4 20V12M9.3 20V5M14.7 20V9M20 20V3',
     bolt: 'M13.5 2.5 4.8 13h6.1l-.9 8.5L19.2 10h-6.4l.7-7.5Z',
     home: 'M4 11.2 12 4.5l8 6.7V19a1 1 0 0 1-1 1h-4.2v-5.2H9.2V20H5a1 1 0 0 1-1-1Z',

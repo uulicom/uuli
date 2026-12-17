@@ -94,7 +94,7 @@
             </option>{/if}
           <option value="ask">Ask every time</option>
           {#if chat && !f.global}<option value="chat">Allow for this chat</option>{/if}
-          <option value="always">Always allow in all chats</option>
+          <option value="always">🚀 Always allow in all chats</option>
         </select>
         {#if !chat && f.overrides}
           <Button
