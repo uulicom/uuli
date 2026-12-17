@@ -634,6 +634,15 @@ if (import.meta.main) {
   stageLicenses();
   const withPostgres = stagePostgres();
   stageCalendarHelper();
+  if (process.platform === 'darwin') {
+    const bin = join(STAGE, 'bin', 'uuli-apps');
+    mkdirSync(dirname(bin), { recursive: true });
+    execFileSync(
+      'swiftc',
+      ['-O', '-target', 'arm64-apple-macos13.0', '-o', bin, join(DESKTOP, 'helpers', 'apps.swift')],
+      { stdio: 'inherit' }
+    );
+  }
   stageScanHelper();
   stageScreenHelper();
   stageNode();

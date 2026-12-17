@@ -36,8 +36,8 @@ export { filesInUse, lockedFiles, restoreFromTrash, trashFiles } from './actions
 export { frontApp, frontWindowTitle } from './actions/front.ts';
 export {
   launchOnMac,
-  launchNames,
-  type LaunchName,
+  installedApps,
+  type InstalledApp,
   addToCalendar,
   openApp,
   openAppArgs,

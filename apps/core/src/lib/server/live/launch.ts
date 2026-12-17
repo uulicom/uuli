@@ -1,24 +1,57 @@
+import { createHash } from 'node:crypto';
 import { lstatSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { basename, join, relative, resolve } from 'node:path';
 import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
-import { launchNames, launchOnMac, os, isSandboxed, type LaunchName } from '@uuli/platform';
+import { installedApps, launchOnMac, os, isSandboxed, type InstalledApp } from '@uuli/platform';
 import { askLaunch } from '../ai/permits.ts';
 import { record } from '../diagnostics.ts';
 import { isScratchCopy, readHome } from '../homes.ts';
+import { NEVER_OPEN } from './changes.ts';
 import { check, expand, shown, titlesOnlyAt } from './scope.ts';
 import { tainted } from './taint.ts';
 import type { LiveTurn } from './turn.ts';
 import { said, type LiveRead } from './lines.ts';
 
-const key = (app: LaunchName) => 'chat-launch:' + app;
-const session = new Map<LaunchName, Set<string>>();
-const asked = new WeakMap<LiveTurn, Set<LaunchName>>();
-const aliases: Partial<Record<LaunchName, string>> = {
-  'Microsoft Edge': 'Edge',
-  'Visual Studio Code': 'VS Code',
-  'Google Chrome': 'Chrome'
+const setting = 'chat-launch-grants';
+type Grant = { app: string; path: string };
+type Grants = Record<string, Grant | null>;
+const session = new Map<string, Grant & { chats: Set<string> }>();
+const asked = new WeakMap<LiveTurn, Set<string>>();
+const aliases: Record<string, string[]> = {
+  'com.microsoft.edgemac': ['Edge'],
+  'com.microsoft.VSCode': ['VS Code', 'VSCode'],
+  'com.google.Chrome': ['Chrome'],
+  'com.adobe.Photoshop': ['Photoshop']
 };
+const clean = (s: string) =>
+  s
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/\.app$/, '')
+    .replace(/[\s._-]+/g, ' ')
+    .trim();
+export const identity = (a: InstalledApp) =>
+  createHash('sha256')
+    .update(JSON.stringify([a.bundle, a.path, a.version]))
+    .digest('hex');
+
+export function matches(apps: InstalledApp[], query: string) {
+  const q = clean(query);
+  if (!q || /[\/\\\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(query)) return [];
+  const exact = apps.filter((a) =>
+    [
+      a.name,
+      basename(a.path),
+      a.bundle,
+      ...(Object.hasOwn(aliases, a.bundle) ? aliases[a.bundle] : [])
+    ].some((n) => clean(n) === q)
+  );
+  if (exact.length || q.length < 3) return exact;
+  return apps.filter((a) =>
+    [a.name, basename(a.path)].some((n) => (' ' + clean(n) + ' ').includes(' ' + q + ' '))
+  );
+}
 export const canLaunch = () =>
   os === 'darwin' &&
   !isScratchCopy() &&
@@ -26,29 +59,32 @@ export const canLaunch = () =>
   !process.env.UULI_SCAN_HOME &&
   !!readHome();
 
-export async function launchGrants() {
-  const mem = await memory();
-  const grants = await Promise.all(
-    launchNames.map(async (app) => ({
-      app,
-      always: (await mem.getSetting<boolean>(key(app))) === true
-    }))
-  );
-  return grants.filter((g) => g.always || session.has(g.app));
+async function saved() {
+  return (await (await memory()).getSetting<Grants>(setting)) ?? {};
 }
-export async function forgetLaunch(app: LaunchName) {
-  await (await memory()).setSetting(key(app), false);
-  session.delete(app);
+export async function launchGrants() {
+  const grants = await saved();
+  return [...new Set([...Object.keys(grants), ...session.keys()])].flatMap((id) => {
+    const g = grants[id] ?? session.get(id);
+    return g ? [{ id, app: g.app, path: g.path, always: !!grants[id] }] : [];
+  });
+}
+export async function forgetLaunch(id: string) {
+  await (await memory()).mergeSetting(setting, { [id]: null });
+  session.delete(id);
   record('chat.launch', { outcome: 'revoked' });
 }
-
 // Narrow matching only decides whether to skip the card. Never infer approval from a mention.
-export function explicitLaunch(typed: string, app: LaunchName, target?: string) {
+export function explicitLaunch(typed: string, app: InstalledApp, target?: string) {
   const request = typed
     .trim()
     .replace(/^(?:please |can you |could you )/i, '')
     .replace(/[?.!]$/, '');
-  return [app, aliases[app]].some((name) => {
+  return [
+    app.name,
+    basename(app.path, '.app'),
+    ...(Object.hasOwn(aliases, app.bundle) ? aliases[app.bundle] : [])
+  ].some((name) => {
     if (!name) return false;
     const choices = target
       ? [
@@ -64,9 +100,7 @@ export function explicitLaunch(typed: string, app: LaunchName, target?: string) 
   });
 }
 
-const browsers = new Set<LaunchName>(['Safari', 'Microsoft Edge', 'Google Chrome', 'Firefox']);
-const editors = new Set<LaunchName>(['Visual Studio Code', 'Cursor']);
-function destination(app: LaunchName, raw: string | undefined, access: AccessChoice) {
+function destination(raw: string | undefined, access: AccessChoice) {
   if (raw === undefined) return { path: undefined, target: undefined, stamp: '' };
   if (
     !access.liveReads ||
@@ -81,19 +115,11 @@ function destination(app: LaunchName, raw: string | undefined, access: AccessCho
   if (c.path !== written && c.path !== join(c.homeReal, relative(c.home, written))) return null;
   const info = lstatSync(c.path);
   if (info.isDirectory()) {
-    if (!editors.has(app) && app !== 'Finder') return null;
     if (c.path === c.homeReal || /\.(app|bundle|plugin|framework|pkg|workflow)(\/|$)/i.test(c.path))
       return null;
   } else {
     if (!info.isFile() || (info.mode & 0o111) !== 0) return null;
-    const text = /\.(txt|md|csv|json|css|html?|ts|js|svelte|tsx|jsx|py|rs|go|swift)$/i;
-    const media = /\.(pdf|png|jpe?g|webp|gif)$/i;
-    const allowed =
-      app === 'Finder' ||
-      (browsers.has(app) && (/\.(html?|txt)$/i.test(c.path) || media.test(c.path))) ||
-      ((editors.has(app) || app === 'TextEdit') && text.test(c.path)) ||
-      (app === 'Preview' && media.test(c.path));
-    if (!allowed) return null;
+    if (NEVER_OPEN.test(c.path)) return null;
   }
   return {
     path: c.path,
@@ -109,45 +135,59 @@ function fail(outcome: 'blocked' | 'declined' | 'failed', message: string): Live
 
 export async function launch(
   turn: LiveTurn,
-  app: LaunchName,
+  query: string,
   path?: string,
-  run = launchOnMac
+  run = launchOnMac,
+  discover = installedApps
 ): Promise<LiveRead> {
   const chat = turn.chat;
   const stopped = () => turn.signal.aborted || turn.closed;
-  if (
-    !chat ||
-    stopped() ||
-    !launchNames.includes(app) ||
-    turn.tools.makeIdea ||
-    asked.get(turn)?.has(app)
-  )
+  if (!chat || stopped() || turn.tools.makeIdea || asked.get(turn)?.has(clean(query)))
     return fail('blocked', 'This app request is unavailable. Do not retry it.');
-  const apps = asked.get(turn) ?? new Set<LaunchName>();
-  apps.add(app);
+  const apps = asked.get(turn) ?? new Set<string>();
+  apps.add(clean(query));
   asked.set(turn, apps);
   try {
     const mem = await memory();
     async function current() {
       const access = await mem.getSetting<AccessChoice>('access');
-      return access && !access.privateMode ? destination(app, path, access) : null;
+      return access && !access.privateMode ? destination(path, access) : null;
     }
     const target = await current();
     if (!target)
-      return fail(
-        'blocked',
-        'This app or target is unavailable. Check file access and the kind of file.'
-      );
-    const allowed = async () =>
-      session.get(app)?.has(chat) || (await mem.getSetting<boolean>(key(app))) === true;
-    const direct = () => !tainted(turn) && explicitLaunch(turn.typed, app, target.target);
-    const auto = direct() && (await allowed());
+      return fail('blocked', 'This target is unavailable. Check file access and the kind of file.');
+    const available = matches(await discover(target.path), query);
+    if (!available.length)
+      return fail('blocked', 'No installed app matched. Ask for the exact application name.');
+    const candidates = available.filter((a) => a.accepts);
+    if (!candidates.length)
+      return fail('blocked', 'macOS does not list that app as a handler for this item.');
+    const allowed = async (id: string) =>
+      !!session.get(id)?.chats.has(chat) || !!(await saved())[id];
+    const direct = () =>
+      !tainted(turn) &&
+      available.length === 1 &&
+      explicitLaunch(turn.typed, candidates[0], target.target);
+    const auto = direct() && (await allowed(identity(candidates[0])));
+    const card: { app: string; target?: string; choices: string[]; selected?: number } = {
+      app: candidates.length === 1 ? candidates[0].name : query,
+      choices: candidates.map((a) => a.name + ' · ' + a.path + ' (' + a.bundle + ')'),
+      target: target.target
+    };
+    if (stopped()) return fail('declined', 'The chat ended.');
     const choice = auto
       ? { allow: true, launchScope: undefined }
-      : await askLaunch(chat, { app, target: target.target }, turn.signal);
+      : await askLaunch(chat, card, turn.signal);
     if (!choice.allow || stopped())
       return fail('declined', 'The app request was declined or expired. Do not try again.');
-    if (auto && !(await allowed())) return fail('blocked', 'App permission was revoked.');
+    const app = candidates[card.selected ?? 0];
+    const id = identity(app);
+    const checked = matches(await discover(target.path), query);
+    if (
+      !checked.some((a) => a.accepts && identity(a) === id) ||
+      (auto && (checked.length !== 1 || !(await allowed(id))))
+    )
+      return fail('blocked', 'The application or permission changed. Ask again before opening.');
     const fresh = await current();
     if (
       !fresh ||
@@ -158,23 +198,21 @@ export async function launch(
     )
       return fail('blocked', 'The request changed. Ask again before opening.');
     if (!(await run(app, fresh.path)))
-      return fail(
-        'failed',
-        'macOS could not open the requested app or item. Check that the app is installed.'
-      );
+      return fail('failed', 'macOS could not open the requested app or item.');
     record('chat.launch', { outcome: 'opened' });
     const receipt: LiveRead = {
       heading: 'App request',
       lines: [{ cite: 'change:app', text: 'macOS accepted the request to open or focus the app.' }],
       notes: []
     };
+    const grant = { app: app.name, path: app.path };
     if (choice.launchScope === 'chat') {
-      const chats = session.get(app) ?? new Set<string>();
+      const chats = session.get(id)?.chats ?? new Set<string>();
       chats.add(chat);
-      session.set(app, chats);
+      session.set(id, { ...grant, chats });
     } else if (choice.launchScope === 'always') {
       try {
-        await mem.setSetting(key(app), true);
+        await mem.mergeSetting(setting, { [id]: grant });
       } catch {
         record('chat.launch', { outcome: 'failed' });
         receipt.notes.push('The permission did not save.');

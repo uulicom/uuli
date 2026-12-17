@@ -43,7 +43,6 @@ import { slottedParts, type BlockLine } from '../recall/prompt.ts';
 import type { SentLine } from '../recall/index.ts';
 import { listFolder, readFile } from './files.ts';
 import { readCalendarRange, readWhole, searchMail, searchMemory, searchMessages } from './known.ts';
-import { launchNames } from '@uuli/platform';
 import { canLaunch, launch } from './launch.ts';
 import { PERMIT_WAIT_MS } from '../ai/permits.ts';
 import { hasWebSearch, searchWeb } from './web-search.ts';
@@ -514,8 +513,16 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
       {
         title: 'Open an app on this Mac',
         description:
-          'Only when the user asks, open or focus a supported app. Include the absolute local path (or ~/ path) to open a document or project with it. Use Finder to reveal a file. Wait for approval and report the actual outcome. No commands or URLs.',
-        inputSchema: { app: z.enum(launchNames), path: z.string().min(1).max(4096).optional() }
+          'Only when the user asks, open or focus an installed Mac app. Include the absolute local path (or ~/ path) to open a document or project with it. Use Finder to reveal a file. Wait for approval and report the actual outcome. No commands or URLs.',
+        inputSchema: {
+          app: z
+            .string()
+            .trim()
+            .min(1)
+            .max(200)
+            .describe('The app name the user requested, such as Edge, VS Code or Photoshop'),
+          path: z.string().min(1).max(4096).optional()
+        }
       },
       ({ app, path }) => answer(turn, 'open_application', () => launch(turn, app, path))
     );

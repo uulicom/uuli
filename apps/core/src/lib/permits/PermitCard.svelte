@@ -61,11 +61,19 @@
         }
       }[setup.setting]
   );
+  let selected = $state(-1);
+  const needsChoice = $derived(!!ask.launch && ask.launch.choices.length > 1 && selected < 0);
   async function reply(allow: boolean, remember = false, launchScope?: 'chat' | 'always') {
     if (busy) return;
     busy = true;
     try {
-      await answer(ask, allow, remember, launchScope);
+      await answer(
+        ask,
+        allow,
+        remember,
+        launchScope,
+        allow && ask.launch && selected >= 0 ? selected : undefined
+      );
     } catch {
       toast('That ask is no longer waiting, so nothing ran.');
     }
@@ -75,6 +83,20 @@
 
 {#if ask.launch}
   <ActionCard icon="app" label="App permission" title={'Open ' + ask.launch.app + '?'}>
+    {#if ask.launch.choices.length > 1}
+      <label class="text-small flex flex-col gap-1">
+        Choose the application
+        <select
+          class="bg-surface-card border-border-control rounded-8 border p-2 min-w-0"
+          bind:value={selected}
+        >
+          <option value={-1} disabled>Select an installed copy</option>
+          {#each ask.launch.choices as name, i}<option value={i}>{name}</option>{/each}
+        </select>
+      </label>
+    {:else}
+      <p class="text-small text-content-secondary wrap-anywhere">{ask.launch.choices[0]}</p>
+    {/if}
     {#if ask.launch.target}<p class="action-detail text-small copyable wrap-anywhere">
         {ask.launch.target}
       </p>{/if}
@@ -83,11 +105,13 @@
       forget it in Settings.
     </p>
     <div class="action-footer">
-      <Button size="sm" disabled={busy} onclick={() => void reply(true)}>Open once</Button>
+      <Button size="sm" disabled={busy || needsChoice} onclick={() => void reply(true)}>
+        Open once
+      </Button>
       <Button
         size="sm"
         variant="secondary"
-        disabled={busy}
+        disabled={busy || needsChoice}
         onclick={() => void reply(true, false, 'chat')}
       >
         Allow for this chat
@@ -95,7 +119,7 @@
       <Button
         size="sm"
         variant="secondary"
-        disabled={busy}
+        disabled={busy || needsChoice}
         onclick={() => void reply(true, false, 'always')}
       >
         Always allow this app

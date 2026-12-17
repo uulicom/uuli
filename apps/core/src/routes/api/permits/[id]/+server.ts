@@ -11,12 +11,19 @@ export async function POST({ params, request }) {
     allow?: unknown;
     remember?: unknown;
     launchScope?: unknown;
+    launchIndex?: unknown;
     code?: unknown;
   } | null;
   if (typeof body?.allow !== 'boolean') error(400, 'allow: not true or false');
   if (typeof body.code !== 'string') error(400, 'code: missing');
   if (body.remember !== undefined && (body.remember !== true || !body.allow))
     error(400, 'Invalid permission choice.');
+  const index = body.launchIndex;
+  if (
+    index !== undefined &&
+    (typeof index !== 'number' || !Number.isSafeInteger(index) || body.remember)
+  )
+    error(400);
   const scope = body.launchScope;
   if (
     scope !== undefined &&
@@ -26,7 +33,7 @@ export async function POST({ params, request }) {
   const ok =
     body.remember === true
       ? await allowConnection(params.id, body.code)
-      : answerPermit(params.id, body.code, body.allow, scope);
+      : answerPermit(params.id, body.code, body.allow, scope, index);
   if (!ok) error(404, 'That ask is no longer waiting.');
   return json({ ok: true });
 }

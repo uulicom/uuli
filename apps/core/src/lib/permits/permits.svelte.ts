@@ -44,12 +44,14 @@ export async function answer(
   ask: PermitAsk,
   allow: boolean,
   remember = false,
-  launchScope?: 'chat' | 'always'
+  launchScope?: 'chat' | 'always',
+  launchIndex?: number
 ): Promise<void> {
   await send(`/api/permits/${encodeURIComponent(ask.id)}`, 'POST', {
     allow,
     code: ask.code,
     launchScope,
+    launchIndex,
     ...(remember ? { remember: true } : {})
   });
   permits.asks = permits.asks.filter((a) => a.id !== ask.id);

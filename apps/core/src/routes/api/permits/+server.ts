@@ -1,13 +1,12 @@
 import { json, error } from '@sveltejs/kit';
-import { launchNames } from '@uuli/platform';
 import { forgetLaunch, launchGrants } from '#lib/server/live/launch.ts';
 import type { PermitAsk } from '#lib/permits/types.ts';
 import { watchPermits } from '#lib/server/ai/permits.ts';
 
 export async function POST({ request }) {
   const body = await request.json();
-  const app = launchNames.find((name) => name === body?.forget);
-  if (!app) error(400);
+  const app = body?.forget;
+  if (typeof app !== 'string' || !/^[a-f0-9]{64}$/.test(app)) error(400);
   await forgetLaunch(app);
   return json({ ok: true });
 }

@@ -647,7 +647,7 @@ export function sessionFiles(chat: string, folder: string): { files: string[]; d
 }
 
 /** Kinds of file that run, install or lead elsewhere when opened: only shown in Finder, never opened. */
-const NEVER_OPEN =
+export const NEVER_OPEN =
   /\.(app|command|sh|bash|zsh|csh|fish|tool|terminal|workflow|action|scpt|scptd|applescript|pkg|mpkg|dmg|jar|webloc|inetloc|fileloc|url|prefpane|kext|plugin|bundle|framework|dylib|osax|service|shortcut|mobileconfig|ps1|bat|cmd|exe|msi)$/i;
 
 /**

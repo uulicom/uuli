@@ -8,11 +8,31 @@ import { ownAxes } from './fake-embed.ts';
 const dir = useThrowawayHome('launch', { scan: true, closeMemory: true });
 const { memory } = await import('@uuli/memory');
 const { openTurn, closeTurn } = await import('../src/lib/server/live/turn.ts');
-const { launch, canLaunch, launchGrants, forgetLaunch, explicitLaunch } =
-  await import('../src/lib/server/live/launch.ts');
+const {
+  launch: requestLaunch,
+  identity,
+  matches,
+  canLaunch,
+  launchGrants,
+  forgetLaunch,
+  explicitLaunch
+} = await import('../src/lib/server/live/launch.ts');
 const { permitAsks, answerPermit } = await import('../src/lib/server/ai/permits.ts');
 const access = { sources: {}, folders: [], liveReads: true, agent: { cli: 'codex' as const } };
 const app = 'Microsoft Edge';
+const edge = {
+  name: app,
+  bundle: 'com.microsoft.edgemac',
+  path: '/Applications/Microsoft Edge.app',
+  version: '1',
+  accepts: true
+};
+const launch = (
+  t: Parameters<typeof requestLaunch>[0],
+  query: string,
+  path: string | undefined,
+  run: () => Promise<boolean>
+) => requestLaunch(t, query, path, run, async () => [edge]);
 const page = '~/Downloads/Orchard.html';
 const file = join(dir, 'home', 'Downloads', 'Orchard.html');
 before(async () => {
@@ -36,8 +56,8 @@ async function card() {
 }
 test('chat and app approvals, scope, replay, direct words and revocation', async () => {
   assert.equal(canLaunch(), false);
-  assert.equal(explicitLaunch('Do not open Edge', app), false);
-  assert.equal(explicitLaunch('Open ' + page + ' in Edge', app, page), true);
+  assert.equal(explicitLaunch('Do not open Edge', edge), false);
+  assert.equal(explicitLaunch('Open ' + page + ' in Edge', edge, page), true);
   let calls = 0;
   const run = async () => {
     calls++;
@@ -56,7 +76,9 @@ test('chat and app approvals, scope, replay, direct words and revocation', async
   const next = await card();
   answerPermit(next.id, next.code, true, 'always');
   await other;
-  assert.deepEqual(await launchGrants(), [{ app, always: true }]);
+  assert.deepEqual(await launchGrants(), [
+    { app, path: edge.path, id: identity(edge), always: true }
+  ]);
   await launch(turn('c'), app, undefined, run);
   assert.equal(calls, 4);
   const indirect = turn('c', 'Summarize the file');
@@ -64,7 +86,7 @@ test('chat and app approvals, scope, replay, direct words and revocation', async
   await card();
   closeTurn(indirect);
   assert.equal((await request).failed, true);
-  await forgetLaunch(app);
+  await forgetLaunch(identity(edge));
   assert.deepEqual(await launchGrants(), []);
   const last = launch(turn(), app, undefined, run);
   const refused = await card();
@@ -103,4 +125,58 @@ test('rechecks the exact file and refuses links, scripts, URLs and changed targe
   answerPermit(open.id, open.code, true);
   assert.equal((await good).failed, undefined);
   assert.equal(calls, 1);
+});
+
+test('installed apps outside the old list require a specific choice for duplicates', async () => {
+  const first = {
+    ...edge,
+    name: 'Orchard Studio',
+    bundle: 'example.studio',
+    path: '/Applications/Orchard Studio.app'
+  };
+  const second = { ...first, path: '/Volumes/Work/Orchard Studio.app' };
+  const list = [first, second];
+  assert.deepEqual(matches(list, 'orchard'), list);
+  assert.deepEqual(matches(list, 'example.studio'), list);
+  assert.deepEqual(matches(list, first.path), []);
+  assert.deepEqual(matches(list, 'https://example.com'), []);
+  let selected = '';
+  const pending = requestLaunch(
+    turn(),
+    'Orchard Studio',
+    undefined,
+    async (a) => {
+      selected = a.path;
+      return true;
+    },
+    async () => list
+  );
+  const ask = await card();
+  assert.equal(ask.launch?.choices.length, 2);
+  assert.equal(answerPermit(ask.id, ask.code, true), false);
+  assert.equal(answerPermit(ask.id, ask.code, true, undefined, 2), false);
+  assert.equal(answerPermit(ask.id, ask.code, true, undefined, 1), true);
+  assert.equal((await pending).failed, undefined);
+  assert.equal(selected, second.path);
+});
+test('rejects incompatible handlers and replacements during approval', async () => {
+  let calls = 0;
+  const run = async () => {
+    calls++;
+    return true;
+  };
+  assert.equal(
+    (await requestLaunch(turn(), 'Edge', page, run, async () => [{ ...edge, accepts: false }]))
+      .failed,
+    true
+  );
+  let version = 1;
+  const pending = requestLaunch(turn(), 'Edge', undefined, run, async () => [
+    { ...edge, version: String(version++) }
+  ]);
+  const ask = await card();
+  answerPermit(ask.id, ask.code, true, 'always');
+  assert.equal((await pending).failed, true);
+  assert.equal(calls, 0);
+  assert.deepEqual(await launchGrants(), []);
 });

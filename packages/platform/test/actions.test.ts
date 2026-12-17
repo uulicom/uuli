@@ -164,16 +164,23 @@ test('clipboard processes always use UTF-8 without changing the parent locale', 
   }
 });
 
-test('the app launcher accepts a fixed app and a local path as separate arguments', async () => {
+test('the app launcher passes the selected installed copy and local item separately', async () => {
   const { launchArgs } = await import('../src/actions/open.ts');
-  assert.deepEqual(launchArgs('Microsoft Edge', '/tmp/My page.html'), [
-    '-a',
-    '/Applications/Microsoft Edge.app',
-    '/tmp/My page.html'
-  ]);
-  assert.deepEqual(launchArgs('Finder', '/tmp/Project'), ['-R', '/tmp/Project']);
-  assert.deepEqual(launchArgs('Visual Studio Code'), ['/Applications/Visual Studio Code.app']);
-  assert.equal(launchArgs('Safari', '--args'), null);
-  assert.equal(launchArgs('Safari', 'https://example.com'), null);
-  assert.equal(launchArgs('Terminal' as 'Safari'), null);
+  const app = {
+    name: 'Orchard Studio',
+    path: '/Volumes/Work/Orchard Studio.app',
+    bundle: 'example.studio',
+    version: '1',
+    accepts: true
+  };
+  assert.deepEqual(launchArgs(app), [app.path]);
+  assert.deepEqual(launchArgs(app, '/tmp/My page.html'), ['-a', app.path, '/tmp/My page.html']);
+  assert.deepEqual(
+    launchArgs({ ...app, path: '/System/Library/CoreServices/Finder.app' }, '/tmp/Project'),
+    ['-R', '/tmp/Project']
+  );
+  assert.equal(launchArgs({ ...app, accepts: false }, '/tmp/My page.html'), null);
+  assert.equal(launchArgs({ ...app, path: '--args' }), null);
+  assert.equal(launchArgs(app, '--args'), null);
+  assert.equal(launchArgs(app, 'https://example.com'), null);
 });

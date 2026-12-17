@@ -503,7 +503,8 @@ export function answerPermit(
   id: string,
   code: string,
   allow: boolean,
-  launchScope?: 'chat' | 'always'
+  launchScope?: 'chat' | 'always',
+  launchIndex?: number
 ): boolean {
   const p = state.pending.get(id);
   if (!p || p.saving || typeof code !== 'string' || !sameCode(p.view.code, code)) return false;
@@ -513,6 +514,12 @@ export function answerPermit(
     return false;
   }
   if (launchScope && (!allow || !p.view.launch)) return false;
+  if (allow && p.view.launch) {
+    const index = launchIndex ?? (p.view.launch.choices.length === 1 ? 0 : -1);
+    if (!Number.isSafeInteger(index) || index < 0 || index >= p.view.launch.choices.length)
+      return false;
+    p.view.launch.selected = index;
+  } else if (launchIndex !== undefined) return false;
 
   if (allow && !p.call.once) {
     keepAllowed(p.call.scope, p.name, p.targets);
