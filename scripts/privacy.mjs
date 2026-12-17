@@ -10,6 +10,7 @@ const destinations = {
   install: 'Package registry or AI provider',
   models: 'models.uuli.com',
   'open-brain': 'Supabase for Open Brain',
+  'connector-upload': 'Linear (Dev only, with one-time approval)',
   fetch: 'Package registry, git host or Hugging Face',
   page: 'Page host'
 };

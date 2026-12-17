@@ -25,6 +25,7 @@ const KEPT_SCOPES = 500;
 export interface PermitScope {
   line?: string;
   question?: string;
+  confirmed?: (text: string) => void;
   blocked?: (text: string) => void;
   decision?: (text: string) => void;
   /** What one yes covers: `chat:<id>` for a chat, a new one per call for Make and a Change. */
@@ -468,12 +469,19 @@ function ran(scope: string, name: string, d: PermitDecision): PermitDecision {
 export function answerPermit(id: string, code: string, allow: boolean): boolean {
   const p = state.pending.get(id);
   if (!p || p.saving || typeof code !== 'string' || !sameCode(p.view.code, code)) return false;
+  // The timer may still be queued when the Mac wakes from sleep.
+  if (p.call.closed || Date.now() >= p.view.until) {
+    p.settle(false, NO_ANSWER);
+    return false;
+  }
   if (allow && !p.call.once) {
     keepAllowed(p.call.scope, p.name, p.targets);
     for (const other of [...state.pending.values()])
       if (
         other !== p &&
         !other.call.once &&
+        !other.call.closed &&
+        Date.now() < other.view.until &&
         other.call.scope === p.call.scope &&
         other.name === p.name &&
         within(other.targets, p.targets)

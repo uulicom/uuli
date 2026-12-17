@@ -6,7 +6,7 @@ import { useThrowawayHome } from './home.ts';
 useThrowawayHome('connector-writes');
 const { memory } = await import('@uuli/memory');
 const { createChat, getChat } = await import('../src/lib/server/chats.ts');
-const { connectorWrites } = await import('../src/lib/server/ai/connector-writes.ts');
+const { connectorWrites, writeReport } = await import('../src/lib/server/ai/connector-writes.ts');
 const { openPermitCall, closePermitCall } = await import('../src/lib/server/ai/permits.ts');
 
 async function fixture() {
@@ -22,6 +22,7 @@ async function fixture() {
   }
   const original = await line();
   const messages: string[] = [];
+  const report = writeReport();
   const turn = (id = original, question = 'Share the plan') => {
     const call = openPermitCall(
       {
@@ -30,6 +31,8 @@ async function fixture() {
         line: id,
         question,
         where: 'Chat',
+        confirmed: report.confirmed,
+        blocked: report.blocked,
         decision: (text) => messages.push(text)
       },
       [],
@@ -38,10 +41,85 @@ async function fixture() {
     const guard = connectorWrites(call)!;
     return { ...guard, close: () => closePermitCall(call) };
   };
-  return { db, chat, turn, line, messages };
+  return { db, chat, turn, line, messages, report };
 }
 
 const comment = { issueId: 'TEST-7', body: 'Meet at the east gate.' };
+test('a duplicate notice preserves another confirmed action without using the AI reply', async () => {
+  const { turn, report } = await fixture();
+  const current = turn();
+  const ref = randomUUID();
+  assert.ok(await current.begin('one', 'profile', 'save_comment', comment, true));
+  await current.complete('one', true, { structuredContent: { id: ref } });
+  assert.equal(report.summary(), '');
+  assert.ok(
+    await current.begin(
+      'two',
+      'slack',
+      'slack_send_message',
+      { channel: 'test' },
+      false,
+      undefined,
+      true
+    )
+  );
+  await current.complete('two', false, null);
+  assert.equal(
+    await current.begin(
+      'three',
+      'slack',
+      'slack_send_message',
+      { channel: 'test' },
+      false,
+      undefined,
+      true
+    ),
+    false
+  );
+  assert.match(report.summary(), /may already/);
+  assert.ok(report.summary().includes('Linear confirmed the comment (' + ref + ')'));
+  assert.doesNotMatch(report.summary(), /Slack confirmed/);
+  current.close();
+});
+
+test('repeated Slack reads stay fresh and sends remain protected', async () => {
+  const { turn, messages } = await fixture();
+  const current = turn();
+  const check = (id: string, tool: string, slack = true) =>
+    current.begin(id, 'profile', tool, { channel: 'test' }, false, undefined, slack);
+  for (const tool of [
+    'slack_list_user_channels',
+    'slack_search_public_and_private',
+    'slack_read_thread'
+  ]) {
+    assert.ok(await check('a', tool));
+    assert.ok(await check('b', tool));
+  }
+  current.finish();
+  assert.deepEqual(messages, []);
+  for (const tool of ['slack_send_message', 'slack_read_thread_and_send']) {
+    assert.ok(await check('one-' + tool, tool));
+    assert.equal(await check('two-' + tool, tool), false);
+  }
+  assert.ok(await check('other', 'slack_read_thread', false));
+  assert.equal(await check('other2', 'slack_read_thread', false), false);
+  current.close();
+});
+
+test('a write denied before dispatch can be retried, a lost reply cannot', async () => {
+  const { turn, messages } = await fixture();
+  const current = turn();
+  const send = (id: string) => current.begin(id, 'profile', 'save_comment', comment, true);
+  assert.ok(await send('a'));
+  await current.cancel('a');
+  assert.ok(await send('b'));
+  await current.complete('b', false, null);
+  await current.cancel('b');
+  assert.equal(await send('c'), false);
+  assert.match(messages[0], /may already/);
+  current.close();
+});
+
 test('lost comment reply, fresh driver and Run again leave one write', async () => {
   const { turn, line, messages, chat, db } = await fixture();
   const commits: unknown[] = [];

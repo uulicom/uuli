@@ -170,16 +170,13 @@ export function linearUploads(
             'https://mcp.linear.app/mcp'
           ]);
           if (
-            !(await call.writes.begin(
-              operation,
-              identity,
-              'upload',
-              { issueId, fileDigest },
-              true
-            )) ||
-            !(await current())
+            !(await call.writes.begin(operation, identity, 'upload', { issueId, fileDigest }, true))
           )
             return failed;
+          if (!(await current()) || deadline.aborted) {
+            await call.writes.cancel(operation);
+            return failed;
+          }
         }
         const response = await fetch(target.url, {
           method: 'PUT',

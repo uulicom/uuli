@@ -10,6 +10,34 @@ const obj = (value: unknown): Frame =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Frame) : {};
 const name = (value: unknown) => (typeof value === 'string' && value.trim() ? value : '');
 
+// Check the effective settings after system and managed layers have been merged.
+// Never pass this response to the transcript or diagnostics. It can contain credentials.
+function promptsForApps(config: Frame) {
+  const apps = obj(config.apps);
+  if (
+    obj(config.features).tool_call_mcp_elicitation !== true ||
+    obj(apps._default).default_tools_approval_mode !== 'prompt'
+  )
+    return false;
+  const safe = (mode: unknown, reviewer: unknown) =>
+    (mode == null || mode === 'prompt') && (reviewer == null || reviewer === 'user');
+  // Only Uuli's own servers may already be running. The reviewed HTTP
+  // servers are supplied separately at thread/start.
+  for (const [key, server] of Object.entries(obj(config.mcp_servers))) {
+    if (key === 'uuli-local' || key === 'uuli-lookups') continue;
+    if (obj(server).enabled !== false) return false;
+  }
+  return Object.values(apps).every((value) => {
+    const app = obj(value);
+    return (
+      safe(app.default_tools_approval_mode, app.approvals_reviewer) &&
+      Object.values(obj(app.tools)).every((entry) =>
+        safe(obj(entry).approval_mode, obj(entry).approvals_reviewer)
+      )
+    );
+  });
+}
+
 type Comment = Fields<'chat.linearComment'>;
 
 // Keep only the shape of each request. An upload and a comment are separate writes.
@@ -96,7 +124,7 @@ export function codexApp(turn: Turn): ChatDriver {
     };
     let thread = '',
       active = '',
-      phase = 1;
+      phase = 0;
     let usage: Frame | undefined;
     const pending = new Map<string | number, AbortController>();
     const running = new Map<string, Frame>();
@@ -296,7 +324,7 @@ export function codexApp(turn: Turn): ChatDriver {
     };
     try {
       write({
-        id: 1,
+        id: 0,
         method: 'initialize',
         params: {
           clientInfo: { name: 'uuli_dev', title: 'Uuli Dev', version: '1.0.0' },
@@ -322,8 +350,15 @@ export function codexApp(turn: Turn): ChatDriver {
           }
           if (id !== phase || frame.error || !frame.result) return false;
           const data = obj(frame.result);
-          if (phase === 1) {
+          if (phase === 0) {
             write({ method: 'initialized' });
+            write({
+              id: 1,
+              method: 'config/read',
+              params: { cwd: turn.cwd, includeLayers: false }
+            });
+          } else if (phase === 1) {
+            if (!promptsForApps(obj(data.config))) return false;
             write({
               id: 2,
               method: 'thread/start',
@@ -459,12 +494,13 @@ export function codexApp(turn: Turn): ChatDriver {
               }
             }
           }
-          if (type === 'mcp_tool_call' && method === 'item/completed' && turn.writes)
+          if (type === 'mcp_tool_call' && method === 'item/completed' && turn.writes) {
             await turn.writes.complete(
               name(item.id),
               item.status === 'completed' && !item.error && !!item.result,
               item.result
             );
+          }
           const result = obj(item.result);
           emit({
             type: method.replace('/', '.'),

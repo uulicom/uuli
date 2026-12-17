@@ -1,3 +1,4 @@
+import { writeReport } from './ai/connector-writes.ts';
 import { fitsChat } from './attachment-limits.ts';
 import type { ChatAttachment } from './chat-attachments.ts';
 import { providerMessage } from './ai/health.ts';
@@ -1048,7 +1049,7 @@ async function answerTurn(
   const shared = sharingSignal();
   let loginBlocked = false;
   const decision = (text: string) => progress?.decision(text);
-  const blockedWrites = new Set<string>();
+  const writes = writeReport();
   const call = {
     ...request,
     onLoginRequired: (server: string) => {
@@ -1089,7 +1090,8 @@ async function answerTurn(
             decision,
             line: input.line,
             question: input.question,
-            blocked: (text: string) => blockedWrites.add(text)
+            confirmed: writes.confirmed,
+            blocked: writes.blocked
           }
         }
       : {}),
@@ -1210,9 +1212,8 @@ async function answerTurn(
       : r.ok
         ? UNREACHABLE
         : providerMessage(agent, r.why, UNREACHABLE);
-  const answer = blockedWrites.size
-    ? [...blockedWrites].join('\n\n')
-    : shown(body || stated.join('\n') || (raw ? '' : failure));
+  const report = writes.summary();
+  const answer = report || shown(body || stated.join('\n') || (raw ? '' : failure));
   // The urgent steps after a scam, when the AI offered them this turn (`scam_steps`).
   const scamSteps = body ? scamStepsOf(turn) : null;
   // A folder a read tool could not open, offered with one press when the answer came.
@@ -1264,7 +1265,7 @@ async function answerTurn(
   return {
     answer,
     ...(input.spoken &&
-    !blockedWrites.size &&
+    !report &&
     r.ok &&
     body &&
     typeof r.value.speech === 'string' &&

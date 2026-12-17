@@ -120,6 +120,19 @@ export function claudeSdk(turn: Turn): ChatDriver {
           permissionMode: 'default',
           includePartialMessages: true,
           allowedTools: [],
+          // An inherited allow rule must still go through canUseTool and the write guard.
+          hooks: {
+            PreToolUse: [
+              {
+                matcher: '^mcp__',
+                hooks: [
+                  async () => ({
+                    hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask' }
+                  })
+                ]
+              }
+            ]
+          },
           systemPrompt: uploads ? turn.system + '\n' + instructions : turn.system,
           outputFormat: turn.schema
             ? { type: 'json_schema', schema: JSON.parse(turn.schema) }

@@ -120,7 +120,7 @@ test('a prompt has disposable settings while the selected sign-in stays in place
     if (cli === 'codex') {
       writeFileSync(
         join(profile, 'config.toml'),
-        'model="fixture"\ndeveloper_instructions="personal"\n[mcp_servers.work]\ncommand="not-run"'
+        'model="fixture"\ndeveloper_instructions="personal"\n[mcp_servers.work]\ncommand="not-run"\n[apps.sample]\ndefault_tools_approval_mode="auto"'
       );
       writeFileSync(join(profile, 'auth.json'), 'fixture');
     }
@@ -154,7 +154,7 @@ test('a prompt has disposable settings while the selected sign-in stays in place
       assert.equal(readlinkSync(join(env.CODEX_HOME!, 'auth.json')), join(profile, 'auth.json'));
       const config = readFileSync(join(env.CODEX_HOME!, 'config.toml'), 'utf8');
       assert.match(config, /fixture/);
-      assert.doesNotMatch(config, /personal|not-run/);
+      assert.doesNotMatch(config, /personal|not-run|apps|approval_mode/);
       writeFileSync(join(profile, 'config.toml'), 'cli_auth_credentials_store="keyring"');
       turnHome(cli, home, profile, folder, env);
       assert.equal(env.CODEX_HOME, profile);

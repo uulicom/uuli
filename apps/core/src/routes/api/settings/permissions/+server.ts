@@ -123,9 +123,11 @@ export async function POST({ request, fetch }) {
       allow
         ? permissionChoices[choice][1]
         : 'You chose “Not now” for “' + permissionLabels[choice] + '”.'
-    );
-    if (!kept) error(409);
-    return json({ ok: true });
+    ).catch(() => false);
+    // A chat may be removed while Settings saves the choice. Never tell the person
+    // an enabled permission failed just because the chat receipt was lost.
+    if (!kept && !allow && setup !== true) error(409);
+    return json({ ok: true, recorded: kept });
   } finally {
     saving.delete(choice);
   }

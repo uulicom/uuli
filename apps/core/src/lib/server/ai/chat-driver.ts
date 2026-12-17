@@ -312,21 +312,28 @@ export function reviewTool(
     if (!call.writes) return true;
     const args = origin ? input.arguments : input;
     if (!requestId || !args || typeof args !== 'object' || Array.isArray(args)) return false;
-    const linear =
-      (servers[service] as { url?: string } | undefined)?.url === 'https://mcp.linear.app/mcp';
+    const endpoint =
+      !origin || origin.server === service
+        ? (servers[service] as { url?: string } | undefined)?.url
+        : undefined;
     const identity =
       connection?.id ??
       JSON.stringify([agent.cli, agent.profileDir, service, origin?.connectorId, origin?.account]);
-    return (
-      (await call.writes.begin(
+    if (
+      !(await call.writes.begin(
         requestId,
         identity,
         tool,
         args as Record<string, unknown>,
-        linear,
-        lookup
-      )) && (await active())
-    );
+        endpoint === 'https://mcp.linear.app/mcp',
+        lookup,
+        endpoint === 'https://mcp.slack.com/mcp'
+      ))
+    )
+      return false;
+    if (await active()) return true;
+    await call.writes.cancel(requestId);
+    return false;
   };
 }
 

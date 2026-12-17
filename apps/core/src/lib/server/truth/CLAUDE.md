@@ -6,6 +6,8 @@ Pieces 1 and 2 are here: the store, `settle`, the readers and the writer (1), an
 
 ## Files
 
+- `chat-line-saves.ts` saves notes and tasks from a message and checks their current evidence or version before Undo. A reply saved with Remember This stays a statement by Uuli in memory and on recall. Only a saved prompt uses the person’s own words.
+
 - `settle.ts`: @joshxpierce's rule as one pure function, `settle(base, claims)`. A claim settles its slot only when it is about the same item (`bound` is `exact` or `sure`), its source is entitled to that slot (`ENTITLED[slot]`, data), and its `force` is `settles`. Anything else leaves the slot open (`contested`) with every side in `sides`, holder first. A later sure word from the user that agrees with the side they already hold takes that side's place, so "Which is right?" settles on either button (`docs/decisions/2026-12-09_uuli-speaks-only-from-state-or-stays-silent.md`).
   - The user is in every `ENTITLED` row: they decide for themselves and their word beats a record. The other roles say whose word settles without asking: the organiser (the calendar is their record), the asker, either side of a plan (`agreed`), a person about their own name (`subject`), and a person whose message moves or calls off an entry the user made themselves (`messaged`, origin `messages`, `event.start` and `event.on` only; an invitation stays its organiser's). An unknown other (`them`) plays none.
   - The user's word beats the calendar; the calendar's value rides along in `also`.

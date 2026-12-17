@@ -6,6 +6,10 @@ type Fields = Record<string, unknown>;
 const object = (v: unknown): Fields =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Fields) : {};
 const string = (v: unknown) => (typeof v === 'string' ? v : '');
+// Slack prefixes even its read tools. Keep this list exact so similarly named changes
+// (including sending a draft or requesting an upload URL) still need receipts.
+const slackRead =
+  /^slack_(?:search_(?:public|public_and_private|channels|users|emojis)|read_(?:channel|thread|canvas|user_profile|file|list)|list_(?:channel_members|user_channels|list_comments)|get_reactions)$/;
 const read =
   /^(?:get|list|view|read|search|find|fetch|lookup|describe|count|check|query|extract|download)(?:_|$)/i;
 
@@ -89,6 +93,22 @@ async function checkLinear(tool: string, args: Fields, prior: Receipt, lookup: L
   return found.length === 1 ? reference(tool, found[0]) : undefined;
 }
 
+// Mixed outcomes need the service's confirmation alongside the duplicate notice.
+// A free-form reply could say both changes went through.
+export function writeReport() {
+  const confirmed: string[] = [];
+  const stopped = new Set<string>();
+  return {
+    confirmed: (text: string) => {
+      confirmed.push(text);
+    },
+    blocked: (text: string) => {
+      stopped.add(text);
+    },
+    summary: () => (stopped.size ? [...stopped, ...confirmed].join('\n\n') : '')
+  };
+}
+
 // The receipt belongs to the user's line, which survives Try again and disappears with the chat.
 // Serialize claims for the same chat, including overlapping calls from separate driver processes.
 export function connectorWrites(call: PermitCall) {
@@ -99,7 +119,7 @@ export function connectorWrites(call: PermitCall) {
     createHmac('sha256', chat)
       .update(JSON.stringify(canonical(value)))
       .digest('hex');
-  const pending = new Map<string, { id: string; tool: string; linear: boolean }>();
+  const pending = new Map<string, { id: string; tool: string; linear: boolean; slack: boolean }>();
   const attempt = randomUUID();
   const prompt = digest(call.question ?? line);
   const notice = (text: string) => {
@@ -149,8 +169,10 @@ export function connectorWrites(call: PermitCall) {
     tool: string,
     args: Fields,
     linear: boolean,
-    lookup?: Lookup
+    lookup?: Lookup,
+    slack = false
   ) {
+    if (slack && slackRead.test(tool)) return true;
     if (
       read.test(tool) &&
       !/(?:^|_)(?:create|update|save|post|send|delete|remove|write|add)(?:_|$)/i.test(tool)
@@ -194,12 +216,29 @@ export function connectorWrites(call: PermitCall) {
         }
         return notice(uncertain);
       }
-      pending.set(id, { id: operation, tool, linear });
+      pending.set(id, { id: operation, tool, linear, slack });
       return true;
     } catch {
       return notice(
         'I couldn’t check for an earlier write, so I stopped before sending this change.'
       );
+    }
+  }
+  // Release a claim only when we know the service could not have run the tool.
+  // A timeout, an ordinary failure or a lost reply must still block a replay.
+  async function cancel(id: string) {
+    const op = pending.get(id);
+    if (!op) return;
+    pending.delete(id);
+    try {
+      await (
+        await memory()
+      ).db.query(
+        "update chat_messages set trail=trail #- array['connectorWrites',$2::text] where id=$1 and trail->'connectorWrites' ? $2",
+        [line, op.id]
+      );
+    } catch {
+      // Keep the original claim if its removal couldn't be confirmed.
     }
   }
   async function complete(id: string, success: boolean, result: unknown) {
@@ -208,6 +247,18 @@ export function connectorWrites(call: PermitCall) {
     pending.delete(id);
     if (!success || object(result).isError || object(result).is_error) return;
     const ref = op.linear ? reference(op.tool, dataOf(result)) : undefined;
+    const outcome = op.linear
+      ? op.tool === 'upload'
+        ? 'Linear received the file'
+        : op.tool === 'save_comment'
+          ? 'Linear confirmed the comment'
+          : op.tool === 'save_issue'
+            ? 'Linear confirmed the issue'
+            : 'Linear confirmed a change'
+      : op.slack && op.tool === 'slack_send_message'
+        ? 'Slack confirmed the message'
+        : 'A connected service confirmed a change';
+    call.confirmed?.(outcome + (ref ? ' (' + ref + ')' : '') + '.');
     try {
       await (
         await memory()
@@ -226,6 +277,6 @@ export function connectorWrites(call: PermitCall) {
         'I couldn’t confirm whether a connected service saved the change. Check the destination before trying again.'
       );
   }
-  return { begin, complete, finish };
+  return { begin, cancel, complete, finish };
 }
 export type ConnectorWrites = NonNullable<ReturnType<typeof connectorWrites>>;

@@ -1,12 +1,15 @@
-import { plainText } from '../ui/markdown.ts';
-import { record } from './diagnostics.ts';
+import { plainText } from '../../ui/markdown.ts';
+import { record } from '../diagnostics.ts';
 import { memory } from '@uuli/memory';
-import type { Trail } from '../chats/progress.ts';
-import { undoChange } from './truth/bind.ts';
-import { reviseTellings } from './truth/formed.ts';
-import { CHAT_APP, keepTold, TOLD_MAX_CHARS } from './you-told.ts';
-import { remember } from './watch/keepers.ts';
-import { rerunAbilities } from './abilities/run.ts';
+import type { Trail } from '../../chats/progress.ts';
+import { undoChange } from './bind.ts';
+import { reviseTellings, toldHandle } from './formed.ts';
+import { apply } from './apply.ts';
+import { standing } from './now.ts';
+import { logYou } from '../you.ts';
+import { CHAT_APP, keepTold, TOLD_MAX_CHARS } from '../you-told.ts';
+import { remember } from '../watch/keepers.ts';
+import { rerunAbilities } from '../abilities/run.ts';
 
 type Save = { line: string; kind: 'savedNote' | 'savedTask'; undo?: string; edit?: string };
 export type LineSaveResult = {
@@ -39,6 +42,34 @@ export async function saveChatLine(chat: string, request: Save): Promise<LineSav
               : 'failed';
     record('chat.save', { kind: request.kind, outcome });
   }
+}
+
+// The person chose to save the reply. The words are still the AI's, including
+// any quoted material. Recall must never treat this as the person's own statement.
+async function rememberAnswer(text: string) {
+  const words = text.replace(/\s+/g, ' ').trim();
+  const handle = toldHandle(words, 'chat');
+  if ((await standing({ handles: [handle] })).length) return { already: true } as const;
+  const logged = await logYou('remember', { text: words, app: CHAT_APP, author: 'uuli' });
+  if (!logged.id) return { held: logged.withheld[0]?.category ?? 'custom' };
+  const result = await apply('told', [
+    {
+      op: 'add',
+      claim: {
+        subject: 'self',
+        text: words,
+        words,
+        wordsBy: 'uuli',
+        source: 'uuli.chat',
+        force: 'states',
+        bound: 'sure',
+        evidence: [logged.id],
+        handle
+      }
+    }
+  ]);
+  if (!result.added.length || result.change === null) return { held: 'custom' };
+  return { event: logged.id, change: result.change };
 }
 
 async function applySave(chat: string, request: Save): Promise<LineSaveResult | null> {
@@ -93,14 +124,19 @@ async function applySave(chat: string, request: Save): Promise<LineSaveResult | 
     if (existing) return { saved: existing.id };
     if (edit !== undefined && (kind !== 'savedNote' || message.role !== 'you')) return null;
     const words = plainText(edit ?? message.text);
-    const limit = kind === 'savedNote' ? TOLD_MAX_CHARS : 200;
+    // The choice to save is the person's. Attribute a saved answer wherever the note is read.
+    const prefix = message.role === 'uuli' ? 'Saved from Uuli’s answer • ' : '';
+    const limit = kind === 'savedNote' ? TOLD_MAX_CHARS - prefix.length : 200;
     const text = words.slice(0, limit);
     if (!text) return null;
     let link: NonNullable<Trail[typeof kind]>;
     if (kind === 'savedNote') {
-      const note = await keepTold(text, 'remember', { text, app: CHAT_APP });
+      const note =
+        message.role === 'uuli'
+          ? await rememberAnswer(prefix + text)
+          : await keepTold(text, 'remember', { text, app: CHAT_APP });
       if ('held' in note) return { held: note.held };
-      if (!note.fresh || note.change === null) return { already: true };
+      if ('already' in note || note.change === null) return { already: true };
       link = { id: note.event, change: note.change };
     } else {
       const added = await remember(db, text, { app: CHAT_APP, typed: message.role === 'you' });

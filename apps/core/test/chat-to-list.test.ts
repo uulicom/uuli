@@ -214,6 +214,19 @@ for (const role of ['you', 'uuli'] as const)
       const note = await press('savedNote');
       const task = await press('savedTask');
       assert.ok(note.saved && task.saved);
+      const { standing } = await import('#lib/server/truth/now.ts');
+      const { toldLines } = await import('#lib/server/recall/truth-lines.ts');
+      const claim = (await standing()).find((c) => c.evidence.includes(note.saved));
+      assert.ok(claim);
+      assert.equal(claim.source, role === 'you' ? 'you' : 'uuli.chat');
+      assert.equal(claim.wordsBy, role);
+      const recalled = (await toldLines(null, new Date())).find((row) =>
+        row.text.includes('Order new clay for the kiln.')
+      );
+      assert.ok(recalled);
+      assert.equal(!!recalled.mine, role === 'you');
+      assert.equal(recalled.text.includes('They told Uuli'), role === 'you');
+      assert.equal(recalled.text.includes('Saved from Uuli’s answer'), role === 'uuli');
       assert.equal((await press('savedTask')).saved, task.saved);
       assert.equal((await reread())?.savedNote?.id, note.saved);
       assert.equal((await reread())?.savedTask?.id, task.saved);
@@ -245,7 +258,7 @@ for (const role of ['you', 'uuli'] as const)
   );
 
 test('a second chat cannot remove an earlier save and an edited task stays intact', async () => {
-  const { saveChatLine } = await import('../src/lib/server/chat-line-saves.ts');
+  const { saveChatLine } = await import('../src/lib/server/truth/chat-line-saves.ts');
   const first = await userLine('Get more clay.');
   const second = await userLine('Get more clay.');
   for (const kind of ['savedNote', 'savedTask'] as const) {

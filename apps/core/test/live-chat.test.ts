@@ -699,7 +699,7 @@ test('file access decisions go through the Settings handler once and do not repl
     `insert into chat_messages(id,chat_id,role,text,trail) values($1,$2,'uuli','Ready',$3::jsonb)`,
     [line, chat, JSON.stringify({ steps: [], summary: '', ms: 2, permissions: ['liveWrites'] })]
   );
-  const choose = () =>
+  const choose = (remove = false) =>
     POST({
       request: new Request('http://127.0.0.1/api/settings/permissions', {
         method: 'POST',
@@ -708,10 +708,15 @@ test('file access decisions go through the Settings handler once and do not repl
       }),
       fetch: async (path: string, init: RequestInit) => {
         assert.equal(path, '/api/live-writes');
-        return writes.POST({ request: new Request('http://127.0.0.1' + path, init) } as never);
+        const response = await writes.POST({
+          request: new Request('http://127.0.0.1' + path, init)
+        } as never);
+        if (remove)
+          await (await memory()).db.query('delete from chat_messages where id=$1', [line]);
+        return response;
       }
     } as never);
-  await choose();
+  assert.equal((await (await choose()).json()).recorded, true);
   await assert.rejects(choose(), { status: 409 });
   const chatAfter = await getChat(chat);
   assert.equal(chatAfter?.messages.length, 1);
@@ -719,5 +724,11 @@ test('file access decisions go through the Settings handler once and do not repl
     chatAfter?.messages[0].trail?.cardActions?.[0].text,
     'You let Uuli change files when you ask.'
   );
+  assert.deepEqual(await (await memory()).getSetting('access'), { ...ACCESS, liveWrites: true });
+  await (await memory()).setSetting('access', ACCESS);
+  await (
+    await memory()
+  ).db.query("update chat_messages set trail=trail - 'cardActions' where id=$1", [line]);
+  assert.deepEqual(await (await choose(true)).json(), { ok: true, recorded: false });
   assert.deepEqual(await (await memory()).getSetting('access'), { ...ACCESS, liveWrites: true });
 });

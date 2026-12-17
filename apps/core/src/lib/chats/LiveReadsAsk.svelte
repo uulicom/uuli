@@ -28,21 +28,22 @@
   async function answer(on: boolean) {
     busy = true;
     const target = chat;
-    if (
-      await runSave(
-        () =>
-          send('/api/settings/permissions', 'POST', {
-            chat: target,
-            line,
-            id: 'liveReads',
-            allow: on,
-            setup: true
-          }),
-        toast
-      )
-    ) {
+    const saved = await runSave(
+      () =>
+        send<{ recorded: boolean }>('/api/settings/permissions', 'POST', {
+          chat: target,
+          line,
+          id: 'liveReads',
+          allow: on,
+          setup: true
+        }),
+      toast
+    );
+    if (saved) {
       show = false;
-      if (!(await readAgain(target))) toast('Choice saved. Reopen the chat to see it.');
+      if (!saved.value.recorded)
+        toast('Choice saved. Uuli couldn’t add the confirmation to this chat.');
+      else if (!(await readAgain(target))) toast('Choice saved. Reopen the chat to see it.');
     }
     busy = false;
   }

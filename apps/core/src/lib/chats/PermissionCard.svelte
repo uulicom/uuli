@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { toast } from '#lib/ui/toast.svelte.ts';
   import { get, send } from '#lib/api.ts';
   import Button from '#lib/ui/Button.svelte';
   import ActionCard from './ActionCard.svelte';
@@ -29,7 +30,16 @@
     busy = true;
     const target = chat;
     try {
-      if (id) await send('/api/settings/permissions', 'POST', { chat: target, line, id, allow });
+      if (id) {
+        const result = await send<{ recorded: boolean }>('/api/settings/permissions', 'POST', {
+          chat: target,
+          line,
+          id,
+          allow
+        });
+        if (!result.recorded)
+          toast('Choice saved. Uuli couldn’t add the confirmation to this chat.');
+      }
       if ((id || error) && !(await readAgain(target))) throw Error();
       current = await get<PermissionState>('/api/settings/permissions');
       error = '';

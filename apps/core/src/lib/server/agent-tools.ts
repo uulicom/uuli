@@ -171,7 +171,13 @@ function pluginFile(path: string): Table {
 }
 
 function claudePluginServers(agent: AgentChoice, login: Table): Table {
-  const root = agent.profileDir ?? join(readHome() ?? NO_HOME, '.claude');
+  const profile = agent.profileDir ?? join(readHome() ?? NO_HOME, '.claude');
+  let root: string;
+  try {
+    root = realpathSync(profile);
+  } catch {
+    return {};
+  }
   const enabled = pluginFile(join(root, 'settings.json')).enabledPlugins;
   if (!isTable(enabled)) return {};
   const { version, plugins } = pluginFile(join(root, 'plugins', 'installed_plugins.json'));
@@ -191,8 +197,9 @@ function claudePluginServers(agent: AgentChoice, login: Table): Table {
     const install = installs[0];
     if (typeof install.version !== 'string' || !/^[\w-][\w.-]{0,99}$/.test(install.version))
       continue;
-    const dir = join(root, 'plugins/cache/claude-plugins-official', plugin, install.version);
-    if (install.installPath !== dir) continue;
+    const subdir = join('plugins/cache/claude-plugins-official', plugin, install.version);
+    const dir = join(root, subdir);
+    if (install.installPath !== dir && install.installPath !== join(profile, subdir)) continue;
     const file = pluginFile(join(dir, '.mcp.json'));
     const definitions = file.mcpServers ?? file;
     if (!isTable(definitions)) continue;

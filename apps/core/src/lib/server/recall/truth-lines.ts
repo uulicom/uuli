@@ -96,6 +96,9 @@ export function toldText(
   aged = true
 ): { text: string; mine: boolean } | null {
   const when = aged ? ` (${toldWhen(new Date(c.saidAt), now)})` : '';
+  // A saved reply already names its author. It is neither a quotation of the
+  // person nor a guess about them, and still needs the ordinary outbound checks.
+  if (c.source === LEARNED_SOURCE && c.wordsBy === 'uuli') return { text: c.text, mine: false };
   // A line a chat learned that the user made their own: their words, with no age, as before.
   if (c.source === 'you' && c.receipts.some((r) => r.detail === 'learned'))
     return { text: `They told Uuli: ${c.words?.trim() || c.text}`, mine: true };

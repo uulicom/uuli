@@ -47,7 +47,7 @@
   } from '#lib/chats/thread.ts';
   import { api, CORRECTION_NOT_SAVED, get, send as postChat, type Learned } from '#lib/api.ts';
   import { TOLD } from '#lib/cares/told-words.ts';
-  import type { LineSaveResult } from '#lib/server/chat-line-saves.ts';
+  import type { LineSaveResult } from '#lib/server/truth/chat-line-saves.ts';
   import { heldLine as heldSave } from '#lib/keepers/remember.ts';
   import { saveItem } from '#lib/keepers/nudge.ts';
   import { NO_AI, NO_AI_LINE } from '#lib/no-ai.ts';

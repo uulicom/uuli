@@ -92,6 +92,17 @@ test('one click only approves its own action, even with identical simultaneous r
   }
 });
 
+test('an expired permission cannot run while the timeout is still queued', async (t) => {
+  const call = openPermitCall(scope, [], true);
+  t.after(() => closePermitCall(call));
+  const decision = decide(call, 'mcp__sample__send', { title: 'Example' });
+  const [card] = permitAsks();
+  t.mock.method(Date, 'now', () => card.until);
+  assert.equal(answerPermit(card.id, card.code, true), false);
+  assert.equal((await decision).behavior, 'deny');
+  assert.equal(permitAsks().length, 0);
+});
+
 test('a revoked profile cancels an approval even when a visible card was accepted', async () => {
   const db = await enable();
   const call = openPermitCall(scope, [], true);
@@ -126,7 +137,16 @@ function wire() {
   const controller = new AbortController();
   stdin.on('data', (d) => writes.push(JSON.parse(String(d))));
   function ready() {
-    receive({ id: 1, result: {} });
+    receive({ id: 0, result: {} });
+    receive({
+      id: 1,
+      result: {
+        config: {
+          features: { tool_call_mcp_elicitation: true },
+          apps: { _default: { default_tools_approval_mode: 'prompt' } }
+        }
+      }
+    });
     receive({
       id: 2,
       result: {
@@ -194,6 +214,42 @@ test('Codex sees a temporary image as turn input without putting the path in the
     ],
     outputSchema: null
   });
+});
+
+test('Codex checks effective app and tool approval settings before sending the prompt', async () => {
+  for (const override of [
+    { default_tools_approval_mode: 'auto' },
+    { tools: { post: { approval_mode: 'approve' } } },
+    { approvals_reviewer: 'auto_review' }
+  ]) {
+    const w = wire();
+    const result = codexApp(base)({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: () => {}
+    });
+    w.receive({ id: 0, result: {} });
+    w.receive({
+      id: 1,
+      result: {
+        config: {
+          features: { tool_call_mcp_elicitation: true },
+          apps: { _default: { default_tools_approval_mode: 'prompt' }, sample: override }
+        }
+      }
+    });
+    assert.equal(await result, false);
+    assert.deepEqual(w.writes.find((f) => f.method === 'config/read')?.params, {
+      cwd: base.cwd,
+      includeLayers: false
+    });
+    assert.deepEqual(
+      w.writes.map((f) => f.method),
+      ['initialize', 'initialized', 'config/read']
+    );
+  }
 });
 
 test('the actual chat path reaches a card, returns the same request id, structured result and tool counts', async () => {
@@ -390,6 +446,13 @@ test('Claude uses the selected profile’s enabled plugin endpoints without load
   assert.deepEqual(chatServers(ai), { tracker });
   enable(true);
   assert.deepEqual(chatServers(ai), { tracker, 'plugin:inbox:inbox': remote });
+  const alias = profileDir + '-alias';
+  symlinkSync(profileDir, alias, 'dir');
+  install('user', dir.replace(profileDir, alias));
+  assert.deepEqual(chatServers({ ...ai, profileDir: alias }), {
+    tracker,
+    'plugin:inbox:inbox': remote
+  });
   install('project', dir);
   assert.deepEqual(chatServers(ai), { tracker });
   install('user', profileDir);
@@ -422,7 +485,8 @@ async function claudeWire(onFrame: (frame: Record<string, any>) => void) {
       const line = partial.slice(0, index);
       partial = partial.slice(index + 1);
       const msg = JSON.parse(line);
-      if (msg.type === 'control_request' && msg.request.subtype === 'initialize')
+      if (msg.type === 'control_request' && msg.request.subtype === 'initialize') {
+        assert.equal(msg.request.hooks.PreToolUse[0].matcher, '^mcp__');
         push({
           type: 'control_response',
           response: {
@@ -438,7 +502,7 @@ async function claudeWire(onFrame: (frame: Record<string, any>) => void) {
             }
           }
         });
-      else onFrame(msg);
+      } else onFrame(msg);
     }
   });
   return { child, stdout, push };
