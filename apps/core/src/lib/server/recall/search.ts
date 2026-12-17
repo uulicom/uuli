@@ -15,6 +15,7 @@ export async function searchContext(
   now: Date,
   options: {
     limit?: number;
+    offset?: number;
     about?: string[];
     vector?: (q: string) => Promise<number[]>;
   } = {}
@@ -105,8 +106,11 @@ export async function searchContext(
     }
     if (seen.has(c.key)) continue;
     seen.add(c.key);
+    if (seen.size <= (options.offset ?? 0)) continue;
     if (items.length + found.length >= limit || chars + c.size > budget) {
       omitted = true;
+      // Keep chat pages contiguous. A single oversized item must not prevent later matches.
+      if (!connected && items.length) break;
       continue;
     }
     chars += c.size;
@@ -114,7 +118,11 @@ export async function searchContext(
     if (c.moment) found.push(c.moment);
   }
   const notes = omittedLines(r.omitted);
-  if (omitted) notes.push('More matching evidence was left out to fit this response.');
+  if (omitted) {
+    notes.push('More matching evidence was left out to fit this response.');
+    if (!connected && items.length)
+      notes.push(`Repeat the same search with offset ${seen.size - 1} for the next page.`);
+  }
   return {
     items,
     found,

@@ -703,13 +703,14 @@ async function place(
 }
 
 export async function designFile(turn: LiveTurn, input: Design): Promise<LiveRead> {
+  const failed = (reason: string): LiveRead => ({ ...said(reason), failed: true });
   const w = writer(turn);
-  if (typeof w === 'string') return said(w);
+  if (typeof w === 'string') return failed(w);
   if (input.code.length + (input.drawings ?? []).reduce((n, s) => n + s.length, 0) > NEW_TEXT_MAX)
-    return said(TOO_BIG);
-  if (holdsHeld(input.code) || input.drawings?.some(holdsHeld)) return said(HELD);
+    return failed(TOO_BIG);
+  if (holdsHeld(input.code) || input.drawings?.some(holdsHeld)) return failed(HELD);
   const result = await design(turn, input);
-  return said(result.ok ? result.summary : result.message);
+  return result.ok ? said(result.summary) : failed(result.message);
 }
 
 export async function finishFile(

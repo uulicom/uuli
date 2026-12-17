@@ -116,7 +116,14 @@ export async function readCalendarRange(
  * words, the newest from that person or in that range.
  */
 export async function searchMessages(
-  q: { words?: string; person?: string; from?: string; to?: string; limit?: number },
+  q: {
+    words?: string;
+    person?: string;
+    from?: string;
+    to?: string;
+    limit?: number;
+    offset?: number;
+  },
   gate: Gate,
   source: 'messages' | 'mail' = 'messages'
 ): Promise<LiveRead> {
@@ -129,6 +136,7 @@ export async function searchMessages(
     return said(`Give some words, a person or a date to search ${mail ? 'mail' : 'messages'} by.`);
   const limit = Math.min(MESSAGES_MAX, Math.max(1, Math.floor(q.limit ?? MESSAGES_MAX)));
   const mem = await memory();
+  const offset = q.offset ?? 0;
   const tsq = words.map((w) => `${w.replace(/'/g, '')}:*`).join(' | ');
   // A mail's attachments are named on its logged event, which keeps them after its text goes.
   const r = await mem.db.query<PassageRow & { attached: number }>(
@@ -143,15 +151,15 @@ export async function searchMessages(
             or p.conversation ilike '%' || $2 || '%')
        and ($3::timestamptz is null or p.at >= $3)
        and ($4::timestamptz is null or p.at < $4)
-     order by ${tsq ? `ts_rank(p.tsv, to_tsquery('english', $1), 1) desc,` : ''} p.at desc nulls last
-     limit $5`,
-    [tsq, person, from, to, limit, source]
+     order by ${tsq ? `ts_rank(p.tsv, to_tsquery('english', $1), 1) desc,` : ''} p.at desc nulls last, p.id
+     limit $5 offset $7`,
+    [tsq, person, from, to, limit + 1, source, offset]
   );
   if (!r.rows.length)
     return said(
       `No ${mail ? 'mail' : 'messages'} matched these filters. If you have a clue from the conversation, try its subject words without the name or date filter.`
     );
-  const lines: LiveLine[] = r.rows.map(({ attached, ...row }) => {
+  const lines: LiveLine[] = r.rows.slice(0, limit).map(({ attached, ...row }) => {
     const part = passagePart(row, mail ? MAIL_CHARS : MESSAGE_CHARS);
     return {
       cite: `passage:${row.id}`,
@@ -162,7 +170,11 @@ export async function searchMessages(
     };
   });
   const heading = mail ? 'Mail, searched just now' : 'Messages, searched just now';
-  return { heading, lines, notes: [] };
+  const notes =
+    r.rows.length > limit
+      ? [`More matches. Repeat with the same filters and offset ${offset + limit}.`]
+      : [];
+  return { heading, lines, notes };
 }
 
 const count = (n: number) => n.toLocaleString('en-GB');
@@ -191,11 +203,11 @@ export function mailHeld(text: string, attached: number): string {
  * too. docs/decisions/2026-12-07_uuli-reads-mail-with-a-yes.md
  */
 export function searchMail(
-  q: { words?: string; from?: string; since?: string; limit?: number },
+  q: { words?: string; from?: string; since?: string; limit?: number; offset?: number },
   gate: Gate
 ): Promise<LiveRead> {
   return searchMessages(
-    { words: q.words, person: q.from, from: q.since, limit: q.limit },
+    { words: q.words, person: q.from, from: q.since, limit: q.limit, offset: q.offset },
     gate,
     'mail'
   );
@@ -206,7 +218,11 @@ export async function searchMemory(
   query: string,
   gate: Gate,
   now: Date,
-  opts: { vector?: (q: string) => Promise<number[]>; fileAccess?: AccessChoice | null } = {}
+  opts: {
+    offset?: number;
+    vector?: (q: string) => Promise<number[]>;
+    fileAccess?: AccessChoice | null;
+  } = {}
 ): Promise<LiveRead> {
   const mem = await memory();
   const { items, notes, documents } = await searchContext(query, gate, now, opts);

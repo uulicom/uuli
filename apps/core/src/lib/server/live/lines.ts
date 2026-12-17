@@ -30,6 +30,7 @@ export interface LiveLine {
 
 /** What one tool call read: its lines under a heading, and Uuli's own words about them. */
 export interface LiveRead {
+  failed?: true;
   /** This call created an approval the user can act on. */
   waiting?: true;
   page?: PageVisit;

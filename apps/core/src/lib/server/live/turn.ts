@@ -1,6 +1,6 @@
 import type { scope } from '../diagnostics.ts';
 import type { PageVisit } from '#lib/chats/progress.ts';
-// One chat turn's read tools: a token made for that one call, the budget, and every line the tools
+// One chat turn's read tools: a token made for that one call, and every line the tools
 // gave, numbered after the prompt's own, so the answer's check reads them as evidence. The local
 // endpoint answers only while a turn is open, and only to its token.
 import { createHash, randomBytes } from 'node:crypto';
@@ -18,25 +18,12 @@ import { sessionOf, type Session } from './session.ts';
 import { writeRoots, type WriteRoot } from './write-scope.ts';
 import { chatScope, othersCount, othersEntered } from './taint.ts';
 
-/** The most tool calls, characters and the highest line number one turn may use. */
-export const TURN_CALLS = 12;
-export const TURN_CHARS = 60_000;
-/** A Used line reads numbers of up to three digits (`recall/used.ts`). */
-export const LAST_LINE = 999;
-
-/** A turn that may change files reads and acts more: its own budget, and more in a work session. */
-export const WRITE_CALLS = 40;
-export const SESSION_CALLS = 80;
-export const WRITE_CHARS = 120_000;
 /** The files and changed lines a turn may change before each further change waits for Apply. */
 export const TURN_FILES = 20;
 export const TURN_LINES = 2_000;
 /** The checks and commands one turn may run. */
 export const TURN_RUNS = 8;
 
-/** Said when the budget is spent, in Uuli's own words. */
-export const SPENT =
-  'Uuli has read as much as one answer can carry. Answer from what you have and say what was not read.';
 /** Said to a call whose turn has ended. */
 export const ENDED = 'This question has ended.';
 
@@ -139,16 +126,13 @@ export interface LiveTurn {
   readonly othersBefore: boolean;
   /** How many times others' words had entered the chat when the turn opened (`othersCount`). */
   readonly othersAt: number;
-  /** This turn's budget: `TURN_CALLS` and `TURN_CHARS` unless it may write. */
-  readonly maxCalls: number;
-  readonly maxChars: number;
   /** Fires when the call ends, so a command the AI started stops with it. */
   readonly signal: AbortSignal;
   readonly now: Date;
   /** The number the next line a tool gives takes. */
   next: number;
+  /** Sequence for file versions, never a quota. */
   calls: number;
-  chars: number;
   /** Every line the tools gave, numbered, in order. */
   readonly lines: SentLine[];
   /**
@@ -277,13 +261,10 @@ export function openTurn(opts: {
     searchQuestions: opts.searchQuestions ?? [],
     othersBefore: !!opts.othersBefore?.chat || !!opts.othersBefore?.prompt,
     othersAt: chat ? othersCount(chatScope(chat)) : 0,
-    maxCalls: write ? (write.session ? SESSION_CALLS : WRITE_CALLS) : TURN_CALLS,
-    maxChars: write ? WRITE_CHARS : TURN_CHARS,
     signal: ended.signal,
     now: opts.now,
     next: Math.max(1, opts.firstLine),
     calls: 0,
-    chars: 0,
     lines: [],
     closed: false
   };

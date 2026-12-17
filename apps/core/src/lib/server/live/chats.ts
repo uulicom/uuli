@@ -289,7 +289,7 @@ export const chatIdOf = (id: string): string =>
  * days, and its best lines in the order they were said, each with whose it is and when.
  */
 export async function searchChats(
-  a: { query: string; days?: number | undefined },
+  a: { query: string; days?: number | undefined; offset?: number },
   current: string | null,
   now: Date
 ): Promise<LiveRead> {
@@ -318,7 +318,8 @@ export async function searchChats(
   // The chats with the best lines, then newest first.
   const best = new Map<string, Hit[]>();
   for (const h of found) best.set(h.chat_id, [...(best.get(h.chat_id) ?? []), h]);
-  const picked = [...best.keys()].slice(0, EARLIER_CHATS.chats);
+  const offset = a.offset ?? 0;
+  const picked = [...best.keys()].slice(offset, offset + EARLIER_CHATS.chats);
   const heads = await headsOf(picked);
   const shown = picked
     .filter((id) => heads.has(id))
@@ -339,13 +340,17 @@ export async function searchChats(
       )
     ];
   });
-  const more = best.size - shown.length;
+  const more = best.size - offset - picked.length;
   return {
     heading: 'Their earlier chats with Uuli, searched just now (newest first)',
     lines,
     notes: [
       ...leftOut(secret, takenBack),
-      ...(more > 0 ? [`${more} more ${more === 1 ? 'chat has' : 'chats have'} it too.`] : []),
+      ...(more > 0
+        ? [
+            `${more} more ${more === 1 ? 'chat has' : 'chats have'} it too. Repeat with offset ${offset + picked.length}.`
+          ]
+        : []),
       'read_chat with a chat id reads that chat whole.'
     ]
   };
@@ -420,7 +425,8 @@ export async function readChat(
 /** One read through the tool's gate and the ledger, as every chat tool answers (`server.ts`). */
 export type ChatAnswer = (
   tool: ChatTool,
-  read: (gate: Gate) => Promise<LiveRead>
+  read: (gate: Gate) => Promise<LiveRead>,
+  search?: object
 ) => Promise<{ content: { type: 'text'; text: string }[]; isError?: boolean }>;
 
 const FENCED =
@@ -444,10 +450,16 @@ export function registerChats(
       description: `Finds what was said in the user's earlier chats with Uuli (never this one), by words and by meaning: what they told, chose, agreed, did or asked for there, and what you answered. Newest chats first, each with its id, title and days, and its best lines with who said each and when. days looks back only that far. Use read_chat with an id to read a chat whole. ${FENCED}`,
       inputSchema: {
         query: z.string().describe('What to find, in a few words'),
-        days: z.number().int().min(1).max(EARLIER_CHATS.days).optional()
+        days: z.number().int().min(1).max(EARLIER_CHATS.days).optional(),
+        offset: z
+          .number()
+          .int()
+          .nonnegative()
+          .optional()
+          .describe('Use the offset returned for the next page.')
       }
     },
-    (a) => answer('search_chats', () => searchChats(a, current, now))
+    (a) => answer('search_chats', () => searchChats(a, current, now), a)
   );
   server.registerTool(
     'read_chat' satisfies ChatTool,

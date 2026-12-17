@@ -307,6 +307,75 @@ describe('documents and files that are not text', () => {
     assert.match(html, /<td>4\.2 m<\/td>/);
   });
 
+  test('a failed design is reported as a tool error and leaves no pending file', async () => {
+    const turn = turnFor();
+    try {
+      const response = await rpc(turn.token, 'tools/call', {
+        name: 'design_file',
+        arguments: { format: 'html', code: 'throw Error()' }
+      });
+      assert.equal((await response.json()).result.isError, true);
+      assert.equal(turn.write!.set, null);
+    } finally {
+      closeTurn(turn);
+    }
+  });
+
+  test('long research still lets Codex design, offer and save an HTML page after approval', async () => {
+    const question = 'Create an HTML garden map in Notes';
+    const access = { ...ACCESS, agent: { cli: 'codex' as const }, autoCreateFiles: false };
+    await (await memory()).setSetting('access', access);
+    const turn = openTurn({
+      agent: access.agent,
+      access,
+      firstLine: 1,
+      now: new Date(),
+      chat: CHAT,
+      question
+    })!;
+    const file = join(notes, 'Garden.html');
+    const html = '<!doctype html><title>Garden</title><main>North bed</main>';
+    try {
+      const data = Array.from(
+        { length: 2000 },
+        (_, i) => 'Plant number ' + i + ' in the north bed. Water before the sun rises.'
+      ).join('\n');
+      writeFileSync(join(notes, 'Garden.txt'), data);
+      let chars = 0;
+      for (let i = 0; i < 100; i++) {
+        const result = await call(turn.token, 'read_file', {
+          path: '~/Notes/Garden.txt',
+          from_line: 1 + 20 * i,
+          lines: 20
+        });
+        assert.match(result, new RegExp('Plant number ' + i * 20 + ' '));
+        chars += result.length;
+      }
+      assert.ok(chars > 120_000);
+      const summary = await call(turn.token, 'design_file', {
+        format: 'html',
+        code: 'return ' + JSON.stringify(html)
+      });
+      assert.match(summary, /In memory only/);
+      const version = summary.split(',')[0];
+      const offer = await call(turn.token, 'finish_file', {
+        version,
+        path: '~/Notes/Garden.html',
+        because: question,
+        said: 'to_uuli'
+      });
+      assert.match(offer, /Waiting for/);
+      assert.equal(existsSync(file), false);
+      const set = turn.write!.set!;
+      assert.equal(applySet(set, codeFor(set), access).applied, 1);
+      assert.equal(readFileSync(file, 'utf8'), html);
+      assert.equal((await undoItem(set, set.items[0])).ok, true);
+    } finally {
+      closeTurn(turn);
+      rmSync(join(notes, 'Garden.txt'), { force: true });
+    }
+  });
+
   test('a new design can be inspected and corrected before offering the exact file once', async () => {
     const turn = turnFor();
     const path = '~/Notes/Tide week.pptx';

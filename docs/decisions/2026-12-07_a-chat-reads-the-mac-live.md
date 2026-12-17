@@ -31,7 +31,8 @@ Why: asked "Can you see my repo?", Uuli answered "I can't open that folder from 
 ## Limits
 
 - A read: 200 lines or 12,000 characters, files up to 2 MB, 400 characters a line. A search: 30 hits, 8 seconds.
-- A turn: 12 tool calls, 60,000 characters, lines up to number 999. For the time a chat can take, see `2026-12-15_chat-progress-and-stop.md`.
+- Revised 2026-12-17 (@joshxpierce). A long search must leave room to finish the work. Every chat can continue reading and citing without a shared call, character or line limit. Each sealed read stays within 60,000 characters, or 120,000 with file writing enabled. Searches of messages, mail, stored memory, earlier chats, files and browsing history can request another page by offset.
+- Three identical searches that return the same results among the last twelve searches pause only that query for 30 seconds after its last result. Other searches and file creation remain available. For the time a chat can take, see `2026-12-15_chat-progress-and-stop.md`.
 - Chats only. The panel, Make something and every other call never get the tools.
 - The AI is told what it can read, to look before it answers, and never to say it cannot open a file. A refusal is said in Uuli's own words.
 
