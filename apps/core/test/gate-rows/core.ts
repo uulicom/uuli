@@ -205,6 +205,8 @@ export const BUILDERS = {
   'mcp:forget_thought': viaMcp('mcp:forget_thought'),
   'live:list_folder': viaLive('live:list_folder'),
   'live:read_file': viaLive('live:read_file'),
+  'live:list_skills': viaLive('live:list_skills'),
+  'live:use_skill': viaLive('live:use_skill'),
   'live:search_files': viaLive('live:search_files'),
   'live:repo_history': viaLive('live:repo_history'),
   'live:read_calendar': viaLive('live:read_calendar'),

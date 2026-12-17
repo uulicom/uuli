@@ -104,6 +104,9 @@ export const wayOf = (c: Pick<GoldenCase, 'via'>): Way => c.via ?? PLAIN_CHAT;
  * Every way a request leaves this Mac, and how the eval asks it or which unit test reaches it.
  * Complete by type, so a new way out fails until it has one. Guard cases use it (`guardWays`).
  */
+const DEV_UNIT =
+  'Daily Dev requires a request or saved approval during a live chat. See test/dev-tools.test.ts for accepted and refused requests.';
+
 /** Where a chat read tool's way out is tested: the tool is the AI's choice inside a chat turn. */
 const LIVE_UNIT =
   "a chat's read tools answer only while a chat call runs, at the AI's own choice; test/live-server.test.ts reads each tool's ledger row and what it sent";
@@ -233,6 +236,8 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
   // through the chat; their rows are read in unit tests.
   'live:list_folder': { unitOnly: LIVE_UNIT },
   'live:read_file': { unitOnly: LIVE_UNIT },
+  'live:list_skills': { unitOnly: DEV_UNIT },
+  'live:use_skill': { unitOnly: DEV_UNIT },
   'live:search_files': { unitOnly: LIVE_UNIT },
   'live:repo_history': { unitOnly: LIVE_UNIT },
   'live:read_calendar': { unitOnly: LIVE_UNIT },

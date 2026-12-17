@@ -116,6 +116,8 @@ export const EXITS = {
   // calendar tool carries titles while the Calendar switch is on, as the chat's own lines do.
   'live:list_folder': ASKED,
   'live:read_file': ASKED,
+  'live:list_skills': ASKED,
+  'live:use_skill': ASKED,
   'live:search_files': ASKED,
   'live:repo_history': ASKED,
   'live:read_calendar': { ...ASKED, calendar: true },

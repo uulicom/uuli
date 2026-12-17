@@ -106,6 +106,7 @@ export interface LiveTurn {
   diagnostics?: ReturnType<typeof scope>;
   onTool?: () => void;
   shareUpdate?: (text: string) => boolean;
+  devTools?: import('./dev-tools.ts').DevTools;
   webModel?: string;
   pages?: PageVisit[];
   readonly token: string;

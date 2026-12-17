@@ -72,3 +72,5 @@ Routes: `/api/chats/[id]/installs` (cards with codes; install, not now, uninstal
 ## Wiring
 
 Wiring: `ask.ts` opens the turn and adds its lines to the answer's evidence; `ai/call.ts` passes it to `agent-tools.ts` `toolArgs`, which writes the server and token into the call's 0600 file (Claude) or a `-c` entry with the token in `UULI_LOCAL_TOKEN` (Codex). `answer-rules.ts` `sourcesRule` tells the AI what it can read. Tests: `test/live-server.test.ts`, `test/live-chat.test.ts`, `test/live-pages.test.ts`, and the read tools' part of `test/ai-call.test.ts`.
+
+- `dev-tools.ts` registers skills for daily Dev chats with file access. `skills.ts` reads approved Markdown. See `docs/decisions/2026-12-17_skills-and-mac-controls-in-dev.md`.
