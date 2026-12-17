@@ -12,6 +12,7 @@ import {
   heldLink,
   joinNow,
   type Line,
+  bubbleText,
   lineActions,
   repeatPrompt,
   putBack,
@@ -2208,6 +2209,40 @@ test('the composer sends a review only on explicit queue or send now', async () 
     await sendLine(t, 'c1', 'Next');
     assert.deepEqual(headers, [review, null]);
   }
+});
+
+test('reviewed bubbles keep their own words in this window across queue and history changes', async () => {
+  const t = thread('c1');
+  const kept = (id: string): Line => ({
+    id,
+    role: 'you',
+    text: 'Reviewed message (text omitted)',
+    trail: { reviewed: true, steps: [], ms: 0, summary: '' }
+  });
+  const review = 'a'.repeat(32);
+  const first = 'Read https://example.org/aB79pLm0F8VhJc5rD42KxZ3q';
+  const second = 'Also check the other link';
+  const history = [kept('old'), kept('one')];
+  t.thinking.c1 = true;
+  chatCore(202, { accepted: 'one' }, history);
+  const sending = sendLine(t, 'c1', first, false, [], { review });
+  assert.equal(bubbleText(t.lines.c1[0]), first);
+  assert.ok(t.lines.c1[0].queued);
+  await sending;
+  history.push(kept('two'));
+  chatCore(202, { accepted: 'two' }, history, () => refresh(t, 'c1'));
+  await sendLine(t, 'c1', second, true, [], { review });
+  t.open = null;
+  await refresh(t, 'c1');
+  assert.equal(t.lines.c1.length, 3);
+  assert.deepEqual(t.lines.c1.slice(1).map(bubbleText), [first, second]);
+  assert.deepEqual(lineActions(t.lines.c1[1]), []);
+  assert.ok(!JSON.stringify(t).includes(first));
+  assert.ok(!JSON.stringify(t).includes(second));
+  assert.match(bubbleText(t.lines.c1[0]), /wasn’t saved/);
+  const reopened = thread('c1');
+  await refresh(reopened, 'c1');
+  assert.ok(reopened.lines.c1.every((l) => bubbleText(l).includes('wasn’t saved')));
 });
 
 test('a malformed warning never supplies words to the chat', async () => {

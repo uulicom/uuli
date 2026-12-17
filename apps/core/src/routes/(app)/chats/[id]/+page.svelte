@@ -39,6 +39,7 @@
     type ActivityRow
   } from '#lib/chats/progress.ts';
   import {
+    bubbleText,
     doneButton,
     heldLink,
     lineActions,
@@ -66,6 +67,7 @@
   import LiveWritesAsk from '#lib/chats/LiveWritesAsk.svelte';
   import FileSaving from '#lib/chats/FileSaving.svelte';
   import { draftInFile } from '#lib/chats/change-head.ts';
+  import { withCards } from '#lib/chats/timeline.ts';
   import ChangeSummary from '#lib/chats/ChangeSummary.svelte';
   import ReadAskCard from '#lib/chats/ReadAskCard.svelte';
   import { readAsksIn } from '#lib/chats/read-asks.ts';
@@ -193,7 +195,7 @@
   let showAll = $state(false);
   const activities = $derived(liveActivityRows(progress?.steps ?? [], true));
   const liveRows = $derived(showAll ? activities : activities.slice(-ACTIVITY_PAGE));
-  const timeline = $derived(threadLines(lines, progress?.updates, chats.active[id]?.started));
+  const messages = $derived(threadLines(lines, progress?.updates, chats.active[id]?.started));
   // Use stable post ids so a read live update stays read when the final answer arrives.
   const updateIds = $derived.by(() => {
     const trail = lastLine?.trail;
@@ -201,7 +203,7 @@
       ? (progress?.updates?.length ?? 0)
       : (trail?.updates?.length ?? 0) + (trail?.postIds?.length ?? 0);
     return count
-      ? timeline
+      ? messages
           .filter((l) => l.post)
           .slice(-count)
           .map((l) => l.id)
@@ -254,6 +256,9 @@
   let earlierSteps = $state<Record<string, number>>({});
   const current = $derived(liveRows.at(-1));
   const chatAsks = $derived(permits.asks.filter((a) => a.chat === id));
+  const timeline = $derived(
+    withCards(messages, thinking ? chats.liveSets?.[id] : undefined, chatAsks)
+  );
   const waitingForSetup = $derived(chatAsks.some((ask) => ask.setup));
   /** The clock for "so far", ticking while Uuli answers. */
   let clock = $state(0);
@@ -1231,7 +1236,13 @@
         <!-- One line that cannot be shown never takes the chat with it: it shows plainly, and the
              error goes to the server's log. -->
         <svelte:boundary onerror={(e) => reportError(e, 'a chat line')}>
-          {#if l.post}
+          {#if 'change' in l}
+            <ChangeSummary sets={[l.change]} chat={id} drafts={draftsIn(l.trail)} />
+          {:else if 'permit' in l}
+            <div class="max-w-[85%]" in:land={{ duration: 200 }}>
+              <PermitCard ask={l.permit} />
+            </div>
+          {:else if l.post}
             <article
               data-chat-update={l.id}
               class="flex min-w-0 scroll-mt-4 flex-col gap-1.5"
@@ -1259,7 +1270,7 @@
                 <p
                   class="copyable bg-surface-inset text-reading rounded-14 rounded-ee-4 px-3.5 py-2 break-words whitespace-pre-wrap"
                 >
-                  <span class="sr-only">You: </span>{l.text}
+                  <span class="sr-only">You: </span>{bubbleText(l)}
                 </p>
                 {@render reaction(l)}
               </div>
@@ -1501,8 +1512,6 @@
               {#if readAsksIn(l.trail).length}
                 <ReadAskCard asks={readAsksIn(l.trail)} chat={id} answer={l.id} />
               {/if}
-              <!-- What this answer changed on the Mac, with Apply or Undo (2026-12-07). -->
-              <ChangeSummary sets={work.setsFor(id, l.id)} chat={id} drafts={draftsIn(l.trail)} />
               <!-- A tool this answer asked to install, with Install or Uninstall (2026-12-07). -->
               {#each installs.for(id, l.id) as item (item.id)}
                 <InstallCard {item} chat={id} />
@@ -1569,13 +1578,19 @@
             </article>
           {/if}
           {#snippet failed()}
-            <p
-              class="text-reading break-words whitespace-pre-wrap {l.role === 'you'
-                ? 'bg-surface-inset rounded-14 ms-auto max-w-[85%] px-3.5 py-2'
-                : ''}"
-            >
-              {l.text}
-            </p>
+            {#if 'change' in l || 'permit' in l}
+              <p class="text-content-secondary text-small">
+                Couldn’t display this card. Reopen the chat to try again.
+              </p>
+            {:else}
+              <p
+                class="text-reading break-words whitespace-pre-wrap {l.role === 'you'
+                  ? 'bg-surface-inset rounded-14 ms-auto max-w-[85%] px-3.5 py-2'
+                  : ''}"
+              >
+                {l.text}
+              </p>
+            {/if}
           {/snippet}
         </svelte:boundary>
       {:else}
@@ -1609,11 +1624,6 @@
         {/if}
       {/each}
       <div class="empty:hidden" aria-live="polite">{@render decisions(progress?.decisions)}</div>
-      {#if thinking}
-        {#key id}
-          <ChangeSummary sets={chats.liveSets?.[id] ?? []} chat={id} />
-        {/key}
-      {/if}
       <span class="sr-only" aria-live="polite">{progress?.updates?.at(-1)?.text ?? ''}</span>
       {#if waitingForSetup}
         {#if progress?.draft}
@@ -1668,18 +1678,13 @@
           </div>
         {/if}
       {/if}
-      {#each chatAsks as ask (ask.id)}
-        <div class="max-w-[85%]" in:land={{ duration: 200 }}>
-          <PermitCard {ask} />
-        </div>
-      {/each}
       {#each queued as l (l.key ?? l.id)}
         <div class="ms-auto flex max-w-[85%] flex-col items-end gap-1" in:land={{ duration: 200 }}>
           <div class="relative">
             <p
               class="copyable bg-surface-inset text-reading text-content-secondary rounded-14 rounded-ee-4 px-3.5 py-2 break-words whitespace-pre-wrap"
             >
-              <span class="sr-only">You, waiting for this answer: </span>{l.text}
+              <span class="sr-only">You, waiting for this answer: </span>{bubbleText(l)}
             </p>
             {@render reaction(l)}
           </div>
@@ -1848,8 +1853,8 @@
         <p class="text-content-secondary min-w-48 flex-1" role="status">
           {reviewInput(hint, 'your draft')}
           {#if hint.review}
-            Sending shares the full text with {currentAI ? AI_NAME[currentAI] : 'your AI'}. Uuli
-            omits it from your chat history.
+            Sending shares the full text with {currentAI ? AI_NAME[currentAI] : 'your AI'}. You can
+            read it in this window until it closes or reloads. Uuli won’t save it in chat history.
           {:else}This draft stays in this window.{/if}
         </p>
         <Button

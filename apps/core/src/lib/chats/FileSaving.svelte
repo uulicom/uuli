@@ -2,6 +2,8 @@
   import { send } from '#lib/api.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { runSave } from '#lib/ui/undo.ts';
+  import Dropdown from '#lib/ui/Dropdown.svelte';
+  import Icon from '#lib/ui/Icon.svelte';
   import Button from '#lib/ui/Button.svelte';
 
   let { chat }: { chat?: string } = $props();
@@ -18,8 +20,19 @@
   let view = $state<View>();
   let busy = $state(false);
   let failed = $state(false);
+  let showDetails = $state(false);
   let revision = 0;
   const folders = $derived(view?.folders.filter((f) => f.kind === 'everyday') ?? []);
+  function choices(folder: Folder, shortcuts: boolean) {
+    const options: { value: Mode | 'shortcuts'; label: string; disabled?: boolean }[] = [];
+    if (!folder.mode && shortcuts)
+      options.push({ value: 'shortcuts', label: 'Direct requests only', disabled: true });
+    options.push({ value: 'ask', label: 'Ask every time' });
+    if (chat && !folder.global) options.push({ value: 'chat', label: 'Allow for this chat' });
+    options.push({ value: 'always', label: '🚀 Always allow in all chats' });
+    return options;
+  }
+
   async function load() {
     const current = ++revision;
     try {
@@ -60,62 +73,106 @@
   }
 </script>
 
-<div class="bg-surface-inset/50 flex flex-col gap-2 rounded-12 px-3 py-2 text-small">
-  <div class="font-medium">Automatic file saving</div>
+<section class="card @container min-w-0 px-4 py-3 text-small" aria-label="Automatic file saving">
+  <header class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+    <h3 class="font-display text-body font-bold">Automatic file saving</h3>
+    {#if chat}
+      <a
+        class="text-accent-label inline-flex items-center gap-1.5 rounded-4 font-medium hover:underline"
+        href="/settings#write"
+      >
+        <Icon name="settings" size={15} />Settings
+      </a>
+    {/if}
+  </header>
   {#if failed}
-    <p role="alert">Couldn’t load file permissions.</p>
+    <p class="mt-2" role="alert">Couldn’t load file permissions.</p>
     <Button size="sm" variant="quiet" onclick={() => void load()}>Try again</Button>
   {:else if !view}
-    <p role="status">Loading file permissions…</p>
+    <p class="mt-2" role="status">Loading file permissions…</p>
   {:else if !view.on || !view.reads || !folders.length}
-    <p>
-      Enable file reading and writing and choose an everyday folder in
-      <a class="text-accent-label underline" href="/settings#write">Settings</a>.
+    <p class="text-content-secondary mt-1">
+      Turn on file reading and writing and choose an everyday folder in Settings.
     </p>
   {:else}
-    <p class="text-content-secondary text-caption">
-      Allow requested documents and web pages to be created and edited in these folders, even after
-      reading messages or websites. Untrusted content could influence edits. Choose a dedicated
-      folder when possible. Moves, deletions and sensitive files still need review. Undo is
-      available in chat.
+    {@const shortcuts = view.create || view.edit}
+    <p class="text-content-secondary mt-1">
+      Choose where Uuli can create and edit documents and web pages without asking.
     </p>
-    {#each folders as f (f.path)}
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <span class="min-w-0 flex-1 break-words" title={f.shown}>{f.shown}</span>
-        <select
-          class="field text-small max-w-full py-1"
-          aria-label={'Automatic saving in ' + f.shown}
-          value={f.mode ?? (view.create || view.edit ? 'shortcuts' : 'ask')}
-          disabled={busy}
-          onchange={(e) => void save(f.path, e.currentTarget.value as Mode)}
+    {#if !chat}
+      <p class="text-caption text-content-muted mt-1">
+        Changing a folder’s default resets its chat choices and overrides direct request shortcuts.
+      </p>
+    {/if}
+    <ul class="divide-border-subtle my-2 divide-y">
+      {#each folders as f (f.path)}
+        {@const allowed = f.mode === 'chat' || f.mode === 'always'}
+        <li class="flex flex-col gap-1.5 py-2">
+          <div class="flex min-w-0 flex-col gap-2 @sm:flex-row @sm:items-center">
+            <span class="flex min-w-0 flex-1 items-center gap-2 font-medium" title={f.shown}>
+              <Icon
+                name="folder"
+                size={17}
+                class={allowed ? 'text-accent-label' : 'text-content-muted'}
+              />
+              <span class="wrap-anywhere">
+                {f.shown.replace(/^~\/(Documents|Desktop|Downloads)$/, '$1')}
+              </span>
+            </span>
+            <Dropdown
+              label={'Automatic saving in ' + f.shown}
+              options={choices(f, shortcuts)}
+              value={f.mode ?? (shortcuts ? 'shortcuts' : 'ask')}
+              disabled={busy}
+              class="w-full @sm:w-56 {allowed
+                ? 'bg-accent-surface border-accent-line text-accent-label font-medium'
+                : ''}"
+              onchange={(mode) => {
+                if (mode !== 'shortcuts') void save(f.path, mode);
+              }}
+            />
+          </div>
+          {#if !chat && f.overrides}
+            <Button
+              variant="quiet"
+              size="sm"
+              class="self-end"
+              aria-label={'Reset all chats to Ask for ' + f.shown}
+              disabled={busy}
+              onclick={() => void save(f.path, 'ask')}
+            >
+              Reset all chats to Ask
+            </Button>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+    <div class="text-caption text-content-secondary">
+      <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <p>Messages and websites can influence edits. Use a dedicated folder when possible.</p>
+        <button
+          type="button"
+          class="text-accent-label pressable inline-flex items-center gap-1 rounded-4 font-medium hover:underline"
+          aria-expanded={showDetails}
+          onclick={() => (showDetails = !showDetails)}
         >
-          {#if !f.mode && (view.create || view.edit)}<option disabled value="shortcuts">
-              Direct requests only
-            </option>{/if}
-          <option value="ask">Ask every time</option>
-          {#if chat && !f.global}<option value="chat">Allow for this chat</option>{/if}
-          <option value="always">🚀 Always allow in all chats</option>
-        </select>
-        {#if !chat && f.overrides}
-          <Button
-            variant="quiet"
-            size="sm"
-            disabled={busy}
-            onclick={() => void save(f.path, 'ask')}
-          >
-            Reset all chats to Ask
-          </Button>
-        {/if}
+          How it works <Icon
+            name="chevron-down"
+            size={13}
+            class={showDetails ? 'rotate-180' : ''}
+          />
+        </button>
       </div>
-    {/each}
-    <p class="text-caption text-content-muted">
-      {#if chat}Ask applies to this chat. Always allow sets the default for all chats. To turn it
-        off everywhere, use <a class="text-accent-label underline" href="/settings#write">
-          Settings
-        </a>.
-      {:else}Folder choices override direct request shortcuts. Changing a default resets individual
-        chat choices for that folder.{/if}
-      Changes affect future writes. Pending edits still need review.
-    </p>
+      {#if showDetails}
+        <p class="mt-1.5">
+          {#if chat}
+            Ask every time applies to this chat. Always allow sets the default for all chats. To
+            turn it off everywhere, open Settings.
+          {/if}
+          Pending edits, moves, deletions and sensitive files still need review. You can undo saved changes
+          in chat.
+        </p>
+      {/if}
+    </div>
   {/if}
-</div>
+</section>

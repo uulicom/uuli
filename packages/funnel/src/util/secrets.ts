@@ -36,7 +36,7 @@ function randomIndex(text: string): number {
     // word slugs and years can look random when the whole path is scored at once.
     // Keep opaque IDs, query values, fragments and adjacent text under review.
     if (
-      /^[a-z]{2,24}\//.test(s) &&
+      /^[a-z]{2,24}\//i.test(s) &&
       /\bhttps?:\/\/[a-z0-9.-]+\.$/i.test(text.slice(Math.max(0, m.index - 265), m.index)) &&
       s
         .split('/')
@@ -44,7 +44,7 @@ function randomIndex(text: string): number {
         .every(
           (part, i, parts) =>
             (!part && i === parts.length - 1) ||
-            part.split(/[-_]/).every((word) => /^(?:[a-z]{1,23}|[0-9]{1,6})$/.test(word))
+            part.split(/[-_]/).every((word) => /^(?:[A-Za-z][a-z]{0,22}|[0-9]{1,6})$/.test(word))
         )
     )
       continue;

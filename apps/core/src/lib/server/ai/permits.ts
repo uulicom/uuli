@@ -7,13 +7,18 @@ import { scope as diagnosticScope, resume, span, record } from '../diagnostics.t
 // `PERMIT_WAIT_MS`, or the call ending, is no.
 // docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import type { ChatSetup, PermitAsk, PermitField } from '#lib/permits/types.ts';
+import {
+  PERMIT_WAIT_MS,
+  type ChatSetup,
+  type PermitAsk,
+  type PermitField
+} from '#lib/permits/types.ts';
 import { PERMIT_SERVER } from '../agent-tools.ts';
 import { othersCount, othersEntered } from '../live/taint.ts';
 import { localUrl } from '../live/turn.ts';
 
 /** How long a card waits for the user before it counts as no. */
-export const PERMIT_WAIT_MS = 5 * 60_000;
+export { PERMIT_WAIT_MS };
 
 /** The most characters of a tool's input a card carries; the rest is cut and said so. */
 const SHOWN_CHARS = 100_000;
