@@ -117,6 +117,12 @@ test('a public URL with word slugs and a year still checks for secrets in and ar
     assert.equal(looksSecret(page + suffix), true);
   }
   assert.equal(looksSecret('password: ' + page), true);
+  const title = 'https://www.example.com/Garden-School-River-Park-Club/Class-1984/';
+  assert.equal(looksSecret('Find photos at ' + title), false);
+  assert.equal(looksSecret('See https://example.org/obituary/Robin-Example/'), false);
+  for (const suffix of [key, '?id=' + key, '#' + key, ' and ' + key, '?token=sample']) {
+    assert.equal(looksSecret(title + suffix), true);
+  }
 });
 
 test('Linear issue links in screenshots still check credentials in and around the link', () => {

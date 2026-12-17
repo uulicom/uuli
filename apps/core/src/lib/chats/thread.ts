@@ -45,7 +45,17 @@ export interface ChatRow {
   title_private?: boolean | null;
 }
 
+// Only the bubble can read this window's copy. JSON, history and actions use the saved text.
+const windowText = Symbol('reviewed chat text');
+
+export function bubbleText(line: Line) {
+  if (line.role === 'you' && line.trail?.reviewed && !line.blocked)
+    return line[windowText] ?? 'This message wasn’t saved because it may contain a secret.';
+  return line.text;
+}
+
 export interface Line {
+  [windowText]?: string;
   created_at?: string;
   id: string;
   role: 'you' | 'uuli';
@@ -304,8 +314,13 @@ function merge(id: string, prev: Line[], next: Line[], queued: Set<string>): Lin
   const out = next.map((m): Line => {
     const line: Line = { ...m, queued: queued.has(m.id) };
     const had = prev.find((p) => p.id === m.id);
-    if (had) return { ...line, key: keyOf(had), ...(had.failed ? { failed: had.failed } : {}) };
-    if (m.role !== 'you') return line;
+    if (had) {
+      if (m.role === 'you' && m.trail?.reviewed && had[windowText] !== undefined)
+        line[windowText] = had[windowText];
+      return { ...line, key: keyOf(had), ...(had.failed ? { failed: had.failed } : {}) };
+    }
+    // Reviewed lines share a placeholder. Only the POST receipt identifies their owner.
+    if (m.role !== 'you' || m.trail?.reviewed) return line;
     // A line on its way before one already refused, so a line sent again takes the new copy.
     const i = [
       locals.findIndex((l) => l.text === m.text && !l.failed),
@@ -392,6 +407,7 @@ export async function sendLine(
     id: `local-${crypto.randomUUID()}`,
     role: 'you',
     text: options?.review ? REVIEWED_MESSAGE : text,
+    ...(options?.review ? { [windowText]: text } : {}),
     ...(files.length || options?.review
       ? {
           trail: {
@@ -452,7 +468,7 @@ export async function sendLine(
               ...l,
               queued: false,
               failed: warning ?? failed,
-              ...(warning ? { blocked: true, text: '' } : {})
+              ...(warning ? { blocked: true, text: '', [windowText]: undefined } : {})
             }
           : l
       );
@@ -463,7 +479,13 @@ export async function sendLine(
   if (accepted) {
     state.thinking[id] = true;
     const saved = state.lines[id]?.find((l) => l.id === line.id);
-    if (saved) {
+    const arrived = state.lines[id]?.find((l) => l.id === accepted);
+    if (options?.review && arrived?.role === 'you' && arrived.trail?.reviewed) {
+      // A history read won the race with the receipt.
+      arrived[windowText] = text;
+      arrived.key = line.id;
+      state.lines[id] = state.lines[id].filter((l) => l.id !== line.id);
+    } else if (saved) {
       saved.key = line.id;
       saved.id = accepted;
     }

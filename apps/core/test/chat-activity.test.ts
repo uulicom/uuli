@@ -112,3 +112,72 @@ test('read updates stay read across completion and reset for a new run', () => {
   assert.equal(atChatTail({ scrollHeight: 800, scrollTop: 300, clientHeight: 400 }), false);
   assert.equal(atChatTail({ scrollHeight: 800, scrollTop: 399.5, clientHeight: 400 }), true);
 });
+
+test('file cards and pending approvals stay between the same updates across handoff and reload', async () => {
+  const { withCards } = await import('../src/lib/chats/timeline.ts');
+  const { threadLines } = await import('../src/lib/chats/thread.ts');
+  const { PERMIT_WAIT_MS } = await import('../src/lib/permits/types.ts');
+  const at = (time: number) => new Date(time).toISOString();
+  const first: Line = { id: 'q', role: 'you', text: 'Write a plan', created_at: at(100) };
+  const more: Line = { id: 'more', role: 'you', text: 'Add a map', created_at: at(500) };
+  const post = (after: string, id: string, sentAt: number) => ({
+    id,
+    after,
+    provider: 'codex' as const,
+    sentAt,
+    at: sentAt - 100,
+    text: id
+  });
+  const before = post('q', 'before', 200);
+  const after = post('more', 'after', 600);
+  const file = {
+    id: 'f',
+    mode: 'ask' as const,
+    code: 'review1',
+    at: at(300),
+    message: null,
+    items: []
+  };
+  const other = { ...file, id: 'g', at: at(550) };
+  const permit = {
+    id: 'p',
+    code: 'once',
+    chat: 'demo',
+    where: 'A chat',
+    server: 'test',
+    tool: 'read',
+    fields: [],
+    until: 400 + PERMIT_WAIT_MS
+  };
+  const rows = threadLines([first, more], [before, after]);
+  const ids = (entries: { id: string }[]) => entries.map((r) => r.id);
+  assert.deepEqual(ids(withCards(rows.slice(0, 2), [file])), ['q', 'post-before', 'change-f']);
+  const order = ['q', 'post-before', 'change-f', 'permit-p', 'more', 'change-g', 'post-after'];
+  assert.deepEqual(ids(withCards(rows, [other, { ...file, code: 'review2' }], [permit])), order);
+  const trail = { steps: [], summary: '', ms: 700 };
+  first.trail = { ...trail, posts: [before] };
+  more.trail = { ...trail, posts: [after] };
+  const answer: Line = {
+    role: 'uuli',
+    id: 'done',
+    text: 'Ready',
+    created_at: at(800),
+    sets: [file, other].map((s) => ({ ...s, code: undefined, message: 'done' }))
+  };
+  const history = threadLines([first, more, answer]);
+  const expected = [...order.filter((id) => id !== 'permit-p'), 'done'];
+  const transition = withCards(history, [file, other]);
+  assert.deepEqual(ids(transition), expected);
+  assert.ok(
+    'change' in transition[2] &&
+      transition[2].change.message === 'done' &&
+      !transition[2].change.code
+  );
+  assert.deepEqual(ids(withCards(history)), expected);
+  const next: Line = { ...first, id: 'next', trail: null, created_at: at(900) };
+  assert.deepEqual(ids(withCards([...history, next], [{ ...file, id: 'new', at: '' }])), [
+    ...expected,
+    'next',
+    'change-new'
+  ]);
+});
