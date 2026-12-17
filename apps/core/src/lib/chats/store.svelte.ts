@@ -31,6 +31,7 @@ import type { ChatActivity, ProgressView } from './progress.ts';
 
 export type { ChatRow, Line, Progress };
 
+export const updateReads = $state<Record<string, import('./activity.ts').UpdateRead>>({});
 export const chats = $state<
   Thread & {
     list: ChatRow[];
@@ -234,6 +235,7 @@ export async function removeChat(id: string) {
   await api.deleteChat(id);
   dropChatTyping(id);
   chats.list = chats.list.filter((c) => c.id !== id);
+  delete updateReads[id];
   delete chats.lines[id];
   delete chats.liveSets?.[id];
   delete chats.progress[id];

@@ -88,3 +88,11 @@ export async function markPrivate(id: string, on: boolean | null): Promise<boole
   ).db.query(`update chats set title_private = $2 where id = $1 returning id`, [id, on]);
   return r.rows.length > 0;
 }
+
+/** Leave the privacy choice and last message time untouched. */
+export async function renameChat(id: string, title: string): Promise<boolean> {
+  const r = await (
+    await memory()
+  ).db.query('update chats set title = $2 where id = $1 returning id', [id, title]);
+  return r.rows.length > 0;
+}

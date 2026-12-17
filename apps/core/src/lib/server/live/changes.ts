@@ -733,6 +733,7 @@ export function setView(set: ChangeSet) {
         doc && !picture ? image(doc.source)?.toString('utf8').slice(0, SOURCE_SHOWN) : undefined;
       return {
         ...rest,
+        ...(_s && _s.length > 1 ? { revisions: _s.length } : {}),
         ...(picture ? { picture: true } : {}),
         ...(doc
           ? {

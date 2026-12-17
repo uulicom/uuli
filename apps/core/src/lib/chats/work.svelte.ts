@@ -20,6 +20,7 @@ export interface WorkItem {
   state: 'waiting' | 'applied' | 'skipped' | 'undone' | 'discarded' | 'failed';
   why?: string;
   note?: string;
+  revisions?: number;
   added: number;
   removed: number;
   command?: string;

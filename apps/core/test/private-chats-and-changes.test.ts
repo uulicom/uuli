@@ -59,6 +59,17 @@ const post = (id: string, body: object) =>
     })
   } as Parameters<typeof chatRoute.POST>[0]);
 
+test('renaming keeps a private chat private and rejects empty or oversized names', async () => {
+  const id = await chatWith('Sketches');
+  await post(id, { titlePrivate: true });
+  assert.ok((await post(id, { rename: '  Harbour   plans  ' })).ok);
+  assert.equal((await listed()).find((c) => c.id === id)?.private, true);
+  assert.notEqual(await shownTitle(id), 'Harbour plans');
+  for (const rename of [' ', 42, 'x'.repeat(121)])
+    await assert.rejects(post(id, { rename }), { status: 400 });
+  await post(id, { titlePrivate: false });
+  assert.equal(await shownTitle(id), 'Harbour plans');
+});
 describe('a private chat shows a neutral title in lists', () => {
   beforeEach(async () => {
     for (const t of ['chat_messages', 'chats']) await db.query(`delete from ${t}`);

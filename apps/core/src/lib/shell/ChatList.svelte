@@ -14,11 +14,18 @@
     loadFolders,
     moveChats,
     renameFolder,
+    renameChat,
     setChatPrivate,
     unarchiveChats,
     type ChatFolder
   } from '#lib/chats/folders.svelte.ts';
-  import { chats, loadChats, startChat, type ChatRow } from '#lib/chats/store.svelte.ts';
+  import {
+    chats,
+    loadChats,
+    startChat,
+    updateReads,
+    type ChatRow
+  } from '#lib/chats/store.svelte.ts';
   import { groups, chatStatus, activityLabel, elapsed, type Group } from '#lib/chats/activity.ts';
   import { AI_NAME } from '#lib/chats/progress.ts';
   import { permits } from '#lib/permits/permits.svelte.ts';
@@ -249,7 +256,7 @@
   }
 
   // Naming a folder where it will sit: a new one at the top of the folders, or one being renamed.
-  let naming = $state<{ id: string; text: string; then?: string[] } | null>(null);
+  let naming = $state<{ id: string; text: string; chat?: boolean; then?: string[] } | null>(null);
   let list = $state<HTMLElement | undefined>();
   function newFolder(then?: string[]) {
     naming = { id: 'new', text: '', then };
@@ -261,6 +268,7 @@
     naming = null;
     const name = n.text.replace(/\s+/g, ' ').trim();
     if (!name) return;
+    if (n.chat) return void renameChat(n.id, name);
     if (n.id !== 'new') return void renameFolder(n.id, name);
     const f = await createFolder(name);
     if (f && n.then?.length) {
@@ -269,6 +277,7 @@
     }
   }
   function nameKey(e: KeyboardEvent) {
+    if (e.isComposing) return;
     if (e.key === 'Enter') {
       e.preventDefault();
       void named();
@@ -361,6 +370,11 @@
     const c = chats.list.find((x) => x.id === m.id);
     if (!c) return [];
     return [
+      {
+        label: 'Rename',
+        icon: 'pencil',
+        run: () => (naming = { id: c.id, chat: true, text: c.private ? '' : c.title })
+      },
       c.archived_at
         ? { label: 'Bring back', icon: 'undo', run: () => unarchiveChats([c.id]) }
         : { label: 'Archive', icon: 'archive', run: () => archiveChats([c.id]) },
@@ -520,88 +534,92 @@
   {@const menuOpen = menu?.kind === 'chat' && menu.id === c.id}
   {@const said =
     q && (c.private || !titleOf(c).toLowerCase().includes(q)) ? saidIn.get(c.id) : null}
-  <div
-    class="group/row relative isolate flex {said || status
-      ? 'min-h-7.5 py-1'
-      : 'h-7.5'} items-center rounded-8 {on
-      ? 'text-content-primary'
-      : sel
-        ? 'text-content-primary bg-surface-card'
-        : 'text-content-secondary hover:text-content-primary hover:bg-surface-card'}"
-  >
-    {#if on}{@render hereMark()}{/if}
-    {#if tools}
-      <label class={PICK}>
-        <input
-          type="checkbox"
-          class={BOX}
-          checked={sel}
-          aria-label="Select {titleOf(c)}"
-          onclick={(e) => toggle(c.id, e)}
-        />
-      </label>
-    {/if}
-    <a
-      href="/chats/{c.id}"
-      class="text-small pressable flex h-full min-w-0 flex-1 items-center gap-2 rounded-8 pe-2 {shift}"
-      aria-current={on ? 'page' : undefined}
+  {#if naming?.chat && naming.id === c.id}
+    {@render nameField('Rename chat')}
+  {:else}
+    <div
+      class="group/row relative isolate flex {said || status
+        ? 'min-h-7.5 py-1'
+        : 'h-7.5'} items-center rounded-8 {on
+        ? 'text-content-primary'
+        : sel
+          ? 'text-content-primary bg-surface-card'
+          : 'text-content-secondary hover:text-content-primary hover:bg-surface-card'}"
     >
-      <span class="flex min-w-0 flex-1 flex-col">
-        <span class="flex items-center gap-1">
-          <span class="min-w-0 flex-1 truncate">{titleOf(c)}</span>
-          {#if unfinished('chat:' + c.id).entry}
-            <span class="text-accent-label text-caption">Draft</span>
-          {/if}
-        </span>
-        {#if said}<span class="text-content-muted text-caption line-clamp-2 font-normal">
-            {said}
-          </span>{/if}
-        {#if status}
-          {@const label = activityLabel(status, active, now)}
-          {@const duration = active ? now - active.started : status.duration}
-          <span
-            class="text-caption flex min-w-0 items-center gap-1 font-medium {tone(status.group)}"
-            title={active
-              ? (active.provider ? AI_NAME[active.provider] + ' · ' : '') +
-                'Last activity ' +
-                elapsed(now - active.last) +
-                ' ago'
-              : label}
-          >
-            <Icon name={status.icon} size={13} />
-            <span class="truncate">{label}</span>
-            {#if duration != null}
-              <span class="ms-auto shrink-0 tabular-nums">{elapsed(duration)}</span>
+      {#if on}{@render hereMark()}{/if}
+      {#if tools}
+        <label class={PICK}>
+          <input
+            type="checkbox"
+            class={BOX}
+            checked={sel}
+            aria-label="Select {titleOf(c)}"
+            onclick={(e) => toggle(c.id, e)}
+          />
+        </label>
+      {/if}
+      <a
+        href="/chats/{c.id}"
+        class="text-small pressable flex h-full min-w-0 flex-1 items-center gap-2 rounded-8 pe-2 {shift}"
+        aria-current={on ? 'page' : undefined}
+      >
+        <span class="flex min-w-0 flex-1 flex-col">
+          <span class="flex items-center gap-1">
+            <span class="min-w-0 flex-1 truncate">{titleOf(c)}</span>
+            {#if unfinished('chat:' + c.id).entry}
+              <span class="text-accent-label text-caption">Draft</span>
             {/if}
           </span>
-        {/if}
-      </span>
-    </a>
-    <button
-      type="button"
-      class="{DOTS} {menuOpen
-        ? 'flex'
-        : 'hidden group-hover/row:flex group-has-[:focus-visible]/row:flex'}"
-      aria-label="More for {titleOf(c)}"
-      aria-haspopup="menu"
-      aria-expanded={menuOpen}
-      onclick={(e) => openMenu(e, 'chat', c.id)}
-    >
-      <Icon name="dots" size={15} stroke={2.4} />
-    </button>
-  </div>
+          {#if said}<span class="text-content-muted text-caption line-clamp-2 font-normal">
+              {said}
+            </span>{/if}
+          {#if status}
+            {@const label = activityLabel(status, active, now, updateReads[c.id])}
+            {@const duration = active ? now - active.started : status.duration}
+            <span
+              class="text-caption flex min-w-0 items-center gap-1 font-medium {tone(status.group)}"
+              title={active
+                ? (active.provider ? AI_NAME[active.provider] + ' · ' : '') +
+                  'Last activity ' +
+                  elapsed(now - active.last) +
+                  ' ago'
+                : label}
+            >
+              <Icon name={status.icon} size={13} />
+              <span class="truncate">{label}</span>
+              {#if duration != null}
+                <span class="ms-auto shrink-0 tabular-nums">{elapsed(duration)}</span>
+              {/if}
+            </span>
+          {/if}
+        </span>
+      </a>
+      <button
+        type="button"
+        class="{DOTS} {menuOpen
+          ? 'flex'
+          : 'hidden group-hover/row:flex group-has-[:focus-visible]/row:flex'}"
+        aria-label="More for {titleOf(c)}"
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        onclick={(e) => openMenu(e, 'chat', c.id)}
+      >
+        <Icon name="dots" size={15} stroke={2.4} />
+      </button>
+    </div>
+  {/if}
 {/snippet}
 
 {#snippet nameField(label: string)}
   {#if naming}
     <div class="flex h-7.5 items-center gap-2 ps-2.5 pe-1">
-      <Icon name="folder" size={15} class="text-content-muted" />
+      <Icon name={naming.chat ? 'pencil' : 'folder'} size={15} class="text-content-muted" />
       <input
         bind:value={naming.text}
         use:focusNow
-        maxlength="60"
+        maxlength={naming.chat ? 120 : 60}
         aria-label={label}
-        placeholder="Folder name"
+        placeholder={naming.chat ? 'Chat name' : 'Folder name'}
         class="text-small border-border-control bg-surface-card placeholder:text-content-muted h-6.5 min-w-0 flex-1 rounded-6 border px-1.5 outline-none focus:border-(--color-accent-line)"
         onkeydown={nameKey}
         onblur={() => void named()}

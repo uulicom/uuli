@@ -192,6 +192,7 @@ export const aiEvents = {
     action: z.enum(['measure', 'prune']),
     outcome: z.enum(['done', 'deferred', 'failed'])
   }),
+  'chat.rename': z.strictObject({ outcome: z.enum(['saved', 'failed']) }),
   'chat.fileSaving': z.strictObject({
     mode: z.enum(['ask', 'chat', 'always']),
     scope: z.enum(['chat', 'all']),

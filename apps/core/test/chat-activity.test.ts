@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { activityLabel, chatStatus, elapsed } from '../src/lib/chats/activity.ts';
+import {
+  activityLabel,
+  chatStatus,
+  elapsed,
+  atChatTail,
+  unseenPosts
+} from '../src/lib/chats/activity.ts';
 import type { Line } from '../src/lib/chats/thread.ts';
 
 test('approval takes precedence, and finished work clears on reading', () => {
@@ -88,4 +94,21 @@ test('a follow-up stays between updates during a restart and after reloading', a
     threadLines([first, follow, answer]).map((l) => l.text),
     [...order, answer.text]
   );
+});
+
+test('read updates stay read across completion and reset for a new run', () => {
+  const status = chatStatus(true, false, false)!;
+  const active = { started: 10, last: 1000, updates: 2 };
+  const seen = { started: 10, count: 2, last: 'post-b' };
+  assert.equal(activityLabel(status, active, 1500, seen), 'Running');
+  assert.equal(activityLabel(status, { ...active, updates: 3 }, 1500, seen), 'Running · 1 update');
+  assert.equal(
+    activityLabel(status, { ...active, started: 20 }, 1500, seen),
+    'Running · 2 updates'
+  );
+  assert.deepEqual(unseenPosts(['post-a', 'post-b'], seen), []);
+  assert.deepEqual(unseenPosts(['post-a', 'post-b', 'post-c'], seen), ['post-c']);
+  assert.deepEqual(unseenPosts(['post-d'], seen), ['post-d']);
+  assert.equal(atChatTail({ scrollHeight: 800, scrollTop: 300, clientHeight: 400 }), false);
+  assert.equal(atChatTail({ scrollHeight: 800, scrollTop: 399.5, clientHeight: 400 }), true);
 });
