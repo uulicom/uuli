@@ -18,6 +18,7 @@ import { fullTextAllowed } from '#lib/server/mcp-grants.ts';
 import { dailyPreview } from '#lib/server/ai/chat-driver.ts';
 import { toolsCanAsk } from '#lib/server/agent-tools.ts';
 import { watchState } from '#lib/server/watch/state.ts';
+import { learningOn } from '#lib/server/learned.ts';
 import { writingChoice } from '#lib/server/writing/state.ts';
 import { desktopDev, readHome } from '#lib/server/homes.ts';
 
@@ -34,10 +35,15 @@ async function permissionState(): Promise<PermissionState> {
       ? { aiReadsText: false }
       : {};
   }
-  const [watch, writing] = await Promise.all([watchState(), writingChoice()]);
+  const [watch, writing, learnChats] = await Promise.all([
+    watchState(),
+    writingChoice(),
+    learningOn()
+  ]);
   const state: PermissionState = {
     liveReads: a.liveReads === true,
     aiReadsText: true,
+    learnChats,
     writingStudy: writing.study,
     noteDay: watch.on,
     aiSort: watch.aiSort

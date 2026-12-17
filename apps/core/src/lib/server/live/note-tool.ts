@@ -28,7 +28,7 @@ import {
 } from '@uuli/contract';
 import type { Gate } from '../gate/index.ts';
 import { learningOn } from '../learned.ts';
-import { NOTES_OFF } from '../noted.ts';
+import { CHAT_NOTES_OFF } from '../noted.ts';
 import { learn } from '../lessons/index.ts';
 import type { Note } from '../noted.ts';
 import type { SentLine } from '../recall/index.ts';
@@ -81,6 +81,7 @@ export interface NoteCall extends Omit<NoteArgs, 'fixes' | 'sure' | 'because' | 
 
 /** What a turn's note calls left: the facts to keep with the answer, and what else they did. */
 interface NoteTurn {
+  learningBlocked?: true;
   notes: Note[];
   lessons: string[];
   relations: string[];
@@ -93,6 +94,10 @@ function turnOf(turn: object): NoteTurn {
   if (!t) turns.set(turn, (t = { notes: [], lessons: [], relations: [] }));
   return t;
 }
+
+// A refused note can offer the switch even when the AI omits the permission ID.
+export const learningBlocked = (turn: object | null) =>
+  !!turn && turns.get(turn)?.learningBlocked === true;
 
 /** The facts the note tool kept on a turn, for `readNoted`: none without a turn. */
 export const notesOf = (turn: object | null | undefined): Note[] =>
@@ -640,7 +645,10 @@ export function registerNote(
       }
     },
     async (a) => {
-      if (!(await learningOn())) return { ...plain(NOTES_OFF), isError: true };
+      if (!(await learningOn())) {
+        turnOf(turn).learningBlocked = true;
+        return { ...plain(CHAT_NOTES_OFF), isError: true };
+      }
       const taken = await takeNote(turn, typed(), a as NoteCall, turn.now);
       const items = taken.note ? itemIdsOf((a as NoteCall).items) : [];
       if (!taken.note || (!taken.telling && !items.length)) return plain(taken.said);

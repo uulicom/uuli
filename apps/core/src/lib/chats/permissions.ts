@@ -18,6 +18,7 @@ export const permissionLabels = {
   writingStudy: voiceStudySwitch,
   noteDay: 'Note my day',
   aiSort: 'Let my AI sort what Uuli flags',
+  learnChats: 'Learn from my chats',
   aiSaves: 'Let my AI save to Uuli',
   aiReadsText: 'Let my AI read the full text'
 } as const;
@@ -56,6 +57,12 @@ export function permissionsIn(answer: string, declared: unknown): Permission[] {
   if (!text.includes('settings')) return [];
   return permissionIds
     .filter((id) => {
+      // Older replies used "automatic notes" for this switch.
+      if (
+        id === 'learnChats' &&
+        /\b(?:turn on automatic notes|turn automatic notes on|enable automatic notes)\b/.test(text)
+      )
+        return true;
       const label = permissionLabels[id].toLowerCase();
       return (
         label.split(' ').length >= 4 &&
@@ -97,6 +104,10 @@ export const permissionChoices: Record<Permission, [string, string]> = {
   writingStudy: ['Learn my writing style', 'You let your AI learn your writing style.'],
   noteDay: ['Turn on Note my day', 'You turned on Note my day.'],
   aiSort: ['Enable AI sorting', 'You let your AI sort what Uuli flags.'],
+  learnChats: [
+    'Turn on automatic notes',
+    'You turned on automatic notes for future messages across Uuli chats.'
+  ],
   aiSaves: [
     'Allow saving to Uuli',
     'You allowed connected AI profiles with “Allow changes” to save, update and forget thoughts in Uuli.'

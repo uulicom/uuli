@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { get, send } from '#lib/api.ts';
+  import Icon from '#lib/ui/Icon.svelte';
   import Button from '#lib/ui/Button.svelte';
   import ActionCard from './ActionCard.svelte';
   import {
@@ -64,7 +65,7 @@
 {:else}
   {#each visible as id (id)}
     <ActionCard
-      icon="key"
+      icon={id === 'learnChats' ? 'memory' : 'key'}
       label="Chat permission"
       title={id === 'writingStudy'
         ? 'Let your AI learn your writing style?'
@@ -74,6 +75,8 @@
       <p class="text-small text-content-muted">
         {#if id === 'writingStudy'}
           Optional for future drafts. You can still save files without it.
+        {:else if id === 'learnChats'}
+          To keep an earlier message, choose <strong>Remember This</strong> beneath it.
         {:else if id === 'aiSaves'}
           Check “Allow changes” under Settings → AI connections → Profile access. Then ask your AI
           app to save the thought again.
@@ -83,6 +86,7 @@
       </p>
       <div class="action-footer">
         <Button size="sm" disabled={busy} onclick={() => void refresh(id, true)}>
+          {#if id === 'learnChats'}<Icon name="rocket" size={16} />{/if}
           {permissionChoices[id][0]}
         </Button>
         <Button variant="quiet" size="sm" disabled={busy} onclick={() => void refresh(id, false)}>
