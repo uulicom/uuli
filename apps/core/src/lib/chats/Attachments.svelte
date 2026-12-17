@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import { Portal, Tooltip } from 'bits-ui';
   import type { unfinished } from '#lib/unfinished.svelte.ts';
   import Icon from '#lib/ui/Icon.svelte';
@@ -16,11 +16,15 @@
     composer,
     box,
     onremove,
+    children,
+    actions,
     disabled = false
   }: {
     composer: ReturnType<typeof unfinished>;
     box: HTMLTextAreaElement | undefined;
     onremove?: () => void;
+    children: Snippet;
+    actions: Snippet;
     disabled?: boolean;
   } = $props();
   let row = $state<HTMLUListElement>();
@@ -131,7 +135,7 @@
 </script>
 
 {#snippet label(item: Attachment)}
-  <span class="max-w-36 text-start">
+  <span class="block max-w-36 text-start">
     <span
       class="text-small block truncate font-medium"
       title={item.problem ? undefined : item.file.name}
@@ -174,99 +178,139 @@
   </Portal>
 {/if}
 
-{#if composer.files.length || problem}
-  <div class="min-w-0 basis-full pt-2">
-    {#if composer.files.length}
-      <Tooltip.Provider delayDuration={150}>
-        <ul bind:this={row} aria-label="Attachments" class="flex gap-2 overflow-x-auto py-1">
-          {#each composer.files as item (item)}
-            <li
-              data-problem={item.problem ? '' : undefined}
-              class="flex shrink-0 items-center gap-2 rounded-10 border p-1 pe-1.5 {item.problem
-                ? 'border-status-danger bg-status-danger-surface inset-ring-status-danger inset-ring'
-                : 'bg-surface-card border-border-control'}"
-            >
-              {#if item.problem}
-                <Tooltip.Root>
-                  <Tooltip.Trigger class="flex cursor-help items-center gap-2 rounded-6">
-                    <span class="text-status-danger-label grid size-10 place-items-center">
-                      <Icon name="alert" size={20} />
-                    </span>
-                    {@render label(item)}
-                  </Tooltip.Trigger>
-                  <Tooltip.Portal>
-                    <Tooltip.Content
-                      role="tooltip"
-                      sideOffset={10}
-                      collisionPadding={12}
-                      class="bg-surface-card border-border-control text-content-primary text-small z-50 w-72 max-w-[calc(100vw-1.5rem)] rounded-10 border px-3 py-2 shadow-2"
-                    >
-                      <strong class="block wrap-anywhere">{item.file.name}</strong>
-                      {item.problem}
-                    </Tooltip.Content>
-                  </Tooltip.Portal>
-                </Tooltip.Root>
-              {:else}
-                {#if item.image}
-                  <img use:preview={item.file} alt="" class="size-10 rounded-6 object-cover" />
-                {:else}
-                  <span
-                    class="bg-accent-surface text-accent-label grid size-10 place-items-center rounded-6"
-                  >
-                    <Icon name="file" size={20} />
+<div class="flex min-w-0 flex-1 flex-col">
+  {#if composer.files.length}
+    <Tooltip.Provider delayDuration={150}>
+      <ul
+        bind:this={row}
+        aria-label="Attachments"
+        class="composer-scroll flex items-center gap-2 overflow-x-auto py-1.5 ps-0.5 pe-1.5"
+      >
+        {#each composer.files as item (item)}
+          {@const tile = item.image && !item.problem}
+          <li
+            data-problem={item.problem ? '' : undefined}
+            class="relative flex shrink-0 items-center gap-2 rounded-10 {tile
+              ? 'size-20'
+              : 'border p-1 pe-1.5 ' +
+                (item.problem
+                  ? 'border-status-danger bg-status-danger-surface inset-ring-status-danger inset-ring'
+                  : 'bg-surface-card border-border-control')}"
+          >
+            {#if item.problem}
+              <Tooltip.Root>
+                <Tooltip.Trigger class="flex cursor-help items-center gap-2 rounded-6">
+                  <span class="text-status-danger-label grid size-10 place-items-center">
+                    <Icon name="alert" size={20} />
                   </span>
-                {/if}
-                {@render label(item)}
-              {/if}
-              <button
-                type="button"
-                {disabled}
-                class="pressable text-content-muted hover:text-content-primary hover:bg-surface-card-hover grid size-7 place-items-center rounded-6"
-                aria-label={'Remove ' + item.marker.slice(2, -1)}
-                title="Remove attachment"
-                onclick={() => remove(item)}
+                  {@render label(item)}
+                </Tooltip.Trigger>
+                <Tooltip.Portal>
+                  <Tooltip.Content
+                    role="tooltip"
+                    sideOffset={10}
+                    collisionPadding={12}
+                    class="bg-surface-card border-border-control text-content-primary text-small z-50 w-72 max-w-[calc(100vw-1.5rem)] rounded-10 border px-3 py-2 shadow-2"
+                  >
+                    <strong class="block wrap-anywhere">{item.file.name}</strong>
+                    {item.problem}
+                  </Tooltip.Content>
+                </Tooltip.Portal>
+              </Tooltip.Root>
+            {:else if tile}
+              <Tooltip.Root>
+                <Tooltip.Trigger
+                  type="button"
+                  aria-label={item.marker.slice(2, -1) + ', ' + item.file.name}
+                  class="bg-surface-card relative size-full cursor-zoom-in overflow-hidden rounded-10"
+                >
+                  <img use:preview={item.file} alt="" class="size-full object-cover" />
+                  <span class="border-border-control absolute inset-0 rounded-10 border"></span>
+                  <span
+                    class="bg-surface-inverted/90 text-content-inverted text-caption absolute start-1 [inset-block-end:0.25rem] rounded-6 px-1.5 font-medium tabular-nums"
+                  >
+                    #{item.marker.slice('[#Image '.length, -1)}
+                  </span>
+                </Tooltip.Trigger>
+                <Tooltip.Portal>
+                  <Tooltip.Content
+                    side="top"
+                    sideOffset={10}
+                    collisionPadding={12}
+                    class="bg-surface-card border-border-control text-content-primary z-50 w-64 max-w-[calc(100vw-1.5rem)] rounded-14 border p-2 shadow-2"
+                  >
+                    <img
+                      use:preview={item.file}
+                      alt=""
+                      class="bg-surface-sunken mb-2 max-h-[40vh] w-full rounded-8 object-contain"
+                    />
+                    {@render label(item)}
+                  </Tooltip.Content>
+                </Tooltip.Portal>
+              </Tooltip.Root>
+            {:else}
+              <span
+                class="bg-accent-surface text-accent-label grid size-10 place-items-center rounded-6"
               >
-                <Icon name="x" size={14} />
-              </button>
-            </li>
-          {/each}
-        </ul>
-      </Tooltip.Provider>
-    {/if}
-    {#if problem}<p role="status" class="text-small text-status-danger-label">{problem}</p>{/if}
-  </div>
-{/if}
-<input
-  hidden
-  multiple
-  type="file"
-  bind:this={picker}
-  onchange={() => {
-    add(Array.from(picker.files ?? []));
-    picker.value = '';
-  }}
-/>
-<button
-  type="button"
-  {disabled}
-  aria-label="Attach files"
-  title="Choose files, paste, or drag them into the chat"
-  class="pressable text-content-muted hover:text-content-primary hover:bg-surface-card-hover grid size-9 shrink-0 place-items-center rounded-10"
-  onclick={() => picker.click()}
->
-  <svg
-    width="19"
-    height="19"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="1.8"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-    aria-hidden="true"
+                <Icon name="file" size={20} />
+              </span>
+              {@render label(item)}
+            {/if}
+            <button
+              type="button"
+              {disabled}
+              class="pressable hover:bg-surface-card-hover grid place-items-center {tile
+                ? 'bg-surface-card border-border-control text-content-primary absolute -end-1 [inset-block-start:-0.25rem] size-6 rounded-full border shadow-1'
+                : 'text-content-muted hover:text-content-primary size-7 rounded-6'}"
+              aria-label={'Remove ' + item.marker.slice(2, -1)}
+              title="Remove attachment"
+              onclick={() => remove(item)}
+            >
+              <Icon name="x" size={14} />
+            </button>
+          </li>
+        {/each}
+      </ul>
+    </Tooltip.Provider>
+  {/if}
+  {#if problem}<p role="status" class="text-small text-status-danger-label">{problem}</p>{/if}
+  {@render children()}
+</div>
+<div class="flex shrink-0 flex-col items-center justify-end gap-0.5">
+  <input
+    hidden
+    multiple
+    type="file"
+    bind:this={picker}
+    onchange={() => {
+      add(Array.from(picker.files ?? []));
+      picker.value = '';
+    }}
+  />
+  <button
+    type="button"
+    {disabled}
+    aria-label="Attach files"
+    title="Choose files, paste, or drag them into the chat"
+    class="pressable text-content-muted hover:text-content-primary hover:bg-surface-card-hover grid size-9 shrink-0 place-items-center rounded-10"
+    onclick={() => picker.click()}
   >
-    <path
-      d="m20 11-8.4 8.4a5.65 5.65 0 0 1-8-8L13 2a3.9 3.9 0 0 1 5.5 5.5l-9.2 9.2a2.1 2.1 0 0 1-3-3l8.3-8.3"
-    />
-  </svg>
-</button>
+    <svg
+      width="19"
+      height="19"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.8"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path
+        d="m20 11-8.4 8.4a5.65 5.65 0 0 1-8-8L13 2a3.9 3.9 0 0 1 5.5 5.5l-9.2 9.2a2.1 2.1 0 0 1-3-3l8.3-8.3"
+      />
+    </svg>
+  </button>
+
+  {@render actions()}
+</div>
