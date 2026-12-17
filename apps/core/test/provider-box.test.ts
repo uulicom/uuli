@@ -322,3 +322,30 @@ test(
       assert.notEqual(read(bin, file, options).status, 0);
   }
 );
+
+test('Codex background work never inherits Persistent and leaves the original profile alone', () => {
+  const profile = mkdtempSync(join(root, 'codex-profile-'));
+  const file = join(profile, 'config.toml');
+  for (const bound of [false, true]) {
+    for (const effort of ['persistent', 'high']) {
+      const config =
+        'model="fixture"\nmodel_reasoning_effort="' +
+        effort +
+        '"\n' +
+        (bound ? 'cli_auth_credentials_store="keyring"' : '');
+      writeFileSync(file, config);
+      const env: NodeJS.ProcessEnv = {};
+      const folder = mkdtempSync(join(root, 'uuli-ai-'));
+      const fallback = turnHome('codex', root, profile, folder, env);
+      assert.equal(readFileSync(file, 'utf8'), config);
+      if (bound) {
+        assert.equal(env.CODEX_HOME, profile);
+        assert.equal(fallback, effort === 'persistent' ? 'low' : undefined);
+      } else {
+        const copied = readFileSync(join(env.CODEX_HOME!, 'config.toml'), 'utf8');
+        assert.doesNotMatch(copied, /persistent/);
+        assert.match(copied, effort === 'persistent' ? /"low"/ : /"high"/);
+      }
+    }
+  }
+});

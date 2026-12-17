@@ -210,7 +210,8 @@ export function turnHome(
     (config.cli_auth_credentials_store && config.cli_auth_credentials_store !== 'file')
   ) {
     env.CODEX_HOME = profile;
-    return;
+    // A keyring-bound profile must stay intact. Override its default on the command line.
+    return config.model_reasoning_effort === 'persistent' ? 'low' : undefined;
   }
   const dir = join(folder, '.codex');
   mkdirSync(dir, { mode: 0o700 });
@@ -233,6 +234,8 @@ export function turnHome(
     'openai_base_url'
   ];
   const kept = Object.fromEntries(Object.entries(config).filter(([key]) => keys.includes(key)));
+  // Background calls have no chat selection. Explicit chat efforts still take precedence.
+  if (kept.model_reasoning_effort === 'persistent') kept.model_reasoning_effort = 'low';
   writeFileSync(join(dir, 'config.toml'), stringify(kept), { mode: 0o600, flag: 'wx' });
 }
 
@@ -489,7 +492,15 @@ function runProcess(run: CliRun, env: NodeJS.ProcessEnv, verified?: string): Pro
         record('cli.version', { provider, version: null })
       );
       const setup = run.ownSetup === true;
-      turnHome(run.cli, home, profile, folder, env, setup);
+      const fallback = turnHome(run.cli, home, profile, folder, env, setup);
+      if (fallback && !args.some((arg) => arg.startsWith('model_reasoning_effort='))) {
+        args = [
+          args[0],
+          '-c',
+          'model_reasoning_effort=' + JSON.stringify(fallback),
+          ...args.slice(1)
+        ];
+      }
       // A bare enabled=false for a server absent from this config fails Codex's
       // transport validation. Keep disabling system and managed servers by name.
       if (

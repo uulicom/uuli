@@ -11,6 +11,7 @@ import { profileId, grants } from './mcp-grants.ts';
 import { ownProfileDir, grokProfile } from './agent-env.ts';
 import { readHome, NO_HOME, desktopDev } from './homes.ts';
 import {
+  defaultEfforts,
   modelOf,
   reasoningOf,
   type ChatChoice,
@@ -42,6 +43,11 @@ async function read(dir: string, file: string) {
   }
 }
 
+function standardEffort(model?: ModelOption) {
+  const levels = model ? defaultEfforts(model) : [];
+  return levels.includes('medium') ? 'medium' : (levels[0] ?? 'medium');
+}
+
 export async function modelOptions(agent: AgentChoice) {
   const { cli } = agent;
   const dir = agent.profileDir ?? join(readHome() ?? NO_HOME, '.' + cli);
@@ -50,11 +56,13 @@ export async function modelOptions(agent: AgentChoice) {
     const id = modelName(name);
     if (!id || models.some((m) => m.id === id) || models.length >= 100) return;
     const supported = [...new Set(levels.map(level).filter(Boolean))];
-    models.push({
+    const option = {
       id,
       efforts: supported,
       defaultEffort: supported.includes(level(fallback)) ? level(fallback) : ''
-    });
+    };
+    if (cli === 'codex' && fallback === 'persistent') option.defaultEffort = standardEffort(option);
+    models.push(option);
   }
   const owned = ownProfileDir(dir);
   const config: Record<string, unknown> = owned
@@ -109,7 +117,9 @@ export async function modelOptions(agent: AgentChoice) {
   }
   if (model) add(model, configured ? [configured] : []);
   const current = models.find((m) => m.id === model);
-  const effort = current && !current.efforts.includes(configured) ? '' : configured;
+  let effort = current && !current.efforts.includes(configured) ? '' : configured;
+  if (cli === 'codex' && configured === 'persistent')
+    effort = current?.defaultEffort || standardEffort(current);
   return { models, inherited: { model, effort } };
 }
 
@@ -163,7 +173,7 @@ async function details(agent: AgentChoice, label: string): Promise<ChatProfile> 
     ...(health?.issue === 'sign-in' ? { signInId: health.id } : {}),
     label,
     ...(await modelOptions(agent)),
-    saved: saved ?? empty
+    saved: saved?.effort === 'persistent' ? { ...saved, effort: '' } : (saved ?? empty)
   };
 }
 
@@ -200,7 +210,8 @@ export async function checkedChoice(raw: unknown, settings = false): Promise<Cha
   if (!p || (settings && primary !== profile)) error(409, 'Check your AI profile in Settings.');
   if (!settings && override === undefined) return { profile: p.id };
   const pick = validChoice(p, override);
-  if (!pick) error(400, 'Check the model and reasoning level.');
+  if (!pick || (settings && pick.effort === 'persistent'))
+    error(400, 'Check the model and reasoning level.');
   return { profile: p.id, override: pick };
 }
 

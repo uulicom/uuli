@@ -5,6 +5,7 @@
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { AI_NAME } from './progress.ts';
   import {
+    defaultEfforts,
     modelOf,
     reasoningOf,
     type ChatModels,
@@ -146,6 +147,8 @@
         <div class="text-body font-medium">Chat defaults</div>
         <div class="text-content-muted text-small mt-0.5">
           These choices apply to every chat unless you change them in the message box.
+          {#if model?.efforts.includes('persistent')}Choose Persistent in the message box for an
+            individual chat.{/if}
         </div>
       </div>
     {:else}
@@ -193,7 +196,10 @@
               value: '',
               label: effort ? automatic(effort) : 'Default reasoning'
             },
-            ...model.efforts.map((value) => ({ value, label: pretty(value) }))
+            ...(defaults ? defaultEfforts(model) : model.efforts).map((value) => ({
+              value,
+              label: pretty(value)
+            }))
           ]}
           onchange={(effort) => change({ model: selected.model, effort })}
         />
