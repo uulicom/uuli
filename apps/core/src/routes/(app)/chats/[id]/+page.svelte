@@ -271,7 +271,7 @@
 
   const composer = $derived(unfinished('chat:' + id));
   const text = $derived(composer.text);
-  const hint = $derived(composer.entry?.hint);
+  const hint = $derived(composer.hint);
   // File errors stay with the attachment even when the user edits the message.
   const composerWarning = $derived(
     checkMarkedFiles(composer.files) ?? (hint ? undefined : all.findLast((l) => l.blocked)?.failed)
@@ -518,13 +518,13 @@
   }
 
   /** Sends what is typed. While Uuli answers it waits its turn, unless `now`. */
-  function submit(q?: string, now = false) {
+  function submit(q?: string, now = false, review?: string) {
     const files = q === undefined ? composer.files : [];
     const t = withMarkers(q ?? text, files);
     if (!t || !id || savingModel) return;
     const done = q === undefined ? composer.submit() : undefined;
-    void offerNote(id, t);
-    void send(id, t, now, files).then((ok) => done?.(ok));
+    if (!review) void offerNote(id, t);
+    void send(id, t, now, files, review).then((ok) => done?.(ok));
     box?.focus();
   }
 
@@ -1366,6 +1366,12 @@
               {/if}
               {#if l.failed && !l.trail?.stopped && l.text !== NO_AI}
                 {@const retry = l.id === lines.at(-1)?.id && !thinking}
+                {@const canRetry = retry && !l.trail?.attachments && !l.trail?.reviewed}
+                {#if retry && l.trail?.reviewed}
+                  <p class="text-small text-content-secondary">
+                    Uuli didn’t keep the reviewed text. Enter it again to retry.
+                  </p>
+                {/if}
                 {#if retry && l.trail?.attachments}
                   <p class="text-small text-content-secondary">
                     Check your attachments in the message box and send again. Files stay in this
@@ -1386,15 +1392,13 @@
                         (!l.trail?.signIn?.id || signInId === l.trail.signIn.id)
                           ? signInId
                           : undefined}
-                        retry={l.trail?.attachments ? undefined : () => void tryAgain(id, l.id)}
+                        retry={canRetry ? () => void tryAgain(id, l.id) : undefined}
                       />{/key}
                   {/if}
-                {:else if (retry && !l.trail?.attachments) || l.trail?.diagnostic}
+                {:else if canRetry || l.trail?.diagnostic}
                   <InterruptedAnswer
                     diagnostic={l.trail?.diagnostic}
-                    retry={retry && !l.trail?.attachments
-                      ? () => void tryAgain(id, l.id)
-                      : undefined}
+                    retry={canRetry ? () => void tryAgain(id, l.id) : undefined}
                   />
                 {/if}
               {/if}
@@ -1772,25 +1776,6 @@
         {/each}
       </div>
     {/if}
-    {#if hint}
-      <div class="text-small mx-auto mb-2 flex max-w-[44rem] items-center gap-3">
-        <p class="text-status-danger-label flex-1" role="status">
-          {reviewInput(hint, 'your draft')} Nothing was sent to your AI. This draft stays in this window.
-        </p>
-        <Button
-          size="sm"
-          variant="quiet"
-          onclick={() => {
-            if (!hint || !box) return;
-            const offset = inputOffset(box.value, hint);
-            box.focus();
-            box.setSelectionRange(offset, offset);
-          }}
-        >
-          Go to text
-        </Button>
-      </div>
-    {/if}
     <form
       bind:this={form}
       class="field focus-within:border-accent-line mx-auto flex w-full max-w-[44rem] flex-col gap-2 rounded-14 py-1.5 ps-3.5 pe-1.5 focus-within:shadow-[0_0_0_3px_var(--color-accent-surface)]"
@@ -1856,21 +1841,67 @@
           }}
         />{/key}
     </form>
-    <p class="text-content-muted text-caption mx-auto mt-2 max-w-[44rem] text-center">
-      {#if composerWarning}
-        <span class="text-status-danger-label" role="status">{composerWarning}</span>
-      {:else if thinking}
-        Enter queues your message. {platform.shortcut.label('Enter')} sends it now.
-      {:else if selected?.privateMode}
-        AI is off in Private mode. <a class="text-accent-label" href={NO_AI_LINE.href}>
-          Review settings
-        </a>
-      {:else if selected && !currentAI}
-        <LinkLine line={NO_AI_LINE} />
-      {:else}
-        {currentAI ? AI_NAME[currentAI] : 'Your AI'} answers with context from this {w.computer}.
-      {/if}
-    </p>
+    {#if hint && !composerWarning}
+      <div
+        class="text-small mx-auto mt-2 flex max-w-[44rem] flex-wrap items-center justify-center gap-2"
+      >
+        <p class="text-content-secondary min-w-48 flex-1" role="status">
+          {reviewInput(hint, 'your draft')}
+          {#if hint.review}
+            Sending shares the full text with {currentAI ? AI_NAME[currentAI] : 'your AI'}. Uuli
+            omits it from your chat history.
+          {:else}This draft stays in this window.{/if}
+        </p>
+        <Button
+          size="sm"
+          variant="quiet"
+          onclick={() => {
+            if (!hint || !box) return;
+            const offset = inputOffset(box.value, hint);
+            box.focus();
+            box.setSelectionRange(offset, offset);
+          }}
+        >
+          Go to text
+        </Button>
+        {#if hint.review}
+          <Button
+            size="sm"
+            variant="quiet"
+            disabled={savingModel}
+            onclick={() => submit(undefined, false, hint?.review)}
+          >
+            {thinking ? 'Queue anyway' : 'Send anyway'}
+          </Button>
+          {#if thinking}
+            <Button
+              size="sm"
+              variant="quiet"
+              disabled={savingModel}
+              onclick={() => submit(undefined, true, hint?.review)}
+            >
+              Send now
+            </Button>
+          {/if}
+        {/if}
+      </div>
+    {:else}
+      <p class="text-content-muted text-caption mx-auto mt-2 max-w-[44rem] text-center">
+        {#if composerWarning}
+          <span class="text-status-danger-label" role="status">{composerWarning}</span>
+        {:else if thinking}
+          Enter queues your message. {platform.shortcut.label('Enter')} sends it now.
+        {:else if selected?.privateMode}
+          AI is off in Private mode. <a class="text-accent-label" href={NO_AI_LINE.href}>
+            Review settings
+          </a>
+        {:else if selected && !currentAI}
+          <LinkLine line={NO_AI_LINE} />
+        {:else}
+          {currentAI ? AI_NAME[currentAI] : 'Your AI'} answers with context from this {w.computer}.
+        {/if}
+      </p>
+    {/if}
   </div>
 </main>
 

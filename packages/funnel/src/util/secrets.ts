@@ -32,6 +32,22 @@ function randomIndex(text: string): number {
     if (UUID.test(s) || GIT_HASH.test(s)) continue;
     // Words joined by dashes or underscores (a slug, a file name) are not keys.
     if (/^[a-z]+(?:[-_][a-z]+)+$/i.test(s)) continue;
+    // A dot ends the match just before the top-level domain. Public links with
+    // word slugs and years can look random when the whole path is scored at once.
+    // Keep opaque IDs, query values, fragments and adjacent text under review.
+    if (
+      /^[a-z]{2,24}\//.test(s) &&
+      /\bhttps?:\/\/[a-z0-9.-]+\.$/i.test(text.slice(Math.max(0, m.index - 265), m.index)) &&
+      s
+        .split('/')
+        .slice(1)
+        .every(
+          (part, i, parts) =>
+            (!part && i === parts.length - 1) ||
+            part.split(/[-_]/).every((word) => /^(?:[a-z]{1,23}|[0-9]{1,6})$/.test(word))
+        )
+    )
+      continue;
     // The dot in linear.app starts a new run at "app". Match only a complete issue path.
     if (
       /^app\/[a-z][a-z0-9-]{0,22}\/issue\/[A-Z]{1,10}-\d{1,10}(?:\/[a-z]{1,23}(?:-[a-z]{1,23})*)?$/.test(

@@ -100,10 +100,14 @@ const formOf = (text = 'Garden plant list', ext = 'txt') => {
   form.append('[#File 1]', new Blob([text]), 'item.' + ext);
   return form;
 };
-const post = (id: string, body: FormData) =>
+const post = (id: string, body: FormData, review?: string) =>
   POST({
     params: { id },
-    request: new Request('http://localhost/api/chats/' + id, { method: 'POST', body })
+    request: new Request('http://localhost/api/chats/' + id, {
+      method: 'POST',
+      body,
+      headers: review ? { 'x-uuli-chat-review': review } : {}
+    })
   } as never);
 
 test('current files reach the selected provider, with no filename, local path or raw attachment in history', async (t) => {
@@ -130,6 +134,22 @@ test('current files reach the selected provider, with no filename, local path or
     assert.ok(!JSON.stringify(e.body).includes('invented-credential'));
     return true;
   });
+  const flagged = formOf('API key: invented-credential');
+  flagged.set('text', 'Review aB79pLm0F8VhJc5rD42KxZ3q [#File 1]');
+  let review = '';
+  await assert.rejects(post(id, flagged), (err: unknown) => {
+    review = (err as { body: { hint: { review: string } } }).body.hint.review;
+    assert.ok(review);
+    return true;
+  });
+  await assert.rejects(post(id, flagged, review), (err: unknown) => {
+    const e = err as { status: number; body: { hint: { attachment?: string; review?: string } } };
+    assert.equal(e.status, 422);
+    assert.equal(e.body.hint.attachment, '[#File 1]');
+    assert.equal(e.body.hint.review, undefined);
+    return true;
+  });
+  assert.equal(fake.runs.length, 0);
   const bad = formOf();
   bad.set('[#File 1]', new Blob(['test']), '../../other.txt');
   await assert.rejects(post(id, bad), { status: 415 });
