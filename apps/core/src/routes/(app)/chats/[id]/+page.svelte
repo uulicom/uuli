@@ -58,14 +58,15 @@
   import { NO_AI, NO_AI_LINE } from '#lib/no-ai.ts';
   import Button from '#lib/ui/Button.svelte';
   import { refreshWatch, watch } from '#lib/shell/watch.svelte.ts';
-  import { noteCard } from '#lib/chats/store.svelte.ts';
+  import { unseenPosts, atChatTail } from '#lib/chats/activity.ts';
+  import { noteCard, updateReads } from '#lib/chats/store.svelte.ts';
   import PermissionCard from '#lib/chats/PermissionCard.svelte';
   import { permissionsIn } from '#lib/chats/permissions.ts';
   import LiveReadsAsk from '#lib/chats/LiveReadsAsk.svelte';
   import LiveWritesAsk from '#lib/chats/LiveWritesAsk.svelte';
   import FileSaving from '#lib/chats/FileSaving.svelte';
   import { draftInFile } from '#lib/chats/change-head.ts';
-  import ChangeCard from '#lib/chats/ChangeCard.svelte';
+  import ChangeSummary from '#lib/chats/ChangeSummary.svelte';
   import ReadAskCard from '#lib/chats/ReadAskCard.svelte';
   import { readAsksIn } from '#lib/chats/read-asks.ts';
   import WorkBar from '#lib/chats/WorkBar.svelte';
@@ -193,16 +194,58 @@
   const activities = $derived(liveActivityRows(progress?.steps ?? [], true));
   const liveRows = $derived(showAll ? activities : activities.slice(-ACTIVITY_PAGE));
   const timeline = $derived(threadLines(lines, progress?.updates, chats.active[id]?.started));
-  const updateCount = $derived(
-    thinking
+  // Use stable post ids so a read live update stays read when the final answer arrives.
+  const updateIds = $derived.by(() => {
+    const trail = lastLine?.trail;
+    const count = thinking
       ? (progress?.updates?.length ?? 0)
-      : (lastLine?.trail?.updates?.length ?? 0) + (lastLine?.trail?.postIds?.length ?? 0)
-  );
+      : (trail?.updates?.length ?? 0) + (trail?.postIds?.length ?? 0);
+    return count
+      ? timeline
+          .filter((l) => l.post)
+          .slice(-count)
+          .map((l) => l.id)
+      : [];
+  });
+  const unseen = $derived(unseenPosts(updateIds, updateReads[id]));
+  const updateCount = $derived(unseen.length);
   function jumpToUpdates() {
-    if (!scroller || !updateCount) return;
-    const posts = scroller.querySelectorAll('[data-chat-update]');
-    posts[posts.length - updateCount]?.scrollIntoView({ block: 'start' });
+    const posts = scroller?.querySelectorAll<HTMLElement>('[data-chat-update]');
+    const first = Array.from(posts ?? []).find((p) => p.dataset.chatUpdate === unseen[0]);
+    if (first) first.scrollIntoView({ block: 'start' });
+    else scroller?.scrollTo({ top: scroller.scrollHeight });
   }
+  function readTail() {
+    if (
+      !scroller ||
+      !atChatTail(scroller) ||
+      document.hidden ||
+      !document.hasFocus() ||
+      chats.open !== id
+    )
+      return;
+    const last = updateIds.at(-1);
+    if (!last || !updateCount) return;
+    updateReads[id] = {
+      last,
+      count: updateIds.length,
+      started: progress?.started ?? chats.active[id]?.started
+    };
+  }
+  $effect(() => {
+    if (!scroller || !updateCount) return;
+    const frame = requestAnimationFrame(readTail);
+    const resize = new ResizeObserver(readTail);
+    resize.observe(scroller);
+    window.addEventListener('focus', readTail);
+    document.addEventListener('visibilitychange', readTail);
+    return () => {
+      cancelAnimationFrame(frame);
+      resize.disconnect();
+      window.removeEventListener('focus', readTail);
+      document.removeEventListener('visibilitychange', readTail);
+    };
+  });
   $effect(() => {
     void id;
     void liveLine;
@@ -365,7 +408,7 @@
     void progress?.steps.length;
     void chats.liveSets?.[id];
     const s = scroller;
-    if (!s || s.scrollHeight - s.scrollTop - s.clientHeight > 120) return;
+    if (!s || !atChatTail(s)) return;
     void tick().then(() => s.scrollTo({ top: s.scrollHeight }));
   });
 
@@ -417,7 +460,7 @@
     const s = scroller;
     const entering = viewing !== id;
     viewing = id;
-    if (!entering && s && s.scrollHeight - s.scrollTop - s.clientHeight > 120) return;
+    if (!entering && s && !atChatTail(s)) return;
     void tick().then(() =>
       scroller?.scrollTo({ top: scroller.scrollHeight, behavior: ms(1) ? 'smooth' : 'auto' })
     );
@@ -1178,7 +1221,11 @@
     </ActionCard>
   {/if}
 
-  <div bind:this={scroller} class="min-h-0 flex-1 overflow-y-auto px-6 py-6 md:px-9">
+  <div
+    bind:this={scroller}
+    onscroll={readTail}
+    class="min-h-0 flex-1 overflow-y-auto px-6 py-6 md:px-9"
+  >
     <div class="@container mx-auto flex min-h-full max-w-[44rem] flex-col gap-5">
       {#each timeline as l (l.key ?? l.id)}
         <!-- One line that cannot be shown never takes the chat with it: it shows plainly, and the
@@ -1186,7 +1233,7 @@
         <svelte:boundary onerror={(e) => reportError(e, 'a chat line')}>
           {#if l.post}
             <article
-              data-chat-update
+              data-chat-update={l.id}
               class="flex min-w-0 scroll-mt-4 flex-col gap-1.5"
               aria-label={AI_NAME[l.post.provider] + ' update'}
             >
@@ -1451,9 +1498,7 @@
                 <ReadAskCard asks={readAsksIn(l.trail)} chat={id} answer={l.id} />
               {/if}
               <!-- What this answer changed on the Mac, with Apply or Undo (2026-12-07). -->
-              {#each work.setsFor(id, l.id) as set (set.id)}
-                <ChangeCard {set} chat={id} drafts={draftsIn(l.trail)} />
-              {/each}
+              <ChangeSummary sets={work.setsFor(id, l.id)} chat={id} drafts={draftsIn(l.trail)} />
               <!-- A tool this answer asked to install, with Install or Uninstall (2026-12-07). -->
               {#each installs.for(id, l.id) as item (item.id)}
                 <InstallCard {item} chat={id} />
@@ -1561,9 +1606,9 @@
       {/each}
       <div class="empty:hidden" aria-live="polite">{@render decisions(progress?.decisions)}</div>
       {#if thinking}
-        {#each chats.liveSets?.[id] ?? [] as set (set.code ?? set.id)}
-          <ChangeCard {set} chat={id} />
-        {/each}
+        {#key id}
+          <ChangeSummary sets={chats.liveSets?.[id] ?? []} chat={id} />
+        {/key}
       {/if}
       <span class="sr-only" aria-live="polite">{progress?.updates?.at(-1)?.text ?? ''}</span>
       {#if waitingForSetup}
@@ -1635,16 +1680,17 @@
             {@render reaction(l)}
           </div>
           <p class="text-content-secondary text-small flex flex-wrap items-center gap-2">
-            <Icon name="clock" size={14} />Queued until this answer finishes
+            <Icon name="clock" size={14} />
+            <span class="queued-label">Queued</span>
             <span aria-hidden="true">·</span>
             <button
               type="button"
               class="text-accent-label pressable rounded-4 hover:underline"
               aria-keyshortcuts={platform.shortcut.aria('Enter')}
-              title="Restart the reply with all queued messages"
+              title="Send all queued messages now and restart the current reply"
               onclick={() => void sendNow(id)}
             >
-              Restart reply now
+              Send now
             </button>
           </p>
           <div class="-me-2 flex flex-wrap items-center justify-end gap-0.5">
@@ -1676,7 +1722,7 @@
             class="text-accent-label text-caption rounded-6 px-2 py-1 font-medium hover:underline"
             onclick={jumpToUpdates}
           >
-            {updateCount === 1 ? 'View update' : 'View ' + updateCount + ' updates'}
+            {updateCount === 1 ? '1 new update' : updateCount + ' new updates'}
           </button>
         {/if}
         {#if liveLine}
@@ -1814,8 +1860,7 @@
       {#if composerWarning}
         <span class="text-status-danger-label" role="status">{composerWarning}</span>
       {:else if thinking}
-        Enter queues your message. {platform.shortcut.label('Enter')} restarts the reply with your new
-        message.
+        Enter queues your message. {platform.shortcut.label('Enter')} sends it now.
       {:else if selected?.privateMode}
         AI is off in Private mode. <a class="text-accent-label" href={NO_AI_LINE.href}>
           Review settings
@@ -1828,3 +1873,36 @@
     </p>
   </div>
 </main>
+
+<style>
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    @supports (background-clip: text) or (-webkit-background-clip: text) {
+      .queued-label {
+        background-image: linear-gradient(
+          105deg,
+          var(--color-content-secondary) 35%,
+          var(--color-accent-label) 46%,
+          var(--color-content-primary) 50%,
+          var(--color-accent-label) 54%,
+          var(--color-content-secondary) 65%
+        );
+        background-size: 250% 100%;
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+        text-shadow: 0 0 6px color-mix(in srgb, var(--color-accent-label) 24%, transparent);
+        animation: queued-shine calc(3 * var(--motion-ambient)) ease-in-out infinite;
+      }
+    }
+  }
+
+  @keyframes queued-shine {
+    from {
+      background-position: 100% 50%;
+    }
+    80%,
+    to {
+      background-position: 0% 50%;
+    }
+  }
+</style>

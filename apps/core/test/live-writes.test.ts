@@ -1783,6 +1783,7 @@ test('a folder grant survives research, stays scoped, and can be revoked while w
     assert.match(await edit('East', 'West'), /Done now/);
     assert.equal(readFileSync(file, 'utf8'), '<main>West</main>');
     assert.equal(first.write!.set!.items[0].steps?.length, 3);
+    assert.equal(setView(first.write!.set!).items[0].revisions, 3);
     const save = (token: string, target: string, because = question) =>
       call(token, 'write_file', { path: target, text: '<main>New</main>', because });
     assert.match(await save(other.token, '~/Notes/Reports/other.html'), /Waiting for/);

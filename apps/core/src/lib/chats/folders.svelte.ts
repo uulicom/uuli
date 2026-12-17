@@ -177,3 +177,10 @@ export async function setChatPrivate(id: string, on: boolean) {
     }
   );
 }
+
+export async function renameChat(id: string, title: string) {
+  if (!(await call('/api/chats/' + encodeURIComponent(id), 'POST', { rename: title })))
+    return toast('Couldn’t rename this chat. Check the name and try again.');
+  chats.titles[id] = title;
+  await loadChats().catch(() => toast('Name saved. Reopen the sidebar to refresh it.'));
+}

@@ -6,12 +6,13 @@ import {
   draftInFile,
   changeCard,
   changeGroups,
+  changeSummary,
   discardLabel,
   previewLabel,
   savedFileLabel,
   proposedAction
 } from '../src/lib/chats/change-head.ts';
-import type { WorkItem } from '../src/lib/chats/work.svelte.ts';
+import type { WorkItem, WorkSet } from '../src/lib/chats/work.svelte.ts';
 
 const item = (state: WorkItem['state'], over: Partial<WorkItem> = {}): WorkItem => ({
   id: `w-${Math.random()}`,
@@ -141,4 +142,49 @@ test('only matching, complete new text files take the place of an expanded draft
   assert.equal(matches({ kind: 'edit' }), false);
   assert.equal(matches({ diff: [...file.diff, { op: '…', text: '2 more lines' }] }), false);
   assert.equal(matches({ diff: [{ op: '+', text: 'Garden' }] }), false);
+});
+
+const workSet = (items: WorkItem[], mode: WorkSet['mode'] = 'ask', id = 'a'): WorkSet => ({
+  items,
+  mode,
+  id,
+  message: null,
+  at: '',
+  code: 'review'
+});
+
+test('one summary covers separate saves, combined revisions and multiple sets', () => {
+  const edits = [item('applied'), item('applied')];
+  for (const mode of ['ask', 'session'] as const) {
+    const set = workSet(edits, mode);
+    for (const message of [null, 'answer']) {
+      const summary = changeSummary([{ ...set, message }]);
+      assert.equal(summary.label, '2 changes');
+      assert.equal(summary.file, edits[0].shown);
+      assert.equal(summary.visible.length, 0);
+      assert.deepEqual(summary.folded[0].items, edits);
+    }
+  }
+  assert.equal(changeSummary([workSet([item('applied', { revisions: 3 })])]).label, '3 changes');
+  const many = changeSummary([
+    workSet(edits),
+    workSet([item('applied', { shown: 'other.md' })], 'session', 'b')
+  ]);
+  assert.equal(many.label, '3 changes · 2 files');
+  assert.equal(many.folded.length, 2);
+});
+test('a single delivery stays visible, and pending decisions and failed checks never fold', () => {
+  const done = item('applied');
+  assert.equal(changeSummary([workSet([done])]).visible.length, 1);
+  assert.equal(changeSummary([workSet([done], 'session')]).label, '1 change');
+  const wait = item('waiting');
+  const failed = item('applied', { kind: 'check', code: 1 });
+  const pass = item('applied', { kind: 'check', code: 0 });
+  const set = workSet([done, wait, failed, pass]);
+  const summary = changeSummary([set]);
+  assert.deepEqual(summary.visible[0].items, [wait, failed]);
+  assert.equal(summary.visible[0].code, 'review');
+  assert.equal(summary.folded[0].code, undefined);
+  assert.equal(summary.label, '1 change · 1 check passed');
+  assert.equal(set.items.length, 4);
 });
