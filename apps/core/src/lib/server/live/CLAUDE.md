@@ -4,6 +4,8 @@ A persistent Codex chat can call `share_update` to post a milestone in its own t
 
 A chat's read and write tools: what the user's AI may read and change on this Mac during one chat turn, through Uuli's own MCP endpoint (`/mcp/local`). Rulings: `docs/decisions/2026-12-07_a-chat-reads-the-mac-live.md` (reads), `docs/decisions/2026-12-07_uuli-writes-on-the-mac.md` (writes, work sessions, commands, commits). Paths are from `apps/core/`.
 
+- `launch.ts` checks chat app requests and their local targets (`docs/decisions/2026-12-17_open-an-app-from-chat.md`).
+
 ## Reads
 
 - `turn.ts`: one open turn per chat call. `liveTools(access)` is null unless `liveReads` is true; then files (when there is a home), the calendar, messages and mail under their own switches. `openTurn` makes the token (32 random bytes, kept by its hash), `turnOf` finds it, `closeTurn` ends it when the call ends. Evidence numbers continue across all reads in the turn. `localUrl()` names the endpoint on the app's own port (`PORT`, else `UULI_PORT`, else 4600).

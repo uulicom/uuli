@@ -3,6 +3,8 @@
 // in the calendar. Showing in a folder and the calendar work on the Mac and
 // Windows; their capability rows say so, and a row that gains a system needs
 // its branch here in the same change.
+import { realpathSync } from 'node:fs';
+import { isSandboxed } from '../sandbox.ts';
 import { win32 } from 'node:path';
 import { run, type RunOptions } from '../exec.ts';
 import { os } from '../os.ts';
@@ -108,4 +110,51 @@ export async function addToCalendar(icsFile: string): Promise<boolean | Unavaila
   if (off) return off;
   if (os === 'win32') return openItem(icsFile, { timeoutMs: 10_000 });
   return (await run('/usr/bin/open', ['-a', 'Calendar', icsFile], { timeoutMs: 10_000 })).ok;
+}
+
+// Exact installation paths. An AI cannot supply an executable, flags or a URL.
+const applications = {
+  'Microsoft Edge': '/Applications/Microsoft Edge.app',
+  'Google Chrome': '/Applications/Google Chrome.app',
+  Safari: '/Applications/Safari.app',
+  Firefox: '/Applications/Firefox.app',
+  'Visual Studio Code': '/Applications/Visual Studio Code.app',
+  Cursor: '/Applications/Cursor.app',
+  TextEdit: '/System/Applications/TextEdit.app',
+  Preview: '/System/Applications/Preview.app',
+  Finder: '/System/Library/CoreServices/Finder.app',
+  Notes: '/System/Applications/Notes.app',
+  Mail: '/System/Applications/Mail.app',
+  Calendar: '/System/Applications/Calendar.app',
+  Slack: '/Applications/Slack.app'
+} as const;
+export type LaunchName = keyof typeof applications;
+export const launchNames = Object.keys(applications) as LaunchName[];
+
+export function launchArgs(app: LaunchName, path?: string): string[] | null {
+  if (!Object.hasOwn(applications, app)) return null;
+  if (path === undefined) return [applications[app]];
+  if (!path.startsWith('/') || /[\x00-\x1f]/.test(path)) return null;
+  return app === 'Finder' ? ['-R', path] : ['-a', applications[app], path];
+}
+
+export async function launchOnMac(app: LaunchName, path?: string): Promise<boolean> {
+  if (unavailable('open-app') || isSandboxed() || process.env.UULI_SCAN_HOME) return false;
+  const args = launchArgs(app, path);
+  if (!args) return false;
+  try {
+    const resolved = realpathSync(applications[app]);
+    // Current macOS installs Safari on the system's signed Cryptex volume.
+    if (
+      resolved !== applications[app] &&
+      !(
+        app === 'Safari' &&
+        resolved === '/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app'
+      )
+    )
+      return false;
+    return (await runAction('/usr/bin/open', args, { timeoutMs: 5000 })).ok;
+  } catch {
+    return false;
+  }
 }

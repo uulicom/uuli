@@ -557,3 +557,18 @@ test('Linear attachment diagnostics never store or export comment details', asyn
     for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
   });
 });
+
+test('app launch logs and exports an outcome without app or file names', async (t) => {
+  const db = openHistory(join(root, 'app-request'));
+  t.after(() => db.close());
+  await withHistory(db, () => {
+    const data = { outcome: 'opened' } as const;
+    record('chat.launch', data);
+    record('chat.launch', { ...data, app: secret, path: secret } as typeof data);
+  });
+  assert.equal(db.read(0).length, 1);
+  assert.ok(!JSON.stringify(db.read(0)).includes(secret));
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
+  assert.match(strFromU8(files['events.jsonl']), /chat.launch/);
+});

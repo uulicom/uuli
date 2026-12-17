@@ -43,6 +43,9 @@ import { slottedParts, type BlockLine } from '../recall/prompt.ts';
 import type { SentLine } from '../recall/index.ts';
 import { listFolder, readFile } from './files.ts';
 import { readCalendarRange, readWhole, searchMail, searchMemory, searchMessages } from './known.ts';
+import { launchNames } from '@uuli/platform';
+import { canLaunch, launch } from './launch.ts';
+import { PERMIT_WAIT_MS } from '../ai/permits.ts';
 import { hasWebSearch, searchWeb } from './web-search.ts';
 import { searchHistory } from './history.ts';
 import { pageWait, readPage } from './pages.ts';
@@ -97,6 +100,7 @@ export const LOCAL_SERVER = 'uuli-local';
 
 /** How long each tool may take before it answers that it took too long. */
 export const TOOL_MS: Record<LiveTool, number> = {
+  open_application: PERMIT_WAIT_MS + 15000,
   list_folder: 3_000,
   read_file: 10_000,
   search_files: 9_000,
@@ -504,6 +508,17 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
   }
   // A Make idea ends with a draft in this chat. Only stored reads and drafting are available.
   if (turn.tools.makeIdea) return server;
+  if (turn.chat && canLaunch() && !turn.access?.privateMode)
+    server.registerTool(
+      'open_application' satisfies LiveTool,
+      {
+        title: 'Open an app on this Mac',
+        description:
+          'Only when the user asks, open or focus a supported app. Include the absolute local path (or ~/ path) to open a document or project with it. Use Finder to reveal a file. Wait for approval and report the actual outcome. No commands or URLs.',
+        inputSchema: { app: z.enum(launchNames), path: z.string().min(1).max(4096).optional() }
+      },
+      ({ app, path }) => answer(turn, 'open_application', () => launch(turn, app, path))
+    );
   if (hasWebSearch(turn.chat))
     server.registerTool(
       'search_web' satisfies LiveTool,
@@ -779,7 +794,7 @@ function hearTurn(server: McpServer, turn: LiveTurn, pending: LiveTool[]): void 
           },
           outcome === 'failed' ? 'error' : 'info'
         );
-        if (!debug) return;
+        if (!debug || tool === 'open_application') return;
         const { text } = resultText(result);
         const shown =
           outcome === 'changed'

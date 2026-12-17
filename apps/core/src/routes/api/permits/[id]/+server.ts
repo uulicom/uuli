@@ -10,16 +10,23 @@ export async function POST({ params, request }) {
   const body = (await request.json().catch(() => null)) as {
     allow?: unknown;
     remember?: unknown;
+    launchScope?: unknown;
     code?: unknown;
   } | null;
   if (typeof body?.allow !== 'boolean') error(400, 'allow: not true or false');
   if (typeof body.code !== 'string') error(400, 'code: missing');
   if (body.remember !== undefined && (body.remember !== true || !body.allow))
     error(400, 'Invalid permission choice.');
+  const scope = body.launchScope;
+  if (
+    scope !== undefined &&
+    (body.remember || !body.allow || (scope !== 'chat' && scope !== 'always'))
+  )
+    error(400);
   const ok =
     body.remember === true
       ? await allowConnection(params.id, body.code)
-      : answerPermit(params.id, body.code, body.allow);
+      : answerPermit(params.id, body.code, body.allow, scope);
   if (!ok) error(404, 'That ask is no longer waiting.');
   return json({ ok: true });
 }

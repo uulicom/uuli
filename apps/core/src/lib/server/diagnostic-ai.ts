@@ -167,6 +167,9 @@ export const aiEvents = {
     beforeTool: z.literal(true).optional(),
     reason: z.enum(['read', 'changed', 'waiting', 'failed', 'refused'])
   }),
+  'chat.launch': z.strictObject({
+    outcome: z.enum(['opened', 'blocked', 'declined', 'failed', 'revoked'])
+  }),
   'chat.linearUpload': z.strictObject({ outcome: z.enum(['confirmed', 'unconfirmed']) }),
   'chat.linearComment': z.strictObject({
     attempt: count,

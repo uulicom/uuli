@@ -61,11 +61,11 @@
         }
       }[setup.setting]
   );
-  async function reply(allow: boolean, remember = false) {
+  async function reply(allow: boolean, remember = false, launchScope?: 'chat' | 'always') {
     if (busy) return;
     busy = true;
     try {
-      await answer(ask, allow, remember);
+      await answer(ask, allow, remember, launchScope);
     } catch {
       toast('That ask is no longer waiting, so nothing ran.');
     }
@@ -73,7 +73,39 @@
   }
 </script>
 
-{#if ask.upload}
+{#if ask.launch}
+  <ActionCard icon="app" label="App permission" title={'Open ' + ask.launch.app + '?'}>
+    {#if ask.launch.target}<p class="action-detail text-small copyable wrap-anywhere">
+        {ask.launch.target}
+      </p>{/if}
+    <p class="text-small text-content-secondary">
+      Remembered permission covers direct requests naming this app and any file or folder. You can
+      forget it in Settings.
+    </p>
+    <div class="action-footer">
+      <Button size="sm" disabled={busy} onclick={() => void reply(true)}>Open once</Button>
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={busy}
+        onclick={() => void reply(true, false, 'chat')}
+      >
+        Allow for this chat
+      </Button>
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={busy}
+        onclick={() => void reply(true, false, 'always')}
+      >
+        Always allow this app
+      </Button>
+      <Button size="sm" variant="quiet" disabled={busy} onclick={() => void reply(false)}>
+        Not now
+      </Button>
+    </div>
+  </ActionCard>
+{:else if ask.upload}
   {@const file = ask.upload}
   <ActionCard
     icon="file"

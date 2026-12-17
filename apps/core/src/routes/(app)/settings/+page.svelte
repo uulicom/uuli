@@ -38,6 +38,7 @@
   import Setup from '#lib/flow/Setup.svelte';
   import ChatPreview from '#lib/settings/ChatPreview.svelte';
   import AgentTools from '#lib/settings/AgentTools.svelte';
+  import AppPermissions from '#lib/settings/AppPermissions.svelte';
   import LiveReads from '#lib/settings/LiveReads.svelte';
   import LiveWrites from '#lib/settings/LiveWrites.svelte';
   import LiveInstalls from '#lib/settings/LiveInstalls.svelte';
@@ -815,6 +816,7 @@
         <section class="grid gap-3">
           <h2 class="text-heading font-semibold">Files, installs & calendar</h2>
           <div class="card divide-border-subtle divide-y">
+            <AppPermissions />
             <div id="files" tabindex="-1"><LiveReads bind:checked={liveReads} save /></div>
             <div id="write" tabindex="-1"><LiveWrites readsOn={liveReads} save /></div>
             <div id="install" tabindex="-1"><LiveInstalls /></div>
