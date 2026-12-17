@@ -114,3 +114,57 @@ export function draftMatches(text: string, item: WorkItem) {
 export function draftInFile(text: string, sets: WorkSet[]) {
   return sets.some((set) => set.items.some((item) => draftMatches(text, item)));
 }
+
+/** Group successful work across one answer. Reviews and failures stay in the conversation. */
+export function changeSummary(sets: WorkSet[]) {
+  const visible: WorkSet[] = [];
+  const folded: WorkSet[] = [];
+  const files = new Map<string, string>();
+  let changes = 0,
+    checks = 0,
+    commands = 0,
+    commits = 0;
+  for (const set of sets) {
+    const done: WorkItem[] = [];
+    const other: WorkItem[] = [];
+    for (const i of set.items) {
+      if (
+        i.state !== 'applied' ||
+        i.timedOut ||
+        i.note ||
+        ((i.kind === 'command' || i.kind === 'check') && i.code !== 0)
+      ) {
+        other.push(i);
+        continue;
+      }
+      done.push(i);
+      if (i.kind === 'check') checks++;
+      else if (i.kind === 'command') commands++;
+      else if (i.kind === 'commit') commits++;
+      else {
+        changes += i.revisions ?? 1;
+        files.set(i.path ?? i.shown, i.shown);
+      }
+    }
+    if (other.length || set.asks?.length) visible.push({ ...set, items: other });
+    if (done.length) folded.push({ ...set, items: done, asks: [], code: undefined });
+  }
+  // Keep a single delivered file immediately accessible outside coding sessions.
+  if (
+    changes === 1 &&
+    !commands &&
+    !checks &&
+    !commits &&
+    !visible.length &&
+    folded[0]?.mode === 'ask'
+  )
+    return { visible: sets, folded: [], label: '', file: '' };
+  const parts: string[] = [];
+  if (changes) parts.push(changes === 1 ? '1 change' : changes + ' changes');
+  if (files.size > 1) parts.push(files.size + ' files');
+  if (checks) parts.push(checks === 1 ? '1 check passed' : checks + ' checks passed');
+  if (commands) parts.push(commands === 1 ? '1 command' : commands + ' commands');
+  if (commits) parts.push(commits === 1 ? '1 commit' : commits + ' commits');
+  const file = files.size === 1 ? [...files.values()][0] : '';
+  return { visible, folded, label: parts.join(' · '), file };
+}

@@ -4,6 +4,7 @@ import { notices, type Notice } from '#lib/chats/card-notices.ts';
 import { keepCardAction } from '#lib/server/chat-actions.ts';
 import { saveChatLine } from '#lib/server/truth/chat-line-saves.ts';
 import { withAttachments } from '#lib/server/chat-attachments.ts';
+import { record } from '#lib/server/diagnostics.ts';
 import { checkInput } from '#lib/server/direct-input.ts';
 import { DRAFT_CHARS } from '#lib/draft-cards.ts';
 import { error, json } from '@sveltejs/kit';
@@ -27,7 +28,7 @@ import { codeFor, setsOf, setView, type ChangeSet } from '#lib/server/live/chang
 import { moveToo } from '#lib/server/live/list.ts';
 import { pressPage } from '#lib/server/live/pages.ts';
 import { unnote } from '#lib/server/noted.ts';
-import { markPrivate } from '#lib/server/chat-privacy.ts';
+import { markPrivate, renameChat } from '#lib/server/chat-privacy.ts';
 
 function reviewCard(set: ChangeSet) {
   return {
@@ -133,6 +134,7 @@ export async function POST({ params, request }) {
     again?: string;
     readFolder?: { answer?: unknown; path?: unknown; yes?: unknown };
     titlePrivate?: unknown;
+    rename?: unknown;
   };
   if (body.notice) {
     const { line, kind, index, key } = body.notice;
@@ -181,6 +183,21 @@ export async function POST({ params, request }) {
     // Busy or moved on: the folder is added, and the next question reads it.
     if (!said || said === 'busy') return json({ ok: true, again: false });
     return json({ ok: true, again: true, ...withAnswerSets(params.id, said) });
+  }
+  if (body.rename !== undefined) {
+    try {
+      if (typeof body.rename !== 'string') error(400);
+      const title = body.rename.replace(/\s+/g, ' ').trim();
+      if (!title || title.length > 120 || title.includes('\0'))
+        error(400, 'Choose a name up to 120 characters.');
+      checkInput('chat', title);
+      if (!(await renameChat(params.id, title))) error(404);
+      record('chat.rename', { outcome: 'saved' });
+      return json({ ok: true });
+    } catch (e) {
+      record('chat.rename', { outcome: 'failed' }, 'warn');
+      throw e;
+    }
   }
   if (typeof body.titlePrivate === 'boolean' || body.titlePrivate === null) {
     if (!(await markPrivate(params.id, body.titlePrivate))) error(404);

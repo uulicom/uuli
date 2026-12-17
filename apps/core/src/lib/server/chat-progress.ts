@@ -173,6 +173,7 @@ export class AnswerProgress {
     const raw = this.shape ? this.shapedSoFar() : turnText(turnSteps(this.events));
     const draft = shownDraft(raw);
     return {
+      started: Math.round(performance.timeOrigin + this.started),
       ...(this.fileRevision ? { fileRevision: this.fileRevision } : {}),
       ...(this.updates.length ? { updates: [...this.updates] } : {}),
       lastActivity: this.lastActivity,
@@ -501,8 +502,18 @@ export class AnswerProgress {
     const waiting =
       tool && tool.does !== 'read' && (outcome === 'waiting' || hasReceipt(APPROVAL_RECEIPT));
     const web = name === 'search_web';
-    const timeout = web && (obj(meta)['uuli/webFailure'] === 'timeout' || receipt === WEB_TIMEOUT);
-    const limit = web && (obj(meta)['uuli/webFailure'] === 'limit' || receipt === WEB_LIMIT);
+    const reason = web ? obj(meta)['uuli/webFailure'] : undefined;
+    const webDetail = !web
+      ? undefined
+      : reason === 'cancelled'
+        ? 'search cancelled'
+        : reason === 'unverified'
+          ? 'no verified result'
+          : reason === 'timeout' || receipt === WEB_TIMEOUT
+            ? 'timed out'
+            : reason === 'limit' || receipt === WEB_LIMIT
+              ? 'search limit reached'
+              : undefined;
     const unconfirmed =
       FILE_CHANGES.has(name) && outcome !== 'applied' && !hasReceipt(FILE_RECEIPT);
     if (waiting) {
@@ -510,15 +521,10 @@ export class AnswerProgress {
         ? 'Asked for your approval'
         : 'Waiting for your approval';
       call.step.done = 'asked for your approval';
-    } else if (failed || (tool && outcome === 'failed') || timeout || limit || unconfirmed) {
+    } else if (failed || (tool && outcome === 'failed') || webDetail || unconfirmed) {
       call.step.failed = true;
-      call.step.detail = timeout
-        ? 'timed out'
-        : limit
-          ? 'search limit reached'
-          : unconfirmed && !failed
-            ? 'no file change confirmed'
-            : 'did not work';
+      call.step.detail =
+        webDetail ?? (unconfirmed && !failed ? 'no file change confirmed' : 'did not work');
       if (unconfirmed) delete call.step.done;
     } else {
       const found = ['search', 'check', 'read'].includes(call.verb) ? countWords(content) : null;

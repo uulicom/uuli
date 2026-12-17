@@ -29,8 +29,9 @@
   let {
     set,
     chat,
+    wholeSet = true,
     drafts = []
-  }: { set: WorkSet; chat: string; drafts?: { text: string }[] } = $props();
+  }: { wholeSet?: boolean; set: WorkSet; chat: string; drafts?: { text: string }[] } = $props();
 
   let open = $state<Record<string, boolean>>({});
   let missing = $state<Record<string, boolean>>({});
@@ -394,7 +395,7 @@
       {/each}
     </ul>
   {/each}
-  {#if card.button || (!set.expired && grouped.completed > 1)}
+  {#if card.button || (wholeSet && !set.expired && grouped.completed > 1)}
     <div class="action-footer">
       {#if card.button && set.code}
         <Button size="sm" disabled={blocked} onclick={() => void act({ apply: set.code })}>
@@ -409,7 +410,7 @@
           {set.items.length > 1 ? discardLabel(grouped.pending) : 'Discard'}
         </Button>
       {/if}
-      {#if !set.expired && grouped.completed > 1}
+      {#if wholeSet && !set.expired && grouped.completed > 1}
         <Button
           variant="quiet"
           size="sm"

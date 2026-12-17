@@ -73,6 +73,7 @@ export interface ChatActivity {
 }
 
 export interface ProgressView {
+  started?: number;
   /** Refresh the chat's own cards only when a file changes. Never stream their contents. */
   fileRevision?: number;
   updates?: ChatUpdate[];

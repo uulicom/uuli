@@ -40,16 +40,26 @@ export function chatStatus(
     : { group: 'Finished', label: 'Completed', icon: 'check', duration: trail?.ms };
 }
 
+export type UpdateRead = { started?: number; count: number; last: string };
+
+export function unseenPosts(ids: string[], seen?: UpdateRead) {
+  return seen ? ids.slice(ids.lastIndexOf(seen.last) + 1) : ids;
+}
+
+export function atChatTail(s: Pick<HTMLElement, 'scrollHeight' | 'scrollTop' | 'clientHeight'>) {
+  return s.clientHeight > 0 && s.scrollHeight - s.scrollTop - s.clientHeight <= 8;
+}
+
 export function activityLabel(
   status: ChatStatus,
   active: ChatActivity | null | undefined,
-  now: number
+  now: number,
+  seen?: UpdateRead
 ) {
   if (!active || status.group !== 'Running') return status.label;
   if (now - active.last >= 60_000) return 'Quiet';
-  return active.updates
-    ? 'Running · ' + active.updates + (active.updates === 1 ? ' update' : ' updates')
-    : status.label;
+  const count = active.updates - (seen?.started === active.started ? seen.count : 0);
+  return count > 0 ? 'Running · ' + count + (count === 1 ? ' update' : ' updates') : status.label;
 }
 
 /** A fixed-width clock for the sidebar. */

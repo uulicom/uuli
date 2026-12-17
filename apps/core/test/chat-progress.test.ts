@@ -299,6 +299,8 @@ test('a timeout, an interrupted call or a response without a file receipt cannot
   progress.again('Add a second correction');
   tool('s', 'search_web', { content: [{ type: 'text', text: WEB_TIMEOUT }] });
   tool('r', 'search_web', { content: [{ type: 'text', text: WEB_LIMIT }] });
+  tool('c', 'search_web', { isError: true, _meta: { 'uuli/webFailure': 'cancelled' } });
+  tool('u', 'search_web', { isError: true, _meta: { 'uuli/webFailure': 'unverified' } });
   tool('f', 'finish_file');
   const trail = progress.finish();
   assert.deepEqual(
@@ -309,6 +311,8 @@ test('a timeout, an interrupted call or a response without a file receipt cannot
       [true, 'interrupted'],
       [true, 'timed out'],
       [true, 'search limit reached'],
+      [true, 'search cancelled'],
+      [true, 'no verified result'],
       [true, 'interrupted']
     ]
   );

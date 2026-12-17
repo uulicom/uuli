@@ -199,6 +199,20 @@ test('change storage keeps only the action and outcome', async (t) => {
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
   assert.match(strFromU8(files['events.jsonl']), /chat.changeHistory/);
 });
+test('a rename never records the new title', async (t) => {
+  const db = openHistory(join(root, 'rename'));
+  t.after(() => db.close());
+  await withHistory(db, () => {
+    const event = { outcome: 'saved' } as const;
+    record('chat.rename', event);
+    record('chat.rename', { ...event, title: secret } as typeof event);
+  });
+  assert.equal(db.read(0).length, 1);
+  assert.ok(!JSON.stringify(db.read(0)).includes(secret));
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
+  assert.match(strFromU8(files['events.jsonl']), /chat.rename/);
+});
 test('file permissions export only a scope and outcome, never the folder or chat', async (t) => {
   const db = openHistory(join(root, 'saving'));
   t.after(() => db.close());
