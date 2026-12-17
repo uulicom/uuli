@@ -101,8 +101,7 @@
    * answers are reading text, with what they took folded under them. Its steps show as they
    * happen, then the answer as the AI writes it. Uuli answers one
    * turn at a time: what you send while it answers waits under
-   * the thinking line with Send now, and the shortcut (Command or Ctrl with Enter) sends it now,
-   * into the answer being written.
+   * the thinking line. Send now restarts the reply with all queued messages.
    */
   const id = $derived(page.params.id ?? '');
   // This chat's tool asks show here, in the chat; the layer over the screen shows the rest.
@@ -372,6 +371,7 @@
   // The box grows with what is typed, up to about six lines.
   $effect(() => {
     void text;
+    void composer.files.length;
     if (!box) return;
     box.style.blockSize = 'auto';
     box.style.blockSize = `${Math.min(box.scrollHeight, 152)}px`;
@@ -433,7 +433,6 @@
   function typing(e: KeyboardEvent) {
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
     e.preventDefault();
-    // Command or Ctrl with Enter sends now, into the answer being written.
     submit(undefined, e.metaKey || e.ctrlKey);
   }
 
@@ -1509,7 +1508,7 @@
               type="button"
               class="text-accent-label pressable rounded-4 hover:underline"
               aria-keyshortcuts={platform.shortcut.aria('Enter')}
-              title="Add it to the answer Uuli is writing"
+              title="Restart the reply with all queued messages"
               onclick={() => void sendNow(id)}
             >
               Send now
@@ -1581,61 +1580,65 @@
     {/if}
     <form
       bind:this={form}
-      class="field focus-within:border-accent-line mx-auto flex flex-wrap w-full max-w-[44rem] items-end gap-x-1.5 rounded-14 py-1.5 ps-1.5 pe-1.5 focus-within:shadow-[0_0_0_3px_var(--color-accent-surface)]"
+      class="field focus-within:border-accent-line mx-auto flex w-full max-w-[44rem] flex-col gap-2 rounded-14 py-1.5 ps-3.5 pe-1.5 focus-within:shadow-[0_0_0_3px_var(--color-accent-surface)]"
       onsubmit={(e) => {
         e.preventDefault();
         submit();
       }}
     >
       <!-- The form shows the focus ring for its textarea, so the textarea's own outline is off. -->
-      <Attachments {composer} {box} onremove={clearWarning} />
-      <textarea
-        bind:this={box}
-        bind:value={composer.text}
-        oninput={clearWarning}
-        rows="1"
-        placeholder={listening ? 'Listening…' : 'Message Uuli'}
-        aria-label="Message Uuli"
-        class="copyable text-reading placeholder:text-content-muted min-w-0 flex-1 resize-none self-center bg-transparent py-1.5 outline-none"
-        onkeydown={typing}></textarea>
-      <button
-        type="button"
-        class="pressable flex size-9 shrink-0 items-center justify-center rounded-10 {listening
-          ? 'bg-accent-surface text-accent-label shadow-[0_0_0_4px_var(--color-accent-surface)]'
-          : 'text-content-muted hover:text-content-primary hover:bg-surface-card-hover'}"
-        aria-label={listening ? 'Listening. Let go to review.' : 'Hold to talk'}
-        title="Hold to talk, release to review"
-        disabled={transcribing || !!transcript}
-        aria-pressed={listening}
-        onpointerdown={holdStart}
-        onpointerup={holdEnd}
-        onpointerleave={holdEnd}
-        onpointercancel={holdEnd}
-        onkeydown={(e) => micKey(e, true)}
-        onkeyup={(e) => micKey(e, false)}
-        onblur={holdEnd}
-      >
-        <Icon name="mic" size={18} />
-      </button>
-      <!-- One filled button in view: while "What's true?" is open, its Save is the filled one. -->
-      <Button
-        type="submit"
-        variant={wrong ? 'quiet' : 'primary'}
-        class="size-9! px-0! disabled:scale-90 disabled:opacity-30!"
-        disabled={!text.trim() && !composer.files.length}
-        aria-label={thinking ? 'Send after this answer' : 'Send'}
-        title={thinking ? 'Send after this answer' : 'Send'}
-      >
-        <Icon name="send" size={17} stroke={2} />
-      </Button>
+      <div class="flex min-w-0 gap-2">
+        <Attachments {composer} {box} onremove={clearWarning}>
+          <textarea
+            bind:this={box}
+            bind:value={composer.text}
+            oninput={clearWarning}
+            rows="1"
+            placeholder={listening ? 'Listening…' : 'Message Uuli'}
+            aria-label="Message Uuli"
+            class="composer-scroll copyable text-reading placeholder:text-content-muted min-w-0 flex-auto resize-none bg-transparent py-1.5 pe-2 outline-none"
+            onkeydown={typing}></textarea>
+          {#snippet actions()}
+            <button
+              type="button"
+              class="pressable flex size-9 shrink-0 items-center justify-center rounded-10 {listening
+                ? 'bg-accent-surface text-accent-label shadow-[0_0_0_4px_var(--color-accent-surface)]'
+                : 'text-content-muted hover:text-content-primary hover:bg-surface-card-hover'}"
+              aria-label={listening ? 'Listening. Let go to review.' : 'Hold to talk'}
+              title="Hold to talk, release to review"
+              disabled={transcribing || !!transcript}
+              aria-pressed={listening}
+              onpointerdown={holdStart}
+              onpointerup={holdEnd}
+              onpointerleave={holdEnd}
+              onpointercancel={holdEnd}
+              onkeydown={(e) => micKey(e, true)}
+              onkeyup={(e) => micKey(e, false)}
+              onblur={holdEnd}
+            >
+              <Icon name="mic" size={18} />
+            </button>
+            <!-- One filled button in view: while "What's true?" is open, its Save is the filled one. -->
+            <Button
+              type="submit"
+              variant={wrong ? 'quiet' : 'primary'}
+              class="size-9! px-0! disabled:scale-90 disabled:opacity-30!"
+              disabled={!text.trim() && !composer.files.length}
+              aria-label={thinking ? 'Send after this answer' : 'Send'}
+              title={thinking ? 'Send after this answer' : 'Send'}
+            >
+              <Icon name="send" size={17} stroke={2} />
+            </Button>
+          {/snippet}
+        </Attachments>
+      </div>
     </form>
     <p class="text-content-muted text-caption mx-auto mt-2 max-w-[44rem] text-center">
       {#if composerWarning}
         <span class="text-status-danger-label" role="status">{composerWarning}</span>
       {:else if thinking}
-        Uuli is answering. Enter sends your message after this answer; {platform.shortcut.label(
-          'Enter'
-        )} adds it to this one.
+        Enter queues your message. {platform.shortcut.label('Enter')} restarts the reply with your new
+        message.
       {:else if selected?.privateMode}
         AI is off in Private mode. <a class="text-accent-label" href={NO_AI_LINE.href}>
           Review settings

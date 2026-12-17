@@ -311,7 +311,7 @@
     </header>
 
     <form
-      class="in-turn field focus-within:border-accent-line flex flex-wrap min-h-14 items-center gap-x-2 rounded-14 ps-2 pe-2 focus-within:shadow-[0_0_0_3px_var(--color-accent-surface)]"
+      class="in-turn field focus-within:border-accent-line flex flex-col gap-2 rounded-14 py-1.5 ps-3.5 pe-1.5 focus-within:shadow-[0_0_0_3px_var(--color-accent-surface)]"
       style:--i="1"
       aria-label="Ask Uuli"
       onsubmit={(e) => {
@@ -319,43 +319,50 @@
         void go();
       }}
     >
-      <Attachments {composer} {box} disabled={starting} />
-      <textarea
-        bind:this={box}
-        bind:value={composer.text}
-        rows="1"
-        disabled={starting}
-        onkeydown={(e) => {
-          if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
-          e.preventDefault();
-          void go();
-        }}
-        placeholder="Ask Uuli anything"
-        aria-label="Start a chat with Uuli"
-        class="text-reading placeholder:text-content-muted max-h-40 min-w-0 flex-1 resize-none bg-transparent py-2 outline-none [field-sizing:content]"
-      ></textarea>
-      {#if !composer.text && !composer.files.length && !starting}
-        <button
-          type="button"
-          aria-keyshortcuts={platform.shortcut.aria('N')}
-          class="text-content-muted hover:text-content-primary text-small flex shrink-0 items-center gap-2 rounded-8 px-1 py-1"
-          onclick={() => void startChat('')}
-        >
-          <span class="hidden sm:inline">New chat</span>
-          <kbd class="border-border-control rounded-6 border px-1.5 py-0.5 font-sans">
-            {platform.shortcut.label('N')}
-          </kbd>
-        </button>
-      {/if}
-      <button
-        type="submit"
-        class="text-content-secondary hover:text-content-primary hover:bg-surface-card-hover pressable flex size-9 items-center justify-center rounded-10 disabled:opacity-30"
-        disabled={starting || (!composer.text.trim() && !composer.files.length)}
-        aria-label="Start the chat"
-        title="Start the chat"
-      >
-        <Icon name="send" size={17} stroke={2} />
-      </button>
+      <div class="flex min-w-0 gap-2">
+        <Attachments {composer} {box} disabled={starting}>
+          <div class="flex min-w-0 flex-1 items-start gap-2">
+            <textarea
+              bind:this={box}
+              bind:value={composer.text}
+              rows="1"
+              disabled={starting}
+              onkeydown={(e) => {
+                if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+                e.preventDefault();
+                void go();
+              }}
+              placeholder="Ask Uuli anything"
+              aria-label="Start a chat with Uuli"
+              class="composer-scroll text-reading placeholder:text-content-muted max-h-40 min-w-0 flex-1 resize-none self-stretch bg-transparent py-1.5 pe-2 outline-none [field-sizing:content]"
+            ></textarea>
+            {#if !composer.text && !composer.files.length && !starting}
+              <button
+                type="button"
+                aria-keyshortcuts={platform.shortcut.aria('N')}
+                class="text-content-muted hover:text-content-primary text-small flex shrink-0 items-center gap-2 rounded-8 px-1 py-1"
+                onclick={() => void startChat('')}
+              >
+                <span class="hidden sm:inline">New chat</span>
+                <kbd class="border-border-control rounded-6 border px-1.5 py-0.5 font-sans">
+                  {platform.shortcut.label('N')}
+                </kbd>
+              </button>
+            {/if}
+          </div>
+          {#snippet actions()}
+            <button
+              type="submit"
+              class="text-content-secondary hover:text-content-primary hover:bg-surface-card-hover pressable flex size-9 items-center justify-center rounded-10 disabled:opacity-30"
+              disabled={starting || (!composer.text.trim() && !composer.files.length)}
+              aria-label="Start the chat"
+              title="Start the chat"
+            >
+              <Icon name="send" size={17} stroke={2} />
+            </button>
+          {/snippet}
+        </Attachments>
+      </div>
     </form>
     {#if boxed}
       <div class="card flex flex-col gap-2 px-3 py-2.5">

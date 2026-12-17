@@ -616,6 +616,27 @@ body {
   }
 }
 
+/* Keep the input and image strip scrollable without reserving a full scrollbar. */
+@utility composer-scroll {
+  scrollbar-width: thin;
+  /* WebKit can size the placeholder wider than the text box at increased page zoom. */
+  &::placeholder {
+    max-inline-size: 100%;
+  }
+  @supports selector(::-webkit-scrollbar) {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+    &::-webkit-scrollbar {
+      inline-size: 4px;
+      block-size: 4px;
+    }
+    &::-webkit-scrollbar-thumb {
+      background: color-mix(in srgb, var(--color-content-muted) 42%, transparent);
+      border-radius: 4px;
+    }
+  }
+}
+
 @utility field {
   background: var(--color-surface-sunken);
   border: 1px solid var(--color-border-control);
