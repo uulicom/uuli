@@ -815,6 +815,8 @@ function liveWords(
       return { kind, text: 'Reading a Mac window', done: 'read a Mac window', verb: 'read' };
     case 'use_control':
       return { kind, text: 'Using a Mac control', done: 'used a Mac control', verb: 'use' };
+    case 'run_skill':
+      return { kind, text: 'Running a skill script', done: 'ran a skill script', verb: 'use' };
     case 'use_skill':
       return { kind, text: 'Reading a skill', done: 'read a skill', verb: 'read' };
     case 'search_files':

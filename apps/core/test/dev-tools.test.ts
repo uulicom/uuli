@@ -20,7 +20,7 @@ const { openPermitCall, closePermitCall, permitAsks, answerPermit, askLocal, rem
 async function rpc(
   token: string,
   name?: string,
-  args: Record<string, string | boolean> = {},
+  args: Record<string, string | boolean | string[]> = {},
   scope = ''
 ) {
   const res = await handleLocalMcp(
@@ -660,6 +660,185 @@ for (const cli of ['claude', 'codex'] as const) {
       assert.equal(await rememberPermit(revoked.id, revoked.code), false);
       assert.equal((await retry).isError, true);
       assert.equal((await settings()).skills, null);
+    }
+  );
+}
+
+for (const cli of ['claude', 'codex'] as const) {
+  test(
+    cli +
+      ' runs only the approved installed script, preserving empty arguments and revoking exact repeats',
+    async (t) => {
+      const { clearPreviews, skillKey } = await import('../src/lib/server/ai/chat-driver.ts');
+      const { GET, POST } = await import('../src/routes/api/agent-tools/+server.ts');
+      const { readFileSync, existsSync } = await import('node:fs');
+      const env = { ...process.env };
+      Object.assign(process.env, {
+        UULI_APP: '1',
+        VITE_UULI_DESKTOP_DEV: 'daily',
+        UULI_SAMPLE_SECRET: 'hiddenvalue'
+      });
+      delete process.env.UULI_SCAN_HOME;
+      t.after(async () => {
+        for (const k of ['UULI_APP', 'VITE_UULI_DESKTOP_DEV', 'UULI_SAMPLE_SECRET'])
+          delete process.env[k];
+        Object.assign(process.env, env);
+        await clearPreviews();
+      });
+      const db = await memory();
+      await clearPreviews();
+      const agent = { cli };
+      const access = {
+        agent,
+        liveReads: true,
+        liveWrites: true,
+        aiReadsText: true,
+        folders: [],
+        sources: {}
+      };
+      await db.setSetting('access', access);
+      await db.setSetting(skillKey(agent), true);
+      const name = 'garden-helper';
+      const dir = join(home, '.' + cli, 'skills', name);
+      const command = join(home, '.local/bin/garden-mock');
+      const marker = join(dir, 'receipt');
+      mkdirSync(join(dir, 'scripts'), { recursive: true });
+      mkdirSync(join(home, '.local/bin'), { recursive: true });
+      writeFileSync(
+        join(dir, 'SKILL.md'),
+        'Use `~/.local/bin/garden-mock` with account, folder and name. Also supports scripts/report.sh and scripts/link.sh.'
+      );
+      const code =
+        '#!/bin/zsh\n[ -z "$UULI_SAMPLE_SECRET" ] || exit 4\nprintf "%s|%s|%s\\n" "$1" "$2" "$3" >>receipt\necho garden-complete\necho ' +
+        secret +
+        '\n';
+      writeFileSync(command, code, { mode: 0o700 });
+      writeFileSync(join(dir, 'scripts/report.sh'), 'echo report-ok\n');
+      symlinkSync(command, join(dir, 'scripts/link.sh'));
+      const args = { name, script: '~/.local/bin/garden-mock', args: ['garden', '', 'seed swap'] };
+      const start = (question = 'Run the garden helper', writes = true) => {
+        const chat = 'flowers';
+        const turn = openTurn({
+          agent,
+          access: { ...access, liveWrites: writes },
+          chat,
+          firstLine: 1,
+          now: new Date(),
+          question
+        })!;
+        const call = openPermitCall({ chat, scope: 'chat:' + chat, where: 'A chat' }, [], true);
+        turn.devTools = devTools(turn, call, false);
+        const close = () => {
+          closeTurn(turn);
+          closePermitCall(call);
+        };
+        t.after(close);
+        return {
+          run: (input = args) => rpc(turn.token, 'run_skill', input),
+          read: () => rpc(turn.token, 'use_skill', { name }),
+          list: () => rpc(turn.token),
+          close
+        };
+      };
+      const wait = async () => {
+        for (let i = 0; i < 200 && !permitAsks().length; i++)
+          await new Promise((r) => setTimeout(r, 5));
+        const [card] = permitAsks();
+        assert.ok(card?.local?.command);
+        return card;
+      };
+      const disabled = start('Read', false);
+      assert.doesNotMatch(JSON.stringify(await disabled.list()), /run_skill/);
+      const first = start();
+      assert.equal((await first.run()).isError, true);
+      assert.match(JSON.stringify(await first.read()), /garden-mock/);
+      for (const script of ['scripts/link.sh', 'scripts/unlisted.sh', '~/.local/bin/other']) {
+        assert.equal((await first.run({ ...args, script })).isError, true);
+      }
+      assert.equal((await first.run({ ...args, args: [secret] })).isError, true);
+      assert.equal(permitAsks().length, 0);
+      const denied = first.run();
+      const card = await wait();
+      assert.equal(
+        card.fields.find((f) => f.name === 'Arguments')?.value,
+        JSON.stringify(args.args)
+      );
+      assert.equal(existsSync(marker), false);
+      answerPermit(card.id, card.code, false);
+      assert.equal((await denied).isError, true);
+      assert.equal((await first.run()).isError, true);
+      assert.equal(existsSync(marker), false);
+      const stopped = start();
+      await stopped.read();
+      const cancelled = stopped.run();
+      const stoppedCard = await wait();
+      stopped.close();
+      assert.equal(answerPermit(stoppedCard.id, stoppedCard.code, true), false);
+      assert.equal((await cancelled).isError, true);
+      assert.equal(existsSync(marker), false);
+      const stale = start();
+      await stale.read();
+      const replaced = stale.run();
+      const old = await wait();
+      writeFileSync(command, code + 'echo changed\n');
+      answerPermit(old.id, old.code, true);
+      assert.equal((await replaced).isError, true);
+      assert.equal(existsSync(marker), false);
+      writeFileSync(command, code);
+      const allowed = start();
+      await allowed.read();
+      const pending = allowed.run();
+      const save = await wait();
+      assert.equal(await rememberPermit(save.id, save.code), true);
+      const result = await pending;
+      assert.match(JSON.stringify(result), /garden-complete/);
+      assert.ok(!JSON.stringify(result).includes(secret));
+      assert.equal((await allowed.run()).isError, true);
+      assert.equal(readFileSync(marker, 'utf8'), 'garden||seed swap\n');
+      const again = start();
+      await again.read();
+      assert.match(JSON.stringify(await again.run()), /garden-complete/);
+      assert.equal(readFileSync(marker, 'utf8'), 'garden||seed swap\ngarden||seed swap\n');
+      const updated = start();
+      await updated.read();
+      writeFileSync(command, code + 'echo updated\n');
+      const edited = updated.run();
+      const changedCard = await wait();
+      answerPermit(changedCard.id, changedCard.code, false);
+      assert.equal((await edited).isError, true);
+      writeFileSync(command, code);
+      const different = again.run({ ...args, args: ['changed'] });
+      const fresh = await wait();
+      answerPermit(fresh.id, fresh.code, false);
+      assert.equal((await different).isError, true);
+      const other = start('A different request');
+      await other.read();
+      const repeat = other.run();
+      const ask = await wait();
+      answerPermit(ask.id, ask.code, false);
+      assert.equal((await repeat).isError, true);
+      const bundled = other.run({ ...args, script: 'scripts/report.sh', args: [] });
+      const once = await wait();
+      answerPermit(once.id, once.code, true);
+      assert.match(JSON.stringify(await bundled), /report-ok/);
+      const url = new URL('http://localhost/api/agent-tools?preview');
+      const settings = async () => (await GET({ url } as Parameters<typeof GET>[0])).json();
+      assert.equal((await settings()).commands, skillKey(agent));
+      await POST({
+        request: new Request(url, {
+          method: 'POST',
+          body: JSON.stringify({ revokeCommands: skillKey(agent) })
+        })
+      } as Parameters<typeof POST>[0]);
+      assert.equal((await settings()).commands, null);
+      const revoked = start();
+      await revoked.read();
+      const no = revoked.run();
+      const last = await wait();
+      await db.setSetting('access', { ...access, liveWrites: false });
+      answerPermit(last.id, last.code, true);
+      assert.equal((await no).isError, true);
+      assert.equal(readFileSync(marker, 'utf8'), 'garden||seed swap\ngarden||seed swap\n');
     }
   );
 }

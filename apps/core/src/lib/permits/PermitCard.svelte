@@ -296,6 +296,16 @@
       </p>
       <div class="action-footer">
         <Button size="sm" disabled={busy} onclick={() => void reply(true)}>{allowWords}</Button>
+        {#if ask.local?.command}
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={busy}
+            onclick={() => void reply(true, true)}
+          >
+            <Icon name="rocket" size={16} /> Always allow this command
+          </Button>
+        {/if}
         {#if ask.connection}
           <Button variant="secondary" size="sm" disabled={busy} onclick={() => (confirming = true)}>
             <Icon name="rocket" size={16} class="inline-block align-text-bottom" /> Always allow all {ask

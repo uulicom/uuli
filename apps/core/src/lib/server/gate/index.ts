@@ -118,6 +118,7 @@ export const EXITS = {
   'live:read_file': ASKED,
   'live:list_skills': ASKED,
   'live:use_skill': ASKED,
+  'live:run_skill': ASKED,
   'live:inspect_window': ASKED,
   'live:use_control': ASKED,
   'live:search_files': ASKED,

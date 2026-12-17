@@ -29,7 +29,7 @@ const missing = () => ({
 });
 
 // Only plain files below a trusted root. Never load a hook, run a script or expand commands.
-async function plain(path: string, max: number) {
+export async function plain(path: string, max: number, executable = false) {
   if ((await realpath(path)) !== path) return;
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
@@ -37,6 +37,7 @@ async function plain(path: string, max: number) {
     if (
       !info.isFile() ||
       info.nlink !== 1 ||
+      (executable && !(info.mode & 0o100)) ||
       info.size > max ||
       info.mode & 0o022 ||
       info.uid !== process.getuid?.() ||
@@ -95,11 +96,13 @@ export function skillPath(turn: LiveTurn, home: string, path: string) {
   }
 }
 
+export type SkillSource = { folder: string; body: string; root: string };
 export async function readSkills(
   turn: LiveTurn,
   home: string,
   input?: { name: string; file?: string },
-  onlyRoot?: string
+  onlyRoot?: string,
+  opened?: (source: SkillSource) => void
 ): Promise<LiveRead> {
   const { agent, access } = turn;
   if (agent.cli !== 'claude' && agent.cli !== 'codex') return missing();
@@ -172,6 +175,7 @@ export async function readSkills(
         const doc = file === 'SKILL.md' ? body : await plain(path, 256_000).catch(() => undefined);
         if (!doc?.trim()) return missing();
         words = doc;
+        if (file === 'SKILL.md') opened?.({ folder, body, root: dir });
       } else {
         const desc = /^description:[ \t]*(.+)$/im.exec(meta)?.[1]?.trim();
         if (desc) words += ' · ' + desc.slice(0, 220);

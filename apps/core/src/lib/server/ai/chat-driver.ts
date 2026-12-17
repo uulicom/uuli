@@ -66,11 +66,12 @@ export async function clearPreviews(keep?: AgentChoice) {
   if (keep) await chatPreview(keep);
   await (
     await memory()
-  ).db.query('delete from settings where (key=$1 or key like $2) and key not in ($3,$4)', [
+  ).db.query('delete from settings where (key=$1 or key like $2) and key not in ($3,$4,$5)', [
     PREVIEW_SETTING,
     PREVIEW_SETTING + ':%',
     keep ? previewKey(keep) : '',
-    keep ? skillKey(keep) : ''
+    keep ? skillKey(keep) : '',
+    keep ? skillKey(keep) + ':runs' : ''
   ]);
 }
 
