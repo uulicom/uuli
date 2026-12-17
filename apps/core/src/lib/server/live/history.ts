@@ -211,7 +211,7 @@ const wordsIn = (s: string | undefined) =>
  * dates, the last year; with dates and no words, at most two weeks.
  */
 export async function searchHistory(
-  q: { words?: string; from?: string; to?: string; limit?: number },
+  q: { words?: string; from?: string; to?: string; limit?: number; offset?: number },
   access: AccessChoice | null,
   now: Date
 ): Promise<LiveRead> {
@@ -234,6 +234,7 @@ export async function searchHistory(
     );
   const limit = Math.min(HISTORY_MAX, Math.max(1, Math.floor(q.limit ?? HISTORY_MAX)));
 
+  const offset = q.offset ?? 0;
   const files = (await historyFiles(home)).filter((f) => existsSync(f.path));
   const end = to < now ? to : now;
   if (end <= start) return said('The requested range begins in the future.');
@@ -249,7 +250,7 @@ export async function searchHistory(
   // Rows the scan's own rules never give, by kind, each address once: counted, never shown.
   const kept = new Map<string, Set<string>>();
   for (const v of read.flatMap((r) => r.visits).sort((a, b) => b.at.getTime() - a.at.getTime())) {
-    if (lines.length >= limit) break;
+    if (lines.length > limit) break;
     const row = historyRow(v.url, v.title);
     if (row.kind === 'held') {
       kept.set(row.why, (kept.get(row.why) ?? new Set()).add(v.url));
@@ -269,6 +270,7 @@ export async function searchHistory(
     const key = `${text}@${Math.floor(v.at.getTime() / 60_000)}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    if (seen.size <= offset) continue;
     const when = dateWords(v.at, now);
     const at = v.at.toISOString();
     lines.push(
@@ -312,7 +314,9 @@ export async function searchHistory(
     ...(!lines.length && !held && !kept.size && read.some((r) => !r.refused)
       ? [`Nothing in the history ${words.length ? 'holds those words' : 'falls'} in that range.`]
       : []),
-    ...(lines.length >= limit ? ['There may be more: give more words or a shorter range.'] : [])
+    ...(lines.length > limit
+      ? [`More matches. Repeat the same search with offset ${offset + limit}.`]
+      : [])
   ];
-  return { heading: 'Their browser history, read just now', lines, notes };
+  return { heading: 'Their browser history, read just now', lines: lines.slice(0, limit), notes };
 }

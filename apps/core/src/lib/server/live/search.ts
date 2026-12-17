@@ -151,7 +151,8 @@ export async function searchFiles(
   folder: string | undefined,
   what: What,
   limit: number,
-  access: AccessChoice | null
+  access: AccessChoice | null,
+  offset = 0
 ): Promise<LiveRead> {
   const q = query.trim();
   if (q.length < 2) return said('Give at least two letters to search for.');
@@ -171,12 +172,12 @@ export async function searchFiles(
     // A file in a folder set to titles and dates only matches by name, never by its text.
     if (h.line !== undefined && titlesOnlyAt(ok.path, access)) return;
     seen.add(key);
-    hits.push(h);
+    if (seen.size > offset) hits.push(h);
   };
 
   if (what !== 'text') {
     for (const p of await spotlight(['-onlyin', c.path, '-name', q], until)) add({ path: p });
-    if (!hits.length)
+    if (!seen.size)
       await walk(c.path, c.homeReal, until, async (path) => {
         if (nameMatches(basename(path), q)) add({ path });
         return hits.length >= max;
@@ -227,7 +228,7 @@ export async function searchFiles(
         ]
       : []),
     ...(hits.length >= max
-      ? [`There may be more: search a smaller folder, or give more words.`]
+      ? [`There may be more. Repeat the same search with offset ${offset + max}.`]
       : []),
     'Open a hit with read_file to read around it.'
   ];

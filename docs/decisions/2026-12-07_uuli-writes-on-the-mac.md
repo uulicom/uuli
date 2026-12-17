@@ -81,7 +81,7 @@ Why: asked "does that mean we can code here now?", Uuli answered that it could r
 
 ## Limits
 
-- A turn with writes: 40 tool calls (80 in a session), 120,000 characters read, 20 files and 2,000 changed lines before the rest waits, 8 commands. The chat follows `2026-12-15_chat-progress-and-stop.md`. Each command keeps its own limit.
+- Revised 2026-12-17 (@joshxpierce). Research never consumes permission to design or save a file. The safeguards for changes still apply. After 20 files or 2,000 changed lines, further changes wait for approval. A work session turn can run eight checks or commands. The chat follows `2026-12-15_chat-progress-and-stop.md`. Each command keeps its own limit.
 - Chats only.
 
 ## Measured (7 Dec 2026, this Mac)

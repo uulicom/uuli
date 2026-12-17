@@ -55,7 +55,8 @@ const missing = () =>
 export async function listFolder(
   asked: string,
   depth: number,
-  access: AccessChoice | null
+  access: AccessChoice | null,
+  offset = 0
 ): Promise<LiveRead> {
   const c = check(asked, access);
   if (!c.ok) return said(REFUSED[c.why]);
@@ -66,6 +67,7 @@ export async function listFolder(
   const entries: string[] = [];
   let left = 0;
   let more = 0;
+  let skipped = 0;
   const walk = async (dir: string, prefix: string, level: number) => {
     const found = await readdir(dir, { withFileTypes: true }).catch(() => null);
     if (!found) return;
@@ -81,10 +83,15 @@ export async function listFolder(
         continue;
       }
       if (e.isDirectory()) {
-        entries.push(`${prefix}${e.name}/`);
+        if (skipped < offset) skipped++;
+        else entries.push(`${prefix}${e.name}/`);
         if (level < depth && !NOT_WALKED.has(e.name))
           await walk(path, `${prefix}${e.name}/`, level + 1);
       } else if (e.isFile()) {
+        if (skipped < offset) {
+          skipped++;
+          continue;
+        }
         const s = await stat(path).catch(() => null);
         entries.push(
           s
@@ -99,9 +106,14 @@ export async function listFolder(
     ...(left
       ? [`${left} entries Uuli does not open were left out (keys, settings, a .git folder).`]
       : []),
-    ...(more ? [`${more} more entries were not listed: list a folder inside it.`] : [])
+    ...(more ? [`More entries. Repeat with offset ${offset + entries.length}.`] : [])
   ];
-  if (!entries.length) return { heading: '', lines: [], notes: [...notes, 'The folder is empty.'] };
+  if (!entries.length)
+    return {
+      heading: '',
+      lines: [],
+      notes: [...notes, offset ? 'No more entries.' : 'The folder is empty.']
+    };
   const line: LiveLine = {
     cite: `folder:${where}`,
     text: '',

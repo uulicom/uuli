@@ -6,6 +6,7 @@ import { SEARCH_CONTEXT, READ_CONTEXT } from '#lib/agent-context.ts';
 // tool's gate, is numbered after the prompt's lines, sealed (file text and other people's words
 // fenced) and recorded in the ledger before it is given. Nothing here changes the Mac or memory.
 // docs/decisions/2026-12-07_a-chat-reads-the-mac-live.md
+import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
@@ -50,7 +51,7 @@ import { said, type LiveRead } from './lines.ts';
 import { withReadOffer } from './read-asks.ts';
 import { repoHistory } from './repo.ts';
 import { searchFiles } from './search.ts';
-import { ENDED, LAST_LINE, SPENT, turnOf, type LiveTurn } from './turn.ts';
+import { ENDED, turnOf, type LiveTurn } from './turn.ts';
 import type { ToolCallTrace } from '#lib/chats/turn-trace.ts';
 import {
   commit,
@@ -181,23 +182,60 @@ function within<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
 const judgedText = (l: LiveRead['lines'][number]) =>
   l.whole ?? (l.passage ? passageJudged(l.passage) : l.text);
 
+// Compare only recent searches in this turn. New pages, new filters and changed
+// results are progress. Never keep search text or suppress a write or a file read.
+const recent = new WeakMap<LiveTurn, { query: string; result: string; at: number }[]>();
+const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+function searchCheck(turn: LiveTurn, tool: LiveTool, args: object) {
+  const query = digest([tool, Object.entries(args).sort(([a], [b]) => a.localeCompare(b))]);
+  const history = recent.get(turn) ?? [];
+  recent.set(turn, history);
+  const last = history.filter((entry) => entry.query === query).slice(-3);
+  if (
+    last.length === 3 &&
+    last.every((entry) => entry.result === last[0].result) &&
+    performance.now() - last[2].at < 30_000
+  )
+    return null;
+  return (lines: LiveRead['lines'], notes: string[]) => {
+    history.push({
+      query,
+      result: digest([lines.map((l) => [l.cite, judgedText(l)]), notes]),
+      at: performance.now()
+    });
+    if (history.length > 12) history.shift();
+  };
+}
+
 /**
  * One tool's answer: read, kept by the gate, numbered from the turn, sealed and recorded first.
  * The turn hears its lines before the AI does.
  */
-async function answer(turn: LiveTurn, tool: LiveTool, read: (gate: Gate) => Promise<LiveRead>) {
+async function answer(
+  turn: LiveTurn,
+  tool: LiveTool,
+  read: (gate: Gate) => Promise<LiveRead>,
+  search?: object
+) {
   const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
-  if (turn.closed) return text(ENDED);
-  if (turn.calls >= turn.maxCalls || turn.chars >= turn.maxChars || turn.next > LAST_LINE)
-    return text(SPENT);
+  if (turn.closed) return { ...text(ENDED), isError: true };
+  const remember = search ? searchCheck(turn, tool, search) : undefined;
+  if (remember === null)
+    return {
+      ...text(
+        'This search returned the same results three times. Use the results you have, try different filters or continue with the requested work.'
+      ),
+      isError: true
+    };
   turn.calls++;
   const gate = await openGate(`live:${tool}`, turn.standIns ? { standIns: turn.standIns } : {});
   let got: LiveRead;
   try {
-    got = await within(read(gate), TOOL_MS[tool], said(TOO_LONG));
+    got = await within(read(gate), TOOL_MS[tool], { ...said(TOO_LONG), failed: true });
   } catch (e) {
     console.error(`uuli: the chat's ${tool} failed`, e);
-    got = said('Uuli could not read that just now.');
+    got = { ...said('Uuli could not read that just now.'), failed: true };
   }
   if (tool === 'read_page') {
     (turn.pages ??= []).push(got.page ?? { host: null, outcome: 'unavailable' });
@@ -209,15 +247,7 @@ async function answer(turn: LiveTurn, tool: LiveTool, read: (gate: Gate) => Prom
     )
   ).map((k) => k.l);
   const numbered: SentLine[] = [];
-  let room = turn.maxChars - turn.chars;
-  let cut = 0;
   for (const l of kept) {
-    const size = judgedText(l).length;
-    if (turn.next > LAST_LINE || (numbered.length && size > room)) {
-      cut++;
-      continue;
-    }
-    room -= size;
     numbered.push({
       n: turn.next++,
       cite: l.cite,
@@ -236,20 +266,22 @@ async function answer(turn: LiveTurn, tool: LiveTool, read: (gate: Gate) => Prom
       ? { text: e.text, passage: { ...e.passage, n: e.n } }
       : { text: `[${e.n}] ${e.text}`, theirs: e.theirs, ...(e.mine ? { mine: e.mine } : {}) }
   );
-  const notes = [...got.notes, ...(cut ? [`${cut} more lines did not fit. ${SPENT}`] : [])];
+  const notes = got.notes;
   const sealed = await gate.seal({
     system: [],
     prompt: [...(blocks.length ? slottedParts(got.heading, blocks) : []), ...notes]
   });
   const out = [sealed.system.text, sealed.prompt.text].filter((t) => t.trim()).join('\n\n');
-  // Reserve sealed output before the ledger awaits so simultaneous lookups share one budget.
+  // Bound one sealed response, never later calls. Do not split a privacy fence or a receipt.
   if (LIVE_TOOLS[tool].does === 'read') {
     if (turn.closed) return text(ENDED);
-    if (out.length > turn.maxChars - turn.chars) return text(SPENT);
+    if (out.length > (turn.write ? 120_000 : 60_000))
+      return {
+        ...text('That result is too large for one read. Ask for a smaller range or fewer results.'),
+        isError: true
+      };
   }
   const receipt = got.waiting ? APPROVAL_RECEIPT : '';
-  const length = out.length + receipt.length;
-  turn.chars += length;
   const r = await recorded(
     {
       gate,
@@ -262,10 +294,8 @@ async function answer(turn: LiveTurn, tool: LiveTool, read: (gate: Gate) => Prom
     },
     async () => ({ ok: true, tokens: null })
   );
-  if (r.ledgerId === null) {
-    turn.chars -= length;
-    return text(NOT_RECORDED);
-  }
+  if (r.ledgerId === null) return { ...text(NOT_RECORDED), isError: true };
+  if (!got.failed) remember?.(kept, got.notes);
   turn.lines.push(...numbered);
   // Someone else's words reached the AI: the chat's tool permits ask again (`ai/permits.ts`).
   if (turn.chat && othersReadIn(numbered)) othersEntered(chatScope(turn.chat));
@@ -291,7 +321,7 @@ async function answer(turn: LiveTurn, tool: LiveTool, read: (gate: Gate) => Prom
   if (WRITES.has(tool)) (turn.made ??= []).push(tool);
   if (WRITES.has(tool) && !numbered.length)
     return text([HELD_CHANGE, out].filter(Boolean).join('\n\n'));
-  if (tool === 'read_page' && (!got.page || got.page.outcome === 'unavailable'))
+  if (got.failed || (tool === 'read_page' && (!got.page || got.page.outcome === 'unavailable')))
     return { ...text(out), isError: true };
   return text(out || 'Nothing to give.');
 }
@@ -329,6 +359,13 @@ const callOf = (turn: LiveTurn, a: BecauseSaid): ToolCall => ({
   ...(a.said ? { said: a.said } : {})
 });
 
+const pageOffset = z
+  .number()
+  .int()
+  .nonnegative()
+  .optional()
+  .describe('Use the offset returned for the next page.');
+
 // Both providers use these same handlers. Codex can schedule calls in parallel when every
 // tool advertised by an MCP server is safe to overlap.
 function registerLookups(server: McpServer, turn: LiveTurn): void {
@@ -341,11 +378,18 @@ function registerLookups(server: McpServer, turn: LiveTurn): void {
       annotations: { readOnlyHint: true },
       title: 'Search what Uuli knows',
       description: `${SEARCH_CONTEXT} Use it when the background does not answer. ${FENCED}`,
-      inputSchema: { query: z.string() }
+      inputSchema: { query: z.string(), offset: pageOffset }
     },
-    ({ query }) =>
-      answer(turn, 'search_memory', (gate) =>
-        searchMemory(query, gate, now, turn.tools.files ? { fileAccess: access } : {})
+    (q) =>
+      answer(
+        turn,
+        'search_memory',
+        (gate) =>
+          searchMemory(q.query, gate, now, {
+            offset: q.offset,
+            ...(turn.tools.files ? { fileAccess: access } : {})
+          }),
+        q
       )
   );
   server.registerTool(
@@ -371,10 +415,11 @@ function registerLookups(server: McpServer, turn: LiveTurn): void {
           person: z.string().optional().describe('A name or part of one'),
           from: z.string().optional().describe('A date, such as "2026-12-01"'),
           to: z.string().optional(),
-          limit: z.number().int().min(1).max(20).optional()
+          limit: z.number().int().min(1).max(20).optional(),
+          offset: pageOffset
         }
       },
-      (q) => answer(turn, 'search_messages', (gate) => searchMessages(q, gate))
+      (q) => answer(turn, 'search_messages', (gate) => searchMessages(q, gate), q)
     );
   if (turn.tools.mail)
     server.registerTool(
@@ -387,10 +432,11 @@ function registerLookups(server: McpServer, turn: LiveTurn): void {
           words: z.string().optional(),
           from: z.string().optional().describe('Who sent it: a name, an address or part of one'),
           since: z.string().optional().describe('A date, such as "2026-12-01"'),
-          limit: z.number().int().min(1).max(20).optional()
+          limit: z.number().int().min(1).max(20).optional(),
+          offset: pageOffset
         }
       },
-      (q) => answer(turn, 'search_mail', (gate) => searchMail(q, gate))
+      (q) => answer(turn, 'search_mail', (gate) => searchMail(q, gate), q)
     );
 }
 
@@ -410,8 +456,8 @@ function buildServer(turn: LiveTurn, scope: string | null): McpServer {
     registerDayTools(server, now, (tool, read) => answer(turn, tool, read));
     // Earlier chats, found and read whole, never this one
     // (docs/decisions/2026-12-09_a-chat-can-find-and-open-earlier-chats.md).
-    registerChats(server, list.chat ?? turn.write?.chat ?? null, now, (tool, read) =>
-      answer(turn, tool, read)
+    registerChats(server, list.chat ?? turn.write?.chat ?? null, now, (tool, read, search) =>
+      answer(turn, tool, read, search)
     );
   }
   // A Make idea ends with a draft in this chat. Only stored reads and drafting are available.
@@ -425,7 +471,7 @@ function buildServer(turn: LiveTurn, scope: string | null): McpServer {
           "Look up current public information using the selected AI's native web search. Give just the public topic and question as short exact excerpts from what the user typed in this chat. Keep private details out. Returns findings with source links.",
         inputSchema: { excerpts: z.array(z.string().trim().min(1).max(500)).min(1).max(5) }
       },
-      ({ excerpts }) => answer(turn, 'search_web', () => searchWeb(turn, excerpts))
+      ({ excerpts }) => answer(turn, 'search_web', () => searchWeb(turn, excerpts), { excerpts })
     );
   if (list) registerScamSteps(server, turn);
   // What a kept telling bears on goes back through the tool's gate and the ledger, like any read.
@@ -456,12 +502,13 @@ function buildServer(turn: LiveTurn, scope: string | null): McpServer {
         description: `The files and folders in one folder on the user's Mac, with sizes and changed dates. Path like "~/Documents" or "~/code/app". depth 2 also lists one level inside each folder. Reaches the home folder and the folders the user picked, never Library, hidden settings folders, keys or Uuli's own data. ${FENCED}`,
         inputSchema: {
           path: z.string().describe('The folder, such as "~/Documents"'),
-          depth: z.number().int().min(1).max(2).optional()
+          depth: z.number().int().min(1).max(2).optional(),
+          offset: pageOffset
         }
       },
-      ({ path, depth }) =>
+      ({ path, depth, offset }) =>
         answer(turn, 'list_folder', () =>
-          withReadOffer(turn, path, false, () => listFolder(path, depth ?? 1, access))
+          withReadOffer(turn, path, false, () => listFolder(path, depth ?? 1, access, offset))
         )
     );
     server.registerTool(
@@ -498,14 +545,19 @@ function buildServer(turn: LiveTurn, scope: string | null): McpServer {
           query: z.string().describe('The words to find'),
           in: z.string().optional().describe('The folder to search, such as "~/code"'),
           what: z.enum(['names', 'text', 'both']).optional(),
-          limit: z.number().int().min(1).max(30).optional()
+          limit: z.number().int().min(1).max(30).optional(),
+          offset: pageOffset
         }
       },
-      ({ query, in: folder, what, limit }) =>
-        answer(turn, 'search_files', () =>
-          withReadOffer(turn, folder ?? '~', false, () =>
-            searchFiles(query, folder, what ?? 'both', limit ?? 30, access)
-          )
+      (q) =>
+        answer(
+          turn,
+          'search_files',
+          () =>
+            withReadOffer(turn, q.in ?? '~', false, () =>
+              searchFiles(q.query, q.in, q.what ?? 'both', q.limit ?? 30, access, q.offset)
+            ),
+          q
         )
     );
     server.registerTool(
@@ -576,10 +628,11 @@ function buildServer(turn: LiveTurn, scope: string | null): McpServer {
           words: z.string().optional().describe('Words in the page title or address'),
           from: z.string().optional().describe('The first day, such as "2026-12-05"'),
           to: z.string().optional().describe('The last day; the first day when left out'),
-          limit: z.number().int().min(1).max(40).optional()
+          limit: z.number().int().min(1).max(40).optional(),
+          offset: pageOffset
         }
       },
-      (q) => answer(turn, 'search_history', () => searchHistory(q, access, now))
+      (q) => answer(turn, 'search_history', () => searchHistory(q, access, now), q)
     );
   return server;
 }
@@ -635,7 +688,7 @@ function hearTurn(server: McpServer, turn: LiveTurn): void {
             ? 'waiting'
             : KEEPS.has(tool as LiveTool)
               ? keptOutcome(tool, verdict, !!isError)
-              : tool === 'read_page' && isError
+              : !WRITES.has(tool as LiveTool) && isError
                 ? 'refused'
                 : !WRITES.has(tool as LiveTool)
                   ? 'read'

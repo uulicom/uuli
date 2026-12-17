@@ -446,20 +446,77 @@ describe('the local endpoint', () => {
     assert.ok(turn.toolLog[0].chars > 0, 'the good call answered text');
   });
 
-  test('past the turn budget a tool says so in Uuli’s words and reads nothing', async () => {
+  test('message pages advance across tied dates without repeating results', async () => {
+    const access = {
+      ...ACCESS,
+      deep: { documents: false, searches: false, aiPrompts: false, fullDisk: false, messages: true }
+    };
+    const mem = await memory();
+    await mem.setSetting('access', access);
+    const turn = openTurn({ agent: access.agent, access, firstLine: 1, now: new Date() })!;
+    try {
+      for (const name of ['Apricot', 'Birch', 'Cedar']) {
+        await mem.db.query(
+          `insert into passages (id,source,kind,item,text,at,who,conversation,app)
+          values ($1,'messages','message',$1,$2,'2026-10-01','Wren','Garden','Messages')`,
+          ['msg:' + name, 'Orchard ' + name]
+        );
+      }
+      const args = { words: 'orchard', limit: 2 };
+      const first = await call(turn.token, 'search_messages', args);
+      assert.match(first, /Apricot/);
+      assert.match(first, /Birch/);
+      assert.doesNotMatch(first, /Cedar/);
+      assert.match(first, /offset 2/);
+      const next = await call(turn.token, 'search_messages', { ...args, offset: 2 });
+      assert.match(next, /Cedar/);
+      assert.doesNotMatch(next, /Apricot|Birch|More matches/);
+    } finally {
+      closeTurn(turn);
+    }
+  });
+
+  test('a read-only turn can keep reading and citing past 999 without losing the gate', async () => {
     const turn = openTurn({
       agent: ACCESS.agent,
       access: ACCESS,
       firstLine: 999,
       now: new Date()
     })!;
-    await call(turn.token, 'read_file', { path: '~/Projects/kettle/README.md' });
-    const spent = await call(turn.token, 'read_file', { path: '~/Notes/orchard.md' });
-    closeTurn(turn);
-    assert.match(spent, /read as much as one answer can carry/);
-    assert.deepEqual(
-      turn.lines.map((l) => l.n),
-      [999]
-    );
+    try {
+      for (let i = 0; i < 15; i++) {
+        const got = await call(turn.token, 'read_file', { path: '~/Notes/orchard.md' });
+        assert.match(got, /quince/);
+        assert.doesNotMatch(got, /Q9xLm/);
+      }
+      assert.equal(turn.lines.at(-1)?.n, 1013);
+      assert.equal((await (await memory()).egress({ limit: 25 })).length, 15);
+    } finally {
+      closeTurn(turn);
+    }
+  });
+
+  test('only identical searches with unchanged results are interrupted, within one turn', async () => {
+    const start = () =>
+      openTurn({ agent: ACCESS.agent, access: ACCESS, firstLine: 1, now: new Date() })!;
+    const turn = start();
+    const other = start();
+    const args = { query: 'orchard', what: 'names', in: '~/Notes' };
+    try {
+      for (let i = 0; i < 3; i++)
+        assert.match(await call(turn.token, 'search_files', args), /orchard.md/);
+      const blocked = await rpc(turn.token, 'tools/call', {
+        name: 'search_files',
+        arguments: args
+      });
+      assert.equal((await blocked.json()).result.isError, true);
+      assert.equal((await (await memory()).egress({ limit: 5 })).length, 3);
+      assert.match(await call(turn.token, 'search_files', { ...args, query: 'blob' }), /blob.bin/);
+      assert.match(await call(turn.token, 'read_file', { path: '~/Notes/orchard.md' }), /quince/);
+      assert.match(await call(other.token, 'search_files', args), /orchard.md/);
+    } finally {
+      closeTurn(turn);
+      closeTurn(other);
+    }
   });
 });
