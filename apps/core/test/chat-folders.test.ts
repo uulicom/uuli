@@ -33,6 +33,29 @@ const {
 
 const db = (await memory()).db;
 
+test('starting in a folder saves the destination before the first line and rejects a removed folder', async () => {
+  const { POST } = await import('../src/routes/api/chats/+server.ts');
+  const folder = await createFolder('Garden');
+  assert.ok(folder);
+  const make = () =>
+    POST({
+      request: new Request('http://localhost/api/chats', {
+        method: 'POST',
+        body: JSON.stringify({ folder: folder.id })
+      })
+    } as Parameters<typeof POST>[0]);
+  const { chat } = await (await make()).json();
+  assert.equal(chat.folder_id, folder.id);
+  await db.query(
+    "insert into chat_messages (id,chat_id,role,text) values ($1,$2,'you','First message')",
+    [crypto.randomUUID(), chat.id]
+  );
+  assert.equal((await listChats()).find((c) => c.id === chat.id)?.folder_id, folder.id);
+  await deleteFolder(folder.id, { chats: 'keep' });
+  await assert.rejects(make(), { status: 404 });
+  assert.equal((await listChats()).length, 1);
+});
+
 /** An invented chat with two lines in it. */
 async function chat(title: string): Promise<string> {
   const c = await createChat({ title });

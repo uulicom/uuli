@@ -256,12 +256,14 @@ const keyOf = (l: Line) => l.key ?? l.id;
 export function createChat(
   title: string,
   context?: string,
-  choice?: import('./models.ts').ChatChoice | null
+  choice?: import('./models.ts').ChatChoice | null,
+  folder?: string
 ): Promise<ChatRow> {
   return send<{ chat: ChatRow }>('/api/chats', 'POST', {
     title,
     context,
-    ...(choice ? { choice } : {})
+    ...(choice ? { choice } : {}),
+    ...(folder !== undefined ? { folder } : {})
   }).then((j) => j.chat);
 }
 
