@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, delimiter } from 'node:path';
 import { test, after } from 'node:test';
 import { useEmbedder, useReactor } from '@uuli/models';
@@ -35,7 +35,11 @@ const codex = profile('codex', {
       {
         slug: 'example',
         visibility: 'list',
-        supported_reasoning_levels: [{ effort: 'medium' }, { effort: 'xhigh' }],
+        supported_reasoning_levels: [
+          { effort: 'medium' },
+          { effort: 'xhigh' },
+          { effort: 'persistent' }
+        ],
         default_reasoning_level: 'medium'
       },
       {
@@ -354,4 +358,50 @@ test('alternate logins never inherit primary permissions or silently fall back',
   await mem.setSetting('access', { ...access, privateMode: true });
   assert.deepEqual((await catalog()).profiles, []);
   await assert.rejects(save({ chat: chat.id, choice: { profile: p.id } }), { status: 409 });
+});
+
+test('Persistent requires an individual chat even with saved, folder and profile defaults', async (t) => {
+  const { defaultEfforts } = await import('../src/lib/chats/models.ts');
+  const { defaultsKey, idOf } = await import('../src/lib/server/chat-models.ts');
+  const { createFolder, deleteFolder, moveChats } =
+    await import('../src/lib/server/chat-folders.ts');
+  const { folderKey, folderDefaults, saveDefaults } =
+    await import('../src/lib/server/folder-defaults.ts');
+  const file = join(codex, 'config.toml');
+  const original = readFileSync(file, 'utf8');
+  const folder = (await createFolder('Science'))!.id;
+  const profile = idOf({ cli: 'codex', profileDir: codex });
+  const override = { model: 'example', effort: 'persistent' };
+  const choice = { profile, override };
+  const before = await mem.getSetting('access');
+  useCliRunner(fake.runner);
+  t.after(async () => {
+    writeFileSync(file, original);
+    await mem.setSetting('access', before);
+    await mem.setSetting(defaultsKey(profile), null);
+    await deleteFolder(folder, { chats: 'delete' });
+  });
+  await mem.setSetting('access', { ...access, agent: { cli: 'codex', profileDir: codex } });
+  writeFileSync(file, original.replace('medium', 'persistent'));
+  await assert.rejects(save({ defaults: true, choice }), { status: 400 });
+  await assert.rejects(saveDefaults(folder, { choice }), { status: 400 });
+  await mem.setSetting(defaultsKey(profile), override);
+  await mem.setSetting(folderKey(folder), { choice });
+  const p = (await catalog()).profiles.find((p) => p.id === profile)!;
+  assert.deepEqual(p.saved, { model: 'example', effort: '' });
+  assert.equal(p.inherited.effort, 'medium');
+  assert.deepEqual(defaultEfforts(p.models[0]), ['medium', 'xhigh']);
+  assert.equal((await chatTarget('fresh'))?.effort, 'medium');
+  assert.equal((await folderDefaults(folder)).choice?.override?.effort, '');
+  const chat = await createChat({ folder });
+  assert.equal((await chatTarget(chat.id))?.effort, 'medium');
+  await assert.rejects(moveChats([chat.id], folder, { choice }), { status: 400 });
+  await save({ chat: chat.id, choice });
+  assert.equal((await chatTarget(chat.id))?.effort, 'persistent');
+  await say(chat.id, 'Describe a peach');
+  assert.ok(fake.runs.at(-1)?.args.includes('model_reasoning_effort="persistent"'));
+  await save({ chat: chat.id, choice: null });
+  assert.equal((await chatTarget(chat.id))?.effort, 'medium');
+  await say(chat.id, 'Describe a pear');
+  assert.ok(fake.runs.at(-1)?.args.includes('model_reasoning_effort="medium"'));
 });

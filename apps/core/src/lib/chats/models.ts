@@ -24,6 +24,11 @@ export interface ChatModels {
   choice: ChatChoice | null;
 }
 
+// A persistent run must start with a choice for one conversation.
+export function defaultEfforts(model: ModelOption) {
+  return model.efforts.filter((effort) => effort !== 'persistent');
+}
+
 export function modelOf(profile: ChatProfile, selection: ModelChoice) {
   return profile.models.find((m) => m.id === (selection.model || profile.inherited.model));
 }

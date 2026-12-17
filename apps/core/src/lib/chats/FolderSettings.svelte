@@ -7,6 +7,7 @@
   import { AI_NAME } from './progress.ts';
   import { chatsWord, moveChats, type ChatFolder } from './folders.svelte.ts';
   import {
+    defaultEfforts,
     modelOf,
     reasoningOf,
     type ChatModels,
@@ -236,7 +237,7 @@
               onchange={pickEffort}
               options={[
                 { value: '', label: fallback ? 'Default · ' + level(fallback) : 'Model default' },
-                ...effective.efforts.map((v) => ({ value: v, label: level(v) }))
+                ...defaultEfforts(effective).map((v) => ({ value: v, label: level(v) }))
               ]}
             />
           {/if}

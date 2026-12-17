@@ -1,4 +1,5 @@
-import { APPLY_DEFAULTS, folderKey, projectKey } from './folder-defaults.ts';
+import type { FolderDefaults } from '../chats/models.ts';
+import { APPLY_DEFAULTS, folderKey, projectKey, safeFolderDefaults } from './folder-defaults.ts';
 import { chatTarget, chatChoiceKey, type ChatTarget } from './chat-models.ts';
 import { withChatTarget } from './chat-context.ts';
 import { error } from '@sveltejs/kit';
@@ -154,11 +155,15 @@ export async function createChat(opts: {
         [id, titleOf(opts.title ?? ''), opts.context ?? null, opts.folder]
       );
       if (!result.rows.length) error(404, 'This folder is no longer available.');
-      const prefs = await tx.query<{ value: unknown }>('select value from settings where key=$1', [
-        key
-      ]);
+      const prefs = await tx.query<{ value: FolderDefaults }>(
+        'select value from settings where key=$1',
+        [key]
+      );
       if (prefs.rows.length)
-        await tx.query(APPLY_DEFAULTS, [[id], JSON.stringify(prefs.rows[0].value)]);
+        await tx.query(APPLY_DEFAULTS, [
+          [id],
+          JSON.stringify(safeFolderDefaults(prefs.rows[0].value))
+        ]);
       return result.rows[0];
     });
   }

@@ -20,7 +20,11 @@ export async function checkDefaults(raw: unknown): Promise<FolderDefaults> {
     error(400);
   const { choice, project } = raw as FolderDefaults;
   const defaults: FolderDefaults = {};
-  if (choice !== undefined) defaults.choice = await checkedChoice(choice);
+  if (choice !== undefined) {
+    defaults.choice = await checkedChoice(choice);
+    if (defaults.choice.override?.effort === 'persistent')
+      error(400, 'Choose Persistent in a chat.');
+  }
   if (project !== undefined) {
     if (
       typeof project !== 'string' ||
@@ -38,6 +42,13 @@ export async function checkDefaults(raw: unknown): Promise<FolderDefaults> {
   return defaults;
 }
 
+// Old folder settings can still contain a persistent override. Keep the model and project.
+export function safeFolderDefaults(defaults: FolderDefaults): FolderDefaults {
+  const choice = defaults.choice;
+  if (choice?.override?.effort !== 'persistent') return defaults;
+  return { ...defaults, choice: { ...choice, override: { ...choice.override, effort: '' } } };
+}
+
 export async function folderDefaults(id: string) {
   const db = (await memory()).db;
   const r = await db.query<{ value: FolderDefaults | null }>(
@@ -45,7 +56,7 @@ export async function folderDefaults(id: string) {
     [id, folderKey(id)]
   );
   if (!r.rows.length) error(404);
-  return r.rows[0].value ?? {};
+  return safeFolderDefaults(r.rows[0].value ?? {});
 }
 
 export async function saveDefaults(id: string, raw: unknown) {
