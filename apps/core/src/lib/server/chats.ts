@@ -135,9 +135,23 @@ export async function chatPieces(most = 6): Promise<ChatPiece[]> {
   return r.rows;
 }
 
-export async function createChat(opts: { title?: string; context?: string | null }): Promise<Chat> {
+export async function createChat(opts: {
+  title?: string;
+  context?: string | null;
+  folder?: string;
+}): Promise<Chat> {
   const db = (await memory()).db;
   const id = randomUUID();
+  if (opts.folder !== undefined) {
+    // A folder deleted since the menu opened must not leave a loose chat behind.
+    const result = await db.query<Chat>(
+      `insert into chats (id,title,context,folder_id)
+     select $1,$2,$3,id from chat_folders where id=$4 returning *`,
+      [id, titleOf(opts.title ?? ''), opts.context ?? null, opts.folder]
+    );
+    if (!result.rows.length) error(404, 'This folder is no longer available.');
+    return result.rows[0];
+  }
   const r = await db.query<Chat>(
     `insert into chats (id, title, context) values ($1, $2, $3) returning *`,
     [id, titleOf(opts.title ?? ''), opts.context ?? null]

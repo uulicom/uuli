@@ -20,7 +20,7 @@ export async function GET(event?: { url: URL }) {
 }
 
 /**
- * A new chat: { title?, context? }. The first line is sent separately, so the page can show it at
+ * A new chat: { title?, context?, choice?, folder? }. The first line is sent separately, so the page can show it at
  * once. Chats left with no line go first, so leaving a new chat empty leaves nothing behind.
  */
 export async function POST({ request }) {
@@ -28,7 +28,10 @@ export async function POST({ request }) {
     title?: string;
     context?: string;
     choice?: unknown;
+    folder?: string;
   };
+  if (body.folder !== undefined && (typeof body.folder !== 'string' || !body.folder.trim()))
+    error(400, 'Choose a folder.');
   if (typeof body.title === 'string') checkInput('title', body.title);
   const empty = await (
     await memory()

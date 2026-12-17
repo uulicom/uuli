@@ -200,13 +200,22 @@ export async function sendNow(id: string) {
 export async function startChat(
   text: string,
   context?: string,
-  from?: 'home' | 'make',
+  from?: 'home' | 'make' | { folder: string },
   choice?: import('./models.ts').ChatChoice | null
 ) {
   const home = from === 'home' ? unfinished('home') : undefined;
   const files = home?.files ?? [];
   if (files.length) text = withMarkers(text, files);
-  const made = await runSave(() => createChat(files.length ? '' : text, context, choice), toast);
+  const made = await runSave(
+    () =>
+      createChat(
+        files.length ? '' : text,
+        context,
+        choice,
+        typeof from === 'object' ? from.folder : undefined
+      ),
+    toast
+  );
   if (!made) return null;
   // Empty until the first send. The sidebar also checks the live thread while this count is stale.
   const chat = { ...made.value, count: 0 };
@@ -215,7 +224,7 @@ export async function startChat(
   chats.lines[chat.id] = [];
   await goto(`/chats/${chat.id}`);
   if (text.trim()) {
-    const draft = from && unfinished(from);
+    const draft = typeof from === 'string' ? unfinished(from) : undefined;
     const done =
       draft && withMarkers(draft.text, draft.files) === text.trim() ? draft.submit() : undefined;
     // Move attachments into the opened chat so a refusal restores them where the user is.

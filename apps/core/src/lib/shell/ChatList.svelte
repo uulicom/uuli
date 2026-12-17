@@ -292,6 +292,22 @@
     node.select();
   };
 
+  let starting = $state(false);
+  async function newChatHere(folder: string) {
+    if (starting) return;
+    starting = true;
+    try {
+      if (!(await startChat('', undefined, { folder }))) return;
+      clear();
+      searching = false;
+      query = '';
+      filter = undefined;
+      if (closed.has(folder)) fold(folder);
+    } finally {
+      starting = false;
+    }
+  }
+
   // The small menu on a row's dots and on the bar's Move: one list of things to do.
   type Item =
     | { head: string }
@@ -358,6 +374,7 @@
       const f = folders.list.find((x) => x.id === m.id);
       if (!f) return [];
       return [
+        { label: 'New chat here', icon: 'plus', run: () => newChatHere(f.id) },
         { label: 'Rename', icon: 'pencil', run: () => (naming = { id: f.id, text: f.name }) },
         {
           label: 'Delete folder…',
@@ -852,9 +869,19 @@
             </button>
             <button
               type="button"
+              class="{DOTS} flex hide-until-hover group-hover/row:opacity-100 group-focus-within/row:opacity-100"
+              title="New chat here"
+              aria-label="New chat in {f.name}"
+              disabled={starting}
+              onclick={() => void newChatHere(f.id)}
+            >
+              <Icon name="plus" size={15} />
+            </button>
+            <button
+              type="button"
               class="{DOTS} {menuOpen
                 ? 'flex'
-                : 'hidden group-hover/row:flex group-has-[:focus-visible]/row:flex'}"
+                : 'flex hide-until-hover group-hover/row:opacity-100 group-focus-within/row:opacity-100'}"
               aria-label="More for the folder {f.name}"
               aria-haspopup="menu"
               aria-expanded={menuOpen}
