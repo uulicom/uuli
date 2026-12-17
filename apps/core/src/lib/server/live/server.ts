@@ -105,6 +105,8 @@ export const TOOL_MS: Record<LiveTool, number> = {
   read_file: 10_000,
   search_files: 9_000,
   list_skills: 320_000,
+  inspect_window: 320_000,
+  use_control: 320_000,
   use_skill: 320_000,
   repo_history: 6_000,
   read_calendar: 5_000,
@@ -822,7 +824,17 @@ function hearTurn(server: McpServer, turn: LiveTurn, pending: LiveTool[]): void 
           outcome === 'failed' ? 'error' : 'info'
         );
         // Never put a window, a typed value or a skill document into the Dev tool log.
-        if (!debug || ['open_application', 'list_skills', 'use_skill'].includes(tool)) return;
+        if (
+          !debug ||
+          [
+            'open_application',
+            'list_skills',
+            'use_skill',
+            'inspect_window',
+            'use_control'
+          ].includes(tool)
+        )
+          return;
         const { text } = resultText(result);
         const shown =
           outcome === 'changed'

@@ -30,8 +30,10 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import CryptoKit
 import Foundation
 import ImageIO
+import Security
 import UniformTypeIdentifiers
 import Vision
 
@@ -510,7 +512,295 @@ func editor(_ pid: Int32, dictate: Bool) -> Never {
   out(["ok": true, "filled": filled])
 }
 
+// Bind remembered approvals to this build of the actual running app.
+func chatIdentity(_ pid: Int32) -> String? {
+  var guest: SecCode?
+  var code: SecStaticCode?
+  var info: CFDictionary?
+  guard
+    SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &guest)
+      == errSecSuccess,
+    let guest, SecCodeCheckValidity(guest, [], nil) == errSecSuccess,
+    SecCodeCopyStaticCode(guest, [], &code) == errSecSuccess, let code,
+    SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info)
+      == errSecSuccess,
+    let hash = (info as NSDictionary?)?[kSecCodeInfoUnique] as? Data, !hash.isEmpty
+  else { return nil }
+  return SHA256.hash(data: hash).map { String(format: "%02x", $0) }.joined()
+}
+
+// Daily Dev chat. Keep the actual window and controls in this process until one
+// approved operation or EOF. Never synthesize clicks, activate an app or send keys.
+func chatWindow() -> Never {
+  let env = ProcessInfo.processInfo.environment
+  guard env["VITE_UULI_DESKTOP_DEV"] == "daily", env["UULI_APP"] == "1",
+    env["UULI_SCAN_HOME"] == nil,
+    let pid = req["pid"] as? Int32, pid > 0,
+    let bundle = req["bundle"] as? String, !bundle.isEmpty,
+    let id = req["windowID"] as? Int,
+    let running = NSRunningApplication(processIdentifier: pid),
+    running.activationPolicy == .regular, running.bundleIdentifier == bundle
+  else { fail("unavailable") }
+  if let expected = req["identity"] as? String, chatIdentity(pid) != expected { fail("moved") }
+  guard AXIsProcessTrusted() else { fail("denied") }
+  let app = AXUIElementCreateApplication(pid)
+  AXUIElementSetMessagingTimeout(app, 0.4)
+  guard let current = axValue(app, kAXMainWindowAttribute),
+    CFGetTypeID(current) == AXUIElementGetTypeID()
+  else { fail("moved") }
+  let window = current as! AXUIElement
+  guard let bounds = fieldBounds(window) else { fail("moved") }
+  func valid() -> Bool {
+    guard !running.isTerminated, !running.isHidden,
+      let front = frontWindow(of: Int(pid)), Int(front.id) == id,
+      front.bounds.equalTo(bounds), fieldBounds(window) == bounds,
+      let main = axValue(app, kAXMainWindowAttribute), CFEqual(main, window),
+      axValue(window, kAXSubroleAttribute) as? String == "AXStandardWindow",
+      (axValue(window, "AXSheets") as? [AnyObject] ?? []).isEmpty
+    else { return false }
+    return true
+  }
+  guard valid() else { fail("moved") }
+  func safe(_ node: AXUIElement) -> Bool {
+    let sub = axValue(node, kAXSubroleAttribute) as? String ?? ""
+    return ![
+      "AXSecureTextField", "AXCloseButton", "AXZoomButton", "AXMinimizeButton",
+      "AXFullScreenButton",
+    ].contains(sub)
+      && axValue(node, "AXProtectedContent") as? Bool != true
+      && axValue(node, "AXHidden") as? Bool != true
+  }
+  let lists = ["AXTable", "AXOutline", "AXList"]
+  func elements(_ node: AXUIElement, _ attr: String) -> [AXUIElement] {
+    let values = axValue(node, attr) as? [AnyObject] ?? []
+    return values.filter { CFGetTypeID($0) == AXUIElementGetTypeID() } as! [AXUIElement]
+  }
+  func parentList(_ node: AXUIElement) -> AXUIElement? {
+    guard let p = axValue(node, kAXParentAttribute), CFGetTypeID(p) == AXUIElementGetTypeID() else {
+      return nil
+    }
+    let list = p as! AXUIElement
+    guard safe(list), lists.contains(axValue(list, kAXRoleAttribute) as? String ?? "") else {
+      return nil
+    }
+    return list
+  }
+  func name(_ node: AXUIElement, _ role: String) -> String? {
+    if let label = labelOf(node) { return label }
+    if lists.contains(role) { return "List" }
+    if role == "AXScrollBar" { return "Vertical scroll bar" }
+    guard role == "AXRow" else { return nil }
+    var children = [node]
+    for _ in 0..<4 {
+      children = Array(
+        children.flatMap { elements($0, kAXChildrenAttribute).prefix(12) }.prefix(32)
+      ).filter(safe)
+      for child in children where axValue(child, kAXRoleAttribute) as? String == "AXStaticText" {
+        if let line = (axValue(child, kAXValueAttribute) as? String)?.split(whereSeparator: {
+          $0.isNewline
+        }).first {
+          return String(line.prefix(160))
+        }
+      }
+    }
+    return nil
+  }
+  func operation(_ node: AXUIElement, _ role: String) -> String? {
+    guard axValue(node, kAXEnabledAttribute) as? Bool != false else { return nil }
+    if role == "AXRow", let list = parentList(node),
+      writable(node, kAXSelectedAttribute) || writable(list, kAXSelectedRowsAttribute)
+    {
+      return "select"
+    }
+    if lists.contains(role), writable(node, kAXSelectedRowsAttribute),
+      !elements(node, kAXRowsAttribute).isEmpty
+    {
+      return "navigate"
+    }
+    if role == "AXScrollBar",
+      axValue(node, kAXOrientationAttribute) as? String == "AXVerticalOrientation",
+      writable(node, kAXValueAttribute)
+    {
+      return "scroll"
+    }
+    if [
+      "AXButton", "AXCheckBox", "AXRadioButton", "AXLink", "AXPopUpButton", "AXDisclosureTriangle",
+      "AXMenuButton", "AXSwitch", "AXTab",
+    ].contains(role) {
+      var actions: CFArray?
+      if AXUIElementCopyActionNames(node, &actions) == .success,
+        (actions as? [String])?.contains(kAXPressAction) == true
+      {
+        return "press"
+      }
+    }
+    if ["AXTextArea", "AXTextField"].contains(role), writable(node, kAXValueAttribute),
+      (axValue(node, kAXValueAttribute) as? String) == ""
+    {
+      return "fill"
+    }
+    return nil
+  }
+  struct Control {
+    let node: AXUIElement
+    let role, label, action: String
+    let rect: CGRect
+  }
+  var visualAllowed = true
+  var held: [Int: Control] = [:]
+  var items: [[String: Any]] = []
+  var queue = [window]
+  var index = 0
+  let deadline = Date().addingTimeInterval(5)
+  while index < queue.count && items.count < 120 && Date() < deadline {
+    let node = queue[index]
+    index += 1
+    if axValue(node, kAXSubroleAttribute) as? String == "AXSecureTextField"
+      || axValue(node, "AXProtectedContent") as? Bool == true
+    {
+      visualAllowed = false
+    }
+    guard safe(node), let role = axValue(node, kAXRoleAttribute) as? String,
+      !["AXSheet", "AXDialog", "AXMenu", "AXPopover"].contains(role)
+    else { continue }
+    if let rect = fieldBounds(node), !rect.isEmpty, bounds.intersects(rect) {
+      if role == "AXTextArea" {
+        let value = axValue(node, kAXValueAttribute)
+        var body = (value as? String) ?? (value as? NSAttributedString)?.string ?? ""
+        let count = axValue(node, kAXNumberOfCharactersAttribute) as? Int ?? body.utf16.count
+        if body.isEmpty && count > 0 {
+          var range = CFRange(location: 0, length: min(16000, count))
+          var result: CFTypeRef?
+          if let parameter = AXValueCreate(.cfRange, &range),
+            AXUIElementCopyParameterizedAttributeValue(
+              node, kAXStringForRangeParameterizedAttribute as CFString, parameter, &result)
+              == .success
+          {
+            body = result as? String ?? ""
+          }
+        }
+        if !body.isEmpty {
+          let part = String(body.prefix(16000))
+          items.insert(
+            ["body": part, "truncated": part.utf16.count < count || part != body], at: 0)
+        }
+      }
+      if bounds.contains(rect), let action = operation(node, role), let label = name(node, role) {
+        held[index] = Control(node: node, role: role, label: label, action: action, rect: rect)
+        items.append(["index": index, "action": action, "label": label])
+      } else if role == "AXStaticText", let text = axValue(node, kAXValueAttribute) as? String,
+        !text.isEmpty && text.utf8.count <= 1024
+      {
+        items.append(["label": text])
+      }
+    }
+    if ["AXTextField", "AXTextArea", "AXComboBox", "AXStaticText", "AXButton"].contains(role) {
+      continue
+    }
+    let visible = lists.contains(role) ? elements(node, kAXVisibleRowsAttribute) : []
+    if !visible.isEmpty {
+      queue.append(contentsOf: visible.prefix(1500 - queue.count))
+    } else if queue.count < 1500, let kids = axValue(node, kAXChildrenAttribute) as? [AnyObject] {
+      for kid in kids.prefix(1500 - queue.count) where CFGetTypeID(kid) == AXUIElementGetTypeID() {
+        queue.append(kid as! AXUIElement)
+      }
+    }
+  }
+  guard valid() else { fail("moved") }
+  if req["visual"] as? Bool == true {
+    guard visualAllowed, CGPreflightScreenCaptureAccess(),
+      let image = CGWindowListCreateImage(
+        .null, .optionIncludingWindow, CGWindowID(id), .boundsIgnoreFraming)
+    else { fail("visual-denied") }
+    let text = read(image).compactMap { $0["text"] as? String }.joined(separator: "\n")
+    guard valid() else { fail("moved") }
+    if !text.isEmpty {
+      items.insert(
+        ["body": String(text.prefix(8000)), "visual": true, "truncated": text.count > 8000], at: 0)
+    }
+  }
+  emit(["ok": true, "items": items])
+  let next = continuation()
+  guard let key = next["index"] as? Int, let control = held[key],
+    control.action == next["action"] as? String, safe(control.node),
+    let owner = axValue(control.node, kAXWindowAttribute), CFEqual(owner, window),
+    axValue(control.node, kAXRoleAttribute) as? String == control.role,
+    fieldBounds(control.node) == control.rect, name(control.node, control.role) == control.label,
+    operation(control.node, control.role) == control.action, valid()
+  else { fail("moved") }
+  let node = control.node
+  func step(_ current: Double, _ small: Double, _ page: Double, _ low: Double, _ high: Double)
+    -> Double
+  {
+    let delta: Double
+    switch next["key"] as? String {
+    case "ArrowDown": delta = small
+    case "ArrowUp": delta = -small
+    case "PageDown": delta = page
+    case "PageUp": delta = -page
+    case "Home": return low
+    case "End": return high
+    default: fail("invalid")
+    }
+    return max(low, min(high, current + delta))
+  }
+  if control.action == "navigate" || control.action == "select" {
+    let row: AXUIElement
+    if control.action == "navigate" {
+      let rows = elements(node, kAXRowsAttribute)
+      let selected = elements(node, kAXSelectedRowsAttribute)
+      guard !rows.isEmpty, selected.count == 1,
+        let i = rows.firstIndex(where: { CFEqual($0, selected[0]) })
+      else { fail("moved") }
+      row =
+        rows[
+          Int(
+            step(
+              Double(i), 1, Double(max(1, elements(node, kAXVisibleRowsAttribute).count)), 0,
+              Double(rows.count - 1)))]
+    } else {
+      row = node
+    }
+    guard safe(row), axValue(row, kAXRoleAttribute) as? String == "AXRow",
+      axValue(row, kAXEnabledAttribute) as? Bool != false,
+      let list = parentList(row), control.action == "select" || CFEqual(list, node),
+      let owner = axValue(row, kAXWindowAttribute), CFEqual(owner, window), valid()
+    else { fail("moved") }
+    let result =
+      writable(list, kAXSelectedRowsAttribute)
+      ? AXUIElementSetAttributeValue(list, kAXSelectedRowsAttribute as CFString, [row] as CFArray)
+      : AXUIElementSetAttributeValue(row, kAXSelectedAttribute as CFString, kCFBooleanTrue)
+    guard result == .success,
+      axValue(row, kAXSelectedAttribute) as? Bool == true
+        || elements(list, kAXSelectedRowsAttribute).contains(where: { CFEqual($0, row) })
+    else { fail("unverified") }
+  } else if control.action == "scroll" {
+    guard let value = axValue(node, kAXValueAttribute) as? Double, value.isFinite else {
+      fail("moved")
+    }
+    let desired = step(value, 0.05, 0.5, 0, 1)
+    guard value != desired,
+      AXUIElementSetAttributeValue(node, kAXValueAttribute as CFString, NSNumber(value: desired))
+        == .success,
+      let actual = axValue(node, kAXValueAttribute) as? Double,
+      (desired - value) * (actual - value) > 0
+    else { fail("unverified") }
+  } else if control.action == "press" {
+    guard AXUIElementPerformAction(control.node, kAXPressAction as CFString) == .success
+    else { fail("unverified") }
+  } else {
+    guard let text = next["text"] as? String, !text.isEmpty, text.utf16.count <= 1000,
+      text.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil,
+      AXUIElementSetAttributeValue(control.node, kAXValueAttribute as CFString, text as CFString)
+        == .success, (axValue(control.node, kAXValueAttribute) as? String) == text
+    else { fail("unverified") }
+  }
+  out(["ok": true])
+}
+
 switch what {
+case "chat-window":
+  chatWindow()
 case "dictate", "form":
   guard let pid = req["pid"] as? Int32, pid > 0 else { fail("invalid") }
   editor(pid, dictate: what == "dictate")
@@ -530,6 +820,7 @@ case "targets":
   guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
     fail("failed")
   }
+  var identities: [Int: String] = [:]
   var targets: [[String: Any]] = []
   for w in list {
     guard let pid = number(w[kCGWindowOwnerPID as String]).map(Int.init),
@@ -544,6 +835,13 @@ case "targets":
     target["windowID"] = id
     target["ordinary"] = layer == 0 && r.width >= 40 && r.height >= 40
     target["bounds"] = ["x": r.minX, "y": r.minY, "width": r.width, "height": r.height]
+    if let wanted = req["chatIdentity"] as? String, target["ordinary"] as? Bool == true,
+      (target["app"] as? String)?.lowercased() == wanted.lowercased()
+        || target["bundle"] as? String == wanted
+    {
+      if identities[pid] == nil { identities[pid] = chatIdentity(Int32(pid)) }
+      target["identity"] = identities[pid]
+    }
     targets.append(target)
   }
   out(["ok": true, "targets": targets])
@@ -556,7 +854,8 @@ case "window":
   if wanted != nil && rectOf(req["bounds"]) != w.bounds { fail("no-window") }
   look(
     kind: "window", origin: w.bounds.origin, size: w.bounds.size, args: ["-l", String(w.id)],
-    path: path, windows: {
+    path: path,
+    windows: {
       if let wanted, frontWindow(of: pid, matching: wanted)?.bounds != w.bounds {
         fail("no-window")
       }
@@ -635,8 +934,10 @@ case "finish", "crop":
     guard let box = rectOf(req["crop"]),
       CGRect(x: 0, y: 0, width: 1000, height: 1000).contains(box)
     else { fail("failed", "invalid crop") }
-    let pixels = box.applying(CGAffineTransform(
-      scaleX: CGFloat(width) / 1000, y: CGFloat(height) / 1000)).integral
+    let pixels = box.applying(
+      CGAffineTransform(
+        scaleX: CGFloat(width) / 1000, y: CGFloat(height) / 1000)
+    ).integral
     guard pixels.width >= 8, pixels.height >= 8, let part = made.cropping(to: pixels)
     else { fail("failed", "empty crop") }
     made = part

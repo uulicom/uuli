@@ -136,11 +136,11 @@ async function screenHelper(env: NodeJS.ProcessEnv = process.env): Promise<strin
 }
 
 // Keep the same helper alive between locating the original field and confirming the edit.
-export async function startEditor() {
+export async function startEditor(timeout = 180_000) {
   if (isSandboxed() || isScratchCopy()) return null;
   const bin = await screenHelper();
   if (!bin) return null;
-  return execFile(bin, [], { timeout: 180_000, maxBuffer: 8 << 20 });
+  return execFile(bin, [], { timeout, maxBuffer: 8 << 20 });
 }
 
 /** A single request on stdin, with one answer. */
@@ -329,6 +329,7 @@ function onScreen(v: unknown): OnScreen[] | null {
 }
 
 interface Target extends OnScreen {
+  identity?: string;
   pid: number;
   windowID: number;
   bounds: Box;
@@ -351,12 +352,31 @@ function targetOf(value: unknown): Target | null {
     return null;
   return {
     bounds,
+    ...(typeof row.identity === 'string' && /^[0-9a-f]{64}$/.test(row.identity)
+      ? { identity: row.identity }
+      : {}),
     pid: Number(row.pid),
     windowID: Number(row.windowID),
     ordinary: row.ordinary,
     bundle: row.bundle,
     app: row.app
   };
+}
+
+// Resolve a single app without looking at any window contents.
+export async function chatTarget(name: string) {
+  const { targets } = await ask({ do: 'targets', chatIdentity: name });
+  if (!Array.isArray(targets)) return;
+  const matches = targets
+    .map(targetOf)
+    .filter(
+      (t): t is Target =>
+        !!t?.ordinary &&
+        !!t.bundle &&
+        t.pid > 0 &&
+        (t.app.toLowerCase() === name.toLowerCase() || t.bundle === name)
+    );
+  if (new Set(matches.map((t) => t.pid)).size === 1) return matches[0];
 }
 
 // Split sparse strokes at window edges. A background window gets only the parts
