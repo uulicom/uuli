@@ -101,8 +101,7 @@
    * answers are reading text, with what they took folded under them. Its steps show as they
    * happen, then the answer as the AI writes it. Uuli answers one
    * turn at a time: what you send while it answers waits under
-   * the thinking line with Send now, and the shortcut (Command or Ctrl with Enter) sends it now,
-   * into the answer being written.
+   * the thinking line. Send now restarts the reply with all queued messages.
    */
   const id = $derived(page.params.id ?? '');
   // This chat's tool asks show here, in the chat; the layer over the screen shows the rest.
@@ -434,7 +433,6 @@
   function typing(e: KeyboardEvent) {
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
     e.preventDefault();
-    // Command or Ctrl with Enter sends now, into the answer being written.
     submit(undefined, e.metaKey || e.ctrlKey);
   }
 
@@ -1510,7 +1508,7 @@
               type="button"
               class="text-accent-label pressable rounded-4 hover:underline"
               aria-keyshortcuts={platform.shortcut.aria('Enter')}
-              title="Add it to the answer Uuli is writing"
+              title="Restart the reply with all queued messages"
               onclick={() => void sendNow(id)}
             >
               Send now
@@ -1639,9 +1637,8 @@
       {#if composerWarning}
         <span class="text-status-danger-label" role="status">{composerWarning}</span>
       {:else if thinking}
-        Uuli is answering. Enter sends your message after this answer; {platform.shortcut.label(
-          'Enter'
-        )} adds it to this one.
+        Enter queues your message. {platform.shortcut.label('Enter')} restarts the reply with your new
+        message.
       {:else if selected?.privateMode}
         AI is off in Private mode. <a class="text-accent-label" href={NO_AI_LINE.href}>
           Review settings

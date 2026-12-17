@@ -619,6 +619,10 @@ body {
 /* Keep the input and image strip scrollable without reserving a full scrollbar. */
 @utility composer-scroll {
   scrollbar-width: thin;
+  /* WebKit can size the placeholder wider than the text box at increased page zoom. */
+  &::placeholder {
+    max-inline-size: 100%;
+  }
   @supports selector(::-webkit-scrollbar) {
     scrollbar-width: auto;
     scrollbar-color: auto;
