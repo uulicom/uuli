@@ -19,7 +19,7 @@ import { dailyPreview } from '#lib/server/ai/chat-driver.ts';
 import { toolsCanAsk } from '#lib/server/agent-tools.ts';
 import { watchState } from '#lib/server/watch/state.ts';
 import { writingChoice } from '#lib/server/writing/state.ts';
-import { readHome } from '#lib/server/homes.ts';
+import { desktopDev, readHome } from '#lib/server/homes.ts';
 
 // No login discovery, folder paths, calendar events or writing samples in a chat card.
 export async function GET() {
@@ -42,6 +42,7 @@ async function permissionState(): Promise<PermissionState> {
     noteDay: watch.on,
     aiSort: watch.aiSort
   };
+  if (!desktopDev()) state.aiSaves = a.aiSaves === true;
   if (readHome()) {
     state.liveWrites = a.liveWrites === true;
     state.liveInstalls = a.liveInstalls === true;

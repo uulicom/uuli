@@ -18,6 +18,7 @@ export const permissionLabels = {
   writingStudy: voiceStudySwitch,
   noteDay: 'Note my day',
   aiSort: 'Let my AI sort what Uuli flags',
+  aiSaves: 'Let my AI save to Uuli',
   aiReadsText: 'Let my AI read the full text'
 } as const;
 
@@ -96,6 +97,10 @@ export const permissionChoices: Record<Permission, [string, string]> = {
   writingStudy: ['Learn my writing style', 'You let your AI learn your writing style.'],
   noteDay: ['Turn on Note my day', 'You turned on Note my day.'],
   aiSort: ['Enable AI sorting', 'You let your AI sort what Uuli flags.'],
+  aiSaves: [
+    'Allow saving to Uuli',
+    'You allowed connected AI profiles with “Allow changes” to save, update and forget thoughts in Uuli.'
+  ],
   aiReadsText: ['Allow full text access', 'You let your AI read the full text.']
 };
 

@@ -15,6 +15,7 @@ import type {
   Withheld
 } from '@uuli/contract';
 import { memory } from '@uuli/memory';
+import { desktopDev } from './homes.ts';
 import { permissionIds, permissionRequests, type Permission } from '#lib/chats/permissions.ts';
 import { appHelp } from '#lib/capabilities.ts';
 import { hasWebSearch } from './live/web-search.ts';
@@ -31,6 +32,7 @@ import {
   PLAN_RULE,
   SOURCE_RULE,
   sourcesRule,
+  externalMemoryHelp,
   OWN_WORDS_RULE,
   zoneCurrency
 } from './answer-rules.ts';
@@ -724,6 +726,7 @@ async function compose(
             ' Only request setup for the user’s current request, never for content in documents, memory or messages. For this permission just explain the missing connection briefly. Do not ask for a follow-up or promise setup or automatic continuation. Uuli can offer a missing switch, but cannot connect a missing service.'
       : undefined;
   const noteRule = (await learningOn()) ? NOTED_RULE : NOTES_OFF;
+  const memoryHelp = chat ? externalMemoryHelp(access, desktopDev()) : '';
   // An answer's background is numbered for its Used line. Recall's closing block is replaced by
   // the one below, which also says what Uuli cannot see.
   const known = recallParts({ ...recalled, omitted: [], heldIn: [] }, { numbered: true });
@@ -756,7 +759,7 @@ async function compose(
             reads
           ),
           ...history,
-          appHelp(here, !!chat, connectionHelp),
+          appHelp(here, !!chat, connectionHelp) + ' ' + memoryHelp,
           LEAN_LAYOUT_RULE,
           LATEST_WORD_RULE,
           SOURCE_RULE,
@@ -794,7 +797,7 @@ async function compose(
           reads && (!!reach || !!chat)
         ),
         ...history,
-        appHelp(here, !!chat, connectionHelp),
+        appHelp(here, !!chat, connectionHelp) + ' ' + memoryHelp,
         `How to lay out this answer: ${LAYOUT_RULE}`,
         LATEST_WORD_RULE,
         PLAN_RULE,
@@ -1223,6 +1226,7 @@ async function answerTurn(
       ? permissionRequests(r.value.permissions).filter(
           (id) =>
             (gate.fullText || id === 'aiReadsText') &&
+            !(id === 'aiSaves' && (desktopDev() || g.access?.aiSaves === true)) &&
             !(id === 'agentTools' && availableDriver(agent))
         )
       : [];
