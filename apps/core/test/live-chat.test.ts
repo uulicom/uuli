@@ -668,6 +668,80 @@ test('a stored-only chat leaves other people’s passages out until the question
   }
 });
 
+test('a chat can turn on automatic notes only after an inline choice, without replaying a turn', async (t) => {
+  const { createChat, getChat, say } = await import('#lib/server/chats.ts');
+  const { learningMode, LEARN_SETTING } = await import('#lib/server/learned.ts');
+  const { GET, POST } = await import('../src/routes/api/settings/permissions/+server.ts');
+  const learned = await import('../src/routes/api/learned/+server.ts');
+  const mem = await memory();
+  const previous = await mem.getSetting(LEARN_SETTING);
+  t.after(async () => {
+    await mem.setSetting(LEARN_SETTING, previous ?? 'ask');
+  });
+  const chat = (await createChat({})).id;
+  const question = 'Can you remember the garden plan for tomorrow?';
+  let blocked = false;
+  const client = fakeCli(async (run) => {
+    if (blocked && run.args.includes('-p')) {
+      const message = await callThrough(run, 'note', {
+        text: 'I have a garden plan.',
+        because: 'the garden plan'
+      });
+      assert.match(message, /learnChats/);
+    }
+    return {
+      value: {
+        answer: 'Choose how to remember this below.',
+        sources: [],
+        permissions: blocked ? [] : ['learnChats']
+      }
+    };
+  });
+  useCliRunner(client.runner);
+  let changes = 0;
+  const click = (line: string, allow: boolean) =>
+    POST({
+      request: new Request('http://localhost/api/settings/permissions', {
+        method: 'POST',
+        body: JSON.stringify({ chat, line, id: 'learnChats', allow })
+      }),
+      fetch: async (path: string, init: RequestInit) => {
+        changes++;
+        assert.equal(path, '/api/learned');
+        return learned.POST({ request: new Request('http://localhost' + path, init) } as never);
+      }
+    } as never);
+  await mem.setSetting(LEARN_SETTING, 'ask');
+  const first = (await say(chat, question))!.reply;
+  assert.deepEqual(first.trail?.permissions, ['learnChats']);
+  assert.match(client.runs.map(systemOf).join(' '), /return learnChats in permissions/);
+  assert.equal((await (await GET()).json()).learnChats, false);
+  await click(first.id, false);
+  assert.equal(await learningMode(), 'ask');
+  assert.equal(changes, 0);
+  await assert.rejects(click(first.id, true), { status: 409 });
+  await mem.setSetting(LEARN_SETTING, false);
+  blocked = true;
+  const second = (await say(chat, question))!.reply;
+  assert.deepEqual(second.trail?.permissions, ['learnChats']);
+  assert.equal(await learningMode(), 'manual');
+  await assert.rejects(click(first.id, true), { status: 409 });
+  const count = client.runs.length;
+  await click(second.id, true);
+  assert.equal(client.runs.length, count);
+  assert.equal(changes, 1);
+  assert.equal(await learningMode(), 'automatic');
+  assert.equal((await (await GET()).json()).learnChats, true);
+  assert.deepEqual(await mem.getSetting('access'), ACCESS);
+  const rows = (await getChat(chat))!.messages;
+  assert.equal(rows.at(-1)?.trail?.cardActions?.[0]?.key, 'learnChats');
+  assert.ok(rows.every((row) => !row.noted?.length));
+  await assert.rejects(click(second.id, true), { status: 409 });
+  blocked = false;
+  assert.equal((await answerQuestion({ chat, question })).permissions, undefined);
+  assert.equal(changes, 1);
+});
+
 test('external memory help distinguishes passive imports and requires a click for thought writes', async () => {
   const { createChat, getChat, say } = await import('#lib/server/chats.ts');
   const { GET, POST } = await import('../src/routes/api/settings/permissions/+server.ts');

@@ -22,6 +22,26 @@ test('the previous Settings directions offer the matching permission, not a gene
   assert.deepEqual(permissionsIn('A different wording', ['liveWrites']), ['liveWrites']);
 });
 
+test('older automatic notes directions offer the inline switch only while learning is off', async () => {
+  const text = 'To remember this, turn automatic notes on in Settings, What Uuli learns.';
+  assert.deepEqual(permissionsIn(text, undefined), ['learnChats']);
+  assert.deepEqual(permissionsIn('Automatic notes are in Settings.', undefined), []);
+  assert.deepEqual(permissionsIn(text, []), []);
+  assert.deepEqual(permissionsIn('Turn on **Learn from my chats** in Settings.', undefined), [
+    'learnChats'
+  ]);
+  assert.deepEqual(offeredPermissions(['learnChats'], { learnChats: true }, []), []);
+  assert.deepEqual(offeredPermissions(['learnChats'], { learnChats: false }, ['learnChats']), []);
+  assert.deepEqual(offeredPermissions(['learnChats'], { learnChats: false }, []), ['learnChats']);
+  const sent: unknown[] = [];
+  await savePermission('learnChats', true, async (...args) => {
+    sent.push(args);
+  });
+  assert.deepEqual(sent, [
+    ['/api/learned', 'POST', { action: 'switch', on: true, removeAll: false }]
+  ]);
+});
+
 test('an answer cannot supply routes, payloads, unsupported switches or duplicate controls', () => {
   assert.deepEqual(
     permissionRequests([
@@ -70,7 +90,7 @@ test('an explicit change to one permission posts only that Settings operation', 
 });
 
 test('each setting has a single action and a receipt, with prerequisites asked separately', () => {
-  assert.equal(permissionIds.length, 18);
+  assert.equal(permissionIds.length, 19);
   for (const id of permissionIds) {
     const [label, receipt] = permissionChoices[id];
     assert.ok(label && label !== 'Done');
