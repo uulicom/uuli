@@ -1,0 +1,200 @@
+<script lang="ts">
+  import { get, send } from '#lib/api.ts';
+  import Dropdown from '#lib/ui/Dropdown.svelte';
+  import { toast } from '#lib/ui/toast.svelte.ts';
+  import { AI_NAME } from './progress.ts';
+  import {
+    modelOf,
+    reasoningOf,
+    type ChatModels,
+    type ChatChoice,
+    type ModelChoice
+  } from './models.ts';
+  import type { AgentCli } from '@uuli/contract';
+
+  let {
+    chat,
+    defaults = false,
+    disabled = false,
+    saving = $bindable(false),
+    failure,
+    onchange,
+    home = $bindable(null)
+  }: {
+    chat?: string;
+    defaults?: boolean;
+    disabled?: boolean;
+    saving?: boolean;
+    failure?: string;
+    onchange?: (agent: AgentCli | undefined, signInId?: string) => void;
+    home?: ChatChoice | null;
+  } = $props();
+
+  let data = $state<ChatModels>();
+  let failed = $state(false);
+  const choice = $derived(chat ? data?.choice : home);
+  const active = $derived(data?.profiles.find((p) => p.id === (choice?.profile ?? data?.primary)));
+  const selected = $derived(choice?.override ?? active?.saved);
+  const model = $derived(active && selected ? modelOf(active, selected) : undefined);
+  const effort = $derived(
+    active && selected ? reasoningOf(active, { ...selected, effort: '' }) : ''
+  );
+  const locked = $derived(disabled || saving);
+  const changed = $derived(defaults ? !!(selected?.model || selected?.effort) : !!choice);
+  const pretty = (s: string) =>
+    s === 'xhigh'
+      ? 'Extra high'
+      : s.startsWith('gpt-')
+        ? 'GPT-' + s.slice(4)
+        : s.charAt(0).toUpperCase() + s.slice(1);
+  const automatic = (s: string) => (s ? pretty(s) + ' (default)' : 'Profile default');
+
+  let generation = 0;
+  async function refresh(id?: string) {
+    if (saving) return;
+    const version = ++generation;
+    try {
+      const next = await get<ChatModels>(
+        '/api/chat-models' + (id ? '?chat=' + encodeURIComponent(id) : '')
+      );
+      if (version !== generation) return;
+      data = next;
+      failed = false;
+    } catch {
+      if (version === generation) failed = true;
+    }
+  }
+  $effect(() => {
+    // Recheck the selected login after a failure, even when the window stays focused.
+    void failure;
+    const id = chat;
+    const load = () => void refresh(id);
+    // Keep the selection in sync with changes made in another window.
+    const timer = setTimeout(load, 0);
+    window.addEventListener('focus', load);
+    return () => {
+      generation++;
+      clearTimeout(timer);
+      window.removeEventListener('focus', load);
+    };
+  });
+  $effect(() => {
+    onchange?.(active?.cli, active?.signInId);
+  });
+
+  async function choose(next: ChatChoice | null) {
+    if (locked || !data) return;
+    if (!chat && !defaults) {
+      home = next;
+      return;
+    }
+    saving = true;
+    const version = ++generation;
+    try {
+      await send(
+        '/api/chat-models',
+        'POST',
+        defaults ? { defaults: true, choice: next } : { chat, choice: next }
+      );
+      if (version !== generation) return;
+      if (defaults && active && next?.override) active.saved = next.override;
+      else data.choice = next;
+    } catch {
+      toast('Couldn’t save this AI choice. Check your profile and try again.');
+    } finally {
+      saving = false;
+    }
+  }
+  function change(override: ModelChoice) {
+    if (active) void choose({ profile: active.id, override });
+  }
+  const style =
+    'rounded-8! bg-transparent! hover:bg-surface-card-hover! text-content-secondary! border-transparent! shadow-none!';
+</script>
+
+{#if data?.primary}
+  <div
+    class="border-border-subtle flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1 border-t {defaults
+      ? 'px-4 py-3'
+      : 'me-2 pt-1.5'}"
+  >
+    {#if defaults}
+      <div class="min-w-0 flex-1 basis-52">
+        <div class="text-body font-medium">Chat defaults</div>
+        <div class="text-content-muted text-small mt-0.5">
+          These choices apply to every chat unless you change them in the message box.
+        </div>
+      </div>
+    {:else}
+      <Dropdown
+        label="AI profile"
+        size="sm"
+        class={style}
+        disabled={locked}
+        options={data.profiles.map((p) => ({
+          value: p.id,
+          label:
+            AI_NAME[p.cli] +
+            (p.label === 'Default' && !data?.profiles.some((o) => o.cli === p.cli && o.id !== p.id)
+              ? ''
+              : ' · ' + p.label)
+        }))}
+        value={active?.id ?? ''}
+        onchange={(profile) => void choose(profile === data?.primary ? null : { profile })}
+      />
+    {/if}
+    {#if active && selected}
+      {#if defaults}<span class="text-small text-content-muted">Model</span>{/if}
+      <Dropdown
+        size="sm"
+        label="Model"
+        class={defaults ? '' : style}
+        disabled={locked || !active.models.length}
+        value={selected.model}
+        options={[
+          { value: '', label: automatic(active.inherited.model) },
+          ...active.models.map((m) => ({ value: m.id, label: pretty(m.id) }))
+        ]}
+        onchange={(model) => change({ model, effort: '' })}
+      />
+      {#if model?.efforts.length}
+        {#if defaults}<span class="text-small text-content-muted">Reasoning</span>{/if}
+        <Dropdown
+          size="sm"
+          label="Reasoning"
+          class={defaults ? '' : style}
+          disabled={locked}
+          value={selected.effort}
+          options={[
+            {
+              value: '',
+              label: effort ? automatic(effort) : 'Default reasoning'
+            },
+            ...model.efforts.map((value) => ({ value, label: pretty(value) }))
+          ]}
+          onchange={(effort) => change({ model: selected.model, effort })}
+        />
+      {/if}
+    {:else}
+      <span class="text-status-danger-label text-small">Choose an available profile.</span>
+    {/if}
+    {#if changed}
+      <button
+        type="button"
+        class="pressable text-accent-label text-caption ms-auto rounded-6 px-2 py-1 font-medium hover:underline"
+        disabled={locked}
+        onclick={() => (defaults ? change({ model: '', effort: '' }) : void choose(null))}
+      >
+        {defaults ? 'Use profile defaults' : 'Reset'}
+      </button>
+    {/if}
+  </div>
+{:else if failed}
+  <button
+    type="button"
+    class="text-small text-content-muted text-start"
+    onclick={() => void refresh(chat)}
+  >
+    Couldn’t load AI choices. Try again
+  </button>
+{/if}

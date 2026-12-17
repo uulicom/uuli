@@ -11,6 +11,10 @@ export const AI_NAME = { claude: 'Claude', codex: 'Codex', grok: 'Grok Build' } 
   string
 >;
 
+export function signInMessage(cli: AgentCli) {
+  return `Uuli couldn’t use your ${AI_NAME[cli]} sign-in. Sign in again in Uuli, then retry.`;
+}
+
 /** Uuli appends this text block to a local tool result when it has created an approval card.
  * Both CLI streams carry the content, including versions that drop MCP metadata. */
 export const APPROVAL_RECEIPT = 'Uuli is waiting for your approval.';
@@ -79,6 +83,7 @@ export interface Trail {
   decisions?: string[];
   attachments?: boolean;
   stopped?: boolean;
+  signIn?: { cli: AgentCli; id?: string };
   diagnostic?: { reference: string; request: string };
   pages?: PageVisit[];
   steps: Step[];

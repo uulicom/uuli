@@ -347,6 +347,32 @@ test('setup diagnostics omit connector details in history and exports', async (t
   });
 });
 
+test('model choices omit profile, model and reasoning in history and exports', async (t) => {
+  const db = openHistory(join(root, 'choice'));
+  t.after(() => db.close());
+  const data = { scope: 'defaults', outcome: 'saved' } as const;
+  await withHistory(db, async () => {
+    trace(() => {
+      record('chat.modelChoice', data);
+      for (const extra of [
+        { scope: secret },
+        { outcome: secret },
+        { profile: secret },
+        { model: secret },
+        { effort: secret }
+      ])
+        record('chat.modelChoice', { ...data, ...extra } as typeof data);
+    });
+    assert.deepEqual(
+      db.read(0).map((r) => r.data),
+      [data]
+    );
+    const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+    assert.deepEqual(JSON.parse(strFromU8(files['events.jsonl']).trim()).data, data);
+    for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
+  });
+});
+
 test('connection diagnostics omit connector details in history and exports', async (t) => {
   const db = openHistory(join(root, 'connection'));
   t.after(() => db.close());

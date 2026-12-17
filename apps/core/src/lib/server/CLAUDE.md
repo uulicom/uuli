@@ -145,6 +145,10 @@ Decision: `docs/decisions/2026-11-21_what-left-this-mac.md`.
   - Due soon: an item in On it or Dates whose due has not ended and starts within `DUE_SOON_HOURS` (24), counted to its time, or for an all-day due its midnight.
   - A Mac notification waits until the due ends within a day (`dueEndsSoon`).
 
+## Chat profiles and models
+
+- `chat-models.ts` reads the profile defaults, supported model options and saved choices for `/api/chat-models`. `chat-context.ts` carries one answer's selected login through the gate and its tools. See `docs/decisions/2026-12-17_a-chat-can-choose-its-own-ai.md`.
+
 ## Your AI's tools (`agent-tools.ts`)
 
 The following describes the usual CLI path. For the daily Dev chat preview see `ai/CLAUDE.md` and `docs/decisions/2026-12-16_preview-interactive-chat-drivers.md`.

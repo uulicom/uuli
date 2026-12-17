@@ -1,7 +1,8 @@
+import { chatAccess, currentTarget } from './chat-context.ts';
 import { writeReport } from './ai/connector-writes.ts';
 import { fitsChat } from './attachment-limits.ts';
 import type { ChatAttachment } from './chat-attachments.ts';
-import { providerMessage } from './ai/health.ts';
+import { providerHealth, providerMessage } from './ai/health.ts';
 import { listRow } from './truth/list.ts';
 import { inputWarning, sensitiveInput } from './direct-input.ts';
 import { IDEA_CONTEXT, MAKE_IDEA_CONTEXT } from '#lib/ideas/types.ts';
@@ -34,7 +35,7 @@ import {
   OWN_WORDS_RULE,
   zoneCurrency
 } from './answer-rules.ts';
-import type { Aside } from '../chats/progress.ts';
+import type { Aside, Trail } from '../chats/progress.ts';
 import {
   CONVERSATION_HEADING,
   conversationPart,
@@ -246,6 +247,7 @@ export interface AskAnswer {
   held: Withheld[];
   /** No AI answered or none is picked: a chat keeps the line as failed and never resends it. */
   failed?: true;
+  signIn?: Trail['signIn'];
   /**
    * What the answer noted about the user's own life from their message (`noted.ts`), with the
    * cares each did and the list items it finished. A chat keeps them against the user's line.
@@ -417,7 +419,7 @@ async function gather(
   // Every message gets the chat's full budget: no code reads a message to decide how much its AI
   // sees. The system text says to use what Uuli knows without reciting it.
   const budget = RECALL_BUDGET.chat;
-  const access = (await (await memory()).getSetting<AccessChoice>('access')) ?? null;
+  const access = chatAccess(await (await memory()).getSetting<AccessChoice>('access')) ?? null;
   // Any message may read this Mac during the turn, a piece to write included: whether it is one is
   // the AI's to say, with its `draft` call (docs/decisions/2026-12-09_a-piece-is-what-the-ai-declared.md).
   const list = gate.fullText && !!chat;
@@ -892,7 +894,7 @@ export async function answerQuestion(input: AskInput): Promise<AskAnswer> {
   const warning = inputWarning('question', input.question, 'your question');
   if (warning) return { answer: warning, sources: [], cites: null, held: [], failed: true };
   // No AI picked: nothing is recalled, no gate opens, no ledger row is written.
-  const choice = await (await memory()).getSetting<AccessChoice>('access');
+  const choice = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
   const agent = choice?.agent;
   if (!agent) return { answer: NO_AI, sources: [], cites: null, held: [], failed: true };
   // The debug trace is a chat's only, read before recall so recall keeps its own.
@@ -1068,6 +1070,8 @@ async function answerTurn(
     ),
     pictures: input.attachments?.flatMap((a) => (a.picture ? [gate.picture(a.picture)] : [])),
     agent,
+    model: currentTarget()?.model,
+    effort: currentTarget()?.effort,
     schema: input.spoken
       ? {
           ...CHAT_SCHEMA,
@@ -1264,6 +1268,9 @@ async function answerTurn(
   const othersRead = g.othersBefore.chat || g.othersBefore.prompt || (!!turn && tainted(turn));
   return {
     answer,
+    ...(!r.ok && r.why === 'sign-in' && !report
+      ? { signIn: { cli: agent.cli, id: providerHealth(agent)?.id } }
+      : {}),
     ...(input.spoken &&
     !report &&
     r.ok &&

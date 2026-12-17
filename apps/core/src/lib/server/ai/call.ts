@@ -1,3 +1,4 @@
+import { chatAccess } from '../chat-context.ts';
 import { requestedModel } from '../diagnostic-ai.ts';
 import { record, scope, span, framesOf } from '../diagnostics.ts';
 import { TurnTime } from './turn-time.ts';
@@ -8,7 +9,7 @@ import { connectorWrites } from './connector-writes.ts';
 import { linearUploads, type Transfer } from './linear-upload.ts';
 import { codexApp } from './codex-app.ts';
 import { claudeSdk } from './claude-sdk.ts';
-import { grokTurn } from './grok.ts';
+import { GrokSignInRequired, grokTurn } from './grok.ts';
 import { LOOKUP_RULE } from '#lib/agent-context.ts';
 // The one way Uuli asks the user's AI app something. It writes the ledger row before anything
 // leaves, sets which tools and setup the app may load, starts the app through `runCli` and reads
@@ -71,8 +72,8 @@ interface CallOptions {
   schema?: Record<string, unknown>;
   /** The model to ask for. Absent: the one pinned on `agent`, else the CLI's default. */
   model?: string;
-  /** Claude only: how hard it thinks (`--effort`). Unset, the login's own default. */
-  effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+  /** Model-specific reasoning level, checked against this login's choices. */
+  effort?: string;
   /** The login's MCP servers. Only a purpose whose entry allows tools may ask for them. */
   tools?: boolean;
   /**
@@ -245,7 +246,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     throw new Error("A request's system text and prompt were sealed by different gates");
   if (req.pictures?.some((p) => p.gate !== gate))
     throw new Error("A request's picture was sealed by a different gate");
-  const access = await (await memory()).getSetting<AccessChoice>('access');
+  const access = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
   if (access?.privateMode || typeof access?.aiReadsText !== 'boolean') {
     if (req.live) closeTurn(req.live);
     return { ok: false, why: 'failed', ledgerId: null };
@@ -360,7 +361,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
   };
   // The turn's token answers only while this call runs.
   const r = await recorded({ ...start, gate }, async () => {
-    const latest = await (await memory()).getSetting<AccessChoice>('access');
+    const latest = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
     if (
       asked.signal?.aborted ||
       latest?.privateMode ||
@@ -533,7 +534,7 @@ async function ownSetupArgs(
   if (tools && agent.cli === 'claude') return noUser();
   const scratch = agent.cli === 'claude' && (desktopDev() || isLiveScratchCopy());
   if (tools) return scratch ? noUser() : [];
-  const access = await (await memory()).getSetting<AccessChoice>('access');
+  const access = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
   if (access?.agentOwnSetup === true) return scratch ? noUser() : [];
   if (live && agent.cli === 'claude') return noUser();
   const flags = await ownSetupFlags(agent);
@@ -762,7 +763,7 @@ async function send<T>(
                   system,
                   input: claudeTurn(req.prompt, req.pictures),
                   model: req.model,
-                  effort: req.effort,
+                  effort: claudeEffort(req.effort),
                   schema,
                   local: !!live,
                   settings: flagValue(claudeNoUserSettings(req.agent, cwd), '--settings'),
@@ -857,12 +858,16 @@ async function send<T>(
     const schemaPath = join(cwd, 'schema.json');
     const app = req.preview?.driver === 'codex-app';
     if (schema && !app) writeFileSync(schemaPath, schema);
+    const reasoning = req.effort
+      ? ['-c', 'model_reasoning_effort=' + JSON.stringify(req.effort)]
+      : [];
     const codexArgs = (agent: AgentChoice) =>
       app
         ? [
             'app-server',
             '--listen',
             'stdio://',
+            ...reasoning,
             ...CODEX_BUILTINS_OFF,
             ...CODEX_MEMORY_OFF,
             '--disable',
@@ -898,6 +903,7 @@ async function send<T>(
             ...CODEX_MEMORY_OFF,
             ...toolArgs(agent, tools, cwd, live),
             ...own,
+            ...reasoning,
             ...(req.model ? ['-m', req.model] : []),
             ...(schema ? ['--output-schema', schemaPath] : []),
             '-o',
@@ -976,6 +982,7 @@ async function send<T>(
     return { ...answer, ...tokenCounts(final?.usage, 'codex'), ...toolsUsed };
   } catch (e) {
     if (e instanceof NoAiInSandbox) throw e;
+    if (e instanceof GrokSignInRequired) return { ok: false, why: 'sign-in', tokens: null };
     // Keep paths, prompts and provider output out of the Dev log.
     providerFailure(req.agent.cli, 'startup');
     return { ok: false, why: 'failed', tokens: null };
@@ -986,6 +993,17 @@ async function send<T>(
     if (permit) closePermitCall(permit);
     rmSync(cwd, { recursive: true, force: true });
   }
+}
+
+function claudeEffort(value?: string) {
+  if (
+    value === 'low' ||
+    value === 'medium' ||
+    value === 'high' ||
+    value === 'xhigh' ||
+    value === 'max'
+  )
+    return value;
 }
 
 /**

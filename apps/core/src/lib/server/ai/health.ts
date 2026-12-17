@@ -1,3 +1,4 @@
+import { AI_NAME, signInMessage } from '../../chats/progress.ts';
 import { record } from '../diagnostics.ts';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -47,7 +48,7 @@ export function trackRequest(agent: AgentChoice) {
   const k = key(agent);
 
   return (result: { ok: true } | { ok: false; why: string }, now = Date.now()) => {
-    if (agent.cli !== 'claude' && agent.cli !== 'codex') return;
+    if (agent.cli === 'grok' && !result.ok && result.why !== 'sign-in') return;
     // A late result must not undo a newer success, failure or browser login.
     const state = profiles.get(k);
     if (state && state.completed > started) return;
@@ -97,10 +98,8 @@ export function providerMessage(
   why: string,
   fallback = "Your AI didn't answer just now. Try again."
 ) {
-  if (agent.cli !== 'claude' && agent.cli !== 'codex') return fallback;
-  const name = agent.cli === 'claude' ? 'Claude' : 'Codex';
-  if (why === 'sign-in')
-    return `Uuli couldn’t use your ${name} sign-in. Sign in again in Uuli, then retry.`;
+  if (why === 'sign-in') return signInMessage(agent.cli);
+  const name = AI_NAME[agent.cli];
   if (why === 'limit')
     return `${name} reported a usage limit. Try again later or choose another AI in Settings.`;
   return fallback;

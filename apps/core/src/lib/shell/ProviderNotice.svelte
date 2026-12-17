@@ -29,7 +29,7 @@
   }
 </script>
 
-{#if notice && notice.id !== dismissed}
+{#if notice && notice.id !== dismissed && notice.id !== watch.inlineSignIn}
   <div
     class="bg-surface-card border-border-subtle text-small mx-2 mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-8 border px-4 py-3 max-sm:ps-11"
   >

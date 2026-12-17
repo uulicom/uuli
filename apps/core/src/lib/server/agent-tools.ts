@@ -1,3 +1,4 @@
+import { chatAccess } from './chat-context.ts';
 // Your AI's tools: whether chats, Make something and Change may use the MCP servers of the AI
 // login the user picked. Off by default; never Uuli's own (`uuli`); only on calls the user started;
 // Claude only, and each tool asks the user first (`ai/permits.ts`). Codex cannot stop to ask, so
@@ -333,7 +334,7 @@ export function isPick(asked: unknown): asked is { cli: string; profileDir: stri
  * tool runs, so with Codex the switch does nothing.
  */
 export async function toolsAllowed(chat = false): Promise<boolean> {
-  const access = await (await memory()).getSetting<AccessChoice>('access');
+  const access = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
   if (chat && access?.agent) {
     const { chatPreview } = await import('./ai/chat-driver.ts');
     const preview = await chatPreview(access.agent);

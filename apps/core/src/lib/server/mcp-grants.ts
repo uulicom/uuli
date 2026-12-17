@@ -1,3 +1,4 @@
+import { currentTarget } from './chat-context.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { join } from 'node:path';
 import { readHome, NO_HOME } from './homes.ts';
@@ -94,7 +95,10 @@ async function profileText(id: string) {
   return limit === null || limit === true;
 }
 
-export async function fullTextAllowed(access?: AccessChoice | null, agent = access?.agent) {
+export async function fullTextAllowed(
+  access?: AccessChoice | null,
+  agent = currentTarget()?.agent ?? access?.agent
+) {
   if (access?.privateMode || access?.aiReadsText !== true) return false;
   const id = caller.getStore()?.id ?? (agent && profileId(profileOf(agent)));
   return id ? profileText(id) : true;

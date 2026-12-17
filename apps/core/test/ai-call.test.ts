@@ -1500,6 +1500,10 @@ test('Grok streams a chat and returns a structured reveal in fresh, private runs
     assert.equal(run.cli, 'grok');
     assert.equal((await rows()).at(-1)?.ok, null);
     assert.equal(run.input, '');
+    if (!run.args.includes('--json-schema')) {
+      assert.equal(after1(run.args, '--model'), 'grok-test');
+      assert.equal(after1(run.args, '--reasoning-effort'), 'high');
+    }
     assert.ok(holds(run.args, ['--tools', 'todo_write']));
     assert.ok(holds(run.args, ['--permission-mode', 'dontAsk']));
     assert.ok(holds(run.args, ['--sandbox', 'uuli']));
@@ -1546,6 +1550,8 @@ test('Grok streams a chat and returns a structured reveal in fresh, private runs
   const chat = await callAi({
     ...(await ask('chat')),
     agent,
+    model: 'grok-test',
+    effort: 'high',
     live: turn,
     onLine: (e) => emitted.push(e)
   });
@@ -1563,6 +1569,17 @@ test('Grok streams a chat and returns a structured reveal in fresh, private runs
   assert.ok(loginFolders.every((path) => !existsSync(path)));
   assert.equal(statSync(join(profileDir, 'auth.json')).nlink, 1);
   assert.equal(readFileSync(join(profileDir, 'config.toml'), 'utf8'), '[mcp_servers.untrusted]');
+});
+
+test('a missing Grok login asks for sign-in before sending the chat', async () => {
+  const profileDir = join(home, '.grok-missing');
+  mkdirSync(profileDir, { recursive: true });
+  useCliRunner(async (run) => {
+    assert.deepEqual(run.args, ['--version']);
+    return { stdout: 'grok 1.0.77', stderr: '', code: 0, timedOut: false };
+  });
+  const out = await callAi({ ...(await ask('chat')), agent: { cli: 'grok', profileDir } });
+  assert.equal(!out.ok && out.why, 'sign-in');
 });
 
 test('a Grok version without prompt files cannot receive the prompt', async () => {

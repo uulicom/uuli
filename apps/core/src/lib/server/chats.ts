@@ -1,3 +1,6 @@
+import { chatTarget, chatChoiceKey, type ChatTarget } from './chat-models.ts';
+import { withChatTarget } from './chat-context.ts';
+import { error } from '@sveltejs/kit';
 import { record, framesOf, scope, resume } from './diagnostics.ts';
 // Chats with Uuli, each its own thread, kept in memory on the Mac. A chat may carry a context
 // ('day:YYYY-MM-DD') that brings that day into every answer.
@@ -210,6 +213,7 @@ export async function deleteChat(id: string) {
   const nameByDate = await nameChatByDate(id);
   await db.transaction(async (tx) => {
     await nameByDate(tx);
+    await tx.query('delete from settings where key=$1', [chatChoiceKey(id)]);
     await tx.query(`delete from chats where id = $1`, [id]);
   });
   await removeChatTraces([id]);
@@ -227,6 +231,7 @@ export interface Said {
  * answered together as the next turn. "Send now" stops the current answer and asks again with all.
  */
 interface Waiting {
+  target: ChatTarget;
   attachments?: ChatAttachment[];
   signal?: AbortSignal;
   diagnosticScope?: ReturnType<typeof scope>;
@@ -305,6 +310,7 @@ export async function say(
   id: string,
   text: string,
   opts: {
+    target?: ChatTarget;
     now?: boolean;
     screenContext?: string;
     spoken?: boolean;
@@ -320,6 +326,10 @@ export async function say(
     const db = (await memory()).db;
     const found = await getChat(id);
     if (!found || opts.signal?.aborted) return null;
+    const target = opts.target ?? (await chatTarget(id));
+    const busy = live.get(id);
+    if (busy && JSON.stringify(busy.asking[0]?.target) !== JSON.stringify(target))
+      error(409, 'Wait for the current answer before switching AI.');
     const { chat, messages } = found;
     const line = randomUUID();
     await db.query(
@@ -351,6 +361,7 @@ export async function say(
         line,
         text,
         done,
+        target,
         attachments: opts.attachments,
         spoken: opts.spoken,
         signal: opts.signal,
@@ -452,6 +463,7 @@ async function answerAgain(
     lines.unshift(m);
   }
   if (!lines.length) return null;
+  const target = await chatTarget(id);
   const db = (await memory()).db;
   if (!keepAnswer)
     await db.query(`delete from chat_messages where id = $1 and role = 'uuli' and failed`, [
@@ -462,6 +474,7 @@ async function answerAgain(
   return new Promise((done) => {
     const asking: Waiting[] = lines.map((m, i) => ({
       diagnosticScope: scope(),
+      target,
       line: m.id,
       text: m.text,
       // Every line of a turn hears the same answer; only the last resolves the call.
@@ -597,21 +610,23 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         else signal?.addEventListener('abort', cancel, { once: true });
         try {
           if (!stop.signal.aborted)
-            a = await answerQuestion({
-              attachments,
-              spoken: l.asking.some((w) => w.spoken),
-              screenContext: l.asking.find((w) => w.screenContext)?.screenContext,
-              question,
-              history,
-              context,
-              signal: stop.signal,
-              progress,
-              refs,
-              keep,
-              chat: id,
-              // A list tool's change shows under the turn's last line, with Undo.
-              line: l.asking[l.asking.length - 1].line
-            });
+            a = await withChatTarget(l.asking[0].target, () =>
+              answerQuestion({
+                attachments,
+                spoken: l.asking.some((w) => w.spoken),
+                screenContext: l.asking.find((w) => w.screenContext)?.screenContext,
+                question,
+                history,
+                context,
+                signal: stop.signal,
+                progress,
+                refs,
+                keep,
+                chat: id,
+                // A list tool's change shows under the turn's last line, with Undo.
+                line: l.asking[l.asking.length - 1].line
+              })
+            );
         } catch (e) {
           // Kept below as a failed line, unless Send now stopped it.
           if (!stop.signal.aborted)
@@ -634,9 +649,11 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         const trail: Trail = {
           ...(l.asking.some((w) => w.attachments?.length) ? { attachments: true } : {}),
           ...(stopped ? { stopped: true } : {}),
-          ...(failure && scope()
-            ? { diagnostic: { reference: failure, request: scope()!.request } }
-            : {}),
+          ...(!stopped && a?.signIn
+            ? { signIn: a.signIn }
+            : failure && scope()
+              ? { diagnostic: { reference: failure, request: scope()!.request } }
+              : {}),
           ...(a?.asides?.length ? { ...finished, asides: a.asides } : finished),
           ...(a?.scamSteps ? { scamSteps: a.scamSteps } : {}),
           ...(a?.permissions?.length ? { permissions: a.permissions } : {}),
@@ -671,6 +688,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             !a || a.failed === true,
             JSON.stringify(a?.held ?? null),
             trail.stopped ||
+            trail.signIn ||
             trail.diagnostic ||
             trail.steps.length ||
             trail.decisions?.length ||

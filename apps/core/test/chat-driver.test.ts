@@ -258,6 +258,7 @@ test('the actual chat path reaches a card, returns the same request id, structur
   let checked = false;
   useCliRunner(async (run) => {
     assert.equal(run.args[0], 'app-server');
+    assert.ok(run.args.includes('model_reasoning_effort="high"'));
     assert.equal(run.codexKeychain, false);
     assert.ok(run.args.includes('apps._default.default_tools_approval_mode="prompt"'));
     assert.ok(run.driver);
@@ -276,6 +277,11 @@ test('the actual chat path reaches a card, returns the same request id, structur
     w.ask(42);
     for (let i = 0; i < 150 && !permitAsks().length; i++)
       await new Promise((r) => setTimeout(r, 5));
+    assert.equal(
+      (w.writes.find((frame) => frame.method === 'thread/start')?.params as { model?: string })
+        ?.model,
+      'model-test'
+    );
     const [card] = permitAsks();
     assert.equal(card.server, 'sample');
     assert.equal(card.tool, 'file');
@@ -297,6 +303,8 @@ test('the actual chat path reaches a card, returns the same request id, structur
   const result = await callAi({
     ...(await sealedAsk('chat', 'Help', 'File it')),
     agent,
+    model: 'model-test',
+    effort: 'high',
     permit: scope,
     tools: true,
     schema: { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'] },
@@ -537,6 +545,8 @@ test('Claude SDK uses the selected binary, strict tools, private inputs and one 
   });
   const run = claudeSdk({
     cwd: process.env.HOME!,
+    model: 'sonnet',
+    effort: 'low',
     input: JSON.stringify({
       type: 'user',
       message: { role: 'user', content: [{ type: 'text', text: 'Test prompt' }] }
@@ -554,6 +564,8 @@ test('Claude SDK uses the selected binary, strict tools, private inputs and one 
     start(args) {
       called = true;
       assert.ok(args?.includes('--strict-mcp-config'));
+      assert.match(args?.join(' ') ?? '', /--model[= ]sonnet\b/);
+      assert.match(args?.join(' ') ?? '', /--effort[= ]low\b/);
       assert.ok(args?.includes('--tools='));
       assert.ok(!args?.join(' ').includes('Test prompt'));
       return child as unknown as ReturnType<DriverHost['start']>;
@@ -658,6 +670,32 @@ test('a setup grant cannot answer another setting, a future tool call, or a stal
   assert.equal(answerPermit(action.id, key.code, true), false);
   answerPermit(action.id, action.code, false);
   assert.equal((await ask).behavior, 'deny');
+});
+
+test('setting up another chat profile keeps both approvals separate and revocable', async () => {
+  await enable(true);
+  const { withChatTarget } = await import('../src/lib/server/chat-context.ts');
+  const work = { ...agent, profileDir: 'work' };
+  const inWork = <T>(run: () => T) =>
+    withChatTarget({ primary: agent, agent: work, model: undefined, effort: undefined }, run);
+  const pending = inWork(() => offerChatSetup(scope.chat, work, null, false));
+  for (const setting of ['interactive', 'connectors']) {
+    const card = await nextSetup();
+    assert.equal(card.setup?.setting, setting);
+    assert.equal(answerPermit(card.id, card.code, true), true);
+  }
+  assert.equal(await pending, 'continue');
+  assert.equal((await inWork(() => chatPreview(work)))?.connectors, true);
+  assert.equal(await chatPreview(work), null);
+  assert.equal((await chatPreview(agent))?.connectors, true);
+  await POST({
+    request: new Request('http://localhost/api/agent-tools', {
+      method: 'POST',
+      body: JSON.stringify({ resetOthers: true })
+    })
+  } as Parameters<typeof POST>[0]);
+  assert.equal(await inWork(() => chatPreview(work)), null);
+  assert.equal((await chatPreview(agent))?.connectors, true);
 });
 
 async function nextSetup() {

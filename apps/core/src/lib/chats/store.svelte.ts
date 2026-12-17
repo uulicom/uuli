@@ -146,11 +146,16 @@ export async function sendNow(id: string) {
  * A new chat with a first line (and a context, for "tell me about my day"), then open it. A chat
  * the core refuses to make says so in a toast and answers null.
  */
-export async function startChat(text: string, context?: string, from?: 'home' | 'make') {
+export async function startChat(
+  text: string,
+  context?: string,
+  from?: 'home' | 'make',
+  choice?: import('./models.ts').ChatChoice | null
+) {
   const home = from === 'home' ? unfinished('home') : undefined;
   const files = home?.files ?? [];
   if (files.length) text = withMarkers(text, files);
-  const made = await runSave(() => createChat(files.length ? '' : text, context), toast);
+  const made = await runSave(() => createChat(files.length ? '' : text, context, choice), toast);
   if (!made) return null;
   // Empty until the first send. The sidebar also checks the live thread while this count is stale.
   const chat = { ...made.value, count: 0 };

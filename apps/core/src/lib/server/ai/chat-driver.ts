@@ -1,3 +1,4 @@
+import { chatAccess, currentTarget, sameProfile } from '../chat-context.ts';
 import { createHash } from 'node:crypto';
 import type { AccessChoice, AgentChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
@@ -45,10 +46,30 @@ export function availableDriver(agent?: AgentChoice | null): Driver | null {
 
 export const PREVIEW_SETTING = 'chatDriverPreview';
 
+// Never overwrite the default profile's approvals when a chat uses another login.
+function previewKey() {
+  const t = currentTarget();
+  if (!t || sameProfile(t.primary, t.agent)) return PREVIEW_SETTING;
+  return (
+    PREVIEW_SETTING +
+    ':' +
+    createHash('sha256')
+      .update(JSON.stringify([t.agent.cli, t.agent.profileDir]))
+      .digest('hex')
+  );
+}
+export async function clearPreviews(othersOnly = false) {
+  const mem = await memory();
+  await mem.db.query('delete from settings where key=$1 or key like $2', [
+    othersOnly ? null : PREVIEW_SETTING,
+    PREVIEW_SETTING + ':%'
+  ]);
+}
+
 export async function chatPreview(agent?: AgentChoice | null): Promise<Preview | null> {
   const driver = availableDriver(agent);
   if (!driver || !agent) return null;
-  const saved = await (await memory()).getSetting<Preview>(PREVIEW_SETTING);
+  const saved = await (await memory()).getSetting<Preview>(previewKey());
   return saved?.driver === driver && saved.profile === (agent.profileDir ?? '') ? saved : null;
 }
 
@@ -71,7 +92,7 @@ export async function offerChatSetup(
   const mem = await memory();
   let expected = initial;
   const current = async () => {
-    const access = await mem.getSetting<AccessChoice>('access');
+    const access = chatAccess(await mem.getSetting<AccessChoice>('access'));
     const saved = await chatPreview(agent);
     return (
       availableDriver(agent) === driver &&
@@ -115,7 +136,7 @@ export async function offerChatSetup(
       };
       if (setting === 'keychain') {
         if (!(await changeKeychain(expected))) return 'changed';
-      } else await mem.setSetting(PREVIEW_SETTING, expected);
+      } else await mem.setSetting(previewKey(), expected);
     }
     if (outcome === 'enabled' || outcome === 'declined') {
       const provider = driver === 'codex-app' ? 'Codex' : 'Claude';
@@ -140,7 +161,7 @@ export async function changeKeychain(preview: Preview) {
   ).db.query(
     `update settings set value=value || $2::jsonb where key=$1 and value @> $3::jsonb returning key`,
     [
-      PREVIEW_SETTING,
+      previewKey(),
       JSON.stringify({ keychain: !!preview.keychain }),
       JSON.stringify({ driver: preview.driver, profile: preview.profile, connectors: true })
     ]
@@ -215,7 +236,7 @@ function connectionFor(
             `update settings set value=jsonb_set(value,'{grants}',coalesce(value->'grants','{}'::jsonb) || $2::jsonb)
           where key=$1 and value @> $3::jsonb returning key`,
             [
-              PREVIEW_SETTING,
+              previewKey(),
               JSON.stringify({ [id]: { label, host } }),
               JSON.stringify({ driver, profile, connectors: true })
             ]
@@ -241,7 +262,7 @@ export type ToolApproval = (
 ) => Promise<boolean>;
 
 export async function connectedTurn(call: PermitCall, agent: AgentChoice, cancelled?: AbortSignal) {
-  const access = await (await memory()).getSetting<AccessChoice>('access');
+  const access = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
   return (
     !!access &&
     !access.privateMode &&

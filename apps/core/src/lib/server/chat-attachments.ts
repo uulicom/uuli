@@ -1,3 +1,4 @@
+import { chatAccess } from './chat-context.ts';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -138,7 +139,7 @@ export async function withAttachments<T>(
   const text = form.get('text');
   if (typeof text !== 'string' || !text.trim()) error(400);
   checkInput('chat', text);
-  const access = await (await memory()).getSetting<AccessChoice>('access');
+  const access = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
   if (!access?.agent || !(await fullTextAllowed(access))) error(403);
   const limit = attachmentLimits(access.agent);
   let images = 0;

@@ -1,6 +1,7 @@
 import { record } from '#lib/server/diagnostics.ts';
 import type { Fields } from '#lib/server/diagnostic-events.ts';
-import { providerNotice, recovered } from '#lib/server/ai/health.ts';
+import { chatTarget } from '#lib/server/chat-models.ts';
+import { providerHealth, recovered } from '#lib/server/ai/health.ts';
 import { installationProgress, installProvider } from '#lib/server/ai/provider-install.ts';
 import { grokReady, grokSupported } from '#lib/server/grok-login.ts';
 import { homedir } from 'node:os';
@@ -20,7 +21,12 @@ import {
   provision,
   TOKEN_SERVICE
 } from '#lib/server/mcp-grants.ts';
-import { agentEnv, ForeignProfileError, ownProfileDir } from '#lib/server/agent-env.ts';
+import {
+  agentEnv,
+  ForeignProfileError,
+  ownProfileDir,
+  grokProfile
+} from '#lib/server/agent-env.ts';
 import { claudeServers, claudeSessionReady, uuliKeyInFile } from '#lib/server/agent-tools.ts';
 
 type Probe = { ok: boolean; out: string; failure?: 'timeout' | 'missing' | 'permission' };
@@ -185,7 +191,7 @@ function client(cli: unknown, dir: unknown): Client {
   const home = readHome() ?? NO_HOME;
   const standard = join(home, '.' + cli);
   const profileDir = dir || standard;
-  if ((cli === 'grok' && profileDir !== standard) || !ownProfileDir(profileDir))
+  if (cli === 'grok' ? !grokProfile(profileDir) : !ownProfileDir(profileDir))
     error(400, new ForeignProfileError().message);
   return { cli, profileDir };
 }
@@ -295,7 +301,25 @@ async function interactiveClient(cli: unknown, dir: unknown) {
   return agent;
 }
 
-function login(agent: Client, env: NodeJS.ProcessEnv, recoveryId?: string) {
+// A notice belongs to a single login. Resolve it again before starting and after
+// verification, including when this chat uses a different profile from Settings.
+async function recoveryAgent(id: string, chat?: string) {
+  const mem = await memory();
+  let agent: AgentChoice | undefined;
+  if (chat !== undefined) {
+    if (!(await mem.db.query('select 1 from chats where id=$1', [chat])).rows.length) return;
+    agent = (await chatTarget(chat))?.agent;
+  } else {
+    const access = await mem.getSetting<AccessChoice>('access');
+    if (access?.privateMode || !access?.agent) return;
+    agent = access.agent;
+  }
+  if (!agent) return;
+  const health = providerHealth(agent);
+  if (health?.issue === 'sign-in' && health.id === id) return agent;
+}
+
+function login(agent: Client, env: NodeJS.ProcessEnv, recoveryId?: string, chat?: string) {
   const { cli, profileDir } = agent;
   // Provider sign-in gets no Uuli key, API key, inherited login or shell startup options.
   const clean: NodeJS.ProcessEnv = {};
@@ -316,8 +340,7 @@ function login(agent: Client, env: NodeJS.ProcessEnv, recoveryId?: string) {
     const result = await run(cli, args, clean, undefined, watch);
     if (!result.ok || !recoveryId) return result;
     if (watch.signal.aborted || (await signInStatus(agent, env)) !== true) return { ok: false };
-    const access = await (await memory()).getSetting<AccessChoice>('access');
-    if (watch.signal.aborted || providerNotice(access)?.id !== recoveryId) return { ok: false };
+    if (!(await recoveryAgent(recoveryId, chat)) || watch.signal.aborted) return { ok: false };
     recovered(agent, recoveryId);
     return { ok: true };
   });
@@ -502,18 +525,18 @@ export async function POST({ request, url }) {
       error(403, 'Use Connect on this Mac.');
     if (asked?.action === 'reconnect') {
       // The account must still be selected. A saved login may look valid after a request rejected it.
-      const access = await (await memory()).getSetting<AccessChoice>('access');
-      const notice = providerNotice(access);
-      if (!access?.agent || notice?.issue !== 'sign-in' || notice.id !== asked.id)
+      const { chat, id } = asked;
+      if (typeof id !== 'string' || (chat !== undefined && (typeof chat !== 'string' || !chat)))
+        error(400);
+      const selected = await recoveryAgent(id, chat);
+      if (!selected)
         return json({ ok: false, message: 'The selected AI or its sign-in changed. Try again.' });
-      const dir = access.agent.profileDir || join(readHome() ?? NO_HOME, '.' + notice.cli);
-      const agent = await interactiveClient(notice.cli, dir);
+      const dir = selected.profileDir || join(readHome() ?? NO_HOME, '.' + selected.cli);
+      const agent = await interactiveClient(selected.cli, dir);
       const env = agentEnv(agent, await pathList());
-      if (
-        providerNotice(await (await memory()).getSetting<AccessChoice>('access'))?.id !== notice.id
-      )
+      if (!(await recoveryAgent(id, chat)))
         return json({ ok: false, message: 'The selected AI changed. Try again.' });
-      return json(login(agent, env, notice.id), { headers: { 'cache-control': 'no-store' } });
+      return json(login(agent, env, id, chat), { headers: { 'cache-control': 'no-store' } });
     }
     if (asked?.action === 'install') {
       const cli = asked.cli;

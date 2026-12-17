@@ -109,7 +109,7 @@ test('whatever is typed in the box opens a chat, where the AI reads it', () => {
   assert.match(body, /const typed = \(example \?\? composer\.text\)\.trim\(\);/);
   assert.match(
     body,
-    /await startChat\(typed, undefined, example === undefined \? 'home' : undefined\);/
+    /await startChat\(typed, undefined, example === undefined \? 'home' : undefined, homeChoice\);/
   );
   assert.doesNotMatch(
     body,

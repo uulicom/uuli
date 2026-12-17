@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ModelPicker from '#lib/chats/ModelPicker.svelte';
   import Attachments from '#lib/chats/Attachments.svelte';
   import { checkMarkedFiles, withMarkers } from '#lib/chats/attachments.ts';
   import { reviewInput, inputOffset } from '#lib/input-warning.ts';
@@ -30,6 +31,7 @@
   import { MEANING } from '#lib/chats/reactions.ts';
   import {
     AI_NAME,
+    signInMessage,
     ACTIVITY_PAGE,
     activityRows,
     liveActivityRows,
@@ -74,6 +76,7 @@
   import { QUICK_CHANGES } from '#lib/make/lines.ts';
   import CalendarCard from '#lib/chats/CalendarCard.svelte';
   import MoveTooCard from '#lib/chats/MoveTooCard.svelte';
+  import ChatSignIn from '#lib/chats/ChatSignIn.svelte';
   import InterruptedAnswer from '#lib/chats/InterruptedAnswer.svelte';
   import TurnTraceLink from '#lib/chats/TurnTraceLink.svelte';
   import Asides from '#lib/chats/Asides.svelte';
@@ -133,7 +136,12 @@
   // The current turn knows which AI was asked. Between turns show the next selection.
   type Selection = { agent: AgentCli | null; privateMode: boolean };
   let selected = $state<Selection>();
-  const currentAI = $derived(progress?.steps.find((s) => s.provider)?.provider ?? selected?.agent);
+  let signInId = $state<string>();
+  let chatAI = $state<AgentCli>();
+  let savingModel = $state(false);
+  const currentAI = $derived(
+    progress?.steps.find((s) => s.provider)?.provider ?? chatAI ?? selected?.agent
+  );
   const providerLabel = $derived(
     currentAI
       ? AI_NAME[currentAI]
@@ -423,7 +431,7 @@
   function submit(q?: string, now = false) {
     const files = q === undefined ? composer.files : [];
     const t = withMarkers(q ?? text, files);
-    if (!t || !id) return;
+    if (!t || !id || savingModel) return;
     const done = q === undefined ? composer.submit() : undefined;
     void offerNote(id, t);
     void send(id, t, now, files).then((ok) => done?.(ok));
@@ -1219,7 +1227,24 @@
                     window only.
                   </p>
                 {/if}
-                {#if (retry && !l.trail?.attachments) || l.trail?.diagnostic}
+                <!-- Older failed replies kept only the provider step and Uuli's fixed message. -->
+                {@const used = l.trail?.steps.find((s) => s.provider)?.provider}
+                {@const signIn =
+                  l.trail?.signIn?.cli ??
+                  (used && l.text === signInMessage(used) ? used : undefined)}
+                {#if signIn}
+                  {#if retry}
+                    {#key l.id}<ChatSignIn
+                        chat={id}
+                        cli={signIn}
+                        notice={chatAI === signIn &&
+                        (!l.trail?.signIn?.id || signInId === l.trail.signIn.id)
+                          ? signInId
+                          : undefined}
+                        retry={l.trail?.attachments ? undefined : () => void tryAgain(id, l.id)}
+                      />{/key}
+                  {/if}
+                {:else if (retry && !l.trail?.attachments) || l.trail?.diagnostic}
                   <InterruptedAnswer
                     diagnostic={l.trail?.diagnostic}
                     retry={retry && !l.trail?.attachments
@@ -1623,7 +1648,7 @@
               type="submit"
               variant={wrong ? 'quiet' : 'primary'}
               class="size-9! px-0! disabled:scale-90 disabled:opacity-30!"
-              disabled={!text.trim() && !composer.files.length}
+              disabled={savingModel || (!text.trim() && !composer.files.length)}
               aria-label={thinking ? 'Send after this answer' : 'Send'}
               title={thinking ? 'Send after this answer' : 'Send'}
             >
@@ -1632,6 +1657,16 @@
           {/snippet}
         </Attachments>
       </div>
+      {#key id}<ModelPicker
+          chat={id}
+          disabled={thinking}
+          bind:saving={savingModel}
+          failure={lastLine?.failed ? lastLine.id : undefined}
+          onchange={(cli, notice) => {
+            chatAI = cli;
+            signInId = notice;
+          }}
+        />{/key}
     </form>
     <p class="text-content-muted text-caption mx-auto mt-2 max-w-[44rem] text-center">
       {#if composerWarning}

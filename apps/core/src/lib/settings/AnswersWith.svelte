@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ModelPicker from '#lib/chats/ModelPicker.svelte';
   import type { AgentChoice, DetectedAgent } from '@uuli/contract';
   import { api } from '#lib/api.ts';
   import { platform } from '#lib/platform.svelte.ts';
@@ -23,6 +24,8 @@
     onpick?: () => void;
   } = $props();
 
+  let switching = $state(false);
+  let savingModel = $state(false);
   const w = $derived(platform.words);
   const NONE = 'none';
   const keyOf = (cli: string, dir: string) => `${cli}|${dir}`;
@@ -42,11 +45,13 @@
   const gone = $derived(stored !== NONE && !choices.some((c) => c.key === stored));
 
   async function pick(key: string, agent: Parameters<typeof api.setAgent>[0]) {
-    if (key === stored) return;
+    if (key === stored || switching || savingModel) return;
+    switching = true;
     const was = stored;
     stored = key;
     if (!(await runSave(() => api.setAgent(agent), toast))) stored = was;
     else onpick?.();
+    switching = false;
   }
 </script>
 
@@ -54,7 +59,7 @@
   <div class="min-w-0 flex-1 basis-56">
     <div class="text-body font-medium">Uuli answers with</div>
     <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
-      The AI Uuli uses for chats, the panel, Make and the rest. With None, Uuli asks no AI. What it
+      The default AI for chats, the panel, Make and the rest. With None, Uuli asks no AI. What it
       does on this {w.computer} keeps working.
     </div>
     {#if gone && saved && savedLogin}
@@ -73,6 +78,7 @@
       <button
         type="button"
         role="radio"
+        disabled={switching || savingModel}
         aria-checked={on}
         onclick={() => pick(c.key, c.agent)}
         class="text-small pressable inline-flex h-7 items-center rounded-full border px-3 font-medium {on
@@ -84,3 +90,7 @@
     {/each}
   </div>
 </div>
+
+{#if !gone && stored !== NONE && !switching}
+  {#key stored}<ModelPicker defaults bind:saving={savingModel} />{/key}
+{/if}

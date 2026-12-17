@@ -2,7 +2,7 @@
 // CLAUDE_CONFIG_DIR (or CODEX_HOME) to the default folder reads as signed out (Claude Code keys its
 // Keychain sign-in by the variable), so the default profile removes it; others set it.
 import { readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import type { AgentChoice } from '@uuli/contract';
 import { NO_HOME, readHome } from './homes.ts';
 
@@ -27,6 +27,18 @@ export function ownProfileDir(dir: string, home: string | null = readHome()): bo
   } catch {
     return false;
   }
+}
+
+// Grok logins live directly under the selected home. A process-wide API key
+// cannot represent two different accounts.
+export function grokProfile(dir: string, home = readHome()) {
+  return (
+    !!home &&
+    dirname(dir) === home &&
+    /^\.grok(?:$|[-_.])/.test(basename(dir)) &&
+    (!process.env.XAI_API_KEY || dir === join(home, '.grok')) &&
+    ownProfileDir(dir, home)
+  );
 }
 
 /** Thrown when an AI app would run from a config folder that is not this login's own. */
@@ -54,7 +66,7 @@ export function agentEnv(agent: AgentChoice, path: string): NodeJS.ProcessEnv {
     }
     env.GROK_MEMORY = env.GROK_SUBAGENTS = env.GROK_WORKFLOWS = env.GROK_WEB_FETCH = '0';
     env.GROK_TELEMETRY_TRACE_UPLOAD = 'false';
-    env.GROK_HOME = join(readHome() ?? NO_HOME, '.grok');
+    env.GROK_HOME = agent.profileDir ?? join(readHome() ?? NO_HOME, '.grok');
     env.GROK_TELEMETRY_ENABLED = 'false';
     for (const source of ['CLAUDE', 'CURSOR'])
       for (const cell of ['AGENTS', 'HOOKS', 'MCPS', 'RULES', 'SKILLS'])

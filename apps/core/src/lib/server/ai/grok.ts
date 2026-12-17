@@ -13,7 +13,7 @@ import {
 import { basename, dirname, resolve, join } from 'node:path';
 import type { AgentChoice } from '@uuli/contract';
 import { LIVE_SERVER, type LiveServer } from '../agent-tools.ts';
-import { ownProfileDir } from '../agent-env.ts';
+import { grokProfile } from '../agent-env.ts';
 import { grokSupported, grokReady } from '../grok-login.ts';
 import { readHome } from '../homes.ts';
 type CliRun = import('./run.ts').CliRun;
@@ -33,6 +33,8 @@ export function grokSocketHome(home: string, socket = '/var/run/docker.sock') {
   symlinkSync(dirname(target), join(home, '.docker', 'run'), 'dir');
 }
 
+export class GrokSignInRequired extends Error {}
+
 type Turn = {
   agent: AgentChoice;
   cwd: string;
@@ -43,6 +45,7 @@ type Turn = {
   live?: LiveServer;
   schema: string | null;
   model?: string;
+  effort?: string;
   ms: number;
   signal?: AbortSignal;
   turnTime?: CliRun['turnTime'];
@@ -53,9 +56,8 @@ type Turn = {
 export async function grokTurn(t: Turn, runCli: CliRunner) {
   const { cwd, agent, signal } = t;
   const home = readHome();
-  const profile = home && join(home, '.grok');
-  if (!profile || (agent.profileDir && agent.profileDir !== profile) || !ownProfileDir(profile))
-    throw new Error('Grok Build needs its own profile.');
+  const profile = home && (agent.profileDir ?? join(home, '.grok'));
+  if (!profile || !grokProfile(profile, home)) throw new Error('Grok Build needs its own profile.');
   const dir = join(cwd, '.grok');
   mkdirSync(dir, { mode: 0o700 });
   if (process.platform === 'darwin') grokSocketHome(cwd);
@@ -70,7 +72,7 @@ export async function grokTurn(t: Turn, runCli: CliRunner) {
   const ready = await grokReady(profile, t.ms, async (args) => {
     await runCli({ ...base, env: { GROK_HOME: profile }, args, ms: 15000 });
   });
-  if (!ready) throw new Error('Sign in to Grok Build first.');
+  if (!ready) throw new GrokSignInRequired();
   // Grok accepts directories for read_only. Give it a private directory outside the
   // writable workspace containing a single link to the login, never the real profile.
   const login = process.env.XAI_API_KEY ? null : mkdtempSync(join(dirname(cwd), 'uuli-grok-'));
@@ -168,6 +170,7 @@ export async function grokTurn(t: Turn, runCli: CliRunner) {
         ...(t.search ? [] : ['--disable-web-search']),
         ...(t.live ? ['--allow', 'MCPTool(' + LIVE_SERVER + '__*)'] : []),
         ...(t.model ? ['--model', t.model] : []),
+        ...(t.effort ? ['--reasoning-effort', t.effort] : []),
         ...(t.schema ? ['--json-schema', t.schema] : [])
       ]
     });
