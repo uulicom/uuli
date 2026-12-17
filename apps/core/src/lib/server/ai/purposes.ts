@@ -236,6 +236,7 @@ export const LIVE_TOOLS = {
   remove_event: { label: 'Your chat took an event off your calendar', does: 'change' },
   // The urgent steps after a scam (docs/decisions/2026-12-09_uuli-speaks-only-from-state-or-stays-silent.md):
   // the AI names known steps; what goes back is Uuli's own line, never the user's words.
+  share_update: { label: 'Your chat shared a progress update', does: 'keep' },
   scam_steps: { label: 'Your chat offered the steps after a scam', does: 'keep' },
   // What the user told Uuli (docs/decisions/2026-12-09_what-you-tell-uuli-is-kept-in-your-words.md):
   // what goes back is Uuli's own line, and the lines Uuli holds about the same people as they stand,

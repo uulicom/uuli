@@ -46,8 +46,29 @@ export interface Step {
   done?: string;
 }
 
-/** The answer being made, as the page gets it. */
+export interface ChatUpdate {
+  /** Older updates only have elapsed time and live on the final answer. */
+  id?: string;
+  after?: string;
+  sentAt?: number;
+  savedNote?: Trail['savedNote'];
+  savedTask?: Trail['savedTask'];
+  text: string;
+  at: number;
+  provider: AgentCli;
+}
+
+/** Safe for the sidebar, including private chats. No tool names or chat text. */
+export interface ChatActivity {
+  started: number;
+  last: number;
+  updates: number;
+  provider?: AgentCli;
+}
+
 export interface ProgressView {
+  updates?: ChatUpdate[];
+  lastActivity?: number;
   decisions?: string[];
   stopLine?: string;
   steps: Step[];
@@ -75,6 +96,12 @@ export interface PageVisit {
 }
 
 export interface Trail {
+  /** Original send time, even if a queued message moves after its pending answer. */
+  sentAt?: number;
+  /** Independent updates following this line. The answer references them by id. */
+  posts?: ChatUpdate[];
+  postIds?: string[];
+  updates?: ChatUpdate[];
   /** Confirmed clicks after a line was saved. Kept out of the words sent to the AI. */
   cardActions?: { key: string; text: string }[];
   savedNote?: { id: string; change: number };
@@ -142,7 +169,7 @@ export function activityRows(steps: readonly Step[]): ActivityRow[] {
 
 /** Only while waiting for an answer. Between tool results and the next stream event there
  * can be no open step. Show that wait without reopening a tool or changing the saved trail. */
-export function liveActivityRows(steps: readonly Step[]): ActivityRow[] {
+export function liveActivityRows(steps: readonly Step[], all = false): ActivityRow[] {
   const rows = activityRows(steps);
   const last = rows.at(-1);
   if (last && last.end !== undefined) {
@@ -155,5 +182,5 @@ export function liveActivityRows(steps: readonly Step[]): ActivityRow[] {
       failures: 0
     });
   }
-  return rows.slice(-ACTIVITY_PAGE);
+  return all ? rows : rows.slice(-ACTIVITY_PAGE);
 }

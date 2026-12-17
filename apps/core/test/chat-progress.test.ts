@@ -148,7 +148,7 @@ test('what a tool gave back is counted, never read', () => {
 /** Says one line in a new chat and gathers every view of its answer a page would hear. */
 async function watchSay(text: string) {
   const { id } = await createChat({});
-  const views: { steps: { kind: string; text: string; detail?: string }[]; draft: string }[] = [];
+  const views: import('../src/lib/chats/progress.ts').ProgressView[] = [];
   let ended = false;
   const reply = say(id, text);
   for (let i = 0; i < 200; i++) {
@@ -187,10 +187,24 @@ test('Claude: each real step shows as it happens, and the answer as it is writte
 
 test('Codex: its tool calls and its answer show, from exec --json', async () => {
   await useAgent('codex');
-  next = { text: ANSWER, stream: codexStream({ tools: [CALENDAR], text: ANSWER }), pace: 90 };
+  const stream = codexStream({ tools: [CALENDAR], text: ANSWER });
+  const milestone = 'Saturday morning is free. I’m checking Sunday.';
+  stream.splice(3, 0, {
+    type: 'item.completed',
+    item: { id: 'u1', type: 'agent_message', phase: 'commentary', text: milestone }
+  });
+  next = { text: ANSWER, stream, pace: 90 };
   const { answer, stored, views } = await watchSay('What do I have this weekend?');
   assert.ok(answer?.reply.text.startsWith('Saturday is open'));
   assert.ok(fake.runs.at(-1)!.args.includes('--json'));
+  assert.ok(views.some((v) => v.updates?.[0]?.text === milestone && !v.draft));
+  const prompt = (await getChat(stored.chat_id))!.messages[0];
+  const post = prompt.trail?.posts?.[0];
+  assert.equal(post?.text, milestone);
+  assert.equal(post.after, prompt.id);
+  assert.ok(post.sentAt);
+  assert.deepEqual(stored.trail?.postIds, [post.id]);
+  assert.ok(!stored.text.includes(milestone));
   const steps = stored.trail!.steps;
   assert.deepEqual(
     steps.map((s) => s.kind),
@@ -337,3 +351,97 @@ test('the newest running activity stays last through overlapping calls and a gap
   assert.deepEqual(shown(), ['D', 'B', 'A']);
   assert.equal(liveActivityRows(steps).at(-1)?.count, 3);
 });
+
+test('only completed public updates stay with an answer, outside the draft and sidebar', () => {
+  const p = new AnswerProgress('Check a report', []);
+  p.asking('codex', true);
+  p.shaped();
+  const message = {
+    type: 'agent_message',
+    phase: 'commentary',
+    text: 'The first result is ready.'
+  };
+  p.line({ type: 'item.updated', item: message });
+  p.line({ type: 'item.completed', item: { ...message, type: 'reasoning', text: 'private' } });
+  assert.equal(p.view().updates, undefined);
+  p.line({ type: 'item.completed', item: message });
+  assert.equal(p.update(message.text), true);
+  assert.equal(p.update('{"answer":"raw"}'), false);
+  assert.equal(p.update('wifi password: orchard42'), false);
+  assert.equal(p.view().draft, '');
+  const updates = p.view().updates!;
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].text, message.text);
+  assert.equal(updates[0].provider, 'codex');
+  assert.equal(p.activity().updates, 1);
+  assert.ok(!JSON.stringify(p.activity()).includes(message.text));
+  p.line({
+    type: 'item.completed',
+    item: {
+      type: 'agent_message',
+      phase: 'final_answer',
+      text: JSON.stringify({ answer: 'All done.' })
+    }
+  });
+  assert.equal(p.view().draft, 'All done.');
+  assert.deepEqual(p.finish().updates, updates);
+});
+
+test(
+  'Send now keeps a live Codex update before the follow-up and saves the next one below it',
+  { timeout: 20000 },
+  async () => {
+    await useAgent('codex');
+    const { id } = await createChat({});
+    let calls = 0;
+    const driver = fakeCli(async (run) => {
+      if (run.args[0] !== 'exec') return { stdout: '' };
+      calls++;
+      run.onLine?.(
+        JSON.stringify({
+          type: 'item.completed',
+          item: {
+            type: 'agent_message',
+            phase: 'commentary',
+            text: calls === 1 ? 'First finding' : 'Second finding'
+          }
+        })
+      );
+      if (calls === 1) {
+        await new Promise<void>((resolve) =>
+          run.signal!.addEventListener('abort', () => resolve(), { once: true })
+        );
+        return { code: 143 };
+      }
+      return { text: 'Finished both.' };
+    });
+    useCliRunner(driver.runner);
+    try {
+      const first = say(id, 'Check the kiln.');
+      for (let i = 0; i < 500; i++) {
+        if ((await getChat(id))?.messages[0]?.trail?.posts?.length) break;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      const live = (await getChat(id))!.messages;
+      assert.equal(live.length, 1);
+      assert.equal(live[0].trail?.posts?.[0].text, 'First finding');
+      const more = say(id, 'Check the shed too.', { now: true });
+      await Promise.all([first, more]);
+      const messages = (await getChat(id))!.messages;
+      assert.equal(calls, 2);
+      assert.deepEqual(
+        messages.flatMap((m) => [m.text, ...(m.trail?.posts ?? []).map((p) => p.text)]),
+        [
+          'Check the kiln.',
+          'First finding',
+          'Check the shed too.',
+          'Second finding',
+          'Finished both.'
+        ]
+      );
+      assert.equal(messages.at(-1)?.trail?.postIds?.length, 2);
+    } finally {
+      useCliRunner(fake.runner);
+    }
+  }
+);

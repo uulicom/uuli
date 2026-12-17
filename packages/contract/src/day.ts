@@ -256,6 +256,14 @@ export function clock(d: Date): string {
   return `${hour}${m ? `:${pad(m)}` : ''} ${half}`;
 }
 
+// A chat can have several messages in the same minute.
+export function messageTime(d: Date, now = new Date()): string {
+  const { hour, half } = twelveHour(d);
+  const day = dayOf(d);
+  const prefix = day === dayOf(now) ? '' : dayWords(day, now) + ', ';
+  return prefix + `${hour}:${pad(d.getMinutes())}:${pad(d.getSeconds())} ${half}`;
+}
+
 /** "23 Nov", with the year after the month only outside the year `now` is in. */
 function dayWords(day: Day, now: Date): string {
   const [y, m, d] = parts(day);

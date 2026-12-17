@@ -6,10 +6,13 @@
 // gave back, never other people's words. It only watches: nothing it does changes what is sent,
 // and a stream it cannot read leaves the answer exactly as it would have been.
 import { MONTHS, type AgentCli, type Guardrail } from '@uuli/contract';
+import { sensitiveInput } from './direct-input.ts';
 import { decideText } from '@uuli/funnel';
 import {
   AI_NAME,
   APPROVAL_RECEIPT,
+  type ChatActivity,
+  type ChatUpdate,
   type ProgressView,
   type Step,
   type Trail
@@ -37,6 +40,67 @@ export class AnswerProgress {
   private shapeBlock = -1;
   private steps: Step[] = [];
   private decisions: string[] = [];
+  private updates: ChatUpdate[] = [];
+  private anchor?: string;
+  private storePost?: (message: ChatUpdate & { id: string; after: string }) => Promise<void>;
+  private writing = Promise.resolve();
+  private stored = new Set<string>();
+
+  postAfter(line: string, store: NonNullable<AnswerProgress['storePost']>) {
+    this.anchor = line;
+    this.storePost = store;
+  }
+
+  async finishPosts(trail: Trail) {
+    await this.writing;
+    if (!this.stored.size) return;
+    trail.postIds = [...this.stored];
+    trail.updates = trail.updates?.filter((m) => !m.id || !this.stored.has(m.id));
+    if (!trail.updates?.length) delete trail.updates;
+  }
+  private lastActivity = 0;
+  private provider?: AgentCli;
+
+  activity(): ChatActivity {
+    const started = Math.round(performance.timeOrigin + this.started);
+    return {
+      started,
+      last: started + this.lastActivity,
+      updates: this.updates.length,
+      provider: this.provider
+    };
+  }
+
+  // Completed, user-facing messages only. Never promote reasoning or tool results.
+  update(raw: string): boolean {
+    if (!this.provider || raw.length > 4000 || this.updates.length >= 24) return false;
+    const text = shownDraft(this.swap ? this.swap(raw) : raw).trim();
+    if (!text || /^[{[]/.test(text) || text.length > 4000 || sensitiveInput(text)) return false;
+    if (!this.say || decideText({ text }, this.say).action !== 'keep') return false;
+    if (this.updates.some((u) => u.text === text)) return true;
+    const message = {
+      id: crypto.randomUUID(),
+      text,
+      at: this.now(),
+      sentAt: Date.now(),
+      provider: this.provider
+    };
+    const store = this.storePost;
+    const after = this.anchor;
+    if (store && after) {
+      const post = { ...message, after };
+      this.updates.push(post);
+      // Keep the arrival order. A missed write falls back to the answer's trail.
+      this.writing = this.writing
+        .then(async () => {
+          await store(post);
+          this.stored.add(post.id);
+        })
+        .catch(() => {});
+    } else this.updates.push(message);
+    this.notify();
+    return true;
+  }
 
   // Uuli's permission receipts stay separate from model text and the folded steps.
   decision(text: string) {
@@ -79,6 +143,8 @@ export class AnswerProgress {
     const raw = this.shape ? this.shapedSoFar() : turnText(turnSteps(this.events));
     const draft = shownDraft(raw);
     return {
+      ...(this.updates.length ? { updates: [...this.updates] } : {}),
+      lastActivity: this.lastActivity,
       ...(this.decisions.length ? { decisions: [...this.decisions] } : {}),
       steps: this.steps.map((s) => ({ ...s })),
       draft: this.swap ? this.swap(draft) : draft,
@@ -145,6 +211,7 @@ export class AnswerProgress {
   /** Right before the AI is asked. */
   asking(cli: AgentCli, tools: boolean): void {
     this.safely(() => {
+      this.provider = cli;
       this.begin('ask', `Asking ${AI_NAME[cli]}${tools ? ', with your tools on' : ''}`).provider =
         cli;
     });
@@ -186,6 +253,22 @@ export class AnswerProgress {
   line(event: Record<string, unknown>): void {
     this.safely(() => {
       const type = typeof event.type === 'string' ? event.type : '';
+      if (
+        type === 'item.completed' &&
+        obj(event.item).type === 'agent_message' &&
+        obj(event.item).phase === 'commentary'
+      ) {
+        this.update(str(obj(event.item).text));
+        return;
+      }
+      if (
+        type === 'item.updated' &&
+        ['agent_message', 'reasoning'].includes(str(obj(event.item).type))
+      ) {
+        this.lastActivity = this.now();
+        if (obj(event.item).type === 'reasoning') this.thinking();
+        return;
+      }
       this.events.push(event);
       if (type.startsWith('item.')) this.codex(type, event.item);
       else this.claude(type, event);
@@ -202,6 +285,7 @@ export class AnswerProgress {
       ...(this.decisions.length ? { decisions: [...this.decisions] } : {}),
       steps: this.steps.map((s) => ({ ...s })),
       ms,
+      ...(this.updates.length ? { updates: [...this.updates] } : {}),
       summary: this.summary()
     };
   }
@@ -449,6 +533,7 @@ export class AnswerProgress {
   }
 
   private notify(): void {
+    this.lastActivity = this.now();
     if (this.timer) return;
     this.timer = setTimeout(() => {
       this.timer = null;
@@ -648,6 +733,8 @@ function liveWords(
   const asked = words ? quote(words) : null;
   const dates = datesIn(input);
   switch (tool) {
+    case 'share_update':
+      return { kind, text: 'Sharing an update', done: 'shared an update', verb: 'use' };
     case 'list_folder':
       return {
         kind,

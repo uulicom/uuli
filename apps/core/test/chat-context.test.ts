@@ -502,6 +502,9 @@ describe('one turn at a time', () => {
     const { id } = await createChat({});
     const first = say(id, 'First');
     await until(() => asked.length === 1);
+    const { activeChats } = await import('../src/lib/server/chats.ts');
+    assert.ok(activeChats()[id]?.started);
+    assert.doesNotMatch(JSON.stringify(activeChats()), /First/);
     const second = say(id, 'Second');
     const third = say(id, 'Third');
     await until(() => waiting(id).queued.length === 2);
@@ -539,6 +542,48 @@ describe('one turn at a time', () => {
     assert.deepEqual(lines.slice(0, 2), ['you: Plan my Saturday', 'you: Keep the morning free']);
     assert.equal(lines.filter((l) => l.startsWith('uuli:')).length, 1, 'only one answer');
   });
+
+  test(
+    'dashboard sends release their connections before a long answer, including follow-ups',
+    { timeout: 10000 },
+    async () => {
+      asked = [];
+      answerNext = [];
+      const { id } = await createChat({});
+      const post = (body: object | FormData) =>
+        chatRoute.POST({
+          params: { id },
+          request: new Request('http://localhost/api/chats/' + id, {
+            method: 'POST',
+            headers: { Prefer: 'respond-async' },
+            body: body instanceof FormData ? body : JSON.stringify(body)
+          })
+        } as Parameters<typeof chatRoute.POST>[0]);
+      await assert.rejects(post({ text: '  ' }), { status: 400 });
+      const form = new FormData();
+      form.set('text', 'Read [#File 1]');
+      form.set('[#File 1]', new File(['Garden notes'], 'item.txt'));
+      const saved = [];
+      for (const body of [form, { text: 'Check dates' }, { text: 'Include times', now: true }]) {
+        const response = await post(body);
+        assert.equal(response.status, 202);
+        saved.push((await response.json()).accepted);
+        await until(() => asked.length >= (saved.length === 3 ? 2 : 1));
+      }
+      assert.match(asked.at(-1)!, /Garden notes/);
+      const opened = await chatRoute.GET({ params: { id } } as Parameters<typeof chatRoute.GET>[0]);
+      const history = await opened.json();
+      assert.deepEqual(
+        history.messages.map((m: { id: string }) => m.id),
+        saved
+      );
+      assert.equal(history.thinking, true);
+      assert.deepEqual(history.queued, []);
+      assert.equal(stopAnswer(id, saved[2]), true);
+      await until(() => !waiting(id).thinking);
+      assert.equal((await transcript(id)).length, 4);
+    }
+  );
 
   test('the chat route passes Send now on, so the line joins the answer being written', async () => {
     asked = [];
@@ -619,6 +664,24 @@ describe('one turn at a time', () => {
     await answer(2);
     assert.ok(!(await next)?.reply.failed);
     assert.equal(asked.length, 2);
+  });
+
+  test('Stop after a Dev reload ends the running reply without asking again', async () => {
+    asked = [];
+    answerNext = [];
+    const { id } = await createChat({});
+    const first = say(id, 'A long question');
+    await until(() => asked.length === 1);
+    const line = (await getChat(id))!.messages[0].id;
+    const reloaded = await import(
+      new URL('../src/lib/server/chats.ts?reload', import.meta.url).href
+    );
+    assert.equal(reloaded.stopAnswer(id, line), true);
+    await until(() => !waiting(id).thinking || asked.length > 1);
+    if (asked.length > 1) answerNext.at(-1)!();
+    const result = await first;
+    assert.equal(asked.length, 1);
+    assert.ok(result?.reply.trail?.stopped);
   });
 
   test('Send now on a waiting line joins it to the answer being written', async () => {
@@ -777,15 +840,21 @@ describe("Uuli's reactions", () => {
     const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
     const { toolThrough } = await import('./tool-notes.ts');
     useCliRunner(null);
-    const seen: string[][] = [];
-    useReactor(async (_text, context) => {
-      seen.push(context);
+    // Reactions finish independently. Check the ordered context of each message.
+    const seen = new Map<string, string[]>();
+    useReactor(async (text, context) => {
+      seen.set(text, context);
       return s({ none: 0.9 });
     });
     const { id } = await createChat({});
     for (const t of ['one', 'two', 'three', 'four']) await say(id, t);
-    for (let i = 0; i < 100 && seen.length < 4; i++) await new Promise((r) => setTimeout(r, 5));
-    assert.deepEqual(seen, [[], ['one'], ['one', 'two'], ['two', 'three']]);
+    for (let i = 0; i < 100 && seen.size < 4; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(Object.fromEntries(seen), {
+      one: [],
+      two: ['one'],
+      three: ['one', 'two'],
+      four: ['two', 'three']
+    });
   });
 
   test('a chat line gets its reaction; taking it back teaches Uuli, and Undo puts it back', async () => {

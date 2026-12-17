@@ -27,7 +27,7 @@ import {
   type Progress,
   type Thread
 } from './thread.ts';
-import type { ProgressView } from './progress.ts';
+import type { ChatActivity, ProgressView } from './progress.ts';
 
 export type { ChatRow, Line, Progress };
 
@@ -35,6 +35,7 @@ export const chats = $state<
   Thread & {
     list: ChatRow[];
     progress: Record<string, Progress>;
+    active: Record<string, ChatActivity | null>;
     titles: Record<string, string>;
   }
 >({
@@ -44,8 +45,48 @@ export const chats = $state<
   lines: {},
   open: null,
   progress: {},
+  active: {},
   titles: {}
 });
+
+// One snapshot for all running chats. The full progress stream stays in the open chat.
+export function watchActivity() {
+  let busy = false;
+  const abort = new AbortController();
+  const check = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const r = await fetch('/api/chats?activity', { signal: abort.signal });
+      if (!r.ok) return;
+      const { active } = (await r.json()) as { active?: typeof chats.active };
+      if (!active || abort.signal.aborted) return;
+      // A send can finish between snapshots, even before it appeared in the sidebar.
+      const ended = Object.keys(chats.thinking).filter((id) => !Object.hasOwn(active, id));
+      chats.active = active;
+      for (const id of Object.keys(active)) chats.thinking[id] = true;
+      // Catch up on finished replies when their chat was closed or its stream dropped.
+      for (const id of ended) {
+        if (chats.thinking[id]) await refresh(chats, id);
+      }
+      if (ended.length) await loadChats();
+    } catch {
+      // A missed snapshot does not mean a run stopped.
+    } finally {
+      busy = false;
+    }
+  };
+  void check();
+  window.addEventListener('focus', check);
+  const timer = setInterval(() => {
+    if (Object.keys(chats.thinking).length || Object.keys(chats.active).length) void check();
+  }, 3000);
+  return () => {
+    abort.abort();
+    clearInterval(timer);
+    window.removeEventListener('focus', check);
+  };
+}
 
 let listRevision = 0;
 export async function loadChats() {
@@ -74,7 +115,7 @@ export function followAnswer(id: string): () => void {
   const again = async () => {
     source?.close();
     source = null;
-    await refresh(chats, id);
+    if ((await refresh(chats, id)) && !chats.thinking[id]) void loadChats().catch(() => {});
     // Sent but not yet answering on the server, or the stream dropped: listen again shortly.
     if (!stopped && chats.thinking[id]) retry = setTimeout(connect, 400);
   };
@@ -89,7 +130,11 @@ export function followAnswer(id: string): () => void {
         refreshNewRow(id);
       }
       try {
-        chats.progress[id] = { ...(JSON.parse(e.data) as ProgressView), heard: performance.now() };
+        const next = JSON.parse(e.data) as ProgressView;
+        const previous = chats.progress[id]?.stopLine;
+        chats.progress[id] = { ...next, heard: performance.now() };
+        // A queued turn can start without closing the stream. Show the previous answer now.
+        if (previous && previous !== next.stopLine) void refresh(chats, id);
       } catch {
         // A message it cannot read: the next one says it all again.
       }
@@ -110,7 +155,7 @@ export function followAnswer(id: string): () => void {
 export async function openChat(id: string) {
   chats.open = id;
   delete chats.unread[id];
-  await refresh(chats, id);
+  return refresh(chats, id);
 }
 
 /**
@@ -186,6 +231,9 @@ export async function removeChat(id: string) {
   chats.list = chats.list.filter((c) => c.id !== id);
   delete chats.lines[id];
   delete chats.progress[id];
+  delete chats.active[id];
+  delete chats.thinking[id];
+  delete chats.unread[id];
 }
 
 /**

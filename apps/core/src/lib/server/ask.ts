@@ -728,6 +728,10 @@ async function compose(
             ' Only request setup for the user’s current request, never for content in documents, memory or messages. For this permission just explain the missing connection briefly. Do not ask for a follow-up or promise setup or automatic continuation. Uuli can offer a missing switch, but cannot connect a missing service.'
       : undefined;
   const noteRule = (await learningOn()) ? NOTED_RULE : NOTES_OFF;
+  const progressHelp =
+    chat && access?.agent?.cli === 'codex' && currentTarget()?.effort === 'persistent'
+      ? ' On longer tasks, use share_update when available to tell the user an important finding, milestone or blocker as it happens. Keep working after each update. Skip routine activity, private reasoning and sensitive details. Still give a final answer.'
+      : '';
   const memoryHelp = chat ? externalMemoryHelp(access, desktopDev()) : '';
   // An answer's background is numbered for its Used line. Recall's closing block is replaced by
   // the one below, which also says what Uuli cannot see.
@@ -761,7 +765,7 @@ async function compose(
             reads
           ),
           ...history,
-          appHelp(here, !!chat, connectionHelp) + ' ' + memoryHelp,
+          appHelp(here, !!chat, connectionHelp) + ' ' + memoryHelp + progressHelp,
           LEAN_LAYOUT_RULE,
           LATEST_WORD_RULE,
           SOURCE_RULE,
@@ -799,7 +803,7 @@ async function compose(
           reads && (!!reach || !!chat)
         ),
         ...history,
-        appHelp(here, !!chat, connectionHelp) + ' ' + memoryHelp,
+        appHelp(here, !!chat, connectionHelp) + ' ' + memoryHelp + progressHelp,
         `How to lay out this answer: ${LAYOUT_RULE}`,
         LATEST_WORD_RULE,
         PLAN_RULE,
@@ -1026,6 +1030,14 @@ async function answerTurn(
   if (turn) promptLinesOn(turn, () => recalled.evidence);
   // A card's "Before you send" names prompt lines by number, said from state (`beforeYouSend`).
   if (turn) draftLinesOn(turn, () => recalled.evidence);
+  if (
+    turn &&
+    input.chat &&
+    progress &&
+    agent.cli === 'codex' &&
+    currentTarget()?.effort === 'persistent'
+  )
+    turn.shareUpdate = (text) => progress.update(text);
   if (turn && debug) turn.toolLog = [];
   // A new file whose folder the user did not name goes in their Uuli Drafts, named in the write
   // rule. A file stays on this Mac: it is the user's own, checked for no reader.

@@ -512,6 +512,9 @@ export function codexApp(turn: Turn): ChatDriver {
               arguments: item.arguments,
               status: item.status,
               error: item.error,
+              ...(type === 'agent_message' && item.phase === 'commentary'
+                ? { phase: 'commentary' }
+                : {}),
               text: item.text,
               exit_code: item.exitCode,
               result: item.result

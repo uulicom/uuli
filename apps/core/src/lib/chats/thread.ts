@@ -20,7 +20,7 @@ import { heldName } from '#lib/held.ts';
 import type { MarkDone } from '#lib/server/corrections.ts';
 import { plural } from '#lib/settings/words.ts';
 import { NOT_SENT, runSend, SEND_NOW_WAITS } from '#lib/ui/undo.ts';
-import type { ProgressView, Trail } from './progress.ts';
+import type { ChatUpdate, ProgressView, Trail } from './progress.ts';
 
 export interface ChatRow {
   id: string;
@@ -40,6 +40,7 @@ export interface ChatRow {
 }
 
 export interface Line {
+  created_at?: string;
   id: string;
   role: 'you' | 'uuli';
   text: string;
@@ -91,6 +92,7 @@ export interface Line {
     | null;
   /** The steps an answer took, folded under it. */
   trail?: Trail | null;
+  sets?: import('./work.svelte.ts').WorkSet[];
   /** Keeps a line's place on the page when the server's copy replaces the page's own. */
   key?: string;
   /**
@@ -128,6 +130,61 @@ export function hasChatActivity(state: Thread, row: Pick<ChatRow, 'id' | 'count'
 
 /** The answer being made, as last heard, and when it was heard (`performance.now()`). */
 export type Progress = ProgressView & { heard: number };
+
+/** A displayed post keeps a reference to the saved message that owns it. */
+export type ThreadLine = Line & {
+  post?: { line: string; update: string; provider: ChatUpdate['provider']; at: number };
+};
+
+export function sentTime(line: Line) {
+  return line.trail?.sentAt ?? Date.parse(line.created_at ?? '');
+}
+
+// Display posts between the messages they belong to. Keep them out of the prompt history,
+// queued messages, retry and correction logic, which all work on the original lines.
+export function threadLines(lines: Line[], live?: ChatUpdate[], started?: number): ThreadLine[] {
+  const out: ThreadLine[] = [];
+  const seen = new Set<string>();
+  let turnStart = 0;
+  function add(post: ChatUpdate, owner: string, index: number, start?: number) {
+    const update = post.id ?? 'legacy-' + index;
+    const id = 'post-' + (post.id ?? owner + ':' + index);
+    if (seen.has(id)) return;
+    seen.add(id);
+    const sentAt = post.sentAt ?? (start === undefined ? undefined : start + post.at);
+    const row: ThreadLine = {
+      id,
+      role: 'uuli',
+      text: post.text,
+      post: { line: owner, update, provider: post.provider, at: post.at },
+      trail: {
+        steps: [],
+        ms: 0,
+        summary: '',
+        sentAt,
+        savedNote: post.savedNote,
+        savedTask: post.savedTask
+      }
+    };
+    // Older replies only have elapsed times. Keep estimates within their own turn.
+    let at = out.length;
+    if (!post.after && sentAt !== undefined)
+      while (at > turnStart + 1 && sentTime(out[at - 1]) > sentAt) at--;
+    out.splice(at, 0, row);
+  }
+  for (const line of lines) {
+    const trail = line.trail;
+    trail?.updates?.forEach((post, i) => add(post, line.id, i, sentTime(line) - trail.ms));
+    out.push(line);
+    if (line.role === 'uuli') turnStart = out.length;
+    trail?.posts?.forEach((post, i) => add(post, line.id, i));
+    live?.forEach((post, i) => {
+      if (post.after === line.id) add(post, line.id, i, started);
+    });
+  }
+  live?.forEach((post, i) => add(post, post.after ?? '', i, started));
+  return out;
+}
 
 /** What a chat line offers under it, in the order the row shows them. */
 export type LineAction = 'copy' | 'run' | 'savedNote' | 'savedTask' | 'wrong';
@@ -208,6 +265,22 @@ export function createChat(
 
 /** Lines the page sent that the server may not have yet, by chat. */
 const sending = new Map<string, Set<string>>();
+// A slow history read from before a send or stream end must not undo a newer refresh.
+const reading = new Map<string, symbol>();
+
+// Keep the draft callback for a file send until its answer is saved. The shared history
+// refresh settles these without a held connection or a separate poll per message.
+const fileReplies = new Map<string, Map<string, (ok: boolean) => void>>();
+function settleFiles(id: string, lines: Line[]) {
+  const pending = fileReplies.get(id);
+  if (!pending) return;
+  for (const [line, done] of pending) {
+    const i = lines.findIndex((l) => l.id === line);
+    const reply = i < 0 ? undefined : lines.slice(i + 1).find((l) => l.role === 'uuli');
+    done(!!reply && !reply.failed);
+  }
+  fileReplies.delete(id);
+}
 
 /**
  * The server's lines in place of the page's, each keeping its key so nothing plays in again. A
@@ -244,8 +317,16 @@ function merge(id: string, prev: Line[], next: Line[], queued: Set<string>): Lin
  * answering. False when the core did not answer, and the page keeps what it shows. Never throws.
  */
 export async function refresh(state: Thread, id: string): Promise<boolean> {
+  const read = Symbol();
+  reading.set(id, read);
   try {
     const r = await fetch(chatPath(id));
+    if (reading.get(id) !== read) return true;
+    if (r.status === 404) {
+      settleFiles(id, []);
+      delete state.thinking[id];
+      delete state.progress?.[id];
+    }
     if (!r.ok) return false;
     const j = (await r.json()) as {
       chat?: { title?: string };
@@ -253,16 +334,23 @@ export async function refresh(state: Thread, id: string): Promise<boolean> {
       thinking?: boolean;
       queued?: string[];
     };
+    if (reading.get(id) !== read) return true;
     state.lines[id] = merge(id, state.lines[id] ?? [], j.messages, new Set(j.queued ?? []));
     if (state.titles && j.chat?.title) state.titles[id] = j.chat.title;
+    if (!j.thinking) settleFiles(id, j.messages);
     if (j.thinking || sending.get(id)?.size) state.thinking[id] = true;
     else {
+      // Even a reaction refresh can be the first read to see a background answer.
+      if (state.thinking[id] && state.open !== id && j.messages.at(-1)?.role === 'uuli')
+        state.unread[id] = true;
       delete state.thinking[id];
       delete state.progress?.[id];
     }
     return true;
   } catch {
     return false;
+  } finally {
+    if (reading.get(id) === read) reading.delete(id);
   }
 }
 
@@ -280,6 +368,7 @@ export async function sendLine(
 ) {
   const busy = !!state.thinking[id];
   const line: Line = {
+    created_at: new Date().toISOString(),
     id: `local-${crypto.randomUUID()}`,
     role: 'you',
     text,
@@ -296,7 +385,9 @@ export async function sendLine(
     async () => {
       try {
         const body = files.length ? await attachmentForm(text, now, files) : { text, now };
-        return await send<{ reply?: Line }>(chatPath(id), 'POST', body);
+        return await send<{ reply?: Line; accepted?: string }>(chatPath(id), 'POST', body, {
+          Prefer: 'respond-async'
+        });
       } catch (e) {
         if (e instanceof AttachmentError) warning = e.message;
         else if (files.length && e instanceof Refused && !e.hint) {
@@ -328,6 +419,24 @@ export async function sendLine(
     }
   );
   sending.get(id)?.delete(line.id);
+  const accepted = said?.value.accepted;
+  if (accepted) {
+    state.thinking[id] = true;
+    const saved = state.lines[id]?.find((l) => l.id === line.id);
+    if (saved) {
+      saved.key = line.id;
+      saved.id = accepted;
+    }
+    const filesDone = files.length ? Promise.withResolvers<boolean>() : undefined;
+    if (filesDone) {
+      if (!fileReplies.has(id)) fileReplies.set(id, new Map());
+      fileReplies.get(id)!.set(accepted, filesDone.resolve);
+    }
+    // Acceptance is not completion. The stream and activity watcher pick up the final
+    // answer even when the user switches chats or this first look fails.
+    await refresh(state, id);
+    return filesDone?.promise ?? true;
+  }
   if (!(await refresh(state, id))) {
     // The look after the answer failed: show the answer once (every line of a turn brings the
     // same one); a later look replaces it by id.

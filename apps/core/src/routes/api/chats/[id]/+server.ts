@@ -67,6 +67,8 @@ export async function GET({ params }) {
 }
 
 /**
+ * With Prefer: respond-async, a text or attachment send returns 202 and the saved line id.
+ * The dashboard gets the reply through the same history and progress reads as a reopened chat.
  * { text, now? }: the answer comes back when the user's AI has written it, as `reply` with the
  * change sets of its turn, and `learned`, the lines its turn kept about the user (empty when it kept none, and on every line of
  * a turn but its last). While Uuli is answering, the line waits its turn, or with `now` joins the
@@ -92,21 +94,32 @@ export async function GET({ params }) {
  * (`chat-privacy.ts`).
  */
 export async function POST({ params, request }) {
+  // A long answer and each follow-up used to occupy a connection apiece, blocking history
+  // and Stop. Race outside withAttachments so files stay available until the turn finishes.
+  async function submit(start: (accepted?: (line: string) => void) => Promise<Said | null>) {
+    const receipt = Promise.withResolvers<string>();
+    const background = request.headers.get('prefer') === 'respond-async';
+    const complete = start(background ? receipt.resolve : undefined);
+    const result = await (background ? Promise.race([receipt.promise, complete]) : complete);
+    if (typeof result === 'string') return json({ accepted: result }, { status: 202 });
+    if (!result) error((await getChat(params.id)) ? 500 : 404);
+    return json(withAnswerSets(params.id, result));
+  }
   if (request.headers.get('content-type')?.startsWith('multipart/form-data')) {
     const target = await chatTarget(params.id);
-    return withChatTarget(target, () =>
-      withAttachments(request, async (text, now, attachments) => {
-        const said = await say(params.id, text, { now, attachments, target });
-        if (!said) error((await getChat(params.id)) ? 500 : 404);
-        return json(withAnswerSets(params.id, said));
-      })
+    return submit((onAccepted) =>
+      withChatTarget(target, () =>
+        withAttachments(request, (text, now, attachments) =>
+          say(params.id, text, { now, attachments, target, onAccepted })
+        )
+      )
     );
   }
   const body = (await request.json()) as {
     text?: string;
     now?: boolean;
     notice?: { line: string; kind: Notice; index: number; key: string };
-    saveLine?: { line?: unknown; kind?: unknown; undo?: unknown; edit?: unknown };
+    saveLine?: { line?: unknown; update?: unknown; kind?: unknown; undo?: unknown; edit?: unknown };
     sendNow?: boolean;
     stopLine?: string;
     editDraft?: { line: string; n: number; previous: string; text: string };
@@ -141,15 +154,16 @@ export async function POST({ params, request }) {
     return json({ ok: true });
   }
   if (body.saveLine) {
-    const { line, kind, undo, edit } = body.saveLine;
+    const { line, update, kind, undo, edit } = body.saveLine;
     if (
       typeof line !== 'string' ||
+      (update !== undefined && (typeof update !== 'string' || !update || update.length > 64)) ||
       (kind !== 'savedNote' && kind !== 'savedTask') ||
       (undo !== undefined && typeof undo !== 'string') ||
       (edit !== undefined && typeof edit !== 'string')
     )
       error(400, 'Invalid chat action.');
-    const result = await saveChatLine(params.id, { line, kind, undo, edit });
+    const result = await saveChatLine(params.id, { line, update, kind, undo, edit });
     if (!result) error(409, 'Check this message and try again.');
     return json(result);
   }
@@ -220,9 +234,8 @@ export async function POST({ params, request }) {
   if (!body.text?.trim()) error(400);
   // Reject before saving a chat line or using its words as the title.
   checkInput('chat', body.text);
-  const said = await say(params.id, body.text.trim(), { now: body.now === true });
-  if (!said) error((await getChat(params.id)) ? 500 : 404);
-  return json(withAnswerSets(params.id, said));
+  const text = body.text.trim();
+  return submit((onAccepted) => say(params.id, text, { now: body.now === true, onAccepted }));
 }
 
 export async function DELETE({ params }) {

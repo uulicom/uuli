@@ -11,7 +11,13 @@ import { CHAT_APP, keepTold, TOLD_MAX_CHARS } from '../you-told.ts';
 import { remember } from '../watch/keepers.ts';
 import { rerunAbilities } from '../abilities/run.ts';
 
-type Save = { line: string; kind: 'savedNote' | 'savedTask'; undo?: string; edit?: string };
+type Save = {
+  line: string;
+  update?: string;
+  kind: 'savedNote' | 'savedTask';
+  undo?: string;
+  edit?: string;
+};
 export type LineSaveResult = {
   saved?: string;
   held?: string;
@@ -73,8 +79,8 @@ async function rememberAnswer(text: string) {
 }
 
 async function applySave(chat: string, request: Save): Promise<LineSaveResult | null> {
-  const { line, kind, undo, edit } = request;
-  const key = line + ':' + kind;
+  const { line, update, kind, undo, edit } = request;
+  const key = line + ':' + (update ?? '') + ':' + kind;
   if (pending.has(key)) return null;
   pending.add(key);
   try {
@@ -83,11 +89,24 @@ async function applySave(chat: string, request: Save): Promise<LineSaveResult | 
     const {
       rows: [message]
     } = await db.query<{ role: string; text: string; trail: Trail | null }>(
-      `select role,text,trail from chat_messages where id=$1 and chat_id=$2 and not failed and trim(text)<>''`,
-      [line, chat]
+      `select role,text,trail from chat_messages where id=$1 and chat_id=$2 and ($3::boolean or (not failed and trim(text)<>''))`,
+      [line, chat, update !== undefined]
     );
     if (!message) return null;
-    const existing = message.trail?.[kind];
+    // Resolve the immutable post from this chat. The client never supplies its text or author.
+    let path: string[] = [kind];
+    let existing = message.trail?.[kind];
+    if (update !== undefined) {
+      const field = message.trail?.posts?.some((p) => p.id === update) ? 'posts' : 'updates';
+      const posts = message.trail?.[field];
+      const index = posts?.findIndex((p, i) => (p.id ?? 'legacy-' + i) === update) ?? -1;
+      const post = posts?.[index];
+      if (!post || edit !== undefined) return null;
+      message.text = post.text;
+      message.role = 'uuli';
+      path = [field, String(index), kind];
+      existing = post[kind];
+    }
     if (undo !== undefined) {
       if (!existing || existing.id !== undo) return null;
       if ('change' in existing) {
@@ -117,7 +136,10 @@ async function applySave(chat: string, request: Save): Promise<LineSaveResult | 
         )
           return { changed: true };
       }
-      await db.query(`update chat_messages set trail=trail - $2::text where id=$1`, [line, kind]);
+      await db.query(`update chat_messages set trail=trail #- $2::text[] where id=$1`, [
+        line,
+        path
+      ]);
       await rerunAbilities();
       return { removed: true };
     }
@@ -151,8 +173,8 @@ async function applySave(chat: string, request: Save): Promise<LineSaveResult | 
       link = { id: added.id, version: item.version };
     }
     await db.query(
-      `update chat_messages set trail=jsonb_set(coalesce(trail,'{"steps":[],"ms":0,"summary":""}'::jsonb),array[$2::text],$3::jsonb) where id=$1`,
-      [line, kind, JSON.stringify(link)]
+      `update chat_messages set trail=jsonb_set(coalesce(trail,'{"steps":[],"ms":0,"summary":""}'::jsonb),$2::text[],$3::jsonb) where id=$1`,
+      [line, path, JSON.stringify(link)]
     );
     return { saved: link.id, ...(words.length > limit ? { limit } : {}) };
   } finally {
