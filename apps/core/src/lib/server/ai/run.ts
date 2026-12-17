@@ -236,9 +236,17 @@ export function providerBox(
   home: string,
   profile: string,
   folder: string,
-  setup = false,
-  images: string[] = [],
-  bound = false
+  {
+    setup,
+    images = [],
+    bound,
+    command = []
+  }: {
+    setup?: boolean;
+    images?: string[];
+    bound?: boolean;
+    command?: readonly string[];
+  } = {}
 ) {
   const args: string[] = [];
   const rules = [
@@ -269,10 +277,14 @@ export function providerBox(
       '(allow file-read* (require-all (process-attribute is-platform-binary) (process-path "/usr/bin/security") (literal (param "LOGIN_DB"))))'
     );
     if (bound) allow(join(profile, '.claude.json'));
-    if (setup) {
-      allow(join(home, '.claude.json'));
-      allow(join(profile, 'settings.json'));
-    }
+    // Keychain confirms the login. Claude reads the default account's email from ~/.claude.json.
+    const status =
+      command.length === 3 &&
+      command[0] === 'auth' &&
+      command[1] === 'status' &&
+      command[2] === '--json';
+    if (setup || (status && !bound)) allow(join(home, '.claude.json'));
+    if (setup) allow(join(profile, 'settings.json'));
   }
   if (setup) for (const dir of ['plugins', 'hooks', 'skills']) allow(join(profile, dir), 'subpath');
   for (const image of images) allow(image);
@@ -396,15 +408,12 @@ function spawnCli(run: CliRun, env: NodeJS.ProcessEnv): Promise<CliOut> {
         args = run.argsForCodexHome(env.CODEX_HOME);
       file = '/usr/bin/sandbox-exec';
       args = [
-        ...providerBox(
-          run.cli,
-          home,
-          profile,
-          folder,
+        ...providerBox(run.cli, home, profile, folder, {
           setup,
-          run.images?.map((p) => realpathSync(p)),
-          env.CODEX_HOME === profile || !!env.CLAUDE_CONFIG_DIR
-        ),
+          images: run.images?.map((p) => realpathSync(p)),
+          bound: env.CODEX_HOME === profile || !!env.CLAUDE_CONFIG_DIR,
+          command: args
+        }),
         tool.file,
         ...args
       ];
