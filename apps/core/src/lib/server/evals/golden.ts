@@ -285,7 +285,9 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
   'live:move_event': { unitOnly: CALENDAR_UNIT },
   'live:rename_event': { unitOnly: CALENDAR_UNIT },
   'live:remove_event': { unitOnly: CALENDAR_UNIT },
-  'live:open_application': { unitOnly: 'The chat launch tests use an invented app action.' },
+  'live:open_application': {
+    unitOnly: 'test/chat-launch.test.ts verifies approval with a simulated app launch.'
+  },
   'live:share_update': {
     unitOnly: 'a running chat can show an interim message, covered by test/chat-list-tools.test.ts'
   },

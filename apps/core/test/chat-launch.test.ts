@@ -66,6 +66,7 @@ test('chat and app approvals, scope, replay, direct words and revocation', async
   const first = turn();
   const pending = launch(first, app, undefined, run);
   const ask = await card();
+  assert.equal(ask.tool, 'open_application');
   assert.equal(ask.launch?.app, app);
   assert.equal(answerPermit(ask.id, 'wrong', true), false);
   assert.equal(answerPermit(ask.id, ask.code, true, 'chat'), true);
