@@ -74,11 +74,13 @@
     const timer = setTimeout(load, 0);
     window.addEventListener('focus', load);
     window.addEventListener('uuli-page-access', load);
+    window.addEventListener('uuli-chat-models', load);
     return () => {
       generation++;
       clearTimeout(timer);
       window.removeEventListener('focus', load);
       window.removeEventListener('uuli-page-access', load);
+      window.removeEventListener('uuli-chat-models', load);
     };
   });
   $effect(() => {

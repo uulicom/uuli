@@ -57,6 +57,8 @@ import {
   voiceOf,
   type VoiceUsed
 } from './live/draft-tool.ts';
+import { projectKey } from './folder-defaults.ts';
+import { addable } from './live/write-scope.ts';
 import { draftsFolderFor } from './drafts.ts';
 import { scamStepsOf } from './live/scam-steps-tool.ts';
 import { readAsksOf } from './live/read-asks.ts';
@@ -1063,6 +1065,13 @@ async function answerTurn(
   )
     turn.shareUpdate = (text) => progress.update(text);
   if (turn && debug) turn.toolLog = [];
+  if (turn && (turn.tools.files || turn.write) && input.chat && !turn.write?.session) {
+    const project = await (await memory()).getSetting<string>(projectKey(input.chat));
+    if (project) {
+      const current = addable(project, g.access);
+      turn.project = current.ok && current.shown === project ? current.path : null;
+    }
+  }
   // A new file whose folder the user did not name goes in their Uuli Drafts, named in the write
   // rule. A file stays on this Mac: it is the user's own, checked for no reader.
   if (turn?.write) {
@@ -1076,7 +1085,9 @@ async function answerTurn(
       }
       turn.write.onChange = (set) => progress.fileChanged(set);
     }
-    const drafts = await draftsFolderFor(turn.write.roots, g.access).catch(() => null);
+    const drafts =
+      turn.project === undefined &&
+      (await draftsFolderFor(turn.write.roots, g.access).catch(() => null));
     if (drafts) turn.write.drafts = drafts;
   }
   // A work session's call never carries the login's own tools: a page or an email one of them read

@@ -1,3 +1,4 @@
+import { APPLY_DEFAULTS, folderKey, projectKey } from './folder-defaults.ts';
 import { chatTarget, chatChoiceKey, type ChatTarget } from './chat-models.ts';
 import { withChatTarget } from './chat-context.ts';
 import { error } from '@sveltejs/kit';
@@ -145,13 +146,21 @@ export async function createChat(opts: {
   const id = randomUUID();
   if (opts.folder !== undefined) {
     // A folder deleted since the menu opened must not leave a loose chat behind.
-    const result = await db.query<Chat>(
-      `insert into chats (id,title,context,folder_id)
+    const key = folderKey(opts.folder);
+    return db.transaction(async (tx) => {
+      const result = await tx.query<Chat>(
+        `insert into chats (id,title,context,folder_id)
      select $1,$2,$3,id from chat_folders where id=$4 returning *`,
-      [id, titleOf(opts.title ?? ''), opts.context ?? null, opts.folder]
-    );
-    if (!result.rows.length) error(404, 'This folder is no longer available.');
-    return result.rows[0];
+        [id, titleOf(opts.title ?? ''), opts.context ?? null, opts.folder]
+      );
+      if (!result.rows.length) error(404, 'This folder is no longer available.');
+      const prefs = await tx.query<{ value: unknown }>('select value from settings where key=$1', [
+        key
+      ]);
+      if (prefs.rows.length)
+        await tx.query(APPLY_DEFAULTS, [[id], JSON.stringify(prefs.rows[0].value)]);
+      return result.rows[0];
+    });
   }
   const r = await db.query<Chat>(
     `insert into chats (id, title, context) values ($1, $2, $3) returning *`,
@@ -241,7 +250,10 @@ export async function deleteChat(id: string, opts: { onlyEmpty?: boolean } = {})
     )
       return false;
     await nameByDate(tx);
-    await tx.query('delete from settings where key=$1', [chatChoiceKey(id)]);
+    await tx.query('delete from settings where key in ($1,$2)', [
+      chatChoiceKey(id),
+      projectKey(id)
+    ]);
     await tx.query(
       "update settings set value=value - $1::text where (key like 'file-saving:%' or key like 'web-pages:%') and value ? $1",
       ['chat:' + id]

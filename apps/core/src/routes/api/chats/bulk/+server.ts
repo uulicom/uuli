@@ -1,4 +1,5 @@
 import { error, json } from '@sveltejs/kit';
+import { waiting } from '#lib/server/chats.ts';
 import { archiveChats, deleteChats, moveChats, unarchiveChats } from '#lib/server/chat-folders.ts';
 
 /**
@@ -12,6 +13,7 @@ export async function POST({ request }) {
     action?: string;
     ids?: unknown;
     folder?: unknown;
+    apply?: unknown;
     folders?: unknown;
   };
   if (!Array.isArray(body.ids)) error(400, 'ids expected');
@@ -22,7 +24,12 @@ export async function POST({ request }) {
       return json({ ok: true, chats: await unarchiveChats(body.ids) });
     case 'move': {
       if (body.folder !== null && typeof body.folder !== 'string') error(400, 'folder expected');
-      const n = await moveChats(body.ids, body.folder);
+      if (
+        body.apply !== undefined &&
+        body.ids.some((id) => typeof id === 'string' && waiting(id).thinking)
+      )
+        error(409, 'Wait for the answer or move without changing settings.');
+      const n = await moveChats(body.ids, body.folder, body.apply);
       if (n === null) error(404, 'no such folder');
       return json({ ok: true, chats: n });
     }

@@ -424,7 +424,7 @@ test('setup diagnostics omit connector details in history and exports', async (t
 test('model choices omit profile, model and reasoning in history and exports', async (t) => {
   const db = openHistory(join(root, 'choice'));
   t.after(() => db.close());
-  const data = { scope: 'defaults', outcome: 'saved' } as const;
+  const data = { scope: 'folder', outcome: 'saved' } as const;
   await withHistory(db, async () => {
     trace(() => {
       record('chat.modelChoice', data);
@@ -433,7 +433,9 @@ test('model choices omit profile, model and reasoning in history and exports', a
         { outcome: secret },
         { profile: secret },
         { model: secret },
-        { effort: secret }
+        { effort: secret },
+        { project: secret },
+        { folder: secret }
       ])
         record('chat.modelChoice', { ...data, ...extra } as typeof data);
     });

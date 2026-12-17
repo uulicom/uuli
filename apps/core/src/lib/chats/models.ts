@@ -2,6 +2,7 @@ import type { AgentCli } from '@uuli/contract';
 
 export type ModelChoice = { model: string; effort: string };
 export type ChatChoice = { profile: string; override?: ModelChoice };
+export type FolderDefaults = { choice?: ChatChoice; project?: string };
 export interface ModelOption {
   id: string;
   efforts: string[];

@@ -1,6 +1,7 @@
 // Looking after many chats from the sidebar: archive, bring back, file in a folder,
 // delete. Each acts on the page at once and then takes the server's word for it; each says how
 // many chats it changed, and archiving offers Undo.
+import type { FolderDefaults } from './models.ts';
 import { dropChatTyping } from '#lib/unfinished.svelte.ts';
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
@@ -39,6 +40,7 @@ const bulk = (body: {
   action: 'archive' | 'unarchive' | 'move' | 'delete';
   ids: string[];
   folder?: string | null;
+  apply?: FolderDefaults;
   folders?: string[];
 }) => call('/api/chats/bulk', 'POST', body) as Promise<{ chats: number; folders?: number } | null>;
 
@@ -74,18 +76,23 @@ export async function unarchiveChats(ids: string[]) {
 }
 
 /** Moves chats into a folder, or out of any folder with null. */
-export async function moveChats(ids: string[], folder: string | null) {
+export async function moveChats(ids: string[], folder: string | null, apply?: FolderDefaults) {
   if (!ids.length) return;
   const name = folders.list.find((f) => f.id === folder)?.name;
-  patch(ids, { folder_id: folder, archived_at: null });
-  const r = await bulk({ action: 'move', ids, folder });
+  if (!apply) patch(ids, { folder_id: folder, archived_at: null });
+  const r = await bulk({ action: 'move', ids, folder, apply });
   await again();
-  if (!r) return toast(FAILED);
+  if (!r) {
+    if (!apply) toast(FAILED);
+    return false;
+  }
+  if (apply) window.dispatchEvent(new Event('uuli-chat-models'));
   toast(
     folder
       ? `Moved ${chatsWord(r.chats)} to ${name ?? 'the folder'}.`
       : `Moved ${chatsWord(r.chats)} out of ${r.chats === 1 ? 'its folder' : 'their folders'}.`
   );
+  return true;
 }
 
 /** A chat that is gone cannot stay on screen: Home takes its place. */

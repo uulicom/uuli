@@ -317,6 +317,11 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       ? 'This login has no external MCP servers configured. Use a provider connector only if its tool is offered on this call.'
       : '',
     live ? LIVE_RULE : '',
+    live?.project === null
+      ? 'The project folder for this chat is unavailable. Ask the user for a location before doing file work.'
+      : live?.project
+        ? 'The user chose a project folder for this chat. Use relative paths for file tools, including new files and work session offers. Use "." for the project itself. Use other locations only when requested. Normal permissions still apply.'
+        : '',
     interactiveChat(asked) && hasSkillTools(live)
       ? SKILL_RULE + ' ' + (tools && asked.preview ? COMPUTER_RULE : COMPUTER_SETUP)
       : '',
