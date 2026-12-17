@@ -15,9 +15,11 @@ export function chatStatus(
   running: boolean,
   permission: boolean,
   unread: boolean,
-  lines: readonly Line[] = []
+  lines: readonly Line[] = [],
+  review = false
 ): ChatStatus | undefined {
   if (permission) return { group: 'Needs you', label: 'Approval needed', icon: 'key' };
+  if (review) return { group: 'Needs you', label: 'Review needed', icon: 'key' };
   if (running) return { group: 'Running', label: 'Running', icon: 'clock' };
   const last = lines.at(-1);
   const trail = last?.trail;

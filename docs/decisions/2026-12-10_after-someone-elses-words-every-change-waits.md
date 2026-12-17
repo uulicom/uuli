@@ -1,4 +1,4 @@
-# After someone else's words, every change waits
+# After someone else's words, changes wait by default
 
 Decision (2026-12-10, @joshxpierce, after a prompt-injection audit): once a line that is not the user's own has reached their AI in a chat, the turn is tainted. In a tainted turn every change to the list, a rule, the calendar, a file or a commit waits on a card the user clicks, and a page the user did not give waits on a card showing its whole address. An install always waits on its card. Code decides this from where each line came from, never from what it says.
 
@@ -14,6 +14,8 @@ Why: the consent gate acted when the AI's `because` held any words the user type
 What the user types this turn is theirs. Words they put in quotation marks are still not theirs for `because`, as before.
 
 ## What waits
+
+For an explicitly approved folder, see `2026-12-17_automatic-saving-in-approved-folders.md` for the exception for requested document creates and edits.
 
 - A change to the list, a rule, the calendar, a file or a commit: offered on its usual card (Move, Join or Do it; Keep it private; Yes; Apply; Commit). A note, a relation, a style, a bucket's use and a forget keep what the user told, rest on `because`, and have Undo under their line. They have no card to wait on, so they are not held by the taint.
 - A work session's ordinary edits still apply at once: the session is the user's own yes for that folder, with its snapshot and Undo. A file that runs or configures a tool waits for Apply even in a session (below).

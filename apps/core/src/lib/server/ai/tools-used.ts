@@ -58,7 +58,12 @@ export function codexToolsUsed(stdout: string): ToolUse[] | null {
   for (const e of events) {
     if (e.type !== 'item.completed') continue;
     const item = asObject(e.item);
-    const done = item?.status === 'completed';
+    const result = asObject(item?.result);
+    const done =
+      item?.status === 'completed' &&
+      !item.error &&
+      result?.isError !== true &&
+      result?.is_error !== true;
     if (item?.type === 'command_execution')
       used.add(item.id, { server: 'builtin', tool: 'command_execution' }, done);
     else if (item?.type === 'web_search')

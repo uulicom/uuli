@@ -66,12 +66,7 @@ async function callThrough(
   name: string,
   args: Record<string, unknown>
 ): Promise<string> {
-  const i = run.args.indexOf('--mcp-config');
-  assert.ok(i >= 0, 'the chat call names a settings file');
-  const config = JSON.parse(readFileSync(run.args[i + 1], 'utf8')) as {
-    mcpServers: Record<string, { headers: { Authorization: string } }>;
-  };
-  const auth = config.mcpServers['uuli-local'].headers.Authorization;
+  const auth = run.cli === 'codex' ? 'Bearer ' + run.env?.UULI_LOCAL_TOKEN : claudeAuth(run);
   const r = await handleLocalMcp(
     new Request('http://127.0.0.1/mcp/local', {
       method: 'POST',
@@ -92,6 +87,128 @@ async function callThrough(
   const body = (await r.json()) as { result: { content: { text: string }[] } };
   return body.result.content[0].text;
 }
+
+function claudeAuth(run: CliRun) {
+  const i = run.args.indexOf('--mcp-config');
+  assert.ok(i >= 0, 'the chat call names a settings file');
+  const config = JSON.parse(readFileSync(run.args[i + 1], 'utf8')) as {
+    mcpServers: Record<string, { headers: { Authorization: string } }>;
+  };
+  return config.mcpServers['uuli-local'].headers.Authorization;
+}
+
+test(
+  'a live HTML review survives a restart, rejects the old diff and applies before the answer ends',
+  { timeout: 20000 },
+  async () => {
+    const { createChat, say, activeChats, watchAnswer } = await import('#lib/server/chats.ts');
+    const chat = await import('../src/routes/api/chats/[id]/+server.ts');
+    const changes = await import('../src/routes/api/changes/[id]/+server.ts');
+    const agent = { cli: 'codex' as const };
+    const target = { primary: agent, agent, model: undefined, effort: 'persistent' };
+    await (
+      await memory()
+    ).setSetting('access', { ...ACCESS, agent, liveWrites: true, autoEditFiles: true });
+    const { id } = await createChat({});
+    const other = await createChat({});
+    const path = '~/Documents/garden.html';
+    const file = join(home, 'Documents', 'garden.html');
+    const original = '<main>North bed</main>';
+    writeFileSync(file, original);
+    const read = async (key = id) => (await chat.GET({ params: { id: key } } as never)).json();
+    const act = async (set: string, body: object) =>
+      (
+        await changes.POST({
+          params: { id: set },
+          request: new Request('http://localhost/api/changes/' + set, {
+            method: 'POST',
+            body: JSON.stringify(body)
+          })
+        } as never)
+      ).json();
+    const first = Promise.withResolvers<string>();
+    const second = Promise.withResolvers<string>();
+    const finish = Promise.withResolvers<void>();
+    let attempts = 0;
+    const driver = fakeCli(async (run) => {
+      if (!run.env?.UULI_LOCAL_TOKEN) return { text: 'ok' };
+      const initial = ++attempts === 1;
+      const before = await readThrough(run, { path, lines: 500 });
+      const edit = await callThrough(run, 'edit_file', {
+        path,
+        old_text: initial ? 'North' : 'East',
+        new_text: initial ? 'East' : 'West',
+        because: initial ? 'Change North to East' : 'Change East to West'
+      });
+      (initial ? first : second).resolve([run.input, before, edit].join('\n'));
+      if (initial) {
+        if (!run.signal!.aborted)
+          await new Promise<void>((resolve) =>
+            run.signal!.addEventListener('abort', () => resolve(), { once: true })
+          );
+        return { code: 143 };
+      }
+      await finish.promise;
+      return { text: 'The garden is ready.' };
+    });
+    useCliRunner(driver.runner);
+    try {
+      const start = say(id, 'Change North to East in garden.html and research bulbs.', { target });
+      const prompt = await Promise.race([first.promise, start.then(() => 'ended early')]);
+      assert.match(prompt, /edit_file/);
+      assert.match(prompt, /before unrelated research/);
+      assert.match(prompt, /Waiting for the user's approval/);
+      const opened = await read();
+      assert.equal(opened.thinking, true);
+      assert.equal(opened.messages.length, 1);
+      assert.equal(opened.liveSets.length, 1);
+      const card = opened.liveSets[0];
+      assert.ok(card.code);
+      assert.equal(card.message, null);
+      assert.equal(activeChats()[id]?.review, true);
+      assert.deepEqual((await read(other.id)).liveSets, []);
+      let snapshot = '';
+      const stop = watchAnswer(id, (view) => {
+        snapshot = JSON.stringify(view);
+      });
+      stop?.();
+      assert.equal(JSON.parse(snapshot).fileRevision, 1);
+      assert.ok(!snapshot.includes(card.code) && !snapshot.includes('East bed'));
+      assert.equal(readFileSync(file, 'utf8'), original);
+
+      const more = say(id, 'Change East to West instead.', { now: true, target });
+      const next = await Promise.race([second.promise, more.then(() => 'ended early')]);
+      assert.match(next, /interrupted the previous attempt/);
+      assert.match(next, /pending preview/);
+      assert.match(next, /East bed/);
+      assert.ok(!next.includes(card.code));
+      const revised = (await read()).liveSets;
+      assert.equal(revised.length, 1);
+      assert.equal(revised[0].id, card.id);
+      assert.notEqual(revised[0].code, card.code);
+      assert.equal((await act(card.id, { apply: card.code })).ok, false);
+      assert.equal((await act(card.id, { discard: card.code })).ok, false);
+      assert.equal(readFileSync(file, 'utf8'), original);
+      assert.equal((await act(card.id, { apply: revised[0].code })).applied, 1);
+      assert.equal(readFileSync(file, 'utf8'), '<main>West bed</main>');
+      assert.equal((await read()).liveSets[0].items[0].state, 'applied');
+      assert.equal(activeChats()[id]?.review, undefined);
+      finish.resolve();
+      await Promise.all([start, more]);
+      const saved = await read();
+      assert.deepEqual(saved.liveSets, []);
+      assert.deepEqual(
+        saved.messages.flatMap((m: { sets?: { id: string }[] }) => m.sets?.map((s) => s.id) ?? []),
+        [card.id]
+      );
+      assert.equal((await act(card.id, { undo: true })).undone, 1);
+      assert.equal(readFileSync(file, 'utf8'), original);
+    } finally {
+      finish.resolve();
+      useCliRunner(null);
+    }
+  }
+);
 
 test('a chat opens a file during its turn, cites the line, and the answer stands checked', async () => {
   let given = '';

@@ -163,6 +163,8 @@ export const aiEvents = {
   'mcp.live': z.strictObject({
     tool: z.enum(Object.keys(LIVE_TOOLS) as LiveTool[]),
     ms: count,
+    webFailure: z.enum(['timeout', 'limit', 'unverified', 'cancelled']).optional(),
+    beforeTool: z.literal(true).optional(),
     reason: z.enum(['read', 'changed', 'waiting', 'failed', 'refused'])
   }),
   'chat.linearUpload': z.strictObject({ outcome: z.enum(['confirmed', 'unconfirmed']) }),
@@ -185,6 +187,15 @@ export const aiEvents = {
       'tool-error',
       'unconfirmed'
     ])
+  }),
+  'chat.changeHistory': z.strictObject({
+    action: z.enum(['measure', 'prune']),
+    outcome: z.enum(['done', 'deferred', 'failed'])
+  }),
+  'chat.fileSaving': z.strictObject({
+    mode: z.enum(['ask', 'chat', 'always']),
+    scope: z.enum(['chat', 'all']),
+    outcome: z.enum(['saved', 'failed'])
   }),
   'chat.modelChoice': z.strictObject({
     scope: z.enum(['chat', 'defaults']),

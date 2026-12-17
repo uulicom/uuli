@@ -81,6 +81,9 @@ export interface WriteTurn {
   session: Session | null;
   roots: WriteRoot[];
   set: ChangeSet | null;
+  /** Tell the open chat about a review card before the answer finishes. */
+  onChange?: (set: ChangeSet) => void;
+  lookupsAfterRead?: number;
   /**
    * The user's own typed words this turn, quoted text taken out: a change whose `because` is found
    * here is made at once (`consent.ts`).
@@ -103,6 +106,7 @@ export interface LiveTurn {
   diagnostics?: ReturnType<typeof scope>;
   onTool?: () => void;
   shareUpdate?: (text: string) => boolean;
+  webModel?: string;
   pages?: PageVisit[];
   readonly token: string;
   readonly agent: AgentChoice;

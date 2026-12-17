@@ -47,6 +47,7 @@ export interface WorkSet {
   at: string;
   mode: 'ask' | 'session';
   code?: string;
+  expired?: boolean;
   /** "Let Uuli save in <folder>?": the folders its changes wait for a Yes to. */
   asks?: { path: string; shown: string }[];
   items: WorkItem[];

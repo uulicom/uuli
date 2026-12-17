@@ -11,6 +11,9 @@ import { decideText } from '@uuli/funnel';
 import {
   AI_NAME,
   APPROVAL_RECEIPT,
+  FILE_RECEIPT,
+  WEB_LIMIT,
+  WEB_TIMEOUT,
   type ChatActivity,
   type ChatUpdate,
   type ProgressView,
@@ -18,6 +21,7 @@ import {
   type Trail
 } from '../chats/progress.ts';
 import { LIVE_SERVER, LOOKUP_SERVER } from './agent-tools.ts';
+import type { ChangeSet } from './live/changes.ts';
 import type { Recalled } from './recall/index.ts';
 import { LIVE_TOOLS, type LiveTool } from './ai/purposes.ts';
 import { TOOL_TAG } from './recall/used.ts';
@@ -25,6 +29,17 @@ import { SHAPED_TOOL, answerSoFar, turnSteps, turnText } from './ai/turn-text.ts
 
 /** How often the page hears of a change at most, so a fast stream is not one message per word. */
 const EVERY_MS = 80;
+const FILE_CHANGES = new Set([
+  'edit_file',
+  'write_file',
+  'finish_file',
+  'delete_file',
+  'move_file',
+  'make_document',
+  'make_spreadsheet',
+  'convert_image',
+  'combine_pdf'
+]);
 
 /**
  * One answer's steps as they happen. `ask.ts` calls it at each of Uuli's own steps, and `line`
@@ -45,6 +60,18 @@ export class AnswerProgress {
   private storePost?: (message: ChatUpdate & { id: string; after: string }) => Promise<void>;
   private writing = Promise.resolve();
   private stored = new Set<string>();
+  private files = new Map<string, ChangeSet>();
+  private fileRevision = 0;
+
+  fileChanged(set: ChangeSet) {
+    this.files.set(set.id, set);
+    this.fileRevision++;
+    this.notify();
+  }
+
+  fileSets() {
+    return [...this.files.values()].filter((set) => !set.message);
+  }
 
   postAfter(line: string, store: NonNullable<AnswerProgress['storePost']>) {
     this.anchor = line;
@@ -67,6 +94,9 @@ export class AnswerProgress {
       started,
       last: started + this.lastActivity,
       updates: this.updates.length,
+      ...(this.fileSets().some((set) => set.items.some((i) => i.state === 'waiting'))
+        ? { review: true }
+        : {}),
       provider: this.provider
     };
   }
@@ -143,6 +173,7 @@ export class AnswerProgress {
     const raw = this.shape ? this.shapedSoFar() : turnText(turnSteps(this.events));
     const draft = shownDraft(raw);
     return {
+      ...(this.fileRevision ? { fileRevision: this.fileRevision } : {}),
       ...(this.updates.length ? { updates: [...this.updates] } : {}),
       lastActivity: this.lastActivity,
       ...(this.decisions.length ? { decisions: [...this.decisions] } : {}),
@@ -234,7 +265,7 @@ export class AnswerProgress {
   again(question: string, setup = false): void {
     this.safely(() => {
       this.question = question;
-      for (const s of this.steps) if (s.end === undefined) s.end = this.now();
+      this.endSteps(this.now());
       this.events = [];
       this.shapeJson = '';
       this.shapeBlock = -1;
@@ -280,7 +311,7 @@ export class AnswerProgress {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     const ms = this.now();
-    for (const s of this.steps) if (s.end === undefined) s.end = ms;
+    this.endSteps(ms);
     return {
       ...(this.decisions.length ? { decisions: [...this.decisions] } : {}),
       steps: this.steps.map((s) => ({ ...s })),
@@ -288,6 +319,16 @@ export class AnswerProgress {
       ...(this.updates.length ? { updates: [...this.updates] } : {}),
       summary: this.summary()
     };
+  }
+
+  private endSteps(ms: number) {
+    for (const { step } of this.calls.values()) {
+      if (step.end !== undefined) continue;
+      step.failed = true;
+      step.detail ??= 'interrupted';
+      delete step.done;
+    }
+    for (const step of this.steps) if (step.end === undefined) step.end = ms;
   }
 
   // Claude: `--output-format stream-json --verbose --include-partial-messages`.
@@ -388,7 +429,7 @@ export class AnswerProgress {
       );
     } else if (item.type === 'web_search') {
       if (!this.calls.has(id)) this.search(id, item.query);
-      this.toolEnd(id, undefined, false);
+      this.toolEnd(id, undefined, !!item.error || item.status === 'failed');
     } else if (item.type === 'command_execution') {
       if (!this.calls.has(id)) this.command(id);
       const code = item.exit_code;
@@ -451,23 +492,34 @@ export class AnswerProgress {
     if (!call || call.step.end !== undefined) return;
     // Claude can flatten MCP content to text; Codex also gives the tool result's metadata.
     const prefix = `mcp__${LIVE_SERVER}__`;
-    const tool = call.name.startsWith(prefix)
-      ? LIVE_TOOLS[call.name.slice(prefix.length) as LiveTool]
-      : undefined;
+    const name = call.name.startsWith(prefix) ? call.name.slice(prefix.length) : '';
+    const tool = LIVE_TOOLS[name as LiveTool];
+    const outcome = obj(meta)['uuli/outcome'];
+    const receipt = Array.isArray(content) ? obj(content.at(-1)).text : content;
+    const hasReceipt = (text: string) =>
+      receipt === text || (typeof receipt === 'string' && receipt.endsWith('\n' + text));
     const waiting =
-      tool &&
-      tool.does !== 'read' &&
-      (obj(meta)['uuli/outcome'] === 'waiting' ||
-        (Array.isArray(content) &&
-          content.length > 1 &&
-          obj(content.at(-1)).text === APPROVAL_RECEIPT) ||
-        (typeof content === 'string' && content.endsWith('\n' + APPROVAL_RECEIPT)));
+      tool && tool.does !== 'read' && (outcome === 'waiting' || hasReceipt(APPROVAL_RECEIPT));
+    const web = name === 'search_web';
+    const timeout = web && (obj(meta)['uuli/webFailure'] === 'timeout' || receipt === WEB_TIMEOUT);
+    const limit = web && (obj(meta)['uuli/webFailure'] === 'limit' || receipt === WEB_LIMIT);
+    const unconfirmed =
+      FILE_CHANGES.has(name) && outcome !== 'applied' && !hasReceipt(FILE_RECEIPT);
     if (waiting) {
-      call.step.text = 'Waiting for your approval';
+      call.step.text = FILE_CHANGES.has(name)
+        ? 'Asked for your approval'
+        : 'Waiting for your approval';
       call.step.done = 'asked for your approval';
-    } else if (failed) {
+    } else if (failed || (tool && outcome === 'failed') || timeout || limit || unconfirmed) {
       call.step.failed = true;
-      call.step.detail = 'did not work';
+      call.step.detail = timeout
+        ? 'timed out'
+        : limit
+          ? 'search limit reached'
+          : unconfirmed && !failed
+            ? 'no file change confirmed'
+            : 'did not work';
+      if (unconfirmed) delete call.step.done;
     } else {
       const found = ['search', 'check', 'read'].includes(call.verb) ? countWords(content) : null;
       if (found) call.step.detail = found;

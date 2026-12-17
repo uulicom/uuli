@@ -185,6 +185,66 @@ test('connection and idle events export only known reasons, never credentials or
     assert.ok(timeline.includes(event));
 });
 
+test('change storage keeps only the action and outcome', async (t) => {
+  const db = openHistory(join(root, 'history-size'));
+  t.after(() => db.close());
+  await withHistory(db, () => {
+    const event = { action: 'prune', outcome: 'done' } as const;
+    record('chat.changeHistory', event);
+    record('chat.changeHistory', { ...event, path: secret } as typeof event);
+  });
+  assert.equal(db.read(0).length, 1);
+  assert.ok(!JSON.stringify(db.read(0)).includes(secret));
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
+  assert.match(strFromU8(files['events.jsonl']), /chat.changeHistory/);
+});
+test('file permissions export only a scope and outcome, never the folder or chat', async (t) => {
+  const db = openHistory(join(root, 'saving'));
+  t.after(() => db.close());
+  await withHistory(db, () => {
+    const event = { scope: 'chat', mode: 'chat', outcome: 'saved' } as const;
+    record('chat.fileSaving', event);
+    record('chat.fileSaving', { ...event, folder: secret } as typeof event);
+    record('chat.fileSaving', { ...event, scope: secret as 'chat' });
+  });
+  assert.equal(db.read(0).length, 1);
+  assert.ok(!JSON.stringify(db.read(0)).includes(secret));
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
+  assert.match(strFromU8(files['events.jsonl']), /chat.fileSaving/);
+});
+
+test('web failures store and export only known outcomes', async (t) => {
+  const db = openHistory(join(root, 'web'));
+  t.after(() => db.close());
+  await withHistory(db, () => {
+    const data = {
+      tool: 'search_web',
+      ms: 120000,
+      reason: 'failed',
+      webFailure: 'timeout'
+    } as const;
+    record('mcp.live', data);
+    record('mcp.live', { tool: 'read_file', ms: 2, reason: 'refused', beforeTool: true });
+    record('mcp.live', {
+      tool: 'read_file',
+      ms: 2,
+      reason: 'refused',
+      beforeTool: secret as unknown as true
+    });
+    record('mcp.live', { ...data, webFailure: secret as 'timeout' });
+    record('mcp.live', { ...data, query: secret } as typeof data);
+  });
+  const rows = db.read(0);
+  assert.equal(rows.length, 2);
+  assert.ok(!JSON.stringify(rows).includes(secret));
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
+  assert.match(strFromU8(files['events.jsonl']), /"webFailure":"timeout"/);
+  assert.match(strFromU8(files['events.jsonl']), /"beforeTool":true/);
+});
+
 test('startup signals and exported history include fixed steps and causes only', async (t) => {
   const { startupIssue, startupStep } = await import('#lib/server/startup.ts');
   const db = openHistory(join(root, 'startup'));

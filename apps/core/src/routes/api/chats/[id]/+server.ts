@@ -11,6 +11,7 @@ import {
   deleteChat,
   editChatDraft,
   getChat,
+  liveFileSets,
   restoreReaction,
   say,
   sendNow,
@@ -28,6 +29,13 @@ import { pressPage } from '#lib/server/live/pages.ts';
 import { unnote } from '#lib/server/noted.ts';
 import { markPrivate } from '#lib/server/chat-privacy.ts';
 
+function reviewCard(set: ChangeSet) {
+  return {
+    ...setView(set),
+    ...(set.items.some((i) => i.state === 'waiting') ? { code: codeFor(set) } : {})
+  };
+}
+
 /**
  * Each answer with what its own turn changed on the Mac (`sets`, as the page shows a set), so the
  * page draws an answer's change cards from the read that gives the answer, never from a second
@@ -40,13 +48,7 @@ function withSets<M extends { id: string; role: string }>(chat: string, messages
   return messages.map((m) => {
     const sets = m.role === 'uuli' ? (by.get(m.id) ?? []) : [];
     if (!sets.length) return m;
-    return {
-      ...m,
-      sets: sets.map((s) => ({
-        ...setView(s),
-        ...(s.items.some((i) => i.state === 'waiting') ? { code: codeFor(s) } : {})
-      }))
-    };
+    return { ...m, sets: sets.map(reviewCard) };
   });
 }
 
@@ -62,6 +64,7 @@ export async function GET({ params }) {
   return json({
     ...found,
     messages: withSets(params.id, found.messages),
+    liveSets: liveFileSets(params.id).map(reviewCard),
     ...waiting(params.id)
   });
 }

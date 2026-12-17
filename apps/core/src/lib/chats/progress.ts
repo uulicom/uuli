@@ -18,6 +18,11 @@ export function signInMessage(cli: AgentCli) {
 /** Uuli appends this text block to a local tool result when it has created an approval card.
  * Both CLI streams carry the content, including versions that drop MCP metadata. */
 export const APPROVAL_RECEIPT = 'Uuli is waiting for your approval.';
+export const FILE_RECEIPT = 'Uuli applied the file change on this Mac.';
+export const WEB_TIMEOUT =
+  'Web search timed out. No findings were returned. Continue with confirmed information and leave unverified details open.';
+export const WEB_LIMIT =
+  'Web search stopped after too many lookups. Continue with confirmed information. Only retry with a narrower public question.';
 
 /** One real step of an answer. Its words carry counts, plain dates and the user's own words only. */
 export interface Step {
@@ -63,10 +68,13 @@ export interface ChatActivity {
   started: number;
   last: number;
   updates: number;
+  review?: boolean;
   provider?: AgentCli;
 }
 
 export interface ProgressView {
+  /** Refresh the chat's own cards only when a file changes. Never stream their contents. */
+  fileRevision?: number;
   updates?: ChatUpdate[];
   lastActivity?: number;
   decisions?: string[];

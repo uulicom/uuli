@@ -63,6 +63,7 @@
   import { permissionsIn } from '#lib/chats/permissions.ts';
   import LiveReadsAsk from '#lib/chats/LiveReadsAsk.svelte';
   import LiveWritesAsk from '#lib/chats/LiveWritesAsk.svelte';
+  import FileSaving from '#lib/chats/FileSaving.svelte';
   import { draftInFile } from '#lib/chats/change-head.ts';
   import ChangeCard from '#lib/chats/ChangeCard.svelte';
   import ReadAskCard from '#lib/chats/ReadAskCard.svelte';
@@ -110,6 +111,7 @@
    * the thinking line. Send now restarts the reply with all queued messages.
    */
   const id = $derived(page.params.id ?? '');
+  let savingPanel = $state('');
   // This chat's tool asks show here, in the chat; the layer over the screen shows the rest.
   $effect(() => {
     const shown = id;
@@ -361,6 +363,7 @@
     void progress?.updates?.length;
     void progress?.draft.length;
     void progress?.steps.length;
+    void chats.liveSets?.[id];
     const s = scroller;
     if (!s || s.scrollHeight - s.scrollTop - s.clientHeight > 120) return;
     void tick().then(() => s.scrollTo({ top: s.scrollHeight }));
@@ -994,7 +997,7 @@
     </span>
     <span class="min-w-0">
       <span class={live && s.end === undefined ? 'text-content-primary' : ''}>
-        {s.count > 1 && s.done && s.end !== undefined
+        {s.count > 1 && s.failures < s.count && s.done && s.end !== undefined
           ? s.done[0].toUpperCase() + s.done.slice(1)
           : s.text}
       </span>
@@ -1007,7 +1010,9 @@
       {#if s.count > 1 && s.failures}<span class="text-content-muted">
           · {s.failures} failed
         </span>{/if}
-      {#if s.detail && s.count === 1}<span class="text-content-muted">{` · ${s.detail}`}</span>{/if}
+      {#if s.detail && (s.count === 1 || s.failed)}<span class="text-content-muted">
+          {` · ${s.detail}`}
+        </span>{/if}
       {#if !live && s.count === 1 && s.end !== undefined && s.end - s.at >= 1000}<span
           class="text-content-muted"
         >
@@ -1085,6 +1090,16 @@
       </a>
       <button
         type="button"
+        class="{ICON_BTN} text-content-muted hover:bg-surface-card-hover"
+        aria-label="Automatic file saving"
+        title="Automatic file saving"
+        aria-expanded={savingPanel === id}
+        onclick={() => (savingPanel = savingPanel === id ? '' : id)}
+      >
+        <Icon name="folder" size={17} />
+      </button>
+      <button
+        type="button"
         class="{ICON_BTN} {speakAloud
           ? 'bg-accent-surface text-accent-label'
           : 'text-content-muted hover:text-content-primary hover:bg-surface-card-hover'}"
@@ -1116,6 +1131,11 @@
         Back to task
       </a>{/if}
   </header>
+  {#if savingPanel === id}
+    <div class="mx-auto my-2 max-h-[40vh] w-full max-w-[44rem] overflow-auto px-4">
+      {#key id}<FileSaving chat={id} />{/key}
+    </div>
+  {/if}
   {#if confirming}
     <div data-confirm-delete class="mx-auto my-2 w-full max-w-[44rem] px-4">
       <ActionCard
@@ -1540,6 +1560,11 @@
         {/if}
       {/each}
       <div class="empty:hidden" aria-live="polite">{@render decisions(progress?.decisions)}</div>
+      {#if thinking}
+        {#each chats.liveSets?.[id] ?? [] as set (set.code ?? set.id)}
+          <ChangeCard {set} chat={id} />
+        {/each}
+      {/if}
       <span class="sr-only" aria-live="polite">{progress?.updates?.at(-1)?.text ?? ''}</span>
       {#if waitingForSetup}
         {#if progress?.draft}
@@ -1619,7 +1644,7 @@
               title="Restart the reply with all queued messages"
               onclick={() => void sendNow(id)}
             >
-              Send now
+              Restart reply now
             </button>
           </p>
           <div class="-me-2 flex flex-wrap items-center justify-end gap-0.5">

@@ -143,6 +143,22 @@ test("Codex's events count the MCP tools and the commands it ran", () => {
   assert.ok(!JSON.stringify(used).includes('Invented issue'));
 });
 
+test('Codex transport completion still counts a tool error as unsuccessful', () => {
+  const item = {
+    type: 'mcp_tool_call',
+    server: 'uuli-local',
+    tool: 'search_web',
+    status: 'completed'
+  };
+  const events = [{ isError: true }, { is_error: true }, { isError: false }].map((result, id) => ({
+    type: 'item.completed',
+    item: { ...item, id: String(id), result }
+  }));
+  assert.deepEqual(codexToolsUsed(lines({ type: 'thread.started' }, ...events)), [
+    { server: 'uuli-local', tool: 'search_web', n: 3, done: 1 }
+  ]);
+});
+
 test('a tool call finishes only when its result came back: Claude without an error, Codex completed', () => {
   const failed = {
     type: 'user',
