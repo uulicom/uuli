@@ -179,6 +179,37 @@ test('Grok requires its own strict sandbox and a disposable profile before start
 });
 
 test(
+  'Claude status can read only the selected account config and leaves it unchanged',
+  { skip: process.platform !== 'darwin' },
+  () => {
+    const home = join(root, 'status-home');
+    const folder = join(root, 'uuli-ai-status');
+    const profile = join(home, '.claude');
+    const named = join(home, '.claude-work');
+    for (const dir of [profile, named, folder]) mkdirSync(dir, { recursive: true });
+    const config = join(home, '.claude.json');
+    const other = join(named, '.claude.json');
+    const settings = join(profile, 'settings.json');
+    const history = join(profile, 'history.jsonl');
+    for (const path of [config, other, settings, history]) writeFileSync(path, 'fixture');
+    const status = ['auth', 'status', '--json'];
+    const check = (command: string[], bound = false) => {
+      const box = providerBox('claude', home, bound ? named : profile, folder, { command, bound });
+      return (path: string, tool = '/bin/cat') =>
+        spawnSync('/usr/bin/sandbox-exec', [...box, tool, path], { encoding: 'utf8' }).status;
+    };
+    const read = check(status);
+    assert.equal(read(config), 0);
+    assert.notEqual(read(config, '/usr/bin/touch'), 0);
+    for (const file of [other, settings, history]) assert.notEqual(read(file), 0);
+    assert.equal(check(status, true)(other), 0);
+    assert.notEqual(check(status, true)(config), 0);
+    assert.notEqual(check(['-p'])(config), 0);
+    assert.notEqual(check([...status, '-p'])(config), 0);
+  }
+);
+
+test(
   'only Apple security gets the read exception for the exact login database',
   { skip: process.platform !== 'darwin' },
   () => {

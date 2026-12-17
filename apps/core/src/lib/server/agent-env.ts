@@ -126,7 +126,11 @@ const SIGN_IN_ENV = new Set([
  * `SIGN_IN_KEYS` and the `SIGN_IN_ENV` part of `env`, nothing else. Null when there is none, the
  * file is missing or does not parse, or the folder is not the user's own.
  */
-export function claudeSignIn(agent: AgentChoice): Record<string, unknown> | null {
+type ClaudeSignIn = Partial<Record<(typeof SIGN_IN_KEYS)[number], string>> & {
+  env?: Record<string, string>;
+};
+
+export function claudeSignIn(agent: AgentChoice): ClaudeSignIn | null {
   const home = readHome();
   const dir = agent.profileDir ?? (home ? join(home, '.claude') : null);
   if (!dir || (agent.profileDir && !ownProfileDir(agent.profileDir))) return null;
@@ -138,11 +142,12 @@ export function claudeSignIn(agent: AgentChoice): Record<string, unknown> | null
   } catch {
     return null;
   }
-  const out: Record<string, unknown> = {};
+  const out: ClaudeSignIn = {};
   for (const k of SIGN_IN_KEYS) if (typeof all[k] === 'string') out[k] = all[k];
   const env = all.env && typeof all.env === 'object' ? (all.env as Record<string, unknown>) : {};
-  const kept = Object.entries(env).filter(([k, v]) => SIGN_IN_ENV.has(k) && typeof v === 'string');
-  if (kept.length) out.env = Object.fromEntries(kept);
+  for (const [key, value] of Object.entries(env)) {
+    if (SIGN_IN_ENV.has(key) && typeof value === 'string') (out.env ??= {})[key] = value;
+  }
   return Object.keys(out).length ? out : null;
 }
 

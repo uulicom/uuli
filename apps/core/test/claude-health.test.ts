@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { useThrowawayHome } from './home.ts';
@@ -69,6 +69,35 @@ test('a different login cannot satisfy the selected profile check', async (t) =>
   );
   assert.equal(await claudeSessionReady(agent, 'other@example.test'), false);
   assert.equal(await claudeSessionReady(agent, 'Sample@example.test'), true);
+});
+
+test('a signed-in session without the expected account email still fails verification', async (t) => {
+  t.after(() => useCliRunner(null));
+  useCliRunner(fakeCli(() => ({ stdout: '{"loggedIn":true,"email":null}' })).runner);
+  assert.equal(await claudeSessionReady(agent, 'sample@example.test'), false);
+  assert.equal(await claudeSessionReady(agent), true);
+});
+
+test('status uses only the selected profile’s sign-in environment and keeps safe mode on', async (t) => {
+  const profileDir = join(root, 'home', '.claude-work');
+  mkdirSync(profileDir);
+  writeFileSync(
+    join(profileDir, 'settings.json'),
+    JSON.stringify({
+      env: { ANTHROPIC_AUTH_TOKEN: 'fixture', CLAUDE_CODE_SAFE_MODE: '0', OTHER: 'private' },
+      apiKeyHelper: 'ignore-me'
+    })
+  );
+  const fake = fakeCli(() => ({ stdout: '{"loggedIn":true}' }));
+  useCliRunner(fake.runner);
+  t.after(() => useCliRunner(null));
+  assert.equal(await claudeSessionReady({ ...agent, profileDir }), true);
+  assert.deepEqual(fake.runs[0].env, {
+    ANTHROPIC_AUTH_TOKEN: 'fixture',
+    ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
+    CLAUDE_CODE_SAFE_MODE: '1'
+  });
+  assert.deepEqual(fake.runs[0].args, ['auth', 'status', '--json']);
 });
 
 test('chat distinguishes sign-in from limits and never quotes provider errors', async (t) => {

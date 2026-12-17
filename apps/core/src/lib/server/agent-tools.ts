@@ -12,7 +12,7 @@ import { memory } from '@uuli/memory';
 import { parse } from 'smol-toml';
 import { runCli, NoAiInSandbox } from './ai/run.ts';
 import { NO_HOME, readHome } from './homes.ts';
-import { CLAUDEAI_CONNECTORS_OFF } from './agent-env.ts';
+import { CLAUDEAI_CONNECTORS_OFF, claudeSignIn } from './agent-env.ts';
 
 // Check the selected sign-in where a request actually runs, with no prompt or model call.
 export async function claudeSessionReady(
@@ -27,7 +27,11 @@ export async function claudeSessionReady(
       agent,
       args: ['auth', 'status', '--json'],
       input: '',
-      env: { ...CLAUDEAI_CONNECTORS_OFF, CLAUDE_CODE_SAFE_MODE: '1' },
+      env: {
+        ...claudeSignIn(agent)?.env,
+        ...CLAUDEAI_CONNECTORS_OFF,
+        CLAUDE_CODE_SAFE_MODE: '1'
+      },
       cwd,
       ms: 15_000
     });
