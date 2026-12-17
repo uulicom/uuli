@@ -17,12 +17,14 @@
     dir,
     checked = $bindable(false),
     save = false,
+    interactive = false,
     compact = false
   }: {
     cli?: string;
     dir?: string;
     checked?: boolean;
     save?: boolean;
+    interactive?: boolean;
     compact?: boolean;
   } = $props();
 
@@ -53,10 +55,10 @@
 
   /** Said in place of the switch's reach when the AI cannot stop to ask. */
   const NEEDS_CLAUDE =
-    'Tools need Claude for now. Codex cannot stop to ask you before a tool runs, so with Codex this switch does nothing.';
+    'This setting is for standard Claude requests. On Mac, use Interactive chats for Codex tools.';
 
   const MORE =
-    'For example: "block those weekends on my calendar". Each tool asks you once in a chat before it first runs, showing exactly what it would send. Background work (the reveal, sorting your messages, drafts in other apps) never gets them. Off, your AI uses none of its own tools; Uuli\'s own, to open and change files, follow their own switches.';
+    "Ask your AI to block time on your calendar, for example. Each tool asks you once in a chat before it first runs, showing exactly what it would send. Background work (the reveal, sorting your messages, drafts in other apps) never gets them. Interactive chats and Uuli's file tools follow their own switches.";
 </script>
 
 {#if compact}
@@ -94,7 +96,7 @@
   <div class="flex items-center gap-4 px-4 py-3">
     <div class="min-w-0 flex-1">
       <div class="text-body flex items-center gap-1 font-medium">
-        Let Uuli use this AI's tools
+        {interactive ? 'Claude tools for standard requests' : "Let Uuli use this AI's tools"}
         <button
           type="button"
           class="pressable text-content-muted hover:text-content-primary grid size-6 place-items-center rounded-6"
@@ -106,8 +108,10 @@
       </div>
       <div class="text-content-muted text-small mt-0.5 max-w-[34rem]">
         {#if canAsk}
-          A chat, Make something or a Change on your list can use them when you ask. Each tool asks
-          you once in a chat before it first runs. Background work never does.
+          {#if interactive}This covers standard chats and changes to your list. When you enable
+            interactive chats, those chats use their own tool permissions.{:else}A chat, Make
+            something or a Change on your list can use them when you ask.{/if} Each tool asks you once
+          in a chat before it first runs. Background work never does.
         {:else}
           {NEEDS_CLAUDE}
         {/if}
@@ -128,7 +132,7 @@
     <Toggle
       bind:checked
       disabled={failed || !canAsk}
-      label="Let Uuli use this AI's tools"
+      label={interactive ? 'Claude tools for standard requests' : "Let Uuli use this AI's tools"}
       onchange={changed}
     />
   </div>

@@ -1,4 +1,4 @@
-Decision (2026-12-16, owner): In Dev connector chats, keep a local receipt before releasing an approved write. A timeout, restart or repeated prompt must not silently repeat a write. Remembered permissions still go through this check.
+Decision (2026-12-16, owner): In interactive connector chats, keep a local receipt before releasing an approved write. A timeout, restart or repeated prompt must not silently repeat a write. Remembered permissions still go through this check.
 
 Keep the receipt with the user message so it survives Try again and disappears with the chat. Compare fingerprints of the connection, action, prompt, destination and input. Keep the time and confirmation, plus a Linear identifier when available. Never copy the tool arguments or response into the receipt. A failed receipt write stops dispatch.
 

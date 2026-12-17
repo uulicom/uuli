@@ -401,9 +401,9 @@ async function noteVersion(provider: AgentCli, file: string, home: string, path?
 
 // Launch the exact signed image checked here. Never give the npm wrapper a Keychain exception.
 async function verifiedCodex(run: CliRun, path?: string) {
-  const { dailyPreview, chatPreview } = await import('./chat-driver.ts');
+  const { chatToolsAvailable, chatPreview } = await import('./chat-driver.ts');
   if (
-    !dailyPreview() ||
+    !chatToolsAvailable() ||
     process.platform !== 'darwin' ||
     run.cli !== 'codex' ||
     run.agent.cli !== 'codex' ||
@@ -500,7 +500,7 @@ function runProcess(run: CliRun, env: NodeJS.ProcessEnv, verified?: string): Pro
       )
         args = run.argsForCodexHome(env.CODEX_HOME);
       if (run.driver && provider === 'codex' && env.CODEX_HOME === profile)
-        throw new Error('Chat preview needs an isolated Codex profile.');
+        throw new Error('Interactive chat needs an isolated Codex profile.');
       if (verified) env.HOME = home;
       executable = verified ?? tool.file;
       file = '/usr/bin/sandbox-exec';

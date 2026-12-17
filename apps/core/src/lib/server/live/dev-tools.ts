@@ -5,7 +5,7 @@ import type { AccessChoice } from '@uuli/contract';
 import {
   connectedTurn,
   currentChatProfile,
-  dailyPreview,
+  chatToolsAvailable,
   scopedPermission,
   skillKey
 } from '../ai/chat-driver.ts';
@@ -28,7 +28,7 @@ export const COMPUTER_SETUP =
 export function hasSkillTools(turn?: LiveTurn) {
   return !!(
     turn &&
-    dailyPreview() &&
+    chatToolsAvailable() &&
     readHome() &&
     turn.chat &&
     turn.tools.files &&

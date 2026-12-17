@@ -418,31 +418,18 @@ function stageCalendarHelper(): void {
  * The screen helper, at <resources>/server/bin/uuli-screen, on the Mac only: one picture of a
  * window or a region when the user asks the pill about it, and the words in it, read offline
  * (`helpers/screen.swift`). Run by the core from inside Uuli.app, so macOS asks for Screen
- * Recording for Uuli itself. Without swiftc the pill asks without a picture.
+ * Recording for Uuli itself. Computer Use also requires this helper.
  * docs/decisions/2026-12-11_the-pill-sees-the-window-when-you-ask.md
  */
 function stageScreenHelper(): void {
   if (process.platform !== 'darwin') return;
   const to = join(STAGE, 'bin', 'uuli-screen');
   mkdirSync(dirname(to), { recursive: true });
-  try {
-    execFileSync(
-      'swiftc',
-      [
-        '-O',
-        '-target',
-        'arm64-apple-macos13.0',
-        '-o',
-        to,
-        join(DESKTOP, 'helpers', 'screen.swift')
-      ],
-      { stdio: 'inherit' }
-    );
-  } catch {
-    console.log(
-      'No swiftc here; the app ships without the screen helper and the pill sees no window.'
-    );
-  }
+  execFileSync(
+    'swiftc',
+    ['-O', '-target', 'arm64-apple-macos13.0', '-o', to, join(DESKTOP, 'helpers', 'screen.swift')],
+    { stdio: 'inherit' }
+  );
 }
 
 /**
@@ -562,6 +549,17 @@ async function smoke(withPostgres: boolean): Promise<void> {
         const want = withPostgres ? 'postgres' : 'pglite';
         if (h.memory !== want) throw new Error(`Memory opened on ${h.memory}, not ${want}`);
         console.log(`Smoke: memory opened on ${h.memory}.`);
+        if (process.platform === 'darwin') {
+          const chat = await fetch(`http://127.0.0.1:${port}/api/agent-tools?preview`, { headers });
+          const state = (await chat.json()) as {
+            available?: boolean;
+            enabled?: boolean;
+            connectors?: boolean;
+          };
+          if (!chat.ok || !state.available || state.enabled !== false || state.connectors !== false)
+            throw Error('Expected desktop chat tools with no permissions on a new profile.');
+          console.log('Smoke: desktop chat tools are available with permissions off.');
+        }
         if (!WINDOWS) {
           const diagnostics = `http://127.0.0.1:${port}/api/diagnostics`;
           const locked = await fetch(diagnostics);

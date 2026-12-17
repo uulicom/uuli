@@ -104,8 +104,8 @@ export const wayOf = (c: Pick<GoldenCase, 'via'>): Way => c.via ?? PLAIN_CHAT;
  * Every way a request leaves this Mac, and how the eval asks it or which unit test reaches it.
  * Complete by type, so a new way out fails until it has one. Guard cases use it (`guardWays`).
  */
-const DEV_UNIT =
-  'Daily Dev requires a request or saved approval during a live chat. See test/dev-tools.test.ts for accepted and refused requests.';
+const DESKTOP_UNIT =
+  'Desktop chat tools require a request or saved approval during a live chat. See test/dev-tools.test.ts for accepted and refused requests.';
 
 /** Where a chat read tool's way out is tested: the tool is the AI's choice inside a chat turn. */
 const LIVE_UNIT =
@@ -236,11 +236,11 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
   // through the chat; their rows are read in unit tests.
   'live:list_folder': { unitOnly: LIVE_UNIT },
   'live:read_file': { unitOnly: LIVE_UNIT },
-  'live:list_skills': { unitOnly: DEV_UNIT },
-  'live:use_skill': { unitOnly: DEV_UNIT },
-  'live:run_skill': { unitOnly: DEV_UNIT },
-  'live:inspect_window': { unitOnly: DEV_UNIT },
-  'live:use_control': { unitOnly: DEV_UNIT },
+  'live:list_skills': { unitOnly: DESKTOP_UNIT },
+  'live:use_skill': { unitOnly: DESKTOP_UNIT },
+  'live:run_skill': { unitOnly: DESKTOP_UNIT },
+  'live:inspect_window': { unitOnly: DESKTOP_UNIT },
+  'live:use_control': { unitOnly: DESKTOP_UNIT },
   'live:search_files': { unitOnly: LIVE_UNIT },
   'live:repo_history': { unitOnly: LIVE_UNIT },
   'live:read_calendar': { unitOnly: LIVE_UNIT },

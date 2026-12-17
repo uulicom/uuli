@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
+import { desktopDev } from '../homes.ts';
 import { recorded } from '../ai/ledger.ts';
 import { sensitiveInput } from '../direct-input.ts';
 import { openGate } from '../gate/index.ts';
@@ -110,7 +111,7 @@ export function computer(
           );
         if (session === 'denied')
           return refused(
-            'To read a window, allow Uuli Dev in System Settings under Privacy & Security, Accessibility. Ask the user to try again after enabling it.'
+            `To read a window, allow ${desktopDev() ? 'Uuli Dev' : 'Uuli'} in System Settings under Privacy & Security, Accessibility. Ask the user to try again after enabling it.`
           );
         if (session === 'missing')
           return refused(

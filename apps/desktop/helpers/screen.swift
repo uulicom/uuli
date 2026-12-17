@@ -529,12 +529,14 @@ func chatIdentity(_ pid: Int32) -> String? {
   return SHA256.hash(data: hash).map { String(format: "%02x", $0) }.joined()
 }
 
-// Daily Dev chat. Keep the actual window and controls in this process until one
+// Desktop chat. Keep the actual window and controls in this process until one
 // approved operation or EOF. Never synthesize clicks, activate an app or send keys.
 func chatWindow() -> Never {
   let env = ProcessInfo.processInfo.environment
-  guard env["VITE_UULI_DESKTOP_DEV"] == "daily", env["UULI_APP"] == "1",
-    env["UULI_SCAN_HOME"] == nil,
+  let dev = env["VITE_UULI_DESKTOP_DEV"]
+  let installed = dev == nil && env["UULI_RESOURCES"]?.isEmpty == false
+  guard (installed || dev == "daily"), env["UULI_APP"] == "1",
+    env["UULI_SCAN_HOME"] == nil, env["UULI_SANDBOX"] != "1", env["NODE_TEST_CONTEXT"] == nil,
     let pid = req["pid"] as? Int32, pid > 0,
     let bundle = req["bundle"] as? String, !bundle.isEmpty,
     let id = req["windowID"] as? Int,

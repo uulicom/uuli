@@ -11,8 +11,15 @@ const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
 const { callAi } = await import('../src/lib/server/ai/call.ts');
 const { openPermitCall, closePermitCall, answerPermit, permitAsks, decide } =
   await import('../src/lib/server/ai/permits.ts');
-const { availableDriver, PREVIEW_SETTING, previewKey, clearPreviews, chatPreview, reviewTool } =
-  await import('../src/lib/server/ai/chat-driver.ts');
+const {
+  chatToolsAvailable,
+  availableDriver,
+  PREVIEW_SETTING,
+  previewKey,
+  clearPreviews,
+  chatPreview,
+  reviewTool
+} = await import('../src/lib/server/ai/chat-driver.ts');
 const { codexApp } = await import('../src/lib/server/ai/codex-app.ts');
 const { POST } = await import('../src/routes/api/agent-tools/+server.ts');
 const agent = { cli: 'codex' } as const;
@@ -37,7 +44,24 @@ async function enable(connectors = true) {
   } as Parameters<typeof POST>[0]);
   return db;
 }
-test('preview needs the daily launcher, the selected profile and a separate opt-in', async () => {
+test('installed Mac chat tools require the desktop shell and exclude synthetic homes', () => {
+  const installed = { UULI_APP: '1', UULI_RESOURCES: '/Applications/Uuli.app/Contents/Resources' };
+  assert.equal(chatToolsAvailable(installed, 'darwin'), true);
+  assert.equal(chatToolsAvailable(installed, 'win32'), false);
+  assert.equal(chatToolsAvailable(installed, 'linux'), false);
+  for (const override of [
+    { UULI_APP: '0' },
+    { UULI_RESOURCES: '' },
+    { VITE_UULI_DESKTOP_DEV: 'fresh' },
+    { VITE_UULI_DESKTOP_DEV: 'other' },
+    { UULI_SCAN_HOME: 'fiction' },
+    { UULI_SANDBOX: '1' },
+    { NODE_TEST_CONTEXT: 'child' }
+  ])
+    assert.equal(chatToolsAvailable({ ...installed, ...override }, 'darwin'), false);
+});
+
+test('interactive chats need a supported launcher, the selected profile and a separate opt-in', async () => {
   const db = await enable(false);
   assert.equal((await chatPreview(agent))?.connectors, false);
   assert.equal(await chatPreview({ ...agent, profileDir: 'other' }), null);
