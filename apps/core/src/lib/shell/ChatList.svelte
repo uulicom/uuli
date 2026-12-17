@@ -13,6 +13,7 @@
     folders,
     loadFolders,
     moveChats,
+    moveFolder,
     renameFolder,
     renameChat,
     setChatPrivate,
@@ -31,6 +32,7 @@
   import { permits } from '#lib/permits/permits.svelte.ts';
   import { hasChatActivity } from '#lib/chats/thread.ts';
   import { platform } from '#lib/platform.svelte.ts';
+  import { folderTree } from '#lib/chats/folder-tree.ts';
   import FolderSettings from '#lib/chats/FolderSettings.svelte';
   import type { FolderDefaults } from '#lib/chats/models.ts';
   import { get } from '#lib/api.ts';
@@ -181,14 +183,31 @@
   const loose = $derived(shown.filter((c) => filter || !c.folder_id || !known.has(c.folder_id)));
   const archived = $derived(chats.list.filter((c) => c.archived_at));
   const archivedShown = $derived(filter ? [] : archived.filter(match));
-  /** Folders with their rows. A search shows only folders that hold a match, opened. */
-  const filed = $derived(
-    filter
-      ? []
-      : folders.list
-          .map((f) => ({ f, rows: shown.filter((c) => c.folder_id === f.id) }))
-          .filter((x) => !q || x.rows.length)
-  );
+  const tree = $derived(folderTree(folders.list));
+  function revealFolder(id: string) {
+    const entry = tree.find((x) => x.f.id === id);
+    for (const key of [...(entry?.ancestors ?? []), id]) if (closed.has(key)) fold(key);
+  }
+  // Searches open the path to each match without changing saved collapse state.
+  const filed = $derived.by(() => {
+    if (filter) return [];
+    const rowsByFolder = new Map<string, ChatRow[]>();
+    for (const c of shown)
+      if (c.folder_id) {
+        const rows = rowsByFolder.get(c.folder_id) ?? [];
+        rows.push(c);
+        rowsByFolder.set(c.folder_id, rows);
+      }
+    const matches = new Set(rowsByFolder.keys());
+    if (q)
+      for (const { f, ancestors } of tree)
+        if (matches.has(f.id)) for (const id of ancestors) matches.add(id);
+    return tree
+      .filter(({ f, ancestors }) =>
+        q ? matches.has(f.id) : !ancestors.some((id) => closed.has(id))
+      )
+      .map((entry) => ({ ...entry, rows: rowsByFolder.get(entry.f.id) ?? [] }));
+  });
   const isOpen = (id: string) => !!q || !closed.has(id);
   const showArchive = $derived(!!q || archiveOpen);
   /** The chat rows on screen, top to bottom, for picking a run. */
@@ -260,11 +279,22 @@
   }
 
   // Naming a folder where it will sit: a new one at the top of the folders, or one being renamed.
-  let naming = $state<{ id: string; text: string; chat?: boolean; then?: string[] } | null>(null);
+  let naming = $state<{
+    id: string;
+    text: string;
+    chat?: boolean;
+    then?: string[];
+    parent?: string;
+  } | null>(null);
   let list = $state<HTMLElement | undefined>();
-  function newFolder(then?: string[]) {
-    naming = { id: 'new', text: '', then };
-    list?.scrollTo({ top: 0 });
+  function newFolder(then?: string[], parent?: string) {
+    if (parent) {
+      searching = false;
+      query = '';
+      filter = undefined;
+      revealFolder(parent);
+    } else list?.scrollTo({ top: 0 });
+    naming = { id: 'new', text: '', then, parent };
   }
   async function named() {
     const n = naming;
@@ -274,7 +304,7 @@
     if (!name) return;
     if (n.chat) return void renameChat(n.id, name);
     if (n.id !== 'new') return void renameFolder(n.id, name);
-    const f = await createFolder(name);
+    const f = await createFolder(name, n.parent);
     if (f && n.then?.length) {
       await moveChats(n.then, f.id);
       clear();
@@ -306,7 +336,7 @@
       searching = false;
       query = '';
       filter = undefined;
-      if (closed.has(folder)) fold(folder);
+      revealFolder(folder);
     } finally {
       starting = false;
     }
@@ -323,7 +353,7 @@
         run: () => unknown;
       };
   let menu = $state<{
-    kind: 'chat' | 'folder' | 'move';
+    kind: 'chat' | 'folder' | 'move' | 'parent';
     id?: string;
     from: HTMLElement;
     start: number;
@@ -351,16 +381,21 @@
       '/api/chats/folders/' + encodeURIComponent(folder.id)
     ).catch(() => null);
     if (!defaults) return toast('Couldn’t load folder settings. Try again.');
+    const finish = () => {
+      revealFolder(folder.id);
+      done?.();
+    };
     if (ids && !defaults.choice && !defaults.project) {
-      if (await moveChats(ids, folder.id)) done?.();
+      if (await moveChats(ids, folder.id)) finish();
       return;
     }
-    settings = { folder, defaults, ids, done };
+    const path = tree.find((x) => x.f.id === folder.id)?.path;
+    settings = { folder: { ...folder, name: path ?? folder.name }, defaults, ids, done: finish };
   }
   const moveItems = (ids: string[], at: string | null | undefined, done: () => void): Item[] => [
     { head: 'Move to' },
-    ...folders.list.map((f): Item => ({
-      label: f.name,
+    ...tree.map(({ f, path }): Item => ({
+      label: path,
       icon: 'folder',
       on: at === f.id,
       run: () => review(f, ids, done)
@@ -388,13 +423,45 @@
         chosen.some((c) => c.folder_id) ? undefined : null,
         clear
       );
+    if (m.kind === 'parent') {
+      const folder = folders.list.find((f) => f.id === m.id);
+      if (!folder) return [];
+      const move = async (parent: string | null) => {
+        if (await moveFolder(folder.id, parent)) {
+          searching = false;
+          query = '';
+          filter = undefined;
+          if (parent) revealFolder(parent);
+        }
+      };
+      return [
+        { head: 'Move folder to' },
+        { label: 'Top level', icon: 'folder', on: !folder.parent_id, run: () => move(null) },
+        ...tree
+          .filter(({ f, ancestors }) => f.id !== folder.id && !ancestors.includes(folder.id))
+          .map(({ f, path }): Item => ({
+            label: path,
+            icon: 'folder',
+            on: folder.parent_id === f.id,
+            run: () => move(f.id)
+          }))
+      ];
+    }
     if (m.kind === 'folder') {
       const f = folders.list.find((x) => x.id === m.id);
       if (!f) return [];
       return [
         { label: 'New chat here', icon: 'plus', run: () => newChatHere(f.id) },
+        { label: 'New subfolder…', icon: 'folder-plus', run: () => newFolder(undefined, f.id) },
         { label: 'Settings…', icon: 'settings', run: () => review(f) },
         { label: 'Rename', icon: 'pencil', run: () => (naming = { id: f.id, text: f.name }) },
+        {
+          label: 'Move folder…',
+          icon: 'folder',
+          run: () => {
+            menu = { ...m, kind: 'parent' };
+          }
+        },
         {
           label: 'Delete folder…',
           icon: 'trash',
@@ -431,6 +498,8 @@
   /** Keeps the menu on screen, and starts the keyboard on its first line. */
   function place(node: HTMLElement) {
     const r = node.getBoundingClientRect();
+    if (r.right > window.innerWidth - 8 || r.left < 8)
+      node.style.insetInlineStart = Math.max(8, window.innerWidth - r.width - 8) + 'px';
     const over = r.bottom - (window.innerHeight - 8);
     if (over > 0) node.style.insetBlockStart = `${Math.max(8, r.top - over)}px`;
     node.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
@@ -466,11 +535,15 @@
     if (a.kind === 'folder') {
       const name = folders.list.find((f) => f.id === a.id)?.name ?? 'this folder';
       const n = inside(a.id).length;
+      const children = folders.list.some((f) => f.parent_id === a.id)
+        ? ['Subfolders and their chats stay together at the top level.']
+        : [];
       return a.withChats && n
         ? {
             title: `Delete the folder ${name} and its ${chatsWord(n)}? This cannot be undone.`,
             confirm: `Delete folder and ${chatsWord(n)}`,
             notes: [
+              ...children,
               `${chatsWord(n)} will be deleted, with every message in ${n === 1 ? 'it' : 'them'}.`
             ],
             n
@@ -479,6 +552,7 @@
             title: `Delete the folder ${name}? No chats will be deleted.`,
             confirm: 'Delete folder',
             notes: [
+              ...children,
               n
                 ? `Its ${chatsWord(n)} ${n === 1 ? 'goes' : 'go'} back to your chats.`
                 : 'It has no chats in it.'
@@ -499,6 +573,12 @@
         return `${f.name}: the folder and ${rows.length === 1 ? 'its 1 chat' : `all ${rows.length} of its chats`} are deleted.`;
       return `${f.name}: the folder and ${del} of its ${chatsWord(rows.length)} are deleted. The other ${rest} ${rest === 1 ? 'goes' : 'go'} back to your chats.`;
     });
+    if (
+      folders.list.some(
+        (f) => f.parent_id && a.folderIds.includes(f.parent_id) && !a.folderIds.includes(f.id)
+      )
+    )
+      notes.push('Subfolders you keep move to the top level.');
     const old = archived.filter((c) => ids.has(c.id)).length;
     if (old)
       notes.push(`${old} of the ${chatsWord(n)} ${old === 1 ? 'is' : 'are'} in the Archive.`);
@@ -845,14 +925,18 @@
     bind:this={list}
     class="relative -me-1.5 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pe-1.5"
   >
-    {#if naming?.id === 'new'}
+    {#if naming?.id === 'new' && !naming.parent}
       <li>{@render nameField('Name the new folder')}</li>
     {/if}
-    {#each filed as { f, rows } (f.id)}
+    {#each filed as { f, rows, ancestors, path } (f.id)}
       {@const open = isOpen(f.id)}
       {@const count = inside(f.id).length}
       {@const menuOpen = menu?.kind === 'folder' && menu.id === f.id}
-      <li animate:flip={FLIP} in:land>
+      <li
+        animate:flip={FLIP}
+        in:land
+        style:margin-inline-start={Math.min(ancestors.length * 0.875, 4) + 'rem'}
+      >
         {#if naming?.id === f.id}
           {@render nameField(`Rename ${f.name}`)}
         {:else}
@@ -872,6 +956,7 @@
               type="button"
               class="text-small pressable flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-8 pe-2 text-start font-medium {shift}"
               aria-expanded={open}
+              title={path}
               onclick={() => fold(f.id)}
             >
               <Icon
@@ -909,6 +994,9 @@
               <Icon name="dots" size={15} stroke={2.4} />
             </button>
           </div>
+        {/if}
+        {#if naming?.parent === f.id}
+          <div class="ms-3.5">{@render nameField('Name the new subfolder')}</div>
         {/if}
         {#if open && rows.length}
           <ul class="border-border-subtle ms-3 mt-0.5 flex flex-col gap-0.5 border-s ps-1">
@@ -961,56 +1049,61 @@
 </div>
 
 {#if menu}
-  <div class="fixed inset-0 z-[55]">
-    <button
-      type="button"
-      class="absolute inset-0 cursor-default"
-      aria-label="Close the menu"
-      tabindex="-1"
-      onclick={() => closeMenu()}
-    ></button>
-    <div
-      role="menu"
-      tabindex="-1"
-      aria-label={menu.kind === 'move' ? 'Move to folder' : 'More'}
-      class="bg-surface-card border-border-control shadow-3 absolute flex max-h-[60vh] w-52 flex-col overflow-y-auto rounded-10 border p-1"
-      style:inset-inline-start="{menu.start}px"
-      style:inset-block-start="{menu.top}px"
-      use:place
-      onkeydown={menuKey}
-      in:land={{ duration: 120 }}
-    >
-      {#each items as it, i (i)}
-        {#if 'head' in it}
-          {#if it.head}
-            <p class="text-content-muted text-caption px-2 pt-1.5 pb-0.5 font-medium">{it.head}</p>
-          {:else}
-            <hr class="border-border-subtle mx-1 my-1" />
-          {/if}
-        {:else}
-          <button
-            type="button"
-            role="menuitem"
-            class="text-small flex h-7.5 shrink-0 items-center gap-2 rounded-6 px-2 text-start outline-none {it.danger
-              ? 'text-content-secondary hover:text-status-danger-label hover:bg-status-danger-surface focus-visible:text-status-danger-label focus-visible:bg-status-danger-surface'
-              : 'text-content-secondary hover:text-content-primary hover:bg-surface-card-hover focus-visible:text-content-primary focus-visible:bg-surface-card-hover'}"
-            onclick={() => {
-              closeMenu(false);
-              void it.run();
-            }}
-          >
-            {#if it.icon}<Icon name={it.icon} size={15} />{/if}
-            <span class="min-w-0 flex-1 truncate">{it.label}</span>
-            {#if it.on}
-              <Icon name="check" size={14} class="text-accent-label" /><span class="sr-only">
-                It is here now
-              </span>
+  {#key menu.kind}
+    <div class="fixed inset-0 z-[55]">
+      <button
+        type="button"
+        class="absolute inset-0 cursor-default"
+        aria-label="Close the menu"
+        tabindex="-1"
+        onclick={() => closeMenu()}
+      ></button>
+      <div
+        role="menu"
+        tabindex="-1"
+        aria-label={menu.kind === 'move' ? 'Move to folder' : 'More'}
+        class="bg-surface-card border-border-control shadow-3 absolute flex max-h-[60vh] w-64 max-w-[90vw] flex-col overflow-y-auto rounded-10 border p-1"
+        style:inset-inline-start="{menu.start}px"
+        style:inset-block-start="{menu.top}px"
+        use:place
+        onkeydown={menuKey}
+        in:land={{ duration: 120 }}
+      >
+        {#each items as it, i (i)}
+          {#if 'head' in it}
+            {#if it.head}
+              <p class="text-content-muted text-caption px-2 pt-1.5 pb-0.5 font-medium">
+                {it.head}
+              </p>
+            {:else}
+              <hr class="border-border-subtle mx-1 my-1" />
             {/if}
-          </button>
-        {/if}
-      {/each}
+          {:else}
+            <button
+              type="button"
+              role="menuitem"
+              title={it.label}
+              class="text-small flex min-h-7.5 shrink-0 items-center gap-2 rounded-6 px-2 py-1 text-start outline-none {it.danger
+                ? 'text-content-secondary hover:text-status-danger-label hover:bg-status-danger-surface focus-visible:text-status-danger-label focus-visible:bg-status-danger-surface'
+                : 'text-content-secondary hover:text-content-primary hover:bg-surface-card-hover focus-visible:text-content-primary focus-visible:bg-surface-card-hover'}"
+              onclick={() => {
+                closeMenu(false);
+                void it.run();
+              }}
+            >
+              {#if it.icon}<Icon name={it.icon} size={15} />{/if}
+              <span class="min-w-0 flex-1 wrap-anywhere">{it.label}</span>
+              {#if it.on}
+                <Icon name="check" size={14} class="text-accent-label" /><span class="sr-only">
+                  It is here now
+                </span>
+              {/if}
+            </button>
+          {/if}
+        {/each}
+      </div>
     </div>
-  </div>
+  {/key}
 {/if}
 
 {#if settings}

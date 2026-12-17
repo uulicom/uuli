@@ -1,5 +1,5 @@
 import { error, json } from '@sveltejs/kit';
-import { deleteFolder, renameFolder } from '#lib/server/chat-folders.ts';
+import { deleteFolder, renameFolder, moveFolder } from '#lib/server/chat-folders.ts';
 
 import { folderDefaults, saveDefaults } from '#lib/server/folder-defaults.ts';
 import { record } from '#lib/server/diagnostics.ts';
@@ -24,7 +24,15 @@ export async function PUT({ params, request }) {
 
 /** A folder's new name: { name }. */
 export async function PATCH({ params, request }) {
-  const body = (await request.json().catch(() => ({}))) as { name?: unknown };
+  const body = (await request.json().catch(() => ({}))) as { name?: unknown; parent?: unknown };
+  if (body?.parent !== undefined) {
+    if (body.name !== undefined || (body.parent !== null && typeof body.parent !== 'string'))
+      error(400);
+    const ok = await moveFolder(params.id, body.parent);
+    record('chat.folder', { action: 'move', outcome: ok ? 'saved' : 'failed' });
+    if (!ok) error(409, 'Choose a different parent folder.');
+    return json({ ok });
+  }
   if (!(await renameFolder(params.id, body.name)))
     error(400, 'name expected, on a folder that exists');
   return json({ ok: true });

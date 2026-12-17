@@ -105,6 +105,31 @@ after(() => {
   useEmbedder(null);
   useReactor(null);
 });
+test('each nested folder keeps its own overrides and never borrows a parent profile', async () => {
+  const { createFolder, moveFolder, deleteFolder } =
+    await import('../src/lib/server/chat-folders.ts');
+  const { saveDefaults, folderDefaults, projectKey } =
+    await import('../src/lib/server/folder-defaults.ts');
+  const parent = (await createFolder('Home'))!.id;
+  const child = (await createFolder('Events', parent))!.id;
+  const other = (await createFolder('School'))!.id;
+  const profile = (await catalog()).profiles.find((p) => p.cli === 'codex')!.id;
+  await saveDefaults(parent, { choice: { profile } });
+  assert.equal((await chatTarget((await createChat({ folder: child })).id))?.agent.cli, 'claude');
+  mkdirSync(join(home, 'Events'));
+  const project = '~/Events';
+  await saveDefaults(child, { project });
+  await moveFolder(child, other);
+  await deleteFolder(other, { chats: 'delete' });
+  assert.deepEqual(await folderDefaults(parent), { choice: { profile } });
+  assert.deepEqual(await folderDefaults(child), { project });
+  const chat = await createChat({ folder: child });
+  assert.equal(await mem.getSetting(projectKey(chat.id)), project);
+  assert.equal((await chatTarget(chat.id))?.agent.cli, 'claude');
+  await deleteFolder(parent);
+  await deleteFolder(child, { chats: 'delete' });
+});
+
 test('folder settings are copied at creation, optional on moves and never grant access', async () => {
   const { createFolder, moveChats, deleteFolder, deleteChats } =
     await import('../src/lib/server/chat-folders.ts');

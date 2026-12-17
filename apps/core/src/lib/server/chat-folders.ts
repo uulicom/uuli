@@ -13,6 +13,7 @@ export interface ChatFolder {
   id: string;
   name: string;
   position: number;
+  parent_id: string | null;
   created_at: string;
   /** The chats in it that are not archived: the ones the list shows under it. */
   count: number;
@@ -47,18 +48,41 @@ export async function listFolders(): Promise<ChatFolder[]> {
 }
 
 /** A new folder at the end. Null when the name is empty. */
-export async function createFolder(name: unknown): Promise<ChatFolder | null> {
+export async function createFolder(
+  name: unknown,
+  parent: string | null = null
+): Promise<ChatFolder | null> {
   const n = nameOf(name);
   if (!n) return null;
   const r = await (
     await memory()
   ).db.query<ChatFolder>(
-    `insert into chat_folders (id, name, position)
-     values ($1, $2, (select coalesce(max(position), 0) + 1 from chat_folders))
+    `insert into chat_folders (id, name, position, parent_id)
+     select $1, $2, (select coalesce(max(position), 0) + 1 from chat_folders), $3::text
+     where $3::text is null or exists(select 1 from chat_folders where id=$3)
      returning *, 0 as count`,
-    [randomUUID(), n]
+    [randomUUID(), n, parent]
   );
-  return r.rows[0];
+  return r.rows[0] ?? null;
+}
+
+// Lock in stable order so simultaneous reciprocal moves cannot form a cycle.
+export async function moveFolder(id: string, parent: string | null): Promise<boolean> {
+  const db = (await memory()).db;
+  return db.transaction(async (tx) => {
+    const { rows } = await tx.query<Pick<ChatFolder, 'id' | 'parent_id'>>(
+      'select id,parent_id from chat_folders order by id for update'
+    );
+    const parents = new Map(rows.map((row) => [row.id, row.parent_id]));
+    if (!parents.has(id)) return false;
+    const seen = new Set([id]);
+    for (let at = parent; at !== null; at = parents.get(at) ?? null) {
+      if (seen.has(at) || !parents.has(at)) return false;
+      seen.add(at);
+    }
+    await tx.query('update chat_folders set parent_id=$2 where id=$1', [id, parent]);
+    return true;
+  });
 }
 
 /** A folder's new name. False when the name is empty or the folder is gone. */

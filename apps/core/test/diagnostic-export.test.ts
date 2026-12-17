@@ -199,6 +199,23 @@ test('change storage keeps only the action and outcome', async (t) => {
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
   assert.match(strFromU8(files['events.jsonl']), /chat.changeHistory/);
 });
+test('folder diagnostics omit chat paths, names and ids', async (t) => {
+  const db = openHistory(join(root, 'folders'));
+  t.after(() => db.close());
+  const event = { action: 'move', outcome: 'saved' } as const;
+  await withHistory(db, () => {
+    record('chat.folder', event);
+    for (const key of ['id', 'parent', 'name', 'project'])
+      record('chat.folder', { ...event, [key]: secret } as typeof event);
+  });
+  assert.deepEqual(
+    db.read(0).map((r) => r.data),
+    [event]
+  );
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
+  assert.match(strFromU8(files['events.jsonl']), /chat.folder/);
+});
 test('a rename never records the new title', async (t) => {
   const db = openHistory(join(root, 'rename'));
   t.after(() => db.close());

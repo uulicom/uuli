@@ -27,6 +27,7 @@ const {
   deleteFolder,
   listFolders,
   moveChats,
+  moveFolder,
   renameFolder,
   unarchiveChats
 } = await import('../src/lib/server/chat-folders.ts');
@@ -106,6 +107,42 @@ test('ids that are not chats, repeats and junk change nothing', async () => {
   assert.equal(await archiveChats('not a list'), 0);
   assert.deepEqual(await deleteChats([], []), { chats: 0, folders: 0 });
   assert.equal((await listChats()).length, 1);
+});
+
+test('nested paths follow moves without cycles or changes to child chats', async () => {
+  const { folderTree } = await import('../src/lib/chats/folder-tree.ts');
+  const a = (await createFolder('Home'))!.id;
+  const b = (await createFolder('School'))!.id;
+  const c = (await createFolder('Events', a))!.id;
+  const d = (await createFolder('June', c))!.id;
+  await createFolder('Events', b);
+  const paths = async () => folderTree(await listFolders()).map((x) => x.path);
+  assert.deepEqual(await paths(), [
+    'Home',
+    'Home / Events',
+    'Home / Events / June',
+    'School',
+    'School / Events'
+  ]);
+  assert.equal(await createFolder('Missing', 'missing'), null);
+  const ids = [await chat('Schedule'), await chat('Menu')];
+  assert.equal(await moveChats(ids, d), 2);
+  await archiveChats(ids);
+  assert.equal(await moveFolder(a, d), false);
+  assert.equal(await moveFolder(a, a), false);
+  assert.equal(await moveFolder(a, 'missing'), false);
+  assert.equal(await moveFolder('missing', b), false);
+  assert.equal(await moveFolder(c, null), true);
+  assert.equal(await moveFolder(a, d), true);
+  await unarchiveChats(ids);
+  assert.equal((await row(ids[0]))?.folder_id, d);
+  assert.ok((await paths()).includes('Events / June / Home'));
+  await deleteFolder(c, { chats: 'delete' });
+  assert.equal((await row(ids[1]))?.folder_id, d);
+  assert.ok((await paths()).includes('June / Home'));
+  await deleteChats([], [d, b]);
+  assert.deepEqual(await paths(), ['Home', 'Events']);
+  assert.equal((await row(ids[0]))?.folder_id, null);
 });
 
 test('folders are made in order, renamed, and count the chats they show', async () => {
