@@ -405,6 +405,10 @@
     };
   });
 
+  function clearWarning() {
+    if (all.some((l) => l.blocked)) chats.lines[id] = all.filter((l) => !l.blocked);
+  }
+
   /** Sends what is typed. While Uuli answers it waits its turn, unless `now`. */
   function submit(q?: string, now = false) {
     const files = q === undefined ? composer.files : [];
@@ -1457,13 +1461,11 @@
       }}
     >
       <!-- The form shows the focus ring for its textarea, so the textarea's own outline is off. -->
-      <Attachments {composer} {box} />
+      <Attachments {composer} {box} onremove={clearWarning} />
       <textarea
         bind:this={box}
         bind:value={composer.text}
-        oninput={() => {
-          if (all.some((l) => l.blocked)) chats.lines[id] = all.filter((l) => !l.blocked);
-        }}
+        oninput={clearWarning}
         rows="1"
         placeholder={listening ? 'Listening…' : 'Message Uuli'}
         aria-label="Message Uuli"

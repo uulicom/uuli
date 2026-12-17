@@ -1,7 +1,45 @@
 // The desktop server accepts 50 MB. Leave room for the question and multipart headers.
 export const MAX_BYTES = 48 * 1024 * 1024;
 
-export type Attachment = { file: File; marker: string; image: boolean };
+export const attachmentReasons = {
+  empty: 'This file is empty. Choose a file with content.',
+  document: 'Uuli couldn’t read text from this file. Try a text file, PDF or Office document.',
+  pdf: 'Uuli couldn’t extract text from this PDF. Try an unlocked copy with selectable text.',
+  image: 'Uuli couldn’t open this image. Try a PNG or JPEG copy.',
+  small: 'This image is too small for Grok. Choose a larger image.',
+  scan: 'Uuli couldn’t check this image for sensitive text. Try again or choose another image.'
+};
+
+export type AttachmentIssue = { marker: string; reason: keyof typeof attachmentReasons };
+export type Attachment = { file: File; marker: string; image: boolean; problem?: string };
+
+// Only a numbered reference and a known reason may come back from the reader.
+export async function readAttachmentIssues(response: Response): Promise<AttachmentIssue[]> {
+  const { issues } = (await response.json().catch(() => null)) ?? {};
+  if (!Array.isArray(issues)) return [];
+  return issues.flatMap((issue) => {
+    const { marker, reason } = issue ?? {};
+    return typeof marker === 'string' &&
+      /^\[#(Image|File) [1-9]\d{0,4}\]$/.test(marker) &&
+      typeof reason === 'string' &&
+      Object.hasOwn(attachmentReasons, reason)
+      ? [{ marker, reason: reason as AttachmentIssue['reason'] }]
+      : [];
+  });
+}
+
+function localProblem(file: File, image: boolean) {
+  if (!file.size) return attachmentReasons.empty;
+  if (image && /svg/i.test(file.type)) return attachmentReasons.image;
+}
+
+export function checkMarkedFiles(files: Attachment[]) {
+  const marked = files.filter((item) => item.problem);
+  if (!marked.length) return;
+  return marked.length === 1
+    ? 'Check ' + marked[0].marker + '. ' + marked[0].problem
+    : 'Uuli couldn’t read ' + marked.length + ' attachments. Check the marked files and try again.';
+}
 
 export function insertFiles(
   text: string,
@@ -20,7 +58,6 @@ export function insertFiles(
     )
   )
     throw new Error('Keep credentials and private key files out of chat.');
-  if (files.some((f) => !f.size)) throw new Error('One of those files is empty.');
   const used = new Set([
     ...existing.map((a) => a.marker),
     ...(text.match(/\[#(?:Image|File) \d+\]/g) ?? [])
@@ -31,12 +68,11 @@ export function insertFiles(
     const image =
       file.type.startsWith('image/') ||
       /\.(png|jpe?g|webp|gif|heic|avif|bmp|tiff?)$/i.test(file.name);
-    if (image && /svg/i.test(file.type)) throw new Error('Use a PNG or JPEG copy of this image.');
     const kind = image ? 'Image' : 'File';
     let marker: string;
     do marker = '[#' + kind + ' ' + next[kind]++ + ']';
     while (used.has(marker));
-    added.push({ file, image, marker });
+    added.push({ file, image, marker, problem: localProblem(file, image) });
   }
   const before = text.slice(0, start),
     after = text.slice(end);
@@ -86,12 +122,15 @@ export async function attachmentForm(text: string, now: boolean, files: Attachme
   form.set('text', text);
   form.set('now', String(now));
   let bytes = 0;
-  for (const { file, marker, image } of files) {
-    const blob = image
-      ? await imagePng(file).catch(() => {
-          throw new AttachmentError('Couldn’t open ' + marker + '. Try a PNG or JPEG copy.');
-        })
-      : file;
+  for (const item of files) {
+    const { file, marker, image } = item;
+    item.problem = localProblem(file, image);
+    if (item.problem) continue;
+    const blob = image ? await imagePng(file).catch(() => null) : file;
+    if (!blob) {
+      item.problem = attachmentReasons.image;
+      continue;
+    }
     bytes += blob.size;
     if (bytes > MAX_BYTES)
       throw new AttachmentError(
@@ -103,6 +142,8 @@ export async function attachmentForm(text: string, now: boolean, files: Attachme
       : (file.name.match(/\.([a-z0-9]{1,12})$/i)?.[1]?.toLowerCase() ?? 'txt');
     form.append(marker, blob, 'item.' + ext);
   }
+  const warning = checkMarkedFiles(files);
+  if (warning) throw new AttachmentError(warning);
   return form;
 }
 

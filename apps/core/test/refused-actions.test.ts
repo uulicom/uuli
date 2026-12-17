@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { afterEach, describe, mock, test } from 'node:test';
+import { insertFiles, attachmentReasons } from '../src/lib/chats/attachments.ts';
 import { api, CORRECTION_NOT_SAVED, KeychainRefused, Refused } from '../src/lib/api.ts';
 import {
   createChat,
@@ -325,6 +326,41 @@ const chatCore = (
   }) as typeof fetch;
   return sent;
 };
+
+test('only the refused attachment gets a frame, and retry clears it even when names match', async () => {
+  const t = thread('c1');
+  const { files, text } = insertFiles(
+    '',
+    [],
+    [new File(['a'], 'same.pdf'), new File(['b'], 'same.pdf')],
+    0,
+    0
+  );
+  let refused = true;
+  globalThis.fetch = async (_, init) => {
+    if (!init?.method) return Response.json({ messages: [], thinking: false, queued: [] });
+    if (!refused) return Response.json({ reply: { id: 'r', role: 'uuli', text: 'Done' } });
+    return Response.json(
+      {
+        issues: [
+          { marker: '[#File 1]', reason: 'arbitrary response text' },
+          { marker: '[#File 2]', reason: 'pdf', detail: 'private document text' },
+          { marker: '[#File 3]', reason: 'document' },
+          null
+        ]
+      },
+      { status: 415 }
+    );
+  };
+  assert.equal(await sendLine(t, 'c1', text, false, files), false);
+  assert.equal(files[0].problem, undefined);
+  assert.equal(files[1].problem, attachmentReasons.pdf);
+  assert.equal(t.lines.c1[0].failed, 'Check [#File 2]. ' + attachmentReasons.pdf);
+  assert.equal(t.lines.c1[0].text, '');
+  refused = false;
+  assert.equal(await sendLine(t, 'c1', text, false, files), true);
+  assert.equal(files[1].problem, undefined);
+});
 
 test('a chat line the core refuses stays with the failure under it, and the next one is answered', async () => {
   const t = thread('c1');
