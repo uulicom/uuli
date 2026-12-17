@@ -7,6 +7,7 @@ import { PNG } from 'pngjs';
 import { strToU8, zipSync } from 'fflate';
 import { useThrowawayHome } from './home.ts';
 import {
+  attachmentReasons,
   insertFiles,
   withoutMarkers,
   withMarkers,
@@ -55,6 +56,27 @@ test('Send now keeps matching numbers from different messages distinct for the A
   assert.equal(first.attachments[0].marker, '[#File 1]');
 });
 
+test('empty files and images the browser cannot open keep their own errors', async () => {
+  const { files, text } = insertFiles(
+    '',
+    [],
+    [
+      new File(['hello'], 'notes.txt'),
+      new File([], 'blank.txt'),
+      new File(['<svg/>'], 'graphic.svg', { type: 'image/svg+xml' })
+    ],
+    0,
+    0
+  );
+  await assert.rejects(attachmentForm(text, false, files), /2 attachments/);
+  assert.deepEqual(
+    files.map((item) => item.problem),
+    [undefined, attachmentReasons.empty, attachmentReasons.image]
+  );
+  const good = await attachmentForm('Read [#File 1]', false, [files[0]]);
+  assert.equal(good.has('[#File 1]'), true);
+});
+
 const formOf = (text = 'Garden plant list', ext = 'txt') => {
   const form = new FormData();
   form.append('text', 'Read [#File 1] please.');
@@ -95,6 +117,23 @@ test('current files reach the selected provider, with no filename, local path or
   bad.set('[#File 1]', new Blob(['test']), '../../other.txt');
   await assert.rejects(post(id, bad), { status: 415 });
   await assert.rejects(post(id, formOf('\0bad')), { status: 415 });
+  const mixed = formOf();
+  mixed.set('text', 'Read [#File 1] [#File 3] [#File 4] [#Image 1]');
+  mixed.append('[#File 3]', new Blob(['\0private binary']), 'item.bin');
+  mixed.append('[#File 4]', new Blob(['   ']), 'item.txt');
+  mixed.append('[#Image 1]', new Blob(['broken']), 'item.png');
+  await assert.rejects(post(id, mixed), {
+    status: 415,
+    body: {
+      status: 415,
+      message: 'Unreadable attachments',
+      issues: [
+        { marker: '[#File 3]', reason: 'document' },
+        { marker: '[#File 4]', reason: 'document' },
+        { marker: '[#Image 1]', reason: 'image' }
+      ]
+    }
+  });
   assert.equal(fake.runs.length, 0);
   assert.equal((await getChat(id))!.messages.length, 0);
   const batch = insertFiles(
@@ -136,7 +175,14 @@ test('current files reach the selected provider, with no filename, local path or
     );
   process.env.UULI_SCAN_HELPER = helper;
   await set('codex');
-  await assert.rejects(post(id, picture()), { status: 424 });
+  await assert.rejects(post(id, picture()), {
+    status: 424,
+    body: {
+      status: 424,
+      message: 'Unreadable attachments',
+      issues: [{ marker: '[#Image 2]', reason: 'scan' }]
+    }
+  });
   stub('Your verification code is 777777');
   await assert.rejects(post(id, picture()), { status: 422 });
   stub('Green leaves');

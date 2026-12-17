@@ -1,4 +1,5 @@
 // The page's calls to Uuli's core. Everything is on 127.0.0.1.
+import { readAttachmentIssues, type AttachmentIssue } from './chats/attachments.ts';
 import { readInputHint, type InputHint } from './input-warning.ts';
 import type {
   AccessChoice,
@@ -153,7 +154,14 @@ export async function send<T>(path: string, method: string, body?: unknown): Pro
     body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined
   });
   if (!r.ok)
-    throw new Refused(path, r.status, r.status === 422 ? await readInputHint(r) : undefined);
+    throw new Refused(
+      path,
+      r.status,
+      r.status === 422 ? await readInputHint(r) : undefined,
+      body instanceof FormData && (r.status === 415 || r.status === 424)
+        ? await readAttachmentIssues(r)
+        : undefined
+    );
   return (await r.json()) as T;
 }
 
@@ -162,10 +170,12 @@ export class Refused extends Error {
   name = 'Refused';
   readonly status: number;
   readonly hint?: InputHint;
-  constructor(path: string, status: number, hint?: InputHint) {
+  readonly issues?: AttachmentIssue[];
+  constructor(path: string, status: number, hint?: InputHint, issues?: AttachmentIssue[]) {
     super(`${path}: ${status}`);
     this.status = status;
     this.hint = hint;
+    this.issues = issues;
   }
 }
 

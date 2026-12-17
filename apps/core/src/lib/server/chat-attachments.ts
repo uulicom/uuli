@@ -9,7 +9,7 @@ import { extractText, readScan, readableKind } from '@uuli/funnel';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { attachmentLimits, fitsChat, type PictureSize } from './attachment-limits.ts';
-import { MAX_BYTES } from '../chats/attachments.ts';
+import { MAX_BYTES, type AttachmentIssue } from '../chats/attachments.ts';
 import { fullTextAllowed } from './mcp-grants.ts';
 import { checkInput, inputIssue, refuseInput } from './direct-input.ts';
 import { record } from './diagnostics.ts';
@@ -111,7 +111,7 @@ async function picture(
   // Only decoded pixels may leave. Drop metadata and anything following the image.
   const png = PNG.sync.read(data, { checkCRC: true });
   const { width, height } = png;
-  if (agent.cli === 'grok' && (Math.min(width, height) < 8 || width * height < 512)) error(415);
+  if (agent.cli === 'grok' && (Math.min(width, height) < 8 || width * height < 512)) return null;
   const clean = PNG.sync.write(png);
   if (clean.length > attachmentLimits(agent).imageBytes) error(413);
   await writeFile(path, clean, { mode: 0o600 });
@@ -143,6 +143,7 @@ export async function withAttachments<T>(
   if (images > limit.images || !fitsChat(access.agent, Buffer.byteLength(text), [])) error(413);
   const dir = await mkdtemp(join(tmpdir(), 'uuli-files-'));
   const files: ChatAttachment[] = [];
+  const issues: AttachmentIssue[] = [];
   try {
     let bytes = 0,
       cleanBytes = 0,
@@ -152,7 +153,6 @@ export async function withAttachments<T>(
       if (marker === 'text' || marker === 'now') continue;
       if (
         typeof file === 'string' ||
-        !file.size ||
         !/^\[#(File|Image) [1-9]\d{0,4}\]$/.test(marker) ||
         !text.includes(marker)
       )
@@ -161,19 +161,41 @@ export async function withAttachments<T>(
       if (bytes > MAX_BYTES) error(413);
       const image = marker.startsWith('[#Image ');
       const ext = /^item\.([a-z0-9]{1,12})$/.exec(file.name)?.[1];
-      if (!ext || (image && ext !== 'png')) error(415);
-      const path = join(dir, String(files.length) + '.' + ext);
-      const data = Buffer.from(await file.arrayBuffer());
+      if (!file.size) {
+        issues.push({ marker, reason: 'empty' });
+        continue;
+      }
       let part: ChatAttachment;
       try {
-        part = image
-          ? { marker, ...(await picture(data, path, dir, access.agent)) }
-          : { marker, text: await documentText(data, ext, path, limit.context * 3 - textBytes) };
+        if (!ext || (image && ext !== 'png')) error(415);
+        const path = join(dir, String(files.length + issues.length) + '.' + ext);
+        const data = Buffer.from(await file.arrayBuffer());
+        if (image) {
+          const read = await picture(data, path, dir, access.agent);
+          if (!read) {
+            issues.push({ marker, reason: 'small' });
+            continue;
+          }
+          part = { marker, ...read };
+        } else {
+          part = {
+            marker,
+            text: await documentText(data, ext, path, limit.context * 3 - textBytes)
+          };
+          if (!part.text.trim()) error(415);
+        }
       } catch (e) {
-        if (isHttpError(e)) throw e;
-        error(415);
+        if (isHttpError(e) && e.status !== 415 && e.status !== 424) throw e;
+        const reason = isHttpError(e, 424)
+          ? 'scan'
+          : image
+            ? 'image'
+            : ext === 'pdf'
+              ? 'pdf'
+              : 'document';
+        issues.push({ marker, reason });
+        continue;
       }
-      if (!image && !part.text.trim()) error(415);
       cleanBytes += part.picture?.bytes ?? file.size;
       if (cleanBytes > MAX_BYTES) error(413);
       if (part.picture) pictures.push(part.picture);
@@ -183,6 +205,13 @@ export async function withAttachments<T>(
       if (hint) refuseInput({ ...hint, attachment: marker });
       files.push(part);
     }
+    // Show all unreadable files together. Never send a partial batch.
+    if (issues.length)
+      error(
+        issues.every((issue) => issue.reason === 'scan') ? 424 : 415,
+        'Unreadable attachments',
+        { issues }
+      );
     if (!files.length) error(400);
     const all = files.map((f) => f.text).join('\n');
     if (inputIssue('attachment', all)) error(422);
