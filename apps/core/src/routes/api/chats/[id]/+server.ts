@@ -1,3 +1,5 @@
+import { chatTarget } from '#lib/server/chat-models.ts';
+import { withChatTarget } from '#lib/server/chat-context.ts';
 import { notices, type Notice } from '#lib/chats/card-notices.ts';
 import { keepCardAction } from '#lib/server/chat-actions.ts';
 import { saveChatLine } from '#lib/server/truth/chat-line-saves.ts';
@@ -91,11 +93,14 @@ export async function GET({ params }) {
  */
 export async function POST({ params, request }) {
   if (request.headers.get('content-type')?.startsWith('multipart/form-data')) {
-    return withAttachments(request, async (text, now, attachments) => {
-      const said = await say(params.id, text, { now, attachments });
-      if (!said) error((await getChat(params.id)) ? 500 : 404);
-      return json(withAnswerSets(params.id, said));
-    });
+    const target = await chatTarget(params.id);
+    return withChatTarget(target, () =>
+      withAttachments(request, async (text, now, attachments) => {
+        const said = await say(params.id, text, { now, attachments, target });
+        if (!said) error((await getChat(params.id)) ? 500 : 404);
+        return json(withAnswerSets(params.id, said));
+      })
+    );
   }
   const body = (await request.json()) as {
     text?: string;

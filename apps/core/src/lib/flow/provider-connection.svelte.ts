@@ -23,9 +23,9 @@ export class ProviderConnection {
     );
   }
 
-  reconnect(id: string) {
+  reconnect(id: string, chat?: string) {
     // Reconnection verifies the account on the server without registering any MCP tools.
-    return this.follow(api.reconnect(id));
+    return this.follow(api.reconnect(id, chat));
   }
 
   private async follow(start: Promise<ProviderProgress>, verify?: () => Promise<ProviderProgress>) {

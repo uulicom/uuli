@@ -1,7 +1,9 @@
 import { record } from '#lib/server/diagnostics.ts';
 import {
   changeKeychain,
+  clearPreviews,
   availableDriver,
+  dailyPreview,
   chatPreview,
   PREVIEW_SETTING
 } from '#lib/server/ai/chat-driver.ts';
@@ -61,6 +63,11 @@ export async function GET({ url }) {
         driver,
         cli: access?.agent?.cli ?? null,
         enabled: !!preview,
+        otherPreviews: !!(
+          await (
+            await memory()
+          ).db.query('select 1 from settings where key like $1 limit 1', [PREVIEW_SETTING + ':%'])
+        ).rows.length,
         grants: Object.entries(preview?.grants ?? {}).map(([id, { label, host }]) => ({
           id,
           label,
@@ -102,11 +109,17 @@ export async function POST({ request }) {
     ownSetup?: unknown;
     agent?: unknown;
     revoke?: unknown;
+    resetOthers?: unknown;
     preview?: unknown;
     connectors?: unknown;
     keychain?: unknown;
     driver?: unknown;
   };
+  if (body.resetOthers === true) {
+    await clearPreviews(true);
+    stopSharing();
+    return json({ ok: true });
+  }
   if (body.revoke !== undefined) {
     const access = await mem.getSetting<AccessChoice>('access');
     const preview = await chatPreview(access?.agent);
@@ -181,8 +194,8 @@ export async function POST({ request }) {
   if (typeof body.on === 'boolean') next.agentTools = body.on;
   if (typeof body.ownSetup === 'boolean') next.agentOwnSetup = body.ownSetup;
   // None leaves the tools switch as stored: no tool runs without an AI (`toolsAllowed`).
-  if (picked && availableDriver(access.agent)) {
-    await mem.setSetting(PREVIEW_SETTING, null);
+  if (picked && dailyPreview()) {
+    await clearPreviews();
     stopSharing();
   }
   if (picked?.agent) next.agent = picked.agent;

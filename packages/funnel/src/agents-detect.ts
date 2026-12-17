@@ -38,7 +38,7 @@ export function parseVersion(text: string): string | null {
 /** The folder's own name as a label: ".claude-work" gives "work". */
 export function profileLabel(dir: string, cli: AgentCli, isDefault: boolean): string {
   if (isDefault) return 'Default';
-  const name = basename(dir).replace(cli === 'claude' ? /^\.claude[-_.]?/ : /^\.codex[-_.]?/, '');
+  const name = basename(dir).replace(/^\.(?:claude|codex|grok)[-_.]?/, '');
   return name || basename(dir);
 }
 
@@ -62,7 +62,11 @@ export async function findProfiles(home: string, cli: AgentCli): Promise<string[
   const r = await list(home);
   if (!r.ok) return [];
   const prefix =
-    cli === 'grok' ? /^\.grok$/ : cli === 'claude' ? /^\.claude(?:$|[-_.])/ : /^\.codex(?:$|[-_.])/;
+    cli === 'grok'
+      ? /^\.grok(?:$|[-_.])/
+      : cli === 'claude'
+        ? /^\.claude(?:$|[-_.])/
+        : /^\.codex(?:$|[-_.])/;
   const out: string[] = [];
   for (const e of r.entries) {
     if (!e.isDirectory() || !prefix.test(e.name)) continue;

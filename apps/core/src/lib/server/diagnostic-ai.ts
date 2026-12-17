@@ -186,6 +186,10 @@ export const aiEvents = {
       'unconfirmed'
     ])
   }),
+  'chat.modelChoice': z.strictObject({
+    scope: z.enum(['chat', 'defaults']),
+    outcome: z.enum(['saved', 'reset', 'failed'])
+  }),
   'chat.connection': z.strictObject({
     driver: z.enum(['codex-app', 'claude-sdk']),
     outcome: z.enum(['saved', 'used', 'revoked'])

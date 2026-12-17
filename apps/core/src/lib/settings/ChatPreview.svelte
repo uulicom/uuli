@@ -7,6 +7,7 @@
     cli: string | null;
     driver: 'codex-app' | 'claude-sdk' | null;
     enabled: boolean;
+    otherPreviews?: boolean;
     connectors: boolean;
     keychain: boolean;
     allowed: boolean;
@@ -34,6 +35,18 @@
       });
     return () => controller.abort();
   });
+  async function resetOthers() {
+    if (!previewState || busy) return;
+    busy = true;
+    try {
+      await send('/api/agent-tools', 'POST', { resetOthers: true });
+      previewState.otherPreviews = false;
+    } catch {
+      toast('Could not reset permissions for other profiles.');
+    } finally {
+      busy = false;
+    }
+  }
   async function revoke(id: string) {
     if (!previewState || busy) return;
     busy = true;
@@ -154,4 +167,24 @@
     Claude Code uses your existing sign-in. The SDK preview is unavailable with an injected OAuth
     token.
   </p>
+{/if}
+
+{#if previewState?.otherPreviews}
+  <div class="flex items-center gap-4 px-4 py-3">
+    <div class="min-w-0 flex-1">
+      <div class="text-body font-medium">Other AI profiles</div>
+      <p class="text-content-muted text-small mt-0.5">
+        Reset interactive chat and tool permissions for all other profiles. This stops current
+        requests.
+      </p>
+    </div>
+    <button
+      type="button"
+      onclick={resetOthers}
+      disabled={busy}
+      class="pressable text-accent-label text-small rounded-8 px-2 py-1 font-medium hover:underline"
+    >
+      Reset permissions
+    </button>
+  </div>
 {/if}

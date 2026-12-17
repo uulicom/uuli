@@ -185,8 +185,16 @@ const chatPath = (id: string) => `/api/chats/${encodeURIComponent(id)}`;
 const keyOf = (l: Line) => l.key ?? l.id;
 
 /** A new chat. Throws when the core refuses, so nothing opens. */
-export function createChat(title: string, context?: string): Promise<ChatRow> {
-  return send<{ chat: ChatRow }>('/api/chats', 'POST', { title, context }).then((j) => j.chat);
+export function createChat(
+  title: string,
+  context?: string,
+  choice?: import('./models.ts').ChatChoice | null
+): Promise<ChatRow> {
+  return send<{ chat: ChatRow }>('/api/chats', 'POST', {
+    title,
+    context,
+    ...(choice ? { choice } : {})
+  }).then((j) => j.chat);
 }
 
 /** Lines the page sent that the server may not have yet, by chat. */

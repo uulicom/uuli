@@ -73,6 +73,10 @@ for (const cli of ['codex', 'claude'] as const) {
         assert.ok('error' in panel);
         const chat = await answerQuestion({ question: 'How are the pottery classes?' });
         assert.ok(chat.failed);
+        assert.deepEqual(
+          chat.signIn,
+          issue === 'sign-in' ? { cli, id: providerNotice(access)?.id } : undefined
+        );
         assert.equal(fake.runs.length, 2);
         assert.equal(providerNotice(access)?.issue, issue);
         assert.equal(providerNotice({ ...access, privateMode: true }), undefined);

@@ -29,7 +29,7 @@ export interface WatchView {
   check: number;
 }
 
-export const watch = $state<{ view: WatchView | null }>({ view: null });
+export const watch = $state<{ view: WatchView | null; inlineSignIn?: string }>({ view: null });
 
 export async function refreshWatch() {
   try {

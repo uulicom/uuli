@@ -2,6 +2,7 @@ import { json } from '@sveltejs/kit';
 import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
 
+import { clearPreviews } from '#lib/server/ai/chat-driver.ts';
 import { stopSharing } from '#lib/server/mcp-grants.ts';
 export async function POST({ request }: { request: Request }) {
   const body = await request.json().catch(() => null);
@@ -20,7 +21,7 @@ export async function POST({ request }: { request: Request }) {
       liveCalendar: false,
       pillSees: false
     });
-    await mem.setSetting('chatDriverPreview', null);
+    await clearPreviews();
     stopSharing();
     return json({ ok: true });
   }

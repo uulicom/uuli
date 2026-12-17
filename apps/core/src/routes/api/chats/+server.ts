@@ -1,3 +1,4 @@
+import { checkedChoice, chatChoiceKey } from '#lib/server/chat-models.ts';
 import { checkInput } from '#lib/server/direct-input.ts';
 import { error, json } from '@sveltejs/kit';
 import { memory } from '@uuli/memory';
@@ -21,7 +22,11 @@ export async function GET() {
  * once. Chats left with no line go first, so leaving a new chat empty leaves nothing behind.
  */
 export async function POST({ request }) {
-  const body = (await request.json().catch(() => ({}))) as { title?: string; context?: string };
+  const body = (await request.json().catch(() => ({}))) as {
+    title?: string;
+    context?: string;
+    choice?: unknown;
+  };
   if (typeof body.title === 'string') checkInput('title', body.title);
   const empty = await (
     await memory()
@@ -32,5 +37,8 @@ export async function POST({ request }) {
     [EMPTY_KEPT]
   );
   for (const { id } of empty.rows) await deleteChat(id);
-  return json({ chat: await createChat(body) });
+  const choice = body.choice != null ? await checkedChoice(body.choice) : null;
+  const chat = await createChat(body);
+  if (choice) await (await memory()).setSetting(chatChoiceKey(chat.id), choice);
+  return json({ chat });
 }

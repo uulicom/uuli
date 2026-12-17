@@ -258,8 +258,8 @@ export const api = {
     ),
   connect: (agent: { cli: WelcomeAgent['cli']; profileDir?: string; interactive?: boolean }) =>
     send<ProviderProgress>('/api/connect', 'POST', agent),
-  reconnect: (id: string) =>
-    send<ProviderProgress>('/api/connect', 'POST', { action: 'reconnect', id }),
+  reconnect: (id: string, chat?: string) =>
+    send<ProviderProgress>('/api/connect', 'POST', { action: 'reconnect', id, chat }),
   installProvider: (cli: WelcomeAgent['cli']) =>
     send<ProviderProgress>('/api/connect', 'POST', { action: 'install', cli }),
   providerProgress: (id: string, action: 'progress' | 'cancel' = 'progress') =>

@@ -1,0 +1,281 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join, delimiter } from 'node:path';
+import { test, after } from 'node:test';
+import { useEmbedder, useReactor } from '@uuli/models';
+import { axis } from './fake-embed.ts';
+import { useThrowawayHome } from './home.ts';
+import { fakeCli } from './fake-cli.ts';
+
+useThrowawayHome('chat-models', { scan: true });
+const home = process.env.UULI_SCAN_HOME!;
+const bin = join(home, 'bin');
+mkdirSync(bin);
+process.env.PATH = bin + delimiter + process.env.PATH;
+process.env.UULI_APP = '1';
+process.env.VITE_UULI_DESKTOP_DEV = 'daily';
+delete process.env.XAI_API_KEY;
+for (const name of ['claude', 'codex', 'grok']) writeFileSync(join(bin, name), '', { mode: 0o700 });
+function profile(name: string, files: Record<string, unknown>) {
+  const dir = join(home, '.' + name);
+  mkdirSync(dir);
+  for (const [key, value] of Object.entries(files))
+    writeFileSync(join(dir, key), typeof value === 'string' ? value : JSON.stringify(value));
+  return dir;
+}
+const claude = profile('claude', {
+  'settings.json': { model: 'opus', effortLevel: 'high', env: { PRIVATE: 'fixture' } }
+});
+const other = profile('claude-work', { 'settings.json': { model: 'sonnet' } });
+profile('claude-unconnected', { 'settings.json': {} });
+const codex = profile('codex', {
+  'config.toml': 'model = "example"\nmodel_reasoning_effort = "medium"',
+  'models_cache.json': {
+    models: [
+      {
+        slug: 'example',
+        visibility: 'list',
+        supported_reasoning_levels: [{ effort: 'medium' }, { effort: 'xhigh' }],
+        default_reasoning_level: 'medium'
+      },
+      {
+        slug: 'second',
+        visibility: 'list',
+        supported_reasoning_levels: [{ effort: 'low' }],
+        default_reasoning_level: 'low'
+      },
+      { slug: 'internal', visibility: 'hide' }
+    ]
+  }
+});
+const grok = profile('grok-work', {
+  'auth.json': { fixture: { expires_at: '2099-01-01T00:00:00Z' } },
+  'config.toml': 'model="example-grok"',
+  'models_cache.json': {
+    models: {
+      g: {
+        info: {
+          id: 'example-grok',
+          hidden: false,
+          supports_reasoning_effort: true,
+          reasoning_efforts: [{ value: 'high' }]
+        },
+        api_key: 'fixture'
+      }
+    }
+  }
+});
+const { memory } = await import('@uuli/memory');
+const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
+const { catalog, chatTarget, chatChoiceKey, modelOptions, validChoice } =
+  await import('../src/lib/server/chat-models.ts');
+const { withChatTarget, chatAccess } = await import('../src/lib/server/chat-context.ts');
+const { fullTextAllowed } = await import('../src/lib/server/mcp-grants.ts');
+const { POST } = await import('../src/routes/api/chat-models/+server.ts');
+const create = await import('../src/routes/api/chats/+server.ts');
+const { createChat, deleteChat, say } = await import('../src/lib/server/chats.ts');
+const mem = await memory();
+const access = {
+  agent: { cli: 'claude' as const, profileDir: claude },
+  sources: {},
+  folders: [],
+  aiReadsText: true,
+  agentTools: true
+};
+await mem.setSetting('access', access);
+for (const [cli, dir] of [
+  ['claude', other],
+  ['codex', codex],
+  ['grok', grok]
+])
+  await mem.setSetting('dev-ai:' + cli + ':' + dir, true);
+const send = (body: unknown) => ({
+  request: new Request('http://localhost/api/chat-models', {
+    method: 'POST',
+    body: JSON.stringify(body)
+  })
+});
+const save = (body: unknown) => POST(send(body) as Parameters<typeof POST>[0]);
+const fake = fakeCli(() => ({ text: 'Done.' }));
+useCliRunner(fake.runner);
+useEmbedder(async (texts) => texts.map(() => axis(0)));
+useReactor(async () => null);
+after(() => {
+  useCliRunner(null);
+  useEmbedder(null);
+  useReactor(null);
+});
+test('only connected profiles and supported model options reach the picker', async () => {
+  const { profiles } = await catalog();
+  assert.deepEqual(
+    profiles
+      .filter((p) => p.cli === 'claude')
+      .map((p) => p.label)
+      .sort(),
+    ['Default', 'work']
+  );
+  assert.doesNotMatch(JSON.stringify(profiles), /unconnected|fixture|internal|api_key|profileDir/);
+  const p = profiles.find((p) => p.cli === 'codex')!;
+  assert.deepEqual(p.inherited, { model: 'example', effort: 'medium' });
+  for (const override of [
+    { model: 'second', effort: 'max' },
+    { model: '--unsafe', effort: '' },
+    { model: 'internal', effort: '' }
+  ]) {
+    assert.equal(validChoice(p, override), null);
+    await assert.rejects(save({ chat: 'one', choice: { profile: p.id, override } }), {
+      status: 400
+    });
+  }
+  await assert.rejects(save({ defaults: true, choice: { profile: p.id, override: p.saved } }), {
+    status: 409
+  });
+  await assert.rejects(save({ chat: 'one', choice: { profile: other } }), { status: 409 });
+  const g = await modelOptions({ cli: 'grok', profileDir: grok });
+  assert.deepEqual(g.models, [{ id: 'example-grok', efforts: ['high'], defaultEffort: '' }]);
+  if (process.platform === 'darwin')
+    assert.equal(profiles.find((p) => p.cli === 'grok')?.label, 'work');
+});
+test('existing profiles follow changes on disk until overridden, then reset to the current profile', async () => {
+  const { primary } = await catalog();
+  const read = async () => {
+    const t = await chatTarget('one');
+    return [t?.model, t?.effort];
+  };
+  assert.deepEqual(await read(), ['opus', 'high']);
+  const override = { model: 'sonnet', effort: 'low' };
+  await save({ defaults: true, choice: { profile: primary, override } });
+  writeFileSync(
+    join(claude, 'settings.json'),
+    JSON.stringify({ model: 'fable', effortLevel: 'medium' })
+  );
+  assert.deepEqual(await read(), ['sonnet', 'low']);
+  await save({ defaults: true, choice: { profile: primary, override: { model: '', effort: '' } } });
+  assert.deepEqual(await read(), ['fable', 'medium']);
+});
+test('Home carries the override through the first send, independent chats call the selected login, and reset works', async () => {
+  const { profiles, primary } = await catalog();
+  const profile = profiles.find((p) => p.cli === 'codex')!.id;
+  await save({
+    defaults: true,
+    choice: { profile: primary, override: { model: 'opus', effort: 'low' } }
+  });
+  const choice = { profile, override: { model: 'example', effort: 'xhigh' } };
+  const { chat } = await (
+    await create.POST(send({ choice }) as Parameters<typeof create.POST>[0])
+  ).json();
+  const otherChat = await createChat({});
+  assert.deepEqual((await catalog(chat.id)).choice, choice);
+  const [left, right] = await Promise.all([
+    say(chat.id, 'Describe an apple'),
+    say(otherChat.id, 'Describe a pear')
+  ]);
+  assert.equal(left?.reply.text, 'Done.');
+  assert.equal(right?.reply.text, 'Done.');
+  const one = fake.runs.find((r) => r.cli === 'codex')!,
+    two = fake.runs.find((r) => r.cli === 'claude')!;
+  assert.equal(one.agent.profileDir, codex);
+  assert.equal(one.args[one.args.indexOf('-m') + 1], 'example');
+  assert.ok(one.args.includes('model_reasoning_effort="xhigh"'));
+  assert.equal(two.agent.profileDir, claude);
+  assert.equal(two.args[two.args.indexOf('--model') + 1], 'opus');
+  assert.equal(two.args[two.args.indexOf('--effort') + 1], 'low');
+  await save({ chat: chat.id, choice: { profile, override: { model: 'second', effort: '' } } });
+  assert.equal((await chatTarget(chat.id))?.effort, 'low');
+  await save({ chat: chat.id, choice: null });
+  assert.equal((await chatTarget(chat.id))?.model, 'opus');
+  assert.deepEqual(await mem.getSetting('access'), access);
+  await deleteChat(chat.id);
+  assert.equal(await mem.getSetting(chatChoiceKey(chat.id)), null);
+});
+test('a failed chat reconnects only its own login and never replays the message', async (t) => {
+  const { trace, withHistory } = await import('../src/lib/server/diagnostics.ts');
+  const { openHistory } = await import('../src/lib/server/diagnostic-store.ts');
+  const db = openHistory(join(home, 'chat-diagnostics'));
+  t.after(() => db.close());
+  const run = (chat: string, text: string) => withHistory(db, () => trace(() => say(chat, text)));
+  const { POST: connect, _useConnectRunner } = await import('../src/routes/api/connect/+server.ts');
+  const { setTimeout: delay } = await import('node:timers/promises');
+  t.after(() => {
+    useCliRunner(fake.runner);
+    _useConnectRunner(null);
+  });
+  const chat = (await createChat({})).id;
+  const profile = (await catalog()).profiles.find((p) => p.cli === 'codex')!.id;
+  const choice = { profile };
+  await save({ chat, choice });
+  const rejected = fakeCli(() => ({
+    code: 1,
+    stdout: JSON.stringify({
+      type: 'turn.failed',
+      error: { message: 'Your refresh token has expired.' }
+    })
+  }));
+  useCliRunner(rejected.runner);
+  const line = await run(chat, 'Describe a plum');
+  const id = (await catalog(chat)).profiles.find((p) => p.id === profile)?.signInId;
+  assert.ok(id);
+  assert.deepEqual(line?.reply.trail?.signIn, { cli: 'codex', id });
+  assert.equal(line?.reply.trail?.diagnostic, undefined);
+  const commands: string[] = [];
+  _useConnectRunner(async (cmd, args, env) => {
+    assert.equal(env.CODEX_HOME, undefined); // The standard login uses the CLI default.
+    commands.push([cmd, ...args].join(' '));
+    return { ok: true, out: args.includes('status') ? 'Logged in using ChatGPT' : '' };
+  });
+  const url = new URL('http://127.0.0.1:4611/api/connect');
+  async function post(body: object) {
+    const request = new Request(url, {
+      method: 'POST',
+      headers: { origin: url.origin, 'content-type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    return (await connect({ url, request } as never)).json();
+  }
+  const action = 'reconnect';
+  assert.equal((await post({ action, id })).ok, false);
+  await save({ chat, choice: null });
+  assert.equal((await post({ action, id, chat })).ok, false);
+  assert.deepEqual(commands, []);
+  await save({ chat, choice });
+  let result = await post({ action, id, chat });
+  assert.ok(result.pending);
+  for (let i = 0; i < 80 && result.pending; i++) {
+    await delay(20);
+    result = await post({ action: 'progress', id: result.pending });
+  }
+  assert.equal(result.ok, true);
+  assert.deepEqual(commands, ['codex login', 'codex login status']);
+  assert.equal(rejected.runs.length, 1);
+  assert.equal((await post({ action, id, chat })).ok, false);
+  assert.deepEqual(await mem.getSetting('access'), access);
+  useCliRunner(fakeCli(() => ({ code: 1, stdout: '' })).runner);
+  const failed = await run(chat, 'Describe a cherry');
+  assert.equal(failed?.reply.trail?.signIn, undefined);
+  assert.ok(failed?.reply.trail?.diagnostic);
+});
+
+test('alternate logins never inherit primary permissions or silently fall back', async () => {
+  const p = (await catalog()).profiles.find((p) => p.label === 'work' && p.cli === 'claude')!;
+  const chat = await createChat({});
+  await save({ chat: chat.id, choice: { profile: p.id } });
+  const target = await chatTarget(chat.id);
+  await withChatTarget(target, async () => {
+    assert.equal(await fullTextAllowed(chatAccess(access)), true);
+  });
+  await mem.setSetting('profile-text:' + p.id, false);
+  await withChatTarget(target, async () => {
+    assert.equal(chatAccess(access)?.agent?.profileDir, other);
+    assert.equal(chatAccess(access)?.agentTools, false);
+    assert.equal(await fullTextAllowed(access), false);
+    assert.equal(await fullTextAllowed(chatAccess(access)), false);
+    assert.equal(chatAccess({ ...access, privateMode: true }), null);
+    assert.equal(chatAccess({ ...access, agent: { cli: 'codex' } }), null);
+  });
+  assert.equal(await fullTextAllowed(access), true);
+  await mem.setSetting('dev-ai:claude:' + other, false);
+  await assert.rejects(chatTarget(chat.id), { status: 409 });
+  await mem.setSetting('access', { ...access, privateMode: true });
+  assert.deepEqual((await catalog()).profiles, []);
+  await assert.rejects(save({ chat: chat.id, choice: { profile: p.id } }), { status: 409 });
+});

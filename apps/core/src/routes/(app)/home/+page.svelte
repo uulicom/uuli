@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ModelPicker from '#lib/chats/ModelPicker.svelte';
   import Attachments from '#lib/chats/Attachments.svelte';
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import { api } from '#lib/api.ts';
@@ -226,13 +227,14 @@
    * What the box does: whatever was typed opens a chat, where the AI reads it (a reply asked for
    * there comes as a draft card). Make something opens only from its own buttons.
    */
+  let homeChoice = $state<import('#lib/chats/models.ts').ChatChoice | null>(null);
   let starting = $state(false);
   async function go(example?: string) {
     const typed = (example ?? composer.text).trim();
     if ((!typed && !composer.files.length) || starting) return;
     starting = true;
     try {
-      await startChat(typed, undefined, example === undefined ? 'home' : undefined);
+      await startChat(typed, undefined, example === undefined ? 'home' : undefined, homeChoice);
     } finally {
       starting = false;
     }
@@ -341,7 +343,7 @@
                 type="button"
                 aria-keyshortcuts={platform.shortcut.aria('N')}
                 class="text-content-muted hover:text-content-primary text-small flex shrink-0 items-center gap-2 rounded-8 px-1 py-1"
-                onclick={() => void startChat('')}
+                onclick={() => void startChat('', undefined, undefined, homeChoice)}
               >
                 <span class="hidden sm:inline">New chat</span>
                 <kbd class="border-border-control rounded-6 border px-1.5 py-0.5 font-sans">
@@ -363,6 +365,7 @@
           {/snippet}
         </Attachments>
       </div>
+      <ModelPicker disabled={starting} bind:home={homeChoice} />
     </form>
     {#if boxed}
       <div class="card flex flex-col gap-2 px-3 py-2.5">
