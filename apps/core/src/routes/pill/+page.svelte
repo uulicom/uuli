@@ -7,6 +7,7 @@
   import { onMount, tick } from 'svelte';
   import { still } from '#lib/ui/motion.ts';
   import MarkCircle from '#lib/brand/MarkCircle.svelte';
+  import UuliDraw from '#lib/brand/UuliDraw.svelte';
   import Button from '#lib/ui/Button.svelte';
   import Chip from '#lib/ui/Chip.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
@@ -2087,6 +2088,10 @@
     held?.kind === 'agent' || (busy && voiceAsk) ? 'w-[27rem]' : held ? 'w-[18rem]' : ''
   );
   const border = devProfile ? 'border-dev-profile' : 'border-accent';
+  // The shell measures the visible row. Keep its usual footprint during a drag or voice status.
+  const notify = $derived(
+    counts.decisions > 0 && !unfolded && !showActivity && !dragging && !flash && !waiting
+  );
   const drawer = $derived(unfolded && notifications && !showActivity);
   function toggleNotifications() {
     choosingMic = false;
@@ -2136,7 +2141,10 @@
     </div>
   {/if}
   <div
-    class="shadow-2 relative flex border {border} {unfolded || showActivity || flash || waiting
+    class="shadow-2 relative flex {notify ? 'border-2' : 'border'} {border} {unfolded ||
+    showActivity ||
+    flash ||
+    waiting
       ? 'bg-surface-card overflow-hidden'
       : 'bg-ink-900'} {unfolded && !showActivity
       ? 'rounded-20 w-[33rem]'
@@ -2148,7 +2156,9 @@
         ? unfolded
           ? 'h-11 w-[19rem] ps-1.5 pe-3.5'
           : 'h-11 max-w-[30rem] px-3.5'
-        : 'h-8 cursor-grab active:cursor-grabbing'} {unfolded || flash || waiting
+        : notify
+          ? 'size-16 justify-center cursor-grab active:cursor-grabbing'
+          : 'h-8 cursor-grab active:cursor-grabbing'} {unfolded || flash || waiting
         ? 'px-[3px]'
         : ''} {showActivity ? shortcutWidth : ''} {unfolded && !showActivity
         ? 'justify-center text-caption text-content-muted font-semibold tabular-nums'
@@ -2315,15 +2325,20 @@
           {/if}
         </span>
       {:else if !unfolded}
-        <MarkCircle size={flash || waiting ? 26 : 32} label="Uuli" />
+        {#if notify}
+          <UuliDraw loop width={48} />
+        {:else}
+          <MarkCircle size={flash || waiting ? 26 : 32} label="Uuli" />
+        {/if}
         {#if counts.decisions && !dragging}
           <span
-            class="text-caption bg-accent-label text-action-primary-label pointer-events-none grid h-[18px] min-w-[18px] place-items-center rounded-full px-1 font-bold tabular-nums {flash ||
-            waiting
-              ? ''
-              : 'absolute -inset-bs-2 -end-2'}"
+            class="bg-accent-label text-action-primary-label pointer-events-none grid place-items-center rounded-full px-1 font-bold tabular-nums {notify
+              ? 'text-small absolute -inset-bs-1 -end-1 h-[22px] min-w-[22px]'
+              : 'text-caption h-[18px] min-w-[18px]'}"
             role="status"
-            aria-label={counts.decisions + ' decisions waiting'}
+            aria-label={counts.decisions === 1
+              ? '1 decision waiting'
+              : counts.decisions + ' decisions waiting'}
           >
             {counts.decisions > 99 ? '99+' : counts.decisions}
           </span>
