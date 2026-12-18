@@ -28,7 +28,7 @@ const {
   reviewTool
 } = await import('../src/lib/server/ai/chat-driver.ts');
 const { codexApp } = await import('../src/lib/server/ai/codex-app.ts');
-const { POST } = await import('../src/routes/api/agent-tools/+server.ts');
+const { GET, POST } = await import('../src/routes/api/agent-tools/+server.ts');
 const agent = { cli: 'codex' } as const;
 const scope = { chat: 'one', scope: 'chat:one', where: 'A chat' };
 const settings = { agent, aiReadsText: true, sources: {}, folders: [] };
@@ -66,6 +66,28 @@ test('installed Mac chat tools require the desktop shell and exclude synthetic h
     { NODE_TEST_CONTEXT: 'child' }
   ])
     assert.equal(chatToolsAvailable({ ...installed, ...override }, 'darwin'), false);
+});
+
+test('the Mac installer checks the permissions returned by a fresh chat profile', async () => {
+  const { checkChatDefaults } = await import('../../desktop/scripts/stage.ts');
+  Object.assign(process.env, dev);
+  const url = new URL('http://localhost/api/agent-tools?preview');
+  const response = await GET({ url } as Parameters<typeof GET>[0]);
+  const state = await response.clone().json();
+  await checkChatDefaults(response);
+  await assert.rejects(checkChatDefaults(new Response(null, { status: 503 })), /HTTP 503/);
+  for (const change of [
+    { available: false },
+    { connectors: true },
+    { keychain: true },
+    { permissions: [{}] },
+    { grants: [{}] },
+    { skills: 'saved' },
+    { commands: 'saved' },
+    { otherPreviews: true },
+    { connectors: undefined }
+  ])
+    await assert.rejects(checkChatDefaults(Response.json({ ...state, ...change })), /new profile/);
 });
 
 test('chat connectors need a supported launcher and separate profile permission', async () => {
