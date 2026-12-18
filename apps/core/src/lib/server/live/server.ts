@@ -138,7 +138,7 @@ export const TOOL_MS: Record<LiveTool, number> = {
   run_check: RUN_MS_MAX + PERMIT_WAIT_MS + 60_000,
   request_mac_command: RUN_MS_MAX + 2 * PERMIT_WAIT_MS + 60_000,
   run_command: RUN_MS_MAX + 2 * PERMIT_WAIT_MS + 60_000,
-  commit: 30_000,
+  commit: PERMIT_WAIT_MS + 90_000,
   // An install may take its whole limit, and the check that it is not there already.
   install_tool: INSTALL_MS + 60_000,
   // The list tools: a read of the list, or one change to it with its claims and card.
@@ -1487,7 +1487,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     'commit' satisfies LiveTool,
     {
       title: 'Commit the changes',
-      description: `Commits the files Uuli changed in this work session with message, hooks off, never pushed. Only when the user asks for a commit this turn (give because: their words) or pressed Commit fine for the session; otherwise it says so, and the user can expand the work session to review files and commit locally.`,
+      description: `Commits the files Uuli changed in this work session with message, hooks off, never pushed. Only when the user asks for a commit this turn (give because: their words) or pressed Commit fine for the session; if review is needed, call this tool and wait for the one-time decision. Never work around a refusal.`,
       inputSchema: { message: z.string(), ...BECAUSE_SAID }
     },
     ({ message, ...a }) => answer(turn, 'commit', () => commit(turn, message, callOf(turn, a)))

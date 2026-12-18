@@ -1148,6 +1148,37 @@ async function answerTurn(
     if (gate.fullText && macCommandsAvailable())
       work.macCommand = { signal: workSignal, decision: (text) => progress.decision(text) };
     const session = work.session;
+    work.requestCommit = async (fields) => {
+      const { askLocal, openPermitCall, closePermitCall } = await import('./ai/permits.ts');
+      const permit = openPermitCall(
+        { scope: 'chat:' + work.chat, chat: work.chat, where: 'A chat' },
+        [],
+        true
+      );
+      try {
+        const granted = await askLocal(
+          permit,
+          {
+            commit: true,
+            title: 'Commit these files locally?',
+            detail:
+              'Includes every current edit in the listed files. You can choose fewer files in Review changes. Nothing will be pushed.'
+          },
+          fields,
+          workSignal
+        );
+        progress.decision(
+          granted
+            ? 'You approved this local commit.'
+            : granted === null
+              ? 'The commit request expired.'
+              : 'You declined this local commit.'
+        );
+        return granted === true && !workSignal.aborted;
+      } finally {
+        closePermitCall(permit);
+      }
+    };
     let downloads: Promise<boolean> | undefined;
     work.requestDownloads = (command) =>
       (downloads ??= import('./live/fetches.ts').then(({ approveDownloads }) =>

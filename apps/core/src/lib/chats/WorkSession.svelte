@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { send } from '../api.ts';
   import CommandApproval from './CommandApproval.svelte';
   import { tick, type Snippet } from 'svelte';
   import { clock } from '@uuli/contract';
@@ -10,6 +11,7 @@
   import type { WorkSession } from './work.svelte.ts';
 
   let {
+    chat,
     session,
     post,
     busy,
@@ -17,6 +19,7 @@
     answering,
     read
   }: {
+    chat: string;
     session: WorkSession;
     post: (body: Record<string, unknown>) => Promise<boolean>;
     busy: boolean;
@@ -46,7 +49,46 @@
       : 'Commit locally'
   );
 
+  let generating = $state(false);
+  let draftError = $state('');
+  let revision = 0;
+  let generated = '';
+  function invalidateDraft() {
+    revision++;
+    draftError = '';
+    if (generated && message === generated) message = '';
+    generated = '';
+  }
+  async function suggest() {
+    if (generating || busy || stale || !selected.size || message.trim()) return;
+    const snapshot = { session: session.id, review: session.review, files: [...selected] };
+    const id = chat;
+    const version = revision;
+    generating = true;
+    draftError = '';
+    try {
+      const result = await send<{ message?: string; error?: string }>(
+        `/api/chats/${encodeURIComponent(id)}/work/message`,
+        'POST',
+        snapshot
+      );
+      if (id !== chat || session.id !== snapshot.session || version !== revision || message.trim())
+        return;
+      if (snapshot.review !== session.review || stale) {
+        draftError = 'The files changed. Review them and try again.';
+        return;
+      }
+      if (result.message) message = generated = result.message;
+      else draftError = result.error ?? 'Couldn’t draft a message. Try again.';
+    } catch {
+      if (version === revision)
+        draftError = 'Couldn’t draft a message. Try again or write your own.';
+    } finally {
+      generating = false;
+    }
+  }
   function choose(paths: string[], include: boolean) {
+    invalidateDraft();
     const files = new Set(selected);
     for (const path of paths) {
       if (include) files.add(path);
@@ -102,7 +144,7 @@
   }
 
   async function commit(confirmed = false) {
-    if (busy || stale || session.unavailable || !selected.size) return;
+    if (busy || generating || stale || session.unavailable || !selected.size) return;
     if (confirmed && confirmingReview !== session.review) return;
     if (extra.length && !confirmed) {
       confirmingReview = session.review;
@@ -117,6 +159,7 @@
         commit: message.trim() || 'Changes made with Uuli'
       })
     ) {
+      invalidateDraft();
       message = '';
       choice = undefined;
       panel = null;
@@ -149,13 +192,13 @@
             ? 'text-content-muted'
             : 'hover:bg-accent-surface cursor-pointer'}"
         >
-          <input
-            type="checkbox"
-            class="accent-(--color-accent) size-4 shrink-0"
-            disabled={busy || disabled}
-            checked={selected.has(path)}
-            onchange={(e) => choose([path], e.currentTarget.checked)}
-          />
+          {#if !disabled}<input
+              type="checkbox"
+              class="accent-(--color-accent) size-4 shrink-0"
+              disabled={busy}
+              checked={selected.has(path)}
+              onchange={(e) => choose([path], e.currentTarget.checked)}
+            />{/if}
           <bdi class="copyable min-w-0 font-mono break-all whitespace-pre-wrap">{path}</bdi>
         </label>
       </li>
@@ -165,7 +208,7 @@
 
 {#if confirmingReview && confirmingReview === session.review && !stale}
   <Confirm
-    title="Include unverified edits?"
+    title="Include all edits in these files?"
     confirm={commitLabel}
     {busy}
     danger={false}
@@ -173,10 +216,8 @@
     onconfirm={() => commit(true)}
   >
     <p>
-      Uuli can’t tell whether {extra.length === 1
-        ? 'this file changed'
-        : `these ${extra.length.toLocaleString()} files changed`} after the command ran. This commit will
-      include all current edits to the selected files.
+      These files may contain earlier edits or partial command results. The commit includes their
+      current contents.
     </p>
     <ul
       class="text-caption bg-surface-page rounded-10 max-h-[25vh] overflow-y-auto p-3 font-mono break-all"
@@ -447,7 +488,7 @@
               <button
                 type="button"
                 class="text-accent-label enabled:hover:underline disabled:opacity-50"
-                disabled={busy || !selected.size}
+                disabled={busy || generating || !selected.size}
                 onclick={() => choose(eligible, false)}
               >
                 Deselect all
@@ -456,10 +497,11 @@
           {/if}
           {#if count}{@render paths(session.files)}{/if}
           {#each session.exclusions as group}
+            {@const included = group.paths.filter((f) => selected.has(f)).length}
             <details class="text-small mt-2 {group.selectable ? 'peer' : ''}">
               <summary class="text-content-secondary cursor-pointer font-medium py-1">
                 {#if group.selectable}
-                  Unverified files · {extra.length.toLocaleString()} of {group.paths.length.toLocaleString()}
+                  Review edits · {included.toLocaleString()} of {group.paths.length.toLocaleString()}
                   selected
                 {:else}
                   Review in Git · {group.paths.length.toLocaleString()}
@@ -467,7 +509,7 @@
               </summary>
               <p class="text-caption text-content-secondary my-1.5">{group.reason}</p>
               {#if group.selectable}
-                {@const all = extra.length === group.paths.length}
+                {@const all = included === group.paths.length}
                 <button
                   type="button"
                   class="text-accent-label mb-2 hover:underline"
@@ -482,7 +524,7 @@
           {/each}
           {#if extra.length}
             <p class="text-caption text-content-secondary mt-1 peer-open:hidden" role="status">
-              Includes {extra.length.toLocaleString()} unverified {extra.length === 1
+              Includes {extra.length.toLocaleString()} additional {extra.length === 1
                 ? 'file'
                 : 'files'}. You’ll confirm before committing.
             </p>
@@ -502,16 +544,44 @@
                 placeholder="Commit message"
                 aria-label="Commit message"
                 bind:value={message}
+                oninput={() => {
+                  revision++;
+                  generated = '';
+                  draftError = '';
+                }}
               />
+              <button
+                type="button"
+                class="pressable text-accent-label enabled:hover:bg-accent-surface rounded-8 grid size-8 shrink-0 place-items-center disabled:opacity-50"
+                disabled={busy || generating || !selected.size || stale || !!message.trim()}
+                title={message.trim()
+                  ? 'Clear the message to draft another'
+                  : 'Draft with this chat’s AI using selected changes'}
+                aria-label={generating ? 'Drafting commit message' : 'Draft commit message with AI'}
+                aria-busy={generating}
+                onclick={suggest}
+              >
+                <Icon
+                  name={generating ? 'clock' : 'sparkle'}
+                  size={18}
+                  class={generating ? 'animate-pulse' : ''}
+                />
+              </button>
               <Button
                 size="sm"
                 class="h-8"
                 type="submit"
                 variant={pending ? 'secondary' : 'primary'}
-                disabled={busy || !selected.size}
+                disabled={busy || generating || !selected.size}
               >
                 {commitLabel}
               </Button>
+              {#if draftError || generating}<p
+                  role="status"
+                  class="text-caption text-content-secondary basis-full"
+                >
+                  {draftError || 'Drafting from selected changes…'}
+                </p>{/if}
             </form>
           {/if}
         {/if}

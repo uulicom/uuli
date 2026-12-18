@@ -1144,7 +1144,7 @@ async function boxed(
           )
         }
       : {}),
-    ...(!dirtyBefore || changed.some((f) => dirtyBefore.has(f)) ? { dirty: true } : {}),
+    ...(dirtyBefore ? { overlaps: changed.filter((f) => dirtyBefore.has(f)) } : { dirty: true }),
     steps: changed.length ? [step.id] : []
   };
   addItem(set, item);
@@ -1282,23 +1282,66 @@ export async function commit(
   if (!access?.liveWrites || !access.liveReads) return said(NO_WRITE);
   // Commits are fine by the user's click on the session bar, or by their own words this turn as
   // the consent gate finds them (`because`). No word of theirs is read here.
+  let reason = '';
   if (!w.session.commitsFine || !s.commitsFine) {
     const v = chatConsent(turn, w.typed, { kind: 'file', tool: 'commit', undoable: true, ...bs });
-    if (v.act !== 'act' || !v.because)
-      return said(
-        `Uuli made no commit. ${whyWaiting(v)} Tell them the changes are ready: they can expand the work session and review the files for a local commit.`
-      );
+    if (v.act !== 'act' || !v.because) reason = whyWaiting(v);
   }
-  const { files, blocked, unavailable, stillCurrent, reviewOnly } = await sessionFiles(s);
-  if (unavailable) return said(COMMIT_WORDS.failed);
-  if (reviewOnly && !blocked)
+  const review = await sessionFiles(s);
+  if (review.unavailable) return said(COMMIT_WORDS.failed);
+  let { files, stillCurrent } = review;
+  const optional = review.exclusions.filter((g) => g.selectable);
+  const all = [...files, ...optional.flatMap((g) => g.paths)];
+  if (review.exclusions.some((g) => !g.selectable)) {
     return said(
-      'Uuli made no commit. A command changed many files. Ask the user to review the files and commit locally in the work session.'
+      'Uuli made no commit. Some paths could not be verified as project files. Review changes shows the reason and lets the user choose the remaining files.'
     );
-  if (blocked)
-    return said(
-      "One of the files had the user's own changes before Uuli changed it, so a commit would carry them too. Uuli made no commit; tell the user."
-    );
+  }
+  if (!all.length) return said('Uuli made no commit. ' + COMMIT_WORDS.nothing);
+  if (reason || review.blocked || review.reviewOnly || optional.length) {
+    const selection = review.select(all, true);
+    if (
+      !w.requestCommit ||
+      !selection ||
+      !message.trim() ||
+      message.length > 2000 ||
+      /[\p{Cf}\p{Cs}]/u.test(message) ||
+      all.some((f) => /[\\\p{C}]/u.test(f)) ||
+      all.join('\n').length + message.length > 90000
+    )
+      return said(
+        'Uuli made no commit. ' +
+          reason +
+          ' Open Review changes to choose the files and confirm all current edits.'
+      );
+    const why = [
+      reason,
+      ...optional.map((g) => g.reason),
+      review.reviewOnly ? 'A command changed many files.' : ''
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const yes = await w.requestCommit({
+      Folder: s.shown,
+      Branch: review.branch,
+      Message: message,
+      Reason: why,
+      Files: selection.files.join('\n')
+    });
+    if (!yes)
+      return said('Uuli made no commit. The request was declined or expired. Do not retry.');
+    const accessNow = await (await memory()).getSetting<AccessChoice>('access');
+    if (
+      !accessNow?.liveWrites ||
+      !accessNow.liveReads ||
+      accessNow.privateMode ||
+      turn.closed ||
+      turn.signal.aborted
+    )
+      return said(NO_WRITE);
+    files = selection.files;
+    stillCurrent = selection.stillCurrent;
+  }
   const set = setOf(w);
   const r = await commitFiles({
     repo: s.folder,

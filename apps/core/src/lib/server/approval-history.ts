@@ -72,6 +72,7 @@ function categoryOf(view: PermitAsk): Category {
   if (view.chats) return 'child-chats';
   const local = view.local;
   if (!local) return 'connected-tool';
+  if (local.commit) return 'commit';
   if (local.macCommand) return 'mac-command';
   if (local.command) return 'skill-command';
   if (local.skills) return 'skills';

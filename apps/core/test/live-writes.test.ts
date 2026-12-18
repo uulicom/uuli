@@ -1505,6 +1505,110 @@ describe('a work session', () => {
     }
   });
 
+  test('a subject uses the selected current changes only and never commits', async () => {
+    const { draftMessage } = await import('#lib/server/live/commit-message.ts');
+    const { fakeCli } = await import('./fake-cli.ts');
+    const { useCliRunner } = await import('#lib/server/ai/run.ts');
+    const chat = 'subject';
+    const fake = fakeCli(() => ({ text: 'Explain the marsh tide' }));
+    useCliRunner(fake.runner);
+    assert.ok(startSession(chat, '~/Code/saltmarsh', ACCESS).ok);
+    const session = sessionOf(chat)!;
+    const turn = turnFor('', chat);
+    const head = git('rev-parse', 'HEAD');
+    const signal = new AbortController().signal;
+    try {
+      for (const file of ['water', 'unrelated'])
+        await call(turn.token, 'write_file', {
+          path: '~/Code/saltmarsh/' + file + '.md',
+          text: 'A note on ' + file + ' dynamics.'
+        });
+      const review = await sessionFiles(session);
+      const opts = { session: session.id, review: review.review, files: ['water.md'] };
+      assert.ok('error' in (await draftMessage(chat, { ...opts, files: ['README.md'] }, signal)));
+      assert.equal(fake.runs.length, 0);
+      assert.deepEqual(await draftMessage(chat, opts, signal), {
+        message: 'Explain the marsh tide'
+      });
+      const rows = await (await memory()).egress({ limit: 5 });
+      assert.ok(rows.some((r) => r.purpose === 'commit-message'));
+      const runs = JSON.stringify(fake.runs);
+      assert.match(runs, /water dynamics/);
+      assert.doesNotMatch(runs, /unrelated/);
+      writeFileSync(join(repo, 'water.md'), 'different');
+      assert.ok('error' in (await draftMessage(chat, opts, signal)));
+      assert.equal(fake.runs.length, 1);
+      assert.equal(git('rev-parse', 'HEAD'), head);
+      assert.equal(git('diff', '--cached', '--name-only'), '');
+    } finally {
+      useCliRunner(null);
+      closeTurn(turn);
+      stopSession(chat);
+      for (const name of ['water', 'unrelated']) rmSync(join(repo, name + '.md'), { force: true });
+    }
+  });
+
+  test('only overlapping paths and failed outputs need a click, and changed files cancel a pending commit', async () => {
+    const { newSet, addItem, commandVersion } = await import('#lib/server/live/changes.ts');
+    const chat = 'review-overlaps';
+    const files = ['earlier.txt', 'new.txt', 'partial.txt'];
+    const head = git('rev-parse', 'HEAD');
+    assert.ok(startSession(chat, '~/Code/saltmarsh', ACCESS).ok);
+    const session = sessionOf(chat)!;
+    const turn = turnFor('commit these changes', chat);
+    try {
+      for (const f of files) writeFileSync(join(repo, f), 'one');
+      const set = newSet(chat, 'session', session.folder, session.id);
+      const item = {
+        kind: 'command' as const,
+        path: session.folder,
+        root: session.folder,
+        shown: session.shown,
+        state: 'applied' as const,
+        added: 0,
+        removed: 0
+      };
+      addItem(set, {
+        ...item,
+        code: 0,
+        changed: files.slice(0, 2),
+        overlaps: [files[0]],
+        versions: files.slice(0, 2).map((f) => commandVersion(join(repo, f)))
+      });
+      addItem(set, { ...item, code: 1, changed: [files[2]] });
+      const review = await sessionFiles(session);
+      assert.deepEqual(review.files, ['new.txt']);
+      assert.equal(review.select(files, false), null);
+      assert.deepEqual(review.select(files, true)?.files, files);
+      const commit = () =>
+        call(turn.token, 'commit', { message: 'Update report', because: 'commit these changes' });
+      turn.write!.requestCommit = async () => false;
+      assert.match(await commit(), /declined/);
+      turn.write!.requestCommit = async (fields) => {
+        assert.equal(fields.Files, files.join('\n'));
+        writeFileSync(join(repo, files[0]), 'two');
+        return true;
+      };
+      assert.match(await commit(), /changed/);
+      assert.equal(git('rev-parse', 'HEAD'), head);
+      turn.write!.requestCommit = async () => true;
+      assert.match(await commit(), /Committed 3 files/);
+      const saved = setsOf(chat).at(-1)!;
+      assert.ok(
+        (
+          await undoItem(
+            saved,
+            saved.items.find((i) => i.kind === 'commit')!
+          )
+        ).ok
+      );
+    } finally {
+      closeTurn(turn);
+      stopSession(chat);
+      for (const f of files) rmSync(join(repo, f), { force: true });
+    }
+  });
+
   test('a commit waits for the user’s word, then commits only Uuli’s files, and Undo takes it back', async () => {
     startSession(CHAT, '~/Code/saltmarsh', ACCESS);
     writeFileSync(join(repo, 'notes-of-mine.txt'), 'mine\n');
@@ -2025,14 +2129,19 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
       addItem(set, { ...command, changed: [unsafe[2]], versions: ['unverified'] });
       const review = await sessionFiles(session);
       assert.deepEqual(review.files, regular);
-      assert.deepEqual(review.exclusions.find((g) => g.selectable)?.paths, files);
+      assert.deepEqual(
+        review.exclusions.find((g) => g.reason.includes('record file versions'))?.paths,
+        files
+      );
+      assert.equal(review.select([unsafe[0]], false), null);
+      assert.deepEqual(review.select([unsafe[0]], true)?.files, [unsafe[0]]);
       assert.equal(review.select(files, false), null);
       for (const paths of [
         [],
         [regular[0], regular[0]],
         ['../outside'],
         [other],
-        ...unsafe.map((f) => [f]),
+        ...unsafe.slice(1).map((f) => [f]),
         [1],
         undefined
       ])
@@ -2053,7 +2162,9 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
       ]);
       assert.deepEqual(first.view.session.files, [regular[1]]);
       assert.deepEqual(
-        first.view.session.exclusions.find((g: { selectable: boolean }) => g.selectable)?.paths,
+        first.view.session.exclusions.find((g: { reason: string }) =>
+          g.reason.includes('record file versions')
+        )?.paths,
         files.slice(3)
       );
       const second = await commit(first.view.session.review, files.slice(3), true);
@@ -2176,7 +2287,10 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
       assert.deepEqual(review.files, ['src/ninth.txt']);
       assert.equal(review.excluded, 2);
       assert.match(review.exclusions[0].reason, /failed/);
-      assert.deepEqual(review.exclusions[0].paths, ['.worktrees/coast.git/HEAD', 'copy/partial']);
+      assert.deepEqual(review.exclusions.find((g) => g.selectable)?.paths, ['copy/partial']);
+      assert.deepEqual(review.exclusions.find((g) => !g.selectable)?.paths, [
+        '.worktrees/coast.git/HEAD'
+      ]);
       assert.equal(review.blocked, false);
       assert.equal(setsOf(chat)[0].items[0].changed?.length, 2);
       assert.ok(setCommandsFine(chat, session.id, false));

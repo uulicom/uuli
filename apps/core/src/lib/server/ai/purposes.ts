@@ -8,6 +8,7 @@ export const AI_PURPOSES = {
   reveal: { label: 'Writing your reveal', tools: false },
   buckets: { label: 'Naming your topics and the parts of your life', tools: false },
   chat: { label: 'A chat you started', tools: true },
+  'commit-message': { label: 'Drafting a commit message', tools: false },
   'web-search': { label: 'Searching the web for your chat', tools: false },
   // Tier 2 of the chat check: a few sentences of a chat's answer and the lines they cite, which
   // already left in the chat's own call (docs/decisions/2026-12-07_one-truth-layer.md).

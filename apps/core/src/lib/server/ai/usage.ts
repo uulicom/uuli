@@ -5,6 +5,7 @@ import type { AiPurpose } from './purposes.ts';
 
 const features = {
   chat: 'Chats',
+  'commit-message': 'Commit messages',
   'web-search': 'Web searches',
   reveal: 'Reveal',
   buckets: 'Organizing topics',

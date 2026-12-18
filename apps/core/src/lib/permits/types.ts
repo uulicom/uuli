@@ -55,6 +55,7 @@ export interface PermitAsk {
   local?: {
     title: string;
     detail: string;
+    commit?: true;
     command?: true;
     skills?: true;
     navigation?: true;

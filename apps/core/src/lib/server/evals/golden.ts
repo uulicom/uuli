@@ -203,6 +203,7 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
     unitOnly:
       'a download runs only in a work session the user allowed it in, which no eval starts; test/installs.test.ts checks its ledger row'
   },
+  'commit-message': { unitOnly: 'Selected changes only, checked in test/live-writes.test.ts.' },
   'web-search': { unitOnly: 'A public lookup in a chat, checked in test/live-server.test.ts.' },
   'live:search_web': { unitOnly: LIVE_UNIT },
   page: {

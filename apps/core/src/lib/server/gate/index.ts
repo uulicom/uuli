@@ -56,6 +56,7 @@ const FULL_TEXT: ExitPolicy = { ...READS, passages: 'switch' };
 
 export const EXITS = {
   chat: ASKED,
+  'commit-message': { ...ASKED, picture: null },
   'web-search': { ...ASKED, picture: null },
   'live:search_web': ASKED,
   // The chat's own policy: the check sends only lines the chat's own call already sent.

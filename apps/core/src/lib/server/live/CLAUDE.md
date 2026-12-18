@@ -58,6 +58,7 @@ File tools default to Apply. Direct request shortcuts use `autoCreateFiles` and 
 - `ports.ts`: `closedPorts(folder)`, the listening localhost ports a run may not reach (`netstat`), but one whose program works in the folder (`lsof`); never Uuli's own. Null when unread: then no localhost port.
 - `snapshot.ts`: `takeSnapshot` clones the folder's tracked and untracked files (`git ls-files`, ignored files left out) by APFS `clonefileat` through perl; `changedSince`, `restoreSnapshot` (what differs is set aside, then the clone copied back).
 - `WorkSession.svelte` and `changes.ts` handle file selection. See `docs/decisions/2026-12-17_choose-files-for-a-local-commit.md`.
+- `commit-message.ts` checks a selection against the active review and asks the chat provider for a subject. See `docs/decisions/2026-12-18_commit-subject.md`.
 - `commit.ts`: `commitFiles` (only the active session’s Git differences from `changes.ts` `sessionFiles`, separate from command snapshots, hooks off, `--no-verify`, no prompt for signing: `signingWithoutPrompt`), `undoCommit` (newest, same branch, on no remote: soft reset, then its files unstaged). No push anywhere.
 - `guard.ts`: `whileCommandsRun`, in `hooks.server.ts`: while a boxed run is going, only requests with a page cookie given before it are answered; `/mcp/local` is left to its token.
 - `diff.ts`: `counts` and `shownDiff` for the card.

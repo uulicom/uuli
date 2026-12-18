@@ -91,7 +91,15 @@
   </p>
 {:else if session}
   {#key session.id}
-    <WorkSession {session} {post} {busy} {activity} {answering} {read} />
+    {#key session.id}<WorkSession
+        {chat}
+        {session}
+        {post}
+        {busy}
+        {activity}
+        {answering}
+        {read}
+      />{/key}
   {/key}
 {:else if view?.offers.length}
   {#each view.offers as o (chat + o.path)}
