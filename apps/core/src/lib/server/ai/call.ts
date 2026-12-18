@@ -466,6 +466,10 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       at: log.since(clock.start),
       ms: Math.round(performance.now() - clock.start),
       tokens: out?.tokens ?? null,
+      inputTokens: clock.sent?.inputTokens,
+      outputTokens: clock.sent?.outputTokens,
+      schemaChars: schema?.length ?? 0,
+      driver: asked.preview?.driver,
       system,
       prompt: asked.prompt,
       ...(value === undefined
