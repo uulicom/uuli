@@ -53,6 +53,22 @@ export function questionsOf(provider: 'Claude' | 'Codex', raw: unknown): Provide
   return result;
 }
 
+// Newer Codex models deliver a batch on an async agent message, without question ids.
+export function asyncQuestions(raw: unknown): ProviderQuestion[] | null {
+  if (!Array.isArray(raw) || raw.length > 4) return null;
+  const batch = [];
+  for (const q of raw) {
+    const options = q?.options ?? [];
+    if (!Array.isArray(options) || options.length > 12 || q?.isSecret) return null;
+    batch.push({
+      id: String(batch.length + 1),
+      question: q?.title,
+      options: options.map((label: unknown) => ({ label }))
+    });
+  }
+  return questionsOf('Codex', batch);
+}
+
 export function validReplies(
   questions: ProviderQuestion[],
   replies: unknown

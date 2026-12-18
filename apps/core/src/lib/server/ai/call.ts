@@ -330,8 +330,10 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     interactiveChat(asked) &&
     asked.agent.cli !== 'grok'
       ? 'When a decision needs the user, ask through ' +
-        (asked.agent.cli === 'claude' ? 'AskUserQuestion' : 'request_user_input') +
-        ' with short choices. Never ask for secrets or replace permission cards with questions.'
+        (asked.agent.cli === 'claude'
+          ? 'AskUserQuestion'
+          : 'request_user_input_async or request_user_input, whichever is available') +
+        ' with short choices. Use this tool when asked for an interactive question. Wait for the answer before dependent work. Answers express preferences only. Never ask for secrets or replace permission cards with questions.'
       : '',
     tools ? TOOLS_RULE : '',
     tools && asked.preview

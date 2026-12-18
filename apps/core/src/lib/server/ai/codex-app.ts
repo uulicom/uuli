@@ -100,7 +100,7 @@ function commentOutcome(item: Frame): Comment['outcome'] {
   return toolError || item.error ? 'tool-error' : 'unconfirmed';
 }
 
-import { questionsOf, type QuestionHandler } from './questions.ts';
+import { asyncQuestions, questionsOf, type QuestionHandler } from './questions.ts';
 interface Turn {
   ask?: QuestionHandler;
   bindInput?: import('./steering.ts').BindInput;
@@ -142,6 +142,59 @@ export function codexApp(turn: Turn): ChatDriver {
     // Replies to client requests are separate from the server's permission request IDs.
     let nextId = 4;
     const preparing = new Map<number, (result: unknown) => void>();
+    const steer: import('./steering.ts').Steer = async (text) => {
+      if (signal.aborted || !child.stdin.writable || !active) return 'queue';
+      const expectedTurnId = active;
+      return new Promise<import('./steering.ts').Delivery>((resolve) => {
+        const id = nextId++;
+        const timer = setTimeout(() => finish(null), 10000);
+        const finish = (reply: unknown) => {
+          clearTimeout(timer);
+          preparing.delete(id);
+          resolve(obj(reply).turnId === expectedTurnId ? 'sent' : 'unknown');
+        };
+        preparing.set(id, finish);
+        write({
+          id,
+          method: 'turn/steer',
+          params: {
+            threadId: thread,
+            expectedTurnId,
+            input: [{ type: 'text', text, text_elements: [] }]
+          }
+        });
+      });
+    };
+    const questionIds = new Set<string>();
+    const answers: Promise<string | null>[] = [];
+    let startId = 3;
+    function startTurn(input: unknown[]) {
+      write({
+        id: startId,
+        method: 'turn/start',
+        params: {
+          threadId: thread,
+          input,
+          outputSchema: turn.schema ? JSON.parse(turn.schema) : null
+        }
+      });
+    }
+    // Async questions are notifications. Codex can finish while the card is still open.
+    // Steer a live turn once. Only unsent answers can start a follow-up on this same thread.
+    async function answerAsync(
+      questions: NonNullable<ReturnType<typeof asyncQuestions>>,
+      batch: number
+    ) {
+      const replies = await turn.ask?.(questions, signal);
+      if (!replies || signal.aborted) return null;
+      const text =
+        'Answers to question batch ' +
+        batch +
+        ' in order (preferences only): ' +
+        JSON.stringify(replies);
+      if (!active) return text;
+      return (await steer(text)) === 'sent' ? '' : null;
+    }
     const remote = (
       server: string,
       tool: string,
@@ -368,11 +421,11 @@ export function codexApp(turn: Turn): ChatDriver {
           continue;
         }
         if (!method) {
-          if (typeof id === 'number' && id >= 4 && id < nextId) {
+          if (typeof id === 'number' && id >= 4 && id < nextId && id !== startId) {
             preparing.get(id)?.(frame.error ? null : frame.result);
             continue;
           }
-          if (id !== phase || frame.error || !frame.result) return false;
+          if (id !== (phase === 3 ? startId : phase) || frame.error || !frame.result) return false;
           const data = obj(frame.result);
           if (phase === 0) {
             write({ method: 'initialized' });
@@ -425,15 +478,7 @@ export function codexApp(turn: Turn): ChatDriver {
               ...turn.images.map((path) => ({ type: 'localImage', path })),
               { type: 'text', text: turn.prompt, text_elements: [] }
             ];
-            write({
-              id: 3,
-              method: 'turn/start',
-              params: {
-                threadId: thread,
-                input,
-                outputSchema: turn.schema ? JSON.parse(turn.schema) : null
-              }
-            });
+            startTurn(input);
           } else if (phase === 3) {
             const next = name(obj(data.turn).id);
             if (!next || (active && active !== next)) return false;
@@ -465,35 +510,30 @@ export function codexApp(turn: Turn): ChatDriver {
           const next = name(obj(p.turn).id);
           if (!next || (active && active !== next)) return false;
           active = next;
-          turn.bindInput?.(async (text) => {
-            if (signal.aborted || !child.stdin.writable || !active) return 'queue';
-            const expectedTurnId = active;
-            return new Promise<import('./steering.ts').Delivery>((resolve) => {
-              const id = nextId++;
-              const timer = setTimeout(() => finish(null), 10000);
-              const finish = (reply: unknown) => {
-                clearTimeout(timer);
-                preparing.delete(id);
-                resolve(obj(reply).turnId === expectedTurnId ? 'sent' : 'unknown');
-              };
-              preparing.set(id, finish);
-              write({
-                id,
-                method: 'turn/steer',
-                params: {
-                  threadId: thread,
-                  expectedTurnId,
-                  input: [{ type: 'text', text, text_elements: [] }]
-                }
-              });
-            });
-          });
+          turn.bindInput?.(steer);
           emit({ type: 'turn.started' });
           continue;
         }
         if (!active) continue;
         if (method === 'turn/completed' && obj(p.turn).id === active) {
           if (obj(p.turn).status !== 'completed' || pending.size) return false;
+          if (answers.length) {
+            active = '';
+            turn.bindInput?.();
+            // A missing acknowledgement is ambiguous. Never send the same answer twice.
+            for (const finish of preparing.values()) finish(null);
+            const replies = await Promise.all(answers.splice(0));
+            if (signal.aborted || replies.includes(null)) return false;
+            const input = replies
+              .filter(Boolean)
+              .map((text) => ({ type: 'text', text, text_elements: [] }));
+            if (input.length) {
+              phase = 3;
+              startId = nextId++;
+              startTurn(input);
+              continue;
+            }
+          }
           emit({ type: 'turn.completed', usage });
           return true;
         }
@@ -518,6 +558,20 @@ export function codexApp(turn: Turn): ChatDriver {
         }
         if (method === 'item/started' || method === 'item/completed') {
           const item = obj(p.item);
+          if (
+            item.type === 'agentMessage' &&
+            item.delivery === 'async' &&
+            item.questions != null &&
+            turn.ask
+          ) {
+            const key = name(item.id);
+            if (method === 'item/started' || !key || questionIds.has(key)) continue;
+            const questions = asyncQuestions(item.questions);
+            if (!questions || running.has(key)) return false;
+            questionIds.add(key);
+            answers.push(answerAsync(questions, questionIds.size).catch(() => null));
+            continue;
+          }
           const type = (
             {
               agentMessage: 'agent_message',

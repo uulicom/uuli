@@ -2127,3 +2127,96 @@ test('a chat without connectors can answer a Codex question on the same request'
   assert.ok(result.ok);
   assert.deepEqual(permitAsks(), []);
 });
+
+const asyncItem = {
+  id: 'choose',
+  type: 'agentMessage',
+  delivery: 'async',
+  phase: 'final_answer',
+  text: 'Which approach?',
+  questions: [{ title: 'Which approach?', options: ['One', 'Two', 'Three'] }]
+};
+
+test('an async Codex choice is shown once and steered to the running turn', async () => {
+  const w = wire();
+  let count = 0;
+  const result = codexApp({
+    ...base,
+    ask: async (questions) => {
+      count++;
+      assert.deepEqual(
+        questions[0].choices.map((c) => c.label),
+        asyncItem.questions[0].options
+      );
+      return [['Two']];
+    }
+  })({ start: w.start, signal: w.controller.signal, env: {}, executable: 'codex', emit: () => {} });
+  w.ready();
+  w.send('item/completed', { ...ids, turnId: 'other', item: { ...asyncItem, id: 'old' } });
+  w.send('item/started', { ...ids, item: asyncItem });
+  w.send('item/completed', { ...ids, item: asyncItem });
+  w.send('item/completed', { ...ids, item: asyncItem });
+  const frame = await waitForUpload(() => w.writes.find((f) => f.method === 'turn/steer'));
+  assert.match(JSON.stringify(frame.params), /Two/);
+  w.receive({ id: frame.id, result: { turnId: 'turn' } });
+  w.done();
+  assert.ok(await result);
+  assert.equal(count, 1);
+  assert.equal(w.writes.filter((f) => f.method === 'turn/start').length, 1);
+});
+
+test('an async Codex card outlives the provider turn and continues on the original thread', async () => {
+  await enable(false);
+  useCliRunner(async (run) => {
+    const w = wire();
+    const events: string[] = [];
+    const done = run.driver!({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: (e) => {
+        events.push(JSON.stringify(e));
+        run.onLine?.(JSON.stringify(e));
+      }
+    });
+    w.ready();
+    w.send('item/completed', { ...ids, item: asyncItem });
+    w.done();
+    const card = await waitForUpload(() => permitAsks().find((c) => c.questions));
+    assert.equal(card.chat, scope.chat);
+    assert.equal(card.questions?.[0].question, 'Which approach?');
+    assert.ok(answerPermit(card.id, card.code, true, undefined, undefined, [['Custom approach']]));
+    const start = await waitForUpload(() => w.writes.filter((f) => f.method === 'turn/start')[1]);
+    const params = start.params as { threadId: string; input: unknown[]; outputSchema: unknown };
+    assert.equal(params.threadId, ids.threadId);
+    assert.ok(params.outputSchema);
+    assert.match(JSON.stringify(params.input), /Custom approach/);
+    assert.doesNotMatch(JSON.stringify(params.input), /Original request/);
+    assert.equal(
+      events.some((e) => e.includes('Which approach?')),
+      false
+    );
+    w.receive({ id: start.id, result: { turn: { id: 'next' } } });
+    const next = { threadId: 'thread', turnId: 'next' };
+    w.send('turn/started', { ...next, turn: { id: 'next' } });
+    w.send('item/completed', {
+      ...next,
+      item: { type: 'agentMessage', text: '{"answer":"Got it"}' }
+    });
+    w.send('turn/completed', { ...next, turn: { id: 'next', status: 'completed' } });
+    assert.ok(await done);
+    return { code: 0, stdout: events.join('\n'), stderr: '', timedOut: false };
+  });
+  const result = await callAi<{ answer: string }>({
+    ...(await sealedAsk('chat', 'Help', 'Original request')),
+    agent,
+    permit: { ...scope, cancelQuestion: () => assert.fail('cancelled') },
+    tools: false,
+    schema: { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'] },
+    ms: 5000
+  });
+  assert.ok(result.ok);
+  assert.equal(result.value.answer, 'Got it');
+  assert.deepEqual(permitAsks(), []);
+});
