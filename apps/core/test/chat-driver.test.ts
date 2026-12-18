@@ -1878,7 +1878,7 @@ test(
     const { ownAxes } = await import('./fake-embed.ts');
     const { startSession, stopSession } = await import('../src/lib/server/live/session.ts');
     const { createChat, say, getChat } = await import('../src/lib/server/chats.ts');
-    const db = await enable(false);
+    const db = await enable(true);
     const dir = join(process.env.HOME!, 'mock-project');
     mkdirSync(join(dir, '.git'), { recursive: true });
     const access = { ...settings, liveReads: true, liveWrites: true };
@@ -1924,7 +1924,8 @@ test(
     assert.match(JSON.stringify(frame.params), /Only look at the tests/);
     const rows = (await db.egress({ limit: 2 })).filter((r) => r.purpose === 'chat');
     assert.equal(rows.length, 2);
-    assert.equal(rows[0].tools, false);
+    assert.equal(rows[0].tools, true);
+    assert.equal(rows[1].tools, true);
     w.send('item/completed', {
       ...ids,
       item: { id: 'mid', type: 'agentMessage', phase: 'commentary', text: 'Starting verification.' }
@@ -2219,4 +2220,38 @@ test('an async Codex card outlives the provider turn and continues on the origin
   assert.ok(result.ok);
   assert.equal(result.value.answer, 'Got it');
   assert.deepEqual(permitAsks(), []);
+});
+
+test('a work session keeps profile tools and rejects stale or disabled approvals', async (t) => {
+  const { mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { startSession, setSessionConnectors, stopSession } =
+    await import('../src/lib/server/live/session.ts');
+  const { connectedTurn } = await import('../src/lib/server/ai/chat-driver.ts');
+  const db = await enable();
+  projectHome = process.env.HOME!;
+  const dir = join(projectHome, 'connected-project');
+  mkdirSync(join(dir, '.git'), { recursive: true });
+  const access = { ...settings, liveReads: true, liveWrites: true };
+  await db.setSetting('access', access);
+  t.after(() => {
+    stopSession(scope.chat);
+    projectHome = undefined;
+  });
+  const first = startSession(scope.chat, dir, access);
+  assert.ok(first.ok);
+  const call = openPermitCall({ ...scope, sessionId: first.session.id }, [], true);
+  t.after(() => closePermitCall(call));
+  assert.equal(await connectedTurn(call, agent), true);
+  const pending = reviewTool(call, agent)('sample', 'file', { title: 'Example' });
+  const card = await waitForUpload(() => permitAsks()[0]);
+  assert.ok(setSessionConnectors(scope.chat, first.session.id, false));
+  assert.ok(answerPermit(card.id, card.code, true));
+  assert.equal(await pending, false);
+  assert.equal(await connectedTurn(call, agent), false);
+  assert.ok(setSessionConnectors(scope.chat, first.session.id, true));
+  assert.equal(await connectedTurn(call, agent), true);
+  stopSession(scope.chat);
+  assert.ok(startSession(scope.chat, dir, access).ok);
+  assert.equal(await connectedTurn(call, agent), false);
 });

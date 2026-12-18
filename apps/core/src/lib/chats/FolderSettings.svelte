@@ -35,6 +35,10 @@
   let project = $state(initial.project ?? '');
   let checkout = $state(initial.isolated === undefined ? '' : initial.isolated ? 'new' : 'current');
   let globalIsolation = $state<boolean>();
+  let connections = $state(
+    initial.connectors === undefined ? '' : initial.connectors ? 'profile' : 'off'
+  );
+  let useConnections = $state(false);
   let useCheckout = $state(false);
   let useAI = $state(false);
   let useModel = $state(false);
@@ -55,7 +59,7 @@
   );
   const level = (s: string) =>
     s === 'xhigh' ? 'Extra high' : s.charAt(0).toUpperCase() + s.slice(1);
-  const apply = $derived(useAI || useFolder || useCheckout);
+  const apply = $derived(useAI || useFolder || useCheckout || useConnections);
   const box = 'accent-(--color-accent) size-4 shrink-0';
   const row =
     'bg-surface-window text-content-primary flex items-center gap-3 rounded-8 px-3 py-2 text-small';
@@ -97,6 +101,7 @@
       if (ids) {
         const selected: FolderDefaults = {};
         if (useFolder) selected.project = project;
+        if (useConnections) selected.connectors = connections === 'profile';
         if (useCheckout) selected.isolated = checkout === 'new';
         if (useAI)
           selected.choice = {
@@ -113,6 +118,7 @@
         const next: FolderDefaults = {};
         if (profile) next.choice = { profile, ...(model ? { override: { model, effort } } : {}) };
         if (project.trim()) next.project = project.trim();
+        if (connections) next.connectors = connections === 'profile';
         if (checkout) next.isolated = checkout === 'new';
         await send('/api/chats/folders/' + encodeURIComponent(folder.id), 'PUT', next);
         toast('Folder settings saved.');
@@ -203,6 +209,14 @@
         <label class={row}>
           <input type="checkbox" class={box} bind:checked={useFolder} />
           <span class="wrap-anywhere">Project folder · {project}</span>
+        </label>
+      {/if}
+      {#if connections}
+        <label class={row}>
+          <input type="checkbox" class={box} bind:checked={useConnections} />
+          Connected tools in work sessions · {connections === 'profile'
+            ? 'Use profile settings'
+            : 'Off'}
         </label>
       {/if}
       {#if checkout}
@@ -311,6 +325,20 @@
           Start each chat on its own Git branch or work directly in the project. You can change this
           when starting a session.
         </p>
+        <span class="mt-2">Connected tools during work</span>
+        <Dropdown
+          label="Connected tools during work"
+          value={connections}
+          onchange={(v) => (connections = v)}
+          options={[
+            { value: '', label: 'Uuli default · Use profile settings' },
+            { value: 'profile', label: 'Use profile settings' },
+            { value: 'off', label: 'Off during work sessions' }
+          ]}
+        />
+        <p class="text-caption">
+          Applies to new sessions. Your saved tool permissions stay intact.
+        </p>
       </div>
       <button
         type="button"
@@ -319,6 +347,7 @@
           pickProfile('');
           project = '';
           checkout = '';
+          connections = '';
           failure = '';
         }}
       >

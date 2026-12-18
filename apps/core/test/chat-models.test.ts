@@ -443,3 +443,19 @@ test('Persistent requires an individual chat even with saved, folder and profile
   await say(chat.id, 'Describe a pear');
   assert.ok(fake.runs.at(-1)?.args.includes('model_reasoning_effort="medium"'));
 });
+
+test('a folder can opt out of connectors independently of isolation and AI settings', async () => {
+  const { createFolder, moveChats, deleteFolder } =
+    await import('../src/lib/server/chat-folders.ts');
+  const { saveDefaults, connectorKey } = await import('../src/lib/server/folder-defaults.ts');
+  const folder = (await createFolder('Offline project'))!.id;
+  await saveDefaults(folder, { connectors: false });
+  const chat = await createChat({ folder });
+  assert.equal(await mem.getSetting(connectorKey(chat.id)), false);
+  const other = await createChat({});
+  await moveChats([other.id], folder, { connectors: false });
+  assert.equal(await mem.getSetting(connectorKey(other.id)), false);
+  await assert.rejects(saveDefaults(folder, { connectors: 'false' }), { status: 400 });
+  await deleteFolder(folder, { chats: 'delete' });
+  assert.equal(await mem.getSetting(connectorKey(chat.id)), null);
+});

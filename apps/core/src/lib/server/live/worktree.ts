@@ -6,7 +6,7 @@ import { basename, dirname, join } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { isUnavailable, run, runGrouped, trashFiles } from '@uuli/platform';
-import { treeKey } from '../folder-defaults.ts';
+import { treeKey, connectorKey } from '../folder-defaults.ts';
 import { readHome } from '../homes.ts';
 import { boxMissing, gitFolderOf, SANDBOX_EXEC } from './box.ts';
 import { recordDone, recordStart, newId } from './journal.ts';
@@ -487,7 +487,8 @@ export async function beginWork(chat: string, path: string, mode: StartMode) {
     const access = await mem.getSetting<AccessChoice>('access');
     if (!access?.liveReads || !access.liveWrites || access.privateMode)
       return failure('Enable file access before starting work.');
-    if (!isolated) return startSession(chat, path, access);
+    const connectors = (await mem.getSetting<boolean>(connectorKey(chat))) !== false;
+    if (!isolated) return startSession(chat, path, access, Date.now(), undefined, connectors);
     const a = addable(path, access);
     if (!a.ok || a.kind !== 'code' || !readHome() || boxMissing())
       return failure('Choose an available Git project on this Mac.');
@@ -512,7 +513,7 @@ export async function beginWork(chat: string, path: string, mode: StartMode) {
       sessionOf(chat)
     )
       return failure(missing);
-    const result = startSession(chat, tree.folder, now, Date.now(), tree);
+    const result = startSession(chat, tree.folder, now, Date.now(), tree, connectors);
     if (result.ok) outcome = mode === 'resume' ? 'resumed' : 'created';
     return result;
   } catch {

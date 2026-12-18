@@ -317,7 +317,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     asksTools &&
     !!asked.permit &&
     (asked.preview
-      ? asked.preview.connectors && !asked.live?.write?.session
+      ? asked.preview.connectors && asked.live?.write?.session?.connectors !== false
       : !borrowed && toolsCanAsk(asked.agent.cli));
   const live = asked.live;
   if (live && !LIVE_PURPOSES.has(asked.purpose))
@@ -433,7 +433,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     const finish = trackRequest(asked.agent);
     const session = live?.write?.session;
     const bindInput: BindInput | undefined =
-      session && !tools && asked.bindInput
+      session && asked.bindInput
         ? (forward) => {
             if (!forward) return asked.bindInput?.();
             const valid = () =>

@@ -10,7 +10,7 @@ import { markedPrivate } from '../chat-privacy.ts';
 import { createChat, type Chat, say } from '../chats.ts';
 import { record } from '../diagnostics.ts';
 import { sensitiveInput } from '../direct-input.ts';
-import { projectKey, isolationKey } from '../folder-defaults.ts';
+import { projectKey, isolationKey, connectorKey } from '../folder-defaults.ts';
 import { hasToken } from '../gate/stand-ins.ts';
 import { boxMissing } from './box.ts';
 import { said, type LiveRead } from './lines.ts';
@@ -50,7 +50,16 @@ async function destination(parent: string, turn: LiveTurn) {
     project?.kind === 'code' && access.liveWrites && access.liveReads && !boxMissing()
       ? preferredBase(project.path, access)
       : undefined;
-  return { folder: source.folder_id ?? undefined, hidden, target, choice, project, base };
+  const connectors = session?.connectors ?? (await mem.getSetting<boolean>(connectorKey(parent)));
+  return {
+    connectors,
+    folder: source.folder_id ?? undefined,
+    hidden,
+    target,
+    choice,
+    project,
+    base
+  };
 }
 type Destination = NonNullable<Awaited<ReturnType<typeof destination>>>;
 
@@ -82,6 +91,7 @@ async function startOne(
         task.title
       ]);
     await mem.setSetting(chatChoiceKey(id), where.choice);
+    if (where.connectors === false) await mem.setSetting(connectorKey(id), false);
     if (where.project) {
       await mem.setSetting(projectKey(id), where.project.shown);
       if (where.project.kind === 'code') await mem.setSetting(isolationKey(id), true);

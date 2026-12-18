@@ -30,6 +30,7 @@ const KEPT_SCOPES = 500;
 
 /** Who the card is for and where it shows. */
 export interface PermitScope {
+  sessionId?: string;
   cancelQuestion?: () => void;
   line?: string;
   question?: string;

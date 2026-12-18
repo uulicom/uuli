@@ -6,7 +6,7 @@ import { isSandboxed } from '@uuli/platform';
 import { fullTextAllowed, sharingSignal } from '../mcp-grants.ts';
 import { openMatcher } from '../gate/match.ts';
 import { record } from '../diagnostics.ts';
-import { sessionOf } from '../live/session.ts';
+import { sessionOf, sessionAllowsTools } from '../live/session.ts';
 import {
   askChatSetup,
   decide,
@@ -160,6 +160,7 @@ export async function offerChatSetup(
     return 'unavailable';
   const signal = stop ? AbortSignal.any([stop, sharingSignal()]) : sharingSignal();
   const mem = await memory();
+  const sessionId = sessionOf(chat)?.id;
   let expected = initial ?? inlineDriver(agent);
   const current = async () => {
     const access = chatAccess(await mem.getSetting<AccessChoice>('access'));
@@ -171,7 +172,7 @@ export async function offerChatSetup(
       (await fullTextAllowed(access, agent)) &&
       saved?.connectors === expected?.connectors &&
       !!saved?.keychain === !!expected?.keychain &&
-      !sessionOf(chat) &&
+      sessionAllowsTools(chat, sessionId) &&
       !signal.aborted
     );
   };
@@ -352,7 +353,7 @@ export async function currentChatProfile(
     (await fullTextAllowed(access, agent)) &&
     !cancelled?.aborted &&
     !!call.chat &&
-    !sessionOf(call.chat) &&
+    sessionAllowsTools(call.chat, call.sessionId) &&
     !call.closed
   );
 }

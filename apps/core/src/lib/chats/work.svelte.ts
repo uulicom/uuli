@@ -64,6 +64,7 @@ export interface WorkSession {
   isolated: boolean;
   cleanup?: { token: string; deleteToken: string; dirty: boolean } | { reason: string };
   requestId?: string;
+  connectors?: boolean;
   commandsFine: boolean;
   fileSaving?: 'default' | 'auto' | 'review';
   folder: string;
