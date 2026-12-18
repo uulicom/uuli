@@ -10,7 +10,7 @@
   import Button from '#lib/ui/Button.svelte';
   import Chip from '#lib/ui/Chip.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
-  import Icon from '#lib/ui/Icon.svelte';
+  import Icon, { type IconName } from '#lib/ui/Icon.svelte';
   import { voiceHeaders, voiceState, voiceID, signalBand } from '#lib/voice/diagnostics.ts';
   import { MicrophoneError } from '#lib/voice/inputs.ts';
   import Microphone from '#lib/voice/Microphone.svelte';
@@ -2095,6 +2095,16 @@
   }
 </script>
 
+{#snippet statusCount(icon: IconName, count: number, label: string, tone: string)}
+  <span class="flex items-center gap-1 {count ? tone : 'text-content-muted'}" title={label}>
+    <span class="grid size-5 place-items-center rounded-full bg-current">
+      <Icon name={icon} size={14} stroke={2.2} class="text-content-inverted" />
+    </span>
+    <span aria-hidden="true">{count > 99 ? '99+' : count}</span>
+    <span class="sr-only">{count} {label}</span>
+  </span>
+{/snippet}
+
 <svelte:head>
   <title>Uuli</title>
   <!-- The window is see-through: only the pill itself is drawn. -->
@@ -2218,7 +2228,7 @@
             role="group"
             aria-label="Chat activity"
           >
-            <div class="pointer-events-auto flex items-center gap-3">
+            <div class="pointer-events-auto flex items-center gap-2.5">
               {#if drawer}
                 <button
                   type="button"
@@ -2240,40 +2250,22 @@
                   <Icon name="x" size={16} />
                 </button>
               {/if}
-              <span
-                class="flex items-center gap-1"
-                title="Running"
-                class:text-accent-label={!!counts.running}
-              >
-                <Icon name="clock" size={16} />{counts.running}<span class="sr-only"> running</span>
-              </span>
-              <span
-                class="flex items-center gap-1"
-                title="Waiting for you"
-                class:text-status-caution-label={!!counts.waiting}
-              >
-                <Icon name="key" size={16} />{counts.waiting}<span class="sr-only">
-                  waiting for you
-                </span>
-              </span>
+              {@render statusCount('clock', counts.running, 'Running', 'text-accent-label')}
+              {@render statusCount(
+                'key',
+                counts.waiting,
+                'Waiting for you',
+                'text-status-caution-label'
+              )}
             </div>
-            <div class="pointer-events-auto flex items-center gap-3">
-              <span
-                class="flex items-center gap-1"
-                title="Blocked"
-                class:text-status-caution-label={!!counts.blocked}
-              >
-                <Icon name="alert" size={16} />{counts.blocked}<span class="sr-only"> blocked</span>
-              </span>
-              <span
-                class="flex items-center gap-1"
-                title="Unread finished chats, including stopped runs"
-                class:text-status-success-label={!!counts.finished}
-              >
-                <Icon name="check" size={16} stroke={2.3} />{counts.finished}<span class="sr-only">
-                  finished
-                </span>
-              </span>
+            <div class="pointer-events-auto flex items-center gap-2.5">
+              {@render statusCount('alert', counts.blocked, 'Blocked', 'text-status-caution-label')}
+              {@render statusCount(
+                'check',
+                counts.finished,
+                'Unread finished chats, including stopped runs',
+                'text-status-success-label'
+              )}
               <button
                 type="button"
                 aria-label={'Notifications, ' + counts.decisions + ' waiting'}
