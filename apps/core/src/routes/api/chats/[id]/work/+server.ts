@@ -26,6 +26,7 @@ import {
   clearOffers,
   offersOf,
   sessionOf,
+  setSessionConnectors,
   setCommandsFine,
   setSessionSaving,
   setCommitsFine,
@@ -72,6 +73,7 @@ async function viewOf(chat: string, ending = false) {
     session: session && {
       requestId: workRequest(chat, 'commands', session.id),
       id: session.id,
+      connectors: session.connectors !== false,
       commandsFine: session.commandsFine === true,
       fileSaving: session.fileSaving ?? 'default',
       folder: session.shown,
@@ -140,6 +142,8 @@ export async function POST({ params, request }) {
     else if (body.notNow === true) await log('work-session', 'declined');
     else if (typeof body.fileSaving === 'string')
       await log('file-saving', body.fileSaving === 'auto' ? 'allowed' : 'revoked');
+    else if (typeof body.connectors === 'boolean')
+      await log('connectors', body.connectors ? 'allowed' : 'revoked');
     else if (typeof body.commandsFine === 'boolean')
       await log('commands', body.commandsFine ? 'allowed' : 'revoked');
     else if (typeof body.commitsFine === 'boolean')
@@ -252,6 +256,21 @@ async function change(
                 : 'This session uses your file saving settings.'
         }
       : { ok, message: 'This work session ended.' };
+  }
+  if (typeof body.connectors === 'boolean' && typeof body.session === 'string') {
+    if (waiting(chat).thinking)
+      return {
+        ok: false,
+        message: 'Wait for this answer to finish before changing connected tools.'
+      };
+    return setSessionConnectors(chat, body.session, body.connectors)
+      ? {
+          ok: true,
+          receipt: body.connectors
+            ? 'This session uses your profile’s connected tools.'
+            : 'You turned off connected tools for this session.'
+        }
+      : { ok: false, message: 'This session ended.' };
   }
   if (typeof body.commandsFine === 'boolean' && typeof body.session === 'string') {
     const access = await (await memory()).getSetting<AccessChoice>('access');

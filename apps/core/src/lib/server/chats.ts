@@ -2,6 +2,7 @@ import type { FolderDefaults } from '../chats/models.ts';
 import {
   APPLY_DEFAULTS,
   folderKey,
+  connectorKey,
   isolationKey,
   treeKey,
   projectKey,
@@ -262,10 +263,11 @@ export async function deleteChat(id: string, opts: { onlyEmpty?: boolean } = {})
     )
       return false;
     await nameByDate(tx);
-    await tx.query('delete from settings where key in ($1,$2,$3,$4)', [
+    await tx.query('delete from settings where key in ($1,$2,$3,$4,$5)', [
       chatChoiceKey(id),
       projectKey(id),
       isolationKey(id),
+      connectorKey(id),
       treeKey(id)
     ]);
     await tx.query(

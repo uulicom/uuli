@@ -7,6 +7,7 @@ import {
   APPLY_DEFAULTS,
   checkDefaults,
   folderKey,
+  connectorKey,
   isolationKey,
   treeKey,
   projectKey
@@ -137,7 +138,13 @@ export async function deleteFolder(
     await tx.query('delete from settings where key=any($1::text[])', [
       [
         folderKey(id),
-        ...gone.flatMap((id) => [chatChoiceKey(id), projectKey(id), isolationKey(id), treeKey(id)])
+        ...gone.flatMap((id) => [
+          chatChoiceKey(id),
+          projectKey(id),
+          isolationKey(id),
+          connectorKey(id),
+          treeKey(id)
+        ])
       ]
     ]);
     return { ok: f.rows.length > 0, deleted: gone.length, released };
@@ -245,6 +252,7 @@ export async function deleteChats(
           chatChoiceKey(id),
           projectKey(id),
           isolationKey(id),
+          connectorKey(id),
           treeKey(id)
         ])
       ]

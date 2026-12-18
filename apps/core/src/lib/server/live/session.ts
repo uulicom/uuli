@@ -33,6 +33,7 @@ export interface Session {
   commitsFine: string | null;
   /** Checks and commands need a separate yes, bound to this session id. */
   commandsFine?: boolean;
+  connectors?: boolean;
   fileSaving?: 'auto' | 'review';
   /**
    * When the user allowed package downloads in this session (the "Allow downloads" click); null or
@@ -103,7 +104,8 @@ export function startSession(
   folder: string,
   access: Pick<AccessChoice, 'folders'> | null,
   now = Date.now(),
-  worktree?: Worktree
+  worktree?: Worktree,
+  connectors = true
 ): { ok: true; session: Session } | { ok: false; message: string } {
   const a = addable(folder, access);
   if (!a.ok) return { ok: false, message: ADD_REFUSED[a.why] };
@@ -125,6 +127,7 @@ export function startSession(
   );
   const session: Session = {
     id: newId('w'),
+    connectors,
     chat,
     folder: a.path,
     ...(worktree ? { worktree } : {}),
@@ -150,6 +153,21 @@ export function stopSession(chat: string, now = Date.now()): boolean {
     })
   );
   return stopped;
+}
+
+export function setSessionConnectors(chat: string, id: string, connectors: boolean) {
+  if (sessionOf(chat)?.id !== id) return false;
+  const sessions = all();
+  const current = sessions.find((s) => s.chat === chat && s.id === id && live(s, Date.now()));
+  if (!current) return false;
+  current.connectors = connectors;
+  save(sessions);
+  return true;
+}
+
+export function sessionAllowsTools(chat: string, id?: string) {
+  const active = sessionOf(chat);
+  return active?.id === id && active?.connectors !== false;
 }
 
 export function setSessionSaving(

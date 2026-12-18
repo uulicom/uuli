@@ -424,7 +424,13 @@
       revealFolder(folder.id);
       done?.();
     };
-    if (ids && !defaults.choice && !defaults.project && defaults.isolated === undefined) {
+    if (
+      ids &&
+      !defaults.choice &&
+      !defaults.project &&
+      defaults.isolated === undefined &&
+      defaults.connectors === undefined
+    ) {
       if (await moveChats(ids, folder.id)) finish();
       return;
     }

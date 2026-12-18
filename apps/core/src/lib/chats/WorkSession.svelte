@@ -620,6 +620,21 @@
               />
             {/key}
           </div>
+          <div class="flex items-center justify-between gap-3 py-2">
+            <div>
+              <p class="font-medium">Connected tools</p>
+              <p class="text-caption text-content-muted" id="{uid}-connections">
+                Use this profile’s tools and approval rules for this session.
+              </p>
+            </div>
+            {#key busy}<Toggle
+                label="Connected tools"
+                describedBy="{uid}-connections"
+                disabled={busy || answering}
+                checked={session.connectors !== false}
+                onchange={(connectors) => void post({ session: session.id, connectors })}
+              />{/key}
+          </div>
           {#if session.commands && !session.requestId}
             <div class="flex items-center justify-between gap-3 py-2">
               <div>
