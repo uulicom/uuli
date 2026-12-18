@@ -1796,3 +1796,67 @@ for (const cli of ['claude', 'codex'] as const) {
     }
   );
 }
+
+test('Codex steering binds to the exact live thread and turn, with no replay on disconnect', async () => {
+  const w = wire();
+  let steer: import('../src/lib/server/ai/steering.ts').Steer | undefined;
+  const result = codexApp({
+    ...base,
+    bindInput: (send) => {
+      steer = send;
+    }
+  })({ start: w.start, signal: w.controller.signal, env: {}, executable: 'codex', emit: () => {} });
+  w.ready();
+  const send = await waitForUpload(() => steer);
+  const first = send('Focus on tests');
+  const frame = w.writes.find((f) => f.method === 'turn/steer')!;
+  assert.deepEqual(frame.params, {
+    threadId: 'thread',
+    expectedTurnId: 'turn',
+    input: [{ type: 'text', text: 'Focus on tests', text_elements: [] }]
+  });
+  w.receive({ id: frame.id, result: { turnId: 'turn' } });
+  assert.equal(await first, 'sent');
+  const last = send('Pause');
+  w.done();
+  assert.equal(await result, true);
+  assert.equal(await last, 'unknown');
+  assert.equal(steer, undefined);
+  assert.equal(w.writes.filter((f) => f.method === 'turn/start').length, 1);
+});
+test('Claude streams a follow-up through the same SDK request', async () => {
+  const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
+  const frames: Record<string, any>[] = [];
+  const { child, stdout, push } = await claudeWire((msg) => frames.push(msg));
+  let steer: import('../src/lib/server/ai/steering.ts').Steer | undefined;
+  const result = claudeSdk({
+    cwd: process.env.HOME!,
+    system: 'Test',
+    schema: null,
+    local: true,
+    bindInput: (send) => {
+      steer = send;
+    },
+    input: JSON.stringify({ type: 'user', message: { role: 'user', content: 'Check my repo' } })
+  })({
+    signal: AbortSignal.timeout(5000),
+    env: { HOME: process.env.HOME },
+    executable: 'claude',
+    start: () => child as unknown as ReturnType<DriverHost['start']>,
+    emit: () => {}
+  });
+  const send = await waitForUpload(() => steer);
+  assert.equal(await send('Focus on tests'), 'sent');
+  await waitForUpload(() => frames.find((f) => f.message?.content === 'Focus on tests'));
+  push({
+    type: 'result',
+    subtype: 'success',
+    result: 'finished',
+    is_error: false,
+    session_id: 'fake'
+  });
+  assert.ok(await result);
+  assert.equal(steer, undefined);
+  stdout.end();
+  child.emit('exit', 0);
+});

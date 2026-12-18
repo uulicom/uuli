@@ -303,6 +303,7 @@ interface Waiting {
 }
 
 interface Live {
+  steering?: Promise<void>;
   /** The turn being answered. */
   asking: Waiting[];
   /** What was sent meanwhile, for the next turn. */
@@ -459,9 +460,8 @@ export async function say(
         live.set(id, { asking: [w], queued: [], stop: null, progress: null, watching: new Set() });
         void answerTurns(id, chat.context);
       } else if (opts.now && l.stop && l.stop.signal.reason !== STOP_ANSWER) {
-        l.asking.push(...l.queued, w);
-        l.queued = [];
-        l.stop.abort();
+        l.queued.push(w);
+        joinNow(l);
       } else l.queued.push(w);
       // The line is durable and belongs to a turn. Never acknowledge before both are true.
       opts.onAccepted?.(line);
@@ -479,10 +479,50 @@ export async function say(
 export function sendNow(id: string): boolean {
   const l = live.get(id);
   if (!l?.queued.length || !l.stop || l.stop.signal.reason === STOP_ANSWER) return false;
-  l.asking.push(...l.queued);
-  l.queued = [];
-  l.stop.abort();
+  joinNow(l);
   return true;
+}
+
+function joinNow(l: Live) {
+  const progress = l.progress;
+  if (!progress?.workTurn) {
+    l.asking.push(...l.queued);
+    l.queued = [];
+    l.stop?.abort();
+    return;
+  }
+  // Work may already have made changes. Keep incompatible messages in the normal queue.
+  const send = progress.steer;
+  const w = l.queued[0];
+  if (
+    !send ||
+    l.steering ||
+    l.queued.length !== 1 ||
+    !w ||
+    w.reviewed ||
+    w.attachments?.length ||
+    w.spoken ||
+    w.screenContext ||
+    w.signal ||
+    !w.target
+  )
+    return;
+  l.steering = withChatTarget(w.target, () => send(w.text))
+    .catch(() => 'unknown' as const)
+    .then((delivery) => {
+      if (delivery === 'queue') return;
+      l.queued.shift();
+      l.asking.push(w);
+      progress.followUp(w.line);
+      progress.decision(
+        delivery === 'sent'
+          ? 'You sent a follow-up to the running task.'
+          : 'Uuli couldn’t confirm delivery of your follow-up. Check before sending it again.'
+      );
+    })
+    .finally(() => {
+      l.steering = undefined;
+    });
 }
 
 // A delayed click must never stop the next question. Send now uses a different
@@ -746,6 +786,8 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         } finally {
           signal?.removeEventListener('abort', cancel);
         }
+        progress.steer = undefined;
+        await l.steering;
         // Send now added more: ask again with all of it, keeping nothing.
         const stopped = stop.signal.reason === STOP_ANSWER;
         if (stop.signal.aborted && !stopped) return true;
