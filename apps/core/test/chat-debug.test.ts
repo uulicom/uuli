@@ -61,12 +61,13 @@ const CITES_ONE = (): FakeAnswer => ({ text: 'You have a lot on your list.', sou
 let reply: (run: CliRun) => FakeAnswer | Promise<FakeAnswer> = CITES_ONE;
 const fake = fakeCli((run) => {
   // Only a run that carries a prompt is a question: Claude's with -p, Codex's `exec`.
-  if (!run.args.includes(run.cli === 'codex' ? 'exec' : '-p')) return { stdout: '' };
+  if (!run.driver && !run.args.includes(run.cli === 'codex' ? 'exec' : '-p')) return { stdout: '' };
   asked.push(run);
   return reply(run);
 });
 /** The system text a run was given. */
-const systemOf = (run: CliRun) => run.args[run.args.indexOf('--system-prompt') + 1];
+const systemOf = (run: CliRun) =>
+  run.chatInput?.system ?? run.args[run.args.indexOf('--system-prompt') + 1];
 
 /**
  * Calls one of the turn's own tools from inside the stand-in AI's run, as the AI app does: on a
@@ -74,8 +75,8 @@ const systemOf = (run: CliRun) => run.args[run.args.indexOf('--system-prompt') +
  */
 async function callTool(run: CliRun, name: string, args: Record<string, unknown>): Promise<string> {
   const at = run.args.indexOf('--mcp-config');
-  assert.ok(at >= 0, 'the turn offered its tools');
-  const config = JSON.parse(readFileSync(run.args[at + 1], 'utf8')) as {
+  assert.ok(run.chatInput?.config || at >= 0, 'the turn offered its tools');
+  const config = JSON.parse(readFileSync(run.chatInput?.config ?? run.args[at + 1], 'utf8')) as {
     mcpServers: Record<string, { headers: { Authorization: string } }>;
   };
   const token = config.mcpServers['uuli-local'].headers.Authorization.slice('Bearer '.length);
@@ -882,7 +883,7 @@ describe('the chat debug trace, beside what the gate held', () => {
     const ran: string[] = [];
     reply = async (run) => {
       const at = run.args.indexOf('--json-schema');
-      const chat = at >= 0 && run.args[at + 1].includes('"sources"');
+      const chat = (run.chatInput?.schema ?? run.args[at + 1]).includes('"sources"');
       ran.push(chat ? 'chat' : 'rebuild');
       if (!chat) {
         asked();

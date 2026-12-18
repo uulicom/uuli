@@ -922,6 +922,13 @@ export async function answerQuestion(input: AskInput): Promise<AskAnswer> {
   const choice = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
   const agent = choice?.agent;
   if (!agent) return { answer: NO_AI, sources: [], cites: null, held: [], failed: true };
+  if (input.chat && agent.cli === 'claude' && process.env.CLAUDE_CODE_OAUTH_TOKEN)
+    return {
+      ...nothing(),
+      failed: true,
+      answer:
+        'Claude chats need your Claude Code sign-in. Remove the injected OAuth token and reopen Uuli.'
+    };
   // The debug trace is a chat's only, read before recall so recall keeps its own.
   const debug =
     input.unreviewed === undefined &&

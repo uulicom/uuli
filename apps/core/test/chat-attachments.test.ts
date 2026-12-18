@@ -235,11 +235,13 @@ test('current files reach the selected provider, with no filename, local path or
     assert.match(got.input, /Review \[#Image 2\] against \[#File 1\]/);
     assert.match(got.input, /\[#Image 2\] is attached image 1/);
     if (cli === 'codex') {
-      assert.ok(got.args.includes('--image'));
+      assert.ok(got.driver);
       assert.equal(got.images?.length, 1);
       assert.equal(existsSync(got.images![0]), false);
     } else {
-      assert.equal(JSON.parse(got.input).message.content[0].type, 'image');
+      assert.ok(got.driver);
+      assert.equal(got.images?.length, 1);
+      assert.equal(existsSync(got.images![0]), false);
     }
   }
   await set('grok');

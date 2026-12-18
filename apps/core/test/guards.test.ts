@@ -58,7 +58,9 @@ function fakeAI(value: unknown) {
       return runs.map((run) => run.input);
     },
     get systems() {
-      return runs.map((run) => run.args[run.args.indexOf('--system-prompt') + 1]);
+      return runs.map(
+        (run) => run.chatInput?.system ?? run.args[run.args.indexOf('--system-prompt') + 1]
+      );
     }
   };
 }

@@ -13,7 +13,7 @@ export interface PermitField {
 
 export type ChatSetup = {
   provider: 'Codex' | 'Claude';
-  setting: 'interactive' | 'connectors' | 'keychain';
+  setting: 'connectors' | 'keychain';
 };
 
 /** A tool waiting for the user's answer. */

@@ -215,7 +215,12 @@ export function fakeCli(
     const flag = run.cli === 'codex' ? '--output-schema' : '--json-schema';
     const at = run.args.indexOf(flag);
     const schema =
-      at < 0 ? '' : run.cli === 'codex' ? readFileSync(run.args[at + 1], 'utf8') : run.args[at + 1];
+      run.chatInput?.schema ??
+      (at < 0
+        ? ''
+        : run.cli === 'codex'
+          ? readFileSync(run.args[at + 1], 'utf8')
+          : run.args[at + 1]);
     const shaped = schema.includes('"answer"') && schema.includes('"sources"');
     const a =
       shaped && given.value === undefined && typeof given.text === 'string'
@@ -228,12 +233,25 @@ export function fakeCli(
       const body = a.value !== undefined ? JSON.stringify(a.value) : a.text;
       if (o >= 0 && body !== undefined) writeFileSync(run.args[o + 1], body);
       // Codex prints its events only when asked to with --json.
-      if (run.args.includes('--json')) stdout ??= streamed;
+      if (run.driver) {
+        const stream = a.stream ?? [];
+        const final =
+          body &&
+          !stream.some(
+            (e: any) => e.item?.type === 'agent_message' && e.item?.phase !== 'commentary'
+          )
+            ? JSON.stringify({
+                type: 'item.completed',
+                item: { type: 'agent_message', id: 'answer', text: body }
+              }) + '\n'
+            : '';
+        stdout ??= streamed + final;
+      } else if (run.args.includes('--json')) stdout ??= streamed;
     } else {
       // Claude's stream always prints the AI's own messages before its result line, and the
       // answer is read from them (`turnText`): a text with no stream of its own is one message.
       const message =
-        !a.stream && typeof a.text === 'string' && run.args.includes('stream-json')
+        !a.stream && typeof a.text === 'string' && (run.driver || run.args.includes('stream-json'))
           ? `${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: a.text }] } })}\n`
           : '';
       stdout ??=

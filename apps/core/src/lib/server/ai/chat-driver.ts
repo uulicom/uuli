@@ -34,11 +34,20 @@ export function chatToolsAvailable(env = process.env, os = process.platform) {
   return os === 'darwin' && !!env.UULI_RESOURCES && !isSandboxed(env);
 }
 
+// Transport selection is independent of tool grants and the desktop connection settings.
+export function inlineDriver(agent: AgentChoice): Preview | null {
+  if (agent.cli !== 'codex' && agent.cli !== 'claude') return null;
+  if (agent.cli === 'claude' && process.env.CLAUDE_CODE_OAUTH_TOKEN) return null;
+  return {
+    driver: agent.cli === 'codex' ? 'codex-app' : 'claude-sdk',
+    profile: agent.profileDir ?? '',
+    connectors: false
+  };
+}
+
 export function availableDriver(agent?: AgentChoice | null): Driver | null {
   if (!chatToolsAvailable()) return null;
-  if (agent?.cli === 'codex') return 'codex-app';
-  if (agent?.cli === 'claude' && !process.env.CLAUDE_CODE_OAUTH_TOKEN) return 'claude-sdk';
-  return null;
+  return agent ? (inlineDriver(agent)?.driver ?? null) : null;
 }
 
 export const PREVIEW_SETTING = 'chatDriverPreview';
@@ -83,7 +92,7 @@ export async function chatPreview(agent?: AgentChoice | null): Promise<Preview |
   if (saved) return saved.driver === driver && saved.profile === profile ? saved : null;
   // Upgrade an existing primary login once. A more recent profile choice always wins.
   const legacy = await mem.getSetting<Preview>(PREVIEW_SETTING);
-  if (legacy?.driver !== driver || legacy.profile !== profile) return null;
+  if (legacy?.driver !== driver || legacy.profile !== profile) return inlineDriver(agent);
   await mem.db.query(
     `with old as (delete from settings where key=$1 and value @> $2::jsonb returning value)
      insert into settings (key,value) select $3,value from old on conflict(key) do nothing`,
@@ -151,7 +160,7 @@ export async function offerChatSetup(
     return 'unavailable';
   const signal = stop ? AbortSignal.any([stop, sharingSignal()]) : sharingSignal();
   const mem = await memory();
-  let expected = initial;
+  let expected = initial ?? inlineDriver(agent);
   const current = async () => {
     const access = chatAccess(await mem.getSetting<AccessChoice>('access'));
     const saved = await chatPreview(agent);
@@ -167,13 +176,11 @@ export async function offerChatSetup(
     );
   };
   while (await current()) {
-    const setting = !expected
-      ? 'interactive'
-      : !expected.connectors
-        ? 'connectors'
-        : loginBlocked && !expected.keychain && driver === 'codex-app'
-          ? 'keychain'
-          : null;
+    const setting = !expected?.connectors
+      ? 'connectors'
+      : loginBlocked && !expected.keychain && driver === 'codex-app'
+        ? 'keychain'
+        : null;
     if (!setting) return 'continue';
     const reply = await askChatSetup(
       chat,
@@ -192,7 +199,7 @@ export async function offerChatSetup(
       expected = {
         driver,
         profile: agent.profileDir ?? '',
-        connectors: setting !== 'interactive',
+        connectors: true,
         keychain: setting === 'keychain'
       };
       if (setting === 'keychain') {
@@ -202,7 +209,6 @@ export async function offerChatSetup(
     if (outcome === 'enabled' || outcome === 'declined') {
       const provider = driver === 'codex-app' ? 'Codex' : 'Claude';
       const choice = {
-        interactive: 'interactive chats with ' + provider,
         connectors: 'connected tools for ' + provider,
         keychain: 'login Keychain access for Codex'
       }[setting];

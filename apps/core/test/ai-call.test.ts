@@ -112,7 +112,7 @@ function install(answer: (run: CliRun) => FakeAnswer | Promise<FakeAnswer>, answ
   return fake;
 }
 
-/** Where a call's tool asks show: a chat of its own, so a call may have the login's tools. */
+/** Exercise the one-shot Make and Change paths. Inline provider calls are tested in chat-driver. */
 const ASKS = { permit: { scope: 'chat:test', chat: 'test', where: 'A chat' } };
 
 /** The request every case sends, sealed for `purpose` by a gate of its own. */
@@ -282,7 +282,7 @@ test("neither AI app loads Uuli's own server, and Codex runs without its built-i
       '[mcp_servers.uuli]\ncommand = "true"\n\n[mcp_servers.cal]\ncommand = "true"\n\n[mcp_servers.cal.env]\nA = "1"\n'
   });
   await callAi({ ...(await ask('sort')), agent: codex });
-  await callAi({ ...(await ask('chat')), agent: codex, tools: true, ...ASKS });
+  await callAi({ ...(await ask('make')), agent: codex, tools: true, ...ASKS });
   const [off, on] = fake.runs.map((r) => r.args);
   for (const args of [off, on]) {
     assert.ok(holds(args, CODEX_BUILTINS_OFF));
@@ -298,7 +298,7 @@ test("neither AI app loads Uuli's own server, and Codex runs without its built-i
   const claude = login('claude', {
     '.claude.json': JSON.stringify({ mcpServers: { uuli: { url: 'x' }, cal: { command: 'c' } } })
   });
-  await callAi({ ...(await ask('chat')), agent: claude, tools: true, ...ASKS });
+  await callAi({ ...(await ask('make')), agent: claude, tools: true, ...ASKS });
   const args = fake.runs[2].args;
   assert.ok(args.includes('--strict-mcp-config'));
   assert.equal(configs.length, 1);
@@ -327,7 +327,7 @@ test('only a chat, Make or a Change may use tools, and the tools rule is sent on
   assert.equal(fake.runs.length, 0);
 
   const agent = login('claude', { '.claude.json': JSON.stringify({ mcpServers: { cal: {} } }) });
-  await callAi({ ...(await ask('chat')), agent, tools: true, ...ASKS });
+  await callAi({ ...(await ask('make')), agent, tools: true, ...ASKS });
   const args = fake.runs[0].args;
   assert.ok(holds(args, ['--permission-prompt-tool', PERMIT_TOOL]));
   const system = after1(args, '--system-prompt') ?? '';
@@ -384,7 +384,7 @@ test("with tools on, the login's server settings go in a file only this user can
     return { text: 'ok' };
   });
   const r = await callAi({
-    ...(await ask('chat')),
+    ...(await ask('make')),
     agent: claudeWithServers(),
     tools: true,
     ...ASKS
@@ -424,7 +424,7 @@ test('the settings file and its folder are gone after a call that answers, fails
       return answer;
     });
     const r = await callAi({
-      ...(await ask('chat')),
+      ...(await ask('make')),
       agent: claudeWithServers(),
       tools: true,
       ...ASKS
@@ -459,7 +459,7 @@ test('with tools off a Claude call writes no settings file; with tools on and no
     assert.ok(!args.includes('--permission-prompt-tool'));
   }
   // The login's claude.ai connectors may still load with tools on, so they ask too.
-  await callAi({ ...(await ask('chat')), agent: onlyUuli, tools: true, ...ASKS });
+  await callAi({ ...(await ask('make')), agent: onlyUuli, tools: true, ...ASKS });
   assert.deepEqual(Object.keys(seen[0].body.mcpServers), ['uuli-ask']);
   assert.ok(holds(fake.runs[2].args, ['--permission-prompt-tool', PERMIT_TOOL]));
 });
@@ -474,7 +474,7 @@ test("a Codex call gets none of the login's tools: with tools on, each server is
   const codex = login('codex', {
     'config.toml': `[mcp_servers.uuli]\ncommand = "true"\n\n[mcp_servers.notes]\ncommand = "notes-mcp"\nenv = { NOTES_TOKEN = "${ENV_TOKEN}" }\n`
   });
-  await callAi({ ...(await ask('chat')), agent: codex, tools: true, ...ASKS });
+  await callAi({ ...(await ask('make')), agent: codex, tools: true, ...ASKS });
   await callAi({ ...(await ask('chat')), agent: codex });
   assert.deepEqual(folders, [[], []]);
   const [on, off] = fake.runs.map((r) => r.args);
@@ -504,7 +504,7 @@ test('with tools on, Codex keeps its built-in tools off and is given no wider ap
   const codex = login('codex', {
     'config.toml': '[mcp_servers.uuli]\ncommand = "true"\n\n[mcp_servers.cal]\ncommand = "true"\n'
   });
-  await callAi({ ...(await ask('chat')), agent: codex, tools: true, ...ASKS });
+  await callAi({ ...(await ask('make')), agent: codex, tools: true, ...ASKS });
   const args = fake.runs[0].args;
   assert.ok(holds(args, CODEX_BUILTINS_OFF));
   assert.ok(holds(args, ['--sandbox', 'read-only']));
@@ -526,7 +526,7 @@ test('with tools on, Codex keeps its built-in tools off and is given no wider ap
 test("with tools on, Codex never runs Uuli's own server", async () => {
   const fake = install(() => ({ text: 'ok' }));
   await callAi({
-    ...(await ask('chat')),
+    ...(await ask('make')),
     agent: login('codex', {
       'config.toml': '[mcp_servers.uuli]\ncommand = "true"\n\n[mcp_servers.cal]\ncommand = "true"\n'
     }),
@@ -534,7 +534,7 @@ test("with tools on, Codex never runs Uuli's own server", async () => {
     ...ASKS
   });
   await callAi({
-    ...(await ask('chat')),
+    ...(await ask('make')),
     agent: login('codex', { 'config.toml': '[mcp_servers.uuli]\ncommand = "true"\n' }),
     tools: true,
     ...ASKS
@@ -570,7 +570,7 @@ test('with tools off, neither app may run any server, and Codex lets none run wi
 async function codexBothWays(toml: string | null): Promise<{ on: string[]; off: string[] }> {
   const fake = install(() => ({ text: 'ok' }));
   const agent = login('codex', toml === null ? {} : { 'config.toml': toml });
-  const on = await callAi({ ...(await ask('chat')), agent, tools: true, ...ASKS });
+  const on = await callAi({ ...(await ask('make')), agent, tools: true, ...ASKS });
   const off = await callAi({ ...(await ask('chat')), agent });
   // Uuli runs the call either way; what Codex does with the file is its own.
   assert.equal(fake.runs.length, 2);
@@ -880,7 +880,7 @@ test("with the AI app's own setup off, calls without tools leave it out", async 
   const fake = appWith(true);
   await callAi({ ...(await ask('sort')), agent: login('claude') });
   await callAi({ ...(await ask('sort')), agent: login('codex') });
-  await callAi({ ...(await ask('chat')), agent: login('claude'), tools: true, ...ASKS });
+  await callAi({ ...(await ask('make')), agent: login('claude'), tools: true, ...ASKS });
   const [claude, codex, chat] = calls(fake).filter((r) => r.args[0] !== 'features');
   assert.ok(claude.args.includes('--safe-mode'));
   assert.ok(holds(codex.args, ['--disable', 'hooks', '--disable', 'plugins']));
@@ -1048,7 +1048,7 @@ test("a scratch copy's Claude calls load none of the login's user settings and s
   const fake = appWith(true);
   await asLiveScratch(async () => {
     await callAi({ ...(await ask('sort')), agent: login('claude') });
-    await callAi({ ...(await ask('chat')), agent: login('claude'), tools: true, ...ASKS });
+    await callAi({ ...(await ask('make')), agent: login('claude'), tools: true, ...ASKS });
     await callAi({ ...(await ask('sort')), agent: login('codex') });
   });
   const [sort, chat, codex] = calls(fake).filter((r) => r.args[0] !== 'features');
@@ -1104,7 +1104,7 @@ test("a scratch copy's every call carries none of the login's own setup, and giv
         now: new Date()
       })!;
       const paths = [
-        { ...(await sealedAsk('chat', 'You chat.', 'p1')), tools: true, ...ASKS },
+        { ...(await sealedAsk('change', 'Change the list.', 'p1')), tools: true, ...ASKS },
         { ...(await sealedAsk('chat', 'You chat.', 'p2')), live: turn },
         { ...(await sealedAsk('make', 'You make.', 'p3')), tools: true, ...ASKS },
         await sealedAsk('reveal', 'You reveal.', 'p4'),
@@ -1136,7 +1136,7 @@ test("a scratch copy's every call carries none of the login's own setup, and giv
   // The owner's own copy: the login is the user's, so its tools and connectors are offered, each
   // asking first, and none of its user settings load, so no allow rule there skips the card.
   const own = install(() => ({ text: 'ok' }));
-  await callAi({ ...(await ask('chat')), agent, tools: true, ...ASKS });
+  await callAi({ ...(await ask('make')), agent, tools: true, ...ASKS });
   assert.equal(own.runs[0].env?.ENABLE_CLAUDEAI_MCP_SERVERS, undefined);
   assert.ok(holds(own.runs[0].args, [...CLAUDE_NO_USER_SETTINGS]));
   assert.ok(holds(own.runs[0].args, ['--permission-prompt-tool', PERMIT_TOOL]));
@@ -1212,7 +1212,7 @@ test('a tools-on Claude call streams and its ledger row names the tools used', a
     .map((e) => JSON.stringify(e))
     .join('\n');
   const fake = install(() => ({ stdout }));
-  const r = await callAi({ ...(await ask('chat')), agent: login('claude'), tools: true, ...ASKS });
+  const r = await callAi({ ...(await ask('make')), agent: login('claude'), tools: true, ...ASKS });
   assert.equal(r.ok && r.value, 'Drafted it.');
   const args = fake.runs[0].args;
   assert.ok(holds(args, ['--output-format', 'stream-json', '--verbose']));
@@ -1447,7 +1447,7 @@ test('a call that leaves user settings out gives back only their sign-in part', 
       };
     return { text: 'ok' };
   });
-  await callAi({ ...(await ask('chat')), agent, tools: true, ...ASKS });
+  await callAi({ ...(await ask('make')), agent, tools: true, ...ASKS });
   const args = calls(fake)[0].args;
   assert.ok(holds(args, [...CLAUDE_NO_USER_SETTINGS]), 'user settings stay out');
   assert.ok(!args.join(' ').includes('invented-gateway-token'), 'never in argv');
@@ -1466,7 +1466,7 @@ test('a call that leaves user settings out gives back only their sign-in part', 
   // Settings with no sign-in part add nothing.
   settings({ permissions: { allow: ['mcp__cal'] } });
   const plain = install(() => ({ text: 'ok' }));
-  await callAi({ ...(await ask('chat')), agent, tools: true, ...ASKS });
+  await callAi({ ...(await ask('make')), agent, tools: true, ...ASKS });
   assert.ok(!calls(plain)[0].args.includes('--settings'));
 
   // Ordinary calls also keep the sign-in helper while excluding the rest of user settings.

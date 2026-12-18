@@ -73,7 +73,6 @@ export async function GET({ url }) {
         available: chatToolsAvailable(),
         driver,
         cli: access?.agent?.cli ?? null,
-        enabled: !!preview,
         commands: skills && (await (await memory()).getSetting(skills + ':runs')) ? skills : null,
         skills: skills && (await (await memory()).getSetting(skills)) === true ? skills : null,
         otherPreviews: !!(
@@ -186,7 +185,7 @@ export async function POST({ request }) {
     record('chat.connection', { driver: preview.driver, outcome: 'revoked' });
     return json({ ok: true });
   }
-  if (body.preview !== undefined) {
+  if (body.connectors !== undefined) {
     const access = await mem.getSetting<AccessChoice>('access');
     const driver = availableDriver(access?.agent);
     if (
@@ -194,12 +193,10 @@ export async function POST({ request }) {
       access.privateMode ||
       !driver ||
       body.driver !== driver ||
-      typeof body.preview !== 'boolean' ||
       typeof body.connectors !== 'boolean' ||
-      (body.connectors && !body.preview) ||
       (body.keychain !== undefined && typeof body.keychain !== 'boolean') ||
       (body.keychain && (driver !== 'codex-app' || !body.connectors)) ||
-      (body.preview && !(await fullTextAllowed(access)))
+      (body.connectors && !(await fullTextAllowed(access)))
     )
       error(403, 'Check the selected AI and sharing settings.');
     const current = await chatPreview(access.agent);
@@ -207,17 +204,12 @@ export async function POST({ request }) {
       if (!(await changeKeychain({ ...current, keychain: body.keychain === true })))
         error(409, 'Check the selected AI.');
     } else
-      await mem.setSetting(
-        previewKey(access.agent),
-        body.preview
-          ? {
-              driver,
-              profile: access.agent.profileDir ?? '',
-              connectors: body.connectors,
-              keychain: body.keychain === true
-            }
-          : null
-      );
+      await mem.setSetting(previewKey(access.agent), {
+        driver,
+        profile: access.agent.profileDir ?? '',
+        connectors: body.connectors,
+        keychain: body.keychain === true
+      });
     stopSharing();
     return json({ ok: true });
   }
