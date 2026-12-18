@@ -57,3 +57,51 @@ test('keep the reading position until the user returns to the bottom', () => {
   tailPosition(v).resize();
   assert.equal(v.scrollTop, 910);
 });
+
+test('a transient clamp during card replacement or composer measurement preserves the pin', () => {
+  const v = viewport();
+  const t = tailPosition(v);
+  t.resize();
+  v.scrollTop = 100; // Temporary bottom with the old card gone.
+  t.scroll(true);
+  t.resize(true);
+  assert.equal(v.scrollTop, 600);
+  v.scrollTop = 520;
+  v.scrollHeight += 150;
+  t.resize(true);
+  assert.equal(v.scrollTop, 750);
+  v.scrollHeight += 100;
+  t.resize();
+  assert.equal(v.scrollTop, 850);
+});
+
+test('an intentional jump during layout stays put until a return to the painted bottom', () => {
+  const v = viewport();
+  const t = tailPosition(v);
+  t.resize();
+  v.scrollTop = 243;
+  t.scroll();
+  v.scrollHeight += 90;
+  t.resize(true);
+  assert.equal(v.scrollTop, 243);
+  v.scrollTop = 600; // Wheel reached the displayed end just as the next update arrived.
+  t.scroll(true);
+  v.scrollTop = 331; // Intermediate clamp while swapping in another card.
+  v.scrollHeight += 90;
+  t.resize(true);
+  assert.equal(v.scrollTop, 780);
+});
+
+test('scrolling partway down after streaming stops does not jump to the end', () => {
+  const v = viewport();
+  const t = tailPosition(v);
+  t.resize();
+  v.scrollTop = 200;
+  t.scroll();
+  v.scrollHeight += 300;
+  t.resize(true);
+  v.scrollTop = 600;
+  t.scroll();
+  t.resize(true);
+  assert.equal(v.scrollTop, 600);
+});
