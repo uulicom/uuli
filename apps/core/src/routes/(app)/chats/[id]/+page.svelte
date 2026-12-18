@@ -2,7 +2,8 @@
   import ModelPicker from '#lib/chats/ModelPicker.svelte';
   import Attachments from '#lib/chats/Attachments.svelte';
   import { checkMarkedFiles, withMarkers } from '#lib/chats/attachments.ts';
-  import { reviewInput, inputOffset } from '#lib/input-warning.ts';
+  import { inputOffset } from '#lib/input-warning.ts';
+  import DraftWarning from '#lib/chats/DraftWarning.svelte';
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import { suggestedPreference } from '#lib/settings/preferences.ts';
@@ -289,6 +290,10 @@
   const composerWarning = $derived(
     checkMarkedFiles(composer.files) ?? (hint ? undefined : all.findLast((l) => l.blocked)?.failed)
   );
+  const draftHint = $derived(composerWarning ? undefined : hint);
+  const sendLabel = $derived(
+    draftHint ? 'Review flagged text' : thinking ? 'Send after this answer' : 'Send'
+  );
   let scroller = $state<HTMLElement | undefined>();
   let box = $state<HTMLTextAreaElement | undefined>();
   let form = $state<HTMLFormElement | undefined>();
@@ -530,8 +535,18 @@
     if (all.some((l) => l.blocked)) chats.lines[id] = all.filter((l) => !l.blocked);
   }
 
+  function showFlaggedText() {
+    if (!draftHint || !box) return;
+    const start = inputOffset(box.value, draftHint);
+    const word = box.value.slice(start).match(/^\S+/u)?.[0] ?? '';
+    box.focus();
+    box.setSelectionRange(start, start + word.length);
+  }
+
   /** Sends what is typed. While Uuli answers it waits its turn, unless `now`. */
   function submit(q?: string, now = false, review?: string) {
+    // A second click or Enter should locate the issue, never retry or approve it.
+    if (q === undefined && !review && draftHint) return showFlaggedText();
     const files = q === undefined ? composer.files : [];
     const t = withMarkers(q ?? text, files);
     if (!t || !id || savingModel) return;
@@ -1820,8 +1835,19 @@
             rows="1"
             placeholder={listening ? 'Listening…' : 'Message Uuli'}
             aria-label="Message Uuli"
+            aria-describedby={draftHint ? 'draft-warning' : undefined}
             class="composer-scroll copyable text-reading placeholder:text-content-muted min-w-0 flex-auto resize-none bg-transparent py-1.5 pe-2 outline-none"
             onkeydown={typing}></textarea>
+          {#if draftHint}
+            <DraftWarning
+              hint={draftHint}
+              provider={currentAI ? AI_NAME[currentAI] : 'your AI'}
+              {thinking}
+              busy={savingModel}
+              locate={showFlaggedText}
+              approve={(now, review) => submit(undefined, now, review)}
+            />
+          {/if}
           {#snippet actions()}
             <button
               type="button"
@@ -1845,13 +1871,15 @@
             <!-- One filled button in view: while "What's true?" is open, its Save is the filled one. -->
             <Button
               type="submit"
-              variant={wrong ? 'quiet' : 'primary'}
-              class="size-9! px-0! disabled:scale-90 disabled:opacity-30!"
+              variant={draftHint || wrong ? 'quiet' : 'primary'}
+              class="size-9! px-0! disabled:scale-90 disabled:opacity-30! {draftHint
+                ? 'bg-status-caution-surface! text-status-caution-label! ring-1 ring-status-caution'
+                : ''}"
               disabled={savingModel || (!text.trim() && !composer.files.length)}
-              aria-label={thinking ? 'Send after this answer' : 'Send'}
-              title={thinking ? 'Send after this answer' : 'Send'}
+              aria-label={sendLabel}
+              title={sendLabel}
             >
-              <Icon name="send" size={17} stroke={2} />
+              <Icon name={draftHint ? 'alert' : 'send'} size={draftHint ? 20 : 17} stroke={2} />
             </Button>
           {/snippet}
         </Attachments>
@@ -1867,51 +1895,7 @@
           }}
         />{/key}
     </form>
-    {#if hint && !composerWarning}
-      <div
-        class="text-small mx-auto mt-2 flex max-w-[44rem] flex-wrap items-center justify-center gap-2"
-      >
-        <p class="text-content-secondary min-w-48 flex-1" role="status">
-          {reviewInput(hint, 'your draft')}
-          {#if hint.review}
-            Sending shares the full text with {currentAI ? AI_NAME[currentAI] : 'your AI'}. You can
-            read it in this window until it closes or reloads. Uuli won’t save it in chat history.
-          {:else}This draft stays in this window.{/if}
-        </p>
-        <Button
-          size="sm"
-          variant="quiet"
-          onclick={() => {
-            if (!hint || !box) return;
-            const offset = inputOffset(box.value, hint);
-            box.focus();
-            box.setSelectionRange(offset, offset);
-          }}
-        >
-          Go to text
-        </Button>
-        {#if hint.review}
-          <Button
-            size="sm"
-            variant="quiet"
-            disabled={savingModel}
-            onclick={() => submit(undefined, false, hint?.review)}
-          >
-            {thinking ? 'Queue anyway' : 'Send anyway'}
-          </Button>
-          {#if thinking}
-            <Button
-              size="sm"
-              variant="quiet"
-              disabled={savingModel}
-              onclick={() => submit(undefined, true, hint?.review)}
-            >
-              Send now
-            </Button>
-          {/if}
-        {/if}
-      </div>
-    {:else}
+    {#if !draftHint}
       <p class="text-content-muted text-caption mx-auto mt-2 max-w-[44rem] text-center">
         {#if composerWarning}
           <span class="text-status-danger-label" role="status">{composerWarning}</span>

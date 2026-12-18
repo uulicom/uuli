@@ -101,6 +101,7 @@ test('a generated key inside any text is always held', () => {
     const key = r.pick(KEYS)(r);
     const text = around(r, key);
     assert.ok(looksSecret(text), `case ${i} not held: ${JSON.stringify(text)}`);
+    assert.ok(looksSecret('Read ~/Downloads/' + key + '/Release-Notes.md'), 'path case ' + i);
   }
 });
 

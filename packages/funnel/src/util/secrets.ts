@@ -25,6 +25,43 @@ function entropy(s: string): number {
   return h;
 }
 
+// Slashes can be both Base64 and path separators. Only treat a run as a path
+// if every component reads like words. Never skip the rest of the message.
+function pathWord(word: string) {
+  return /^(?:[A-Za-z][a-z]{0,22}|[A-Z]{2,6}|[0-9]{1,6})$/.test(word);
+}
+
+function filePart(part: string) {
+  const words = part.split(/[-_]/);
+  return words.every(
+    (word, i) =>
+      pathWord(word) ||
+      // Source identifiers, revision numbers and short Git suffixes on checkout names.
+      /^[A-Za-z][a-z]{1,22}(?:[A-Z][a-z]{2,22}){1,5}$/.test(word) ||
+      /^(?:[vV]\d{1,4}|[qQ][1-4])$/.test(word) ||
+      (i > 0 && i === words.length - 1 && /^[a-f0-9]{7,12}$/i.test(word))
+  );
+}
+
+function wordPath(text: string, start: number, run: string) {
+  if (!run.includes('/')) return false;
+  const prefix = text.slice(Math.max(0, start - 265), start);
+  const parts = run.split('/');
+  const web = /^[a-z]{2,24}$/i.test(parts[0]) && /\bhttps?:\/\/[a-z0-9.-]+\.$/i.test(prefix);
+  if (web) {
+    parts.shift(); // The match begins at the top-level domain.
+  } else {
+    // Absolute, home and relative paths, including quoted paths in prose.
+    if (start && !/[\s~.\x60'"(\[<]$/.test(prefix)) return false;
+    if (!parts[0]) parts.shift();
+  }
+  if (!parts.at(-1)) parts.pop();
+  return (
+    parts.length > 0 &&
+    parts.every((part) => (web ? part.split(/[-_]/).every(pathWord) : filePart(part)))
+  );
+}
+
 /** A run of 24 or more key-like characters that mixes cases or digits and looks random. */
 function randomIndex(text: string): number {
   for (const m of text.matchAll(/[A-Za-z0-9+/=_-]{24,}/g)) {
@@ -32,22 +69,7 @@ function randomIndex(text: string): number {
     if (UUID.test(s) || GIT_HASH.test(s)) continue;
     // Words joined by dashes or underscores (a slug, a file name) are not keys.
     if (/^[a-z]+(?:[-_][a-z]+)+$/i.test(s)) continue;
-    // A dot ends the match just before the top-level domain. Public links with
-    // word slugs and years can look random when the whole path is scored at once.
-    // Keep opaque IDs, query values, fragments and adjacent text under review.
-    if (
-      /^[a-z]{2,24}\//i.test(s) &&
-      /\bhttps?:\/\/[a-z0-9.-]+\.$/i.test(text.slice(Math.max(0, m.index - 265), m.index)) &&
-      s
-        .split('/')
-        .slice(1)
-        .every(
-          (part, i, parts) =>
-            (!part && i === parts.length - 1) ||
-            part.split(/[-_]/).every((word) => /^(?:[A-Za-z][a-z]{0,22}|[0-9]{1,6})$/.test(word))
-        )
-    )
-      continue;
+    if (wordPath(text, m.index, s)) continue;
     // The dot in linear.app starts a new run at "app". Match only a complete issue path.
     if (
       /^app\/[a-z][a-z0-9-]{0,22}\/issue\/[A-Z]{1,10}-\d{1,10}(?:\/[a-z]{1,23}(?:-[a-z]{1,23})*)?$/.test(

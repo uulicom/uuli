@@ -91,11 +91,16 @@ test('a transcript can be saved and sent, a protected draft stays local, and a c
       'Host: We wrote code for the 2026 campaign.\nGuest: What are the key ideas behind the campaign?';
     const page =
       'Find photos at https://www.example.com/garden-school-river-park-club/class-1984/ for the reunion.';
-    for (const text of [first, next, page]) {
+    const handoff =
+      'Read ~/Downloads/Uuli-Token-Efficiency-Handoff.md and complete Milestone 1. Verify your worktree and dependencies first.';
+    for (const text of [first, next, page, handoff]) {
       assert.equal((await save(text)).status, 200);
       const before = fake.runs.length;
       assert.equal((await send(text)).status, 200);
       assert.ok(fake.runs.slice(before).some((r) => r.input?.includes(text)));
+      assert.ok(
+        (await getChat(id))!.messages.some((line) => line.role === 'you' && line.text === text)
+      );
     }
     const before = fake.runs.length;
     const count = (await getChat(id))!.messages.length;
@@ -194,7 +199,10 @@ test('Send anyway reviews one typed message in one chat and keeps it out of the 
 
 test('a location refers to the original text even when whitespace spans lines', async () => {
   const { inputIssue } = await import('#lib/server/direct-input.ts');
-  const { inputOffset } = await import('#lib/input-warning.ts');
+  const { inputOffset, editorHint } = await import('#lib/input-warning.ts');
+  const padded = '\n  🌱 example';
+  const shifted = editorHint(padded, { rule: 'assignment', line: 1, column: 3 });
+  assert.equal(inputOffset(padded, shifted), padded.indexOf('example'));
   const draft = 'Intro\n🌱 API key: invented-value';
   const hint = inputIssue('draft', draft);
   assert.ok(hint);

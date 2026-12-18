@@ -5,7 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isDict, parsePlistXml, readPlist } from '../src/util/plist.ts';
 import { queryCopy, withCopy } from '../src/util/sqlite.ts';
-import { hasRandomString, looksLikeOneTimeCode, looksSecret } from '../src/util/secrets.ts';
+import {
+  credentialMatch,
+  hasRandomString,
+  looksLikeOneTimeCode,
+  looksSecret
+} from '../src/util/secrets.ts';
 import { BUILTIN_GUARDRAILS, decideText, namesSecret } from '../src/guard.ts';
 import { NO_CHMOD_DENY, notMac, sqlite, tempHome, writeBinaryPlist } from './helpers.ts';
 
@@ -107,6 +112,41 @@ test('looksSecret catches keys, tokens, passwords and random strings, not plain 
   ])
     assert.equal(looksSecret(s), false, s);
   assert.equal(hasRandomString('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'), false);
+});
+
+test('readable paths are ordinary text but opaque components and nearby credentials still warn', () => {
+  const handoff = '~/Downloads/Uuli-Token-Efficiency-Handoff.md';
+  const key = 'Zx8qP2mN7vR4tY1u' + 'W9sK3jH6gF5dA0bC';
+  for (const path of [
+    handoff,
+    '/Users/Robin/Documents/Project-Plan-2026.txt',
+    './docs/decisions/2026-12-17_Review-Drafts.md',
+    'apps/core/src/lib/server/ai/Read-File.ts',
+    '~/Documents/Release-Notes-2026/README.md',
+    '~/Documents/Research/Market-Review-Q2-2026.md',
+    '~/Sources/project-name/src/lib/SessionManager.svelte',
+    'apps/core/src/lib/chats/WorkSession.svelte',
+    '~/Uuli Worktrees/garden-efab12345678',
+    '~/Desktop/Friday-Meeting-Notes-v2.md'
+  ]) {
+    assert.equal(credentialMatch('Read ' + path + ' and run the tests.'), undefined, path);
+    assert.equal(looksSecret('Open "' + path + '"'), false, path);
+  }
+  for (const text of [
+    '~/Downloads/' + key + '.md',
+    '/Users/Robin/' + key + '/report.pdf',
+    handoff + '?' + 'token=example',
+    handoff + '#' + key,
+    'password: ' + handoff,
+    handoff + ' and ' + key,
+    key + ' then ' + handoff,
+    '~/Downloads/ghp' + '_' + 'a'.repeat(32) + '.md',
+    'https://example.org/report?value=' + key,
+    'Read ' + handoff + ' then use the login code 482913'
+  ])
+    assert.ok(credentialMatch(text), text);
+  const mixed = 'Open ' + handoff + ' then check ' + key;
+  assert.deepEqual(credentialMatch(mixed), { rule: 'random-string', index: mixed.indexOf(key) });
 });
 
 test('a public URL with word slugs and a year still checks for secrets in and around it', () => {
