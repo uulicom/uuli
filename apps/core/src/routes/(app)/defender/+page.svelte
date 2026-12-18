@@ -30,11 +30,13 @@
   let failed = $state(false);
 
   let enabling = $state(false);
+  let manual = $state(false);
   let notice = $state('');
 
   async function enableFirewall() {
     if (loading || failed || off || !report) return;
     enabling = true;
+    manual = false;
     loading = true;
     comparison = null;
     notice = 'Waiting for macOS…';
@@ -162,8 +164,8 @@
   <Button
     size="sm"
     variant="secondary"
-    busy={loading}
-    disabled={!!off}
+    busy={loading && !enabling}
+    disabled={!!off || enabling}
     title={off}
     onclick={() => load(true)}
   >
@@ -184,6 +186,7 @@
 {/snippet}
 
 {#snippet finding(f: Finding, i: number)}
+  {@const quick = f.id === 'firewall' && f.firewall === 'off' && !failed}
   <article class="card in-turn overflow-hidden" style:--i={Math.min(i, 8)}>
     <button
       type="button"
@@ -213,10 +216,10 @@
     </button>
     {#if open[f.id]}
       <div
-        class="flex flex-col gap-3 pe-4 pt-1 pb-4 ps-[3.75rem]"
+        class="flex flex-col gap-4 pe-4 pt-1 pb-4 ps-4 sm:ps-[3.75rem]"
         transition:slide={{ duration: ms(200) }}
       >
-        {#if f.why}<p class="text-content-secondary text-body max-w-[40rem]">{f.why}</p>{/if}
+        {#if f.why}<p class="text-content-secondary text-small max-w-[40rem]">{f.why}</p>{/if}
         {#if f.extensions?.length}
           <div
             class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] items-start gap-3"
@@ -243,38 +246,59 @@
             {@render items(f.items, f.title)}
           </div>
         {/if}
-        {#if f.id === 'firewall' && f.firewall === 'off' && !failed}
-          <div>
-            <Button size="sm" busy={enabling} disabled={loading} onclick={enableFirewall}>
-              Turn on Firewall
-            </Button>
-            <p class="text-small">
-              macOS may ask for administrator approval. Defender will check again automatically.
+        {#if quick}
+          <div class="flex flex-col gap-2.5">
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <Button
+                busy={enabling}
+                disabled={loading}
+                onclick={enableFirewall}
+                aria-describedby="firewall-help"
+              >
+                {#if !enabling}<Icon name="shield" size={16} />{/if}
+                {enabling ? 'Waiting for macOS…' : 'Turn on Firewall'}
+              </Button>
+              <Button
+                variant="quiet"
+                size="sm"
+                aria-expanded={manual}
+                aria-controls="firewall-steps"
+                onclick={() => (manual = !manual)}
+              >
+                {manual ? 'Hide manual steps' : 'Manual steps'}
+                <Icon name="chevron-down" size={14} class={manual ? 'rotate-180' : ''} />
+              </Button>
+            </div>
+            <p id="firewall-help" class="text-small text-content-muted flex items-start gap-1.5">
+              <Icon name="lock" size={14} class="mt-0.5" />
+              macOS may ask for admin approval. Defender will verify the change.
             </p>
           </div>
-          <p class="text-small">Or turn it on yourself</p>
         {/if}
-        {#if f.fix?.length}
-          <ol class="flex max-w-[40rem] flex-col gap-1.5">
-            {#each f.fix as step, i (i)}
-              <li class="text-body flex items-start gap-2.5">
-                <span
-                  class="bg-surface-inset text-content-secondary text-caption mt-px grid size-5 shrink-0 place-items-center rounded-full font-semibold tabular-nums"
-                  aria-hidden="true"
-                >
-                  {i + 1}
-                </span>
-                <span class="min-w-0">{step}</span>
-              </li>
-            {/each}
-          </ol>
-        {/if}
-        {#if f.pane}
-          <div>
-            <Button size="sm" onclick={() => pane(f.pane!)}>
-              Open {w.settingsApp}
-              <Icon name="external" size={14} />
-            </Button>
+        {#if f.fix?.length || f.pane}
+          <div id={quick ? 'firewall-steps' : undefined} hidden={quick && !manual}>
+            <div class="border-border-subtle flex flex-col items-start gap-3 border-t pt-3">
+              {#if f.fix?.length}
+                <ol class="flex max-w-[40rem] flex-col gap-2">
+                  {#each f.fix as step, number (number)}
+                    <li class="text-small text-content-secondary flex items-start gap-2.5">
+                      <span
+                        class="bg-surface-inset text-content-secondary text-caption grid size-5 shrink-0 place-items-center rounded-full font-semibold tabular-nums"
+                        aria-hidden="true"
+                      >
+                        {number + 1}
+                      </span>
+                      <span class="min-w-0">{step}</span>
+                    </li>
+                  {/each}
+                </ol>
+              {/if}
+              {#if f.pane}
+                <Button variant="secondary" size="sm" onclick={() => pane(f.pane!)}>
+                  Open {w.settingsApp}<Icon name="external" size={14} />
+                </Button>
+              {/if}
+            </div>
           </div>
         {/if}
       </div>
@@ -290,24 +314,42 @@
     : `${loading && !report ? `Checking this ${w.computer}…` : verdict} You decide what to change.`}
   {actions}
 >
-  {#if notice || (loading && report)}
-    <p role="status">{notice} {loading && !enabling ? 'Checking again…' : ''}</p>
+  {#if notice || (loading && report && !enabling)}
+    <p class="text-small text-content-secondary flex items-center gap-2" role="status">
+      <Icon name={loading ? 'clock' : 'info'} size={16} />
+      {notice}
+      {loading && !enabling ? 'Checking again…' : ''}
+    </p>
   {/if}
   {#if comparison}
-    <div class="card flex flex-col gap-1 px-4 py-3" role="status">
-      <h2 class="text-body font-semibold">Firewall switch</h2>
-      <p>
-        The firewall was {comparison.before}. {comparison.result === 'unverified'
-          ? 'Current status unverified.'
-          : `Now ${comparison.result}.`}
-      </p>
-      <p class="text-small text-content-secondary">
-        {comparison.result === 'unverified' ? 'Attempted' : 'Checked'}
-        <time datetime={comparison.at}>{new Date(comparison.at).toLocaleString()}</time>
-      </p>
-      <p class="text-small">
-        This checks the switch only. App exceptions and incoming connections are untested.
-      </p>
+    {@const verified = comparison.result === 'on'}
+    <div class="card flex items-start gap-3 px-4 py-3" role="status">
+      <span
+        class="grid size-8 shrink-0 place-items-center rounded-full {verified
+          ? TINT.good
+          : TINT.warn}"
+      >
+        <Icon name={verified ? 'shield' : 'alert'} size={16} />
+      </span>
+      <div class="min-w-0 flex-1">
+        <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <h2 class="text-body font-semibold">
+            {comparison.result === 'unverified'
+              ? 'Firewall status unverified'
+              : comparison.result === comparison.before
+                ? `Firewall is still ${comparison.result}`
+                : `Firewall is now ${comparison.result}`}
+          </h2>
+          <span class="text-caption text-content-muted">
+            {comparison.result === 'unverified' ? 'Attempted' : 'Checked'}
+            <time datetime={comparison.at}>{new Date(comparison.at).toLocaleTimeString()}</time>
+          </span>
+        </div>
+        <p class="text-small text-content-secondary mt-1">
+          Previous status was {comparison.before}. App exceptions and incoming connections weren’t
+          tested.
+        </p>
+      </div>
     </div>
   {/if}
   {#if failed}
