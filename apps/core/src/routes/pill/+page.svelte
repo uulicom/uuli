@@ -2096,13 +2096,15 @@
 </script>
 
 {#snippet statusCount(icon: IconName, count: number, label: string, tone: string)}
-  <span class="flex items-center gap-1 {tone}" title={label}>
-    <span class="grid size-5 place-items-center rounded-full bg-current">
-      <Icon name={icon} size={14} stroke={2.2} class="text-content-inverted" />
+  {#if count > 0}
+    <span class="flex items-center gap-0.5 {tone}" title={label}>
+      <span class="grid size-5 place-items-center rounded-full bg-current">
+        <Icon name={icon} size={14} stroke={2.2} class="text-content-inverted" />
+      </span>
+      <span aria-hidden="true">{count > 99 ? '99+' : count}</span>
+      <span class="sr-only">{count} {label}</span>
     </span>
-    <span aria-hidden="true">{count > 99 ? '99+' : count}</span>
-    <span class="sr-only">{count} {label}</span>
-  </span>
+  {/if}
 {/snippet}
 
 <svelte:head>
@@ -2137,7 +2139,7 @@
     class="shadow-2 relative flex border {border} {unfolded || showActivity || flash || waiting
       ? 'bg-surface-card overflow-hidden'
       : 'bg-ink-900'} {unfolded && !showActivity
-      ? 'rounded-20 w-[27rem]'
+      ? 'rounded-20 w-[33rem]'
       : 'rounded-full'} {edge === 'bottom' ? 'flex-col-reverse' : 'flex-col'}"
   >
     <!-- svelte-ignore a11y_no_static_element_interactions -- the row is a handle: its button carries the role -->
@@ -2228,7 +2230,7 @@
             role="group"
             aria-label="Chat activity"
           >
-            <div class="pointer-events-auto flex items-center gap-2.5">
+            <div class="pointer-events-auto flex items-center gap-1.5">
               {#if drawer}
                 <button
                   type="button"
@@ -2257,8 +2259,6 @@
                 'Waiting for you',
                 'text-status-caution-label'
               )}
-            </div>
-            <div class="pointer-events-auto flex items-center gap-2.5">
               {@render statusCount('alert', counts.blocked, 'Blocked', 'text-status-caution-label')}
               {@render statusCount(
                 'check',
@@ -2266,19 +2266,20 @@
                 'Unread finished chats, including stopped runs',
                 'text-status-success-label'
               )}
-              <button
-                type="button"
-                aria-label={'Notifications, ' + counts.decisions + ' waiting'}
-                title="Notifications"
-                aria-pressed={drawer}
-                onclick={toggleNotifications}
-                class="pressable text-accent-label aria-pressed:bg-accent-surface hover:bg-accent-surface flex h-7 items-center gap-1 rounded-8 px-1.5"
-              >
-                <Icon name="bell" size={17} /><span>
-                  {counts.decisions > 99 ? '99+' : counts.decisions}
-                </span>
-              </button>
             </div>
+            <button
+              type="button"
+              aria-label={'Notifications, ' + counts.decisions + ' waiting'}
+              title="Notifications"
+              aria-pressed={drawer}
+              onclick={toggleNotifications}
+              class="pointer-events-auto pressable text-accent-label aria-pressed:bg-accent-surface hover:bg-accent-surface flex h-7 items-center gap-1 rounded-8 px-1.5"
+            >
+              <Icon name="bell" size={17} />
+              {#if counts.decisions > 0}
+                <span>{counts.decisions > 99 ? '99+' : counts.decisions}</span>
+              {/if}
+            </button>
           </div>
         {/if}
       {/if}
