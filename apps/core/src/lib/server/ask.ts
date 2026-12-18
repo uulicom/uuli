@@ -58,6 +58,7 @@ import {
   voiceOf,
   type VoiceUsed
 } from './live/draft-tool.ts';
+import { HANDOFF_REQUEST } from '../permits/types.ts';
 import { projectKey } from './folder-defaults.ts';
 import { addable } from './live/write-scope.ts';
 import { draftsFolderFor } from './drafts.ts';
@@ -707,7 +708,7 @@ async function compose(
 }> {
   const fileRule = chat
     ? (gate.fullText
-        ? ' Chat attachments give you images or extracted document text for this turn only. Sharing one with another service requires an explicit request and a tool that can transfer the file. Only report an upload after confirmation from that service.'
+        ? ' When explicitly asked to start separate chats or parallel agents, use start_chats if available for the requested items together. Chat attachments give you images or extracted document text for this turn only. Sharing one with another service requires an explicit request and a tool that can transfer the file. Only report an upload after confirmation from that service.'
         : ' Attachments require full text access. Do not ask for a file.') +
       ' Honor their requested file format. If you cannot create it with the tools available now, explain the limit up front and ask before substituting another format. Only claim a file or link was created when a tool confirms it.'
     : '';
@@ -1068,6 +1069,17 @@ async function answerTurn(
   // The note tool reads the prompt's numbered lines: a fix by number, and what a telling bears on.
   if (turn) promptLinesOn(turn, () => recalled.evidence);
   if (turn) turn.webModel = currentTarget()?.model;
+  if (
+    turn?.list?.line &&
+    gate.fullText &&
+    !turn.tools.makeIdea &&
+    !turn.access?.privateMode &&
+    input.unreviewed === undefined &&
+    !input.attachments?.length &&
+    !input.screenContext &&
+    !(input.context?.startsWith('handoff:') && input.question === HANDOFF_REQUEST)
+  )
+    turn.canStartChats = true;
   // A card's "Before you send" names prompt lines by number, said from state (`beforeYouSend`).
   if (turn) draftLinesOn(turn, () => recalled.evidence);
   if (
@@ -1133,6 +1145,11 @@ async function answerTurn(
   ) {
     work.onChange = (set) => progress.fileChanged(set);
     const session = work.session;
+    let downloads: Promise<boolean> | undefined;
+    work.requestDownloads = (command) =>
+      (downloads ??= import('./live/fetches.ts').then(({ approveDownloads }) =>
+        approveDownloads(work.chat, session, command, workSignal)
+      ));
     let requested: Promise<boolean> | undefined;
     work.requestCommands = () =>
       (requested ??= waitForWork(work.chat, 'commands', session.id, workSignal, (k) =>

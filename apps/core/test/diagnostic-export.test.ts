@@ -233,6 +233,20 @@ test('a rename never records the new title', async (t) => {
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
   assert.match(strFromU8(files['events.jsonl']), /chat.rename/);
 });
+test('a handoff stores and exports only the batch outcome', async (t) => {
+  const db = openHistory(join(root, 'handoff'));
+  t.after(() => db.close());
+  await withHistory(db, () => {
+    record('chat.handoff', { outcome: 'partial' });
+    record('chat.handoff', { outcome: 'started', brief: secret } as { outcome: 'started' });
+    record('chat.handoff', { outcome: secret as 'declined' });
+  });
+  assert.equal(db.read(0).length, 1);
+  assert.ok(!JSON.stringify(db.read(0)).includes(secret));
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
+  assert.match(strFromU8(files['events.jsonl']), /chat.handoff/);
+});
 test('file permissions export only a scope and outcome, never the folder or chat', async (t) => {
   const db = openHistory(join(root, 'saving'));
   t.after(() => db.close());
@@ -255,6 +269,22 @@ test('file permissions export only a scope and outcome, never the folder or chat
   assert.match(strFromU8(files['events.jsonl']), /trashed/);
 });
 
+test('package approvals omit the command and project from storage and exports', async (t) => {
+  const db = openHistory(join(root, 'package-approval'));
+  t.after(() => db.close());
+  await withHistory(db, () => {
+    record('chat.packagePermission', { outcome: 'allowed' });
+    record('chat.packagePermission', { outcome: 'allowed', command: secret, folder: secret } as {
+      outcome: 'allowed';
+    });
+    record('chat.packagePermission', { outcome: secret as 'declined' });
+  });
+  assert.equal(db.read(0).length, 1);
+  assert.ok(!JSON.stringify(db.read(0)).includes(secret));
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
+  assert.match(strFromU8(files['events.jsonl']), /chat.packagePermission/);
+});
 test('web failures store and export only known outcomes', async (t) => {
   const db = openHistory(join(root, 'web'));
   t.after(() => db.close());

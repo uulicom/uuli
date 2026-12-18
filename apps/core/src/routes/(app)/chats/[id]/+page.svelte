@@ -761,6 +761,12 @@
   }
 
   /** The day a "tell me about my day" chat is about, when its context names one. */
+  const sourceChat = $derived(
+    chat?.context?.startsWith('handoff:')
+      ? chats.list.find((row) => row.id === chat?.context?.slice(8))
+      : undefined
+  );
+  const delegated = $derived(chats.list.filter((row) => row.context === 'handoff:' + id));
   const day = $derived(chat?.context?.startsWith('day:') ? chat.context.slice(4) : '');
   const SUGGEST =
     new Date().getHours() < 12
@@ -1195,6 +1201,12 @@
         <Icon name="trash" size={17} />
       </button>
     </div>
+    {#if sourceChat}<a
+        class="pressable text-accent-label text-small shrink-0 font-semibold"
+        href={'/chats/' + encodeURIComponent(sourceChat.id)}
+      >
+        Source chat
+      </a>{/if}
     {#if chat?.context?.startsWith('task:')}<a
         class="pressable text-accent-label text-small shrink-0 font-semibold"
         href={'/list#item=' + encodeURIComponent(chat.context.slice(5))}
@@ -1202,6 +1214,26 @@
         Back to task
       </a>{/if}
   </header>
+  {#if delegated.length}
+    {#key id}
+      <details class="mx-auto w-full max-w-[44rem] px-4 py-2 text-small">
+        <summary class="cursor-pointer text-content-secondary">
+          {delegated.length}
+          {delegated.length === 1 ? 'chat' : 'chats'} started here
+        </summary>
+        <div class="flex flex-wrap gap-x-4 gap-y-2 pt-2 max-h-32 overflow-y-auto">
+          {#each delegated as child (child.id)}
+            <a
+              class="pressable text-accent-label font-semibold wrap-anywhere"
+              href={'/chats/' + encodeURIComponent(child.id)}
+            >
+              {child.title}
+            </a>
+          {/each}
+        </div>
+      </details>
+    {/key}
+  {/if}
   {#if savingPanel === id}
     <div class="mx-auto my-2 max-h-[40vh] w-full max-w-[44rem] overflow-auto px-4">
       {#key id}<FileSaving chat={id} />{/key}

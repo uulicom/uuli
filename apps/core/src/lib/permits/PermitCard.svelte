@@ -1,4 +1,5 @@
 <script lang="ts">
+  import StartChats from './StartChats.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import PageOptions from '#lib/chats/PageOptions.svelte';
   import ActionCard from '#lib/chats/ActionCard.svelte';
@@ -72,6 +73,7 @@
         launchScope,
         allow && ask.launch && selected >= 0 ? selected : undefined
       );
+      if (ask.local?.downloads && allow) window.dispatchEvent(new Event('uuli-download-access'));
       if (ask.local?.pages && remember) window.dispatchEvent(new Event('uuli-page-access'));
     } catch {
       toast('That ask is no longer waiting, so nothing ran.');
@@ -80,7 +82,9 @@
   }
 </script>
 
-{#if ask.launch}
+{#if ask.chats}
+  {#key ask.id}<StartChats {ask} batch={ask.chats} />{/key}
+{:else if ask.launch}
   <ActionCard icon="app" label="App permission" title={'Open ' + ask.launch.app + '?'}>
     {#if ask.launch.choices.length > 1}
       <label class="text-small flex flex-col gap-1">
@@ -154,6 +158,28 @@
           to {file.issue}
         </Button>
       {/if}
+      <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
+        Not now
+      </Button>
+    </div>
+  </ActionCard>
+{:else if ask.local?.downloads}
+  <ActionCard icon="key" label="Work session" title={ask.local.title} meta={ask.local.detail}>
+    <code class="action-detail text-small wrap-anywhere whitespace-pre-wrap">
+      {ask.fields[0]?.value}
+    </code>
+    <p class="text-small text-content-secondary">
+      Run this command and allow package and Git downloads in this checkout until the session ends.
+    </p>
+    {#if ask.local.enable}
+      <p class="text-small text-content-secondary">
+        This also turns on install requests in Settings. Installing tools still requires approval.
+      </p>
+    {/if}
+    <div class="action-footer">
+      <Button size="sm" disabled={busy} onclick={() => void reply(true)}>
+        {ask.local.enable ? 'Enable requests and allow downloads' : 'Allow downloads and continue'}
+      </Button>
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
         Not now
       </Button>

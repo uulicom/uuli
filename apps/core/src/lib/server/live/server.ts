@@ -100,6 +100,7 @@ export const LOCAL_SERVER = 'uuli-local';
 
 /** How long each tool may take before it answers that it took too long. */
 export const TOOL_MS: Record<LiveTool, number> = {
+  start_chats: PERMIT_WAIT_MS + 120000,
   open_application: PERMIT_WAIT_MS + 15000,
   list_folder: 3_000,
   read_file: 10_000,
@@ -135,7 +136,7 @@ export const TOOL_MS: Record<LiveTool, number> = {
   list_checks: 5_000,
   // A run takes as long as its own limit, and the copy of the folder before it.
   run_check: RUN_MS_MAX + PERMIT_WAIT_MS + 60_000,
-  run_command: RUN_MS_MAX + PERMIT_WAIT_MS + 60_000,
+  run_command: RUN_MS_MAX + 2 * PERMIT_WAIT_MS + 60_000,
   commit: 30_000,
   // An install may take its whole limit, and the check that it is not there already.
   install_tool: INSTALL_MS + 60_000,
@@ -535,6 +536,30 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
   if (turn.tools.makeIdea) return server;
   if (turn.devTools)
     registerDevTools(server, turn.devTools, (tool, read) => answer(turn, tool, read));
+  if (turn.canStartChats && turn.chat && turn.list?.line)
+    server.registerTool(
+      'start_chats' satisfies LiveTool,
+      {
+        title: 'Start separate chats',
+        description:
+          'Only on explicit user request. Start independent background chats after one review. For one item, a named subset or every item in a list, include exactly those items in one batch, one per chat. Write self-contained briefs with goal, issue ID or link, relevant context, constraints and verification. Omit secrets and unrelated history. Never delegate further automatically. Wait for the result before reporting starts.',
+        inputSchema: {
+          tasks: z
+            .array(
+              z.object({
+                title: z.string().trim().min(1).max(48),
+                brief: z.string().trim().min(1).max(3000)
+              })
+            )
+            .min(1)
+            .max(16)
+        }
+      },
+      ({ tasks }) =>
+        answer(turn, 'start_chats', async () =>
+          (await import('./start-chats.ts')).startChats(turn, tasks)
+        )
+    );
   if (turn.chat && canLaunch() && !turn.access?.privateMode)
     server.registerTool(
       'open_application' satisfies LiveTool,
@@ -863,6 +888,7 @@ function hearTurn(server: McpServer, turn: LiveTurn, pending: LiveTool[]): void 
         if (
           !debug ||
           [
+            'start_chats',
             'open_application',
             'list_skills',
             'use_skill',
@@ -1444,7 +1470,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
 
 /** What run_command is told of package downloads (docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md). */
 const FETCH_NOTE =
-  "One exception: a package download run as one plain command (npm, pnpm, yarn or bun install, ci or add; a virtual environment's own pip install -r; uv sync; cargo fetch or build; go mod download; git fetch, pull or clone over https) reaches the internet once the user allows downloads in this session, writing only the folder and the managers' caches. Never git push.";
+  "One exception: a package download run as one plain command (npm, pnpm, yarn or bun install, ci or add; a virtual environment's own pip install -r; uv sync; cargo fetch; go mod download; git fetch, pull or clone over https) pauses for inline approval if needed. Submit the exact standalone command instead of asking the user to find a setting. It reaches the internet only after approval, writing only the folder and the managers' caches. Never git push.";
 
 /**
  * install_tool, with "Let Uuli install tools when you say yes" on: an Install card the user

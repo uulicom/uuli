@@ -65,13 +65,14 @@ export function watchActivity() {
       if (!active || abort.signal.aborted) return;
       // A send can finish between snapshots, even before it appeared in the sidebar.
       const ended = Object.keys(chats.thinking).filter((id) => !Object.hasOwn(active, id));
+      const added = Object.keys(active).some((id) => !Object.hasOwn(chats.active, id));
       chats.active = active;
       for (const id of Object.keys(active)) chats.thinking[id] = true;
       // Catch up on finished replies when their chat was closed or its stream dropped.
       for (const id of ended) {
         if (chats.thinking[id]) await refresh(chats, id);
       }
-      if (ended.length) await loadChats();
+      if (added || ended.length) await loadChats();
     } catch {
       // A missed snapshot does not mean a run stopped.
     } finally {

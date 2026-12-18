@@ -169,6 +169,7 @@ export const EXITS = {
   'live:rename_event': ASKED,
   'live:remove_event': ASKED,
   // The steps after a scam: the AI's answer is Uuli's own line, the policy the other chat tools have.
+  'live:start_chats': ASKED,
   'live:open_application': ASKED,
   'live:share_update': ASKED,
   'live:scam_steps': ASKED,
