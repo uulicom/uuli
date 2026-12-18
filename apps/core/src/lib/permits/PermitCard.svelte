@@ -1,4 +1,5 @@
 <script lang="ts">
+  import StartChats from './StartChats.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import PageOptions from '#lib/chats/PageOptions.svelte';
   import ActionCard from '#lib/chats/ActionCard.svelte';
@@ -80,7 +81,9 @@
   }
 </script>
 
-{#if ask.launch}
+{#if ask.chats}
+  {#key ask.id}<StartChats {ask} batch={ask.chats} />{/key}
+{:else if ask.launch}
   <ActionCard icon="app" label="App permission" title={'Open ' + ask.launch.app + '?'}>
     {#if ask.launch.choices.length > 1}
       <label class="text-small flex flex-col gap-1">

@@ -293,6 +293,9 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
   'live:move_event': { unitOnly: CALENDAR_UNIT },
   'live:rename_event': { unitOnly: CALENDAR_UNIT },
   'live:remove_event': { unitOnly: CALENDAR_UNIT },
+  'live:start_chats': {
+    unitOnly: 'test/chat-handoff.test.ts covers selecting and starting separate chats.'
+  },
   'live:open_application': {
     unitOnly: 'test/chat-launch.test.ts verifies approval with a simulated app launch.'
   },

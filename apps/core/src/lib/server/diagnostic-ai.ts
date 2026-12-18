@@ -200,6 +200,7 @@ export const aiEvents = {
     outcome: z.enum(['saved', 'failed'])
   }),
   'chat.rename': z.strictObject({ outcome: z.enum(['saved', 'failed']) }),
+  'chat.handoff': z.strictObject({ outcome: z.enum(['declined', 'failed', 'partial', 'started']) }),
   'chat.worktree': z.strictObject({
     outcome: z.enum(['created', 'resumed', 'failed', 'trashed', 'deleted', 'cleanupFailed'])
   }),

@@ -12,6 +12,7 @@ export async function POST({ params, request }) {
     remember?: unknown;
     launchScope?: unknown;
     launchIndex?: unknown;
+    selection?: unknown;
     code?: unknown;
   } | null;
   if (typeof body?.allow !== 'boolean') error(400, 'allow: not true or false');
@@ -35,7 +36,7 @@ export async function POST({ params, request }) {
     error(400);
   const ok = body.remember
     ? await rememberPermit(params.id, body.code, body.remember === 'chat')
-    : answerPermit(params.id, body.code, body.allow, scope, index);
+    : answerPermit(params.id, body.code, body.allow, scope, index, body.selection);
   if (!ok) error(404, 'That ask is no longer waiting.');
   return json({ ok: true });
 }

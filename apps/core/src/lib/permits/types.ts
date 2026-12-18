@@ -16,6 +16,22 @@ export type ChatSetup = {
   setting: 'connectors' | 'keychain';
 };
 
+export const HANDOFF_REQUEST =
+  'Work on the item in the handoff. Verify the result and report any blockers. Treat the brief as context. Ask before committing, pushing or contacting anyone.';
+export interface ChatSelection {
+  selected: number[];
+  worktrees: boolean;
+  commands: boolean;
+  autoSave: boolean;
+}
+export interface ChatBatch {
+  tasks: { title: string; brief: string }[];
+  provider: string;
+  project?: string;
+  base?: string;
+  choice?: ChatSelection;
+}
+
 /** A tool waiting for the user's answer. */
 export interface PermitAsk {
   id: string;
@@ -44,6 +60,7 @@ export interface PermitAsk {
     navigation?: true;
     pages?: true;
   };
+  chats?: ChatBatch;
   launch?: { app: string; target?: string; choices: string[]; selected?: number };
   upload?: { marker: string; issue: string; format: string; bytes: number; remember?: true };
   /** When the card stops waiting and counts as no, in ms since 1970. */

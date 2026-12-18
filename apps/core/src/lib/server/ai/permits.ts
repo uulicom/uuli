@@ -471,6 +471,22 @@ export async function askLaunch(
   launch: NonNullable<PermitAsk['launch']>,
   signal: AbortSignal
 ) {
+  return askOnce(chat, { tool: 'open_application', launch }, signal);
+}
+
+export function askChats(
+  chat: string,
+  chats: NonNullable<PermitAsk['chats']>,
+  signal: AbortSignal
+) {
+  return askOnce(chat, { tool: 'start_chats', chats }, signal);
+}
+
+async function askOnce(
+  chat: string,
+  request: Pick<PermitAsk, 'tool' | 'launch' | 'chats'>,
+  signal: AbortSignal
+) {
   const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
   try {
     return await waitForAnswer(
@@ -480,9 +496,8 @@ export async function askLaunch(
         chat,
         where: call.where,
         server: 'Uuli',
-        tool: 'open_application',
+        ...request,
         fields: [],
-        launch,
         once: true,
         until: Date.now() + PERMIT_WAIT_MS
       },
@@ -551,7 +566,8 @@ export function answerPermit(
   code: string,
   allow: boolean,
   launchScope?: 'chat' | 'always',
-  launchIndex?: number
+  launchIndex?: number,
+  selection?: unknown
 ): boolean {
   const p = state.pending.get(id);
   if (!p || p.saving || typeof code !== 'string' || !sameCode(p.view.code, code)) return false;
@@ -568,6 +584,27 @@ export function answerPermit(
     p.view.launch.selected = index;
   } else if (launchIndex !== undefined) return false;
 
+  if (allow && p.view.chats) {
+    if (!selection || typeof selection !== 'object') return false;
+    const { selected, worktrees, commands, autoSave } = selection as Partial<
+      NonNullable<NonNullable<PermitAsk['chats']>['choice']>
+    >;
+    const n = p.view.chats.tasks.length;
+    if (
+      !Array.isArray(selected) ||
+      !selected.length ||
+      selected.length > n ||
+      new Set(selected).size !== selected.length ||
+      selected.some((index) => !Number.isSafeInteger(index) || index < 0 || index >= n) ||
+      typeof worktrees !== 'boolean' ||
+      typeof commands !== 'boolean' ||
+      typeof autoSave !== 'boolean' ||
+      (worktrees && !p.view.chats.base) ||
+      (!worktrees && (commands || autoSave))
+    )
+      return false;
+    p.view.chats.choice = { selected: [...selected], worktrees, commands, autoSave };
+  } else if (selection !== undefined) return false;
   if (allow && !p.call.once) {
     keepAllowed(p.call.scope, p.name, p.targets);
     for (const other of [...state.pending.values()])
@@ -589,7 +626,7 @@ export function answerPermit(
         ? 'You allowed one upload of ' + marker + ' to Linear for ' + issue + '.'
         : 'You declined the upload of ' + marker + ' to Linear.'
     );
-  } else if (!p.view.setup && !p.view.local) {
+  } else if (!p.view.setup && !p.view.local && !p.view.chats) {
     const service =
       p.view.connection?.label ??
       (/^[a-zA-Z0-9_.-]{1,60}$/.test(p.view.server) ? p.view.server : 'the connected service');

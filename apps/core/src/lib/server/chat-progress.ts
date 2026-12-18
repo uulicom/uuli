@@ -841,6 +841,8 @@ function liveWords(
   const asked = words ? quote(words) : null;
   const dates = datesIn(input);
   switch (tool) {
+    case 'start_chats':
+      return { kind, text: 'Preparing chats', done: 'requested separate chats', verb: 'use' };
     case 'open_application':
       return { kind, text: 'Opening an app', done: 'requested an app', verb: 'use' };
     case 'share_update':

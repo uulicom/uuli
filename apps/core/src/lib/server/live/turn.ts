@@ -106,6 +106,7 @@ export interface LiveTurn {
   diagnostics?: ReturnType<typeof scope>;
   onTool?: () => void;
   shareUpdate?: (text: string, blocked?: boolean) => boolean;
+  canStartChats?: boolean;
   devTools?: import('./dev-tools.ts').DevTools;
   pagePermit?: import('../ai/permits.ts').PermitCall;
   webModel?: string;

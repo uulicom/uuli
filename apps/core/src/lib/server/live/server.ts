@@ -100,6 +100,7 @@ export const LOCAL_SERVER = 'uuli-local';
 
 /** How long each tool may take before it answers that it took too long. */
 export const TOOL_MS: Record<LiveTool, number> = {
+  start_chats: PERMIT_WAIT_MS + 120000,
   open_application: PERMIT_WAIT_MS + 15000,
   list_folder: 3_000,
   read_file: 10_000,
@@ -535,6 +536,30 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
   if (turn.tools.makeIdea) return server;
   if (turn.devTools)
     registerDevTools(server, turn.devTools, (tool, read) => answer(turn, tool, read));
+  if (turn.canStartChats && turn.chat && turn.list?.line)
+    server.registerTool(
+      'start_chats' satisfies LiveTool,
+      {
+        title: 'Start separate chats',
+        description:
+          'Only on explicit user request. Start independent background chats after one review. For one item, a named subset or every item in a list, include exactly those items in one batch, one per chat. Write self-contained briefs with goal, issue ID or link, relevant context, constraints and verification. Omit secrets and unrelated history. Never delegate further automatically. Wait for the result before reporting starts.',
+        inputSchema: {
+          tasks: z
+            .array(
+              z.object({
+                title: z.string().trim().min(1).max(48),
+                brief: z.string().trim().min(1).max(3000)
+              })
+            )
+            .min(1)
+            .max(16)
+        }
+      },
+      ({ tasks }) =>
+        answer(turn, 'start_chats', async () =>
+          (await import('./start-chats.ts')).startChats(turn, tasks)
+        )
+    );
   if (turn.chat && canLaunch() && !turn.access?.privateMode)
     server.registerTool(
       'open_application' satisfies LiveTool,
@@ -863,6 +888,7 @@ function hearTurn(server: McpServer, turn: LiveTurn, pending: LiveTool[]): void 
         if (
           !debug ||
           [
+            'start_chats',
             'open_application',
             'list_skills',
             'use_skill',
