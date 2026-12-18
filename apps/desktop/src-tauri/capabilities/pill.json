@@ -11,6 +11,7 @@
   "permissions": [
     "allow-pill-ready",
     "allow-pill-spoken",
+    "allow-pill-open",
     "allow-pill-chat",
     "allow-pill-audio",
     "allow-pill-warp",

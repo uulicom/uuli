@@ -848,6 +848,14 @@ fn register_voice(app: &AppHandle, key: Shortcut, mode: &'static str) -> Result<
         .map_err(|_| "taken")
 }
 
+/// Restore the main window without navigating away from the current view.
+#[tauri::command]
+pub fn pill_open(app: AppHandle) -> Result<bool, ()> {
+    let main = app.get_webview_window(crate::MAIN).ok_or(())?;
+    crate::bring_forward(&main).map_err(|_| ())?;
+    Ok(true)
+}
+
 /// Open only the selected local chat, on the user's click.
 #[tauri::command]
 pub fn pill_chat(app: AppHandle, id: String, target: Option<String>) -> Result<bool, ()> {
@@ -860,7 +868,7 @@ pub fn pill_chat(app: AppHandle, id: String, target: Option<String>) -> Result<b
         "window.dispatchEvent(new CustomEvent('uuli-open-chat',{{detail:{detail}}}))"
     ))
     .map_err(|_| ())?;
-    crate::show(&app);
+    crate::bring_forward(&main).map_err(|_| ())?;
     Ok(true)
 }
 

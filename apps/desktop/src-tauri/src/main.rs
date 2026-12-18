@@ -146,6 +146,7 @@ fn main() {
         startup::startup_export,
         appearance::set_appearance,
         pill::pill_settings,
+        pill::pill_open,
         pill::pill_chat,
         pill::audio::pill_audio,
         pill::audio::pill_warp,
@@ -544,10 +545,14 @@ fn show(app: &AppHandle) {
         .get_webview_window(MAIN)
         .or_else(|| app.get_webview_window(LOADING));
     if let Some(window) = window {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
+        let _ = bring_forward(&window);
     }
+}
+
+fn bring_forward(window: &WebviewWindow) -> tauri::Result<()> {
+    window.show()?;
+    window.unminimize()?;
+    window.set_focus()
 }
 
 /// The menu bar item "Ask Uuli about this app" and Control Option U. On the Mac they open the

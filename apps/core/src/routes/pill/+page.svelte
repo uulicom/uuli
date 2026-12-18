@@ -242,6 +242,7 @@
   let over = $state(false);
   let open = $state(false);
   let notifications = $state(false);
+  let openFailed = $state(false);
   let rows = $state.raw<HudChat[]>([]);
   const counts = $derived(hudCounts(rows, permits.asks));
   onMount(followPermits);
@@ -382,6 +383,7 @@
     clearTimeout(closing);
     clearTimeout(opening);
     if (!next) {
+      openFailed = false;
       notifications = false;
       choosingMic = false;
       micChoice = '';
@@ -2093,6 +2095,15 @@
     counts.decisions > 0 && !unfolded && !showActivity && !dragging && !flash && !waiting
   );
   const drawer = $derived(unfolded && notifications && !showActivity);
+  async function openUuli() {
+    if (!inShell()) {
+      window.open('/', '_blank', 'noopener');
+      return;
+    }
+    if (await shell<boolean>('pill_open')) fold();
+    else openFailed = true;
+  }
+
   function toggleNotifications() {
     choosingMic = false;
     typing = false;
@@ -2277,19 +2288,28 @@
                 'text-status-success-label'
               )}
             </div>
-            <button
-              type="button"
-              aria-label={'Notifications, ' + counts.decisions + ' waiting'}
-              title="Notifications"
-              aria-pressed={drawer}
-              onclick={toggleNotifications}
-              class="pointer-events-auto pressable text-accent-label aria-pressed:bg-accent-surface hover:bg-accent-surface flex h-7 items-center gap-1 rounded-8 px-1.5"
-            >
-              <Icon name="bell" size={17} />
-              {#if counts.decisions > 0}
-                <span>{counts.decisions > 99 ? '99+' : counts.decisions}</span>
-              {/if}
-            </button>
+            <div class="pointer-events-auto flex items-center gap-1">
+              <button
+                type="button"
+                class="pressable text-accent-label hover:bg-accent-surface flex h-7 items-center gap-1 rounded-8 px-2"
+                onclick={openUuli}
+              >
+                Open Uuli <Icon name="external" size={14} />
+              </button>
+              <button
+                type="button"
+                aria-label={'Notifications, ' + counts.decisions + ' waiting'}
+                title="Notifications"
+                aria-pressed={drawer}
+                onclick={toggleNotifications}
+                class="pressable text-accent-label aria-pressed:bg-accent-surface hover:bg-accent-surface flex h-7 items-center gap-1 rounded-8 px-1.5"
+              >
+                <Icon name="bell" size={17} />
+                {#if counts.decisions > 0}
+                  <span>{counts.decisions > 99 ? '99+' : counts.decisions}</span>
+                {/if}
+              </button>
+            </div>
           </div>
         {/if}
       {/if}
@@ -2375,6 +2395,11 @@
       {/if}
     </div>
 
+    {#if openFailed}
+      <p class="text-caption text-content-secondary px-3 py-1" role="alert">
+        Couldn’t open Uuli. Try again from the Dock.
+      </p>
+    {/if}
     {#if drawer}
       <Notifications {rows} close={fold} />
     {:else if unfolded && choosingMic}
