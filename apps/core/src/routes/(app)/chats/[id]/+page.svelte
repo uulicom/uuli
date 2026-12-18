@@ -62,6 +62,7 @@
   import { NO_AI, NO_AI_LINE } from '#lib/no-ai.ts';
   import Button from '#lib/ui/Button.svelte';
   import { refreshWatch, watch } from '#lib/shell/watch.svelte.ts';
+  import { followTail } from '#lib/chats/follow-tail.ts';
   import { unseenPosts, atChatTail } from '#lib/chats/activity.ts';
   import { noteCard, updateReads } from '#lib/chats/store.svelte.ts';
   import PermissionCard from '#lib/chats/PermissionCard.svelte';
@@ -294,6 +295,7 @@
   const sendLabel = $derived(
     draftHint ? 'Review flagged text' : thinking ? 'Send after this answer' : 'Send'
   );
+  let content = $state<HTMLElement>();
   let scroller = $state<HTMLElement | undefined>();
   let box = $state<HTMLTextAreaElement | undefined>();
   let form = $state<HTMLFormElement | undefined>();
@@ -418,16 +420,10 @@
   $effect(() => {
     if (progress?.draft) written.chat = id;
   });
-  // The answer as it is written stays in view, unless you have scrolled up to read.
-  $effect.pre(() => {
-    void chatAsks.at(-1)?.id;
-    void progress?.updates?.length;
-    void progress?.draft.length;
-    void progress?.steps.length;
-    void chats.liveSets?.[id];
-    const s = scroller;
-    if (!s || !atChatTail(s)) return;
-    void tick().then(() => s.scrollTo({ top: s.scrollHeight }));
+  // Follow actual layout, including late cards, image loads and composer height changes.
+  $effect(() => {
+    void id;
+    if (scroller && content) return followTail(scroller, content);
   });
 
   /** An answer that was showing as it was written takes its place without rising in again. */
@@ -468,20 +464,6 @@
     return () => {
       if (toasts.above === el) toasts.above = null;
     };
-  });
-
-  // A finished reply must not pull someone away from an earlier update.
-  let viewing = '';
-  $effect.pre(() => {
-    void all.length;
-    void thinking;
-    const s = scroller;
-    const entering = viewing !== id;
-    viewing = id;
-    if (!entering && s && !atChatTail(s)) return;
-    void tick().then(() =>
-      scroller?.scrollTo({ top: scroller.scrollHeight, behavior: ms(1) ? 'smooth' : 'auto' })
-    );
   });
 
   // The box grows with what is typed, up to about six lines.
@@ -1284,9 +1266,12 @@
   <div
     bind:this={scroller}
     onscroll={readTail}
-    class="min-h-0 flex-1 overflow-y-auto px-6 py-6 md:px-9"
+    class="min-h-0 flex-1 overflow-y-auto px-6 py-6 md:px-9 [overflow-anchor:none]"
   >
-    <div class="@container mx-auto flex min-h-full max-w-[44rem] flex-col gap-5">
+    <div
+      bind:this={content}
+      class="@container mx-auto flex min-h-full max-w-[44rem] flex-col gap-5"
+    >
       {#each timeline as l (l.key ?? l.id)}
         <!-- One line that cannot be shown never takes the chat with it: it shows plainly, and the
              error goes to the server's log. -->
