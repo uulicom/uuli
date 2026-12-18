@@ -92,7 +92,7 @@ export async function GET({ params }) {
 
 /**
  * { start: folder }: a work session in that repo for this chat, on the user's click.
- * { stop: true }: ends it. { commitsFine: boolean }: the standing yes for commits, on or off. { fetchesFine: boolean }: package downloads in the session.
+ * { stop: true, session }: ends that session. { commitsFine: boolean }: the standing yes for commits, on or off. { fetchesFine: boolean }: package downloads in the session.
  * { notNow: true }: drops the offers. { commit: message }: commits what Uuli changed in the
  * session, on the user's click. Every answer carries the work as it is after the click (`view`), so
  * the bar needs no second read.
@@ -151,8 +151,13 @@ async function change(
   }
   if (body.stop === true) {
     const session = sessionOf(chat);
-    if (session) finishWorkRequest(chat, workRequest(chat, 'commands', session.id), null);
-    return { ok: stopSession(chat), receipt: 'You stopped the work session.' };
+    if (!session || body.session !== session.id)
+      return { ok: false, message: 'This work session already ended.' };
+    finishWorkRequest(chat, workRequest(chat, 'commands', session.id), null);
+    return {
+      ok: stopSession(chat),
+      receipt: 'You ended the work session. Your files stayed on this Mac.'
+    };
   }
   if (body.skipCommands === true && id && body.requestId === id) {
     finishWorkRequest(chat, id, null);
