@@ -9,7 +9,9 @@ import type {
   SDKUserMessage
 } from '@anthropic-ai/claude-agent-sdk';
 
+import { questionsOf, type QuestionHandler } from './questions.ts';
 interface Turn {
+  ask?: QuestionHandler;
   bindInput?: import('./steering.ts').BindInput;
   cwd: string;
   model?: string;
@@ -131,7 +133,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
           strictMcpConfig: true,
           mcpServers,
           extraArgs: turn.config ? { 'mcp-config': turn.config } : undefined,
-          tools: [],
+          tools: turn.ask ? ['AskUserQuestion'] : [],
           permissionMode: 'default',
           includePartialMessages: true,
           allowedTools: [],
@@ -154,6 +156,16 @@ export function claudeSdk(turn: Turn): ChatDriver {
             : undefined,
           spawnClaudeCodeProcess: ({ args }) => start(args),
           canUseTool: async (name, input, options) => {
+            if (name === 'AskUserQuestion' && turn.ask && !options.mcpServer) {
+              const questions = questionsOf('Claude', input.questions);
+              const replies = questions && (await turn.ask(questions, options.signal));
+              if (!questions || !replies || options.signal.aborted)
+                return { behavior: 'deny', message: 'No answer was provided.' };
+              const answers = Object.fromEntries(
+                questions.map((q, i) => [q.id, replies[i].join(', ')])
+              );
+              return { behavior: 'allow', updatedInput: { ...input, answers } };
+            }
             const match = /^mcp__(.+?)__(.+)$/.exec(name);
             if (match && match[1] === transferServer) {
               if (

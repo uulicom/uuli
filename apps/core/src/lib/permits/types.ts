@@ -33,7 +33,15 @@ export interface ChatBatch {
 }
 
 /** A tool waiting for the user's answer. */
+export interface ProviderQuestion {
+  id: string;
+  question: string;
+  choices: { label: string; description: string }[];
+  multiple: boolean;
+}
+
 export interface PermitAsk {
+  questions?: ProviderQuestion[];
   id: string;
   /** Sent back with the answer, so only a page that was shown the card can answer it. */
   code: string;

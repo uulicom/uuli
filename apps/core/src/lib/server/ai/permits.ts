@@ -1,3 +1,4 @@
+import { validReplies } from './questions.ts';
 import { permitAudit } from '../approval-history.ts';
 import { scope as diagnosticScope, resume, span, record } from '../diagnostics.ts';
 // Your AI's tools ask you first: a tool from the user's own MCP servers runs only after they allow
@@ -29,6 +30,7 @@ const KEPT_SCOPES = 500;
 
 /** Who the card is for and where it shows. */
 export interface PermitScope {
+  cancelQuestion?: () => void;
   line?: string;
   question?: string;
   confirmed?: (text: string) => void;
@@ -77,6 +79,7 @@ export interface ConnectionPermission {
 export type SavePermission = (pending: () => boolean, chatOnly: boolean) => Promise<boolean>;
 
 interface Pending {
+  reply?: (answers: string[][]) => void;
   connection?: ConnectionPermission;
   saveLocal?: SavePermission;
   saving?: boolean;
@@ -517,6 +520,43 @@ async function askOnce(
   }
 }
 
+export async function askQuestions(
+  call: PermitCall,
+  provider: string,
+  questions: NonNullable<PermitAsk['questions']>,
+  signal: AbortSignal
+): Promise<string[][] | null> {
+  if (!call.chat || !call.once || !call.cancelQuestion || call.closed || signal.aborted)
+    return null;
+  const view: PermitAsk = {
+    id: randomBytes(12).toString('base64url'),
+    code: randomBytes(18).toString('base64url'),
+    chat: call.chat,
+    where: call.where,
+    server: provider,
+    tool: 'question',
+    questions,
+    fields: [],
+    once: true,
+    until: Date.now() + PERMIT_WAIT_MS
+  };
+  let replies: string[][] | null = null;
+  const answer = await waitForAnswer(
+    view,
+    call,
+    'question',
+    new Set(),
+    signal,
+    undefined,
+    undefined,
+    (values) => {
+      replies = values;
+    }
+  );
+  if (!answer.allow && !signal.aborted && !call.closed) call.cancelQuestion();
+  return answer.allow ? replies : null;
+}
+
 function waitForAnswer(
   view: PermitAsk,
   call: PermitCall,
@@ -524,12 +564,13 @@ function waitForAnswer(
   targets: Set<string>,
   signal?: AbortSignal,
   connection?: ConnectionPermission,
-  saveLocal?: SavePermission
+  saveLocal?: SavePermission,
+  reply?: (answers: string[][]) => void
 ) {
   const { id } = view;
   return new Promise<{ allow: boolean; why?: string; launchScope?: 'chat' | 'always' }>(
     (resolve) => {
-      const audit = permitAudit(view);
+      const audit = view.questions ? null : permitAudit(view);
       let done = false;
       const settle = (
         yes: boolean,
@@ -543,6 +584,7 @@ function waitForAnswer(
         signal?.removeEventListener('abort', gone);
         state.pending.delete(id);
         tell();
+        if (!audit) return resolve({ allow: yes, why });
         const decision = yes
           ? 'allowed'
           : why === NO_ANSWER
@@ -559,7 +601,7 @@ function waitForAnswer(
       const timer = setTimeout(() => settle(false, NO_ANSWER), PERMIT_WAIT_MS);
       const gone = () => settle(false, NO_ANSWER);
       signal?.addEventListener('abort', gone, { once: true });
-      state.pending.set(id, { view, call, name, targets, settle, connection, saveLocal });
+      state.pending.set(id, { view, call, name, targets, settle, connection, saveLocal, reply });
       tell();
       if (signal?.aborted) gone();
     }
@@ -607,6 +649,15 @@ export function answerPermit(
     p.view.launch.selected = index;
   } else if (launchIndex !== undefined) return false;
 
+  if (p.view.questions) {
+    if (!p.reply) return false;
+    if (allow) {
+      if (!validReplies(p.view.questions, selection)) return false;
+      p.reply(selection);
+    } else if (selection !== undefined) return false;
+    p.settle(allow);
+    return true;
+  }
   if (allow && p.view.chats) {
     if (!selection || typeof selection !== 'object') return false;
     const { selected, worktrees, commands, autoSave } = selection as Partial<
@@ -672,6 +723,7 @@ export async function rememberPermit(id: string, code: string, chatOnly = false)
   if (
     !p ||
     p.saving ||
+    p.view.questions ||
     !sameCode(p.view.code, code) ||
     (chatOnly && !p.view.local?.navigation && !p.view.local?.pages)
   )

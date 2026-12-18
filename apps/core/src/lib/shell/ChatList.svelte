@@ -154,12 +154,13 @@
   const inside = (id: string) => current.filter((c) => c.folder_id === id);
   const statuses = $derived.by(() => {
     const approvals = new Set(permits.asks.map((a) => a.chat));
+    const questions = new Set(permits.asks.filter((a) => a.questions).map((a) => a.chat));
     return new Map(
       current.map(({ id }) => [
         id,
         chatStatus(
           !!chats.thinking[id],
-          approvals.has(id),
+          questions.has(id) ? 'question' : approvals.has(id),
           !!chats.unread[id],
           chats.lines[id],
           chats.active[id]?.review,

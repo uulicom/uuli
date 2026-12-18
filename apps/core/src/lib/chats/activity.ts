@@ -7,18 +7,19 @@ export type Group = (typeof groups)[number];
 export type ChatStatus = {
   group: Group;
   label: string;
-  icon: 'alert' | 'check' | 'clock' | 'pause' | 'key';
+  icon: 'chat' | 'alert' | 'check' | 'clock' | 'pause' | 'key';
   duration?: number;
 };
 
 export function chatStatus(
   running: boolean,
-  permission: boolean,
+  permission: boolean | 'question',
   unread: boolean,
   lines: readonly Line[] = [],
   review = false,
   blocked = false
 ): ChatStatus | undefined {
+  if (permission === 'question') return { group: 'Needs you', label: 'Question', icon: 'chat' };
   if (permission) return { group: 'Needs you', label: 'Approval needed', icon: 'key' };
   if (review) return { group: 'Needs you', label: 'Review needed', icon: 'key' };
   if (running && blocked) return { group: 'Needs you', label: 'Blocked', icon: 'alert' };

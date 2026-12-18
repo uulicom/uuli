@@ -202,6 +202,7 @@ export const UNREACHABLE = "I couldn't reach your AI just now.";
 
 /** A question for Uuli: recalled from memory on the Mac, answered by the user's own AI. */
 export interface AskInput {
+  cancelQuestion?: () => void;
   attachments?: ChatAttachment[];
   restarted?: boolean;
   spoken?: boolean;
@@ -1244,6 +1245,7 @@ async function answerTurn(
             scope: `chat:${input.chat}`,
             chat: input.chat,
             where: 'A chat',
+            cancelQuestion: input.cancelQuestion,
             decision,
             line: input.line,
             question: input.question,
