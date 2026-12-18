@@ -90,8 +90,8 @@ async function callThrough(
 
 function claudeAuth(run: CliRun) {
   const i = run.args.indexOf('--mcp-config');
-  assert.ok(i >= 0, 'the chat call names a settings file');
-  const config = JSON.parse(readFileSync(run.args[i + 1], 'utf8')) as {
+  assert.ok(run.chatInput?.config || i >= 0, 'the chat call names a settings file');
+  const config = JSON.parse(readFileSync(run.chatInput?.config ?? run.args[i + 1], 'utf8')) as {
     mcpServers: Record<string, { headers: { Authorization: string } }>;
   };
   return config.mcpServers['uuli-local'].headers.Authorization;
@@ -229,7 +229,11 @@ for (const cli of ['codex', 'claude'] as const) {
       let given = '';
       let runs = 0;
       const driver = fakeCli(async (run) => {
-        if (!run.env?.UULI_LOCAL_TOKEN && !run.args.includes('--mcp-config')) return { text: 'ok' };
+        if (
+          !run.env?.UULI_LOCAL_TOKEN &&
+          !(run.chatInput?.config || run.args.includes('--mcp-config'))
+        )
+          return { text: 'ok' };
         runs++;
         await readThrough(run, { path: '~/Documents/flat/tenancy.md' });
         given = await callThrough(run, 'read_page', {
@@ -260,7 +264,7 @@ test('a chat opens a file during its turn, cites the line, and the answer stands
   let given = '';
   let cited = '';
   const fake = fakeCli(async (run) => {
-    const system = run.args[run.args.indexOf('--system-prompt') + 1] ?? '';
+    const system = run.chatInput?.system ?? run.args[run.args.indexOf('--system-prompt') + 1] ?? '';
     if (!/read tool/.test(system)) return { text: 'ok' };
     given = await readThrough(run, { path: '~/Documents/flat/tenancy.md' });
     const n = /\[(\d+)\] \[File ·/.exec(given)?.[1];
@@ -294,13 +298,13 @@ test('a chat opens a file during its turn, cites the line, and the answer stands
   assert.equal(answer.answer, `Your tenancy ends on 31 March 2027 [${cited}].`);
   assert.deepEqual(answer.sources, ['tenancy.md, opened just now']);
   assert.equal(openTurns(), 0, 'the turn closed with its call');
-  const chat = fake.runs.find((r) => r.args.includes('--mcp-config'))!;
+  const chat = fake.runs.find((r) => r.chatInput?.config || r.args.includes('--mcp-config'))!;
   assert.match(
-    chat.args[chat.args.indexOf('--system-prompt') + 1],
+    chat.chatInput?.system ?? chat.args[chat.args.indexOf('--system-prompt') + 1],
     /You can read this Mac now with Uuli's read tools/
   );
   assert.doesNotMatch(
-    chat.args[chat.args.indexOf('--system-prompt') + 1],
+    chat.chatInput?.system ?? chat.args[chat.args.indexOf('--system-prompt') + 1],
     /cannot open or read a file/
   );
   const rows = (await (await memory()).egress({ limit: 10 })).map((r) => r.purpose).sort();
@@ -313,15 +317,19 @@ test('with the switch off, a chat is sent as before: no server, and told it cann
   useCliRunner(fake.runner);
   await answerQuestion({ question: 'What does my tenancy file say?' });
   const chat = fake.runs[0];
-  assert.ok(!chat.args.includes('--mcp-config'));
-  assert.match(chat.args[chat.args.indexOf('--system-prompt') + 1], /cannot open or read a file/);
+  assert.ok(!(chat.chatInput?.config || chat.args.includes('--mcp-config')));
+  assert.match(
+    chat.chatInput?.system ?? chat.args[chat.args.indexOf('--system-prompt') + 1],
+    /cannot open or read a file/
+  );
 });
 
 // Eval 14 gap 3.8: a writing request asked as a file is saved as one, with the write switch on.
 // docs/decisions/2026-12-08_a-draft-is-saved-as-a-file-when-asked.md
 
 /** The system text of the call that wrote the piece. */
-const systemOf = (run: CliRun) => run.args[run.args.indexOf('--system-prompt') + 1] ?? '';
+const systemOf = (run: CliRun) =>
+  run.chatInput?.system ?? run.args[run.args.indexOf('--system-prompt') + 1] ?? '';
 
 test('accepting a Make idea starts a draft in Uuli and leaves ordinary follow-ups alone', async () => {
   const { createChat, say, getChat } = await import('../src/lib/server/chats.ts');
@@ -576,9 +584,12 @@ test('the rendered chat names real destinations and distinguishes live access fr
     await (await memory()).setSetting('access', access);
     let checked = false;
     const fake = fakeCli(async (run) => {
-      if (run.args.includes('--mcp-config')) {
+      if (run.chatInput?.config || run.args.includes('--mcp-config')) {
         const cfg = JSON.parse(
-          readFileSync(run.args[run.args.indexOf('--mcp-config') + 1], 'utf8')
+          readFileSync(
+            run.chatInput?.config ?? run.args[run.args.indexOf('--mcp-config') + 1],
+            'utf8'
+          )
         );
         const r = await handleLocalMcp(
           new Request('http://127.0.0.1/mcp/local', {
@@ -594,7 +605,7 @@ test('the rendered chat names real destinations and distinguishes live access fr
         );
         const { result } = await r.json();
         const names = result.tools.map((tool: { name: string }) => tool.name);
-        const system = run.args[run.args.indexOf('--system-prompt') + 1];
+        const system = run.chatInput?.system ?? run.args[run.args.indexOf('--system-prompt') + 1];
         for (const label of [
           'Breather',
           'Organize',
@@ -683,7 +694,7 @@ test('a stored-only chat leaves other people’s passages out until the question
   ]);
   let calls = 0;
   const fake = fakeCli(async (run) => {
-    if (!run.args.includes('--mcp-config')) return { text: 'ok' };
+    if (!(run.chatInput?.config || run.args.includes('--mcp-config'))) return { text: 'ok' };
     calls++;
     assert.doesNotMatch(run.input, /ankle scan|Fallowmere clinic|cabinet R-62/i);
     if (calls === 1) return { value: { answer: 'I cannot place calls.', sources: [] } };

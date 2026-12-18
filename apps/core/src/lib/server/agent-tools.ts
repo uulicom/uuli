@@ -338,7 +338,7 @@ export async function toolsAllowed(chat = false): Promise<boolean> {
   if (chat && access?.agent) {
     const { chatPreview } = await import('./ai/chat-driver.ts');
     const preview = await chatPreview(access.agent);
-    if (preview) return preview.connectors;
+    return preview?.connectors === true;
   }
   return !!access?.agentTools && access.agent?.cli === 'claude';
 }

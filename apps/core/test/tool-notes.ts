@@ -28,8 +28,8 @@ export async function toolThrough(
 ): Promise<string> {
   const { handleLocalMcp } = await import('../src/lib/server/live/server.ts');
   const i = run.args.indexOf('--mcp-config');
-  if (i < 0) throw new Error('the run names no tools');
-  const config = JSON.parse(readFileSync(run.args[i + 1], 'utf8')) as {
+  if (!run.chatInput?.config && i < 0) throw new Error('the run names no tools');
+  const config = JSON.parse(readFileSync(run.chatInput?.config ?? run.args[i + 1], 'utf8')) as {
     mcpServers: Record<string, { headers: { Authorization: string } }>;
   };
   const r = await handleLocalMcp(

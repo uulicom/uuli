@@ -350,7 +350,7 @@ test('the permit tool streams the decision as one text block holding the JSON', 
   });
 });
 
-test('a Claude chat with tools runs its card through the asking server, end to end', async () => {
+test('a Claude Make request with tools runs its card through the asking server, end to end', async () => {
   const mem = await memory();
   await mem.setSetting('access', {
     aiReadsText: true,
@@ -390,7 +390,7 @@ test('a Claude chat with tools runs its card through the asking server, end to e
   useCliRunner(fake.runner);
   try {
     const r = await callAi({
-      ...(await sealedAsk('chat', 'You help.', 'Send Robin the plan.')),
+      ...(await sealedAsk('make', 'You help.', 'Send Robin the plan.')),
       agent: { cli: 'claude', profileDir: dir },
       tools: true,
       permit: { scope: 'chat:chat-a', chat: 'chat-a', where: 'A chat' },

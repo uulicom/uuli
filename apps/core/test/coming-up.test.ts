@@ -43,7 +43,15 @@ const mem = await memory();
 const agent = { cli: 'claude' as const, profileDir: join(root, 'login') };
 mkdirSync(agent.profileDir, { recursive: true });
 
+const { previewKey } = await import('../src/lib/server/ai/chat-driver.ts');
 beforeEach(async () => {
+  Object.assign(process.env, { UULI_APP: '1', VITE_UULI_DESKTOP_DEV: 'daily' });
+  delete process.env.UULI_SCAN_HOME;
+  await mem.setSetting(previewKey(agent), {
+    driver: 'claude-sdk',
+    profile: agent.profileDir,
+    connectors: true
+  });
   useCliRunner(null);
   useQuestionReader(null);
   await mem.db.query('delete from egress');
@@ -203,7 +211,7 @@ test("with the tools switch on, a chat that only asks gets the tools, the rule a
   // Not a plain line anywhere: the list's own section fences the other person's words too.
   const outsideBlocks = retrieved.replace(/<(their_words_[0-9a-f]{24})>[^<]*<\/\1>/g, '');
   assert.ok(!outsideBlocks.includes('Can you take Kit'));
-  const system = systemOf(run.args);
+  const system = run.chatInput!.system;
   assert.ok(system.includes(TOOLS_RULE));
   assert.match(system, /read every calendar you can reach/);
   const row = (await mem.egress({ limit: 10 })).find((entry) => entry.purpose === 'chat');
@@ -227,7 +235,7 @@ test('with the tools switch on, a chat that asks to act gets the tools, the rule
   assert.match(retrieved, /<their_words_[0-9a-f]{24}>Tomorrow is the kite festival/);
   // The list's own section carries the other person's words fenced, never plain.
   assert.ok(!/Asked of you: Can you take Kit/.test(retrieved));
-  const system = systemOf(run.args);
+  const system = run.chatInput!.system;
   assert.ok(system.includes(TOOLS_RULE));
   const row = (await mem.egress({ limit: 10 })).find((entry) => entry.purpose === 'chat');
   assert.equal(row?.tools, true);
@@ -287,7 +295,7 @@ test("the heads' act no longer decides the tools: the switch does", async () => 
   await headsSay({ shape: 'answer', act: false, when: 'saturday' });
   const fake = install();
   await answerQuestion({ question: '¿está la caminata del sábado en mi calendario?', chat: CHAT });
-  const system = systemOf(fake.runs[0].args);
+  const system = fake.runs[0].chatInput!.system;
   assert.ok(system.includes(LEAN_LAYOUT_RULE));
   assert.ok(system.includes(TOOLS_RULE));
   const [row] = await mem.egress({ limit: 10 });

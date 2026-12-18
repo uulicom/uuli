@@ -634,7 +634,7 @@ test("a ready case is sent with Get it ready's request for the item its question
   assert.match(fake.runs[0].input, /From WhatsApp, with Kat\./);
 });
 
-test("a chat:tools case is sent as the chat asks with the AI's tools on, and access is put back", async (t) => {
+test('a chat:tools case runs through the isolated chat driver and access is put back', async (t) => {
   const { mem, fake } = await withFakeAi(t, actingAnswer);
   const { askAi } = await import('../src/lib/server/evals/judge.ts');
   const { builtText } = await import('../src/lib/server/evals/cases.ts');
@@ -650,15 +650,12 @@ test("a chat:tools case is sent as the chat asks with the AI's tools on, and acc
   const a = await askAi(c);
   assert.deepEqual(a, { said: SENT_ANSWER, shown: [], calls: { chat: 1 } });
   assert.equal(fake.runs.length, 1);
-  const { args, input } = fake.runs[0];
-  const system = args[args.indexOf('--system-prompt') + 1];
+  const { chatInput, driver, input } = fake.runs[0];
+  assert.ok(driver);
   assert.ok(
-    system.includes(TOOLS_RULE),
-    'the call carries the tools rule, as a chat with tools on does'
+    chatInput && !chatInput.system.includes(TOOLS_RULE),
+    'an offline eval never receives connected tools'
   );
-  assert.match(system, /no external MCP servers configured/);
-  assert.ok(args.includes('stream-json'), 'a call with tools on reads which tools ran');
-  assert.ok(!args.includes('--safe-mode'));
   assert.equal(undated(input), undated(await builtText(c, 'chat:tools', new Date())));
   assert.deepEqual(await mem.getSetting('access'), access);
 });

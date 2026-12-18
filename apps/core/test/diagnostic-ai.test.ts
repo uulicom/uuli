@@ -245,9 +245,13 @@ test('a foreground CLI timeout preserves provider health and only records timing
     ms: 150000,
     permit: { scope: 'chat:demo', chat: 'demo', where: 'A chat' }
   };
+  await mem.setSetting('access', { ...access, agent });
+  t.after(async () => {
+    await mem.setSetting('access', access);
+  });
   const previous = providerHealth(agent);
   useCliRunner(async (run) => {
-    if (run.args[0] !== 'exec') return { code: 0, timedOut: false, stdout: '', stderr: '' };
+    if (!run.driver) return { code: 0, timedOut: false, stdout: '', stderr: '' };
     assert.ok(run.turnTime);
     run.onLine?.(
       JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: secret } })

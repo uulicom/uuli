@@ -255,11 +255,11 @@ test('Home carries the override through the first send, independent chats call t
   const one = fake.runs.find((r) => r.cli === 'codex')!,
     two = fake.runs.find((r) => r.cli === 'claude')!;
   assert.equal(one.agent.profileDir, codex);
-  assert.equal(one.args[one.args.indexOf('-m') + 1], 'example');
+  assert.equal(one.chatInput?.model, 'example');
   assert.ok(one.args.includes('model_reasoning_effort="xhigh"'));
   assert.equal(two.agent.profileDir, claude);
-  assert.equal(two.args[two.args.indexOf('--model') + 1], 'opus');
-  assert.equal(two.args[two.args.indexOf('--effort') + 1], 'low');
+  assert.equal(two.chatInput?.model, 'opus');
+  assert.equal(two.chatInput?.effort, 'low');
   await save({ chat: chat.id, choice: { profile, override: { model: 'second', effort: '' } } });
   assert.equal((await chatTarget(chat.id))?.effort, 'low');
   await save({ chat: chat.id, choice: null });

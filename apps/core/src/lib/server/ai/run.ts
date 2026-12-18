@@ -31,6 +31,14 @@ export interface CliRun {
   /** Written to the process's stdin. */
   input: string;
   driver?: ChatDriver;
+  /** Structured inputs to the driver, never added to process arguments or diagnostics. */
+  chatInput?: {
+    system: string;
+    model?: string;
+    effort?: string;
+    schema: string | null;
+    config?: string;
+  };
   codexKeychain?: boolean;
   ownSetup?: boolean;
   images?: string[];
