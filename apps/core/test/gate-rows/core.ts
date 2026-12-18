@@ -156,6 +156,7 @@ export const BUILDERS = {
   reveal: viaAi('reveal'),
   buckets: viaAi('buckets'),
   chat: viaAi('chat'),
+  'commit-message': viaAi('commit-message'),
   'web-search': viaAi('web-search'),
   'live:start_chats': viaLive('live:start_chats'),
   'live:open_application': viaLive('live:open_application'),

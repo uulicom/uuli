@@ -219,3 +219,25 @@ export async function undoCommit(
 
 /** Whether `repo` holds a git folder. */
 export const isRepo = (repo: string): boolean => existsSync(join(repo, '.git'));
+
+// Only the exact literal paths selected by the user. Never run a repo's external diff driver.
+export async function selectedDiff(repo: string, parent: string, files: string[]) {
+  const args = ['--', ...files];
+  const [diff, untracked] = await Promise.all([
+    parent
+      ? git(repo, [
+          'diff',
+          '--no-ext-diff',
+          '--no-textconv',
+          '--no-renames',
+          '--no-color',
+          '--unified=1',
+          parent,
+          ...args
+        ])
+      : Promise.resolve({ ok: true, stdout: '' }),
+    git(repo, ['ls-files', '--others', '--exclude-standard', '-z', ...args])
+  ]);
+  if (!diff.ok || !untracked.ok) return null;
+  return { patch: diff.stdout, added: new Set(untracked.stdout.split('\0').filter(Boolean)) };
+}

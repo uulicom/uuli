@@ -32,7 +32,13 @@
 
   const minutes = $derived(Math.max(0, Math.ceil((ask.until - now) / 60_000)));
   const allowWords = $derived(
-    ask.once ? 'Allow once' : ask.chat ? 'Allow in this chat' : 'Allow for this request'
+    ask.local?.commit
+      ? 'Commit locally'
+      : ask.once
+        ? 'Allow once'
+        : ask.chat
+          ? 'Allow in this chat'
+          : 'Allow for this request'
   );
 
   const fields = $derived(

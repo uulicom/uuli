@@ -74,6 +74,8 @@ export interface Item {
   last?: string | null;
   /** The file held the user's own uncommitted changes before Uuli touched it. */
   dirty?: boolean;
+  /** Only paths already dirty before this command. Older records have one dirty flag. */
+  overlaps?: string[];
   command?: string;
   code?: number | null;
   seconds?: number;
@@ -748,6 +750,7 @@ export async function sessionFiles(session: Session) {
   const skipped = new Map<string, string>();
   // A successful command from an older build can lack versions. Only the user can include it.
   const unrecorded = new Set<string>();
+  const reviewable = new Set<string>();
   const manual = new Set<string>();
   const dirty = new Set<string>();
   const record = (
@@ -765,7 +768,10 @@ export async function sessionFiles(session: Session) {
       skipped.set(rel, reason);
       versions.delete(rel);
     };
-    if (failed) return exclude('The command failed or timed out.');
+    if (failed) {
+      reviewable.add(rel);
+      return exclude('This command failed or timed out. Its changes may be incomplete.');
+    }
     if (version === undefined)
       return exclude(
         'Uuli didn’t record file versions for this command, so it can’t verify later edits.'
@@ -785,6 +791,7 @@ export async function sessionFiles(session: Session) {
       for (const item of set.items) {
         if (item.state !== 'applied' || item.kind === 'commit') continue;
         for (const f of item.changed ?? [relative(folder, item.path)]) {
+          reviewable.delete(f);
           unrecorded.delete(f);
           skipped.set(f, 'Uuli couldn’t verify which session made this change.');
         }
@@ -798,7 +805,7 @@ export async function sessionFiles(session: Session) {
           record(
             rel,
             i.versions?.[index],
-            i.dirty,
+            i.overlaps?.includes(rel) ?? i.dirty,
             i.code !== 0 || !!i.timedOut,
             i.versions === undefined
           );
@@ -809,6 +816,7 @@ export async function sessionFiles(session: Session) {
         for (const path of i.changed ?? [...versions.keys()]) {
           versions.delete(path);
           dirty.delete(path);
+          reviewable.delete(path);
           manual.delete(path);
           skipped.delete(path);
           unrecorded.delete(path);
@@ -838,7 +846,8 @@ export async function sessionFiles(session: Session) {
   };
   const files = candidates.filter((f) => {
     if (!dirty.has(f) && matches(f)) return true;
-    skipped.set(f, 'This file has other edits. Review it separately in Git.');
+    reviewable.add(f);
+    skipped.set(f, 'These files may include edits made outside this session.');
     return false;
   });
   // The tool still stops on overlaps. The panel can commit the other files individually.
@@ -853,11 +862,16 @@ export async function sessionFiles(session: Session) {
   };
   const optional = new Map<string, string>();
   const outside = new Map<string, string[]>();
+  const choices = new Map<string, string[]>();
   for (const [file, reason] of skipped) {
     if (!status?.has(file)) continue;
-    const current = unrecorded.has(file) ? unverifiedVersion(file) : undefined;
+    const current =
+      unrecorded.has(file) || reviewable.has(file) ? unverifiedVersion(file) : undefined;
     if (current) {
       optional.set(file, current);
+      const group = choices.get(reason) ?? [];
+      group.push(file);
+      choices.set(reason, group);
       continue;
     }
     const group = outside.get(reason) ?? [];
@@ -869,13 +883,9 @@ export async function sessionFiles(session: Session) {
     paths: paths.sort(),
     selectable: false
   }));
-  if (optional.size)
-    exclusions.unshift({
-      reason:
-        'Uuli can’t verify whether these files changed after the command ran. Selecting them includes all current edits.',
-      paths: [...optional.keys()].sort(),
-      selectable: true
-    });
+  for (const [reason, paths] of choices) {
+    exclusions.unshift({ reason, paths: paths.sort(), selectable: true });
+  }
   const review = hash(
     JSON.stringify([
       session.id,
