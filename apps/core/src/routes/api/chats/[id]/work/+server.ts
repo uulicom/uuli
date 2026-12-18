@@ -76,6 +76,7 @@ async function viewOf(chat: string) {
       files: ready?.files ?? [],
       review: ready?.review,
       excluded: ready?.excluded ?? 0,
+      exclusions: ready?.exclusions ?? [],
       unavailable: ready?.unavailable,
       blocked: ready?.blocked
     },

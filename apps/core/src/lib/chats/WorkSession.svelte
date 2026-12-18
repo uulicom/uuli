@@ -28,6 +28,7 @@
   const pending = $derived(!!session.requestId && session.commands && !session.commandsFine);
   const folder = $derived(session.folder.split('/').at(-1));
   const count = $derived(session.files.length);
+  const total = $derived(count + session.excluded);
   let panel = $state<'details' | 'changes' | null>(null);
   let message = $state('');
   let detailsButton: HTMLButtonElement;
@@ -80,6 +81,19 @@
   }}
 />
 
+{#snippet paths(files: string[])}
+  <ul
+    class="text-caption border-border-subtle bg-surface-page rounded-10 divide-border-subtle max-h-[15vh] overflow-y-auto divide-y border"
+  >
+    {#each files as path (path)}
+      <li class="flex items-start gap-2 px-3 py-2">
+        <Icon name="file" size={15} class="text-content-muted shrink-0" />
+        <span class="copyable min-w-0 font-mono break-all">{path}</span>
+      </li>
+    {/each}
+  </ul>
+{/snippet}
+
 {#if confirming}
   <Confirm
     title="End this work session?"
@@ -93,10 +107,10 @@
   >
     {#if session.unavailable}
       <p>Uuli couldn’t check Git for uncommitted changes.</p>
-    {:else if count}
+    {:else if total}
       <p class="font-medium text-content-primary">
-        {count.toLocaleString()}
-        {count === 1 ? 'file from this session has' : 'files from this session have'} uncommitted changes.
+        {total.toLocaleString()}
+        {total === 1 ? 'file from this session has' : 'files from this session have'} uncommitted changes.
       </p>
     {/if}
     {#if session.excluded}
@@ -225,9 +239,7 @@
             ? 'Hide changes'
             : session.blocked || session.unavailable
               ? 'Check files'
-              : count
-                ? 'Review changes'
-                : 'Command details'}
+              : 'Review changes'}
         </button>
       {/if}
     </div>
@@ -247,8 +259,8 @@
       <div class="bg-surface-card sticky top-0 flex items-center gap-2 py-2">
         <h3 class="text-body font-semibold">
           {#if panel === 'details'}Session details
-          {:else if session.unavailable || !count}Session changes
-          {:else}{count.toLocaleString()} {count === 1 ? 'changed file' : 'changed files'}{/if}
+          {:else if session.unavailable || !total}Session changes
+          {:else}{total.toLocaleString()} {total === 1 ? 'changed file' : 'changed files'}{/if}
         </h3>
         {#if panel === 'changes' && session.branch}
           <span
@@ -278,25 +290,26 @@
           </p>
         {:else}
           {#if count}
-            <ul
-              class="text-caption border-border-subtle bg-surface-page rounded-10 divide-border-subtle divide-y border"
-            >
-              {#each session.files as path (path)}
-                <li class="flex items-start gap-2 px-3 py-2">
-                  <Icon name="file" size={15} class="text-content-muted shrink-0" />
-                  <span class="copyable min-w-0 font-mono break-all">{path}</span>
-                </li>
-              {/each}
-            </ul>
-          {:else}
-            <p class="text-content-muted">No files ready to commit from this session.</p>
+            <p class="text-small mb-1.5 font-medium">
+              {session.blocked ? 'Needs review' : 'Included in this commit'} · {count.toLocaleString()}
+            </p>
+            {@render paths(session.files)}
           {/if}
           {#if session.excluded}
-            <p class="text-content-muted text-caption mt-2">
-              {session.excluded.toLocaleString()}
-              {session.excluded === 1 ? 'path is' : 'paths are'} outside this commit. Failed commands,
-              bulk changes and nested repositories stay separate. Check the activity in chat for Undo.
-            </p>
+            <details class="text-small mt-2">
+              <summary class="text-content-secondary cursor-pointer font-medium py-1">
+                Excluded from this commit · {session.excluded.toLocaleString()}
+              </summary>
+              {#each session.exclusions as group}
+                <p class="text-caption text-content-secondary my-1.5">{group.reason}</p>
+                {@render paths(group.paths)}
+              {/each}
+              <p class="text-caption text-content-muted mt-1.5">
+                Review these files separately in Git.
+              </p>
+            </details>
+          {:else if !count}
+            <p class="text-content-muted">No files ready to commit from this session.</p>
           {/if}
           {#if count && session.blocked}
             <p class="mt-2">
@@ -318,7 +331,8 @@
                 variant={pending ? 'secondary' : 'primary'}
                 disabled={busy}
               >
-                Commit locally
+                Commit {count.toLocaleString()}
+                {count === 1 ? 'file' : 'files'} locally
               </Button>
             </form>
           {/if}
