@@ -270,6 +270,7 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
   'live:list_checks': { unitOnly: WRITE_UNIT },
   'live:run_check': { unitOnly: WRITE_UNIT },
   'live:run_command': { unitOnly: WRITE_UNIT },
+  'live:request_mac_command': { unitOnly: WRITE_UNIT },
   'live:commit': { unitOnly: WRITE_UNIT },
   'live:install_tool': {
     unitOnly:

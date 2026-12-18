@@ -1,3 +1,4 @@
+import { logApproval } from '#lib/server/approval-history.ts';
 import { error, json } from '@sveltejs/kit';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
@@ -48,6 +49,7 @@ export async function POST({ params, request }) {
   }
   if (typeof body.dismiss === 'string') {
     const ok = item.state === 'waiting' && dismissInstall(id);
+    if (ok) await logApproval(params.id, 'install', 'declined');
     if (ok && item.message)
       await keepCardAction(
         params.id,

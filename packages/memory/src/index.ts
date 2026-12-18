@@ -1222,6 +1222,7 @@ export class Memory {
       // Keep exclusions, the disclosure ledger, migration markers and text age limits.
       if (options.personal) {
         await tx.query('delete from unfinished');
+        await tx.query('delete from approval_history');
         await tx.query('delete from chats');
         await tx.query('delete from chat_folders');
         await tx.query('delete from lessons');

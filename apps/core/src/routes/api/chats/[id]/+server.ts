@@ -1,3 +1,4 @@
+import { logApproval } from '#lib/server/approval-history.ts';
 import { chatTarget } from '#lib/server/chat-models.ts';
 import { withChatTarget } from '#lib/server/chat-context.ts';
 import { notices, type Notice } from '#lib/chats/card-notices.ts';
@@ -178,6 +179,8 @@ export async function POST({ params, request }) {
       error(400, 'answer, path and yes expected');
     const done = await answerReadAsk(params.id, answer, path, yes);
     if (!done) error(404);
+    if (done.ok)
+      await logApproval(params.id, 'read-folder', yes ? 'allowed' : 'declined', 'always');
     if (!done.ok || !done.again) return json(done);
     const said = await askAgain(params.id, answer);
     // Busy or moved on: the folder is added, and the next question reads it.

@@ -16,6 +16,7 @@ import type {
   Withheld
 } from '@uuli/contract';
 import { memory } from '@uuli/memory';
+import { macCommandsAvailable } from './live/mac-command.ts';
 import { desktopDev } from './homes.ts';
 import { permissionIds, permissionRequests, type Permission } from '#lib/chats/permissions.ts';
 import { appHelp } from '#lib/capabilities.ts';
@@ -1144,6 +1145,8 @@ async function answerTurn(
     (agent.cli === 'claude' || agent.cli === 'codex')
   ) {
     work.onChange = (set) => progress.fileChanged(set);
+    if (gate.fullText && macCommandsAvailable())
+      work.macCommand = { signal: workSignal, decision: (text) => progress.decision(text) };
     const session = work.session;
     let downloads: Promise<boolean> | undefined;
     work.requestDownloads = (command) =>

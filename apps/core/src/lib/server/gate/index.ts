@@ -149,6 +149,7 @@ export const EXITS = {
   'live:list_checks': ASKED,
   'live:run_check': ASKED,
   'live:run_command': ASKED,
+  'live:request_mac_command': ASKED,
   'live:commit': ASKED,
   'live:install_tool': ASKED,
   // The list tools: the list with ids, others' titles fenced, as the chat's own list lines go
