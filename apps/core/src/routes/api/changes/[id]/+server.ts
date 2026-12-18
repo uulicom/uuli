@@ -1,3 +1,4 @@
+import { logApproval } from '#lib/server/approval-history.ts';
 import { shown } from '#lib/server/live/scope.ts';
 import { readHome } from '#lib/server/homes.ts';
 import { keepCardAction } from '#lib/server/chat-actions.ts';
@@ -84,6 +85,13 @@ export async function POST({ params, request }) {
     const display = shown(folder, readHome());
     const item = set.items.find((i) => i.folder === folder);
     const changes = answerFolder(set, folder, body.yes === true);
+    if (changes)
+      await logApproval(
+        set.chat,
+        'write-folder',
+        body.yes === true ? 'allowed' : 'declined',
+        'always'
+      );
     if (changes && set.message && item)
       await keepCardAction(
         set.chat,
@@ -123,9 +131,18 @@ export async function POST({ params, request }) {
     const access = await (await memory()).getSetting<AccessChoice>('access');
     if (access?.liveWrites !== true)
       return json({ ok: false, message: '"Let Uuli change files when you ask" is off.' });
-    return json(applySet(set, body.apply, access, only, body.autoSave === true));
+    const result = applySet(set, body.apply, access, only, body.autoSave === true);
+    if (result.ok) {
+      await logApproval(set.chat, 'file-change', 'allowed');
+      if (body.autoSave === true) await logApproval(set.chat, 'file-saving', 'allowed', 'session');
+    }
+    return json(result);
   }
-  if (body.discard !== undefined) return json(discardSet(set, body.discard, only));
+  if (body.discard !== undefined) {
+    const result = discardSet(set, body.discard, only);
+    if (result.ok) await logApproval(set.chat, 'file-change', 'declined');
+    return json(result);
+  }
   if (body.undo === true) return json({ ok: true, ...(await undoSet(set)) });
   if (typeof body.undo === 'string') {
     const item = set.items.find((i) => i.id === body.undo);

@@ -79,6 +79,7 @@ export interface WriteTurn {
   session: Session | null;
   offered?: string;
   noReplay?: boolean;
+  macCommand?: { signal: AbortSignal; decision: (text: string) => void };
   requestCommit?: (fields: Record<string, string>) => Promise<boolean>;
   requestCommands?: () => Promise<boolean>;
   requestDownloads?: (command: string) => Promise<boolean>;

@@ -1,0 +1,227 @@
+import { realpathSync, statSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { isAbsolute, relative } from 'node:path';
+import { chatAccess } from '../chat-context.ts';
+import { memory } from '@uuli/memory';
+import { isSandboxed, runGrouped } from '@uuli/platform';
+import type { AccessChoice } from '@uuli/contract';
+import { askLocal, closePermitCall, openPermitCall } from '../ai/permits.ts';
+import { recorded } from '../ai/ledger.ts';
+import { ownProfileDir } from '../agent-env.ts';
+import { sensitiveInput } from '../direct-input.ts';
+import { openGate } from '../gate/index.ts';
+import { openMatcher } from '../gate/match.ts';
+import { fullTextAllowed } from '../mcp-grants.ts';
+import { OUT_CHARS, tailOf, type BoxResult } from './box.ts';
+import { boxRunning } from './guard.ts';
+import { withoutSecrets } from './lines.ts';
+import { sessionOf } from './session.ts';
+import type { LiveTurn } from './turn.ts';
+
+export const MAC_COMMAND_RULE =
+  'For work the user requested that needs access beyond the work session sandbox, call request_mac_command with the smallest exact command and a clear reason. Use it before reporting an access blocker or asking the user to run a command themselves. Explain external effects, including network destinations and any paid runs. Use ordinary tools and package approvals when sufficient. Never escalate a declined operation, request secrets, push, or use this for unrelated work. Wait for the result and continue.';
+
+export function macCommandsAvailable() {
+  return (
+    import.meta.env?.DEV === true &&
+    process.platform === 'darwin' &&
+    process.env.VITE_UULI_DESKTOP_DEV === 'daily' &&
+    process.env.UULI_APP === '1' &&
+    !process.env.UULI_SCAN_HOME &&
+    !isSandboxed()
+  );
+}
+
+type Request = { command: string; cwd: string; reason: string; ms: number };
+const stopped = 'Access changed or the session ended. Nothing ran. Do not retry.';
+const declined =
+  'The user declined this command or the request expired. Nothing ran. Do not retry.';
+
+// Every field is shown in full. Reject hidden formatting and control characters before review.
+export function reviewable({ command, reason, cwd }: Request) {
+  const fields = [command, reason, cwd];
+  return (
+    !!command.trim() &&
+    !!reason.trim() &&
+    command.length <= 4000 &&
+    reason.length <= 400 &&
+    !fields.some(
+      (s) => /[\p{Cf}\p{Cs}\p{Zp}\p{Zl}]/u.test(s) || /\p{Cc}/u.test(s.replaceAll('\n', ''))
+    ) &&
+    !/[\n]/.test(cwd + reason) &&
+    !sensitiveInput(...fields) &&
+    !withoutSecrets(fields.flatMap((s) => s.split('\n'))).held
+  );
+}
+
+export async function askMacCommand(
+  chat: string,
+  provider: string,
+  request: Request,
+  signal: AbortSignal
+) {
+  const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
+  try {
+    return await askLocal(
+      call,
+      {
+        macCommand: true,
+        title: 'Run once outside the sandbox?',
+        detail: provider
+      },
+      { Reason: request.reason, Folder: request.cwd, Command: request.command },
+      signal
+    );
+  } finally {
+    closePermitCall(call);
+  }
+}
+
+function directory(cwd: string, root: string) {
+  try {
+    const path = relative(root, cwd);
+    if (path === '..' || path.startsWith('../') || isAbsolute(path) || realpathSync(cwd) !== cwd)
+      return;
+    const stat = statSync(cwd);
+    if (stat.isDirectory()) return stat.dev + ':' + stat.ino;
+  } catch {
+    /* Moved or removed before approval. */
+  }
+}
+
+// Only this closure can run the reviewed text. No part of the command comes back from the UI.
+export async function prepareMacCommand(turn: LiveTurn, request: Request) {
+  const work = turn.write;
+  const approval = work?.macCommand;
+  const session = work?.session;
+  if (!approval || !session || turn.chat !== work.chat || !macCommandsAvailable()) return stopped;
+  if (!reviewable(request))
+    return 'Use a short, visible command and reason with no credentials or secret values. Nothing ran.';
+  const { command, cwd, ms } = request;
+  const identity = directory(cwd, session.folder);
+  const signal = AbortSignal.any([
+    approval.signal,
+    turn.signal,
+    AbortSignal.timeout(Math.max(0, Date.parse(session.ends) - Date.now()))
+  ]);
+  const current = () => {
+    const s = sessionOf(work.chat);
+    return (
+      !turn.closed &&
+      !signal.aborted &&
+      s?.id === session.id &&
+      s.commandsFine &&
+      s.folder === session.folder &&
+      identity &&
+      directory(cwd, session.folder) === identity
+    );
+  };
+  const mem = await memory();
+  const allowed = async () => {
+    const access = chatAccess(await mem.getSetting<AccessChoice>('access'));
+    return (
+      access?.liveReads &&
+      access.liveWrites &&
+      !access.privateMode &&
+      (await fullTextAllowed(access, turn.agent)) &&
+      current()
+    );
+  };
+  if (!(await allowed())) return stopped;
+  const matcher = await openMatcher();
+  if (
+    (await matcher.judge([command, cwd, request.reason].map((text) => ({ text })))).some(
+      (v) => v !== null
+    )
+  )
+    return 'Uuli cannot show the full request under your privacy rules. Nothing ran.';
+  if (!current()) return stopped;
+  const yes = await askMacCommand(
+    work.chat,
+    turn.agent.cli === 'codex' ? 'Codex' : 'Claude',
+    request,
+    signal
+  );
+  approval.decision(
+    yes
+      ? 'You allowed one command outside the sandbox.'
+      : yes === null
+        ? 'The Mac command request expired.'
+        : 'You declined the Mac command.'
+  );
+  if (!yes) return declined;
+  let spent = false;
+  return async (): Promise<BoxResult> => {
+    const noRun: BoxResult = {
+      started: false,
+      code: null,
+      signal: null,
+      timedOut: false,
+      ms: 0,
+      out: '',
+      printed: 0,
+      why: stopped
+    };
+    if (spent) return noRun;
+    spent = true;
+    const gate = await openGate('live:request_mac_command');
+    if (!gate.fullText || !current()) return noRun;
+    let result = noRun;
+    await recorded(
+      {
+        gate,
+        to: 'Mac command',
+        profile: null,
+        model: null,
+        tools: false,
+        bytes: Buffer.byteLength(command),
+        pieces: 1
+      },
+      async () => {
+        const env: NodeJS.ProcessEnv = {
+          HOME: homedir(),
+          TMPDIR: tmpdir(),
+          LANG: 'en_US.UTF-8',
+          SHELL: '/bin/bash',
+          PATH: [
+            '/usr/bin',
+            '/bin',
+            '/usr/sbin',
+            '/sbin',
+            '/opt/homebrew/bin',
+            '/usr/local/bin',
+            homedir() + '/.local/bin',
+            ...(process.env.PATH ?? '').split(':').filter(isAbsolute)
+          ].join(':'),
+          GIT_TERMINAL_PROMPT: '0',
+          TERM: 'dumb'
+        };
+        const profile = turn.agent.profileDir;
+        if (profile) {
+          if (!ownProfileDir(profile)) return { ok: false, tokens: null };
+          env[turn.agent.cli === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR'] = profile;
+        }
+        if (!(await allowed()) || !current()) return { ok: false, tokens: null };
+        const end = boxRunning();
+        try {
+          const r = await runGrouped('/bin/bash', ['--noprofile', '--norc', '-c', command], {
+            cwd,
+            env,
+            ms,
+            signal,
+            keep: OUT_CHARS
+          });
+          result = {
+            ...r,
+            out: r.printed > OUT_CHARS ? '(long output withheld)' : tailOf(r.out),
+            why: 'The Mac command could not start.'
+          };
+          return { ok: r.started && r.code === 0 && !r.timedOut, tokens: null };
+        } finally {
+          end();
+        }
+      }
+    );
+    return result;
+  };
+}

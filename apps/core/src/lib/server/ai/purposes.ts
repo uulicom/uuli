@@ -218,6 +218,7 @@ export const LIVE_TOOLS = {
   offer_work_session: { label: 'Your chat offered a work session', does: 'change' },
   list_checks: { label: "Your chat listed a repo's checks", does: 'read' },
   run_check: { label: 'Your chat ran a check', does: 'read' },
+  request_mac_command: { label: 'Your chat requested a Mac command', does: 'offer' },
   run_command: { label: 'Your chat ran a command', does: 'read' },
   commit: { label: 'Your chat made a commit', does: 'change' },
   // docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md

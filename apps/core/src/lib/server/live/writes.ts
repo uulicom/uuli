@@ -1,3 +1,4 @@
+import { prepareMacCommand } from './mac-command.ts';
 import { awaitReview } from './changes.ts';
 import { PERMIT_WAIT_MS } from '../../permits/types.ts';
 // A chat's write tools: change and create text files, make documents (PDF, Word, RTF, ODT, a web
@@ -1061,10 +1062,21 @@ async function boxed(
     ms: number;
     /** A package download the user allowed (`fetches.ts`). */
     net?: Net;
+    macReason?: string;
   }
 ): Promise<LiveRead> {
   if (!(await ensureCommands(w))) return said(COMMANDS_OFF);
-  const missing = boxMissing();
+  const approved =
+    c.macReason !== undefined
+      ? await prepareMacCommand(turn, {
+          command: c.label,
+          cwd: c.cwd,
+          ms: c.ms,
+          reason: c.macReason
+        })
+      : null;
+  if (typeof approved === 'string') return { ...said(approved), refused: true };
+  const missing = !approved && boxMissing();
   if (missing) return said(missing);
   if (turn.closed || turn.signal.aborted) return said('This question has ended.');
   const folder = session.folder;
@@ -1091,14 +1103,16 @@ async function boxed(
     bytes: 0,
     snapshot: snap.id
   });
-  const r = await runBoxed({
-    folder,
-    argv: c.argv,
-    cwd: c.cwd,
-    ms: c.ms,
-    signal: turn.signal,
-    ...(c.net ? { net: c.net } : {})
-  });
+  const r = approved
+    ? await approved()
+    : await runBoxed({
+        folder,
+        argv: c.argv,
+        cwd: c.cwd,
+        ms: c.ms,
+        signal: turn.signal,
+        ...(c.net ? { net: c.net } : {})
+      });
   const changed = (await changedSince(snap.id)) ?? [];
   recordDone(step.id, r.started, { changed });
   if (!changed.length) {
@@ -1116,7 +1130,7 @@ async function boxed(
     state: 'applied',
     added: 0,
     removed: 0,
-    command: c.label,
+    command: approved ? 'Mac command outside the sandbox' : c.label,
     code: r.code,
     seconds,
     ...(r.timedOut ? { timedOut: true } : {}),
@@ -1138,17 +1152,20 @@ async function boxed(
     ? `stopped after ${seconds} s, its time limit`
     : `ended with exit code ${r.code ?? 'none'} after ${seconds} s`;
   const { lines: out, held } = withoutSecrets(r.out.split('\n'));
-  const head = `${c.kind === 'check' ? 'Check' : 'Command'} · ${cutLine(c.label, 120)} · ${ended}`;
+  const label = approved ? 'Mac command outside the sandbox' : c.label;
+  const head = `${c.kind === 'check' ? 'Check' : 'Command'} · ${cutLine(label, 120)} · ${ended}`;
   const files = changed.length
     ? `It changed ${changed.length} ${changed.length === 1 ? 'file' : 'files'}: ${changed.slice(0, 20).join(', ')}${changed.length > 20 ? ' and more' : ''}. Undo puts them back.`
     : 'It changed no file Uuli keeps track of.';
   return {
-    heading: 'Ran just now, in the box, on this Mac',
+    heading: approved
+      ? 'Ran once outside the sandbox on this Mac'
+      : 'Ran just now, in the box, on this Mac',
     lines: [
       {
-        cite: `${c.kind}:${cutLine(c.label, 80)}`,
+        cite: `${c.kind}:${cutLine(label, 80)}`,
         text: '',
-        label: `${c.label}, run just now`,
+        label: `${label}, run just now`,
         passage: {
           passage: [out.join('\n').trim() || '(it printed nothing)', '', files].join('\n'),
           head,
@@ -1157,11 +1174,20 @@ async function boxed(
         }
       }
     ],
-    notes: held
-      ? [
-          `${lines(held)} that looked like a key or password ${held === 1 ? 'was' : 'were'} left out.`
-        ]
-      : []
+    notes: [
+      ...(held
+        ? [
+            `${lines(held)} that looked like a key or password ${held === 1 ? 'was' : 'were'} left out.`
+          ]
+        : []),
+      ...(approved
+        ? ['Undo covers only tracked project files. Other effects may remain.']
+        : turn.write?.macCommand && r.code !== 0 && !r.timedOut
+          ? [
+              'If the sandbox blocked required access, use request_mac_command with the exact command and reason. Check for partial effects first. Never retry a declined operation.'
+            ]
+          : [])
+    ]
   };
 }
 
@@ -1190,7 +1216,8 @@ export async function runCommand(
   turn: LiveTurn,
   command: string,
   cwd: string | undefined,
-  seconds: number | undefined
+  seconds: number | undefined,
+  macReason?: string
 ): Promise<LiveRead> {
   const w = writer(turn);
   if (typeof w === 'string') return said(w);
@@ -1211,6 +1238,15 @@ export async function runCommand(
     dir = c.path;
   }
   const ms = Math.min(Math.max(1, seconds ?? RUN_MS / 1000) * 1000, RUN_MS_MAX);
+  if (macReason !== undefined)
+    return boxed(turn, w, s, {
+      kind: 'command',
+      label: command,
+      argv: [],
+      cwd: dir,
+      ms,
+      macReason
+    });
   // A package download reaches the internet only with the user's yes for this session.
   const net = await commandNet(
     w.chat,

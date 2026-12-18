@@ -37,6 +37,8 @@ A chat's read and write tools: what the user's AI may read and change on this Ma
 
 ## Writes
 
+- `mac-command.ts` supplies `request_mac_command` in daily Mac Dev work sessions with Claude or Codex. See `docs/decisions/2026-12-18_one-mac-command.md`.
+
 File tools default to Apply. Direct request shortcuts use `autoCreateFiles` and `autoEditFiles`. For per-folder automatic saving see `file-saving.ts` and `docs/decisions/2026-12-17_automatic-saving-in-approved-folders.md`. Check both the turn and current choice. Moves, deletes and calendar removals always wait for the card. Sandbox checks and commands require `commandsFine` for this exact active session, separate from package downloads. A command may itself modify files. See `docs/decisions/2026-12-12_action-permissions.md`.
 
 - `turn.ts` `writeTurn`: a turn may write only with `liveWrites` true, a home, and a chat id (`AskInput.chat`, from `chats.ts`). It holds the chat's work session, its write roots and its change set, with safeguards `TURN_FILES` 20, `TURN_LINES` 2,000. A session's call never carries the login's own tools (`ask.ts`). The chat timer is in `ai/turn-time.ts`.
