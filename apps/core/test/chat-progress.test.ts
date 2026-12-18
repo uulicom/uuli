@@ -513,3 +513,38 @@ for (const cli of ['claude', 'codex'] as const)
     assert.equal(p.activity().blocked, undefined);
     assert.equal(p.finish().blocked, undefined);
   });
+
+for (const cli of ['claude', 'codex'] as const)
+  test(cli + ' anchors updates received during delivery to the right message', async () => {
+    const p = new AnswerProgress('Run checks', []);
+    p.asking(cli, false);
+    const saved: string[] = [];
+    p.postAfter('first', async (post) => {
+      saved.push(post.after);
+    });
+    p.update('First check.');
+    p.beginFollowUp();
+    p.update('Running verification.');
+    assert.equal(p.view().updates?.length, 1);
+    p.finishFollowUp('second', 'sent');
+    assert.deepEqual(p.view().followUps, [{ line: 'second', delivery: 'sent' }]);
+    assert.equal(p.view().decisions, undefined);
+    p.beginFollowUp();
+    p.update('Another check.');
+    p.finishFollowUp('third', 'queue');
+    p.beginFollowUp();
+    p.update('Last update.');
+    p.finishFollowUp('fourth', 'unknown');
+    const expected = ['first', 'second', 'second', 'fourth'];
+    assert.deepEqual(
+      p.view().updates?.map((u) => u.after),
+      expected
+    );
+    const trail = p.finish();
+    await p.finishPosts(trail);
+    assert.deepEqual(saved, expected);
+    assert.deepEqual(trail.followUps, [
+      { line: 'second', delivery: 'sent' },
+      { line: 'fourth', delivery: 'unknown' }
+    ]);
+  });

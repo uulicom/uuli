@@ -26,7 +26,7 @@ import { heldName } from '#lib/held.ts';
 import type { MarkDone } from '#lib/server/corrections.ts';
 import { plural } from '#lib/settings/words.ts';
 import { NOT_SENT, runSend, SEND_NOW_WAITS } from '#lib/ui/undo.ts';
-import type { ChatUpdate, ProgressView, Trail } from './progress.ts';
+import type { ChatUpdate, FollowUp, ProgressView, Trail } from './progress.ts';
 
 export interface ChatRow {
   id: string;
@@ -161,6 +161,43 @@ export type ThreadLine = Line & {
 
 export function sentTime(line: Line) {
   return line.trail?.sentAt ?? Date.parse(line.created_at ?? '');
+}
+
+export const FOLLOW_UP = {
+  sent: 'You sent a follow-up to the running task.',
+  unknown: 'Uuli couldn’t confirm delivery of your follow-up. Check before sending it again.'
+};
+
+export function followUpReceipts(lines: Line[], live: FollowUp[] = []) {
+  const delivery = new Map(live.map((f) => [f.line, f.delivery]));
+  const decisions = new Map<string, string[]>();
+  let start = 0;
+  for (const [i, line] of lines.entries()) {
+    if (line.role !== 'uuli') continue;
+    const trail = line.trail;
+    for (const f of trail?.followUps ?? []) delivery.set(f.line, f.delivery);
+    // Old answers saved only text. Leave ambiguous receipts in their original place.
+    if (!trail?.followUps && trail?.decisions?.length) {
+      const isReceipt = (text: string) => text === FOLLOW_UP.sent || text === FOLLOW_UP.unknown;
+      const old = trail.decisions.filter(isReceipt);
+      if (old.length) {
+        const sent = lines
+          .slice(start, i)
+          .filter((l) => l.trail?.sentAt !== undefined && !l.trail.reviewed && !l.trail.hasFiles);
+        if (sent.length === old.length) {
+          old.forEach((text, j) =>
+            delivery.set(sent[j].id, text === FOLLOW_UP.sent ? 'sent' : 'unknown')
+          );
+          decisions.set(
+            line.id,
+            trail.decisions.filter((text) => !isReceipt(text))
+          );
+        }
+      }
+    }
+    start = i + 1;
+  }
+  return { delivery, decisions };
 }
 
 // Display posts between the messages they belong to. Keep them out of the prompt history,

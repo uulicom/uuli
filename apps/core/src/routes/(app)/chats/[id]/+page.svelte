@@ -43,6 +43,8 @@
     doneButton,
     heldLink,
     lineActions,
+    FOLLOW_UP,
+    followUpReceipts,
     threadLines,
     sentTime,
     type ThreadLine,
@@ -141,15 +143,15 @@
   });
 
   const all = $derived(chats.lines[id] ?? []);
-  /** The conversation so far; what waits for the next turn shows under the thinking line. */
-  const lines = $derived(all.filter((l) => !l.queued && !l.blocked));
-  const queued = $derived(all.filter((l) => l.queued));
   const thinking = $derived(!!chats.thinking[id]);
   /**
    * What the answer being made is doing: its real steps as they happen, and the answer as the AI
    * writes it. Once the answer is in, the steps fold into one line under it.
    */
   const progress = $derived(thinking ? chats.progress[id] : undefined);
+  const waiting = (l: ThreadLine) => l.queued && !progress?.followUps?.some((f) => f.line === l.id);
+  const lines = $derived(all.filter((l) => !waiting(l) && !l.blocked));
+  const queued = $derived(all.filter(waiting));
   async function stopAnswer(stopLine: string) {
     const result = await runSave(
       () => postChat<{ ok: boolean }>('/api/chats/' + encodeURIComponent(id), 'POST', { stopLine }),
@@ -196,6 +198,7 @@
   const activities = $derived(liveActivityRows(progress?.steps ?? [], true));
   const liveRows = $derived(showAll ? activities : activities.slice(-ACTIVITY_PAGE));
   const messages = $derived(threadLines(lines, progress?.updates, chats.active[id]?.started));
+  const receipts = $derived(followUpReceipts(lines, progress?.followUps));
   // Use stable post ids so a read live update stays read when the final answer arrives.
   const updateIds = $derived.by(() => {
     const trail = lastLine?.trail;
@@ -1267,6 +1270,7 @@
               </div>
             </article>
           {:else if l.role === 'you'}
+            {@const delivery = receipts.delivery.get(l.id)}
             <div
               class="group ms-auto flex max-w-[85%] flex-col items-end gap-1"
               in:land={{ duration: 200 }}
@@ -1326,6 +1330,15 @@
                 <span class="me-2">{@render timestamp(l)}</span>
                 {@render keepActions(l, lineActions(l))}
               </div>
+              {#if delivery}
+                <p
+                  role="status"
+                  class="text-caption text-content-secondary flex items-start justify-end gap-1.5"
+                >
+                  <Icon name={delivery === 'sent' ? 'check' : 'alert'} size={14} class="shrink-0" />
+                  {FOLLOW_UP[delivery]}
+                </p>
+              {/if}
             </div>
             {#if l.failed}
               <p class="text-status-danger-label text-small ms-auto -mt-3.5" role="status">
@@ -1339,7 +1352,7 @@
           {:else}
             {@const held = heldLink(l.held)}
             {@const actions = lineActions(l)}
-            {@render decisions(l.trail?.decisions)}
+            {@render decisions(receipts.decisions.get(l.id) ?? l.trail?.decisions)}
             <article
               class="group flex min-w-0 flex-col gap-3"
               aria-label="Uuli's answer"
