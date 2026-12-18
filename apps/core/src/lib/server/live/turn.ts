@@ -80,6 +80,7 @@ export interface WriteTurn {
   offered?: string;
   noReplay?: boolean;
   requestCommands?: () => Promise<boolean>;
+  requestDownloads?: (command: string) => Promise<boolean>;
   roots: WriteRoot[];
   set: ChangeSet | null;
   /** Tell the open chat about a review card before the answer finishes. */
@@ -106,6 +107,7 @@ export interface LiveTurn {
   diagnostics?: ReturnType<typeof scope>;
   onTool?: () => void;
   shareUpdate?: (text: string, blocked?: boolean) => boolean;
+  canStartChats?: boolean;
   devTools?: import('./dev-tools.ts').DevTools;
   pagePermit?: import('../ai/permits.ts').PermitCall;
   webModel?: string;

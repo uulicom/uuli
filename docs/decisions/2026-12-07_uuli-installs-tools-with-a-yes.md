@@ -22,7 +22,7 @@ Why: a chat that can write and run in a repo still stopped at "install jq yourse
 
 - In a repo's work session, these may download, each as one plain command: `npm`, `pnpm`, `yarn` or `bun` install, ci or add; a virtual environment's own `pip install -r` in the folder; `uv sync`; `cargo fetch`; `go mod download`; `git fetch`, `pull` or `clone` over https. Each runs as its own words, never through a shell, with package scripts and builds off, and reaches only its registry's hosts through a proxy of Uuli's own; git reaches only the repo's remotes or a link the user typed (2026-12-10, `2026-12-10_the-box-opens-only-what-a-run-needs.md`).
 - A flag that points at another registry or config, a link that is not https, a second command (`;`, `&&`, a pipe) or a shell sign makes it not a download. A download inside a longer command is sent back to run on its own.
-- The yes is "Allow downloads" on the session bar, a click. It ends with the session. Every other command stays on localhost.
+- A click in Session details or on the inline download request allows downloads. The card shows the command and checkout. When install requests are off it explicitly offers to enable them too. An approval resumes the waiting command only in the same live session. It ends with the session. Every other command stays on localhost.
 - Still in the box: writes only in the folder, plus the managers' own caches (`~/.npm`, `~/.cache/uv`, `~/Library/Caches/pip`, `~/.cargo/registry`, `~/go/pkg/mod` and the like). A git download may also write the folder's `.git`, never its config, hooks or info.
 - `git push` stays off.
 

@@ -200,6 +200,7 @@ export const aiEvents = {
     outcome: z.enum(['saved', 'failed'])
   }),
   'chat.rename': z.strictObject({ outcome: z.enum(['saved', 'failed']) }),
+  'chat.handoff': z.strictObject({ outcome: z.enum(['declined', 'failed', 'partial', 'started']) }),
   'chat.worktree': z.strictObject({
     outcome: z.enum(['created', 'resumed', 'failed', 'trashed', 'deleted', 'cleanupFailed'])
   }),
@@ -207,6 +208,9 @@ export const aiEvents = {
     mode: z.enum(['ask', 'chat', 'always']),
     scope: z.enum(['chat', 'all']),
     outcome: z.enum(['saved', 'failed'])
+  }),
+  'chat.packagePermission': z.strictObject({
+    outcome: z.enum(['allowed', 'declined', 'unavailable'])
   }),
   'chat.modelChoice': z.strictObject({
     scope: z.enum(['chat', 'defaults', 'folder']),

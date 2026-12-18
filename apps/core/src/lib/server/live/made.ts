@@ -54,7 +54,11 @@ function itemWords(i: Item): string {
 /** A set's row: its first change named, and how many more. */
 function setRow(set: ChangeSet, title: string | null): ChatChange | null {
   // Only what reached the Mac: applied, or applied and undone since.
-  const done = set.items.filter((i) => i.state === 'applied' || i.state === 'undone');
+  const done = set.items.filter(
+    (i) =>
+      (i.state === 'applied' || i.state === 'undone') &&
+      ((i.kind !== 'command' && i.kind !== 'check') || !!i.changed?.length)
+  );
   if (!done.length) return null;
   const back = done.filter((i) => i.state === 'undone').length;
   const where = [...new Set(done.map((i) => dirname(i.toShown ?? i.shown)))];

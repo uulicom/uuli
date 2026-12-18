@@ -26,6 +26,7 @@ import {
   offersOf,
   sessionOf,
   setCommandsFine,
+  setSessionSaving,
   setCommitsFine,
   setFetchesFine,
   stopSession
@@ -71,6 +72,7 @@ async function viewOf(chat: string, ending = false) {
       requestId: workRequest(chat, 'commands', session.id),
       id: session.id,
       commandsFine: session.commandsFine === true,
+      fileSaving: session.fileSaving ?? 'default',
       folder: session.shown,
       isolated: !!session.worktree,
       cleanup: ending && session.worktree ? await reviewRemoval(session) : undefined,
@@ -154,6 +156,7 @@ async function change(
     clearOffers(chat);
     const commands =
       body.commands === true && !boxMissing() && setCommandsFine(chat, r.session.id, true);
+    const auto = body.fileSaving === 'auto' && setSessionSaving(chat, r.session.id, 'auto');
     if (id) finishWorkRequest(chat, id, body.requestId === id ? r.session.id : null);
     return {
       ok: true,
@@ -161,7 +164,8 @@ async function change(
         'You started a work session in ' +
         r.session.shown +
         '.' +
-        (commands ? ' You allowed checks and commands.' : '')
+        (commands ? ' You allowed checks and commands.' : '') +
+        (auto ? ' You allowed automatic file creation and edits here for this session.' : '')
     };
   }
   if (body.stop === true) {
@@ -204,6 +208,23 @@ async function change(
     clearOffers(chat);
     return { ok: true, receipt: 'You declined a work session.' };
   }
+  if (
+    typeof body.session === 'string' &&
+    (body.fileSaving === 'auto' || body.fileSaving === 'review' || body.fileSaving === 'default')
+  ) {
+    const ok = setSessionSaving(chat, body.session, body.fileSaving);
+    return ok
+      ? {
+          ok,
+          receipt:
+            body.fileSaving === 'auto'
+              ? 'You allowed automatic file creation and edits here for this session.'
+              : body.fileSaving === 'review'
+                ? 'You chose to review file changes in this session.'
+                : 'This session uses your file saving settings.'
+        }
+      : { ok, message: 'This work session ended.' };
+  }
   if (typeof body.commandsFine === 'boolean' && typeof body.session === 'string') {
     const access = await (await memory()).getSetting<AccessChoice>('access');
     if (
@@ -232,6 +253,9 @@ async function change(
   // (docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md).
   if (typeof body.fetchesFine === 'boolean') {
     const access = await (await memory()).getSetting<AccessChoice>('access');
+    const current = sessionOf(chat);
+    if (!current || current.id !== body.session || (body.fetchesFine && !current.commandsFine))
+      return { ok: false, message: 'Check the current session and command access.' };
     if (body.fetchesFine && !installsOn(access))
       return {
         ok: false,

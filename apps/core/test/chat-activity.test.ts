@@ -206,3 +206,89 @@ test('follow-up confirmations stay with the sender live and after reopening', as
   assert.deepEqual(old.decisions.get('a'), ['Allowed commands']);
   assert.equal(followUpReceipts([first, next, { ...next, id: 'other' }, done]).decisions.size, 0);
 });
+
+test('late reviews stay between updates through approval and history reload', async () => {
+  const { withCards } = await import('../src/lib/chats/timeline.ts');
+  const { threadLines } = await import('../src/lib/chats/thread.ts');
+  const at = (ms: number) => new Date(ms).toISOString();
+  const question: Line = { id: 'q', role: 'you', text: 'Add tests', created_at: at(100) };
+  const updates = [300, 500].map((sentAt) => ({
+    id: String(sentAt),
+    provider: 'codex' as const,
+    after: 'q',
+    sentAt,
+    at: sentAt - 100,
+    text: 'Update'
+  }));
+  const file = (id: string, time: number) => ({
+    id,
+    at: at(time),
+    state: 'waiting' as const,
+    kind: 'create' as const,
+    why: 'Review new files',
+    shown: id,
+    added: 1,
+    removed: 0,
+    diff: []
+  });
+  const cmd = {
+    ...file('command', 200),
+    kind: 'command' as const,
+    state: 'applied' as const,
+    why: undefined
+  };
+  const set = {
+    id: 's',
+    mode: 'session' as const,
+    at: at(150),
+    message: null,
+    items: [cmd, file('a', 400), file('b', 600)]
+  };
+  const live = withCards(threadLines([question], updates), [set]);
+  assert.deepEqual(
+    live.map((r) => r.id),
+    ['q', 'change-s', 'post-300', 'change-s-a', 'post-500', 'change-s-b']
+  );
+  assert.ok('change' in live[3] && live[3].change.partial && live[3].change.items.length === 1);
+  const answer: Line = {
+    id: 'done',
+    role: 'uuli',
+    text: 'Done',
+    created_at: at(700),
+    sets: [{ ...set, message: 'done', items: set.items.map((i) => ({ ...i, state: 'applied' })) }]
+  };
+  question.trail = { steps: [], summary: '', ms: 600, posts: updates };
+  assert.deepEqual(
+    withCards(threadLines([question, answer]), [set]).map((r) => r.id),
+    [...live.map((r) => r.id), 'done']
+  );
+});
+
+test('command history keeps its place on both sides of an edit', async () => {
+  const { withCards } = await import('../src/lib/chats/timeline.ts');
+  const cmd = {
+    id: 'first',
+    kind: 'command' as const,
+    state: 'applied' as const,
+    code: 1,
+    changed: [],
+    added: 0,
+    removed: 0,
+    shown: 'Project',
+    diff: []
+  };
+  const edit = { ...cmd, kind: 'edit' as const, id: 'edit', code: undefined };
+  const set = {
+    id: 'steps',
+    mode: 'session' as const,
+    message: null,
+    at: new Date(400).toISOString(),
+    items: [cmd, edit, { ...cmd, id: 'last' }]
+  };
+  const cards = withCards([], [set]);
+  assert.deepEqual(
+    cards.map((c) => c.id),
+    ['change-steps', 'change-steps-edit', 'change-steps-last']
+  );
+  assert.ok(cards.every((c) => 'change' in c && c.change.partial));
+});

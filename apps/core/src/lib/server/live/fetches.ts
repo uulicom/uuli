@@ -11,7 +11,11 @@ import { recorded } from '../ai/ledger.ts';
 import { openGate } from '../gate/index.ts';
 import type { Fetching } from './box.ts';
 import { installsOn } from './installs.ts';
-import { sessionOf, type Session } from './session.ts';
+import { sessionOf, setFetchesFine, type Session } from './session.ts';
+import { memory } from '@uuli/memory';
+import { record } from '../diagnostics.ts';
+import { sensitiveInput } from '../direct-input.ts';
+import { askLocal, openPermitCall, closePermitCall } from '../ai/permits.ts';
 
 /** Where a fetch goes, for the ledger: its registry or, for git, the remote. */
 export type Registry = 'npm' | 'pypi' | 'crates.io' | 'proxy.golang.org' | 'git';
@@ -231,7 +235,7 @@ export const FETCH_TO: Record<Exclude<Registry, 'git'>, string> = {
 };
 
 export const FETCH_WAITS =
-  'This command downloads packages from the internet, and the user has not allowed downloads in this work session. Uuli ran nothing. Above the chat box they now see "Allow downloads". Tell them which command needs it and why, in one sentence.';
+  'No download ran. Package downloads require approval in Session details. Do not claim an approval card is visible.';
 
 export const FETCHES_OFF =
   '"Let Uuli install tools when you say yes" is off in Settings, so commands in a work session never reach the internet. Uuli ran nothing; tell the user.';
@@ -285,14 +289,92 @@ export async function fetchGate(
   return { net: { kind: f.kind, hosts, argv: f.argv } };
 }
 
-/**
- * `fetchGate` for a chat's work session as it is now, so a click on "Allow downloads" made while
- * the turn runs counts at once. `typed`: the user's own words this turn (`WriteTurn.typed`).
- */
-export const commandNet = (
+const DECLINED =
+  'No download ran. The request was declined, expired or the work session changed. Do not retry it.';
+
+// Pause the original command. A grant belongs only to the session shown on the card.
+export async function approveDownloads(
+  chat: string,
+  session: Session,
+  command: string,
+  signal: AbortSignal
+) {
+  const mem = await memory();
+  const current = () => {
+    const s = sessionOf(chat);
+    return !signal.aborted && s?.id === session.id && s.commandsFine === true;
+  };
+  const access = await mem.getSetting<AccessChoice>('access');
+  if (
+    !current() ||
+    !access?.liveReads ||
+    !access.liveWrites ||
+    access.privateMode ||
+    !fetchOf(command) ||
+    sensitiveInput(command)
+  )
+    return false;
+  const enable = !installsOn(access);
+  let outcome: 'allowed' | 'declined' | 'unavailable' = 'unavailable';
+  const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
+  try {
+    const yes = await askLocal(
+      call,
+      {
+        downloads: true,
+        enable,
+        title: 'Allow package downloads for this session?',
+        detail: session.shown
+      },
+      { Command: command },
+      signal
+    );
+    if (!yes) {
+      outcome = 'declined';
+      return false;
+    }
+    if (!current()) return false;
+    const latest = await mem.getSetting<AccessChoice>('access');
+    if (!current() || !latest?.liveWrites || !latest.liveReads || latest.privateMode) return false;
+    if (!installsOn(latest)) {
+      if (!enable) return false;
+      await mem.mergeSetting('access', { liveInstalls: true });
+    }
+    if (!current() || !setFetchesFine(chat, true)) return false;
+    outcome = 'allowed';
+    return true;
+  } finally {
+    record('chat.packagePermission', { outcome });
+    closePermitCall(call);
+  }
+}
+
+export async function commandNet(
   chat: string,
   session: Session,
   command: string,
   access: Pick<AccessChoice, 'liveInstalls'> | null,
-  typed = ''
-) => fetchGate(command, sessionOf(chat) ?? session, access, typed);
+  typed = '',
+  request?: () => Promise<boolean>
+) {
+  const latest = sessionOf(chat);
+  if (latest?.id !== session.id) return { refused: DECLINED };
+  if (!request || !fetchOf(command)) return fetchGate(command, latest, access, typed);
+  const mem = await memory();
+  let flags = await mem.getSetting<AccessChoice>('access');
+  if (!installsOn(flags) || !latest.fetchesFine) {
+    if (!(await request())) return { refused: DECLINED };
+    flags = await mem.getSetting<AccessChoice>('access');
+  }
+  const now = sessionOf(chat);
+  if (
+    now?.id !== session.id ||
+    !now.commandsFine ||
+    !now.fetchesFine ||
+    !flags?.liveWrites ||
+    !flags.liveReads ||
+    flags.privateMode
+  )
+    return { refused: DECLINED };
+  return fetchGate(command, now, flags, typed);
+}

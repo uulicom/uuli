@@ -41,6 +41,18 @@ export function reviewInput({ rule, line, column, attachment }: InputHint, field
   return `Check ${field} at line ${line}, character ${column} for ${INPUT_RULES[rule]}.`;
 }
 
+// Server locations for a submission refer to the trimmed text sent by withMarkers.
+export function editorHint(text: string, hint: InputHint): InputHint {
+  const prefix = text.slice(0, text.length - text.trimStart().length);
+  if (!prefix) return hint;
+  const lines = prefix.split('\n');
+  return {
+    ...hint,
+    line: hint.line + lines.length - 1,
+    column: hint.column + (hint.line === 1 ? Array.from(lines.at(-1)!).length : 0)
+  };
+}
+
 // The editor uses UTF-16 offsets. Columns in the warning count Unicode code points.
 export function inputOffset(text: string, { line, column }: InputHint): number {
   const lines = text.split('\n');

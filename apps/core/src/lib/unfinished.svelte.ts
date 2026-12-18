@@ -1,5 +1,5 @@
 import { withMarkers, withoutMarkers, type Attachment } from './chats/attachments.ts';
-import { readInputHint, reviewInput, type InputHint } from './input-warning.ts';
+import { editorHint, readInputHint, reviewInput, type InputHint } from './input-warning.ts';
 import { get, Refused } from '#lib/api.ts';
 import { toast } from '#lib/ui/toast.svelte.ts';
 
@@ -46,6 +46,11 @@ function save(slot: string) {
   clearTimeout(timers.get(slot));
   timers.delete(slot);
   const entry = entries[slot];
+  // Submitted messages trim leading whitespace and may append file markers.
+  const reviewText =
+    entry?.files?.length && slot.startsWith('chat:')
+      ? withMarkers(entry.body, entry.files)
+      : undefined;
   const write = async () => {
     try {
       if (entry !== entries[slot] && submitting.get(slot) !== entry) return;
@@ -53,11 +58,6 @@ function save(slot: string) {
       const saved = entry?.files?.length
         ? withoutMarkers(entry.body, entry.files).trim()
         : entry?.body;
-      // Review the exact message the user can send, including file markers.
-      const reviewText =
-        entry?.files?.length && slot.startsWith('chat:')
-          ? withMarkers(entry.body, entry.files)
-          : undefined;
       const body = JSON.stringify({
         slot,
         body: saved || null,
@@ -81,7 +81,7 @@ function save(slot: string) {
       if (e instanceof Refused && e.status === 422) {
         // The chat editor keeps one warning next to the affected draft, including on retry.
         if (entry && e.hint && slot.startsWith('chat:')) {
-          entry.hint = e.hint;
+          entry.hint = reviewText ? editorHint(entry.body, e.hint) : e.hint;
           return;
         }
         toast(
@@ -142,7 +142,7 @@ export function unfinished(slot: string) {
     },
     review(hint: InputHint) {
       const entry = submitting.get(slot);
-      if (entry) entry.submittedHint = hint;
+      if (entry) entry.submittedHint = editorHint(entry.body, hint);
     },
     // A later answer must not clear what the user is already typing next.
     submit() {
