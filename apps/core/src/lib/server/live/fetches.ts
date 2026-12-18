@@ -13,6 +13,7 @@ import type { Fetching } from './box.ts';
 import { installsOn } from './installs.ts';
 import { sessionOf, setFetchesFine, type Session } from './session.ts';
 import { memory } from '@uuli/memory';
+import { record } from '../diagnostics.ts';
 import { sensitiveInput } from '../direct-input.ts';
 import { askLocal, openPermitCall, closePermitCall } from '../ai/permits.ts';
 
@@ -314,6 +315,7 @@ export async function approveDownloads(
   )
     return false;
   const enable = !installsOn(access);
+  let outcome: 'allowed' | 'declined' | 'unavailable' = 'unavailable';
   const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
   try {
     const yes = await askLocal(
@@ -327,15 +329,22 @@ export async function approveDownloads(
       { Command: command },
       signal
     );
-    if (!yes || !current()) return false;
+    if (!yes) {
+      outcome = 'declined';
+      return false;
+    }
+    if (!current()) return false;
     const latest = await mem.getSetting<AccessChoice>('access');
     if (!current() || !latest?.liveWrites || !latest.liveReads || latest.privateMode) return false;
     if (!installsOn(latest)) {
       if (!enable) return false;
       await mem.mergeSetting('access', { liveInstalls: true });
     }
-    return current() && !!setFetchesFine(chat, true);
+    if (!current() || !setFetchesFine(chat, true)) return false;
+    outcome = 'allowed';
+    return true;
   } finally {
+    record('chat.packagePermission', { outcome });
     closePermitCall(call);
   }
 }

@@ -1444,7 +1444,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
 
 /** What run_command is told of package downloads (docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md). */
 const FETCH_NOTE =
-  "One exception: a package download run as one plain command (npm, pnpm, yarn or bun install, ci or add; a virtual environment's own pip install -r; uv sync; cargo fetch or build; go mod download; git fetch, pull or clone over https) pauses for inline approval if needed. Submit the exact standalone command instead of asking the user to find a setting. It reaches the internet only after approval, writing only the folder and the managers' caches. Never git push.";
+  "One exception: a package download run as one plain command (npm, pnpm, yarn or bun install, ci or add; a virtual environment's own pip install -r; uv sync; cargo fetch; go mod download; git fetch, pull or clone over https) pauses for inline approval if needed. Submit the exact standalone command instead of asking the user to find a setting. It reaches the internet only after approval, writing only the folder and the managers' caches. Never git push.";
 
 /**
  * install_tool, with "Let Uuli install tools when you say yes" on: an Install card the user
