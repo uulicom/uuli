@@ -1776,6 +1776,7 @@
     if (held || busy || picking || asking || onceAnswer || transcribing || dragging) return;
     if (starting) return cancelVoice();
     if (listening && listener) return stopListening(listener);
+    notifications = false;
     choosingMic = false;
     micChoice = '';
     spoken.stop();
@@ -2085,7 +2086,7 @@
   const shortcutWidth = $derived(
     held?.kind === 'agent' || (busy && voiceAsk) ? 'w-[27rem]' : held ? 'w-[18rem]' : ''
   );
-  const border = 'border-accent';
+  const border = devProfile ? 'border-status-success-label' : 'border-accent';
   const drawer = $derived(unfolded && notifications && !showActivity);
   function toggleNotifications() {
     choosingMic = false;
@@ -2129,80 +2130,16 @@
       ? 'rounded-20 w-[27rem]'
       : 'rounded-full'} {edge === 'bottom' ? 'flex-col-reverse' : 'flex-col'}"
   >
-    {#if unfolded && !showActivity}
-      <div
-        class="text-caption text-content-muted border-border-subtle flex shrink-0 items-center gap-2 border-b px-2.5 py-1.5 tabular-nums {edge ===
-        'bottom'
-          ? 'order-last'
-          : ''}"
-      >
-        {#if drawer}
-          <button
-            type="button"
-            onclick={toggleNotifications}
-            class="pressable text-accent-label hover:bg-accent-surface rounded-8 flex h-7 items-center gap-0.5 pe-1 font-semibold"
-            aria-label="Back to chat"
-            title="Back to chat"
-          >
-            <Icon name="chevron-right" class="rotate-180" size={16} />Back
-          </button>
-        {:else if devProfile}
-          <span
-            class="bg-status-success-surface text-status-success-label rounded-6 px-1 py-0.5 font-semibold"
-          >
-            Dev
-          </span>
-        {/if}
-        <div
-          class="flex min-w-0 flex-1 flex-wrap items-center justify-evenly gap-1.5"
-          aria-label="Chat activity"
-          role="group"
-        >
-          <span class:text-accent-label={!!counts.running}><b>{counts.running}</b> Running</span>
-          <span class:text-status-caution-label={!!counts.waiting}>
-            <b>{counts.waiting}</b> Waiting
-          </span>
-          <span class:text-status-caution-label={!!counts.blocked}>
-            <b>{counts.blocked}</b> Blocked
-          </span>
-          <span
-            title="Unread finished chats, including stopped runs"
-            class:text-status-success-label={!!counts.finished}
-          >
-            <b>{counts.finished}</b> Finished
-          </span>
-        </div>
-        <button
-          type="button"
-          aria-label={'Notifications, ' + counts.decisions + ' waiting'}
-          title="Notifications"
-          aria-pressed={drawer}
-          onclick={toggleNotifications}
-          class="pressable text-accent-label aria-pressed:bg-accent-surface hover:bg-accent-surface flex h-7 items-center gap-1 rounded-8 px-1.5 font-semibold"
-        >
-          <Icon name="bell" size={17} /><span>{counts.decisions}</span>
-        </button>
-      </div>
-    {/if}
-    {#if drawer}
-      <Notifications {rows} close={fold} />
-    {/if}
     <!-- svelte-ignore a11y_no_static_element_interactions -- the row is a handle: its button carries the role -->
     <div
-      class="{drawer
-        ? 'hidden'
-        : 'flex'} relative shrink-0 items-center gap-2 select-none {showActivity
+      class="relative flex shrink-0 items-center gap-2 select-none {showActivity
         ? unfolded
           ? 'h-11 w-[19rem] ps-1.5 pe-3.5'
           : 'h-11 max-w-[30rem] px-3.5'
         : 'h-8 cursor-grab active:cursor-grabbing'} {unfolded || flash || waiting
         ? 'px-[3px]'
         : ''} {showActivity ? shortcutWidth : ''} {unfolded && !showActivity
-        ? edge === 'left'
-          ? 'justify-start'
-          : edge === 'right'
-            ? 'justify-end'
-            : 'justify-center'
+        ? 'justify-center text-caption text-content-muted font-semibold tabular-nums'
         : ''}"
       onpointerdown={(e) => {
         if (!held && !busy && !recording) rowDown(e);
@@ -2259,36 +2196,98 @@
           {/if}
           <Icon name={openingMic ? 'clock' : 'mic'} size={15} />
         </button>
-        {#if inShell() && !recording}
-          <button
-            type="button"
-            class="pressable text-content-secondary hover:bg-surface-card-hover absolute grid size-6 place-items-center rounded-full {edge ===
-            'left'
-              ? 'start-8'
-              : edge === 'right'
-                ? 'end-8'
-                : 'start-[calc(50%+1rem)]'}"
-            title="Choose microphone"
-            aria-label="Choose microphone"
-            aria-expanded={choosingMic}
-            onclick={() => {
-              setOpen(true);
-              choosingMic = !choosingMic;
-            }}
+        {#if !showActivity}
+          {#if inShell() && !recording}
+            <button
+              type="button"
+              class="pressable text-content-secondary hover:bg-surface-card-hover absolute start-[calc(50%+1rem)] grid size-6 place-items-center rounded-full"
+              title="Choose microphone"
+              aria-label="Choose microphone"
+              aria-expanded={choosingMic}
+              onclick={() => {
+                setOpen(true);
+                notifications = false;
+                choosingMic = !choosingMic;
+              }}
+            >
+              <Icon name="chevron-down" size={16} class={choosingMic ? 'rotate-180' : ''} />
+            </button>
+          {/if}
+          <div
+            class="absolute start-2 end-2 flex items-center justify-between pointer-events-none"
+            role="group"
+            aria-label="Chat activity"
           >
-            <Icon name="chevron-down" size={16} class={choosingMic ? 'rotate-180' : ''} />
-          </button>
-        {/if}
-        {#if canClear && !choosingMic && !recording && !picking}
-          <Button
-            variant="quiet"
-            size="sm"
-            class="absolute {edge === 'right' ? 'start-1' : 'end-1'}"
-            title="Clear the pill and start a new request"
-            onclick={startFresh}
-          >
-            <Icon name="x" size={13} /> Clear
-          </Button>
+            <div class="pointer-events-auto flex items-center gap-3">
+              {#if drawer}
+                <button
+                  type="button"
+                  onclick={toggleNotifications}
+                  class="pressable text-accent-label hover:bg-accent-surface grid size-7 place-items-center rounded-full"
+                  aria-label="Back to chat"
+                  title="Back to chat"
+                >
+                  <Icon name="chevron-right" class="rotate-180" size={19} />
+                </button>
+              {:else if canClear && !choosingMic && !recording && !picking}
+                <button
+                  type="button"
+                  onclick={startFresh}
+                  class="pressable text-content-secondary hover:bg-surface-card-hover grid size-7 place-items-center rounded-full"
+                  aria-label="Clear the pill and start a new request"
+                  title="Clear the pill and start a new request"
+                >
+                  <Icon name="x" size={16} />
+                </button>
+              {/if}
+              <span
+                class="flex items-center gap-1"
+                title="Running"
+                class:text-accent-label={!!counts.running}
+              >
+                <Icon name="clock" size={16} />{counts.running}<span class="sr-only"> running</span>
+              </span>
+              <span
+                class="flex items-center gap-1"
+                title="Waiting for you"
+                class:text-status-caution-label={!!counts.waiting}
+              >
+                <Icon name="key" size={16} />{counts.waiting}<span class="sr-only">
+                  waiting for you
+                </span>
+              </span>
+            </div>
+            <div class="pointer-events-auto flex items-center gap-3">
+              <span
+                class="flex items-center gap-1"
+                title="Blocked"
+                class:text-status-caution-label={!!counts.blocked}
+              >
+                <Icon name="alert" size={16} />{counts.blocked}<span class="sr-only"> blocked</span>
+              </span>
+              <span
+                class="flex items-center gap-1"
+                title="Unread finished chats, including stopped runs"
+                class:text-status-success-label={!!counts.finished}
+              >
+                <Icon name="check" size={16} stroke={2.3} />{counts.finished}<span class="sr-only">
+                  finished
+                </span>
+              </span>
+              <button
+                type="button"
+                aria-label={'Notifications, ' + counts.decisions + ' waiting'}
+                title="Notifications"
+                aria-pressed={drawer}
+                onclick={toggleNotifications}
+                class="pressable text-accent-label aria-pressed:bg-accent-surface hover:bg-accent-surface flex h-7 items-center gap-1 rounded-8 px-1.5"
+              >
+                <Icon name="bell" size={17} /><span>
+                  {counts.decisions > 99 ? '99+' : counts.decisions}
+                </span>
+              </button>
+            </div>
+          </div>
         {/if}
       {/if}
       {#if showActivity}
@@ -2368,7 +2367,9 @@
       {/if}
     </div>
 
-    {#if unfolded && !drawer && choosingMic}
+    {#if drawer}
+      <Notifications {rows} close={fold} />
+    {:else if unfolded && choosingMic}
       <div class="border-border-subtle {edge === 'bottom' ? 'border-b' : 'border-t'}">
         <Microphone
           onpick={(name) => {
