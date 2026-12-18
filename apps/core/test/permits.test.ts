@@ -418,6 +418,27 @@ test('with Codex as the AI, the tools switch gives no tools', async () => {
   assert.equal(await toolsAllowed(), false);
 });
 
+test('approved Mac commands carry the login name without inheriting provider credentials', async () => {
+  const { macCommandEnv } = await import('../src/lib/server/live/mac-command.ts');
+  const { userInfo } = await import('node:os');
+  const env = macCommandEnv();
+  assert.ok(env.USER);
+  assert.equal(env.USER, userInfo().username);
+  assert.equal(env.LOGNAME, env.USER);
+  assert.equal(env.HOME, process.env.HOME);
+  assert.deepEqual(Object.keys(env).sort(), [
+    'GIT_TERMINAL_PROMPT',
+    'HOME',
+    'LANG',
+    'LOGNAME',
+    'PATH',
+    'SHELL',
+    'TERM',
+    'TMPDIR',
+    'USER'
+  ]);
+});
+
 test('a Mac command has one decision, never a reusable permission, with metadata-only history', async () => {
   const { askMacCommand, reviewable } = await import('../src/lib/server/live/mac-command.ts');
   const mem = await memory();

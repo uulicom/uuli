@@ -1,5 +1,5 @@
 import { realpathSync, statSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import { isAbsolute, relative } from 'node:path';
 import { chatAccess } from '../chat-context.ts';
 import { memory } from '@uuli/memory';
@@ -87,6 +87,31 @@ function directory(cwd: string, root: string) {
   } catch {
     /* Moved or removed before approval. */
   }
+}
+
+// Claude needs USER to find the current login. Keep provider tokens out of the child.
+export function macCommandEnv(): NodeJS.ProcessEnv {
+  const { username } = userInfo();
+  return {
+    HOME: homedir(),
+    USER: username,
+    LOGNAME: username,
+    TMPDIR: tmpdir(),
+    LANG: 'en_US.UTF-8',
+    SHELL: '/bin/bash',
+    PATH: [
+      '/usr/bin',
+      '/bin',
+      '/usr/sbin',
+      '/sbin',
+      '/opt/homebrew/bin',
+      '/usr/local/bin',
+      homedir() + '/.local/bin',
+      ...(process.env.PATH ?? '').split(':').filter(isAbsolute)
+    ].join(':'),
+    GIT_TERMINAL_PROMPT: '0',
+    TERM: 'dumb'
+  };
 }
 
 // Only this closure can run the reviewed text. No part of the command comes back from the UI.
@@ -178,24 +203,7 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
         pieces: 1
       },
       async () => {
-        const env: NodeJS.ProcessEnv = {
-          HOME: homedir(),
-          TMPDIR: tmpdir(),
-          LANG: 'en_US.UTF-8',
-          SHELL: '/bin/bash',
-          PATH: [
-            '/usr/bin',
-            '/bin',
-            '/usr/sbin',
-            '/sbin',
-            '/opt/homebrew/bin',
-            '/usr/local/bin',
-            homedir() + '/.local/bin',
-            ...(process.env.PATH ?? '').split(':').filter(isAbsolute)
-          ].join(':'),
-          GIT_TERMINAL_PROMPT: '0',
-          TERM: 'dumb'
-        };
+        const env = macCommandEnv();
         const profile = turn.agent.profileDir;
         if (profile) {
           if (!ownProfileDir(profile)) return { ok: false, tokens: null };
