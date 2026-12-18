@@ -78,7 +78,7 @@
   import { work } from '#lib/chats/work.svelte.ts';
   import InstallCard from '#lib/chats/InstallCard.svelte';
   import PermitCard from '#lib/permits/PermitCard.svelte';
-  import { permits } from '#lib/permits/permits.svelte.ts';
+  import { permits, reviewTarget } from '#lib/permits/permits.svelte.ts';
   import { installs } from '#lib/chats/installs.svelte.ts';
   import RuleMade from '#lib/chats/RuleMade.svelte';
   import DraftCard from '#lib/chats/DraftCard.svelte';
@@ -259,6 +259,37 @@
   });
   let earlierSteps = $state<Record<string, number>>({});
   const current = $derived(liveRows.at(-1));
+  // The HUD points to one decision, including when its chat is already open.
+  $effect(() => {
+    const request = reviewTarget.current;
+    const panel = scroller;
+    if (!request || request.id !== id || !panel || !historyReady) return;
+    let frame = 0;
+    const find = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const card = panel.querySelector<HTMLElement>(
+          '[data-approval="' + CSS.escape(request.target) + '"]'
+        );
+        if (!card) return;
+        card.scrollIntoView({ block: 'center', behavior: 'instant' });
+        card.tabIndex = -1;
+        card.focus({ preventScroll: true });
+        reviewTarget.current = undefined;
+      });
+    };
+    const observer = new MutationObserver(find);
+    observer.observe(panel, { childList: true, subtree: true });
+    find();
+    const timer = setTimeout(() => {
+      reviewTarget.current = undefined;
+    }, 3000);
+    return () => {
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  });
   const chatAsks = $derived(permits.asks.filter((a) => a.chat === id));
   const timeline = $derived(
     withCards(messages, thinking ? chats.liveSets?.[id] : undefined, chatAsks)
@@ -1294,7 +1325,12 @@
           {#if 'change' in l}
             <ChangeSummary sets={[l.change]} chat={id} drafts={draftsIn(l.trail)} />
           {:else if 'permit' in l}
-            <div class="max-w-[85%]" in:land={{ duration: 200 }}>
+            <div
+              data-approval={l.id}
+              tabindex="-1"
+              class="max-w-[85%] rounded-16 focus:outline-accent focus:outline-2"
+              in:land={{ duration: 200 }}
+            >
               <PermitCard ask={l.permit} />
             </div>
           {:else if l.post}

@@ -4,6 +4,7 @@
    * every screen's marks agree and none ships a logo. Add a name here, never an inline path.
    */
   const PATHS = {
+    bell: 'M5 10a7 7 0 0 1 14 0v3l2 4H3l2-4Zm5 10a2.5 2.5 0 0 0 4 0',
     rocket:
       'M7.5 13.5C10 6.5 15 3 21 3c0 6-3.5 11-10.5 13.5l-3-3ZM9.5 9H6L3 12l4.5 1.5M15 14.5V18l-3 3-1.5-4.5M6.5 16.5C4.5 17 4 18.5 3.5 20.5c2-.5 3.5-1 4-3M16.8 9a1.8 1.8 0 1 1-3.6 0 1.8 1.8 0 1 1 3.6 0Z',
     terminal: 'M3.5 5h17v14h-17ZM7 9l3 3-3 3m6 0h4',

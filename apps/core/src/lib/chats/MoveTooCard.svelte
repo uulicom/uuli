@@ -64,6 +64,7 @@
 </script>
 
 <ActionCard
+  approval
   icon="list"
   label={note.where ?? 'Tasks'}
   title={note.text}

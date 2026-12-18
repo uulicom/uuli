@@ -67,6 +67,7 @@
 </script>
 
 <ActionCard
+  approval={note.waiting}
   icon={note.waiting ? 'calendar' : 'check'}
   label={note.waiting ? 'Calendar · Your review' : 'Calendar · Done'}
   title={note.text}

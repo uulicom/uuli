@@ -43,6 +43,7 @@ test('the same closed schema guards storage, report and clear', async () => {
       'chat.commitSelection',
       'voice.state',
       'chat.failed',
+      'hud.notification',
       'ui.failed',
       'database.operation',
       'openBrain.import',
@@ -643,4 +644,22 @@ test('app launch logs and exports an outcome without app or file names', async (
   const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
   assert.match(strFromU8(files['events.jsonl']), /chat.launch/);
+});
+
+test('HUD actions keep only the outcome in local history and exports', async () => {
+  const db = openHistory(join(root, 'hud'));
+  await withHistory(db, async () => {
+    record('hud.notification', { outcome: 'opened' });
+    // @ts-expect-error HUD chat names and commands must never be stored
+    record('hud.notification', { outcome: 'failed', title: secret, command: secret });
+  });
+  const rows = db.read(0);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].data, { outcome: 'opened' });
+  assert.ok(!JSON.stringify(rows).includes(secret));
+  const archive = await bundle(db, { action: 'export', range: 'day' });
+  const files = unzipSync(archive!.bytes);
+  assert.match(strFromU8(files['events.jsonl']), /hud.notification/);
+  for (const contents of Object.values(files)) assert.ok(!strFromU8(contents).includes(secret));
+  db.close();
 });

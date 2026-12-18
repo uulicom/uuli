@@ -70,6 +70,9 @@ export interface ChatActivity {
   last: number;
   updates: number;
   review?: boolean;
+  fileReviews?: number;
+  fileRevision?: number;
+  workApproval?: ProgressView['workApproval'];
   provider?: AgentCli;
 }
 
