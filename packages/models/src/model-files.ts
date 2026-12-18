@@ -14,6 +14,18 @@ export function modelUrl(model: ModelFiles, file: string) {
   return 'https://huggingface.co/' + source.repo + '/resolve/' + source.rev + '/' + file;
 }
 
+type Host = 'huggingface.co' | 'models.uuli.com';
+type Transfer = (
+  host: Host,
+  urls: readonly string[],
+  receive: () => Promise<void>
+) => Promise<void>;
+
+function mirrorUrl(hash: string) {
+  if (!/^[a-f0-9]{64}$/.test(hash)) throw Error('Invalid model digest.');
+  return 'https://models.uuli.com/sha256/' + hash;
+}
+
 const checked = new Map<string, string>();
 
 // Verify once on first use and again if a file changes. Refuse extra configs and links.
@@ -54,8 +66,11 @@ export class ModelDownloadError extends Error {
   }
 }
 
+// Only a missing file or an outage can switch hosts. Verification failures stop the install.
+class Unavailable extends ModelDownloadError {}
+
 function interrupted(): never {
-  throw new ModelDownloadError('The connection to Hugging Face was interrupted. Try again.', 0);
+  throw new Unavailable('The model download was interrupted. Try again.', 0);
 }
 
 async function response(
@@ -65,13 +80,14 @@ async function response(
   offset: number,
   size: number
 ) {
+  const mirror = /^https:\/\/models\.uuli\.com\/sha256\/[a-f0-9]{64}$/.test(url.href);
   for (let hop = 0; hop < 6; hop++) {
     if (
       url.protocol !== 'https:' ||
       url.port ||
       url.username ||
       url.password ||
-      !(url.hostname === 'huggingface.co' || url.hostname.endsWith('.hf.co'))
+      (!mirror && !(url.hostname === 'huggingface.co' || url.hostname.endsWith('.hf.co')))
     )
       break;
     const result = await request(url, {
@@ -92,6 +108,7 @@ async function response(
     await body?.cancel().catch(() => {});
     const location = headers.get('location');
     if (location && [301, 302, 303, 307, 308].includes(status)) {
+      if (mirror) break;
       url = new URL(location, url);
       continue;
     }
@@ -99,8 +116,10 @@ async function response(
       throw new ModelDownloadError('The server returned the wrong part of the file. Try again.');
     const retry = status === 408 || status === 429 || status >= 500;
     const delay = Number(headers.get('retry-after') ?? 0) * 1000;
-    throw new ModelDownloadError(
-      'Hugging Face returned HTTP ' + status + '. Try again later.',
+    const host = mirror ? 'Uuli’s model server' : 'Hugging Face';
+    const Failure = retry || status === 404 || status === 410 ? Unavailable : ModelDownloadError;
+    throw new Failure(
+      host + ' returned HTTP ' + status + '. Try again later.',
       retry && delay >= 0 && delay <= 30000 ? delay : undefined
     );
   }
@@ -170,22 +189,46 @@ export async function installModel(
   model: ModelFiles,
   request: typeof fetch,
   signal: AbortSignal,
-  progress: (bytes: number) => void = () => {}
+  progress: (bytes: number) => void = () => {},
+  transfer: Transfer = (_host, _urls, receive) => receive()
 ) {
   const root = dirname(dir);
   await mkdir(root, { recursive: true, mode: 0o700 });
   if (!(await lstat(root)).isDirectory()) throw new Error('Invalid model folder.');
   const stage = await mkdtemp(join(root, '.partial-'));
   let done = 0;
-  try {
-    for (const [name, size, hash] of model.files) {
-      signal.throwIfAborted();
-      const path = join(stage, name);
-      await mkdir(dirname(path), { recursive: true });
-      await downloadFile(path, modelUrl(model, name), size, hash, request, signal, (bytes) =>
-        progress(done + bytes)
+  let next = 0;
+  async function remaining(host: Host) {
+    signal.throwIfAborted();
+    const urls = model.files
+      .slice(next)
+      .map(([name, , hash]) =>
+        host === 'huggingface.co' ? modelUrl(model, name) : mirrorUrl(hash)
       );
-      done += size;
+    await transfer(host, Object.freeze(urls), async () => {
+      for (const url of urls) {
+        signal.throwIfAborted();
+        const [name, size, hash] = model.files[next];
+        const path = join(stage, name);
+        await mkdir(dirname(path), { recursive: true });
+        await downloadFile(path, url, size, hash, request, signal, (bytes) =>
+          progress(done + bytes)
+        );
+        done += size;
+        next++;
+      }
+    });
+    if (next !== model.files.length) throw Error('Incomplete model download.');
+  }
+  try {
+    try {
+      await remaining('huggingface.co');
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!(error instanceof Unavailable)) throw error;
+      // Keep verified files. Restart the unfinished file from byte zero on the mirror.
+      progress(done);
+      await remaining('models.uuli.com');
     }
     signal.throwIfAborted();
     await rename(stage, dir);

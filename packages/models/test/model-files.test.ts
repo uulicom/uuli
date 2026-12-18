@@ -65,7 +65,7 @@ test('verify before publishing and recheck a changed file even if its size match
 test('invalid bytes, unsafe redirects and cancellation leave no partial installation', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'dictation-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  for (const value of ['wrong', 'oversized', 'redirect', 'cancel']) {
+  for (const value of ['wrong', 'oversized', 'redirect', 'cross-host', 'forbidden', 'cancel']) {
     const control = new AbortController();
     let calls = 0;
     await assert.rejects(
@@ -75,6 +75,9 @@ test('invalid bytes, unsafe redirects and cancellation leave no partial installa
         async () => {
           calls++;
           if (value === 'redirect') return Response.redirect('https://hf.co.example/files');
+          if (value === 'cross-host')
+            return Response.redirect('https://models.uuli.com/sha256/' + model.files[0][2]);
+          if (value === 'forbidden') return new Response(null, { status: 403 });
           if (value === 'cancel') control.abort();
           return new Response(value);
         },
@@ -82,6 +85,103 @@ test('invalid bytes, unsafe redirects and cancellation leave no partial installa
       )
     );
     assert.equal(calls, 1);
+    assert.deepEqual(await readdir(root), []);
+  }
+});
+
+test('a removed revision switches only unfinished files to their pinned digest URLs', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'dictation-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const dir = join(root, 'model');
+  const values = ['one', 'two', 'end'];
+  const files: ModelFiles['files'] = values.map((value) => [
+    value,
+    value.length,
+    createHash('sha256').update(value).digest('hex')
+  ]);
+  files[1][3] = { repo: 'test/vocab', rev: 'xyz' };
+  const input = { ...model, files };
+  const calls: string[] = [];
+  const bytes: number[] = [];
+  await installModel(
+    dir,
+    input,
+    async (url, init) => {
+      calls.push(String(url));
+      assert.equal(init?.redirect, 'manual');
+      assert.equal(init?.credentials, 'omit');
+      if (calls.length === 2) return new Response(null, { status: 404 });
+      return new Response(values[calls.length === 1 ? 0 : calls.length - 2]);
+    },
+    new AbortController().signal,
+    (n) => bytes.push(n)
+  );
+  assert.deepEqual(calls, [
+    'https://huggingface.co/test/speech/resolve/abc/one',
+    'https://huggingface.co/test/vocab/resolve/xyz/two',
+    'https://models.uuli.com/sha256/' + files[1][2],
+    'https://models.uuli.com/sha256/' + files[2][2]
+  ]);
+  assert.equal(bytes.at(-1), 9);
+  assert.ok(await intact(dir, input));
+});
+
+test('the mirror starts fresh after an interruption and ignores the earlier partial bytes', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'dictation-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const dir = join(root, 'model');
+  const bytes: number[] = [];
+  let calls = 0;
+  await installModel(
+    dir,
+    model,
+    async (url, init) => {
+      const range = new Headers(init?.headers).get('Range');
+      if (++calls === 1) return new Response('xx');
+      if (calls === 2) {
+        assert.equal(range, 'bytes=2-');
+        return new Response(null, { status: 503, headers: { 'Retry-After': '120' } });
+      }
+      assert.equal(range, null);
+      assert.equal(String(url), 'https://models.uuli.com/sha256/' + model.files[0][2]);
+      return new Response('hello');
+    },
+    new AbortController().signal,
+    (n) => bytes.push(n)
+  );
+  assert.deepEqual(bytes, [2, 0, 5]);
+  assert.ok(await intact(dir, model));
+});
+
+test('the fallback rejects redirects, invalid files, cancellation and missing ledger entries', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'dictation-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const mode of ['redirect', 'wrong', 'oversized', 'cancel', 'blocked', 'both missing']) {
+    const control = new AbortController();
+    const calls: string[] = [];
+    await assert.rejects(
+      installModel(
+        join(root, 'model'),
+        model,
+        async (url) => {
+          calls.push(String(url));
+          if (calls.length === 1) {
+            if (mode === 'cancel') control.abort();
+            return new Response(null, { status: 410 });
+          }
+          if (mode === 'redirect') return Response.redirect('https://cdn.hf.co/other');
+          if (mode === 'both missing') return new Response(null, { status: 404 });
+          return new Response(mode);
+        },
+        control.signal,
+        undefined,
+        async (host, _urls, receive) => {
+          if (mode === 'blocked' && host === 'models.uuli.com') throw Error('No ledger');
+          await receive();
+        }
+      )
+    );
+    assert.equal(calls.length, mode === 'cancel' || mode === 'blocked' ? 1 : 2);
     assert.deepEqual(await readdir(root), []);
   }
 });

@@ -72,6 +72,12 @@ For an app-only change, keep the same pins. For a model change, prepare only the
 
 Run `node packages/models/scripts/check-runtime.ts sources packages/models/assets` after fetching the shipping inputs. Run `node packages/models/scripts/check-runtime.ts public` to check the public manifest, sizes and SHA-256 digests. Both checks must pass before a draft can be prepared. GitHub needs no R2 write credentials.
 
+### Dictation downloads
+
+The installer fetches Parakeet V2. Settings downloads optional dictation models. Both try Hugging Face first. If a revision disappears or retries fail, they keep completed files and request the rest at `https://models.uuli.com/sha256/<digest>`. A bad digest, unexpected redirect or cancellation stops installation.
+
+Run `node packages/models/scripts/dictation-inventory.ts` for the app’s pinned files, source revisions and licence texts. Mirror only files cleared for redistribution. Include the notices and licences, keep each digest path immutable and verify the public bytes before relying on them. These files are separate from the runtime pack manifest. Changing a model’s bytes still requires a reviewed app update.
+
 ## Sign as New Altitude
 
 1. Sign in to Apple Developer under the **New Altitude organization team**. Its Account Holder can issue a **Developer ID Application** certificate. If the team already has a valid exportable identity and its private key, use that identity. Otherwise, on the signing Mac open **Keychain Access → Certificate Assistant → Request a Certificate From a Certificate Authority**. Save the request to disk. In **Certificates, Identifiers & Profiles → Certificates → +**, select **Developer ID Application**, upload the request and download the certificate. Double-click it on the Mac that generated the request. [Apple’s certificate instructions](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) and [certificate signing request instructions](https://developer.apple.com/help/account/certificates/create-a-certificate-signing-request/).

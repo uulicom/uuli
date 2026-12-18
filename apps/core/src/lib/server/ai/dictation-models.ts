@@ -10,7 +10,6 @@ import {
   dictationFiles,
   installModel,
   intact,
-  modelUrl,
   ModelDownloadError,
   WHISPER_MODEL,
   type SpeechModel
@@ -157,31 +156,34 @@ async function download(current: NonNullable<typeof job>) {
     issue = 'Free up space on this Mac and try again.';
     return;
   }
-  const gate = await openGate('fetch');
-  const result = await recorded(
-    {
-      gate,
-      to: 'huggingface.co',
-      profile: null,
-      model: id,
-      tools: false,
-      pieces: model.files.length,
-      bytes: model.files.reduce((sum, [file]) => sum + Buffer.byteLength(modelUrl(model, file)), 0)
+  await installModel(
+    directory(id),
+    model,
+    (url, init) => fetch(url, init),
+    AbortSignal.any([controller.signal, AbortSignal.timeout(30 * 60 * 1000)]),
+    (bytes) => {
+      current.bytes = bytes;
     },
-    async () => {
-      await installModel(
-        directory(id),
-        model,
-        (url, init) => fetch(url, init),
-        AbortSignal.any([controller.signal, AbortSignal.timeout(30 * 60 * 1000)]),
-        (bytes) => {
-          current.bytes = bytes;
+    async (to, urls, receive) => {
+      const result = await recorded(
+        {
+          gate: await openGate('fetch'),
+          to,
+          profile: null,
+          model: id,
+          tools: false,
+          pieces: urls.length,
+          bytes: urls.reduce((sum, url) => sum + Buffer.byteLength(url), 0)
+        },
+        async () => {
+          await receive();
+          return { ok: true, tokens: null };
         }
       );
-      return { ok: true, tokens: null };
+      if (!result.ledgerId)
+        throw new ModelDownloadError('Uuli couldn’t record the download. Try again.');
     }
   );
-  if (!result.ledgerId) issue = 'Uuli couldn’t record the download. Try again.';
 }
 
 function downloadIssue(error: unknown) {

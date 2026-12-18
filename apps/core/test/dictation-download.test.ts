@@ -45,12 +45,19 @@ test('only a recorded download can request pinned files, and installation leaves
   t.mock.module('../src/lib/server/homes.ts', { exports: { ...homes, readHome: homedir } });
   let requests = 0;
   let reply = () => new Response('hello');
+  let mirror = () => new Response(null, { status: 404 });
   t.mock.method(globalThis, 'fetch', async (url: URL) => {
     requests++;
     const [row] = await mem.egress({ limit: 1 });
-    assert.equal(row.to, 'huggingface.co');
+    assert.equal(row.to, url.hostname);
     assert.equal(row.purpose, 'fetch');
     assert.equal(row.model, id);
+    assert.equal(row.pieces, 1);
+    assert.equal(row.bytes, Buffer.byteLength(String(url)));
+    if (url.hostname === 'models.uuli.com') {
+      assert.equal(String(url), 'https://models.uuli.com/sha256/' + fixture.files[0][2]);
+      return mirror();
+    }
     assert.equal(String(url), 'https://huggingface.co/example/test/resolve/abc/weights');
     downloading.resolve();
     await scanned.promise;
@@ -95,6 +102,25 @@ test('only a recorded download can request pinned files, and installation leaves
   assert.equal(await changeModel('download', id), undefined);
   assert.match((await finish()).issue, /Whisper Tiny.*integrity check/);
   reply = () => new Response(null, { status: 404 });
+  const before = requests;
+  await mem.db.query(
+    "alter table egress add constraint no_mirror check (to_ai <> 'models.uuli.com')"
+  );
+  try {
+    assert.equal(await changeModel('download', id), undefined);
+    assert.match((await finish()).issue, /record/);
+    assert.equal(requests, before + 1, 'no request to the mirror without a second ledger row');
+  } finally {
+    await mem.db.query('alter table egress drop constraint no_mirror');
+  }
   assert.equal(await changeModel('download', id), undefined);
   assert.match((await finish()).issue, /HTTP 404/);
+  mirror = () => new Response('hello');
+  assert.equal(await changeModel('download', id), undefined);
+  const recovered = await finish();
+  assert.ok(recovered.models.find((m) => m.id === id)?.installed);
+  assert.equal(recovered.selected, initial.selected);
+  const [backup, original] = await mem.egress({ limit: 2 });
+  assert.deepEqual([original.to, original.ok], ['huggingface.co', false]);
+  assert.deepEqual([backup.to, backup.ok], ['models.uuli.com', true]);
 });

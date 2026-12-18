@@ -155,7 +155,7 @@
       {#if expanded}
         <p class="text-small text-content-muted px-4 py-3">
           {status.canDownload
-            ? 'Hugging Face receives the model request and your IP address. After downloading, choose Use to switch models.'
+            ? 'Uuli tries Hugging Face first, then models.uuli.com if the download is unavailable. Each host you reach sees your IP address and the file request. Choose Use to switch models.'
             : 'Downloads are unavailable in this profile.'}
         </p>
         {#each available as model (model.id)}
