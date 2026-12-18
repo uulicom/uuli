@@ -35,6 +35,7 @@ export interface LiveRead {
   webFailure?: 'timeout' | 'limit' | 'unverified' | 'cancelled';
   /** This call created an approval the user can act on. */
   waiting?: true;
+  review?: () => Promise<LiveRead | undefined>;
   appliedFile?: true;
   page?: PageVisit;
   heading: string;

@@ -134,8 +134,8 @@ export const TOOL_MS: Record<LiveTool, number> = {
   offer_work_session: 5_000,
   list_checks: 5_000,
   // A run takes as long as its own limit, and the copy of the folder before it.
-  run_check: RUN_MS_MAX + 60_000,
-  run_command: RUN_MS_MAX + 60_000,
+  run_check: RUN_MS_MAX + PERMIT_WAIT_MS + 60_000,
+  run_command: RUN_MS_MAX + PERMIT_WAIT_MS + 60_000,
   commit: 30_000,
   // An install may take its whole limit, and the check that it is not there already.
   install_tool: INSTALL_MS + 60_000,
@@ -238,6 +238,8 @@ async function answer(
       ),
       isError: true
     };
+  if (turn.write && tool !== 'offer_work_session' && LIVE_TOOLS[tool].does !== 'read')
+    turn.write.noReplay = true;
   turn.calls++;
   const gate = await openGate(`live:${tool}`, turn.standIns ? { standIns: turn.standIns } : {});
   let got: LiveRead;
@@ -253,6 +255,7 @@ async function answer(
     console.error(`uuli: the chat's ${tool} failed`, e);
     got = { ...said('Uuli could not read that just now.'), failed: true };
   }
+  if (got.review) got = (await got.review()) ?? got;
   if (tool === 'read_page') {
     (turn.pages ??= []).push(got.page ?? { host: null, outcome: 'unavailable' });
   }
@@ -1382,7 +1385,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
       {
         title: 'Offer a work session',
         description:
-          'Shows a work session card for one Git repo, with the choice of a new isolated Git worktree or the current checkout. Call it when they ask for work in a repo that needs a session: running its tests, checks or commands, committing, or changes inside the repo. Only their click starts the session; then ask again.',
+          'Shows a work session card for one Git repo, with the choice of a new isolated Git worktree or the current checkout. Call it when they ask for work in a repo that needs a session: running its tests, checks or commands, committing, or changes inside the repo. Offer this first, before making changes. End your reply after the offer. Uuli can continue after approval. Never ask them to type Continue.',
         inputSchema: { path: filePath(turn).describe('The repo, such as "~/code/app"') }
       },
       ({ path }) => answer(turn, 'offer_work_session', async () => offerSession(turn, path))

@@ -72,9 +72,10 @@
       variant="primary"
       size="sm"
       disabled={busy}
-      onclick={() => void post({ start: offer.path, checkout, commands })}
+      onclick={() =>
+        void post({ start: offer.path, requestId: offer.requestId, checkout, commands })}
     >
-      {busy ? 'Starting…' : 'Start session'}
+      {busy ? 'Starting…' : offer.requestId ? 'Start and continue' : 'Start session'}
     </Button>
   </div>
   {#if details}

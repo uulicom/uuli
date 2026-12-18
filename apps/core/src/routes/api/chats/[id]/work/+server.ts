@@ -1,3 +1,4 @@
+import { finishWorkRequest, workRequest } from '#lib/server/live/work-wait.ts';
 import { keepCardAction } from '#lib/server/chat-actions.ts';
 import { error, json } from '@sveltejs/kit';
 import type { AccessChoice } from '@uuli/contract';
@@ -47,6 +48,7 @@ async function viewOf(chat: string) {
   const isolated = !session && (suggested || offers.length) ? await isolateByDefault(chat) : false;
   const option = (path: string) => ({
     path,
+    requestId: workRequest(chat, 'start', path),
     shown: shown(path, home),
     isolated,
     base:
@@ -58,6 +60,7 @@ async function viewOf(chat: string) {
   const ready = session ? await sessionFiles(session) : null;
   return {
     session: session && {
+      requestId: workRequest(chat, 'commands', session.id),
       id: session.id,
       commandsFine: session.commandsFine === true,
       folder: session.shown,
@@ -110,6 +113,17 @@ async function change(
   chat: string,
   body: Record<string, unknown>
 ): Promise<{ ok: boolean; message?: string; receipt?: string; [k: string]: unknown }> {
+  const target = typeof body.start === 'string' ? body.start : body.session;
+  const id =
+    typeof target === 'string'
+      ? workRequest(
+          chat,
+          typeof body.start === 'string' || body.notNow === true ? 'start' : 'commands',
+          target
+        )
+      : undefined;
+  if (body.requestId !== undefined && (!id || body.requestId !== id))
+    return { ok: false, message: 'This request has ended. Open the session again.' };
   if (typeof body.start === 'string') {
     const mode = body.checkout;
     if (
@@ -125,6 +139,7 @@ async function change(
     clearOffers(chat);
     const commands =
       body.commands === true && !boxMissing() && setCommandsFine(chat, r.session.id, true);
+    if (id) finishWorkRequest(chat, id, body.requestId === id ? r.session.id : null);
     return {
       ok: true,
       receipt:
@@ -134,9 +149,17 @@ async function change(
         (commands ? ' You allowed checks and commands.' : '')
     };
   }
-  if (body.stop === true)
+  if (body.stop === true) {
+    const session = sessionOf(chat);
+    if (session) finishWorkRequest(chat, workRequest(chat, 'commands', session.id), null);
     return { ok: stopSession(chat), receipt: 'You stopped the work session.' };
+  }
+  if (body.skipCommands === true && id && body.requestId === id) {
+    finishWorkRequest(chat, id, null);
+    return { ok: true };
+  }
   if (body.notNow === true) {
+    if (id) finishWorkRequest(chat, id, null);
     clearOffers(chat);
     return { ok: true, receipt: 'You declined a work session.' };
   }
@@ -147,8 +170,11 @@ async function change(
       (access?.liveReads !== true || access.liveWrites !== true || boxMissing())
     )
       return { ok: false, message: 'File access and a sandbox are required.' };
+    const ok = setCommandsFine(chat, body.session, body.commandsFine);
+    if (ok && id)
+      finishWorkRequest(chat, id, body.requestId === id && body.commandsFine ? body.session : null);
     return {
-      ok: setCommandsFine(chat, body.session, body.commandsFine),
+      ok,
       receipt: body.commandsFine
         ? 'You allowed checks and commands for this session.'
         : 'You stopped allowing checks and commands.'

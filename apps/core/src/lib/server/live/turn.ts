@@ -77,6 +77,9 @@ export interface TurnTools {
 export interface WriteTurn {
   chat: string;
   session: Session | null;
+  offered?: string;
+  noReplay?: boolean;
+  requestCommands?: () => Promise<boolean>;
   roots: WriteRoot[];
   set: ChangeSet | null;
   /** Tell the open chat about a review card before the answer finishes. */

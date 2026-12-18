@@ -1316,7 +1316,7 @@ describe('a refused change in the chat', () => {
     const said = await call(turn.token, 'offer_work_session', { path: '~/Code/saltmarsh' });
     const not = await call(turn.token, 'offer_work_session', { path: '~/Notes' });
     closeTurn(turn);
-    assert.match(said, /work session card for ~\/Code\/saltmarsh .*“Start session”/);
+    assert.match(said, /work session card for ~\/Code\/saltmarsh .*Uuli handles approval/);
     assert.deepEqual(offersOf(CHAT), [realRepo()]);
     assert.match(not, /not in a repo/);
   });
@@ -2235,4 +2235,80 @@ test('an inline PNG uses only the generated snapshot, before and after approval'
   assert.equal(applySet(set, codeFor(set), ACCESS).applied, 1);
   writeFileSync(path, 'a different file');
   assert.deepEqual(Buffer.from(await (await get(item.id)).arrayBuffer()), png);
+});
+
+test('a work request pauses once and refreshes its tools after explicit approval', async (t) => {
+  const { fakeCli } = await import('./fake-cli.ts');
+  const { toolThrough } = await import('./tool-notes.ts');
+  const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
+  const { answerQuestion } = await import('../src/lib/server/ask.ts');
+  const { AnswerProgress } = await import('../src/lib/server/chat-progress.ts');
+  const { workRequest, finishWorkRequest } = await import('../src/lib/server/live/work-wait.ts');
+  const chat = 'work-reentry';
+  const db = await memory();
+  await db.setSetting('access', ACCESS);
+  const fake = fakeCli(async (run) => {
+    if (fake.runs.length === 1)
+      await toolThrough(run, 'offer_work_session', { path: '~/Code/saltmarsh' });
+    else assert.ok(sessionOf(chat));
+    return { text: fake.runs.length === 1 ? 'Ready to start.' : 'The session is active.' };
+  });
+  useCliRunner(fake.runner);
+  const stop = new AbortController();
+  t.after(() => {
+    stop.abort();
+    useCliRunner(null);
+    stopSession(chat);
+    clearOffers(chat);
+  });
+  const question = 'Run the project checks';
+  const progress = new AnswerProgress(question, []);
+  const answer = answerQuestion({ chat, question, progress, signal: stop.signal });
+  for (let i = 0; i < 200 && !progress.view().workApproval; i++)
+    await new Promise((r) => setTimeout(r, 10));
+  assert.equal(progress.view().workApproval, 'start');
+  assert.ok(progress.activity().review);
+  const id = workRequest(chat, 'start', realRepo());
+  assert.ok(id);
+  const session = startSession(chat, realRepo(), ACCESS);
+  assert.ok(session.ok);
+  finishWorkRequest(chat, id, session.session.id);
+  assert.equal((await answer).answer, 'The session is active.');
+  assert.equal(fake.runs.length, 2);
+});
+
+test('a work session waits on an actual file decision without retrying the write', async (t) => {
+  const chat = 'work-review';
+  const db = await memory();
+  await db.setSetting('access', ACCESS);
+  assert.ok(startSession(chat, realRepo(), ACCESS).ok);
+  const turn = openTurn({
+    agent: ACCESS.agent,
+    access: ACCESS,
+    chat,
+    question: 'Delete the disposable file',
+    firstLine: 1,
+    now: new Date()
+  })!;
+  const file = join(repo, 'disposable.txt');
+  writeFileSync(file, 'sample');
+  t.after(() => {
+    closeTurn(turn);
+    stopSession(chat);
+    rmSync(file, { force: true });
+  });
+  const seen = Promise.withResolvers<void>();
+  turn.write!.onChange = () => seen.resolve();
+  const result = call(turn.token, 'delete_file', {
+    path: '~/Code/saltmarsh/disposable.txt',
+    because: 'Delete the disposable file'
+  });
+  await Promise.race([seen.promise, result]);
+  const set = turn.write!.set!;
+  assert.equal(set.items[0].state, 'waiting');
+  assert.equal(existsSync(file), true);
+  assert.equal(applySet(set, codeFor(set), ACCESS).applied, 1);
+  assert.match(await result, /user applied/);
+  assert.equal(existsSync(file), false);
+  assert.equal(set.items.length, 1);
 });
