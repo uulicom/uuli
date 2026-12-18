@@ -11,6 +11,9 @@ export interface WorkDiffLine {
 }
 
 export interface WorkItem {
+  at?: string;
+  allowSessionSaving?: boolean;
+  dirty?: boolean;
   id: string;
   kind: 'edit' | 'write' | 'create' | 'delete' | 'move' | 'command' | 'check' | 'commit';
   path?: string;
@@ -43,6 +46,8 @@ export interface WorkItem {
 }
 
 export interface WorkSet {
+  sessionId?: string;
+  partial?: boolean;
   id: string;
   message: string | null;
   at: string;
@@ -60,6 +65,7 @@ export interface WorkSession {
   cleanup?: { token: string; deleteToken: string; dirty: boolean } | { reason: string };
   requestId?: string;
   commandsFine: boolean;
+  fileSaving?: 'default' | 'auto' | 'review';
   folder: string;
   ends: string;
   checks: string[];

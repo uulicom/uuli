@@ -19,7 +19,7 @@
 </script>
 
 {#each summary.visible as set (set.code ?? set.id)}
-  <ChangeCard wholeSet={!split.has(set.id)} {set} {chat} {drafts} />
+  <ChangeCard wholeSet={!set.partial && !split.has(set.id)} {set} {chat} {drafts} />
 {/each}
 {#if summary.folded.length}
   <div class="flex min-w-0 flex-col gap-2">
@@ -40,7 +40,7 @@
     </button>
     {#if expanded}
       {#each summary.folded as set (set.id)}
-        <ChangeCard wholeSet={!split.has(set.id)} {set} {chat} {drafts} />
+        <ChangeCard wholeSet={!set.partial && !split.has(set.id)} {set} {chat} {drafts} />
       {/each}
     {/if}
   </div>

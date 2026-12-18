@@ -32,7 +32,7 @@ import {
 } from './journal.ts';
 import { readHome } from '../homes.ts';
 import { refusalOf, shown } from './scope.ts';
-import { sessionOf, type Session } from './session.ts';
+import { sessionOf, setSessionSaving, type Session } from './session.ts';
 import { restoreSnapshot } from './snapshot.ts';
 import { checkWrite, secondLook, WRITE_REFUSED, writeRoots } from './write-scope.ts';
 
@@ -47,6 +47,8 @@ export type ItemState = 'waiting' | 'applied' | 'skipped' | 'undone' | 'discarde
 /** One file's change, one command or one commit in a set. */
 export interface Item {
   id: string;
+  at?: string;
+  allowSessionSaving?: boolean;
   kind: ItemKind;
   /** The file, or a command's folder, as a real path and as the user would write it. */
   path: string;
@@ -318,6 +320,7 @@ export function wait(
     root: string;
     base: string | null;
     baseText: string | null;
+    allowSessionSaving?: boolean;
     dirty?: boolean;
     text: string | null;
     why?: string | null;
@@ -331,7 +334,9 @@ export function wait(
 ): Item {
   if (c.baseText !== null) keepImage(Buffer.from(c.baseText, 'utf8'));
   const item = c.bytes || c.binary ? waitBinary(set, c) : waitText(set, c);
-  if (c.folder || c.dirty) {
+  if (c.folder || c.dirty || c.allowSessionSaving || item.allowSessionSaving) {
+    if (c.allowSessionSaving) item.allowSessionSaving = true;
+    else delete item.allowSessionSaving;
     if (c.folder) item.folder = c.folder;
     if (c.dirty) item.dirty = true;
     saveSet(set);
@@ -352,12 +357,13 @@ function waitText(set: ChangeSet, c: Parameters<typeof wait>[1]): Item {
     had.added = added;
     had.removed = removed;
     had.kind = c.text === null ? 'delete' : had.kind === 'create' ? 'create' : c.kind;
-    if (c.why && !had.why) had.why = c.why;
+    if (c.why) had.why = c.why;
     saveSet(set);
     return had;
   }
   const item: Item = {
     id: newId('i'),
+    at: new Date().toISOString(),
     kind: c.kind,
     path: c.path,
     shown: c.shown,
@@ -395,12 +401,13 @@ function waitBinary(set: ChangeSet, c: Parameters<typeof wait>[1]): Item {
       kind: !blob ? 'delete' : had.kind === 'create' ? 'create' : c.kind
     });
     if (!blob) had.text = null;
-    if (c.why && !had.why) had.why = c.why;
+    if (c.why) had.why = c.why;
     saveSet(set);
     return had;
   }
   const item: Item = {
     id: newId('i'),
+    at: new Date().toISOString(),
     kind: c.kind,
     path: c.path,
     shown: c.shown,
@@ -458,6 +465,7 @@ export function applied(
   const n = c.binary ? { added: 0, removed: 0 } : counts(read(c.step.before), read(c.step.after));
   const item: Item = {
     id: newId('i'),
+    at: new Date().toISOString(),
     kind: c.kind,
     path: c.path,
     shown: c.shown,
@@ -480,7 +488,7 @@ export function applied(
 
 /** Adds an item that is not a file change (a command, a check, a commit, a move). */
 export function addItem(set: ChangeSet, item: Omit<Item, 'id'>): Item {
-  const i = { id: newId('i'), ...item };
+  const i = { id: newId('i'), at: new Date().toISOString(), ...item };
   set.items.push(i);
   saveSet(set);
   return i;
@@ -497,9 +505,26 @@ export function applySet(
   set: ChangeSet,
   code: unknown,
   access: AccessChoice | null,
-  only?: string[]
+  only?: string[],
+  autoSave = false
 ): { ok: boolean; message?: string; applied: number; skipped: number } {
   if (!codeOk(set, code)) return { ok: false, message: SET_WORDS.code, applied: 0, skipped: 0 };
+  // A session grant must come from one eligible, versioned review.
+  if (
+    autoSave &&
+    (!set.sessionId ||
+      only?.length !== 1 ||
+      !set.items.some(
+        (i) =>
+          i.id === only[0] &&
+          i.state === 'waiting' &&
+          i.allowSessionSaving &&
+          !i.folder &&
+          i.root === set.folder &&
+          ['create', 'edit', 'write'].includes(i.kind)
+      ))
+  )
+    return { ok: false, message: SET_WORDS.code, applied: 0, skipped: 0 };
   // The code is spent: the next Apply needs a new one from the page.
   delete set.code;
   given.delete(set.id);
@@ -567,6 +592,13 @@ export function applySet(
     }
   }
   saveSet(set);
+  if (autoSave && n === 1 && set.sessionId && !setSessionSaving(set.chat, set.sessionId, 'auto'))
+    return {
+      ok: false,
+      message: 'File saved. The session ended before automatic saving could start.',
+      applied: n,
+      skipped
+    };
   return {
     ok: n + skipped > 0,
     ...(n + skipped ? {} : { message: SET_WORDS.none }),
@@ -601,12 +633,16 @@ export function answerFolder(set: ChangeSet, folder: string, yes: boolean): numb
 }
 
 /** Drops what waits in a set, on the page's click with its code. */
-export function discardSet(set: ChangeSet, code: unknown): { ok: boolean; message?: string } {
+export function discardSet(
+  set: ChangeSet,
+  code: unknown,
+  only?: string[]
+): { ok: boolean; message?: string } {
   if (!codeOk(set, code)) return { ok: false, message: SET_WORDS.code };
   delete set.code;
   given.delete(set.id);
   for (const i of set.items)
-    if (i.state === 'waiting') {
+    if (i.state === 'waiting' && (!only || only.includes(i.id))) {
       i.state = 'discarded';
       delete i.text;
       delete i.blob;
@@ -956,6 +992,12 @@ export function pictureOf(set: ChangeSet, id: string) {
   return type ? { type, bytes } : null;
 }
 
+// Older item ids contain the creation time followed by eight random hex digits.
+function itemTime(id: string, fallback: string) {
+  const stamp = /^i([0-9a-z]{8})[0-9a-f]{8}$/.exec(id);
+  return stamp ? new Date(parseInt(stamp[1], 36)).toISOString() : fallback;
+}
+
 /** The most review text the card shows. */
 const SOURCE_SHOWN = 200_000;
 
@@ -969,6 +1011,7 @@ export function setView(set: ChangeSet) {
     ...(expired ? { expired: true } : {}),
     id: set.id,
     message: set.message,
+    sessionId: set.sessionId,
     at: set.at,
     mode: set.mode,
     // "Let Uuli save in <folder>?": the folders its waiting changes need the user's Yes to.
@@ -985,6 +1028,7 @@ export function setView(set: ChangeSet) {
         doc && !picture ? image(doc.source)?.toString('utf8').slice(0, SOURCE_SHOWN) : undefined;
       return {
         ...rest,
+        at: i.at ?? itemTime(i.id, set.at),
         ...(_s && _s.length > 1 ? { revisions: _s.length } : {}),
         ...(picture ? { picture: true } : {}),
         ...(doc

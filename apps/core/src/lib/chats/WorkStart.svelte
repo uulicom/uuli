@@ -19,6 +19,7 @@
   let checkout = $state<string>(
     untrack(() => (offer.isolated ? (offer.resume ? 'resume' : offer.base) : 'current'))
   );
+  let autoSave = $state(false);
   let commands = $state(false);
   let details = $state(false);
 </script>
@@ -52,6 +53,21 @@
       <input
         type="checkbox"
         class="accent-(--color-accent) size-4 shrink-0"
+        bind:checked={autoSave}
+        disabled={busy}
+      />
+      Auto-save new files and edits for this session
+    </label>
+    {#if autoSave}
+      <p class="text-caption text-content-muted ms-6">
+        Includes large changes and edits after reading other sources. Sensitive files, moves and
+        deletions still need approval.
+      </p>
+    {/if}
+    <label class="flex items-center gap-2">
+      <input
+        type="checkbox"
+        class="accent-(--color-accent) size-4 shrink-0"
         bind:checked={commands}
         disabled={busy}
       />
@@ -73,7 +89,13 @@
       size="sm"
       disabled={busy}
       onclick={() =>
-        void post({ start: offer.path, requestId: offer.requestId, checkout, commands })}
+        void post({
+          start: offer.path,
+          requestId: offer.requestId,
+          checkout,
+          commands,
+          fileSaving: autoSave ? 'auto' : 'default'
+        })}
     >
       {busy ? 'Starting…' : offer.requestId ? 'Start and continue' : 'Start session'}
     </Button>
@@ -88,7 +110,7 @@
         Uuli creates a branch in <code>~/Uuli Worktrees</code> using local Git history. Uncommitted changes
         stay in the original folder.
       {/if}
-      Your file review settings apply. Commits and downloads need separate approval.
+      {#if !autoSave}Your file review settings apply.{/if} Commits and downloads need separate approval.
     </div>
   {/if}
 </ActionCard>

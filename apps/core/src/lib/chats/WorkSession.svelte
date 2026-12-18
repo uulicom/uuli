@@ -5,6 +5,7 @@
   import Confirm from '#lib/ui/Confirm.svelte';
   import Button from '#lib/ui/Button.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
+  import Dropdown from '#lib/ui/Dropdown.svelte';
   import type { WorkSession } from './work.svelte.ts';
 
   let {
@@ -562,6 +563,29 @@
             <dd>{until}</dd>{/if}
         </dl>
         <div class="border-border-subtle divide-border-subtle divide-y border-y">
+          <div class="flex flex-wrap items-center justify-between gap-3 py-2">
+            <div class="min-w-0 flex-1 basis-56">
+              <p class="font-medium">New files and edits</p>
+              <p class="text-caption text-content-muted">
+                Auto-save includes large edits and changes after reading other sources in this
+                checkout. Sensitive files still need review.
+              </p>
+            </div>
+            {#key busy}
+              <Dropdown
+                label="New files and edits"
+                size="sm"
+                disabled={busy}
+                value={session.fileSaving ?? 'default'}
+                options={[
+                  { value: 'default', label: 'Use my settings' },
+                  { value: 'review', label: 'Ask every time' },
+                  { value: 'auto', label: 'Auto-save this session' }
+                ]}
+                onchange={(fileSaving) => void post({ session: session.id, fileSaving })}
+              />
+            {/key}
+          </div>
           {#if session.commands && !session.requestId}
             <div class="flex items-center justify-between gap-3 py-2">
               <div>

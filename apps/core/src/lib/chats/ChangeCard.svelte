@@ -17,7 +17,7 @@
     proposedAction
   } from './change-head.ts';
   import { readAgain } from './store.svelte.ts';
-  import type { WorkItem, WorkSet } from './work.svelte.ts';
+  import { work, type WorkItem, type WorkSet } from './work.svelte.ts';
 
   /**
    * What one answer changed on this Mac: each file with its diff, each check and command, and the
@@ -82,6 +82,11 @@
     const r = undo ? await runUndo(run, toast) : await runSave(run, toast);
     if (r && !r.value.ok && r.value.message) toast(r.value.message);
     if (r?.value.left?.length) toast(r.value.left.join(' '));
+    if (body.autoSave && r?.value.ok && work.chat === chat) {
+      await work.load(chat);
+      if (work.chat === chat && work.view?.session?.fileSaving === 'auto')
+        toast('Auto-save is on. Change it in Session details.');
+    }
     await again();
   }
 
@@ -127,6 +132,15 @@
 
   const single = $derived(set.items.length === 1 ? set.items[0] : undefined);
   const saved = $derived(single && savedFileLabel(single));
+  const review = $derived(single?.state === 'waiting' && !single.folder ? single : undefined);
+  const allowSaving = $derived(
+    review?.allowSessionSaving &&
+      set.sessionId &&
+      work.chat === chat &&
+      work.view?.session?.id === set.sessionId &&
+      work.view.session.fileSaving !== 'auto'
+  );
+  const only = $derived(set.items.filter((i) => i.state === 'waiting').map((i) => i.id));
   async function copyPath(path: string) {
     try {
       await navigator.clipboard.writeText(path);
@@ -208,7 +222,8 @@
           ? (saved ?? 'Done')
           : 'Activity'}
   title={file || (pending ? card.head : single ? proposedAction(single) : 'Changes on this Mac')}
-  meta={file && pending ? card.head : saved && single?.doc ? docWords(single) : undefined}
+  meta={review?.why ??
+    (file && pending ? card.head : saved && single?.doc ? docWords(single) : undefined)}
 >
   {#snippet headerEnd()}
     {#if saved && single}
@@ -217,6 +232,11 @@
       </div>
     {/if}
   {/snippet}
+  {#if review?.dirty && set.mode === 'session'}
+    <p class="text-status-caution-label text-caption">
+      This file already has uncommitted changes. Check the diff before saving.
+    </p>
+  {/if}
   {#if set.expired && grouped.completed}
     <p class="text-caption text-content-muted">Undo history has expired.</p>
   {/if}
@@ -368,7 +388,7 @@
               {/if}
             </div>
           {/if}
-          {#if i.why && i.state === 'waiting'}
+          {#if i.why && i.state === 'waiting' && !review}
             <p class="text-status-caution-label text-caption">{i.why}</p>
           {/if}
           {#if i.note}<p class="text-content-muted text-caption">{i.note}</p>{/if}
@@ -395,17 +415,33 @@
       {/each}
     </ul>
   {/each}
+  {#if allowSaving}
+    <p class="text-caption text-content-secondary">
+      Auto-save includes this file, new files and edits in this checkout, even large changes or
+      changes after reading other sources. Sensitive changes still need review.
+    </p>
+  {/if}
   {#if card.button || (wholeSet && !set.expired && grouped.completed > 1)}
     <div class="action-footer">
       {#if card.button && set.code}
-        <Button size="sm" disabled={blocked} onclick={() => void act({ apply: set.code })}>
-          {card.button}
+        <Button size="sm" disabled={blocked} onclick={() => void act({ apply: set.code, only })}>
+          {allowSaving && review?.kind !== 'write' ? 'Save once' : card.button}
         </Button>
+        {#if allowSaving}
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={blocked}
+            onclick={() => void act({ apply: set.code, only, autoSave: true })}
+          >
+            <Icon name="rocket" size={15} /> Auto-save this session
+          </Button>
+        {/if}
         <Button
           variant="quiet"
           size="sm"
           disabled={blocked}
-          onclick={() => void act({ discard: set.code })}
+          onclick={() => void act({ discard: set.code, only })}
         >
           {set.items.length > 1 ? discardLabel(grouped.pending) : 'Discard'}
         </Button>

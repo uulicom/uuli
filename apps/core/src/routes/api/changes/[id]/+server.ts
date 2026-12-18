@@ -58,6 +58,7 @@ export async function POST({ params, request }) {
     apply?: unknown;
     discard?: unknown;
     only?: unknown;
+    autoSave?: unknown;
     undo?: unknown;
     open?: unknown;
     show?: unknown;
@@ -110,16 +111,21 @@ export async function POST({ params, request }) {
       done === true ? { ok: true } : { ok: false, message: 'This Mac could not open it just now.' }
     );
   }
+  if (
+    body.only !== undefined &&
+    (!Array.isArray(body.only) ||
+      !body.only.length ||
+      !body.only.every((id) => typeof id === 'string'))
+  )
+    error(400, 'Choose the files to review.');
+  const only = body.only as string[] | undefined;
   if (body.apply !== undefined) {
     const access = await (await memory()).getSetting<AccessChoice>('access');
     if (access?.liveWrites !== true)
       return json({ ok: false, message: '"Let Uuli change files when you ask" is off.' });
-    const only = Array.isArray(body.only)
-      ? body.only.filter((x): x is string => typeof x === 'string')
-      : undefined;
-    return json(applySet(set, body.apply, access, only));
+    return json(applySet(set, body.apply, access, only, body.autoSave === true));
   }
-  if (body.discard !== undefined) return json(discardSet(set, body.discard));
+  if (body.discard !== undefined) return json(discardSet(set, body.discard, only));
   if (body.undo === true) return json({ ok: true, ...(await undoSet(set)) });
   if (typeof body.undo === 'string') {
     const item = set.items.find((i) => i.id === body.undo);
