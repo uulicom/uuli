@@ -1,18 +1,26 @@
 // The start card chooses one of two local revisions. No command or path comes from the AI.
 // docs/decisions/2026-12-17_isolated-worktrees.md
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
-import { run, runGrouped } from '@uuli/platform';
+import { isUnavailable, run, runGrouped, trashFiles } from '@uuli/platform';
 import { treeKey } from '../folder-defaults.ts';
 import { readHome } from '../homes.ts';
 import { boxMissing, gitFolderOf, SANDBOX_EXEC } from './box.ts';
 import { recordDone, recordStart, newId } from './journal.ts';
 import { addable } from './write-scope.ts';
-import { sessionOf, startSession } from './session.ts';
+import {
+  reserveCheckout,
+  sharedCheckout,
+  sessionOf,
+  startSession,
+  stopSession,
+  type Session
+} from './session.ts';
 import { record } from '../diagnostics.ts';
+import { commandsRunning } from './guard.ts';
 
 export type Worktree = { source: string; common: string; folder: string; branch: string };
 export type StartMode = 'current' | 'head' | 'main' | 'local' | 'resume';
@@ -94,20 +102,27 @@ export function linked(tree: Worktree) {
 
 // Only Git itself may write the new checkout and its registration. This profile is never used
 // for chat commands. Disable hooks, external programs, network and global Git configuration.
-const profile = `(version 1)
+type GitMode = 'create' | 'inspect' | 'unregister';
+const profile = (mode: GitMode) => `(version 1)
 (allow default)
 (deny network*)
 (deny file-write*)
-(allow file-write* (literal "/dev/null") (subpath (param "DEST"))
+(allow file-write* (literal "/dev/null"))
+${mode === 'unregister' ? '(allow file-write* (subpath (param "REG")))' : ''}
+${
+  mode === 'create'
+    ? `(allow file-write* (subpath (param "DEST"))
   (literal (param "WORKTREES")) (subpath (param "REG"))
   (literal (param "HEADS")) (literal (param "LOGS"))
-  (literal (param "REF")) (literal (param "LOCK")) (literal (param "LOG")))
+  (literal (param "REF")) (literal (param "LOCK")) (literal (param "LOG")))`
+    : ''
+}
 (deny process-exec*)
 (allow process-exec* (literal "/usr/bin/git")
   (regex #"^/Applications/Xcode[^/]*[.]app/Contents/Developer/usr/(bin|libexec/git-core)/git$")
   (regex #"^/Library/Developer/CommandLineTools/usr/(bin|libexec/git-core)/git$"))`;
 
-async function git(tree: Worktree, cwd: string, args: string[]) {
+async function git(tree: Worktree, cwd: string, args: string[], mode: GitMode = 'create') {
   const tool = await run('/usr/bin/xcrun', ['--find', 'git'], {
     timeoutMs: 5000,
     env: { PATH: '/usr/bin:/bin' }
@@ -137,7 +152,7 @@ async function git(tree: Worktree, cwd: string, args: string[]) {
     SANDBOX_EXEC,
     [
       '-p',
-      profile,
+      profile(mode),
       ...Object.entries(params).flatMap(([k, v]) => ['-D', k + '=' + v]),
       gitPath,
       '--no-pager',
@@ -168,7 +183,9 @@ async function git(tree: Worktree, cwd: string, args: string[]) {
     }
   );
 
-  return result.started && result.code === 0 && !result.timedOut ? result.out.trim() : null;
+  if (!result.started || result.code !== 0 || result.timedOut || result.printed > result.out.length)
+    return null;
+  return mode === 'inspect' ? result.out : result.out.trim();
 }
 
 async function create(
@@ -245,6 +262,182 @@ async function create(
 }
 
 const starting = new Set<string>();
+const unsafe = 'Uuli couldn’t verify this worktree. You can still end the session and keep it.';
+const inUse = 'Finish the running work before moving this worktree to Trash.';
+const registration = (tree: Worktree) => join(tree.common, 'worktrees', basename(tree.folder));
+
+function removable(session: Session, tree: Worktree) {
+  const reg = registration(tree);
+  return (
+    sessionOf(session.chat)?.id === session.id &&
+    session.folder === tree.folder &&
+    tree.source !== tree.folder &&
+    tree.branch === 'uuli/' + basename(tree.folder) &&
+    /^[a-zA-Z0-9_-]{1,48}-[0-9a-f]{12}$/.test(basename(tree.folder)) &&
+    linked(tree) &&
+    !sharedCheckout(session) &&
+    ![
+      'locked',
+      'index.lock',
+      'HEAD.lock',
+      'MERGE_HEAD',
+      'REBASE_HEAD',
+      'rebase-merge',
+      'rebase-apply',
+      'CHERRY_PICK_HEAD',
+      'REVERT_HEAD',
+      'sequencer',
+      'modules'
+    ].some((name) => lstatSync(join(reg, name), { throwIfNoEntry: false }))
+  );
+}
+
+type Removal = { token: string; dirty: boolean } | { reason: string };
+export async function reviewRemoval(session: Session): Promise<Removal> {
+  const tree = session.worktree;
+  try {
+    if (!tree || !removable(session, tree)) return { reason: unsafe };
+    const mem = await memory();
+    const saved = await mem.getSetting<Worktree>(treeKey(session.chat));
+    const access = await mem.getSetting<AccessChoice>('access');
+    if (
+      !saved ||
+      saved.source !== tree.source ||
+      saved.folder !== tree.folder ||
+      saved.branch !== tree.branch ||
+      saved.common !== tree.common ||
+      !access?.liveReads ||
+      !access.liveWrites ||
+      access.privateMode ||
+      !addable(tree.source, access).ok ||
+      boxMissing()
+    )
+      return { reason: unsafe };
+    const inspect = (args: string[]) => git(tree, tree.folder, args, 'inspect');
+    const [head, status] = await Promise.all([
+      inspect(['rev-parse', '--verify', 'HEAD']),
+      inspect([
+        'status',
+        '--porcelain=v1',
+        '--no-renames',
+        '-z',
+        '--untracked-files=all',
+        '--ignored=matching',
+        '--ignore-submodules=none'
+      ])
+    ]);
+    if (
+      !head ||
+      !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head.trim()) ||
+      status === null ||
+      !removable(session, tree)
+    )
+      return { reason: unsafe };
+    const entries = status.split('\0').filter(Boolean);
+    // The Git index may hold a staged version that no longer exists in the folder.
+    if (entries.some((e) => ![' ', '?', '!'].includes(e[0])))
+      return {
+        reason: 'Commit or unstage your staged changes before moving this worktree to Trash.'
+      };
+    const dirty = entries.some((e) => e[0] !== '!');
+    const identity = (path: string) => {
+      const s = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      return s ? `${s.dev}:${s.ino}:${s.mtimeNs}:${s.ctimeNs}` : null;
+    };
+    // Status alone doesn't change when someone edits an already modified file.
+    const changed = entries.map((e) => {
+      const path = join(tree.folder, e.slice(3));
+      if (!path.startsWith(tree.folder + '/') || !directory(dirname(path))) return null;
+      return identity(path);
+    });
+    const token = createHash('sha256')
+      .update(
+        JSON.stringify([
+          session.id,
+          tree,
+          head,
+          status,
+          changed,
+          identity(tree.folder),
+          identity(registration(tree)),
+          identity(join(tree.folder, '.git'))
+        ])
+      )
+      .digest('hex');
+    return { token, dirty };
+  } catch {
+    return { reason: unsafe };
+  }
+}
+
+export async function trashWorktree(
+  session: Session,
+  token: unknown,
+  answering: () => boolean,
+  trash = trashFiles
+) {
+  const tree = session.worktree;
+  if (!tree || typeof token !== 'string' || starting.has(session.chat)) return failure(unsafe);
+  starting.add(session.chat);
+  let outcome: 'trashed' | 'cleanupFailed' = 'cleanupFailed';
+  let release: (() => void) | null = null;
+  try {
+    const check = await reviewRemoval(session);
+    if ('reason' in check) return failure(check.reason);
+    if (check.token !== token)
+      return failure('The worktree changed. Review it again before moving it to Trash.');
+    if (answering() || commandsRunning() || !removable(session, tree)) return failure(inUse);
+    release = reserveCheckout(session);
+    if (!release) return failure(inUse);
+    const step = recordStart({
+      chat: session.chat,
+      kind: 'worktreeTrash',
+      set: newId('c'),
+      path: tree.folder,
+      bytes: 0,
+      before: null,
+      after: null
+    });
+    let moved = false;
+    try {
+      const result = await trash([tree.folder]);
+      moved =
+        !isUnavailable(result) && !!result[0] && !lstatSync(tree.folder, { throwIfNoEntry: false });
+    } finally {
+      recordDone(step.id, moved);
+    }
+    if (!moved)
+      return failure(
+        'Finder couldn’t move the worktree to Trash. Check the folder and Finder permissions.'
+      );
+    stopSession(session.chat);
+    const mem = await memory();
+    await mem.db.query("delete from settings where key=$1 and value->>'folder'=$2", [
+      treeKey(session.chat),
+      tree.folder
+    ]);
+    const cleared = await git(
+      tree,
+      tree.source,
+      ['worktree', 'remove', '--', tree.folder],
+      'unregister'
+    );
+    if (cleared === null)
+      return {
+        ok: true as const,
+        warning: 'The worktree is in Trash, but Git still lists it. The branch is safe.'
+      };
+    outcome = 'trashed';
+    return { ok: true as const };
+  } catch {
+    return failure('Uuli couldn’t finish cleanup. Check the worktree folder and Trash.');
+  } finally {
+    release?.();
+    starting.delete(session.chat);
+    record('chat.worktree', { outcome });
+  }
+}
+
 export async function beginWork(chat: string, path: string, mode: StartMode) {
   if (starting.has(chat) || sessionOf(chat))
     return failure('A session is already starting or active in this chat.');

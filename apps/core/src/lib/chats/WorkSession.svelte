@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import { clock } from '@uuli/contract';
   import Icon from '#lib/ui/Icon.svelte';
   import Confirm from '#lib/ui/Confirm.svelte';
@@ -20,7 +20,7 @@
     busy: boolean;
     activity?: Snippet;
     answering: boolean;
-    read: () => Promise<void>;
+    read: (ending?: boolean) => Promise<void>;
   } = $props();
 
   const uid = $props.id();
@@ -61,12 +61,25 @@
   let detailsButton: HTMLButtonElement;
   let changesButton = $state<HTMLButtonElement>();
   let confirming = $state(false);
+  let cleanup = $state<WorkSession['cleanup']>();
+  let trash = $state(false);
+  const removeToken = $derived(
+    trash && cleanup && 'token' in cleanup && !answering ? cleanup.token : undefined
+  );
   let checking = $state(false);
+
+  // Never change a pending Trash confirmation into a different action.
+  $effect(() => {
+    if (answering && confirming && trash && !busy) confirming = false;
+  });
 
   async function checkBeforeEnding() {
     checking = true;
     try {
-      await read();
+      trash = false;
+      await read(session.isolated);
+      await tick();
+      cleanup = session.cleanup;
       confirming = true;
     } finally {
       checking = false;
@@ -166,13 +179,24 @@
 
 {#if confirming}
   <Confirm
-    title="End this work session?"
-    confirm="End session"
-    danger={false}
+    title={removeToken ? 'Move this worktree to Trash?' : 'End this work session?'}
+    confirm={removeToken ? 'Move to Trash' : 'End session'}
+    danger={!!removeToken}
     {busy}
-    oncancel={() => (confirming = false)}
+    oncancel={() => {
+      if (!busy) confirming = false;
+    }}
     onconfirm={async () => {
-      if (!busy && (await post({ stop: true, session: session.id }))) confirming = false;
+      if (busy || (trash && !removeToken)) return;
+      if (
+        (await post({
+          stop: true,
+          session: session.id,
+          ...(removeToken ? { trash: removeToken } : {})
+        })) ||
+        removeToken
+      )
+        confirming = false;
     }}
   >
     {#if session.unavailable}
@@ -186,13 +210,39 @@
     {#if session.excluded > optional.length}
       <p>Some files need separate review in Git.</p>
     {/if}
-    <p>
-      Session permissions end. {session.isolated
-        ? 'Your worktree, branch and edits stay on this Mac.'
-        : 'Your files stay in this folder.'} Nothing gets committed or deleted.
-    </p>
-    {#if answering}
-      <p>To interrupt the current answer, use Stop answering.</p>
+    {#if session.isolated}
+      {#if !total && cleanup && 'dirty' in cleanup && cleanup.dirty}
+        <p class="text-content-primary font-medium">This worktree has uncommitted changes.</p>
+      {/if}
+      <p class="text-caption break-all font-mono">{session.folder}</p>
+      {#if answering}
+        <p>Finish or stop the answer before moving this worktree to Trash.</p>
+      {:else if cleanup && 'token' in cleanup}
+        <label
+          class="border-border-subtle bg-surface-page text-content-primary rounded-10 flex items-center gap-2 border px-3 py-2 cursor-pointer"
+        >
+          <input
+            type="checkbox"
+            disabled={busy}
+            class="accent-(--color-accent) size-4 shrink-0"
+            bind:checked={trash}
+          />
+          Move worktree to Trash
+        </label>
+      {:else}
+        <p>{cleanup?.reason ?? 'Uuli couldn’t verify this worktree for cleanup.'}</p>
+      {/if}
+      {#if removeToken}
+        <p>
+          This ends the session and moves the entire folder, including uncommitted and ignored
+          files. Your branch and commits stay in Git.
+        </p>
+      {:else}
+        <p>Your worktree, branch and edits stay on this Mac.</p>
+      {/if}
+    {:else}
+      <p>Session permissions end. Your files stay in this folder.</p>
+      {#if answering}<p>To interrupt the current answer, use Stop answering.</p>{/if}
     {/if}
     {#if count || session.excluded || session.unavailable}
       <button
@@ -215,7 +265,7 @@
     variant="quiet"
     size="sm"
     disabled={busy}
-    title={session.isolated ? 'Keep the worktree and branch for later' : undefined}
+    title={session.isolated ? 'Choose whether to keep this worktree' : undefined}
     busy={checking}
     onclick={checkBeforeEnding}
   >
@@ -525,7 +575,7 @@
         {#if session.isolated || answering}
           <div class="mt-2 flex flex-wrap items-center justify-end gap-1">
             {#if session.isolated}<p class="text-content-muted text-caption me-auto">
-                Ending this session keeps the worktree and branch.
+                End session keeps your worktree unless you choose Trash.
               </p>{/if}
             {#if answering}{@render endSession()}{/if}
           </div>
