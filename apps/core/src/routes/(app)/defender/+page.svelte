@@ -3,6 +3,7 @@
   import { dateWords } from '@uuli/contract';
   import { ms } from '#lib/ui/motion.ts';
   import { slide } from 'svelte/transition';
+  import { firewallComparison } from '#lib/firewall.ts';
   import { onMount } from 'svelte';
   import KeeperRow from '#lib/keepers/KeeperRow.svelte';
   import { kept, refreshKept } from '#lib/keepers/store.svelte.ts';
@@ -13,8 +14,8 @@
   import { platform } from '#lib/platform.svelte.ts';
 
   /**
-   * Defender: how safe this Mac is today, and messages that look like scams. Read-only: Uuli
-   * explains and opens the right setting; the user flips the switch.
+   * Defender: how safe this Mac is today, and messages that look like scams. Uuli
+   * can enable the firewall on request. Other fixes are guided.
    */
   let report = $state<Report | null>(null);
   let loading = $state(true);
@@ -25,17 +26,81 @@
   /** The computer's own words: "this Mac", "this PC". */
   const w = $derived(platform.words);
 
-  async function load(fresh = false) {
+  let comparison = $state<ReturnType<typeof firewallComparison> | null>(null);
+  let failed = $state(false);
+
+  let enabling = $state(false);
+  let notice = $state('');
+
+  async function enableFirewall() {
+    if (loading || failed || off || !report) return;
+    enabling = true;
     loading = true;
-    const [r] = await Promise.all([
-      off ? null : fetch(`/api/defender${fresh ? '?fresh=1' : ''}`),
-      // The dashboard loads the list on navigation. Check again refreshes it too.
-      fresh ? refreshKept() : null
-    ]);
-    if (r?.ok) report = await r.json();
-    loading = false;
-    // Things to fix open by default.
-    for (const f of report?.findings ?? []) if (f.level === 'bad') open[f.id] = true;
+    comparison = null;
+    notice = 'Waiting for macOS…';
+    try {
+      const response = await fetch('/api/defender', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-uuli-action': 'enable-firewall' },
+        body: JSON.stringify({ action: 'enable-firewall' })
+      });
+      const outcome = response.ok ? (await response.json()).outcome : 'failed';
+      switch (outcome) {
+        case 'requested':
+          notice = '';
+          break;
+        case 'on':
+          notice = 'The firewall was already on when Uuli checked.';
+          break;
+        case 'busy':
+          notice = 'Another firewall request is in progress. Check again when it finishes.';
+          break;
+        case 'cancelled':
+          notice = 'You cancelled the firewall change.';
+          break;
+        case 'unverified':
+          notice = 'Uuli couldn’t confirm the firewall was off, so it skipped the change.';
+          break;
+        default:
+          notice = 'Uuli couldn’t complete the request. You can use Network settings.';
+      }
+    } catch {
+      notice =
+        'Uuli lost contact with the firewall request. Check again if approval is still pending.';
+    } finally {
+      enabling = false;
+      loading = false;
+      await load(true, true);
+    }
+  }
+
+  async function load(fresh = false, afterRequest = false) {
+    if (off || (fresh && loading)) return;
+    if (!afterRequest) notice = '';
+    const before = report;
+    comparison = null;
+    failed = false;
+    loading = true;
+    try {
+      if (fresh) void refreshKept().catch(() => {});
+      const response = await fetch(`/api/defender${fresh ? '?fresh=1' : ''}`, {
+        cache: 'no-store'
+      });
+      const next: Report | null = response.ok ? await response.json() : null;
+      if (!next?.score || !Array.isArray(next.findings) || !Number.isFinite(Date.parse(next.at)))
+        throw new Error('Report unavailable');
+      if (fresh && before) {
+        if (Date.parse(next.at) <= Date.parse(before.at)) throw new Error('Stale report');
+        comparison = firewallComparison(before, next, new Date().toISOString());
+      }
+      report = next;
+      for (const f of next.findings) if (f.level === 'bad') open[f.id] = true;
+    } catch {
+      failed = true;
+      if (before) comparison = firewallComparison(before, null, new Date().toISOString());
+    } finally {
+      loading = false;
+    }
   }
 
   onMount(() => void load());
@@ -82,6 +147,7 @@
   const total = $derived(report ? LEVELS.reduce((n, l) => n + report!.score[l.id], 0) : 0);
 
   const verdict = $derived.by(() => {
+    if (failed) return 'The latest check failed.';
     if (!report) return '';
     const { bad, warn } = report.score;
     if (bad)
@@ -177,6 +243,17 @@
             {@render items(f.items, f.title)}
           </div>
         {/if}
+        {#if f.id === 'firewall' && f.firewall === 'off' && !failed}
+          <div>
+            <Button size="sm" busy={enabling} disabled={loading} onclick={enableFirewall}>
+              Turn on Firewall
+            </Button>
+            <p class="text-small">
+              macOS may ask for administrator approval. Defender will check again automatically.
+            </p>
+          </div>
+          <p class="text-small">Or turn it on yourself</p>
+        {/if}
         {#if f.fix?.length}
           <ol class="flex max-w-[40rem] flex-col gap-1.5">
             {#each f.fix as step, i (i)}
@@ -210,9 +287,37 @@
   width="mid"
   lede={off
     ? `${off}: its checks look at how macOS is set up.`
-    : `${loading && !report ? `Checking this ${w.computer}…` : verdict} Uuli only looks; you decide what to change.`}
+    : `${loading && !report ? `Checking this ${w.computer}…` : verdict} You decide what to change.`}
   {actions}
 >
+  {#if notice || (loading && report)}
+    <p role="status">{notice} {loading && !enabling ? 'Checking again…' : ''}</p>
+  {/if}
+  {#if comparison}
+    <div class="card flex flex-col gap-1 px-4 py-3" role="status">
+      <h2 class="text-body font-semibold">Firewall switch</h2>
+      <p>
+        The firewall was {comparison.before}. {comparison.result === 'unverified'
+          ? 'Current status unverified.'
+          : `Now ${comparison.result}.`}
+      </p>
+      <p class="text-small text-content-secondary">
+        {comparison.result === 'unverified' ? 'Attempted' : 'Checked'}
+        <time datetime={comparison.at}>{new Date(comparison.at).toLocaleString()}</time>
+      </p>
+      <p class="text-small">
+        This checks the switch only. App exceptions and incoming connections are untested.
+      </p>
+    </div>
+  {/if}
+  {#if failed}
+    <p role="alert">
+      Defender couldn’t finish. {report
+        ? 'The results below are from the previous check.'
+        : 'Status unverified.'} Try Check again.
+    </p>
+  {/if}
+
   {#if !report && loading && !off}
     <p class="text-content-muted text-body flex items-center gap-2.5" aria-live="polite">
       <span
