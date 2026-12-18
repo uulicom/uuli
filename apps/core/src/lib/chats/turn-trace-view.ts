@@ -149,3 +149,20 @@ export function argsText(args: unknown): string {
     return String(args);
   }
 }
+
+/** Count each top-level AI request once. Model steps can repeat the provider's totals. */
+export function usageFor(calls: readonly TracedCall[]) {
+  const requests = calls.filter((c) => c.kind === 'ai');
+  const sum = (key: 'tokens' | 'inputTokens' | 'outputTokens') => {
+    const known = requests.flatMap((c) =>
+      typeof c[key] === 'number' && Number.isSafeInteger(c[key]) && c[key]! >= 0 ? [c[key]!] : []
+    );
+    return { known: known.length, value: known.length ? known.reduce((a, b) => a + b, 0) : null };
+  };
+  return {
+    count: requests.length,
+    total: sum('tokens'),
+    input: sum('inputTokens'),
+    output: sum('outputTokens')
+  };
+}
