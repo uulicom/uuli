@@ -104,3 +104,21 @@ test('pieces for two people each count the rules around them for their own reade
     'Marta may read about the sugar readings; Brian is the one it is kept from'
   );
 });
+
+test('unreadable privacy rules stop chat and drafts until storage recovers', async (t) => {
+  const { Memory } = await import('@uuli/memory');
+  const { peopleRules } = await import('../src/lib/server/gate/going-out.ts');
+  const reader = { to: 'someone' as const, who: 'Mira', said: 'Mira', id: null, group: null };
+  const fault = t.mock.method(Memory.prototype, 'guardrails', async () => {
+    throw new Error('storage unavailable');
+  });
+  const unavailable = /couldn't check your privacy rules/;
+  await assert.rejects(peopleRules(), unavailable);
+  await assert.rejects(openOutCheck(reader), unavailable);
+  const turn = { now: NOW };
+  await assert.rejects(takeDraft(turn, { to: 'Mira', as: 'text', text: 'Hi Mira' }), unavailable);
+  assert.deepEqual(draftsOf(turn), []);
+  fault.mock.restore();
+  await takeDraft(turn, { to: 'Mira', as: 'text', text: 'Hi Mira' });
+  assert.equal(draftsOf(turn).length, 1);
+});
