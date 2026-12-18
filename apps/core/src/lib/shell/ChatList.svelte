@@ -160,7 +160,8 @@
           approvals.has(id),
           !!chats.unread[id],
           chats.lines[id],
-          chats.active[id]?.review
+          chats.active[id]?.review,
+          chats.active[id]?.blocked
         )
       ])
     );
