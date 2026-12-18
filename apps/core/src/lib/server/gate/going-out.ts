@@ -103,14 +103,19 @@ export function toldFor(
   return `${head} ${HOW} ${clarify} Name each rule you wrote a piece around by its id, where the tool asks for it (around).`;
 }
 
-/**
- * The rules and the told text for one reader, with the rules as they are now. Never throws: with
- * the rules unread, nothing is told.
- */
+// An unreadable rule set must never look like permission to share everything.
+async function requiredRules(): Promise<Guardrail[]> {
+  try {
+    return await rulesNow();
+  } catch {
+    throw new Error("Uuli couldn't check your privacy rules. Please try again.");
+  }
+}
+
 export async function openOutCheck(reader: Reader): Promise<OutCheck> {
   const none: OutCheck = { rules: [], told: null, around: () => [] };
   if (reader.to !== 'someone') return none;
-  const stored = await rulesNow().catch(() => [] as Guardrail[]);
+  const stored = await requiredRules();
   const rules = topicRules(stored).filter((g) => keptFrom(g, reader));
   if (!rules.length) return none;
   const who = readerName(reader);
@@ -127,9 +132,9 @@ export async function openOutCheck(reader: Reader): Promise<OutCheck> {
   };
 }
 
-/** Every topic rule the AI is told of before a chat answer (`toldFor` with no reader). Never throws. */
+/** Every topic rule the AI is told of before a chat answer (`toldFor` with no reader). */
 export async function peopleRules(): Promise<Guardrail[]> {
-  return topicRules(await rulesNow().catch(() => [] as Guardrail[]));
+  return topicRules(await requiredRules());
 }
 
 /** The line under a piece the AI wrote around a rule: "Left out: "the scam text" (kept from Karen)." */
