@@ -117,14 +117,19 @@ export class AnswerProgress {
 
   activity(): ChatActivity {
     const started = Math.round(performance.timeOrigin + this.started);
+    const fileReviews = this.fileSets().reduce((n, set) => {
+      const waiting = set.items.filter((i) => i.state === 'waiting').length;
+      return (
+        n + (waiting && set.items.some((i) => i.state === 'waiting' && i.folder) ? 1 : waiting)
+      );
+    }, 0);
     return {
       started,
       last: started + this.lastActivity,
       updates: this.updates.length,
-      ...(this.workApproval ||
-      this.fileSets().some((set) => set.items.some((i) => i.state === 'waiting'))
-        ? { review: true }
-        : {}),
+      ...(this.workApproval || fileReviews ? { review: true } : {}),
+      ...(this.workApproval ? { workApproval: this.workApproval } : {}),
+      ...(fileReviews ? { fileReviews, fileRevision: this.fileRevision } : {}),
       ...(this.blocked ? { blocked: true } : {}),
       provider: this.provider
     };

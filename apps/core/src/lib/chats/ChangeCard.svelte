@@ -29,9 +29,16 @@
   let {
     set,
     chat,
+    session,
     wholeSet = true,
     drafts = []
-  }: { wholeSet?: boolean; set: WorkSet; chat: string; drafts?: { text: string }[] } = $props();
+  }: {
+    session?: import('./work.svelte.ts').WorkSession | null;
+    wholeSet?: boolean;
+    set: WorkSet;
+    chat: string;
+    drafts?: { text: string }[];
+  } = $props();
 
   let open = $state<Record<string, boolean>>({});
   let missing = $state<Record<string, boolean>>({});
@@ -133,12 +140,12 @@
   const single = $derived(set.items.length === 1 ? set.items[0] : undefined);
   const saved = $derived(single && savedFileLabel(single));
   const review = $derived(single?.state === 'waiting' && !single.folder ? single : undefined);
+  const activeSession = $derived(session ?? (work.chat === chat ? work.view?.session : null));
   const allowSaving = $derived(
     review?.allowSessionSaving &&
       set.sessionId &&
-      work.chat === chat &&
-      work.view?.session?.id === set.sessionId &&
-      work.view.session.fileSaving !== 'auto'
+      activeSession?.id === set.sessionId &&
+      activeSession.fileSaving !== 'auto'
   );
   const only = $derived(set.items.filter((i) => i.state === 'waiting').map((i) => i.id));
   async function copyPath(path: string) {
@@ -243,6 +250,7 @@
 {/snippet}
 
 <ActionCard
+  approval={pending}
   icon={asks.length ? 'folder-plus' : ran ? 'terminal' : single ? icons[single.kind] : 'layers'}
   tone={risky || (failed && !ran) ? 'danger' : pending ? 'review' : complete ? 'done' : 'neutral'}
   {label}

@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { hudChat, hudCounts, reviewsIn } from '../src/lib/chats/hud.ts';
+import type { Line } from '../src/lib/chats/thread.ts';
+import type { WorkSet } from '../src/lib/chats/work.svelte.ts';
+
+const line: Line = { id: 'm', role: 'uuli', text: 'fictional private text' };
+const active = { started: 10, last: 20, updates: 3 };
+test('count decisions separately from waiting chats and keep blocked and finished distinct', () => {
+  const rows = [
+    hudChat('one', 'One', true, false)!,
+    hudChat('two', 'Two', true, false, [], { ...active, blocked: true })!,
+    hudChat('three', 'Three', false, true, [line])!,
+    hudChat('four', 'Four', true, false)!,
+    hudChat('five', 'Five', true, false, [], {
+      ...active,
+      review: true,
+      workApproval: 'start',
+      fileReviews: 2
+    })!
+  ];
+  assert.equal(hudChat('read', 'Done', false, false, [line]), undefined);
+  const asks = [{ chat: 'one' }, { chat: 'one' }, { chat: 'unknown' }, { chat: null }];
+  assert.deepEqual(hudCounts(rows, asks), {
+    running: 1,
+    waiting: 3,
+    blocked: 1,
+    finished: 1,
+    decisions: 7
+  });
+  assert.deepEqual(hudCounts(rows, []), {
+    running: 2,
+    waiting: 1,
+    blocked: 1,
+    finished: 1,
+    decisions: 3
+  });
+  assert.ok(!JSON.stringify(rows).includes(line.text));
+});
+test('only outstanding actions, once each, survive a file handoff', () => {
+  const file = {
+    id: 'a',
+    kind: 'create',
+    shown: 'a',
+    state: 'waiting',
+    added: 1,
+    removed: 0,
+    diff: []
+  } as const;
+  const set = {
+    id: 'f',
+    code: 'fictional',
+    mode: 'session',
+    at: '',
+    message: null,
+    items: [
+      { ...file, diff: [] },
+      { ...file, id: 'b', diff: [] },
+      { ...file, id: 'c', diff: [], state: 'applied' }
+    ]
+  } satisfies WorkSet;
+  const lines = [
+    {
+      ...line,
+      sets: [set],
+      noted: [
+        { id: 'n', text: 'hello', waiting: true },
+        { id: 'done', text: 'ok' }
+      ]
+    }
+  ];
+  const list = reviewsIn(lines, [set]);
+  assert.equal(list.count, 3);
+  assert.deepEqual(
+    list.files.map((s) => s.items.map((item) => item.id)),
+    [['a'], ['b']]
+  );
+  const row = hudChat('a', 'Private chat', false, false, lines)!;
+  assert.equal(row.reviews, 3);
+  assert.equal(row.status, 'waiting');
+  assert.ok(!JSON.stringify(row).includes('fictional'));
+  assert.equal(reviewsIn([], [{ ...set, asks: [{ path: 'x', shown: 'x' }] }]).count, 1);
+});

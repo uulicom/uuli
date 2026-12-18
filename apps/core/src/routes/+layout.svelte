@@ -5,6 +5,7 @@
   import ModelDownload from '#lib/flow/ModelDownload.svelte';
   import { onMount } from 'svelte';
   import { afterNavigate, goto } from '$app/navigation';
+  import { reviewTarget } from '#lib/permits/permits.svelte.ts';
   import { page } from '$app/state';
   import { platform } from '#lib/platform.svelte.ts';
   import { copySelection } from '#lib/ui/copy-selection.ts';
@@ -45,8 +46,15 @@
 
   onMount(() => {
     const openChat = (e: Event) => {
-      const id = (e as CustomEvent<string>).detail;
-      if (/^[a-f0-9-]{36}$/.test(id)) void goto('/chats/' + id);
+      const detail = (e as CustomEvent).detail;
+      const id = typeof detail === 'string' ? detail : detail?.id;
+      if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)) return;
+      const target = detail?.target;
+      void goto('/chats/' + id).then(() => {
+        if (typeof target === 'string' && /^(review|permit-[A-Za-z0-9_-]+)$/.test(target)) {
+          reviewTarget.current = { id, target };
+        }
+      });
     };
     window.addEventListener('uuli-open-chat', openChat);
     return () => window.removeEventListener('uuli-open-chat', openChat);

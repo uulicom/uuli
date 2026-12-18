@@ -68,6 +68,9 @@ export const featureEvents = {
   }),
   'update.installFailed': z.strictObject(pending),
   'core.restarted': z.strictObject({ exitCode: z.int().nullable(), attempt: count }),
+  'hud.notification': z.strictObject({
+    outcome: z.enum(['shown', 'opened', 'failed', 'answered'])
+  }),
   'ui.screen': z.strictObject({
     screen: z.enum([
       'home',

@@ -339,6 +339,8 @@ export async function tryAgain(id: string, answer: string) {
 export async function readFolder(id: string, answer: string, path: string, yes: boolean) {
   try {
     const r = await answerReadFolder(chats, id, answer, path, yes);
+    if (typeof window !== 'undefined')
+      window.dispatchEvent(new CustomEvent('uuli-review-updated', { detail: id }));
     if (!r.ok) toast(r.message ?? 'That did not save. Try again.');
     return r.ok;
   } catch {
@@ -348,7 +350,12 @@ export async function readFolder(id: string, answer: string, path: string, yes: 
 }
 
 /** The chat's lines read again, after an Undo the core decides how to show. */
-export const readAgain = (id: string) => refresh(chats, id);
+export async function readAgain(id: string) {
+  const ok = await refresh(chats, id);
+  if (typeof window !== 'undefined')
+    window.dispatchEvent(new CustomEvent('uuli-review-updated', { detail: id }));
+  return ok;
+}
 
 /**
  * Undo on what Uuli noted from your line: it forgets it, and a care it marked done is as it was.

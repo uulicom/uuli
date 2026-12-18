@@ -7,6 +7,7 @@
     label,
     title,
     meta,
+    approval = false,
     headerEnd,
     children,
     tone = 'review',
@@ -16,6 +17,7 @@
     label: string;
     title: string;
     meta?: string;
+    approval?: boolean;
     headerEnd?: Snippet;
     children?: Snippet;
     tone?: 'review' | 'done' | 'danger' | 'neutral';
@@ -23,7 +25,12 @@
   } = $props();
 </script>
 
-<section class="chat-action {className}" data-tone={tone} aria-label={title}>
+<section
+  data-approval={approval ? 'review' : undefined}
+  class="chat-action {className}"
+  data-tone={tone}
+  aria-label={title}
+>
   <div class="@container flex items-start gap-3">
     <span class="tile"><Icon name={icon} size={21} /></span>
     <div class="flex min-w-0 flex-1 flex-col gap-x-3 gap-y-1 @md:flex-row @md:items-start">

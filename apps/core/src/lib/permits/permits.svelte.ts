@@ -4,6 +4,7 @@
 import { send } from '#lib/api.ts';
 import type { PermitAsk } from './types.ts';
 
+export const reviewTarget = $state<{ current?: { id: string; target: string } }>({});
 export const permits = $state<{ asks: PermitAsk[]; shownIn: string | null }>({
   asks: [],
   // The chat whose page is open, which shows that chat's cards itself.
@@ -57,4 +58,6 @@ export async function answer(
     ...(remember ? { remember } : {})
   });
   permits.asks = permits.asks.filter((a) => a.id !== ask.id);
+  if (typeof window !== 'undefined')
+    window.dispatchEvent(new CustomEvent('uuli-permit-answered', { detail: ask.chat }));
 }

@@ -23,10 +23,12 @@
   import {
     chats,
     loadChats,
+    readAgain,
     startChat,
     updateReads,
     type ChatRow
   } from '#lib/chats/store.svelte.ts';
+  import { HUD_CHANNEL, hudChat } from '#lib/chats/hud.ts';
   import { groups, chatStatus, activityLabel, elapsed, type Group } from '#lib/chats/activity.ts';
   import { AI_NAME } from '#lib/chats/progress.ts';
   import { permits } from '#lib/permits/permits.svelte.ts';
@@ -166,6 +168,41 @@
       ])
     );
   });
+  // Publish on change and when the pill starts after the dashboard.
+  const hudRows = $derived.by(() => {
+    const pending = new Set(permits.asks.map((a) => a.chat));
+    return current.flatMap(({ id, title }) => {
+      const row = hudChat(
+        id,
+        title,
+        !!chats.thinking[id],
+        !!chats.unread[id],
+        chats.lines[id],
+        chats.active[id],
+        pending.has(id)
+      );
+      return row ? [row] : [];
+    });
+  });
+  $effect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel(HUD_CHANNEL);
+    const publish = () => channel.postMessage({ rows: hudRows });
+    channel.onmessage = ({ data }) => {
+      if (data === 'snapshot') publish();
+      if (data?.refresh && current.some((c) => c.id === data.refresh)) {
+        void readAgain(data.refresh);
+        window.dispatchEvent(new Event('uuli-download-access'));
+        window.dispatchEvent(new Event('uuli-page-access'));
+      }
+    };
+    $effect(() => publish());
+    return () => {
+      channel.postMessage({ rows: [] });
+      channel.close();
+    };
+  });
+
   const counts = $derived(
     groups
       .map((group) => ({
