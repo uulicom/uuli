@@ -101,6 +101,7 @@ function commentOutcome(item: Frame): Comment['outcome'] {
 }
 
 interface Turn {
+  bindInput?: import('./steering.ts').BindInput;
   cwd: string;
   system: string;
   prompt: string;
@@ -445,6 +446,29 @@ export function codexApp(turn: Turn): ChatDriver {
           const next = name(obj(p.turn).id);
           if (!next || (active && active !== next)) return false;
           active = next;
+          turn.bindInput?.(async (text) => {
+            if (signal.aborted || !child.stdin.writable || !active) return 'queue';
+            const expectedTurnId = active;
+            return new Promise<import('./steering.ts').Delivery>((resolve) => {
+              const id = nextId++;
+              const timer = setTimeout(() => finish(null), 10000);
+              const finish = (reply: unknown) => {
+                clearTimeout(timer);
+                preparing.delete(id);
+                resolve(obj(reply).turnId === expectedTurnId ? 'sent' : 'unknown');
+              };
+              preparing.set(id, finish);
+              write({
+                id,
+                method: 'turn/steer',
+                params: {
+                  threadId: thread,
+                  expectedTurnId,
+                  input: [{ type: 'text', text, text_elements: [] }]
+                }
+              });
+            });
+          });
           emit({ type: 'turn.started' });
           continue;
         }
@@ -536,6 +560,8 @@ export function codexApp(turn: Turn): ChatDriver {
       }
       return false;
     } finally {
+      turn.bindInput?.();
+      for (const finish of preparing.values()) finish(null);
       for (const comment of comments.values())
         record('chat.linearComment', { ...comment, outcome: 'unconfirmed' });
       signal.removeEventListener('abort', cancel);

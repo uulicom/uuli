@@ -5,7 +5,11 @@ import {
   COMPUTER_RULE,
   COMPUTER_SETUP
 } from '../live/dev-tools.ts';
-import { chatAccess } from '../chat-context.ts';
+import { chatAccess, sameProfile } from '../chat-context.ts';
+import { inputWarning } from '../direct-input.ts';
+import { sessionOf } from '../live/session.ts';
+import { openGate } from '../gate/index.ts';
+import type { BindInput } from './steering.ts';
 import { requestedModel } from '../diagnostic-ai.ts';
 import { record, scope, span, framesOf } from '../diagnostics.ts';
 import { TurnTime } from './turn-time.ts';
@@ -74,6 +78,7 @@ export interface BuiltPrompt {
 
 /** What every request names beside its words. */
 interface CallOptions {
+  bindInput?: BindInput;
   agent: AgentChoice;
   /** The answer's JSON schema. Without one the answer is text. */
   schema?: Record<string, unknown>;
@@ -404,7 +409,49 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       live: !!live
     });
     const finish = trackRequest(asked.agent);
-    const result = await send<T>({ ...asked, model }, system, schema, tools, clock);
+    const session = live?.write?.session;
+    const bindInput: BindInput | undefined =
+      session && !tools && asked.bindInput
+        ? (forward) => {
+            if (!forward) return asked.bindInput?.();
+            const valid = () =>
+              !asked.signal?.aborted && !live?.closed && sessionOf(session.chat)?.id === session.id;
+            asked.bindInput?.(async (text) => {
+              if (!valid() || inputWarning('question', text, 'your question')) return 'queue';
+              const gate = await openGate('chat');
+              if (!gate.fullText) return 'queue';
+              const request = await gate.seal({
+                system: [],
+                prompt: ['Follow-up from the user: ' + text]
+              });
+              const reply = await recorded(
+                { ...start, gate, bytes: Buffer.byteLength(request.prompt.text), pieces: 0 },
+                async () => {
+                  const now = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
+                  if (
+                    !now?.liveReads ||
+                    !now.liveWrites ||
+                    now.privateMode ||
+                    !sameProfile(now.agent, asked.agent) ||
+                    !(await fullTextAllowed(now, asked.agent)) ||
+                    !valid()
+                  )
+                    return { ok: false, tokens: null, delivery: 'queue' as const };
+                  const delivery = await forward(request.prompt.text);
+                  return { ok: delivery === 'sent', tokens: null, delivery };
+                }
+              );
+              return reply.ledgerId === null ? 'queue' : reply.out.delivery;
+            });
+          }
+        : undefined;
+    const result = await send<T>(
+      { ...asked, model, bindInput },
+      system,
+      schema,
+      tools,
+      clock
+    ).finally(() => asked.bindInput?.());
     clock.sent = {
       tokens: result.tokens,
       inputTokens: result.inputTokens,
@@ -789,6 +836,7 @@ async function send<T>(
                 signal: req.signal,
                 env: { ...CLAUDEAI_CONNECTORS_OFF },
                 driver: claudeSdk({
+                  bindInput: req.bindInput,
                   cwd,
                   system,
                   input: claudeTurn(req.prompt, req.pictures),
@@ -950,6 +998,7 @@ async function send<T>(
       ownSetup: !app && own.length === 0,
       driver: app
         ? codexApp({
+            bindInput: req.bindInput,
             cwd,
             system,
             prompt: req.prompt,

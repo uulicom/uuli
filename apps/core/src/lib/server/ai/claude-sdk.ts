@@ -1,3 +1,4 @@
+import { inputStream } from './steering.ts';
 import type { ChatDriver, ToolApproval } from './chat-driver.ts';
 import { record } from '../diagnostics.ts';
 import type { LinearUploads } from './linear-upload.ts';
@@ -9,6 +10,7 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk';
 
 interface Turn {
+  bindInput?: import('./steering.ts').BindInput;
   cwd: string;
   model?: string;
   effort?: Options['effort'];
@@ -94,8 +96,21 @@ export function claudeSdk(turn: Turn): ChatDriver {
     if (signal.aborted) return false;
     signal.addEventListener('abort', cancel, { once: true });
     try {
+      const additions = inputStream();
       async function* prompt(): AsyncGenerator<SDKUserMessage> {
         yield { ...JSON.parse(turn.input), parent_tool_use_id: null, session_id: '' };
+        if (turn.bindInput) {
+          turn.bindInput(additions.send);
+          for await (const text of additions.messages()) {
+            yield {
+              type: 'user',
+              message: { role: 'user', content: text },
+              client_composed: true,
+              parent_tool_use_id: null,
+              session_id: ''
+            };
+          }
+        }
       }
       let stream: Query;
       const mcpServers = uploads
@@ -192,6 +207,8 @@ export function claudeSdk(turn: Turn): ChatDriver {
         }
         return false;
       } finally {
+        turn.bindInput?.();
+        additions.close();
         abortController.abort();
         stream.close();
       }

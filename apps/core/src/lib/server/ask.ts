@@ -1112,8 +1112,20 @@ async function answerTurn(
   let loginBlocked = false;
   const decision = (text: string) => progress?.decision(text);
   const writes = writeReport();
+  if (progress && turn?.write?.session && (agent.cli === 'claude' || agent.cli === 'codex'))
+    progress.workTurn = true;
   const call = {
     ...request,
+    ...(progress?.workTurn &&
+    input.unreviewed === undefined &&
+    !input.attachments?.length &&
+    !input.screenContext
+      ? {
+          bindInput: (send?: import('./ai/steering.ts').Steer) => {
+            progress.steer = send;
+          }
+        }
+      : {}),
     onLoginRequired: (server: string) => {
       // The server comes from the filtered profile. Only the user's current words can name it.
       if (

@@ -57,6 +57,12 @@ export class AnswerProgress {
   private decisions: string[] = [];
   private updates: ChatUpdate[] = [];
   private anchor?: string;
+  steer?: import('./ai/steering.ts').Steer;
+  workTurn = false;
+  followUp(line: string) {
+    this.anchor = line;
+    this.notify();
+  }
   private storePost?: (message: ChatUpdate & { id: string; after: string }) => Promise<void>;
   private writing = Promise.resolve();
   private stored = new Set<string>();
