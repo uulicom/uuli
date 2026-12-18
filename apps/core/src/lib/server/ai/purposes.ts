@@ -120,6 +120,7 @@ const AI_APPS: Record<string, string> = { claude: 'Claude', codex: 'Codex', grok
 /** Where an install or a download went: a package's name to its registry. */
 const REGISTRIES: Record<string, string> = {
   'huggingface.co': 'To Hugging Face for a dictation model',
+  'models.uuli.com': 'To models.uuli.com for local models',
   homebrew: 'To Homebrew',
   npm: 'To the npm registry',
   pypi: 'To PyPI',
