@@ -11,7 +11,7 @@ import {
   beginWork,
   linked,
   reviewRemoval,
-  trashWorktree,
+  removeWorktree,
   preferredBase,
   type Worktree
 } from '#lib/server/live/worktree.ts';
@@ -102,7 +102,7 @@ export async function GET({ params, url }) {
 
 /**
  * { start: folder }: a work session in that repo for this chat, on the user's click.
- * { stop: true, session }: ends that session. With a fresh trash token, move its isolated checkout to Trash first.
+ * { stop: true, session }: ends that session. Cleanup requires a fresh token specific to the chosen action.
  * { commitsFine: boolean }: the standing yes for commits, on or off. { fetchesFine: boolean }: package downloads in the session.
  * { notNow: true }: drops the offers. { commit, files, review }: commits the selection from this
  * session, on the user's click. Every answer carries the work as it is after the click (`view`), so
@@ -168,8 +168,15 @@ async function change(
     const session = sessionOf(chat);
     if (!session || body.session !== session.id)
       return { ok: false, message: 'This work session already ended.' };
-    if (body.trash !== undefined) {
-      const result = await trashWorktree(session, body.trash, () => waiting(chat).thinking);
+    if (body.trash !== undefined || body.deletePermanently !== undefined) {
+      const permanent = body.deletePermanently !== undefined;
+      if (permanent && body.trash !== undefined) error(400, 'Choose one cleanup option.');
+      const result = await removeWorktree(
+        session,
+        permanent ? 'permanent' : 'trash',
+        permanent ? body.deletePermanently : body.trash,
+        () => waiting(chat).thinking
+      );
       if (!result.ok) return result;
       finishWorkRequest(chat, workRequest(chat, 'commands', session.id), null);
       return {
@@ -177,7 +184,9 @@ async function change(
         warning: result.warning,
         receipt:
           result.warning ??
-          'You ended the work session and moved the worktree to Trash. Your Git branch and commits stayed in the project.'
+          (permanent
+            ? 'You ended the work session and permanently deleted the worktree. Your branch and commits stayed in Git.'
+            : 'You ended the work session and moved the worktree to Trash. Your Git branch and commits stayed in the project.')
       };
     }
     finishWorkRequest(chat, workRequest(chat, 'commands', session.id), null);

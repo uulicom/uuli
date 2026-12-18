@@ -100,15 +100,16 @@ export function linked(tree: Worktree) {
   }
 }
 
-// Only Git itself may write the new checkout and its registration. This profile is never used
+// Only Git itself may write the managed checkout and its registration. This profile is never used
 // for chat commands. Disable hooks, external programs, network and global Git configuration.
-type GitMode = 'create' | 'inspect' | 'unregister';
+type GitMode = 'create' | 'inspect' | 'unregister' | 'remove';
 const profile = (mode: GitMode) => `(version 1)
 (allow default)
 (deny network*)
 (deny file-write*)
 (allow file-write* (literal "/dev/null"))
-${mode === 'unregister' ? '(allow file-write* (subpath (param "REG")))' : ''}
+${mode === 'unregister' || mode === 'remove' ? '(allow file-write* (subpath (param "REG")))' : ''}
+${mode === 'remove' ? '(allow file-write* (subpath (param "DEST")))' : ''}
 ${
   mode === 'create'
     ? `(allow file-write* (subpath (param "DEST"))
@@ -263,7 +264,7 @@ async function create(
 
 const starting = new Set<string>();
 const unsafe = 'Uuli couldn’t verify this worktree. You can still end the session and keep it.';
-const inUse = 'Finish the running work before moving this worktree to Trash.';
+const inUse = 'Finish the running work before cleaning up this worktree.';
 const registration = (tree: Worktree) => join(tree.common, 'worktrees', basename(tree.folder));
 
 function removable(session: Session, tree: Worktree) {
@@ -292,7 +293,7 @@ function removable(session: Session, tree: Worktree) {
   );
 }
 
-type Removal = { token: string; dirty: boolean } | { reason: string };
+type Removal = { token: string; deleteToken: string; dirty: boolean } | { reason: string };
 export async function reviewRemoval(session: Session): Promise<Removal> {
   const tree = session.worktree;
   try {
@@ -337,7 +338,7 @@ export async function reviewRemoval(session: Session): Promise<Removal> {
     // The Git index may hold a staged version that no longer exists in the folder.
     if (entries.some((e) => ![' ', '?', '!'].includes(e[0])))
       return {
-        reason: 'Commit or unstage your staged changes before moving this worktree to Trash.'
+        reason: 'Commit or unstage your staged changes before cleaning up this worktree.'
       };
     const dirty = entries.some((e) => e[0] !== '!');
     const identity = (path: string) => {
@@ -364,58 +365,95 @@ export async function reviewRemoval(session: Session): Promise<Removal> {
         ])
       )
       .digest('hex');
-    return { token, dirty };
+    // A reviewed Trash request must never be accepted as a permanent deletion.
+    const deleteToken = createHash('sha256')
+      .update('delete:' + token)
+      .digest('hex');
+    return { token, deleteToken, dirty };
   } catch {
     return { reason: unsafe };
   }
 }
 
-export async function trashWorktree(
+export async function removeWorktree(
   session: Session,
+  mode: 'trash' | 'permanent',
   token: unknown,
   answering: () => boolean,
   trash = trashFiles
 ) {
   const tree = session.worktree;
-  if (!tree || typeof token !== 'string' || starting.has(session.chat)) return failure(unsafe);
+  if (
+    !tree ||
+    (mode !== 'trash' && mode !== 'permanent') ||
+    typeof token !== 'string' ||
+    starting.has(session.chat)
+  )
+    return failure(unsafe);
+  const permanent = mode === 'permanent';
   starting.add(session.chat);
-  let outcome: 'trashed' | 'cleanupFailed' = 'cleanupFailed';
+  let outcome: 'trashed' | 'deleted' | 'cleanupFailed' = 'cleanupFailed';
   let release: (() => void) | null = null;
   try {
     const check = await reviewRemoval(session);
     if ('reason' in check) return failure(check.reason);
-    if (check.token !== token)
-      return failure('The worktree changed. Review it again before moving it to Trash.');
+    if ((permanent ? check.deleteToken : check.token) !== token)
+      return failure('The worktree changed. Review it again before cleanup.');
     if (answering() || commandsRunning() || !removable(session, tree)) return failure(inUse);
     release = reserveCheckout(session);
     if (!release) return failure(inUse);
     const step = recordStart({
       chat: session.chat,
-      kind: 'worktreeTrash',
+      kind: permanent ? 'worktreeDelete' : 'worktreeTrash',
       set: newId('c'),
       path: tree.folder,
       bytes: 0,
       before: null,
       after: null
     });
-    let moved = false;
+    let removed = false;
     try {
-      const result = await trash([tree.folder]);
-      moved =
-        !isUnavailable(result) && !!result[0] && !lstatSync(tree.folder, { throwIfNoEntry: false });
+      if (permanent) {
+        // Only Git can remove the verified checkout and its own registration. One
+        // --force permits reviewed edits, never a locked checkout. Keep all refs.
+        const result = await git(
+          tree,
+          tree.source,
+          ['worktree', 'remove', ...(check.dirty ? ['--force'] : []), '--', tree.folder],
+          'remove'
+        );
+        removed =
+          result !== null &&
+          !lstatSync(tree.folder, { throwIfNoEntry: false }) &&
+          !lstatSync(registration(tree), { throwIfNoEntry: false });
+        if (!removed)
+          return failure(
+            'Git couldn’t finish deleting the worktree. Check the folder for remaining files.'
+          );
+      } else {
+        const result = await trash([tree.folder]);
+        removed =
+          !isUnavailable(result) &&
+          !!result[0] &&
+          !lstatSync(tree.folder, { throwIfNoEntry: false });
+        if (!removed)
+          return failure(
+            'Finder couldn’t move the worktree to Trash. Check the folder and Finder permissions.'
+          );
+      }
     } finally {
-      recordDone(step.id, moved);
+      recordDone(step.id, removed);
     }
-    if (!moved)
-      return failure(
-        'Finder couldn’t move the worktree to Trash. Check the folder and Finder permissions.'
-      );
     stopSession(session.chat);
     const mem = await memory();
     await mem.db.query("delete from settings where key=$1 and value->>'folder'=$2", [
       treeKey(session.chat),
       tree.folder
     ]);
+    if (permanent) {
+      outcome = 'deleted';
+      return { ok: true as const };
+    }
     const cleared = await git(
       tree,
       tree.source,
@@ -430,7 +468,7 @@ export async function trashWorktree(
     outcome = 'trashed';
     return { ok: true as const };
   } catch {
-    return failure('Uuli couldn’t finish cleanup. Check the worktree folder and Trash.');
+    return failure('Uuli couldn’t finish cleanup. Check the worktree folder and Git status.');
   } finally {
     release?.();
     starting.delete(session.chat);
