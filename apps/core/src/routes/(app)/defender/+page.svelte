@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { DefenderReport as Report, Finding, Level } from '#lib/server/defender.ts';
-  import { dateWords } from '@uuli/contract';
+  import { clock, dateWords } from '@uuli/contract';
   import { ms } from '#lib/ui/motion.ts';
   import { slide } from 'svelte/transition';
   import { firewallComparison } from '#lib/firewall.ts';
@@ -342,7 +342,7 @@
           </h2>
           <span class="text-caption text-content-muted">
             {comparison.result === 'unverified' ? 'Attempted' : 'Checked'}
-            <time datetime={comparison.at}>{new Date(comparison.at).toLocaleTimeString()}</time>
+            <time datetime={comparison.at}>{clock(new Date(comparison.at))}</time>
           </span>
         </div>
         <p class="text-small text-content-secondary mt-1">
