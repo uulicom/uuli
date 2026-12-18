@@ -1696,7 +1696,16 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
 
   test('the start card creates a complete worktree and resumes it with fresh permissions', async () => {
     const { beginWork } = await import('../src/lib/server/live/worktree.ts');
-    const chat = 'new-isolated';
+    const { createChat } = await import('../src/lib/server/chats.ts');
+    const { POST } = await import('../src/routes/api/chats/[id]/work/+server.ts');
+    const { id: chat } = await createChat({});
+    const endSession = async (session: string) => {
+      const request = new Request('http://localhost/api/chats/' + chat + '/work', {
+        method: 'POST',
+        body: JSON.stringify({ stop: true, session })
+      });
+      return (await POST({ request, params: { id: chat } } as Parameters<typeof POST>[0])).json();
+    };
     await (await memory()).setSetting('access', ACCESS);
     const original = git('branch', '--show-current');
     const path = join(repo, 'src', 'unsaved.ts');
@@ -1749,10 +1758,14 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
       stopSession('second-chat');
       git('worktree', 'remove', '--force', sibling.session.folder);
       writeFileSync(join(s.folder, 'src', 'saved.ts'), 'work');
-      assert.ok(stopSession(chat));
+      assert.ok((await endSession(s.id)).ok);
+      assert.ok(!sessionOf(chat));
       const resumed = await beginWork(chat, repo, 'resume');
       assert.ok(resumed.ok);
       assert.equal(resumed.session.folder, s.folder);
+      // Delayed confirmation from the old session must leave this one running.
+      assert.equal((await endSession(s.id)).ok, false);
+      assert.equal(sessionOf(chat)?.id, resumed.session.id);
       assert.equal(readFileSync(join(s.folder, 'src', 'saved.ts'), 'utf8'), 'work');
       assert.ok(!resumed.session.commandsFine);
       assert.ok(!resumed.session.commitsFine);

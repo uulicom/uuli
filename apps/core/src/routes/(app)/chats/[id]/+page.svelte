@@ -259,6 +259,11 @@
   const timeline = $derived(
     withCards(messages, thinking ? chats.liveSets?.[id] : undefined, chatAsks)
   );
+  const awaitingApproval = $derived(
+    chatAsks.length > 0 ||
+      !!progress?.workApproval ||
+      !!chats.liveSets?.[id]?.some((set) => set.items.some((item) => item.state === 'waiting'))
+  );
   const waitingForSetup = $derived(chatAsks.some((ask) => ask.setup));
   /** The clock for "so far", ticking while Uuli answers. */
   let clock = $state(0);
@@ -1715,33 +1720,31 @@
   </div>
 
   <div class="max-h-[50vh] overflow-y-auto px-6 pt-1 pb-3 md:px-9">
-    {#if liveLine || updateCount}
-      <div class="mx-auto mb-1 flex max-w-[44rem] flex-wrap items-center justify-end gap-2">
-        {#if liveLine}
-          <span class="text-content-secondary text-caption me-auto">
-            {chatAsks.length ? 'Waiting for your approval' : 'Working'} · {took(elapsed)}
-            {#if !chatAsks.length && quiet >= 60000}
-              · Last activity {took(quiet)} ago
-            {/if}
-          </span>
-        {/if}
-        {#if updateCount}
-          <button
-            type="button"
-            class="text-accent-label text-caption rounded-6 px-2 py-1 font-medium hover:underline"
-            onclick={jumpToUpdates}
-          >
-            {updateCount === 1 ? '1 new update' : updateCount + ' new updates'}
-          </button>
-        {/if}
-        {#if liveLine}
-          {@const line = liveLine}
-          <Button size="sm" variant="secondary" onclick={() => void stopAnswer(line)}>
-            Stop answering
-          </Button>
-        {/if}
-      </div>
-    {/if}
+    {#snippet activity()}
+      {#if liveLine}
+        <span class="text-content-secondary text-caption tabular-nums">
+          {awaitingApproval ? 'Waiting for approval' : 'Working'} · {took(elapsed)}
+          {#if !awaitingApproval && quiet >= 60000}
+            · Last activity {took(quiet)} ago
+          {/if}
+        </span>
+      {/if}
+      {#if updateCount}
+        <button
+          type="button"
+          class="text-accent-label text-caption rounded-6 px-2 py-1 font-medium hover:underline"
+          onclick={jumpToUpdates}
+        >
+          {updateCount === 1 ? '1 new update' : updateCount + ' new updates'}
+        </button>
+      {/if}
+      {#if liveLine}
+        {@const line = liveLine}
+        <Button size="sm" variant="quiet" onclick={() => void stopAnswer(line)}>
+          Stop answering
+        </Button>
+      {/if}
+    {/snippet}
     {#if transcribing}
       <p class="text-small text-content-secondary mx-auto max-w-[44rem]" role="status">
         Transcribing on this Mac…
@@ -1769,7 +1772,12 @@
       <LiveWritesAsk chat={id} line={lastLine.id} />
     {/if}
     <!-- Reads the work again whenever an answer starts or lands, so its Apply shows with it. -->
-    <WorkBar chat={id} answers={lines.length * 2 + (thinking ? 1 : 0)} />
+    <WorkBar
+      chat={id}
+      answers={lines.length * 2 + (thinking ? 1 : 0)}
+      answering={!!liveLine}
+      activity={liveLine || updateCount ? activity : undefined}
+    />
     {#if quickChanges}
       <div
         class="settle-in mx-auto mb-2 flex w-full max-w-[44rem] flex-wrap gap-2"
