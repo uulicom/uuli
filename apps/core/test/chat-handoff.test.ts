@@ -52,6 +52,12 @@ const choice = { selected: [0, 2], worktrees: false, commands: false, autoSave: 
 test('one review starts just the chosen items concurrently, with separate context and no shared approvals', async () => {
   const folder = await createFolder('Growing season');
   const { id } = await createChat({ folder: folder!.id, title: 'Spring work' });
+  const { chatChoiceKey, idOf } = await import('../src/lib/server/chat-models.ts');
+  const { folderKey } = await import('../src/lib/server/folder-defaults.ts');
+  const mem = await memory();
+  await mem.setSetting(folderKey(folder!.id), {
+    choice: { profile: idOf(access.agent), mode: 'auto' }
+  });
   const finish = Promise.withResolvers<void>();
   let parent = true;
   const inputs: string[] = [];
@@ -95,6 +101,9 @@ test('one review starts just the chosen items concurrently, with separate contex
     for (const i of choice.selected) {
       const row = children.find((row) => row.title === tasks[i].title)!;
       assert.equal(row.folder_id, folder!.id);
+      assert.deepEqual(await mem.getSetting(chatChoiceKey(row.id)), {
+        profile: idOf(access.agent)
+      });
       assert.ok(Object.hasOwn(activeChats(), row.id));
       const lines = (await getChat(row.id))!.messages;
       assert.equal(lines[0].role, 'uuli');

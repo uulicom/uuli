@@ -8,6 +8,8 @@
   import { chatsWord, moveChats, type ChatFolder } from './folders.svelte.ts';
   import {
     defaultEfforts,
+    modes,
+    type ChatMode,
     modelOf,
     reasoningOf,
     type ChatModels,
@@ -32,6 +34,9 @@
   let profile = $state(initial.choice?.profile ?? '');
   let model = $state(initial.choice?.override?.model ?? '');
   let effort = $state(initial.choice?.override?.effort ?? '');
+  let mode = $state<ChatMode | ''>(initial.choice?.mode ?? '');
+  let useMode = $state(false);
+  const modeLabel = $derived(modes.find((m) => m.value === mode)?.label);
   let project = $state(initial.project ?? '');
   let checkout = $state(initial.isolated === undefined ? '' : initial.isolated ? 'new' : 'current');
   let globalIsolation = $state<boolean>();
@@ -78,6 +83,7 @@
 
   function pickProfile(value: string) {
     profile = value;
+    mode = '';
     model = '';
     effort = '';
   }
@@ -93,6 +99,10 @@
     }
     effort = value;
   }
+  function pickMode(value: ChatMode | '') {
+    if (value && active) profile = active.id;
+    mode = value;
+  }
   async function submit() {
     if (busy || (!ids && !data)) return;
     busy = true;
@@ -106,6 +116,7 @@
         if (useAI)
           selected.choice = {
             profile,
+            ...(useMode && mode ? { mode } : {}),
             ...(useModel && model ? { override: { model, effort: useEffort ? effort : '' } } : {})
           };
         if (!(await moveChats(ids, folder.id, apply ? selected : undefined))) {
@@ -116,7 +127,12 @@
         done?.();
       } else {
         const next: FolderDefaults = {};
-        if (profile) next.choice = { profile, ...(model ? { override: { model, effort } } : {}) };
+        if (profile)
+          next.choice = {
+            profile,
+            ...(mode ? { mode } : {}),
+            ...(model ? { override: { model, effort } } : {})
+          };
         if (project.trim()) next.project = project.trim();
         if (connections) next.connectors = connections === 'profile';
         if (checkout) next.isolated = checkout === 'new';
@@ -134,6 +150,32 @@
     }
   }
 </script>
+
+{#snippet scope()}
+  <p class="text-caption text-content-secondary">
+    {#if mode === 'plan'}
+      Inspect and plan without making changes.
+    {:else if mode === 'ask'}
+      Use existing approvals and ask before granting new access.
+    {:else}
+      {#if mode === 'edits'}
+        Uuli saves ordinary edits in approved checkouts, even after reading outside sources.
+      {:else}
+        Uuli can save edits and run sandboxed commands in approved checkouts, even after reading
+        outside sources.
+      {/if}
+      {#if mode === 'auto'}
+        Auto adds public web reads and permitted package and Git downloads.
+        {#if project.trim() && (!ids || useFolder) && ((ids && !useCheckout) || checkout !== 'current')}
+          With isolation on, Uuli can start a worktree in the selected project.
+        {/if}
+      {/if}
+      {#if ids}
+        Current work sessions get no new checkout permissions.
+      {/if}
+    {/if}
+  </p>
+{/snippet}
 
 <Confirm
   title={ids
@@ -164,7 +206,7 @@
             checked={useAI}
             onchange={(e) => {
               useAI = e.currentTarget.checked;
-              if (!useAI) useModel = useEffort = false;
+              if (!useAI) useMode = useModel = useEffort = false;
             }}
           />
           AI · {active ? label(active) : 'Profile unavailable'}
@@ -200,9 +242,27 @@
             </label>
           {/if}
         {/if}
+        {#if mode}
+          <label class={row}>
+            <input
+              type="checkbox"
+              class={box}
+              disabled={!active}
+              checked={useAI && useMode}
+              onchange={(e) => {
+                useMode = e.currentTarget.checked;
+                if (useMode) useAI = true;
+              }}
+            />
+            Mode · {modeLabel}
+          </label>
+          {#if useMode}
+            {@render scope()}
+          {/if}
+        {/if}
         <p class="text-caption">
-          Choosing a model also selects its AI. Changing AI or model resets incompatible choices to
-          their defaults.
+          Choosing a model or mode also selects its AI. Switching profiles resets the chat’s model
+          and mode.
         </p>
       {/if}
       {#if project}
@@ -269,8 +329,20 @@
               ]}
             />
           {/if}
+          {#if active.cli === 'codex' || active.cli === 'claude'}
+            <span>Mode</span>
+            <Dropdown
+              label="Chat mode"
+              value={mode}
+              onchange={pickMode}
+              options={[{ value: '', label: 'Uuli default · Ask me' }, ...modes]}
+            />
+          {/if}
         {/if}
       </div>
+      {#if mode && active}
+        {@render scope()}
+      {/if}
       {#if (profile && !active) || (model && !effective)}
         <p class="text-status-danger-label">
           This selection is unavailable. Choose another AI or model.
@@ -299,8 +371,7 @@
           />
         {/if}
         <p class="text-caption">
-          Enter a path like ~/Documents/Plans or leave it blank. File access and work sessions still
-          need permission.
+          Enter a path like ~/Documents/Plans or leave it blank. File access settings still apply.
         </p>
       </div>
       <div class="flex flex-col gap-1">
