@@ -3,13 +3,13 @@
 // commits unless that signing works without a prompt, and never a push. Undo is a soft reset while
 // the commit is still the branch's newest and on no remote. Git runs here, outside the box, with
 // fixed arguments: the AI never runs git itself to commit. docs/decisions/2026-12-07_uuli-writes-on-the-mac.md
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { gitEnv } from '@uuli/funnel';
 import { run } from '@uuli/platform';
 import { readHome } from '../homes.ts';
-import { recordDone, recordStart, recordUndo, type StepState } from './journal.ts';
+import { changesDir, recordDone, recordStart, recordUndo, type StepState } from './journal.ts';
 
 const SAFE = [
   '-c',
@@ -136,23 +136,39 @@ export async function commitFiles(opts: {
     bytes: 0,
     changed: files
   });
-  const add = await git(repo, ['add', '-A', '--', ...files]);
-  const commit = add.ok
-    ? await git(
-        repo,
-        [
-          ...(signing === 'off' ? ['-c', 'commit.gpgsign=false'] : []),
-          'commit',
-          '--no-verify',
-          '-q',
-          '-F',
-          '-',
-          '--',
-          ...files
-        ],
-        message
-      )
-    : add;
+  // Use the same literal list for staging and committing, even beyond the OS argument limit.
+  const list = join(changesDir(), step.id + '.paths');
+  const paths = ['--pathspec-from-file=' + list, '--pathspec-file-nul'];
+  writeFileSync(list, files.join('\0') + '\0', { flag: 'wx', mode: 0o600 });
+  let commit;
+  try {
+    const add = await git(repo, ['add', '-A', ...paths]);
+    if (add.ok) {
+      const current = await checkout(repo);
+      if (!opts.stillCurrent(current.branch, current.parent)) {
+        recordDone(step.id, false);
+        return { ok: false, message: COMMIT_WORDS.stale };
+      }
+    }
+    commit = add.ok
+      ? await git(
+          repo,
+          [
+            ...(signing === 'off' ? ['-c', 'commit.gpgsign=false'] : []),
+            'commit',
+            '--no-verify',
+            '--only',
+            '-q',
+            '-F',
+            '-',
+            ...paths
+          ],
+          message
+        )
+      : add;
+  } finally {
+    unlinkSync(list);
+  }
   if (!commit.ok) {
     console.error('uuli: a commit failed', commit.stderr.slice(0, 400));
     recordDone(step.id, false);
@@ -188,10 +204,15 @@ export async function undoCommit(
     ? await git(s.path, ['reset', '--soft', c.parent])
     : await git(s.path, ['update-ref', '-d', 'HEAD']);
   if (!r.ok) return { ok: false, message: COMMIT_WORDS.failed };
-  if (held.length)
-    await (c.parent
-      ? git(s.path, ['reset', '-q', '--', ...held])
-      : git(s.path, ['rm', '--cached', '-q', '-r', '--ignore-unmatch', '--', ...held]));
+  if (held.length) {
+    const args = c.parent ? ['reset', '-q'] : ['rm', '--cached', '-q', '-r', '--ignore-unmatch'];
+    const unstaged = await git(
+      s.path,
+      [...args, '--pathspec-from-file=-', '--pathspec-file-nul'],
+      held.join('\0') + '\0'
+    );
+    if (!unstaged.ok) return { ok: false, message: COMMIT_WORDS.failed };
+  }
   recordUndo(s.id, true);
   return { ok: true };
 }

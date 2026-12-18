@@ -31,7 +31,7 @@ import {
   type StepState
 } from './journal.ts';
 import { readHome } from '../homes.ts';
-import { shown } from './scope.ts';
+import { refusalOf, shown } from './scope.ts';
 import { sessionOf, type Session } from './session.ts';
 import { restoreSnapshot } from './snapshot.ts';
 import { checkWrite, secondLook, WRITE_REFUSED, writeRoots } from './write-scope.ts';
@@ -79,6 +79,7 @@ export interface Item {
   changed?: string[];
   /** File versions left by a successful command, separate from the full Undo list. */
   versions?: (string | null)[];
+  reviewOnly?: boolean;
   sha?: string;
   /** The file is not text: no line counts and no diff. */
   binary?: true;
@@ -692,20 +693,53 @@ export function projectPath(folder: string, rel: string): boolean {
   return true;
 }
 
+// Bind a command's review to the file it left, without reading generated files into memory.
+export function commandVersion(path: string) {
+  try {
+    const s = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (!s) return null;
+    if (s.isFile()) return `file:${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}:${s.mode}`;
+  } catch {
+    // An unreadable path cannot be verified as a deletion.
+  }
+  return 'unverified';
+}
+
 /** Undo keeps all effects, including partial checkouts. A commit needs current, attributable changes. */
 export async function sessionFiles(session: Session) {
   const { chat, folder } = session;
   const versions = new Map<string, string | null>();
-  const skipped = new Set<string>();
+  const skipped = new Map<string, string>();
+  // A successful command from an older build can lack versions. Only the user can include it.
+  const unrecorded = new Set<string>();
+  const manual = new Set<string>();
   const dirty = new Set<string>();
-  const record = (rel: string, version: string | null | undefined, overlap?: boolean) => {
+  const record = (
+    rel: string,
+    version: string | null | undefined,
+    overlap?: boolean,
+    failed = false,
+    legacyCommand = false
+  ) => {
     if (rel.startsWith('../')) return;
-    if (version === undefined || !projectPath(folder, rel)) {
-      skipped.add(rel);
+    const exclude = (reason: string) => {
+      if (legacyCommand && !failed && !overlap && !dirty.has(rel) && !skipped.has(rel))
+        unrecorded.add(rel);
+      else unrecorded.delete(rel);
+      skipped.set(rel, reason);
       versions.delete(rel);
-      return;
+    };
+    if (failed) return exclude('The command failed or timed out.');
+    if (version === undefined)
+      return exclude(
+        'Uuli didn’t record file versions for this command, so it can’t verify later edits.'
+      );
+    if (version === 'unverified' || !projectPath(folder, rel))
+      return exclude('Uuli couldn’t verify a regular file in this project.');
+    if (overlap && !versions.has(rel)) {
+      dirty.add(rel);
+      unrecorded.delete(rel);
     }
-    if (overlap && !versions.has(rel)) dirty.add(rel);
     versions.set(rel, version);
   };
   for (const set of setsOf(chat)) {
@@ -714,20 +748,35 @@ export async function sessionFiles(session: Session) {
     if (!set.sessionId && set.at >= session.started) {
       for (const item of set.items) {
         if (item.state !== 'applied' || item.kind === 'commit') continue;
-        for (const f of item.changed ?? [relative(folder, item.path)]) skipped.add(f);
+        for (const f of item.changed ?? [relative(folder, item.path)]) {
+          unrecorded.delete(f);
+          skipped.set(f, 'Uuli couldn’t verify which session made this change.');
+        }
       }
     }
     if (set.sessionId !== session.id) continue;
     for (const i of set.items) {
       if (i.state !== 'applied') continue;
       if (i.kind === 'command' || i.kind === 'check') {
-        i.changed?.forEach((rel, index) =>
-          record(rel, i.code === 0 && !i.timedOut ? i.versions?.[index] : undefined, i.dirty)
-        );
+        i.changed?.forEach((rel, index) => {
+          record(
+            rel,
+            i.versions?.[index],
+            i.dirty,
+            i.code !== 0 || !!i.timedOut,
+            i.versions === undefined
+          );
+          if (i.reviewOnly) manual.add(rel);
+        });
       } else if (i.kind === 'commit') {
-        versions.clear();
-        dirty.clear();
-        skipped.clear();
+        // Retire only the paths in this commit. The rest can be committed separately.
+        for (const path of i.changed ?? [...versions.keys()]) {
+          versions.delete(path);
+          dirty.delete(path);
+          manual.delete(path);
+          skipped.delete(path);
+          unrecorded.delete(path);
+        }
       } else {
         record(relative(folder, i.path), i.kind === 'move' ? null : i.last, i.dirty);
         if (i.to) record(relative(folder, i.to), i.last, i.dirty);
@@ -738,28 +787,102 @@ export async function sessionFiles(session: Session) {
     checkout(folder),
     versions.size || skipped.size ? dirtyNow(folder) : new Set<string>()
   ]);
-  const files = [...versions.keys()].filter((f) => status?.has(f) && !skipped.has(f)).sort();
+  const candidates = [...versions.keys()].filter((f) => status?.has(f) && !skipped.has(f)).sort();
   const matches = (rel: string) => {
     if (!projectPath(folder, rel)) return false;
     const version = versions.get(rel);
     const path = join(folder, rel);
     return version === null
       ? !existsSync(path)
-      : version?.startsWith('stat:')
-        ? statPrint(path) === version
-        : hashNow(path) === version;
+      : version?.startsWith('file:')
+        ? commandVersion(path) === version
+        : version?.startsWith('stat:')
+          ? statPrint(path) === version
+          : hashNow(path) === version;
   };
-  const blocked = files.some((f) => dirty.has(f) || !matches(f));
+  const files = candidates.filter((f) => {
+    if (!dirty.has(f) && matches(f)) return true;
+    skipped.set(f, 'This file has other edits. Review it separately in Git.');
+    return false;
+  });
+  // The tool still stops on overlaps. The panel can commit the other files individually.
+  const blocked = files.length !== candidates.length;
+  const home = readHome();
+  const unverifiedVersion = (file: string) => {
+    if (!home || !projectPath(folder, file)) return;
+    const path = join(folder, file);
+    if (refusalOf(path, home)) return;
+    const current = commandVersion(path);
+    return current?.startsWith('file:') ? current : undefined;
+  };
+  const optional = new Map<string, string>();
+  const outside = new Map<string, string[]>();
+  for (const [file, reason] of skipped) {
+    if (!status?.has(file)) continue;
+    const current = unrecorded.has(file) ? unverifiedVersion(file) : undefined;
+    if (current) {
+      optional.set(file, current);
+      continue;
+    }
+    const group = outside.get(reason) ?? [];
+    group.push(file);
+    outside.set(reason, group);
+  }
+  const exclusions = Array.from(outside, ([reason, paths]) => ({
+    reason,
+    paths: paths.sort(),
+    selectable: false
+  }));
+  if (optional.size)
+    exclusions.unshift({
+      reason:
+        'Uuli can’t verify whether these files changed after the command ran. Selecting them includes all current edits.',
+      paths: [...optional.keys()].sort(),
+      selectable: true
+    });
   const review = hash(
-    JSON.stringify([session.id, branch, parent, files.map((f) => [f, versions.get(f)])])
+    JSON.stringify([
+      session.id,
+      branch,
+      parent,
+      files.map((f) => [f, versions.get(f)]),
+      [...optional]
+    ])
   );
+  const sameCheckout = (ref: string, head: string) =>
+    isRepo(folder) && branch === ref && head === parent && sessionOf(chat)?.id === session.id;
   const stillCurrent = (ref: string, head: string) =>
-    !blocked &&
-    isRepo(folder) &&
-    branch === ref &&
-    head === parent &&
-    sessionOf(chat)?.id === session.id &&
-    files.every(matches);
+    !blocked && sameCheckout(ref, head) && files.every(matches);
+
+  // The browser can narrow this review, never supply new paths or grant the AI permission.
+  function select(requested: unknown, confirmed: unknown) {
+    if (
+      !Array.isArray(requested) ||
+      !requested.length ||
+      requested.length > files.length + optional.size
+    )
+      return null;
+    const allowed = new Set(files);
+    const selected = new Set<string>();
+    for (const f of requested) {
+      if (
+        typeof f !== 'string' ||
+        selected.has(f) ||
+        (!allowed.has(f) && !(confirmed === true && optional.has(f)))
+      )
+        return null;
+      selected.add(f);
+    }
+    const paths = [...selected].sort();
+    return {
+      files: paths,
+      stillCurrent: (ref: string, head: string) =>
+        sameCheckout(ref, head) &&
+        paths.every((f) =>
+          optional.has(f) ? unverifiedVersion(f) === optional.get(f) : matches(f)
+        )
+    };
+  }
   return {
     branch: branch || parent.slice(0, 8),
     parent,
@@ -768,7 +891,10 @@ export async function sessionFiles(session: Session) {
     review,
     stillCurrent,
     unavailable: !status || !isRepo(folder) || (!branch && !parent),
-    excluded: [...skipped].filter((f) => status?.has(f)).length
+    select,
+    reviewOnly: files.some((f) => manual.has(f)),
+    exclusions,
+    excluded: exclusions.reduce((sum, group) => sum + group.paths.length, 0)
   };
 }
 

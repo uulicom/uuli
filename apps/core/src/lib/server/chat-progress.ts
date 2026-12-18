@@ -16,6 +16,7 @@ import {
   WEB_TIMEOUT,
   type ChatActivity,
   type ChatUpdate,
+  type FollowUp,
   type ProgressView,
   type Step,
   type Trail
@@ -60,8 +61,22 @@ export class AnswerProgress {
   private anchor?: string;
   steer?: import('./ai/steering.ts').Steer;
   workTurn = false;
-  followUp(line: string) {
-    this.anchor = line;
+  private followUps: FollowUp[] = [];
+  private pendingUpdates?: ChatUpdate[];
+
+  // A provider can publish an update before it acknowledges the follow-up.
+  // Keep the update's timestamp and publish it once its parent is known.
+  beginFollowUp() {
+    this.pendingUpdates = [];
+  }
+
+  finishFollowUp(line: string, delivery: FollowUp['delivery'] | 'queue') {
+    if (delivery !== 'queue') {
+      this.anchor = line;
+      this.followUps.push({ line, delivery });
+    }
+    for (const update of this.pendingUpdates ?? []) this.publish(update);
+    this.pendingUpdates = undefined;
     this.notify();
   }
   private storePost?: (message: ChatUpdate & { id: string; after: string }) => Promise<void>;
@@ -117,11 +132,20 @@ export class AnswerProgress {
 
   // Completed, user-facing messages only. Never promote reasoning or tool results.
   update(raw: string, blocked = false): boolean {
-    if (!this.provider || raw.length > 4000 || this.updates.length >= 24) return false;
+    if (
+      !this.provider ||
+      raw.length > 4000 ||
+      this.updates.length + (this.pendingUpdates?.length ?? 0) >= 24
+    )
+      return false;
     const text = shownDraft(this.swap ? this.swap(raw) : raw).trim();
     if (!text || /^[{[]/.test(text) || text.length > 4000 || sensitiveInput(text)) return false;
     if (!this.say || decideText({ text }, this.say).action !== 'keep') return false;
-    if (this.updates.some((u) => u.text === text)) return true;
+    if (
+      this.updates.some((u) => u.text === text) ||
+      this.pendingUpdates?.some((u) => u.text === text)
+    )
+      return true;
     this.blocked = blocked;
     this.lastActivity = this.now();
     const message = {
@@ -131,10 +155,17 @@ export class AnswerProgress {
       sentAt: Date.now(),
       provider: this.provider
     };
+    if (this.pendingUpdates) this.pendingUpdates.push(message);
+    else this.publish(message);
+    this.notify();
+    return true;
+  }
+
+  private publish(message: ChatUpdate) {
     const store = this.storePost;
     const after = this.anchor;
-    if (store && after) {
-      const post = { ...message, after };
+    if (store && after && message.id) {
+      const post = { ...message, id: message.id, after };
       this.updates.push(post);
       // Keep the arrival order. A missed write falls back to the answer's trail.
       this.writing = this.writing
@@ -144,8 +175,6 @@ export class AnswerProgress {
         })
         .catch(() => {});
     } else this.updates.push(message);
-    this.notify();
-    return true;
   }
 
   // Uuli's permission receipts stay separate from model text and the folded steps.
@@ -194,6 +223,7 @@ export class AnswerProgress {
       ...(this.fileRevision ? { fileRevision: this.fileRevision } : {}),
       ...(this.updates.length ? { updates: [...this.updates] } : {}),
       lastActivity: this.lastActivity,
+      ...(this.followUps.length ? { followUps: [...this.followUps] } : {}),
       ...(this.decisions.length ? { decisions: [...this.decisions] } : {}),
       steps: this.steps.map((s) => ({ ...s })),
       draft: this.swap ? this.swap(draft) : draft,
@@ -332,6 +362,7 @@ export class AnswerProgress {
     const ms = this.now();
     this.endSteps(ms);
     return {
+      ...(this.followUps.length ? { followUps: [...this.followUps] } : {}),
       ...(this.decisions.length ? { decisions: [...this.decisions] } : {}),
       steps: this.steps.map((s) => ({ ...s })),
       ms,

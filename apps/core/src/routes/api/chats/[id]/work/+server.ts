@@ -1,12 +1,20 @@
 import { finishWorkRequest, workRequest } from '#lib/server/live/work-wait.ts';
 import { keepCardAction } from '#lib/server/chat-actions.ts';
 import { error, json } from '@sveltejs/kit';
+import { record } from '#lib/server/diagnostics.ts';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
-import { getChat } from '#lib/server/chats.ts';
+import { getChat, waiting } from '#lib/server/chats.ts';
 import { readHome } from '#lib/server/homes.ts';
 import { isolateByDefault, projectKey, treeKey } from '#lib/server/folder-defaults.ts';
-import { beginWork, preferredBase, type Worktree } from '#lib/server/live/worktree.ts';
+import {
+  beginWork,
+  linked,
+  reviewRemoval,
+  removeWorktree,
+  preferredBase,
+  type Worktree
+} from '#lib/server/live/worktree.ts';
 import { addable } from '#lib/server/live/write-scope.ts';
 import { boxMissing } from '#lib/server/live/box.ts';
 import { addItem, newSet, saveSet, sessionFiles } from '#lib/server/live/changes.ts';
@@ -28,7 +36,7 @@ import {
  * repos offered for one. Each answer's change sets, with their one-time Apply codes, come with the
  * answer in the chat read (`/api/chats/<id>`), never from here.
  */
-async function viewOf(chat: string) {
+async function viewOf(chat: string, ending = false) {
   const session = sessionOf(chat);
   const home = readHome();
   const mem = await memory();
@@ -55,7 +63,7 @@ async function viewOf(chat: string) {
       access?.liveReads && access.liveWrites && !access.privateMode
         ? preferredBase(path, access)
         : 'head',
-    resume: saved?.source === path ? saved.branch : null
+    resume: saved?.source === path && linked(saved) ? saved.branch : null
   });
   const ready = session ? await sessionFiles(session) : null;
   return {
@@ -65,6 +73,7 @@ async function viewOf(chat: string) {
       commandsFine: session.commandsFine === true,
       folder: session.shown,
       isolated: !!session.worktree,
+      cleanup: ending && session.worktree ? await reviewRemoval(session) : undefined,
       ends: session.ends,
       checks: session.checks.map((c) => c.name),
       commitsFine: session.commitsFine,
@@ -76,6 +85,7 @@ async function viewOf(chat: string) {
       files: ready?.files ?? [],
       review: ready?.review,
       excluded: ready?.excluded ?? 0,
+      exclusions: ready?.exclusions ?? [],
       unavailable: ready?.unavailable,
       blocked: ready?.blocked
     },
@@ -85,15 +95,16 @@ async function viewOf(chat: string) {
 }
 
 /** The chat's work session and offers. */
-export async function GET({ params }) {
+export async function GET({ params, url }) {
   if (!(await getChat(params.id))) error(404);
-  return json(await viewOf(params.id));
+  return json(await viewOf(params.id, url?.searchParams.get('ending') === '1'));
 }
 
 /**
  * { start: folder }: a work session in that repo for this chat, on the user's click.
- * { stop: true }: ends it. { commitsFine: boolean }: the standing yes for commits, on or off. { fetchesFine: boolean }: package downloads in the session.
- * { notNow: true }: drops the offers. { commit: message }: commits what Uuli changed in the
+ * { stop: true, session }: ends that session. Cleanup requires a fresh token specific to the chosen action.
+ * { commitsFine: boolean }: the standing yes for commits, on or off. { fetchesFine: boolean }: package downloads in the session.
+ * { notNow: true }: drops the offers. { commit, files, review }: commits the selection from this
  * session, on the user's click. Every answer carries the work as it is after the click (`view`), so
  * the bar needs no second read.
  */
@@ -103,6 +114,10 @@ export async function POST({ params, request }) {
   const line = chat.messages.at(-1)?.id;
   const body = (await request.json()) as Record<string, unknown>;
   const { receipt, ...done } = await change(params.id, body);
+  if (typeof body.commit === 'string')
+    record('chat.commitSelection', {
+      outcome: done.ok ? 'committed' : done.message === COMMIT_WORDS.stale ? 'stale' : 'refused'
+    });
   if (done.ok && line && receipt)
     await keepCardAction(params.id, line, crypto.randomUUID(), receipt);
   return json({ ...done, view: await viewOf(params.id) });
@@ -151,8 +166,34 @@ async function change(
   }
   if (body.stop === true) {
     const session = sessionOf(chat);
-    if (session) finishWorkRequest(chat, workRequest(chat, 'commands', session.id), null);
-    return { ok: stopSession(chat), receipt: 'You stopped the work session.' };
+    if (!session || body.session !== session.id)
+      return { ok: false, message: 'This work session already ended.' };
+    if (body.trash !== undefined || body.deletePermanently !== undefined) {
+      const permanent = body.deletePermanently !== undefined;
+      if (permanent && body.trash !== undefined) error(400, 'Choose one cleanup option.');
+      const result = await removeWorktree(
+        session,
+        permanent ? 'permanent' : 'trash',
+        permanent ? body.deletePermanently : body.trash,
+        () => waiting(chat).thinking
+      );
+      if (!result.ok) return result;
+      finishWorkRequest(chat, workRequest(chat, 'commands', session.id), null);
+      return {
+        ok: true,
+        warning: result.warning,
+        receipt:
+          result.warning ??
+          (permanent
+            ? 'You ended the work session and permanently deleted the worktree. Your branch and commits stayed in Git.'
+            : 'You ended the work session and moved the worktree to Trash. Your Git branch and commits stayed in the project.')
+      };
+    }
+    finishWorkRequest(chat, workRequest(chat, 'commands', session.id), null);
+    return {
+      ok: stopSession(chat),
+      receipt: 'You ended the work session. Your files stayed on this Mac.'
+    };
   }
   if (body.skipCommands === true && id && body.requestId === id) {
     finishWorkRequest(chat, id, null);
@@ -206,10 +247,12 @@ async function change(
   if (typeof body.commit === 'string') {
     const s = sessionOf(chat);
     if (!s) return { ok: false, message: 'There is no work session in this chat.' };
-    const { files, blocked, review, stillCurrent, unavailable } = await sessionFiles(s);
+    const { select, review, unavailable } = await sessionFiles(s);
     if (unavailable || body.session !== s.id || body.review !== review)
       return { ok: false, message: COMMIT_WORDS.stale };
-    if (blocked) return { ok: false, message: COMMIT_WORDS.theirs };
+    const selection = select(body.files, body.confirmUnverified);
+    if (!selection) return { ok: false, message: 'Review the selected files before committing.' };
+    const { files, stillCurrent } = selection;
     const set = newSet(chat, 'session', s.folder, s.id);
     saveSet(set);
     const r = await commitFiles({
@@ -234,7 +277,12 @@ async function change(
       changed: files,
       steps: [r.step]
     });
-    return { ok: true, sha: r.sha, files: r.files, receipt: 'You committed the changes locally.' };
+    return {
+      ok: true,
+      sha: r.sha,
+      files: r.files,
+      receipt: `You committed ${r.files} ${r.files === 1 ? 'file' : 'files'} locally.`
+    };
   }
   error(400, 'start, stop, notNow, commitsFine, fetchesFine or commit');
 }

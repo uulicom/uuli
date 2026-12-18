@@ -57,6 +57,7 @@ export interface WorkSet {
 export interface WorkSession {
   id: string;
   isolated: boolean;
+  cleanup?: { token: string; deleteToken: string; dirty: boolean } | { reason: string };
   requestId?: string;
   commandsFine: boolean;
   folder: string;
@@ -71,6 +72,7 @@ export interface WorkSession {
   files: string[];
   review: string;
   excluded: number;
+  exclusions: { reason: string; paths: string[]; selectable: boolean }[];
   unavailable: boolean;
   blocked: boolean;
 }
@@ -101,11 +103,13 @@ class Work {
    * answer that arrives late never replaces a newer one. A failed read keeps what it had and says so
    * (`failed`).
    */
-  async load(chat: string): Promise<void> {
+  async load(chat: string, ending = false): Promise<void> {
     const n = ++this.#asked;
     let v: WorkView | null = null;
     try {
-      const r = await fetch(`/api/chats/${encodeURIComponent(chat)}/work`);
+      const r = await fetch(
+        `/api/chats/${encodeURIComponent(chat)}/work${ending ? '?ending=1' : ''}`
+      );
       if (r.ok) v = (await r.json()) as WorkView;
     } catch (e) {
       console.error('uuli: could not read what this chat changed', e);

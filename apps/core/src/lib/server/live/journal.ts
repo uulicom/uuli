@@ -31,7 +31,16 @@ import { uuliHome } from '@uuli/memory';
 export const KEEP_DAYS = 30;
 
 export type StepKind =
-  'edit' | 'write' | 'create' | 'delete' | 'move' | 'command' | 'commit' | 'worktree';
+  | 'edit'
+  | 'write'
+  | 'create'
+  | 'delete'
+  | 'move'
+  | 'command'
+  | 'commit'
+  | 'worktree'
+  | 'worktreeTrash'
+  | 'worktreeDelete';
 
 /** One change Uuli made, as the journal holds it. */
 export interface Step {

@@ -1696,7 +1696,16 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
 
   test('the start card creates a complete worktree and resumes it with fresh permissions', async () => {
     const { beginWork } = await import('../src/lib/server/live/worktree.ts');
-    const chat = 'new-isolated';
+    const { createChat } = await import('../src/lib/server/chats.ts');
+    const { POST } = await import('../src/routes/api/chats/[id]/work/+server.ts');
+    const { id: chat } = await createChat({});
+    const endSession = async (session: string) => {
+      const request = new Request('http://localhost/api/chats/' + chat + '/work', {
+        method: 'POST',
+        body: JSON.stringify({ stop: true, session })
+      });
+      return (await POST({ request, params: { id: chat } } as Parameters<typeof POST>[0])).json();
+    };
     await (await memory()).setSetting('access', ACCESS);
     const original = git('branch', '--show-current');
     const path = join(repo, 'src', 'unsaved.ts');
@@ -1749,10 +1758,14 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
       stopSession('second-chat');
       git('worktree', 'remove', '--force', sibling.session.folder);
       writeFileSync(join(s.folder, 'src', 'saved.ts'), 'work');
-      assert.ok(stopSession(chat));
+      assert.ok((await endSession(s.id)).ok);
+      assert.ok(!sessionOf(chat));
       const resumed = await beginWork(chat, repo, 'resume');
       assert.ok(resumed.ok);
       assert.equal(resumed.session.folder, s.folder);
+      // Delayed confirmation from the old session must leave this one running.
+      assert.equal((await endSession(s.id)).ok, false);
+      assert.equal(sessionOf(chat)?.id, resumed.session.id);
       assert.equal(readFileSync(join(s.folder, 'src', 'saved.ts'), 'utf8'), 'work');
       assert.ok(!resumed.session.commandsFine);
       assert.ok(!resumed.session.commitsFine);
@@ -1764,6 +1777,161 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
     } finally {
       stopSession(chat);
       rmSync(path, { force: true });
+    }
+  });
+
+  test('only a freshly reviewed, idle isolated worktree can go to Trash, keeping the branch', async () => {
+    const { beginWork, reviewRemoval, removeWorktree } =
+      await import('../src/lib/server/live/worktree.ts');
+    const { createChat } = await import('../src/lib/server/chats.ts');
+    const { GET } = await import('../src/routes/api/chats/[id]/work/+server.ts');
+    const { renameSync } = await import('node:fs');
+    const { id: chat } = await createChat({});
+    const other = chat + '-shared';
+    await (await memory()).setSetting('access', ACCESS);
+    const head = git('rev-parse', 'HEAD');
+    const made = await beginWork(chat, repo, 'head');
+    assert.ok(made.ok);
+    const s = made.session;
+    const tree = s.worktree!;
+    const review = async () => {
+      const check = await reviewRemoval(s);
+      assert.ok('token' in check, JSON.stringify(check));
+      return check;
+    };
+    const moved = join(home, 'simulated-trash');
+    const trash = async (paths: string[]) => {
+      assert.deepEqual(paths, [s.folder]);
+      assert.equal(startSession(other, s.folder, ACCESS).ok, false);
+      renameSync(paths[0], moved);
+      return [moved];
+    };
+    try {
+      const clean = await review();
+      assert.equal(clean.dirty, false);
+      writeFileSync(join(s.folder, 'scratch.md'), 'draft');
+      assert.equal((await removeWorktree(s, 'trash', clean.token, () => false, trash)).ok, false);
+      const dirty = await review();
+      assert.ok(dirty.dirty);
+      assert.equal((await removeWorktree(s, 'trash', dirty.token, () => true, trash)).ok, false);
+      assert.equal(
+        (
+          await removeWorktree(
+            s,
+            'trash',
+            dirty.token,
+            () => false,
+            async () => [null]
+          )
+        ).ok,
+        false
+      );
+      assert.equal(sessionOf(chat)?.id, s.id);
+      writeFileSync(join(s.folder, 'scratch.md'), 'updated draft');
+      assert.equal((await removeWorktree(s, 'trash', dirty.token, () => false, trash)).ok, false);
+      assert.ok(startSession(other, s.folder, ACCESS).ok);
+      assert.ok('reason' in (await reviewRemoval(s)));
+      stopSession(other);
+      git('worktree', 'lock', s.folder);
+      assert.ok('reason' in (await reviewRemoval(s)));
+      git('worktree', 'unlock', s.folder);
+      git('-C', s.folder, 'add', 'scratch.md');
+      const staged = await reviewRemoval(s);
+      assert.ok('reason' in staged && staged.reason.includes('staged'));
+      git('-C', s.folder, 'restore', '--staged', '--', 'scratch.md');
+      const url = new URL('http://localhost/api/chats/' + chat + '/work?ending=1');
+      const response = await (
+        await GET({ params: { id: chat }, url } as Parameters<typeof GET>[0])
+      ).json();
+      assert.ok(response.session.cleanup.dirty);
+      const result = await removeWorktree(
+        s,
+        'trash',
+        response.session.cleanup.token,
+        () => false,
+        trash
+      );
+      assert.deepEqual(result, { ok: true });
+      assert.ok(!sessionOf(chat));
+      assert.equal(readFileSync(join(moved, 'scratch.md'), 'utf8'), 'updated draft');
+      assert.ok(!git('worktree', 'list', '--porcelain').includes(s.folder));
+      assert.equal(git('rev-parse', tree.branch), head);
+      assert.equal(git('rev-parse', 'HEAD'), head);
+      assert.ok(!(await beginWork(chat, repo, 'resume')).ok);
+      assert.ok(startSession(chat, repo, ACCESS).ok);
+      assert.ok('reason' in (await reviewRemoval(sessionOf(chat)!)));
+      assert.equal((await removeWorktree(s, 'trash', dirty.token, () => false, trash)).ok, false);
+      assert.equal(sessionOf(chat)?.folder, realRepo());
+    } finally {
+      stopSession(other);
+      stopSession(chat);
+      if (existsSync(s.folder)) git('worktree', 'remove', '--force', s.folder);
+    }
+  });
+
+  test('permanent cleanup needs its own fresh confirmation and removes only the linked checkout', async () => {
+    const { beginWork, reviewRemoval } = await import('../src/lib/server/live/worktree.ts');
+    const { createChat } = await import('../src/lib/server/chats.ts');
+    const { POST } = await import('../src/routes/api/chats/[id]/work/+server.ts');
+    const { id: chat } = await createChat({});
+    await (await memory()).setSetting('access', ACCESS);
+    const head = git('rev-parse', 'HEAD');
+    const original = readFileSync(join(repo, 'README.md'), 'utf8');
+    const remove = async (session: string, deletePermanently: unknown) => {
+      const request = new Request('http://localhost/api/chats/' + chat + '/work', {
+        method: 'POST',
+        body: JSON.stringify({ stop: true, session, deletePermanently })
+      });
+      return (await POST({ params: { id: chat }, request } as Parameters<typeof POST>[0])).json();
+    };
+    for (const dirty of [true, false]) {
+      const made = await beginWork(chat, repo, 'head');
+      assert.ok(made.ok);
+      const s = made.session;
+      assert.ok(s.worktree);
+      assert.equal(realpathSync(join(home, 'Uuli Worktrees')), realpathSync(join(s.folder, '..')));
+      try {
+        git('-C', s.folder, 'commit', '--allow-empty', '-qm', 'Keep this commit');
+        const tip = git('-C', s.folder, 'rev-parse', 'HEAD');
+        assert.notEqual(tip, head);
+        mkdirSync(join(s.folder, 'node_modules'));
+        writeFileSync(join(s.folder, 'node_modules', 'ignored.txt'), 'ignored');
+        if (dirty) {
+          writeFileSync(join(s.folder, 'draft.md'), 'unsaved');
+          symlinkSync(join(repo, 'README.md'), join(s.folder, 'link'));
+          const first = await reviewRemoval(s);
+          assert.ok('deleteToken' in first);
+          assert.equal((await remove(s.id, first.token)).ok, false);
+          assert.equal((await remove(s.id, true)).ok, false);
+          writeFileSync(join(s.folder, 'draft.md'), 'new version');
+          assert.equal((await remove(s.id, first.deleteToken)).ok, false);
+          assert.equal(readFileSync(join(s.folder, 'draft.md'), 'utf8'), 'new version');
+        }
+        const check = await reviewRemoval(s);
+        assert.ok('deleteToken' in check);
+        assert.equal(check.dirty, dirty);
+        const r = await remove(s.id, check.deleteToken);
+        assert.ok(r.ok, r.message);
+        assert.ok(!existsSync(s.folder));
+        assert.ok(!sessionOf(chat));
+        assert.ok(!git('worktree', 'list', '--porcelain').includes(s.folder));
+        assert.equal(git('rev-parse', s.worktree.branch), tip);
+        assert.equal(git('rev-parse', 'HEAD'), head);
+        assert.equal(readFileSync(join(repo, 'README.md'), 'utf8'), original);
+        assert.ok(!(await beginWork(chat, repo, 'resume')).ok);
+        assert.equal((await remove(s.id, check.deleteToken)).ok, false);
+      } finally {
+        stopSession(chat);
+        if (existsSync(s.folder)) git('worktree', 'remove', '--force', s.folder);
+      }
+    }
+    const ordinary = startSession(chat, repo, ACCESS);
+    assert.ok(ordinary.ok);
+    try {
+      assert.equal((await remove(ordinary.session.id, 'forged')).ok, false);
+      assert.equal(sessionOf(chat)?.folder, realRepo());
+    } finally {
+      stopSession(chat);
     }
   });
 
@@ -1804,6 +1972,189 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
     }
   });
 
+  test('the review panel commits only selected paths and can split an older batch across commits', async () => {
+    const { POST } = await import('../src/routes/api/chats/[id]/work/+server.ts');
+    const { createChat } = await import('../src/lib/server/chats.ts');
+    const { newSet, addItem, commandVersion } = await import('../src/lib/server/live/changes.ts');
+    const { id: chat } = await createChat({});
+    assert.ok(startSession(chat, '~/Code/saltmarsh', ACCESS).ok);
+    const session = sessionOf(chat)!;
+    const folder = session.folder;
+    const files = Array.from({ length: 130 }, (_, i) => 'sample-' + (i + 1) + '.md').sort();
+    const regular = ['cover.md', 'index.md'];
+    const other = 'separate.md';
+    const unsafe = ['bad-run.md', 'overlap.md', 'replaced.md'];
+    const created = [...files, ...regular, ...unsafe, other];
+    const commit = async (review: string, paths: unknown, confirmUnverified = false) => {
+      const request = new Request('http://localhost/api/chats/' + chat + '/work', {
+        method: 'POST',
+        body: JSON.stringify({
+          session: session.id,
+          commit: 'Samples',
+          review,
+          files: paths,
+          confirmUnverified
+        })
+      });
+      return (await POST({ request, params: { id: chat } } as Parameters<typeof POST>[0])).json();
+    };
+    const head = git('rev-parse', 'HEAD');
+    try {
+      for (const file of created) writeFileSync(join(folder, file), 'sample\n');
+      git('add', '--', other);
+      const set = newSet(chat, 'session', folder, session.id);
+      const command = {
+        kind: 'command' as const,
+        path: folder,
+        root: folder,
+        shown: session.shown,
+        state: 'applied' as const,
+        added: 0,
+        removed: 0,
+        code: 0
+      };
+      addItem(set, { ...command, changed: files });
+      addItem(set, {
+        ...command,
+        changed: regular,
+        versions: regular.map((f) => commandVersion(join(folder, f))!)
+      });
+      addItem(set, { ...command, changed: [unsafe[0]], code: 1 });
+      addItem(set, { ...command, changed: [unsafe[1]], dirty: true });
+      addItem(set, { ...command, changed: [unsafe[2]], versions: ['unverified'] });
+      const review = await sessionFiles(session);
+      assert.deepEqual(review.files, regular);
+      assert.deepEqual(review.exclusions.find((g) => g.selectable)?.paths, files);
+      assert.equal(review.select(files, false), null);
+      for (const paths of [
+        [],
+        [regular[0], regular[0]],
+        ['../outside'],
+        [other],
+        ...unsafe.map((f) => [f]),
+        [1],
+        undefined
+      ])
+        assert.equal(review.select(paths, true), null);
+      assert.equal((await commit(review.review, [regular[0], files[0]])).ok, false);
+      assert.equal((await commit(review.review, [other], true)).ok, false);
+      const selected = review.select([files[0]], true)!;
+      writeFileSync(join(folder, files[0]), 'different\n');
+      assert.equal(selected.stillCurrent(review.branch, review.parent), false);
+      assert.equal((await commit(review.review, files, true)).ok, false);
+      assert.equal(git('rev-parse', 'HEAD'), head);
+      const current = await sessionFiles(session);
+      const first = await commit(current.review, [regular[0], ...files.slice(0, 3)], true);
+      assert.ok(first.ok, first.message);
+      assert.deepEqual(git('show', '--format=', '--name-only', 'HEAD').split('\n').sort(), [
+        regular[0],
+        ...files.slice(0, 3)
+      ]);
+      assert.deepEqual(first.view.session.files, [regular[1]]);
+      assert.deepEqual(
+        first.view.session.exclusions.find((g: { selectable: boolean }) => g.selectable)?.paths,
+        files.slice(3)
+      );
+      const second = await commit(first.view.session.review, files.slice(3), true);
+      assert.ok(second.ok, second.message);
+      assert.deepEqual(
+        git('show', '--format=', '--name-only', 'HEAD').split('\n').sort(),
+        files.slice(3)
+      );
+      assert.deepEqual(second.view.session.files, [regular[1]]);
+      assert.equal(second.view.session.excluded, unsafe.length);
+      const third = await commit(second.view.session.review, [regular[1]]);
+      assert.ok(third.ok, third.message);
+      assert.equal(git('show', '--format=', '--name-only', 'HEAD'), regular[1]);
+      assert.equal(git('diff', '--cached', '--name-only'), other);
+    } finally {
+      for (const set of setsOf(chat).reverse()) await undoSet(set);
+      stopSession(chat);
+      git('restore', '--staged', '--', other);
+      for (const file of created) rmSync(join(folder, file), { force: true });
+    }
+    assert.equal(git('rev-parse', 'HEAD'), head);
+  });
+
+  test('a successful batch joins the reviewed commit without taking unrelated staged files', async () => {
+    const { commitFiles, undoCommit } = await import('../src/lib/server/live/commit.ts');
+    const { steps } = await import('../src/lib/server/live/journal.ts');
+    const chat = 'batch';
+    assert.ok(startSession(chat, '~/Code/saltmarsh', ACCESS).ok);
+    const session = sessionOf(chat)!;
+    assert.ok(setCommandsFine(chat, session.id, true));
+    const turn = turnFor('Create the report and commit the files', chat);
+    const unrelated = 'other-draft.md';
+    writeFileSync(join(repo, unrelated), 'draft');
+    git('add', '--', unrelated);
+    try {
+      assert.match(
+        await call(turn.token, 'write_file', {
+          path: '~/Code/saltmarsh/report.md',
+          text: 'report\n'
+        }),
+        /Applied/
+      );
+      assert.match(
+        await call(turn.token, 'run_command', {
+          command: 'for n in {1..130}; do echo sample > "sample-$n.md"; done'
+        }),
+        /exit code 0/
+      );
+      const expected = [
+        'report.md',
+        ...Array.from({ length: 130 }, (_, n) => 'sample-' + (n + 1) + '.md')
+      ].sort();
+      const review = await sessionFiles(session);
+      assert.deepEqual(review.files, expected);
+      assert.equal(review.excluded, 0);
+      assert.equal(review.blocked, false);
+      assert.ok(review.reviewOnly);
+      assert.match(
+        await call(turn.token, 'commit', { message: 'Generate', because: 'commit the files' }),
+        /Uuli made no commit/
+      );
+      const set = setsOf(chat)[0];
+      const batch = set.items.find((i) => i.kind === 'command')!;
+      const versions = batch.versions;
+      delete batch.versions;
+      const old = await sessionFiles(session);
+      assert.deepEqual(old.files, ['report.md']);
+      assert.equal(old.excluded, 130);
+      assert.deepEqual(old.exclusions[0].paths, expected.slice(1));
+      assert.match(old.exclusions[0].reason, /verify/);
+      assert.notEqual(old.review, review.review);
+      batch.versions = versions;
+      const result = await commitFiles({
+        repo,
+        chat,
+        files: review.files,
+        set: set.id,
+        message: 'Generate reports',
+        stillCurrent: review.stillCurrent
+      });
+      assert.ok(result.ok);
+      try {
+        assert.deepEqual(
+          git('show', '--name-only', '--format=', 'HEAD').split('\n').sort(),
+          expected
+        );
+        assert.equal(git('diff', '--cached', '--name-only'), unrelated);
+      } finally {
+        assert.ok((await undoCommit(steps().find((s) => s.id === result.step)!)).ok);
+      }
+      writeFileSync(join(repo, 'sample-51.md'), 'edited\n');
+      assert.equal(review.stillCurrent(review.branch, review.parent), false);
+      assert.equal((await sessionFiles(session)).blocked, true);
+    } finally {
+      closeTurn(turn);
+      stopSession(chat);
+      for (const set of setsOf(chat).reverse()) await undoSet(set);
+      git('restore', '--staged', '--', unrelated);
+      rmSync(join(repo, unrelated), { force: true });
+    }
+  });
+
   test('failed command snapshots stay reversible and separate from commits past eight calls', async () => {
     const chat = 'coast';
     assert.ok(startSession(chat, '~/Code/saltmarsh', ACCESS).ok);
@@ -1823,6 +2174,8 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
       const review = await sessionFiles(session);
       assert.deepEqual(review.files, ['src/ninth.txt']);
       assert.equal(review.excluded, 2);
+      assert.match(review.exclusions[0].reason, /failed/);
+      assert.deepEqual(review.exclusions[0].paths, ['.worktrees/coast.git/HEAD', 'copy/partial']);
       assert.equal(review.blocked, false);
       assert.equal(setsOf(chat)[0].items[0].changed?.length, 2);
       assert.ok(setCommandsFine(chat, session.id, false));

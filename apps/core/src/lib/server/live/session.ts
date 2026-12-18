@@ -62,8 +62,27 @@ function save(list: Session[]): void {
 
 const live = (s: Session, now: number) => !s.stopped && Date.parse(s.ends) > now;
 
+// A Finder move is asynchronous. Keep this checkout out of new grants until it finishes.
+const closing = new Map<string, string>();
+const insideCheckout = (root: string, path: string) => path === root || path.startsWith(root + '/');
+export function sharedCheckout(s: Session) {
+  return all().some(
+    (other) =>
+      other.id !== s.id &&
+      live(other, Date.now()) &&
+      (insideCheckout(s.folder, other.folder) ||
+        (other.worktree && insideCheckout(s.folder, other.worktree.source)))
+  );
+}
+export function reserveCheckout(s: Session) {
+  if (sessionOf(s.chat)?.id !== s.id || sharedCheckout(s)) return null;
+  closing.set(s.chat, s.folder);
+  return () => closing.delete(s.chat);
+}
+
 /** The chat's work session now, or null. */
 export function sessionOf(chat: string, now = Date.now()): Session | null {
+  if (closing.has(chat)) return null;
   const session = all().find((s) => s.chat === chat && live(s, now));
   if (
     session?.worktree &&
@@ -93,6 +112,13 @@ export function startSession(
       message:
         'A work session is for a code folder (one with git). In an everyday folder Uuli asks for approval before making changes outside the scope of your request.'
     };
+  if (
+    closing.has(chat) ||
+    [...closing.values()].some(
+      (root) => insideCheckout(root, a.path) || (worktree && insideCheckout(root, worktree.source))
+    )
+  )
+    return { ok: false, message: 'Wait for worktree cleanup to finish.' };
   const list = all().map((s) =>
     s.chat === chat && live(s, now) ? { ...s, stopped: new Date(now).toISOString() } : s
   );
