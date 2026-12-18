@@ -57,7 +57,7 @@ export interface WorkSet {
 export interface WorkSession {
   id: string;
   isolated: boolean;
-  cleanup?: { token: string; dirty: boolean } | { reason: string };
+  cleanup?: { token: string; deleteToken: string; dirty: boolean } | { reason: string };
   requestId?: string;
   commandsFine: boolean;
   folder: string;

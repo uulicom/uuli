@@ -1781,7 +1781,7 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
   });
 
   test('only a freshly reviewed, idle isolated worktree can go to Trash, keeping the branch', async () => {
-    const { beginWork, reviewRemoval, trashWorktree } =
+    const { beginWork, reviewRemoval, removeWorktree } =
       await import('../src/lib/server/live/worktree.ts');
     const { createChat } = await import('../src/lib/server/chats.ts');
     const { GET } = await import('../src/routes/api/chats/[id]/work/+server.ts');
@@ -1810,14 +1810,15 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
       const clean = await review();
       assert.equal(clean.dirty, false);
       writeFileSync(join(s.folder, 'scratch.md'), 'draft');
-      assert.equal((await trashWorktree(s, clean.token, () => false, trash)).ok, false);
+      assert.equal((await removeWorktree(s, 'trash', clean.token, () => false, trash)).ok, false);
       const dirty = await review();
       assert.ok(dirty.dirty);
-      assert.equal((await trashWorktree(s, dirty.token, () => true, trash)).ok, false);
+      assert.equal((await removeWorktree(s, 'trash', dirty.token, () => true, trash)).ok, false);
       assert.equal(
         (
-          await trashWorktree(
+          await removeWorktree(
             s,
+            'trash',
             dirty.token,
             () => false,
             async () => [null]
@@ -1827,7 +1828,7 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
       );
       assert.equal(sessionOf(chat)?.id, s.id);
       writeFileSync(join(s.folder, 'scratch.md'), 'updated draft');
-      assert.equal((await trashWorktree(s, dirty.token, () => false, trash)).ok, false);
+      assert.equal((await removeWorktree(s, 'trash', dirty.token, () => false, trash)).ok, false);
       assert.ok(startSession(other, s.folder, ACCESS).ok);
       assert.ok('reason' in (await reviewRemoval(s)));
       stopSession(other);
@@ -1843,7 +1844,13 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
         await GET({ params: { id: chat }, url } as Parameters<typeof GET>[0])
       ).json();
       assert.ok(response.session.cleanup.dirty);
-      const result = await trashWorktree(s, response.session.cleanup.token, () => false, trash);
+      const result = await removeWorktree(
+        s,
+        'trash',
+        response.session.cleanup.token,
+        () => false,
+        trash
+      );
       assert.deepEqual(result, { ok: true });
       assert.ok(!sessionOf(chat));
       assert.equal(readFileSync(join(moved, 'scratch.md'), 'utf8'), 'updated draft');
@@ -1853,12 +1860,78 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
       assert.ok(!(await beginWork(chat, repo, 'resume')).ok);
       assert.ok(startSession(chat, repo, ACCESS).ok);
       assert.ok('reason' in (await reviewRemoval(sessionOf(chat)!)));
-      assert.equal((await trashWorktree(s, dirty.token, () => false, trash)).ok, false);
+      assert.equal((await removeWorktree(s, 'trash', dirty.token, () => false, trash)).ok, false);
       assert.equal(sessionOf(chat)?.folder, realRepo());
     } finally {
       stopSession(other);
       stopSession(chat);
       if (existsSync(s.folder)) git('worktree', 'remove', '--force', s.folder);
+    }
+  });
+
+  test('permanent cleanup needs its own fresh confirmation and removes only the linked checkout', async () => {
+    const { beginWork, reviewRemoval } = await import('../src/lib/server/live/worktree.ts');
+    const { createChat } = await import('../src/lib/server/chats.ts');
+    const { POST } = await import('../src/routes/api/chats/[id]/work/+server.ts');
+    const { id: chat } = await createChat({});
+    await (await memory()).setSetting('access', ACCESS);
+    const head = git('rev-parse', 'HEAD');
+    const original = readFileSync(join(repo, 'README.md'), 'utf8');
+    const remove = async (session: string, deletePermanently: unknown) => {
+      const request = new Request('http://localhost/api/chats/' + chat + '/work', {
+        method: 'POST',
+        body: JSON.stringify({ stop: true, session, deletePermanently })
+      });
+      return (await POST({ params: { id: chat }, request } as Parameters<typeof POST>[0])).json();
+    };
+    for (const dirty of [true, false]) {
+      const made = await beginWork(chat, repo, 'head');
+      assert.ok(made.ok);
+      const s = made.session;
+      assert.ok(s.worktree);
+      assert.equal(realpathSync(join(home, 'Uuli Worktrees')), realpathSync(join(s.folder, '..')));
+      try {
+        git('-C', s.folder, 'commit', '--allow-empty', '-qm', 'Keep this commit');
+        const tip = git('-C', s.folder, 'rev-parse', 'HEAD');
+        assert.notEqual(tip, head);
+        mkdirSync(join(s.folder, 'node_modules'));
+        writeFileSync(join(s.folder, 'node_modules', 'ignored.txt'), 'ignored');
+        if (dirty) {
+          writeFileSync(join(s.folder, 'draft.md'), 'unsaved');
+          symlinkSync(join(repo, 'README.md'), join(s.folder, 'link'));
+          const first = await reviewRemoval(s);
+          assert.ok('deleteToken' in first);
+          assert.equal((await remove(s.id, first.token)).ok, false);
+          assert.equal((await remove(s.id, true)).ok, false);
+          writeFileSync(join(s.folder, 'draft.md'), 'new version');
+          assert.equal((await remove(s.id, first.deleteToken)).ok, false);
+          assert.equal(readFileSync(join(s.folder, 'draft.md'), 'utf8'), 'new version');
+        }
+        const check = await reviewRemoval(s);
+        assert.ok('deleteToken' in check);
+        assert.equal(check.dirty, dirty);
+        const r = await remove(s.id, check.deleteToken);
+        assert.ok(r.ok, r.message);
+        assert.ok(!existsSync(s.folder));
+        assert.ok(!sessionOf(chat));
+        assert.ok(!git('worktree', 'list', '--porcelain').includes(s.folder));
+        assert.equal(git('rev-parse', s.worktree.branch), tip);
+        assert.equal(git('rev-parse', 'HEAD'), head);
+        assert.equal(readFileSync(join(repo, 'README.md'), 'utf8'), original);
+        assert.ok(!(await beginWork(chat, repo, 'resume')).ok);
+        assert.equal((await remove(s.id, check.deleteToken)).ok, false);
+      } finally {
+        stopSession(chat);
+        if (existsSync(s.folder)) git('worktree', 'remove', '--force', s.folder);
+      }
+    }
+    const ordinary = startSession(chat, repo, ACCESS);
+    assert.ok(ordinary.ok);
+    try {
+      assert.equal((await remove(ordinary.session.id, 'forged')).ok, false);
+      assert.equal(sessionOf(chat)?.folder, realRepo());
+    } finally {
+      stopSession(chat);
     }
   });
 

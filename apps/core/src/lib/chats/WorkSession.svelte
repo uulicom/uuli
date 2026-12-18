@@ -62,21 +62,28 @@
   let changesButton = $state<HTMLButtonElement>();
   let confirming = $state(false);
   let cleanup = $state<WorkSession['cleanup']>();
-  let trash = $state(false);
+  let cleanupEnabled = $state(false);
+  let method = $state<'trash' | 'permanent'>('trash');
+  const permanent = $derived(cleanupEnabled && method === 'permanent');
   const removeToken = $derived(
-    trash && cleanup && 'token' in cleanup && !answering ? cleanup.token : undefined
+    cleanupEnabled && cleanup && 'token' in cleanup && !answering
+      ? permanent
+        ? cleanup.deleteToken
+        : cleanup.token
+      : undefined
   );
   let checking = $state(false);
 
-  // Never change a pending Trash confirmation into a different action.
+  // Never change a pending cleanup confirmation into a different action.
   $effect(() => {
-    if (answering && confirming && trash && !busy) confirming = false;
+    if (answering && confirming && cleanupEnabled && !busy) confirming = false;
   });
 
   async function checkBeforeEnding() {
     checking = true;
     try {
-      trash = false;
+      cleanupEnabled = false;
+      method = 'trash';
       await read(session.isolated);
       await tick();
       cleanup = session.cleanup;
@@ -179,20 +186,24 @@
 
 {#if confirming}
   <Confirm
-    title={removeToken ? 'Move this worktree to Trash?' : 'End this work session?'}
-    confirm={removeToken ? 'Move to Trash' : 'End session'}
-    danger={!!removeToken}
+    title={permanent ? 'Permanently delete this worktree?' : 'End this work session?'}
+    confirm={permanent ? 'Delete Permanently' : removeToken ? 'Move to Trash' : 'End session'}
+    danger={permanent}
     {busy}
     oncancel={() => {
       if (!busy) confirming = false;
     }}
     onconfirm={async () => {
-      if (busy || (trash && !removeToken)) return;
+      if (busy || (cleanupEnabled && !removeToken)) return;
       if (
         (await post({
           stop: true,
           session: session.id,
-          ...(removeToken ? { trash: removeToken } : {})
+          ...(removeToken
+            ? permanent
+              ? { deletePermanently: removeToken }
+              : { trash: removeToken }
+            : {})
         })) ||
         removeToken
       )
@@ -216,26 +227,60 @@
       {/if}
       <p class="text-caption break-all font-mono">{session.folder}</p>
       {#if answering}
-        <p>Finish or stop the answer before moving this worktree to Trash.</p>
+        <p>Finish or stop the answer before cleaning up this worktree.</p>
       {:else if cleanup && 'token' in cleanup}
-        <label
-          class="border-border-subtle bg-surface-page text-content-primary rounded-10 flex items-center gap-2 border px-3 py-2 cursor-pointer"
-        >
-          <input
-            type="checkbox"
-            disabled={busy}
-            class="accent-(--color-accent) size-4 shrink-0"
-            bind:checked={trash}
-          />
-          Move worktree to Trash
-        </label>
+        <div class="flex flex-wrap items-center justify-between gap-2 py-1">
+          <label
+            class="text-content-primary text-small flex cursor-pointer items-center gap-2 font-medium"
+          >
+            <input
+              type="checkbox"
+              disabled={busy}
+              class="accent-(--color-accent) size-4 shrink-0"
+              bind:checked={cleanupEnabled}
+              onchange={() => (method = 'trash')}
+            />
+            Cleanup worktree
+          </label>
+          <fieldset
+            aria-label="Cleanup method"
+            disabled={busy || !cleanupEnabled}
+            class="border-border-subtle bg-surface-sunken text-caption flex min-w-0 rounded-10 border p-0.5 font-medium disabled:opacity-60"
+          >
+            {#each ['trash', 'permanent'] as option}
+              <label class="flex min-w-0 cursor-pointer has-disabled:cursor-default">
+                <input
+                  type="radio"
+                  class="peer sr-only"
+                  name="{uid}-cleanup"
+                  value={option}
+                  bind:group={method}
+                />
+                <span
+                  class="grid place-content-center rounded-8 px-2 py-1.5 text-center peer-focus-visible:outline-2 peer-focus-visible:outline-accent
+                  {option === 'permanent'
+                    ? 'peer-checked:bg-status-danger-surface peer-checked:text-status-danger-label peer-checked:inset-ring-1 peer-checked:inset-ring-status-danger'
+                    : 'peer-checked:bg-surface-page peer-checked:text-accent-label peer-checked:shadow-1'}"
+                >
+                  {option === 'trash' ? 'Move to Trash' : 'Delete Permanently'}
+                </span>
+              </label>
+            {/each}
+          </fieldset>
+        </div>
       {:else}
         <p>{cleanup?.reason ?? 'Uuli couldn’t verify this worktree for cleanup.'}</p>
       {/if}
-      {#if removeToken}
+      {#if permanent}
+        <p role="alert" class="text-status-danger-label font-medium">
+          This ends the session and permanently deletes the folder, including uncommitted and
+          ignored files. You can’t undo this.
+        </p>
+        <p>Your branch and commits stay in Git.</p>
+      {:else if removeToken}
         <p>
-          This ends the session and moves the entire folder, including uncommitted and ignored
-          files. Your branch and commits stay in Git.
+          This ends the session and moves the whole folder to Trash, including uncommitted and
+          ignored files. Your branch and commits stay in Git.
         </p>
       {:else}
         <p>Your worktree, branch and edits stay on this Mac.</p>
@@ -575,7 +620,7 @@
         {#if session.isolated || answering}
           <div class="mt-2 flex flex-wrap items-center justify-end gap-1">
             {#if session.isolated}<p class="text-content-muted text-caption me-auto">
-                End session keeps your worktree unless you choose Trash.
+                End session keeps your worktree unless you choose cleanup.
               </p>{/if}
             {#if answering}{@render endSession()}{/if}
           </div>

@@ -39,7 +39,8 @@ export type StepKind =
   | 'command'
   | 'commit'
   | 'worktree'
-  | 'worktreeTrash';
+  | 'worktreeTrash'
+  | 'worktreeDelete';
 
 /** One change Uuli made, as the journal holds it. */
 export interface Step {
