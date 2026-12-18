@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict';
-import { afterEach, test } from 'node:test';
+import { afterEach, mock, test } from 'node:test';
 import { PassThrough } from 'node:stream';
 import { useThrowawayHome } from './home.ts';
 import type { DriverHost } from '../src/lib/server/ai/chat-driver.ts';
 
 useThrowawayHome('chat-driver');
+// Give only the work-session fixture a filesystem. A scan-home override would
+// also switch off the desktop connector being exercised here.
+const homes = await import('../src/lib/server/homes.ts');
+let projectHome: string | undefined;
+mock.module('../src/lib/server/homes.ts', {
+  exports: { ...homes, readHome: (env?: NodeJS.ProcessEnv) => projectHome ?? homes.readHome(env) }
+});
 const { memory } = await import('@uuli/memory');
 const { sealedAsk } = await import('./fake-cli.ts');
 const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
@@ -1819,3 +1826,73 @@ test('Claude streams a follow-up through the same SDK request', async () => {
   stdout.end();
   child.emit('exit', 0);
 });
+
+test(
+  'a work chat seals and records Send now before steering the existing provider',
+  { timeout: 12000 },
+  async (t) => {
+    const { mkdirSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { useEmbedder, useReactor } = await import('@uuli/models');
+    const { ownAxes } = await import('./fake-embed.ts');
+    const { startSession, stopSession } = await import('../src/lib/server/live/session.ts');
+    const { createChat, say, getChat } = await import('../src/lib/server/chats.ts');
+    const db = await enable(false);
+    const dir = join(process.env.HOME!, 'mock-project');
+    mkdirSync(join(dir, '.git'), { recursive: true });
+    const access = { ...settings, liveReads: true, liveWrites: true };
+    await db.setSetting('access', access);
+    useEmbedder(ownAxes());
+    useReactor(async () => null);
+    const { id } = await createChat({});
+    const w = wire();
+    t.after(() => {
+      stopSession(id);
+      useEmbedder(null);
+      useReactor(null);
+      w.stdout.end();
+    });
+    projectHome = process.env.HOME;
+    t.after(() => {
+      projectHome = undefined;
+    });
+    assert.ok(startSession(id, dir, access).ok);
+    let attempts = 0;
+    useCliRunner(async (run) => {
+      if (!run.driver) return { code: 0, stdout: '', stderr: '', timedOut: false };
+      attempts++;
+      const events: string[] = [];
+      const result = run.driver({
+        start: w.start,
+        signal: w.controller.signal,
+        env: {},
+        executable: 'codex',
+        emit: (e) => {
+          events.push(JSON.stringify(e));
+          run.onLine?.(JSON.stringify(e));
+        }
+      });
+      w.ready();
+      const ok = await result;
+      return { code: ok ? 0 : 1, stdout: events.join('\n'), stderr: '', timedOut: false };
+    });
+    const initial = say(id, 'Check the project.');
+    await waitForUpload(() => w.writes.find((frame) => frame.method === 'turn/start'));
+    const correction = say(id, 'Only look at the tests.', { now: true });
+    const frame = await waitForUpload(() => w.writes.find((f) => f.method === 'turn/steer'));
+    assert.match(JSON.stringify(frame.params), /Only look at the tests/);
+    const rows = (await db.egress({ limit: 2 })).filter((r) => r.purpose === 'chat');
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].tools, false);
+    w.receive({ id: frame.id, result: { turnId: 'turn' } });
+    w.done();
+    const [first, second] = await Promise.all([initial, correction]);
+    assert.ok(first?.reply);
+    assert.equal(second?.reply.id, first.reply.id);
+    assert.equal(attempts, 1);
+    assert.deepEqual(
+      (await getChat(id))!.messages.map((m) => m.role),
+      ['you', 'you', 'uuli']
+    );
+  }
+);
