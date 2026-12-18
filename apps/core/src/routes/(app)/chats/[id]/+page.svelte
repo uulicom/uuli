@@ -1804,7 +1804,11 @@
     {#snippet activity()}
       {#if liveLine}
         <span class="text-content-secondary text-caption tabular-nums">
-          {awaitingApproval ? 'Waiting for approval' : 'Working'} · {took(elapsed)}
+          {chatAsks.some((a) => a.questions)
+            ? 'Waiting for your answer'
+            : awaitingApproval
+              ? 'Waiting for approval'
+              : 'Working'} · {took(elapsed)}
           {#if !awaitingApproval && quiet >= 60000}
             · Last activity {took(quiet)} ago
           {/if}

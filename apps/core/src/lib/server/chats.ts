@@ -768,6 +768,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
                 history,
                 context,
                 signal: stop.signal,
+                cancelQuestion: cancel,
                 progress,
                 refs,
                 keep: reviewed ? undefined : keep,

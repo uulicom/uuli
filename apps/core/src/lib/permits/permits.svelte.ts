@@ -47,7 +47,7 @@ export async function answer(
   remember: boolean | 'chat' = false,
   launchScope?: 'chat' | 'always',
   launchIndex?: number,
-  selection?: import('./types.ts').ChatSelection
+  selection?: import('./types.ts').ChatSelection | string[][]
 ): Promise<void> {
   await send(`/api/permits/${encodeURIComponent(ask.id)}`, 'POST', {
     allow,

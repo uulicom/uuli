@@ -100,7 +100,9 @@ function commentOutcome(item: Frame): Comment['outcome'] {
   return toolError || item.error ? 'tool-error' : 'unconfirmed';
 }
 
+import { questionsOf, type QuestionHandler } from './questions.ts';
 interface Turn {
+  ask?: QuestionHandler;
   bindInput?: import('./steering.ts').BindInput;
   cwd: string;
   system: string;
@@ -315,8 +317,25 @@ export function codexApp(turn: Turn): ChatDriver {
         method === 'item/fileChange/requestApproval'
       )
         result = { decision: 'decline' };
-      else if (method === 'item/tool/requestUserInput') result = { answers: {} };
-      else {
+      else if (method === 'item/tool/requestUserInput') {
+        // Connector elicitations must still go through the separate tool review.
+        const questions =
+          turn.ask &&
+          thread &&
+          active &&
+          p.threadId === thread &&
+          p.turnId === active &&
+          name(p.itemId) &&
+          !running.has(name(p.itemId)) &&
+          questionsOf('Codex', p.questions);
+        const replies = questions && (await turn.ask?.(questions, controller.signal));
+        result = {
+          answers:
+            questions && replies
+              ? Object.fromEntries(questions.map((q, i) => [q.id, { answers: replies[i] }]))
+              : {}
+        };
+      } else {
         pending.delete(id);
         write({ id, error: { code: -32601, message: 'Unsupported request' } });
         return;

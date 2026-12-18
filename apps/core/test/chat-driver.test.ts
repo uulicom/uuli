@@ -1946,3 +1946,184 @@ test(
     assert.equal(messages[2].trail?.decisions, undefined);
   }
 );
+
+const exampleQuestion = {
+  id: 'color',
+  question: 'Choose a color?',
+  options: [
+    { label: 'Teal', description: 'Use the Dev accent' },
+    { label: 'Purple', description: 'Use the release accent' }
+  ]
+};
+test('Codex routes a typed answer to its current turn without answering unrelated requests', async () => {
+  const w = wire();
+  const seen: string[] = [];
+  const result = codexApp({
+    ...base,
+    ask: async (questions) => {
+      seen.push(questions[0].question);
+      return [['Blue instead']];
+    }
+  })({ start: w.start, signal: w.controller.signal, env: {}, executable: 'codex', emit: () => {} });
+  w.ready();
+  const ask = (id: number, extra: object = {}) =>
+    w.receive({
+      id,
+      method: 'item/tool/requestUserInput',
+      params: { ...ids, itemId: 'q', questions: [exampleQuestion], ...extra }
+    });
+  ask(71, { turnId: 'stale' });
+  ask(72, { questions: [{ ...exampleQuestion, isSecret: true }] });
+  ask(73, { itemId: item.id });
+  ask(74);
+  await waitForUpload(() => w.writes.find((frame) => frame.id === 74));
+  assert.deepEqual(seen, [exampleQuestion.question]);
+  assert.deepEqual(w.writes.find((f) => f.id === 74)?.result, {
+    answers: { color: { answers: ['Blue instead'] } }
+  });
+  for (const id of [71, 72, 73])
+    assert.deepEqual(w.writes.find((f) => f.id === id)?.result, { answers: {} });
+  w.done();
+  assert.ok(await result);
+});
+test('Claude gets choices and a custom answer keyed by the original questions', async () => {
+  const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
+  const questions = [
+    { ...exampleQuestion, multiSelect: true },
+    { question: 'Which shape?', options: [] }
+  ];
+  const { child, push } = await claudeWire((msg) => {
+    if (msg.type === 'user')
+      push({
+        type: 'control_request',
+        request_id: 'q1',
+        request: {
+          subtype: 'can_use_tool',
+          tool_name: 'AskUserQuestion',
+          input: { questions },
+          tool_use_id: 'ask1'
+        }
+      });
+    if (msg.type === 'control_response' && msg.response?.request_id === 'q1') {
+      assert.deepEqual(msg.response.response.updatedInput, {
+        questions,
+        answers: { 'Choose a color?': 'Teal, Purple', 'Which shape?': 'Square' }
+      });
+      push({
+        type: 'result',
+        subtype: 'success',
+        result: 'finished',
+        is_error: false,
+        session_id: 'fake'
+      });
+    }
+  });
+  const run = claudeSdk({
+    cwd: process.env.HOME!,
+    input: JSON.stringify({
+      type: 'user',
+      message: { role: 'user', content: [{ type: 'text', text: 'Test' }] }
+    }),
+    system: 'Test',
+    schema: null,
+    local: false,
+    ask: async (qs) => {
+      assert.equal(qs[0].multiple, true);
+      return [['Teal', 'Purple'], ['Square']];
+    }
+  });
+  assert.ok(
+    await run({
+      signal: AbortSignal.timeout(5000),
+      env: { HOME: process.env.HOME },
+      executable: '/usr/local/bin/claude',
+      start(args) {
+        assert.match(args?.join(' ') ?? '', /--tools[= ]AskUserQuestion/);
+        return child as unknown as ReturnType<DriverHost['start']>;
+      },
+      emit: () => {}
+    })
+  );
+});
+test('a question requires complete answers, cannot save access, and cancel stops only its turn', async () => {
+  const { askQuestions, rememberPermit } = await import('../src/lib/server/ai/permits.ts');
+  const { questionsOf } = await import('../src/lib/server/ai/questions.ts');
+  const questions = questionsOf('Codex', [exampleQuestion])!;
+  assert.equal(questionsOf('Codex', [exampleQuestion, exampleQuestion]), null);
+  assert.equal(questionsOf('Codex', [{ ...exampleQuestion, isSecret: true }]), null);
+  let cancelled = 0;
+  const call = openPermitCall({ ...scope, cancelQuestion: () => cancelled++ }, [], true);
+  const ac = new AbortController();
+  try {
+    const ask = () => askQuestions(call, 'Codex', questions, ac.signal);
+    const first = ask();
+    const card = permitAsks().find((c) => c.questions)!;
+    assert.equal(await rememberPermit(card.id, card.code), false);
+    for (const invalid of [undefined, [], [[]], [['a', 'b']], [[' ']], [[42]]])
+      assert.equal(answerPermit(card.id, card.code, true, undefined, undefined, invalid), false);
+    assert.equal(answerPermit(card.id, 'wrong', false), false);
+    assert.equal(answerPermit(card.id, card.code, true, undefined, undefined, [['Teal']]), true);
+    assert.deepEqual(await first, [['Teal']]);
+    assert.equal(cancelled, 0);
+    const second = ask();
+    const next = permitAsks().find((c) => c.questions)!;
+    assert.equal(answerPermit(card.id, card.code, false), false);
+    assert.ok(answerPermit(next.id, next.code, false));
+    assert.equal(await second, null);
+    assert.equal(cancelled, 1);
+    const last = ask();
+    ac.abort();
+    assert.equal(await last, null);
+    assert.equal(cancelled, 1);
+    assert.ok(!permitAsks().some((c) => c.questions));
+  } finally {
+    closePermitCall(call);
+  }
+});
+
+test('a chat without connectors can answer a Codex question on the same request', async () => {
+  await enable(false);
+  let checked = false;
+  useCliRunner(async (run) => {
+    const w = wire();
+    assert.ok(run.args.includes('features.default_mode_request_user_input=true'));
+    assert.ok(run.driver);
+    const events: string[] = [];
+    const done = run.driver({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: (e) => {
+        events.push(JSON.stringify(e));
+        run.onLine?.(JSON.stringify(e));
+      }
+    });
+    w.ready();
+    w.receive({
+      id: 91,
+      method: 'item/tool/requestUserInput',
+      params: { ...ids, itemId: 'q', questions: [exampleQuestion] }
+    });
+    const card = await waitForUpload(() => permitAsks().find((c) => c.questions));
+    assert.equal(card.chat, scope.chat);
+    assert.ok(answerPermit(card.id, card.code, true, undefined, undefined, [['Teal']]));
+    const frame = await waitForUpload(() => w.writes.find((f) => f.id === 91));
+    assert.deepEqual(frame.result, { answers: { color: { answers: ['Teal'] } } });
+    w.done();
+    assert.ok(await done);
+    checked = true;
+    return { code: 0, stdout: events.join('\n'), stderr: '', timedOut: false };
+  });
+  const result = await callAi({
+    ...(await sealedAsk('chat', 'Help', 'Choose the style')),
+    agent,
+    permit: { ...scope, cancelQuestion: () => assert.fail('cancelled') },
+    tools: false,
+    schema: { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'] },
+    ms: 5000
+  });
+  assert.ok(checked);
+  assert.ok(result.ok);
+  assert.deepEqual(permitAsks(), []);
+});
