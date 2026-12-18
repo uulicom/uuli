@@ -246,7 +246,6 @@
     title={copy.title}
     meta={copy.detail}
   >
-    {#if where}<p class="text-content-muted text-caption">From a chat</p>{/if}
     <p class="text-small text-content-muted">
       Applies to this profile’s chats. Turn off in Settings → Clients.
     </p>
