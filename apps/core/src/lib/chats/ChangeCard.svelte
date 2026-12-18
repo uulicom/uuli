@@ -161,10 +161,43 @@
   const failed = $derived(
     set.items.some((i) => i.state === 'failed' || i.timedOut || (i.code != null && i.code !== 0))
   );
+  const ran = $derived(
+    set.items.length > 0 && set.items.every((i) => i.kind === 'command' || i.kind === 'check')
+  );
+  const affected = $derived(
+    ran
+      ? new Set(set.items.flatMap((i) => (i.state === 'applied' ? (i.changed ?? []) : []))).size
+      : 0
+  );
   const complete = $derived(
     set.items.length > 0 && set.items.every((i) => i.state === 'applied') && !failed
   );
   const pending = $derived(!!card.button || asks.length > 0);
+  const heading = $derived(
+    file ||
+      (pending
+        ? card.head
+        : affected
+          ? affected + (affected === 1 ? ' file changed' : ' files changed')
+          : single
+            ? proposedAction(single)
+            : ran
+              ? 'Commands and checks'
+              : 'File changes')
+  );
+  const label = $derived(
+    asks.length
+      ? 'Folder access'
+      : pending
+        ? 'Your review'
+        : ran
+          ? 'Command activity'
+          : failed
+            ? 'Change failed'
+            : complete
+              ? (saved ?? 'Done')
+              : 'Activity'
+  );
   const icons = {
     create: 'file',
     edit: 'pencil',
@@ -210,18 +243,10 @@
 {/snippet}
 
 <ActionCard
-  icon={asks.length ? 'folder-plus' : single ? icons[single.kind] : 'layers'}
-  tone={risky || failed ? 'danger' : pending ? 'review' : complete ? 'done' : 'neutral'}
-  label={asks.length
-    ? 'Folder access'
-    : pending
-      ? 'Your review'
-      : failed
-        ? 'Needs attention'
-        : complete
-          ? (saved ?? 'Done')
-          : 'Activity'}
-  title={file || (pending ? card.head : single ? proposedAction(single) : 'Changes on this Mac')}
+  icon={asks.length ? 'folder-plus' : ran ? 'terminal' : single ? icons[single.kind] : 'layers'}
+  tone={risky || (failed && !ran) ? 'danger' : pending ? 'review' : complete ? 'done' : 'neutral'}
+  {label}
+  title={heading}
   meta={review?.why ??
     (file && pending ? card.head : saved && single?.doc ? docWords(single) : undefined)}
 >
@@ -292,7 +317,7 @@
                 {#if i.sha}<span class="text-content-muted">
                     {i.sha.slice(0, 8)}, not pushed
                   </span>{/if}
-                {#if i.changed?.length && i.kind !== 'commit'}
+                {#if i.changed?.length && i.kind !== 'commit' && !single}
                   <span class="text-content-muted">
                     {i.changed.length}
                     {i.changed.length === 1 ? 'file' : 'files'} changed
@@ -321,6 +346,20 @@
                 </div>
               {/if}
             </div>
+          {/if}
+          {#if (i.kind === 'command' || i.kind === 'check') && i.changed?.length}
+            {#if i.changed.length === 1}
+              <code class="text-content-secondary copyable text-caption wrap-anywhere">
+                {i.changed[0]}
+              </code>
+            {:else}
+              <details class="text-caption text-content-secondary">
+                <summary class="cursor-pointer">View affected files</summary>
+                <ul class="max-h-48 overflow-auto font-mono copyable">
+                  {#each i.changed as path}<li class="wrap-anywhere">{path}</li>{/each}
+                </ul>
+              </details>
+            {/if}
           {/if}
           {#if showPath && i.toShown}
             <div class="ms-auto flex min-w-0 max-w-full items-center gap-2 text-end">

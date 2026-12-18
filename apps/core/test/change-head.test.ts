@@ -7,6 +7,8 @@ import {
   changeCard,
   changeGroups,
   changeSummary,
+  commandHeading,
+  commandResult,
   discardLabel,
   previewLabel,
   savedFileLabel,
@@ -173,7 +175,7 @@ test('one summary covers separate saves, combined revisions and multiple sets', 
   assert.equal(many.label, '3 changes · 2 files');
   assert.equal(many.folded.length, 2);
 });
-test('a single delivery stays visible, and pending decisions and failed checks never fold', () => {
+test('a single delivery stays visible, pending decisions stay visible and checks show their outcomes', () => {
   const done = item('applied');
   assert.equal(changeSummary([workSet([done])]).visible.length, 1);
   assert.equal(changeSummary([workSet([done], 'session')]).label, '1 change');
@@ -182,9 +184,45 @@ test('a single delivery stays visible, and pending decisions and failed checks n
   const pass = item('applied', { kind: 'check', code: 0 });
   const set = workSet([done, wait, failed, pass]);
   const summary = changeSummary([set]);
-  assert.deepEqual(summary.visible[0].items, [wait, failed]);
+  assert.deepEqual(summary.visible[0].items, [wait]);
+  assert.deepEqual(summary.activity, [failed, pass]);
+  assert.deepEqual(commandHeading(summary.activity), { title: '2 checks', status: '1 failed' });
   assert.equal(summary.visible[0].code, 'review');
   assert.equal(summary.folded[0].code, undefined);
-  assert.equal(summary.label, '1 change · 1 check passed');
+  assert.equal(summary.label, '1 change');
   assert.equal(set.items.length, 4);
+});
+
+test('nonzero exits, timeouts and stopped commands without edits are history', () => {
+  const commands = [1, 126, 0].map((code) =>
+    item('applied', { kind: 'command', code, changed: [] })
+  );
+  const timed = item('applied', { kind: 'command', timedOut: true, code: null });
+  const stopped = item('applied', { kind: 'command', code: null });
+  const all = [...commands, timed, stopped];
+  const summary = changeSummary([workSet(all, 'session')]);
+  assert.deepEqual(summary.visible, []);
+  assert.deepEqual(summary.folded, []);
+  assert.deepEqual(summary.activity, all);
+  assert.deepEqual(commandHeading(all), {
+    title: '5 commands',
+    status: '2 nonzero exits · 1 timed out · 1 stopped'
+  });
+  assert.deepEqual(all.map(commandResult), [
+    'Exit 1',
+    'Exit 126',
+    'Exit 0',
+    'Timed out',
+    'Stopped'
+  ]);
+});
+test('commands that edit files stay with Undo, even after an error', () => {
+  const failed = item('applied', { kind: 'command', code: 1, changed: ['map.ts'] });
+  const passed = item('applied', { kind: 'command', code: 0, changed: ['notes.md'] });
+  const pending = item('waiting', { kind: 'command' });
+  const summary = changeSummary([workSet([failed, passed, pending], 'session')]);
+  assert.deepEqual(summary.activity, []);
+  assert.deepEqual(summary.visible[0].items, [failed, pending]);
+  assert.deepEqual(summary.folded[0].items, [passed]);
+  assert.equal(summary.label, '1 file changed · 1 command');
 });

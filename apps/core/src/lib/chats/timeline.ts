@@ -1,3 +1,4 @@
+import { commandOnly } from './change-head.ts';
 import { PERMIT_WAIT_MS, type PermitAsk } from '../permits/types.ts';
 import { sentTime, type ThreadLine } from './thread.ts';
 import type { WorkSet } from './work.svelte.ts';
@@ -16,7 +17,9 @@ function slices(set: WorkSet, boundaries: number[]) {
   for (const item of set.items) {
     const at = item.at ?? set.at;
     const review = set.mode === 'session' && !!item.why;
-    let split = previousReview || review;
+    const previous = groups.at(-1)?.items.at(-1);
+    let split =
+      previousReview || review || (!!previous && commandOnly(previous) !== commandOnly(item));
     while (boundary < boundaries.length && boundaries[boundary] <= Date.parse(at)) {
       boundary++;
       split = true;
