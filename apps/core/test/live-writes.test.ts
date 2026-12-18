@@ -1780,6 +1780,88 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
     }
   });
 
+  test('only a freshly reviewed, idle isolated worktree can go to Trash, keeping the branch', async () => {
+    const { beginWork, reviewRemoval, trashWorktree } =
+      await import('../src/lib/server/live/worktree.ts');
+    const { createChat } = await import('../src/lib/server/chats.ts');
+    const { GET } = await import('../src/routes/api/chats/[id]/work/+server.ts');
+    const { renameSync } = await import('node:fs');
+    const { id: chat } = await createChat({});
+    const other = chat + '-shared';
+    await (await memory()).setSetting('access', ACCESS);
+    const head = git('rev-parse', 'HEAD');
+    const made = await beginWork(chat, repo, 'head');
+    assert.ok(made.ok);
+    const s = made.session;
+    const tree = s.worktree!;
+    const review = async () => {
+      const check = await reviewRemoval(s);
+      assert.ok('token' in check, JSON.stringify(check));
+      return check;
+    };
+    const moved = join(home, 'simulated-trash');
+    const trash = async (paths: string[]) => {
+      assert.deepEqual(paths, [s.folder]);
+      assert.equal(startSession(other, s.folder, ACCESS).ok, false);
+      renameSync(paths[0], moved);
+      return [moved];
+    };
+    try {
+      const clean = await review();
+      assert.equal(clean.dirty, false);
+      writeFileSync(join(s.folder, 'scratch.md'), 'draft');
+      assert.equal((await trashWorktree(s, clean.token, () => false, trash)).ok, false);
+      const dirty = await review();
+      assert.ok(dirty.dirty);
+      assert.equal((await trashWorktree(s, dirty.token, () => true, trash)).ok, false);
+      assert.equal(
+        (
+          await trashWorktree(
+            s,
+            dirty.token,
+            () => false,
+            async () => [null]
+          )
+        ).ok,
+        false
+      );
+      assert.equal(sessionOf(chat)?.id, s.id);
+      writeFileSync(join(s.folder, 'scratch.md'), 'updated draft');
+      assert.equal((await trashWorktree(s, dirty.token, () => false, trash)).ok, false);
+      assert.ok(startSession(other, s.folder, ACCESS).ok);
+      assert.ok('reason' in (await reviewRemoval(s)));
+      stopSession(other);
+      git('worktree', 'lock', s.folder);
+      assert.ok('reason' in (await reviewRemoval(s)));
+      git('worktree', 'unlock', s.folder);
+      git('-C', s.folder, 'add', 'scratch.md');
+      const staged = await reviewRemoval(s);
+      assert.ok('reason' in staged && staged.reason.includes('staged'));
+      git('-C', s.folder, 'restore', '--staged', '--', 'scratch.md');
+      const url = new URL('http://localhost/api/chats/' + chat + '/work?ending=1');
+      const response = await (
+        await GET({ params: { id: chat }, url } as Parameters<typeof GET>[0])
+      ).json();
+      assert.ok(response.session.cleanup.dirty);
+      const result = await trashWorktree(s, response.session.cleanup.token, () => false, trash);
+      assert.deepEqual(result, { ok: true });
+      assert.ok(!sessionOf(chat));
+      assert.equal(readFileSync(join(moved, 'scratch.md'), 'utf8'), 'updated draft');
+      assert.ok(!git('worktree', 'list', '--porcelain').includes(s.folder));
+      assert.equal(git('rev-parse', tree.branch), head);
+      assert.equal(git('rev-parse', 'HEAD'), head);
+      assert.ok(!(await beginWork(chat, repo, 'resume')).ok);
+      assert.ok(startSession(chat, repo, ACCESS).ok);
+      assert.ok('reason' in (await reviewRemoval(sessionOf(chat)!)));
+      assert.equal((await trashWorktree(s, dirty.token, () => false, trash)).ok, false);
+      assert.equal(sessionOf(chat)?.folder, realRepo());
+    } finally {
+      stopSession(other);
+      stopSession(chat);
+      if (existsSync(s.folder)) git('worktree', 'remove', '--force', s.folder);
+    }
+  });
+
   test('a prepared worktree can read the handoff, write the test and run Git without touching the original', async () => {
     const chat = 'worktree';
     const sibling = join(home, 'Code', 'coast');

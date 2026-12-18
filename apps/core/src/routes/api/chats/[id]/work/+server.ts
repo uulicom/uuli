@@ -4,10 +4,17 @@ import { error, json } from '@sveltejs/kit';
 import { record } from '#lib/server/diagnostics.ts';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
-import { getChat } from '#lib/server/chats.ts';
+import { getChat, waiting } from '#lib/server/chats.ts';
 import { readHome } from '#lib/server/homes.ts';
 import { isolateByDefault, projectKey, treeKey } from '#lib/server/folder-defaults.ts';
-import { beginWork, preferredBase, type Worktree } from '#lib/server/live/worktree.ts';
+import {
+  beginWork,
+  linked,
+  reviewRemoval,
+  trashWorktree,
+  preferredBase,
+  type Worktree
+} from '#lib/server/live/worktree.ts';
 import { addable } from '#lib/server/live/write-scope.ts';
 import { boxMissing } from '#lib/server/live/box.ts';
 import { addItem, newSet, saveSet, sessionFiles } from '#lib/server/live/changes.ts';
@@ -29,7 +36,7 @@ import {
  * repos offered for one. Each answer's change sets, with their one-time Apply codes, come with the
  * answer in the chat read (`/api/chats/<id>`), never from here.
  */
-async function viewOf(chat: string) {
+async function viewOf(chat: string, ending = false) {
   const session = sessionOf(chat);
   const home = readHome();
   const mem = await memory();
@@ -56,7 +63,7 @@ async function viewOf(chat: string) {
       access?.liveReads && access.liveWrites && !access.privateMode
         ? preferredBase(path, access)
         : 'head',
-    resume: saved?.source === path ? saved.branch : null
+    resume: saved?.source === path && linked(saved) ? saved.branch : null
   });
   const ready = session ? await sessionFiles(session) : null;
   return {
@@ -66,6 +73,7 @@ async function viewOf(chat: string) {
       commandsFine: session.commandsFine === true,
       folder: session.shown,
       isolated: !!session.worktree,
+      cleanup: ending && session.worktree ? await reviewRemoval(session) : undefined,
       ends: session.ends,
       checks: session.checks.map((c) => c.name),
       commitsFine: session.commitsFine,
@@ -87,14 +95,15 @@ async function viewOf(chat: string) {
 }
 
 /** The chat's work session and offers. */
-export async function GET({ params }) {
+export async function GET({ params, url }) {
   if (!(await getChat(params.id))) error(404);
-  return json(await viewOf(params.id));
+  return json(await viewOf(params.id, url?.searchParams.get('ending') === '1'));
 }
 
 /**
  * { start: folder }: a work session in that repo for this chat, on the user's click.
- * { stop: true, session }: ends that session. { commitsFine: boolean }: the standing yes for commits, on or off. { fetchesFine: boolean }: package downloads in the session.
+ * { stop: true, session }: ends that session. With a fresh trash token, move its isolated checkout to Trash first.
+ * { commitsFine: boolean }: the standing yes for commits, on or off. { fetchesFine: boolean }: package downloads in the session.
  * { notNow: true }: drops the offers. { commit, files, review }: commits the selection from this
  * session, on the user's click. Every answer carries the work as it is after the click (`view`), so
  * the bar needs no second read.
@@ -159,6 +168,18 @@ async function change(
     const session = sessionOf(chat);
     if (!session || body.session !== session.id)
       return { ok: false, message: 'This work session already ended.' };
+    if (body.trash !== undefined) {
+      const result = await trashWorktree(session, body.trash, () => waiting(chat).thinking);
+      if (!result.ok) return result;
+      finishWorkRequest(chat, workRequest(chat, 'commands', session.id), null);
+      return {
+        ok: true,
+        warning: result.warning,
+        receipt:
+          result.warning ??
+          'You ended the work session and moved the worktree to Trash. Your Git branch and commits stayed in the project.'
+      };
+    }
     finishWorkRequest(chat, workRequest(chat, 'commands', session.id), null);
     return {
       ok: stopSession(chat),
