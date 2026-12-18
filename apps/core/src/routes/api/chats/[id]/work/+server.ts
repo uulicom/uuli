@@ -1,3 +1,4 @@
+import { logApproval } from '#lib/server/approval-history.ts';
 import { finishWorkRequest, workRequest } from '#lib/server/live/work-wait.ts';
 import { keepCardAction } from '#lib/server/chat-actions.ts';
 import { error, json } from '@sveltejs/kit';
@@ -120,6 +121,33 @@ export async function POST({ params, request }) {
     record('chat.commitSelection', {
       outcome: done.ok ? 'committed' : done.message === COMMIT_WORDS.stale ? 'stale' : 'refused'
     });
+  if (done.ok) {
+    const log = (
+      category: Parameters<typeof logApproval>[1],
+      decision: Parameters<typeof logApproval>[2] = 'allowed',
+      scope: Parameters<typeof logApproval>[3] = 'session'
+    ) => logApproval(params.id, category, decision, scope);
+    if (typeof body.start === 'string') {
+      await log('work-session');
+      const session = sessionOf(params.id);
+      if (session?.commandsFine) await log('commands');
+      if (session?.fileSaving === 'auto') await log('file-saving');
+    } else if (body.stop === true) {
+      await log('work-session', 'revoked');
+      if (body.trash !== undefined) await log('trash-worktree', 'allowed', 'once');
+      if (body.deletePermanently !== undefined) await log('delete-worktree', 'allowed', 'once');
+    } else if (body.skipCommands === true) await log('commands', 'declined');
+    else if (body.notNow === true) await log('work-session', 'declined');
+    else if (typeof body.fileSaving === 'string')
+      await log('file-saving', body.fileSaving === 'auto' ? 'allowed' : 'revoked');
+    else if (typeof body.commandsFine === 'boolean')
+      await log('commands', body.commandsFine ? 'allowed' : 'revoked');
+    else if (typeof body.commitsFine === 'boolean')
+      await log('commit', body.commitsFine ? 'allowed' : 'revoked');
+    else if (typeof body.fetchesFine === 'boolean')
+      await log('downloads', body.fetchesFine ? 'allowed' : 'revoked');
+    else if (typeof body.commit === 'string') await log('commit', 'allowed', 'once');
+  }
   if (done.ok && line && receipt)
     await keepCardAction(params.id, line, crypto.randomUUID(), receipt);
   return json({ ...done, view: await viewOf(params.id) });

@@ -1,3 +1,4 @@
+import { permitAudit } from '../approval-history.ts';
 import { scope as diagnosticScope, resume, span, record } from '../diagnostics.ts';
 // Your AI's tools ask you first: a tool from the user's own MCP servers runs only after they allow
 // it. A yes holds for that tool in that chat until someone else's words enter the chat after it,
@@ -86,7 +87,12 @@ interface Pending {
   name: string;
   /** What the call reaches (`targetsOf`): a yes covers these and no others. */
   targets: Set<string>;
-  settle: (allow: boolean, why?: string, launchScope?: 'chat' | 'always') => void;
+  settle: (
+    allow: boolean,
+    why?: string,
+    launchScope?: 'chat' | 'always',
+    saved?: 'chat' | 'always'
+  ) => void;
 }
 
 // On globalThis, so a code reload in development does not drop a call that is waiting.
@@ -523,15 +529,32 @@ function waitForAnswer(
   const { id } = view;
   return new Promise<{ allow: boolean; why?: string; launchScope?: 'chat' | 'always' }>(
     (resolve) => {
+      const audit = permitAudit(view);
       let done = false;
-      const settle = (yes: boolean, why?: string, launchScope?: 'chat' | 'always') => {
+      const settle = (
+        yes: boolean,
+        why?: string,
+        launchScope?: 'chat' | 'always',
+        saved?: 'chat' | 'always'
+      ) => {
         if (done) return;
         done = true;
         clearTimeout(timer);
         signal?.removeEventListener('abort', gone);
         state.pending.delete(id);
         tell();
-        resolve({ allow: yes, why, ...(launchScope ? { launchScope } : {}) });
+        const decision = yes
+          ? 'allowed'
+          : why === NO_ANSWER
+            ? Date.now() >= view.until
+              ? 'expired'
+              : 'cancelled'
+            : 'declined';
+        void audit(decision, saved ?? launchScope).then((recorded) => {
+          if (!recorded && yes && view.local?.macCommand)
+            return resolve({ allow: false, why: NO_ANSWER });
+          resolve({ allow: yes, why, ...(launchScope ? { launchScope } : {}) });
+        });
       };
       const timer = setTimeout(() => settle(false, NO_ANSWER), PERMIT_WAIT_MS);
       const gone = () => settle(false, NO_ANSWER);
@@ -665,9 +688,9 @@ export async function rememberPermit(id: string, code: string, chatOnly = false)
       if (p.view.local?.pages) {
         for (const other of [...state.pending.values()]) {
           if (other.call === p.call && other.view.local?.pages && Date.now() < other.view.until)
-            other.settle(true);
+            other.settle(true, undefined, undefined, chatOnly ? 'chat' : 'always');
         }
-      } else p.settle(true);
+      } else p.settle(true, undefined, undefined, chatOnly ? 'chat' : 'always');
       return true;
     }
     if (!p.connection || !(await p.connection.save(current)) || !current()) return false;
@@ -680,7 +703,7 @@ export async function rememberPermit(id: string, code: string, chatOnly = false)
         other.connection?.id === p.connection.id &&
         Date.now() < other.view.until
       )
-        other.settle(true);
+        other.settle(true, undefined, undefined, chatOnly ? 'chat' : 'always');
     }
     return true;
   } finally {

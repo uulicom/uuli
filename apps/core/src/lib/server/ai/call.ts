@@ -52,6 +52,7 @@ import { scrubTokens } from '../gate/stand-ins.ts';
 import { desktopDev, isLiveScratchCopy } from '../homes.ts';
 import { closeTurn, localUrl, type LiveTurn } from '../live/turn.ts';
 import { ownerNames } from '../owner.ts';
+import { MAC_COMMAND_RULE } from '../live/mac-command.ts';
 import { writeRuleFor } from '../live/writes.ts';
 import { LIST_TOOLS_RULE, RULE_TOOLS_RULE } from '../live/list-rule.ts';
 import { CALENDAR_TOOLS_RULE } from '../live/calendar-rule.ts';
@@ -335,6 +336,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       : '',
     // A turn that may change files (docs/decisions/2026-12-07_uuli-writes-on-the-mac.md).
     live?.write ? writeRuleFor(live.write.drafts) : '',
+    live?.write?.macCommand ? MAC_COMMAND_RULE : '',
     // A chat's list tools (docs/decisions/2026-12-07_chat-edits-the-list.md).
     live?.list ? LIST_TOOLS_RULE : '',
     // A chat's calendar tools (docs/decisions/2026-12-08_uuli-changes-your-calendar-when-you-ask.md).

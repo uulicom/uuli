@@ -1,3 +1,4 @@
+import { logApproval } from '../approval-history.ts';
 // A tool installed with the user's yes: a chat's AI asks with install_tool (a manager, a package,
 // why, and `because`), and the consent gate decides: the install runs now when `because` is found in
 // what the user typed this turn, and otherwise an Install card waits for their click. Nothing here
@@ -479,6 +480,7 @@ export function runInstall(
         return { ok: false, message: 'That Install button is out of date. Reload the chat.', item };
     } else if (!by.word.trim())
       return { ok: false, message: 'It waits for the user to press Install on its card.', item };
+    await logApproval(item.chat, 'install', 'allowed');
     const off = installsMissing();
     if (off) return { ok: false, message: off, item };
     if (!(await finder(PROGRAM[item.manager]))) {

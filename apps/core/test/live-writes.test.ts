@@ -225,6 +225,7 @@ describe('a change that waits for Apply', () => {
       'live:list_checks',
       'live:run_check',
       'live:run_command',
+      'live:request_mac_command',
       'live:commit',
       'live:make_spreadsheet',
       'live:convert_image',

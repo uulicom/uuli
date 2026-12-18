@@ -59,6 +59,7 @@ export interface PermitAsk {
     skills?: true;
     navigation?: true;
     pages?: true;
+    macCommand?: true;
     downloads?: true;
     enable?: boolean;
   };

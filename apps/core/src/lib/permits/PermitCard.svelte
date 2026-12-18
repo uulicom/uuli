@@ -163,6 +163,33 @@
       </Button>
     </div>
   </ActionCard>
+{:else if ask.local?.macCommand}
+  <ActionCard icon="terminal" label={ask.local.detail + ' · Mac access'} title={ask.local.title}>
+    <dl class="text-small grid min-w-0 gap-1">
+      {#each fields as field (field.name)}
+        <dt class="text-caption text-content-muted font-semibold">{field.name}</dt>
+        <dd class="min-w-0 mb-1 wrap-anywhere whitespace-pre-wrap" dir="ltr">
+          {#if field.name === 'Command'}<code
+              class="action-detail block whitespace-pre-wrap wrap-anywhere"
+            >
+              {field.value}
+            </code>{:else}{field.value}{/if}
+        </dd>
+      {/each}
+    </dl>
+    <p class="text-small text-content-secondary">
+      This runs as you. It can change files outside the project, use signed-in accounts, send data
+      or spend tokens. Undo only covers tracked project files.
+    </p>
+    <div class="action-footer">
+      <Button size="sm" disabled={busy} onclick={() => void reply(true)}>
+        Run once and continue
+      </Button>
+      <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
+        Not now
+      </Button>
+    </div>
+  </ActionCard>
 {:else if ask.local?.downloads}
   <ActionCard icon="key" label="Work session" title={ask.local.title} meta={ask.local.detail}>
     <code class="action-detail text-small wrap-anywhere whitespace-pre-wrap">
