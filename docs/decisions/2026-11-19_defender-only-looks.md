@@ -1,3 +1,7 @@
-# Defender only looks; the user changes settings
+# Defender checks the Mac and offers one firewall action
 
-Decision (2026-11-19, @joshxpierce): Uuli checks the Mac's security read-only (FileVault, firewall, Gatekeeper, SIP, screen lock, automatic login, updates, Time Machine, network services, SSH keys, plain-text credential files, shell history, startup items, unsigned apps, broad browser extensions) and spots scam-shaped messages. It never changes a setting: each finding explains why it matters, gives the steps, and opens the right System Settings pane on a click. Secrets are counted and their files named; no value is ever read out, stored or sent.
+Decision (18 Dec 2026, @joshxpierce): Defender checks the Mac read-only. On the user's explicit click it can ask macOS to enable the firewall, only after a fresh check confirms it is off. It checks again before reporting success. All other fixes give instructions and a link to System Settings.
+
+One fixed action removes manual steps while leaving administrator approval with macOS. Secrets are counted and their files named. No secret value is stored or sent.
+
+See `apps/core/src/lib/server/firewall-action.ts`.
