@@ -570,10 +570,16 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
         title: 'Share a finding in this chat',
         description:
           'During long tasks, use this to leave an important finding, completed milestone or blocker in the conversation and keep working. Write a short message for the user. Skip routine steps, private reasoning, sensitive data and anything already shared. Still provide a final answer.',
-        inputSchema: { text: z.string().trim().min(1).max(2000) }
+        inputSchema: {
+          text: z.string().trim().min(1).max(2000),
+          blocked: z
+            .boolean()
+            .optional()
+            .describe('True only if the user must resolve a blocker before work can continue.')
+        }
       },
-      ({ text }) => {
-        const ok = !turn.signal.aborted && share(text);
+      ({ text, blocked }) => {
+        const ok = !turn.signal.aborted && share(text, blocked);
         const noEdit = turn.write?.lookupsAfterRead !== undefined && !turn.write.set?.items.length;
         return {
           isError: !ok,

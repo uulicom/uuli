@@ -181,3 +181,12 @@ test('file cards and pending approvals stay between the same updates across hand
     'change-new'
   ]);
 });
+
+test('explicit work blockers survive reload, while a live approval takes priority', () => {
+  assert.equal(chatStatus(true, false, false, [], false, true)?.group, 'Needs you');
+  assert.equal(chatStatus(true, true, false, [], false, true)?.label, 'Approval needed');
+  assert.equal(
+    chatStatus(false, false, true, [{ role: 'uuli', trail: { blocked: true } } as Line])?.label,
+    'Blocked'
+  );
+});

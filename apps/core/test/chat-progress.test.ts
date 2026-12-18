@@ -497,3 +497,18 @@ test(
     }
   }
 );
+
+for (const cli of ['claude', 'codex'] as const)
+  test(cli + ' shows public blockers without exposing their text in sidebar state', () => {
+    const p = new AnswerProgress('Run the checks', []);
+    p.asking(cli, false);
+    assert.ok(p.update('Please select a project folder.', true));
+    assert.equal(p.activity().blocked, true);
+    assert.equal(p.view().updates?.[0].provider, cli);
+    assert.equal(JSON.stringify(p.activity()).includes('project folder'), false);
+    assert.equal(p.update('wifi password: orchard42'), false);
+    assert.equal(p.activity().blocked, true);
+    assert.ok(p.update('The build passed.'));
+    assert.equal(p.activity().blocked, undefined);
+    assert.equal(p.finish().blocked, undefined);
+  });

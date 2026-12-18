@@ -746,8 +746,10 @@ async function compose(
     (restarted
       ? ' The user interrupted the previous attempt to add a message. Prioritize their latest instructions. Check the current state of any requested work before repeating it. Do not restart broad research when a requested correction is ready.'
       : '') +
-    (chat && access?.agent?.cli === 'codex' && currentTarget()?.effort === 'persistent'
-      ? ' On longer tasks, use share_update when available to tell the user an important finding, milestone or blocker as it happens. A chat update does not change a file. If they asked for edits and further research, make the edits you can support now before independent research, unless they asked for a different order. Keep working after each update. Skip routine activity, private reasoning and sensitive details. Still give a final answer.'
+    (chat &&
+    ((access?.agent?.cli === 'codex' && currentTarget()?.effort === 'persistent') ||
+      (sessionOf(chat) && (access?.agent?.cli === 'claude' || access?.agent?.cli === 'codex')))
+      ? ' On longer tasks, use share_update when available to tell the user an important finding, milestone or blocker as it happens. A chat update does not change a file. If they asked for edits and further research, make the edits you can support now before independent research, unless they asked for a different order. Keep working after each update. In a work session, track the requested outcome across approvals and verify it before stopping. Mark an update blocked only if the task cannot proceed without the user. When unblocked post a progress update. Finish with the result, checks performed and anything left undone. Skip routine activity, private reasoning and sensitive details. Still give a final answer.'
       : '');
   const memoryHelp = chat ? externalMemoryHelp(access, desktopDev()) : '';
   // An answer's background is numbered for its Used line. Recall's closing block is replaced by
@@ -1060,10 +1062,10 @@ async function answerTurn(
     turn &&
     input.chat &&
     progress &&
-    agent.cli === 'codex' &&
-    currentTarget()?.effort === 'persistent'
+    ((agent.cli === 'codex' && currentTarget()?.effort === 'persistent') ||
+      (turn.write?.session && (agent.cli === 'claude' || agent.cli === 'codex')))
   )
-    turn.shareUpdate = (text) => progress.update(text);
+    turn.shareUpdate = (text, blocked) => progress.update(text, blocked);
   if (turn && debug) turn.toolLog = [];
   if (turn && (turn.tools.files || turn.write) && input.chat && !turn.write?.session) {
     const project = await (await memory()).getSetting<string>(projectKey(input.chat));
