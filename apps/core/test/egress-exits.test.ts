@@ -387,6 +387,8 @@ describe('what may start a process or fetch', () => {
       "the Mac's sandbox-exec for work sessions or the fixed interpreter for an approved skill script",
     'apps/core/src/lib/server/live/skill-run.ts#execute':
       'a private copy of an installed script named by a skill, with separate approval for its bytes and literal arguments',
+    'apps/core/src/lib/server/live/worktree.ts#git':
+      'Apple Git inside sandbox-exec, with fixed local worktree and verification arguments on a start click',
     'apps/core/src/lib/server/live/box.ts#runBoxed':
       "a work session's check or shell command, inside sandbox-exec with a profile made for its folder",
     'apps/core/src/lib/server/screen/look.ts#startEditor':

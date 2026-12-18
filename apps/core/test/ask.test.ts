@@ -147,15 +147,15 @@ test('a chat with an AI shows the day line its answer used, and sends the system
     assert.equal(ai.runs.length, 1, 'a local question needs no separate web search');
 
     assert.deepEqual(answer.sources, [SECTION_SOURCE.day]);
-    const sent = ai.runs.find((r) => r.args.includes('--system-prompt'));
+    const sent = ai.runs.find((r) => r.chatInput || r.args.includes('--system-prompt'));
     assert.ok(sent, 'the chat asked its AI');
     // The day's messages from others go fenced, under a tag made new for every request.
     const untagged = (s: string) => s.replace(/their_words_[0-9a-f]{24}/g, 'their_words_TAG');
     // A chat's call adds its tools' rules after the system text (`ai/call.ts`).
     assert.ok(
-      untagged(sent.args[sent.args.indexOf('--system-prompt') + 1]).startsWith(
-        untagged(built.system)
-      )
+      untagged(
+        sent.chatInput?.system ?? sent.args[sent.args.indexOf('--system-prompt') + 1]
+      ).startsWith(untagged(built.system))
     );
   } finally {
     await mem.setSetting('access', null);

@@ -22,6 +22,7 @@ import { appHelp } from '#lib/capabilities.ts';
 import { hasWebSearch } from './live/web-search.ts';
 import { availableDriver, chatPreview, offerChatSetup } from './ai/chat-driver.ts';
 import { sharingSignal } from './mcp-grants.ts';
+import { waitForWork } from './live/work-wait.ts';
 import { sessionOf } from './live/session.ts';
 import { toolsAllowed } from './agent-tools.ts';
 import { callAi, type BuiltPrompt } from './ai/call.ts';
@@ -746,8 +747,10 @@ async function compose(
     (restarted
       ? ' The user interrupted the previous attempt to add a message. Prioritize their latest instructions. Check the current state of any requested work before repeating it. Do not restart broad research when a requested correction is ready.'
       : '') +
-    (chat && access?.agent?.cli === 'codex' && currentTarget()?.effort === 'persistent'
-      ? ' On longer tasks, use share_update when available to tell the user an important finding, milestone or blocker as it happens. A chat update does not change a file. If they asked for edits and further research, make the edits you can support now before independent research, unless they asked for a different order. Keep working after each update. Skip routine activity, private reasoning and sensitive details. Still give a final answer.'
+    (chat &&
+    ((access?.agent?.cli === 'codex' && currentTarget()?.effort === 'persistent') ||
+      (sessionOf(chat) && (access?.agent?.cli === 'claude' || access?.agent?.cli === 'codex')))
+      ? ' On longer tasks, use share_update when available to tell the user an important finding, milestone or blocker as it happens. A chat update does not change a file. If they asked for edits and further research, make the edits you can support now before independent research, unless they asked for a different order. Keep working after each update. In a work session, track the requested outcome across approvals and verify it before stopping. Mark an update blocked only if the task cannot proceed without the user. When unblocked post a progress update. Finish with the result, checks performed and anything left undone. Skip routine activity, private reasoning and sensitive details. Still give a final answer.'
       : '');
   const memoryHelp = chat ? externalMemoryHelp(access, desktopDev()) : '';
   // An answer's background is numbered for its Used line. Recall's closing block is replaced by
@@ -921,6 +924,13 @@ export async function answerQuestion(input: AskInput): Promise<AskAnswer> {
   const choice = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
   const agent = choice?.agent;
   if (!agent) return { answer: NO_AI, sources: [], cites: null, held: [], failed: true };
+  if (input.chat && agent.cli === 'claude' && process.env.CLAUDE_CODE_OAUTH_TOKEN)
+    return {
+      ...nothing(),
+      failed: true,
+      answer:
+        'Claude chats need your Claude Code sign-in. Remove the injected OAuth token and reopen Uuli.'
+    };
   // The debug trace is a chat's only, read before recall so recall keeps its own.
   const debug =
     input.unreviewed === undefined &&
@@ -942,7 +952,8 @@ async function answerTurn(
   input: AskInput,
   agent: AgentChoice,
   log: CallLog | null,
-  continuations = 0
+  continuations = 0,
+  expectedSession?: string
 ): Promise<AskAnswer> {
   const debug = !!log;
   const g = log
@@ -958,13 +969,16 @@ async function answerTurn(
       g.access?.agent?.cli !== agent.cli ||
       g.access.agent.profileDir !== agent.profileDir ||
       !g.gate.fullText ||
-      !g.tools ||
       !input.chat ||
-      sessionOf(input.chat))
+      (expectedSession
+        ? !g.access.liveWrites ||
+          !g.access.liveReads ||
+          sessionOf(input.chat)?.id !== expectedSession
+        : !g.tools || sessionOf(input.chat)))
   )
     return {
       ...nothing(),
-      answer: 'Your settings changed, so I stopped before using a connected tool.'
+      answer: 'Your settings changed, so I stopped before continuing.'
     };
   const { recalled, tools, gate } = g;
   if (input.attachments?.length && !gate.fullText)
@@ -1060,10 +1074,10 @@ async function answerTurn(
     turn &&
     input.chat &&
     progress &&
-    agent.cli === 'codex' &&
-    currentTarget()?.effort === 'persistent'
+    ((agent.cli === 'codex' && currentTarget()?.effort === 'persistent') ||
+      (turn.write?.session && (agent.cli === 'claude' || agent.cli === 'codex')))
   )
-    turn.shareUpdate = (text) => progress.update(text);
+    turn.shareUpdate = (text, blocked) => progress.update(text, blocked);
   if (turn && debug) turn.toolLog = [];
   if (turn && (turn.tools.files || turn.write) && input.chat && !turn.write?.session) {
     const project = await (await memory()).getSetting<string>(projectKey(input.chat));
@@ -1109,11 +1123,39 @@ async function answerTurn(
     continuations < 2;
   const preview = canSetUp ? await chatPreview(agent) : null;
   const shared = sharingSignal();
+  const workSignal = input.signal ? AbortSignal.any([input.signal, shared]) : shared;
+  const work = turn?.write;
+  if (
+    work?.session &&
+    progress &&
+    input.chat &&
+    (agent.cli === 'claude' || agent.cli === 'codex')
+  ) {
+    work.onChange = (set) => progress.fileChanged(set);
+    const session = work.session;
+    let requested: Promise<boolean> | undefined;
+    work.requestCommands = () =>
+      (requested ??= waitForWork(work.chat, 'commands', session.id, workSignal, (k) =>
+        progress.waitingForWork(k)
+      ).then((id) => id === session.id));
+  }
   let loginBlocked = false;
   const decision = (text: string) => progress?.decision(text);
   const writes = writeReport();
+  if (progress && turn?.write?.session && (agent.cli === 'claude' || agent.cli === 'codex'))
+    progress.workTurn = true;
   const call = {
     ...request,
+    ...(progress?.workTurn &&
+    input.unreviewed === undefined &&
+    !input.attachments?.length &&
+    !input.screenContext
+      ? {
+          bindInput: (send?: import('./ai/steering.ts').Steer) => {
+            progress.steer = send;
+          }
+        }
+      : {}),
     onLoginRequired: (server: string) => {
       // The server comes from the filtered profile. Only the user's current words can name it.
       if (
@@ -1170,6 +1212,36 @@ async function answerTurn(
   if (log) log.part = 'answer';
   const r = await callAi<ShapedAnswer>(call);
   if (log) log.part = 'after';
+  // A new checkout needs fresh tool bindings. Only repeat a question that did no work.
+  if (
+    progress &&
+    input.chat &&
+    (agent.cli === 'claude' || agent.cli === 'codex') &&
+    !continuations &&
+    !workSignal.aborted &&
+    gate.fullText &&
+    work?.offered &&
+    !work.noReplay &&
+    !work.set &&
+    !turn?.made?.length &&
+    !input.attachments?.length &&
+    !input.screenContext &&
+    input.unreviewed === undefined &&
+    !sessionOf(input.chat) &&
+    r.ok &&
+    r.toolsUsed?.every(
+      (t) => t.server === 'uuli-local' || (t.server === 'builtin' && t.tool === 'StructuredOutput')
+    )
+  ) {
+    progress.answered(true);
+    const id = await waitForWork(input.chat, 'start', work.offered, workSignal, (k) =>
+      progress.waitingForWork(k)
+    );
+    if (id && !workSignal.aborted && sessionOf(input.chat)?.id === id) {
+      progress.again(g.q, true);
+      return answerTurn({ ...input, signal: workSignal }, agent, log, continuations + 1, id);
+    }
+  }
   // Continue only a completed, tool-free request for access. Never replay work or a refused action.
   if (
     canSetUp &&

@@ -16,10 +16,12 @@ export function chatStatus(
   permission: boolean,
   unread: boolean,
   lines: readonly Line[] = [],
-  review = false
+  review = false,
+  blocked = false
 ): ChatStatus | undefined {
   if (permission) return { group: 'Needs you', label: 'Approval needed', icon: 'key' };
   if (review) return { group: 'Needs you', label: 'Review needed', icon: 'key' };
+  if (running && blocked) return { group: 'Needs you', label: 'Blocked', icon: 'alert' };
   if (running) return { group: 'Running', label: 'Running', icon: 'clock' };
   const last = lines.at(-1);
   const trail = last?.trail;
@@ -34,6 +36,8 @@ export function chatStatus(
     )
   )
     return { group: 'Needs you', label: 'Review needed', icon: 'key' };
+  if (unread && trail?.blocked && !trail.stopped)
+    return { group: 'Needs you', label: 'Blocked', icon: 'alert' };
   if (!unread || last?.role !== 'uuli') return;
   return trail?.stopped
     ? { group: 'Finished', label: 'Stopped', icon: 'pause', duration: trail.ms }

@@ -65,6 +65,7 @@ export interface ChatUpdate {
 
 /** Safe for the sidebar, including private chats. No tool names or chat text. */
 export interface ChatActivity {
+  blocked?: boolean;
   started: number;
   last: number;
   updates: number;
@@ -75,6 +76,7 @@ export interface ChatActivity {
 export interface ProgressView {
   started?: number;
   /** Refresh the chat's own cards only when a file changes. Never stream their contents. */
+  workApproval?: 'start' | 'commands';
   fileRevision?: number;
   updates?: ChatUpdate[];
   lastActivity?: number;
@@ -105,6 +107,7 @@ export interface PageVisit {
 }
 
 export interface Trail {
+  blocked?: boolean;
   /** Original send time, even if a queued message moves after its pending answer. */
   sentAt?: number;
   /** Independent updates following this line. The answer references them by id. */

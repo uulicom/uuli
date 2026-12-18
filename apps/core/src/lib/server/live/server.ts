@@ -134,8 +134,8 @@ export const TOOL_MS: Record<LiveTool, number> = {
   offer_work_session: 5_000,
   list_checks: 5_000,
   // A run takes as long as its own limit, and the copy of the folder before it.
-  run_check: RUN_MS_MAX + 60_000,
-  run_command: RUN_MS_MAX + 60_000,
+  run_check: RUN_MS_MAX + PERMIT_WAIT_MS + 60_000,
+  run_command: RUN_MS_MAX + PERMIT_WAIT_MS + 60_000,
   commit: 30_000,
   // An install may take its whole limit, and the check that it is not there already.
   install_tool: INSTALL_MS + 60_000,
@@ -238,6 +238,8 @@ async function answer(
       ),
       isError: true
     };
+  if (turn.write && tool !== 'offer_work_session' && LIVE_TOOLS[tool].does !== 'read')
+    turn.write.noReplay = true;
   turn.calls++;
   const gate = await openGate(`live:${tool}`, turn.standIns ? { standIns: turn.standIns } : {});
   let got: LiveRead;
@@ -253,6 +255,7 @@ async function answer(
     console.error(`uuli: the chat's ${tool} failed`, e);
     got = { ...said('Uuli could not read that just now.'), failed: true };
   }
+  if (got.review) got = (await got.review()) ?? got;
   if (tool === 'read_page') {
     (turn.pages ??= []).push(got.page ?? { host: null, outcome: 'unavailable' });
   }
@@ -570,10 +573,16 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
         title: 'Share a finding in this chat',
         description:
           'During long tasks, use this to leave an important finding, completed milestone or blocker in the conversation and keep working. Write a short message for the user. Skip routine steps, private reasoning, sensitive data and anything already shared. Still provide a final answer.',
-        inputSchema: { text: z.string().trim().min(1).max(2000) }
+        inputSchema: {
+          text: z.string().trim().min(1).max(2000),
+          blocked: z
+            .boolean()
+            .optional()
+            .describe('True only if the user must resolve a blocker before work can continue.')
+        }
       },
-      ({ text }) => {
-        const ok = !turn.signal.aborted && share(text);
+      ({ text, blocked }) => {
+        const ok = !turn.signal.aborted && share(text, blocked);
         const noEdit = turn.write?.lookupsAfterRead !== undefined && !turn.write.set?.items.length;
         return {
           isError: !ok,
@@ -1164,7 +1173,7 @@ function registerCalendar(server: McpServer, turn: LiveTurn, cal: CalendarTurn):
 
 const SESSION_ON = (turn: LiveTurn) =>
   (turn.write?.session
-    ? ` A work session is on for ${turn.write.session.shown}. Checks and commands require separate approval for this session.`
+    ? ` A work session is on for ${turn.write.session.shown}. ${turn.write.session.worktree ? 'This is already an isolated Git worktree. Work here using relative paths. Leave the original checkout alone.' : ''} Checks and commands require separate approval for this session.`
     : '') +
   " File changes wait for approval unless the user enabled the matching shortcut or automatic saving for eligible files in this folder. Moves and deletions always wait. The tool's answer says which, and why.";
 
@@ -1376,14 +1385,13 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
   );
   if (turn.tools.installs) registerInstall(server, turn);
   if (!turn.write?.session) {
-    // With no session on, the AI shows the "Let Uuli work here" button for a repo itself, so it
-    // never sends the user to a control that is not there. The click stays the user's.
+    // Offer the card before pointing to it. Only the user starts a session.
     server.registerTool(
       'offer_work_session' satisfies LiveTool,
       {
         title: 'Offer a work session',
         description:
-          'Shows the user a "Let Uuli work here" button above the chat box for one repo (a folder with git). Call it when they ask for work in a repo that needs a session: running its tests, checks or commands, committing, or changes inside the repo. Only their click starts the session; then ask again.',
+          'Shows a work session card for one Git repo, with the choice of a new isolated Git worktree or the current checkout. Call it when they ask for work in a repo that needs a session: running its tests, checks or commands, committing, or changes inside the repo. Offer this first, before making changes. End your reply after the offer. Uuli can continue after approval. Never ask them to type Continue.',
         inputSchema: { path: filePath(turn).describe('The repo, such as "~/code/app"') }
       },
       ({ path }) => answer(turn, 'offer_work_session', async () => offerSession(turn, path))
@@ -1413,7 +1421,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     'run_command' satisfies LiveTool,
     {
       title: 'Run a shell command',
-      description: `Runs a bash command in the work session's folder (or cwd inside it), for at most seconds (120 unless set, 600 at most), and gives how it ended and the last 200 lines of its output. Use it for builds, tests, searches and changes a command does better than edit_file. Never use it to commit or push: use commit. ${box}`,
+      description: `Runs a bash command in the work session's folder (or cwd inside it), for at most seconds (120 unless set, 600 at most), and gives how it ended and the last 200 lines of its output. Use it for builds, tests, searches and changes a command does better than edit_file. Use commit for local commits. Never push. Git metadata and package manifests are protected. For a separate checkout, have the user stop the session and choose a new worktree on the start card. Never create a nested copy or use alternate Git directories. ${box}`,
       inputSchema: {
         command: z.string(),
         cwd: z.string().optional(),
@@ -1427,7 +1435,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     'commit' satisfies LiveTool,
     {
       title: 'Commit the changes',
-      description: `Commits the files Uuli changed in this work session with message, hooks off, never pushed. Only when the user asks for a commit this turn (give because: their words) or pressed Commit fine for the session; otherwise it says so, and the user can press Commit under your answer.`,
+      description: `Commits the files Uuli changed in this work session with message, hooks off, never pushed. Only when the user asks for a commit this turn (give because: their words) or pressed Commit fine for the session; otherwise it says so, and the user can expand the work session to review files and commit locally.`,
       inputSchema: { message: z.string(), ...BECAUSE_SAID }
     },
     ({ message, ...a }) => answer(turn, 'commit', () => commit(turn, message, callOf(turn, a)))

@@ -152,6 +152,10 @@ export interface TracedCall {
   ms: number;
   /** What the AI app said it used, when it said. */
   tokens: number | null;
+  inputTokens?: number;
+  outputTokens?: number;
+  schemaChars?: number;
+  driver?: 'codex-app' | 'claude-sdk';
   /** The system text as it went, with the tool and turn rules added (an AI call only). */
   system?: string;
   /** An AI call's prompt; a tool's arguments; what a later model request was given back. */

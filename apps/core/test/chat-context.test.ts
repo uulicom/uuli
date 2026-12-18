@@ -162,7 +162,7 @@ describe('what a chat sends its AI and keeps of a turn', () => {
     }
     let system = '';
     reply = (run) => {
-      system = run.args[run.args.indexOf('--system-prompt') + 1] ?? '';
+      system = run.chatInput?.system ?? run.args[run.args.indexOf('--system-prompt') + 1] ?? '';
       return { text: 'Here is the recap.' };
     };
     await say(id, 'What happened in this chat?');
@@ -189,7 +189,7 @@ describe('what a chat sends its AI and keeps of a turn', () => {
     let system = '';
     reply = (run) => {
       if (asked.length === 1) return { text: DRAFT };
-      system = run.args[run.args.indexOf('--system-prompt') + 1] ?? '';
+      system = run.chatInput?.system ?? run.args[run.args.indexOf('--system-prompt') + 1] ?? '';
       // The second answer quotes its own first draft and changes it.
       const kept = /> (Hi Ines[^\n]*?late this morning\.)/.exec(run.input)?.[1] ?? 'not seen';
       return { text: `Here it is without that line:\n\n> ${kept}` };

@@ -5,13 +5,18 @@ import {
   COMPUTER_RULE,
   COMPUTER_SETUP
 } from '../live/dev-tools.ts';
-import { chatAccess } from '../chat-context.ts';
+import { chatAccess, sameProfile } from '../chat-context.ts';
+
+import { inputWarning } from '../direct-input.ts';
+import { sessionOf } from '../live/session.ts';
+import { openGate } from '../gate/index.ts';
+import type { BindInput } from './steering.ts';
 import { requestedModel } from '../diagnostic-ai.ts';
 import { record, scope, span, framesOf } from '../diagnostics.ts';
 import { TurnTime } from './turn-time.ts';
 import { trackRequest } from './health.ts';
 import { fullTextAllowed, sharingSignal } from '../mcp-grants.ts';
-import { chatPreview, reviewTool, type Preview } from './chat-driver.ts';
+import { chatPreview, inlineDriver, reviewTool, type Preview } from './chat-driver.ts';
 import { connectorWrites } from './connector-writes.ts';
 import { linearUploads, type Transfer } from './linear-upload.ts';
 import { codexApp } from './codex-app.ts';
@@ -74,6 +79,7 @@ export interface BuiltPrompt {
 
 /** What every request names beside its words. */
 interface CallOptions {
+  bindInput?: BindInput;
   agent: AgentChoice;
   /** The answer's JSON schema. Without one the answer is text. */
   schema?: Record<string, unknown>;
@@ -280,14 +286,16 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     prompt: req.prompt.text,
     pictures: (req.pictures ?? []).map((p) => ({ path: p.path, bytes: p.bytes }))
   };
-  if (
-    interactiveChat(asked) &&
-    !restricted &&
-    asked.permit?.chat &&
-    access.agent?.cli === asked.agent.cli &&
-    access.agent.profileDir === asked.agent.profileDir
-  )
-    asked.preview = (await chatPreview(asked.agent)) ?? undefined;
+  if (interactiveChat(asked) && asked.agent.cli !== 'grok') {
+    const driver = inlineDriver(asked.agent);
+    if (!driver || !sameProfile(access.agent, asked.agent)) {
+      if (req.live) closeTurn(req.live);
+      return { ok: false, why: 'failed', ledgerId: null };
+    }
+    // Restricted or synthetic requests still use the driver, without granting connectors.
+    asked.preview =
+      (!restricted && asked.permit?.chat && (await chatPreview(asked.agent))) || driver;
+  }
   const asksTools = asked.tools ?? false;
   const model = asked.model ?? asked.agent.model;
   if (asksTools && !AI_PURPOSES[asked.purpose].tools)
@@ -334,7 +342,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     // A chat's rule tools (docs/decisions/2026-12-09_rules-are-topics-your-ai-applies.md).
     live?.list ? RULE_TOOLS_RULE : '',
     // The only place this rule is added: a scratch copy runs on the developer's login.
-    borrowed && !asked.preview ? notTheirLoginRule(await ownName()) : ''
+    borrowed && (!asked.preview || isLiveScratchCopy()) ? notTheirLoginRule(await ownName()) : ''
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -404,7 +412,49 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       live: !!live
     });
     const finish = trackRequest(asked.agent);
-    const result = await send<T>({ ...asked, model }, system, schema, tools, clock);
+    const session = live?.write?.session;
+    const bindInput: BindInput | undefined =
+      session && !tools && asked.bindInput
+        ? (forward) => {
+            if (!forward) return asked.bindInput?.();
+            const valid = () =>
+              !asked.signal?.aborted && !live?.closed && sessionOf(session.chat)?.id === session.id;
+            asked.bindInput?.(async (text) => {
+              if (!valid() || inputWarning('question', text, 'your question')) return 'queue';
+              const gate = await openGate('chat');
+              if (!gate.fullText) return 'queue';
+              const request = await gate.seal({
+                system: [],
+                prompt: ['Follow-up from the user: ' + text]
+              });
+              const reply = await recorded(
+                { ...start, gate, bytes: Buffer.byteLength(request.prompt.text), pieces: 0 },
+                async () => {
+                  const now = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
+                  if (
+                    !now?.liveReads ||
+                    !now.liveWrites ||
+                    now.privateMode ||
+                    !sameProfile(now.agent, asked.agent) ||
+                    !(await fullTextAllowed(now, asked.agent)) ||
+                    !valid()
+                  )
+                    return { ok: false, tokens: null, delivery: 'queue' as const };
+                  const delivery = await forward(request.prompt.text);
+                  return { ok: delivery === 'sent', tokens: null, delivery };
+                }
+              );
+              return reply.ledgerId === null ? 'queue' : reply.out.delivery;
+            });
+          }
+        : undefined;
+    const result = await send<T>(
+      { ...asked, model, bindInput },
+      system,
+      schema,
+      tools,
+      clock
+    ).finally(() => asked.bindInput?.());
     clock.sent = {
       tokens: result.tokens,
       inputTokens: result.inputTokens,
@@ -466,6 +516,10 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       at: log.since(clock.start),
       ms: Math.round(performance.now() - clock.start),
       tokens: out?.tokens ?? null,
+      inputTokens: clock.sent?.inputTokens,
+      outputTokens: clock.sent?.outputTokens,
+      schemaChars: schema?.length ?? 0,
+      driver: asked.preview?.driver,
       system,
       prompt: asked.prompt,
       ...(value === undefined
@@ -772,7 +826,10 @@ async function send<T>(
         !!live ||
         pictured ||
         search;
-      const sdk = req.preview?.driver === 'claude-sdk';
+      const sdk = interactiveChat(req) && req.agent.cli === 'claude';
+      const config = sdk
+        ? flagValue(toolArgs(req.agent, tools, cwd, live, undefined, servers), '--mcp-config')
+        : undefined;
       const out =
         req.agent.cli === 'grok'
           ? await grokTurn({ ...req, cwd, system, search, live, schema, onLine, turnTime }, runCli)
@@ -782,6 +839,8 @@ async function send<T>(
                 agent: req.agent,
                 args: ['-p'],
                 input: req.prompt,
+                chatInput: { system, schema, model: req.model, effort: req.effort, config },
+                images: req.pictures.map((p) => p.path),
                 cwd,
                 turnTime,
                 ms: req.ms,
@@ -789,6 +848,7 @@ async function send<T>(
                 signal: req.signal,
                 env: { ...CLAUDEAI_CONNECTORS_OFF },
                 driver: claudeSdk({
+                  bindInput: req.bindInput,
                   cwd,
                   system,
                   input: claudeTurn(req.prompt, req.pictures),
@@ -797,10 +857,7 @@ async function send<T>(
                   schema,
                   local: !!live,
                   settings: flagValue(claudeNoUserSettings(req.agent, cwd), '--settings'),
-                  config: flagValue(
-                    toolArgs(req.agent, tools, cwd, live, undefined, servers),
-                    '--mcp-config'
-                  ),
+                  config,
                   review,
                   uploads,
                   writes: permit?.writes
@@ -889,7 +946,7 @@ async function send<T>(
     if (req.live?.write) req.live.write.imageHome = cwd;
     const outPath = join(cwd, 'out.json');
     const schemaPath = join(cwd, 'schema.json');
-    const app = req.preview?.driver === 'codex-app';
+    const app = interactiveChat(req);
     if (schema && !app) writeFileSync(schemaPath, schema);
     const reasoning = req.effort
       ? ['-c', 'model_reasoning_effort=' + JSON.stringify(req.effort)]
@@ -948,8 +1005,10 @@ async function send<T>(
       agent: req.agent,
       codexKeychain: app && tools && !!review && req.preview?.keychain === true,
       ownSetup: !app && own.length === 0,
+      chatInput: app ? { system, schema, model: req.model, effort: req.effort } : undefined,
       driver: app
         ? codexApp({
+            bindInput: req.bindInput,
             cwd,
             system,
             prompt: req.prompt,

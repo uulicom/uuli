@@ -235,11 +235,13 @@ test('file permissions export only a scope and outcome, never the folder or chat
   t.after(() => db.close());
   await withHistory(db, () => {
     const event = { scope: 'chat', mode: 'chat', outcome: 'saved' } as const;
+    record('chat.worktree', { outcome: 'created' });
+    record('chat.worktree', { outcome: 'failed', folder: secret } as { outcome: 'failed' });
     record('chat.fileSaving', event);
     record('chat.fileSaving', { ...event, folder: secret } as typeof event);
     record('chat.fileSaving', { ...event, scope: secret as 'chat' });
   });
-  assert.equal(db.read(0).length, 1);
+  assert.equal(db.read(0).length, 2);
   assert.ok(!JSON.stringify(db.read(0)).includes(secret));
   const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));

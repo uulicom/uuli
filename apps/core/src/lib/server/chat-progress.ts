@@ -55,12 +55,24 @@ export class AnswerProgress {
   private shapeBlock = -1;
   private steps: Step[] = [];
   private decisions: string[] = [];
+  private blocked = false;
   private updates: ChatUpdate[] = [];
   private anchor?: string;
+  steer?: import('./ai/steering.ts').Steer;
+  workTurn = false;
+  followUp(line: string) {
+    this.anchor = line;
+    this.notify();
+  }
   private storePost?: (message: ChatUpdate & { id: string; after: string }) => Promise<void>;
   private writing = Promise.resolve();
   private stored = new Set<string>();
   private files = new Map<string, ChangeSet>();
+  private workApproval?: ProgressView['workApproval'];
+  waitingForWork(kind?: ProgressView['workApproval']) {
+    this.workApproval = kind;
+    this.notify();
+  }
   private fileRevision = 0;
 
   fileChanged(set: ChangeSet) {
@@ -94,20 +106,24 @@ export class AnswerProgress {
       started,
       last: started + this.lastActivity,
       updates: this.updates.length,
-      ...(this.fileSets().some((set) => set.items.some((i) => i.state === 'waiting'))
+      ...(this.workApproval ||
+      this.fileSets().some((set) => set.items.some((i) => i.state === 'waiting'))
         ? { review: true }
         : {}),
+      ...(this.blocked ? { blocked: true } : {}),
       provider: this.provider
     };
   }
 
   // Completed, user-facing messages only. Never promote reasoning or tool results.
-  update(raw: string): boolean {
+  update(raw: string, blocked = false): boolean {
     if (!this.provider || raw.length > 4000 || this.updates.length >= 24) return false;
     const text = shownDraft(this.swap ? this.swap(raw) : raw).trim();
     if (!text || /^[{[]/.test(text) || text.length > 4000 || sensitiveInput(text)) return false;
     if (!this.say || decideText({ text }, this.say).action !== 'keep') return false;
     if (this.updates.some((u) => u.text === text)) return true;
+    this.blocked = blocked;
+    this.lastActivity = this.now();
     const message = {
       id: crypto.randomUUID(),
       text,
@@ -174,6 +190,7 @@ export class AnswerProgress {
     const draft = shownDraft(raw);
     return {
       started: Math.round(performance.timeOrigin + this.started),
+      ...(this.workApproval ? { workApproval: this.workApproval } : {}),
       ...(this.fileRevision ? { fileRevision: this.fileRevision } : {}),
       ...(this.updates.length ? { updates: [...this.updates] } : {}),
       lastActivity: this.lastActivity,
@@ -265,6 +282,7 @@ export class AnswerProgress {
   /** "Send now": the answer being made stops and starts again with what was added. */
   again(question: string, setup = false): void {
     this.safely(() => {
+      this.blocked = false;
       this.question = question;
       this.endSteps(this.now());
       this.events = [];
@@ -318,6 +336,7 @@ export class AnswerProgress {
       steps: this.steps.map((s) => ({ ...s })),
       ms,
       ...(this.updates.length ? { updates: [...this.updates] } : {}),
+      ...(this.blocked ? { blocked: true } : {}),
       summary: this.summary()
     };
   }

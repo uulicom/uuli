@@ -41,14 +41,6 @@
   const copy = $derived(
     setup &&
       {
-        interactive: {
-          title: 'Enable interactive chats with ' + setup.provider + '?',
-          detail:
-            setup.provider === 'Claude'
-              ? 'Required for connected tools across this profile’s chats. Claude usage charges may apply.'
-              : 'Required for connected tools across this profile’s chats.',
-          action: 'Enable'
-        },
         connectors: {
           title: 'Let ' + setup.provider + ' use connected tools?',
           detail:
@@ -229,11 +221,9 @@
     meta={copy.detail}
   >
     {#if where}<p class="text-content-muted text-caption">From a chat</p>{/if}
-    {#if setup?.setting !== 'interactive'}
-      <p class="text-small text-content-muted">
-        Applies to this profile’s chats. Turn off in Settings → Clients.
-      </p>
-    {/if}
+    <p class="text-small text-content-muted">
+      Applies to this profile’s chats. Turn off in Settings → Clients.
+    </p>
     <div class="action-footer">
       <Button size="sm" disabled={busy} onclick={() => void reply(true)}>{copy.action}</Button>
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>

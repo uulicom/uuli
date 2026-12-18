@@ -36,9 +36,7 @@ const { withoutToolTags } = await import('../src/lib/server/recall/used.ts');
 
 /** What the stand-in AI answers next. */
 let next: FakeAnswer = { text: '' };
-const fake = fakeCli((run) =>
-  run.args.includes('-p') || run.args[0] === 'exec' ? next : { stdout: '' }
-);
+const fake = fakeCli((run) => (run.driver ? next : { stdout: '' }));
 
 before(async () => {
   useCliRunner(fake.runner);
@@ -182,12 +180,15 @@ test('Claude: each real step shows as it happens, and the answer as it is writte
   assert.equal(stored.trail?.summary.startsWith('Checked your Google Calendar'), true);
   assert.ok(stored.trail!.steps.every((s) => s.end !== undefined));
   // The AI was asked for its stream.
-  assert.ok(fake.runs.at(-1)!.args.includes('stream-json'));
+  assert.ok(fake.runs.at(-1)!.driver);
 });
 
-test('Codex: its tool calls and its answer show, from exec --json', async () => {
+test('Codex: its tool calls and its answer show, from App Server', async () => {
   await useAgent('codex');
-  const stream = codexStream({ tools: [CALENDAR], text: ANSWER });
+  const stream = codexStream({
+    tools: [CALENDAR],
+    text: JSON.stringify({ answer: ANSWER, sources: [] })
+  });
   const milestone = 'Saturday morning is free. I’m checking Sunday.';
   stream.splice(3, 0, {
     type: 'item.completed',
@@ -196,7 +197,7 @@ test('Codex: its tool calls and its answer show, from exec --json', async () => 
   next = { text: ANSWER, stream, pace: 90 };
   const { answer, stored, views } = await watchSay('What do I have this weekend?');
   assert.ok(answer?.reply.text.startsWith('Saturday is open'));
-  assert.ok(fake.runs.at(-1)!.args.includes('--json'));
+  assert.ok(fake.runs.at(-1)!.args.includes('app-server'));
   assert.ok(views.some((v) => v.updates?.[0]?.text === milestone && !v.draft));
   const prompt = (await getChat(stored.chat_id))!.messages[0];
   const post = prompt.trail?.posts?.[0];
@@ -447,7 +448,7 @@ test(
     const { id } = await createChat({});
     let calls = 0;
     const driver = fakeCli(async (run) => {
-      if (run.args[0] !== 'exec') return { stdout: '' };
+      if (!run.driver) return { stdout: '' };
       calls++;
       run.onLine?.(
         JSON.stringify({
@@ -497,3 +498,18 @@ test(
     }
   }
 );
+
+for (const cli of ['claude', 'codex'] as const)
+  test(cli + ' shows public blockers without exposing their text in sidebar state', () => {
+    const p = new AnswerProgress('Run the checks', []);
+    p.asking(cli, false);
+    assert.ok(p.update('Please select a project folder.', true));
+    assert.equal(p.activity().blocked, true);
+    assert.equal(p.view().updates?.[0].provider, cli);
+    assert.equal(JSON.stringify(p.activity()).includes('project folder'), false);
+    assert.equal(p.update('wifi password: orchard42'), false);
+    assert.equal(p.activity().blocked, true);
+    assert.ok(p.update('The build passed.'));
+    assert.equal(p.activity().blocked, undefined);
+    assert.equal(p.finish().blocked, undefined);
+  });

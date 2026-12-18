@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
 import { readHome } from '../homes.ts';
+import { linked, type Worktree } from './worktree.ts';
 import { findChecks } from './checks.ts';
 import { changesDir, newId } from './journal.ts';
 import { shown } from './scope.ts';
@@ -25,6 +26,7 @@ export interface Session {
   started: string;
   ends: string;
   stopped?: string;
+  worktree?: Worktree;
   /** The checks as they read when the user said yes: a check whose command changed needs a new one. */
   checks: { name: string; command: string; pin: string }[];
   /** A standing yes for commits in this session, as a click set it; null until then, or after they took it back. */
@@ -62,7 +64,13 @@ const live = (s: Session, now: number) => !s.stopped && Date.parse(s.ends) > now
 
 /** The chat's work session now, or null. */
 export function sessionOf(chat: string, now = Date.now()): Session | null {
-  return all().find((s) => s.chat === chat && live(s, now)) ?? null;
+  const session = all().find((s) => s.chat === chat && live(s, now));
+  if (
+    session?.worktree &&
+    (session.folder !== session.worktree.folder || !linked(session.worktree))
+  )
+    return null;
+  return session ?? null;
 }
 
 /**
@@ -74,7 +82,8 @@ export function startSession(
   chat: string,
   folder: string,
   access: Pick<AccessChoice, 'folders'> | null,
-  now = Date.now()
+  now = Date.now(),
+  worktree?: Worktree
 ): { ok: true; session: Session } | { ok: false; message: string } {
   const a = addable(folder, access);
   if (!a.ok) return { ok: false, message: ADD_REFUSED[a.why] };
@@ -91,6 +100,7 @@ export function startSession(
     id: newId('w'),
     chat,
     folder: a.path,
+    ...(worktree ? { worktree } : {}),
     shown: shown(a.path, readHome()),
     started: new Date(now).toISOString(),
     ends: new Date(now + SESSION_MS).toISOString(),

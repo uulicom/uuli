@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict';
-import { afterEach, test } from 'node:test';
+import { afterEach, mock, test } from 'node:test';
 import { PassThrough } from 'node:stream';
 import { useThrowawayHome } from './home.ts';
 import type { DriverHost } from '../src/lib/server/ai/chat-driver.ts';
 
 useThrowawayHome('chat-driver');
+// Give only the work-session fixture a filesystem. A scan-home override would
+// also switch off the desktop connector being exercised here.
+const homes = await import('../src/lib/server/homes.ts');
+let projectHome: string | undefined;
+mock.module('../src/lib/server/homes.ts', {
+  exports: { ...homes, readHome: (env?: NodeJS.ProcessEnv) => projectHome ?? homes.readHome(env) }
+});
 const { memory } = await import('@uuli/memory');
 const { sealedAsk } = await import('./fake-cli.ts');
 const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
@@ -61,7 +68,7 @@ test('installed Mac chat tools require the desktop shell and exclude synthetic h
     assert.equal(chatToolsAvailable({ ...installed, ...override }, 'darwin'), false);
 });
 
-test('interactive chats need a supported launcher, the selected profile and a separate opt-in', async () => {
+test('chat connectors need a supported launcher and separate profile permission', async () => {
   const db = await enable(false);
   assert.equal((await chatPreview(agent))?.connectors, false);
   assert.equal(await chatPreview({ ...agent, profileDir: 'other' }), null);
@@ -94,7 +101,7 @@ test('the Keychain switch is a separate, revocable Codex-only permission', async
   assert.equal((await chatPreview(agent))?.keychain, false);
   await db.setSetting('access', { ...settings, agent: { cli: 'claude' } });
   await assert.rejects(change(true, true, 'claude-sdk'));
-  assert.equal(await chatPreview({ cli: 'claude' }), null);
+  assert.equal((await chatPreview({ cli: 'claude' }))?.connectors, false);
 });
 
 test('one click only approves its own action, even with identical simultaneous requests', async () => {
@@ -726,7 +733,7 @@ test('switching the main AI retains only the selected profile’s driver, grants
   assert.equal(await chatPreview(agent), null);
   const claude = { cli: 'claude' } as const;
   await db.setSetting('access', { ...settings, agent: claude });
-  assert.equal(await chatPreview(claude), null);
+  assert.equal((await chatPreview(claude))?.connectors, false);
   const enableClaude = { preview: true, driver: 'claude-sdk', connectors: true };
   await post(enableClaude);
   await post(enableClaude);
@@ -746,7 +753,7 @@ test('switching the main AI retains only the selected profile’s driver, grants
   await post({ resetOthers: true });
   assert.equal((await chatPreview(agent))?.keychain, true);
   await db.setSetting('access', { ...settings, agent: claude });
-  assert.equal(await chatPreview(claude), null);
+  assert.equal((await chatPreview(claude))?.connectors, false);
   await clearPreviews();
 });
 
@@ -757,7 +764,7 @@ test('setting up another chat profile keeps both approvals separate and revocabl
   const inWork = <T>(run: () => T) =>
     withChatTarget({ primary: agent, agent: work, model: undefined, effort: undefined }, run);
   const pending = inWork(() => offerChatSetup(scope.chat, work, null, false));
-  for (const setting of ['interactive', 'connectors']) {
+  for (const setting of ['connectors']) {
     const card = await nextSetup();
     assert.equal(card.setup?.setting, setting);
     assert.equal(answerPermit(card.id, card.code, true), true);
@@ -772,7 +779,7 @@ test('setting up another chat profile keeps both approvals separate and revocabl
       body: JSON.stringify({ resetOthers: true })
     })
   } as Parameters<typeof POST>[0]);
-  assert.equal(await inWork(() => chatPreview(work)), null);
+  assert.equal((await inWork(() => chatPreview(work)))?.connectors, false);
   assert.equal((await chatPreview(agent))?.connectors, true);
 });
 
@@ -828,68 +835,76 @@ test('only sign-in failures on a configured server can identify a missing sign-i
 });
 
 for (const cli of ['claude', 'codex'] as const)
-  test(cli + ' chat continues with the original question after the two setup cards', async (t) => {
-    const { useEmbedder } = await import('@uuli/models');
-    const { axis } = await import('./fake-embed.ts');
-    const { answerQuestion } = await import('../src/lib/server/ask.ts');
-    const { fakeCli } = await import('./fake-cli.ts');
-    useEmbedder(async (texts) => texts.map(() => axis(0)));
-    t.after(() => useEmbedder(null));
-    const db = await enable(false);
-    await clearPreviews();
-    await db.setSetting('access', { ...settings, agent: { cli } });
-    const seen: string[] = [];
-    const stop = watchPermits((cards) => {
-      for (const card of cards) {
-        if (!card.setup) continue;
-        seen.push(card.setup.setting);
-        queueMicrotask(() => answerPermit(card.id, card.code, true));
-      }
-    });
-    t.after(stop);
-    const question = 'Look up the ticket in Tracker.';
-    const request = { answer: 'I need connected tools.', sources: [], permissions: ['agentTools'] };
-    const final = { answer: 'Ready to look up your ticket.', sources: [], permissions: [] };
-    const fake = fakeCli((run) => {
-      const value = run.driver ? final : request;
-      if (cli === 'claude') return { value };
-      const stream = [
-        { type: 'thread.started' },
-        {
-          type: 'item.completed',
-          item: { type: 'agent_message', id: 'message', text: JSON.stringify(value) }
-        },
-        { type: 'turn.completed' }
-      ];
-      return { value, stdout: stream.map((x) => JSON.stringify(x)).join('\n') };
-    });
-    useCliRunner(fake.runner);
-    const response = await answerQuestion({
-      chat: scope.chat,
-      question,
-      signal: AbortSignal.timeout(6000)
-    });
-    assert.deepEqual(seen, ['interactive', 'connectors']);
-    assert.equal(response.answer, final.answer);
-    assert.equal(fake.runs.length, 2);
-    assert.ok(fake.runs[1].driver);
-    assert.ok(fake.runs.every((run) => run.input.includes(question)));
-    assert.equal((await chatPreview({ cli }))?.keychain, false);
-    await clearPreviews();
-    const { useReactor } = await import('@uuli/models');
-    useReactor(async () => null);
-    t.after(() => useReactor(null));
-    const { createChat, getChat, say } = await import('../src/lib/server/chats.ts');
-    const chat = await createChat({});
-    await say(chat.id, question);
-    const provider = cli === 'codex' ? 'Codex' : 'Claude';
-    const answer = (await getChat(chat.id))!.messages.at(-1)!;
-    assert.deepEqual(answer.trail?.decisions, [
-      'You enabled interactive chats with ' + provider + '.',
-      'You enabled connected tools for ' + provider + '.'
-    ]);
-    assert.ok(!answer.text.includes('You enabled'));
-  });
+  test(
+    cli + ' chat continues with the original question after just the connector approval',
+    async (t) => {
+      const { useEmbedder } = await import('@uuli/models');
+      const { axis } = await import('./fake-embed.ts');
+      const { answerQuestion } = await import('../src/lib/server/ask.ts');
+      const { fakeCli } = await import('./fake-cli.ts');
+      useEmbedder(async (texts) => texts.map(() => axis(0)));
+      t.after(() => useEmbedder(null));
+      const db = await enable(false);
+      await clearPreviews();
+      await db.setSetting('access', { ...settings, agent: { cli } });
+      const seen: string[] = [];
+      const stop = watchPermits((cards) => {
+        for (const card of cards) {
+          if (!card.setup) continue;
+          seen.push(card.setup.setting);
+          queueMicrotask(() => answerPermit(card.id, card.code, true));
+        }
+      });
+      t.after(stop);
+      const question = 'Look up the ticket in Tracker.';
+      const request = {
+        answer: 'I need connected tools.',
+        sources: [],
+        permissions: ['agentTools']
+      };
+      const final = { answer: 'Ready to look up your ticket.', sources: [], permissions: [] };
+      const fake = fakeCli((run) => {
+        assert.ok(run.driver);
+        const value = seen.length % 2 === 0 ? request : final;
+        if (cli === 'claude') return { value };
+        const stream = [
+          { type: 'thread.started' },
+          {
+            type: 'item.completed',
+            item: { type: 'agent_message', id: 'message', text: JSON.stringify(value) }
+          },
+          { type: 'turn.completed' }
+        ];
+        return { value, stdout: stream.map((x) => JSON.stringify(x)).join('\n') };
+      });
+      useCliRunner(fake.runner);
+      const response = await answerQuestion({
+        chat: scope.chat,
+        question,
+        signal: AbortSignal.timeout(6000)
+      });
+      assert.deepEqual(seen, ['connectors']);
+      assert.equal(response.answer, final.answer);
+      assert.equal(fake.runs.length, 2);
+      assert.ok(fake.runs[1].driver);
+      assert.ok(fake.runs.every((run) => run.input.includes(question)));
+      assert.equal((await chatPreview({ cli }))?.keychain, false);
+      await clearPreviews();
+      const { useReactor } = await import('@uuli/models');
+      useReactor(async () => null);
+      t.after(() => useReactor(null));
+      const { createChat, getChat, say } = await import('../src/lib/server/chats.ts');
+      const chat = await createChat({});
+      seen.length = 0;
+      await say(chat.id, question);
+      const provider = cli === 'codex' ? 'Codex' : 'Claude';
+      const answer = (await getChat(chat.id))!.messages.at(-1)!;
+      assert.deepEqual(answer.trail?.decisions, [
+        'You enabled connected tools for ' + provider + '.'
+      ]);
+      assert.ok(!answer.text.includes('You enabled'));
+    }
+  );
 
 test('Claude cannot promise automatic setup when connected tools are already on', async (t) => {
   const { useEmbedder } = await import('@uuli/models');
@@ -1755,3 +1770,170 @@ test('Codex App Server preserves public commentary without making it the answer'
   assert.ok(seen.some((e) => (e.item as { phase?: string })?.phase === 'commentary'));
   assert.equal(turnText(turnSteps(seen)), '{"answer":"TEST-1"}');
 });
+
+for (const cli of ['claude', 'codex'] as const) {
+  test(
+    cli + ' uses one interactive attempt with no saved grants, even when the driver fails',
+    async () => {
+      Object.assign(process.env, dev);
+      const db = await memory();
+      const agent = { cli, profileDir: '/tmp/empty-chat-profile' };
+      await db.setSetting('access', { ...settings, agent });
+      await clearPreviews();
+      assert.equal((await chatPreview(agent))?.connectors, false);
+      let attempts = 0;
+      useCliRunner(async (run) => {
+        attempts++;
+        assert.ok(run.driver);
+        assert.ok(!run.codexKeychain);
+        assert.ok(
+          !run.chatInput?.system.includes('Report a change only after the service confirms it.')
+        );
+        return { code: 1, stdout: '', stderr: '', timedOut: false };
+      });
+      const result = await callAi({
+        ...(await sealedAsk('chat', 'Help.', 'Read the repo.')),
+        agent,
+        permit: scope,
+        tools: true,
+        ms: 5000
+      });
+      assert.equal(result.ok, false);
+      assert.equal(attempts, 1);
+    }
+  );
+}
+
+test('Codex steering binds to the exact live thread and turn, with no replay on disconnect', async () => {
+  const w = wire();
+  let steer: import('../src/lib/server/ai/steering.ts').Steer | undefined;
+  const result = codexApp({
+    ...base,
+    bindInput: (send) => {
+      steer = send;
+    }
+  })({ start: w.start, signal: w.controller.signal, env: {}, executable: 'codex', emit: () => {} });
+  w.ready();
+  const send = await waitForUpload(() => steer);
+  const first = send('Focus on tests');
+  const frame = w.writes.find((f) => f.method === 'turn/steer')!;
+  assert.deepEqual(frame.params, {
+    threadId: 'thread',
+    expectedTurnId: 'turn',
+    input: [{ type: 'text', text: 'Focus on tests', text_elements: [] }]
+  });
+  w.receive({ id: frame.id, result: { turnId: 'turn' } });
+  assert.equal(await first, 'sent');
+  const last = send('Pause');
+  w.done();
+  assert.equal(await result, true);
+  assert.equal(await last, 'unknown');
+  assert.equal(steer, undefined);
+  assert.equal(w.writes.filter((f) => f.method === 'turn/start').length, 1);
+});
+test('Claude streams a follow-up through the same SDK request', async () => {
+  const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
+  const frames: Record<string, any>[] = [];
+  const { child, stdout, push } = await claudeWire((msg) => frames.push(msg));
+  let steer: import('../src/lib/server/ai/steering.ts').Steer | undefined;
+  const result = claudeSdk({
+    cwd: process.env.HOME!,
+    system: 'Test',
+    schema: null,
+    local: true,
+    bindInput: (send) => {
+      steer = send;
+    },
+    input: JSON.stringify({ type: 'user', message: { role: 'user', content: 'Check my repo' } })
+  })({
+    signal: AbortSignal.timeout(5000),
+    env: { HOME: process.env.HOME },
+    executable: 'claude',
+    start: () => child as unknown as ReturnType<DriverHost['start']>,
+    emit: () => {}
+  });
+  const send = await waitForUpload(() => steer);
+  assert.equal(await send('Focus on tests'), 'sent');
+  await waitForUpload(() => frames.find((f) => f.message?.content === 'Focus on tests'));
+  push({
+    type: 'result',
+    subtype: 'success',
+    result: 'finished',
+    is_error: false,
+    session_id: 'fake'
+  });
+  assert.ok(await result);
+  assert.equal(steer, undefined);
+  stdout.end();
+  child.emit('exit', 0);
+});
+
+test(
+  'a work chat seals and records Send now before steering the existing provider',
+  { timeout: 12000 },
+  async (t) => {
+    const { mkdirSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { useEmbedder, useReactor } = await import('@uuli/models');
+    const { ownAxes } = await import('./fake-embed.ts');
+    const { startSession, stopSession } = await import('../src/lib/server/live/session.ts');
+    const { createChat, say, getChat } = await import('../src/lib/server/chats.ts');
+    const db = await enable(false);
+    const dir = join(process.env.HOME!, 'mock-project');
+    mkdirSync(join(dir, '.git'), { recursive: true });
+    const access = { ...settings, liveReads: true, liveWrites: true };
+    await db.setSetting('access', access);
+    useEmbedder(ownAxes());
+    useReactor(async () => null);
+    const { id } = await createChat({});
+    const w = wire();
+    t.after(() => {
+      stopSession(id);
+      useEmbedder(null);
+      useReactor(null);
+      w.stdout.end();
+    });
+    projectHome = process.env.HOME;
+    t.after(() => {
+      projectHome = undefined;
+    });
+    assert.ok(startSession(id, dir, access).ok);
+    let attempts = 0;
+    useCliRunner(async (run) => {
+      if (!run.driver) return { code: 0, stdout: '', stderr: '', timedOut: false };
+      attempts++;
+      const events: string[] = [];
+      const result = run.driver({
+        start: w.start,
+        signal: w.controller.signal,
+        env: {},
+        executable: 'codex',
+        emit: (e) => {
+          events.push(JSON.stringify(e));
+          run.onLine?.(JSON.stringify(e));
+        }
+      });
+      w.ready();
+      const ok = await result;
+      return { code: ok ? 0 : 1, stdout: events.join('\n'), stderr: '', timedOut: false };
+    });
+    const initial = say(id, 'Check the project.');
+    await waitForUpload(() => w.writes.find((frame) => frame.method === 'turn/start'));
+    const correction = say(id, 'Only look at the tests.', { now: true });
+    const frame = await waitForUpload(() => w.writes.find((f) => f.method === 'turn/steer'));
+    assert.match(JSON.stringify(frame.params), /Only look at the tests/);
+    const rows = (await db.egress({ limit: 2 })).filter((r) => r.purpose === 'chat');
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].tools, false);
+    w.receive({ id: frame.id, result: { turnId: 'turn' } });
+    w.done();
+    const [first, second] = await Promise.all([initial, correction]);
+    assert.ok(first?.reply);
+    assert.equal(second?.reply.id, first.reply.id);
+    assert.equal(attempts, 1);
+    assert.deepEqual(
+      (await getChat(id))!.messages.map((m) => m.role),
+      ['you', 'you', 'uuli']
+    );
+  }
+);

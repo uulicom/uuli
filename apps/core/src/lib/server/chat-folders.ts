@@ -3,7 +3,14 @@
 // in one folder. Everything here takes many ids and says how many chats it changed, so the screen
 // can say the number it acted on.
 import { error } from '@sveltejs/kit';
-import { APPLY_DEFAULTS, checkDefaults, folderKey, projectKey } from './folder-defaults.ts';
+import {
+  APPLY_DEFAULTS,
+  checkDefaults,
+  folderKey,
+  isolationKey,
+  treeKey,
+  projectKey
+} from './folder-defaults.ts';
 import { chatChoiceKey } from './chat-models.ts';
 import { randomUUID } from 'node:crypto';
 import { memory } from '@uuli/memory';
@@ -128,7 +135,10 @@ export async function deleteFolder(
       [id]
     );
     await tx.query('delete from settings where key=any($1::text[])', [
-      [folderKey(id), ...gone.flatMap((id) => [chatChoiceKey(id), projectKey(id)])]
+      [
+        folderKey(id),
+        ...gone.flatMap((id) => [chatChoiceKey(id), projectKey(id), isolationKey(id), treeKey(id)])
+      ]
     ]);
     return { ok: f.rows.length > 0, deleted: gone.length, released };
   });
@@ -229,7 +239,15 @@ export async function deleteChats(
       [deleted.map((id) => 'chat:' + id)]
     );
     await tx.query('delete from settings where key=any($1::text[])', [
-      [...gone.map(folderKey), ...deleted.flatMap((id) => [chatChoiceKey(id), projectKey(id)])]
+      [
+        ...gone.map(folderKey),
+        ...deleted.flatMap((id) => [
+          chatChoiceKey(id),
+          projectKey(id),
+          isolationKey(id),
+          treeKey(id)
+        ])
+      ]
     ]);
     if (!gone.length) return { chats: c.rows.length, folders: 0 };
     await tx.query(`update chats set folder_id = null where folder_id = any($1::text[])`, [gone]);

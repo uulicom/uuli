@@ -719,10 +719,12 @@ describe('a draft keeps the other asks', () => {
     let system = '';
     let moved = '';
     const fake = fakeCli(async (run) => {
-      system = run.args[run.args.indexOf('--system-prompt') + 1] ?? '';
+      system = run.chatInput?.system ?? run.args[run.args.indexOf('--system-prompt') + 1] ?? '';
       const i = run.args.indexOf('--mcp-config');
-      if (i >= 0) {
-        const config = JSON.parse(readFileSync(run.args[i + 1], 'utf8')) as {
+      if (run.chatInput?.config || i >= 0) {
+        const config = JSON.parse(
+          readFileSync(run.chatInput?.config ?? run.args[i + 1], 'utf8')
+        ) as {
           mcpServers: Record<string, { headers: { Authorization: string } }>;
         };
         const token = config.mcpServers['uuli-local'].headers.Authorization.slice('Bearer '.length);

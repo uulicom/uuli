@@ -2,7 +2,8 @@
 
 The only way a request leaves the Mac for an AI or ElevenLabs, each recorded first. Paths are from `apps/core/`. Decision: `docs/decisions/2026-11-21_what-left-this-mac.md`.
 
-- `chat-driver.ts` selects the interactive chat driver for one profile and checks each external request. `offerChatSetup` uses the chat’s pending cards for profile settings. `ask.ts` continues an untouched turn with its original inputs. `codex-app.ts` and `claude-sdk.ts` adapt a turn to the events of `call.ts`. `run.ts` owns process launch and the optional Codex signing check. See `docs/decisions/2026-12-16_preview-interactive-chat-drivers.md`.
+- `steering.ts` keeps a work session’s live follow-up input on the active request. See `docs/decisions/2026-12-17_work-follow-ups.md`.
+- `chat-driver.ts` requires Codex App Server or Claude Agent SDK for inline chats even with connectors off and checks each external request. `offerChatSetup` uses the chat’s pending cards for profile settings. `ask.ts` continues an untouched turn with its original inputs. `codex-app.ts` and `claude-sdk.ts` adapt a turn to the events of `call.ts`. `run.ts` owns process launch and the optional Codex signing check. See `docs/decisions/2026-12-16_preview-interactive-chat-drivers.md`.
 - `connector-writes.ts` checks for earlier requests in the chat before an approved connector write. `codex-app.ts` can check Linear for a missing result. See `docs/decisions/2026-12-16_connector-write-retries.md`.
 - `linear-upload.ts` handles the approved transfer in Codex and Claude chats of a checked chat attachment to Linear (`docs/decisions/2026-12-16_linear-chat-uploads.md`).
 - `turn-time.ts` tracks startup and idle time for foreground chats (`docs/decisions/2026-12-15_chat-progress-and-stop.md`).
