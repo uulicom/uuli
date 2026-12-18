@@ -1817,6 +1817,110 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
     }
   });
 
+  test('the review panel commits only selected paths and can split an older batch across commits', async () => {
+    const { POST } = await import('../src/routes/api/chats/[id]/work/+server.ts');
+    const { createChat } = await import('../src/lib/server/chats.ts');
+    const { newSet, addItem, commandVersion } = await import('../src/lib/server/live/changes.ts');
+    const { id: chat } = await createChat({});
+    assert.ok(startSession(chat, '~/Code/saltmarsh', ACCESS).ok);
+    const session = sessionOf(chat)!;
+    const folder = session.folder;
+    const files = Array.from({ length: 130 }, (_, i) => 'sample-' + (i + 1) + '.md').sort();
+    const regular = ['cover.md', 'index.md'];
+    const other = 'separate.md';
+    const unsafe = ['bad-run.md', 'overlap.md', 'replaced.md'];
+    const created = [...files, ...regular, ...unsafe, other];
+    const commit = async (review: string, paths: unknown, confirmUnverified = false) => {
+      const request = new Request('http://localhost/api/chats/' + chat + '/work', {
+        method: 'POST',
+        body: JSON.stringify({
+          session: session.id,
+          commit: 'Samples',
+          review,
+          files: paths,
+          confirmUnverified
+        })
+      });
+      return (await POST({ request, params: { id: chat } } as Parameters<typeof POST>[0])).json();
+    };
+    const head = git('rev-parse', 'HEAD');
+    try {
+      for (const file of created) writeFileSync(join(folder, file), 'sample\n');
+      git('add', '--', other);
+      const set = newSet(chat, 'session', folder, session.id);
+      const command = {
+        kind: 'command' as const,
+        path: folder,
+        root: folder,
+        shown: session.shown,
+        state: 'applied' as const,
+        added: 0,
+        removed: 0,
+        code: 0
+      };
+      addItem(set, { ...command, changed: files });
+      addItem(set, {
+        ...command,
+        changed: regular,
+        versions: regular.map((f) => commandVersion(join(folder, f))!)
+      });
+      addItem(set, { ...command, changed: [unsafe[0]], code: 1 });
+      addItem(set, { ...command, changed: [unsafe[1]], dirty: true });
+      addItem(set, { ...command, changed: [unsafe[2]], versions: ['unverified'] });
+      const review = await sessionFiles(session);
+      assert.deepEqual(review.files, regular);
+      assert.deepEqual(review.exclusions.find((g) => g.selectable)?.paths, files);
+      assert.equal(review.select(files, false), null);
+      for (const paths of [
+        [],
+        [regular[0], regular[0]],
+        ['../outside'],
+        [other],
+        ...unsafe.map((f) => [f]),
+        [1],
+        undefined
+      ])
+        assert.equal(review.select(paths, true), null);
+      assert.equal((await commit(review.review, [regular[0], files[0]])).ok, false);
+      assert.equal((await commit(review.review, [other], true)).ok, false);
+      const selected = review.select([files[0]], true)!;
+      writeFileSync(join(folder, files[0]), 'different\n');
+      assert.equal(selected.stillCurrent(review.branch, review.parent), false);
+      assert.equal((await commit(review.review, files, true)).ok, false);
+      assert.equal(git('rev-parse', 'HEAD'), head);
+      const current = await sessionFiles(session);
+      const first = await commit(current.review, [regular[0], ...files.slice(0, 3)], true);
+      assert.ok(first.ok, first.message);
+      assert.deepEqual(git('show', '--format=', '--name-only', 'HEAD').split('\n').sort(), [
+        regular[0],
+        ...files.slice(0, 3)
+      ]);
+      assert.deepEqual(first.view.session.files, [regular[1]]);
+      assert.deepEqual(
+        first.view.session.exclusions.find((g: { selectable: boolean }) => g.selectable)?.paths,
+        files.slice(3)
+      );
+      const second = await commit(first.view.session.review, files.slice(3), true);
+      assert.ok(second.ok, second.message);
+      assert.deepEqual(
+        git('show', '--format=', '--name-only', 'HEAD').split('\n').sort(),
+        files.slice(3)
+      );
+      assert.deepEqual(second.view.session.files, [regular[1]]);
+      assert.equal(second.view.session.excluded, unsafe.length);
+      const third = await commit(second.view.session.review, [regular[1]]);
+      assert.ok(third.ok, third.message);
+      assert.equal(git('show', '--format=', '--name-only', 'HEAD'), regular[1]);
+      assert.equal(git('diff', '--cached', '--name-only'), other);
+    } finally {
+      for (const set of setsOf(chat).reverse()) await undoSet(set);
+      stopSession(chat);
+      git('restore', '--staged', '--', other);
+      for (const file of created) rmSync(join(folder, file), { force: true });
+    }
+    assert.equal(git('rev-parse', 'HEAD'), head);
+  });
+
   test('a successful batch joins the reviewed commit without taking unrelated staged files', async () => {
     const { commitFiles, undoCommit } = await import('../src/lib/server/live/commit.ts');
     const { steps } = await import('../src/lib/server/live/journal.ts');
