@@ -6,6 +6,29 @@ type Card = { id: string; key?: never; at: number } & (
   { change: WorkSet; trail?: ThreadLine['trail'] } | { permit: PermitAsk }
 );
 
+// Keep command summaries together between updates. Each session review stays in
+// its own slot after approval. Folder permissions still apply to a whole group.
+function slices(set: WorkSet, boundaries: number[]) {
+  if (!set.items.length || set.asks?.length) return [set];
+  const groups: WorkSet[] = [];
+  let boundary = 0;
+  let previousReview = false;
+  for (const item of set.items) {
+    const at = item.at ?? set.at;
+    const review = set.mode === 'session' && !!item.why;
+    let split = previousReview || review;
+    while (boundary < boundaries.length && boundaries[boundary] <= Date.parse(at)) {
+      boundary++;
+      split = true;
+    }
+    if (!groups.length || split) groups.push({ ...set, at, items: [] });
+    groups[groups.length - 1].items.push(item);
+    previousReview = review;
+  }
+  if (groups.length > 1) for (const group of groups) group.partial = true;
+  return groups;
+}
+
 // A file set starts live and ends attached to an answer. Keep its original time and key
 // throughout, including when a refresh contains both copies. Never reorder the messages.
 export function withCards(rows: ThreadLine[], live: WorkSet[] = [], asks: PermitAsk[] = []) {
@@ -19,14 +42,28 @@ export function withCards(rows: ThreadLine[], live: WorkSet[] = [], asks: Permit
     pending: PermitAsk[] = []
   ) {
     const cards: Card[] = [];
+    const boundaries = [
+      ...rows.slice(start, end).map(sentTime),
+      ...pending.map((p) => p.until - PERMIT_WAIT_MS)
+    ]
+      .filter(Number.isFinite)
+      .sort((a, b) => a - b);
     for (const change of sets) {
       if (seen.has(change.id)) continue;
       seen.add(change.id);
-      cards.push({ id: 'change-' + change.id, at: Date.parse(change.at), change, trail });
+      for (const [index, part] of slices(change, boundaries).entries()) {
+        const suffix = index ? '-' + part.items[0].id : '';
+        cards.push({
+          id: 'change-' + change.id + suffix,
+          at: Date.parse(part.at),
+          change: part,
+          trail
+        });
+      }
     }
     for (const permit of pending)
       cards.push({ id: 'permit-' + permit.id, at: permit.until - PERMIT_WAIT_MS, permit });
-    cards.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
+    cards.sort((a, b) => a.at - b.at);
     let next = 0;
     for (let i = start; i < end; i++) {
       const row = rows[i];

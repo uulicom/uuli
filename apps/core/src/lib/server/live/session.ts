@@ -33,6 +33,7 @@ export interface Session {
   commitsFine: string | null;
   /** Checks and commands need a separate yes, bound to this session id. */
   commandsFine?: boolean;
+  fileSaving?: 'auto' | 'review';
   /**
    * When the user allowed package downloads in this session (the "Allow downloads" click); null or
    * absent until then.
@@ -149,6 +150,21 @@ export function stopSession(chat: string, now = Date.now()): boolean {
     })
   );
   return stopped;
+}
+
+export function setSessionSaving(
+  chat: string,
+  id: string,
+  mode: 'auto' | 'review' | 'default'
+): boolean {
+  if (sessionOf(chat)?.id !== id) return false;
+  const sessions = all();
+  const current = sessions.find((s) => s.chat === chat && s.id === id && live(s, Date.now()));
+  if (!current) return false;
+  if (mode === 'default') delete current.fileSaving;
+  else current.fileSaving = mode;
+  save(sessions);
+  return true;
 }
 
 export function setCommandsFine(

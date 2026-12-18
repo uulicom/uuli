@@ -2665,3 +2665,89 @@ test('a work session waits on an actual file decision without retrying the write
   assert.equal(existsSync(file), false);
   assert.equal(set.items.length, 1);
 });
+
+test('the review can allow future ordinary writes in just this checkout until revoked', async (t) => {
+  const { createChat } = await import('../src/lib/server/chats.ts');
+  const { POST } = await import('../src/routes/api/changes/[id]/+server.ts');
+  const { POST: work } = await import('../src/routes/api/chats/[id]/work/+server.ts');
+  const access = { ...ACCESS, autoCreateFiles: false, autoEditFiles: false };
+  const db = await memory();
+  await db.setSetting('access', access);
+  const { id: chat } = await createChat({});
+  const request = (body: object) =>
+    new Request('http://localhost/api', { method: 'POST', body: JSON.stringify(body) });
+  const start = async (body: object) =>
+    (
+      await work({ params: { id: chat }, request: request(body) } as Parameters<typeof work>[0])
+    ).json();
+  const first = await start({ start: realRepo(), checkout: 'head' });
+  assert.ok(first.ok, first.message);
+  const session = sessionOf(chat)!;
+  const turn = openTurn({
+    agent: access.agent,
+    access,
+    chat,
+    firstLine: 1,
+    now: new Date(),
+    othersBefore: { chat: true, prompt: false },
+    question: 'Write the tests'
+  })!;
+  t.after(async () => {
+    closeTurn(turn);
+    stopSession(chat);
+    await db.setSetting('access', ACCESS);
+  });
+  const write = (path: string, text = 'export {};') =>
+    call(turn.token, 'write_file', { path, text });
+  await write('src/first.ts');
+  const set = turn.write!.set!;
+  const decide = async (body: object) =>
+    (
+      await POST({ params: { id: set.id }, request: request(body) } as Parameters<typeof POST>[0])
+    ).json();
+  const a = set.items[0];
+  assert.match(a.why!, /off for new files/);
+  assert.ok(a.allowSessionSaving);
+  assert.ok(a.at);
+  const stale = codeFor(set);
+  await write('src/second.ts');
+  const b = set.items[1];
+  assert.equal((await decide({ apply: stale, only: [a.id], autoSave: true })).ok, false);
+  assert.equal(sessionOf(chat)?.fileSaving, undefined);
+  assert.equal((await decide({ apply: codeFor(set), only: [a.id], autoSave: true })).applied, 1);
+  assert.equal(sessionOf(chat)?.fileSaving, 'auto');
+  assert.equal(sessionOf(chat)?.commandsFine, undefined);
+  assert.ok(existsSync(join(session.folder, 'src/first.ts')));
+  assert.ok(!existsSync(join(repo, 'src/first.ts')));
+  assert.equal(b.state, 'waiting');
+  await write('src/third.ts');
+  assert.ok(existsSync(join(session.folder, 'src/third.ts')));
+  await write('src/third.ts', 'export const x = 1;');
+  assert.equal(readFileSync(join(session.folder, 'src/third.ts'), 'utf8'), 'export const x = 1;');
+  await write('run.sh', 'echo test');
+  const script = set.items.at(-1)!;
+  assert.equal(script.state, 'waiting');
+  assert.match(script.why!, /runs/);
+  assert.equal(
+    (await decide({ apply: codeFor(set), only: [script.id], autoSave: true })).ok,
+    false
+  );
+  assert.ok((await decide({ discard: codeFor(set), only: [b.id] })).ok);
+  assert.equal(b.state, 'discarded');
+  assert.equal(script.state, 'waiting');
+  turn.write!.lines = TURN_LINES;
+  await write('src/large.ts');
+  assert.ok(existsSync(join(session.folder, 'src/large.ts')));
+  assert.ok((await start({ session: session.id, fileSaving: 'review' })).ok);
+  turn.write!.lines = 0;
+  await write('src/third.ts', 'export const x = 2;');
+  assert.match(set.items.at(-1)!.why!, /off for edits/);
+  assert.equal(readFileSync(join(session.folder, 'src/third.ts'), 'utf8'), 'export const x = 1;');
+  stopSession(chat);
+  const next = await start({ start: realRepo(), checkout: 'current' });
+  assert.ok(next.ok, next.message);
+  assert.equal(next.view.session.fileSaving, 'default');
+  assert.ok(!(await start({ session: session.id, fileSaving: 'auto' })).ok);
+  assert.equal(sessionOf(chat)?.fileSaving, undefined);
+  assert.deepEqual(await db.getSetting('access'), access);
+});
