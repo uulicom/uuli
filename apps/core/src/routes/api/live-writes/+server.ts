@@ -1,6 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import type { AccessChoice, WriteFolder } from '@uuli/contract';
 import { memory } from '@uuli/memory';
+import { workDefault } from '#lib/server/folder-defaults.ts';
 import { readHome } from '#lib/server/homes.ts';
 import { record } from '#lib/server/diagnostics.ts';
 import { changeBytes, KEEP_DAYS } from '#lib/server/live/journal.ts';
@@ -24,6 +25,7 @@ export async function GET(event?: { url: URL }) {
     asked: access?.liveWrites !== undefined,
     reads: access?.liveReads === true,
     picked: !!access?.agent,
+    isolated: (await (await memory()).getSetting<boolean>(workDefault)) === true,
     create: access?.autoCreateFiles === true,
     edit: access?.autoEditFiles === true,
     folders: await Promise.all(
@@ -42,6 +44,7 @@ export async function GET(event?: { url: URL }) {
  */
 export async function POST({ request }) {
   const body = (await request.json()) as {
+    isolated?: unknown;
     on?: unknown;
     add?: unknown;
     remove?: unknown;
@@ -52,6 +55,11 @@ export async function POST({ request }) {
     chat?: unknown;
   };
   const mem = await memory();
+  if (body.isolated !== undefined) {
+    if (typeof body.isolated !== 'boolean') error(400);
+    await mem.setSetting(workDefault, body.isolated);
+    return json({ ok: true });
+  }
   if (body.saving !== undefined) {
     const { saving, folder, chat } = body;
     if (

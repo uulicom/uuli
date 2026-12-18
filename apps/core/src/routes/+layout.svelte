@@ -72,7 +72,12 @@
     <ModelDownload />
   {/if}
   {#if devProfile && page.url.pathname !== '/pill'}
-    <div class="dev-flag">Uuli Dev · {devProfile === 'fresh' ? 'Fresh start' : 'Local'}</div>
+    <div class="dev-flag">
+      Uuli Dev · {devProfile === 'fresh'
+        ? 'Fresh start'
+        : 'Local'}{#if import.meta.env.VITE_UULI_CHECKOUT}
+        · {import.meta.env.VITE_UULI_CHECKOUT}{/if}
+    </div>
   {/if}
 </div>
 
@@ -88,6 +93,10 @@
     border-radius: 0 0 9px 9px;
     padding: 3px 12px 4px;
     font: 750 11px/14px system-ui;
+    max-inline-size: 50vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     letter-spacing: 0.08em;
     text-transform: uppercase;
     pointer-events: none;

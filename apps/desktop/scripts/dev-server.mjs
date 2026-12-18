@@ -2,7 +2,7 @@
 // instead of opening a server that could change the installed app's AI registrations.
 import { createServer } from 'vite';
 import { configureDev } from './dev-profile.mjs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 
 const { profile, port } = configureDev(
@@ -10,6 +10,8 @@ const { profile, port } = configureDev(
   join(homedir(), 'Library/Application Support'),
   tmpdir()
 );
+// Label the actual checkout. Keep its parent folders out of the window.
+process.env.VITE_UULI_CHECKOUT = basename(join(import.meta.dirname, '../../..'));
 const vite = await createServer({
   // SvelteKit logs sign-in URLs at info level. Keep those keys out of the Dev log.
   logLevel: 'warn',

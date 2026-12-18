@@ -34,6 +34,7 @@ const { checkWrite, writeRoots, addable, secondLook, writeFoldersOf } =
   await import('../src/lib/server/live/write-scope.ts');
 const {
   getSet,
+  sessionFiles,
   setsOf,
   codeFor,
   applySet,
@@ -1310,12 +1311,12 @@ describe('a refused change in the chat', () => {
     assert.equal(set.items[0].state, 'discarded');
   });
 
-  test('the AI can show "Let Uuli work here" for a repo, and only for a repo', async () => {
+  test('the AI can offer the work session card only for a repo', async () => {
     const turn = turnFor();
     const said = await call(turn.token, 'offer_work_session', { path: '~/Code/saltmarsh' });
     const not = await call(turn.token, 'offer_work_session', { path: '~/Notes' });
     closeTurn(turn);
-    assert.match(said, /the user now sees "Let Uuli work here" for ~\/Code\/saltmarsh/);
+    assert.match(said, /work session card for ~\/Code\/saltmarsh .*“Start session”/);
     assert.deepEqual(offersOf(CHAT), [realRepo()]);
     assert.match(not, /not in a repo/);
   });
@@ -1326,6 +1327,70 @@ describe('a work session', () => {
     stopSession(CHAT);
     const mem = await memory();
     await mem.setSetting('access', ACCESS);
+  });
+
+  test('reading the handoff allows ordinary project files only, with the user’s shortcuts and Undo', async () => {
+    const chat = 'handoff';
+    assert.ok(startSession(chat, '~/Code/saltmarsh', ACCESS).ok);
+    const session = sessionOf(chat)!;
+    const turn = turnFor('Write the test', chat);
+    const write = (path: string) => call(turn.token, 'write_file', { path, text: 'export {};\n' });
+    try {
+      assert.match(
+        await call(turn.token, 'read_file', { path: '~/Notes/heron.md' }),
+        /their_words/
+      );
+      assert.match(
+        await write('~/Code/saltmarsh/src/shore.test.ts'),
+        /Applied in the work session/
+      );
+      assert.match(await write('~/Code/saltmarsh/CLAUDE.md'), /Waiting for the user's approval/);
+      assert.match(await write('~/Notes/shore.md'), /Waiting for the user's approval/);
+      assert.match(
+        await call(turn.token, 'commit', { message: 'Shore', because: 'Write the test' }),
+        /Uuli made no commit/
+      );
+      const review = await sessionFiles(session);
+      assert.deepEqual(review.files, ['src/shore.test.ts']);
+      assert.ok(review.stillCurrent(review.branch, review.parent));
+      assert.equal(review.stillCurrent('different-branch', review.parent), false);
+      await (await memory()).setSetting('access', { ...ACCESS, autoCreateFiles: false });
+      assert.match(await write('~/Code/saltmarsh/src/new.ts'), /Waiting for the user's approval/);
+      assert.ok(startSession(chat, '~/Code/saltmarsh', ACCESS).ok);
+      assert.equal(review.stillCurrent(review.branch, review.parent), false);
+      assert.deepEqual((await sessionFiles(sessionOf(chat)!)).files, []);
+    } finally {
+      closeTurn(turn);
+      stopSession(chat);
+      await undoSet(setsOf(chat).at(-1)!);
+      await (await memory()).setSetting('access', ACCESS);
+    }
+    assert.ok(!existsSync(join(repo, 'src/shore.test.ts')));
+  });
+
+  test('only the remaining Git diff can be reviewed and another edit invalidates the review', async () => {
+    const chat = 'review';
+    assert.ok(startSession(chat, '~/Code/saltmarsh', ACCESS).ok);
+    const session = sessionOf(chat)!;
+    const turn = turnFor('', chat);
+    const path = join(repo, 'src/extra.ts');
+    try {
+      await call(turn.token, 'write_file', {
+        path: '~/Code/saltmarsh/src/extra.ts',
+        text: 'export {};\n'
+      });
+      const review = await sessionFiles(session);
+      assert.deepEqual(review.files, ['src/extra.ts']);
+      writeFileSync(path, 'a different edit');
+      assert.equal(review.stillCurrent(review.branch, review.parent), false);
+      assert.equal((await sessionFiles(session)).blocked, true);
+      rmSync(path);
+      assert.deepEqual((await sessionFiles(session)).files, []);
+    } finally {
+      closeTurn(turn);
+      stopSession(chat);
+      rmSync(path, { force: true });
+    }
   });
 
   test('a chat with write access uses the idle clock with and without a work session', async (t) => {
@@ -1604,6 +1669,171 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
 
   test('the profile names no path: paths come in as parameters', () => {
     assert.doesNotMatch(profile(true), new RegExp(dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  });
+
+  test('the picker prefers origin/main even from an older branch and reads packed refs', async () => {
+    const { preferredBase, beginWork } = await import('../src/lib/server/live/worktree.ts');
+    await (await memory()).setSetting('access', ACCESS);
+    const ref = 'refs/remotes/origin/main';
+    const base = git('rev-parse', 'HEAD');
+    const next = git('commit-tree', 'HEAD^{tree}', '-p', base, '-m', 'Future main');
+    git('update-ref', ref, next);
+    try {
+      assert.equal(preferredBase(realRepo(), ACCESS), 'main');
+      git('pack-refs', '--all');
+      assert.equal(preferredBase(realRepo(), ACCESS), 'main');
+      const made = await beginWork('trunk-check', repo, 'main');
+      assert.ok(made.ok, made.ok ? '' : made.message);
+      assert.equal(git('-C', made.session.folder, 'rev-parse', 'HEAD'), next);
+      assert.equal(git('rev-parse', 'HEAD'), base);
+      stopSession('trunk-check');
+      git('worktree', 'remove', '--force', made.session.folder);
+    } finally {
+      git('update-ref', '-d', ref);
+    }
+    assert.notEqual(preferredBase(realRepo(), ACCESS), 'main');
+  });
+
+  test('the start card creates a complete worktree and resumes it with fresh permissions', async () => {
+    const { beginWork } = await import('../src/lib/server/live/worktree.ts');
+    const chat = 'new-isolated';
+    await (await memory()).setSetting('access', ACCESS);
+    const original = git('branch', '--show-current');
+    const path = join(repo, 'src', 'unsaved.ts');
+    writeFileSync(path, 'original');
+    try {
+      const made = await beginWork(chat, repo, 'head');
+      assert.ok(made.ok, made.ok ? '' : made.message);
+      const s = made.session;
+      assert.ok(s.worktree);
+      assert.equal(s.worktree.source, realRepo());
+      assert.notEqual(s.folder, realRepo());
+      assert.ok(existsSync(join(s.folder, 'package.json')));
+      assert.ok(!existsSync(join(s.folder, 'src', 'unsaved.ts')));
+      assert.equal(git('branch', '--show-current'), original);
+      assert.equal(readFileSync(path, 'utf8'), 'original');
+      assert.ok(setCommandsFine(chat, s.id, true));
+      const turn = turnFor('Make a test in the worktree', chat);
+      try {
+        assert.match(
+          await call(turn.token, 'write_file', {
+            path: 'src/worktree.test.ts',
+            text: 'export {};'
+          }),
+          /Applied in the work session/
+        );
+        assert.ok(existsSync(join(s.folder, 'src/worktree.test.ts')));
+        assert.ok(!existsSync(join(repo, 'src/worktree.test.ts')));
+        assert.match(
+          await call(turn.token, 'write_file', { path: '~/Notes/keep-out.md', text: 'outside' }),
+          /outside this session/
+        );
+        assert.match(
+          await call(turn.token, 'run_command', {
+            command: 'test -f worktree.test.ts',
+            cwd: 'src'
+          }),
+          /exit code 0/
+        );
+        assert.match(
+          await call(turn.token, 'run_command', { command: 'pwd', cwd: '..' }),
+          /only in the work session/
+        );
+      } finally {
+        closeTurn(turn);
+      }
+      const sibling = await beginWork('second-chat', s.folder, 'head');
+      assert.ok(sibling.ok, sibling.ok ? '' : sibling.message);
+      assert.notEqual(sibling.session.folder, s.folder);
+      assert.ok(!existsSync(join(sibling.session.folder, 'src/worktree.test.ts')));
+      stopSession('second-chat');
+      git('worktree', 'remove', '--force', sibling.session.folder);
+      writeFileSync(join(s.folder, 'src', 'saved.ts'), 'work');
+      assert.ok(stopSession(chat));
+      const resumed = await beginWork(chat, repo, 'resume');
+      assert.ok(resumed.ok);
+      assert.equal(resumed.session.folder, s.folder);
+      assert.equal(readFileSync(join(s.folder, 'src', 'saved.ts'), 'utf8'), 'work');
+      assert.ok(!resumed.session.commandsFine);
+      assert.ok(!resumed.session.commitsFine);
+      assert.equal(resumed.session.fetchesFine, null);
+      assert.ok(stopSession(chat));
+      git('worktree', 'remove', '--force', s.folder);
+      assert.ok(!(await beginWork(chat, repo, 'resume')).ok);
+      assert.ok(!sessionOf(chat));
+    } finally {
+      stopSession(chat);
+      rmSync(path, { force: true });
+    }
+  });
+
+  test('a prepared worktree can read the handoff, write the test and run Git without touching the original', async () => {
+    const chat = 'worktree';
+    const sibling = join(home, 'Code', 'coast');
+    git('worktree', 'add', '-q', '-b', 'coast-check', sibling, 'HEAD');
+    try {
+      assert.ok(startSession(chat, '~/Code/coast', ACCESS).ok);
+      const session = sessionOf(chat)!;
+      assert.ok(setCommandsFine(chat, session.id, true));
+      const turn = turnFor('Build the test', chat);
+      try {
+        await call(turn.token, 'read_file', { path: '~/Notes/heron.md' });
+        assert.match(
+          await call(turn.token, 'write_file', {
+            path: '~/Code/coast/src/shore.test.ts',
+            text: 'export {};\n'
+          }),
+          /Applied in the work session/
+        );
+        const output = await call(turn.token, 'run_command', {
+          command: 'git branch --show-current && test -f package.json && test -f src/shore.test.ts'
+        });
+        assert.match(output, /exit code 0/);
+        assert.match(output, /coast-check/);
+        assert.ok(!existsSync(join(repo, 'src/shore.test.ts')));
+        const review = await sessionFiles(session);
+        assert.equal(review.branch, 'coast-check');
+        assert.deepEqual(review.files, ['src/shore.test.ts']);
+        assert.ok(review.stillCurrent(review.branch, review.parent));
+      } finally {
+        closeTurn(turn);
+        stopSession(chat);
+      }
+    } finally {
+      git('worktree', 'remove', '--force', sibling);
+    }
+  });
+
+  test('failed command snapshots stay reversible and separate from commits past eight calls', async () => {
+    const chat = 'coast';
+    assert.ok(startSession(chat, '~/Code/saltmarsh', ACCESS).ok);
+    const session = sessionOf(chat)!;
+    assert.ok(setCommandsFine(chat, session.id, true));
+    const turn = turnFor('', chat);
+    const run = (command: string) => call(turn.token, 'run_command', { command });
+    try {
+      assert.match(
+        await run(
+          'mkdir -p .worktrees/coast.git copy; echo data > .worktrees/coast.git/HEAD; echo data > copy/partial; exit 1'
+        ),
+        /exit code 1/
+      );
+      for (let n = 0; n < 7; n++) assert.match(await run('pwd'), /exit code 0/);
+      assert.match(await run('echo tide > src/ninth.txt'), /exit code 0/);
+      const review = await sessionFiles(session);
+      assert.deepEqual(review.files, ['src/ninth.txt']);
+      assert.equal(review.excluded, 2);
+      assert.equal(review.blocked, false);
+      assert.equal(setsOf(chat)[0].items[0].changed?.length, 2);
+      assert.ok(setCommandsFine(chat, session.id, false));
+      assert.match(await run('pwd'), /Allow checks and commands/);
+    } finally {
+      closeTurn(turn);
+      stopSession(chat);
+      await undoSet(setsOf(chat).at(-1)!);
+    }
+    assert.ok(!existsSync(join(repo, 'copy/partial')));
+    assert.ok(!existsSync(join(repo, 'src/ninth.txt')));
   });
 
   test('a command in a work session is kept first and undone back', async () => {

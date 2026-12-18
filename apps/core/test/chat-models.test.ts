@@ -109,6 +109,44 @@ after(() => {
   useEmbedder(null);
   useReactor(null);
 });
+test('worktree settings are independent of the folder path, copied on creation and optional on moves', async () => {
+  const { createFolder, moveChats, deleteFolder } =
+    await import('../src/lib/server/chat-folders.ts');
+  const { folderDefaults, saveDefaults, isolateByDefault, isolationKey, workDefault, treeKey } =
+    await import('../src/lib/server/folder-defaults.ts');
+  const parent = (await createFolder('Code'))!.id;
+  const nested = (await createFolder('Docs', parent))!.id;
+  const original = await createChat({ folder: parent });
+  assert.equal(await isolateByDefault(original.id), false);
+  await saveDefaults(parent, { isolated: true });
+  const a = await createChat({ folder: parent });
+  const b = await createChat({ folder: nested });
+  assert.ok(await isolateByDefault(a.id));
+  assert.equal(await isolateByDefault(b.id), false);
+  await mem.setSetting(workDefault, true);
+  assert.ok(await isolateByDefault(b.id));
+  await saveDefaults(nested, { isolated: false });
+  assert.deepEqual(await folderDefaults(nested), { isolated: false });
+  const c = await createChat({ folder: nested });
+  assert.equal(await isolateByDefault(c.id), false);
+  await moveChats([a.id], nested);
+  assert.ok(await isolateByDefault(a.id));
+  await moveChats([a.id, b.id], nested, { isolated: false });
+  assert.equal(await isolateByDefault(a.id), false);
+  assert.equal(await isolateByDefault(b.id), false);
+  await assert.rejects(moveChats([c.id], nested, { isolated: true }), { status: 409 });
+  await assert.rejects(saveDefaults(parent, { isolated: 'true' }), { status: 400 });
+  await saveDefaults(nested, {});
+  assert.deepEqual(await folderDefaults(nested), {});
+  assert.equal(await isolateByDefault(c.id), false);
+  await mem.setSetting(treeKey(c.id), { branch: 'coast' });
+  await deleteFolder(nested, { chats: 'delete' });
+  assert.equal(await mem.getSetting(treeKey(c.id)), null);
+  assert.equal(await mem.getSetting(isolationKey(c.id)), null);
+  await deleteFolder(parent, { chats: 'delete' });
+  await mem.setSetting(workDefault, false);
+});
+
 test('each nested folder keeps its own overrides and never borrows a parent profile', async () => {
   const { createFolder, moveFolder, deleteFolder } =
     await import('../src/lib/server/chat-folders.ts');

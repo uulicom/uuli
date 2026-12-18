@@ -637,7 +637,7 @@ test('the rendered chat names real destinations and distinguishes live access fr
           assert.match(system, /offer liveWrites in permissions/);
           assert.match(
             system,
-            /Ask in chat to run the checks in the named repo, then click “Let Uuli work here”/
+            /On the work session card, allow checks and commands and click “Start session”/
           );
           assert.doesNotMatch(
             system,

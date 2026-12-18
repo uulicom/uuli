@@ -33,6 +33,9 @@
   let model = $state(initial.choice?.override?.model ?? '');
   let effort = $state(initial.choice?.override?.effort ?? '');
   let project = $state(initial.project ?? '');
+  let checkout = $state(initial.isolated === undefined ? '' : initial.isolated ? 'new' : 'current');
+  let globalIsolation = $state<boolean>();
+  let useCheckout = $state(false);
   let useAI = $state(false);
   let useModel = $state(false);
   let useEffort = $state(false);
@@ -52,7 +55,7 @@
   );
   const level = (s: string) =>
     s === 'xhigh' ? 'Extra high' : s.charAt(0).toUpperCase() + s.slice(1);
-  const apply = $derived(useAI || useFolder);
+  const apply = $derived(useAI || useFolder || useCheckout);
   const box = 'accent-(--color-accent) size-4 shrink-0';
   const row =
     'bg-surface-window text-content-primary flex items-center gap-3 rounded-8 px-3 py-2 text-small';
@@ -61,8 +64,11 @@
       .then((v) => (data = v))
       .catch(() => (failure = 'Couldn’t load AI profiles. Close and try again.'));
     if (!ids)
-      void get<{ folders: { shown: string }[] }>('/api/live-writes')
-        .then((v) => (locations = v.folders.map((f) => f.shown)))
+      void get<{ folders: { shown: string }[]; isolated: boolean }>('/api/live-writes')
+        .then((v) => {
+          locations = v.folders.map((f) => f.shown);
+          globalIsolation = v.isolated;
+        })
         .catch(() => {});
   });
 
@@ -91,6 +97,7 @@
       if (ids) {
         const selected: FolderDefaults = {};
         if (useFolder) selected.project = project;
+        if (useCheckout) selected.isolated = checkout === 'new';
         if (useAI)
           selected.choice = {
             profile,
@@ -106,6 +113,7 @@
         const next: FolderDefaults = {};
         if (profile) next.choice = { profile, ...(model ? { override: { model, effort } } : {}) };
         if (project.trim()) next.project = project.trim();
+        if (checkout) next.isolated = checkout === 'new';
         await send('/api/chats/folders/' + encodeURIComponent(folder.id), 'PUT', next);
         toast('Folder settings saved.');
       }
@@ -197,6 +205,12 @@
           <span class="wrap-anywhere">Project folder · {project}</span>
         </label>
       {/if}
+      {#if checkout}
+        <label class={row}>
+          <input type="checkbox" class={box} bind:checked={useCheckout} />
+          Work sessions · {checkout === 'new' ? 'Isolated worktree' : 'Current checkout'}
+        </label>
+      {/if}
     {:else if data}
       <p>New chats in this folder start with these settings. Existing chats stay as they are.</p>
       <div class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2">
@@ -275,12 +289,36 @@
           need permission.
         </p>
       </div>
+      <div class="flex flex-col gap-1">
+        <span>Work sessions</span>
+        <Dropdown
+          label="Work sessions"
+          value={checkout}
+          onchange={(v) => (checkout = v)}
+          options={[
+            {
+              value: '',
+              label:
+                globalIsolation === undefined
+                  ? 'Uuli default'
+                  : 'Uuli default · ' + (globalIsolation ? 'Isolated worktree' : 'Current checkout')
+            },
+            { value: 'current', label: 'Current checkout' },
+            { value: 'new', label: 'Isolated worktree' }
+          ]}
+        />
+        <p class="text-caption">
+          Start each chat on its own Git branch or work directly in the project. You can change this
+          when starting a session.
+        </p>
+      </div>
       <button
         type="button"
         class="text-accent-label self-start font-medium hover:underline"
         onclick={() => {
           pickProfile('');
           project = '';
+          checkout = '';
           failure = '';
         }}
       >

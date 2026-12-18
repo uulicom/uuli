@@ -1,5 +1,12 @@
 import type { FolderDefaults } from '../chats/models.ts';
-import { APPLY_DEFAULTS, folderKey, projectKey, safeFolderDefaults } from './folder-defaults.ts';
+import {
+  APPLY_DEFAULTS,
+  folderKey,
+  isolationKey,
+  treeKey,
+  projectKey,
+  safeFolderDefaults
+} from './folder-defaults.ts';
 import { chatTarget, chatChoiceKey, type ChatTarget } from './chat-models.ts';
 import { withChatTarget } from './chat-context.ts';
 import { error } from '@sveltejs/kit';
@@ -255,9 +262,11 @@ export async function deleteChat(id: string, opts: { onlyEmpty?: boolean } = {})
     )
       return false;
     await nameByDate(tx);
-    await tx.query('delete from settings where key in ($1,$2)', [
+    await tx.query('delete from settings where key in ($1,$2,$3,$4)', [
       chatChoiceKey(id),
-      projectKey(id)
+      projectKey(id),
+      isolationKey(id),
+      treeKey(id)
     ]);
     await tx.query(
       "update settings set value=value - $1::text where (key like 'file-saving:%' or key like 'web-pages:%') and value ? $1",

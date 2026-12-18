@@ -4,6 +4,9 @@ import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { getChat } from '#lib/server/chats.ts';
 import { readHome } from '#lib/server/homes.ts';
+import { isolateByDefault, projectKey, treeKey } from '#lib/server/folder-defaults.ts';
+import { beginWork, preferredBase, type Worktree } from '#lib/server/live/worktree.ts';
+import { addable } from '#lib/server/live/write-scope.ts';
 import { boxMissing } from '#lib/server/live/box.ts';
 import { addItem, newSet, saveSet, sessionFiles } from '#lib/server/live/changes.ts';
 import { commitFiles, COMMIT_WORDS } from '#lib/server/live/commit.ts';
@@ -16,7 +19,6 @@ import {
   setCommandsFine,
   setCommitsFine,
   setFetchesFine,
-  startSession,
   stopSession
 } from '#lib/server/live/session.ts';
 
@@ -28,13 +30,38 @@ import {
 async function viewOf(chat: string) {
   const session = sessionOf(chat);
   const home = readHome();
-  const access = session ? await (await memory()).getSetting<AccessChoice>('access') : null;
-  const ready = session ? sessionFiles(chat, session.folder) : null;
+  const mem = await memory();
+  const access = await mem.getSetting<AccessChoice>('access');
+  const offers = offersOf(chat);
+  const saved =
+    !session && access?.liveReads && access.liveWrites && !access.privateMode
+      ? await mem.getSetting<Worktree>(treeKey(chat))
+      : null;
+  const project =
+    !session && access?.liveReads && access.liveWrites && !access.privateMode
+      ? await mem.getSetting<string>(projectKey(chat))
+      : null;
+  const root = project ?? saved?.source;
+  const repo = root ? addable(root, access) : null;
+  const suggested = repo?.ok && repo.kind === 'code' ? repo.path : null;
+  const isolated = !session && (suggested || offers.length) ? await isolateByDefault(chat) : false;
+  const option = (path: string) => ({
+    path,
+    shown: shown(path, home),
+    isolated,
+    base:
+      access?.liveReads && access.liveWrites && !access.privateMode
+        ? preferredBase(path, access)
+        : 'head',
+    resume: saved?.source === path ? saved.branch : null
+  });
+  const ready = session ? await sessionFiles(session) : null;
   return {
     session: session && {
       id: session.id,
       commandsFine: session.commandsFine === true,
       folder: session.shown,
+      isolated: !!session.worktree,
       ends: session.ends,
       checks: session.checks.map((c) => c.name),
       commitsFine: session.commitsFine,
@@ -42,10 +69,15 @@ async function viewOf(chat: string) {
       fetchesFine: session.fetchesFine ?? null,
       fetches: installsOn(access),
       commands: boxMissing() === null,
-      toCommit: ready?.files.length ?? 0,
-      theirs: (ready?.dirty.length ?? 0) > 0
+      branch: ready?.branch ?? '',
+      files: ready?.files ?? [],
+      review: ready?.review,
+      excluded: ready?.excluded ?? 0,
+      unavailable: ready?.unavailable,
+      blocked: ready?.blocked
     },
-    offers: offersOf(chat).map((p) => ({ path: p, shown: shown(p, home) }))
+    offers: offers.map(option),
+    project: suggested ? option(suggested) : null
   };
 }
 
@@ -79,13 +111,28 @@ async function change(
   body: Record<string, unknown>
 ): Promise<{ ok: boolean; message?: string; receipt?: string; [k: string]: unknown }> {
   if (typeof body.start === 'string') {
-    const access = await (await memory()).getSetting<AccessChoice>('access');
-    if (access?.liveWrites !== true)
-      return { ok: false, message: 'Turn on "Let Uuli change files when you ask" first.' };
-    const r = startSession(chat, body.start, access);
+    const mode = body.checkout;
+    if (
+      mode !== 'current' &&
+      mode !== 'main' &&
+      mode !== 'local' &&
+      mode !== 'head' &&
+      mode !== 'resume'
+    )
+      error(400, 'Choose a checkout.');
+    const r = await beginWork(chat, body.start, mode);
     if (!r.ok) return r;
     clearOffers(chat);
-    return { ok: true, receipt: 'You started a work session in ' + r.session.shown + '.' };
+    const commands =
+      body.commands === true && !boxMissing() && setCommandsFine(chat, r.session.id, true);
+    return {
+      ok: true,
+      receipt:
+        'You started a work session in ' +
+        r.session.shown +
+        '.' +
+        (commands ? ' You allowed checks and commands.' : '')
+    };
   }
   if (body.stop === true)
     return { ok: stopSession(chat), receipt: 'You stopped the work session.' };
@@ -133,14 +180,17 @@ async function change(
   if (typeof body.commit === 'string') {
     const s = sessionOf(chat);
     if (!s) return { ok: false, message: 'There is no work session in this chat.' };
-    const { files, dirty } = sessionFiles(chat, s.folder);
-    if (dirty.length) return { ok: false, message: COMMIT_WORDS.theirs };
-    const set = newSet(chat, 'session', s.folder);
+    const { files, blocked, review, stillCurrent, unavailable } = await sessionFiles(s);
+    if (unavailable || body.session !== s.id || body.review !== review)
+      return { ok: false, message: COMMIT_WORDS.stale };
+    if (blocked) return { ok: false, message: COMMIT_WORDS.theirs };
+    const set = newSet(chat, 'session', s.folder, s.id);
     saveSet(set);
     const r = await commitFiles({
       repo: s.folder,
       files,
       message: body.commit,
+      stillCurrent,
       set: set.id,
       chat
     });

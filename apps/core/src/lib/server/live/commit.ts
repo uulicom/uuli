@@ -18,6 +18,7 @@ const SAFE = [
   'core.hooksPath=/dev/null',
   '-c',
   'core.pager=cat',
+  '--literal-pathspecs',
   '--no-pager'
 ];
 
@@ -36,6 +37,7 @@ export const COMMIT_WORDS = {
   theirs:
     'One of these files had your own changes before Uuli changed it, and a commit would carry them too. Uuli left the commit to you.',
   failed: 'Git could not make the commit.',
+  stale: 'The work session or its files changed. Review the files again before committing.',
   notNewest: 'This commit is no longer the newest on its branch, so Uuli left it.',
   pushed: 'This commit is on a remote already, so Uuli left it.',
   moved: 'The repo is on another branch now, so Uuli left the commit.'
@@ -69,24 +71,32 @@ export async function signingWithoutPrompt(repo: string): Promise<boolean | 'off
   return false;
 }
 
-/** The files among `paths` (relative to the repo) that had changes before Uuli touched them. */
-export async function dirtyNow(repo: string, paths?: string[]): Promise<Set<string>> {
+/** Bind review to the checkout the user saw, including a detached HEAD. */
+export async function checkout(repo: string) {
+  const [ref, head] = await Promise.all([
+    git(repo, ['symbolic-ref', '--short', '-q', 'HEAD']),
+    git(repo, ['rev-parse', '--verify', '-q', 'HEAD'])
+  ]);
+  return { branch: ref.stdout.trim(), parent: head.stdout.trim() };
+}
+
+/** Files with changes, or null if Git could not give the full list. */
+export async function dirtyNow(repo: string, paths?: string[]): Promise<Set<string> | null> {
   const r = await git(repo, [
     'status',
     '--porcelain=v1',
+    '--no-renames',
     '-z',
     '--untracked-files=all',
     ...(paths?.length ? ['--', ...paths] : [])
   ]);
   const out = new Set<string>();
-  if (!r.ok) return out;
+  if (!r.ok || (r.stdout && !r.stdout.endsWith('\0'))) return null;
   const parts = r.stdout.split('\0');
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i];
     if (p.length < 4) continue;
     out.add(p.slice(3));
-    // A rename lists its old name next.
-    if (p[0] === 'R' || p[0] === 'C') i++;
   }
   return out;
 }
@@ -102,6 +112,7 @@ export async function commitFiles(opts: {
   message: string;
   set: string;
   chat: string;
+  stillCurrent: (branch: string, parent: string) => boolean;
 }): Promise<Committed> {
   const { repo } = opts;
   const files = [...new Set(opts.files)].sort();
@@ -111,10 +122,10 @@ export async function commitFiles(opts: {
   const name = (await git(repo, ['config', '--get', 'user.name'])).stdout.trim();
   const email = (await git(repo, ['config', '--get', 'user.email'])).stdout.trim();
   if (!name || !email) return { ok: false, message: COMMIT_WORDS.noName };
-  const parent = (await git(repo, ['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim();
-  const branch = (await git(repo, ['symbolic-ref', '--short', '-q', 'HEAD'])).stdout.trim();
+  const { branch, parent } = await checkout(repo);
   const message =
     opts.message.replace(/\r\n?/g, '\n').trim().slice(0, 2_000) || 'Changes made with Uuli';
+  if (!opts.stillCurrent(branch, parent)) return { ok: false, message: COMMIT_WORDS.stale };
   const step = recordStart({
     set: opts.set,
     chat: opts.chat,

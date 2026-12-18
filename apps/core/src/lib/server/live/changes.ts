@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
-import { undoCommit } from './commit.ts';
+import { checkout, dirtyNow, isRepo, undoCommit } from './commit.ts';
 import { counts, shownDiff, type DiffLine } from './diff.ts';
 import {
   applyFile,
@@ -21,6 +21,7 @@ import {
   changesDir,
   KEEP_DAYS,
   hashNow,
+  statPrint,
   image,
   keepImage,
   newId,
@@ -31,7 +32,7 @@ import {
 } from './journal.ts';
 import { readHome } from '../homes.ts';
 import { shown } from './scope.ts';
-import { sessionOf } from './session.ts';
+import { sessionOf, type Session } from './session.ts';
 import { restoreSnapshot } from './snapshot.ts';
 import { checkWrite, secondLook, WRITE_REFUSED, writeRoots } from './write-scope.ts';
 
@@ -76,6 +77,8 @@ export interface Item {
   seconds?: number;
   timedOut?: boolean;
   changed?: string[];
+  /** File versions left by a successful command, separate from the full Undo list. */
+  versions?: (string | null)[];
   sha?: string;
   /** The file is not text: no line counts and no diff. */
   binary?: true;
@@ -103,6 +106,7 @@ export interface ChangeSet {
   mode: 'ask' | 'session';
   /** The work session's folder, in a session. */
   folder?: string;
+  sessionId?: string;
   items: Item[];
   /** The hash of the page's one-time Apply code, once the page asked for one. */
   code?: string;
@@ -174,7 +178,12 @@ export function setsOf(chat: string): ChangeSet[] {
   return out.sort((a, b) => a.at.localeCompare(b.at));
 }
 
-export function newSet(chat: string, mode: ChangeSet['mode'], folder?: string): ChangeSet {
+export function newSet(
+  chat: string,
+  mode: ChangeSet['mode'],
+  folder?: string,
+  sessionId?: string
+): ChangeSet {
   const set: ChangeSet = {
     id: newId('c'),
     chat,
@@ -182,6 +191,7 @@ export function newSet(chat: string, mode: ChangeSet['mode'], folder?: string): 
     at: new Date().toISOString(),
     mode,
     ...(folder ? { folder } : {}),
+    ...(sessionId ? { sessionId } : {}),
     items: []
   };
   return set;
@@ -282,6 +292,7 @@ export function wait(
     root: string;
     base: string | null;
     baseText: string | null;
+    dirty?: boolean;
     text: string | null;
     why?: string | null;
     /** New bytes for a file that is not text, in place of `text`. */
@@ -294,8 +305,9 @@ export function wait(
 ): Item {
   if (c.baseText !== null) keepImage(Buffer.from(c.baseText, 'utf8'));
   const item = c.bytes || c.binary ? waitBinary(set, c) : waitText(set, c);
-  if (c.folder) {
-    item.folder = c.folder;
+  if (c.folder || c.dirty) {
+    if (c.folder) item.folder = c.folder;
+    if (c.dirty) item.dirty = true;
     saveSet(set);
   }
   return item;
@@ -465,7 +477,17 @@ export function applySet(
   // The code is spent: the next Apply needs a new one from the page.
   delete set.code;
   given.delete(set.id);
-  const roots = writeRoots(access, sessionOf(set.chat)?.folder ?? null);
+  const current = sessionOf(set.chat);
+  if (set.sessionId && current?.id !== set.sessionId)
+    return {
+      ok: false,
+      message: 'This work session ended. Ask again in the current checkout.',
+      applied: 0,
+      skipped: 0
+    };
+  const roots = writeRoots(access, current?.folder ?? null).filter(
+    (root) => !current?.worktree || root.session
+  );
   let n = 0;
   let skipped = 0;
   for (const i of set.items) {
@@ -617,33 +639,112 @@ export async function undoSet(set: ChangeSet): Promise<{ undone: number; left: s
   return { undone, left };
 }
 
-/** The files a session's sets changed and still hold, relative to the repo, for a commit. */
-export function sessionFiles(chat: string, folder: string): { files: string[]; dirty: string[] } {
-  const files = new Set<string>();
+/** Never stage a directory, a link or another checkout into the parent repo. */
+export function projectPath(folder: string, rel: string): boolean {
+  const parts = rel.split('/');
+  let dir = folder;
+  const target = join(folder, rel);
+  for (const part of parts) {
+    if (!part || part === '.' || part === '..' || /^(?:\.worktrees|.*\.git)$/i.test(part))
+      return false;
+    dir = join(dir, part);
+    let info;
+    try {
+      info = lstatSync(dir, { throwIfNoEntry: false });
+    } catch {
+      return false;
+    }
+    if (info && !(dir === target ? info.isFile() : info.isDirectory())) return false;
+    if (
+      info?.isDirectory() &&
+      (existsSync(join(dir, '.git')) ||
+        (existsSync(join(dir, 'HEAD')) &&
+          existsSync(join(dir, 'objects')) &&
+          existsSync(join(dir, 'refs'))))
+    )
+      return false;
+  }
+  return true;
+}
+
+/** Undo keeps all effects, including partial checkouts. A commit needs current, attributable changes. */
+export async function sessionFiles(session: Session) {
+  const { chat, folder } = session;
+  const versions = new Map<string, string | null>();
+  const skipped = new Set<string>();
   const dirty = new Set<string>();
+  const record = (rel: string, version: string | null | undefined, overlap?: boolean) => {
+    if (rel.startsWith('../')) return;
+    if (version === undefined || !projectPath(folder, rel)) {
+      skipped.add(rel);
+      versions.delete(rel);
+      return;
+    }
+    if (overlap && !versions.has(rel)) dirty.add(rel);
+    versions.set(rel, version);
+  };
   for (const set of setsOf(chat)) {
     if (set.folder !== folder) continue;
+    // Older sessions only recorded a folder. Keep their Undo, never infer commit permission.
+    if (!set.sessionId && set.at >= session.started) {
+      for (const item of set.items) {
+        if (item.state !== 'applied' || item.kind === 'commit') continue;
+        for (const f of item.changed ?? [relative(folder, item.path)]) skipped.add(f);
+      }
+    }
+    if (set.sessionId !== session.id) continue;
     for (const i of set.items) {
       if (i.state !== 'applied') continue;
       if (i.kind === 'command' || i.kind === 'check') {
-        for (const f of i.changed ?? []) files.add(f);
-        continue;
-      }
-      if (i.kind === 'commit') {
-        files.clear();
+        i.changed?.forEach((rel, index) =>
+          record(rel, i.code === 0 && !i.timedOut ? i.versions?.[index] : undefined, i.dirty)
+        );
+      } else if (i.kind === 'commit') {
+        versions.clear();
         dirty.clear();
-        continue;
-      }
-      for (const p of [i.path, i.to]) {
-        if (!p) continue;
-        const rel = relative(folder, p);
-        if (rel.startsWith('..')) continue;
-        files.add(rel);
-        if (i.dirty) dirty.add(rel);
+        skipped.clear();
+      } else {
+        record(relative(folder, i.path), i.kind === 'move' ? null : i.last, i.dirty);
+        if (i.to) record(relative(folder, i.to), i.last, i.dirty);
       }
     }
   }
-  return { files: [...files], dirty: [...dirty] };
+  const [{ branch, parent }, status] = await Promise.all([
+    checkout(folder),
+    versions.size || skipped.size ? dirtyNow(folder) : new Set<string>()
+  ]);
+  const files = [...versions.keys()].filter((f) => status?.has(f) && !skipped.has(f)).sort();
+  const matches = (rel: string) => {
+    if (!projectPath(folder, rel)) return false;
+    const version = versions.get(rel);
+    const path = join(folder, rel);
+    return version === null
+      ? !existsSync(path)
+      : version?.startsWith('stat:')
+        ? statPrint(path) === version
+        : hashNow(path) === version;
+  };
+  const blocked = files.some((f) => dirty.has(f) || !matches(f));
+  const review = hash(
+    JSON.stringify([session.id, branch, parent, files.map((f) => [f, versions.get(f)])])
+  );
+  const stillCurrent = (ref: string, head: string) =>
+    !blocked &&
+    isRepo(folder) &&
+    branch === ref &&
+    head === parent &&
+    sessionOf(chat)?.id === session.id &&
+    files.every(matches);
+  return {
+    branch: branch || parent.slice(0, 8),
+    parent,
+    files,
+    blocked,
+    review,
+    stillCurrent,
+    unavailable: !status || !isRepo(folder) || (!branch && !parent),
+    excluded: [...skipped].filter((f) => status?.has(f)).length
+  };
 }
 
 /** Kinds of file that run, install or lead elsewhere when opened: only shown in Finder, never opened. */
@@ -722,7 +823,7 @@ export function setView(set: ChangeSet) {
     // "Let Uuli save in <folder>?": the folders its waiting changes need the user's Yes to.
     asks: foldersAsked(set).map((path) => ({ path, shown: shown(path, readHome()) })),
     items: set.items.map((i) => {
-      const { text: _t, base: _b, last: _l, steps: _s, blob: _o, doc, ...rest } = i;
+      const { text: _t, base: _b, last: _l, steps: _s, blob: _o, versions: _v, doc, ...rest } = i;
       // A pending card from an earlier version keeps its original explanation on disk.
       if (rest.why?.includes('your Apply'))
         rest.why = rest.why.startsWith("Someone else's words")

@@ -30,7 +30,8 @@ import { uuliHome } from '@uuli/memory';
 /** How long the file as it was is kept after a change. */
 export const KEEP_DAYS = 30;
 
-export type StepKind = 'edit' | 'write' | 'create' | 'delete' | 'move' | 'command' | 'commit';
+export type StepKind =
+  'edit' | 'write' | 'create' | 'delete' | 'move' | 'command' | 'commit' | 'worktree';
 
 /** One change Uuli made, as the journal holds it. */
 export interface Step {

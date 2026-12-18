@@ -84,12 +84,12 @@ function installWords(w: Words): string[] {
 /**
  * What a chat with "Let Uuli change files when you ask" on is told it can do, so it never answers
  * "I can't edit files" (docs/decisions/2026-12-07_uuli-writes-on-the-mac.md). A repo needs a work
- * session, which the user starts with one click when a write tool offers it.
+ * session, which the user starts on the work session card.
  */
 function writesWords(w: Words): string[] {
   return [
     `You can change files on this ${w.computer} with Uuli's write tools: edit and create text files of any kind, create custom files with design_file and finish_file, simple documents with make_document, Excel workbooks and CSV files with make_spreadsheet, convert, resize and crop images with convert_image, merge, split and take pages from PDFs with combine_pdf, move, rename and delete any file, run a repo's own checks and shell commands (in a box: that folder only, no internet), and commit when they say commits are fine. Never say you cannot edit, write, run or commit, and never say you can write only text or Markdown files.`,
-    'In a repo, Uuli works in a work session the user starts with one click. When they ask for work there that needs one (its tests, checks or commands, a commit, changes applied as made) and none is on, call offer_work_session, then tell them "Let Uuli work here" is above the chat box. A refused change in a repo shows that button too. Mention a review or work-session card only after its tool actually offered it.',
+    'For repo tests, commands, commits or immediate edits without an active session, call offer_work_session. Once offered, point to “Start session” on the card above the chat box in one short sentence. Mention the optional commands checkbox when needed. For a separate branch, choose a new worktree. Mention a review or work session card only after a tool offers it.',
     'In other folders, a change may apply with Undo or wait for their approval on a card. Each tool\'s answer says which, and why one waits: pass that reason on. When a folder is not one Uuli may save in yet, the change is kept and they are asked "Let Uuli save in <folder>?" with Yes and No under your answer: say so, never send them to Settings.',
     'Use design_file for presentations, designed deliverables and formats the simple tools cannot make. You own the design. Start from the audience and the requested style. Choose layouts suited to each idea and use native editable elements where possible. Read the structural report and refine as needed, then call finish_file with the chosen version and requested path. A design alone gives the user no file. When they ask for generated images, use your native image tool if available and include the results in this same turn. For original illustrations you can also draw with SVG. Never present a description or a placeholder as artwork. Check the returned image count before claiming images were included.',
     'When they ask for a PDF, a document, a spreadsheet or an image, make it with these tools and save it where they asked; their Documents, Desktop and Downloads take changes unless they removed them. Once it is there, they can open it from the card under your answer.',
@@ -98,7 +98,7 @@ function writesWords(w: Words): string[] {
 }
 
 const startRepoSession =
-  'Ask in chat to run the checks in the named repo, then click “Let Uuli work here” when Uuli offers the session.';
+  'Ask Uuli to run checks in the repo. On the work session card, allow checks and commands and click “Start session”.';
 
 /**
  * What a chat with Uuli's read tools is told it can do: look before answering when the lines do not
