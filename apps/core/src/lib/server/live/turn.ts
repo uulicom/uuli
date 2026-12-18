@@ -80,6 +80,7 @@ export interface WriteTurn {
   offered?: string;
   noReplay?: boolean;
   requestCommands?: () => Promise<boolean>;
+  requestDownloads?: (command: string) => Promise<boolean>;
   roots: WriteRoot[];
   set: ChangeSet | null;
   /** Tell the open chat about a review card before the answer finishes. */

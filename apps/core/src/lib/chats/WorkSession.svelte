@@ -619,7 +619,7 @@
                   describedBy="{uid}-fetches"
                   disabled={busy}
                   checked={!!session.fetchesFine}
-                  onchange={(fetchesFine) => void post({ fetchesFine })}
+                  onchange={(fetchesFine) => void post({ session: session.id, fetchesFine })}
                 />
               {/key}
             </div>

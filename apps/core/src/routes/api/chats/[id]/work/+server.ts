@@ -253,6 +253,9 @@ async function change(
   // (docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md).
   if (typeof body.fetchesFine === 'boolean') {
     const access = await (await memory()).getSetting<AccessChoice>('access');
+    const current = sessionOf(chat);
+    if (!current || current.id !== body.session || (body.fetchesFine && !current.commandsFine))
+      return { ok: false, message: 'Check the current session and command access.' };
     if (body.fetchesFine && !installsOn(access))
       return {
         ok: false,

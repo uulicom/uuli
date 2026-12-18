@@ -43,6 +43,8 @@ export interface PermitAsk {
     skills?: true;
     navigation?: true;
     pages?: true;
+    downloads?: true;
+    enable?: boolean;
   };
   launch?: { app: string; target?: string; choices: string[]; selected?: number };
   upload?: { marker: string; issue: string; format: string; bytes: number; remember?: true };
