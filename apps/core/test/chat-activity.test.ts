@@ -263,3 +263,32 @@ test('late reviews stay between updates through approval and history reload', as
     [...live.map((r) => r.id), 'done']
   );
 });
+
+test('command history keeps its place on both sides of an edit', async () => {
+  const { withCards } = await import('../src/lib/chats/timeline.ts');
+  const cmd = {
+    id: 'first',
+    kind: 'command' as const,
+    state: 'applied' as const,
+    code: 1,
+    changed: [],
+    added: 0,
+    removed: 0,
+    shown: 'Project',
+    diff: []
+  };
+  const edit = { ...cmd, kind: 'edit' as const, id: 'edit', code: undefined };
+  const set = {
+    id: 'steps',
+    mode: 'session' as const,
+    message: null,
+    at: new Date(400).toISOString(),
+    items: [cmd, edit, { ...cmd, id: 'last' }]
+  };
+  const cards = withCards([], [set]);
+  assert.deepEqual(
+    cards.map((c) => c.id),
+    ['change-steps', 'change-steps-edit', 'change-steps-last']
+  );
+  assert.ok(cards.every((c) => 'change' in c && c.change.partial));
+});

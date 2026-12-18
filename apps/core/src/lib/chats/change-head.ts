@@ -115,8 +115,51 @@ export function draftInFile(text: string, sets: WorkSet[]) {
   return sets.some((set) => set.items.some((item) => draftMatches(text, item)));
 }
 
-/** Group successful work across one answer. Reviews and failures stay in the conversation. */
+export const commandOnly = (item: WorkItem) =>
+  (item.kind === 'command' || item.kind === 'check') &&
+  !item.changed?.length &&
+  (item.state === 'applied' || item.state === 'failed');
+
+export function commandResult(item: WorkItem) {
+  if (item.timedOut) return 'Timed out';
+  if (item.state === 'failed') return 'Failed';
+  if (item.code == null) return 'Stopped';
+  if (item.code === 0) return item.kind === 'check' ? 'Passed' : 'Exit 0';
+  return 'Exit ' + item.code;
+}
+
+export function commandHeading(items: WorkItem[]) {
+  const checks = items.filter((i) => i.kind === 'check').length;
+  const commands = items.length - checks;
+  const timed = items.filter((i) => i.timedOut).length;
+  const stopped = items.filter((i) => !i.timedOut && i.code == null && i.state !== 'failed').length;
+  const failed = items.filter(
+    (i) => !i.timedOut && (i.state === 'failed' || (i.code != null && i.code !== 0))
+  );
+  const failures = failed.filter((i) => i.kind === 'check' || i.state === 'failed').length;
+  const exits = failed.length - failures;
+  return {
+    title: [
+      commands && (commands === 1 ? '1 command' : commands + ' commands'),
+      checks && (checks === 1 ? '1 check' : checks + ' checks')
+    ]
+      .filter(Boolean)
+      .join(' · '),
+    status:
+      [
+        failures && failures + ' failed',
+        exits && (exits === 1 ? '1 nonzero exit' : exits + ' nonzero exits'),
+        timed && timed + ' timed out',
+        stopped && stopped + ' stopped'
+      ]
+        .filter(Boolean)
+        .join(' · ') || (checks ? 'Passed' : '')
+  };
+}
+
+/** Keep commands without file effects out of the change and approval cards. */
 export function changeSummary(sets: WorkSet[]) {
+  const activity: WorkItem[] = [];
   const visible: WorkSet[] = [];
   const folded: WorkSet[] = [];
   const files = new Map<string, string>();
@@ -128,6 +171,10 @@ export function changeSummary(sets: WorkSet[]) {
     const done: WorkItem[] = [];
     const other: WorkItem[] = [];
     for (const i of set.items) {
+      if (commandOnly(i)) {
+        activity.push(i);
+        continue;
+      }
       if (
         i.state !== 'applied' ||
         i.timedOut ||
@@ -138,6 +185,8 @@ export function changeSummary(sets: WorkSet[]) {
         continue;
       }
       done.push(i);
+      if (i.kind === 'command' || i.kind === 'check')
+        for (const path of i.changed ?? []) files.set((i.path ?? i.shown) + '/' + path, path);
       if (i.kind === 'check') checks++;
       else if (i.kind === 'command') commands++;
       else if (i.kind === 'commit') commits++;
@@ -158,13 +207,14 @@ export function changeSummary(sets: WorkSet[]) {
     !visible.length &&
     folded[0]?.mode === 'ask'
   )
-    return { visible: sets, folded: [], label: '', file: '' };
+    return { activity, visible: folded, folded: [], label: '', file: '' };
   const parts: string[] = [];
   if (changes) parts.push(changes === 1 ? '1 change' : changes + ' changes');
-  if (files.size > 1) parts.push(files.size + ' files');
+  if (files.size > 1) parts.push(files.size + (changes ? ' files' : ' files changed'));
+  if (!changes && files.size === 1) parts.push('1 file changed');
   if (checks) parts.push(checks === 1 ? '1 check passed' : checks + ' checks passed');
   if (commands) parts.push(commands === 1 ? '1 command' : commands + ' commands');
   if (commits) parts.push(commits === 1 ? '1 commit' : commits + ' commits');
   const file = files.size === 1 ? [...files.values()][0] : '';
-  return { visible, folded, label: parts.join(' · '), file };
+  return { activity, visible, folded, label: parts.join(' · '), file };
 }
