@@ -507,18 +507,15 @@ function joinNow(l: Live) {
     !w.target
   )
     return;
+  progress.beginFollowUp();
   l.steering = withChatTarget(w.target, () => send(w.text))
     .catch(() => 'unknown' as const)
     .then((delivery) => {
-      if (delivery === 'queue') return;
-      l.queued.shift();
-      l.asking.push(w);
-      progress.followUp(w.line);
-      progress.decision(
-        delivery === 'sent'
-          ? 'You sent a follow-up to the running task.'
-          : 'Uuli couldn’t confirm delivery of your follow-up. Check before sending it again.'
-      );
+      if (delivery !== 'queue') {
+        l.queued.shift();
+        l.asking.push(w);
+      }
+      progress.finishFollowUp(w.line, delivery);
     })
     .finally(() => {
       l.steering = undefined;
@@ -849,6 +846,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             trail.stopped ||
             trail.signIn ||
             trail.diagnostic ||
+            trail.followUps?.length ||
             trail.postIds?.length ||
             trail.updates?.length ||
             trail.steps.length ||

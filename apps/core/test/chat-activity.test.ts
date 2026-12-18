@@ -190,3 +190,19 @@ test('explicit work blockers survive reload, while a live approval takes priorit
     'Blocked'
   );
 });
+
+test('follow-up confirmations stay with the sender live and after reopening', async () => {
+  const { followUpReceipts, FOLLOW_UP } = await import('../src/lib/chats/thread.ts');
+  const trail = { steps: [], ms: 0, summary: '' };
+  const first: Line = { id: 'q', role: 'you', text: 'Create a file' };
+  const next: Line = { id: 'f', role: 'you', text: 'Verify it', trail: { ...trail, sentAt: 200 } };
+  const followUps = [{ line: 'f', delivery: 'sent' as const }];
+  const done: Line = { id: 'a', role: 'uuli', text: 'Done', trail: { ...trail, followUps } };
+  assert.equal(followUpReceipts([first, next], followUps).delivery.get('f'), 'sent');
+  assert.equal(followUpReceipts([first, next, done]).delivery.get('f'), 'sent');
+  done.trail = { ...trail, decisions: ['Allowed commands', FOLLOW_UP.sent] };
+  const old = followUpReceipts([first, next, done]);
+  assert.equal(old.delivery.get('f'), 'sent');
+  assert.deepEqual(old.decisions.get('a'), ['Allowed commands']);
+  assert.equal(followUpReceipts([first, next, { ...next, id: 'other' }, done]).decisions.size, 0);
+});

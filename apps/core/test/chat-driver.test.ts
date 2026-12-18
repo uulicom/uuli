@@ -1925,15 +1925,24 @@ test(
     const rows = (await db.egress({ limit: 2 })).filter((r) => r.purpose === 'chat');
     assert.equal(rows.length, 2);
     assert.equal(rows[0].tools, false);
+    w.send('item/completed', {
+      ...ids,
+      item: { id: 'mid', type: 'agentMessage', phase: 'commentary', text: 'Starting verification.' }
+    });
     w.receive({ id: frame.id, result: { turnId: 'turn' } });
     w.done();
     const [first, second] = await Promise.all([initial, correction]);
     assert.ok(first?.reply);
     assert.equal(second?.reply.id, first.reply.id);
     assert.equal(attempts, 1);
+    const messages = (await getChat(id))!.messages;
     assert.deepEqual(
-      (await getChat(id))!.messages.map((m) => m.role),
+      messages.map((m) => m.role),
       ['you', 'you', 'uuli']
     );
+    assert.equal(messages[1].trail?.posts?.[0].text, 'Starting verification.');
+    assert.equal(messages[1].trail?.posts?.[0].after, messages[1].id);
+    assert.deepEqual(messages[2].trail?.followUps, [{ line: messages[1].id, delivery: 'sent' }]);
+    assert.equal(messages[2].trail?.decisions, undefined);
   }
 );

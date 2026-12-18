@@ -73,7 +73,13 @@ export interface ChatActivity {
   provider?: AgentCli;
 }
 
+export interface FollowUp {
+  line: string;
+  delivery: 'sent' | 'unknown';
+}
+
 export interface ProgressView {
+  followUps?: FollowUp[];
   started?: number;
   /** Refresh the chat's own cards only when a file changes. Never stream their contents. */
   workApproval?: 'start' | 'commands';
@@ -107,6 +113,7 @@ export interface PageVisit {
 }
 
 export interface Trail {
+  followUps?: FollowUp[];
   blocked?: boolean;
   /** Original send time, even if a queued message moves after its pending answer. */
   sentAt?: number;
