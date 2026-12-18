@@ -2086,7 +2086,7 @@
   const shortcutWidth = $derived(
     held?.kind === 'agent' || (busy && voiceAsk) ? 'w-[27rem]' : held ? 'w-[18rem]' : ''
   );
-  const border = devProfile ? 'border-status-success-label' : 'border-accent';
+  const border = devProfile ? 'border-dev-profile' : 'border-accent';
   const drawer = $derived(unfolded && notifications && !showActivity);
   function toggleNotifications() {
     choosingMic = false;

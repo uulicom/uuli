@@ -54,6 +54,8 @@
   --color-accent-line: color-mix(in srgb, var(--color-accent) 46%, transparent);
   --color-focus-ring: #ffa4d7;
 
+  --color-dev-profile: #64f6d0;
+
   --color-status-busy: #8cb3e7;
   --color-status-danger: #f0718a;
   --color-status-danger-label: #ff8fa3;

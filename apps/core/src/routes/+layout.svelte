@@ -96,7 +96,7 @@
     top: 0;
     left: 50%;
     transform: translateX(-50%);
-    background: #64f6d0;
+    background: var(--color-dev-profile);
     color: #082720;
     border-radius: 0 0 9px 9px;
     padding: 3px 12px 4px;
