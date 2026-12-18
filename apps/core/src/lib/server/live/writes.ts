@@ -16,6 +16,7 @@ import {
   applied,
   newSet,
   overlay,
+  projectPath,
   saveSet,
   sessionFiles,
   setsOf,
@@ -24,7 +25,7 @@ import {
   type Item
 } from './changes.ts';
 import { findChecks } from './checks.ts';
-import { commitFiles, dirtyNow } from './commit.ts';
+import { commitFiles, dirtyNow, COMMIT_WORDS } from './commit.ts';
 import { counts } from './diff.ts';
 import { commandNet } from './fetches.ts';
 import { design, takeDesign, type Design } from './workspace.ts';
@@ -64,7 +65,7 @@ import { check, shown } from './scope.ts';
 import type { CitePrefix } from '../recall/prompt.ts';
 import { offer, sessionOf } from './session.ts';
 import { changedSince, takeSnapshot } from './snapshot.ts';
-import { TURN_FILES, TURN_LINES, TURN_RUNS, type LiveTurn, type WriteTurn } from './turn.ts';
+import { TURN_FILES, TURN_LINES, type LiveTurn, type WriteTurn } from './turn.ts';
 import {
   addable,
   checkWrite,
@@ -97,7 +98,7 @@ export const FILES_MAX = 60;
 const NO_WRITE =
   'Uuli cannot change files in this chat: "Let Uuli change files when you ask" is off in Settings.';
 const NO_SESSION =
-  'Checks, commands and commits run only in a work session. Ask the user to start one with the button under your answer.';
+  'Checks, commands and commits run only in a work session. Offer a work session before asking the user to start one.';
 
 /** One line of evidence for a change, in Uuli's words, numbered and fenced like a read. */
 function changeLine(
@@ -130,6 +131,10 @@ function refused(
   asked: string,
   c: WriteChecked & { ok: false }
 ): LiveRead {
+  if (c.why === 'notAdded' && w.session?.worktree)
+    return said(
+      'An isolated worktree is active. Use a relative path inside it. The original checkout is outside this session.'
+    );
   if (c.why === 'notAdded') {
     const r = check(asked, turn.access);
     const repo = r.ok ? repoOf(r.path, r.homeReal) : null;
@@ -155,7 +160,7 @@ function checkOrOffer(
   any: boolean
 ): WriteChecked & { offered?: true } {
   const c = checkWrite(asked, turn.access, w.roots, any);
-  if (c.ok || c.why !== 'notAdded') return c;
+  if (w.session?.worktree || c.ok || c.why !== 'notAdded') return c;
   const r = check(asked, turn.access);
   if (!r.ok || repoOf(r.path, r.homeReal)) return c;
   // The nearest folder that is there: the file's own, or the one a new file goes in.
@@ -179,7 +184,7 @@ const askedFolder = (where: string) =>
 /** The turn's set, made at its first change. */
 function setOf(w: WriteTurn): NonNullable<WriteTurn['set']> {
   if (!w.set) {
-    w.set = newSet(w.chat, w.session ? 'session' : 'ask', w.session?.folder);
+    w.set = newSet(w.chat, w.session ? 'session' : 'ask', w.session?.folder, w.session?.id);
     saveSet(w.set);
   }
   return w.set;
@@ -249,8 +254,7 @@ async function change(
   // A click or another tool can revise this file while the permission read is in flight.
   const pending = () => set.items.find((i) => i.state === 'waiting' && i.path === c.path);
   const proposal = JSON.stringify(pending());
-  const original =
-    c.exists && !w.session ? (before === null ? hashNow(c.path) : hashOf(before)) : undefined;
+  const original = c.exists ? (before === null ? hashNow(c.path) : hashOf(before)) : undefined;
   const mem = await memory();
   const [currentAccess, preference] = await Promise.all([
     mem.getSetting<AccessChoice>('access'),
@@ -293,7 +297,8 @@ async function change(
   const now =
     shortcut &&
     !c.offered &&
-    (standing || !tainted(turn)) &&
+    // The user approved this repo for ordinary edits even after reading other sources.
+    (standing || !tainted(turn) || (inSession && !made && projectPath(c.root.path, name))) &&
     (verdict?.act === 'act' || (inSession && !over));
   if (now) {
     if (standing) {
@@ -309,15 +314,17 @@ async function change(
     }
     const rel = relative(c.root.path, c.path);
     const first = !set.items.some((i) => i.path === c.path);
-    const dirty = inSession && first && (await dirtyNow(c.root.path, [rel])).has(rel);
-    if (inSession && sessionOf(w.chat)?.id !== w.session?.id) return said(NO_SESSION);
+    const dirty = inSession && first && ((await dirtyNow(c.root.path, [rel]))?.has(rel) ?? true);
+    if (turn.closed || turn.signal.aborted) return said('This question has ended.');
+    if (inSession && (sessionOf(w.chat)?.id !== w.session?.id || c.root.path !== w.session?.folder))
+      return said(NO_SESSION);
     const r = applyFile({
       set: set.id,
       chat: w.chat,
       kind,
       path: c.path,
       text: made?.bytes ?? text,
-      expect: c.exists ? (standing ? original : undefined) : null
+      expect: c.exists ? original : null
     });
     if (!r.ok) return said(r.message);
     applied(set, {
@@ -357,7 +364,13 @@ async function change(
             : !shortcut
               ? 'Review this file change before applying it.'
               : waitWhy(c, why, verdict)));
+  const overlap =
+    c.root.session && w.session && ((await dirtyNow(c.root.path, [name]))?.has(name) ?? true);
+  if (turn.closed || turn.signal.aborted) return said('This question has ended.');
+  if (JSON.stringify(pending()) !== proposal)
+    return said('The review changed. Read the file again before editing.');
   wait(set, {
+    ...(overlap ? { dirty: true } : {}),
     kind,
     path: c.path,
     shown: where,
@@ -454,6 +467,8 @@ function waitWhy(
 /** The turn's write state, or Uuli's words for why it has none. */
 function writer(turn: LiveTurn): WriteTurn | string {
   if (turn.closed) return 'This question has ended.';
+  if (turn.write?.session?.worktree && sessionOf(turn.write.chat)?.id !== turn.write.session.id)
+    return NO_SESSION;
   return turn.write ?? NO_WRITE;
 }
 
@@ -572,7 +587,20 @@ export async function moveFile(
     (verdict.reason === 'others-read'
       ? SET_WORDS.othersRead
       : 'Review both locations before moving this file.');
+  const overlap =
+    w.session &&
+    (a.root.session || b.root.session) &&
+    ((
+      await dirtyNow(
+        w.session.folder,
+        [a.path, b.path]
+          .map((p) => relative(w.session!.folder, p))
+          .filter((f) => !f.startsWith('../'))
+      )
+    )?.size ?? 1) > 0;
+  if (turn.closed || turn.signal.aborted) return said('This question has ended.');
   addItem(set, {
+    ...(overlap ? { dirty: true } : {}),
     kind: 'move',
     path: a.path,
     shown: fromShown,
@@ -679,7 +707,7 @@ export async function makeDocumentFile(
 }
 
 /**
- * Shows the user "Let Uuli work here" for a repo, so a session is one click away. Only a folder a
+ * Offers a work session for a repo. Only a folder a
  * read reaches, inside a git repo, that may be added; the session starts only on their click.
  */
 export function offerSession(turn: LiveTurn, asked: string): LiveRead {
@@ -701,7 +729,7 @@ export function offerSession(turn: LiveTurn, asked: string): LiveRead {
     lines: [
       changeLine(
         where,
-        `Above the chat box the user now sees "Let Uuli work here" for ${where}. Nothing starts until they click it.`,
+        `The work session card for ${where} is above the chat box. Only the user can click “Start session”.`,
         `${basename(repo)}, offered for a work session`,
         'offer'
       )
@@ -971,9 +999,7 @@ async function boxed(
   if (!commandsAllowed(w)) return said(COMMANDS_OFF);
   const missing = boxMissing();
   if (missing) return said(missing);
-  if (w.runs >= TURN_RUNS)
-    return said(`This turn has run ${TURN_RUNS} checks and commands. Answer from what you have.`);
-  w.runs++;
+  if (turn.closed || turn.signal.aborted) return said('This question has ended.');
   const folder = session.folder;
   const dirtyBefore = await dirtyNow(folder);
   const snap = await takeSnapshot(folder);
@@ -985,6 +1011,7 @@ async function boxed(
   const access = await (await memory()).getSetting<AccessChoice>('access');
   if (access?.liveWrites !== true || access.liveReads !== true) return said(NO_SESSION);
   if (!commandsAllowed(w)) return said(COMMANDS_OFF);
+  if (turn.closed || turn.signal.aborted) return said('This question has ended.');
   const step = recordStart({
     set: set.id,
     chat: w.chat,
@@ -1025,7 +1052,12 @@ async function boxed(
     seconds,
     ...(r.timedOut ? { timedOut: true } : {}),
     changed,
-    ...(changed.some((f) => dirtyBefore.has(f)) ? { dirty: true } : {}),
+    ...(r.code === 0 && !r.timedOut && changed.length && changed.length <= TURN_FILES
+      ? {
+          versions: changed.map((f) => (projectPath(folder, f) ? statPrint(join(folder, f)) : null))
+        }
+      : {}),
+    ...(!dirtyBefore || changed.some((f) => dirtyBefore.has(f)) ? { dirty: true } : {}),
     steps: changed.length ? [step.id] : []
   };
   addItem(set, item);
@@ -1095,7 +1127,10 @@ export async function runCommand(
   if (!command.trim()) return said('The command is empty.');
   let dir = s.folder;
   if (cwd) {
-    const c = check(cwd, turn.access);
+    const c = check(
+      cwd.startsWith('/') || cwd === '~' || cwd.startsWith('~/') ? cwd : join(s.folder, cwd),
+      turn.access
+    );
     if (!c.ok || !(c.path === s.folder || c.path.startsWith(s.folder + '/')))
       return said(
         `Commands run only in the work session's folder, ${s.shown}, or a folder inside it.`
@@ -1135,16 +1170,25 @@ export async function commit(
     const v = chatConsent(turn, w.typed, { kind: 'file', tool: 'commit', undoable: true, ...bs });
     if (v.act !== 'act' || !v.because)
       return said(
-        `Uuli made no commit. ${whyWaiting(v)} Tell them the changes are ready: they can press Commit under your answer.`
+        `Uuli made no commit. ${whyWaiting(v)} Tell them the changes are ready: they can expand the work session and review the files for a local commit.`
       );
   }
-  const { files, dirty } = sessionFiles(w.chat, s.folder);
-  if (dirty.length)
+  const { files, blocked, unavailable, stillCurrent } = await sessionFiles(s);
+  if (unavailable) return said(COMMIT_WORDS.failed);
+  if (blocked)
     return said(
       "One of the files had the user's own changes before Uuli changed it, so a commit would carry them too. Uuli made no commit; tell the user."
     );
   const set = setOf(w);
-  const r = await commitFiles({ repo: s.folder, files, message, set: set.id, chat: w.chat });
+  const r = await commitFiles({
+    repo: s.folder,
+    files,
+    message,
+    set: set.id,
+    chat: w.chat,
+    stillCurrent: (branch, parent) =>
+      !turn.closed && !turn.signal.aborted && stillCurrent(branch, parent)
+  });
   if (!r.ok) return said(r.message);
   addItem(set, {
     kind: 'commit',

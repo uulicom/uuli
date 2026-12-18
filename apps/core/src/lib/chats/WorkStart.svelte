@@ -1,0 +1,93 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import ActionCard from './ActionCard.svelte';
+  import Button from '#lib/ui/Button.svelte';
+  import Dropdown from '#lib/ui/Dropdown.svelte';
+  import type { WorkOffer } from './work.svelte.ts';
+
+  let {
+    offer,
+    busy,
+    post,
+    cancel
+  }: {
+    offer: WorkOffer;
+    busy: boolean;
+    post: (body: Record<string, unknown>) => Promise<boolean>;
+    cancel: () => void;
+  } = $props();
+  let checkout = $state<string>(
+    untrack(() => (offer.isolated ? (offer.resume ? 'resume' : offer.base) : 'current'))
+  );
+  let commands = $state(false);
+  let details = $state(false);
+</script>
+
+<ActionCard
+  icon="briefcase"
+  label="Work session · Up to 8 hours"
+  title={offer.shown}
+  class="text-small mx-auto mb-2 w-full max-w-[44rem]"
+>
+  <div class="flex min-w-0 flex-col gap-2">
+    <Dropdown
+      label="Checkout"
+      value={checkout}
+      disabled={busy}
+      onchange={(v) => (checkout = v)}
+      options={[
+        ...(offer.resume ? [{ value: 'resume', label: 'Resume · ' + offer.resume }] : []),
+        { value: 'head', label: 'New worktree from current commit' },
+        ...(offer.base === 'main'
+          ? [{ value: 'main', label: 'New worktree from origin/main' }]
+          : []),
+        ...(offer.base === 'local' ? [{ value: 'local', label: 'New worktree from main' }] : []),
+        { value: 'current', label: 'Work in this folder' }
+      ]}
+    />
+    {#if checkout === 'current'}
+      <p class="text-content-muted text-caption">Uuli can edit your uncommitted changes.</p>
+    {/if}
+    <label class="flex items-center gap-2">
+      <input
+        type="checkbox"
+        class="accent-(--color-accent) size-4 shrink-0"
+        bind:checked={commands}
+        disabled={busy}
+      />
+      Allow checks and commands that can edit files
+    </label>
+  </div>
+  <div class="action-footer">
+    <button
+      type="button"
+      class="text-content-muted hover:text-content text-caption me-auto cursor-pointer underline-offset-2 hover:underline"
+      aria-expanded={details}
+      onclick={() => (details = !details)}
+    >
+      {details ? 'Hide details' : 'Details'}
+    </button>
+    <Button variant="quiet" size="sm" disabled={busy} onclick={cancel}>Not now</Button>
+    <Button
+      variant="primary"
+      size="sm"
+      disabled={busy}
+      onclick={() => void post({ start: offer.path, checkout, commands })}
+    >
+      {busy ? 'Starting…' : 'Start session'}
+    </Button>
+  </div>
+  {#if details}
+    <div class="action-detail text-content-secondary text-caption">
+      {#if checkout === 'resume'}
+        Uuli reopens this chat’s worktree with your changes intact.
+      {:else if checkout === 'current'}
+        Uuli works directly in this folder on the current branch.
+      {:else}
+        Uuli creates a branch in <code>~/Uuli Worktrees</code> using local Git history. Uncommitted changes
+        stay in the original folder.
+      {/if}
+      Your file review settings apply. Commits and downloads need separate approval.
+    </div>
+  {/if}
+</ActionCard>

@@ -56,6 +56,7 @@ export interface WorkSet {
 
 export interface WorkSession {
   id: string;
+  isolated: boolean;
   commandsFine: boolean;
   folder: string;
   ends: string;
@@ -65,13 +66,25 @@ export interface WorkSession {
   fetchesFine: string | null;
   fetches: boolean;
   commands: boolean;
-  toCommit: number;
-  theirs: boolean;
+  branch: string;
+  files: string[];
+  review: string;
+  excluded: number;
+  unavailable: boolean;
+  blocked: boolean;
 }
 
+export type WorkOffer = {
+  base: 'main' | 'local' | 'head';
+  path: string;
+  shown: string;
+  isolated: boolean;
+  resume: string | null;
+};
 export interface WorkView {
   session: WorkSession | null;
-  offers: { path: string; shown: string }[];
+  offers: WorkOffer[];
+  project: WorkOffer | null;
 }
 
 class Work {

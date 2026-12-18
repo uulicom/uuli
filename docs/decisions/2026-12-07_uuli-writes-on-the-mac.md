@@ -10,7 +10,7 @@ Why: asked "does that mean we can code here now?", Uuli answered that it could r
 - On for a new setup, like reads. An older setup is asked once, by a note above the chat box. Either answer is saved.
 - Uuli writes only in the write folders and in the folder of a work session. Documents, Desktop and Downloads are write folders by default, on a new setup and, once, on an existing one: until the user changes the list in Settings (`AccessChoice.writeDefaults`), they are added when it is read; the first change saves it whole, so a removal sticks. The user adds more in Settings (`AccessChoice.writeFolders`). A folder with `.git` is a code folder; any other is an everyday folder.
 - Never added: the home folder itself, `~/Library`, a dot-folder of the home, Uuli's own data or logs.
-- Asked to change a repo it may not write in, the chat says so and "Let Uuli work here" shows above the chat box. That click starts the session and is the yes for the folder. The AI can show the same button itself (`offer_work_session`) when work in a repo needs a session, so it never sends the user to a control that is not there.
+- When a repo needs a work session, a refused write or `offer_work_session` shows a card above the chat box. The user chooses a checkout and clicks “Start session” to approve work there. Checks and commands need a separate yes.
 - Asked to save in a folder that is not a write folder (and no repo), the change is kept, and the card under the answer asks "Let Uuli save in <folder>?" with Yes and No. Yes adds it as an everyday folder, through the same check as Settings; the change then waits for Apply. No drops it.
 - The card shows with the answer, never only after a reload. The steps under an answer count only what worked: a refused change is not "changed a file".
 
@@ -67,7 +67,7 @@ Why: asked "does that mean we can code here now?", Uuli answered that it could r
 ## Commits
 
 - The AI may commit only after the user said in this chat that commits are fine, or the user clicks "Commit" on the session bar. That word is a standing yes for the session, recorded, and the bar can take it back.
-- Only the files Uuli changed in the session, hooks off, `--no-verify`. None when a file held the user's own uncommitted changes.
+- Only current Git differences attributable to this session, hooks off, `--no-verify`. Review the paths before committing from the bar. A command snapshot serves Undo. Failed runs, bulk output and nested checkout files stay out of the commit. Leave overlapping edits to the user.
 - A repo that signs commits gets one only when signing works without a prompt (an SSH key with no passphrase, or GPG with no pinentry). Otherwise none.
 - Undo of a commit: a soft reset to its parent, then its files unstaged, only while it is the newest commit on its branch and on no remote branch.
 - Uuli never pushes.
@@ -81,7 +81,7 @@ Why: asked "does that mean we can code here now?", Uuli answered that it could r
 
 ## Limits
 
-- Revised 2026-12-17 (@joshxpierce). Research never consumes permission to design or save a file. The safeguards for changes still apply. After 20 files or 2,000 changed lines, further changes wait for approval. A work session turn can run eight checks or commands. The chat follows `2026-12-15_chat-progress-and-stop.md`. Each command keeps its own limit.
+- Revised 2026-12-17 (@joshxpierce). Research never consumes permission to design or save a file. The safeguards for changes still apply. After 20 files or 2,000 changed lines, further changes wait for approval. Approved checks and commands can continue while the turn and session are live. Checking the repo must not exhaust permission to run its tests. The chat follows `2026-12-15_chat-progress-and-stop.md`. Each command keeps its own limit.
 - Chats only.
 
 ## Measured (7 Dec 2026, this Mac)

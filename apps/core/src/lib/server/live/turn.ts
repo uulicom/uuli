@@ -21,8 +21,6 @@ import { chatScope, othersCount, othersEntered } from './taint.ts';
 /** The files and changed lines a turn may change before each further change waits for Apply. */
 export const TURN_FILES = 20;
 export const TURN_LINES = 2_000;
-/** The checks and commands one turn may run. */
-export const TURN_RUNS = 8;
 
 /** Said to a call whose turn has ended. */
 export const ENDED = 'This question has ended.';
@@ -89,10 +87,9 @@ export interface WriteTurn {
    * here is made at once (`consent.ts`).
    */
   typed: string;
-  /** The files changed so far, the lines, and the checks and commands run. */
+  /** The files and lines changed so far. */
   files: Set<string>;
   lines: number;
-  runs: number;
   /**
    * Their Uuli Drafts folder as the AI is shown it, where a new file goes when they name no folder
    * (`draftsFolderOf` in `writes.ts`); absent when no write folder holds it.
@@ -262,6 +259,7 @@ export function openTurn(opts: {
     access: opts.access,
     tools,
     ...(write ? { write } : {}),
+    ...(write?.session ? { project: write.session.folder } : {}),
     ...(opts.list ? { list: opts.list } : {}),
     ...(calendar ? { calendar } : {}),
     ...(opts.standIns ? { standIns: opts.standIns } : {}),
@@ -300,12 +298,13 @@ export function writeTurn(
   return {
     chat,
     session,
-    roots: writeRoots(access, session?.folder ?? null),
+    roots: writeRoots(access, session?.folder ?? null).filter(
+      (root) => !session?.worktree || root.session
+    ),
     typed: typedOf(question),
     set: null,
     files: new Set(),
-    lines: 0,
-    runs: 0
+    lines: 0
   };
 }
 

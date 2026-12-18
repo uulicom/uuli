@@ -10,16 +10,32 @@ import { addable } from './live/write-scope.ts';
 export const folderKey = (id: string) => 'folder-defaults:' + id;
 export const projectKey = (chat: string) => 'chat-project:' + chat;
 
+export const isolationKey = (chat: string) => 'chat-isolated:' + chat;
+export const treeKey = (chat: string) => 'chat-worktree:' + chat;
+export const workDefault = 'work-session-isolated';
+
+export async function isolateByDefault(chat: string) {
+  const mem = await memory();
+  const choice = await mem.getSetting<boolean>(isolationKey(chat));
+  return typeof choice === 'boolean'
+    ? choice
+    : (await mem.getSetting<boolean>(workDefault)) === true;
+}
+
 export async function checkDefaults(raw: unknown): Promise<FolderDefaults> {
   if (
     !raw ||
     typeof raw !== 'object' ||
     Array.isArray(raw) ||
-    Object.keys(raw).some((k) => k !== 'choice' && k !== 'project')
+    Object.keys(raw).some((k) => k !== 'choice' && k !== 'project' && k !== 'isolated')
   )
     error(400);
-  const { choice, project } = raw as FolderDefaults;
+  const { choice, project, isolated } = raw as FolderDefaults;
   const defaults: FolderDefaults = {};
+  if (isolated !== undefined) {
+    if (typeof isolated !== 'boolean') error(400);
+    defaults.isolated = isolated;
+  }
   if (choice !== undefined) {
     defaults.choice = await checkedChoice(choice);
     if (defaults.choice.override?.effort === 'persistent')
@@ -64,7 +80,7 @@ export async function saveDefaults(id: string, raw: unknown) {
   const db = (await memory()).db;
   await db.transaction(async (tx) => {
     if (!(await tx.query('select 1 from chat_folders where id=$1', [id])).rows.length) error(404);
-    if (!defaults.choice && !defaults.project)
+    if (!defaults.choice && !defaults.project && defaults.isolated === undefined)
       await tx.query('delete from settings where key=$1', [folderKey(id)]);
     else
       await tx.query(
@@ -79,7 +95,7 @@ export async function saveDefaults(id: string, raw: unknown) {
 // A move retaining the same profile/model keeps its more specific choices.
 export const APPLY_DEFAULTS = `insert into settings(key,value)
  select prefix || id, item from unnest($1::text[]) as ids(id)
- cross join (values ('chat-model:', $2::jsonb->'choice'), ('chat-project:', $2::jsonb->'project')) as prefs(prefix,item)
+ cross join (values ('chat-model:', $2::jsonb->'choice'), ('chat-project:', $2::jsonb->'project'), ('chat-isolated:', $2::jsonb->'isolated')) as prefs(prefix,item)
  where item is not null
  on conflict(key) do update set value=case
  when settings.value->>'profile'=excluded.value->>'profile' and

@@ -43,6 +43,7 @@
       storage = 'Couldn’t measure change history.';
     }
   }
+  let isolated = $state(false);
   let create = $state(false);
   let edit = $state(false);
   let failed = $state(false);
@@ -60,9 +61,11 @@
       const j = (await r.json()) as {
         on: boolean;
         folders: Folder[];
+        isolated: boolean;
         create: boolean;
         edit: boolean;
       };
+      isolated = j.isolated;
       create = j.create;
       edit = j.edit;
       checked = j.on;
@@ -88,6 +91,13 @@
       if (action === 'create') create = !allow;
       else edit = !allow;
     }
+    busy = false;
+  }
+
+  async function isolation(value: boolean) {
+    busy = true;
+    if (!(await runSave(() => send('/api/live-writes', 'POST', { isolated: value }), toast)))
+      isolated = !value;
     busy = false;
   }
 
@@ -165,6 +175,23 @@
     {/if}
     {#if checked && !failed}
       {#if save}
+        <div class="bg-surface-inset/50 flex flex-col gap-2 rounded-12 px-3 py-2">
+          <div class="text-small flex items-center justify-between gap-3">
+            <div>
+              <div class="font-medium">Start work sessions in isolated worktrees</div>
+              <p class="text-caption text-content-muted">
+                Give each chat a separate Git branch and folder. You can override this in folder
+                settings or when starting work.
+              </p>
+            </div>
+            <Toggle
+              bind:checked={isolated}
+              label="Start work sessions in isolated worktrees"
+              disabled={busy}
+              onchange={isolation}
+            />
+          </div>
+        </div>
         <div class="bg-surface-inset/50 flex flex-col gap-2 rounded-12 px-3 py-2">
           <div class="text-small font-medium">Shortcuts for direct requests</div>
           <p class="text-caption text-content-muted">
