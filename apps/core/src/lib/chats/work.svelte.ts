@@ -71,7 +71,7 @@ export interface WorkSession {
   files: string[];
   review: string;
   excluded: number;
-  exclusions: { reason: string; paths: string[] }[];
+  exclusions: { reason: string; paths: string[]; selectable: boolean }[];
   unavailable: boolean;
   blocked: boolean;
 }

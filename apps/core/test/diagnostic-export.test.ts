@@ -40,6 +40,7 @@ test('the same closed schema guards storage, report and clear', async () => {
       'provider.check',
       'mcp.denied',
       'chat.stopped',
+      'chat.commitSelection',
       'voice.state',
       'chat.failed',
       'ui.failed',
@@ -66,6 +67,8 @@ test('the same closed schema guards storage, report and clear', async () => {
       }
     }
     record('openBrain.import', { outcome: 'complete', token: secret } as { outcome: 'complete' });
+    // @ts-expect-error commit selections must never log file names
+    record('chat.commitSelection', { outcome: 'committed', files: [secret] });
     const rows = db.read(0);
     assert.equal(rows.length, 3);
     assert.equal(db.add({ ...rows[0], build: secret }), false);

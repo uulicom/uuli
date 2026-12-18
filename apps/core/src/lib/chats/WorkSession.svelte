@@ -31,6 +31,33 @@
   const total = $derived(count + session.excluded);
   let panel = $state<'details' | 'changes' | null>(null);
   let message = $state('');
+  const optional = $derived(session.exclusions.filter((g) => g.selectable).flatMap((g) => g.paths));
+  const eligible = $derived([...session.files, ...optional]);
+  let choice = $state.raw<{ review: string; files: Set<string> }>();
+  const stale = $derived(!!choice && choice.review !== session.review);
+  const selected = $derived(stale ? new Set<string>() : (choice?.files ?? new Set(session.files)));
+  const extra = $derived(optional.filter((f) => selected.has(f)));
+  let confirmingReview = $state<string>();
+  const commitLabel = $derived(
+    selected.size
+      ? `Commit ${selected.size.toLocaleString()} ${selected.size === 1 ? 'file' : 'files'} locally`
+      : 'Commit locally'
+  );
+
+  function choose(paths: string[], include: boolean) {
+    const files = new Set(selected);
+    for (const path of paths) {
+      if (include) files.add(path);
+      else files.delete(path);
+    }
+    confirmingReview = undefined;
+    choice = { review: session.review, files };
+  }
+
+  function showChanges() {
+    if (!choice) choice = { review: session.review, files: new Set(session.files) };
+    panel = 'changes';
+  }
   let detailsButton: HTMLButtonElement;
   let changesButton = $state<HTMLButtonElement>();
   let confirming = $state(false);
@@ -52,19 +79,27 @@
     (trigger ?? detailsButton).focus();
   }
 
-  async function commit(e: SubmitEvent) {
-    e.preventDefault();
-    if (busy || session.blocked || session.unavailable || !count) return;
+  async function commit(confirmed = false) {
+    if (busy || stale || session.unavailable || !selected.size) return;
+    if (confirmed && confirmingReview !== session.review) return;
+    if (extra.length && !confirmed) {
+      confirmingReview = session.review;
+      return;
+    }
     if (
       await post({
         session: session.id,
         review: session.review,
+        files: [...selected],
+        ...(extra.length ? { confirmUnverified: true } : {}),
         commit: message.trim() || 'Changes made with Uuli'
       })
     ) {
       message = '';
+      choice = undefined;
       panel = null;
     }
+    confirmingReview = undefined;
   }
 </script>
 
@@ -81,18 +116,53 @@
   }}
 />
 
-{#snippet paths(files: string[])}
+{#snippet paths(files: string[], disabled = false)}
   <ul
     class="text-caption border-border-subtle bg-surface-page rounded-10 divide-border-subtle max-h-[15vh] overflow-y-auto divide-y border"
   >
     {#each files as path (path)}
-      <li class="flex items-start gap-2 px-3 py-2">
-        <Icon name="file" size={15} class="text-content-muted shrink-0" />
-        <span class="copyable min-w-0 font-mono break-all">{path}</span>
+      <li>
+        <label
+          class="flex items-center gap-2 px-3 py-2 {disabled
+            ? 'text-content-muted'
+            : 'hover:bg-accent-surface cursor-pointer'}"
+        >
+          <input
+            type="checkbox"
+            class="accent-(--color-accent) size-4 shrink-0"
+            disabled={busy || disabled}
+            checked={selected.has(path)}
+            onchange={(e) => choose([path], e.currentTarget.checked)}
+          />
+          <bdi class="copyable min-w-0 font-mono break-all whitespace-pre-wrap">{path}</bdi>
+        </label>
       </li>
     {/each}
   </ul>
 {/snippet}
+
+{#if confirmingReview && confirmingReview === session.review && !stale}
+  <Confirm
+    title="Include unverified edits?"
+    confirm={commitLabel}
+    {busy}
+    danger={false}
+    oncancel={() => (confirmingReview = undefined)}
+    onconfirm={() => commit(true)}
+  >
+    <p>
+      Uuli can’t tell whether {extra.length === 1
+        ? 'this file changed'
+        : `these ${extra.length.toLocaleString()} files changed`} after the command ran. This commit will
+      include all current edits to the selected files.
+    </p>
+    <ul
+      class="text-caption bg-surface-page rounded-10 max-h-[25vh] overflow-y-auto p-3 font-mono break-all"
+    >
+      {#each extra as path (path)}<li><bdi>{path}</bdi></li>{/each}
+    </ul>
+  </Confirm>
+{/if}
 
 {#if confirming}
   <Confirm
@@ -113,7 +183,7 @@
         {total === 1 ? 'file from this session has' : 'files from this session have'} uncommitted changes.
       </p>
     {/if}
-    {#if session.excluded}
+    {#if session.excluded > optional.length}
       <p>Some files need separate review in Git.</p>
     {/if}
     <p>
@@ -131,7 +201,7 @@
         class="text-accent-label self-start font-medium hover:underline"
         onclick={() => {
           confirming = false;
-          panel = 'changes';
+          showChanges();
         }}
       >
         Review changes first
@@ -233,7 +303,7 @@
             ? 'bg-accent-surface'
             : ''}"
           aria-expanded={panel === 'changes'}
-          onclick={() => (panel = panel === 'changes' ? null : 'changes')}
+          onclick={() => (panel === 'changes' ? close() : showChanges())}
         >
           {panel === 'changes'
             ? 'Hide changes'
@@ -255,7 +325,14 @@
     {/if}
   </div>
   {#if panel}
-    <div class="border-border-subtle max-h-[35vh] overflow-y-auto border-t px-3.5 pb-3.5">
+    <div
+      class="border-border-subtle max-h-[35vh] has-[details[open]]:max-h-[50vh] overflow-y-auto border-t px-3.5 {panel ===
+        'changes' &&
+      eligible.length &&
+      !session.unavailable
+        ? ''
+        : 'pb-3.5'}"
+    >
       <div class="bg-surface-card sticky top-0 flex items-center gap-2 py-2">
         <h3 class="text-body font-semibold">
           {#if panel === 'details'}Session details
@@ -289,35 +366,77 @@
             </Button>
           </p>
         {:else}
-          {#if count}
-            <p class="text-small mb-1.5 font-medium">
-              {session.blocked ? 'Needs review' : 'Included in this commit'} · {count.toLocaleString()}
+          {#if stale}
+            <p role="status" class="text-small mb-2">
+              The files changed. Select the files you want to commit again.
             </p>
-            {@render paths(session.files)}
           {/if}
-          {#if session.excluded}
-            <details class="text-small mt-2">
+          {#if eligible.length}
+            <div class="text-small mb-1.5 flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span class="me-auto font-medium" aria-live="polite">
+                {selected.size.toLocaleString()} of {total.toLocaleString()} selected
+              </span>
+              <button
+                type="button"
+                class="text-accent-label enabled:hover:underline disabled:opacity-50"
+                disabled={busy || selected.size === eligible.length}
+                onclick={() => choose(eligible, true)}
+              >
+                Select all
+              </button>
+              <button
+                type="button"
+                class="text-accent-label enabled:hover:underline disabled:opacity-50"
+                disabled={busy || !selected.size}
+                onclick={() => choose(eligible, false)}
+              >
+                Deselect all
+              </button>
+            </div>
+          {/if}
+          {#if count}{@render paths(session.files)}{/if}
+          {#each session.exclusions as group}
+            <details class="text-small mt-2 {group.selectable ? 'peer' : ''}">
               <summary class="text-content-secondary cursor-pointer font-medium py-1">
-                Excluded from this commit · {session.excluded.toLocaleString()}
+                {#if group.selectable}
+                  Unverified files · {extra.length.toLocaleString()} of {group.paths.length.toLocaleString()}
+                  selected
+                {:else}
+                  Review in Git · {group.paths.length.toLocaleString()}
+                {/if}
               </summary>
-              {#each session.exclusions as group}
-                <p class="text-caption text-content-secondary my-1.5">{group.reason}</p>
-                {@render paths(group.paths)}
-              {/each}
-              <p class="text-caption text-content-muted mt-1.5">
-                Review these files separately in Git.
-              </p>
+              <p class="text-caption text-content-secondary my-1.5">{group.reason}</p>
+              {#if group.selectable}
+                {@const all = extra.length === group.paths.length}
+                <button
+                  type="button"
+                  class="text-accent-label mb-2 hover:underline"
+                  disabled={busy}
+                  onclick={() => choose(group.paths, !all)}
+                >
+                  {all ? 'Deselect these files' : 'Select these files'}
+                </button>
+              {/if}
+              {@render paths(group.paths, !group.selectable)}
             </details>
-          {:else if !count}
-            <p class="text-content-muted">No files ready to commit from this session.</p>
-          {/if}
-          {#if count && session.blocked}
-            <p class="mt-2">
-              Some files have other edits. Review and commit them in Git to keep your changes
-              separate.
+          {/each}
+          {#if extra.length}
+            <p class="text-caption text-content-secondary mt-1 peer-open:hidden" role="status">
+              Includes {extra.length.toLocaleString()} unverified {extra.length === 1
+                ? 'file'
+                : 'files'}. You’ll confirm before committing.
             </p>
-          {:else if count}
-            <form class="mt-3 flex flex-wrap items-center justify-end gap-2" onsubmit={commit}>
+          {/if}
+          {#if !total}
+            <p class="text-content-muted">No files ready to commit from this session.</p>
+          {:else if eligible.length}
+            <form
+              class="bg-surface-card sticky bottom-0 flex flex-wrap items-center justify-end gap-2 pt-2 pb-3.5"
+              onsubmit={(e) => {
+                e.preventDefault();
+                void commit();
+              }}
+            >
               <input
                 class="field text-small h-8 min-w-0 flex-[1_1_12rem] px-2.5"
                 placeholder="Commit message"
@@ -329,10 +448,9 @@
                 class="h-8"
                 type="submit"
                 variant={pending ? 'secondary' : 'primary'}
-                disabled={busy}
+                disabled={busy || !selected.size}
               >
-                Commit {count.toLocaleString()}
-                {count === 1 ? 'file' : 'files'} locally
+                {commitLabel}
               </Button>
             </form>
           {/if}

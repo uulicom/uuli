@@ -1,6 +1,7 @@
 import { finishWorkRequest, workRequest } from '#lib/server/live/work-wait.ts';
 import { keepCardAction } from '#lib/server/chat-actions.ts';
 import { error, json } from '@sveltejs/kit';
+import { record } from '#lib/server/diagnostics.ts';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { getChat } from '#lib/server/chats.ts';
@@ -94,7 +95,7 @@ export async function GET({ params }) {
 /**
  * { start: folder }: a work session in that repo for this chat, on the user's click.
  * { stop: true, session }: ends that session. { commitsFine: boolean }: the standing yes for commits, on or off. { fetchesFine: boolean }: package downloads in the session.
- * { notNow: true }: drops the offers. { commit: message }: commits what Uuli changed in the
+ * { notNow: true }: drops the offers. { commit, files, review }: commits the selection from this
  * session, on the user's click. Every answer carries the work as it is after the click (`view`), so
  * the bar needs no second read.
  */
@@ -104,6 +105,10 @@ export async function POST({ params, request }) {
   const line = chat.messages.at(-1)?.id;
   const body = (await request.json()) as Record<string, unknown>;
   const { receipt, ...done } = await change(params.id, body);
+  if (typeof body.commit === 'string')
+    record('chat.commitSelection', {
+      outcome: done.ok ? 'committed' : done.message === COMMIT_WORDS.stale ? 'stale' : 'refused'
+    });
   if (done.ok && line && receipt)
     await keepCardAction(params.id, line, crypto.randomUUID(), receipt);
   return json({ ...done, view: await viewOf(params.id) });
@@ -212,10 +217,12 @@ async function change(
   if (typeof body.commit === 'string') {
     const s = sessionOf(chat);
     if (!s) return { ok: false, message: 'There is no work session in this chat.' };
-    const { files, blocked, review, stillCurrent, unavailable } = await sessionFiles(s);
+    const { select, review, unavailable } = await sessionFiles(s);
     if (unavailable || body.session !== s.id || body.review !== review)
       return { ok: false, message: COMMIT_WORDS.stale };
-    if (blocked) return { ok: false, message: COMMIT_WORDS.theirs };
+    const selection = select(body.files, body.confirmUnverified);
+    if (!selection) return { ok: false, message: 'Review the selected files before committing.' };
+    const { files, stillCurrent } = selection;
     const set = newSet(chat, 'session', s.folder, s.id);
     saveSet(set);
     const r = await commitFiles({
@@ -240,7 +247,12 @@ async function change(
       changed: files,
       steps: [r.step]
     });
-    return { ok: true, sha: r.sha, files: r.files, receipt: 'You committed the changes locally.' };
+    return {
+      ok: true,
+      sha: r.sha,
+      files: r.files,
+      receipt: `You committed ${r.files} ${r.files === 1 ? 'file' : 'files'} locally.`
+    };
   }
   error(400, 'start, stop, notNow, commitsFine, fetchesFine or commit');
 }
