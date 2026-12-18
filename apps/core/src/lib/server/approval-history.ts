@@ -4,7 +4,8 @@ import { memory } from '@uuli/memory';
 import type { PermitAsk } from '../permits/types.ts';
 import type { permissionChoices } from '../chats/permissions.ts';
 import { currentTarget } from './chat-context.ts';
-import { idOf, chatChoiceKey, chatTarget } from './chat-models.ts';
+import { faster, type ChatChoice } from '../chats/models.ts';
+import { catalog, idOf, chatChoiceKey, chatTarget } from './chat-models.ts';
 
 type Category =
   | 'chat-mode'
@@ -63,6 +64,40 @@ export async function logApproval(
   } catch {
     console.error('Uuli could not save an approval decision.');
     return false;
+  }
+}
+
+// A bulk move can cover hundreds of chats. Resolve the profiles once and keep
+// only the permission decisions, never a folder name or project path.
+export async function logFolderModes(
+  previous: Map<string | null, ChatChoice | null>,
+  next?: ChatChoice
+) {
+  const decisions = [];
+  for (const [chat, old] of previous) {
+    if (old && faster(old.mode) && (old.profile !== next?.profile || old.mode !== next?.mode))
+      decisions.push({ chat, profile: old.profile, decision: 'revoked' });
+    if (next && faster(next.mode))
+      decisions.push({ chat, profile: next.profile, decision: 'allowed' });
+  }
+  if (!decisions.length) return;
+  try {
+    const { profiles } = await catalog();
+    const rows = decisions.map((d) => ({
+      ...d,
+      id: randomUUID(),
+      provider: profiles.find((p) => p.id === d.profile)?.cli ?? null
+    }));
+    await (
+      await memory()
+    ).db.query(
+      `insert into approval_history (id,chat_id,provider,profile_id,category,decision,scope)
+       select id,chat,provider,profile,'chat-mode',decision,case when chat is null then 'folder' else 'chat' end
+       from jsonb_to_recordset($1::jsonb) as d(id text,chat text,provider text,profile text,decision text)`,
+      [JSON.stringify(rows)]
+    );
+  } catch {
+    console.error('Uuli could not save folder mode decisions.');
   }
 }
 

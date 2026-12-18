@@ -3,6 +3,7 @@ import { error } from '@sveltejs/kit';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import type { FolderDefaults } from '../chats/models.ts';
+import { logFolderModes } from './approval-history.ts';
 import { checkedChoice } from './chat-models.ts';
 import { sensitiveInput } from './direct-input.ts';
 import { addable } from './live/write-scope.ts';
@@ -45,7 +46,6 @@ export async function checkDefaults(raw: unknown): Promise<FolderDefaults> {
   }
   if (choice !== undefined) {
     defaults.choice = await checkedChoice(choice);
-    if (defaults.choice.mode) error(400, 'Choose a mode in a chat.');
     if (defaults.choice.override?.effort === 'persistent')
       error(400, 'Choose Persistent in a chat.');
   }
@@ -86,8 +86,12 @@ export async function folderDefaults(id: string) {
 export async function saveDefaults(id: string, raw: unknown) {
   const defaults = await checkDefaults(raw);
   const db = (await memory()).db;
-  await db.transaction(async (tx) => {
-    if (!(await tx.query('select 1 from chat_folders where id=$1', [id])).rows.length) error(404);
+  const old = await db.transaction(async (tx) => {
+    const result = await tx.query<{ value: FolderDefaults | null }>(
+      'select s.value from chat_folders f left join settings s on s.key=$2 where f.id=$1 for update of f',
+      [id, folderKey(id)]
+    );
+    if (!result.rows.length) error(404);
     if (
       !defaults.choice &&
       !defaults.project &&
@@ -100,8 +104,24 @@ export async function saveDefaults(id: string, raw: unknown) {
         'insert into settings(key,value) values ($1,$2::jsonb) on conflict(key) do update set value=excluded.value',
         [folderKey(id), JSON.stringify(defaults)]
       );
+    return result.rows[0].value;
   });
+  if (
+    old?.choice?.mode !== defaults.choice?.mode ||
+    old?.choice?.profile !== defaults.choice?.profile ||
+    old?.project !== defaults.project ||
+    old?.isolated !== defaults.isolated
+  )
+    await logFolderModes(new Map([[null, old?.choice ?? null]]), defaults.choice);
   return defaults;
+}
+
+// Only bind Auto to a project when both were chosen together. startAuto rechecks
+// isolation, access and the exact project before creating a worktree.
+export function chatDefaults(defaults: FolderDefaults) {
+  const { choice, project, isolated } = defaults;
+  if (choice?.mode !== 'auto' || !project || isolated === false) return defaults;
+  return { ...defaults, choice: { ...choice, autoProject: project } };
 }
 
 // Copy only the chosen values. The chat can subsequently be edited independently.
@@ -111,7 +131,10 @@ export const APPLY_DEFAULTS = `insert into settings(key,value)
  cross join (values ('chat-model:', $2::jsonb->'choice'), ('chat-project:', $2::jsonb->'project'), ('chat-connectors:', $2::jsonb->'connectors'), ('chat-isolated:', $2::jsonb->'isolated')) as prefs(prefix,item)
  where item is not null
  on conflict(key) do update set value=case
- when settings.value->>'profile'=excluded.value->>'profile' and
- (excluded.value->'override' is null or
-  (settings.value#>>'{override,model}'=excluded.value#>>'{override,model}' and excluded.value#>>'{override,effort}'=''))
- then settings.value else excluded.value end`;
+ when settings.value->>'profile'=excluded.value->>'profile' then
+   (case when excluded.value ? 'mode' then settings.value - 'mode' - 'autoProject'
+         else settings.value end)
+   || (case when settings.value#>>'{override,model}'=excluded.value#>>'{override,model}'
+                 and excluded.value#>>'{override,effort}'=''
+            then excluded.value - 'override' else excluded.value end)
+ else excluded.value end`;

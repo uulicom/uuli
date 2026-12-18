@@ -5,6 +5,7 @@
 import { error } from '@sveltejs/kit';
 import {
   APPLY_DEFAULTS,
+  chatDefaults,
   checkDefaults,
   folderKey,
   connectorKey,
@@ -12,6 +13,9 @@ import {
   treeKey,
   projectKey
 } from './folder-defaults.ts';
+import type { ChatChoice } from '../chats/models.ts';
+import { logFolderModes } from './approval-history.ts';
+import { sessionOf, setPreset } from './live/session.ts';
 import { chatChoiceKey } from './chat-models.ts';
 import { randomUUID } from 'node:crypto';
 import { memory } from '@uuli/memory';
@@ -193,7 +197,8 @@ export async function moveChats(
   const db = (await memory()).db;
   const selected = apply === undefined ? undefined : await checkDefaults(apply);
   if (selected && !folder) error(400);
-  return db.transaction(async (tx) => {
+  const changes = new Map<string, ChatChoice | null>();
+  const count = await db.transaction(async (tx) => {
     if (folder !== null) {
       const f = await tx.query<{ matches: boolean }>(
         'select s.value @> $3::jsonb as matches from chat_folders f left join settings s on s.key=$2 where f.id=$1',
@@ -213,10 +218,30 @@ export async function moveChats(
       `update chats set folder_id = $2, archived_at = null where id = any($1::text[]) returning id`,
       [list, folder]
     );
-    if (selected)
-      await tx.query(APPLY_DEFAULTS, [r.rows.map((c) => c.id), JSON.stringify(selected)]);
+    if (selected) {
+      const moved = r.rows.map((c) => c.id);
+      if (selected.choice) {
+        const old = await tx.query<{ id: string; choice: ChatChoice | null }>(
+          "select id, value as choice from unnest($1::text[]) as ids(id) left join settings on key='chat-model:' || id",
+          [moved]
+        );
+        for (const { id, choice } of old.rows)
+          if (selected.choice.mode || (choice?.mode && choice.profile !== selected.choice.profile))
+            changes.set(id, choice);
+      }
+      await tx.query(APPLY_DEFAULTS, [moved, JSON.stringify(chatDefaults(selected))]);
+    }
     return r.rows.length;
   });
+  // A folder move never grants permissions to an already open checkout.
+  const next = selected?.choice;
+  for (const id of changes.keys()) {
+    const s = sessionOf(id);
+    if (s?.preset && (s.preset.profile !== next?.profile || s.preset.mode !== next?.mode))
+      setPreset(id, s.id, '');
+  }
+  await logFolderModes(changes, next);
+  return count;
 }
 
 /**

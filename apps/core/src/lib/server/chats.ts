@@ -1,6 +1,7 @@
 import type { FolderDefaults } from '../chats/models.ts';
 import {
   APPLY_DEFAULTS,
+  chatDefaults,
   folderKey,
   connectorKey,
   isolationKey,
@@ -146,11 +147,14 @@ export async function chatPieces(most = 6): Promise<ChatPiece[]> {
   return r.rows;
 }
 
-export async function createChat(opts: {
-  title?: string;
-  context?: string | null;
-  folder?: string;
-}): Promise<Chat> {
+export async function createChat(
+  opts: {
+    title?: string;
+    context?: string | null;
+    folder?: string;
+  },
+  inheritChoice = true
+): Promise<Chat> {
   const db = (await memory()).db;
   const id = randomUUID();
   if (opts.folder !== undefined) {
@@ -167,11 +171,12 @@ export async function createChat(opts: {
         'select value from settings where key=$1',
         [key]
       );
-      if (prefs.rows.length)
-        await tx.query(APPLY_DEFAULTS, [
-          [id],
-          JSON.stringify(safeFolderDefaults(prefs.rows[0].value))
-        ]);
+      if (prefs.rows.length) {
+        const defaults = safeFolderDefaults(prefs.rows[0].value);
+        // Explicit choices and delegated chats provide their own profile and permissions.
+        if (!inheritChoice) delete defaults.choice;
+        await tx.query(APPLY_DEFAULTS, [[id], JSON.stringify(chatDefaults(defaults))]);
+      }
       return result.rows[0];
     });
   }

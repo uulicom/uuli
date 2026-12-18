@@ -223,6 +223,123 @@ test('folder settings are copied at creation, optional on moves and never grant 
   assert.equal(await mem.getSetting(chatChoiceKey(original.id)), null);
 });
 
+test('a folder mode starts new chats with its profile and project, never a supplied grant', async (t) => {
+  const { createFolder, deleteFolder } = await import('../src/lib/server/chat-folders.ts');
+  const { saveDefaults, folderDefaults } = await import('../src/lib/server/folder-defaults.ts');
+  const folder = (await createFolder('Orchard'))!.id;
+  const child = (await createFolder('Seeds', folder))!.id;
+  t.after(async () => {
+    await deleteFolder(child, { chats: 'delete' });
+    await deleteFolder(folder, { chats: 'delete' });
+  });
+  const { profiles } = await catalog();
+  const profile = profiles.find((p) => p.cli === 'codex')!.id;
+  const choice = { profile, mode: 'auto' };
+  const project = '~/Orchard';
+  mkdirSync(join(home, 'Orchard', '.git'), { recursive: true });
+  await assert.rejects(saveDefaults(folder, { choice: { profile, mode: 'other' } }), {
+    status: 400
+  });
+  await assert.rejects(
+    saveDefaults(folder, {
+      choice: { profile: profiles.find((p) => p.cli === 'grok')!.id, mode: 'auto' }
+    }),
+    { status: 400 }
+  );
+  await saveDefaults(folder, {
+    choice: { ...choice, autoProject: '~/Unrelated' },
+    project,
+    isolated: true
+  });
+  assert.deepEqual(await folderDefaults(folder), { choice, project, isolated: true });
+  assert.ok(
+    (
+      await mem.db.query(
+        "select 1 from approval_history where category='chat-mode' and scope='folder' and decision='allowed' and profile_id=$1 and provider='codex'",
+        [profile]
+      )
+    ).rows.length
+  );
+  const make = async (body: unknown) =>
+    (await (await create.POST(send(body) as Parameters<typeof create.POST>[0])).json()).chat.id;
+  const chat = await make({ folder });
+  assert.deepEqual(await mem.getSetting(chatChoiceKey(chat)), { ...choice, autoProject: project });
+  assert.equal((await chatTarget(chat))?.mode, 'auto');
+  assert.equal(
+    (
+      await mem.db.query(
+        "select id from approval_history where chat_id=$1 and category='chat-mode' and decision='allowed'",
+        [chat]
+      )
+    ).rows.length,
+    1
+  );
+  assert.equal((await chatTarget(await make({ folder: child })))?.mode, undefined);
+  assert.equal((await chatTarget(await make({ folder, choice: { profile } })))?.mode, undefined);
+  await saveDefaults(folder, { choice, project, isolated: false });
+  assert.deepEqual(await mem.getSetting(chatChoiceKey(await make({ folder }))), choice);
+  await saveDefaults(folder, {});
+  assert.equal((await chatTarget(await make({ folder })))?.mode, undefined);
+  assert.equal((await chatTarget(chat))?.mode, 'auto');
+});
+
+test('a move applies only the reviewed mode, profile, model and project', async (t) => {
+  const { createFolder, deleteFolder, moveChats } =
+    await import('../src/lib/server/chat-folders.ts');
+  const { saveDefaults } = await import('../src/lib/server/folder-defaults.ts');
+  const folder = (await createFolder('Project'))!.id;
+  t.after(async () => {
+    await deleteFolder(folder, { chats: 'delete' });
+  });
+  const { primary, profiles } = await catalog();
+  const profile = profiles.find((p) => p.cli === 'codex')!.id;
+  const override = { model: 'example', effort: 'xhigh' };
+  const choice = { profile, mode: 'auto' };
+  const project = '~/Project';
+  mkdirSync(join(home, 'Project', '.git'), { recursive: true });
+  const chat = (await createChat({})).id;
+  const ids = [chat, (await createChat({})).id];
+  const pick = () => mem.getSetting(chatChoiceKey(chat));
+  await save({ chat, choice: { profile, override, mode: 'plan' } });
+  await saveDefaults(folder, { choice, project, isolated: true });
+  await moveChats(ids, folder);
+  assert.deepEqual(await pick(), { profile, override, mode: 'plan' });
+  const { startSession, stopSession, sessionOf, setPreset } =
+    await import('../src/lib/server/live/session.ts');
+  const started = startSession(chat, join(home, 'Project'), access);
+  assert.ok(started.ok);
+  t.after(() => {
+    stopSession(chat);
+  });
+  await moveChats(ids, folder, { choice });
+  assert.equal(sessionOf(chat)?.preset, undefined);
+  assert.ok(setPreset(chat, started.session.id, profile, 'auto'));
+  assert.deepEqual(await pick(), { ...choice, override });
+  assert.deepEqual(await mem.getSetting(chatChoiceKey(ids[1])), choice);
+  await moveChats(ids, folder, { choice, project, isolated: true });
+  assert.deepEqual(await pick(), { ...choice, override, autoProject: project });
+  const other = { model: 'second', effort: 'low' };
+  await saveDefaults(folder, { choice: { profile, override: other, mode: 'ask' } });
+  await assert.rejects(moveChats(ids, folder, { choice }), { status: 409 });
+  await moveChats(ids, folder, { choice: { profile, override: other } });
+  assert.deepEqual(await pick(), { ...choice, override: other, autoProject: project });
+  const revocations = async () =>
+    (
+      await mem.db.query<{ chat_id: string }>(
+        "select chat_id from approval_history where chat_id=any($1::text[]) and category='chat-mode' and decision='revoked' and profile_id=$2",
+        [ids, profile]
+      )
+    ).rows.map((r) => r.chat_id);
+  const before = await revocations();
+  await moveChats(ids, folder, { choice: { profile, mode: 'ask' } });
+  assert.deepEqual(await pick(), { profile, override: other, mode: 'ask' });
+  assert.equal(sessionOf(chat)?.preset, undefined);
+  assert.deepEqual((await revocations()).sort(), [...before, ...ids].sort());
+  await saveDefaults(folder, { choice: { profile: primary } });
+  await moveChats(ids, folder, { choice: { profile: primary } });
+  assert.deepEqual(await pick(), { profile: primary });
+});
+
 test('only connected profiles and supported model options reach the picker', async () => {
   const { profiles } = await catalog();
   assert.deepEqual(
@@ -460,7 +577,7 @@ test('a folder can opt out of connectors independently of isolation and AI setti
   assert.equal(await mem.getSetting(connectorKey(chat.id)), null);
 });
 
-test('modes stay with one chat and profile and never become global or folder defaults', async (t) => {
+test('modes stay with a supported profile and never become global defaults', async (t) => {
   const before = await mem.getSetting('access');
   t.after(async () => {
     await mem.setSetting('access', before);
@@ -478,7 +595,7 @@ test('modes stay with one chat and profile and never become global or folder def
       save({ chat, choice, reviewed: { session: 'expired', downloads: false } }),
       { status: 409 }
     );
-    await assert.rejects(checkDefaults({ choice }), { status: 400 });
+    assert.deepEqual(await checkDefaults({ choice }), { choice });
     await assert.rejects(save({ defaults: true, choice }));
     await assert.rejects(save({ chat, choice: { profile, mode: 'bypass' } }), { status: 400 });
     for (const mode of ['plan', 'ask', 'edits', 'approve', 'auto']) {

@@ -1,5 +1,5 @@
 import { logApproval } from '#lib/server/approval-history.ts';
-import { faster } from '#lib/chats/models.ts';
+import { faster, type ChatChoice } from '#lib/chats/models.ts';
 import { checkedChoice, chatChoiceKey } from '#lib/server/chat-models.ts';
 import { checkInput } from '#lib/server/direct-input.ts';
 import { error, json } from '@sveltejs/kit';
@@ -45,8 +45,11 @@ export async function POST({ request }) {
   );
   for (const { id } of empty.rows) await deleteChat(id, { onlyEmpty: true });
   const choice = body.choice != null ? await checkedChoice(body.choice) : null;
-  const chat = await createChat(body);
+  const chat = await createChat(body, !choice);
   if (choice) await (await memory()).setSetting(chatChoiceKey(chat.id), choice);
-  if (faster(choice?.mode)) await logApproval(chat.id, 'chat-mode', 'allowed', 'chat');
+  const applied =
+    choice ??
+    (body.folder ? await (await memory()).getSetting<ChatChoice>(chatChoiceKey(chat.id)) : null);
+  if (faster(applied?.mode)) await logApproval(chat.id, 'chat-mode', 'allowed', 'chat');
   return json({ chat });
 }

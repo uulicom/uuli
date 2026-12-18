@@ -70,11 +70,14 @@ async function startOne(
   choice: NonNullable<ChatBatch['choice']>
 ) {
   const mem = await memory();
-  const child = await createChat({
-    folder: where.folder,
-    context: 'handoff:' + parent,
-    title: where.hidden ? 'Private chat' : task.title
-  });
+  const child = await createChat(
+    {
+      folder: where.folder,
+      context: 'handoff:' + parent,
+      title: where.hidden ? 'Private chat' : task.title
+    },
+    false
+  );
   const id = child.id;
   // The brief is model output. Keep it in answer history and carry its untrusted provenance
   // into every subsequent turn. Only the fixed message shown on the card is sent as the user.
