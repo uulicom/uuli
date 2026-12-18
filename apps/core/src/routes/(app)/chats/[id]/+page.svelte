@@ -216,11 +216,13 @@
   });
   const unseen = $derived(unseenPosts(updateIds, updateReads[id]));
   const updateCount = $derived(unseen.length);
+  let tail: ReturnType<typeof followTail> | undefined;
   function jumpToUpdates() {
     const posts = scroller?.querySelectorAll<HTMLElement>('[data-chat-update]');
     const first = Array.from(posts ?? []).find((p) => p.dataset.chatUpdate === unseen[0]);
     if (first) first.scrollIntoView({ block: 'start' });
     else scroller?.scrollTo({ top: scroller.scrollHeight });
+    tail?.jumped();
   }
   function readTail() {
     if (
@@ -274,6 +276,7 @@
         );
         if (!card) return;
         card.scrollIntoView({ block: 'center', behavior: 'instant' });
+        tail?.jumped();
         card.tabIndex = -1;
         card.focus({ preventScroll: true });
         reviewTarget.current = undefined;
@@ -454,7 +457,12 @@
   // Follow actual layout, including late cards, image loads and composer height changes.
   $effect(() => {
     void id;
-    if (scroller && content) return followTail(scroller, content);
+    if (!scroller || !content) return;
+    tail = followTail(scroller, content);
+    return () => {
+      tail?.destroy();
+      tail = undefined;
+    };
   });
 
   /** An answer that was showing as it was written takes its place without rising in again. */
