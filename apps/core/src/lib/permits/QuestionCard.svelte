@@ -80,7 +80,7 @@
         </button>
       {/each}
       <input
-        class="rounded-8 min-w-0 border border-border-control bg-surface-page px-3 py-2"
+        class="focus-visible:outline-none focus:border-accent-label rounded-8 min-w-0 border border-border-control bg-surface-page px-3 py-2"
         maxlength="2000"
         placeholder="Type your own answer"
         aria-label={'Your answer to ' + question.question}
