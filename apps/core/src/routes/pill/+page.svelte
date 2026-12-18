@@ -7,6 +7,7 @@
   import { onMount, tick } from 'svelte';
   import { still } from '#lib/ui/motion.ts';
   import MarkCircle from '#lib/brand/MarkCircle.svelte';
+  import UuliDraw from '#lib/brand/UuliDraw.svelte';
   import Button from '#lib/ui/Button.svelte';
   import Chip from '#lib/ui/Chip.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
@@ -241,6 +242,7 @@
   let over = $state(false);
   let open = $state(false);
   let notifications = $state(false);
+  let openFailed = $state(false);
   let rows = $state.raw<HudChat[]>([]);
   const counts = $derived(hudCounts(rows, permits.asks));
   onMount(followPermits);
@@ -381,6 +383,7 @@
     clearTimeout(closing);
     clearTimeout(opening);
     if (!next) {
+      openFailed = false;
       notifications = false;
       choosingMic = false;
       micChoice = '';
@@ -2087,7 +2090,20 @@
     held?.kind === 'agent' || (busy && voiceAsk) ? 'w-[27rem]' : held ? 'w-[18rem]' : ''
   );
   const border = devProfile ? 'border-dev-profile' : 'border-accent';
+  // The shell measures the visible row. Keep its usual footprint during a drag or voice status.
+  const notify = $derived(
+    counts.decisions > 0 && !unfolded && !showActivity && !dragging && !flash && !waiting
+  );
   const drawer = $derived(unfolded && notifications && !showActivity);
+  async function openUuli() {
+    if (!inShell()) {
+      window.open('/', '_blank', 'noopener');
+      return;
+    }
+    if (await shell<boolean>('pill_open')) fold();
+    else openFailed = true;
+  }
+
   function toggleNotifications() {
     choosingMic = false;
     typing = false;
@@ -2136,7 +2152,10 @@
     </div>
   {/if}
   <div
-    class="shadow-2 relative flex border {border} {unfolded || showActivity || flash || waiting
+    class="shadow-2 relative flex {notify ? 'border-2' : 'border'} {border} {unfolded ||
+    showActivity ||
+    flash ||
+    waiting
       ? 'bg-surface-card overflow-hidden'
       : 'bg-ink-900'} {unfolded && !showActivity
       ? 'rounded-20 w-[33rem]'
@@ -2148,7 +2167,9 @@
         ? unfolded
           ? 'h-11 w-[19rem] ps-1.5 pe-3.5'
           : 'h-11 max-w-[30rem] px-3.5'
-        : 'h-8 cursor-grab active:cursor-grabbing'} {unfolded || flash || waiting
+        : notify
+          ? 'size-16 justify-center cursor-grab active:cursor-grabbing'
+          : 'h-8 cursor-grab active:cursor-grabbing'} {unfolded || flash || waiting
         ? 'px-[3px]'
         : ''} {showActivity ? shortcutWidth : ''} {unfolded && !showActivity
         ? 'justify-center text-caption text-content-muted font-semibold tabular-nums'
@@ -2267,19 +2288,28 @@
                 'text-status-success-label'
               )}
             </div>
-            <button
-              type="button"
-              aria-label={'Notifications, ' + counts.decisions + ' waiting'}
-              title="Notifications"
-              aria-pressed={drawer}
-              onclick={toggleNotifications}
-              class="pointer-events-auto pressable text-accent-label aria-pressed:bg-accent-surface hover:bg-accent-surface flex h-7 items-center gap-1 rounded-8 px-1.5"
-            >
-              <Icon name="bell" size={17} />
-              {#if counts.decisions > 0}
-                <span>{counts.decisions > 99 ? '99+' : counts.decisions}</span>
-              {/if}
-            </button>
+            <div class="pointer-events-auto flex items-center gap-1">
+              <button
+                type="button"
+                class="pressable text-accent-label hover:bg-accent-surface flex h-7 items-center gap-1 rounded-8 px-2"
+                onclick={openUuli}
+              >
+                Open Uuli <Icon name="external" size={14} />
+              </button>
+              <button
+                type="button"
+                aria-label={'Notifications, ' + counts.decisions + ' waiting'}
+                title="Notifications"
+                aria-pressed={drawer}
+                onclick={toggleNotifications}
+                class="pressable text-accent-label aria-pressed:bg-accent-surface hover:bg-accent-surface flex h-7 items-center gap-1 rounded-8 px-1.5"
+              >
+                <Icon name="bell" size={17} />
+                {#if counts.decisions > 0}
+                  <span>{counts.decisions > 99 ? '99+' : counts.decisions}</span>
+                {/if}
+              </button>
+            </div>
           </div>
         {/if}
       {/if}
@@ -2315,15 +2345,20 @@
           {/if}
         </span>
       {:else if !unfolded}
-        <MarkCircle size={flash || waiting ? 26 : 32} label="Uuli" />
+        {#if notify}
+          <UuliDraw loop width={48} />
+        {:else}
+          <MarkCircle size={flash || waiting ? 26 : 32} label="Uuli" />
+        {/if}
         {#if counts.decisions && !dragging}
           <span
-            class="text-caption bg-accent-label text-action-primary-label pointer-events-none grid h-[18px] min-w-[18px] place-items-center rounded-full px-1 font-bold tabular-nums {flash ||
-            waiting
-              ? ''
-              : 'absolute -inset-bs-2 -end-2'}"
+            class="bg-accent-label text-action-primary-label pointer-events-none grid place-items-center rounded-full px-1 font-bold tabular-nums {notify
+              ? 'text-small absolute -inset-bs-1 -end-1 h-[22px] min-w-[22px]'
+              : 'text-caption h-[18px] min-w-[18px]'}"
             role="status"
-            aria-label={counts.decisions + ' decisions waiting'}
+            aria-label={counts.decisions === 1
+              ? '1 decision waiting'
+              : counts.decisions + ' decisions waiting'}
           >
             {counts.decisions > 99 ? '99+' : counts.decisions}
           </span>
@@ -2360,6 +2395,11 @@
       {/if}
     </div>
 
+    {#if openFailed}
+      <p class="text-caption text-content-secondary px-3 py-1" role="alert">
+        Couldn’t open Uuli. Try again from the Dock.
+      </p>
+    {/if}
     {#if drawer}
       <Notifications {rows} close={fold} />
     {:else if unfolded && choosingMic}

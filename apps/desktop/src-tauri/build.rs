@@ -40,6 +40,7 @@ fn main() {
             "set_appearance",
             "paste_draft",
             "pill_settings",
+            "pill_open",
             "pill_chat",
             "pill_audio",
             "pill_warp",

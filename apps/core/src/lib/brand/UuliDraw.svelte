@@ -91,32 +91,28 @@
     transform: translate(118px, 18px);
   }
 
-  /* Once: the parts play through and keep their last frame. */
-  .playing .body {
-    animation:
-      uuli-mark-body 5.6s linear both,
-      uuli-mark-show-body 5.6s step-end both;
-  }
-  .playing .li {
-    animation:
-      uuli-mark-li 5.6s linear both,
-      uuli-mark-show-li 5.6s step-end both;
-  }
-  .playing .eye {
-    animation:
-      uuli-mark-eye 5.6s linear both,
-      uuli-mark-show-eye 5.6s step-end both;
-  }
-  .playing.loop :is(.body, .li, .eye) {
-    animation-iteration-count: infinite;
-  }
-  .playing.loop .whole {
-    animation: uuli-mark-fade 5.6s linear infinite;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .playing :is(.whole, .body, .li, .eye) {
-      animation: none;
+  @media (prefers-reduced-motion: no-preference) {
+    /* Once: the parts play through and keep their last frame. */
+    .playing .body {
+      animation:
+        uuli-mark-body 5.6s linear both,
+        uuli-mark-show-body 5.6s step-end both;
+    }
+    .playing .li {
+      animation:
+        uuli-mark-li 5.6s linear both,
+        uuli-mark-show-li 5.6s step-end both;
+    }
+    .playing .eye {
+      animation:
+        uuli-mark-eye 5.6s linear both,
+        uuli-mark-show-eye 5.6s step-end both;
+    }
+    .playing.loop :is(.body, .li, .eye) {
+      animation-iteration-count: infinite;
+    }
+    .playing.loop .whole {
+      animation: uuli-mark-fade 5.6s linear infinite;
     }
   }
 </style>
