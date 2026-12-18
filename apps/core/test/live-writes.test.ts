@@ -1530,6 +1530,8 @@ describe('a work session', () => {
       assert.deepEqual(await draftMessage(chat, opts, signal), {
         message: 'Explain the marsh tide'
       });
+      const rows = await (await memory()).egress({ limit: 5 });
+      assert.ok(rows.some((r) => r.purpose === 'commit-message'));
       const runs = JSON.stringify(fake.runs);
       assert.match(runs, /water dynamics/);
       assert.doesNotMatch(runs, /unrelated/);
