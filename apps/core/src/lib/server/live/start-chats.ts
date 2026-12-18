@@ -55,8 +55,8 @@ async function destination(parent: string, turn: LiveTurn) {
     connectors,
     folder: source.folder_id ?? undefined,
     hidden,
-    target,
-    choice,
+    target: { ...target, mode: undefined, autoProject: undefined },
+    choice: { profile: choice.profile, override: choice.override },
     project,
     base
   };

@@ -85,6 +85,8 @@ export interface WorkSession {
 }
 
 export type WorkOffer = {
+  mode?: import('./models.ts').ChatMode;
+  downloads?: boolean;
   requestId?: string;
   base: 'main' | 'local' | 'head';
   path: string;

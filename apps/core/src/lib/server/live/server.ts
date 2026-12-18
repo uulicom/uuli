@@ -525,7 +525,8 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
   const list = turn.list;
   if (list) {
     registerList(server, turn, list);
-    registerDraft(server, turn, (read) => answer(turn, 'how_they_write', read));
+    if (turn.mode !== 'plan')
+      registerDraft(server, turn, (read) => answer(turn, 'how_they_write', read));
     registerDayTools(server, now, (tool, read) => answer(turn, tool, read));
     // Earlier chats, found and read whole, never this one
     // (docs/decisions/2026-12-09_a-chat-can-find-and-open-earlier-chats.md).
@@ -535,7 +536,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
   }
   // A Make idea ends with a draft in this chat. Only stored reads and drafting are available.
   if (turn.tools.makeIdea) return server;
-  if (turn.devTools)
+  if (turn.mode !== 'plan' && turn.devTools)
     registerDevTools(server, turn.devTools, (tool, read) => answer(turn, tool, read));
   if (turn.canStartChats && turn.chat && turn.list?.line)
     server.registerTool(
@@ -561,7 +562,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
           (await import('./start-chats.ts')).startChats(turn, tasks)
         )
     );
-  if (turn.chat && canLaunch() && !turn.access?.privateMode)
+  if (turn.mode !== 'plan' && turn.chat && canLaunch() && !turn.access?.privateMode)
     server.registerTool(
       'open_application' satisfies LiveTool,
       {
@@ -625,9 +626,9 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
         };
       }
     );
-  if (list) registerScamSteps(server, turn);
+  if (turn.mode !== 'plan' && list) registerScamSteps(server, turn);
   // What a kept telling bears on goes back through the tool's gate and the ledger, like any read.
-  if (list)
+  if (turn.mode !== 'plan' && list)
     registerNote(
       server,
       turn,
@@ -635,7 +636,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
       (read) => answer(turn, 'note', read)
     );
   // The control lines as tools (docs/decisions/2026-12-09_what-the-ai-does-it-does-with-a-tool.md).
-  if (list) {
+  if (turn.mode !== 'plan' && list) {
     registerForget(server, turn, () => list.own.text);
     registerBucketUse(server, {
       lines: turn.lines,
@@ -955,7 +956,7 @@ function registerList(server: McpServer, turn: LiveTurn, list: ListTurn): void {
     },
     () => answer(turn, 'list_items', (gate) => listItems(undefined, gate, now))
   );
-  if (turn.tools.makeIdea) return;
+  if (turn.tools.makeIdea || turn.mode === 'plan') return;
   server.registerTool(
     'change_item' satisfies LiveTool,
     {

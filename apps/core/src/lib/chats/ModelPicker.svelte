@@ -1,5 +1,7 @@
 <script lang="ts">
   import { get, send } from '#lib/api.ts';
+  import ModePicker from './ModePicker.svelte';
+  import type { ModeScope } from './models.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
@@ -88,7 +90,7 @@
     onchange?.(active?.cli, active?.signInId);
   });
 
-  async function choose(next: ChatChoice | null) {
+  async function choose(next: ChatChoice | null, reviewed?: ModeScope) {
     if (locked || !data) return;
     if (!chat && !defaults) {
       home = next;
@@ -100,11 +102,14 @@
       await send(
         '/api/chat-models',
         'POST',
-        defaults ? { defaults: true, choice: next } : { chat, choice: next }
+        defaults ? { defaults: true, choice: next } : { chat, choice: next, reviewed }
       );
       if (version !== generation) return;
       if (defaults && active && next?.override) active.saved = next.override;
-      else data.choice = next;
+      else {
+        data.choice = next;
+        window.dispatchEvent(new Event('uuli-download-access'));
+      }
     } catch {
       toast('Couldn’t save this AI choice. Check your profile and try again.');
     } finally {
@@ -121,7 +126,11 @@
         profile: active.id,
         scope: active.pageAccess
       });
-      toast('Uuli will ask again before reading new links from outside the chat.');
+      toast(
+        choice?.mode === 'auto'
+          ? 'Saved permission removed. Auto still allows public pages in this chat.'
+          : 'Uuli will ask again before reading new links from outside the chat.'
+      );
     } catch {
       toast('Couldn’t change web page access. Check this AI profile.');
     } finally {
@@ -130,7 +139,7 @@
     }
   }
   function change(override: ModelChoice) {
-    if (active) void choose({ profile: active.id, override });
+    if (active) void choose({ profile: active.id, override, mode: choice?.mode });
   }
   const style =
     'rounded-8! bg-transparent! hover:bg-surface-card-hover! text-content-secondary! border-transparent! shadow-none!';
@@ -204,6 +213,20 @@
           onchange={(effort) => change({ model: selected.model, effort })}
         />
       {/if}
+      {#if !defaults && (active.cli === 'codex' || active.cli === 'claude')}
+        {@const profile = active}
+        {#key (chat ?? 'home') + profile.id}
+          <ModePicker
+            {chat}
+            {locked}
+            {style}
+            value={choice?.mode ?? 'ask'}
+            provider={AI_NAME[profile.cli] + ' · ' + profile.label}
+            onchange={(mode, scope) =>
+              void choose({ profile: profile.id, override: choice?.override, mode }, scope)}
+          />
+        {/key}
+      {/if}
     {:else}
       <span class="text-status-danger-label text-small">Choose an available profile.</span>
     {/if}
@@ -233,7 +256,7 @@
           disabled={revoking || saving}
           onclick={() => void askAgain()}
         >
-          Ask each time
+          {choice?.mode === 'auto' ? 'Remove saved access' : 'Ask each time'}
         </button>
       </div>
     {/if}

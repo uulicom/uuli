@@ -67,7 +67,7 @@ import {
 import { chatConsent, whyWaiting } from './consent.ts';
 import { check, shown } from './scope.ts';
 import type { CitePrefix } from '../recall/prompt.ts';
-import { offer, sessionOf } from './session.ts';
+import { offer, sessionOf, recheckSession } from './session.ts';
 import { changedSince, takeSnapshot } from './snapshot.ts';
 import { TURN_FILES, TURN_LINES, type LiveTurn, type WriteTurn } from './turn.ts';
 import {
@@ -282,7 +282,7 @@ async function change(
     !repoOf(c.path, parse(c.path).root) &&
     !name.split(/[\\/]/).some((part) => part.startsWith('.'));
   const why = standing ? null : review;
-  const active = sessionOf(w.chat);
+  const active = recheckSession(w.chat, w.session);
   const inSession =
     !!w.session &&
     !!c.root.session &&
@@ -330,7 +330,7 @@ async function change(
     const dirty = inSession && first && ((await dirtyNow(c.root.path, [rel]))?.has(rel) ?? true);
     if (turn.closed || turn.signal.aborted) return said('This question has ended.');
     if (inSession) {
-      const latest = sessionOf(w.chat);
+      const latest = recheckSession(w.chat, w.session);
       if (!latest || latest.id !== w.session?.id || latest.folder !== c.root.path)
         return said(NO_SESSION);
       if (latest.fileSaving !== active?.fileSaving)
@@ -1045,7 +1045,7 @@ async function ensureCommands(w: WriteTurn) {
   return !!(await w.requestCommands?.()) && commandsAllowed(w);
 }
 function commandsAllowed(w: WriteTurn) {
-  const latest = sessionOf(w.chat);
+  const latest = recheckSession(w.chat, w.session);
   return latest && latest.id === w.session?.id && latest.commandsFine === true;
 }
 
@@ -1090,7 +1090,10 @@ async function boxed(
   const access = await (await memory()).getSetting<AccessChoice>('access');
   if (access?.liveWrites !== true || access.liveReads !== true) return said(NO_SESSION);
   if (!commandsAllowed(w)) return said(COMMANDS_OFF);
-  if (c.net && (!access.liveInstalls || !sessionOf(w.chat)?.fetchesFine || access.privateMode))
+  if (
+    c.net &&
+    (!access.liveInstalls || !recheckSession(w.chat, w.session)?.fetchesFine || access.privateMode)
+  )
     return said('Download permission changed. No command ran.');
   if (turn.closed || turn.signal.aborted) return said('This question has ended.');
   const step = recordStart({

@@ -671,3 +671,38 @@ describe('the local endpoint', () => {
     }
   });
 });
+
+test('Plan only registers inspection tools even with writes enabled', async () => {
+  const chat = 'plan-chat';
+  const turn = openTurn({
+    chat,
+    mode: 'plan',
+    agent: ACCESS.agent,
+    access: { ...ACCESS, liveWrites: true },
+    firstLine: 1,
+    now: new Date(),
+    list: { chat, line: null, done: [], own: { text: '', sentences: [], quoted: [] } }
+  })!;
+  try {
+    const result = (await (await rpc(turn.token, 'tools/list')).json()).result.tools.map(
+      (tool: { name: string }) => tool.name
+    );
+    assert.ok(result.includes('read_file') && result.includes('list_items'));
+    assert.equal(turn.write, undefined);
+    assert.equal(turn.calendar, undefined);
+    for (const name of [
+      'open_application',
+      'start_chats',
+      'write_file',
+      'draft',
+      'add_item',
+      'note',
+      'forget',
+      'run_command',
+      'offer_work_session'
+    ])
+      assert.ok(!result.includes(name), name);
+  } finally {
+    closeTurn(turn);
+  }
+});

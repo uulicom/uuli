@@ -363,12 +363,23 @@ export function reviewTool(
   agent: AgentChoice,
   stop?: AbortSignal,
   servers: Record<string, unknown> = {},
-  uploads?: Pick<import('./linear-upload.ts').LinearUploads, 'server' | 'assets' | 'attempted'>
+  uploads?: Pick<import('./linear-upload.ts').LinearUploads, 'server' | 'assets' | 'attempted'>,
+  plan = false
 ): ToolApproval {
   return async (service, tool, input, signal, origin, requestId, lookup) => {
     const cancelled = signal && stop ? AbortSignal.any([signal, stop]) : (signal ?? stop);
     const active = () => connectedTurn(call, agent, cancelled);
     if (!(await active())) return false;
+    // A connector name alone cannot attest that an operation is read-only.
+    if (
+      plan &&
+      ((servers[service] as { url?: string } | undefined)?.url !== 'https://mcp.linear.app/mcp' ||
+        (origin && origin.server !== service) ||
+        !/^(?:get_(?:issue|project|team|user|document|milestone|issue_status)|list_(?:issues|projects|teams|users|comments|milestones|documents|cycles|issue_statuses|issue_labels)|search_documentation)$/.test(
+          tool
+        ))
+    )
+      return false;
     const serialized = JSON.stringify(input);
     let check = serialized;
     // A Linear asset path contains three random IDs. Only recognize URLs returned by

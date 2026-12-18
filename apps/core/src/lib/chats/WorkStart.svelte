@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { faster } from './models.ts';
   import { untrack } from 'svelte';
   import ActionCard from './ActionCard.svelte';
   import Button from '#lib/ui/Button.svelte';
@@ -21,8 +22,9 @@
   let checkout = $state<string>(
     untrack(() => (offer.isolated ? (offer.resume ? 'resume' : offer.base) : 'current'))
   );
-  let autoSave = $state(false);
-  let commands = $state(false);
+  let autoSave = $state(untrack(() => faster(offer.mode)));
+  let commands = $state(untrack(() => offer.mode === 'approve' || offer.mode === 'auto'));
+  let downloads = $state(untrack(() => offer.mode === 'auto' && !!offer.downloads));
   let details = $state(false);
   const choices = $derived([
     ...(offer.resume ? [{ value: 'resume', label: 'Resume · ' + offer.resume }] : []),
@@ -88,6 +90,16 @@
       />
       Allow checks and commands that can edit files
     </label>
+    {#if commands && offer.downloads && (offer.mode === 'approve' || offer.mode === 'auto')}
+      <label class="flex items-center gap-2">
+        <input
+          type="checkbox"
+          class="accent-(--color-accent) size-4 shrink-0"
+          bind:checked={downloads}
+          disabled={busy}
+        />Allow package and Git downloads for this session
+      </label>
+    {/if}
   </div>
   <div class="action-footer">
     <button
@@ -109,6 +121,8 @@
           requestId: offer.requestId,
           checkout,
           commands,
+          mode: offer.mode,
+          downloads: commands && downloads,
           fileSaving: autoSave ? 'auto' : 'default'
         })}
     >
@@ -125,7 +139,7 @@
         Uuli creates a branch in <code>~/Uuli Worktrees</code> using local Git history. Uncommitted changes
         stay in the original folder.
       {/if}
-      {#if !autoSave}Your file review settings apply.{/if} Commits and downloads need separate approval.
+      {#if !autoSave}Your file review settings apply.{/if} Commit approvals stay separate.
     </div>
   {/if}
 </ActionCard>

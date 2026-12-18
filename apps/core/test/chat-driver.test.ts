@@ -2243,7 +2243,17 @@ test('a work session keeps profile tools and rejects stale or disabled approvals
   const call = openPermitCall({ ...scope, sessionId: first.session.id }, [], true);
   t.after(() => closePermitCall(call));
   assert.equal(await connectedTurn(call, agent), true);
-  const pending = reviewTool(call, agent)('sample', 'file', { title: 'Example' });
+  const plan = reviewTool(
+    call,
+    agent,
+    undefined,
+    { linear: { url: 'https://mcp.linear.app/mcp' } },
+    undefined,
+    true
+  );
+  assert.equal(await plan('linear', 'save_issue', { title: 'Example' }), false);
+  assert.equal(await plan('other', 'get_issue', {}), false);
+  const pending = plan('linear', 'get_issue', { id: 'TEST-1' });
   const card = await waitForUpload(() => permitAsks()[0]);
   assert.ok(setSessionConnectors(scope.chat, first.session.id, false));
   assert.ok(answerPermit(card.id, card.code, true));

@@ -459,3 +459,37 @@ test('a folder can opt out of connectors independently of isolation and AI setti
   await deleteFolder(folder, { chats: 'delete' });
   assert.equal(await mem.getSetting(connectorKey(chat.id)), null);
 });
+
+test('modes stay with one chat and profile and never become global or folder defaults', async (t) => {
+  const before = await mem.getSetting('access');
+  t.after(async () => {
+    await mem.setSetting('access', before);
+  });
+  await mem.setSetting('access', access);
+  const { checkDefaults } = await import('../src/lib/server/folder-defaults.ts');
+  const { modeScope } = await import('../src/lib/server/live/mode.ts');
+  const { id: chat } = await createChat({});
+  const { profiles } = await catalog(chat);
+  for (const cli of ['claude', 'codex']) {
+    const profile = profiles.find((p) => p.cli === cli)!.id;
+    const choice = { profile, mode: 'auto' };
+    await assert.rejects(save({ chat, choice }), { status: 409 });
+    await assert.rejects(
+      save({ chat, choice, reviewed: { session: 'expired', downloads: false } }),
+      { status: 409 }
+    );
+    await assert.rejects(checkDefaults({ choice }), { status: 400 });
+    await assert.rejects(save({ defaults: true, choice }));
+    await assert.rejects(save({ chat, choice: { profile, mode: 'bypass' } }), { status: 400 });
+    for (const mode of ['plan', 'ask', 'edits', 'approve', 'auto']) {
+      await save({ chat, choice: { profile, mode }, reviewed: await modeScope(chat) });
+      assert.equal((await chatTarget(chat))?.mode, mode);
+    }
+    await save({ chat, choice: null });
+    assert.equal((await chatTarget(chat))?.mode, undefined);
+  }
+  await assert.rejects(
+    save({ chat, choice: { profile: profiles.find((p) => p.cli === 'grok')!.id, mode: 'auto' } }),
+    { status: 400 }
+  );
+});

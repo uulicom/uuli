@@ -1,7 +1,23 @@
 import type { AgentCli } from '@uuli/contract';
 
 export type ModelChoice = { model: string; effort: string };
-export type ChatChoice = { profile: string; override?: ModelChoice };
+export const modes = [
+  { value: 'plan', label: 'Plan' },
+  { value: 'ask', label: 'Ask me' },
+  { value: 'edits', label: 'Accept edits' },
+  { value: 'approve', label: 'Approve for me' },
+  { value: 'auto', label: '🚀 Auto' }
+] as const;
+export type ChatMode = (typeof modes)[number]['value'];
+export const faster = (mode?: ChatMode) =>
+  mode === 'auto' || mode === 'approve' || mode === 'edits';
+export type ChatChoice = {
+  profile: string;
+  override?: ModelChoice;
+  mode?: ChatMode;
+  autoProject?: string;
+};
+export type ModeScope = { session?: string; folder?: string; project?: string; downloads: boolean };
 export type FolderDefaults = {
   choice?: ChatChoice;
   project?: string;

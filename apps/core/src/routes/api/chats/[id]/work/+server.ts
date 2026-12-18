@@ -1,3 +1,7 @@
+import { effectiveSession } from '#lib/server/live/mode.ts';
+import { chatChoiceKey } from '#lib/server/chat-models.ts';
+import { faster, type ChatChoice } from '#lib/chats/models.ts';
+import { setPreset } from '#lib/server/live/session.ts';
 import { logApproval } from '#lib/server/approval-history.ts';
 import { finishWorkRequest, workRequest } from '#lib/server/live/work-wait.ts';
 import { keepCardAction } from '#lib/server/chat-actions.ts';
@@ -40,7 +44,7 @@ import {
  * answer in the chat read (`/api/chats/<id>`), never from here.
  */
 async function viewOf(chat: string, ending = false) {
-  const session = sessionOf(chat);
+  const session = await effectiveSession(chat);
   const home = readHome();
   const mem = await memory();
   const access = await mem.getSetting<AccessChoice>('access');
@@ -57,7 +61,10 @@ async function viewOf(chat: string, ending = false) {
   const repo = root ? addable(root, access) : null;
   const suggested = repo?.ok && repo.kind === 'code' ? repo.path : null;
   const isolated = !session && (suggested || offers.length) ? await isolateByDefault(chat) : false;
+  const choice = !session ? await mem.getSetting<ChatChoice>(chatChoiceKey(chat)) : null;
   const option = (path: string) => ({
+    mode: choice?.mode,
+    downloads: installsOn(access),
     path,
     requestId: workRequest(chat, 'start', path),
     shown: shown(path, home),
@@ -131,7 +138,8 @@ export async function POST({ params, request }) {
     ) => logApproval(params.id, category, decision, scope);
     if (typeof body.start === 'string') {
       await log('work-session');
-      const session = sessionOf(params.id);
+      const session = await effectiveSession(params.id);
+      if (session?.fetchesFine) await log('downloads');
       if (session?.commandsFine) await log('commands');
       if (session?.fileSaving === 'auto') await log('file-saving');
     } else if (body.stop === true) {
@@ -186,9 +194,21 @@ async function change(
     const r = await beginWork(chat, body.start, mode);
     if (!r.ok) return r;
     clearOffers(chat);
-    const commands =
-      body.commands === true && !boxMissing() && setCommandsFine(chat, r.session.id, true);
-    const auto = body.fileSaving === 'auto' && setSessionSaving(chat, r.session.id, 'auto');
+    const mem = await memory();
+    const choice = await mem.getSetting<ChatChoice>(chatChoiceKey(chat));
+    const commands = body.commands === true && !boxMissing();
+    const auto = body.fileSaving === 'auto';
+    const downloads =
+      commands &&
+      body.downloads === true &&
+      installsOn(await mem.getSetting<AccessChoice>('access'));
+    if (choice && faster(choice.mode) && body.mode === choice.mode) {
+      setPreset(chat, r.session.id, choice.profile, choice.mode, downloads, auto, commands);
+    } else {
+      if (commands) setCommandsFine(chat, r.session.id, true);
+      if (auto) setSessionSaving(chat, r.session.id, 'auto');
+      if (downloads) setFetchesFine(chat, true);
+    }
     if (id) finishWorkRequest(chat, id, body.requestId === id ? r.session.id : null);
     return {
       ok: true,
@@ -197,6 +217,7 @@ async function change(
         r.session.shown +
         '.' +
         (commands ? ' You allowed checks and commands.' : '') +
+        (downloads ? ' You allowed package and Git downloads.' : '') +
         (auto ? ' You allowed automatic file creation and edits here for this session.' : '')
     };
   }
@@ -300,7 +321,7 @@ async function change(
   // (docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md).
   if (typeof body.fetchesFine === 'boolean') {
     const access = await (await memory()).getSetting<AccessChoice>('access');
-    const current = sessionOf(chat);
+    const current = await effectiveSession(chat);
     if (!current || current.id !== body.session || (body.fetchesFine && !current.commandsFine))
       return { ok: false, message: 'Check the current session and command access.' };
     if (body.fetchesFine && !installsOn(access))
