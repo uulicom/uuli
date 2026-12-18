@@ -1145,6 +1145,11 @@ async function answerTurn(
   ) {
     work.onChange = (set) => progress.fileChanged(set);
     const session = work.session;
+    let downloads: Promise<boolean> | undefined;
+    work.requestDownloads = (command) =>
+      (downloads ??= import('./live/fetches.ts').then(({ approveDownloads }) =>
+        approveDownloads(work.chat, session, command, workSignal)
+      ));
     let requested: Promise<boolean> | undefined;
     work.requestCommands = () =>
       (requested ??= waitForWork(work.chat, 'commands', session.id, workSignal, (k) =>

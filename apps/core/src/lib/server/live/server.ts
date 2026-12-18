@@ -136,7 +136,7 @@ export const TOOL_MS: Record<LiveTool, number> = {
   list_checks: 5_000,
   // A run takes as long as its own limit, and the copy of the folder before it.
   run_check: RUN_MS_MAX + PERMIT_WAIT_MS + 60_000,
-  run_command: RUN_MS_MAX + PERMIT_WAIT_MS + 60_000,
+  run_command: RUN_MS_MAX + 2 * PERMIT_WAIT_MS + 60_000,
   commit: 30_000,
   // An install may take its whole limit, and the check that it is not there already.
   install_tool: INSTALL_MS + 60_000,
@@ -1470,7 +1470,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
 
 /** What run_command is told of package downloads (docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md). */
 const FETCH_NOTE =
-  "One exception: a package download run as one plain command (npm, pnpm, yarn or bun install, ci or add; a virtual environment's own pip install -r; uv sync; cargo fetch or build; go mod download; git fetch, pull or clone over https) reaches the internet once the user allows downloads in this session, writing only the folder and the managers' caches. Never git push.";
+  "One exception: a package download run as one plain command (npm, pnpm, yarn or bun install, ci or add; a virtual environment's own pip install -r; uv sync; cargo fetch or build; go mod download; git fetch, pull or clone over https) pauses for inline approval if needed. Submit the exact standalone command instead of asking the user to find a setting. It reaches the internet only after approval, writing only the folder and the managers' caches. Never git push.";
 
 /**
  * install_tool, with "Let Uuli install tools when you say yes" on: an Install card the user

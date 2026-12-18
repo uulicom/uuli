@@ -45,6 +45,12 @@
     void installs.load(chat);
   });
 
+  $effect(() => {
+    const refresh = () => void read();
+    window.addEventListener('uuli-download-access', refresh);
+    return () => window.removeEventListener('uuli-download-access', refresh);
+  });
+
   async function post(body: Record<string, unknown>) {
     busy = true;
     const target = chat;

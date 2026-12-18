@@ -59,6 +59,8 @@ export interface PermitAsk {
     skills?: true;
     navigation?: true;
     pages?: true;
+    downloads?: true;
+    enable?: boolean;
   };
   chats?: ChatBatch;
   launch?: { app: string; target?: string; choices: string[]; selected?: number };

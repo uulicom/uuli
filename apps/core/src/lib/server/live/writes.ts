@@ -1078,6 +1078,8 @@ async function boxed(
   const access = await (await memory()).getSetting<AccessChoice>('access');
   if (access?.liveWrites !== true || access.liveReads !== true) return said(NO_SESSION);
   if (!commandsAllowed(w)) return said(COMMANDS_OFF);
+  if (c.net && (!access.liveInstalls || !sessionOf(w.chat)?.fetchesFine || access.privateMode))
+    return said('Download permission changed. No command ran.');
   if (turn.closed || turn.signal.aborted) return said('This question has ended.');
   const step = recordStart({
     set: set.id,
@@ -1210,7 +1212,14 @@ export async function runCommand(
   }
   const ms = Math.min(Math.max(1, seconds ?? RUN_MS / 1000) * 1000, RUN_MS_MAX);
   // A package download reaches the internet only with the user's yes for this session.
-  const net = await commandNet(w.chat, s, command, turn.access, w.typed);
+  const net = await commandNet(
+    w.chat,
+    s,
+    command,
+    turn.access,
+    w.typed,
+    w.requestDownloads ? () => w.requestDownloads!(command) : undefined
+  );
   if ('refused' in net) return said(net.refused);
   return boxed(turn, w, s, {
     kind: 'command',

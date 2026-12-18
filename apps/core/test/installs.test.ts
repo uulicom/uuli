@@ -644,3 +644,57 @@ describe('package downloads in a work session', () => {
     }
   );
 });
+
+test('one approval resumes the matching package command and expires with its session', async (t) => {
+  const { setCommandsFine } = await import('../src/lib/server/live/session.ts');
+  const { commandNet, approveDownloads } = await import('../src/lib/server/live/fetches.ts');
+  const { permitAsks, answerPermit } = await import('../src/lib/server/ai/permits.ts');
+  const mem = await memory();
+  const chat = 'downloads-inline';
+  await mem.setSetting('access', { ...ACCESS, liveInstalls: false });
+  const start = () => {
+    const r = startSession(chat, repo, ACCESS);
+    assert.ok(r.ok);
+    setCommandsFine(chat, r.session.id, true);
+    return sessionOf(chat)!;
+  };
+  const s = start();
+  const stop = new AbortController();
+  t.after(async () => {
+    stop.abort();
+    stopSession(chat);
+    await mem.setSetting('access', ACCESS);
+  });
+  const run = () =>
+    commandNet(chat, s, 'npm ci', ACCESS, '', () =>
+      approveDownloads(chat, s, 'npm ci', stop.signal)
+    );
+  const answer = async (allow: boolean, replace = false) => {
+    for (let i = 0; i < 100 && !permitAsks().length; i++)
+      await new Promise((r) => setTimeout(r, 10));
+    const p = permitAsks()[0];
+    assert.ok(p.local?.downloads);
+    assert.ok(p.local.enable);
+    assert.equal(p.fields[0].value, 'npm ci');
+    if (replace) start();
+    assert.ok(answerPermit(p.id, p.code, allow));
+    assert.ok(!answerPermit(p.id, p.code, allow));
+  };
+  const no = run();
+  await answer(false);
+  assert.ok('refused' in (await no));
+  assert.ok(!sessionOf(chat)?.fetchesFine);
+  const yes = run();
+  await answer(true);
+  const net = await yes;
+  assert.ok('net' in net && net.net && net.net.argv.includes('--ignore-scripts'));
+  assert.ok(sessionOf(chat)?.fetchesFine);
+  assert.equal(permitAsks().length, 0);
+  await mem.setSetting('access', { ...ACCESS, liveInstalls: false });
+  setFetchesFine(chat, false);
+  const stale = run();
+  await answer(true, true);
+  assert.ok('refused' in (await stale));
+  assert.ok(!sessionOf(chat)?.fetchesFine);
+  assert.equal((await mem.getSetting<typeof ACCESS>('access'))?.liveInstalls, false);
+});
