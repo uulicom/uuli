@@ -18,6 +18,7 @@ import {
   applied,
   newSet,
   overlay,
+  commandVersion,
   projectPath,
   saveSet,
   sessionFiles,
@@ -1090,9 +1091,13 @@ async function boxed(
     seconds,
     ...(r.timedOut ? { timedOut: true } : {}),
     changed,
-    ...(r.code === 0 && !r.timedOut && changed.length && changed.length <= TURN_FILES
+    ...(r.code === 0 && !r.timedOut && changed.length
       ? {
-          versions: changed.map((f) => (projectPath(folder, f) ? statPrint(join(folder, f)) : null))
+          // Keep large commands available for explicit review without widening automatic commits.
+          ...(changed.length > TURN_FILES ? { reviewOnly: true } : {}),
+          versions: changed.map((f) =>
+            projectPath(folder, f) ? commandVersion(join(folder, f)) : 'unverified'
+          )
         }
       : {}),
     ...(!dirtyBefore || changed.some((f) => dirtyBefore.has(f)) ? { dirty: true } : {}),
@@ -1211,8 +1216,12 @@ export async function commit(
         `Uuli made no commit. ${whyWaiting(v)} Tell them the changes are ready: they can expand the work session and review the files for a local commit.`
       );
   }
-  const { files, blocked, unavailable, stillCurrent } = await sessionFiles(s);
+  const { files, blocked, unavailable, stillCurrent, reviewOnly } = await sessionFiles(s);
   if (unavailable) return said(COMMIT_WORDS.failed);
+  if (reviewOnly && !blocked)
+    return said(
+      'Uuli made no commit. A command changed many files. Ask the user to review the files and commit locally in the work session.'
+    );
   if (blocked)
     return said(
       "One of the files had the user's own changes before Uuli changed it, so a commit would carry them too. Uuli made no commit; tell the user."

@@ -1817,6 +1817,85 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
     }
   });
 
+  test('a successful batch joins the reviewed commit without taking unrelated staged files', async () => {
+    const { commitFiles, undoCommit } = await import('../src/lib/server/live/commit.ts');
+    const { steps } = await import('../src/lib/server/live/journal.ts');
+    const chat = 'batch';
+    assert.ok(startSession(chat, '~/Code/saltmarsh', ACCESS).ok);
+    const session = sessionOf(chat)!;
+    assert.ok(setCommandsFine(chat, session.id, true));
+    const turn = turnFor('Create the report and commit the files', chat);
+    const unrelated = 'other-draft.md';
+    writeFileSync(join(repo, unrelated), 'draft');
+    git('add', '--', unrelated);
+    try {
+      assert.match(
+        await call(turn.token, 'write_file', {
+          path: '~/Code/saltmarsh/report.md',
+          text: 'report\n'
+        }),
+        /Applied/
+      );
+      assert.match(
+        await call(turn.token, 'run_command', {
+          command: 'for n in {1..130}; do echo sample > "sample-$n.md"; done'
+        }),
+        /exit code 0/
+      );
+      const expected = [
+        'report.md',
+        ...Array.from({ length: 130 }, (_, n) => 'sample-' + (n + 1) + '.md')
+      ].sort();
+      const review = await sessionFiles(session);
+      assert.deepEqual(review.files, expected);
+      assert.equal(review.excluded, 0);
+      assert.equal(review.blocked, false);
+      assert.ok(review.reviewOnly);
+      assert.match(
+        await call(turn.token, 'commit', { message: 'Generate', because: 'commit the files' }),
+        /Uuli made no commit/
+      );
+      const set = setsOf(chat)[0];
+      const batch = set.items.find((i) => i.kind === 'command')!;
+      const versions = batch.versions;
+      delete batch.versions;
+      const old = await sessionFiles(session);
+      assert.deepEqual(old.files, ['report.md']);
+      assert.equal(old.excluded, 130);
+      assert.deepEqual(old.exclusions[0].paths, expected.slice(1));
+      assert.match(old.exclusions[0].reason, /verify/);
+      assert.notEqual(old.review, review.review);
+      batch.versions = versions;
+      const result = await commitFiles({
+        repo,
+        chat,
+        files: review.files,
+        set: set.id,
+        message: 'Generate reports',
+        stillCurrent: review.stillCurrent
+      });
+      assert.ok(result.ok);
+      try {
+        assert.deepEqual(
+          git('show', '--name-only', '--format=', 'HEAD').split('\n').sort(),
+          expected
+        );
+        assert.equal(git('diff', '--cached', '--name-only'), unrelated);
+      } finally {
+        assert.ok((await undoCommit(steps().find((s) => s.id === result.step)!)).ok);
+      }
+      writeFileSync(join(repo, 'sample-51.md'), 'edited\n');
+      assert.equal(review.stillCurrent(review.branch, review.parent), false);
+      assert.equal((await sessionFiles(session)).blocked, true);
+    } finally {
+      closeTurn(turn);
+      stopSession(chat);
+      for (const set of setsOf(chat).reverse()) await undoSet(set);
+      git('restore', '--staged', '--', unrelated);
+      rmSync(join(repo, unrelated), { force: true });
+    }
+  });
+
   test('failed command snapshots stay reversible and separate from commits past eight calls', async () => {
     const chat = 'coast';
     assert.ok(startSession(chat, '~/Code/saltmarsh', ACCESS).ok);
@@ -1836,6 +1915,8 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
       const review = await sessionFiles(session);
       assert.deepEqual(review.files, ['src/ninth.txt']);
       assert.equal(review.excluded, 2);
+      assert.match(review.exclusions[0].reason, /failed/);
+      assert.deepEqual(review.exclusions[0].paths, ['.worktrees/coast.git/HEAD', 'copy/partial']);
       assert.equal(review.blocked, false);
       assert.equal(setsOf(chat)[0].items[0].changed?.length, 2);
       assert.ok(setCommandsFine(chat, session.id, false));
