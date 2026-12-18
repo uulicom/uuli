@@ -2096,7 +2096,7 @@
 </script>
 
 {#snippet statusCount(icon: IconName, count: number, label: string, tone: string)}
-  <span class="flex items-center gap-1 {count ? tone : 'text-content-muted'}" title={label}>
+  <span class="flex items-center gap-1 {tone}" title={label}>
     <span class="grid size-5 place-items-center rounded-full bg-current">
       <Icon name={icon} size={14} stroke={2.2} class="text-content-inverted" />
     </span>
