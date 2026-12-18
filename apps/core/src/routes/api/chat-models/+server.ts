@@ -3,10 +3,16 @@ import { record } from '#lib/server/diagnostics.ts';
 import { memory } from '@uuli/memory';
 import { catalog, chatChoiceKey, checkedChoice, defaultsKey } from '#lib/server/chat-models.ts';
 import { revokePages } from '#lib/server/live/page-access.ts';
+import { faster, type ChatChoice } from '#lib/chats/models.ts';
+import { modeScope, logPreset } from '#lib/server/live/mode.ts';
+import { sessionOf, setPreset } from '#lib/server/live/session.ts';
+import { logApproval } from '#lib/server/approval-history.ts';
 import { waiting } from '#lib/server/chats.ts';
 
 export async function GET({ url }) {
   const chat = url.searchParams.get('chat') || undefined;
+  if (chat && url.searchParams.has('scope'))
+    return json(await modeScope(chat), { headers: { 'cache-control': 'no-store' } });
   return json(await catalog(chat), { headers: { 'cache-control': 'no-store' } });
 }
 
@@ -25,7 +31,7 @@ export async function DELETE({ request }) {
 }
 
 export async function POST({ request }) {
-  const { chat, choice, defaults } = (await request.json().catch(() => null)) ?? {};
+  const { chat, choice, defaults, reviewed } = (await request.json().catch(() => null)) ?? {};
   const scope = defaults === true ? 'defaults' : 'chat';
   try {
     const mem = await memory();
@@ -41,7 +47,35 @@ export async function POST({ request }) {
       const target = choice === null ? null : await checkedChoice(choice);
       if (!(await mem.db.query('select 1 from chats where id=$1', [chat])).rows.length) error(404);
       if (waiting(chat).thinking) error(409);
+      const old = await mem.getSetting<ChatChoice>(chatChoiceKey(chat));
+      const change = old?.mode !== target?.mode || old?.profile !== target?.profile;
+      if (!change && target && old?.autoProject) target.autoProject = old.autoProject;
+      if (change && target && faster(target.mode)) {
+        const now = await modeScope(chat);
+        if (
+          !reviewed ||
+          reviewed.session !== now.session ||
+          reviewed.project !== now.project ||
+          reviewed.downloads !== now.downloads ||
+          waiting(chat).thinking
+        )
+          error(409);
+        if (target.mode === 'auto' && now.project) target.autoProject = now.project;
+        if (
+          now.session &&
+          !setPreset(chat, now.session, target.profile, target.mode, now.downloads)
+        )
+          error(409);
+      } else if (change) {
+        const s = sessionOf(chat);
+        if (s?.preset) setPreset(chat, s.id, '');
+      }
       await mem.setSetting(chatChoiceKey(chat), target);
+      if (change && (old?.mode || target?.mode)) {
+        await logApproval(chat, 'chat-mode', faster(target?.mode) ? 'allowed' : 'revoked', 'chat');
+        if (target && faster(target.mode) && reviewed?.session)
+          await logPreset(chat, target, reviewed.downloads);
+      }
       record('chat.modelChoice', { scope, outcome: target ? 'saved' : 'reset' });
     }
     return json({ ok: true });

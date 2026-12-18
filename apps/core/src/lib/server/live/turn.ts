@@ -14,7 +14,9 @@ import type { ToolCallTrace } from '#lib/chats/turn-trace.ts';
 import type { StandIns } from '../gate/stand-ins.ts';
 import type { ChangeSet } from './changes.ts';
 import { installsOn } from './installs.ts';
-import { sessionOf, type Session } from './session.ts';
+import type { ChatMode } from '../../chats/models.ts';
+import { idOf } from '../chat-models.ts';
+import { sessionOf, forMode, type Session } from './session.ts';
 import { writeRoots, type WriteRoot } from './write-scope.ts';
 import { chatScope, othersCount, othersEntered } from './taint.ts';
 
@@ -106,6 +108,7 @@ export interface WriteTurn {
 }
 
 export interface LiveTurn {
+  mode?: ChatMode;
   diagnostics?: ReturnType<typeof scope>;
   onTool?: () => void;
   shareUpdate?: (text: string, blocked?: boolean) => boolean;
@@ -221,6 +224,7 @@ export function turnTools(
  * not on. Closed by `closeTurn` when the call ends, or at once when `signal` fires.
  */
 export function openTurn(opts: {
+  mode?: ChatMode;
   makeIdea?: boolean;
   agent: AgentChoice;
   access: AccessChoice | null;
@@ -246,15 +250,24 @@ export function openTurn(opts: {
 }): LiveTurn | null {
   const tools = turnTools(opts.access, !!opts.list, opts.makeIdea);
   if (!tools) return null;
+  if (opts.mode === 'plan') {
+    delete tools.writes;
+    delete tools.installs;
+  }
   const calendar =
-    opts.list && opts.chat && tools.calendar && calendarChangesOn(opts.access)
+    opts.mode !== 'plan' &&
+    opts.list &&
+    opts.chat &&
+    tools.calendar &&
+    calendarChangesOn(opts.access)
       ? calendarTurn(opts.chat, opts.list.line, opts.question ?? '', opts.offer)
       : undefined;
   if (calendar) tools.calendarChanges = true;
   const write =
-    opts.chat && !tools.listOnly
+    opts.mode !== 'plan' && opts.chat && !tools.listOnly
       ? writeTurn(opts.chat, opts.access, opts.question ?? '')
       : undefined;
+  if (write?.session) write.session = forMode(write.session, opts.mode, idOf(opts.agent));
   const ended = new AbortController();
   const chat = opts.chat ?? opts.list?.chat ?? null;
   // Fresh lines of others' words in the prompt are a new entry: a tool the user allowed before
@@ -263,6 +276,7 @@ export function openTurn(opts: {
   const turn: LiveTurn = {
     token: randomBytes(32).toString('base64url'),
     agent: opts.agent,
+    mode: opts.mode,
     access: opts.access,
     tools,
     ...(write ? { write } : {}),

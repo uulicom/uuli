@@ -4,6 +4,7 @@
 // only. A commit needs the user's click, or a `commit` call whose `because` the consent gate finds
 // in what they typed that turn; nothing here reads what their words mean.
 // docs/decisions/2026-12-07_uuli-writes-on-the-mac.md
+import { faster, type ChatMode } from '../../chats/models.ts';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
@@ -34,6 +35,13 @@ export interface Session {
   /** Checks and commands need a separate yes, bound to this session id. */
   commandsFine?: boolean;
   connectors?: boolean;
+  preset?: {
+    profile: string;
+    mode: ChatMode;
+    edits: boolean;
+    commands: boolean;
+    downloads: boolean;
+  };
   fileSaving?: 'auto' | 'review';
   /**
    * When the user allowed package downloads in this session (the "Allow downloads" click); null or
@@ -170,6 +178,50 @@ export function sessionAllowsTools(chat: string, id?: string) {
   return active?.id === id && active?.connectors !== false;
 }
 
+// Mode shortcuts apply only to the reviewed checkout and login. Keep manual grants separate.
+export function setPreset(
+  chat: string,
+  id: string,
+  profile: string,
+  mode?: ChatMode,
+  downloads = false,
+  edits = true,
+  commands = mode !== 'edits'
+) {
+  const sessions = all();
+  const s = sessions.find((s) => s.chat === chat && s.id === id && live(s, Date.now()));
+  if (!s || sessionOf(chat)?.id !== id) return false;
+  if (faster(mode) && mode)
+    s.preset = {
+      profile,
+      mode,
+      edits,
+      commands,
+      downloads: commands && downloads
+    };
+  else delete s.preset;
+  save(sessions);
+  return true;
+}
+
+export function forMode(s: Session | null, mode?: ChatMode, profile?: string) {
+  if (!s) return null;
+  const { preset, ...base } = s;
+  if (!preset || preset.mode !== mode || preset.profile !== profile) return base;
+  return {
+    ...s,
+    ...(preset.edits ? { fileSaving: 'auto' as const } : {}),
+    ...(preset.commands ? { commandsFine: true } : {}),
+    ...(preset.downloads ? { fetchesFine: s.started } : {})
+  };
+}
+
+export function recheckSession(chat: string, snapshot?: Session | null) {
+  const current = sessionOf(chat);
+  if (!current || current.id !== snapshot?.id) return current;
+  return forMode(current, snapshot.preset?.mode, snapshot.preset?.profile);
+}
+
 export function setSessionSaving(
   chat: string,
   id: string,
@@ -179,6 +231,7 @@ export function setSessionSaving(
   const sessions = all();
   const current = sessions.find((s) => s.chat === chat && s.id === id && live(s, Date.now()));
   if (!current) return false;
+  if (current.preset) current.preset.edits = false;
   if (mode === 'default') delete current.fileSaving;
   else current.fileSaving = mode;
   save(sessions);
@@ -196,6 +249,10 @@ export function setCommandsFine(
     all().map((s) => {
       if (s.chat !== chat || s.id !== id || !live(s, now)) return s;
       changed = true;
+      if (s.preset) {
+        s.preset.commands = false;
+        if (!fine) s.preset.downloads = false;
+      }
       return { ...s, commandsFine: fine, ...(!fine ? { fetchesFine: null } : {}) };
     })
   );
@@ -221,6 +278,7 @@ export function setFetchesFine(chat: string, fine: boolean, now = Date.now()): S
   save(
     all().map((s) => {
       if (s.chat !== chat || !live(s, now)) return s;
+      if (s.preset) s.preset.downloads = false;
       out = { ...s, fetchesFine: fine ? new Date(now).toISOString() : null };
       return out;
     })

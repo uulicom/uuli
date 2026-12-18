@@ -7,6 +7,7 @@ import { currentTarget } from './chat-context.ts';
 import { idOf, chatChoiceKey, chatTarget } from './chat-models.ts';
 
 type Category =
+  | 'chat-mode'
   | 'mac-command'
   | 'skill-command'
   | 'skills'

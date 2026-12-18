@@ -11,7 +11,7 @@ import { recorded } from '../ai/ledger.ts';
 import { openGate } from '../gate/index.ts';
 import type { Fetching } from './box.ts';
 import { installsOn } from './installs.ts';
-import { sessionOf, setFetchesFine, type Session } from './session.ts';
+import { recheckSession, setFetchesFine, type Session } from './session.ts';
 import { memory } from '@uuli/memory';
 import { record } from '../diagnostics.ts';
 import { sensitiveInput } from '../direct-input.ts';
@@ -301,7 +301,7 @@ export async function approveDownloads(
 ) {
   const mem = await memory();
   const current = () => {
-    const s = sessionOf(chat);
+    const s = recheckSession(chat, session);
     return !signal.aborted && s?.id === session.id && s.commandsFine === true;
   };
   const access = await mem.getSetting<AccessChoice>('access');
@@ -357,7 +357,7 @@ export async function commandNet(
   typed = '',
   request?: () => Promise<boolean>
 ) {
-  const latest = sessionOf(chat);
+  const latest = recheckSession(chat, session);
   if (latest?.id !== session.id) return { refused: DECLINED };
   if (!request || !fetchOf(command)) return fetchGate(command, latest, access, typed);
   const mem = await memory();
@@ -366,7 +366,7 @@ export async function commandNet(
     if (!(await request())) return { refused: DECLINED };
     flags = await mem.getSetting<AccessChoice>('access');
   }
-  const now = sessionOf(chat);
+  const now = recheckSession(chat, session);
   if (
     now?.id !== session.id ||
     !now.commandsFine ||

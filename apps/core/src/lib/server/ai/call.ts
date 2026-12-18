@@ -844,11 +844,18 @@ async function send<T>(
     if (localPermit && req.live)
       req.live.devTools = devTools(req.live, localPermit, !!(tools && req.preview), req.signal);
     const uploads =
-      permit && servers && req.preview && interactiveChat(req) && req.transfers
+      req.live?.mode !== 'plan' &&
+      permit &&
+      servers &&
+      req.preview &&
+      interactiveChat(req) &&
+      req.transfers
         ? linearUploads(permit, req.agent, servers, req.transfers)
         : undefined;
     const review =
-      permit && servers ? reviewTool(permit, req.agent, req.signal, servers, uploads) : undefined;
+      permit && servers
+        ? reviewTool(permit, req.agent, req.signal, servers, uploads, req.live?.mode === 'plan')
+        : undefined;
     const search = req.purpose === 'web-search';
     const turnTime = interactiveChat(req) ? new TurnTime() : undefined;
     if (turnTime && req.live) req.live.onTool = () => turnTime.activity('tool');

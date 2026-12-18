@@ -15,7 +15,7 @@ import { fullTextAllowed } from '../mcp-grants.ts';
 import { OUT_CHARS, tailOf, type BoxResult } from './box.ts';
 import { boxRunning } from './guard.ts';
 import { withoutSecrets } from './lines.ts';
-import { sessionOf } from './session.ts';
+import { recheckSession } from './session.ts';
 import type { LiveTurn } from './turn.ts';
 
 export const MAC_COMMAND_RULE =
@@ -130,7 +130,7 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
     AbortSignal.timeout(Math.max(0, Date.parse(session.ends) - Date.now()))
   ]);
   const current = () => {
-    const s = sessionOf(work.chat);
+    const s = recheckSession(work.chat, session);
     return (
       !turn.closed &&
       !signal.aborted &&

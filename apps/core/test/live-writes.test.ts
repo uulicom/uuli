@@ -2866,3 +2866,74 @@ test('the review can allow future ordinary writes in just this checkout until re
   assert.equal(sessionOf(chat)?.fileSaving, undefined);
   assert.deepEqual(await db.getSetting('access'), access);
 });
+
+test('Auto starts only the reviewed isolated project. Mode grants follow the profile and revocation', async (t) => {
+  const { idOf, chatChoiceKey } = await import('../src/lib/server/chat-models.ts');
+  const { projectKey, isolationKey } = await import('../src/lib/server/folder-defaults.ts');
+  const { startAuto, modeScope } = await import('../src/lib/server/live/mode.ts');
+  const {
+    offer,
+    clearOffers,
+    forMode,
+    recheckSession,
+    setCommandsFine,
+    setSessionSaving,
+    setPreset
+  } = await import('../src/lib/server/live/session.ts');
+  const { createChat } = await import('../src/lib/server/chats.ts');
+  const mem = await memory();
+  const access = { ...ACCESS, liveInstalls: true, autoCreateFiles: false, autoEditFiles: false };
+  await mem.setSetting('access', access);
+  const { id: chat } = await createChat({});
+  const dir = realRepo();
+  const project = '~/Code/saltmarsh';
+  const profile = idOf(access.agent);
+  t.after(async () => {
+    stopSession(chat);
+    clearOffers(chat);
+    await mem.setSetting('access', ACCESS);
+  });
+  await mem.setSetting(projectKey(chat), project);
+  await mem.setSetting(isolationKey(chat), true);
+  await mem.setSetting(chatChoiceKey(chat), { profile, mode: 'auto', autoProject: project });
+  const start = (path = dir) =>
+    startAuto(chat, path, access.agent, project, new AbortController().signal);
+  assert.equal((await modeScope(chat)).project, project);
+  assert.equal(await start(), undefined);
+  offer(chat, dir);
+  assert.equal(await start(dir + '/elsewhere'), undefined);
+  assert.equal(await startAuto(chat, dir, access.agent, project, AbortSignal.abort()), undefined);
+  const s = await start();
+  assert.ok(s?.worktree);
+  assert.notEqual(s.folder, dir);
+  const turn = openTurn({
+    agent: access.agent,
+    access,
+    chat,
+    mode: 'auto',
+    firstLine: 1,
+    now: new Date(),
+    othersBefore: { chat: true, prompt: false }
+  })!;
+  t.after(() => closeTurn(turn));
+  const snapshot = turn.write!.session!;
+  assert.equal(snapshot.commandsFine, true);
+  assert.ok(snapshot.fetchesFine);
+  assert.equal(snapshot.fileSaving, 'auto');
+  assert.ok(!forMode(sessionOf(chat), 'auto', 'another')?.commandsFine);
+  assert.ok(!forMode(sessionOf(chat), 'ask', profile)?.commandsFine);
+  assert.ok(setCommandsFine(chat, s.id, false));
+  assert.ok(setSessionSaving(chat, s.id, 'review'));
+  const now = recheckSession(chat, snapshot)!;
+  assert.equal(now.commandsFine, false);
+  assert.ok(!now.fetchesFine);
+  assert.equal(now.fileSaving, 'review');
+  assert.ok(setPreset(chat, s.id, profile, 'edits'));
+  assert.equal(forMode(sessionOf(chat), 'edits', profile)?.commandsFine, false);
+  assert.ok(setPreset(chat, s.id, profile, 'approve'));
+  assert.equal(forMode(sessionOf(chat), 'approve', profile)?.commandsFine, true);
+  assert.ok(!forMode(sessionOf(chat), 'approve', profile)?.fetchesFine);
+  stopSession(chat);
+  offer(chat, dir);
+  assert.equal(await start(), undefined);
+});

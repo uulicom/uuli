@@ -28,6 +28,7 @@ export const COMPUTER_SETUP =
 export function hasSkillTools(turn?: LiveTurn) {
   return !!(
     turn &&
+    turn.mode !== 'plan' &&
     chatToolsAvailable() &&
     readHome() &&
     turn.chat &&

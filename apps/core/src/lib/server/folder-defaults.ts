@@ -45,6 +45,7 @@ export async function checkDefaults(raw: unknown): Promise<FolderDefaults> {
   }
   if (choice !== undefined) {
     defaults.choice = await checkedChoice(choice);
+    if (defaults.choice.mode) error(400, 'Choose a mode in a chat.');
     if (defaults.choice.override?.effort === 'persistent')
       error(400, 'Choose Persistent in a chat.');
   }

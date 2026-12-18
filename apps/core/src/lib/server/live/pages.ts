@@ -20,6 +20,8 @@ import {
 import { memory, type PassageInput, type PassageRow } from '@uuli/memory';
 import type { AccessChoice, AgentChoice } from '@uuli/contract';
 import { askLocal, type PermitCall } from '../ai/permits.ts';
+import type { ChatMode } from '../../chats/models.ts';
+import { logApproval } from '../approval-history.ts';
 import { chatChoiceKey, chatTarget, idOf } from '../chat-models.ts';
 import { fullTextAllowed } from '../mcp-grants.ts';
 import { allowPages, pageAccess, type PageScope } from './page-access.ts';
@@ -299,6 +301,7 @@ export async function readPage(
 
 /** What read_page needs of its turn: whether it is tainted, what the user typed, where a card goes. */
 export interface PageTurn extends TurnTaint {
+  mode?: ChatMode;
   agent: AgentChoice;
   signal: AbortSignal;
   pagePermit?: PermitCall;
@@ -349,6 +352,13 @@ export function pageWait(
       !turn.signal.aborted && !call?.closed && (await current(chat, turn.agent));
     if (!(await active())) return said('Page access changed. This page was not opened.');
     if (await pageAccess(profile, chat)) return null;
+    if (
+      turn.mode === 'auto' &&
+      (await chatTarget(chat))?.mode === 'auto' &&
+      (await active()) &&
+      (await logApproval(chat, 'web-page', 'allowed', 'request', turn.agent))
+    )
+      return null;
     if (!call || call.chat !== chat) return offerPage(turn, address);
 
     // Leave the tool call open so an approval returns the page to this answer.

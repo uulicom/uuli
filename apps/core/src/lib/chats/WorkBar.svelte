@@ -102,7 +102,7 @@
       />{/key}
   {/key}
 {:else if view?.offers.length}
-  {#each view.offers as o (chat + o.path)}
+  {#each view.offers as o (chat + o.path + o.mode)}
     <WorkStart
       offer={o}
       {busy}
@@ -112,7 +112,7 @@
   {/each}
 {:else if view?.project}
   {#if starting === chat}
-    {#key chat + view.project.path}
+    {#key chat + view.project.path + view.project.mode}
       <WorkStart offer={view.project} {busy} {post} cancel={() => (starting = '')} />
     {/key}
   {:else}

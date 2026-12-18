@@ -6,6 +6,8 @@ A chat's read and write tools: what the user's AI may read and change on this Ma
 
 - `launch.ts` checks chat app requests and their local targets (`docs/decisions/2026-12-17_open-an-app-from-chat.md`).
 
+- `mode.ts` binds the selected chat mode to a reviewed checkout and profile (`docs/decisions/2026-12-18_chat-modes.md`).
+
 ## Reads
 
 - `turn.ts`: one open turn per chat call. `liveTools(access)` is null unless `liveReads` is true; then files (when there is a home), the calendar, messages and mail under their own switches. `openTurn` makes the token (32 random bytes, kept by its hash), `turnOf` finds it, `closeTurn` ends it when the call ends. Evidence numbers continue across all reads in the turn. `localUrl()` names the endpoint on the app's own port (`PORT`, else `UULI_PORT`, else 4600).
