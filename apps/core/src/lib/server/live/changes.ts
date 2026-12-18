@@ -119,10 +119,35 @@ const cache = ((globalThis as { uuliFileSets?: Map<string, ChangeSet> }).uuliFil
   ChangeSet
 >());
 
+// Wait for the existing one-use Apply or Discard handler. The model has no approval code.
+const watchers = ((
+  globalThis as { uuliReviewWatchers?: WeakMap<ChangeSet, Set<() => void>> }
+).uuliReviewWatchers ??= new WeakMap<ChangeSet, Set<() => void>>());
+export function awaitReview(set: ChangeSet, item: Item, signal: AbortSignal, ms: number) {
+  return new Promise<Item['state']>((resolve) => {
+    const updates = watchers.get(set) ?? new Set<() => void>();
+    watchers.set(set, updates);
+    const end = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', end);
+      updates.delete(check);
+      resolve(item.state);
+    };
+    const check = () => {
+      if (item.state !== 'waiting' || signal.aborted) end();
+    };
+    const timer = setTimeout(end, ms);
+    updates.add(check);
+    signal.addEventListener('abort', end, { once: true });
+    check();
+  });
+}
+
 export function saveSet(set: ChangeSet): void {
   cache.set(set.id, set);
   mkdirSync(dir(), { recursive: true, mode: 0o700 });
   writeFileSync(join(dir(), `${set.id}.json`), JSON.stringify(set), { mode: 0o600 });
+  watchers.get(set)?.forEach((check) => check());
 }
 
 /** A change that waited past `WAIT_MS` is dropped, its new text with it. */

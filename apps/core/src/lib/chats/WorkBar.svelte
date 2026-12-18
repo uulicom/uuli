@@ -6,7 +6,7 @@
   import Button from '#lib/ui/Button.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { runSave } from '#lib/ui/undo.ts';
-  import { readAgain } from './store.svelte.ts';
+  import { chats, readAgain } from './store.svelte.ts';
   import { installs } from './installs.svelte.ts';
   import { work, type WorkView } from './work.svelte.ts';
 
@@ -31,6 +31,7 @@
 
   $effect(() => {
     void answers;
+    void chats.progress[chat]?.workApproval;
     void read();
     // The Install cards under the answers read again with the work (2026-12-07).
     void installs.load(chat);
@@ -84,6 +85,28 @@
     <Button variant="quiet" size="sm" onclick={() => void read()}>Try again</Button>
   </p>
 {:else if session}
+  {#if session.requestId && session.commands && !session.commandsFine}
+    <div class="mx-auto mb-2 w-full max-w-[44rem] text-small">
+      <p>Checks and commands can edit files in this checkout for the rest of the session.</p>
+      <Button
+        size="sm"
+        disabled={busy}
+        onclick={() =>
+          void post({ session: session.id, requestId: session.requestId, commandsFine: true })}
+      >
+        Allow commands and continue
+      </Button>
+      <Button
+        variant="quiet"
+        size="sm"
+        disabled={busy}
+        onclick={() =>
+          void post({ session: session.id, requestId: session.requestId, skipCommands: true })}
+      >
+        Not now
+      </Button>
+    </div>
+  {/if}
   {@const open = expanded === session.id}
   <section aria-label="Work session" class="text-small mx-auto mb-1 w-full max-w-[44rem]">
     <div class="text-content-muted flex items-center gap-2">
@@ -142,7 +165,7 @@
           {session.commitsFine ? 'You allowed local commits.' : 'Commits need your approval.'}
         </p>
         <div class="action-footer flex flex-wrap gap-2">
-          {#if session.commands}
+          {#if session.commands && !session.requestId}
             <Button
               variant="secondary"
               size="sm"
@@ -230,7 +253,12 @@
   </section>
 {:else if view?.offers.length}
   {#each view.offers as o (chat + o.path)}
-    <WorkStart offer={o} {busy} {post} cancel={() => void post({ notNow: true })} />
+    <WorkStart
+      offer={o}
+      {busy}
+      {post}
+      cancel={() => void post({ notNow: true, session: o.path, requestId: o.requestId })}
+    />
   {/each}
 {:else if view?.project}
   {#if starting === chat}

@@ -22,6 +22,7 @@ import { appHelp } from '#lib/capabilities.ts';
 import { hasWebSearch } from './live/web-search.ts';
 import { availableDriver, chatPreview, offerChatSetup } from './ai/chat-driver.ts';
 import { sharingSignal } from './mcp-grants.ts';
+import { waitForWork } from './live/work-wait.ts';
 import { sessionOf } from './live/session.ts';
 import { toolsAllowed } from './agent-tools.ts';
 import { callAi, type BuiltPrompt } from './ai/call.ts';
@@ -942,7 +943,8 @@ async function answerTurn(
   input: AskInput,
   agent: AgentChoice,
   log: CallLog | null,
-  continuations = 0
+  continuations = 0,
+  expectedSession?: string
 ): Promise<AskAnswer> {
   const debug = !!log;
   const g = log
@@ -958,13 +960,16 @@ async function answerTurn(
       g.access?.agent?.cli !== agent.cli ||
       g.access.agent.profileDir !== agent.profileDir ||
       !g.gate.fullText ||
-      !g.tools ||
       !input.chat ||
-      sessionOf(input.chat))
+      (expectedSession
+        ? !g.access.liveWrites ||
+          !g.access.liveReads ||
+          sessionOf(input.chat)?.id !== expectedSession
+        : !g.tools || sessionOf(input.chat)))
   )
     return {
       ...nothing(),
-      answer: 'Your settings changed, so I stopped before using a connected tool.'
+      answer: 'Your settings changed, so I stopped before continuing.'
     };
   const { recalled, tools, gate } = g;
   if (input.attachments?.length && !gate.fullText)
@@ -1109,6 +1114,22 @@ async function answerTurn(
     continuations < 2;
   const preview = canSetUp ? await chatPreview(agent) : null;
   const shared = sharingSignal();
+  const workSignal = input.signal ? AbortSignal.any([input.signal, shared]) : shared;
+  const work = turn?.write;
+  if (
+    work?.session &&
+    progress &&
+    input.chat &&
+    (agent.cli === 'claude' || agent.cli === 'codex')
+  ) {
+    work.onChange = (set) => progress.fileChanged(set);
+    const session = work.session;
+    let requested: Promise<boolean> | undefined;
+    work.requestCommands = () =>
+      (requested ??= waitForWork(work.chat, 'commands', session.id, workSignal, (k) =>
+        progress.waitingForWork(k)
+      ).then((id) => id === session.id));
+  }
   let loginBlocked = false;
   const decision = (text: string) => progress?.decision(text);
   const writes = writeReport();
@@ -1170,6 +1191,36 @@ async function answerTurn(
   if (log) log.part = 'answer';
   const r = await callAi<ShapedAnswer>(call);
   if (log) log.part = 'after';
+  // A new checkout needs fresh tool bindings. Only repeat a question that did no work.
+  if (
+    progress &&
+    input.chat &&
+    (agent.cli === 'claude' || agent.cli === 'codex') &&
+    !continuations &&
+    !workSignal.aborted &&
+    gate.fullText &&
+    work?.offered &&
+    !work.noReplay &&
+    !work.set &&
+    !turn?.made?.length &&
+    !input.attachments?.length &&
+    !input.screenContext &&
+    input.unreviewed === undefined &&
+    !sessionOf(input.chat) &&
+    r.ok &&
+    r.toolsUsed?.every(
+      (t) => t.server === 'uuli-local' || (t.server === 'builtin' && t.tool === 'StructuredOutput')
+    )
+  ) {
+    progress.answered(true);
+    const id = await waitForWork(input.chat, 'start', work.offered, workSignal, (k) =>
+      progress.waitingForWork(k)
+    );
+    if (id && !workSignal.aborted && sessionOf(input.chat)?.id === id) {
+      progress.again(g.q, true);
+      return answerTurn({ ...input, signal: workSignal }, agent, log, continuations + 1, id);
+    }
+  }
   // Continue only a completed, tool-free request for access. Never replay work or a refused action.
   if (
     canSetUp &&

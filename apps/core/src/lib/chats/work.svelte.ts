@@ -57,6 +57,7 @@ export interface WorkSet {
 export interface WorkSession {
   id: string;
   isolated: boolean;
+  requestId?: string;
   commandsFine: boolean;
   folder: string;
   ends: string;
@@ -75,6 +76,7 @@ export interface WorkSession {
 }
 
 export type WorkOffer = {
+  requestId?: string;
   base: 'main' | 'local' | 'head';
   path: string;
   shown: string;

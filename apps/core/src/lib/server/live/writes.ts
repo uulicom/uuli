@@ -1,3 +1,5 @@
+import { awaitReview } from './changes.ts';
+import { PERMIT_WAIT_MS } from '../../permits/types.ts';
 // A chat's write tools: change and create text files, make documents (PDF, Word, RTF, ODT, a web
 // page), move and delete any file, and in a work session run the
 // repo's checks and shell commands in the box and commit. Each answer is Uuli's own line saying
@@ -369,7 +371,7 @@ async function change(
   if (turn.closed || turn.signal.aborted) return said('This question has ended.');
   if (JSON.stringify(pending()) !== proposal)
     return said('The review changed. Read the file again before editing.');
-  wait(set, {
+  const item = wait(set, {
     ...(overlap ? { dirty: true } : {}),
     kind,
     path: c.path,
@@ -391,6 +393,36 @@ async function change(
   w.onChange?.(set);
   return {
     waiting: true,
+    ...(inSession && w.onChange
+      ? {
+          review: async (): Promise<LiveRead | undefined> => {
+            const state = await awaitReview(set, item, turn.signal, PERMIT_WAIT_MS);
+            if (turn.signal.aborted || state === 'waiting') return;
+            w.onChange?.(set);
+            if (state !== 'applied')
+              return {
+                ...said(
+                  'The user skipped this change or it could not be applied. Do not retry it.'
+                ),
+                failed: true
+              };
+            return {
+              appliedFile: true,
+              heading: 'Approved on this Mac',
+              lines: [
+                changeLine(
+                  where,
+                  'The user applied the change to ' +
+                    where +
+                    '. Check the file on disk before continuing.',
+                  basename(c.path) + ', applied'
+                )
+              ],
+              notes: []
+            };
+          }
+        }
+      : {}),
     heading: 'Waiting for approval on this Mac',
     lines: [
       changeLine(
@@ -721,6 +753,8 @@ export function offerSession(turn: LiveTurn, asked: string): LiveRead {
     return said('That is not in a repo (a folder with git), so there is no work session for it.');
   const a = addable(repo, turn.access);
   if (!a.ok) return said(WRITE_REFUSED.notAdded);
+  if (w.offered && w.offered !== repo) w.noReplay = true;
+  w.offered = repo;
   offer(w.chat, repo);
   const where = shown(repo, r.home);
   return {
@@ -729,7 +763,7 @@ export function offerSession(turn: LiveTurn, asked: string): LiveRead {
     lines: [
       changeLine(
         where,
-        `The work session card for ${where} is above the chat box. Only the user can click “Start session”.`,
+        `The work session card for ${where} is above the chat box. End the reply here. Uuli handles approval.`,
         `${basename(repo)}, offered for a work session`,
         'offer'
       )
@@ -975,7 +1009,11 @@ export function listChecks(turn: LiveTurn): LiveRead {
 }
 
 const COMMANDS_OFF =
-  'Checks and commands need a separate yes. Choose Allow checks and commands in this work session, then ask again.';
+  'No command ran. The user can choose Allow checks and commands in this session. Do not retry without approval.';
+async function ensureCommands(w: WriteTurn) {
+  if (commandsAllowed(w)) return true;
+  return !!(await w.requestCommands?.()) && commandsAllowed(w);
+}
 function commandsAllowed(w: WriteTurn) {
   const latest = sessionOf(w.chat);
   return latest && latest.id === w.session?.id && latest.commandsFine === true;
@@ -996,7 +1034,7 @@ async function boxed(
     net?: Net;
   }
 ): Promise<LiveRead> {
-  if (!commandsAllowed(w)) return said(COMMANDS_OFF);
+  if (!(await ensureCommands(w))) return said(COMMANDS_OFF);
   const missing = boxMissing();
   if (missing) return said(missing);
   if (turn.closed || turn.signal.aborted) return said('This question has ended.');
@@ -1123,7 +1161,7 @@ export async function runCommand(
   if (typeof w === 'string') return said(w);
   const s = w.session;
   if (!s) return said(NO_SESSION);
-  if (!commandsAllowed(w)) return said(COMMANDS_OFF);
+  if (!(await ensureCommands(w))) return said(COMMANDS_OFF);
   if (!command.trim()) return said('The command is empty.');
   let dir = s.folder;
   if (cwd) {

@@ -61,6 +61,11 @@ export class AnswerProgress {
   private writing = Promise.resolve();
   private stored = new Set<string>();
   private files = new Map<string, ChangeSet>();
+  private workApproval?: ProgressView['workApproval'];
+  waitingForWork(kind?: ProgressView['workApproval']) {
+    this.workApproval = kind;
+    this.notify();
+  }
   private fileRevision = 0;
 
   fileChanged(set: ChangeSet) {
@@ -94,7 +99,8 @@ export class AnswerProgress {
       started,
       last: started + this.lastActivity,
       updates: this.updates.length,
-      ...(this.fileSets().some((set) => set.items.some((i) => i.state === 'waiting'))
+      ...(this.workApproval ||
+      this.fileSets().some((set) => set.items.some((i) => i.state === 'waiting'))
         ? { review: true }
         : {}),
       provider: this.provider
@@ -174,6 +180,7 @@ export class AnswerProgress {
     const draft = shownDraft(raw);
     return {
       started: Math.round(performance.timeOrigin + this.started),
+      ...(this.workApproval ? { workApproval: this.workApproval } : {}),
       ...(this.fileRevision ? { fileRevision: this.fileRevision } : {}),
       ...(this.updates.length ? { updates: [...this.updates] } : {}),
       lastActivity: this.lastActivity,
