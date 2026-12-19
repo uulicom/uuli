@@ -411,13 +411,17 @@
 {:else}
   <ActionCard
     icon="key"
-    label={ask.local?.privatePreview
-      ? 'Private access in Auto'
-      : ask.connection
-        ? 'Connected tool'
-        : ask.chat && !ask.once
-          ? 'Permission for this chat'
-          : 'One-time permission'}
+    label={ask.local?.trusted
+      ? 'Outside the sandbox'
+      : ask.local?.internet
+        ? 'Development server'
+        : ask.local?.privatePreview
+          ? 'Private access in Auto'
+          : ask.connection
+            ? 'Connected tool'
+            : ask.chat && !ask.once
+              ? 'Permission for this chat'
+              : 'One-time permission'}
     title={ask.local?.title ?? `Allow ${ask.tool} on ${ask.connection?.label ?? ask.server}?`}
     meta={minutes > 0 ? `Automatically declines in ${minutes} min` : 'Permission expired'}
   >

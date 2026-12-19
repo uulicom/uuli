@@ -549,13 +549,14 @@ test('model choices omit profile, model and reasoning in history and exports', a
 test('environment events omit commands, paths and values in history and exports', async (t) => {
   const db = openHistory(join(root, 'environment'));
   t.after(() => db.close());
-  const data = { phase: 'launch', outcome: 'ready' } as const;
+  const data = { phase: 'launch', outcome: 'failed', issue: 'temporary' } as const;
   await withHistory(db, async () => {
     trace(() => {
       record('chat.environment', data);
       for (const extra of [
         { phase: secret },
         { outcome: secret },
+        { issue: secret },
         { variables: secret },
         { model: secret },
         { command: secret },

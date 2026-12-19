@@ -27,10 +27,12 @@ export type Development = {
 export type PreviewService = Pick<Development, 'files' | 'credentials' | 'command'> & {
   name: string;
   port?: number;
+  internet?: boolean;
 };
 export type PreviewAccess = 'ask' | 'session' | 'always';
 export type Launch = Pick<Development, 'install' | 'browser'> & {
   name: string;
+  trusted?: boolean;
   access?: PreviewAccess;
   services: PreviewService[];
   target?: number;
@@ -40,7 +42,8 @@ export function launchScope(l: Launch) {
   return JSON.stringify([
     l.name,
     l.install,
-    l.services.map((s) => [s.name, s.command, s.port, s.files, s.credentials])
+    l.trusted === true,
+    l.services.map((s) => [s.name, s.command, s.port, s.files, s.credentials, s.internet === true])
   ]);
 }
 export type Setup = { launches: Launch[] };

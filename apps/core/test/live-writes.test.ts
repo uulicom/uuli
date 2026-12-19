@@ -1968,13 +1968,21 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
         );
         const plain = await runBoxed({ folder: s.folder, argv, ms: 5000 });
         assert.notEqual(plain.code, 0);
-        const preview = await runBoxed({
-          folder: s.folder,
-          argv,
-          preview: { files: a.files, port: 0, onGroup: () => {}, remaining: () => 5000 }
-        });
-        assert.equal(preview.code, 0, preview.why);
-        assert.equal(preview.out, '');
+        for (const internet of [false, true]) {
+          const preview = await runBoxed({
+            folder: s.folder,
+            argv,
+            preview: {
+              files: a.files,
+              port: 0,
+              onGroup: () => {},
+              remaining: () => 5000,
+              internet
+            }
+          });
+          assert.equal(preview.code, 0, preview.why);
+          assert.equal(preview.out, '');
+        }
         assert.equal(readFileSync(join(repo, names[0]), 'utf8'), 'APP_NAME=Orchard');
       } finally {
         a.release();
@@ -2050,6 +2058,20 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
       await server.done;
       assert.equal(mine().length, 0);
       assert.ok(outside.listening);
+      const wildcard = supervise(
+        s,
+        {
+          port: 0,
+          dynamic: true,
+          command: `node -e "require('net').createServer(c=>c.destroy()).listen(0,'0.0.0.0')"`
+        },
+        async () => true,
+        { internet: true, variables: {}, workerBindings: false }
+      );
+      for (let i = 0; i < 40 && !wildcard.exit; i++) await new Promise((r) => setTimeout(r, 100));
+      assert.match(wildcard.exit ?? '', /outside localhost|exited with code/);
+      assert.equal(mine().length, 0);
+      await wildcard.done;
     } finally {
       outside.close();
       await stopPreview(s.id);

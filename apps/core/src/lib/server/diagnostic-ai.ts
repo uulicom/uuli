@@ -1,3 +1,4 @@
+import { issueKinds } from './live/preview-issues.ts';
 import { z } from 'zod';
 import {
   AI_PURPOSES,
@@ -241,6 +242,7 @@ export const aiEvents = {
   }),
   'chat.environment': z.strictObject({
     phase: z.enum(['discover', 'launch']),
+    issue: z.enum(issueKinds).optional(),
     outcome: z.enum(['ready', 'failed', 'cancelled'])
   }),
   'chat.modelChoice': z.strictObject({

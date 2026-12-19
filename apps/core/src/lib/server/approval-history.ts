@@ -10,6 +10,8 @@ import { catalog, idOf, chatChoiceKey, chatTarget } from './chat-models.ts';
 type Category =
   | `credential:${import('../credentials.ts').Service}`
   | 'development-environment'
+  | 'dev-server-trusted'
+  | 'dev-server-internet'
   | 'chat-mode'
   | 'pull-request'
   | `pull-request:${import('../chats/pull-status.ts').PullStep}`
@@ -116,6 +118,8 @@ function categoryOf(view: PermitAsk): Category {
   const local = view.local;
   if (!local) return 'connected-tool';
   if (local.credential) return ('credential:' + local.credential.service) as Category;
+  if (local.preview === 'dev-server' && local.trusted) return 'dev-server-trusted';
+  if (local.preview === 'dev-server' && local.internet) return 'dev-server-internet';
   if (local.preview) return local.preview;
   if (local.commit) return 'commit';
   if (local.pullRequest) return 'pull-request';

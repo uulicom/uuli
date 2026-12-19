@@ -79,6 +79,14 @@ test('only supported startup commands, browsers and environment references survi
     services: [site, api]
   };
   assert.ok(validDevelopment({ launches: [launch] }));
+  for (const internet of [false, true])
+    assert.ok(validDevelopment({ launches: [{ ...launch, services: [{ ...site, internet }] }] }));
+  for (const internet of [1, 'true', null])
+    assert.ok(
+      !validDevelopment({
+        launches: [{ ...launch, services: [{ ...site, internet: internet as unknown as boolean }] }]
+      })
+    );
   assert.ok(
     validDevelopment({ launches: [{ ...launch, services: [{ ...site, port: undefined }] }] })
   );

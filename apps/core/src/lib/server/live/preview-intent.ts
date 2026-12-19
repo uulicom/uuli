@@ -10,6 +10,8 @@ export type PreviewIntent = {
   implicitBrowser?: boolean;
   checkedOut?: number;
   startedToken?: string;
+  // Only a failed, previously trusted start can authorize one matching retry.
+  failedStart?: string;
   used?: Set<'checkout-pr' | 'dev-server' | 'open-preview'>;
 };
 

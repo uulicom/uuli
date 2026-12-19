@@ -1,7 +1,7 @@
 // The box a work session's checks and commands run in: macOS's sandbox-exec with a profile made
 // for the one folder. Writes only in the folder (never a .git, an AI app's folder, an editor's
 // tasks, git hooks or, but in a download, a package.json, at any depth) and a temp folder of the
-// run's own. Network: localhost only,
+// run's own. Network: localhost by default. A reviewed preview service may connect out,
 // and never a port something else on this Mac already listens on, unless it works in the folder.
 // Reads: the Mac as a chat's read_file sees it, plus the tools a build needs; never the login's
 // dot-folders, keys, logins, `~/Library` or Uuli's data. Programs: only from the system's, the
@@ -13,6 +13,7 @@
 // its own words, scripts off, and reaches only its registry's hosts, through Uuli's proxy
 // (`proxy.ts`). docs/decisions/2026-12-07_uuli-writes-on-the-mac.md,
 // docs/decisions/2026-12-10_the-box-opens-only-what-a-run-needs.md
+import { previewAdvice, previewEvidence } from './preview-issues.ts';
 import { appVariable } from '../../chats/development.ts';
 import { packageProblem } from './package-failure.ts';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
@@ -282,6 +283,7 @@ export interface ProfileOptions {
   /** Whether `GIT` names the repo's git folder, when it is not the folder's own .git. */
   git?: boolean;
   previewFiles?: number;
+  internet?: boolean;
 }
 
 /**
@@ -308,7 +310,13 @@ export function profile(scratch: boolean, o: ProfileOptions = {}): string {
     // The network: localhost, but not a port another program listens on, and Unix sockets in the
     // run's own temp folder. Each family apart: one rule for both misses ::1 in a later deny.
     '(deny network*)',
-    o.closed === null ? '' : `(allow network-outbound ${local('*')})`,
+    // The supervisor also checks for non-local TCP listeners. Preserve the local port exclusions.
+    o.internet && !o.net
+      ? '(allow network-outbound (remote ip4 "*:*") (remote ip6 "*:*") (remote unix-socket (literal "/private/var/run/mDNSResponder")))'
+      : '',
+    o.closed === null
+      ? `(deny network-outbound ${local('*')})`
+      : `(allow network-outbound ${local('*')})`,
     ports.length ? `(deny network-outbound ${ports.map(local).join(' ')})` : '',
     o.proxy ? `(allow network-outbound ${local(o.proxy)})` : '',
     '(allow network-bind network-inbound (local ip "localhost:*"))',
@@ -434,6 +442,7 @@ export function boxMissing(): string | null {
 
 /** How a boxed run ended. */
 export interface BoxResult {
+  previewIssue?: string;
   started: boolean;
   code: number | null;
   signal: string | null;
@@ -496,6 +505,8 @@ export async function runBoxed(opts: {
   signal?: AbortSignal;
   /** Only the managed server can live beyond the command timeout, never beyond its session. */
   preview?: {
+    evidence?: ReturnType<typeof previewEvidence>;
+    internet?: boolean;
     variables?: Record<string, string>;
     workerBindings?: boolean;
     files?: string[];
@@ -521,6 +532,9 @@ export async function runBoxed(opts: {
   if (missing) return none(missing);
   const net = opts.net || null;
   if (net && !net.argv.length) return none('The download had no command, so nothing ran.');
+  // A download cannot inherit the preview's wider access. Limit online services to
+  // the worktree, approved files and developer tools under the user's home.
+  const internet = !net && opts.preview?.internet === true;
   const folder = real(opts.folder);
   const login = real(homedir());
   const base = join(real(tmpdir()), 'uuli-box');
@@ -603,7 +617,8 @@ export async function runBoxed(opts: {
     };
     const args = [
       '-p',
-      profile(scratch, {
+      profile(scratch || internet, {
+        internet,
         ...(net ? { net: net.kind } : {}),
         closed,
         ...(proxy ? { proxy } : {}),
@@ -629,11 +644,13 @@ export async function runBoxed(opts: {
       env.HOST = '127.0.0.1';
       env.BROWSER = 'none';
     }
+    const evidence = preview ? (preview.evidence ?? previewEvidence()) : undefined;
     const r = await runGrouped(SANDBOX_EXEC, args, {
       cwd: opts.cwd ? real(opts.cwd) : folder,
       env,
       ms,
       keep: HOLD_BYTES,
+      observe: evidence?.observe,
       onGroup: preview?.onGroup,
       renewFor: preview?.remaining,
       ...(opts.signal ? { signal: opts.signal } : {})
@@ -650,6 +667,9 @@ export async function runBoxed(opts: {
       signal: r.signal,
       timedOut: r.timedOut,
       ms: Math.round(performance.now() - t0),
+      ...(preview && r.code !== 0
+        ? { previewIssue: previewAdvice(evidence?.issue() ?? 'unknown', internet) }
+        : {}),
       out: preview ? '' : tailOf(r.out + note),
       printed: r.printed
     };

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { send } from '#lib/api.ts';
   import Dropdown from '#lib/ui/Dropdown.svelte';
+  import Toggle from '#lib/ui/Toggle.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import {
     browsers,
@@ -160,6 +161,7 @@
   {@const config = list[selected]}
   {@const services = config.services}
   {@const d = services[editing]}
+  {@const online = !config.trusted && services.some((s) => s.internet)}
   <div class="border-border-subtle grid min-w-0 gap-2 border-t pt-3">
     <div class="flex items-center justify-between gap-3">
       <span class="font-semibold text-content-primary">Launch configuration</span>
@@ -357,14 +359,58 @@
       All services start together. Leave the local port blank for scripts that choose their own
       ports.
     </p>
+    {#if !config.trusted}
+      <div class="border-border-subtle flex items-center justify-between gap-4 border-t pt-3">
+        <div class="grid gap-1">
+          <span class="font-semibold text-content-primary">Internet access</span>
+          <p id="service-internet-help" class="text-caption">
+            {#if d.internet}
+              This command and its child processes can connect to the internet and local network.
+              They can send project data and any credentials they can read.
+            {:else}
+              This service can connect only to local apps in this worktree.
+            {/if}
+          </p>
+        </div>
+        <Toggle
+          label="Internet access"
+          describedBy="service-internet-help"
+          checked={d.internet === true}
+          onchange={(on) => (d.internet = on)}
+        />
+      </div>
+    {/if}
   </div>
-  {#if config.services.some((s) => s.files.some((f) => !examplePath(f)) || s.credentials.length)}
+  <div class="flex items-start justify-between gap-4 rounded-12 bg-surface-inset p-3">
+    <div class="grid gap-1">
+      <span class="font-semibold text-content-primary">Run as my Mac user</span>
+      <p id="trusted-launch-help" class="text-caption">
+        {#if config.trusted}
+          All services in this configuration run outside the sandbox. They and their children can
+          change files across your Mac, use credentials, access the internet and expose servers to
+          your network.
+        {:else}
+          Services run in the sandbox. Turn this on only for trusted projects that need your Mac
+          account’s access.
+        {/if}
+      </p>
+    </div>
+    <Toggle
+      label="Run as my Mac user"
+      describedBy="trusted-launch-help"
+      checked={config.trusted === true}
+      onchange={(on) => (config.trusted = on)}
+    />
+  </div>
+  {#if config.trusted || online || config.services.some((s) => s.files.some((f) => !examplePath(f)) || s.credentials.length)}
+    {@const accessLabel =
+      config.trusted || online ? 'Launch permissions in Auto' : 'Private access in Auto'}
     <div class="grid gap-2 border-t border-border-subtle pt-3">
-      <span class="text-content-primary font-semibold">Private access in Auto</span>
+      <span class="text-content-primary font-semibold">{accessLabel}</span>
       <div
         class="bg-surface-inset flex flex-wrap gap-1 rounded-12 p-1"
         role="group"
-        aria-label="Private access in Auto"
+        aria-label={accessLabel}
       >
         {#each choices as choice}
           {@const current = (config.access ?? 'ask') === choice.value}
@@ -383,12 +429,18 @@
       <p class="text-caption">
         {#if resetFor === config.name}Your changes reset access to Ask.
         {/if}
-        {#if config.access === 'always'}When you request this configuration, its commands can use
-          these private files and credentials across chats in this folder.
+        {#if online && services.length > 1}Internet access applies to {services
+            .filter((s) => s.internet)
+            .map((s) => s.name)
+            .join(', ')}.
+        {/if}
+        {#if config.access === 'always'}Allow these settings when you request this configuration in
+          any chat in this folder.
         {:else if config.access === 'session'}Approve the first start in each work session to allow
           restarts for that session.
-        {:else}Review each start that uses private files or credentials.{/if}
-        External or unverified pull requests always ask.
+        {:else}Review each start of this configuration.{/if}
+        External or unverified pull requests always ask. {#if config.trusted}Local edits also
+          require review. Ignored files and dependencies can still run.{/if}
       </p>
     </div>
   {/if}

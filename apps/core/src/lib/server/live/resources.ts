@@ -1,5 +1,5 @@
 import { memory } from '@uuli/memory';
-import type { LinkedPull, ChatResources } from '../../chats/resources.ts';
+import { byService, type LinkedPull, type ChatResources } from '../../chats/resources.ts';
 import { macCommandsAvailable } from './mac-command.ts';
 import { previewRows } from './dev-server.ts';
 import { githubRepo } from './pull-policy.ts';
@@ -24,6 +24,6 @@ export async function resources(): Promise<ChatResources> {
     links: Object.fromEntries(
       rows.map((r) => [r.key.slice(prefix.length), Object.values(r.value)])
     ),
-    servers: previewRows()
+    servers: byService(previewRows())
   };
 }
