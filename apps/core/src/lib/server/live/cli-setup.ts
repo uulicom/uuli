@@ -1,4 +1,4 @@
-import { credentialMatch } from '@uuli/funnel';
+import { sensitiveCliArgs } from './cli-output.ts';
 import { readdirSync } from 'node:fs';
 import { cliReference } from '../../credentials.ts';
 import { basename, dirname, join, isAbsolute } from 'node:path';
@@ -9,7 +9,7 @@ import {
   type CredentialPrompt,
   type CliAnswer
 } from '../../credentials.ts';
-import { runBoxed, type BoxResult } from './box.ts';
+import { runBoxed } from './box.ts';
 import { record } from '../diagnostics.ts';
 import type { Fields } from '../diagnostic-events.ts';
 import { recorded } from '../ai/ledger.ts';
@@ -24,7 +24,7 @@ import { folderDefaults, projectKey } from '../folder-defaults.ts';
 import { addable } from './write-scope.ts';
 import { executablePin, projectToolPin } from './cli-trust.ts';
 import { macCommandEnv } from './mac-command.ts';
-import { actionResult, said, withoutSecrets, type LiveRead } from './lines.ts';
+import { actionResult, said, type LiveRead } from './lines.ts';
 import type { LiveTurn } from './turn.ts';
 
 // PATH lookup is only for bare names. Never run a proposed tool to discover it.
@@ -98,18 +98,6 @@ function receipt(file: string, message: string, changed = false): LiveRead {
       }
     ]
   };
-}
-
-// Classify before masking. Even a module name can cause the entire error line to be withheld.
-function commandStatus(run: BoxResult) {
-  if (run.timedOut) return 'The connected CLI timed out.';
-  if (run.signal) return 'The connected CLI was interrupted.';
-  if (run.code === 0) return 'Connected command completed.';
-  if (/\b(?:EPERM|EACCES)\b[^\n]*\b(?:open|stat|lstat|scandir|readlink|access)\b/i.test(run.out))
-    return 'The CLI reported a file permission error. Check sandbox access and installed dependencies before retrying. Keep the saved connection.';
-  if (/\b(?:ERR_)?MODULE_NOT_FOUND\b/.test(run.out))
-    return 'The CLI could not load a module. Check the installed dependencies. Keep the saved connection.';
-  return 'Connected command failed.';
 }
 
 // No shell, work session, inherited login, or output to the agent. Only a fixed status leaves here.
@@ -369,7 +357,6 @@ export async function connectCli(
           pieces: 1
         },
         async () => {
-          let values: string[] = [];
           const run = await runBoxed({
             folder: file.includes('/node_modules/.bin/') ? dirname(dirname(file)) : dirname(file),
             argv: [file, ...args],
@@ -381,7 +368,6 @@ export async function connectCli(
                 if (!(await matches())) return null;
                 const env = await readCliVariables(existing);
                 if (!env || !(await matches())) return null;
-                values = Object.values(env);
                 return env;
               }
             }
@@ -392,8 +378,8 @@ export async function connectCli(
             tokens: null,
             started: run.started,
             code: run.code,
-            status: commandStatus(run),
-            output: filteredOutput(run.out, values)
+            status: run.cliStatus ?? 'The connected CLI could not start.',
+            output: run.cliStatus ? run.out : ''
           };
         }
       );
@@ -656,77 +642,5 @@ export async function connectCli(
     return refuse('Could not confirm CLI setup. Check CLI access before trying again.');
   } finally {
     closePermitCall(call);
-  }
-}
-
-const privateField =
-  /(?:token|secret|password|authorization|cookie|private.?key|api.?key|credential|passphrase)/i;
-const idField = (key: string) =>
-  !privateField.test(key) &&
-  (/^(?:id|[a-z][a-z0-9_-]*[_-]id)$/i.test(key) || /^[a-z][a-zA-Z0-9]*(?:Id|ID)$/.test(key));
-
-// Only the random-string heuristic can mistake a generated resource slug for a secret.
-// A recognized key, assignment, saved value or sign-in code must still be protected.
-function resourceSlug(key: string, value: unknown) {
-  return (
-    typeof value === 'string' &&
-    idField(key) &&
-    /^[a-z]{2,16}(?:-[a-z]{2,16}){1,3}-[0-9]{6,10}$/.test(value) &&
-    credentialMatch(value)?.rule === 'random-string'
-  );
-}
-
-// Check the ID value separately from its parameter name. Pass the original argv to the tool.
-export function sensitiveCliArgs(args: string[]) {
-  const scan = args.map((arg, i) => {
-    const previous = args[i - 1];
-    if (previous?.startsWith('--') && resourceSlug(previous.slice(2), arg)) return '[id]';
-    return arg.replace(
-      /(^|[?&])(--?)?([a-zA-Z][a-zA-Z0-9_-]*)=([a-zA-Z0-9_-]+)(?=&|$)/g,
-      (part, prefix, flag, key, value) =>
-        idField(key)
-          ? prefix + (flag ?? '') + key + ': ' + (resourceSlug(key, value) ? '[id]' : value)
-          : part
-    );
-  });
-  return sensitiveInput(...scan);
-}
-
-// Never return a partial secret or a token-shaped field from a connected command.
-export function filteredOutput(raw: string, values: string[]) {
-  const hidden = '[private]';
-  if (!values.some(Boolean) || raw.length > 12000 || raw.includes('-----BEGIN')) return hidden;
-  const masks = [
-    ...new Set(
-      values
-        .filter(Boolean)
-        .flatMap((v) => [
-          v,
-          JSON.stringify(v).slice(1, -1),
-          encodeURIComponent(v),
-          Buffer.from(v).toString('base64'),
-          Buffer.from(v).toString('base64url')
-        ])
-    )
-  ].sort((a, b) => b.length - a.length);
-  const mask = (s: string) => masks.reduce((t, m) => t.replaceAll(m, hidden), s);
-  const unsafe = (text: string) => /-----BEGIN|[\p{Cf}\p{Cs}]/u.test(text) || sensitiveInput(text);
-  try {
-    const parsed = JSON.parse(raw, (key, value) => {
-      if (privateField.test(key) || unsafe(key)) return undefined;
-      if (typeof value !== 'string') return value;
-      const clean = mask(value);
-      return unsafe(clean) && !resourceSlug(key, clean) ? hidden : clean;
-    });
-    // Also check the complete document for combinations of fields that reveal a secret.
-    const check = JSON.stringify(parsed, (k, v) => (resourceSlug(k, v) ? '[id]' : v));
-    if (!check || unsafe(check)) return hidden;
-    return mask(JSON.stringify(parsed));
-  } catch {
-    const text = mask(raw)
-      .split('\n')
-      .map((line) => (privateField.test(line) ? hidden : line))
-      .join('\n');
-    return unsafe(text) ? hidden : withoutSecrets(text.split('\n')).lines.join('\n');
   }
 }

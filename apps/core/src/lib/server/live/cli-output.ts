@@ -1,0 +1,79 @@
+import { credentialMatch } from '@uuli/funnel';
+import { sensitiveInput } from '../direct-input.ts';
+import { credentialOutput } from '../credential-output.ts';
+import type { BoxResult } from './box.ts';
+import { withoutSecrets } from './lines.ts';
+
+// Classify before masking. Even a module name can cause the entire error line to be withheld.
+export function commandStatus(run: Pick<BoxResult, 'code' | 'signal' | 'timedOut' | 'out'>) {
+  if (run.timedOut) return 'The connected CLI timed out.';
+  if (run.signal) return 'The connected CLI was interrupted.';
+  if (run.code === 0) return 'Connected command completed.';
+  if (/\b(?:EPERM|EACCES)\b[^\n]*\b(?:open|stat|lstat|scandir|readlink|access)\b/i.test(run.out))
+    return 'The CLI reported a file permission error. Check sandbox access and installed dependencies before retrying. Keep the saved connection.';
+  if (/\b(?:ERR_)?MODULE_NOT_FOUND\b/.test(run.out))
+    return 'The CLI could not load a module. Check the installed dependencies. Keep the saved connection.';
+  return 'Connected command failed.';
+}
+
+const privateField =
+  /(?:token|secret|password|authorization|cookie|private.?key|api.?key|credential|passphrase)/i;
+const idField = (key: string) =>
+  !privateField.test(key) &&
+  (/^(?:id|[a-z][a-z0-9_-]*[_-]id)$/i.test(key) || /^[a-z][a-zA-Z0-9]*(?:Id|ID)$/.test(key));
+
+// Only the random-string heuristic can mistake a generated resource slug for a secret.
+// A recognized key, assignment, saved value or sign-in code must still be protected.
+function resourceSlug(key: string, value: unknown) {
+  return (
+    typeof value === 'string' &&
+    idField(key) &&
+    /^[a-z]{2,16}(?:-[a-z]{2,16}){1,3}-[0-9]{6,10}$/.test(value) &&
+    credentialMatch(value)?.rule === 'random-string'
+  );
+}
+
+// Check the ID value separately from its parameter name. Pass the original argv to the tool.
+export function sensitiveCliArgs(args: string[]) {
+  const scan = args.map((arg, i) => {
+    const previous = args[i - 1];
+    if (previous?.startsWith('--') && resourceSlug(previous.slice(2), arg)) return '[id]';
+    return arg.replace(
+      /(^|[?&])(--?)?([a-zA-Z][a-zA-Z0-9_-]*)=([a-zA-Z0-9_-]+)(?=&|$)/g,
+      (part, prefix, flag, key, value) =>
+        idField(key)
+          ? prefix + (flag ?? '') + key + ': ' + (resourceSlug(key, value) ? '[id]' : value)
+          : part
+    );
+  });
+  return sensitiveInput(...scan);
+}
+
+// Never return a partial secret or a token-shaped field from a connected command.
+export function filteredOutput(raw: string, values: string[]) {
+  const hidden = '[private]';
+  if (!values.some(Boolean) || raw.length > 12000 || raw.includes('-----BEGIN')) return hidden;
+  const { mask, contains } = credentialOutput(values);
+  const unsafe = (text: string) => /-----BEGIN|[\p{Cf}\p{Cs}]/u.test(text) || sensitiveInput(text);
+  try {
+    const parsed = JSON.parse(raw, (key, value) => {
+      if (privateField.test(key) || contains(key) || unsafe(key)) return undefined;
+      if (typeof value !== 'string') return value;
+      const clean = mask(value);
+      return unsafe(clean) && !resourceSlug(key, clean) ? hidden : clean;
+    });
+    // Also check the complete document for combinations of fields that reveal a secret.
+    const check = JSON.stringify(parsed, (k, v) => (resourceSlug(k, v) ? '[id]' : v));
+    if (!check || unsafe(check)) return hidden;
+    const result = mask(JSON.stringify(parsed));
+    return contains(result) ? hidden : result;
+  } catch {
+    const text = mask(raw)
+      .split('\n')
+      .map((line) => (privateField.test(line) ? hidden : line))
+      .join('\n');
+    if (unsafe(text)) return hidden;
+    const result = withoutSecrets(text.split('\n')).lines.join('\n');
+    return contains(result) ? hidden : result;
+  }
+}

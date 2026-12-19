@@ -203,7 +203,7 @@ test('the provider receives ranked scripts through the gated chat tool', async (
 });
 
 test('connected CLI checks identifiers separately and keeps sensitive arguments blocked', async () => {
-  const { sensitiveCliArgs } = await import('../src/lib/server/live/cli-setup.ts');
+  const { sensitiveCliArgs } = await import('../src/lib/server/live/cli-output.ts');
   const { sensitiveInput } = await import('../src/lib/server/direct-input.ts');
   const slug = 'crimson-dandelion-58409217';
   const query = 'org_id=org-example-abc2139';
@@ -228,7 +228,7 @@ test('connected CLI checks identifiers separately and keeps sensitive arguments 
 });
 
 test('connected CLI results retain project joins and mask only unsafe JSON fields', async () => {
-  const { filteredOutput } = await import('../src/lib/server/live/cli-setup.ts');
+  const { filteredOutput } = await import('../src/lib/server/live/cli-output.ts');
   const slug = 'crimson-dandelion-58409217';
   const secret = 'autumn-harvest-12345678';
   const raw = JSON.stringify({

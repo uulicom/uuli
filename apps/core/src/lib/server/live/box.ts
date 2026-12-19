@@ -13,6 +13,7 @@
 // its own words, scripts off, and reaches only its registry's hosts, through Uuli's proxy
 // (`proxy.ts`). docs/decisions/2026-12-07_uuli-writes-on-the-mac.md,
 // docs/decisions/2026-12-10_the-box-opens-only-what-a-run-needs.md
+import { commandStatus, filteredOutput } from './cli-output.ts';
 import { previewAdvice, previewEvidence } from './preview-issues.ts';
 import { appVariable } from '../../chats/development.ts';
 import { packageProblem } from './package-failure.ts';
@@ -489,6 +490,7 @@ export function boxMissing(): string | null {
 
 /** How a boxed run ended. */
 export interface BoxResult {
+  cliStatus?: string;
   previewIssue?: string;
   started: boolean;
   code: number | null;
@@ -713,10 +715,12 @@ export async function runBoxed(opts: {
       env.HOST = '127.0.0.1';
       env.BROWSER = 'none';
     }
+    let connectedValues: string[] = [];
     if (isolated) {
       const variables = await isolated();
       if (!variables || !Object.keys(variables).length || opts.signal?.aborted)
         return none('The saved connection or approval changed.');
+      if (opts.connected) connectedValues = Object.values(variables);
       for (const [key, value] of Object.entries(variables)) {
         if (!appVariable(key) || Object.hasOwn(env, key))
           return none('Reserved environment variable.');
@@ -749,11 +753,13 @@ export async function runBoxed(opts: {
       ...(preview && r.code !== 0
         ? { previewIssue: previewAdvice(evidence?.issue() ?? 'unknown', internet) }
         : {}),
+      // Only the runner sees raw connected output, including stderr and failed runs.
+      ...(opts.connected ? { cliStatus: commandStatus(r) } : {}),
       out: preview
         ? ''
         : opts.connected
           ? r.printed === r.out.length && r.printed <= OUT_CHARS
-            ? r.out
+            ? filteredOutput(r.out, connectedValues)
             : '(long output withheld)'
           : tailOf(r.out + note),
       printed: r.printed

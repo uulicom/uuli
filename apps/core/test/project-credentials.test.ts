@@ -425,10 +425,14 @@ test('an approved service request is recorded first, rejects redirects and withh
     status = 200;
     reply = JSON.stringify({ value: token }).replace('o', '\\u006f');
     await assert.rejects(get());
+    for (const encoded of ['base64', 'base64url', 'hex'] as const) {
+      reply = JSON.stringify({ nested: { result: Buffer.from(token).toString(encoded) } });
+      await assert.rejects(get(), /Unsafe result/);
+    }
     await assert.rejects(
       download(grant, 'package', signal, 'https://packages.example.com/a/-/a.tgz')
     );
-    assert.equal(calls, 3);
+    assert.equal(calls, 6);
     assert.equal(
       await saveBinding(
         'api',
