@@ -283,7 +283,8 @@ test(
     const home = join(root, 'dummy-codex');
     const profile = join(home, '.codex');
     const folder = join(root, 'uuli-ai-login');
-    const signed = join(folder, 'signed');
+    mkdirSync(folder, { recursive: true });
+    const signed = join(root, 'uuli-ai-separate-signed');
     const bin = join(signed, 'codex');
     const host = join(signed, 'codex-code-mode-host');
     const keychains = join(home, 'Library/Keychains');

@@ -2149,7 +2149,12 @@ test('Linear upload diagnostics separate a malformed comment from a successful s
       assert.ok(await result);
     })
   );
-  const rows = db.read(0);
+  const events = db.read(0);
+  assert.deepEqual(
+    events.filter((r) => r.event === 'codex.startup').map((r) => 'phase' in r.data && r.data.phase),
+    ['initialize', 'config', 'thread']
+  );
+  const rows = events.filter((r) => r.event !== 'codex.startup');
   assert.equal('uploadOrder' in rows[0].data && rows[0].data.uploadOrder, 'pending');
   assert.equal(rows[2].event, 'chat.linearUpload');
   const entries = rows.slice(3);

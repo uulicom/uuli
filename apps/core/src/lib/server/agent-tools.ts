@@ -5,6 +5,7 @@ import { openGate } from './gate/index.ts';
 import { recorded } from './ai/ledger.ts';
 import { loginTarget, type LoginTarget } from './ai/connector-login.ts';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { providerTemp } from './ai/provider-temp.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AccessChoice, AgentChoice, DetectedAgent } from '@uuli/contract';
@@ -20,7 +21,7 @@ export async function claudeSessionReady(
   expectedEmail?: string
 ): Promise<boolean> {
   if (agent.cli !== 'claude') return false;
-  const cwd = mkdtempSync(join(tmpdir(), 'uuli-ai-'));
+  const cwd = providerTemp();
   try {
     const status = await runCli({
       cli: 'claude',

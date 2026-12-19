@@ -172,6 +172,7 @@ interface Turn {
 export function codexApp(turn: Turn): ChatDriver {
   return async ({ start, emit, signal }) => {
     const observe = metricsEnabled() ? observeTokens('codex-app') : undefined;
+    let since = performance.now();
     const child = start();
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
     const write = (frame: Frame) => {
@@ -499,6 +500,14 @@ export function codexApp(turn: Turn): ChatDriver {
             continue;
           }
           if (id !== (phase === 3 ? startId : phase) || frame.error || !frame.result) return false;
+          if (phase < 3) {
+            const now = performance.now();
+            record('codex.startup', {
+              phase: phase === 0 ? 'initialize' : phase === 1 ? 'config' : 'thread',
+              ms: Math.round(now - since)
+            });
+            since = now;
+          }
           const data = obj(frame.result);
           if (phase === 0) {
             write({ method: 'initialized' });
