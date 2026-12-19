@@ -160,14 +160,18 @@ export function startSession(
 
 /** Ends the chat's session now. */
 export function stopSession(chat: string, now = Date.now()): boolean {
-  let stopped = false;
-  save(
-    all().map((s) => {
-      if (s.chat !== chat || !live(s, now)) return s;
-      stopped = true;
-      return { ...s, stopped: new Date(now).toISOString() };
-    })
-  );
+  return stopSessions(new Set([chat]), now).length > 0;
+}
+
+// One journal update for a whole selection, even if a checkout has gone missing.
+export function stopSessions(chats: ReadonlySet<string>, now = Date.now()) {
+  const stopped: string[] = [];
+  const sessions = all().map((s) => {
+    if (!chats.has(s.chat) || !live(s, now)) return s;
+    stopped.push(s.id);
+    return { ...s, stopped: new Date(now).toISOString() };
+  });
+  if (stopped.length) save(sessions);
   return stopped;
 }
 

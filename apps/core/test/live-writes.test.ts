@@ -144,6 +144,29 @@ const turnFor = (question = '', chat = CHAT) =>
 describe('where a chat may write', () => {
   beforeEach(() => stopSession(CHAT));
 
+  test('deleting a chat revokes its work session and live tools while another chat keeps working', async () => {
+    const { createChat, deleteChat } = await import('../src/lib/server/chats.ts');
+    const { id } = await createChat({});
+    const other = await createChat({});
+    assert.ok(startSession(id, realRepo(), ACCESS).ok);
+    assert.ok(startSession(other.id, realRepo(), ACCESS).ok);
+    const a = turnFor('', id);
+    const b = turnFor('', other.id);
+    try {
+      await deleteChat(id);
+      assert.equal(sessionOf(id), null);
+      assert.equal(a.signal.aborted, true);
+      assert.equal((await rpc(a.token, 'tools/list', {})).status, 401);
+      assert.ok(sessionOf(other.id));
+      assert.equal(b.closed, false);
+      assert.ok(existsSync(join(repo, 'README.md')));
+    } finally {
+      closeTurn(a);
+      closeTurn(b);
+      await deleteChat(other.id);
+    }
+  });
+
   test('only in added folders and a session folder, never .git, built folders, keys or links', () => {
     const roots = writeRoots(ACCESS);
     const why = (p: string) => {

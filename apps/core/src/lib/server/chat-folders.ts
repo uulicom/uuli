@@ -20,7 +20,7 @@ import { sessionOf, setPreset } from './live/session.ts';
 import { chatChoiceKey } from './chat-models.ts';
 import { randomUUID } from 'node:crypto';
 import { memory } from '@uuli/memory';
-import { removeChatTraces } from './chat/debug.ts';
+import { finishDeletedChats } from './chats.ts';
 
 export interface ChatFolder {
   id: string;
@@ -149,14 +149,15 @@ export async function deleteFolder(
           isolationKey(id),
           connectorKey(id),
           previousTreesKey(id),
-          treeKey(id)
+          treeKey(id),
+          'github-watch:' + id,
+          'linked-pulls:' + id
         ])
       ]
     ]);
     return { ok: f.rows.length > 0, deleted: gone.length, released };
   });
-  // Once the chats are gone, their debug traces, which hold their words (`chat/debug.ts`).
-  await removeChatTraces(gone);
+  await finishDeletedChats(gone);
   return done;
 }
 
@@ -281,7 +282,9 @@ export async function deleteChats(
           isolationKey(id),
           connectorKey(id),
           previousTreesKey(id),
-          treeKey(id)
+          treeKey(id),
+          'github-watch:' + id,
+          'linked-pulls:' + id
         ])
       ]
     ]);
@@ -293,7 +296,6 @@ export async function deleteChats(
     );
     return { chats: c.rows.length, folders: f.rows.length };
   });
-  // Once the chats are gone, their debug traces, which hold their words (`chat/debug.ts`).
-  await removeChatTraces(deleted);
+  await finishDeletedChats(deleted);
   return done;
 }

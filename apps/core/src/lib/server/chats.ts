@@ -37,6 +37,9 @@ import { addReadFolder } from './live/read-asks.ts';
 import { linkInstalls } from './live/installs.ts';
 import type { Learned as LessonLearned } from './lessons/index.ts';
 import { oneNotePerText } from './chat/own-words.ts';
+import { closeChatPermits } from './ai/permits.ts';
+import { clearOffers, stopSessions } from './live/session.ts';
+import { closeChatTurns } from './live/turn.ts';
 import { removeChatTraces, writeTrace } from './chat/debug.ts';
 import { keepNotes, withStillRight, type NoteOut, type NoteShown } from './noted.ts';
 import { MEANING, reactTo, tookBack } from './reactions/index.ts';
@@ -286,7 +289,7 @@ export async function deleteChat(id: string, opts: { onlyEmpty?: boolean } = {})
     await tx.query(`delete from chats where id = $1`, [id]);
     return true;
   });
-  if (removed) await removeChatTraces([id]);
+  if (removed) await finishDeletedChats([id]);
 }
 
 /** What a turn's answer is, and the lines of the user's it kept, for the page to say. */
@@ -314,6 +317,7 @@ interface Waiting {
 }
 
 interface Live {
+  deleted?: boolean;
   steering?: Promise<void>;
   /** The turn being answered. */
   asking: Waiting[];
@@ -336,6 +340,24 @@ interface Live {
 const g = globalThis as typeof globalThis & { uuliChatsLive?: Map<string, Live> };
 const live = (g.uuliChatsLive ??= new Map<string, Live>());
 export const chatsRunning = () => live.size > 0;
+
+// Run only after the delete commits. Stop answering normally keeps queued
+// messages, but deleting the chat must discard the entire queue.
+export async function finishDeletedChats(ids: readonly string[]) {
+  if (!ids.length) return;
+  for (const id of ids) {
+    const l = live.get(id);
+    if (l) {
+      l.deleted = true;
+      l.stop?.abort(STOP_ANSWER);
+    }
+    closeChatTurns(id);
+    closeChatPermits(id);
+    clearOffers(id);
+  }
+  stopSessions(new Set(ids));
+  await removeChatTraces(ids);
+}
 
 /** Only this answer's work, including changes made before it restarted. */
 export const liveFileSets = (id: string) => live.get(id)?.progress?.fileSets() ?? [];
@@ -675,7 +697,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
   const db = (await memory()).db;
   const l = live.get(id)!;
   try {
-    while (l.asking.length) {
+    while (!l.deleted && l.asking.length) {
       const foundTurn = await resume(l.asking.at(-1)?.diagnosticScope, async () => {
         const stop = new AbortController();
         l.stop = stop;
@@ -683,7 +705,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         const waitingLines = new Set(l.queued.map((w) => w.line));
         const outcomes = new Map<string, NonNullable<Turn['writes']>>();
         const found = await loadChat(id, outcomes);
-        if (!found) return false;
+        if (!found || l.deleted) return false;
         // History leaves out this turn, what waits, and failed lines.
         const history = found.messages
           .filter((m) => !m.failed && !asking.has(m.id) && !waitingLines.has(m.id))
@@ -797,6 +819,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         }
         progress.steer = undefined;
         await l.steering;
+        if (l.deleted) return false;
         // Send now added more: ask again with all of it, keeping nothing.
         const stopped = stop.signal.reason === STOP_ANSWER;
         if (stop.signal.aborted && !stopped) return true;
@@ -804,6 +827,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         l.stop = null;
         const finished = progress.finish();
         await progress.finishPosts(finished);
+        if (l.deleted) return false;
         if (!stopped && a?.answer && finished.updates)
           finished.updates = finished.updates.filter((post) => post.text !== a.answer.trim());
         // Uuli's own lines about the answer sit beside it, kept with its trail, never in its text.
@@ -873,12 +897,18 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             a?.othersRead === true
           ]
         );
+        if (l.deleted) return false;
         await db.query(`update chats set updated_at = now() where id = $1`, [id]);
+        if (l.deleted) return false;
         // The debug trace never fails the turn: the answer is kept already.
         if (a?.trace)
           await writeTrace(id, answerId, { ...a.trace, message: answerId }).catch((e: unknown) =>
             console.error('uuli: could not keep the chat debug trace', e)
           );
+        if (l.deleted) {
+          await removeChatTraces([id]);
+          return false;
+        }
         // What this turn changed on the Mac shows under this answer (`live/changes.ts`).
         try {
           linkInstalls(id, r.rows[0].id);
@@ -940,8 +970,9 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
       if (!foundTurn) break;
     }
   } catch (e) {
-    record('chat.failed', { reason: 'exception' }, 'error', framesOf(e));
+    if (!l.deleted) record('chat.failed', { reason: 'exception' }, 'error', framesOf(e));
   } finally {
+    if (l.deleted) record('chat.stopped', { ms: l.progress?.view().ms ?? 0 });
     live.delete(id);
     l.progress?.finish();
     tell(l, null);

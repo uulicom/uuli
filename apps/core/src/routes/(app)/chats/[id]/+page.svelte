@@ -1,6 +1,7 @@
 <script lang="ts">
   import ChatFind from '#lib/chats/ChatFind.svelte';
   import ChatTitle from '#lib/chats/ChatTitle.svelte';
+  import DeleteWork, { deletionWork } from '#lib/chats/DeleteWork.svelte';
   import PromptNav from '#lib/chats/PromptNav.svelte';
   import PullBar from '#lib/chats/PullBar.svelte';
   import ModelPicker from '#lib/chats/ModelPicker.svelte';
@@ -1262,6 +1263,7 @@
     </div>
   {/if}
   {#if confirming}
+    {@const work = deletionWork([id])}
     <div data-confirm-delete class="mx-auto my-2 w-full max-w-[44rem] px-4">
       <ActionCard
         icon="trash"
@@ -1274,12 +1276,16 @@
             ? 'The conversation will be deleted. What Uuli learned stays in What matters.'
             : 'This removes the conversation. You can’t undo this.'}
       >
+        {#if work}<DeleteWork {work} />{/if}
         <div class="action-footer">
-          <Button disabled={!mayDelete(ask, id)} onclick={askRemove}>Delete chat</Button><Button
-            variant="quiet"
-            onclick={cancelConfirm}
+          <Button variant="secondary" onclick={cancelConfirm}>Cancel</Button>
+          <Button
+            variant="danger"
+            class="text-status-danger-label! bg-status-danger-surface!"
+            disabled={!mayDelete(ask, id)}
+            onclick={askRemove}
           >
-            Cancel
+            {work ? 'Stop work and delete' : 'Delete chat'}
           </Button>
         </div>
       </ActionCard>
