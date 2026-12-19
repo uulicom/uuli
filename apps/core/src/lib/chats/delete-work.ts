@@ -4,6 +4,7 @@ export function workToStop(
   ids: readonly string[],
   chats: { thinking: Record<string, boolean>; active: Record<string, unknown> },
   asks: readonly { chat?: string | null }[],
+  servers: readonly { chat: string }[],
   pulls: Record<string, PullStatus>
 ) {
   const selected = new Set(ids);
@@ -12,6 +13,12 @@ export function workToStop(
   );
   for (const { chat } of asks) if (chat && selected.has(chat)) running.add(chat);
   const affected = new Set(running);
+  let previews = 0;
+  for (const { chat } of servers) {
+    if (!selected.has(chat)) continue;
+    affected.add(chat);
+    previews++;
+  }
   let monitoring = false;
   for (const id of selected) {
     if (!pulls[id] || !watching(pulls[id].state)) continue;
@@ -28,5 +35,5 @@ export function workToStop(
         ' selected chats ' +
         (affected.size === 1 ? 'has' : 'have') +
         ' active work.';
-  return { title, answering: running.size > 0, monitoring };
+  return { title, answering: running.size > 0, monitoring, previews };
 }

@@ -82,7 +82,7 @@
     <p class="text-content-secondary px-3 pt-2 wrap-anywhere">{session.folder}</p>
     <CommandApproval {session} {post} {busy} />
   {:else if view}
-    {#each view.offers.filter((o) => o.requestId) as offer (offer.requestId)}
+    {#each view.offers.filter((o) => o.requestId) as offer (offer.requestId + '-' + offer.purpose)}
       <WorkStart
         compact
         {offer}

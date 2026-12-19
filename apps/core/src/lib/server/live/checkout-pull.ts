@@ -1,5 +1,6 @@
+import { linkPull } from './resources.ts';
 import type { LiveTurn } from './turn.ts';
-import { said } from './lines.ts';
+import { said, actionResult } from './lines.ts';
 import { checkoutFetched, pristine } from './worktree.ts';
 import { approvePreview, previewAllowed } from './preview-approval.ts';
 import { origin, fetchPull } from './github.ts';
@@ -33,15 +34,29 @@ export async function checkoutPull(turn: LiveTurn, number?: number) {
     });
     if (!(await checkoutFetched(tree, sha, allowed)))
       return said('Could not verify the checkout. Check Git status before continuing. ' + fresh);
+    const saved = await linkPull(turn.chat!, { repo, number, sha, kind: 'checkout' }).then(
+      () => true,
+      () => false
+    );
+    if (!saved)
+      return actionResult(
+        'Checked out PR #' +
+          number +
+          ' at ' +
+          sha +
+          '. Could not save the chat link. Do not repeat the checkout.',
+        'changed'
+      );
     turn.write!.macCommand!.decision(
       'Checked out PR #' + number + ' at ' + sha.slice(0, 10) + ' in the isolated worktree.'
     );
-    return said(
+    return actionResult(
       'Checked out PR #' +
         number +
         ' at ' +
         sha +
-        '. Inspect the new files and dependencies before running anything.'
+        '. Inspect the new files and dependencies before running anything.',
+      'changed'
     );
   } catch {
     return said(

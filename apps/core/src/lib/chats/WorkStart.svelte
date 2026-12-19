@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { compatibleCheckout } from './checkout.ts';
   import { faster } from './models.ts';
   import { untrack } from 'svelte';
   import ActionCard from './ActionCard.svelte';
@@ -20,19 +21,27 @@
     cancel: () => void;
   } = $props();
   let checkout = $state<string>(
-    untrack(() => (offer.isolated ? (offer.resume ? 'resume' : offer.base) : 'current'))
+    untrack(() =>
+      offer.isolated || offer.purpose
+        ? offer.resume && compatibleCheckout(offer.purpose, 'resume')
+          ? 'resume'
+          : offer.base
+        : 'current'
+    )
   );
   let autoSave = $state(untrack(() => faster(offer.mode)));
   let commands = $state(untrack(() => offer.mode === 'approve' || offer.mode === 'auto'));
   let downloads = $state(untrack(() => offer.mode === 'auto' && !!offer.downloads));
   let details = $state(false);
-  const choices = $derived([
-    ...(offer.resume ? [{ value: 'resume', label: 'Resume · ' + offer.resume }] : []),
-    { value: 'head', label: 'New worktree from current commit' },
-    ...(offer.base === 'main' ? [{ value: 'main', label: 'New worktree from origin/main' }] : []),
-    ...(offer.base === 'local' ? [{ value: 'local', label: 'New worktree from main' }] : []),
-    { value: 'current', label: 'Work in this folder' }
-  ]);
+  const choices = $derived(
+    [
+      ...(offer.resume ? [{ value: 'resume', label: 'Resume · ' + offer.resume }] : []),
+      { value: 'head', label: 'New worktree from current commit' },
+      ...(offer.base === 'main' ? [{ value: 'main', label: 'New worktree from origin/main' }] : []),
+      ...(offer.base === 'local' ? [{ value: 'local', label: 'New worktree from main' }] : []),
+      { value: 'current', label: 'Work in this folder' }
+    ].filter((option) => compatibleCheckout(offer.purpose, option.value))
+  );
 </script>
 
 <ActionCard
@@ -42,16 +51,32 @@
   class="text-small mx-auto mb-2 w-full max-w-[44rem]"
 >
   <div class="flex min-w-0 flex-col gap-2">
-    <Dropdown
-      label="Checkout"
-      size={compact ? 'sm' : 'md'}
-      value={checkout}
-      disabled={busy}
-      onchange={(v) => (checkout = v)}
-      options={choices}
-    />
+    {#if offer.purpose === 'dev-server'}
+      <p class="text-content-secondary text-small">
+        Development servers run in an isolated worktree.
+      </p>
+    {/if}
+    {#if offer.purpose === 'checkout-pr'}
+      <p class="text-content-secondary text-small">
+        Uuli will check out the PR in a new worktree. Your current folder stays untouched.
+      </p>
+    {:else if choices.length === 1}
+      <p class="font-medium">{choices[0].label}</p>
+    {:else}
+      <Dropdown
+        label="Checkout"
+        size={compact ? 'sm' : 'md'}
+        value={checkout}
+        disabled={busy}
+        onchange={(v) => (checkout = v)}
+        options={choices}
+      />
+    {/if}
     {#if checkout === 'current'}
-      <p class="text-content-muted text-caption">Uuli can edit your uncommitted changes.</p>
+      <p class="text-content-muted text-caption">
+        Uuli can edit your uncommitted changes.{#if offer.previews}
+          Choose a new worktree for PR checkout or development servers.{/if}
+      </p>
     {/if}
     <label class="flex items-center gap-2">
       <input
@@ -77,6 +102,11 @@
       />
       Allow checks and commands that can edit files
     </label>
+    {#if offer.purpose && !commands}
+      <p class="text-caption text-content-muted ms-6">
+        Required for {offer.purpose === 'checkout-pr' ? 'PR checkout' : 'development servers'}.
+      </p>
+    {/if}
     {#if commands && offer.downloads && (offer.mode === 'approve' || offer.mode === 'auto')}
       <label class="flex items-center gap-2">
         <input
@@ -101,7 +131,7 @@
     <Button
       variant="primary"
       size="sm"
-      disabled={busy}
+      disabled={busy || (!!offer.purpose && !commands)}
       onclick={() =>
         void post({
           start: offer.path,

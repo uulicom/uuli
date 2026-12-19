@@ -151,6 +151,7 @@ export const EXITS = {
   'live:run_check': ASKED,
   'live:run_command': ASKED,
   'live:pull_request': ASKED,
+  'live:dev_server': ASKED,
   'live:request_mac_command': ASKED,
   'live:commit': ASKED,
   'live:install_tool': ASKED,

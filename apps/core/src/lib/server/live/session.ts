@@ -1,3 +1,4 @@
+import type { PreviewPurpose } from '../../chats/checkout.ts';
 // A work session: the user's yes, given in a chat, for Uuli to work in one repo for that chat for
 // up to 8 hours. Changes then apply as they are made, each with Undo, and the AI may run the repo's
 // named checks and shell commands in the box. The yes adds the folder for writing for that chat
@@ -302,17 +303,20 @@ export function setFetchesFine(chat: string, fine: boolean, now = Date.now()): S
 export const sessionFolderThere = (s: Session): boolean => existsSync(s.folder);
 
 /** Repos a chat's AI tried to change this run, offered on a card for a work session. */
-const offers = new Map<string, Set<string>>();
+const offers = new Map<string, Map<string, PreviewPurpose | undefined>>();
 
 /** Offers the user a work session in `folder` for `chat`; the card shows it, the click decides. */
-export function offer(chat: string, folder: string): void {
-  const s = offers.get(chat) ?? new Set<string>();
-  s.add(folder);
+export function offer(chat: string, folder: string, purpose?: PreviewPurpose): void {
+  const s = offers.get(chat) ?? new Map<string, PreviewPurpose | undefined>();
+  const earlier = s.get(folder);
+  s.set(folder, earlier === 'checkout-pr' ? earlier : (purpose ?? earlier));
   offers.set(chat, s);
 }
 
 /** The repos offered in a chat, as real paths. */
-export const offersOf = (chat: string): string[] => [...(offers.get(chat) ?? [])];
+export const offersOf = (chat: string): string[] => [...(offers.get(chat)?.keys() ?? [])];
+
+export const purposeOf = (chat: string, folder: string) => offers.get(chat)?.get(folder);
 
 /** Drops the chat's offers: a session started, or the user said not now. */
 export const clearOffers = (chat: string): void => void offers.delete(chat);

@@ -3,6 +3,7 @@
   import ChatTitle from '#lib/chats/ChatTitle.svelte';
   import DeleteWork, { deletionWork } from '#lib/chats/DeleteWork.svelte';
   import PromptNav from '#lib/chats/PromptNav.svelte';
+  import ChatResources from '#lib/chats/ChatResources.svelte';
   import PullBar from '#lib/chats/PullBar.svelte';
   import ModelPicker from '#lib/chats/ModelPicker.svelte';
   import { restoreCaret, watchComposer } from '#lib/voice/composer-dictation.ts';
@@ -1178,6 +1179,7 @@
           </span>
         {/if}
       </h1>
+      {#if import.meta.env.DEV}{#key id}<ChatResources chat={id} />{/key}{/if}
       {#if confirming && saysKept(ask, id)}
         <p class="text-content-secondary text-small" role="status">
           What Uuli learned from it stays on What matters, under {TOLD.heading}.

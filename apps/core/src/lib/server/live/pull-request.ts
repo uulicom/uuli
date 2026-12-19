@@ -1,3 +1,4 @@
+import { linkPull } from './resources.ts';
 import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
 import { logApproval } from '../approval-history.ts';
@@ -12,7 +13,7 @@ import { linked } from './worktree.ts';
 import { steps, recordPublished } from './journal.ts';
 import { checkout } from './commit.ts';
 import { macCommandsAvailable, reviewable } from './mac-command.ts';
-import { said } from './lines.ts';
+import { said, actionResult } from './lines.ts';
 import type { LiveTurn } from './turn.ts';
 import * as github from './github.ts';
 import { githubCall, load, save } from './pull-watch.ts';
@@ -137,17 +138,19 @@ export async function publish(turn: LiveTurn, title: string, step: PullStep) {
       const account = await github.account();
       const base = await github.destination(repo);
       if (base === branch || !(await github.compareBase(repo, base, parent)))
-        return 'The worktree includes earlier work outside this chat. Review its base before publishing.';
-      if (!(await stillValid()) || (await github.account()) !== account) return stopped;
+        return said(
+          'The worktree includes earlier work outside this chat. Review its base before publishing.'
+        );
+      if (!(await stillValid()) || (await github.account()) !== account) return said(stopped);
       phase = 'Could not confirm the push. Check the branch on GitHub before retrying.';
       await github.push(common, repo, sha, branch);
       for (const id of publishing) recordPublished(id);
       phase = 'Branch pushed. Check GitHub for the PR before retrying.';
       if (!(await stillValid()) || (await github.account()) !== account)
-        return 'Branch pushed. ' + stopped;
+        return said('Branch pushed. ' + stopped);
       const number = await github.openPull(repo, branch, base, sha, title);
       phase = 'PR #' + number + ' exists. Monitoring could not start.';
-      if (!(await stillValid())) return phase;
+      if (!(await stillValid())) return said(phase);
       await save(chat, {
         repo,
         number,
@@ -162,6 +165,9 @@ export async function publish(turn: LiveTurn, title: string, step: PullStep) {
         state: step === 'create' ? 'created' : 'waiting',
         until: Date.now() + 86400000
       });
+      await linkPull(chat, { repo, number, sha, kind: 'published' }).catch(() => {
+        work.macCommand?.decision('Could not keep a separate link to the PR.');
+      });
       const text =
         'PR #' +
         number +
@@ -173,18 +179,19 @@ export async function publish(turn: LiveTurn, title: string, step: PullStep) {
           ci: 'Watching to merge when green and monitor post-merge CI.'
         }[step];
       work.macCommand?.decision(text);
-      return (
+      return actionResult(
         text +
-        ' https://github.com/' +
-        repo +
-        '/pull/' +
-        number +
-        (step === 'create'
-          ? ' Do not poll or merge.'
-          : ' Uuli checks in the background for up to 24 hours. Do not poll or wait in chat.')
+          ' https://github.com/' +
+          repo +
+          '/pull/' +
+          number +
+          (step === 'create'
+            ? ' Do not poll or merge.'
+            : ' Uuli checks in the background for up to 24 hours. Do not poll or wait in chat.'),
+        'changed'
       );
     });
-    return said(result);
+    return result;
   } catch {
     record('chat.pull', { outcome: 'error' }, 'warn');
     return said(phase);

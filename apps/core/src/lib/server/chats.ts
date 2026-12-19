@@ -40,6 +40,7 @@ import { oneNotePerText } from './chat/own-words.ts';
 import { closeChatPermits } from './ai/permits.ts';
 import { clearOffers, stopSessions } from './live/session.ts';
 import { closeChatTurns } from './live/turn.ts';
+import { stopPreview } from './live/dev-server.ts';
 import { removeChatTraces, writeTrace } from './chat/debug.ts';
 import { keepNotes, withStillRight, type NoteOut, type NoteShown } from './noted.ts';
 import { MEANING, reactTo, tookBack } from './reactions/index.ts';
@@ -273,14 +274,15 @@ export async function deleteChat(id: string, opts: { onlyEmpty?: boolean } = {})
     )
       return false;
     await nameByDate(tx);
-    await tx.query('delete from settings where key in ($1,$2,$3,$4,$5,$6,$7)', [
+    await tx.query('delete from settings where key in ($1,$2,$3,$4,$5,$6,$7,$8)', [
       chatChoiceKey(id),
       projectKey(id),
       isolationKey(id),
       connectorKey(id),
       previousTreesKey(id),
       treeKey(id),
-      'github-watch:' + id
+      'github-watch:' + id,
+      'linked-pulls:' + id
     ]);
     await tx.query(
       "update settings set value=value - $1::text where (key like 'file-saving:%' or key like 'web-pages:%') and value ? $1",
@@ -355,8 +357,8 @@ export async function finishDeletedChats(ids: readonly string[]) {
     closeChatPermits(id);
     clearOffers(id);
   }
-  stopSessions(new Set(ids));
-  await removeChatTraces(ids);
+  const stopped = stopSessions(new Set(ids));
+  await Promise.all([removeChatTraces(ids), ...stopped.map((session) => stopPreview(session))]);
 }
 
 /** Only this answer's work, including changes made before it restarted. */

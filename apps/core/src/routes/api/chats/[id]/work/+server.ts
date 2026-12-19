@@ -1,3 +1,6 @@
+import { macCommandsAvailable } from '#lib/server/live/mac-command.ts';
+import { compatibleCheckout } from '#lib/chats/checkout.ts';
+import { previewToken, stopPreview } from '#lib/server/live/dev-server.ts';
 import { effectiveSession } from '#lib/server/live/mode.ts';
 import { chatChoiceKey } from '#lib/server/chat-models.ts';
 import { faster, type ChatChoice } from '#lib/chats/models.ts';
@@ -29,6 +32,7 @@ import { shown } from '#lib/server/live/scope.ts';
 import {
   clearOffers,
   offersOf,
+  purposeOf,
   sessionOf,
   setSessionConnectors,
   setCommandsFine,
@@ -64,6 +68,8 @@ async function viewOf(chat: string, ending = false) {
   const choice = !session ? await mem.getSetting<ChatChoice>(chatChoiceKey(chat)) : null;
   const option = (path: string) => ({
     mode: choice?.mode,
+    purpose: purposeOf(chat, path),
+    previews: macCommandsAvailable(),
     downloads: installsOn(access),
     path,
     requestId: workRequest(chat, 'start', path),
@@ -134,6 +140,21 @@ export async function POST({ params, request }) {
     const { stopWatch } = await import('#lib/server/live/pull-watch.ts');
     return json({ ok: await stopWatch(params.id, body.pull, body.sha, body.state) });
   }
+  if (import.meta.env?.DEV && body.openPreview === true) {
+    const session = await effectiveSession(params.id);
+    if (
+      session?.worktree &&
+      session.commandsFine &&
+      session.id === body.session &&
+      typeof body.port === 'number' &&
+      typeof body.token === 'string'
+    ) {
+      const { openPreview } = await import('#lib/server/live/preview-browser.ts');
+      if (macCommandsAvailable() && (await logApproval(params.id, 'open-preview', 'allowed')))
+        return json({ ok: await openPreview(session.id, body.port, body.token, 'Default') });
+    }
+    return json({ ok: false });
+  }
   const { receipt, ...done } = await change(params.id, body);
   if (typeof body.commit === 'string')
     record('chat.commitSelection', {
@@ -200,6 +221,11 @@ async function change(
       mode !== 'resume'
     )
       error(400, 'Choose a checkout.');
+    const purpose = purposeOf(chat, body.start);
+    if (!compatibleCheckout(purpose, mode))
+      return { ok: false, message: 'Choose a new worktree for this request.' };
+    if (purpose && body.commands !== true)
+      return { ok: false, message: 'Allow checks and commands to continue with this request.' };
     const r = await beginWork(chat, body.start, mode);
     if (!r.ok) return r;
     clearOffers(chat);
@@ -230,10 +256,21 @@ async function change(
         (auto ? ' You allowed automatic file creation and edits here for this session.' : '')
     };
   }
-  if (body.stop === true) {
+  if (body.stop === true || body.stopPreview === true) {
     const session = sessionOf(chat);
     if (!session || body.session !== session.id)
       return { ok: false, message: 'This work session already ended.' };
+    if (body.stopPreview === true) {
+      if (
+        typeof body.port !== 'number' ||
+        typeof body.token !== 'string' ||
+        previewToken(session.id, body.port) !== body.token
+      )
+        return { ok: false, message: 'This preview changed.' };
+      await stopPreview(session.id, body.port);
+      return { ok: true, receipt: 'You stopped the development server.' };
+    }
+    await stopPreview(session.id);
     if (body.trash !== undefined || body.deletePermanently !== undefined) {
       const permanent = body.deletePermanently !== undefined;
       if (permanent && body.trash !== undefined) error(400, 'Choose one cleanup option.');

@@ -85,6 +85,8 @@ export interface WorkSession {
 }
 
 export type WorkOffer = {
+  previews?: boolean;
+  purpose?: import('./checkout.ts').PreviewPurpose;
   mode?: import('./models.ts').ChatMode;
   downloads?: boolean;
   requestId?: string;

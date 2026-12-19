@@ -22,6 +22,8 @@ export interface GroupedOptions {
   /** Ends the whole group after this long. */
   ms: number;
   signal?: AbortSignal;
+  /** Receive the new process group for a managed preview only. */
+  onGroup?: (pid: number) => void;
   /** How much of the output to keep, from the end. */
   keep?: number;
 }
@@ -61,19 +63,28 @@ export function runGrouped(
         // The group is gone already.
       }
     };
+    const shutdown = () => end('SIGKILL');
+    if (opts.onGroup && child.pid) {
+      process.once('exit', shutdown);
+      opts.onGroup(child.pid);
+    }
+    let kill: NodeJS.Timeout | undefined;
     const stop = () => {
       end('SIGTERM');
-      setTimeout(() => end('SIGKILL'), 2_000).unref();
+      kill = setTimeout(() => end('SIGKILL'), 2_000).unref();
     };
     const timer = setTimeout(() => {
       timedOut = true;
       stop();
     }, opts.ms);
     opts.signal?.addEventListener('abort', stop, { once: true });
+    if (opts.signal?.aborted) stop();
     const finish = (started: boolean, code: number | null, signal: string | null) => {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
+      clearTimeout(kill);
+      if (opts.onGroup) process.off('exit', shutdown);
       opts.signal?.removeEventListener('abort', stop);
       // Whatever it left running in its group ends with it.
       end('SIGKILL');

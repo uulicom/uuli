@@ -1,3 +1,4 @@
+import type { PreviewPurpose } from '../../chats/checkout.ts';
 import { prepareMacCommand } from './mac-command.ts';
 import { awaitReview } from './changes.ts';
 import { PERMIT_WAIT_MS } from '../../permits/types.ts';
@@ -143,7 +144,7 @@ function refused(
     const r = check(asked, turn.access);
     const repo = r.ok ? repoOf(r.path, r.homeReal) : null;
     if (repo) {
-      offer(w.chat, repo);
+      offer(w.chat, repo, w.canPreview ? previewPurpose(turn.typed) : undefined);
       return said(
         `${WRITE_REFUSED.notAdded} Under your answer the user now sees a button to let Uuli work in ${shown(repo, r.ok ? r.home : null)} for this chat; say that it is there.`
       );
@@ -768,11 +769,30 @@ export async function makeDocumentFile(
   );
 }
 
+// Providers may omit the hint. Recognize direct preview requests in the user's line only.
+export function previewPurpose(text: string, purpose?: PreviewPurpose): PreviewPurpose | undefined {
+  if (purpose === 'checkout-pr') return purpose;
+  const pr = /\b(?:pr|pull request)\s*#?\d+\b|github\.com\/[^\s/]+\/[^\s/]+\/pull\/\d+\b/i.test(
+    text
+  );
+  const server =
+    /\b(?:start|launch|run|spin up|boot)\s+(?:(?:the|a|an|our|my|local|web|development|api|dev|preview|backend|frontend)\s+){0,4}(?:servers?|dev sites?|dev environment)\b(?!\s+(?:tests?|checks?)\b|\.\w)/i.test(
+      text
+    );
+  if (
+    pr &&
+    (server ||
+      /\b(?:check ?out|fetch|pull(?=\s+(?!request\b))|test|preview|run|try out)\b/i.test(text))
+  )
+    return 'checkout-pr';
+  return purpose ?? (server ? 'dev-server' : undefined);
+}
+
 /**
  * Offers a work session for a repo. Only a folder a
  * read reaches, inside a git repo, that may be added; the session starts only on their click.
  */
-export function offerSession(turn: LiveTurn, asked: string): LiveRead {
+export function offerSession(turn: LiveTurn, asked: string, purpose?: PreviewPurpose): LiveRead {
   const w = writer(turn);
   if (typeof w === 'string') return said(w);
   if (w.session) return said(`A work session is on already, in ${w.session.shown}.`);
@@ -785,7 +805,7 @@ export function offerSession(turn: LiveTurn, asked: string): LiveRead {
   if (!a.ok) return said(WRITE_REFUSED.notAdded);
   if (w.offered && w.offered !== repo) w.noReplay = true;
   w.offered = repo;
-  offer(w.chat, repo);
+  offer(w.chat, repo, w.canPreview ? previewPurpose(turn.typed, purpose) : undefined);
   const where = shown(repo, r.home);
   return {
     waiting: true,

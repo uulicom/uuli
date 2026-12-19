@@ -1161,13 +1161,22 @@ async function answerTurn(
   const workSignal = input.signal ? AbortSignal.any([input.signal, shared]) : shared;
   const work = turn?.write;
   if (
+    work &&
+    progress &&
+    input.chat &&
+    gate.fullText &&
+    macCommandsAvailable() &&
+    (agent.cli === 'claude' || agent.cli === 'codex')
+  )
+    work.canPreview = true;
+  if (
     work?.session &&
     progress &&
     input.chat &&
     (agent.cli === 'claude' || agent.cli === 'codex')
   ) {
     work.onChange = (set) => progress.fileChanged(set);
-    if (gate.fullText && macCommandsAvailable())
+    if (work.canPreview)
       work.macCommand = { signal: workSignal, decision: (text) => progress.decision(text) };
     const session = work.session;
     work.requestCommit = async (fields) => {

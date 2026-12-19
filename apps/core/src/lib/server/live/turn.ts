@@ -80,6 +80,7 @@ export interface WriteTurn {
   chat: string;
   session: Session | null;
   offered?: string;
+  canPreview?: boolean;
   noReplay?: boolean;
   macCommand?: { signal: AbortSignal; decision: (text: string) => void };
   requestCommit?: (fields: Record<string, string>) => Promise<boolean>;
