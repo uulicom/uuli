@@ -1000,6 +1000,13 @@ function liveWords(
         text: "Looking at the repo's checks",
         done: 'looked at the checks'
       };
+    case 'read_service':
+      return {
+        kind,
+        verb: 'use',
+        text: 'Reading a connected service',
+        done: 'checked a connected service'
+      };
     case 'dev_server':
       return {
         kind,

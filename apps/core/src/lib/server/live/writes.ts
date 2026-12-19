@@ -1,5 +1,5 @@
 import type { PreviewPurpose } from '../../chats/checkout.ts';
-import { prepareMacCommand } from './mac-command.ts';
+import { prepareMacCommand, type CredentialCommand } from './mac-command.ts';
 import { awaitReview } from './changes.ts';
 import { PERMIT_WAIT_MS } from '../../permits/types.ts';
 // A chat's write tools: change and create text files, make documents (PDF, Word, RTF, ODT, a web
@@ -1083,6 +1083,7 @@ async function boxed(
     /** A package download the user allowed (`fetches.ts`). */
     net?: Net;
     macReason?: string;
+    credential?: CredentialCommand;
   }
 ): Promise<LiveRead> {
   if (!(await ensureCommands(w))) return said(COMMANDS_OFF);
@@ -1092,6 +1093,7 @@ async function boxed(
           command: c.label,
           cwd: c.cwd,
           ms: c.ms,
+          credential: c.credential,
           reason: c.macReason
         })
       : null;
@@ -1143,7 +1145,7 @@ async function boxed(
     rmSync(join(changesDir(), 'snapshots', snap.id), { recursive: true, force: true });
     rmSync(join(changesDir(), 'snapshots', `${snap.id}.json`), { force: true });
   }
-  if (!r.started) return said(r.why ?? 'Nothing ran.');
+  if (!r.started) return { ...said(r.why ?? 'Nothing ran.'), failed: true };
   const seconds = Math.round(r.ms / 100) / 10;
   const item: Omit<Item, 'id'> = {
     kind: c.kind,
@@ -1205,11 +1207,15 @@ async function boxed(
         : []),
       ...(approved
         ? ['Undo covers only tracked project files. Other effects may remain.']
-        : turn.write?.macCommand && r.code !== 0 && !r.timedOut
+        : c.net && c.net.prepareCache && r.code !== 0
           ? [
-              'If the sandbox blocked required access, use request_mac_command with the exact command and reason. Check for partial effects first. Never retry a declined operation.'
+              'Check the lockfile and Credentials in Settings. Do not retry this install outside the sandbox.'
             ]
-          : [])
+          : turn.write?.macCommand && r.code !== 0 && !r.timedOut
+            ? [
+                'If the sandbox blocked required access, use request_mac_command with the exact command and reason. Check for partial effects first. Never retry a declined operation.'
+              ]
+            : [])
     ]
   };
 }
@@ -1240,7 +1246,8 @@ export async function runCommand(
   command: string,
   cwd: string | undefined,
   seconds: number | undefined,
-  macReason?: string
+  macReason?: string,
+  credential?: CredentialCommand
 ): Promise<LiveRead> {
   const w = writer(turn);
   if (typeof w === 'string') return said(w);
@@ -1264,7 +1271,8 @@ export async function runCommand(
   if (macReason !== undefined)
     return boxed(turn, w, s, {
       kind: 'command',
-      label: command,
+      label: credential ? JSON.stringify([credential.executable, ...credential.args]) : command,
+      credential,
       argv: [],
       cwd: dir,
       ms,
@@ -1280,6 +1288,17 @@ export async function runCommand(
     w.requestDownloads ? () => w.requestDownloads!(command) : undefined
   );
   if ('refused' in net) return said(net.refused);
+  if (net.net && net.net.argv[0] === 'npm' && net.net.argv[1] === 'ci' && w.credentialSignal) {
+    const cache = await (await import('./private-packages.ts')).packageCache(turn, dir);
+    if (cache === false)
+      return {
+        ...said(
+          'Private package access was unavailable. Do not request Mac access or ask for a token in chat.'
+        ),
+        refused: true
+      };
+    if (cache) net.net.prepareCache = cache;
+  }
   return boxed(turn, w, s, {
     kind: 'command',
     label: command.trim(),

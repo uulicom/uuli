@@ -33,7 +33,15 @@ import { memorySecrets, trashFiles, useSecretStore } from '@uuli/platform';
 
 // A scratch copy keeps its secrets in this process: it never reads or writes the Mac's Keychain,
 // so no key of the owner's (an ElevenLabs key and its voices) shows in an invented person's copy.
-if (desktopDev() || isScratchCopy()) useSecretStore(memorySecrets());
+if (desktopDev() || isScratchCopy()) {
+  const daily =
+    import.meta.env.DEV &&
+    process.platform === 'darwin' &&
+    process.env.VITE_UULI_DESKTOP_DEV === 'daily' &&
+    process.env.UULI_APP === '1' &&
+    !process.env.UULI_SCAN_HOME;
+  useSecretStore(memorySecrets(), daily ? 'ai.uuli.project.dev' : undefined);
+}
 
 if (process.env.UULI_APP === '1') {
   // The allocator has read its launch setting. Keep it out of tools the user runs.

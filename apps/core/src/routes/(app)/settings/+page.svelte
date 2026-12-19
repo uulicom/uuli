@@ -40,6 +40,7 @@
   import AppPermissions from '#lib/settings/AppPermissions.svelte';
   import LiveReads from '#lib/settings/LiveReads.svelte';
   import LiveWrites from '#lib/settings/LiveWrites.svelte';
+  import Credentials from '#lib/settings/Credentials.svelte';
   import LiveInstalls from '#lib/settings/LiveInstalls.svelte';
   import LiveCalendar from '#lib/settings/LiveCalendar.svelte';
   import HeadsUpDisplay from '#lib/settings/HeadsUpDisplay.svelte';
@@ -821,6 +822,9 @@
             <div id="events" tabindex="-1"><LiveCalendar /></div>
           </div>
         </section>
+        {#if devProfile === 'daily'}<div id="project-credentials" tabindex="-1">
+            <Credentials />
+          </div>{/if}
         <section id="permissions" tabindex="-1" class="grid gap-3">
           {@render heading(
             w.computer + ' permissions',

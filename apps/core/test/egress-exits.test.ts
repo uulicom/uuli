@@ -363,6 +363,8 @@ describe('what may start a process or fetch', () => {
    * it runs. None but the runner gives `claude` or `codex` a prompt.
    */
   const VARIABLE_COMMANDS: Record<string, string> = {
+    'apps/core/src/lib/server/live/mac-command.ts#prepareMacCommand':
+      'One reviewed Mac command, or one user-approved absolute tool path and exact arguments with a scoped Keychain token',
     'packages/models/src/background.ts#start':
       'only the bundled model worker, private IPC and no command-line arguments',
     'packages/models/src/speech.ts#start':

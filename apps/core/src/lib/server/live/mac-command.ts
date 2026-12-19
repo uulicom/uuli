@@ -32,7 +32,14 @@ export function macCommandsAvailable() {
   );
 }
 
-type Request = { command: string; cwd: string; reason: string; ms: number };
+export type CredentialCommand = { executable: string; variable: string; args: string[] };
+type Request = {
+  credential?: CredentialCommand;
+  command: string;
+  cwd: string;
+  reason: string;
+  ms: number;
+};
 const stopped = 'Access changed or the session ended. Nothing ran. Do not retry.';
 const declined =
   'The user declined this command or the request expired. Nothing ran. Do not retry.';
@@ -58,7 +65,8 @@ export async function askMacCommand(
   chat: string,
   provider: string,
   request: Request,
-  signal: AbortSignal
+  signal: AbortSignal,
+  credentialLabel?: string
 ) {
   const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
   try {
@@ -69,7 +77,20 @@ export async function askMacCommand(
         title: 'Run once outside the sandbox?',
         detail: provider
       },
-      { Reason: request.reason, Folder: request.cwd, Command: request.command },
+      {
+        Reason: request.reason,
+        Folder: request.cwd,
+        Command: request.command,
+        ...(request.credential
+          ? {
+              Credential:
+                'Pass ' +
+                (credentialLabel ? '“' + credentialLabel + '” as ' : '') +
+                request.credential.variable +
+                ' to this tool and its children. Only approve a trusted tool and project. Output is withheld.'
+            }
+          : {})
+      },
       signal
     );
   } finally {
@@ -161,11 +182,50 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
   )
     return 'Uuli cannot show the full request under your privacy rules. Nothing ran.';
   if (!current()) return stopped;
+  const cli = request.credential;
+  const fingerprint = () => {
+    if (!cli) return '';
+    try {
+      const path = realpathSync(cli.executable);
+      const info = statSync(path);
+      if (
+        !info.isFile() ||
+        !(info.mode & 0o111) ||
+        !relative(session.folder, path).startsWith('../')
+      )
+        return '';
+      return JSON.stringify([path, info.dev, info.ino, info.size, info.ctimeMs]);
+    } catch {
+      return '';
+    }
+  };
+  const identityOfTool = fingerprint();
+  let grant: import('./credential-use.ts').Grant | null = null;
+  if (cli) {
+    if (
+      command !== JSON.stringify([cli.executable, ...cli.args]) ||
+      !identityOfTool ||
+      !work.credentialSignal ||
+      cli.args.some((a) => /[\p{C}]/u.test(a))
+    )
+      return stopped;
+    grant = await (
+      await import('./credential-use.ts')
+    ).grantFor(
+      turn,
+      'cli',
+      'Use a token for this command. You will review the exact command separately.',
+      cli.executable + ' ' + cli.variable
+    );
+    if (!grant || !current())
+      return 'Credential unavailable, declined or expired. Nothing ran. Never request an uncredentialed retry or ask for a token in chat.';
+  }
   const yes = await askMacCommand(
     work.chat,
     turn.agent.cli === 'codex' ? 'Codex' : 'Claude',
     request,
-    signal
+    signal,
+    grant?.row.label
   );
   approval.decision(
     yes
@@ -212,16 +272,30 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
         if (!(await allowed()) || !current()) return { ok: false, tokens: null };
         const end = boxRunning();
         try {
-          const r = await runGrouped('/bin/bash', ['--noprofile', '--norc', '-c', command], {
-            cwd,
-            env,
-            ms,
-            signal,
-            keep: OUT_CHARS
-          });
+          if (cli) {
+            const secret = await grant?.token();
+            if (!secret || !current() || fingerprint() !== identityOfTool)
+              return { ok: false, tokens: null };
+            env[cli.variable] = secret;
+          }
+          const r = await runGrouped(
+            cli?.executable ?? '/bin/bash',
+            cli?.args ?? ['--noprofile', '--norc', '-c', command],
+            {
+              cwd,
+              env,
+              ms,
+              signal,
+              keep: OUT_CHARS
+            }
+          );
           result = {
             ...r,
-            out: r.printed > OUT_CHARS ? '(long output withheld)' : tailOf(r.out),
+            out: cli
+              ? 'Output withheld for this authenticated command.'
+              : r.printed > OUT_CHARS
+                ? '(long output withheld)'
+                : tailOf(r.out),
             why: 'The Mac command could not start.'
           };
           return { ok: r.started && r.code === 0 && !r.timedOut, tokens: null };

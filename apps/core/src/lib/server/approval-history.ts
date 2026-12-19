@@ -8,6 +8,7 @@ import { faster, type ChatChoice } from '../chats/models.ts';
 import { catalog, idOf, chatChoiceKey, chatTarget } from './chat-models.ts';
 
 type Category =
+  | `credential:${import('../credentials.ts').Service}`
   | 'chat-mode'
   | 'pull-request'
   | `pull-request:${import('../chats/pull-status.ts').PullStep}`
@@ -37,7 +38,7 @@ type Category =
   | 'trash-worktree'
   | 'delete-worktree'
   | `setting:${keyof typeof permissionChoices}`;
-type Scope = 'once' | 'chat' | 'always' | 'session' | 'request';
+type Scope = 'folder' | 'once' | 'chat' | 'always' | 'session' | 'request';
 type Decision = 'allowed' | 'declined' | 'expired' | 'cancelled' | 'revoked';
 
 // Keep this interface closed. Never pass a request body or a card field into the database.
@@ -112,6 +113,7 @@ function categoryOf(view: PermitAsk): Category {
   if (view.chats) return 'child-chats';
   const local = view.local;
   if (!local) return 'connected-tool';
+  if (local.credential) return ('credential:' + local.credential.service) as Category;
   if (local.preview) return local.preview;
   if (local.commit) return 'commit';
   if (local.pullRequest) return 'pull-request';
@@ -133,7 +135,8 @@ export function permitAudit(view: PermitAsk) {
       decision === 'allowed' && view.local?.pullRequest?.selected
         ? `pull-request:${view.local.pullRequest.selected}`
         : category,
-      scope ??
+      view.local?.credential?.scope ??
+        scope ??
         (view.setup && view.setup.setting !== 'connector-reconnect'
           ? 'always'
           : view.local?.downloads

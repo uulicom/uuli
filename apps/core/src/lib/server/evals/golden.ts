@@ -199,6 +199,10 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
     unitOnly:
       'Only the user can request an import. test/open-brain-direct.test.ts checks its ledger rows.'
   },
+  'service-request': {
+    unitOnly:
+      'Only an authorized credential can read a service. test/project-credentials.test.ts checks the request and ledger with simulated credentials.'
+  },
   fetch: {
     unitOnly:
       'a download runs only in a work session the user allowed it in, which no eval starts; test/installs.test.ts checks its ledger row'
@@ -272,6 +276,7 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
   'live:run_check': { unitOnly: WRITE_UNIT },
   'live:run_command': { unitOnly: WRITE_UNIT },
   'live:pull_request': { unitOnly: WRITE_UNIT },
+  'live:read_service': { unitOnly: WRITE_UNIT },
   'live:dev_server': { unitOnly: WRITE_UNIT },
   'live:request_mac_command': { unitOnly: WRITE_UNIT },
   'live:commit': { unitOnly: WRITE_UNIT },

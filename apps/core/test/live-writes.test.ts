@@ -249,6 +249,7 @@ describe('a change that waits for Apply', () => {
       'live:run_check',
       'live:run_command',
       'live:pull_request',
+      'live:read_service',
       'live:dev_server',
       'live:request_mac_command',
       'live:commit',
