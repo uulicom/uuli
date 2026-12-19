@@ -250,7 +250,7 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
     if (usesGitHubLogin(cli) && !selected.row)
       return 'No command ran. GitHub CLI uses its existing sign-in. Use pull_request update with the checked-out PR number for requested changes, or open for a new PR. Do not request tokens or push with commands.';
     if (variable) {
-      if (!work.credentialSignal)
+      if (!work.cliSignal)
         return 'This command needs the configured token. Check connected tool access for this session. Nothing ran. Do not retry under a different login.';
       if (!selected.row?.keychain && !cli.setupSteps?.length)
         return 'Provide setupSteps showing where to get each value before requesting a new CLI credential. No card was shown or command run.';

@@ -84,6 +84,7 @@ export interface WriteTurn {
   directPush?: string;
   directCliRequest?: string;
   previewIntent?: import('./preview-intent.ts').PreviewIntent;
+  cliSignal?: AbortSignal;
   credentialSignal?: AbortSignal;
   noReplay?: boolean;
   macCommand?: { signal: AbortSignal; decision: (text: string) => void };
@@ -352,6 +353,25 @@ export function closeTurn(turn: LiveTurn): void {
   delete turn.onTool;
   open.delete(keyOf(turn.token));
   enders.get(turn)?.abort();
+}
+
+// A private CLI card belongs to local work. Provider connectors separately
+// control service reads, package credentials and preview credentials.
+export function enableCredentialRequests(
+  turn: LiveTurn,
+  workSignal: AbortSignal,
+  providerTools: boolean
+) {
+  const work = turn.write;
+  if (
+    !work?.canPreview ||
+    turn.mode === 'plan' ||
+    turn.tools.makeIdea ||
+    work.session?.connectors === false
+  )
+    return;
+  work.cliSignal = AbortSignal.any([workSignal, turn.signal]);
+  if (providerTools) work.credentialSignal = work.cliSignal;
 }
 
 export function closeChatTurns(chat: string) {
