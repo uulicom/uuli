@@ -68,7 +68,10 @@
     if (r?.value.ok && target === chat) starting = '';
     if (r?.value.view && target === chat) work.take(target, r.value.view);
     else await read();
-    if (r?.value.ok && !(await readAgain(target))) toast('Reopen the chat to see your choice.');
+    if (r?.value.ok && body.renew === true && target === chat)
+      toast('Session renewed for 8 hours.');
+    if (r?.value.ok && body.renew !== true && !(await readAgain(target)))
+      toast('Reopen the chat to see your choice.');
     busy = false;
     return r?.value.ok ?? false;
   }

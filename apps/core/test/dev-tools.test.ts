@@ -511,6 +511,10 @@ test('Claude SDK offers a skill card without connector opt-in', async (t) => {
     );
     const config = JSON.parse(readFileSync(run.chatInput.config, 'utf8'));
     assert.deepEqual(Object.keys(config.mcpServers), ['uuli-local']);
+    // The interactive driver must wait for two permission cards plus a full command.
+    const { PERMIT_WAIT_MS } = await import('../src/lib/permits/types.ts');
+    const { RUN_MS_MAX } = await import('../src/lib/server/live/box.ts');
+    assert.ok(config.mcpServers['uuli-local'].timeout > 2 * PERMIT_WAIT_MS + RUN_MS_MAX + 60_000);
     const token = config.mcpServers['uuli-local'].headers.Authorization.slice('Bearer '.length);
     const pending = rpc(token, 'list_folder', { path: '~/.claude/skills' });
     for (let i = 0; i < 200 && !permitAsks().length; i++)

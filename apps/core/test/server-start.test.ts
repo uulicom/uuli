@@ -83,6 +83,64 @@ test('a hot reload does not consume a reset scheduled for the next start', async
   }
 });
 
+test('Allow once reaches a waiting browser card during a managed preview only from a preexisting window', async () => {
+  const { handle } = await import('../src/hooks.server.ts');
+  const { boxRunning } = await import('#lib/server/live/guard.ts');
+  const { openPermitCall, closePermitCall, askLocal, permitAsks } =
+    await import('#lib/server/ai/permits.ts');
+  const { POST } = await import('../src/routes/api/permits/[id]/+server.ts');
+  const jar = new Map([['uuli_key_4610', ownKey()]]);
+  const window = {
+    get: (name: string) => jar.get(name),
+    set: (name: string, value: string) => jar.set(name, value)
+  };
+  const host = '127.0.0.1:4610';
+  const page = new URL('http://' + host + '/chats/demo');
+  await handle({
+    event: {
+      url: page,
+      request: new Request(page, { headers: { host, accept: 'text/html' } }),
+      cookies: window
+    },
+    resolve: async () => new Response('ok')
+  } as unknown as Parameters<Handle>[0]);
+  const stop = boxRunning('/tmp/fixture');
+  const call = openPermitCall({ scope: 'chat:demo', chat: 'demo', where: 'A chat' }, [], true);
+  try {
+    const pending = askLocal(
+      call,
+      { preview: 'open-preview', title: 'Open the preview?', detail: 'Local page' },
+      { Address: 'http://127.0.0.1:4321/' },
+      new AbortController().signal
+    );
+    const [card] = permitAsks();
+    assert.ok(card);
+    const click = (cookies: Pick<typeof window, 'get'>) => {
+      const url = new URL('/api/permits/' + card.id, page);
+      const request = new Request(url, {
+        method: 'POST',
+        headers: { host, 'content-type': 'application/json' },
+        body: JSON.stringify({ allow: true, code: card.code })
+      });
+      return handle({
+        event: { url, request, cookies },
+        resolve: () => POST({ request, params: { id: card.id } } as never)
+      } as unknown as Parameters<Handle>[0]);
+    };
+    assert.equal(
+      (await click({ get: (n) => (n === 'uuli_key_4610' ? ownKey() : undefined) })).status,
+      403
+    );
+    assert.equal(permitAsks().length, 1);
+    assert.equal((await click(window)).status, 200);
+    assert.equal(await pending, true);
+    assert.equal(permitAsks().length, 0);
+  } finally {
+    closePermitCall(call);
+    stop();
+  }
+});
+
 test('the server still starts when the ledger cannot be written, and logs only the error category', async () => {
   const errors = mock.method(console, 'error', () => {});
   await (await memory()).close();

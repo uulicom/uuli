@@ -176,6 +176,38 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
     if (existsSync(tree)) assert.equal((await sh('git status --short', tree)).code, 0);
   });
 
+  test('tools get a fresh writable home per run without changing Mac settings or the repo', async () => {
+    // Even tools that prefer a legacy home folder over XDG must use the temporary home.
+    const realSettings = join(login, 'Library', 'Preferences', '.wrangler');
+    mkdirSync(join(login, '.wrangler'), { recursive: true });
+    mkdirSync(realSettings, { recursive: true });
+    const probe = [
+      'set -e',
+      'test "$HOME" = "${TMPDIR}home"',
+      'test ! -e "$HOME/.wrangler"',
+      'test ! -e "$XDG_CONFIG_HOME/.wrangler"',
+      'for d in "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$HOME/Library/Preferences"; do',
+      '  case "$d" in "$HOME"/*) ;; *) exit 1 ;; esac',
+      '  mkdir -p "$d/.wrangler" && echo test > "$d/.wrangler/local"',
+      'done',
+      'node -e "console.log(require(\'node:os\').homedir())"'
+    ].join('\n');
+    const homes = new Set<string>();
+    for (let i = 0; i < 2; i++) {
+      const result = await sh(probe);
+      assert.equal(result.code, 0, result.out);
+      const home = result.out.trim();
+      assert.ok(home.endsWith('/home') && home !== login);
+      assert.equal(existsSync(home), false);
+      homes.add(home);
+    }
+    assert.equal(homes.size, 2);
+    assert.equal(existsSync(join(realSettings, 'local')), false);
+    assert.equal(existsSync(join(repo, 'Library')), false);
+    assert.notEqual((await sh(`touch "${realSettings}/blocked"`)).code, 0);
+    assert.equal(existsSync(join(realSettings, 'blocked')), false);
+  });
+
   test('writes no .git, AI app folder, editor task, hook folder or package.json, at any depth', async () => {
     const r = await sh(
       [
@@ -230,7 +262,7 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
     }
     const r = await sh(
       Object.keys(files)
-        .map((p) => `cat "$HOME/${p}" >/dev/null 2>&1 && echo "open ${p}" || echo "shut ${p}"`)
+        .map((p) => `cat "${login}/${p}" >/dev/null 2>&1 && echo "open ${p}" || echo "shut ${p}"`)
         .join('; ')
     );
     for (const [p, open] of Object.entries(files))

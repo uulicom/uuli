@@ -626,7 +626,8 @@ describe('package downloads in a work session', () => {
       const login = process.env.HOME!;
       mkdirSync(join(login, '.npm'), { recursive: true });
       mkdirSync(join(repo, '.git', 'hooks'), { recursive: true });
-      const touch = 'touch "$HOME/.npm/kept" .git/FETCH_HEAD; touch .git/hooks/post-merge';
+      // Probe the login's cache explicitly. HOME points to disposable settings now.
+      const touch = `touch "${login}/.npm/kept" .git/FETCH_HEAD; touch .git/hooks/post-merge`;
       const plainRun = await runBoxed({ folder: repo, argv: ['/bin/bash', '-c', touch] });
       assert.equal(plainRun.started, true);
       assert.equal(existsSync(join(login, '.npm', 'kept')), false);

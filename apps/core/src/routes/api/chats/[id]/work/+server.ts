@@ -34,6 +34,7 @@ import {
   offersOf,
   purposeOf,
   sessionOf,
+  renewSession,
   setSessionConnectors,
   setCommandsFine,
   setSessionSaving,
@@ -154,6 +155,22 @@ export async function POST({ params, request }) {
         return json({ ok: await openPreview(session.id, body.port, body.token, 'Default') });
     }
     return json({ ok: false });
+  }
+  if (body.renew === true) {
+    const access = await (await memory()).getSetting<AccessChoice>('access');
+    const ok =
+      !!access?.liveReads &&
+      !!access.liveWrites &&
+      !access.privateMode &&
+      typeof body.session === 'string' &&
+      typeof body.ends === 'string' &&
+      renewSession(params.id, body.session, body.ends);
+    if (ok) await logApproval(params.id, 'renew-work-session', 'allowed', 'session');
+    return json({
+      ok,
+      ...(!ok ? { message: 'Could not renew. Check the current session and file access.' } : {}),
+      view: await viewOf(params.id)
+    });
   }
   const { receipt, ...done } = await change(params.id, body);
   if (typeof body.commit === 'string')

@@ -10,6 +10,7 @@
   import Button from '#lib/ui/Button.svelte';
 
   import { toast } from '#lib/ui/toast.svelte.ts';
+  import { Refused } from '#lib/api.ts';
   import { answer } from './permits.svelte.ts';
   import type { PermitAsk } from './types.ts';
 
@@ -105,8 +106,17 @@
       );
       if (ask.local?.downloads && allow) window.dispatchEvent(new Event('uuli-download-access'));
       if (ask.local?.pages && remember) window.dispatchEvent(new Event('uuli-page-access'));
-    } catch {
-      toast('That ask is no longer waiting, so nothing ran.');
+    } catch (error) {
+      const status = error instanceof Refused ? error.status : undefined;
+      toast(
+        status === 404
+          ? 'This request is no longer available. Check the chat for updates.'
+          : status === 403
+            ? 'Uuli couldn’t verify this window while a command was running. Try again when it stops.'
+            : status === 401
+              ? 'Uuli couldn’t verify this window. Reopen Uuli to reconnect.'
+              : 'Uuli couldn’t confirm your choice. Check the chat before trying again.'
+      );
     }
     busy = false;
   }

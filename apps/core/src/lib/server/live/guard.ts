@@ -9,16 +9,26 @@ import { createHash, randomBytes } from 'node:crypto';
 
 export const PAGE_COOKIE = 'uuli_page';
 
-/** Cookies by hash: when each was first given, and whether a command was running then. */
-const given = new Map<string, { during: boolean }>();
-let running = 0;
-const previews = new Map<symbol, string>();
+// Vite reloads the hooks without reopening the window. Keep both the page grants
+// and the active runs together for the life of this server process.
+type GuardState = {
+  given: Set<string>;
+  running: number;
+  previews: Map<symbol, string>;
+};
+const held = globalThis as typeof globalThis & { uuliCommandGuard?: GuardState };
+const guard: GuardState = (held.uuliCommandGuard ??= {
+  given: new Set<string>(),
+  running: 0,
+  previews: new Map<symbol, string>()
+});
+const { given, previews } = guard;
 
 const keyOf = (v: string) => createHash('sha256').update(v).digest('hex');
 
 /** Marks a boxed run as started; call the answer when it ends. */
 export function boxRunning(previewFolder?: string): () => void {
-  running++;
+  guard.running++;
   const key = Symbol();
   if (previewFolder) previews.set(key, previewFolder);
   let ended = false;
@@ -26,16 +36,16 @@ export function boxRunning(previewFolder?: string): () => void {
     if (ended) return;
     ended = true;
     previews.delete(key);
-    running = Math.max(0, running - 1);
+    guard.running = Math.max(0, guard.running - 1);
   };
 }
 
 /** Whether a command runs now, for tests. */
 export const commandsRunning = (folder?: string): number => {
-  if (!folder) return running;
+  if (!folder) return guard.running;
   // A preview in a different isolated checkout must not block unrelated cleanup.
   return (
-    running -
+    guard.running -
     [...previews.values()].filter(
       (f) => f !== folder && !f.startsWith(folder + '/') && !folder.startsWith(f + '/')
     ).length
@@ -62,24 +72,28 @@ export interface Guarded {
  * (`/mcp/local`) answer to their own turn token and are left to it. Null: go on.
  */
 export function whileCommandsRun(event: Guarded): Response | null {
-  const value = event.cookies.get(PAGE_COOKIE);
-  const known = value ? given.get(keyOf(value)) : undefined;
+  // Dev and production can share a cookie jar. A visit to one must not
+  // replace the other window's proof that it opened before the command.
+  const name = PAGE_COOKIE + '_' + (event.url.port || '80');
+  const value = event.cookies.get(name);
+  const proof = (v: string) => keyOf(name + ':' + v);
+  const known = !!value && given.has(proof(value));
   // Only a page's own load gets a cookie, so calls from tools and AI apps add nothing here.
   const page =
     event.request.method === 'GET' &&
     (event.request.headers.get('accept') ?? '').includes('text/html');
   if (!known && page) {
     const v = randomBytes(24).toString('base64url');
-    given.set(keyOf(v), { during: running > 0 });
-    event.cookies.set(PAGE_COOKIE, v, {
+    if (!guard.running) given.add(proof(v));
+    event.cookies.set(name, v, {
       path: '/',
       httpOnly: true,
       sameSite: 'strict',
       secure: false
     });
   }
-  if (!running || event.url.pathname.startsWith('/mcp/local')) return null;
-  if (known && !known.during) return null;
+  if (!guard.running || event.url.pathname.startsWith('/mcp/local')) return null;
+  if (known) return null;
   return new Response(
     'Uuli is running a command for a chat. A request from that command is refused.',
     { status: 403 }

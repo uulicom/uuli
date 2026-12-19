@@ -22,6 +22,10 @@ test('open only the verified page in the requested browser, never follow a repla
   assert.equal(await open(), true);
   assert.equal(await openPreview('session', 4700, 'mine', 'Default', deps), true);
   assert.equal(await openPreview('session', 4700, 'other', 'Default', deps), false);
+  assert.equal(
+    await openPreview('session', 4700, 'mine', 'Default', deps, async () => false),
+    false
+  );
   deps.readyUrl = async () => 'https://example.org';
   assert.equal(await open(), false);
   deps.readyUrl = async () => {

@@ -1,5 +1,5 @@
 import { openApp, openItem } from '@uuli/platform';
-import { previewToken, readyUrl } from './dev-server.ts';
+import { previewRows, previewToken, readyUrl } from './dev-server.ts';
 import { approvePreview, previewAllowed } from './preview-approval.ts';
 import type { LiveTurn } from './turn.ts';
 import { said, actionResult } from './lines.ts';
@@ -28,11 +28,17 @@ export async function openPreview(
   port: number,
   token: string,
   browser: Browser,
-  deps = { readyUrl, previewToken, openApp, openItem }
+  deps = { readyUrl, previewToken, openApp, openItem },
+  stillAllowed?: () => Promise<boolean>
 ) {
   if (!token || !browsers.includes(browser) || deps.previewToken(id, port) !== token) return false;
   const url = await deps.readyUrl(id, port);
-  if (!url || url !== 'http://127.0.0.1:' + port + '/' || deps.previewToken(id, port) !== token)
+  if (
+    (stillAllowed && !(await stillAllowed())) ||
+    !url ||
+    url !== 'http://127.0.0.1:' + port + '/' ||
+    deps.previewToken(id, port) !== token
+  )
     return false;
   return (
     (await (browser === 'Default' ? deps.openItem(url) : deps.openApp(bundle[browser], url))) ===
@@ -49,17 +55,33 @@ export async function requestBrowser(turn: LiveTurn, port?: number, browser: Bro
   if (!token || !url)
     return said('This session has no verified HTTP preview on that port. Check dev_server status.');
   const name = browser === 'Default' ? 'your default browser' : browser;
-  if (
-    !(await approvePreview(
-      turn,
-      'open-preview',
-      'Open the preview in ' + name + '?',
-      'The page will run in your browser and can make network requests.',
-      { Address: url }
-    ))
-  )
-    return said('Opening the page was declined or expired. Do not retry.');
-  const ok = await openPreview(s.id, port, token, browser);
+  const approved = await approvePreview(
+    turn,
+    {
+      kind: 'open-preview',
+      port,
+      browser,
+      token,
+      single: previewRows().filter((row) => row.session === s.id).length === 1
+    },
+    'Open the preview in ' + name + '?',
+    'The page will run in your browser and can make network requests.',
+    { Address: url }
+  );
+  if (!approved) return said('Opening the page was declined or expired. Do not retry.');
+  const ok = await openPreview(
+    s.id,
+    port,
+    token,
+    browser,
+    {
+      readyUrl,
+      previewToken,
+      openApp,
+      openItem
+    },
+    () => previewAllowed(turn, approved === 'auto' ? 'open-preview' : undefined)
+  );
   return ok
     ? actionResult('Sent the verified local preview to ' + name + '.', 'changed')
     : said(

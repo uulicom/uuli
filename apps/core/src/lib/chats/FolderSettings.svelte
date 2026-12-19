@@ -166,6 +166,8 @@
       {/if}
       {#if mode === 'auto'}
         Auto adds public web reads and permitted package and Git downloads.
+        {#if import.meta.env.DEV}When asked, Uuli can check out a PR, run a sandboxed server and
+          open the preview in your browser.{/if}
         {#if project.trim() && (!ids || useFolder) && ((ids && !useCheckout) || checkout !== 'current')}
           With isolation on, Uuli can start a worktree in the selected project.
         {/if}

@@ -46,7 +46,7 @@
 
 <ActionCard
   icon="briefcase"
-  label="Work session · Up to 8 hours"
+  label="Work session · 8 hours, renewable"
   title={offer.shown}
   class="text-small mx-auto mb-2 w-full max-w-[44rem]"
 >

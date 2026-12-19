@@ -35,7 +35,7 @@ import { memorySecrets, trashFiles, useSecretStore } from '@uuli/platform';
 // so no key of the owner's (an ElevenLabs key and its voices) shows in an invented person's copy.
 if (desktopDev() || isScratchCopy()) {
   const daily =
-    import.meta.env.DEV &&
+    import.meta.env?.DEV &&
     process.platform === 'darwin' &&
     process.env.VITE_UULI_DESKTOP_DEV === 'daily' &&
     process.env.UULI_APP === '1' &&
@@ -190,7 +190,11 @@ import { heardOn } from '#lib/server/live/turn.ts';
 export const handle: Handle = async ({ event, resolve }) => {
   heardOn(event.url);
   const refused = foreignHost(event.request) ?? lock(event) ?? whileCommandsRun(event);
-  if (refused) return refused;
+  if (refused) {
+    if (event.request.method === 'POST' && event.url.pathname.startsWith('/api/permits/'))
+      record('request.ended', { status: refused.status, ms: 0 });
+    return refused;
+  }
   // A stall names the routes it held up (`timing.ts`), by route, never the address asked.
   const write = event.request.method !== 'GET' && event.url.pathname !== '/api/updates';
   if (write && Date.now() < updateGate.restartingUntil)
