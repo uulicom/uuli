@@ -11,6 +11,7 @@
   $effect(watchPulls);
   import DeleteWork, { deletionWork } from '#lib/chats/DeleteWork.svelte';
   import { unfinished } from '#lib/unfinished.svelte.ts';
+  import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import type { Snippet } from 'svelte';
   import { flip } from 'svelte/animate';
@@ -590,6 +591,10 @@
     done?: () => void;
   }>();
   async function review(folder: ChatFolder, ids?: string[], done?: () => void) {
+    if (!ids) {
+      await goto('/folders/' + encodeURIComponent(folder.id));
+      return;
+    }
     const defaults = await get<FolderDefaults>(
       '/api/chats/folders/' + encodeURIComponent(folder.id)
     ).catch(() => null);
