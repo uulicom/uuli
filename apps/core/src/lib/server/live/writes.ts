@@ -1294,7 +1294,7 @@ export async function runCommand(
     });
   // A plain identity check for a connected tool belongs to its scoped, reviewed runner.
   // Never attach a grant to bash, a compound command or an arbitrary path.
-  if (w.credentialSignal && s.connectors !== false && turn.list?.line) {
+  if (w.cliSignal && s.connectors !== false && turn.list?.line) {
     const [cli, ...args] = command.trim().split(/ +/);
     if (/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(cli) && identityQuery(args)) {
       const { context, credentials } = await import('../credentials.ts');
@@ -1314,7 +1314,7 @@ export async function runCommand(
         return folderSettings(
           turn,
           { action: 'verify_cli', cli, identityCommand: args.join(' ') },
-          w.credentialSignal,
+          w.cliSignal,
           () => commandsAllowed(w) === true
         );
       }

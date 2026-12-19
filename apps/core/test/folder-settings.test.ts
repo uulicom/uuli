@@ -167,7 +167,8 @@ async function rpc(token: string, method: string, params?: Record<string, unknow
 }
 
 const { handleLocalMcp } = await import('../src/lib/server/live/server.ts');
-const { openTurn, closeTurn } = await import('../src/lib/server/live/turn.ts');
+const { openTurn, closeTurn, enableCredentialRequests } =
+  await import('../src/lib/server/live/turn.ts');
 test('the provider receives ranked scripts through the gated chat tool', async () => {
   const access = {
     agent,
@@ -234,7 +235,10 @@ test('private CLI setup works through the chat tool with no session, values stay
       now: new Date(),
       list: { chat, line, done: [], own: { text: 'Connect the CLI', sentences: [], quoted: [] } }
     })!;
-    active.write!.credentialSignal = active.signal;
+    active.write!.canPreview = true;
+    enableCredentialRequests(active, active.signal, false);
+    assert.equal(active.write!.credentialSignal, undefined);
+    assert.ok(active.write!.cliSignal);
     return active;
   };
   let active = start();
@@ -266,6 +270,14 @@ test('private CLI setup works through the chat tool with no session, values stay
         identityCommand: 'auth status --json',
         overrideForChat
       });
+    const { connectorKey } = await import('../src/lib/server/folder-defaults.ts');
+    await mem.setSetting(connectorKey(chat), false);
+    assert.match(JSON.stringify(await connect()), /Check Connected tools/);
+    assert.equal(permitAsks().length, 0);
+    await mem.setSetting(connectorKey(chat), true);
+    const wrongScope = await request('meadowctl', ['MEADOW_TOKEN'], { folder: 'Other' });
+    assert.match(JSON.stringify(wrongScope), /Omit folder and project/);
+    assert.equal(permitAsks().length, 0);
     const invalid = await request('meadowctl', ['MEADOW_TOKEN'], {
       identityCommand: 'deploy --prod',
       setupSteps: ['Check settings.']

@@ -38,7 +38,12 @@ const endpoint = 'Bearer https://tasks.example.com/v1/projects';
 const agent = { cli: 'claude' as const };
 const turn = (chat: string) => {
   const signal = new AbortController().signal;
-  return { agent, chat, signal, write: { chat, credentialSignal: signal } } as unknown as LiveTurn;
+  return {
+    agent,
+    chat,
+    signal,
+    write: { chat, cliSignal: signal, credentialSignal: signal }
+  } as unknown as LiveTurn;
 };
 const next = async () => {
   for (let i = 0; i < 100 && !permitAsks().length; i++) await new Promise((r) => setTimeout(r, 20));

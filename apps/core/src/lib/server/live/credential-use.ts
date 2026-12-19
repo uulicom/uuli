@@ -18,6 +18,7 @@ import { fullTextAllowed } from '../mcp-grants.ts';
 import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
 import { chatChoiceKey, idOf } from '../chat-models.ts';
+import { connectorKey, folderKey } from '../folder-defaults.ts';
 import { sessionOf } from './session.ts';
 import type { LiveTurn } from './turn.ts';
 
@@ -58,7 +59,7 @@ export async function grantFor(
 ): Promise<Grant | null> {
   if (service === 'preview') return null;
   const chat = turn.chat;
-  const signal = turn.write?.credentialSignal;
+  const signal = service === 'cli' ? turn.write?.cliSignal : turn.write?.credentialSignal;
   if (!chat || !signal || !macCommandsAvailable()) return null;
   const original = await context(chat);
   if (!original) return null;
@@ -68,6 +69,15 @@ export async function grantFor(
     const access = await mem.getSetting<AccessChoice>('access');
     const profile = await mem.getSetting<{ profile: string }>(chatChoiceKey(chat));
     const session = sessionOf(chat);
+    if (service === 'cli') {
+      if (!session && (await mem.getSetting<boolean>(connectorKey(chat))) === false) return false;
+      const folder = original.path[0]?.id;
+      if (
+        folder &&
+        (await mem.getSetting<{ connectors?: boolean }>(folderKey(folder)))?.connectors === false
+      )
+        return false;
+    }
     return (
       current() &&
       (service !== 'npm' || !!access?.liveInstalls) &&

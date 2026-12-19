@@ -73,7 +73,13 @@ import type { Part } from './gate/types.ts';
 import { learningBlocked, notesOf, promptLinesOn, refOfCite } from './live/note-tool.ts';
 import { RECALL_BUDGET } from './recall/budget.ts';
 import { recall, type Recalled, type SentLine } from './recall/index.ts';
-import { turnTools, openTurn, type LiveTurn, type TurnTools } from './live/turn.ts';
+import {
+  turnTools,
+  openTurn,
+  enableCredentialRequests,
+  type LiveTurn,
+  type TurnTools
+} from './live/turn.ts';
 import { wordsOf } from './live/consent.ts';
 import { chatScope, othersCount, othersReadIn, tainted } from './live/taint.ts';
 import { NOT_INCLUDED, notIncluded, recallParts } from './recall/prompt.ts';
@@ -1196,8 +1202,8 @@ async function answerTurn(
     (agent.cli === 'claude' || agent.cli === 'codex')
   )
     work.canPreview = true;
-  if (turn && work?.canPreview && ownTools && !input.screenContext)
-    work.credentialSignal = AbortSignal.any([workSignal, turn.signal]);
+  if (turn && !input.screenContext && activeSession?.connectors !== false)
+    enableCredentialRequests(turn, workSignal, ownTools);
   if (
     work?.session &&
     progress &&

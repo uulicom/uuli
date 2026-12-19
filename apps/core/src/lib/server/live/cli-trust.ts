@@ -160,8 +160,8 @@ export async function folderCommand(turn: LiveTurn) {
     !s ||
     turn.mode !== 'auto' ||
     !work.directCliRequest ||
-    !work.credentialSignal ||
-    work.credentialSignal.aborted ||
+    !work.cliSignal ||
+    work.cliSignal.aborted ||
     turn.closed ||
     turn.signal.aborted ||
     turn.chat !== s.chat ||

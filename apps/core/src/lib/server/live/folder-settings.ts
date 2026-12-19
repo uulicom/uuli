@@ -13,7 +13,8 @@ import { catalog, idOf, chatTarget } from '../chat-models.ts';
 import { markedPrivate } from '../chat-privacy.ts';
 import type { Chat } from '../chats.ts';
 import { sensitiveInput } from '../direct-input.ts';
-import { checkDefaults, folderDefaults, saveDefaults } from '../folder-defaults.ts';
+import { sessionAllowsTools } from './session.ts';
+import { checkDefaults, connectorKey, folderDefaults, saveDefaults } from '../folder-defaults.ts';
 import { appLaunch } from './preview-intent.ts';
 import { previewAllowed } from './preview-approval.ts';
 import { projectOptions } from './development.ts';
@@ -268,61 +269,65 @@ export async function folderSettings(
 ): Promise<LiveRead> {
   const chat = await source(turn);
   if (!chat || signal.aborted) return blocked();
-  if (input.action === 'run_cli') {
-    if (
-      !turn.native?.current() ||
-      !turn.write?.credentialSignal ||
-      !input.cli ||
-      !input.args ||
-      Object.keys(input).some((k) => !['cli', 'args', 'action'].includes(k))
-    )
-      return blocked();
-    const { connectCli } = await import('./cli-setup.ts');
-    return connectCli(
-      turn,
-      chat.id,
-      input.cli,
-      [],
-      AbortSignal.any([signal, turn.signal, turn.write.credentialSignal]),
-      async () => !!(await source(turn)) && !!turn.native?.current(),
-      { action: 'run_cli', args: input.args }
-    );
-  }
-  if (input.args) return blocked();
-  if (
-    input.action === 'connect_cli' ||
-    input.action === 'verify_cli' ||
-    input.action === 'lookup_cli'
-  ) {
-    if (
-      turn.mode === 'plan' ||
-      !turn.write?.credentialSignal ||
-      !input.cli ||
-      Object.entries(input).some(
-        ([k, v]) =>
-          v !== undefined &&
-          ![
-            'action',
-            'cli',
-            'variableNames',
-            'optionalVariableNames',
-            'setupSteps',
-            'identityCommand',
-            'overrideForChat'
-          ].includes(k)
-      )
-    )
-      return blocked();
+  if (input.action !== 'inspect' && input.action !== 'propose') {
+    const refusedCli = (message: string) => ({
+      ...said(
+        message + ' No card was shown. Never request values in chat or substitute a browser login.'
+      ),
+      refused: true as const
+    });
+    const cliAllowed = async () => {
+      if (!sessionAllowsTools(chat.id, turn.write?.session?.id)) return false;
+      return turn.write?.session
+        ? turn.write.session.connectors !== false
+        : (await (await memory()).getSetting<boolean>(connectorKey(chat.id))) !== false;
+    };
+    if (turn.mode === 'plan') return refusedCli('CLI connections are unavailable in Plan mode.');
+    if (!(await cliAllowed()))
+      return refusedCli(
+        'Check Connected tools for this chat or work session. Access is off or the session changed.'
+      );
+    const access = turn.write?.cliSignal;
+    if (!access || access.aborted)
+      return refusedCli(
+        'Private CLI access requires an active Dev text chat with file changes enabled.'
+      );
+    if (!input.cli)
+      return refusedCli('Supply cli as a tool name or source-relative executable path.');
+    const run = input.action === 'run_cli';
+    if (run && (!turn.native?.current() || !input.args))
+      return refusedCli('run_cli requires an approved native session and literal args.');
+    const keys = run
+      ? ['action', 'cli', 'args']
+      : [
+          'action',
+          'cli',
+          'variableNames',
+          'optionalVariableNames',
+          'setupSteps',
+          'identityCommand',
+          'overrideForChat'
+        ];
+    if (Object.entries(input).some(([key, v]) => v !== undefined && !keys.includes(key)))
+      return refusedCli(
+        run
+          ? 'Use run_cli with only cli and args.'
+          : 'CLI setup uses the current chat’s folder. Retry with just cli, action and the documented credential fields. Omit folder and project settings and args.'
+      );
     const { connectCli } = await import('./cli-setup.ts');
     return connectCli(
       turn,
       chat.id,
       input.cli,
       input.variableNames ?? [],
-      AbortSignal.any([signal, turn.signal, turn.write.credentialSignal]),
-      async () => !!(await source(turn)) && commandsCurrent(),
+      AbortSignal.any([signal, turn.signal, access]),
+      async () =>
+        !!(await source(turn)) &&
+        (run ? !!turn.native?.current() : commandsCurrent()) &&
+        (await cliAllowed()),
       {
         action: input.action,
+        args: input.args,
         steps: input.setupSteps,
         optional: input.optionalVariableNames,
         identity: input.identityCommand,
@@ -331,6 +336,7 @@ export async function folderSettings(
     );
   }
   if (
+    input.args ||
     input.cli ||
     input.variableNames ||
     input.optionalVariableNames ||
