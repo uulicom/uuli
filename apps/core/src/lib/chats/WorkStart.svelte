@@ -42,27 +42,14 @@
   class="text-small mx-auto mb-2 w-full max-w-[44rem]"
 >
   <div class="flex min-w-0 flex-col gap-2">
-    {#if compact}
-      <!-- Keep the checkout menu inside the native pill's visible bounds. -->
-      <select
-        class="field text-small h-8 min-w-0"
-        aria-label="Checkout"
-        bind:value={checkout}
-        disabled={busy}
-      >
-        {#each choices as choice (choice.value)}
-          <option value={choice.value}>{choice.label}</option>
-        {/each}
-      </select>
-    {:else}
-      <Dropdown
-        label="Checkout"
-        value={checkout}
-        disabled={busy}
-        onchange={(v) => (checkout = v)}
-        options={choices}
-      />
-    {/if}
+    <Dropdown
+      label="Checkout"
+      size={compact ? 'sm' : 'md'}
+      value={checkout}
+      disabled={busy}
+      onchange={(v) => (checkout = v)}
+      options={choices}
+    />
     {#if checkout === 'current'}
       <p class="text-content-muted text-caption">Uuli can edit your uncommitted changes.</p>
     {/if}

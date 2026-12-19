@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Dropdown from '#lib/ui/Dropdown.svelte';
   import { dueBucket, dueFrom, dueWords } from '@uuli/contract';
   import MattersMore from '#lib/lessons/MattersMore.svelte';
 
@@ -113,14 +114,19 @@
         >
           {flags?.started ? 'Pause' : 'Start'}
         </Button>{/if}
-      <label class="inline-flex items-center gap-1">
+      <div class="inline-flex items-center gap-1">
         Priority
-        <select
-          class="rounded-6 bg-surface-inset text-content-primary py-1 px-1"
-          disabled={busy}
+        <Dropdown
+          label="Priority"
+          size="sm"
           value={flags?.priority ?? 0}
-          onchange={async (e) => {
-            const priority = Number(e.currentTarget.value);
+          disabled={busy}
+          options={[
+            { value: 1, label: 'High' },
+            { value: 0, label: 'Normal' },
+            { value: -1, label: 'Low' }
+          ]}
+          onchange={async (priority) => {
             busy = true;
             try {
               await update({ priority });
@@ -128,12 +134,8 @@
               busy = false;
             }
           }}
-        >
-          <option value={1}>High</option><option value={0}>Normal</option><option value={-1}>
-            Low
-          </option>
-        </select>
-      </label>
+        />
+      </div>
       <DuePicker
         item={k}
         bind:open={picking}
