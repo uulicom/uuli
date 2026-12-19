@@ -96,18 +96,25 @@
   });
   const gap = $derived(reads && notReading(reads, platform.words));
 
-  async function load() {
-    void refreshWatch();
+  function loadCards() {
     void disk.check();
     void loadAsks();
     void loadNudges();
     void loadClash();
     void refreshReady();
-    await refreshKept();
+  }
+
+  function load() {
+    void refreshWatch();
+    loadCards();
+    return refreshKept();
   }
 
   onMount(() => {
-    void load();
+    // The shell reads the list on every navigation and starts the watcher poll on mount.
+    // Recheck the watcher on return. Edits still refresh both through load().
+    if (watch.view) void refreshWatch();
+    loadCards();
     void api
       .latestReveal()
       .then(({ reveal }) => (firstName = reveal?.name ?? ''))

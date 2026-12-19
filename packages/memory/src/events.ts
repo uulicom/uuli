@@ -16,6 +16,8 @@ export interface EventQuery {
   from?: string;
   to?: string;
   afterSeq?: number;
+  /** Stop at this place, including the event there, even when the log grows. */
+  throughSeq?: number;
   limit?: number;
 }
 
@@ -180,6 +182,7 @@ export async function events(db: Db, q: EventQuery): Promise<LoggedEvent[]> {
   if (q.from) add((n) => `at >= $${n}`, q.from);
   if (q.to) add((n) => `at <= $${n}`, q.to);
   if (q.afterSeq !== undefined) add((n) => `seq > $${n}`, q.afterSeq);
+  if (q.throughSeq !== undefined) add((n) => `seq <= $${n}`, q.throughSeq);
   params.push(q.limit ?? null);
   const r = await db.query<EventRow>(
     `select seq, id, at, seen, source, kind, handles, body from events

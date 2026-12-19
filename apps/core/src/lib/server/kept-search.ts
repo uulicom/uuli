@@ -162,7 +162,13 @@ export const tsWord = (w: string) => `${w.replace(/[^\p{L}\p{N}]/gu, '')}:*`;
 export async function passagesByWords(
   mem: Memory,
   words: string[],
-  opts: { listed: boolean; perGroup: number; most: Need; vector?: number[] | null }
+  opts: {
+    listed: boolean;
+    perGroup: number;
+    most: Need;
+    vector?: number[] | null;
+    signal?: AbortSignal;
+  }
 ): Promise<PassageFound[]> {
   if (!words.length) return [];
   const each = words.map(tsWord);
@@ -180,6 +186,7 @@ export async function passagesByWords(
     [each.join(' | '), opts.perGroup, ...each]
   );
   // The words the dictionary keeps, as the need is counted from them.
+  opts.signal?.throwIfAborted();
   const real = await mem.db.query<{ n: number }>(
     `select count(*)::int as n from unnest($1::text[]) w where numnode(to_tsquery('english', w)) > 0`,
     [each]
@@ -261,8 +268,8 @@ export async function nodesByWords(
      (select ${NODE_COLUMNS}, label || ' ' || coalesce(facts ->> 'handles', '') || ' ' ||
          coalesce(facts ->> 'aliases', '') as hay from nodes
        where not hidden and type = 'entity' and facts ->> 'kind' = 'person'
-         and (label || ' ' || coalesce(facts ->> 'handles', '') || ' ' ||
-              coalesce(facts ->> 'aliases', '')) ilike any($1)
+         and lower(label || ' ' || coalesce(facts ->> 'handles', '') || ' ' ||
+              coalesce(facts ->> 'aliases', '')) like any($1)
        order by weight desc limit $2)
      union all
      (select ${NODE_COLUMNS}, label || ' ' || text as hay from nodes
@@ -270,7 +277,7 @@ export async function nodesByWords(
          and coalesce(facts ->> 'kind', '') <> 'person'
          and (label || ' ' || text) ilike any($1)
        order by weight desc limit $2)`,
-    [words.map(likeOf), opts.limit * 4]
+    [words.map((w) => likeOf(w.toLowerCase())), opts.limit * 4]
   );
   return r.rows
     .map(({ hay, ...n }) => {
@@ -319,15 +326,23 @@ const itemWords = (k: KeeperNow) =>
  */
 export async function listFound(
   words: string[],
-  opts: { most: Need; limit: number; vector?: number[] | null; min?: number; now?: Date }
+  opts: {
+    most: Need;
+    limit: number;
+    vector?: number[] | null;
+    min?: number;
+    now?: Date;
+    signal?: AbortSignal;
+  }
 ): Promise<ItemFound[]> {
   const rows = await listRows({ status: 'open' }, opts.now ? { now: opts.now } : {});
+  opts.signal?.throwIfAborted();
   const need = wordsNeeded(words.length, opts.most);
-  const starts = (text: string, w: string) => new RegExp(`(?<![\\p{L}\\p{N}])${w}`, 'u').test(text);
+  const prefixes = words.map((w) => new RegExp(`(?<![\\p{L}\\p{N}])${w}`, 'u'));
   const byWords: ItemFound[] = words.length
     ? rows.flatMap((k) => {
         const text = itemWords(k);
-        const held = words.filter((w) => starts(text, w)).length;
+        const held = prefixes.filter((pattern) => pattern.test(text)).length;
         return held >= need
           ? [{ id: k.id, item: k, score: wordsRank(held, words.length), by: 'words' as const }]
           : [];
@@ -336,7 +351,8 @@ export async function listFound(
   let byMeaning: ItemFound[] = [];
   if (opts.vector && rows.length) {
     const texts = rows.map((k) => `${k.title}\n${k.detail ?? ''}`.trim());
-    const vectors = await embed(texts);
+    const vectors = await embed(texts, { signal: opts.signal });
+    opts.signal?.throwIfAborted();
     byMeaning = rows
       .map((k, i) => ({
         id: k.id,
@@ -358,14 +374,24 @@ export async function memoryMatches(
   words: string[],
   vector: number[] | null,
   min: number,
-  allowed: (passage: PassageFound) => boolean
+  allowed: (passage: PassageFound) => boolean,
+  signal?: AbortSignal
 ) {
-  const [pw, nw, pm, nm] = await Promise.all([
-    passagesByWords(mem, words, { listed: false, perGroup: FOUND_PASSAGES, most: true, vector }),
-    nodesByWords(mem, words, { limit: FOUND_NODES, most: true }),
+  const [pw, pm, nm] = await Promise.all([
+    passagesByWords(mem, words, {
+      listed: false,
+      perGroup: FOUND_PASSAGES,
+      most: true,
+      vector,
+      signal
+    }),
     vector ? passagesByMeaning(mem, vector, { listed: false, limit: FOUND_PASSAGES * 2, min }) : [],
     vector ? nodesByMeaning(mem, vector, { limit: FOUND_NODES, min }) : []
   ]);
+  // Queue the contact scan separately so PGlite can yield after the passage and vector reads.
+  signal?.throwIfAborted();
+  const nw = await nodesByWords(mem, words, { limit: FOUND_NODES, most: true });
+  signal?.throwIfAborted();
   const perItem = new Map<string, number>();
   const passages = merged(pw, pm)
     .filter(allowed)

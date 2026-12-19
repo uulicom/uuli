@@ -209,6 +209,25 @@ test('events match a source and its live readers, by time and place in the log',
   await m.close();
 });
 
+test('pages keep the log order and stop where the read began, even as new messages arrive', async () => {
+  const m = await Memory.temporary();
+  const rows = Array.from({ length: 1200 }, (_, i) => event(String(i)));
+  await m.appendEvents(rows);
+  const seen: string[] = [];
+  let pages = 0;
+  for await (const page of m.eventPages({ kinds: ['message'], afterSeq: 1 })) {
+    if (++pages === 1) await m.appendEvents([event('late')]);
+    seen.push(...page.map((e) => e.id));
+  }
+  assert.ok(pages > 1);
+  assert.deepEqual(
+    seen,
+    rows.slice(1).map((e) => e.id)
+  );
+  assert.equal((await m.events({ throughSeq: 1 }))[0].id, rows[0].id);
+  await m.close();
+});
+
 test('a snapshot gives the latest scan event per item, and a gone item has no item', async () => {
   const m = await Memory.temporary();
   const item = (label: string) => ({
@@ -322,6 +341,30 @@ test('a processor writes things through its writer, finds them by handle, and it
   await m.close();
 });
 
+test('entity names keep weight order across pages and stop on cancellation', async (t) => {
+  const m = await Memory.temporary();
+  t.after(() => m.close());
+  await m.db.query(
+    `insert into nodes (id, type, label, weight, hidden)
+     select 'e:' || i, 'entity', 'Studio ' || i, i, i = 3001 from generate_series(1, 3001) i`
+  );
+  await m.upsertNodes([{ id: 'other', type: 'item', label: 'Other' }]);
+  const names = await m.entityNames();
+  assert.deepEqual(
+    names.map((n) => n.id),
+    Array.from({ length: 3000 }, (_, i) => 'e:' + (3000 - i))
+  );
+  const stop = new AbortController();
+  const query = m.db.query.bind(m.db);
+  const reads = t.mock.method(m.db, 'query', async (...args: Parameters<typeof query>) => {
+    const page = await query(...args);
+    stop.abort();
+    return page;
+  });
+  await assert.rejects(m.entityNames(stop.signal), { name: 'AbortError' });
+  assert.equal(reads.mock.callCount(), 1);
+});
+
 test('nodes are found by whole words, scored by how many they hold, and hidden ones never', async () => {
   const m = await Memory.temporary();
   await m.upsertNodes([
@@ -347,6 +390,27 @@ test('nodes are found by whole words, scored by how many they hold, and hidden o
   );
   assert.equal((await m.node('a'))?.category, 'health');
   await m.close();
+});
+
+test('a late whole-word hit outranks earlier hits and ties keep id order across pages', async (t) => {
+  const m = await Memory.temporary();
+  t.after(() => m.close());
+  await m.db.query(
+    `insert into nodes (id, type, label, text, weight, hidden)
+     select lpad(i::text, 5, '0'), 'item', 'Studio', case when i in (1, 9000) then 'notes' else '' end,
+            case when i = 1 then 100 when i in (5, 5000, 8999) then 5 else 0 end, i = 1
+     from generate_series(1, 9000) i`
+  );
+  const top = await m.wordNodes(['studio', 'NOTES'], 3);
+  assert.deepEqual(
+    top.map((n) => [n.id, n.score]),
+    [
+      ['09000', 2],
+      ['00005', 1],
+      ['05000', 1]
+    ]
+  );
+  assert.deepEqual(await m.wordNodes(['unmentioned'], 3), []);
 });
 
 test('the same question gives the same nodes in the same order, however the nodes were written', async () => {

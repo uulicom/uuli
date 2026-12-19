@@ -34,7 +34,6 @@
   // Refresh the sidebar, Home and list as soon as sorting finishes. Poll as a fallback
   // for a sleeping window, a lost stream or a change made by a different screen.
   $effect(() => {
-    void refreshKept();
     const t = setInterval(() => void refreshKept(), 20_000);
     const events =
       typeof EventSource === 'undefined' ? null : new EventSource('/api/keepers/events');
@@ -56,6 +55,7 @@
       from.url.pathname !== '/'
     )
       back = from.url.pathname + from.url.search + from.url.hash;
+    // Also runs on first mount. The sidebar and Home share this read.
     void refreshKept();
     menu = false;
   });

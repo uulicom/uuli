@@ -1,5 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { orderList } from '#lib/server/order/index.ts';
+import { timeRead } from '#lib/server/timing.ts';
 import { withCalendar } from '#lib/server/truth/linked-event.ts';
 
 /**
@@ -10,7 +11,7 @@ import { withCalendar } from '#lib/server/truth/linked-event.ts';
  * item says when its linked event is somewhere else.
  */
 export async function GET() {
-  const r = await orderList(new Date(), { eventTitles: true });
+  const r = await timeRead('order.list', () => orderList(new Date(), { eventTitles: true }));
   // Where an item's linked calendar event disagrees with it, the row says so with a Fix.
   return json({ ...r, open: await withCalendar(r.open) });
 }

@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import type { AccessChoice, RunEvent } from '@uuli/contract';
-import { useThrowawayHome } from './home.ts';
+import { emptyMemory, useThrowawayHome } from './home.ts';
 import { DIM } from './fake-embed.ts';
 
 // Memory as the Mac runs it: Uuli's own Postgres where it is built, whose SQL runs in its own
@@ -128,14 +128,7 @@ for (let i = 0; i < DOCS; i++) {
   writeFileSync(join(docs, `set-${i % 8}`, `notes ${i}.md`), `# Notes ${i}\n\n${text}\n`);
 }
 
-test(`a whole run on thousands of pages, searches and documents never holds the thread for ${STALL_MS} ms, and its after-run work waits for the reveal`, async () => {
-  const choice: AccessChoice = {
-    sources: { browser: true, files: true },
-    folders: [docs],
-    deep: { documents: true, searches: true, aiPrompts: false, fullDisk: false }
-  };
-  // Memory opens when the server starts, not in a run: PGlite's first open is a second or two.
-  const mem = await memory();
+function watchThread() {
   // A stall is the thread busy on its own work for STALL_MS between two ticks of a 10 ms timer:
   // how late the timer came, but no more than the CPU this thread used meanwhile, so a Mac busy
   // with other work (a waiting thread is not a held one) cannot fail the test.
@@ -146,14 +139,31 @@ test(`a whole run on thousands of pages, searches and documents never holds the 
   };
   let last = performance.now();
   let lastCpu = cpu();
-  const watch = setInterval(() => {
+  const sample = () => {
     const now = performance.now();
     const used = cpu();
     const held = Math.min(now - last - 10, used - lastCpu);
     if (held >= STALL_MS) stalls.push(Math.round(held));
     last = now;
     lastCpu = used;
-  }, 10);
+  };
+  const watch = setInterval(sample, 10);
+  return () => {
+    clearInterval(watch);
+    sample();
+    assert.deepEqual(stalls, [], `the thread was held for ${stalls.join(', ')} ms (in ${root})`);
+  };
+}
+
+test(`a whole run on thousands of pages, searches and documents never holds the thread for ${STALL_MS} ms, and its after-run work waits for the reveal`, async () => {
+  const choice: AccessChoice = {
+    sources: { browser: true, files: true },
+    folders: [docs],
+    deep: { documents: true, searches: true, aiPrompts: false, fullDisk: false }
+  };
+  // Memory opens when the server starts, not in a run: PGlite's first open is a second or two.
+  const mem = await memory();
+  const checkThread = watchThread();
   // As the screen starts it: what the run never waits on waits for the reveal to play.
   const run = startRun(choice, { holdAfterRun: true });
   const events = await new Promise<RunEvent[]>((resolve) => {
@@ -178,7 +188,41 @@ test(`a whole run on thousands of pages, searches and documents never holds the 
   // The reveal played: the held work starts, and the thread is watched till it is done.
   played(run.id);
   while (afterRunState(run.id) !== 'done') await new Promise((r) => setTimeout(r, 50));
-  clearInterval(watch);
+  checkThread();
   assert.ok((await counts()).read > 0, 'the passages are read for meaning once it played');
-  assert.deepEqual(stalls, [], `the thread was held for ${stalls.join(', ')} ms (in ${root})`);
+});
+
+test('a memory search over thousands of names and a long conversation leave the thread free', async () => {
+  const { searchMemory } = await import('../src/lib/server/live/known.ts');
+  const { openGate } = await import('../src/lib/server/gate/index.ts');
+  const { peopleCares } = await import('../src/lib/server/cares/infer.ts');
+  await emptyMemory();
+  const mem = await memory();
+  await mem.db.query(
+    `insert into nodes (id, type, label, facts)
+     select 'e:' || i, 'entity', 'Sample' || i || ' Record',
+       jsonb_build_object('kind', 'person', 'aliases', array['Alias' || i],
+         'handles', array[i || '@example.invalid'])
+     from generate_series(1, 2000) i`
+  );
+  const now = Date.now();
+  const thread = Array.from({ length: 24000 }, (_, i) => ({
+    at: now - (24000 - i) * 60_000,
+    conversation: 'studio',
+    group: false,
+    name: 'River North',
+    fromMe: i % 2 === 1
+  }));
+
+  // Compiling a word-boundary pattern per name or copying the conversation for every
+  // message would each block the server for many ticks.
+  const checkThread = watchThread();
+  try {
+    const gate = await openGate('live:search_memory');
+    const result = await searchMemory('What’s new with Sample42 Record?', gate, new Date(now));
+    assert.ok(result.lines.some((l) => l.cite === 'thing:e:42'));
+    assert.ok(peopleCares(thread, now).some((c) => c.id.startsWith('people:quick:')));
+  } finally {
+    checkThread();
+  }
 });

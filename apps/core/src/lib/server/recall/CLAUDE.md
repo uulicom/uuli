@@ -72,6 +72,8 @@ Every fact recall sends is read through the truth layer (`../truth/`, `docs/deci
 
 **Explicit search** (`recall/search.ts`): chat’s `search_memory` and the connected agent’s `search_thoughts` rank evidence before filling the response. A word match, a meaning match, or a direct connection to an identified record can qualify. A lookup can return zero results. The connected tool counts passages and dated activity together with other evidence for its limit.
 
+A live memory search carries the tool’s deadline and the turn’s cancellation through an `AbortSignal`. Check it between reads and batches. Leave the shared database and model running for other callers. Completed claim vectors are saved in batches so a later search can resume when memory pressure has disabled the model cache.
+
 **Find** (`recall/find.ts`, `docs/decisions/2026-11-27_find-what-you-said-or-saw.md`): `findLines(question, { gate, now, withText })` gives the stored moments nearest in meaning (`searchMoments`, at most `FIND_MOMENTS`, none after `now`) and the nearest open list items (at most `FIND_KEEPERS`).
 
 - Each is kept by the caller's gate on all its words before any cut.

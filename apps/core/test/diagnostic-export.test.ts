@@ -19,6 +19,46 @@ const post = (payload: unknown) =>
   } as Parameters<typeof POST>[0]);
 const secret = 'pretend-token-do-not-save@example.invalid';
 
+test('slow reads report just their phase and elapsed time, even when a read throws', async (t) => {
+  const { timeRead } = await import('#lib/server/timing.ts');
+  const db = openHistory(join(root, 'slow-reads'));
+  t.after(() => db.close());
+  let ms = 0;
+  t.mock.method(performance, 'now', () => ms);
+  await withHistory(db, async () => {
+    await timeRead('search.index', async () => (ms += 249));
+    assert.equal(
+      await timeRead('recall.names', async () => {
+        ms += 250;
+        return secret;
+      }),
+      secret
+    );
+    await assert.rejects(
+      timeRead('cares.refresh', async () => {
+        ms += 700;
+        throw new Error(secret);
+      })
+    );
+    // @ts-expect-error neither a caller's label nor a query is a permitted phase
+    record('read.slow', { phase: secret, ms: 500 });
+    // @ts-expect-error no search terms beside a valid phase
+    record('read.slow', { phase: 'search.index', ms: 500, query: secret });
+  });
+  const rows = db.read(0);
+  assert.deepEqual(
+    rows.map((r) => r.data),
+    [
+      { phase: 'recall.names', ms: 250 },
+      { phase: 'cares.refresh', ms: 700 }
+    ]
+  );
+  assert.ok(!JSON.stringify(rows).includes(secret));
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  assert.match(strFromU8(files['events.jsonl']), /"event":"read.slow"/);
+  for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
+});
+
 test('the same closed schema guards storage, report and clear', async () => {
   const dir = join(root, 'log', 'Diagnostics');
   const downloads = join(process.env.HOME!, 'Downloads');

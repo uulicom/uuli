@@ -14,6 +14,7 @@ import { admit } from '../core/door.ts';
 import { readableNow } from '../folder-access.ts';
 import { NO_HOME, readHome } from '../homes.ts';
 import { inLogTurn, runProcessors, type CoreProcessor } from '../processors/run.ts';
+import { timeRead } from '../timing.ts';
 import { noteGaps } from './gaps.ts';
 
 /** A source that can read again from a time, to bring back text the processors took out. */
@@ -162,7 +163,9 @@ export async function readSource(
     missed
   };
   opts.onRead?.(result);
-  await runProcessors(opts.processors, { now: opts.now, unreturned });
+  await timeRead('processors.run', () =>
+    runProcessors(opts.processors, { now: opts.now, unreturned })
+  );
   return result;
 }
 
@@ -237,12 +240,15 @@ async function notReturned(
   reread: { from: Date; now: Date; covers: (event: UuliEvent) => boolean; written: UuliEvent[] }
 ): Promise<Set<string>> {
   const back = new Set(reread.written.map((e) => e.id));
-  const logged = await mem.events({
+  const lost = new Set<string>();
+  for await (const page of mem.eventPages({
     sources: [id],
     from: reread.from.toISOString(),
     to: reread.now.toISOString()
-  });
-  return new Set(logged.filter((e) => reread.covers(e) && !back.has(e.id)).map((e) => e.id));
+  })) {
+    for (const e of page) if (!back.has(e.id) && reread.covers(e)) lost.add(e.id);
+  }
+  return lost;
 }
 
 /** A live reader belongs to the scan kind its id starts with: `apps.front` is a read of `apps`. */
