@@ -1,3 +1,4 @@
+import { cliReference } from '../../credentials.ts';
 import { record } from '../diagnostics.ts';
 import { z } from 'zod';
 import { identityQuery } from './box.ts';
@@ -90,9 +91,11 @@ export const folderInput = {
     ),
   cli: z
     .string()
-    .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/)
+    .refine(cliReference)
     .optional()
-    .describe('Installed executable name only. Never a command or path.'),
+    .describe(
+      'Executable name or exact path relative to the source checkout, such as tools/demo/node_modules/.bin/demo or ./bin/tool. Never a shell command.'
+    ),
   variableNames: z
     .array(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,95}$/))
     .optional()

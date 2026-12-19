@@ -1,3 +1,6 @@
+import { githubKey, validLogin, withGithubLogin } from '#lib/server/live/github-profile.ts';
+import { githubLedger } from '#lib/server/live/pull-watch.ts';
+import { logins, signedInUser } from '#lib/server/live/github.ts';
 import { error, json } from '@sveltejs/kit';
 import { macCommandsAvailable } from '#lib/server/live/mac-command.ts';
 import {
@@ -20,6 +23,10 @@ export async function GET({ url }: { url: URL }) {
       folders: await listFolders(),
       ...(url.searchParams.has('folder')
         ? {
+            githubLogin:
+              (await (
+                await memory()
+              ).getSetting<string>(githubKey(url.searchParams.get('folder')!))) ?? '',
             chats: await shownChats(
               (
                 await (
@@ -42,6 +49,26 @@ export async function POST({ request }) {
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== 'object') error(400);
   try {
+    if (body.github === 'list' || body.github === 'select') {
+      const { folder, login } = body;
+      if (typeof folder !== 'string' || !(await listFolders()).some((f) => f.id === folder))
+        error(400);
+      if (body.github === 'list')
+        return json(
+          { ok: true, accounts: await githubLedger(0, logins) },
+          { headers: { 'cache-control': 'no-store' } }
+        );
+      if (login !== '') {
+        if (!validLogin(login)) error(400);
+        await githubLedger(0, async () => {
+          if (!(await logins()).some((row) => row.login === login))
+            throw new Error('Unavailable login');
+          await withGithubLogin(login, signedInUser, async () => true);
+        });
+      }
+      await (await memory()).setSetting(githubKey(folder), login);
+      return json({ ok: true });
+    }
     if (body.cliVariables) return json({ ok: await saveCliVariables(body.cliVariables) });
     if (
       body.cliAction === true &&

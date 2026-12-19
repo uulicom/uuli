@@ -1,3 +1,4 @@
+import { githubLogin, withGithubLogin } from './github-profile.ts';
 import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
 import { recorded } from '../ai/ledger.ts';
@@ -29,7 +30,12 @@ export async function save(chat: string, job: Job) {
   await (await memory()).setSetting(key(chat), job);
   record('chat.pull', { outcome: job.state });
 }
-export async function githubCall<T>(bytes: number, fn: () => Promise<T>) {
+export async function githubCall<T>(chat: string, bytes: number, fn: () => Promise<T>) {
+  const login = await githubLogin(chat);
+  if (!login) return githubLedger(bytes, fn);
+  return githubLedger(bytes, () => withGithubLogin(login, github.signedInUser, fn));
+}
+export async function githubLedger<T>(bytes: number, fn: () => Promise<T>) {
   const gate = await openGate('live:pull_request');
   if (!gate.fullText || !macCommandsAvailable()) throw new Error('Access changed');
   const row = await recorded(
@@ -114,6 +120,7 @@ async function monitor(chat: string, job: Job) {
       return change(chat, job, 'ciUnknown');
     const elapsed = now - job.mergedAt;
     const result = await githubCall(
+      chat,
       0,
       async (): Promise<Pick<Job, 'state' | 'runId' | 'draftId'>> => {
         if ((await github.account()) !== job.account) return { state: 'ciUnknown' };
@@ -153,7 +160,7 @@ async function poll(chat: string, job: Job) {
     if (job.until <= Date.now()) state = 'stopped';
     else if (await allowed(chat, job)) {
       let mergedSha: string | undefined;
-      const next = await githubCall(0, async () => {
+      const next = await githubCall(chat, 0, async () => {
         if ((await github.account()) !== job.account) return 'paused' as const;
         const view = await github.viewPull(job);
         mergedSha = view.mergeCommit?.oid;
@@ -165,7 +172,7 @@ async function poll(chat: string, job: Job) {
         if (!(await change(chat, job, 'uncertain'))) return;
         job = { ...job, state: 'uncertain' };
         state = 'uncertain';
-        const ok = await githubCall(0, async () => {
+        const ok = await githubCall(chat, 0, async () => {
           if (
             !(await allowed(chat, job)) ||
             job.until <= Date.now() ||

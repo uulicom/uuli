@@ -1,3 +1,4 @@
+import { cliTarget } from '../../credentials.ts';
 import { cliOverrides } from '../../credentials.ts';
 import type { Credential, CredentialChoice, CredentialPrompt, Service } from '../../credentials.ts';
 import {
@@ -199,7 +200,7 @@ export async function grantFor(
     )
       return false;
     if (service === 'cli' && target && (row.folder || row.chat)) {
-      const [tool, variable] = target.split(' ');
+      const [tool, variable] = cliTarget(target);
       if ((await cliSelection(chat, tool, variable))?.row?.id !== row.id) return false;
     }
     return allowed();

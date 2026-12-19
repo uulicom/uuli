@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { cliTarget } from '../credentials.ts';
+
   import { onMount } from 'svelte';
   import Button from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
@@ -97,7 +99,7 @@
                 </p>{/if}
               {#if row.target}<code class="text-caption text-content-secondary break-all">
                   {row.variables
-                    ? row.target.split(' ')[0] + ' · ' + row.variables.join(', ')
+                    ? cliTarget(row.target)[0] + ' · ' + row.variables.join(', ')
                     : row.target}
                 </code>{/if}
             </div>

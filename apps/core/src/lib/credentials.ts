@@ -17,10 +17,28 @@ export type CliSettings = {
   variables: VariableInput[];
 };
 
+// A CLI target ends with one variable name. Its executable may contain spaces.
+export function cliTarget(target = '') {
+  const i = target.lastIndexOf(' ');
+  return i < 0 ? [target, ''] : [target.slice(0, i), target.slice(i + 1)];
+}
+export function cliReference(value: string) {
+  const path = value.replace(/^\.\//, '');
+  return (
+    value.length <= 1024 &&
+    !path.startsWith('/') &&
+    !path.split('/').some((p) => !p || p.toLowerCase() === '.git') &&
+    (value.includes('/')
+      ? validExecutable('/repo/' + path)
+      : /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(value))
+  );
+}
+
 export function validExecutable(path: string) {
   return (
     typeof path === 'string' &&
-    /^\/(?:[\w.+-]+\/)+[\w.+-]+$/.test(path) &&
+    /^\/(?:[\p{L}\p{N}\p{M}_.@+ -]+\/)+[\p{L}\p{N}\p{M}_.@+ -]+$/u.test(path) &&
+    !path.split('/').some((p) => p !== p.trim()) &&
     !path.split('/').some((p) => p === '..' || p === '.')
   );
 }
@@ -119,7 +137,7 @@ export function cliOverrides(rows: Credential[], path: string[], chat?: string) 
   for (const level of levels) {
     const seen = new Set(selected.keys());
     for (const row of level) {
-      const tool = row.target!.split(' ')[0];
+      const tool = cliTarget(row.target)[0];
       if (seen.has(tool)) continue;
       if (!selected.has(tool)) selected.set(tool, []);
       selected.get(tool)!.push(row);

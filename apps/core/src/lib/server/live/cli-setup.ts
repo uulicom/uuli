@@ -1,4 +1,6 @@
-import { dirname, join, isAbsolute } from 'node:path';
+import { readdirSync } from 'node:fs';
+import { cliReference } from '../../credentials.ts';
+import { basename, dirname, join, isAbsolute } from 'node:path';
 import {
   cliOverrides,
   cliVariable,
@@ -24,7 +26,7 @@ import { macCommandEnv } from './mac-command.ts';
 import { actionResult, said, withoutSecrets, type LiveRead } from './lines.ts';
 import type { LiveTurn } from './turn.ts';
 
-// Resolve a name locally. Never run the tool, evaluate a shell, or use a path supplied by a model.
+// PATH lookup is only for bare names. Never run a proposed tool to discover it.
 function installed(name: string, project?: string) {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(name)) return;
   for (const dir of (macCommandEnv().PATH ?? '').split(':')) {
@@ -32,16 +34,47 @@ function installed(name: string, project?: string) {
     const file = join(dir, name);
     if (!validExecutable(file)) continue;
     const pin = executablePin(file, project);
-    if (pin) return { file, pin };
+    if (pin) return { file, pin, root: undefined };
   }
 }
 
-export function localExecutable(name: string, root: string) {
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(name)) return;
-  const file = join(root, 'node_modules', '.bin', name);
+function candidate(file: string, root: string) {
   if (!validExecutable(file)) return;
   const pin = projectToolPin(file, root);
-  if (pin) return { file, pin };
+  if (pin) return { file, pin, root };
+}
+
+// Search package bins without walking dependencies or following directory links.
+// An explicit relative path works at any depth, including a standalone executable.
+function candidates(name: string, root: string) {
+  if (!cliReference(name)) return [];
+  if (name.includes('/')) return [candidate(join(root, name), root)].filter((t) => !!t);
+  const queue = [root],
+    found = [];
+  for (let i = 0; i < queue.length && found.length < 2; i++) {
+    const dir = queue[i];
+    const bin = candidate(join(dir, 'node_modules', '.bin', name), root);
+    if (bin) found.push(bin);
+    if (queue.length >= 384) continue;
+    try {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (queue.length >= 384) break;
+        if (
+          entry.isDirectory() &&
+          !entry.name.startsWith('.') &&
+          !['node_modules', 'dist', 'build', 'target', 'vendor', 'coverage'].includes(entry.name)
+        )
+          queue.push(join(dir, entry.name));
+      }
+    } catch {
+      /* Explicit paths remain available in sparse projects. */
+    }
+  }
+  return found;
+}
+export function localExecutable(name: string, root: string) {
+  const matches = candidates(name, root);
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 function receipt(file: string, message: string, changed = false): LiveRead {
@@ -183,6 +216,16 @@ export async function connectCli(
   const initial = await context(chat);
   if (!initial || signal.aborted || session?.connectors === false)
     return refuse('CLI setup is unavailable in this chat.');
+  if (!cliReference(name))
+    return refuse('Use a CLI name or an exact source-relative executable path without traversal.');
+  const overrides = cliOverrides(
+    await credentials(),
+    initial.path.map((f) => f.id),
+    chat
+  );
+  let unavailable = false;
+  let ambiguous = false;
+  let selectedFile: string | undefined;
   const optional = [...new Set(options.optional ?? [])];
   const names = [...new Set([...provided, ...optional])];
   if (names.some((key) => !cliVariable(key) || sensitiveInput(key)) || sensitiveInput(name))
@@ -201,8 +244,24 @@ export async function connectCli(
       const root = addable(entered || project!, await mem.getSetting<AccessChoice>('access'));
       if (root.ok && root.kind === 'code') {
         if (session && root.path !== (session.worktree?.source ?? session.folder)) return;
-        const local = localExecutable(name, root.path);
-        if (local) return local;
+        if (selectedFile) return candidate(selectedFile, root.path);
+        const saved = name.includes('/')
+          ? []
+          : [...overrides.keys()].filter(
+              (file) => file.startsWith(root.path + '/') && basename(file) === name
+            );
+        const matches = saved.length ? [] : candidates(name, root.path);
+        if (saved.length > 1 || matches.length > 1) {
+          ambiguous = true;
+          return;
+        }
+        if (saved.length) {
+          const result = candidate(saved[0], root.path);
+          unavailable = !result;
+          return result;
+        }
+        if (matches.length) return matches[0];
+        if (name.includes('/')) return;
       }
     }
     if (!entered) return installed(name, session?.folder);
@@ -210,18 +269,21 @@ export async function connectCli(
   if (folder && (await folderDefaults(folder.id)).connectors === false)
     return refuse('Connected tools are off for this folder.');
   let tool = await resolve();
-  if (!tool && session)
+  if (unavailable)
     return refuse(
-      'This session’s source project and Mac path have no supported executable. Check project dependencies with the user. Do not propose a global installation or request a secret.'
+      'The saved project executable is missing or outside this checkout. Review CLI access in Folder settings. Do not substitute another login.'
+    );
+  if (ambiguous)
+    return refuse(
+      'Multiple project tools match. Inspect the project and retry with the exact source-relative executable path. Ask which path if unclear. No credential was requested.'
+    );
+  selectedFile = tool?.root ? tool.file : undefined;
+  if (!tool && (session || name.includes('/')))
+    return refuse(
+      'No matching executable found. Check the source checkout and retry with the exact repo-relative path to the installed CLI, including nested package bins. Do not propose a global installation or request a secret.'
     );
   const needsProject = !tool;
-  const rows = tool
-    ? (cliOverrides(
-        await credentials(),
-        initial.path.map((f) => f.id),
-        chat
-      ).get(tool.file) ?? [])
-    : [];
+  const rows = tool ? (overrides.get(tool.file) ?? []) : [];
   const existing = rows[0];
   const checking = options.action === 'verify_cli';
   const args = options.identity?.split(' ');
@@ -229,7 +291,7 @@ export async function connectCli(
     if (
       rows.length !== 1 ||
       !existing.keychain ||
-      (tool.file.includes('/node_modules/') && tool.pin !== existing.projectToolPin)
+      ((tool.root || existing.projectToolPin) && tool.pin !== existing.projectToolPin)
     )
       return refuse(
         'This CLI has conflicting, outdated or changed access. Review CLI access in Folder settings. Do not request another account.'
@@ -380,7 +442,7 @@ export async function connectCli(
     check: tool && args ? [name, ...args].join(' ') : undefined,
     existing: checking ? (existing.chat ? ('chat' as const) : ('folder' as const)) : undefined,
     executable: tool?.file ?? 'node_modules/.bin/' + name,
-    projectTool: needsProject || tool?.file.includes('/node_modules/'),
+    projectTool: needsProject || !!tool?.root,
     needsProject,
     names,
     optional,
@@ -422,7 +484,7 @@ export async function connectCli(
       call,
       {
         credential: prompt,
-        title: (checking ? 'Check ' : 'Connect ') + name + '?',
+        title: (checking ? 'Check ' : 'Connect ') + basename(name) + '?',
         detail: setup.native
           ? 'Choose where to save this connection and whether to use it now.'
           : checking
@@ -511,7 +573,8 @@ export async function connectCli(
         current,
         (id) => {
           savedId = id;
-        }
+        },
+        tool.root
       ))
     )
       return refuse(

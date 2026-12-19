@@ -1,7 +1,8 @@
+import { cliTarget } from '../../credentials.ts';
 import { parse as parseToml } from 'smol-toml';
 import { createHash } from 'node:crypto';
 import { lstatSync, realpathSync, statSync, existsSync, readFileSync } from 'node:fs';
-import { isAbsolute, join, relative } from 'node:path';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { actionSpec, requestedAction, type ActionInput } from '../../cli-actions.ts';
@@ -34,17 +35,26 @@ export function executablePin(file: string, root?: string) {
 }
 
 // Only the source checkout can supply a local CLI. A linked worktree has a .git file.
-// npm creates a symlink in .bin. Its target must stay in this dependency tree.
+// Directory redirects are ambiguous. A linked executable must stay in the source
+// checkout and package shims must remain inside the same dependency tree.
 export function projectToolPin(file: string, root: string) {
   try {
-    const modules = join(root, 'node_modules');
-    const bin = join(modules, '.bin');
     if (
-      !file.startsWith(bin + '/') ||
-      file.slice(bin.length + 1).includes('/') ||
+      !file.startsWith(root + '/') ||
       !lstatSync(join(root, '.git')).isDirectory() ||
-      realpathSync(bin) !== bin ||
-      !realpathSync(file).startsWith(modules + '/')
+      realpathSync(dirname(file)) !== dirname(file)
+    )
+      return '';
+    const target = realpathSync(file);
+    const modules = file.indexOf('/node_modules/', root.length);
+    const boundary = modules < 0 ? root : file.slice(0, modules) + '/node_modules';
+    if (
+      !target.startsWith(boundary + '/') ||
+      [file, target].some((path) =>
+        relative(root, path)
+          .split('/')
+          .some((p) => /^([.]git|[.]env(?:[.].*)?|[.]dev[.]vars(?:[.].*)?)$/i.test(p))
+      )
     )
       return '';
     const pin = executablePin(file);
@@ -97,7 +107,7 @@ export function actionPin(
   try {
     if (accountVariable(target) && !account) return;
     const spec = actionSpec(target, input);
-    const file = target.split(' ')[0];
+    const file = cliTarget(target)[0];
     const executable = executablePin(file, root);
     const dir = join(checkout, input.directory);
     if (!spec || !executable || realpathSync(dir) !== dir || !statSync(dir).isDirectory()) return;

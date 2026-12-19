@@ -208,6 +208,14 @@ test('private CLI setup works through the chat tool with no session, values stay
   const folder = (await createFolder('Publishing'))!.id;
   await moveChats([chat], folder);
   const other = (await createChat({ folder })).id;
+  const { githubKey, githubLogin } = await import('../src/lib/server/live/github-profile.ts');
+  const outside = (await createChat({})).id;
+  await mem.setSetting(githubKey(folder), 'meadow');
+  assert.equal(await githubLogin(chat), 'meadow');
+  assert.equal(await githubLogin(other), 'meadow');
+  assert.equal(await githubLogin(outside), '');
+  await mem.setSetting(githubKey(folder), '');
+  assert.equal(await githubLogin(chat), '');
   const executable = join(toolsDir, 'meadowctl');
   writeFileSync(executable, '#!/bin/sh\nexit 1\n', { mode: 0o700 });
   const start = () => {
@@ -484,6 +492,73 @@ console.log(JSON.stringify({loggedIn:true,accounts:mismatch?[]:[{id:process.env.
     assert.equal((await cliSelection(chat, local))!.row?.id, saved.id);
     symlinkSync(join(toolsDir, 'orchardctl'), join(modules, '.bin', 'escape'));
     assert.equal(projectToolPin(join(modules, '.bin', 'escape'), project), '');
+    const nested = join(project, 'tools', 'demo', 'node_modules');
+    mkdirSync(join(nested, '.bin'), { recursive: true });
+    const bin = join(nested, '.bin', 'democtl');
+    writeFileSync(join(nested, 'demo.js'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    symlinkSync('../demo.js', bin);
+    const setup = request('democtl', ['DEMO_API_KEY'], { setupSteps });
+    const nestedAsk = await card();
+    assert.equal(nestedAsk.local!.credential!.cliSetup!.executable, bin);
+    assert.ok(
+      answerPermit(nestedAsk.id, nestedAsk.code, true, undefined, undefined, {
+        scope: 'chat',
+        label: 'Nested',
+        values: ['sample' + '-secret']
+      })
+    );
+    await setup;
+    assert.ok((await cliSelection(chat, bin))?.row?.projectToolPin);
+    const explicit = 'tools/demo/node_modules/.bin/democtl';
+    assert.match(
+      JSON.stringify(await request(explicit, undefined, { action: 'lookup_cli' })),
+      /saved chat connection/
+    );
+    const dir = join(project, 'My Tools');
+    mkdirSync(dir);
+    const file = join(dir, 'example');
+    writeFileSync(file, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    const standalone = request('./My Tools/example', ['EXAMPLE_API_KEY'], { setupSteps });
+    const prompt = await card();
+    assert.equal(prompt.local!.credential!.cliSetup!.executable, file);
+    assert.ok(
+      answerPermit(prompt.id, prompt.code, true, undefined, undefined, {
+        scope: 'folder',
+        label: 'App',
+        values: ['test' + '-value']
+      })
+    );
+    await standalone;
+    assert.ok((await cliSelection(chat, file))?.row?.projectToolPin);
+    assert.match(
+      JSON.stringify(await request('example', undefined, { action: 'lookup_cli' })),
+      /saved folder connection/
+    );
+    const { localExecutable } = await import('../src/lib/server/live/cli-setup.ts');
+    assert.equal(localExecutable('democtl', project)?.file, bin);
+    writeFileSync(join(modules, '.bin', 'democtl'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    assert.equal(localExecutable('democtl', project), undefined);
+    assert.match(
+      JSON.stringify(await request('democtl', undefined, { action: 'lookup_cli' })),
+      /saved chat connection/
+    );
+    symlinkSync(join(toolsDir, 'orchardctl'), join(dir, 'outside'));
+    for (const bad of [
+      'My Tools/outside',
+      '../demo',
+      '/bin/sh',
+      './.git/config',
+      'node_modules/.bin/escape',
+      'tools/../My Tools/example'
+    ])
+      assert.equal(localExecutable(bad, project), undefined);
+    writeFileSync(file, '#!/bin/sh\nexit 1\n');
+    assert.match(
+      JSON.stringify(await request('example', undefined, { action: 'lookup_cli' })),
+      /outdated or changed/
+    );
+    assert.equal(permitAsks().length, 0);
+
     await saveDefaults(folder, {});
     await mem.db.query('delete from settings where key=$1', ['chat-project:' + chat]);
     const manual = connect();

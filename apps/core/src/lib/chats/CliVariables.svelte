@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { cliTarget } from '../credentials.ts';
+
   import { untrack } from 'svelte';
   import {
     cliVariable,
@@ -25,9 +27,9 @@
     cancel: () => void;
   } = $props();
   const base = untrack(() => initial ?? source);
-  const names = base?.variables ?? [base?.target?.split(' ')[1] ?? ''];
+  const names = base?.variables ?? [cliTarget(base?.target)[1] ?? ''];
   let label = $state(untrack(() => initial?.label ?? '')),
-    executable = $state(base?.target?.split(' ')[0] ?? ''),
+    executable = $state(cliTarget(base?.target)[0] ?? ''),
     children = $state(untrack(() => !!initial?.children));
   let fields = $state(
     names.map((name) => ({
