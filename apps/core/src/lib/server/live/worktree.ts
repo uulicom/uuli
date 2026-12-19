@@ -196,6 +196,19 @@ async function git(tree: Worktree, cwd: string, args: string[], mode: GitMode = 
   return mode === 'inspect' ? result.out : result.out.trim();
 }
 
+export async function cleanPreview(tree: Worktree) {
+  return (
+    linked(tree) &&
+    (await git(
+      tree,
+      tree.folder,
+      ['status', '--porcelain=v1', '--untracked-files=normal'],
+      'inspect'
+    )) === '' &&
+    linked(tree)
+  );
+}
+
 export async function previewHead(tree: Worktree) {
   if (!linked(tree)) return;
   const sha = (await git(tree, tree.folder, ['rev-parse', '--verify', 'HEAD'], 'inspect'))?.trim();

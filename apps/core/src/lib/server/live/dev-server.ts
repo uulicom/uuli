@@ -1,6 +1,8 @@
+import { previewEvidence, previewAdvice, type Issue } from './preview-issues.ts';
 import { checkPreviewFiles, linkPreviewFiles, PreviewFileError } from './preview-files.ts';
 import { privateAccess, allowSession, allowAlways, forgetSession } from './preview-access.ts';
-import { previewHead } from './worktree.ts';
+import { runTrustedPreview } from './trusted-preview.ts';
+import { cleanPreview, previewHead } from './worktree.ts';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { record } from '../diagnostics.ts';
@@ -35,6 +37,8 @@ type Spec = {
 };
 type Server = Spec & {
   group?: number;
+  launchId?: string;
+  nextProbe?: number;
   session: string;
   chat: string;
   token: string;
@@ -43,6 +47,10 @@ type Server = Spec & {
   controller: AbortController;
   done: Promise<void>;
   exit?: string;
+  evidence: ReturnType<typeof previewEvidence>;
+  trusted: boolean;
+  online: boolean;
+  failure?: Issue;
 };
 type Input = Partial<Pick<Spec, 'port' | 'command' | 'configuration'>> & {
   action: 'start' | 'restart' | 'status' | 'stop';
@@ -65,14 +73,49 @@ function pendingStatus(job: NonNullable<ReturnType<typeof jobs.get>>) {
 }
 const address = (port: number) => 'http://127.0.0.1:' + port + '/';
 
-export function ownsListener(output: string, group: number, port: number) {
+// Task runners can give each foreground task its own group. Include only
+// live group leaders descended from the process Uuli started. Read IDs only.
+export function previewGroups(root: number, snapshot: string) {
+  const children = new Map<number, number[]>();
+  const leaders = new Set<number>();
+  for (const line of snapshot.split('\n')) {
+    const [pid, parent, group] = line.trim().split(/\s+/).map(Number);
+    if (!(pid > 1 && parent >= 0 && group > 1)) continue;
+    if (pid === group) leaders.add(pid);
+    const list = children.get(parent) ?? [];
+    list.push(pid);
+    children.set(parent, list);
+  }
+  const groups = new Set<number>();
+  if (!leaders.has(root)) return groups;
+  const tree = new Set([root]);
+  for (const pid of tree) {
+    if (leaders.has(pid)) groups.add(pid);
+    for (const child of children.get(pid) ?? []) tree.add(child);
+  }
+  return groups;
+}
+async function currentGroups(root: number) {
+  const r = await run('/bin/ps', ['-axo', 'pid=,ppid=,pgid='], { timeoutMs: 2500 });
+  return r.ok ? previewGroups(root, r.stdout) : new Set<number>();
+}
+type Owners = number | ReadonlySet<number>;
+const ownsGroup = (owners: Owners, group: number) =>
+  group > 0 && (typeof owners === 'number' ? owners === group : owners.has(group));
+
+export function ownsListener(output: string, group: Owners, port: number, trusted = false) {
   let owner = 0,
     found = false;
   for (const line of output.split('\n')) {
     if (line.startsWith('p')) owner = 0;
     if (line.startsWith('g')) owner = Number(line.slice(1));
     if (line.startsWith('n')) {
-      if (!group || owner !== group || line !== 'n127.0.0.1:' + port) return false;
+      if (
+        !ownsGroup(group, owner) ||
+        (line !== 'n127.0.0.1:' + port &&
+          !(trusted && (line === 'n*:' + port || line === 'n[::1]:' + port)))
+      )
+        return false;
       found = true;
     }
   }
@@ -91,6 +134,7 @@ export function previewRows() {
     .filter((s) => active(s) && (!s.dynamic || !!s.httpStatus))
     .map(
       ({
+        launchId,
         chat,
         session,
         port,
@@ -100,15 +144,18 @@ export function previewRows() {
         configuration,
         service,
         dynamic,
+        trusted,
         browser,
         target
       }) => ({
         configuration,
         service,
         dynamic,
+        trusted,
         browser,
         target,
         primary: target === port,
+        launchId,
         chat,
         session,
         port,
@@ -126,7 +173,15 @@ export async function readyUrl(id: string, port: number) {
   const s = servers.get(port);
   if (s?.session !== id) return;
   if (!s?.group || s.controller.signal.aborted || s.exit) return;
-  const owned = async () => ownsListener((await listeners(s.port)).stdout, s.group!, s.port);
+  const owned = async () => {
+    const result = await listeners(s.port);
+    if (!result.ok) return false;
+    return (
+      ownsListener(result.stdout, s.group!, s.port, s.trusted) ||
+      (!!result.stdout &&
+        ownsListener(result.stdout, await currentGroups(s.group!), s.port, s.trusted))
+    );
+  };
   if (!(await owned())) return;
   const url = address(s.port);
   // No proxy, credentials, response body or redirects. Check ownership again after probing.
@@ -190,43 +245,84 @@ function removeEndpoints(s: Server) {
   for (const [port, row] of servers) if (row.controller === s.controller) servers.delete(port);
 }
 
-// Only accept loopback listeners in the supervised group. readyUrl independently
+// Trusted services may bind all interfaces. Still require group ownership. readyUrl independently
 // checks all owners before and after HTTP, including when the browser opens.
-export function groupPorts(output: string, group: number) {
+export function groupPorts(output: string, group: Owners, trusted = false) {
   const ports = new Set<number>();
   let owner = 0;
   for (const line of output.split('\n')) {
     if (line.startsWith('p')) owner = 0;
     if (line.startsWith('g')) owner = Number(line.slice(1));
-    const match = /^n127\.0\.0\.1:(\d+)$/.exec(line);
-    if (group > 0 && owner === group && match && +match[1] >= 1024 && +match[1] <= 65535)
+    const match = (trusted ? /^n\*:(\d+)$/.exec(line) : null) ?? /^n127\.0\.0\.1:(\d+)$/.exec(line);
+    if (ownsGroup(group, owner) && match && +match[1] >= 1024 && +match[1] <= 65535)
       ports.add(+match[1]);
   }
   return ports;
 }
-async function discoverEndpoints(s: Server) {
+async function discoverEndpoints(s: Server, online: boolean) {
   if (!s.group || !active(s)) return;
+  const groups = await currentGroups(s.group);
+  if (!active(s)) return;
+  if (!groups.size) {
+    if (online) {
+      s.exit = 'Could not verify the running services. Check local process access.';
+      s.controller.abort();
+    }
+    return;
+  }
   const result = await run(
     '/usr/sbin/lsof',
-    ['-nP', '-a', '-g', String(s.group), '-iTCP', '-sTCP:LISTEN', '-F', 'pgn'],
+    ['-nP', '-a', '-g', [...groups].join(','), '-iTCP', '-sTCP:LISTEN', '-F', 'pgn'],
     { timeoutMs: 2500 }
   );
-  if (!active(s) || (!result.ok && !(result.code === 1 && !result.stdout && !result.stderr)))
+  if (!active(s)) return;
+  if (!result.ok && !(result.code === 1 && !result.stdout && !result.stderr)) {
+    if (online) {
+      s.exit = 'Could not verify the network listeners. Check local process access.';
+      s.controller.abort();
+    }
     return;
-  const ports = groupPorts(result.stdout, s.group);
+  }
+  // macOS can accept a wildcard bind even with the localhost profile. Check the
+  // whole command group, including extra ports behind a single configured port.
+  if (
+    online &&
+    !s.trusted &&
+    result.stdout
+      .split('\n')
+      .some((line) => line.startsWith('n') && !/^n(?:127\.0\.0\.1|\[::1\]):\d+$/.test(line))
+  ) {
+    s.failure = 'listener';
+    s.exit = previewAdvice('listener', online);
+    s.controller.abort();
+    return;
+  }
+  if (!s.dynamic) return;
+  const ports = groupPorts(result.stdout, groups, s.trusted);
   for (const [port, row] of servers)
     if (row.controller === s.controller && !ports.has(port)) servers.delete(port);
-  for (const port of ports) {
+  // Probe a bounded number at a time. Task runners often expose helper sockets
+  // before the site. Prioritize the configured target, then stable lower ports.
+  const queue = [...ports].sort((a, b) => Number(b === s.target) - Number(a === s.target) || a - b);
+  async function inspect(port: number) {
     if (!active(s)) return;
     const existing = servers.get(port);
-    if (existing && existing.controller !== s.controller && active(existing)) continue;
+    if (existing && existing.controller !== s.controller && active(existing)) return;
     if (!existing || !active(existing)) {
-      const owned = ownsListener((await listeners(port)).stdout, s.group, port);
-      if (!active(s) || !owned || servers.get(port) !== existing) continue;
-      servers.set(port, { ...s, port, token: randomUUID() });
+      const owned = ownsListener((await listeners(port)).stdout, groups, port, s.trusted);
+      if (!active(s) || !owned || servers.get(port) !== existing) return;
+      servers.set(port, { ...s, port, launchId: s.token, token: randomUUID() });
     }
-    if (!servers.get(port)?.httpStatus) await readyUrl(s.session, port);
+    const row = servers.get(port);
+    if (!row || row.ready || (row.nextProbe ?? 0) > Date.now()) return;
+    await readyUrl(s.session, port);
+    row.nextProbe = Date.now() + (s.target === port ? 600 : 5000);
   }
+  await Promise.all(
+    Array.from({ length: Math.min(4, queue.length) }, async () => {
+      while (queue.length && active(s)) await inspect(queue.shift()!);
+    })
+  );
 }
 
 async function authorized(session: Session) {
@@ -250,6 +346,8 @@ export function supervise(
   settings?: {
     variables: Record<string, string>;
     workerBindings: boolean;
+    trusted?: boolean;
+    internet?: boolean;
     files?: string[];
     release?: () => void;
   }
@@ -264,6 +362,9 @@ export function supervise(
   const controller = new AbortController();
   const s: Server = {
     ...spec,
+    evidence: previewEvidence(),
+    trusted: settings?.trusted === true,
+    online: settings?.internet === true,
     chat: session.chat,
     session: session.id,
     token: randomUUID(),
@@ -278,7 +379,7 @@ export function supervise(
   async function refresh() {
     if (!active(s)) return;
     try {
-      await discoverEndpoints(s);
+      await discoverEndpoints(s, settings?.internet === true);
     } catch {
       controller.abort();
     }
@@ -297,20 +398,25 @@ export function supervise(
     2000
   );
   timer.unref();
-  s.done = runBoxed({
+  const run = s.trusted ? runTrustedPreview : runBoxed;
+  s.done = run({
     folder: session.folder,
     argv: ['/bin/bash', '--noprofile', '--norc', '-c', spec.command],
     signal: controller.signal,
     preview: {
       ...settings,
+      evidence: s.evidence,
       port: s.port,
       remaining: () => remainingFor(session),
       onGroup: (pid) => (s.group = pid)
     }
   })
     .then((r) => {
-      s.exit = r.started
-        ? 'Server exited' + (r.code === null ? '' : ' with code ' + r.code) + '.'
+      s.exit ??= r.started
+        ? 'Server exited' +
+          (r.code === null ? '' : ' with code ' + r.code) +
+          '.' +
+          (r.previewIssue ? ' ' + r.previewIssue : '')
         : 'The server could not start.';
     })
     .catch(() => {
@@ -332,7 +438,7 @@ export function supervise(
           if (servers.get(s.port) === s) servers.delete(s.port);
         }, 60_000).unref();
     });
-  if (spec.dynamic) {
+  if (spec.dynamic || settings?.internet) {
     probe = setTimeout(refresh, 400);
     probe.unref();
   }
@@ -354,6 +460,11 @@ async function sameEnvironment(session: Session, env: Environment) {
   return true;
 }
 
+function hint(port: number) {
+  const s = servers.get(port);
+  const issue = s?.evidence?.issue();
+  return s && issue && (s.httpStatus ?? 0) >= 500 ? ' ' + previewAdvice(issue, s.online) : '';
+}
 function describe(row: ReturnType<typeof previewRows>[number]) {
   return (
     [row.configuration, row.service, row.port].filter(Boolean).join(' · ') +
@@ -362,8 +473,38 @@ function describe(row: ReturnType<typeof previewRows>[number]) {
       : row.httpStatus
         ? ' (HTTP ' + row.httpStatus + ' at /)'
         : ' (starting)') +
-    (row.primary ? ' (browser target)' : '')
+    (row.primary ? ' (browser target)' : '') +
+    hint(row.port)
   );
+}
+
+type Endpoint = ReturnType<typeof previewRows>[number];
+export function previewSettled(
+  rows: Pick<Endpoint, 'ready' | 'port' | 'dynamic' | 'httpStatus'>[],
+  target: number | undefined,
+  left: number
+) {
+  if (target)
+    return rows.some((r) => r.port === target && (r.ready || (!!r.httpStatus && left < 1200)));
+  return rows.some((r) => r.ready) || rows.every((r) => !r.dynamic) || left < 1200;
+}
+function describeAll(rows: Endpoint[]) {
+  const important = rows.filter(
+    (r) => r.ready || r.primary || !r.dynamic || (r.httpStatus ?? 0) >= 500
+  );
+  const other = rows.length - important.length;
+  return [
+    important
+      .sort((a, b) => Number(b.primary) - Number(a.primary) || a.port - b.port)
+      .map(describe)
+      .join(', '),
+    other
+      ? other +
+        ' additional ports have no ready page at /. These can include internal tools. Check status for a specific port.'
+      : ''
+  ]
+    .filter(Boolean)
+    .join('. ');
 }
 
 function configurations(env?: Environment) {
@@ -376,7 +517,17 @@ function configurations(env?: Environment) {
           (i ? '' : ' (default)') +
           ' configured ' +
           l.services
-            .map((s) => (s.port ? 'on port ' + s.port : 'with automatic ports') + ' for ' + s.name)
+            .map(
+              (s) =>
+                (s.port ? 'on port ' + s.port : 'with automatic ports') +
+                ' for ' +
+                s.name +
+                (l.trusted
+                  ? ' (Mac user, outside sandbox)'
+                  : s.internet
+                    ? ' (internet on)'
+                    : ' (offline)')
+            )
             .join(', ') +
           (l.target ? ' · open ' + l.target : '')
       )
@@ -413,11 +564,13 @@ async function launchFields(
   const fields: Record<string, string> = {};
   if (env) fields.Configuration = env.launch.name;
   if (install) fields['Install first'] = install;
+  const showNetwork = !env?.launch.trusted && services.some((s) => s.internet);
   for (const [index, service] of services.entries()) {
     const prefix = services.length > 1 ? index + 1 + ' · ' + service.name + ' / ' : '';
     fields[prefix + 'Command'] = service.command;
     fields[prefix + 'Address'] = service.port ? address(service.port) : 'Discover local ports';
     if (!env) continue;
+    if (showNetwork) fields[prefix + 'Internet access'] = service.internet ? 'On' : 'Off';
     if (service.files.length) fields[prefix + 'Environment files'] = service.files.join('\n');
     if (service.credentials.length) {
       if (
@@ -459,7 +612,7 @@ export async function manageServer(turn: LiveTurn, input: Input) {
     return actionResult(
       configurations(profile) +
         (mine.length
-          ? 'Managed server ports: ' + mine.map(describe).join(', ')
+          ? 'Managed server ports: ' + describeAll(mine)
           : 'No managed servers in this session.'),
       'read'
     );
@@ -499,7 +652,7 @@ export async function manageServer(turn: LiveTurn, input: Input) {
       url
         ? 'Ready at ' + url
         : old?.httpStatus
-          ? 'Server on port ' + port + ' returned HTTP ' + old.httpStatus + ' at /.'
+          ? 'Server on port ' + port + ' returned HTTP ' + old.httpStatus + ' at /.' + hint(port)
           : (old?.exit ??
             (old ? 'The local HTTP page is not ready.' : 'No managed server at that port.')),
       'read'
@@ -518,6 +671,7 @@ export async function manageServer(turn: LiveTurn, input: Input) {
     (!restart || named) &&
     ((!input.command && !input.port) ||
       (one &&
+        !profile.launch.trusted &&
         (!input.command || input.command === one.command) &&
         (!input.port || input.port === one.port)))
       ? profile
@@ -569,14 +723,31 @@ export async function manageServer(turn: LiveTurn, input: Input) {
     if (!fields) return said('Enable connected tools to use Keychain variables.');
     if (cancel.signal.aborted) return said('Startup cancelled.');
     const privateSettings = services.some(needsReview);
+    const trusted = env?.launch.trusted === true;
+    const internet = !trusted && services.some((s) => s.internet === true);
+    const protectedLaunch = trusted || privateSettings || internet;
+    const revision = trusted ? await previewHead(session.worktree!) : undefined;
+    if (trusted && !revision)
+      return said('Uuli could not verify the worktree revision. Check Git status before starting.');
+    const dirty = trusted && !(await cleanPreview(session.worktree!));
+    if (trusted)
+      fields.Revision = revision!.slice(0, 12) + (dirty ? ' · local edits or unknown status' : '');
     const trust =
-      privateSettings && env && turn.mode === 'auto' && (await previewAllowed(turn, 'dev-server'))
+      !dirty &&
+      protectedLaunch &&
+      env &&
+      turn.mode === 'auto' &&
+      (await previewAllowed(turn, 'dev-server'))
         ? await privateAccess(session, env)
         : undefined;
     const remember: { selected?: 'session' | 'always'; sessionDefault?: boolean } | undefined =
       trust ? { sessionDefault: env?.launch.access === 'session' } : undefined;
     if (cancel.signal.aborted) return said('Startup cancelled.');
     const first = services[0];
+    const intent = turn.write?.previewIntent;
+    const startKey =
+      trust?.reusable && !restart ? JSON.stringify([id, trust.stamp, trust.reusable]) : undefined;
+    const firstAttempt = !intent?.used?.has('dev-server');
     const approved = await approvePreview(
       turn,
       {
@@ -585,23 +756,43 @@ export async function manageServer(turn: LiveTurn, input: Input) {
         command: first.command,
         configuration: name,
         privateSettings,
+        trusted,
+        internet,
         remember,
+        startKey,
         reusable: trust?.reusable,
         restart,
         explicitReview: !!env && env.launches[0] !== env.launch
       },
-      privateSettings
-        ? 'Start with private variables?'
-        : restart
-          ? 'Restart this preview?'
-          : services.length > 1
-            ? 'Start these services?'
-            : 'Start a development server?',
-      privateSettings
-        ? 'Each command and its children can read the listed files and credentials. Private files are linked until the command stops.' +
-            (turn.mode === 'auto' && !trust
-              ? ' This revision needs one-time review because its source could not be verified as internal.'
-              : '')
+      trusted
+        ? 'Run these services as your Mac user?'
+        : internet
+          ? privateSettings
+            ? 'Start with internet access and private variables?'
+            : 'Start with internet access?'
+          : privateSettings
+            ? 'Start with private variables?'
+            : restart
+              ? 'Restart this preview?'
+              : services.length > 1
+                ? 'Start these services?'
+                : 'Start a development server?',
+      protectedLaunch
+        ? (trusted
+            ? 'These commands and their children run outside the sandbox. They can change files across your Mac, use credentials, access the internet and expose servers to your network. '
+            : internet
+              ? 'Online services and their child processes can connect to the internet and local network. They can send project data and credentials they can read. '
+              : '') +
+            (privateSettings
+              ? 'Each command and its children can read the listed files and credentials. Private files are linked until the command stops.'
+              : trusted
+                ? ''
+                : 'Commands can edit this worktree.') +
+            (dirty
+              ? ' Local changes or unknown Git status require a one-time decision.'
+              : turn.mode === 'auto' && !trust
+                ? ' This revision needs one-time review because its source could not be verified as internal.'
+                : '')
         : 'These commands can edit this worktree. They run in the sandbox until stopped or the session ends.',
       fields,
       cancel.signal
@@ -617,13 +808,16 @@ export async function manageServer(turn: LiveTurn, input: Input) {
       !cancelled() &&
       (await previewAllowed(turn, approved === 'auto' ? 'dev-server' : undefined)) &&
       (!env || (await sameEnvironment(session, env))) &&
-      (!trust || (await previewHead(session.worktree!)) === trust.head);
+      (!trust || (await previewHead(session.worktree!)) === trust.head) &&
+      (!trusted ||
+        ((await previewHead(session.worktree!)) === revision &&
+          (dirty || (await cleanPreview(session.worktree!)))));
     if (!(await allowed())) return said('Session or preview settings changed.');
     if (env && trust && remember?.selected === 'always') {
       const updated = await allowAlways(session, env);
       if (!updated)
         return said(
-          'The folder changed. Review private access in Folder Settings and start again.'
+          'The folder changed. Review launch permissions in Folder Settings and start again.'
         );
       env = updated;
     }
@@ -650,6 +844,8 @@ export async function manageServer(turn: LiveTurn, input: Input) {
     const settings = environment
       ? await Promise.all(
           services.map(async (service) => ({
+            trusted,
+            internet: trusted || service.internet === true,
             variables: await serverVariables(turn, environment, service),
             workerBindings: service.files.some(
               (f) => /(^|\/)\.dev\.vars(\.|$)/.test(f) && /\.(example|sample|template)$/.test(f)
@@ -666,7 +862,7 @@ export async function manageServer(turn: LiveTurn, input: Input) {
     if (!(await allowed()) || cancelled()) return said('Session or preview settings changed.');
     stage = 'files';
     if (privateSettings) await checkPreviewFiles(session.worktree, paths);
-    if (cancelled() || (privateSettings && !(await allowed())))
+    if (cancelled() || (protectedLaunch && !(await allowed())))
       return said('Session or preview settings changed.');
     for (const [index, service] of services.entries()) {
       const spec = {
@@ -686,7 +882,9 @@ export async function manageServer(turn: LiveTurn, input: Input) {
             spec,
             environment
               ? async () =>
-                  (await authorized(session)) && (await sameEnvironment(session, environment))
+                  (await authorized(session)) &&
+                  (await sameEnvironment(session, environment)) &&
+                  (!trusted || (await previewHead(session.worktree!)) === revision)
               : undefined,
             environment ? { ...settings[index], ...lease } : undefined
           )
@@ -707,7 +905,21 @@ export async function manageServer(turn: LiveTurn, input: Input) {
       if (cancelled()) return said('Startup cancelled.');
       const failed = started.find((s) => s.exit || !active(s));
       if (failed) {
-        if (env) record('chat.environment', { phase: 'launch', outcome: 'failed' });
+        // The attempt never became ready. Only the identical trusted start can retry.
+        if (
+          intent &&
+          firstAttempt &&
+          startKey &&
+          approved === 'auto' &&
+          !cancelled() &&
+          !failed.controller.signal.aborted
+        )
+          intent.failedStart = startKey;
+        record('chat.environment', {
+          phase: 'launch',
+          outcome: 'failed',
+          issue: failed.failure ?? failed.evidence.issue() ?? 'unknown'
+        });
         return said(
           (privateSettings
             ? 'Uuli linked the selected files before launch and removes those links on exit. Do not copy files into this worktree. '
@@ -715,7 +927,7 @@ export async function manageServer(turn: LiveTurn, input: Input) {
             (failed.service ?? 'Server') +
             ' stopped. ' +
             (failed.exit ?? 'Check the session permissions.') +
-            ' Check configuration and port conflicts.'
+            ' Raw server output is private.'
         );
       }
       await delay(400);
@@ -730,29 +942,40 @@ export async function manageServer(turn: LiveTurn, input: Input) {
       )
         continue;
       if (target && !rows.some((r) => r.port === target && r.httpStatus)) continue;
+      // A 404 on a helper port cannot decide whether the app is ready.
+      // Preserve API-only launches if the warmup interval ends without a page.
+      if (!previewSettled(rows, target, deadline - Date.now())) continue;
       const primary = target
         ? rows.find((r) => r.port === target)
-        : rows.length === 1
-          ? rows[0]
+        : rows.filter((r) => r.ready).length === 1
+          ? rows.find((r) => r.ready)
           : undefined;
-      if (primary && turn.write?.previewIntent?.server && (approved === 'auto' || privateSettings))
+      if (primary && turn.write?.previewIntent?.server && (approved === 'auto' || protectedLaunch))
         turn.write.previewIntent.startedToken = primary.token;
       if (env)
         record('chat.environment', {
           phase: 'launch',
-          outcome: rows.every((r) => r.ready) ? 'ready' : 'failed'
+          outcome: (primary ? primary.ready : rows.some((r) => r.ready)) ? 'ready' : 'failed',
+          issue: rows
+            .filter((r) => (r.httpStatus ?? 0) >= 500)
+            .map((r) => servers.get(r.port)?.evidence.issue())
+            .find(Boolean)
         });
       keep = true;
       return actionResult(
         (primary?.ready ? 'Server ready at ' + address(primary.port) + '. ' : '') +
-          rows.map(describe).join(', ') +
+          describeAll(rows) +
           (started.some((s) => s.dynamic) ? '. Check status for additional ports.' : ''),
         'changed'
       );
     }
-    if (env) record('chat.environment', { phase: 'launch', outcome: 'failed' });
+    const source = started.find((s) => s.evidence.issue());
+    const issue = source?.evidence.issue() ?? 'timeout';
+    record('chat.environment', { phase: 'launch', outcome: 'failed', issue });
     return said(
-      'Startup timed out. Check for port conflicts, missing dependencies or a browser target that did not start. This launch was stopped.'
+      'Startup timed out. ' +
+        previewAdvice(issue, source?.online ?? false) +
+        ' This launch was stopped.'
     );
   } catch (error) {
     if (!env) throw error;

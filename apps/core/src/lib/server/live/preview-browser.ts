@@ -55,9 +55,11 @@ export async function requestBrowser(
   port ??=
     targets.length === 1
       ? targets[0].port
-      : rows.length === 1 && !rows[0].target
-        ? rows[0].port
-        : undefined;
+      : !rows.some((r) => r.target) && rows.filter((r) => r.ready).length === 1
+        ? rows.find((r) => r.ready)?.port
+        : rows.length === 1 && !rows[0].target
+          ? rows[0].port
+          : undefined;
   const config = rows.find((r) => r.port === port);
   if (!config) return said('Choose a running preview by port. Use status to see available ports.');
   const intent = turn.write?.previewIntent;

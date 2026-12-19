@@ -1,0 +1,55 @@
+import { runGrouped } from '@uuli/platform';
+import { appVariable, previewCommand } from '../../chats/development.ts';
+import { boxRunning } from './guard.ts';
+import { macCommandEnv, macCommandsAvailable } from './mac-command.ts';
+import { previewAdvice, previewEvidence } from './preview-issues.ts';
+import type { runBoxed } from './box.ts';
+
+// Only the supervisor dispatches an approved, saved service here. No shell
+// profile, inherited app secrets, model-supplied arguments or raw output.
+export async function runTrustedPreview(opts: Parameters<typeof runBoxed>[0]) {
+  const p = opts.preview;
+  const ms = p?.remaining();
+  if (
+    !p ||
+    !ms ||
+    ms <= 0 ||
+    !Number.isFinite(ms) ||
+    !macCommandsAvailable() ||
+    opts.signal?.aborted ||
+    opts.net ||
+    opts.cwd ||
+    opts.argv.length !== 5 ||
+    !previewCommand(opts.argv[4], p.port)
+  )
+    throw new Error('Preview unavailable');
+  const env = macCommandEnv();
+  for (const [key, value] of Object.entries(p.variables ?? {})) {
+    if (!appVariable(key) || Object.hasOwn(env, key)) throw new Error('Reserved variable');
+    env[key] = value;
+  }
+  if (p.workerBindings) env.CLOUDFLARE_INCLUDE_PROCESS_ENV = 'true';
+  if (p.port) env.PORT = String(p.port);
+  env.HOST = '127.0.0.1';
+  env.BROWSER = 'none';
+  const evidence = p.evidence ?? previewEvidence();
+  const ended = boxRunning(opts.folder);
+  try {
+    const r = await runGrouped('/bin/bash', ['--noprofile', '--norc', '-c', opts.argv[4]], {
+      cwd: opts.folder,
+      env,
+      ms,
+      observe: evidence.observe,
+      onGroup: p.onGroup,
+      renewFor: p.remaining,
+      signal: opts.signal
+    });
+    return {
+      started: r.started,
+      code: r.code,
+      previewIssue: r.code === 0 ? undefined : previewAdvice(evidence.issue() ?? 'unknown', true)
+    };
+  } finally {
+    ended();
+  }
+}

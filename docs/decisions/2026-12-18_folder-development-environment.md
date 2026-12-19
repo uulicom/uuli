@@ -10,6 +10,10 @@ A fresh worktree lacks ignored environment files. Save relative paths and Keycha
 
 Let each app load its own private files so matching variable names can have different values. Template values and Keychain credentials still use each service’s process environment. Children of one command share its access. Never expose private contents or raw process output in chat. Explain setup failures with paths and corrective actions only.
 
+Internet access defaults off per service. Only the folder editor can enable it. A service and the children it starts share outbound IP and DNS access for that run, including access to the local network. Check online TCP listeners during supervision and stop the group if a listener outside loopback is detected. The sandbox keeps its filesystem restrictions and limits reads under the login home to the allowed tools, worktree and approved files. Normal commands, installs and other services keep their own rules. A single root script shares the permission with every app it starts.
+
+Private variables and internet access share one approval for the exact launch configuration. Changing network access resets approval to Ask. Approved services can send data they can read. Record the decision before launch, without inspecting individual connections.
+
 Auto starts with Ask. Allow per session prompts on the first launch and offers to remember access until the session ends. Always allow covers explicit requests for that configuration across the folder’s chats. Editing the commands or selected sources resets the choice. The approval card also offers these scopes for eligible revisions. Record decisions locally. A worktree’s original revision can use saved access. For a checked out PR, verify the linked commit, repository and contributor through the recorded GitHub connection. Forks, external authors and unverified revisions need a one-time review. Authorization covers code running in the worktree, including local edits. Stop a running preview if its session or configuration is revoked.
 
 See `apps/core/src/lib/server/live/preview-files.ts`, `preview-access.ts` and `apps/core/test/preview-auto.test.ts`.

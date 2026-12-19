@@ -19,6 +19,9 @@ type Action =
       port: number;
       restart: boolean;
       privateSettings?: boolean;
+      trusted?: boolean;
+      internet?: boolean;
+      startKey?: string;
       reusable?: 'session' | 'always';
       remember?: { selected?: 'session' | 'always'; sessionDefault?: boolean };
       configuration?: string;
@@ -28,7 +31,17 @@ type Action =
 
 function requested(turn: LiveTurn, action: Action) {
   const intent = turn.write?.previewIntent;
-  if (!intent || intent.used?.has(action.kind)) return false;
+  if (!intent) return false;
+  if (
+    intent.used?.has(action.kind) &&
+    !(
+      action.kind === 'dev-server' &&
+      action.reusable &&
+      action.startKey &&
+      action.startKey === intent.failedStart
+    )
+  )
+    return false;
   if (action.kind === 'checkout-pr')
     return (
       intent.pr === action.number && (!intent.repo || intent.repo === action.repo.toLowerCase())
@@ -37,7 +50,7 @@ function requested(turn: LiveTurn, action: Action) {
   if (intent.port && intent.port !== action.port) return false;
   if (action.kind === 'dev-server')
     return (
-      (!action.privateSettings || !!action.reusable) &&
+      (!(action.trusted || action.privateSettings || action.internet) || !!action.reusable) &&
       (intent.configuration
         ? intent.configuration === action.configuration
         : !action.explicitReview) &&
@@ -119,13 +132,21 @@ export async function approvePreview(
   if (intent && (await previewAllowed(turn, preview)) && requested(turn, action)) {
     if (cancel?.aborted) return false;
     // Reserve before awaiting the audit write so parallel calls cannot reuse this request.
+    if (preview === 'dev-server') delete intent.failedStart;
     (intent.used ??= new Set()).add(preview);
     if (
       !(await logApproval(
         w.chat,
-        preview,
+        action.kind === 'dev-server' && action.trusted
+          ? 'dev-server-trusted'
+          : action.kind === 'dev-server' && action.internet
+            ? 'dev-server-internet'
+            : preview,
         'allowed',
-        action.kind === 'dev-server' && action.privateSettings ? action.reusable : 'request',
+        action.kind === 'dev-server' &&
+          (action.trusted || action.privateSettings || action.internet)
+          ? action.reusable
+          : 'request',
         turn.agent
       )) ||
       !(await previewAllowed(turn, preview)) ||
@@ -137,7 +158,13 @@ export async function approvePreview(
         ? 'Auto approved checkout of PR #' + action.number + ' in this worktree.'
         : action.kind === 'dev-server'
           ? action.configuration
-            ? 'Auto approved the ' + action.configuration + ' preview.'
+            ? 'Auto approved the ' +
+              action.configuration +
+              (action.trusted
+                ? ' preview outside the sandbox as your Mac user.'
+                : action.internet
+                  ? ' preview with internet access.'
+                  : ' preview.')
             : 'Auto approved a sandboxed server on port ' + action.port + '.'
           : 'Auto approved opening the local preview in ' +
             (action.browser === 'Default' ? 'your default browser' : action.browser) +
@@ -146,7 +173,10 @@ export async function approvePreview(
     return 'auto' as const;
   }
   // A reviewed action must never be retried automatically, even after a decline.
-  if (intent) (intent.used ??= new Set()).add(preview);
+  if (intent) {
+    if (preview === 'dev-server') delete intent.failedStart;
+    (intent.used ??= new Set()).add(preview);
+  }
   const call = openPermitCall({ scope: 'chat:' + w.chat, chat: w.chat, where: 'A chat' }, [], true);
   try {
     const yes = await askLocal(
@@ -155,6 +185,8 @@ export async function approvePreview(
         preview,
         title,
         detail,
+        ...(action.kind === 'dev-server' && action.trusted ? { trusted: true as const } : {}),
+        ...(action.kind === 'dev-server' && action.internet ? { internet: true as const } : {}),
         ...(action.kind === 'dev-server' && action.remember
           ? { privatePreview: action.remember }
           : {})

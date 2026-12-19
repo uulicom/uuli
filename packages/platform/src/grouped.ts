@@ -28,6 +28,8 @@ export interface GroupedOptions {
   renewFor?: () => number;
   /** How much of the output to keep, from the end. */
   keep?: number;
+  /** Classify output in memory instead of keeping its contents. */
+  observe?: (chunk: string) => void;
 }
 
 /** Runs `file` with `args` in its own process group; ends the group at `ms` or on `signal`. */
@@ -52,6 +54,10 @@ export function runGrouped(
     const hear = (b: Buffer) => {
       const s = b.toString('utf8');
       printed += s.length;
+      if (opts.observe) {
+        opts.observe(s);
+        return;
+      }
       held += s;
       if (held.length > keep * 2) held = held.slice(-keep);
     };

@@ -195,6 +195,25 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
     });
     assert.equal(result.code, 0);
     assert.equal(result.out, '');
+    const failed = await runBoxed({
+      folder: repo,
+      argv: ['/bin/bash', '-c', 'echo "ENOTFOUND $STORE_NAME" >&2; exit 1'],
+      preview
+    });
+    assert.equal(failed.out, '');
+    assert.match(failed.previewIssue ?? '', /network lookup/);
+    assert.doesNotMatch(JSON.stringify(failed), /demo|ENOTFOUND/);
+    const listener = await runBoxed({
+      folder: repo,
+      argv: [
+        '/bin/bash',
+        '-c',
+        'echo "dial tcp: lookup $STORE_NAME.example: no such host" >&2; exit 1'
+      ],
+      preview
+    });
+    assert.match(listener.previewIssue ?? '', /Internet access/);
+    assert.doesNotMatch(JSON.stringify(listener), /demo|example/);
     assert.equal((await sh('test -z "$STORE_NAME"')).code, 0);
     assert.equal(
       (
@@ -330,6 +349,23 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
       assert.match(r.out, / other=7/);
       assert.match(r.out, /dev dev=0/);
       assert.match(r.out, /own/);
+      // Outbound access must not open other local apps or writes outside the checkout.
+      const online = await runBoxed({
+        folder: repo,
+        argv: [
+          '/bin/bash',
+          '-c',
+          [
+            'curl -q -sf --max-time 2 http://127.0.0.1:' + other.port + '/ && exit 10',
+            'curl -q -sf --max-time 2 http://127.0.0.1:' + devPort + '/ || exit 11',
+            'touch ../escape && exit 12',
+            'test "$HOST" = 127.0.0.1'
+          ].join('; ')
+        ],
+        preview: { port: 0, internet: true, remaining: () => 8000, onGroup: () => {} }
+      });
+      assert.equal(online.code, 0, online.previewIssue);
+      assert.equal(online.out, '');
     } finally {
       other.close();
       dev?.kill();

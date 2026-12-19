@@ -7,6 +7,9 @@ export type LinkedPull = {
 export type Preview = {
   chat: string;
   session: string;
+  endpoints?: Preview[];
+  launchId?: string;
+  trusted?: boolean;
   port: number;
   token: string;
   configuration?: string;
@@ -18,3 +21,22 @@ export type Preview = {
   httpStatus?: number;
 };
 export type ChatResources = { links: Record<string, LinkedPull[]>; servers: Preview[] };
+
+export function byService(rows: Preview[]) {
+  const groups = new Map<string, Preview[]>();
+  for (const row of rows) {
+    const key = row.launchId ?? row.token;
+    const group = groups.get(key) ?? [];
+    group.push(row);
+    groups.set(key, group);
+  }
+  return [...groups.values()].map((group) => {
+    group.sort(
+      (a, b) =>
+        Number(b.primary) - Number(a.primary) ||
+        Number(b.ready) - Number(a.ready) ||
+        a.port - b.port
+    );
+    return { ...group[0], endpoints: group.slice(1) };
+  });
+}

@@ -949,10 +949,10 @@
             <span class="min-w-0 flex-1 truncate">{titleOf(c)}</span>
             {#if count}<span
                 class="inline-flex shrink-0 items-center gap-1 text-caption tabular-nums text-content-muted"
-                title={count + (count === 1 ? ' server running' : ' servers running')}
+                title={count + (count === 1 ? ' service running' : ' services running')}
               >
                 <Icon name="server" size={13} />{count}<span class="sr-only">
-                  {count === 1 ? ' server' : ' servers'}
+                  {count === 1 ? ' service' : ' services'}
                 </span>
               </span>{/if}
             {#if unfinished('chat:' + c.id).entry}

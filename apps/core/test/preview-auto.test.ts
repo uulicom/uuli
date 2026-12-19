@@ -11,24 +11,33 @@ const root = useThrowawayHome('auto-local-preview', { scan: true });
 let seen: Record<string, string> | undefined;
 const platform = await import('@uuli/platform');
 let running = false;
+let failStart = false;
 platform.useSecretStore(platform.memorySecrets());
 const calls: string[] = [];
 let multiple = false;
+const onlinePorts = new Set<number>();
 const activePorts = new Map<number, Record<string, string> | undefined>();
 mock.module('@uuli/platform', {
   exports: {
     ...platform,
     run: async (cmd: string, args: string[]) => {
+      if (cmd === '/bin/ps')
+        return {
+          ok: true,
+          stdout: [...activePorts.keys(), 123].map((p) => [p, 1, p].join(' ')).join('\n')
+        };
       if (cmd === '/usr/sbin/lsof' && multiple) {
+        if (args.includes('-g')) return { ok: true, stdout: '' };
         const port = Number(args.find((arg) => arg.startsWith('-iTCP:'))?.split(':')[1]);
         return {
+          ok: true,
           stdout: activePorts.has(port)
             ? 'p' + port + '\ng' + port + '\nn127.0.0.1:' + port + '\n'
             : ''
         };
       }
       if (cmd === '/usr/sbin/lsof')
-        return { stdout: running ? 'p123\ng123\nn127.0.0.1:4321\n' : '' };
+        return { ok: true, stdout: running ? 'p123\ng123\nn127.0.0.1:4321\n' : '' };
       if (cmd === '/usr/bin/curl') return { ok: true, stdout: '200' };
       throw new Error('Unexpected command ' + cmd);
     },
@@ -49,21 +58,40 @@ mock.module('../src/lib/server/live/box.ts', {
       preview,
       signal
     }: {
-      preview: { port: number; variables?: Record<string, string>; onGroup: (pid: number) => void };
+      preview: {
+        internet?: boolean;
+        port: number;
+        variables?: Record<string, string>;
+        onGroup: (pid: number) => void;
+      };
       signal: AbortSignal;
     }) => {
       seen = preview.variables;
+      if (failStart)
+        return { started: true, code: 1, previewIssue: 'A required dependency is missing.' };
       running = true;
       calls.push('server');
+      if (preview.internet) onlinePorts.add(preview.port);
       if (multiple) activePorts.set(preview.port, preview.variables);
       preview.onGroup(multiple ? preview.port : 123);
       return new Promise((resolve) =>
         signal.addEventListener('abort', () => {
+          onlinePorts.delete(preview.port);
           activePorts.delete(preview.port);
           running = false;
           resolve({ started: true, code: 0 });
         })
       );
+    }
+  }
+});
+let clean = true;
+const nativeCalls: string[] = [];
+mock.module('../src/lib/server/live/trusted-preview.ts', {
+  exports: {
+    runTrustedPreview: async (options: Parameters<typeof box.runBoxed>[0]) => {
+      nativeCalls.push(options.argv[4]);
+      return (await import('../src/lib/server/live/box.ts')).runBoxed(options);
     }
   }
 });
@@ -83,6 +111,7 @@ mock.module('../src/lib/server/live/worktree.ts', {
     ...trees,
     linked: () => true,
     previewHead: async () => revision,
+    cleanPreview: async () => clean,
     unignoredPreviewFile: async () => undefined,
     pristine: async () => true,
     checkoutFetched: async () => true
@@ -452,6 +481,21 @@ test('private folder setup needs review in Auto and launches only the approved s
       assert.equal(permitAsks().length, 0);
       if (choice === 'session') await stopPreview(session.id, 4321);
     }
+    // A failed Auto start can retry once in the same turn, then needs review.
+    turn.write!.previewIntent = previewIntent('Start the server');
+    await stopPreview(session.id, 4321);
+    failStart = true;
+    try {
+      for (let i = 0; i < 2; i++) {
+        const attempt = await manageServer(turn, { action: 'start' });
+        assert.match(attempt.notes.join(' '), /required dependency is missing/);
+        assert.equal(permitAsks().length, 0);
+      }
+      await decline(manageServer(turn, { action: 'start' }), 'dev-server');
+      await decline(manageServer(turn, { action: 'start' }), 'dev-server');
+    } finally {
+      failStart = false;
+    }
     const logs = await mem.db.query<{ scope: string }>(
       "select scope from approval_history where chat_id=$1 and category='dev-server' and decision='allowed'",
       [chat]
@@ -549,6 +593,71 @@ test('named multi-service launches isolate variables, respect browser targets an
     assert.match((await requestBrowser(turn)).notes[0], /Choose a running preview/);
     await manageServer(turn, { action: 'stop', configuration: 'Full stack' });
     assert.equal(activePorts.size, 0);
+
+    // Internet alone needs review. Only the requested service and its children get it.
+    const online = { ...full, services: [{ ...second, internet: true }, first] };
+    await saveDefaults(folder, { ...config, development: { launches: [online] } });
+    session.worktree!.initial = revision;
+    const start = () => {
+      turn.write!.previewIntent = previewIntent('Start configuration Full stack', [full.name]);
+      return manageServer(turn, { action: 'start', configuration: full.name });
+    };
+    await decline(start(), 'dev-server');
+    assert.equal(activePorts.size, 0);
+    const pending = start();
+    for (let i = 0; i < 120 && !permitAsks().length; i++)
+      await new Promise((r) => setTimeout(r, 10));
+    const card = permitAsks()[0];
+    assert.equal(card.local?.internet, true);
+    assert.match(card.local!.title, /internet access/);
+    assert.ok(answerPermit(card.id, card.code, true, undefined, undefined, 'always'));
+    assert.equal((await pending).actionOutcome, 'changed');
+    assert.deepEqual([...onlinePorts], [4343]);
+    await manageServer(turn, { action: 'stop', configuration: full.name });
+    assert.equal((await start()).actionOutcome, 'changed');
+    assert.equal(permitAsks().length, 0);
+    assert.deepEqual([...onlinePorts], [4343]);
+    const records = await mem.db.query(
+      "select scope from approval_history where chat_id=$1 and category='dev-server-internet' and decision='allowed'",
+      [chat]
+    );
+    assert.equal(records.rows.length, 2);
+    assert.ok(records.rows.every((r) => r.scope === 'always'));
+    // Revoking access in settings stops the existing processes too.
+    await saveDefaults(folder, config);
+    for (let i = 0; i < 70 && activePorts.size; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(onlinePorts.size, 0);
+    assert.equal(activePorts.size, 0);
+    assert.deepEqual(nativeCalls, []);
+    const native = { ...full, trusted: true };
+    await saveDefaults(folder, { ...config, development: { launches: [native] } });
+    const reviewing = start();
+    for (let i = 0; i < 120 && !permitAsks().length; i++)
+      await new Promise((r) => setTimeout(r, 10));
+    const ask = permitAsks()[0];
+    assert.equal(ask.local?.trusted, true);
+    assert.match(ask.local!.detail!, /outside the sandbox/);
+    assert.ok(answerPermit(ask.id, ask.code, true, undefined, undefined, 'always'));
+    assert.equal((await reviewing).actionOutcome, 'changed');
+    assert.deepEqual(
+      nativeCalls,
+      native.services.map((s) => s.command)
+    );
+    await manageServer(turn, { action: 'stop', configuration: full.name });
+    assert.equal((await start()).actionOutcome, 'changed');
+    assert.equal(permitAsks().length, 0);
+    await manageServer(turn, { action: 'stop', configuration: full.name });
+    const audit = await mem.db.query(
+      "select scope from approval_history where chat_id=$1 and category='dev-server-trusted' and decision='allowed'",
+      [chat]
+    );
+    assert.equal(audit.rows.length, 2);
+    clean = false;
+    await decline(start(), 'dev-server');
+    clean = true;
+    revision = 'e'.repeat(40);
+    await decline(start(), 'dev-server');
+    assert.equal(nativeCalls.length, 4);
   } finally {
     await stopPreview(session.id);
     multiple = false;

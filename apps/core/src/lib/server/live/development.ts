@@ -50,7 +50,8 @@ const keys = (obj: unknown, allowed: string[]) =>
   Object.keys(obj).every((k) => allowed.includes(k));
 function validService(d: PreviewService) {
   return (
-    keys(d, ['name', 'port', 'command', 'files', 'credentials']) &&
+    keys(d, ['name', 'port', 'command', 'files', 'credentials', 'internet']) &&
+    (d.internet === undefined || typeof d.internet === 'boolean') &&
     typeof d.name === 'string' &&
     !sensitiveInput(d.name) &&
     typeof d.command === 'string' &&
@@ -75,7 +76,8 @@ export function validDevelopment(d: SavedSetup) {
     Array.isArray(setup.launches) &&
     setup.launches.every(
       (l) =>
-        keys(l, ['name', 'install', 'browser', 'services', 'target', 'access']) &&
+        keys(l, ['name', 'install', 'browser', 'services', 'target', 'access', 'trusted']) &&
+        (l.trusted === undefined || typeof l.trusted === 'boolean') &&
         (l.access === undefined ||
           l.access === 'ask' ||
           l.access === 'session' ||

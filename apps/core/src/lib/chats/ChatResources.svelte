@@ -58,7 +58,7 @@
         onclick={() => (expanded = !expanded)}
       >
         {#if servers.length}<Icon name="server" size={14} />{servers.length}
-          {servers.length === 1 ? 'server' : 'servers'}{:else}+{links.length - 2} more{/if}
+          {servers.length === 1 ? 'service' : 'services'}{:else}+{links.length - 2} more{/if}
         <Icon name="chevron-down" size={13} class={expanded ? 'rotate-180' : ''} />
       </button>
       {#if expanded}
@@ -67,7 +67,7 @@
           class="absolute start-0 top-full mt-1 z-30 w-80 max-w-[75vw] max-h-[50vh] overflow-auto rounded-12 border border-border-subtle bg-surface-card shadow-lg p-2"
         >
           {#if servers.length}
-            <div class="px-2 py-1 text-content-muted">Development servers</div>
+            <div class="px-2 py-1 text-content-muted">Running services</div>
             {#each servers as s (s.token)}
               <div class="flex items-center gap-2 rounded-8 px-2 py-2 hover:bg-surface-card-hover">
                 <span
@@ -93,7 +93,8 @@
                   <span class="truncate text-start">
                     {#if s.service}<span class="block truncate text-caption text-content-secondary">
                         {s.configuration} · {s.service}
-                      </span>{/if}127.0.0.1:{s.port}
+                      </span>{/if}127.0.0.1:{s.port}{#if s.trusted}
+                      <span class="ms-1 text-content-secondary">· Mac user</span>{/if}
                   </span>{#if s.ready}<Icon name="external" size={13} />{:else}
                     <span class="text-caption text-content-muted">
                       {s.httpStatus ? 'HTTP ' + s.httpStatus : 'Starting'}
@@ -112,6 +113,31 @@
                   {s.dynamic ? 'Stop group' : 'Stop'}
                 </button>
               </div>
+              {#if s.endpoints?.length}
+                {@const sites = s.endpoints.filter((p) => p.ready)}
+                {#if sites.length}
+                  <details class="ps-6 pe-2 pb-1">
+                    <summary class="cursor-pointer text-content-secondary">
+                      {sites.length} more {sites.length === 1 ? 'address' : 'addresses'}
+                    </summary>
+                    {#each sites as port (port.token)}
+                      <button
+                        type="button"
+                        class="block text-accent-label py-1 hover:underline"
+                        disabled={!!busy}
+                        onclick={() => act(port, 'openPreview')}
+                      >
+                        127.0.0.1:{port.port}
+                      </button>
+                    {/each}
+                  </details>
+                {/if}
+                {#if s.endpoints.length > sites.length}
+                  <p class="ps-6 pe-2 pb-1 text-caption text-content-muted">
+                    {s.endpoints.length - sites.length} other ports without a ready page
+                  </p>
+                {/if}
+              {/if}
             {/each}
           {/if}
           {#if links.length > 2}
