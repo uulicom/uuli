@@ -102,7 +102,56 @@ function commentOutcome(item: Frame): Comment['outcome'] {
 }
 
 import { asyncQuestions, questionsOf, type QuestionHandler } from './questions.ts';
+export function nativeCodexArgs(githubDirectory?: string) {
+  return [
+    '--enable',
+    'shell_tool',
+    '--enable',
+    'unified_exec',
+    '--disable',
+    'view_image',
+    '--disable',
+    'browser_use',
+    '--disable',
+    'computer_use',
+    '-c',
+    'apps._default.approvals_reviewer="user"',
+    '-c',
+    'allow_login_shell=false',
+    '-c',
+    'shell_environment_policy.inherit="core"',
+    '-c',
+    'shell_environment_policy.include_only=["PATH","HOME","USER","LOGNAME","SHELL","LANG","LC_ALL","TERM","TMPDIR","TZ"' +
+      (githubDirectory ? ',"GH_CONFIG_DIR"' : '') +
+      ']',
+    ...(githubDirectory
+      ? ['-c', 'shell_environment_policy.set.GH_CONFIG_DIR=' + JSON.stringify(githubDirectory)]
+      : []),
+    '-c',
+    'sandbox_workspace_write.exclude_slash_tmp=true',
+    '-c',
+    'sandbox_workspace_write.exclude_tmpdir_env_var=true',
+    '-c',
+    'sandbox_workspace_write.network_access=false'
+  ];
+}
+
+function nativePolicy(data: Frame, cwd: string) {
+  const policy = obj(data.sandbox);
+  return (
+    data.cwd === cwd &&
+    data.approvalsReviewer === 'auto_review' &&
+    policy.type === 'workspaceWrite' &&
+    policy.networkAccess === false &&
+    policy.excludeTmpdirEnvVar === true &&
+    policy.excludeSlashTmp === true &&
+    Array.isArray(policy.writableRoots) &&
+    policy.writableRoots.every((root) => root === cwd)
+  );
+}
+
 interface Turn {
+  native?: import('./native-work.ts').NativeWork;
   ask?: QuestionHandler;
   bindInput?: import('./steering.ts').BindInput;
   cwd: string;
@@ -364,6 +413,27 @@ export function codexApp(turn: Turn): ChatDriver {
           }
         }
         result = { action: allow ? 'accept' : 'decline', content: allow ? {} : null };
+      } else if (method === 'item/commandExecution/requestApproval' && turn.native) {
+        const allowed =
+          thread &&
+          active &&
+          p.threadId === thread &&
+          p.turnId === active &&
+          p.kind === 'command' &&
+          name(p.itemId) &&
+          name(p.cwd) &&
+          name(p.command) &&
+          !p.additionalPermissions &&
+          !p.networkApprovalContext &&
+          (p.availableDecisions == null ||
+            (Array.isArray(p.availableDecisions) && p.availableDecisions.includes('accept'))) &&
+          (await turn.native.command(
+            name(p.command),
+            name(p.cwd),
+            name(p.reason),
+            controller.signal
+          ));
+        result = { decision: allowed ? 'accept' : 'decline' };
       } else if (method === 'item/permissions/requestApproval')
         result = { permissions: {}, scope: 'turn' };
       else if (
@@ -436,7 +506,25 @@ export function codexApp(turn: Turn): ChatDriver {
               params: { cwd: turn.cwd, includeLayers: false }
             });
           } else if (phase === 1) {
-            if (!promptsForApps(obj(data.config))) return false;
+            const config = obj(data.config);
+            const shell = obj(config.shell_environment_policy);
+            if (
+              turn.native?.githubDirectory &&
+              (obj(shell.set).GH_CONFIG_DIR !== turn.native.githubDirectory ||
+                !Array.isArray(shell.include_only) ||
+                !shell.include_only.includes('GH_CONFIG_DIR'))
+            )
+              return false;
+            if (!promptsForApps(config)) return false;
+            if (
+              turn.native &&
+              (!turn.native.current() ||
+                obj(config.features).shell_tool !== true ||
+                obj(config.features).unified_exec !== true ||
+                shell.inherit !== 'core' ||
+                obj(obj(config.apps)._default).approvals_reviewer !== 'user')
+            )
+              return false;
             write({
               id: 2,
               method: 'thread/start',
@@ -448,14 +536,14 @@ export function codexApp(turn: Turn): ChatDriver {
                     ? Object.fromEntries(
                         Object.entries(turn.servers).map(([key, value]) => [
                           'mcp_servers.' + key,
-                          value
+                          turn.native ? { ...obj(value), approvals_reviewer: 'user' } : value
                         ])
                       )
                     : undefined,
                 model: turn.model,
                 approvalPolicy: 'on-request',
-                approvalsReviewer: 'user',
-                sandbox: 'read-only',
+                approvalsReviewer: turn.native ? 'auto_review' : 'user',
+                sandbox: turn.native ? 'workspace-write' : 'read-only',
                 dynamicTools: uploads ? [uploads.spec] : undefined,
                 developerInstructions: uploads
                   ? turn.system +
@@ -469,9 +557,11 @@ export function codexApp(turn: Turn): ChatDriver {
               !thread ||
               obj(data.thread).ephemeral !== true ||
               data.approvalPolicy !== 'on-request' ||
-              data.approvalsReviewer !== 'user' ||
-              obj(data.sandbox).type !== 'readOnly' ||
-              obj(data.sandbox).networkAccess !== false
+              (turn.native
+                ? !turn.native.current() || !nativePolicy(data, turn.cwd)
+                : data.approvalsReviewer !== 'user' ||
+                  obj(data.sandbox).type !== 'readOnly' ||
+                  obj(data.sandbox).networkAccess !== false)
             )
               return false;
             emit({ type: 'thread.started', thread_id: thread });
@@ -539,6 +629,25 @@ export function codexApp(turn: Turn): ChatDriver {
           return true;
         }
         if (p.turnId !== active) continue;
+        if (method === 'item/autoApprovalReview/completed' && turn.native) {
+          const status = obj(p.review).status;
+          if (
+            status === 'approved' ||
+            status === 'denied' ||
+            status === 'timedOut' ||
+            status === 'aborted'
+          )
+            await turn.native.review(
+              status === 'approved'
+                ? 'allowed'
+                : status === 'denied'
+                  ? 'declined'
+                  : status === 'timedOut'
+                    ? 'expired'
+                    : 'cancelled'
+            );
+          continue;
+        }
         if (method === 'thread/tokenUsage/updated') {
           if (uploads?.assets.size) uploadOrder = 'after-usage-update';
           const counts = obj(obj(p.tokenUsage).total);
@@ -607,6 +716,13 @@ export function codexApp(turn: Turn): ChatDriver {
                 comments.delete(id);
               }
             }
+          }
+          if (turn.native && (type === 'command_execution' || type === 'file_change')) {
+            emit({
+              type: method.replace('/', '.'),
+              item: { type, id: item.id, status: item.status, exit_code: item.exitCode }
+            });
+            continue;
           }
           const result = obj(item.result);
           const isError = result.isError === true || result.is_error === true;

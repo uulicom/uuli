@@ -439,6 +439,14 @@ test('private CLI setup works through the chat tool with no session, values stay
       entry,
       `#!/usr/bin/env node
 const token = process.env.MEADOW_API_TOKEN;
+if (token && process.argv.slice(2).join(' ') === 'usage -Q org_id=org-example-abc2139') {
+  console.log(JSON.stringify({usage:[{project_id:'crimson-dandelion-58409217',units:5,token,echo:Buffer.from(token).toString('hex')}]}));
+  process.exit(0);
+}
+if (process.argv[2] === 'bad-command') {
+  console.error('Error: EPERM: operation not permitted, open credential_' + token + '.js');
+  process.exit(1);
+}
 if(token && process.argv.slice(2).join(' ')==='projects list' && require('node:fs').existsSync('node_modules/.bin/meadowctl')){
 try { require('node:fs').writeFileSync('connected-write-test','should not happen'); process.exit(7) } catch {}
 console.log(JSON.stringify({project:'Forest Trail',value:token,token:'masked-key-field'}));process.exit(0)}
@@ -497,6 +505,94 @@ console.log(JSON.stringify({loggedIn:true,accounts:mismatch?[]:[{id:process.env.
     const invoke = () =>
       request('meadowctl', undefined, { action: 'run_cli', args: ['projects', 'list'] });
     assert.doesNotMatch(JSON.stringify(await invoke()), /Forest Trail/);
+    active.mode = 'auto';
+    const { setPreset, sessionOf } = await import('../src/lib/server/live/session.ts');
+    const { idOf } = await import('../src/lib/server/chat-models.ts');
+    const { offerNativeWork } = await import('../src/lib/server/ai/native-work.ts');
+    assert.ok(setPreset(chat, session.session.id, idOf(agent), 'auto'));
+    active.write!.session = sessionOf(chat);
+    active.write!.macCommand = { signal, decision: () => {} };
+    const grant = offerNativeWork(active, signal, () => {});
+    for (let i = 0; i < 100 && !permitAsks().length; i++) await wait(15);
+    const review = permitAsks()[0];
+    assert.ok(review?.local?.nativeWork);
+    assert.match(JSON.stringify(review.fields), /meadowctl/);
+    assert.ok(!JSON.stringify(review).includes(values[0]));
+    assert.ok(answerPermit(review.id, review.code, true));
+    active.native = await grant;
+    assert.ok(active.native?.current());
+    const catalog = await (await rpc(active.token, 'tools/list', {})).json();
+    const names = catalog.result.tools.map((t: { name: string }) => t.name);
+    assert.ok(names.includes('folder_settings'));
+    for (const name of ['edit_file', 'run_check', 'commit', 'request_mac_command'])
+      assert.ok(!names.includes(name), name);
+    const receipts: string[] = [];
+    active.decision = (text) => receipts.push(text);
+    const details = await invoke();
+    if (process.platform === 'darwin') assert.match(JSON.stringify(details), /Forest Trail/);
+    if (process.platform === 'darwin') {
+      assert.equal(details.result._meta['uuli/outcome'], 'read');
+      const report = await request('meadowctl', undefined, {
+        action: 'run_cli',
+        args: ['usage', '-Q', 'org_id=org-example-abc2139']
+      });
+      assert.equal(report.result._meta['uuli/outcome'], 'read');
+      assert.match(JSON.stringify(report), /crimson-dandelion-58409217/);
+      assert.match(JSON.stringify(report), /all chats in this folder/);
+      assert.ok(!JSON.stringify(report).includes(values[0]));
+      assert.ok(!JSON.stringify(report).includes(Buffer.from(values[0]).toString('hex')));
+      assert.match(JSON.stringify(report), /\[private\]/);
+      const denied = await request('meadowctl', undefined, {
+        action: 'run_cli',
+        args: ['usage', '-Q', 'token=sample']
+      });
+      assert.match(JSON.stringify(denied), /argument looks like a credential/);
+      assert.doesNotMatch(JSON.stringify(denied), /outside the approved session/);
+      assert.deepEqual(receipts, []);
+      const failed = await request('meadowctl', undefined, {
+        action: 'run_cli',
+        args: ['bad-command']
+      });
+      assert.equal(failed.result._meta['uuli/outcome'], 'failed');
+      assert.match(JSON.stringify(failed), /file permission error/);
+      assert.match(receipts.at(-1) ?? '', /file permission error/);
+      assert.ok(!JSON.stringify([failed, receipts]).includes(values[0]));
+    }
+    assert.ok(!JSON.stringify(details).includes(values[0]));
+    assert.doesNotMatch(JSON.stringify(details), /masked-key-field/);
+    symlinkSync('../meadowctl/bin/meadowctl.js', join(modules, '.bin', 'trailctl'));
+    const enrollment = request('trailctl', ['MEADOW_API_TOKEN'], {
+      setupSteps: ['Open developer settings to create a token.']
+    });
+    const setupCard = await card();
+    assert.equal(setupCard.local?.credential?.cliSetup?.native, true);
+    assert.ok(
+      answerPermit(setupCard.id, setupCard.code, true, undefined, undefined, {
+        scope: 'chat',
+        label: 'Trail',
+        values: [values[0]],
+        useNow: true
+      })
+    );
+    const confirmation = JSON.stringify(await enrollment);
+    assert.match(confirmation, /Keychain for this chat/);
+    assert.match(confirmation, /approved for this work session/);
+    assert.ok(receipts.includes('You allowed this CLI for the work session.'));
+    const beforeRun = [...receipts];
+    const firstRun = await request('trailctl', undefined, {
+      action: 'run_cli',
+      args: ['projects', 'list']
+    });
+    if (process.platform === 'darwin') {
+      assert.match(JSON.stringify(firstRun), /Forest Trail/);
+      assert.deepEqual(receipts, beforeRun);
+    }
+    assert.ok(!JSON.stringify(firstRun).includes(values[0]));
+    assert.equal(permitAsks().length, 0);
+    assert.ok(setCommandsFine(chat, session.session.id, false));
+    assert.ok(active.native && !active.native.current());
+    assert.doesNotMatch(JSON.stringify(await invoke()), /Forest Trail/);
+    delete active.native;
     stopSession(chat);
     if (process.platform === 'darwin')
       assert.match(JSON.stringify(checked), /response included the selected account ID/);

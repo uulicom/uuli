@@ -2629,3 +2629,84 @@ test('a work session keeps profile tools and rejects stale or disabled approvals
   assert.ok(startSession(scope.chat, dir, access).ok);
   assert.equal(await connectedTurn(call, agent), false);
 });
+
+test('native Codex requires the reviewed workspace and reports reviews without command output', async () => {
+  for (const variant of ['ok', 'wrong-folder', 'wide-access', 'no-review'] as const) {
+    const w = wire();
+    const events: unknown[] = [];
+    const reviews: string[] = [];
+    const result = codexApp({
+      ...base,
+      native: {
+        provider: 'codex',
+        folder: base.cwd,
+        current: () => true,
+        command: async () => false,
+        review: async (d) => {
+          reviews.push(d);
+        },
+        connection: () => false,
+        addConnection: () => false
+      }
+    })({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: (e) => events.push(e)
+    });
+    w.receive({ id: 0, result: {} });
+    w.receive({
+      id: 1,
+      result: {
+        config: {
+          features: { tool_call_mcp_elicitation: true, unified_exec: true, shell_tool: true },
+          apps: { _default: { approvals_reviewer: 'user', default_tools_approval_mode: 'prompt' } },
+          shell_environment_policy: { inherit: 'core' }
+        }
+      }
+    });
+    w.receive({
+      id: 2,
+      result: {
+        cwd: variant === 'wrong-folder' ? '/other' : base.cwd,
+        thread: { id: 'thread', ephemeral: true },
+        approvalPolicy: 'on-request',
+        approvalsReviewer: variant === 'no-review' ? 'user' : 'auto_review',
+        sandbox: {
+          type: 'workspaceWrite',
+          networkAccess: variant === 'wide-access',
+          excludeTmpdirEnvVar: true,
+          excludeSlashTmp: true,
+          writableRoots: []
+        }
+      }
+    });
+    if (variant !== 'ok') {
+      assert.equal(await result, false);
+      assert.ok(!w.writes.some((r) => r.method === 'turn/start'));
+      continue;
+    }
+    w.receive({ id: 3, result: { turn: { id: 'turn' } } });
+    w.send('turn/started', { ...ids, turn: { id: 'turn' } });
+    w.send('item/autoApprovalReview/completed', {
+      ...ids,
+      review: { status: 'approved', rationale: 'hidden details' }
+    });
+    w.send('item/completed', {
+      ...ids,
+      item: {
+        id: 'a',
+        type: 'commandExecution',
+        exitCode: 0,
+        command: 'hidden command',
+        aggregatedOutput: 'hidden result'
+      }
+    });
+    w.done();
+    assert.equal(await result, true);
+    assert.deepEqual(reviews, ['allowed']);
+    assert.doesNotMatch(JSON.stringify(events), /hidden/);
+    assert.ok(JSON.stringify(events).includes('command_execution'));
+  }
+});

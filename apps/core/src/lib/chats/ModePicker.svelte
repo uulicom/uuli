@@ -103,16 +103,18 @@
         </h3>
         <p class="text-small text-content-secondary mt-1">
           {detail[mode.value]}{#if mode.value === 'auto' && import.meta.env.DEV}{' '}
-            When asked, Uuli can check out a PR, run a local server and open the preview in your chosen
-            browser. It can publish commits and merge when green on explicit request.{/if}
+            In a trusted work session, you can let your provider run its own tools and review commands.
+            Uuli can also check out a PR, run a local server and open the preview in your chosen browser.
+            It can publish commits and merge when green on explicit request.{/if}
         </p>
       </section>
     {/each}
   </div>
   <p class="text-caption text-content-muted border-border-subtle mx-5 mt-3 border-t py-4">
     The mode stays with this chat and profile. Switching back removes mode shortcuts. Manual
-    approvals still apply. Connected services, commits, sensitive edits, moves and deletions keep
-    their approval rules. Commands outside the sandbox always ask.
+    approvals still apply. Uuli’s tools keep their approval rules.{#if import.meta.env.DEV}
+      With native tools, your provider can approve its own actions automatically, including edits,
+      deletions and remote changes.{/if}
   </p>
 </dialog>
 {#if pending}
