@@ -439,6 +439,10 @@ test('private CLI setup works through the chat tool with no session, values stay
       entry,
       `#!/usr/bin/env node
 const token = process.env.MEADOW_API_TOKEN;
+if (token && process.argv.slice(2).join(' ') === 'usage -Q org_id=org-example-abc2139') {
+  console.log(JSON.stringify({usage:[{project_id:'crimson-dandelion-58409217',units:5,token}]}));
+  process.exit(0);
+}
 if (process.argv[2] === 'bad-command') {
   console.error('Error: EPERM: operation not permitted, open credential_' + token + '.js');
   process.exit(1);
@@ -528,6 +532,20 @@ console.log(JSON.stringify({loggedIn:true,accounts:mismatch?[]:[{id:process.env.
     if (process.platform === 'darwin') assert.match(JSON.stringify(details), /Forest Trail/);
     if (process.platform === 'darwin') {
       assert.equal(details.result._meta['uuli/outcome'], 'read');
+      const report = await request('meadowctl', undefined, {
+        action: 'run_cli',
+        args: ['usage', '-Q', 'org_id=org-example-abc2139']
+      });
+      assert.equal(report.result._meta['uuli/outcome'], 'read');
+      assert.match(JSON.stringify(report), /crimson-dandelion-58409217/);
+      assert.match(JSON.stringify(report), /all chats in this folder/);
+      assert.ok(!JSON.stringify(report).includes(values[0]));
+      const denied = await request('meadowctl', undefined, {
+        action: 'run_cli',
+        args: ['usage', '-Q', 'token=sample']
+      });
+      assert.match(JSON.stringify(denied), /argument looks like a credential/);
+      assert.doesNotMatch(JSON.stringify(denied), /outside the approved session/);
       assert.deepEqual(receipts, []);
       const failed = await request('meadowctl', undefined, {
         action: 'run_cli',
