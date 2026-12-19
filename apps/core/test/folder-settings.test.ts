@@ -440,7 +440,7 @@ test('private CLI setup works through the chat tool with no session, values stay
       `#!/usr/bin/env node
 const token = process.env.MEADOW_API_TOKEN;
 if (token && process.argv.slice(2).join(' ') === 'usage -Q org_id=org-example-abc2139') {
-  console.log(JSON.stringify({usage:[{project_id:'crimson-dandelion-58409217',units:5,token}]}));
+  console.log(JSON.stringify({usage:[{project_id:'crimson-dandelion-58409217',units:5,token,echo:Buffer.from(token).toString('hex')}]}));
   process.exit(0);
 }
 if (process.argv[2] === 'bad-command') {
@@ -540,6 +540,8 @@ console.log(JSON.stringify({loggedIn:true,accounts:mismatch?[]:[{id:process.env.
       assert.match(JSON.stringify(report), /crimson-dandelion-58409217/);
       assert.match(JSON.stringify(report), /all chats in this folder/);
       assert.ok(!JSON.stringify(report).includes(values[0]));
+      assert.ok(!JSON.stringify(report).includes(Buffer.from(values[0]).toString('hex')));
+      assert.match(JSON.stringify(report), /\[private\]/);
       const denied = await request('meadowctl', undefined, {
         action: 'run_cli',
         args: ['usage', '-Q', 'token=sample']

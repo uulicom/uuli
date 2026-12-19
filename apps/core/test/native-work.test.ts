@@ -21,7 +21,7 @@ const { permitAsks, answerPermit } = await import('../src/lib/server/ai/permits.
 const { sessionOf, setPreset, setCommandsFine, startSession, stopSession } =
   await import('../src/lib/server/live/session.ts');
 const { offerNativeWork, binding } = await import('../src/lib/server/ai/native-work.ts');
-const { filteredOutput } = await import('../src/lib/server/live/cli-setup.ts');
+const { filteredOutput } = await import('../src/lib/server/live/cli-output.ts');
 const mem = await memory();
 
 for (const cli of ['codex', 'claude'] as const)
