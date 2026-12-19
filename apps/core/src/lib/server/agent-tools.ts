@@ -20,7 +20,26 @@ export async function claudeSessionReady(
   agent: AgentChoice,
   expectedEmail?: string
 ): Promise<boolean> {
-  if (agent.cli !== 'claude') return false;
+  const session = await claudeSession(agent);
+  return !!session && (!expectedEmail || session.email === expectedEmail.toLowerCase());
+}
+
+// Keep identity in this closure. Only the comparison result goes back to the driver.
+export async function claudeChatIdentity(agent: AgentChoice, signal?: AbortSignal) {
+  if (claudeSignIn(agent)) return;
+  const initial = await claudeSession(agent, signal);
+  if (!initial?.email || signal?.aborted) return;
+  return async (email: string | undefined, active: AbortSignal) => {
+    if (active.aborted) return false;
+    if (email) return email.toLowerCase() === initial.email;
+    // Some SDK versions omit the email. Confirm the selected login again before sending.
+    const current = await claudeSession(agent, active);
+    return current?.email === initial.email && current?.org === initial.org;
+  };
+}
+
+async function claudeSession(agent: AgentChoice, signal?: AbortSignal) {
+  if (agent.cli !== 'claude' || signal?.aborted) return;
   const cwd = providerTemp();
   try {
     const status = await runCli({
@@ -34,19 +53,18 @@ export async function claudeSessionReady(
         CLAUDE_CODE_SAFE_MODE: '1'
       },
       cwd,
+      signal,
       ms: 15_000
     });
-    if (status.code !== 0 || status.timedOut) return false;
+    if (status.code !== 0 || status.timedOut) return;
     const result = JSON.parse(status.stdout);
-    if (result?.loggedIn !== true) return false;
-    // Only compare identities in memory. Never return an account name to the caller.
-    return (
-      !expectedEmail ||
-      (typeof result.email === 'string' &&
-        result.email.toLowerCase() === expectedEmail.toLowerCase())
-    );
+    if (result?.loggedIn === true)
+      return {
+        email: typeof result.email === 'string' ? result.email.toLowerCase() : undefined,
+        org: typeof result.orgId === 'string' ? result.orgId : undefined
+      };
   } catch {
-    return false;
+    return;
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

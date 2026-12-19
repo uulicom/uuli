@@ -483,6 +483,7 @@ export function reviewTool(
 }
 
 export interface DriverHost {
+  verifyClaude?: (email: string | undefined, signal: AbortSignal) => Promise<boolean>;
   start: (args?: string[]) => import('node:child_process').ChildProcessWithoutNullStreams;
   emit: (event: Record<string, unknown>) => void;
   signal: AbortSignal;

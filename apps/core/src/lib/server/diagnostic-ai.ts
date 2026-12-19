@@ -117,6 +117,10 @@ export const aiEvents = {
     toolCalls: count.nullable(),
     toolsDone: count.nullable()
   }),
+  'claude.startup': z.strictObject({
+    identity: z.enum(['matched', 'rechecked', 'rejected']),
+    ms: count
+  }),
   'codex.startup': z.strictObject({
     phase: z.enum(['fresh', 'reuse', 'fallback', 'initialize', 'config', 'thread']),
     ms: count
