@@ -746,3 +746,22 @@ test('GitHub outcomes never record branch or repository details', async (t) => {
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
   assert.match(strFromU8(files['events.jsonl']), /chat.pull/);
 });
+
+test('Codex startup records only the phase and duration locally and in exports', async (t) => {
+  const db = openHistory(join(root, 'codex-startup'));
+  t.after(() => db.close());
+  withHistory(db, () => {
+    record('codex.startup', { phase: 'reuse', ms: 123 });
+    // @ts-expect-error paths cannot be phase names
+    record('codex.startup', { phase: secret, ms: 11 });
+    // @ts-expect-error even a valid phase cannot include a path
+    record('codex.startup', { phase: 'fresh', ms: 123, file: secret });
+  });
+  assert.deepEqual(
+    db.read(0).map((r) => r.data),
+    [{ phase: 'reuse', ms: 123 }]
+  );
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  assert.match(strFromU8(files['events.jsonl']), /codex.startup/);
+  for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
+});

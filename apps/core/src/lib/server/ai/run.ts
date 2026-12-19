@@ -13,7 +13,8 @@ import {
   symlinkSync,
   writeFileSync
 } from 'node:fs';
-import { copyFile, open, realpath, stat } from 'node:fs/promises';
+import { codexImages } from './codex-images.ts';
+import { open, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { findTool, isSandboxed, pathList, spawnTool, run as runTool } from '@uuli/platform';
@@ -189,8 +190,13 @@ async function execute(run: CliRun): Promise<CliOut> {
     throw Error('Native work session ended.');
   const env = { ...callEnv(run.agent, path), ...run.env };
   const verified = run.codexKeychain ? await verifiedCodex(run, env.PATH) : undefined;
-  if (run.signal?.aborted) return { code: null, stdout: '', stderr: 'stopped', timedOut: false };
-  return runProcess(run, env, verified);
+  try {
+    if (verified) await requireKeychain(run);
+    if (run.signal?.aborted) return { code: null, stdout: '', stderr: 'stopped', timedOut: false };
+    return await runProcess(run, env, verified?.file);
+  } finally {
+    verified?.release();
+  }
 }
 
 /** How long a stopped process gets to end before it is ended outright, and then how long its pipes get to close. */
@@ -344,6 +350,7 @@ export function providerBox(
       'LOGIN_DB=' + join(home, 'Library/Keychains/login.keychain-db')
     );
     rules.push(
+      '(allow file-read* (literal (param "CODEX_BIN")) (literal (param "TOOL_HOST")))',
       '(deny file-write* (subpath (param "SIGNED_BIN")) (literal (param "LOGIN_DB")))',
       '(deny process-exec)',
       '(allow process-exec (literal (param "CODEX_BIN")) (literal (param "TOOL_HOST")))',
@@ -433,8 +440,10 @@ async function noteVersion(provider: AgentCli, file: string, home: string, path?
   record('cli.version', { provider, version: await known.value });
 }
 
-// Launch the exact signed image checked here. Never give the npm wrapper a Keychain exception.
-async function verifiedCodex(run: CliRun, path?: string) {
+const images = codexImages();
+process.once('exit', images.close);
+
+async function requireKeychain(run: CliRun) {
   const { chatToolsAvailable, chatPreview } = await import('./chat-driver.ts');
   if (
     !chatToolsAvailable() ||
@@ -451,6 +460,11 @@ async function verifiedCodex(run: CliRun, path?: string) {
   const preview = await chatPreview(run.agent);
   if (!preview?.connectors || preview.keychain !== true)
     throw Error('Keychain permission changed.');
+}
+
+// Launch the exact signed image checked here. Never give the npm wrapper a Keychain exception.
+async function verifiedCodex(run: CliRun, path?: string) {
+  await requireKeychain(run);
   const tool = findTool('codex', (path ?? '').split(':'));
   if (!tool) throw Error('Codex is unavailable.');
   let source = await realpath(tool.file);
@@ -468,14 +482,8 @@ async function verifiedCodex(run: CliRun, path?: string) {
       'codex'
     );
   }
-  const bin = join(await realpath(run.cwd), 'signed');
-  mkdirSync(bin, { mode: 0o700 });
-  // The adjacent helper runs Codex tools. It has no access to the login database.
-  for (const id of ['codex', 'codex-code-mode-host']) {
-    const original = id === 'codex' ? source : join(dirname(source), id);
-    if (!(await stat(original)).isFile()) throw Error('Expected a Codex executable.');
-    const binary = join(bin, id);
-    await copyFile(original, binary, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+  const started = performance.now();
+  const pair = await images.acquire(source, run.cwd, async (id, binary) => {
     const check = await runTool(
       '/usr/bin/codesign',
       [
@@ -494,8 +502,9 @@ async function verifiedCodex(run: CliRun, path?: string) {
       }
     );
     if (!check.ok) throw Error('Could not verify Codex for Keychain access.');
-  }
-  return join(bin, 'codex');
+  });
+  record('codex.startup', { phase: pair.mode, ms: Math.round(performance.now() - started) });
+  return pair;
 }
 
 function runProcess(run: CliRun, env: NodeJS.ProcessEnv, verified?: string): Promise<CliOut> {

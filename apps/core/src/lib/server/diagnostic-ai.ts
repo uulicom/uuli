@@ -117,6 +117,10 @@ export const aiEvents = {
     toolCalls: count.nullable(),
     toolsDone: count.nullable()
   }),
+  'codex.startup': z.strictObject({
+    phase: z.enum(['fresh', 'reuse', 'fallback', 'initialize', 'config', 'thread']),
+    ms: count
+  }),
   'cli.started': z.strictObject({
     provider,
     operation,

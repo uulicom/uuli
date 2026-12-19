@@ -28,8 +28,8 @@ import { LOOKUP_RULE } from '#lib/agent-context.ts';
 // The one way Uuli asks the user's AI app something. It writes the ledger row before anything
 // leaves, sets which tools and setup the app may load, starts the app through `runCli` and reads
 // the answer the same way for every caller.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { providerTemp } from './provider-temp.ts';
 import { basename, join } from 'node:path';
 import type { AccessChoice, AgentChoice, TokenCounts, ToolUse, Withheld } from '@uuli/contract';
 import { memory } from '@uuli/memory';
@@ -907,7 +907,7 @@ async function send<T>(
   // it, and the files the call needs (Claude's MCP server settings, Codex's schema and answer) live
   // in it only until the call ends.
   const native = req.live?.native;
-  const cwd = mkdtempSync(join(tmpdir(), 'uuli-ai-'));
+  const cwd = providerTemp();
   // With tools, a token for Uuli's asking server, good only while this call runs.
   const servers = tools && req.permit && req.preview ? chatServers(req.agent) : undefined;
   const permit =
