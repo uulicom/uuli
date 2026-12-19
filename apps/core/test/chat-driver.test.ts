@@ -189,7 +189,7 @@ function wire() {
   const send = (method: string, params: unknown) => receive({ method, params });
   const controller = new AbortController();
   stdin.on('data', (d) => writes.push(JSON.parse(String(d))));
-  function ready() {
+  function ready(tool = true) {
     receive({ id: 0, result: {} });
     receive({
       id: 1,
@@ -211,7 +211,7 @@ function wire() {
     });
     receive({ id: 3, result: { turn: { id: 'turn' } } });
     send('turn/started', { ...ids, turn: { id: 'turn' } });
-    send('item/started', { ...ids, item });
+    if (tool) send('item/started', { ...ids, item });
   }
   function ask(id: number, change: Record<string, unknown> = {}) {
     receive({
@@ -507,6 +507,12 @@ test('Claude uses the selected profile’s enabled plugin endpoints without load
   assert.deepEqual(chatServers(ai), { tracker });
   enable(true);
   assert.deepEqual(chatServers(ai), { tracker, 'plugin:inbox:inbox': remote });
+  const { loginTarget, mentionsService } = await import('../src/lib/server/ai/connector-login.ts');
+  const pluginLogin = loginTarget(chatServers(ai), 'plugin:inbox:inbox')!;
+  assert.equal(pluginLogin.server, 'plugin:inbox:inbox');
+  assert.ok(mentionsService('Check Inbox.', pluginLogin.server));
+  assert.ok(!mentionsService('Check Inboxer.', pluginLogin.server));
+  assert.equal(loginTarget(chatServers(ai), 'plugin:inbox:secret'), undefined);
   const alias = profileDir + '-alias';
   symlinkSync(profileDir, alias, 'dir');
   install('user', dir.replace(profileDir, alias));
@@ -835,6 +841,340 @@ test('Not now, Stop and Private mode leave the pending switch off', async () => 
   }
 });
 
+test('a named, expired Linear login offers one reconnect and retries the original question once', async (t) => {
+  const { writeFileSync, mkdtempSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { useEmbedder } = await import('@uuli/models');
+  const { axis } = await import('./fake-embed.ts');
+  const { answerQuestion } = await import('../src/lib/server/ask.ts');
+  useEmbedder(async (texts) => texts.map(() => axis(0)));
+  t.after(() => useEmbedder(null));
+  const profileDir = mkdtempSync(join(process.env.HOME!, 'codex_'));
+  const selected = { ...agent, profileDir };
+  const config = join(profileDir, 'config.toml');
+  const db = await enable();
+  await db.setSetting('access', { ...settings, agent: selected });
+  await db.setSetting(previewKey(selected), {
+    driver: 'codex-app',
+    profile: profileDir,
+    connectors: true,
+    keychain: true
+  });
+  const { loginTarget } = await import('../src/lib/server/ai/connector-login.ts');
+  const recovery = {
+    targets: [loginTarget({ linear: { url: 'https://mcp.linear.app/mcp' } }, 'linear')!],
+    retry: true
+  };
+  writeFileSync(config, '[mcp_servers.linear]\nurl="https://other.example/mcp"');
+  assert.equal(
+    await offerChatSetup(scope.chat, selected, await chatPreview(selected), recovery),
+    'changed'
+  );
+  writeFileSync(config, '[mcp_servers.linear]\nurl="https://mcp.linear.app/mcp"');
+  const decline = offerChatSetup(scope.chat, selected, await chatPreview(selected), recovery);
+  const card = await nextSetup();
+  assert.equal(card.setup?.setting, 'connector-reconnect');
+  assert.ok(answerPermit(card.id, card.code, false));
+  assert.equal(await decline, 'declined');
+  const changed = offerChatSetup(scope.chat, selected, await chatPreview(selected), recovery);
+  const old = await nextSetup();
+  writeFileSync(config, '[mcp_servers.linear]\nurl="https://other.example/mcp"');
+  assert.ok(answerPermit(old.id, old.code, true));
+  assert.equal(await changed, 'changed');
+  writeFileSync(config, '[mcp_servers.linear]\nurl="https://mcp.linear.app/mcp"');
+  const seen: string[] = [];
+  t.after(
+    watchPermits((cards) => {
+      for (const card of cards)
+        if (card.setup) {
+          seen.push(card.setup.setting);
+          queueMicrotask(() => answerPermit(card.id, card.code, true));
+        }
+    })
+  );
+  const question = 'Check Linear for the ticket.';
+  let turns = 0,
+    logins = 0;
+  useCliRunner(async (run) => {
+    if (!run.driver) {
+      assert.deepEqual(run.args, ['mcp', 'login', 'linear']);
+      assert.equal(run.agent.profileDir, profileDir);
+      assert.equal(run.input, '');
+      logins++;
+      return { code: 0, stdout: '', stderr: '', timedOut: false };
+    }
+    turns++;
+    assert.ok(run.input.includes(question));
+    const w = wire();
+    const events: string[] = [];
+    const result = run.driver({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: (e) => events.push(JSON.stringify(e))
+    });
+    w.ready(false);
+    if (turns === 1)
+      w.send('mcpServer/startupStatus/updated', {
+        name: 'linear',
+        status: 'failed',
+        failureReason: 'reauthenticationRequired'
+      });
+    const text = JSON.stringify({
+      answer: turns === 1 ? 'Needs access' : 'Reconnected.',
+      permissions: turns === 1 ? ['agentTools'] : [],
+      sources: []
+    });
+    w.send('item/completed', { ...ids, item: { type: 'agentMessage', text } });
+    w.send('turn/completed', { ...ids, turn: { id: 'turn', status: 'completed' } });
+    return { code: (await result) ? 0 : 1, stdout: events.join('\n'), stderr: '', timedOut: false };
+  });
+  const response = await answerQuestion({
+    chat: scope.chat,
+    question,
+    signal: AbortSignal.timeout(6000)
+  });
+  assert.equal(response.answer, 'Reconnected.');
+  assert.deepEqual(seen, ['connector-reconnect']);
+  assert.equal(logins, 1);
+  assert.equal(turns, 2);
+  await db.setSetting('access', settings);
+});
+
+test('Claude uses the selected profile to reconnect only a named service and resumes once', async (t) => {
+  const { writeFileSync, mkdtempSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { useEmbedder } = await import('@uuli/models');
+  const { axis } = await import('./fake-embed.ts');
+  const { answerQuestion } = await import('../src/lib/server/ask.ts');
+  useEmbedder(async (texts) => texts.map(() => axis(0)));
+  t.after(() => useEmbedder(null));
+  const profileDir = mkdtempSync(join(process.env.HOME!, 'claude_'));
+  const selected = { cli: 'claude' as const, profileDir };
+  const db = await enable();
+  await db.setSetting('access', { ...settings, agent: selected });
+  t.after(async () => {
+    await db.setSetting('access', settings);
+  });
+  await db.setSetting(previewKey(selected), {
+    driver: 'claude-sdk',
+    profile: profileDir,
+    connectors: true
+  });
+  writeFileSync(
+    join(profileDir, '.claude.json'),
+    JSON.stringify({
+      mcpServers: {
+        'task-board': { type: 'http', url: 'https://tasks.example/mcp' },
+        unrelated: { type: 'sse', url: 'https://unrelated.example/sse' }
+      }
+    })
+  );
+  const cardsSeen: unknown[] = [];
+  t.after(
+    watchPermits((cards) => {
+      for (const c of cards) {
+        cardsSeen.push(c.setup);
+        queueMicrotask(() => answerPermit(c.id, c.code, true));
+      }
+    })
+  );
+  let turns = 0;
+  const logins: string[][] = [];
+  const question = 'Check Task Board for my assignments.';
+  useCliRunner(async (run) => {
+    if (!run.driver) {
+      assert.equal(run.agent.profileDir, profileDir);
+      assert.equal(run.cli, 'claude');
+      assert.equal(run.input, '');
+      logins.push(run.args);
+      return { code: 0, stdout: '', stderr: '', timedOut: false };
+    }
+    turns++;
+    assert.ok(run.input.includes(question));
+    const events: string[] = [];
+    const { child, stdout, push } = await claudeWire((frame) => {
+      if (frame.type === 'user') {
+        push({
+          type: 'system',
+          subtype: 'init',
+          mcp_servers: [
+            { name: 'unrelated', status: 'needs-auth' },
+            { name: 'task-board', status: turns === 1 ? 'pending' : 'connected' }
+          ]
+        });
+        push({
+          type: 'result',
+          subtype: 'success',
+          is_error: false,
+          session_id: 'fixture',
+          result: '',
+          structured_output: {
+            answer: turns === 1 ? 'I need access.' : 'Your list is ready.',
+            sources: [],
+            permissions: turns === 1 ? ['agentTools'] : []
+          }
+        });
+      } else if (frame.request?.subtype === 'mcp_status') {
+        push({
+          type: 'control_response',
+          response: {
+            subtype: 'success',
+            request_id: frame.request_id,
+            response: {
+              mcpServers: [
+                { name: 'task-board', status: 'needs-auth' },
+                { name: 'unrelated', status: 'needs-auth' }
+              ]
+            }
+          }
+        });
+      }
+    });
+    const ok = await run.driver({
+      signal: AbortSignal.timeout(5000),
+      env: { HOME: process.env.HOME },
+      executable: 'claude',
+      start: () => child as unknown as ReturnType<DriverHost['start']>,
+      emit: (e) => events.push(JSON.stringify(e))
+    });
+    stdout.end();
+    child.emit('exit', 0);
+    return { code: ok ? 0 : 1, stdout: events.join('\n'), stderr: '', timedOut: false };
+  });
+  const response = await answerQuestion({
+    chat: scope.chat,
+    question,
+    signal: AbortSignal.timeout(12000)
+  });
+  assert.deepEqual(cardsSeen, [
+    {
+      setting: 'connector-reconnect',
+      service: 'Task Board',
+      host: 'tasks.example',
+      provider: 'Claude',
+      retry: true
+    }
+  ]);
+  assert.deepEqual(logins, [['mcp', 'login', 'task-board']]);
+  assert.equal(turns, 2);
+  assert.equal(response.answer, 'Your list is ready.');
+});
+
+test('a Codex transport 401 offers reconnect without replaying the write or trusting tool content', async (t) => {
+  const { writeFileSync, mkdtempSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { useEmbedder } = await import('@uuli/models');
+  const { axis } = await import('./fake-embed.ts');
+  const { answerQuestion } = await import('../src/lib/server/ask.ts');
+  useEmbedder(async (texts) => texts.map(() => axis(0)));
+  t.after(() => useEmbedder(null));
+  const profileDir = mkdtempSync(join(process.env.HOME!, 'codex_'));
+  const selected = { ...agent, profileDir };
+  const db = await enable();
+  await db.setSetting('access', { ...settings, agent: selected });
+  t.after(async () => {
+    await db.setSetting('access', settings);
+  });
+  await db.setSetting(previewKey(selected), {
+    driver: 'codex-app',
+    profile: profileDir,
+    connectors: true,
+    keychain: true
+  });
+  writeFileSync(
+    join(profileDir, 'config.toml'),
+    '[mcp_servers.tracker]\nurl="https://work.example/mcp"'
+  );
+  const cardsSeen: unknown[] = [];
+  t.after(
+    watchPermits((cards) => {
+      for (const c of cards) {
+        cardsSeen.push(c.setup);
+        queueMicrotask(() => answerPermit(c.id, c.code, true));
+      }
+    })
+  );
+  let turns = 0;
+  const logins: string[][] = [];
+  useCliRunner(async (run) => {
+    if (!run.driver) {
+      logins.push(run.args);
+      return { code: 0, stdout: '', stderr: '', timedOut: false };
+    }
+    turns++;
+    const w = wire();
+    const events: string[] = [];
+    const result = run.driver({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: (e) => events.push(JSON.stringify(e))
+    });
+    w.ready(false);
+    const change = {
+      type: 'mcpToolCall',
+      id: 'write',
+      server: 'tracker',
+      tool: 'create_task',
+      arguments: {}
+    };
+    w.send('item/started', { ...ids, item: change });
+    w.send('item/completed', {
+      ...ids,
+      item: {
+        ...change,
+        status: 'failed',
+        ...(turns === 1
+          ? { error: { code: 401 } }
+          : {
+              result: {
+                isError: true,
+                content: [{ type: 'text', text: 'unauthorized, login required' }]
+              }
+            })
+      }
+    });
+    w.send('item/completed', {
+      ...ids,
+      item: {
+        type: 'agentMessage',
+        text: JSON.stringify({
+          answer: 'The write was not confirmed.',
+          sources: [],
+          permissions: []
+        })
+      }
+    });
+    w.send('turn/completed', { ...ids, turn: { id: 'turn', status: 'completed' } });
+    return { code: (await result) ? 0 : 1, stdout: events.join('\n'), stderr: '', timedOut: false };
+  });
+  const request = {
+    chat: scope.chat,
+    question: 'Create the task.',
+    signal: AbortSignal.timeout(6000)
+  };
+  const response = await answerQuestion(request);
+  assert.deepEqual(cardsSeen, [
+    {
+      setting: 'connector-reconnect',
+      provider: 'Codex',
+      host: 'work.example',
+      service: 'Tracker',
+      retry: false
+    }
+  ]);
+  assert.equal(turns, 1);
+  assert.match(response.answer, /not confirmed/);
+  assert.match(response.answer, /didn’t repeat/);
+  await answerQuestion(request);
+  assert.equal(cardsSeen.length, 1);
+  assert.deepEqual(logins, [['mcp', 'login', 'tracker']]);
+  assert.equal(turns, 2);
+});
+
 test('only sign-in failures on a configured server can identify a missing sign-in', async () => {
   const w = wire();
   const seen: string[] = [];
@@ -848,6 +1188,8 @@ test('only sign-in failures on a configured server can identify a missing sign-i
   for (const [name, error] of [
     ['other', 'login required'],
     ['tracker', 'timeout'],
+    ['tracker', '403 forbidden, login required'],
+    ['tracker', 'permission denied'],
     ['tracker', 'login required']
   ])
     w.send('mcpServer/startupStatus/updated', { name, error, status: 'failed' });

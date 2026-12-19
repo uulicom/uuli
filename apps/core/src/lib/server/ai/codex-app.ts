@@ -1,3 +1,4 @@
+import { needsLogin, type LoginNotice } from './connector-login.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { createInterface } from 'node:readline';
 import { record } from '../diagnostics.ts';
@@ -113,7 +114,7 @@ interface Turn {
   review?: ToolApproval;
   writes?: import('./connector-writes.ts').ConnectorWrites;
   uploads?: LinearUploads;
-  onLoginRequired?: (server: string) => void;
+  onLoginRequired?: LoginNotice;
   servers?: Record<string, unknown>;
 }
 
@@ -493,9 +494,9 @@ export function codexApp(turn: Turn): ChatDriver {
           turn.servers &&
           p.status === 'failed' &&
           Object.hasOwn(turn.servers, name(p.name)) &&
-          /\b(login|log in|sign in|not authenticated|authentication required|unauthorized)\b/i.test(
-            name(p.error)
-          )
+          (p.failureReason === 'reauthenticationRequired' ||
+            needsLogin(name(p.error)) ||
+            needsLogin(name(obj(p.error).message)))
         ) {
           turn.onLoginRequired?.(name(p.name));
         }
@@ -587,6 +588,18 @@ export function codexApp(turn: Turn): ChatDriver {
             if (method === 'item/started') running.set(name(item.id), item);
             else {
               const id = name(item.id);
+              const server = name(running.get(id)?.server) || name(item.server);
+              const error = obj(item.error);
+              if (
+                turn.review &&
+                turn.servers &&
+                Object.hasOwn(turn.servers, server) &&
+                (error.code === 401 ||
+                  error.status === 401 ||
+                  needsLogin(name(error.message) || name(item.error)))
+              ) {
+                turn.onLoginRequired?.(server, true);
+              }
               running.delete(id);
               const comment = comments.get(id);
               if (comment) {

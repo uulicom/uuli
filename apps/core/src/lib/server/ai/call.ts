@@ -31,6 +31,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { AccessChoice, AgentChoice, TokenCounts, ToolUse, Withheld } from '@uuli/contract';
 import { memory } from '@uuli/memory';
+import { loginTarget, type LoginTarget, type LoginNotice } from './connector-login.ts';
 import {
   chatServers,
   CODEX_BUILTINS_OFF,
@@ -103,7 +104,8 @@ interface CallOptions {
   permit?: PermitScope;
   transfers?: Transfer[];
   /** A configured connector could not sign in. Never forward provider error text. */
-  onLoginRequired?: (server: string) => void;
+  onLoginRequired?: (target: LoginTarget, duringCall: boolean) => void;
+  onConnectorAttempt?: () => void;
   /** Startup allowance for interactive chats, total time for other calls. */
   ms: number;
   /**
@@ -852,10 +854,20 @@ async function send<T>(
       req.transfers
         ? linearUploads(permit, req.agent, servers, req.transfers)
         : undefined;
-    const review =
+    const onLoginRequired: LoginNotice = (server, duringCall = false) => {
+      const target = servers && loginTarget(servers, server);
+      if (target) req.onLoginRequired?.(target, duringCall);
+    };
+    const checkTool =
       permit && servers
         ? reviewTool(permit, req.agent, req.signal, servers, uploads, req.live?.mode === 'plan')
         : undefined;
+    const review: typeof checkTool = checkTool
+      ? (...args) => {
+          req.onConnectorAttempt?.();
+          return checkTool(...args);
+        }
+      : undefined;
     const search = req.purpose === 'web-search';
     const turnTime = interactiveChat(req) ? new TurnTime() : undefined;
     if (turnTime && req.live) req.live.onTool = () => turnTime.activity('tool');
@@ -939,6 +951,10 @@ async function send<T>(
                   local: !!live,
                   settings: flagValue(claudeNoUserSettings(req.agent, cwd), '--settings'),
                   config,
+                  onLoginRequired:
+                    servers && Object.keys(servers).length && req.onLoginRequired
+                      ? onLoginRequired
+                      : undefined,
                   review,
                   uploads,
                   writes: permit?.writes
@@ -1098,7 +1114,7 @@ async function send<T>(
             servers,
             uploads,
             writes: permit?.writes,
-            onLoginRequired: req.onLoginRequired,
+            onLoginRequired,
             images: req.pictures.map((p) => p.path),
             model: req.model,
             schema,

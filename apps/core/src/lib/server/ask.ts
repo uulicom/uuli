@@ -21,6 +21,7 @@ import { desktopDev } from './homes.ts';
 import { permissionIds, permissionRequests, type Permission } from '#lib/chats/permissions.ts';
 import { appHelp } from '#lib/capabilities.ts';
 import { hasWebSearch } from './live/web-search.ts';
+import { mentionsService, type LoginTarget } from './ai/connector-login.ts';
 import { availableDriver, chatPreview, offerChatSetup } from './ai/chat-driver.ts';
 import { sharingSignal } from './mcp-grants.ts';
 import { waitForWork } from './live/work-wait.ts';
@@ -755,12 +756,10 @@ async function compose(
         ? 'Connected tools are off for this work session. If needed, direct the user to Connected tools in Session details. Do not offer agentTools.'
         : reach?.makeIdea
           ? 'External connectors are unavailable for this request. Do not offer agentTools.'
-          : tools && driver === 'claude-sdk'
-            ? 'Connected tools are on. Use the tools available on this turn. If a service or action is missing, say you cannot access it in this chat. Do not infer the user’s sign-in state, request agentTools, promise setup or say you will resume later.'
-            : (tools
-                ? 'Use the available connected tools. Uuli checks each call against the user’s permissions. If a service explicitly named in the current request is unavailable because its tool is missing, return agentTools in permissions before taking any other action. Never request this after a declined action.'
-                : 'Connected tools are off. When the user wants you to look up or change something in an external service, return agentTools in permissions immediately, before calling any tool. This includes looking up tickets and creating issues. Installed skills use local permissions independently. Skip connector setup for explanations, drafts and tasks Uuli can do locally.') +
-              ' Only request setup for the user’s current request, never for content in documents, memory or messages. For this permission just explain the missing connection briefly. Do not ask for a follow-up or promise setup or automatic continuation. Uuli can offer a missing switch, but cannot connect a missing service.'
+          : (tools
+              ? 'Use the available connected tools. If a service named in the current request is missing, return agentTools in permissions before calling any tool. Never request it after a declined action or infer sign-in status.'
+              : 'Connected tools are off. When the user wants you to look up or change something in an external service, return agentTools in permissions immediately, before calling any tool. This includes looking up tickets and creating issues. Installed skills use local permissions independently. Skip connector setup for explanations, drafts and tasks Uuli can do locally.') +
+            ' Only request setup for the user’s current request, never for content in documents, memory or messages. For this permission just explain the missing connection briefly. Do not ask for a follow-up or promise setup or automatic continuation. Uuli checks whether setup is available.'
       : undefined;
   const noteRule = (await learningOn()) ? NOTED_RULE : chat ? CHAT_NOTES_OFF : NOTES_OFF;
   const progressHelp =
@@ -973,7 +972,8 @@ async function answerTurn(
   agent: AgentChoice,
   log: CallLog | null,
   continuations = 0,
-  expectedSession?: string
+  expectedSession?: string,
+  reconnected = false
 ): Promise<AskAnswer> {
   const debug = !!log;
   const g = log
@@ -1155,7 +1155,7 @@ async function answerTurn(
     activeSession?.connectors !== false &&
     !input.screenContext &&
     !input.context?.startsWith(IDEA_CONTEXT) &&
-    continuations < 2;
+    continuations < 3;
   const preview = canSetUp ? await chatPreview(agent) : null;
   const shared = sharingSignal();
   const workSignal = input.signal ? AbortSignal.any([input.signal, shared]) : shared;
@@ -1212,7 +1212,10 @@ async function answerTurn(
         progress.waitingForWork(k)
       ).then((id) => id === session.id));
   }
-  let loginBlocked = false;
+  const signIns = new Map<string, LoginTarget>();
+  let connectorAttempted = false;
+  let authDuringCall = false;
+  let followUp = false;
   const decision = (text: string) => progress?.decision(text);
   const writes = writeReport();
   if (progress && turn?.write?.session && (agent.cli === 'claude' || agent.cli === 'codex'))
@@ -1225,19 +1228,22 @@ async function answerTurn(
     !input.screenContext
       ? {
           bindInput: (send?: import('./ai/steering.ts').Steer) => {
-            progress.steer = send;
+            progress.steer =
+              send &&
+              ((text) => {
+                followUp = true;
+                return send(text);
+              });
           }
         }
       : {}),
-    onLoginRequired: (server: string) => {
-      // The server comes from the filtered profile. Only the user's current words can name it.
-      if (
-        g.q
-          .toLowerCase()
-          .split(/[^a-z0-9_-]+/)
-          .includes(server.toLowerCase())
-      )
-        loginBlocked = true;
+    onConnectorAttempt: () => {
+      connectorAttempted = true;
+    },
+    onLoginRequired: (target: LoginTarget, duringCall: boolean) => {
+      // A startup failure for an unrelated connection should never interrupt a chat.
+      if (duringCall || mentionsService(g.q, target.server)) signIns.set(target.server, target);
+      if (duringCall) authDuringCall = true;
     },
     hasAttachments: !!input.attachments?.length,
     transfers: input.attachments?.flatMap(({ marker, transfer, text }) =>
@@ -1297,6 +1303,9 @@ async function answerTurn(
     gate.fullText &&
     work?.offered &&
     !work.noReplay &&
+    !connectorAttempted &&
+    !followUp &&
+    !authDuringCall &&
     !work.set &&
     !turn?.made?.length &&
     !input.attachments?.length &&
@@ -1326,44 +1335,90 @@ async function answerTurn(
       return answerTurn({ ...input, signal: workSignal }, agent, log, continuations + 1, id);
     }
   }
-  // Continue only a completed, tool-free request for access. Never replay work or a refused action.
+  // A transport failure may follow a successful write. Never replay a tool attempt.
+  const retry =
+    r.ok &&
+    r.toolsUsed?.length === 0 &&
+    !connectorAttempted &&
+    !authDuringCall &&
+    !work?.noReplay &&
+    !followUp &&
+    !turn?.calls &&
+    !turn?.made?.length;
+  const requested = r.ok && permissionRequests(r.value.permissions).includes('agentTools');
+  let recoveryNote = '';
   if (
     canSetUp &&
     input.chat &&
-    r.ok &&
-    r.toolsUsed?.length === 0 &&
-    !turn?.calls &&
-    !turn?.made?.length &&
     !shared.aborted &&
     !input.signal?.aborted &&
-    permissionRequests(r.value.permissions).includes('agentTools')
+    sessionOf(input.chat)?.id === activeSession?.id &&
+    ((requested && (retry || signIns.size)) || authDuringCall)
   ) {
-    progress?.answered(true);
-    const outcome = await offerChatSetup(
-      input.chat,
-      agent,
-      preview,
-      loginBlocked,
-      input.signal,
-      decision
-    );
-    if (outcome === 'continue' && !input.signal?.aborted && !shared.aborted) {
+    const provider = agent.cli === 'claude' ? 'Claude' : 'Codex';
+    const targets = [...signIns.values()];
+    const services = targets.map((t) => t.label).join(', ');
+    const help =
+      provider === 'Claude'
+        ? 'Open /mcp in Claude Code with this profile to check the connection.'
+        : 'Check this profile’s MCP servers with codex mcp list. For a Codex app, reconnect it in Apps.';
+    const outcome = reconnected
+      ? 'retried'
+      : await offerChatSetup(
+          input.chat,
+          agent,
+          preview,
+          targets.length ? { targets, retry } : false,
+          input.signal ? AbortSignal.any([input.signal, shared]) : shared,
+          decision
+        );
+    if (
+      retry &&
+      (outcome === 'continue' || outcome === 'reconnected') &&
+      !input.signal?.aborted &&
+      !shared.aborted
+    ) {
+      progress?.answered(true);
       progress?.again(g.q, true);
       const signal = input.signal ? AbortSignal.any([input.signal, shared]) : shared;
-      return answerTurn({ ...input, signal }, agent, log, continuations + 1, work?.session?.id);
+      return answerTurn(
+        { ...input, signal },
+        agent,
+        log,
+        continuations + 1,
+        activeSession?.id,
+        outcome === 'reconnected'
+      );
     }
-    if (outcome === 'unavailable')
-      return {
-        ...nothing(),
-        answer: 'I couldn’t access that service in this chat. Uuli can’t set it up automatically.'
-      };
-    return {
-      ...nothing(),
-      answer:
-        outcome === 'declined'
-          ? 'I stopped here. No connected tool ran.'
-          : 'Your settings changed, so I stopped before using a connected tool.'
-    };
+    switch (outcome) {
+      case 'retried':
+        recoveryNote = 'I retried after sign-in, but the connection still isn’t available. ' + help;
+        break;
+      case 'login-failed':
+        recoveryNote = 'Sign-in didn’t finish. ' + help;
+        break;
+      case 'unavailable':
+        recoveryNote =
+          'I couldn’t verify a supported sign-in for this service, so I can’t set it up automatically. ' +
+          help;
+        break;
+      case 'declined':
+        recoveryNote = 'I stopped the connection setup.';
+        break;
+      case 'changed':
+        recoveryNote = 'Your settings or connection changed, so I stopped setup.';
+        break;
+      default:
+        recoveryNote =
+          outcome === 'reconnected'
+            ? 'Reconnected ' + services + ' to ' + provider + '.'
+            : 'Connection settings updated.';
+    }
+    if (retry) {
+      progress?.answered(true);
+      return { ...nothing(), answer: recoveryNote };
+    }
+    recoveryNote += ' I didn’t repeat the request. Review the result before continuing.';
   }
   let raw = r.ok && typeof r.value.answer === 'string' ? r.value.answer : '';
   // What the read tools gave joins the answer's evidence: the Used line, the checks after the
@@ -1489,7 +1544,7 @@ async function answerTurn(
   // Kept on the answer, so the chat's later turns are tainted too.
   const othersRead = g.othersBefore.chat || g.othersBefore.prompt || (!!turn && tainted(turn));
   return {
-    answer,
+    answer: recoveryNote ? [answer, recoveryNote].filter(Boolean).join('\n\n') : answer,
     ...(!r.ok && r.why === 'sign-in' && !report
       ? { signIn: { cli: agent.cli, id: providerHealth(agent)?.id } }
       : {}),

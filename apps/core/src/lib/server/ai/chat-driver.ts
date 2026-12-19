@@ -1,3 +1,5 @@
+import { reconnectService, stillConfigured } from '../agent-tools.ts';
+import { serviceName, type LoginTarget } from './connector-login.ts';
 import { chatAccess, sameProfile } from '../chat-context.ts';
 import { createHash } from 'node:crypto';
 import type { AccessChoice, AgentChoice } from '@uuli/contract';
@@ -143,21 +145,24 @@ export function scopedPermission(
   return { allowed, save };
 }
 
+type Recovery = { targets: LoginTarget[]; retry: boolean };
+
 // A model may ask for setup. Only these fixed cards can grant it, one switch at a time.
 export async function offerChatSetup(
   chat: string,
   agent: AgentChoice,
   initial: Preview | null,
-  loginBlocked: boolean,
+  loginBlocked: boolean | Recovery,
   stop?: AbortSignal,
   decision?: (text: string) => void
-): Promise<'continue' | 'declined' | 'changed' | 'unavailable'> {
+): Promise<'continue' | 'reconnected' | 'login-failed' | 'declined' | 'changed' | 'unavailable'> {
   const driver = availableDriver(agent);
-  if (
-    !driver ||
-    (initial?.connectors && !(driver === 'codex-app' && !initial.keychain && loginBlocked))
-  )
-    return 'unavailable';
+  const needsKeychain = driver === 'codex-app' && !initial?.keychain && !!loginBlocked;
+  const recovery =
+    initial?.connectors && typeof loginBlocked === 'object' && loginBlocked.targets.length
+      ? loginBlocked
+      : null;
+  if (!driver || (initial?.connectors && !needsKeychain && !recovery)) return 'unavailable';
   const signal = stop ? AbortSignal.any([stop, sharingSignal()]) : sharingSignal();
   const mem = await memory();
   const sessionId = sessionOf(chat)?.id;
@@ -176,6 +181,33 @@ export async function offerChatSetup(
       !signal.aborted
     );
   };
+  if (recovery && !needsKeychain) {
+    const provider = driver === 'codex-app' ? 'Codex' : 'Claude';
+    const valid = async () =>
+      (await current()) && recovery.targets.every((t) => stillConfigured(agent, t));
+    for (const target of recovery.targets) {
+      if (!(await valid())) return 'changed';
+      const reply = await askChatSetup(
+        chat,
+        {
+          setting: 'connector-reconnect',
+          provider,
+          service: target.label,
+          host: new URL(target.endpoint).hostname,
+          retry: recovery.retry
+        },
+        signal
+      );
+      if (!(await valid())) return 'changed';
+      if (!reply.allow) return 'declined';
+      decision?.('Finish signing in to ' + target.label + ' in your browser.');
+      const ok = await reconnectService(agent, target, signal, valid);
+      if (!(await valid())) return 'changed';
+      if (!ok) return 'login-failed';
+      decision?.('You reconnected ' + target.label + ' to ' + provider + '.');
+    }
+    return 'reconnected';
+  }
   while (await current()) {
     const setting = !expected?.connectors
       ? 'connectors'
@@ -273,7 +305,7 @@ function connectionFor(
     endpoint = definition.url;
     host = new URL(endpoint).hostname;
   }
-  const name = driver === 'claude-sdk' ? service.replace(/^plugin:[^:]+:/, '') : service;
+  const name = serviceName(service);
   const label = name.charAt(0).toUpperCase() + name.slice(1);
   const profile = agent.profileDir ?? '';
   const id = createHash('sha256')

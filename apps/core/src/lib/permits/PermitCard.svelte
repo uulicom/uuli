@@ -47,21 +47,35 @@
   );
   const setup = $derived(ask.setup);
   const copy = $derived(
-    setup &&
-      {
-        connectors: {
-          title: 'Let ' + setup.provider + ' use connected tools?',
+    setup?.setting === 'connector-reconnect'
+      ? {
+          title: 'Sign in to ' + setup.service + ' again?',
           detail:
-            'Choose which services to always allow as you go. Changes affect your real accounts.',
-          action: 'Enable connected tools'
-        },
-        keychain: {
-          title: 'Let Codex use the login Keychain?',
-          detail:
-            'Codex couldn’t use the saved sign-in. During connected chats, the verified Codex app can read your entire login Keychain database file. This goes beyond one service. Uuli does not read or copy it.',
-          action: 'Allow Keychain access'
+            setup.provider +
+            ' needs a fresh sign-in for ' +
+            setup.host +
+            '. ' +
+            (setup.retry
+              ? 'Finish signing in through your browser and Uuli will retry once.'
+              : 'Uuli won’t repeat any actions. You can continue after signing in.') +
+            ' Your tool approvals stay the same.',
+          action: 'Reconnect ' + setup.service
         }
-      }[setup.setting]
+      : setup &&
+          {
+            connectors: {
+              title: 'Let ' + setup.provider + ' use connected tools?',
+              detail:
+                'Choose which services to always allow as you go. Changes affect your real accounts.',
+              action: 'Enable connected tools'
+            },
+            keychain: {
+              title: 'Let Codex use the login Keychain?',
+              detail:
+                'Codex couldn’t use the saved sign-in. During connected chats, the verified Codex app can read your entire login Keychain database file. This goes beyond one service. Uuli does not read or copy it.',
+              action: 'Allow Keychain access'
+            }
+          }[setup.setting]
   );
   let selected = $state(-1);
   const needsChoice = $derived(!!ask.launch && ask.launch.choices.length > 1 && selected < 0);
@@ -282,9 +296,11 @@
     title={copy.title}
     meta={copy.detail}
   >
-    <p class="text-small text-content-muted">
-      Applies to this profile’s chats. Turn off in Settings → Clients.
-    </p>
+    {#if setup?.setting !== 'connector-reconnect'}
+      <p class="text-small text-content-muted">
+        Applies to this profile’s chats. Turn off in Settings → Clients.
+      </p>
+    {/if}
     <div class="action-footer">
       <Button size="sm" disabled={busy} onclick={() => void reply(true)}>{copy.action}</Button>
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
