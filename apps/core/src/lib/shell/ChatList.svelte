@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { pulls, watchPulls } from '#lib/chats/pulls.svelte.ts';
+  $effect(watchPulls);
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import { page } from '$app/state';
   import type { Snippet } from 'svelte';
@@ -164,7 +166,8 @@
           !!chats.unread[id],
           chats.lines[id],
           chats.active[id]?.review,
-          chats.active[id]?.blocked
+          chats.active[id]?.blocked,
+          pulls.rows[id]?.state
         )
       ])
     );
@@ -180,7 +183,8 @@
         !!chats.unread[id],
         chats.lines[id],
         chats.active[id],
-        pending.has(id)
+        pending.has(id),
+        pulls.rows[id]?.state
       );
       return row ? [row] : [];
     });

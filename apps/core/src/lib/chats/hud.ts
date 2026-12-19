@@ -49,9 +49,10 @@ export function hudChat(
   unread: boolean,
   lines: Line[] = [],
   active?: ChatActivity | null,
-  permit = false
+  permit = false,
+  pull?: import('./pull-status.ts').PullState
 ): HudChat | undefined {
-  const state = chatStatus(running, permit, unread, lines, active?.review, active?.blocked);
+  const state = chatStatus(running, permit, unread, lines, active?.review, active?.blocked, pull);
   if (!state) return;
   const reviews =
     reviewsIn(lines).count + (active?.fileReviews ?? 0) + Number(!!active?.workApproval);

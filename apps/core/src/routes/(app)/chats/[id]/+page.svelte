@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PullBar from '#lib/chats/PullBar.svelte';
   import ModelPicker from '#lib/chats/ModelPicker.svelte';
   import Attachments from '#lib/chats/Attachments.svelte';
   import { checkMarkedFiles, withMarkers } from '#lib/chats/attachments.ts';
@@ -1865,6 +1866,7 @@
       <LiveWritesAsk chat={id} line={lastLine.id} />
     {/if}
     <!-- Reads the work again whenever an answer starts or lands, so its Apply shows with it. -->
+    {#if import.meta.env.DEV}<PullBar chat={id} />{/if}
     <WorkBar
       chat={id}
       answers={lines.length * 2 + (thinking ? 1 : 0)}

@@ -125,6 +125,15 @@ export async function POST({ params, request }) {
   if (!chat) error(404);
   const line = chat.messages.at(-1)?.id;
   const body = (await request.json()) as Record<string, unknown>;
+  if (
+    import.meta.env?.DEV &&
+    typeof body.pull === 'number' &&
+    typeof body.sha === 'string' &&
+    typeof body.state === 'string'
+  ) {
+    const { stopWatch } = await import('#lib/server/live/pull-watch.ts');
+    return json({ ok: await stopWatch(params.id, body.pull, body.sha, body.state) });
+  }
   const { receipt, ...done } = await change(params.id, body);
   if (typeof body.commit === 'string')
     record('chat.commitSelection', {

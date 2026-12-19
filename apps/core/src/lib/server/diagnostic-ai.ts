@@ -199,6 +199,33 @@ export const aiEvents = {
     action: z.enum(['create', 'move']),
     outcome: z.enum(['saved', 'failed'])
   }),
+  'chat.pull': z.strictObject({
+    outcome: z.enum([
+      'created',
+      'monitoring',
+      'awaitingDraft',
+      'ciPassed',
+      'ciFailed',
+      'ciUnknown',
+      'ciStopped',
+      'ciSkipped',
+      'noCI',
+      'draftReady',
+      'noDraft',
+      'waiting',
+      'confirming',
+      'green',
+      'failed',
+      'review',
+      'paused',
+      'changed',
+      'stopped',
+      'closed',
+      'merged',
+      'uncertain',
+      'error'
+    ])
+  }),
   'chat.rename': z.strictObject({ outcome: z.enum(['saved', 'failed']) }),
   'chat.handoff': z.strictObject({ outcome: z.enum(['declined', 'failed', 'partial', 'started']) }),
   'chat.worktree': z.strictObject({

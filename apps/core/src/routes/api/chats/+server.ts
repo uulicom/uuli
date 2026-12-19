@@ -16,6 +16,10 @@ const EMPTY_KEPT = '10 minutes';
  * only in the chat itself.
  */
 export async function GET(event?: { url: URL }) {
+  if (import.meta.env?.DEV && event?.url.searchParams.has('pulls')) {
+    const { visiblePulls } = await import('#lib/server/live/pull-watch.ts');
+    return json(await visiblePulls(), { headers: { 'cache-control': 'no-store' } });
+  }
   if (event?.url.searchParams.has('activity'))
     return json({ active: activeChats() }, { headers: { 'cache-control': 'no-store' } });
   return json({ chats: await shownChats(await listChats()) });

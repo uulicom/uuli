@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { pullSteps, merges, type PullStep } from '../chats/pull-status.ts';
   import QuestionCard from './QuestionCard.svelte';
   import StartChats from './StartChats.svelte';
   import Icon from '#lib/ui/Icon.svelte';
@@ -21,6 +22,11 @@
   /** A value longer than this shows cut, with Show all. */
   const SHORT = 400;
 
+  let chosen = $state<{ id: string; step: PullStep }>();
+  const step = $derived(
+    chosen?.id === ask.id ? chosen.step : (ask.local?.pullRequest?.suggested ?? 'create')
+  );
+  const steps = Object.keys(pullSteps) as PullStep[];
   let confirming = $state(false);
   let busy = $state(false);
   let whole = $state<Record<string, boolean>>({});
@@ -78,7 +84,8 @@
         allow,
         remember,
         launchScope,
-        allow && ask.launch && selected >= 0 ? selected : undefined
+        allow && ask.launch && selected >= 0 ? selected : undefined,
+        allow && ask.local?.pullRequest ? step : undefined
       );
       if (ask.local?.downloads && allow) window.dispatchEvent(new Event('uuli-download-access'));
       if (ask.local?.pages && remember) window.dispatchEvent(new Event('uuli-page-access'));
@@ -167,6 +174,65 @@
           to {file.issue}
         </Button>
       {/if}
+      <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
+        Not now
+      </Button>
+    </div>
+  </ActionCard>
+{:else if ask.local?.pullRequest}
+  <ActionCard icon="layers" label={'GitHub · ' + ask.local.detail} title={ask.local.title}>
+    <dl class="text-small grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+      {#each fields as field (field.name)}
+        <dt class="text-content-muted">{field.name}</dt>
+        <dd class="min-w-0 wrap-anywhere" dir="ltr">{field.value}</dd>
+      {/each}
+    </dl>
+    <fieldset class="grid gap-1" disabled={busy}>
+      <legend class="text-small font-medium mb-1">How far should Uuli go?</legend>
+      {#each steps as option, i}
+        <label
+          class="flex items-center gap-2 cursor-pointer rounded-8 px-2 py-1.5 text-small {step ===
+          option
+            ? 'bg-accent-surface text-accent-label'
+            : 'hover:bg-surface-card-hover'}"
+        >
+          <input
+            type="radio"
+            name={'pull-' + ask.id}
+            checked={step === option}
+            onchange={() => (chosen = { id: ask.id, step: option })}
+            class="accent-accent"
+          />
+          <span>{i + 1}. {pullSteps[option]}</span>
+        </label>
+      {/each}
+    </fieldset>
+    <p class="text-small text-content-secondary">
+      {#if step === 'create'}
+        Push this commit and open or update the PR. Stop there.
+      {:else if step === 'checks'}
+        Open or update the PR and report check results. Leave merging to you.
+      {:else if step === 'merge'}
+        Open or update the PR, watch checks and merge this commit when green. Stop at merge.
+      {:else}
+        Open or update the PR, merge when green and follow GitHub Actions on the merged commit.
+        {ask.local.detail.toLowerCase() === 'uulicom/uuli'
+          ? 'Check the Mac draft for this change.'
+          : 'A passing workflow alone cannot confirm a release.'}
+      {/if}
+      {#if merges(step)}
+        Repository rules may deploy on merge.{/if}
+      {#if step !== 'create'}
+        Watch for up to 24 hours while Dev is open.{/if}
+    </p>
+    <div class="action-footer">
+      <Button size="sm" disabled={busy} onclick={() => void reply(true)}>
+        {merges(step)
+          ? 'Approve PR and merge when green'
+          : step === 'checks'
+            ? 'Create PR and monitor'
+            : 'Create PR only'}
+      </Button>
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
         Not now
       </Button>
