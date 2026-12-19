@@ -20,6 +20,7 @@ export interface NativeWork {
   provider: 'codex' | 'claude';
   current: () => boolean;
   hasOverrides?: boolean;
+  githubDirectory?: string;
   connection: (file: string, row: Credential, pin: string) => boolean;
   addConnection: (file: string, row: Credential, pin: string) => boolean;
   review: (decision: 'allowed' | 'declined' | 'expired' | 'cancelled') => Promise<void>;
@@ -80,7 +81,10 @@ async function connections(session: Session) {
     const row = rows[0];
     if (rows.length !== 1 || !row?.keychain || !row.variables?.length || !validExecutable(file))
       continue;
-    const local = file.includes('/node_modules/');
+    const local =
+      !!row.projectToolPin ||
+      file.startsWith((session.worktree?.source ?? session.folder) + '/') ||
+      file.includes('/node_modules/');
     const pin = local
       ? projectToolPin(file, session.worktree?.source ?? session.folder)
       : executablePin(file, session.folder);
@@ -180,12 +184,40 @@ export async function offerNativeWork(
     );
   };
   if (!current()) return;
+  const { githubLogin, openGithubLogin } = await import('../live/github-profile.ts');
+  let githubDirectory: string | undefined;
+  try {
+    const login = await githubLogin(chat);
+    if (login) {
+      const { githubLedger } = await import('../live/pull-watch.ts');
+      const { signedInUser } = await import('../live/github.ts');
+      const profile = await openGithubLogin(login, () => githubLedger(0, signedInUser));
+      if (!current() || turn.signal.aborted) {
+        await profile.close();
+        return;
+      }
+      turn.signal.addEventListener(
+        'abort',
+        () => {
+          void profile.close().catch(() => {});
+        },
+        { once: true }
+      );
+      githubDirectory = profile.dir;
+    }
+  } catch {
+    notice(
+      'Uuli could not verify this folder’s GitHub login. Check CLI access in Folder settings. This turn will use Uuli controls.'
+    );
+    return;
+  }
   turn.write.noReplay = true;
   notice(name + ' is using native tools in ' + session.shown + ' for this work session.');
   return {
     folder,
     provider,
     current,
+    githubDirectory,
     hasOverrides: grant.connections.length > 0,
     addConnection: (file, row, pin) => {
       const key = binding(file, row, pin);

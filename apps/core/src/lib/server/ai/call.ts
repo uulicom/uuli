@@ -367,7 +367,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       : '',
     // A turn that may change files (docs/decisions/2026-12-07_uuli-writes-on-the-mac.md).
     live?.native
-      ? 'Native work session. Use your own file, patch, shell and test tools in the selected checkout. Follow the user’s requested scope. Check repository instructions. Use native permission review when needed. Keep commands foregrounded. Use Uuli for memory, folder settings, worktree PR checkout, managed development servers, opening previews, chat organization and parallel chats. Run ordinary commands directly using your own tools and permission rules. No Uuli CLI registration is needed. ' +
+      ? 'Native work session. Use your own file, patch, shell and test tools in the selected checkout. Follow the user’s requested scope. Check repository instructions. Use native permission review when needed. Keep commands foregrounded. Use Uuli for memory, folder settings, worktree PR checkout, managed development servers, opening previews, chat organization and parallel chats. Run ordinary commands directly using your own tools and permission rules. No Uuli CLI registration is needed. The GitHub CLI uses the folder login if selected. Never switch the global sign-in or override GH_CONFIG_DIR. ' +
         (live.native.hasOverrides
           ? 'For service account work check folder_settings lookup_cli once per service for a selected Keychain override. Use run_cli with literal args only for that override. Otherwise use your normal shell and installed login.'
           : 'Use the normal shell and installed login. Skip CLI setup and lookup unless the user wants to connect an account or a login is missing.') +
@@ -1093,7 +1093,7 @@ async function send<T>(
             'stdio://',
             ...reasoning,
             ...(req.ask ? ['-c', 'features.default_mode_request_user_input=true'] : []),
-            ...(native ? nativeCodexArgs() : CODEX_BUILTINS_OFF),
+            ...(native ? nativeCodexArgs(native.githubDirectory) : CODEX_BUILTINS_OFF),
             ...CODEX_MEMORY_OFF,
             '--disable',
             'hooks',

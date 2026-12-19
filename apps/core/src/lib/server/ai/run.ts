@@ -551,6 +551,11 @@ function runProcess(run: CliRun, env: NodeJS.ProcessEnv, verified?: string): Pro
         file = executable;
         env.HOME = home;
         env.SHELL = '/bin/zsh';
+        if (run.native.githubDirectory) {
+          delete env.GH_TOKEN;
+          delete env.GITHUB_TOKEN;
+          env.GH_CONFIG_DIR = run.native.githubDirectory;
+        }
         if (provider === 'claude') delete env.CLAUDE_CODE_DISABLE_CLAUDE_MDS;
       } else {
         file = '/usr/bin/sandbox-exec';

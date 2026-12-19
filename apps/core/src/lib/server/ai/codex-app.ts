@@ -102,7 +102,7 @@ function commentOutcome(item: Frame): Comment['outcome'] {
 }
 
 import { asyncQuestions, questionsOf, type QuestionHandler } from './questions.ts';
-export function nativeCodexArgs() {
+export function nativeCodexArgs(githubDirectory?: string) {
   return [
     '--enable',
     'shell_tool',
@@ -121,7 +121,12 @@ export function nativeCodexArgs() {
     '-c',
     'shell_environment_policy.inherit="core"',
     '-c',
-    'shell_environment_policy.include_only=["PATH","HOME","USER","LOGNAME","SHELL","LANG","LC_ALL","TERM","TMPDIR","TZ"]',
+    'shell_environment_policy.include_only=["PATH","HOME","USER","LOGNAME","SHELL","LANG","LC_ALL","TERM","TMPDIR","TZ"' +
+      (githubDirectory ? ',"GH_CONFIG_DIR"' : '') +
+      ']',
+    ...(githubDirectory
+      ? ['-c', 'shell_environment_policy.set.GH_CONFIG_DIR=' + JSON.stringify(githubDirectory)]
+      : []),
     '-c',
     'sandbox_workspace_write.exclude_slash_tmp=true',
     '-c',
@@ -502,13 +507,21 @@ export function codexApp(turn: Turn): ChatDriver {
             });
           } else if (phase === 1) {
             const config = obj(data.config);
+            const shell = obj(config.shell_environment_policy);
+            if (
+              turn.native?.githubDirectory &&
+              (obj(shell.set).GH_CONFIG_DIR !== turn.native.githubDirectory ||
+                !Array.isArray(shell.include_only) ||
+                !shell.include_only.includes('GH_CONFIG_DIR'))
+            )
+              return false;
             if (!promptsForApps(config)) return false;
             if (
               turn.native &&
               (!turn.native.current() ||
                 obj(config.features).shell_tool !== true ||
                 obj(config.features).unified_exec !== true ||
-                obj(config.shell_environment_policy).inherit !== 'core' ||
+                shell.inherit !== 'core' ||
                 obj(obj(config.apps)._default).approvals_reviewer !== 'user')
             )
               return false;

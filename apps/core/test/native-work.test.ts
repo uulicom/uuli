@@ -11,6 +11,9 @@ const mac = await import('../src/lib/server/live/mac-command.ts');
 mock.module('../src/lib/server/live/mac-command.ts', {
   exports: { ...mac, macCommandsAvailable: () => true }
 });
+mock.module('../src/lib/server/live/github.ts', {
+  exports: { signedInUser: async () => ({ login: 'meadow', id: '17' }) }
+});
 const { memory } = await import('@uuli/memory');
 const { createChat } = await import('../src/lib/server/chats.ts');
 const { idOf } = await import('../src/lib/server/chat-models.ts');
@@ -35,7 +38,9 @@ for (const cli of ['codex', 'claude'] as const)
         folders: [],
         sources: {}
       });
-      const chat = (await createChat({})).id;
+      const { createFolder } = await import('../src/lib/server/chat-folders.ts');
+      const folder = (await createFolder('Native ' + cli))!.id;
+      const chat = (await createChat({ folder })).id;
       const dir = join(process.env.UULI_SCAN_HOME!, 'tools-' + cli);
       mkdirSync(join(dir, '.git'), { recursive: true });
       const start = () => {
@@ -44,7 +49,8 @@ for (const cli of ['codex', 'claude'] as const)
         return s.session.id;
       };
       const id = start();
-      const signal = new AbortController().signal;
+      const controller = new AbortController();
+      const signal = controller.signal;
       const review = () =>
         offerNativeWork(
           {
@@ -72,6 +78,16 @@ for (const cli of ['codex', 'claude'] as const)
       assert.ok(setPreset(chat, id, idOf(agent), 'auto', false, true, true));
       const grant = await respond(true);
       assert.ok(grant && grant.current());
+      assert.equal(grant.githubDirectory, undefined);
+      const { githubKey } = await import('../src/lib/server/live/github-profile.ts');
+      await mem.setSetting(githubKey(folder), 'other');
+      assert.equal(await review(), undefined);
+      await mem.setSetting(githubKey(folder), 'meadow');
+      const scoped = await review();
+      assert.ok(scoped?.githubDirectory);
+      const config = join(scoped.githubDirectory, 'hosts.yml');
+      assert.match(readFileSync(config, 'utf8'), /user: "meadow"/);
+      await mem.setSetting(githubKey(folder), '');
       assert.ok((await review())?.current());
       assert.equal(permitAsks().length, 0);
       const row = { id: 'test', service: 'cli' as const, label: 'Studio' };
@@ -96,6 +112,9 @@ for (const cli of ['codex', 'claude'] as const)
         "select scope,decision from approval_history where category='native-work' and chat_id=$1",
         [chat]
       );
+      controller.abort();
+      for (let n = 0; n < 100 && existsSync(config); n++) await wait(10);
+      assert.equal(existsSync(config), false);
       assert.equal(records.rows.length, 3);
       assert.ok(records.rows.every((r) => r.scope === 'session'));
     }
@@ -131,4 +150,18 @@ test('Codex native work follows the selected profile rules directly and leaves M
   assert.equal(readFileSync(join(home, 'rules/default.rules'), 'utf8'), 'two');
   assert.equal(readFileSync(join(home, 'AGENTS.md'), 'utf8'), 'guidance');
   assert.equal(existsSync(join(home, 'config.toml')), false);
+});
+
+test('Codex only forwards the selected GitHub configuration into its shell', async () => {
+  const { nativeCodexArgs } = await import('../src/lib/server/ai/codex-app.ts');
+  assert.ok(!nativeCodexArgs().join(' ').includes('GH_CONFIG_DIR'));
+  const args = nativeCodexArgs('/private/tmp/example profile');
+  assert.ok(
+    args.includes('shell_environment_policy.set.GH_CONFIG_DIR="/private/tmp/example profile"')
+  );
+  assert.match(
+    args.find((a) => a.startsWith('shell_environment_policy.include_only'))!,
+    /GH_CONFIG_DIR/
+  );
+  assert.doesNotMatch(args.join(' '), /GH_TOKEN|GITHUB_TOKEN/);
 });
