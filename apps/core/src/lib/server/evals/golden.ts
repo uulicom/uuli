@@ -296,6 +296,10 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
   'live:open_application': {
     unitOnly: 'test/chat-launch.test.ts verifies approval with a simulated app launch.'
   },
+  'live:capability_help': {
+    unitOnly:
+      'Dev-only workflow help and unavailable topics are checked in test/token-baseline.test.ts'
+  },
   'live:share_update': {
     unitOnly: 'a running chat can show an interim message, covered by test/chat-list-tools.test.ts'
   },
