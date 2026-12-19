@@ -9,6 +9,18 @@ const pending = {
   occurredAtMs: count
 };
 export const featureEvents = {
+  'cli.check': z.strictObject({
+    outcome: z.enum([
+      'unavailable',
+      'interrupted',
+      'failed',
+      'unreadable',
+      'signed-out',
+      'account-unconfirmed',
+      'verified',
+      'exited'
+    ])
+  }),
   'openBrain.import': z.strictObject({
     outcome: z.enum(['complete', 'review', 'cancelled', 'failed', 'local', 'remote', 'stale'])
   }),

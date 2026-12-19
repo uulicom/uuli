@@ -1,3 +1,4 @@
+import { cliOverrides } from '../../credentials.ts';
 import type { Credential, CredentialChoice, CredentialPrompt, Service } from '../../credentials.ts';
 import {
   context,
@@ -6,6 +7,7 @@ import {
   saveBinding,
   validChoice,
   validTarget,
+  readCliVariables,
   readBoundSecret
 } from '../credentials.ts';
 import { logApproval } from '../approval-history.ts';
@@ -18,13 +20,40 @@ import { chatChoiceKey, idOf } from '../chat-models.ts';
 import { sessionOf } from './session.ts';
 import type { LiveTurn } from './turn.ts';
 
-export type Grant = { row: Credential; token: () => Promise<string | null> };
+// Capture both the selected account and the absence of an override before review.
+export async function cliSelection(chat: string, executable: string, requested?: string) {
+  const ctx = await context(chat);
+  if (!ctx) return null;
+  const rows =
+    cliOverrides(
+      await credentials(),
+      ctx.path.map((f) => f.id),
+      chat
+    ).get(executable) ?? [];
+  const row = requested
+    ? rows.find(
+        (r) => r.target === executable + ' ' + requested || r.variables?.includes(requested)
+      )
+    : rows.length === 1
+      ? rows[0]
+      : undefined;
+  if (rows.length && !row) return null;
+  return { stamp: ctx.stamp, row };
+}
+
+export type Grant = {
+  row: Credential;
+  environment?: () => Promise<Record<string, string> | null>;
+  token: () => Promise<string | null>;
+};
 export async function grantFor(
   turn: LiveTurn,
   service: Service,
   detail: string,
   target?: string,
-  name?: string
+  name?: string,
+  expectedId?: string,
+  setupSteps?: string[]
 ): Promise<Grant | null> {
   if (service === 'preview') return null;
   const chat = turn.chat;
@@ -68,7 +97,11 @@ export async function grantFor(
     bound = matches[0];
     target = bound.target;
   } else bound = resolveCredential(list, service, original, target);
-  if (!validTarget(service, target)) return null;
+  if (
+    (!(service === 'cli' && bound?.variables) && !validTarget(service, target)) ||
+    (expectedId && bound?.id !== expectedId)
+  )
+    return null;
   if (bound?.keychain) {
     if (
       !(await logApproval(
@@ -95,6 +128,7 @@ export async function grantFor(
           }
         : {}),
       service,
+      ...(service === 'cli' && setupSteps ? { setupSteps } : {}),
       target,
       folders: original.path,
       saved: reconnect
@@ -164,11 +198,21 @@ export async function grantFor(
       resolveCredential(all, service, original, target)?.id !== row.id
     )
       return false;
+    if (service === 'cli' && target && (row.folder || row.chat)) {
+      const [tool, variable] = target.split(' ');
+      if ((await cliSelection(chat, tool, variable))?.row?.id !== row.id) return false;
+    }
     return allowed();
   };
   return {
     row,
+    environment: async () => {
+      if (service !== 'cli' || !(await valid())) return null;
+      const env = await readCliVariables(row);
+      return (await valid()) ? env : null;
+    },
     token: async () => {
+      if (row.variables) return null;
       if (!(await valid())) return null;
       const value = await readBoundSecret(row);
       return (await valid()) ? value : null;

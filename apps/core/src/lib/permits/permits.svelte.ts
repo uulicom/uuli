@@ -48,6 +48,7 @@ export async function answer(
   launchScope?: 'chat' | 'always',
   launchIndex?: number,
   selection?:
+    | import('../credentials.ts').CliAnswer
     | import('../credentials.ts').CredentialChoice
     | import('./types.ts').ChatSelection
     | string[][]

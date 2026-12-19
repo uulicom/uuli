@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { get, send, Refused } from '#lib/api.ts';
+  import CliAccess from './CliAccess.svelte';
   import DevelopmentSettings from './DevelopmentSettings.svelte';
   import { asSetup, setupProblem, type Setup } from './development.ts';
   import Button from '#lib/ui/Button.svelte';
@@ -49,12 +50,12 @@
   let mode = $state<ChatMode | ''>(initial.choice?.mode ?? '');
   let useMode = $state(false);
   const modeLabel = $derived(modes.find((m) => m.value === mode)?.label);
-  let tab = $state<'General' | 'Development environment'>('General');
+  let tab = $state<'General' | 'Development environment' | 'CLI access'>('General');
   let development = $state<Setup | undefined>(
     initial.development ? asSetup(initial.development) : undefined
   );
   let source = $state(initial.project ?? '');
-  const tabs = ['General', 'Development environment'] as const;
+  const tabs = ['General', 'Development environment', 'CLI access'] as const;
   const enabled = $derived(
     import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV === 'daily' && !ids
   );
@@ -590,6 +591,13 @@
             </div>
           </div>
           {#if enabled}
+            {#if tab === 'CLI access'}
+              {#key folder.id}<CliAccess
+                  {folder}
+                  project={initial.project === project ? project : ''}
+                  connected={connections !== 'off'}
+                />{/key}
+            {/if}
             <div hidden={tab !== 'Development environment'}>
               {#if visited || tab === 'Development environment'}
                 <DevelopmentSettings
@@ -615,9 +623,13 @@
           <Button variant="quiet" disabled={busy} onclick={close}>
             {dirty ? 'Cancel' : 'Back'}
           </Button>
-          <Button {busy} disabled={!data || !dirty || choosing} onclick={submit}>
-            Save settings
-          </Button>
+          {#if tab !== 'CLI access' || dirty}<Button
+              {busy}
+              disabled={!data || !dirty || choosing}
+              onclick={submit}
+            >
+              Save settings
+            </Button>{/if}
         </div>
       </div>
     </footer>

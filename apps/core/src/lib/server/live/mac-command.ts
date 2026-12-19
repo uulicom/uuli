@@ -1,6 +1,7 @@
 import { realpathSync, statSync } from 'node:fs';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { isAbsolute, relative } from 'node:path';
+
 import { chatAccess } from '../chat-context.ts';
 import { memory } from '@uuli/memory';
 import { isSandboxed, runGrouped } from '@uuli/platform';
@@ -32,7 +33,27 @@ export function macCommandsAvailable() {
   );
 }
 
-export type CredentialCommand = { executable: string; variable: string; args: string[] };
+export type CredentialCommand = {
+  setupSteps?: string[];
+  executable: string;
+  variable?: string;
+  args: string[];
+};
+
+// Providing arguments always requests direct execution, even without an injected token.
+export function directCli(
+  command: string,
+  args?: string[],
+  variable?: string,
+  setupSteps?: string[]
+): CredentialCommand | undefined {
+  if (!args && !variable) return;
+  return {
+    executable: command,
+    args: args ?? [],
+    ...(variable ? { variable, ...(setupSteps ? { setupSteps } : {}) } : {})
+  };
+}
 export function usesGitHubLogin(cli: CredentialCommand) {
   return (
     /(?:^|\/)gh$/.test(cli.executable) && ['GH_TOKEN', 'GITHUB_TOKEN'].includes(cli.variable ?? '')
@@ -45,6 +66,7 @@ type Request = {
   reason: string;
   ms: number;
 };
+const used = new WeakSet<LiveTurn>();
 const stopped = 'Access changed or the session ended. Nothing ran. Do not retry.';
 const declined =
   'The user declined this command or the request expired. Nothing ran. Do not retry.';
@@ -71,7 +93,8 @@ export async function askMacCommand(
   provider: string,
   request: Request,
   signal: AbortSignal,
-  credentialLabel?: string
+  credentialLabel?: string,
+  variables?: string[]
 ) {
   const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
   try {
@@ -86,15 +109,21 @@ export async function askMacCommand(
         Reason: request.reason,
         Folder: request.cwd,
         Command: request.command,
-        ...(request.credential
+        ...(variables ? { Variables: variables.join(', ') } : {}),
+        ...(request.credential?.variable
           ? {
               Credential:
                 'Pass ' +
                 (credentialLabel ? '“' + credentialLabel + '” as ' : '') +
-                request.credential.variable +
+                (variables ? 'the listed variables' : request.credential.variable) +
                 ' to this tool and its children. Only approve a trusted tool and project. Output is withheld.'
             }
-          : {})
+          : request.credential
+            ? {
+                'Sign-in':
+                  'Use this tool’s own settings and any active Mac login. Uuli won’t add a token. Check the account and project before running.'
+              }
+            : {})
       },
       signal
     );
@@ -183,22 +212,14 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
   )
     return 'Uuli cannot show the full request under your privacy rules. Nothing ran.';
   if (!current()) return stopped;
-  const cli = request.credential;
+  let cli = request.credential;
+  let bindingCurrent = async () => true;
+  const { executablePin, folderCommand, projectToolPin } = await import('./cli-trust.ts');
+  const local = cli?.executable.includes('/node_modules/');
   const fingerprint = () => {
     if (!cli) return '';
-    try {
-      const path = realpathSync(cli.executable);
-      const info = statSync(path);
-      if (
-        !info.isFile() ||
-        !(info.mode & 0o111) ||
-        !relative(session.folder, path).startsWith('../')
-      )
-        return '';
-      return JSON.stringify([path, info.dev, info.ino, info.size, info.ctimeMs]);
-    } catch {
-      return '';
-    }
+    if (local) return projectToolPin(cli.executable, session.worktree?.source ?? session.folder);
+    return executablePin(cli.executable, session.folder);
   };
   const identityOfTool = fingerprint();
   let grant: import('./credential-use.ts').Grant | null = null;
@@ -206,45 +227,89 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
     if (
       command !== JSON.stringify([cli.executable, ...cli.args]) ||
       !identityOfTool ||
-      !work.credentialSignal ||
+      /[\p{C}]/u.test(cli.executable) ||
       cli.args.some((a) => /[\p{C}]/u.test(a))
     )
-      return stopped;
-    if (usesGitHubLogin(cli)) {
-      const { context, credentials, resolveCredential } = await import('../credentials.ts');
-      const scope = await context(work.chat);
-      if (
-        !scope ||
-        !resolveCredential(await credentials(), 'cli', scope, cli.executable + ' ' + cli.variable)
-      )
-        return 'No command ran. GitHub CLI uses its existing sign-in. Use pull_request update with the checked-out PR number for requested changes, or open for a new PR. Do not request tokens or push with commands.';
-    }
-    grant = await (
-      await import('./credential-use.ts')
-    ).grantFor(
-      turn,
-      'cli',
-      'Use a token for this command. You will review the exact command separately.',
-      cli.executable + ' ' + cli.variable
-    );
-    if (!grant || !current())
-      return 'Credential unavailable, declined or expired. Nothing ran. Never request an uncredentialed retry or ask for a token in chat.';
+      return local
+        ? 'Use the saved CLI from this session’s source repository. Worktree copies and links outside its dependencies are unavailable. Nothing ran.'
+        : 'Use an absolute path to an installed executable outside this worktree, with visible arguments. Nothing ran.';
   }
-  const yes = await askMacCommand(
-    work.chat,
-    turn.agent.cli === 'codex' ? 'Codex' : 'Claude',
-    request,
-    signal,
-    grant?.row.label
-  );
-  approval.decision(
-    yes
-      ? 'You allowed one command outside the sandbox.'
-      : yes === null
-        ? 'The Mac command request expired.'
-        : 'You declined the Mac command.'
-  );
-  if (!yes) return declined;
+  if (cli) {
+    const { cliSelection, grantFor } = await import('./credential-use.ts');
+    const { executable, variable: requested } = cli;
+    const selected = await cliSelection(work.chat, executable, requested);
+    if (!selected)
+      return 'The CLI account is ambiguous or the requested variable conflicts with this folder. Check Folder settings > CLI access. Nothing ran. Do not switch accounts or retry with a shell.';
+    if (local && selected.row?.projectToolPin !== identityOfTool)
+      return 'Project CLI missing, changed or not approved for this account. Review CLI access in this folder. Do not install globally or retry with a shell.';
+    const variable = selected.row?.target?.split(' ')[1] ?? requested;
+    if (usesGitHubLogin(cli) && !selected.row)
+      return 'No command ran. GitHub CLI uses its existing sign-in. Use pull_request update with the checked-out PR number for requested changes, or open for a new PR. Do not request tokens or push with commands.';
+    if (variable) {
+      if (!work.credentialSignal)
+        return 'This command needs the configured token. Check connected tool access for this session. Nothing ran. Do not retry under a different login.';
+      if (!selected.row?.keychain && !cli.setupSteps?.length)
+        return 'Provide setupSteps showing where to get each value before requesting a new CLI credential. No card was shown or command run.';
+      cli = { ...cli, variable };
+      grant = await grantFor(
+        turn,
+        'cli',
+        'Use a token for this command. You will review the exact command separately.',
+        executable + ' ' + variable,
+        undefined,
+        selected.row?.id,
+        cli.setupSteps
+      );
+      if (!grant || !current())
+        return 'Credential unavailable, declined or expired. Nothing ran. Never request an uncredentialed retry or ask for a token in chat.';
+    }
+    const expected = grant?.row.chat || grant?.row.folder ? grant.row.id : undefined;
+    bindingCurrent = async () => {
+      const now = await cliSelection(work.chat, executable, requested);
+      return !!now && now.stamp === selected.stamp && now.row?.id === expected;
+    };
+    if (!(await bindingCurrent())) return stopped;
+  }
+  const match = async () => {
+    if (local || !grant || !cli || !work.directCliRequest) return;
+    const trusted = await folderCommand(turn);
+    if (
+      trusted &&
+      trusted.credential === grant.row.id &&
+      trusted.cwd === cwd &&
+      command === JSON.stringify([trusted.executable, ...trusted.args])
+    )
+      return trusted;
+  };
+  const trusted = await match();
+  if (trusted) {
+    if (used.has(turn)) return 'This request already used its saved action. Do not repeat it.';
+    used.add(turn);
+    work.noReplay = true;
+    const { logApproval } = await import('../approval-history.ts');
+    if (!(await logApproval(work.chat, `cli:${trusted.kind}`, 'allowed', 'always', turn.agent)))
+      return stopped;
+    approval.decision(
+      'Auto used Always allow for ' + trusted.kind + ' · ' + trusted.destination + '.'
+    );
+  } else {
+    const yes = await askMacCommand(
+      work.chat,
+      turn.agent.cli === 'codex' ? 'Codex' : 'Claude',
+      { ...request, credential: cli },
+      signal,
+      grant?.row.label,
+      grant?.row.variables
+    );
+    approval.decision(
+      yes
+        ? 'You allowed one command outside the sandbox.'
+        : yes === null
+          ? 'The Mac command request expired.'
+          : 'You declined the Mac command.'
+    );
+    if (!yes) return declined;
+  }
   let spent = false;
   return async (): Promise<BoxResult> => {
     const noRun: BoxResult = {
@@ -282,12 +347,20 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
         if (!(await allowed()) || !current()) return { ok: false, tokens: null };
         const end = boxRunning();
         try {
-          if (cli) {
-            const secret = await grant?.token();
-            if (!secret || !current() || fingerprint() !== identityOfTool)
+          if (cli && fingerprint() !== identityOfTool) return { ok: false, tokens: null };
+          if (cli?.variable) {
+            const variables = await grant?.environment?.();
+            if (!variables || !current() || fingerprint() !== identityOfTool)
               return { ok: false, tokens: null };
-            env[cli.variable] = secret;
+            Object.assign(env, variables);
           }
+          if (cli && (!(await bindingCurrent()) || !current() || fingerprint() !== identityOfTool))
+            return { ok: false, tokens: null };
+          if (
+            trusted &&
+            ((await match())?.id !== trusted.id || !current() || fingerprint() !== identityOfTool)
+          )
+            return { ok: false, tokens: null };
           const r = await runGrouped(
             cli?.executable ?? '/bin/bash',
             cli?.args ?? ['--noprofile', '--norc', '-c', command],
@@ -301,7 +374,7 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
           );
           result = {
             ...r,
-            out: cli
+            out: cli?.variable
               ? 'Output withheld for this authenticated command.'
               : r.printed > OUT_CHARS
                 ? '(long output withheld)'

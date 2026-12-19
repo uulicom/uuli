@@ -96,11 +96,15 @@
                   Packages in {row.packageScopes.join(' and ')} only
                 </p>{/if}
               {#if row.target}<code class="text-caption text-content-secondary break-all">
-                  {row.target}
+                  {row.variables
+                    ? row.target.split(' ')[0] + ' · ' + row.variables.join(', ')
+                    : row.target}
                 </code>{/if}
             </div>
             <div class="ms-auto flex flex-wrap gap-1">
-              {#if row.keychain && Object.hasOwn(services, row.service)}<Button
+              {#if row.variables}<span class="text-caption text-content-secondary">
+                  Manage variables in Folder settings
+                </span>{:else if row.keychain && Object.hasOwn(services, row.service)}<Button
                   variant="quiet"
                   size="sm"
                   onclick={() => {

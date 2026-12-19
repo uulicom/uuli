@@ -80,8 +80,9 @@ export interface WriteTurn {
   chat: string;
   session: Session | null;
   offered?: string;
-  directPush?: string;
   canPreview?: boolean;
+  directPush?: string;
+  directCliRequest?: string;
   previewIntent?: import('./preview-intent.ts').PreviewIntent;
   credentialSignal?: AbortSignal;
   noReplay?: boolean;
@@ -112,6 +113,7 @@ export interface WriteTurn {
 }
 
 export interface LiveTurn {
+  native?: import('../ai/native-work.ts').NativeWork;
   ask?: import('../ai/questions.ts').QuestionHandler;
   mode?: ChatMode;
   diagnostics?: ReturnType<typeof scope>;
