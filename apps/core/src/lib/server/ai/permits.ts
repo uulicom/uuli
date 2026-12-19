@@ -261,6 +261,12 @@ export function closePermitCall(call: PermitCall): void {
   for (const p of [...state.pending.values()]) if (p.call === call) p.settle(false, NO_ANSWER);
 }
 
+// A deleted chat cannot answer, including through an older HUD card.
+export function closeChatPermits(chat: string) {
+  for (const call of state.calls.values()) if (call.chat === chat) closePermitCall(call);
+  forgetPermits('chat:' + chat);
+}
+
 /** The open call this bearer token belongs to, or null. */
 export function permitCallOf(token: string): PermitCall | null {
   if (!token) return null;

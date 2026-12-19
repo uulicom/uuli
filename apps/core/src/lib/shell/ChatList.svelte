@@ -9,6 +9,7 @@
   } from '#lib/chats/chat-order.ts';
   import { pulls, watchPulls } from '#lib/chats/pulls.svelte.ts';
   $effect(watchPulls);
+  import DeleteWork, { deletionWork } from '#lib/chats/DeleteWork.svelte';
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import { page } from '$app/state';
   import type { Snippet } from 'svelte';
@@ -777,6 +778,11 @@
     | null
   >(null);
   let busy = $state(false);
+  const work = $derived.by(() => {
+    if (!ask) return null;
+    if (ask.kind === 'chats') return deletionWork(ask.ids);
+    return ask.withChats ? deletionWork(inside(ask.id).map((c) => c.id)) : null;
+  });
   const asked = $derived.by(() => {
     const a = ask;
     if (!a) return null;
@@ -1413,7 +1419,7 @@
 {#if ask && asked}
   <Confirm
     title={asked.title}
-    confirm={asked.confirm}
+    confirm={work ? 'Stop work and delete' : asked.confirm}
     {busy}
     onconfirm={confirmed}
     oncancel={() => (ask = null)}
@@ -1425,6 +1431,7 @@
         Also delete its {chatsWord(asked.n)}
       </label>
     {/if}
+    {#if work}<DeleteWork {work} />{/if}
   </Confirm>
 {/if}
 

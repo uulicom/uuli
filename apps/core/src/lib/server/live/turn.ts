@@ -298,7 +298,8 @@ export function openTurn(opts: {
   };
   open.set(keyOf(turn.token), turn);
   enders.set(turn, ended);
-  opts.signal?.addEventListener('abort', () => closeTurn(turn), { once: true });
+  if (opts.signal?.aborted) closeTurn(turn);
+  else opts.signal?.addEventListener('abort', () => closeTurn(turn), { once: true });
   return turn;
 }
 
@@ -343,6 +344,10 @@ export function closeTurn(turn: LiveTurn): void {
   delete turn.onTool;
   open.delete(keyOf(turn.token));
   enders.get(turn)?.abort();
+}
+
+export function closeChatTurns(chat: string) {
+  for (const turn of open.values()) if (turn.chat === chat) closeTurn(turn);
 }
 
 /** How many turns are open now, for tests. */
