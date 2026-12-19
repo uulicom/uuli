@@ -10,7 +10,8 @@
   let { ask, setup, cancel }: { ask: PermitAsk; setup: CliProposal; cancel: () => void } = $props();
   let project = $state('');
   let label = $state(untrack(() => setup.executable.split('/').at(-1) ?? ''));
-  let scope = $state<'chat' | 'folder'>('chat');
+  const canUseFolder = $derived(!!setup.folder && !setup.folderTaken);
+  let scope = $derived<'chat' | 'folder'>(canUseFolder ? 'folder' : 'chat');
   let error = $state(''),
     busy = $state(false);
   const inputs: HTMLInputElement[] = [];
@@ -116,15 +117,15 @@
         />
       </label>
     {/each}
-    {#if setup.folder && !setup.folderTaken}
+    {#if canUseFolder}
       <div class="grid gap-1 min-w-0">
         <span class="font-medium">Use in</span>
         <Dropdown
           class="w-full"
           label="Use in"
           options={[
-            { value: 'chat', label: 'This chat only' },
-            { value: 'folder', label: 'All chats in this folder' }
+            { value: 'folder', label: 'All chats in this folder' },
+            { value: 'chat', label: 'This chat only' }
           ]}
           bind:value={scope}
         />
