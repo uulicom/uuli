@@ -1,3 +1,5 @@
+import { record } from '../diagnostics.ts';
+import { previewHead } from './worktree.ts';
 import { openApp, openItem } from '@uuli/platform';
 import { previewRows, previewToken, readyUrl } from './dev-server.ts';
 import { approvePreview, previewAllowed } from './preview-approval.ts';
@@ -51,6 +53,10 @@ export async function requestBrowser(
       r.session === s?.id &&
       (!configuration || r.configuration?.toLowerCase() === configuration.toLowerCase())
   );
+  const intent = turn.write?.previewIntent;
+  if (intent?.declined) return said('Preview cancelled. Do not retry.');
+  if (intent?.app && intent.startedToken && !port)
+    port = rows.find((r) => r.token === intent.startedToken)?.port;
   const targets = rows.filter((r) => r.primary);
   port ??=
     targets.length === 1
@@ -62,7 +68,6 @@ export async function requestBrowser(
           : undefined;
   const config = rows.find((r) => r.port === port);
   if (!config) return said('Choose a running preview by port. Use status to see available ports.');
-  const intent = turn.write?.previewIntent;
   browser ??=
     (intent?.browser && !intent.implicitBrowser
       ? (intent.browser as Browser)
@@ -72,6 +77,11 @@ export async function requestBrowser(
   if (!s || !port || !(await previewAllowed(turn)))
     return said('Select a running development server by port.');
   const token = previewToken(s.id, port);
+  if (
+    intent?.app &&
+    (intent.startedToken !== token || !token || (intent.browser && browser !== intent.browser))
+  )
+    return said('Open only the requested app and browser after the matching server is ready.');
   const url = token && (await readyUrl(s.id, port));
   if (!token || !url)
     return said('This session has no verified HTTP preview on that port. Check dev_server status.');
@@ -101,8 +111,12 @@ export async function requestBrowser(
       openApp,
       openItem
     },
-    () => previewAllowed(turn, approved === 'auto' ? 'open-preview' : undefined)
+    async () =>
+      (await previewAllowed(turn, approved === 'auto' ? 'open-preview' : undefined)) &&
+      (!intent?.checkoutHead ||
+        (!!s.worktree && (await previewHead(s.worktree)) === intent.checkoutHead))
   );
+  record('chat.preview', { step: 'browser', outcome: ok ? 'ready' : 'failed' });
   return ok
     ? actionResult('Sent the verified local preview to ' + name + '.', 'changed')
     : said(

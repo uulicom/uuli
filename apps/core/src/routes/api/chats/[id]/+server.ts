@@ -1,4 +1,4 @@
-import { logApproval } from '#lib/server/approval-history.ts';
+import { logApproval, restorePreviewDecisions } from '#lib/server/approval-history.ts';
 import { chatTarget } from '#lib/server/chat-models.ts';
 import { withChatTarget } from '#lib/server/chat-context.ts';
 import { notices, type Notice } from '#lib/chats/card-notices.ts';
@@ -63,6 +63,9 @@ const withAnswerSets = (chat: string, said: Said): Said => ({
 export async function GET({ params }) {
   const found = await getChat(params.id);
   if (!found) error(404);
+  await restorePreviewDecisions(params.id, found.messages).catch(() => {
+    console.error('Uuli could not display older preview approvals.');
+  });
   return json({
     ...found,
     messages: withSets(params.id, found.messages),

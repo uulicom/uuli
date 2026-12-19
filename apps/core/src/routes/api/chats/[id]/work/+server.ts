@@ -82,6 +82,20 @@ async function viewOf(chat: string, ending = false) {
         : 'head',
     resume: saved?.source === path && linked(saved) ? saved.branch : null
   });
+  // An offer arrives while the provider is still answering. Auto can only start
+  // after that answer finishes. Publish the card if the handoff actually waits
+  // for the user, or leave it available after an interrupted handoff.
+  // A new tree can already appear resumable before its session is registered.
+  const projectOption = suggested ? option(suggested) : null;
+  const preparing =
+    projectOption &&
+    offers.includes(projectOption.path) &&
+    choice?.mode === 'auto' &&
+    choice.autoProject === projectOption.shown &&
+    !projectOption.requestId &&
+    waiting(chat).thinking
+      ? projectOption.path
+      : null;
   const ready = session ? await sessionFiles(session) : null;
   return {
     session: session && {
@@ -108,8 +122,8 @@ async function viewOf(chat: string, ending = false) {
       unavailable: ready?.unavailable,
       blocked: ready?.blocked
     },
-    offers: offers.map(option),
-    project: suggested ? option(suggested) : null
+    offers: offers.filter((path) => path !== preparing).map(option),
+    project: preparing ? null : projectOption
   };
 }
 
@@ -281,6 +295,15 @@ async function change(
         (downloads ? ' You allowed package and Git downloads.' : '') +
         (auto ? ' You allowed automatic file creation and edits here for this session.' : '')
     };
+  }
+  if (body.stopPreviews !== undefined) {
+    const session = sessionOf(chat);
+    if (!session || session.id !== body.session)
+      return { ok: false, message: 'This work session already ended.' };
+    const { stopListedPreviews } = await import('#lib/server/live/resources.ts');
+    if (!(await stopListedPreviews(chat, session.id, body.stopPreviews)))
+      return { ok: false, message: 'The running services changed. Check the list again.' };
+    return { ok: true, receipt: 'You stopped all running development services in this chat.' };
   }
   if (body.stop === true || body.stopPreview === true) {
     const session = sessionOf(chat);

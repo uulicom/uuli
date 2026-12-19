@@ -3479,3 +3479,79 @@ test('Auto prepares a fresh worktree only for direct development requests', asyn
   ])
     assert.ok(!requestsDevelopment(ask), ask);
 });
+
+for (const fallback of [false, true])
+  test(
+    'Auto keeps the worktree card hidden until a real choice is needed: ' +
+      (fallback ? 'manual fallback' : 'isolated start'),
+    async (t) => {
+      const { createChat, say } = await import('../src/lib/server/chats.ts');
+      const { fakeCli } = await import('./fake-cli.ts');
+      const { toolThrough } = await import('./tool-notes.ts');
+      const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
+      const { GET } = await import('../src/routes/api/chats/[id]/work/+server.ts');
+      const { idOf, chatChoiceKey } = await import('../src/lib/server/chat-models.ts');
+      const { projectKey, isolationKey } = await import('../src/lib/server/folder-defaults.ts');
+      const { workRequest, finishWorkRequest } =
+        await import('../src/lib/server/live/work-wait.ts');
+      const mem = await memory();
+      await mem.setSetting('access', ACCESS);
+      const { id } = await createChat({});
+      const project = '~/Code/saltmarsh';
+      await mem.setSetting(projectKey(id), project);
+      await mem.setSetting(isolationKey(id), true);
+      await mem.setSetting(chatChoiceKey(id), {
+        profile: idOf(ACCESS.agent),
+        mode: 'auto',
+        autoProject: project
+      });
+      const view = async () => (await GET({ params: { id } } as Parameters<typeof GET>[0])).json();
+      const stop = new AbortController();
+      t.after(() => {
+        stop.abort();
+        useCliRunner(null);
+        stopSession(id);
+        clearOffers(id);
+      });
+      let during: Awaited<ReturnType<typeof view>> | undefined,
+        receipt = '';
+      const fake = fakeCli(async (run) => {
+        if (fake.runs.length === 1) {
+          receipt = await toolThrough(run, 'offer_work_session', { path: project });
+          during = await view();
+          if (fallback) {
+            await mem.setSetting(isolationKey(id), false);
+            during = await view();
+          }
+        }
+        return { text: 'Checked the session.' };
+      });
+      useCliRunner(fake.runner);
+      const run = say(id, 'I need you to poll PR 829. And then run both marketing and admin.', {
+        signal: stop.signal
+      });
+      for (let i = 0; i < 300 && !sessionOf(id) && !workRequest(id, 'start', realRepo()); i++)
+        await new Promise((r) => setTimeout(r, 10));
+      const request = workRequest(id, 'start', realRepo());
+      if (!during) {
+        stop.abort();
+        await run;
+      }
+      assert.ok(during);
+      assert.deepEqual(during.offers, []);
+      assert.equal(during.project, null);
+      assert.doesNotMatch(receipt, /waiting for your approval|card .*above/);
+      if (fallback) {
+        assert.ok(request);
+        const manual = await view();
+        assert.equal(manual.offers[0].requestId, request);
+        finishWorkRequest(id, request, null);
+      } else {
+        assert.equal(request, undefined);
+        assert.ok(sessionOf(id)?.worktree);
+      }
+      await run;
+      assert.equal(fake.runs.length, fallback ? 1 : 2);
+      if (!fallback) assert.deepEqual((await view()).offers, []);
+    }
+  );

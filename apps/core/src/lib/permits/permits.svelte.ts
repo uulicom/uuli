@@ -51,6 +51,7 @@ export async function answer(
     | import('../credentials.ts').CredentialChoice
     | import('./types.ts').ChatSelection
     | string[][]
+    | 'save'
     | 'session'
     | 'always'
     | import('../chats/pull-status.ts').PullStep

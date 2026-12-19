@@ -1,3 +1,5 @@
+import { appLaunch, appCommand } from './preview-intent.ts';
+import { saveDefaults } from '../folder-defaults.ts';
 import { previewEvidence, previewAdvice, type Issue } from './preview-issues.ts';
 import { checkPreviewFiles, linkPreviewFiles, PreviewFileError } from './preview-files.ts';
 import { privateAccess, allowSession, allowAlways, forgetSession } from './preview-access.ts';
@@ -55,14 +57,17 @@ type Server = Spec & {
 type Input = Partial<Pick<Spec, 'port' | 'command' | 'configuration'>> & {
   action: 'start' | 'restart' | 'status' | 'stop';
 };
-const state = globalThis as typeof globalThis & { uuliServers?: Map<number, Server> };
+type LaunchJob = { ports: number[]; name?: string; cancel: AbortController; waiting: boolean };
+const state = globalThis as typeof globalThis & {
+  uuliServers?: Map<number, Server>;
+  uuliDiscovering?: Set<Server>;
+  uuliLaunchJobs?: Map<string, LaunchJob>;
+};
 const servers = (state.uuliServers ??= new Map<number, Server>());
-// Several endpoints can belong to a single foreground process group.
-const discovering = new Set<Server>();
-const jobs = new Map<
-  string,
-  { ports: number[]; name?: string; cancel: AbortController; waiting: boolean }
->();
+// A launch can be active before it has a visible endpoint, including across a Dev reload.
+const discovering = (state.uuliDiscovering ??= new Set<Server>());
+const jobs = (state.uuliLaunchJobs ??= new Map<string, LaunchJob>());
+export const previewsRunning = () => servers.size > 0 || discovering.size > 0 || jobs.size > 0;
 function pendingStatus(job: NonNullable<ReturnType<typeof jobs.get>>) {
   const where = job.ports.length ? ' on port ' + job.ports.join(', ') : '';
   return (
@@ -446,7 +451,7 @@ export function supervise(
 }
 
 async function sameEnvironment(session: Session, env: Environment) {
-  const current = await developmentFor(session, env.launch.name);
+  const current = await developmentFor(session, env.launch.name, env.draft);
   if (!current || current.stamp !== env.stamp) return false;
   for (const service of current.launch.services) {
     if (!service.credentials.length) continue;
@@ -486,7 +491,11 @@ export function previewSettled(
 ) {
   if (target)
     return rows.some((r) => r.port === target && (r.ready || (!!r.httpStatus && left < 1200)));
-  return rows.some((r) => r.ready) || rows.every((r) => !r.dynamic) || left < 1200;
+  return (
+    rows.some((r) => r.ready) ||
+    rows.every((r) => !r.dynamic && (r.httpStatus ?? 0) < 500) ||
+    left < 1200
+  );
 }
 function describeAll(rows: Endpoint[]) {
   const important = rows.filter(
@@ -593,7 +602,12 @@ export async function manageServer(turn: LiveTurn, input: Input) {
     return said('Use an isolated work session.');
   const id = session.id;
   const job = jobs.get(id);
-  const named =
+  const intent = turn.write?.previewIntent;
+  const starting = input.action === 'start' || input.action === 'restart';
+  const app = starting ? intent?.app : undefined;
+  if (starting && intent?.declined) return said('The request was declined. Do not retry.');
+  const draft = intent?.draft;
+  let named =
     input.configuration?.trim() ??
     ((input.action === 'start' || input.action === 'restart') && !input.command && !input.port
       ? turn.write?.previewIntent?.configuration
@@ -604,7 +618,40 @@ export async function manageServer(turn: LiveTurn, input: Input) {
     (!input.port || job.ports.includes(input.port) || input.action !== 'status')
   )
     return actionResult(pendingStatus(job), 'read');
-  const profile = input.action === 'stop' ? undefined : await developmentFor(session, named);
+  let profile = input.action === 'stop' ? undefined : await developmentFor(session, named, draft);
+  if (app && intent) {
+    if (
+      intent.pr &&
+      (intent.checkedOut !== intent.pr ||
+        !intent.checkoutHead ||
+        intent.checkoutHead !== (await previewHead(session.worktree)))
+    )
+      return said(
+        'Check out the requested PR in this worktree before starting the app. Its revision must still match.'
+      );
+    if (!named && profile) {
+      const candidates = profile.launches.filter((l) => appLaunch(app, l));
+      if (candidates.length > 1)
+        return said(
+          'Choose one matching configuration: ' + candidates.map((l) => l.name).join(', ')
+        );
+      if (candidates.length === 1) {
+        named = candidates[0].name;
+        profile = await developmentFor(session, named, draft);
+      }
+    }
+    if (
+      (profile && !appLaunch(app, profile.launch)) ||
+      (!profile && (intent.configure || draft || !input.command || !appCommand(app, input.command)))
+    )
+      return said(
+        'Only the requested app may start. Inspect folder_settings and propose one matching sandbox configuration if missing. Then start it by name.'
+      );
+    if (intent.port && intent.port !== (profile?.launch.services[0].port ?? input.port))
+      return said('Use the requested port.');
+    if (draft && profile?.launch !== draft)
+      return said('Start the reviewed app configuration alone.');
+  }
   const mine = previewRows().filter((row) => row.session === id);
   if (named && !profile && input.action !== 'stop')
     return said('Unknown launch configuration. Use status to list this folder’s configurations.');
@@ -676,6 +723,7 @@ export async function manageServer(turn: LiveTurn, input: Input) {
         (!input.port || input.port === one.port)))
       ? profile
       : undefined;
+  if (app && profile && !env) return said('Start the matching configuration by name alone.');
   if (named && !env) return said('Check the configuration name.');
   if (restart && !env && !old) return said('Choose a running server or configuration to restart.');
   const command = restart ? old?.command : input.command;
@@ -744,7 +792,15 @@ export async function manageServer(turn: LiveTurn, input: Input) {
       trust ? { sessionDefault: env?.launch.access === 'session' } : undefined;
     if (cancel.signal.aborted) return said('Startup cancelled.');
     const first = services[0];
-    const intent = turn.write?.previewIntent;
+    const setup: { save?: boolean } | undefined = env?.draft ? {} : undefined;
+    if (setup && env) {
+      fields.Project = env.project;
+      fields.Browser =
+        intent?.browser && !intent.implicitBrowser ? intent.browser : env.launch.browser;
+      if (intent?.pr)
+        fields.Revision = 'PR #' + intent.pr + ' · ' + intent.checkoutHead!.slice(0, 10);
+      if (!internet) fields['Internet access'] = 'Off';
+    }
     const startKey =
       trust?.reusable && !restart ? JSON.stringify([id, trust.stamp, trust.reusable]) : undefined;
     const firstAttempt = !intent?.used?.has('dev-server');
@@ -755,34 +811,39 @@ export async function manageServer(turn: LiveTurn, input: Input) {
         port: first.port ?? 0,
         command: first.command,
         configuration: name,
+        setup,
+        app,
         privateSettings,
         trusted,
         internet,
-        remember,
+        remember: setup ? undefined : remember,
         startKey,
         reusable: trust?.reusable,
         restart,
         explicitReview: !!env && env.launches[0] !== env.launch
       },
-      trusted
-        ? 'Run these services as your Mac user?'
-        : internet
-          ? privateSettings
-            ? 'Start with internet access and private variables?'
-            : 'Start with internet access?'
-          : privateSettings
-            ? 'Start with private variables?'
-            : restart
-              ? 'Restart this preview?'
-              : services.length > 1
-                ? 'Start these services?'
-                : 'Start a development server?',
-      protectedLaunch
-        ? (trusted
-            ? 'These commands and their children run outside the sandbox. They can change files across your Mac, use credentials, access the internet and expose servers to your network. '
-            : internet
-              ? 'Online services and their child processes can connect to the internet and local network. They can send project data and credentials they can read. '
-              : '') +
+      setup
+        ? 'Set up and start ' + name + '?'
+        : trusted
+          ? 'Run these services as your Mac user?'
+          : internet
+            ? privateSettings
+              ? 'Start with internet access and private variables?'
+              : 'Start with internet access?'
+            : privateSettings
+              ? 'Start with private variables?'
+              : restart
+                ? 'Restart this preview?'
+                : services.length > 1
+                  ? 'Start these services?'
+                  : 'Start a development server?',
+      (setup ? 'Run in this isolated worktree’s sandbox. ' : '') +
+        (protectedLaunch
+          ? (trusted
+              ? 'These commands and their children run outside the sandbox. They can change files across your Mac, use credentials, access the internet and expose servers to your network. '
+              : internet
+                ? 'Online services and their child processes can connect to the internet and local network. They can send project data and credentials they can read. '
+                : '') +
             (privateSettings
               ? 'Each command and its children can read the listed files and credentials. Private files are linked until the command stops.'
               : trusted
@@ -793,7 +854,7 @@ export async function manageServer(turn: LiveTurn, input: Input) {
               : turn.mode === 'auto' && !trust
                 ? ' This revision needs one-time review because its source could not be verified as internal.'
                 : '')
-        : 'These commands can edit this worktree. They run in the sandbox until stopped or the session ends.',
+          : 'These commands can edit this worktree. They run in the sandbox until stopped or the session ends.'),
       fields,
       cancel.signal
     );
@@ -807,12 +868,31 @@ export async function manageServer(turn: LiveTurn, input: Input) {
     const allowed = async () =>
       !cancelled() &&
       (await previewAllowed(turn, approved === 'auto' ? 'dev-server' : undefined)) &&
+      (!app ||
+        !intent?.checkoutHead ||
+        (await previewHead(session.worktree!)) === intent.checkoutHead) &&
       (!env || (await sameEnvironment(session, env))) &&
       (!trust || (await previewHead(session.worktree!)) === trust.head) &&
       (!trusted ||
         ((await previewHead(session.worktree!)) === revision &&
           (dirty || (await cleanPreview(session.worktree!)))));
     if (!(await allowed())) return said('Session or preview settings changed.');
+    if (env && setup?.save) {
+      const folder = env.ctx.path[0].id;
+      try {
+        await saveDefaults(folder, { ...env.defaults, development: env.config }, env.defaults);
+      } catch {
+        return said(
+          'Folder settings changed or could not be saved. Inspect them again before starting.'
+        );
+      }
+      const saved = await developmentFor(session, env.launch.name);
+      if (!saved || saved.stamp !== env.stamp)
+        return said('The saved launch changed. Nothing ran.');
+      env = saved;
+      if (intent) delete intent.draft;
+      if (!(await allowed())) return said('Session or preview settings changed.');
+    }
     if (env && trust && remember?.selected === 'always') {
       const updated = await allowAlways(session, env);
       if (!updated)
@@ -932,7 +1012,9 @@ export async function manageServer(turn: LiveTurn, input: Input) {
       }
       await delay(400);
       await Promise.all(
-        started.filter((s) => !s.dynamic && !s.httpStatus).map((s) => readyUrl(id, s.port))
+        started
+          .filter((s) => !s.dynamic && (!s.httpStatus || s.httpStatus >= 500))
+          .map((s) => readyUrl(id, s.port))
       );
       const rows = launched();
       if (
@@ -950,7 +1032,11 @@ export async function manageServer(turn: LiveTurn, input: Input) {
         : rows.filter((r) => r.ready).length === 1
           ? rows.find((r) => r.ready)
           : undefined;
-      if (primary && turn.write?.previewIntent?.server && (approved === 'auto' || protectedLaunch))
+      if (
+        primary &&
+        turn.write?.previewIntent?.server &&
+        (approved === 'auto' || protectedLaunch || setup)
+      )
         turn.write.previewIntent.startedToken = primary.token;
       if (env)
         record('chat.environment', {

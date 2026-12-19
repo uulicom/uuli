@@ -1,5 +1,6 @@
+import { record } from '../diagnostics.ts';
 import { logApproval } from '../approval-history.ts';
-import { previewCommand } from './preview-intent.ts';
+import { appCommand, previewCommand } from './preview-intent.ts';
 import { askLocal, closePermitCall, openPermitCall } from '../ai/permits.ts';
 import { openMatcher } from '../gate/match.ts';
 import { macCommandsAvailable, reviewable } from './mac-command.ts';
@@ -26,12 +27,38 @@ type Action =
       remember?: { selected?: 'session' | 'always'; sessionDefault?: boolean };
       configuration?: string;
       explicitReview?: boolean;
+      app?: string;
+      setup?: { save?: boolean };
     }
   | { kind: 'open-preview'; port: number; browser: string; token: string; single: boolean };
 
+// Record what was approved even if installation or startup later fails.
+// Only use the reviewed configuration label and permission flags, never the command or files.
+function launchDecision(action: Extract<Action, { kind: 'dev-server' }>) {
+  const target = action.configuration
+    ? '“' + action.configuration + '”'
+    : 'the preview on port ' + action.port;
+  const access = [
+    action.trusted ? 'outside the sandbox' : '',
+    action.internet ? 'internet access' : '',
+    action.privateSettings ? 'private variables' : ''
+  ].filter(Boolean);
+  const detail = access.length ? ' (' + access.join(', ') + ')' : '';
+  const what = target + detail;
+  if (action.setup?.save)
+    return 'You approved saving ' + target + ' in this folder and starting it once' + detail + '.';
+  if (action.remember?.selected === 'always')
+    return 'You chose Always allow for ' + what + ' in this folder.';
+  return (
+    'You approved ' +
+    what +
+    (action.remember?.selected === 'session' ? ' for this work session.' : ' once.')
+  );
+}
+
 function requested(turn: LiveTurn, action: Action) {
   const intent = turn.write?.previewIntent;
-  if (!intent) return false;
+  if (!intent || intent.declined) return false;
   if (
     intent.used?.has(action.kind) &&
     !(
@@ -50,10 +77,14 @@ function requested(turn: LiveTurn, action: Action) {
   if (intent.port && intent.port !== action.port) return false;
   if (action.kind === 'dev-server')
     return (
+      !action.setup &&
       (!(action.trusted || action.privateSettings || action.internet) || !!action.reusable) &&
-      (intent.configuration
-        ? intent.configuration === action.configuration
-        : !action.explicitReview) &&
+      (intent.app
+        ? action.app === intent.app ||
+          (!action.configuration && appCommand(intent.app, action.command))
+        : intent.configuration
+          ? intent.configuration === action.configuration
+          : !action.explicitReview) &&
       intent.server === (action.restart ? 'restart' : 'start') &&
       previewCommand(action.command, action.port)
     );
@@ -129,6 +160,7 @@ export async function approvePreview(
     return false;
   const preview = action.kind;
   const intent = w.previewIntent;
+  if (intent?.declined) return false;
   if (intent && (await previewAllowed(turn, preview)) && requested(turn, action)) {
     if (cancel?.aborted) return false;
     // Reserve before awaiting the audit write so parallel calls cannot reuse this request.
@@ -153,6 +185,11 @@ export async function approvePreview(
       cancel?.aborted
     )
       return false;
+    record('chat.preview', {
+      step: preview,
+      outcome: 'automatic',
+      reason: action.kind === 'dev-server' && action.reusable ? 'grant' : 'request'
+    });
     w.macCommand.decision(
       action.kind === 'checkout-pr'
         ? 'Auto approved checkout of PR #' + action.number + ' in this worktree.'
@@ -179,10 +216,17 @@ export async function approvePreview(
   }
   const call = openPermitCall({ scope: 'chat:' + w.chat, chat: w.chat, where: 'A chat' }, [], true);
   try {
+    const started = Date.now();
+    record('chat.preview', {
+      step: preview,
+      outcome: 'review',
+      reason: action.kind === 'dev-server' && action.setup ? 'setup' : 'permission'
+    });
     const yes = await askLocal(
       call,
       {
         preview,
+        ...(action.kind === 'dev-server' && action.setup ? { setupPreview: action.setup } : {}),
         title,
         detail,
         ...(action.kind === 'dev-server' && action.trusted ? { trusted: true as const } : {}),
@@ -194,6 +238,13 @@ export async function approvePreview(
       input,
       AbortSignal.any([w.macCommand.signal, turn.signal, ...(cancel ? [cancel] : [])])
     );
+    record('chat.preview', {
+      step: preview,
+      outcome: yes ? 'allowed' : 'cancelled',
+      ms: Math.max(0, Date.now() - started)
+    });
+    if (yes && action.kind === 'dev-server') w.macCommand.decision(launchDecision(action));
+    if (!yes && intent) intent.declined = true;
     return !!yes && (await previewAllowed(turn)) && !cancel?.aborted;
   } finally {
     closePermitCall(call);

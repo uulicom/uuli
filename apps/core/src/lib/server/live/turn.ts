@@ -114,6 +114,7 @@ export interface LiveTurn {
   mode?: ChatMode;
   diagnostics?: ReturnType<typeof scope>;
   onTool?: () => void;
+  decision?: (text: string) => void;
   shareUpdate?: (text: string, blocked?: boolean) => boolean;
   canStartChats?: boolean;
   devTools?: import('./dev-tools.ts').DevTools;

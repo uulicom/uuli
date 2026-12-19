@@ -445,7 +445,9 @@
             }}
           />
         {:else if options}
-          <p class="text-caption">No supported dev scripts found in the root package.json.</p>
+          <p class="text-caption">
+            No supported dev scripts found in this project or its declared workspaces.
+          </p>
         {/if}
         <p class="text-caption">
           All services in {config.name} start together. Leave the port blank to discover it.

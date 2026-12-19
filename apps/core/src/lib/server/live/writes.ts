@@ -58,6 +58,7 @@ import {
   statPrint
 } from './journal.ts';
 import {
+  actionResult,
   cutLine,
   said,
   SECRET_LINE,
@@ -790,7 +791,7 @@ export function previewPurpose(text: string, purpose?: PreviewPurpose): PreviewP
 
 /**
  * Offers a work session for a repo. Only a folder a
- * read reaches, inside a git repo, that may be added; the session starts only on their click.
+ * read reaches, inside an eligible git repo. Auto can handle a previously approved checkout.
  */
 export function offerSession(turn: LiveTurn, asked: string, purpose?: PreviewPurpose): LiveRead {
   const w = writer(turn);
@@ -806,6 +807,11 @@ export function offerSession(turn: LiveTurn, asked: string, purpose?: PreviewPur
   if (w.offered && w.offered !== repo) w.noReplay = true;
   w.offered = repo;
   offer(w.chat, repo, w.canPreview ? previewPurpose(turn.typed, purpose) : undefined);
+  if (turn.mode === 'auto' && turn.project === repo)
+    return actionResult(
+      'Work session requested. End this reply here. Uuli will check Auto permissions, ask only if needed and continue when ready. Do not announce an approval card.',
+      'read'
+    );
   const where = shown(repo, r.home);
   return {
     waiting: true,

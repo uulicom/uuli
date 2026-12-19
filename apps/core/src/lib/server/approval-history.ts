@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { AccessChoice, AgentChoice } from '@uuli/contract';
+import { clock, type AccessChoice, type AgentChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import type { PermitAsk } from '../permits/types.ts';
 import type { permissionChoices } from '../chats/permissions.ts';
@@ -9,6 +9,7 @@ import { catalog, idOf, chatChoiceKey, chatTarget } from './chat-models.ts';
 
 type Category =
   | `credential:${import('../credentials.ts').Service}`
+  | 'folder-settings'
   | 'development-environment'
   | 'dev-server-trusted'
   | 'dev-server-internet'
@@ -121,6 +122,7 @@ function categoryOf(view: PermitAsk): Category {
   if (local.preview === 'dev-server' && local.trusted) return 'dev-server-trusted';
   if (local.preview === 'dev-server' && local.internet) return 'dev-server-internet';
   if (local.preview) return local.preview;
+  if (local.folderSettings) return 'folder-settings';
   if (local.commit) return 'commit';
   if (local.pullRequest) return 'pull-request';
   if (local.macCommand) return 'mac-command';
@@ -150,12 +152,77 @@ export function permitAudit(view: PermitAsk) {
             ? 'session'
             : usualScope)
     );
-    const batch = view.chats?.choice;
-    if (batch?.worktrees && decision === 'allowed') {
-      await log('work-session', 'session');
-      if (batch.commands) await log('commands', 'session');
-      if (batch.autoSave) await log('file-saving', 'session');
-    }
+    if (
+      recorded &&
+      decision === 'allowed' &&
+      view.local?.setupPreview?.save &&
+      !(await log('folder-settings', 'once'))
+    )
+      return false;
     return recorded;
   };
+}
+
+// Older launches kept the scope, but no configuration name. Restore only the
+// displayed trail, never the saved answer, agent context or permission itself.
+export async function restorePreviewDecisions(
+  chat: string,
+  messages: Pick<import('./chats.ts').ChatMessage, 'role' | 'created_at' | 'trail'>[]
+) {
+  const missing = messages.flatMap(({ role, created_at, trail }) => {
+    if (
+      role !== 'uuli' ||
+      !trail?.steps?.some((step) => step.text === 'Managing the local preview')
+    )
+      return [];
+    // A saved grant and a manual decision can share a scope. Keep explicit receipts authoritative.
+    if (
+      trail.decisions?.some(
+        (d) =>
+          d.startsWith('You approved “') ||
+          d.startsWith('You approved saving “') ||
+          d.startsWith('You approved the preview on port ') ||
+          d.startsWith('You chose Always allow for ') ||
+          d.startsWith('Auto approved the ') ||
+          d.startsWith('Preview approval · ')
+      )
+    )
+      return [];
+    const end = new Date(created_at).getTime();
+    return [{ trail, start: end - trail.ms, end, receipts: [] as string[] }];
+  });
+  if (!missing.length) return;
+  const { rows } = await (
+    await memory()
+  ).db.query<{ decided_at: string; category: string; scope: string }>(
+    `select decided_at, category, scope from approval_history
+     where chat_id=$1 and category in ('dev-server','dev-server-internet','dev-server-trusted')
+       and decision='allowed' and scope in ('once','session','always') order by decided_at`,
+    [chat]
+  );
+  for (const row of rows) {
+    const time = new Date(row.decided_at).getTime();
+    const matches = missing.filter(({ start, end }) => time >= start && time <= end);
+    if (matches.length !== 1) continue;
+    const access =
+      row.category === 'dev-server-trusted'
+        ? 'Outside the sandbox'
+        : row.category === 'dev-server-internet'
+          ? 'Internet access'
+          : '';
+    const scope =
+      row.scope === 'always'
+        ? 'Always allow'
+        : row.scope === 'session'
+          ? 'Allow for this session'
+          : 'Allow once';
+    const at = clock(new Date(time));
+    matches[0].receipts.push(['Preview approval', access, scope, at].filter(Boolean).join(' · '));
+  }
+  for (const { trail, receipts } of missing) {
+    if (!receipts.length) continue;
+    const lines = (trail.decisions ??= []);
+    const browser = lines.findIndex((d) => d.startsWith('Auto approved opening the local preview'));
+    lines.splice(browser < 0 ? lines.length : browser, 0, ...receipts);
+  }
 }

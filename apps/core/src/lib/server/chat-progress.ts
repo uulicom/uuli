@@ -846,6 +846,13 @@ function liveWords(
   const asked = words ? quote(words) : null;
   const dates = datesIn(input);
   switch (tool) {
+    case 'folder_settings':
+      return {
+        kind,
+        text: 'Checking folder settings',
+        done: 'checked folder settings',
+        verb: 'use'
+      };
     case 'start_chats':
       return { kind, text: 'Preparing chats', done: 'requested separate chats', verb: 'use' };
     case 'open_application':

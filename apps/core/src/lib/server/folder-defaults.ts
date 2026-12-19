@@ -107,7 +107,7 @@ export async function folderDefaults(id: string) {
   return safeFolderDefaults(r.rows[0].value ?? {});
 }
 
-export async function saveDefaults(id: string, raw: unknown) {
+export async function saveDefaults(id: string, raw: unknown, expected?: FolderDefaults) {
   const defaults = await checkDefaults(raw, id);
   const db = (await memory()).db;
   const old = await db.transaction(async (tx) => {
@@ -116,6 +116,11 @@ export async function saveDefaults(id: string, raw: unknown) {
       [id, folderKey(id)]
     );
     if (!result.rows.length) error(404);
+    if (
+      expected &&
+      JSON.stringify(safeFolderDefaults(result.rows[0].value ?? {})) !== JSON.stringify(expected)
+    )
+      error(409);
     if (
       !defaults.choice &&
       !defaults.project &&

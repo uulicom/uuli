@@ -2,7 +2,7 @@ import { get, send } from '../api.ts';
 import { toast } from '../ui/toast.svelte.ts';
 import type { PullStatus } from './pull-status.ts';
 
-import type { ChatResources, Preview } from './resources.ts';
+import { serviceId, type ChatResources, type Preview } from './resources.ts';
 export const resources = $state<ChatResources>({ links: {}, servers: [] });
 export const pulls = $state<{ rows: Record<string, PullStatus> }>({ rows: {} });
 let version = 0;
@@ -39,6 +39,27 @@ export async function stopPull(chat: string, job: PullStatus) {
     await refresh();
   } catch {
     toast('Could not update this watch. Check the pull request.');
+  }
+}
+
+export async function stopAllPreviews(rows: Preview[]) {
+  const first = rows[0];
+  if (!first || rows.some((row) => row.chat !== first.chat || row.session !== first.session)) {
+    toast('The running services changed. Check the list again.');
+    return false;
+  }
+  try {
+    const result = await send<{ ok: boolean; message?: string }>(
+      '/api/chats/' + encodeURIComponent(first.chat) + '/work',
+      'POST',
+      { session: first.session, stopPreviews: rows.map(serviceId) }
+    );
+    if (!result.ok) toast(result.message ?? 'The running services changed. Check the list again.');
+    await refresh();
+    return result.ok;
+  } catch {
+    toast('Couldn’t confirm that all services stopped. Check the service list.');
+    return false;
   }
 }
 

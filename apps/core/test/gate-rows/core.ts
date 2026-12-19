@@ -158,6 +158,7 @@ export const BUILDERS = {
   chat: viaAi('chat'),
   'commit-message': viaAi('commit-message'),
   'web-search': viaAi('web-search'),
+  'live:folder_settings': viaLive('live:folder_settings'),
   'live:start_chats': viaLive('live:start_chats'),
   'live:open_application': viaLive('live:open_application'),
   'live:share_update': viaLive('live:share_update'),

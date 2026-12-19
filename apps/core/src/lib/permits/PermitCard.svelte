@@ -42,13 +42,15 @@
 
   const minutes = $derived(Math.max(0, Math.ceil((ask.until - now) / 60_000)));
   const allowWords = $derived(
-    ask.local?.commit
-      ? 'Commit locally'
-      : ask.once
-        ? 'Allow once'
-        : ask.chat
-          ? 'Allow in this chat'
-          : 'Allow for this request'
+    ask.local?.folderSettings
+      ? 'Save settings'
+      : ask.local?.commit
+        ? 'Commit locally'
+        : ask.once
+          ? 'Allow once'
+          : ask.chat
+            ? 'Allow in this chat'
+            : 'Allow for this request'
   );
 
   const fields = $derived(
@@ -92,7 +94,7 @@
     allow: boolean,
     remember: boolean | 'chat' = false,
     launchScope?: 'chat' | 'always',
-    privateChoice?: 'session' | 'always'
+    privateChoice?: 'session' | 'always' | 'save'
   ) {
     if (busy) return;
     busy = true;
@@ -411,17 +413,19 @@
 {:else}
   <ActionCard
     icon="key"
-    label={ask.local?.trusted
-      ? 'Outside the sandbox'
-      : ask.local?.internet
-        ? 'Development server'
-        : ask.local?.privatePreview
-          ? 'Private access in Auto'
-          : ask.connection
-            ? 'Connected tool'
-            : ask.chat && !ask.once
-              ? 'Permission for this chat'
-              : 'One-time permission'}
+    label={ask.local?.folderSettings
+      ? 'Folder settings'
+      : ask.local?.trusted
+        ? 'Outside the sandbox'
+        : ask.local?.internet
+          ? 'Development server'
+          : ask.local?.privatePreview
+            ? 'Private access in Auto'
+            : ask.connection
+              ? 'Connected tool'
+              : ask.chat && !ask.once
+                ? 'Permission for this chat'
+                : 'One-time permission'}
     title={ask.local?.title ?? `Allow ${ask.tool} on ${ask.connection?.label ?? ask.server}?`}
     meta={minutes > 0 ? `Automatically declines in ${minutes} min` : 'Permission expired'}
   >
@@ -478,14 +482,26 @@
       </div>
     {:else}
       <p class="text-content-muted text-caption">
-        {#if ask.local?.privatePreview}
+        {#if ask.local?.setupPreview}
+          Saving adds this configuration to the folder. Private access is for this run only.
+        {:else if ask.local?.privatePreview}
           Always allow saves access for this configuration across this folder’s chats. External or
           unverified pull requests still ask.
         {:else}Allow it only if it is what you asked for. Words from messages or pages can try to
           steer your AI.{/if}
       </p>
       <div class="action-footer">
-        {#if ask.local?.privatePreview}
+        {#if ask.local?.setupPreview}
+          <Button size="sm" disabled={busy} onclick={() => void reply(true)}>Start once</Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            onclick={() => void reply(true, false, undefined, 'save')}
+          >
+            Save and start
+          </Button>
+        {:else if ask.local?.privatePreview}
           <Button
             size="sm"
             disabled={busy}
