@@ -92,7 +92,7 @@ async function uploadServer(uploads: LinearUploads, current: () => Query, signal
 
 // Keep credentials and MCP configuration out of the SDK's generated arguments.
 export function claudeSdk(turn: Turn): ChatDriver {
-  return async ({ start, emit, signal, env, executable }) => {
+  return async ({ start, emit, signal, env, executable, verifyClaude }) => {
     const observe = metricsEnabled() ? observeTokens('claude-sdk') : undefined;
     // The user's installed binary handles its own sign-in. Do not inject OAuth tokens.
     if (!executable || env.CLAUDE_CODE_OAUTH_TOKEN) return false;
@@ -109,7 +109,10 @@ export function claudeSdk(turn: Turn): ChatDriver {
     signal.addEventListener('abort', cancel, { once: true });
     try {
       const additions = inputStream();
+      const ready = verifyClaude ? Promise.withResolvers<boolean>() : undefined;
       async function* prompt(): AsyncGenerator<SDKUserMessage> {
+        if (ready && !(await ready.promise)) return;
+        if (signal.aborted) return;
         yield { ...JSON.parse(turn.input), parent_tool_use_id: null, session_id: '' };
         // Keep the control channel open through the final MCP status check.
         if (turn.bindInput || (turn.review && turn.onLoginRequired)) {
@@ -248,6 +251,17 @@ export function claudeSdk(turn: Turn): ChatDriver {
         }
       });
       try {
+        if (ready && verifyClaude) {
+          const started = performance.now();
+          const account = await stream.accountInfo();
+          const ok = await verifyClaude(account.email, signal);
+          record('claude.startup', {
+            identity: !ok ? 'rejected' : account.email ? 'matched' : 'rechecked',
+            ms: Math.round(performance.now() - started)
+          });
+          if (!ok || signal.aborted) return false;
+          ready.resolve(true);
+        }
         for await (const event of stream) {
           if (
             turn.native &&
@@ -348,6 +362,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
         }
         return false;
       } finally {
+        ready?.resolve(false);
         turn.bindInput?.();
         additions.close();
         abortController.abort();

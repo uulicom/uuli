@@ -765,3 +765,22 @@ test('Codex startup records only the phase and duration locally and in exports',
   assert.match(strFromU8(files['events.jsonl']), /codex.startup/);
   for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
 });
+
+test('Claude startup diagnostics retain only an identity outcome and duration', async (t) => {
+  const db = openHistory(join(root, 'claude-startup'));
+  t.after(() => db.close());
+  withHistory(db, () => {
+    record('claude.startup', { identity: 'rechecked', ms: 110 });
+    // @ts-expect-error Never log account details.
+    record('claude.startup', { identity: 'matched', ms: 1, email: secret });
+    // @ts-expect-error No arbitrary strings as outcomes.
+    record('claude.startup', { identity: secret, ms: 1 });
+  });
+  assert.deepEqual(
+    db.read(0).map((r) => r.data),
+    [{ identity: 'rechecked', ms: 110 }]
+  );
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  assert.match(strFromU8(files['events.jsonl']), /claude.startup/);
+  for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
+});

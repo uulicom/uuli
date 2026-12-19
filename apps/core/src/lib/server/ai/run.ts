@@ -193,7 +193,18 @@ async function execute(run: CliRun): Promise<CliOut> {
   try {
     if (verified) await requireKeychain(run);
     if (run.signal?.aborted) return { code: null, stdout: '', stderr: 'stopped', timedOut: false };
-    return await runProcess(run, env, verified?.file);
+    let verifyClaude: DriverHost['verifyClaude'];
+    if (
+      process.platform === 'darwin' &&
+      defaultClaudeChat(run, env) &&
+      (await supportsConfigMask())
+    ) {
+      const { claudeChatIdentity } = await import('../agent-tools.ts');
+      verifyClaude = await claudeChatIdentity(run.agent, run.signal);
+      if (run.signal?.aborted)
+        return { code: null, stdout: '', stderr: 'stopped', timedOut: false };
+    }
+    return await runProcess(run, env, verified?.file, verifyClaude);
   } finally {
     verified?.release();
   }
@@ -276,6 +287,47 @@ export function turnHome(
   writeFileSync(join(dir, 'config.toml'), stringify(kept), { mode: 0o600, flag: 'wx' });
 }
 
+export function defaultClaudeChat(run: CliRun, env: NodeJS.ProcessEnv) {
+  return (
+    run.cli === 'claude' &&
+    run.agent.cli === 'claude' &&
+    !!run.driver &&
+    !run.native &&
+    !run.ownSetup &&
+    run.args[0] === '-p' &&
+    !env.CLAUDE_CONFIG_DIR &&
+    !env.CLAUDE_CODE_OAUTH_TOKEN &&
+    !Object.keys(env).some(
+      (key) => key.startsWith('ANTHROPIC_') || key.startsWith('CLAUDE_CODE_USE_')
+    )
+  );
+}
+
+// Claude retries a permission error on every launch. Keep the file private and report it absent.
+const hideConfig =
+  '(deny file-read* file-test-existence (with errno ENOENT) (literal (param "PRIVATE_CONFIG")))';
+let maskSupport: Promise<boolean> | undefined;
+function supportsConfigMask() {
+  return (maskSupport ??= runTool(
+    '/usr/bin/sandbox-exec',
+    [
+      '-D',
+      'PRIVATE_CONFIG=/var/empty/.claude.json',
+      '-p',
+      '(version 1)(allow default)' + hideConfig,
+      '/usr/bin/true'
+    ],
+    {
+      cwd: '/',
+      env: { PATH: '/usr/bin:/bin', HOME: '/var/empty' },
+      timeoutMs: 2000,
+      maxBuffer: 4096
+    }
+  )
+    .then((result) => result.ok)
+    .catch(() => false));
+}
+
 // Restrict the whole process tree, including Claude calls with approved external tools.
 export function providerBox(
   cli: Exclude<AgentCli, 'grok'>,
@@ -287,12 +339,14 @@ export function providerBox(
     images = [],
     bound,
     command = [],
+    hideClaudeConfig,
     verifiedCodex
   }: {
     setup?: boolean;
     images?: string[];
     bound?: boolean;
     command?: readonly string[];
+    hideClaudeConfig?: boolean;
     verifiedCodex?: string;
   } = {}
 ) {
@@ -338,6 +392,10 @@ export function providerBox(
   for (const image of images) allow(image);
   rules.push('(deny file-read* file-write* (regex #"/uuli-ai-[^/]+(/|$)"))');
   allow(folder, 'subpath', 'file-read* file-write*');
+  if (cli === 'claude' && hideClaudeConfig && !bound && !setup && command[0] === '-p') {
+    args.push('-D', 'PRIVATE_CONFIG=' + join(home, '.claude.json'));
+    rules.push(hideConfig);
+  }
   if (cli === 'codex' && command[0] === 'app-server' && verifiedCodex && !setup && !bound) {
     args.push(
       '-D',
@@ -507,7 +565,12 @@ async function verifiedCodex(run: CliRun, path?: string) {
   return pair;
 }
 
-function runProcess(run: CliRun, env: NodeJS.ProcessEnv, verified?: string): Promise<CliOut> {
+function runProcess(
+  run: CliRun,
+  env: NodeJS.ProcessEnv,
+  verified?: string,
+  verifyClaude?: DriverHost['verifyClaude']
+): Promise<CliOut> {
   return new Promise((resolve, reject) => {
     let file: string = run.cli;
     let args = run.args;
@@ -574,6 +637,7 @@ function runProcess(run: CliRun, env: NodeJS.ProcessEnv, verified?: string): Pro
             images: run.images?.map((p) => realpathSync(p)),
             bound: env.CODEX_HOME === profile || !!env.CLAUDE_CONFIG_DIR,
             command: args,
+            hideClaudeConfig: !!verifyClaude,
             verifiedCodex: verified
           }),
           executable
@@ -592,7 +656,7 @@ function runProcess(run: CliRun, env: NodeJS.ProcessEnv, verified?: string): Pro
       void runDriver(
         run,
         run.driver,
-        { env, executable },
+        { env, executable, verifyClaude },
         (extra) => spawnCli(extra ?? args) as ReturnType<DriverHost['start']>
       ).then(resolve, reject);
       return;
@@ -672,7 +736,7 @@ function runProcess(run: CliRun, env: NodeJS.ProcessEnv, verified?: string): Pro
 async function runDriver(
   run: CliRun,
   driver: ChatDriver,
-  options: Pick<DriverHost, 'env' | 'executable'>,
+  options: Pick<DriverHost, 'env' | 'executable' | 'verifyClaude'>,
   launch: DriverHost['start']
 ): Promise<CliOut> {
   const lifetime = new AbortController();

@@ -530,7 +530,10 @@ test('Claude uses the selected profile’s enabled plugin endpoints without load
   assert.deepEqual(chatServers(ai), { tracker });
 });
 
-async function claudeWire(onFrame: (frame: Record<string, any>) => void) {
+async function claudeWire(
+  onFrame: (frame: Record<string, any>) => void,
+  account: { email?: string } = {}
+) {
   const { EventEmitter } = await import('node:events');
   const stdin = new PassThrough(),
     stdout = new PassThrough();
@@ -565,7 +568,7 @@ async function claudeWire(onFrame: (frame: Record<string, any>) => void) {
               agents: [],
               output_style: 'default',
               available_output_styles: [],
-              account: {}
+              account
             }
           }
         });
@@ -2786,5 +2789,88 @@ test('native Codex requires the reviewed workspace and reports reviews without c
     assert.deepEqual(reviews, ['allowed']);
     assert.doesNotMatch(JSON.stringify(events), /hidden/);
     assert.ok(JSON.stringify(events).includes('command_execution'));
+  }
+});
+
+test('Claude holds the prompt until the selected sign-in matches, with one check for a missing SDK identity', async () => {
+  const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
+  const { claudeChatIdentity } = await import('../src/lib/server/agent-tools.ts');
+  const email = 'fixture@example.invalid';
+  for (const [sdk, second, ok] of [
+    [email.toUpperCase(), email, true],
+    ['another@example.invalid', email, false],
+    [undefined, email, true],
+    [undefined, 'another@example.invalid', false],
+    [undefined, undefined, false]
+  ] as const) {
+    let checks = 0;
+    let sent = 0;
+    const confirm = Promise.withResolvers<void>();
+    useCliRunner(async (run) => {
+      assert.deepEqual(run.args, ['auth', 'status', '--json']);
+      assert.equal(run.input, '');
+      const account = ++checks === 1 ? email : second;
+      if (checks === 2) await confirm.promise;
+      return {
+        code: 0,
+        timedOut: false,
+        stdout: JSON.stringify({ loggedIn: !!account, email: account }),
+        stderr: ''
+      };
+    });
+    const verifyClaude = await claudeChatIdentity({ cli: 'claude' });
+    assert.ok(verifyClaude);
+    const { child, push, stdout } = await claudeWire(
+      (msg) => {
+        if (msg.type !== 'user') return;
+        sent++;
+        push({
+          type: 'result',
+          subtype: 'success',
+          result: 'ok',
+          is_error: false,
+          session_id: 'fake'
+        });
+      },
+      { email: sdk }
+    );
+    const run = claudeSdk({
+      cwd: process.env.HOME!,
+      system: 'fixture',
+      schema: null,
+      local: false,
+      input: JSON.stringify({ type: 'user', message: { role: 'user', content: 'private fixture' } })
+    });
+    const answer = run({
+      signal: AbortSignal.timeout(4000),
+      env: { HOME: process.env.HOME },
+      executable: '/usr/local/bin/claude',
+      start: () => child as unknown as ReturnType<DriverHost['start']>,
+      emit: () => {},
+      verifyClaude
+    });
+    if (!sdk) {
+      await new Promise((r) => setImmediate(r));
+      assert.equal(sent, 0);
+      confirm.resolve();
+    }
+    assert.equal(await answer, ok);
+    assert.equal(sent, ok ? 1 : 0);
+    assert.equal(checks, sdk ? 1 : 2);
+    stdout.end();
+    child.emit('exit', 0);
+  }
+});
+
+test('Claude chat uses the ordinary sandbox without a confirmed default account', async () => {
+  const { claudeChatIdentity } = await import('../src/lib/server/agent-tools.ts');
+  for (const data of [{ loggedIn: false }, { loggedIn: true }, {}]) {
+    useCliRunner(async () => ({
+      code: 0,
+      timedOut: false,
+      stdout: JSON.stringify(data),
+      stderr: ''
+    }));
+    assert.equal(await claudeChatIdentity({ cli: 'claude' }), undefined);
   }
 });

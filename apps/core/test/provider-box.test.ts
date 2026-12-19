@@ -13,7 +13,14 @@ import {
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { useThrowawayHome } from './home.ts';
-import { providerBox, versionBox, turnHome, runCli } from '../src/lib/server/ai/run.ts';
+import {
+  defaultClaudeChat,
+  type CliRun,
+  providerBox,
+  versionBox,
+  turnHome,
+  runCli
+} from '../src/lib/server/ai/run.ts';
 import { callEnv } from '../src/lib/server/agent-env.ts';
 
 const root = realpathSync(useThrowawayHome('provider-box'));
@@ -199,6 +206,24 @@ test(
       return (path: string, tool = '/bin/cat') =>
         spawnSync('/usr/bin/sandbox-exec', [...box, tool, path], { encoding: 'utf8' }).status;
     };
+    const masked = (command: string[], bound = false, setup = false) =>
+      providerBox('claude', home, bound ? named : profile, folder, {
+        command,
+        bound,
+        setup,
+        hideClaudeConfig: true
+      });
+    for (const box of [masked(status), masked(['-p'], true), masked(['-p'], false, true)])
+      assert.ok(!box.join(' ').includes('PRIVATE_CONFIG'));
+    const isolated = masked(['-p']);
+    const access = (path: string, cmd = '/bin/cat') =>
+      spawnSync('/usr/bin/sandbox-exec', [...isolated, cmd, path], { encoding: 'utf8' });
+    assert.match(access(config).stderr, /No such file/);
+    assert.notEqual(access(config, '/usr/bin/touch').status, 0);
+    assert.equal(readFileSync(config, 'utf8'), 'fixture');
+    assert.notEqual(access(other).status, 0);
+    assert.notEqual(access(history).status, 0);
+    assert.equal(access(join(folder, 'temporary'), '/usr/bin/touch').status, 0);
     const read = check(status);
     assert.equal(read(config), 0);
     assert.notEqual(read(config, '/usr/bin/touch'), 0);
@@ -349,4 +374,32 @@ test('Codex background work never inherits Persistent and leaves the original pr
       }
     }
   }
+});
+
+test('only the default sandboxed Claude chat can hide the global configuration', () => {
+  const run: CliRun = {
+    cli: 'claude',
+    agent: { cli: 'claude' },
+    ms: 500,
+    cwd: root,
+    args: ['-p'],
+    input: '',
+    driver: async () => true
+  };
+  assert.ok(defaultClaudeChat(run, {}));
+  for (const env of [
+    { CLAUDE_CONFIG_DIR: '/other' },
+    { CLAUDE_CODE_OAUTH_TOKEN: 'fixture' },
+    { ANTHROPIC_API_KEY: 'fixture' },
+    { CLAUDE_CODE_USE_BEDROCK: '1' }
+  ])
+    assert.ok(!defaultClaudeChat(run, env));
+  for (const change of [
+    { native: {} as CliRun['native'] },
+    { ownSetup: true },
+    { driver: undefined },
+    { args: ['auth', 'status', '--json'] },
+    { cli: 'codex' as const }
+  ])
+    assert.ok(!defaultClaudeChat({ ...run, ...change }, {}));
 });
