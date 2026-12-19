@@ -391,6 +391,10 @@ test('private CLI setup works through the chat tool with no session, values stay
       entry,
       `#!/usr/bin/env node
 const token = process.env.MEADOW_API_TOKEN;
+if (process.argv[2] === 'bad-command') {
+  console.error('Error: EPERM: operation not permitted, open credential_' + token + '.js');
+  process.exit(1);
+}
 if(token && process.argv.slice(2).join(' ')==='projects list' && require('node:fs').existsSync('node_modules/.bin/meadowctl')){
 try { require('node:fs').writeFileSync('connected-write-test','should not happen'); process.exit(7) } catch {}
 console.log(JSON.stringify({project:'Forest Trail',value:token,token:'masked-key-field'}));process.exit(0)}
@@ -474,11 +478,16 @@ console.log(JSON.stringify({loggedIn:true,accounts:mismatch?[]:[{id:process.env.
     if (process.platform === 'darwin') assert.match(JSON.stringify(details), /Forest Trail/);
     if (process.platform === 'darwin') {
       assert.equal(details.result._meta['uuli/outcome'], 'read');
+      const receipts: string[] = [];
+      active.decision = (text) => receipts.push(text);
       const failed = await request('meadowctl', undefined, {
         action: 'run_cli',
         args: ['bad-command']
       });
       assert.equal(failed.result._meta['uuli/outcome'], 'failed');
+      assert.match(JSON.stringify(failed), /file permission error/);
+      assert.match(receipts.at(-1) ?? '', /file permission error/);
+      assert.ok(!JSON.stringify([failed, receipts]).includes(values[0]));
     }
     assert.ok(!JSON.stringify(details).includes(values[0]));
     assert.doesNotMatch(JSON.stringify(details), /masked-key-field/);
@@ -496,7 +505,9 @@ console.log(JSON.stringify({loggedIn:true,accounts:mismatch?[]:[{id:process.env.
         useNow: true
       })
     );
-    assert.match(JSON.stringify(await enrollment), /approved for this work session/);
+    const confirmation = JSON.stringify(await enrollment);
+    assert.match(confirmation, /Keychain for this chat/);
+    assert.match(confirmation, /approved for this work session/);
     const firstRun = await request('trailctl', undefined, {
       action: 'run_cli',
       args: ['projects', 'list']
