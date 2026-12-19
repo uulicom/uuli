@@ -75,7 +75,14 @@ const live = (s: Session, now: number) => !s.stopped && Date.parse(s.ends) > now
 // A Finder move is asynchronous. Keep this checkout out of new grants until it finishes.
 const closing = new Map<string, string>();
 const insideCheckout = (root: string, path: string) => path === root || path.startsWith(root + '/');
-export function sharedCheckout(s: Session) {
+// Old builds kept just the last checkout in settings. While their session records
+// survive, we can also identify earlier checkouts without guessing from a path.
+export function recentTrees(chats: Set<string>) {
+  return all().filter((s) => s.worktree && chats.has(s.chat));
+}
+
+export type Checkout = { chat: string; folder: string; id: string | null; worktree?: Worktree };
+export function sharedCheckout(s: Checkout) {
   return all().some(
     (other) =>
       other.id !== s.id &&
@@ -84,8 +91,9 @@ export function sharedCheckout(s: Session) {
         (other.worktree && insideCheckout(s.folder, other.worktree.source)))
   );
 }
-export function reserveCheckout(s: Session) {
-  if (sessionOf(s.chat)?.id !== s.id || sharedCheckout(s)) return null;
+export function reserveCheckout(s: Checkout) {
+  if (closing.has(s.chat) || (s.id !== null && sessionOf(s.chat)?.id !== s.id) || sharedCheckout(s))
+    return null;
   closing.set(s.chat, s.folder);
   return () => closing.delete(s.chat);
 }

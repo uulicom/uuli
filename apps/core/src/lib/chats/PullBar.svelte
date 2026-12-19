@@ -4,6 +4,7 @@
   import { pulls, stopPull } from './pulls.svelte.ts';
   import { pullLabels, watching } from './pull-status.ts';
   let { chat }: { chat: string } = $props();
+  let failedFor = $state<string>();
   const job = $derived(pulls.rows[chat]);
 </script>
 
@@ -61,10 +62,15 @@
             'Investigate failed checks on PR #' +
               job.number +
               ' in this worktree. Fix failures related to this change, run the relevant tests and report the results.'
-          )}
+          ).catch(() => {
+            failedFor = chat;
+          })}
       >
         Fix failing checks
       </button>
+      {#if failedFor === chat}<span role="alert">
+          Couldn’t request a fix. Try again in the chat.
+        </span>{/if}
     {/if}
     <button
       class="ms-auto rounded-6 px-1.5 py-1 hover:bg-surface-card-hover"

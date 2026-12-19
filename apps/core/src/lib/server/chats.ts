@@ -5,6 +5,7 @@ import {
   folderKey,
   connectorKey,
   isolationKey,
+  previousTreesKey,
   treeKey,
   projectKey,
   safeFolderDefaults
@@ -261,18 +262,20 @@ export async function deleteChat(id: string, opts: { onlyEmpty?: boolean } = {})
         await tx.query(
           `select 1 from chats c where id=$1 and not title_renamed
        and not exists (select 1 from chat_messages m where m.chat_id = c.id)
-       and not exists (select 1 from unfinished u where u.chat_id = c.id) for update`,
-          [id]
+       and not exists (select 1 from unfinished u where u.chat_id = c.id)
+       and not exists (select 1 from settings where key in ($2,$3)) for update`,
+          [id, treeKey(id), previousTreesKey(id)]
         )
       ).rows.length
     )
       return false;
     await nameByDate(tx);
-    await tx.query('delete from settings where key in ($1,$2,$3,$4,$5,$6)', [
+    await tx.query('delete from settings where key in ($1,$2,$3,$4,$5,$6,$7)', [
       chatChoiceKey(id),
       projectKey(id),
       isolationKey(id),
       connectorKey(id),
+      previousTreesKey(id),
       treeKey(id),
       'github-watch:' + id
     ]);

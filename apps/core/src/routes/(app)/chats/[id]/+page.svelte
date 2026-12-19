@@ -1,6 +1,10 @@
 <script lang="ts">
+  import ChatFind from '#lib/chats/ChatFind.svelte';
+  import ChatTitle from '#lib/chats/ChatTitle.svelte';
+  import PromptNav from '#lib/chats/PromptNav.svelte';
   import PullBar from '#lib/chats/PullBar.svelte';
   import ModelPicker from '#lib/chats/ModelPicker.svelte';
+  import { restoreCaret, watchComposer } from '#lib/voice/composer-dictation.ts';
   import Attachments from '#lib/chats/Attachments.svelte';
   import { checkMarkedFiles, withMarkers } from '#lib/chats/attachments.ts';
   import { inputOffset } from '#lib/input-warning.ts';
@@ -15,6 +19,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import type { RevealClip } from '#lib/reveal/voice.ts';
   import { slide } from 'svelte/transition';
+  import { reviewTrees } from '#lib/chats/cleanup.svelte.ts';
   import { askBeforeDelete, mayDelete, saysKept, type DeleteAsk } from '#lib/chats/delete.ts';
   import {
     answerAsking,
@@ -170,15 +175,6 @@
   let savingModel = $state(false);
   const currentAI = $derived(
     progress?.steps.find((s) => s.provider)?.provider ?? chatAI ?? selected?.agent
-  );
-  const providerLabel = $derived(
-    currentAI
-      ? AI_NAME[currentAI]
-      : selected?.privateMode
-        ? 'Private mode'
-        : selected
-          ? 'Choose AI'
-          : 'AI settings'
   );
   $effect(() => {
     void id;
@@ -493,7 +489,19 @@
 
   $effect(() => {
     void id;
-    void tick().then(() => box?.focus());
+    const field = box;
+    if (!field) return;
+    const stop = watchComposer(field);
+    let active = true;
+    void tick().then(() => {
+      if (!active) return;
+      field.focus({ preventScroll: true });
+      restoreCaret(field);
+    });
+    return () => {
+      active = false;
+      stop();
+    };
   });
 
   // A toast sits above the message box, so it never covers what is being typed.
@@ -637,7 +645,9 @@
   }
 
   async function remove() {
-    if (!(await runSave(() => removeChat(id), toast))) return;
+    const target = id;
+    if (!(await reviewTrees([target], 'Delete')) || id !== target) return;
+    if (!(await runSave(() => removeChat(target), toast))) return;
     await goto(chats.list[0] ? `/chats/${chats.list[0].id}` : '/home');
   }
 
@@ -1155,7 +1165,7 @@
     <div class="min-w-0 flex-1">
       <!-- A private chat's real title shows only here; lists show "Private chat, <day>". -->
       <h1 class="text-heading font-display flex items-center gap-2 font-semibold">
-        <span class="truncate">{chats.titles[id] || chat?.title || 'New chat'}</span>
+        {#key id}<ChatTitle {id} title={chats.titles[id] || chat?.title || 'New chat'} />{/key}
         {#if chat?.private}
           <span
             class="text-content-muted shrink-0"
@@ -1175,18 +1185,8 @@
         <p class="text-content-muted text-small truncate">About your day, {dateWords(day)}</p>
       {/if}
     </div>
-    <div class="flex shrink-0 items-center gap-1">
-      <a
-        href={NO_AI_LINE.href}
-        data-chat-ai
-        class="pressable text-accent-label bg-accent-surface text-small me-1 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 font-medium hover:bg-surface-inset"
-        aria-label={currentAI ? 'Chat AI, ' + providerLabel + '. Open AI settings' : providerLabel}
-        title={currentAI
-          ? 'Chat AI · ' + providerLabel + ' · Open AI settings'
-          : 'Open AI settings'}
-      >
-        <Icon name="sparkle" size={14} />{providerLabel}
-      </a>
+    <div class="flex min-w-0 items-center gap-1">
+      {#key id}<ChatFind view={scroller} jumped={() => tail?.jumped()} />{/key}
       <button
         type="button"
         class="{ICON_BTN} text-content-muted hover:bg-surface-card-hover"
@@ -1306,8 +1306,13 @@
   <div
     bind:this={scroller}
     onscroll={readTail}
-    class="min-h-0 flex-1 overflow-y-auto px-6 py-6 md:px-9 [overflow-anchor:none]"
+    class="min-h-0 flex-1 overflow-y-auto ps-6 pe-11 py-6 md:ps-9 [overflow-anchor:none]"
   >
+    {#if lines.some((l) => l.role === 'you')}{#key id}<PromptNav
+          view={scroller}
+          {box}
+          jumped={() => tail?.jumped()}
+        />{/key}{/if}
     <div
       bind:this={content}
       class="@container mx-auto flex min-h-full max-w-[44rem] flex-col gap-5"
@@ -1339,7 +1344,7 @@
                 <span aria-hidden="true">·</span>
                 {#if Number.isFinite(sentTime(l))}{@render timestamp(l)}{:else}{took(l.post.at)} in{/if}
               </header>
-              <div class="markdown text-reading copyable break-words">
+              <div data-find-text class="markdown text-reading copyable break-words">
                 {@html renderMarkdown(l.text)}
               </div>
               <div class="-ms-2 flex flex-wrap items-center gap-0.5">
@@ -1349,11 +1354,13 @@
           {:else if l.role === 'you'}
             {@const delivery = receipts.delivery.get(l.id)}
             <div
+              data-prompt
               class="group ms-auto flex max-w-[85%] flex-col items-end gap-1"
               in:land={{ duration: 200 }}
             >
               <div class="relative">
                 <p
+                  data-find-text
                   class="copyable bg-surface-inset text-reading rounded-14 rounded-ee-4 px-3.5 py-2 break-words whitespace-pre-wrap"
                 >
                   <span class="sr-only">You: </span>{bubbleText(l)}
@@ -1440,7 +1447,7 @@
               {:else}
                 <!-- Uuli's own words, then each piece the AI wrote to send, a card with its own Copy. -->
                 {#if l.text.trim()}
-                  <div class="markdown text-reading copyable break-words">
+                  <div data-find-text class="markdown text-reading copyable break-words">
                     {@html renderMarkdown(l.text)}
                   </div>
                 {/if}
@@ -1722,7 +1729,7 @@
       <span class="sr-only" aria-live="polite">{progress?.updates?.at(-1)?.text ?? ''}</span>
       {#if waitingForSetup}
         {#if progress?.draft}
-          <div class="markdown text-reading break-words" role="status">
+          <div data-find-text class="markdown text-reading break-words" role="status">
             {@html renderMarkdown(progress.draft)}
           </div>
         {/if}
@@ -1750,7 +1757,7 @@
             {/if}
             <p class="sr-only" role="status">{current?.text ?? ''}</p>
             {#if progress.draft}
-              <div class="markdown text-reading break-words" aria-hidden="true">
+              <div data-find-text class="markdown text-reading break-words" aria-hidden="true">
                 {@html renderMarkdown(progress.draft)}
               </div>
             {/if}
@@ -1903,7 +1910,7 @@
             placeholder={listening ? 'Listening…' : 'Message Uuli'}
             aria-label="Message Uuli"
             aria-describedby={draftHint ? 'draft-warning' : undefined}
-            class="composer-scroll copyable text-reading placeholder:text-content-muted min-w-0 flex-auto resize-none bg-transparent py-1.5 pe-2 outline-none"
+            class="composer-scroll copyable cursor-text caret-content-primary text-reading placeholder:text-content-muted min-w-0 flex-auto resize-none bg-transparent py-1.5 pe-2 outline-none"
             onkeydown={typing}></textarea>
           {#if draftHint}
             <DraftWarning

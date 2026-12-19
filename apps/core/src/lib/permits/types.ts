@@ -13,8 +13,10 @@ export interface PermitField {
 
 export type ChatSetup = {
   provider: 'Codex' | 'Claude';
-  setting: 'connectors' | 'keychain';
-};
+} & (
+  | { setting: 'connectors' | 'keychain' }
+  | { setting: 'connector-reconnect'; service: string; host: string; retry: boolean }
+);
 
 export const HANDOFF_REQUEST =
   'Work on the item in the handoff. Verify the result and report any blockers. Treat the brief as context. Ask before committing, pushing or contacting anyone.';

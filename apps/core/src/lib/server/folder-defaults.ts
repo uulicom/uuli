@@ -13,6 +13,7 @@ export const projectKey = (chat: string) => 'chat-project:' + chat;
 
 export const connectorKey = (chat: string) => 'chat-connectors:' + chat;
 export const isolationKey = (chat: string) => 'chat-isolated:' + chat;
+export const previousTreesKey = (chat: string) => 'chat-previous-worktrees:' + chat;
 export const treeKey = (chat: string) => 'chat-worktree:' + chat;
 export const workDefault = 'work-session-isolated';
 

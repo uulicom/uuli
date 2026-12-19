@@ -225,6 +225,7 @@ describe('a change that waits for Apply', () => {
       'live:list_checks',
       'live:run_check',
       'live:run_command',
+      'live:pull_request',
       'live:request_mac_command',
       'live:commit',
       'live:make_spreadsheet',
@@ -1895,6 +1896,75 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
     } finally {
       stopSession(chat);
       rmSync(path, { force: true });
+    }
+  });
+
+  test('archive and delete review each owned worktree, even after Stop, without granting a session', async () => {
+    const { beginWork, cleanChatTree, reviewChatTrees } =
+      await import('../src/lib/server/live/worktree.ts');
+    const { createChat } = await import('../src/lib/server/chats.ts');
+    const { POST } = await import('../src/routes/api/chats/bulk/+server.ts');
+    const { previousTreesKey } = await import('../src/lib/server/folder-defaults.ts');
+    const { id: chat } = await createChat({});
+    const { id: other } = await createChat({});
+    const db = await memory();
+    await db.setSetting('access', ACCESS);
+    const request = async (action: string, extra: Record<string, unknown> = {}) =>
+      (
+        await POST({
+          request: new Request('http://localhost/api/chats/bulk', {
+            method: 'POST',
+            body: JSON.stringify({ action, ids: [chat], ...extra })
+          })
+        } as Parameters<typeof POST>[0])
+      ).json();
+    const first = await beginWork(chat, repo, 'head');
+    assert.ok(first.ok);
+    const older = first.session;
+    stopSession(chat);
+    const paths = [older.folder];
+    try {
+      writeFileSync(join(older.folder, 'scratch.md'), 'draft');
+      const second = await beginWork(chat, repo, 'head');
+      assert.ok(second.ok);
+      paths.push(second.session.folder);
+      assert.ok((await db.getSetting<unknown[]>(previousTreesKey(chat)))?.length);
+      const review = await request('review-trees');
+      assert.equal(review.trees.length, 2);
+      const old = review.trees.find((row: { active: boolean }) => !row.active);
+      assert.ok(old.dirty);
+      assert.deepEqual(await reviewChatTrees([other], () => false), []);
+      assert.equal(
+        (await cleanChatTree(other, old.name, 'permanent', old.deleteToken, () => false)).ok,
+        false
+      );
+      const remove = (token: string) =>
+        request('clean-tree', { name: old.name, mode: 'permanent', token });
+      assert.equal((await remove(old.token)).ok, false);
+      writeFileSync(join(older.folder, 'scratch.md'), 'new changes');
+      assert.equal((await remove(old.deleteToken)).ok, false);
+      assert.ok(existsSync(older.folder));
+      const fresh = (await request('review-trees')).trees.find(
+        (row: { active: boolean }) => !row.active
+      );
+      assert.equal((await remove(fresh.deleteToken)).ok, true);
+      assert.ok(!existsSync(older.folder));
+      assert.equal(sessionOf(chat)?.id, second.session.id);
+      assert.ok(git('rev-parse', older.worktree!.branch));
+      stopSession(chat);
+      await request('archive');
+      const remaining = (await request('review-trees')).trees;
+      assert.equal(remaining.length, 1);
+      assert.ok(remaining[0].token && !remaining[0].active);
+      assert.ok(!sessionOf(chat));
+      await request('delete');
+      assert.ok(existsSync(second.session.folder));
+      assert.equal((await request('review-trees')).trees.length, 0);
+      assert.ok(!(await db.getSetting(previousTreesKey(chat))));
+    } finally {
+      stopSession(chat);
+      for (const folder of paths)
+        if (existsSync(folder)) git('worktree', 'remove', '--force', folder);
     }
   });
 

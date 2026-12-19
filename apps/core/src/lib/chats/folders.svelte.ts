@@ -1,6 +1,7 @@
 // Looking after many chats from the sidebar: archive, bring back, file in a folder,
 // delete. Each acts on the page at once and then takes the server's word for it; each says how
 // many chats it changed, and archiving offers Undo.
+import { reviewTrees } from './cleanup.svelte.ts';
 import type { FolderDefaults } from './models.ts';
 import { dropChatTyping } from '#lib/unfinished.svelte.ts';
 import { goto } from '$app/navigation';
@@ -56,6 +57,7 @@ const again = () => Promise.all([loadChats(), loadFolders()]);
 /** Archives chats: they leave the list for the Archive, and Undo brings them back. */
 export async function archiveChats(ids: string[]) {
   if (!ids.length) return;
+  if (!(await reviewTrees(ids, 'Archive'))) return;
   patch(ids, { archived_at: new Date().toISOString() });
   const r = await bulk({ action: 'archive', ids });
   await again();
@@ -108,6 +110,7 @@ async function leaveIfGone() {
  */
 export async function deleteChats(ids: string[], folderIds: string[] = []) {
   if (!ids.length && !folderIds.length) return;
+  if (!(await reviewTrees(ids, 'Delete'))) return;
   const r = await bulk({ action: 'delete', ids, folders: folderIds });
   if (r)
     for (const id of ids) {
@@ -157,6 +160,14 @@ export async function renameFolder(id: string, name: string) {
 
 /** Deletes a folder. Its chats go back to the list, or with `withChats` are deleted too. */
 export async function deleteFolder(id: string, withChats: boolean) {
+  if (
+    withChats &&
+    !(await reviewTrees(
+      chats.list.filter((c) => c.folder_id === id && !c.archived_at).map((c) => c.id),
+      'Delete'
+    ))
+  )
+    return;
   const name = folders.list.find((f) => f.id === id)?.name ?? 'the folder';
   const r = (await call(
     `/api/chats/folders/${id}${withChats ? '?chats=delete' : ''}`,

@@ -156,7 +156,7 @@ test('annotation traces keep only the outcome and picture count in storage and e
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(privateText));
 });
 
-test('only launch, window and drawing outcomes reach saved and exported diagnostics', async () => {
+test('only composer, launch, window and drawing outcomes reach saved and exported diagnostics', async () => {
   const { bundle } = await import('#lib/server/diagnostic-export.ts');
   const { unzipSync, strFromU8 } = await import('fflate');
   const dir = join(root, 'drawing-target');
@@ -164,6 +164,9 @@ test('only launch, window and drawing outcomes reach saved and exported diagnost
   const id = randomUUID();
   await withHistory(db, async () => {
     for (const reason of [
+      'composer-ready',
+      'composer-unavailable',
+      'composer-inserted',
       'drawing-window',
       'drawing-page',
       'drawing-frame',
@@ -198,13 +201,14 @@ test('only launch, window and drawing outcomes reach saved and exported diagnost
   const rows = db.read(0);
   const report = await bundle(db, { action: 'export', range: 'day' });
   db.close();
-  assert.equal(rows.length, 21);
+  assert.equal(rows.length, 24);
   assert.ok(!readFileSync(join(dir, 'history.sqlite')).includes(privateText));
   assert.ok(report);
   const files = unzipSync(report.bytes);
   assert.match(strFromU8(files['events.jsonl']), /launch-missing/);
   assert.match(strFromU8(files['events.jsonl']), /window-ambiguous/);
   assert.match(strFromU8(files['events.jsonl']), /drawing-page/);
+  assert.match(strFromU8(files['events.jsonl']), /composer-inserted/);
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(privateText));
 });
 

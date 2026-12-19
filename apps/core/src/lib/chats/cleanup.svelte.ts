@@ -1,0 +1,96 @@
+import { toast } from '#lib/ui/toast.svelte.ts';
+
+type Choice = 'keep' | 'trash' | 'permanent';
+type Tree = {
+  chat: string;
+  name: string;
+  active: boolean;
+  choice: Choice;
+} & ({ reason: string } | { token: string; deleteToken: string; dirty: boolean });
+
+type Review = {
+  action: 'Archive' | 'Delete';
+  trees: Tree[];
+  completed: number;
+  resolve: (ok: boolean) => void;
+};
+export const cleanup = $state<{ review: Review | null; busy: boolean; error: string }>({
+  review: null,
+  busy: false,
+  error: ''
+});
+
+async function request(body: unknown) {
+  const r = await fetch('/api/chats/bulk', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  if (!r.ok) throw new Error('Review failed');
+  return r.json();
+}
+
+// Hold the original chat action until cleanup succeeds or the user chooses Keep.
+export async function reviewTrees(ids: string[], action: Review['action']): Promise<boolean> {
+  if (!ids.length) return true;
+  if (cleanup.review || cleanup.busy) return false;
+  cleanup.busy = true;
+  cleanup.error = '';
+  try {
+    const { trees }: { trees: Tree[] } = await request({ action: 'review-trees', ids });
+    if (!trees.length) return true;
+    return new Promise((resolve) => {
+      cleanup.review = {
+        action,
+        completed: 0,
+        trees: trees.map((t) => ({ ...t, choice: 'keep' })),
+        resolve
+      };
+    });
+  } catch {
+    toast('Uuli couldn’t check for worktrees. Try again.');
+    return false;
+  } finally {
+    cleanup.busy = false;
+  }
+}
+
+export function cancelCleanup() {
+  if (cleanup.busy) return;
+  cleanup.review?.resolve(false);
+  cleanup.review = null;
+}
+
+export async function confirmCleanup() {
+  const review = cleanup.review;
+  if (!review || cleanup.busy) return;
+  cleanup.busy = true;
+  cleanup.error = '';
+  try {
+    for (const tree of [...review.trees]) {
+      const mode = tree.choice;
+      if (mode === 'keep' || 'reason' in tree) continue;
+      const result = await request({
+        action: 'clean-tree',
+        ids: [tree.chat],
+        name: tree.name,
+        mode,
+        token: mode === 'trash' ? tree.token : tree.deleteToken
+      });
+      if (!result.ok) {
+        tree.choice = 'keep';
+        cleanup.error = result.message + ' Keep it or cancel and review again.';
+        return;
+      }
+      review.completed++;
+      review.trees = review.trees.filter((t) => t !== tree);
+      if (result.warning) toast(result.warning);
+    }
+    review.resolve(true);
+    cleanup.review = null;
+  } catch {
+    cleanup.error = 'Cleanup interrupted. Check the folders before trying again.';
+  } finally {
+    cleanup.busy = false;
+  }
+}
