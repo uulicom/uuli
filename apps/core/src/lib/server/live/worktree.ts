@@ -6,7 +6,7 @@ import { basename, dirname, join } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { isUnavailable, run, runGrouped, trashFiles } from '@uuli/platform';
-import { treeKey, connectorKey } from '../folder-defaults.ts';
+import { previousTreesKey, treeKey, connectorKey } from '../folder-defaults.ts';
 import { readHome } from '../homes.ts';
 import { boxMissing, gitFolderOf, SANDBOX_EXEC } from './box.ts';
 import { recordDone, recordStart, newId } from './journal.ts';
@@ -17,7 +17,8 @@ import {
   sessionOf,
   startSession,
   stopSession,
-  type Session
+  recentTrees,
+  type Checkout
 } from './session.ts';
 import { record } from '../diagnostics.ts';
 import { commandsRunning } from './guard.ts';
@@ -267,10 +268,79 @@ const unsafe = 'Uuli couldn’t verify this worktree. You can still end the sess
 const inUse = 'Finish the running work before cleaning up this worktree.';
 const registration = (tree: Worktree) => join(tree.common, 'worktrees', basename(tree.folder));
 
-function removable(session: Session, tree: Worktree) {
+// A stopped checkout is a cleanup target only. Never start a session or grant
+// writes to inspect it. Use the latest saved record in preference to older ones.
+async function chatCheckouts(ids: string[]) {
+  const found = new Map<string, Checkout>();
+  const wanted = new Set(ids);
+  const add = (chat: string, tree: Worktree) => {
+    if (!tree?.folder) return;
+    const active = sessionOf(chat);
+    const id = active?.worktree?.folder === tree.folder ? active.id : null;
+    found.set(JSON.stringify([chat, tree.folder]), {
+      chat,
+      folder: tree.folder,
+      id,
+      worktree: tree
+    });
+  };
+  for (const s of recentTrees(wanted)) add(s.chat, s.worktree!);
+  const keys = new Map(
+    ids.flatMap(
+      (id) =>
+        [
+          [treeKey(id), id],
+          [previousTreesKey(id), id]
+        ] as const
+    )
+  );
+  const settings = await (
+    await memory()
+  ).db.query<{ key: string; value: Worktree | Worktree[] }>(
+    'select key,value from settings where key=any($1::text[])',
+    [Array.from(keys.keys())]
+  );
+  for (const { key, value } of settings.rows) {
+    for (const tree of Array.isArray(value) ? value : [value]) add(keys.get(key)!, tree);
+  }
+  return [...found.values()].filter((s) => existsSync(s.folder));
+}
+
+export async function reviewChatTrees(ids: string[], busy: (chat: string) => boolean) {
+  const rows = [];
+  for (const target of await chatCheckouts(ids)) {
+    const review =
+      busy(target.chat) || commandsRunning() || starting.has(target.chat)
+        ? { reason: inUse }
+        : await reviewRemoval(target);
+    rows.push({
+      chat: target.chat,
+      name: basename(target.folder),
+      active: target.id !== null,
+      ...review
+    });
+  }
+  return rows;
+}
+
+export async function cleanChatTree(
+  chat: string,
+  name: string,
+  mode: 'trash' | 'permanent',
+  token: string,
+  busy: () => boolean,
+  trash = trashFiles
+) {
+  const target = (await chatCheckouts([chat])).find((s) => basename(s.folder) === name);
+  if (!target) return failure(unsafe);
+  const result = await removeWorktree(target, mode, token, busy, trash);
+  return { ...result, session: target.id };
+}
+
+function removable(session: Checkout, tree: Worktree) {
   const reg = registration(tree);
   return (
-    sessionOf(session.chat)?.id === session.id &&
+    (session.id === null || sessionOf(session.chat)?.id === session.id) &&
     session.folder === tree.folder &&
     tree.source !== tree.folder &&
     tree.branch === 'uuli/' + basename(tree.folder) &&
@@ -294,12 +364,17 @@ function removable(session: Session, tree: Worktree) {
 }
 
 type Removal = { token: string; deleteToken: string; dirty: boolean } | { reason: string };
-export async function reviewRemoval(session: Session): Promise<Removal> {
+export async function reviewRemoval(session: Checkout): Promise<Removal> {
   const tree = session.worktree;
   try {
     if (!tree || !removable(session, tree)) return { reason: unsafe };
     const mem = await memory();
-    const saved = await mem.getSetting<Worktree>(treeKey(session.chat));
+    const saved =
+      session.id !== null
+        ? await mem.getSetting<Worktree>(treeKey(session.chat))
+        : (await chatCheckouts([session.chat])).find(
+            (s) => s.folder === tree.folder && s.id === null
+          )?.worktree;
     const access = await mem.getSetting<AccessChoice>('access');
     if (
       !saved ||
@@ -354,6 +429,7 @@ export async function reviewRemoval(session: Session): Promise<Removal> {
     const token = createHash('sha256')
       .update(
         JSON.stringify([
+          session.chat,
           session.id,
           tree,
           head,
@@ -376,7 +452,7 @@ export async function reviewRemoval(session: Session): Promise<Removal> {
 }
 
 export async function removeWorktree(
-  session: Session,
+  session: Checkout,
   mode: 'trash' | 'permanent',
   token: unknown,
   answering: () => boolean,
@@ -444,12 +520,18 @@ export async function removeWorktree(
     } finally {
       recordDone(step.id, removed);
     }
-    stopSession(session.chat);
+    if (session.id !== null) stopSession(session.chat);
     const mem = await memory();
     await mem.db.query("delete from settings where key=$1 and value->>'folder'=$2", [
       treeKey(session.chat),
       tree.folder
     ]);
+    const previous = await mem.getSetting<Worktree[]>(previousTreesKey(session.chat));
+    if (previous?.some((t) => t.folder === tree.folder))
+      await mem.setSetting(
+        previousTreesKey(session.chat),
+        previous.filter((t) => t.folder !== tree.folder)
+      );
     if (permanent) {
       outcome = 'deleted';
       return { ok: true as const };
@@ -501,6 +583,12 @@ export async function beginWork(chat: string, path: string, mode: StartMode) {
       const made = await create(chat, a.path, mode, access);
       if (!made.ok) return made;
       tree = made.tree;
+      const previous = await chatCheckouts([chat]);
+      if (previous.length)
+        await mem.setSetting(
+          previousTreesKey(chat),
+          previous.map((s) => s.worktree)
+        );
       await mem.setSetting(treeKey(chat), tree);
     }
     const now = await mem.getSetting<AccessChoice>('access');

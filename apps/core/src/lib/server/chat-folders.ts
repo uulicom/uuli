@@ -10,6 +10,7 @@ import {
   folderKey,
   connectorKey,
   isolationKey,
+  previousTreesKey,
   treeKey,
   projectKey
 } from './folder-defaults.ts';
@@ -147,6 +148,7 @@ export async function deleteFolder(
           projectKey(id),
           isolationKey(id),
           connectorKey(id),
+          previousTreesKey(id),
           treeKey(id)
         ])
       ]
@@ -278,6 +280,7 @@ export async function deleteChats(
           projectKey(id),
           isolationKey(id),
           connectorKey(id),
+          previousTreesKey(id),
           treeKey(id)
         ])
       ]
