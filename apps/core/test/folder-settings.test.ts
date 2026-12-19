@@ -202,6 +202,54 @@ test('the provider receives ranked scripts through the gated chat tool', async (
   }
 });
 
+test('connected CLI checks identifiers separately and keeps sensitive arguments blocked', async () => {
+  const { sensitiveCliArgs } = await import('../src/lib/server/live/cli-setup.ts');
+  const { sensitiveInput } = await import('../src/lib/server/direct-input.ts');
+  const slug = 'crimson-dandelion-58409217';
+  const query = 'org_id=org-example-abc2139';
+  assert.ok(sensitiveInput(query));
+  assert.ok(sensitiveInput(slug));
+  for (const args of [
+    ['api', '/usage', '-Q', query],
+    ['api', '/usage?' + query + '&from=2026-12-17'],
+    ['show', '--project-id', slug],
+    ['show', '--project-id=' + slug]
+  ])
+    assert.equal(sensitiveCliArgs(args), false);
+  for (const args of [
+    ['api', '/usage?' + query + '&token=sample'],
+    ['--project-id=sk-crimson-dandelion-58409217'],
+    ['--project-id=' + 'aC3pVt1Om0q98zXx7BNZ9sJ15'],
+    ['--account-id', slug, 'password=sample'],
+    ['--session-token=' + slug],
+    ['--note', slug]
+  ])
+    assert.equal(sensitiveCliArgs(args), true);
+});
+
+test('connected CLI results retain project joins and mask only unsafe JSON fields', async () => {
+  const { filteredOutput } = await import('../src/lib/server/live/cli-setup.ts');
+  const slug = 'crimson-dandelion-58409217';
+  const secret = 'autumn-harvest-12345678';
+  const raw = JSON.stringify({
+    projects: [
+      { id: slug, name: 'Orchard', note: slug, other: secret, password: 'sample' },
+      { id: secret, name: 'Meadow', nested: { access_token: 'sample' } },
+      { id: 'sk-crimson-dandelion-58409217', name: 'Woods' }
+    ],
+    usage: [{ project_id: slug, units: 5, opaque: 'aC3pVt1Om0q98zXx7BNZ9sJ15' }]
+  });
+  const result = filteredOutput(raw, [secret]);
+  const parsed = JSON.parse(result);
+  assert.equal(parsed.projects[0].id, slug);
+  assert.equal(parsed.projects[0].note, '[private]');
+  assert.equal(parsed.usage[0].project_id, slug);
+  assert.equal(parsed.usage[0].units, 5);
+  assert.equal(parsed.projects[2].id, '[private]');
+  assert.doesNotMatch(result, /autumn|sample|aC3pVt1|sk-crimson/);
+  assert.equal(filteredOutput('prefix ' + slug, [secret]), '[private]');
+});
+
 test('private CLI setup works through the chat tool with no session, values stay out of replies and chat overrides replace the whole set', async () => {
   const { moveChats, createFolder } = await import('../src/lib/server/chat-folders.ts');
   const { credentials, readCliVariables } = await import('../src/lib/server/credentials.ts');

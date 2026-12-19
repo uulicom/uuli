@@ -1,3 +1,4 @@
+import { credentialMatch } from '@uuli/funnel';
 import { readdirSync } from 'node:fs';
 import { cliReference } from '../../credentials.ts';
 import { basename, dirname, join, isAbsolute } from 'node:path';
@@ -310,6 +311,11 @@ export async function connectCli(
       );
     if (!(await stillAllowed()) || (await context(chat))?.stamp !== initial.stamp || signal.aborted)
       return refuse('CLI access changed. Nothing ran.');
+    const savedScope = existing.chat ? 'this chat' : 'all chats in this folder';
+    const sessionNote =
+      'CLI variables are saved for ' +
+      savedScope +
+      '. Execution is approved for this work session.';
     if (options.action === 'run_cli') {
       const native = turn.native;
       const { file, pin } = tool;
@@ -320,13 +326,16 @@ export async function connectCli(
         !session ||
         session.folder !== native.folder ||
         !args ||
-        argsText.length > 4000 ||
-        args.some((a) => /[\p{C}]/u.test(a)) ||
-        sensitiveInput(...args) ||
         !native.connection(file, existing, pin)
       )
         return refuse(
           'This command or connection is outside the approved session. Nothing ran. Do not switch accounts.'
+        );
+      if (argsText.length > 4000 || args.some((arg) => /[\p{C}]/u.test(arg)))
+        return refuse('CLI arguments are too long or contain control characters. Nothing ran.');
+      if (sensitiveCliArgs(args))
+        return refuse(
+          'A CLI argument looks like a credential. Nothing ran. Keep credentials in the saved connection and omit them from arguments.'
         );
       const matches = async () => {
         const now = await cliSelection(chat, file);
@@ -397,7 +406,19 @@ export async function connectCli(
       if (!result.out.ok) turn.decision?.(result.out.status);
       return {
         ...actionResult(
-          result.out.status + (result.out.ok ? '' : ' Check for partial effects before any retry.'),
+          [
+            result.out.status,
+            sessionNote,
+            result.out.ok ? '' : 'Check for partial effects before any retry.',
+            result.out.output === '[private]'
+              ? 'Output withheld. For read-only queries prefer JSON so sensitive fields can be masked separately.'
+              : '',
+            result.out.output === '(long output withheld)'
+              ? 'Output too long. For read-only queries request a smaller page or a shorter time range.'
+              : ''
+          ]
+            .filter(Boolean)
+            .join(' '),
           'read'
         ),
         failed: result.out.ok ? undefined : true,
@@ -419,7 +440,8 @@ export async function connectCli(
     if (checking && previous && !turn.native) return receipt(tool.file, previous);
     if (turn.native?.connection(tool.file, existing, tool.pin))
       return actionResult(
-        'This session has a saved CLI override. Use folder_settings run_cli with this name and literal args for requested work. Do not use shell sign-in.',
+        sessionNote +
+          ' Use folder_settings run_cli with this name and literal args for requested work. Do not use shell sign-in.',
         'read'
       );
     if (turn.native)
@@ -637,10 +659,43 @@ export async function connectCli(
   }
 }
 
+const privateField =
+  /(?:token|secret|password|authorization|cookie|private.?key|api.?key|credential|passphrase)/i;
+const idField = (key: string) =>
+  !privateField.test(key) &&
+  (/^(?:id|[a-z][a-z0-9_-]*[_-]id)$/i.test(key) || /^[a-z][a-zA-Z0-9]*(?:Id|ID)$/.test(key));
+
+// Only the random-string heuristic can mistake a generated resource slug for a secret.
+// A recognized key, assignment, saved value or sign-in code must still be protected.
+function resourceSlug(key: string, value: unknown) {
+  return (
+    typeof value === 'string' &&
+    idField(key) &&
+    /^[a-z]{2,16}(?:-[a-z]{2,16}){1,3}-[0-9]{6,10}$/.test(value) &&
+    credentialMatch(value)?.rule === 'random-string'
+  );
+}
+
+// Check the ID value separately from its parameter name. Pass the original argv to the tool.
+export function sensitiveCliArgs(args: string[]) {
+  const scan = args.map((arg, i) => {
+    const previous = args[i - 1];
+    if (previous?.startsWith('--') && resourceSlug(previous.slice(2), arg)) return '[id]';
+    return arg.replace(
+      /(^|[?&])(--?)?([a-zA-Z][a-zA-Z0-9_-]*)=([a-zA-Z0-9_-]+)(?=&|$)/g,
+      (part, prefix, flag, key, value) =>
+        idField(key)
+          ? prefix + (flag ?? '') + key + ': ' + (resourceSlug(key, value) ? '[id]' : value)
+          : part
+    );
+  });
+  return sensitiveInput(...scan);
+}
+
 // Never return a partial secret or a token-shaped field from a connected command.
 export function filteredOutput(raw: string, values: string[]) {
   const hidden = '[private]';
-  if (!values.some(Boolean) || raw.length > 12000) return hidden;
+  if (!values.some(Boolean) || raw.length > 12000 || raw.includes('-----BEGIN')) return hidden;
   const masks = [
     ...new Set(
       values
@@ -654,21 +709,24 @@ export function filteredOutput(raw: string, values: string[]) {
         ])
     )
   ].sort((a, b) => b.length - a.length);
-  const field =
-    /(?:token|secret|password|authorization|cookie|private.?key|api.?key|credential|passphrase)/i;
   const mask = (s: string) => masks.reduce((t, m) => t.replaceAll(m, hidden), s);
-  let text: string;
+  const unsafe = (text: string) => /-----BEGIN|[\p{Cf}\p{Cs}]/u.test(text) || sensitiveInput(text);
   try {
-    const parsed = JSON.parse(raw, (k, v) =>
-      field.test(k) ? undefined : typeof v === 'string' ? mask(v) : v
-    );
-    text = mask(JSON.stringify(parsed) ?? hidden);
+    const parsed = JSON.parse(raw, (key, value) => {
+      if (privateField.test(key) || unsafe(key)) return undefined;
+      if (typeof value !== 'string') return value;
+      const clean = mask(value);
+      return unsafe(clean) && !resourceSlug(key, clean) ? hidden : clean;
+    });
+    // Also check the complete document for combinations of fields that reveal a secret.
+    const check = JSON.stringify(parsed, (k, v) => (resourceSlug(k, v) ? '[id]' : v));
+    if (!check || unsafe(check)) return hidden;
+    return mask(JSON.stringify(parsed));
   } catch {
-    text = mask(raw)
+    const text = mask(raw)
       .split('\n')
-      .map((line) => (field.test(line) ? hidden : line))
+      .map((line) => (privateField.test(line) ? hidden : line))
       .join('\n');
+    return unsafe(text) ? hidden : withoutSecrets(text.split('\n')).lines.join('\n');
   }
-  if (/-----BEGIN|[\p{Cf}\p{Cs}]/u.test(text) || sensitiveInput(text)) return hidden;
-  return withoutSecrets(text.split('\n')).lines.join('\n');
 }
