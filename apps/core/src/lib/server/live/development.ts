@@ -146,46 +146,107 @@ export function discover(root: string) {
 }
 
 // Suggestions are names, never script bodies. Do not execute tooling or follow project links.
-export function projectScripts(root: string): string[] {
+function manifest(root: string):
+  | {
+      scripts?: Record<string, unknown>;
+      packageManager?: string;
+      workspaces?: string[] | { packages?: string[] };
+    }
+  | undefined {
   try {
     const path = join(root, 'package.json');
-    if (realpathSync(path) !== path || !lstatSync(path).isFile()) return [];
+    if (realpathSync(path) !== path || !lstatSync(path).isFile()) return;
     const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const st = fstatSync(fd);
-      if (!st.isFile() || st.nlink !== 1 || st.size > 524288 || realpathSync(path) !== path)
-        return [];
-      const { scripts, packageManager } = JSON.parse(readFileSync(fd, 'utf8'));
-      if (!scripts || typeof scripts !== 'object' || Array.isArray(scripts)) return [];
-      const manager =
-        typeof packageManager === 'string'
-          ? /^(npm|pnpm|yarn|bun)@/.exec(packageManager)?.[1]
-          : undefined;
-      const tool =
-        manager ??
-        (existsSync(join(root, 'pnpm-lock.yaml'))
-          ? 'pnpm'
-          : existsSync(join(root, 'yarn.lock'))
-            ? 'yarn'
-            : existsSync(join(root, 'bun.lock'))
-              ? 'bun'
-              : 'npm');
-      return Object.keys(scripts)
-        .filter(
-          (name) =>
-            typeof scripts[name] === 'string' &&
-            /^(dev|start|serve|preview)(:[\w-]+)?$/.test(name) &&
-            name.length <= 80 &&
-            !sensitiveInput(name)
-        )
-        .sort()
-        .map((name) => tool + ' run ' + name);
+      if (!st.isFile() || st.nlink !== 1 || st.size > 524288 || realpathSync(path) !== path) return;
+      return JSON.parse(readFileSync(fd, 'utf8'));
     } finally {
       closeSync(fd);
     }
   } catch {
-    return [];
+    return;
   }
+}
+export function projectScripts(root: string, inherited?: string): string[] {
+  const { scripts, packageManager } = manifest(root) ?? {};
+
+  if (!scripts || typeof scripts !== 'object' || Array.isArray(scripts)) return [];
+  const manager =
+    typeof packageManager === 'string'
+      ? /^(npm|pnpm|yarn|bun)@/.exec(packageManager)?.[1]
+      : undefined;
+  const tool =
+    manager ??
+    inherited ??
+    (existsSync(join(root, 'pnpm-lock.yaml'))
+      ? 'pnpm'
+      : existsSync(join(root, 'yarn.lock'))
+        ? 'yarn'
+        : existsSync(join(root, 'bun.lock'))
+          ? 'bun'
+          : 'npm');
+  return Object.keys(scripts)
+    .filter(
+      (name) =>
+        typeof scripts[name] === 'string' &&
+        /^(dev|start|serve|preview)(:[\w-]+)?$/.test(name) &&
+        name.length <= 80 &&
+        !sensitiveInput(name)
+    )
+    .sort()
+    .map((name) => tool + ' run ' + name);
+}
+// Only literal directories or a final star, one level at a time, under this root.
+export function workspaceScripts(root: string) {
+  const info = manifest(root);
+  const list = Array.isArray(info?.workspaces) ? info.workspaces : info?.workspaces?.packages;
+  if (!Array.isArray(list)) return [];
+  const manager =
+    typeof info?.packageManager === 'string'
+      ? /^(npm|pnpm|yarn|bun)@/.exec(info.packageManager)?.[1]
+      : undefined;
+  const tool =
+    manager ??
+    ['pnpm', 'yarn', 'bun'].find((m) =>
+      existsSync(join(root, m === 'pnpm' ? 'pnpm-lock.yaml' : m + '.lock'))
+    ) ??
+    'npm';
+  const paths = new Set<string>();
+  for (const glob of list.slice(0, 100)) {
+    if (
+      typeof glob !== 'string' ||
+      !/^([\w@-]+\/){0,5}([\w@-]+|\*)$/.test(glob) ||
+      glob.includes('node_modules') ||
+      glob.length > 200
+    )
+      continue;
+    try {
+      const wildcard = glob.endsWith('*');
+      const prefix = wildcard ? glob.slice(0, -1) : glob;
+      let dir = root;
+      for (const part of prefix.split('/').filter(Boolean)) {
+        dir = join(dir, part);
+        if (!lstatSync(dir).isDirectory() || realpathSync(dir) !== dir) throw Error();
+      }
+      const choices = wildcard
+        ? readdirSync(dir, { withFileTypes: true })
+            .filter((e) => e.isDirectory() && /^[\w@-]+$/.test(e.name) && e.name !== 'node_modules')
+            .map((e) => prefix + e.name)
+        : [prefix];
+      for (const path of choices) {
+        if (paths.size >= 250) break;
+        if (!sensitiveInput(path)) paths.add(path);
+      }
+    } catch {
+      continue;
+    }
+  }
+  return [...paths]
+    .sort()
+    .flatMap((path) =>
+      projectScripts(join(root, path), tool).map((cmd) => 'cd ' + path + ' && ' + cmd)
+    );
 }
 export async function projectOptions(
   folder: string,
@@ -208,7 +269,7 @@ export async function projectOptions(
   );
   return {
     ...discover(root.path),
-    ...(suggest ? { scripts: projectScripts(root.path) } : {}),
+    ...(suggest ? { scripts: [...projectScripts(root.path), ...workspaceScripts(root.path)] } : {}),
     credentials: rows.map((r) => ({ id: r.id, label: r.label, variable: r.target! }))
   };
 }

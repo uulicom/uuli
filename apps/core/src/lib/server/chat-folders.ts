@@ -14,7 +14,7 @@ import {
   treeKey,
   projectKey
 } from './folder-defaults.ts';
-import type { ChatChoice } from '../chats/models.ts';
+import type { ChatChoice, FolderDefaults } from '../chats/models.ts';
 import { logFolderModes } from './approval-history.ts';
 import { sessionOf, setPreset } from './live/session.ts';
 import { chatChoiceKey } from './chat-models.ts';
@@ -63,20 +63,32 @@ export async function listFolders(): Promise<ChatFolder[]> {
 /** A new folder at the end. Null when the name is empty. */
 export async function createFolder(
   name: unknown,
-  parent: string | null = null
+  parent: string | null = null,
+  initial?: FolderDefaults
 ): Promise<ChatFolder | null> {
   const n = nameOf(name);
   if (!n) return null;
-  const r = await (
+  const id = randomUUID();
+  const defaults = initial ? await checkDefaults(initial, id) : undefined;
+  const created = await (
     await memory()
-  ).db.query<ChatFolder>(
-    `insert into chat_folders (id, name, position, parent_id)
+  ).db.transaction(async (tx) => {
+    const r = await tx.query<ChatFolder>(
+      `insert into chat_folders (id, name, position, parent_id)
      select $1, $2, (select coalesce(max(position), 0) + 1 from chat_folders), $3::text
      where $3::text is null or exists(select 1 from chat_folders where id=$3)
      returning *, 0 as count`,
-    [randomUUID(), n, parent]
-  );
-  return r.rows[0] ?? null;
+      [id, n, parent]
+    );
+    if (defaults && r.rows.length)
+      await tx.query('insert into settings(key,value) values ($1,$2::jsonb)', [
+        folderKey(id),
+        JSON.stringify(defaults)
+      ]);
+    return r.rows[0] ?? null;
+  });
+  if (created && defaults?.choice) await logFolderModes(new Map([[null, null]]), defaults.choice);
+  return created;
 }
 
 // Lock in stable order so simultaneous reciprocal moves cannot form a cycle.

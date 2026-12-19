@@ -42,13 +42,15 @@
 
   const minutes = $derived(Math.max(0, Math.ceil((ask.until - now) / 60_000)));
   const allowWords = $derived(
-    ask.local?.commit
-      ? 'Commit locally'
-      : ask.once
-        ? 'Allow once'
-        : ask.chat
-          ? 'Allow in this chat'
-          : 'Allow for this request'
+    ask.local?.folderSettings
+      ? 'Save settings'
+      : ask.local?.commit
+        ? 'Commit locally'
+        : ask.once
+          ? 'Allow once'
+          : ask.chat
+            ? 'Allow in this chat'
+            : 'Allow for this request'
   );
 
   const fields = $derived(
@@ -411,17 +413,19 @@
 {:else}
   <ActionCard
     icon="key"
-    label={ask.local?.trusted
-      ? 'Outside the sandbox'
-      : ask.local?.internet
-        ? 'Development server'
-        : ask.local?.privatePreview
-          ? 'Private access in Auto'
-          : ask.connection
-            ? 'Connected tool'
-            : ask.chat && !ask.once
-              ? 'Permission for this chat'
-              : 'One-time permission'}
+    label={ask.local?.folderSettings
+      ? 'Folder settings'
+      : ask.local?.trusted
+        ? 'Outside the sandbox'
+        : ask.local?.internet
+          ? 'Development server'
+          : ask.local?.privatePreview
+            ? 'Private access in Auto'
+            : ask.connection
+              ? 'Connected tool'
+              : ask.chat && !ask.once
+                ? 'Permission for this chat'
+                : 'One-time permission'}
     title={ask.local?.title ?? `Allow ${ask.tool} on ${ask.connection?.label ?? ask.server}?`}
     meta={minutes > 0 ? `Automatically declines in ${minutes} min` : 'Permission expired'}
   >

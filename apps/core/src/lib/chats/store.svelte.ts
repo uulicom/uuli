@@ -73,6 +73,7 @@ export function watchActivity() {
         if (chats.thinking[id]) await refresh(chats, id);
       }
       if (added || ended.length) await loadChats();
+      if (ended.length) refreshFolders();
     } catch {
       // A missed snapshot does not mean a run stopped.
     } finally {
@@ -92,6 +93,9 @@ export function watchActivity() {
 }
 
 let listRevision = 0;
+function refreshFolders() {
+  void import('./folders.svelte.ts').then((m) => m.loadFolders()).catch(() => {});
+}
 export async function loadChats() {
   const revision = ++listRevision;
   const r = await fetch('/api/chats');
@@ -118,7 +122,10 @@ export function followAnswer(id: string): () => void {
   const again = async () => {
     source?.close();
     source = null;
-    if ((await refresh(chats, id)) && !chats.thinking[id]) void loadChats().catch(() => {});
+    if ((await refresh(chats, id)) && !chats.thinking[id]) {
+      void loadChats().catch(() => {});
+      refreshFolders();
+    }
     // Sent but not yet answering on the server, or the stream dropped: listen again shortly.
     if (!stopped && chats.thinking[id]) retry = setTimeout(connect, 400);
   };

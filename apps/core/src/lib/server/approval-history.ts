@@ -9,6 +9,7 @@ import { catalog, idOf, chatChoiceKey, chatTarget } from './chat-models.ts';
 
 type Category =
   | `credential:${import('../credentials.ts').Service}`
+  | 'folder-settings'
   | 'development-environment'
   | 'dev-server-trusted'
   | 'dev-server-internet'
@@ -121,6 +122,7 @@ function categoryOf(view: PermitAsk): Category {
   if (local.preview === 'dev-server' && local.trusted) return 'dev-server-trusted';
   if (local.preview === 'dev-server' && local.internet) return 'dev-server-internet';
   if (local.preview) return local.preview;
+  if (local.folderSettings) return 'folder-settings';
   if (local.commit) return 'commit';
   if (local.pullRequest) return 'pull-request';
   if (local.macCommand) return 'mac-command';

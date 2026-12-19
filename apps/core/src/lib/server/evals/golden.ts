@@ -302,6 +302,9 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
   'live:move_event': { unitOnly: CALENDAR_UNIT },
   'live:rename_event': { unitOnly: CALENDAR_UNIT },
   'live:remove_event': { unitOnly: CALENDAR_UNIT },
+  'live:folder_settings': {
+    unitOnly: 'test/folder-settings.test.ts covers folder inspection and approval.'
+  },
   'live:start_chats': {
     unitOnly: 'test/chat-handoff.test.ts covers selecting and starting separate chats.'
   },

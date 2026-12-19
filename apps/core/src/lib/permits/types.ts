@@ -66,6 +66,7 @@ export interface PermitAsk {
     title: string;
     detail: string;
     credential?: import('../credentials.ts').CredentialPrompt;
+    folderSettings?: true;
     commit?: true;
     command?: true;
     skills?: true;
