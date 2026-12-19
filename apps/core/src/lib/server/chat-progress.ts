@@ -465,6 +465,7 @@ export class AnswerProgress {
         this.toolStart(id, `mcp__${str(item.server)}__${str(item.tool)}`, obj(item.arguments));
       else if (item.type === 'web_search' && !this.calls.has(id)) this.search(id, item.query);
       else if (item.type === 'command_execution' && !this.calls.has(id)) this.command(id);
+      else if (item.type === 'file_change' && !this.calls.has(id)) this.toolStart(id, 'Edit', {});
       return;
     }
     if (type !== 'item.completed') return;
@@ -486,6 +487,9 @@ export class AnswerProgress {
     } else if (item.type === 'web_search') {
       if (!this.calls.has(id)) this.search(id, item.query);
       this.toolEnd(id, undefined, !!item.error || item.status === 'failed');
+    } else if (item.type === 'file_change') {
+      if (!this.calls.has(id)) this.toolStart(id, 'Edit', {});
+      this.toolEnd(id, undefined, item.status !== 'completed');
     } else if (item.type === 'command_execution') {
       if (!this.calls.has(id)) this.command(id);
       const code = item.exit_code;
@@ -997,8 +1001,8 @@ function liveWords(
       return {
         kind,
         verb: 'check',
-        text: 'Offering a work session',
-        done: 'offered a work session'
+        text: 'Checking work session access',
+        done: 'checked work session access'
       };
     case 'list_checks':
       return {
@@ -1085,6 +1089,22 @@ export function toolWords(
   input: Record<string, unknown>,
   quote: (text: string) => string | null
 ): { kind: Step['kind']; text: string; done: string; verb: Verb } {
+  if (name === 'Edit' || name === 'Write')
+    return {
+      kind: 'write',
+      text: 'Editing project files',
+      done: 'edited project files',
+      verb: 'use'
+    };
+  if (name === 'Bash')
+    return { kind: 'command', text: 'Running a command', done: 'ran a command', verb: 'use' };
+  if (name === 'Read' || name === 'Glob' || name === 'Grep')
+    return {
+      kind: 'tool',
+      text: 'Checking project files',
+      done: 'checked project files',
+      verb: 'read'
+    };
   const m = /^mcp__(.+?)__(.+)$/.exec(name);
   const server = m ? m[1] : '';
   const tool = m ? m[2] : name;

@@ -1348,6 +1348,23 @@ async function answerTurn(
     ...(progress ? { onLine: (e: Record<string, unknown>) => progress.line(e) } : {})
   };
   if (log) log.part = 'answer';
+  if (
+    turn &&
+    work?.session &&
+    progress &&
+    input.chat &&
+    gate.fullText &&
+    !input.screenContext &&
+    !input.context &&
+    !input.restarted &&
+    input.unreviewed === undefined &&
+    !input.spoken &&
+    turn.mode === 'auto' &&
+    work.canPreview
+  ) {
+    const { offerNativeWork } = await import('./ai/native-work.ts');
+    turn.native = await offerNativeWork(turn, workSignal, (text) => progress.decision(text));
+  }
   const r = await callAi<ShapedAnswer>(call);
   if (log) log.part = 'after';
   // A new checkout needs fresh tool bindings. Only repeat a question that did no work.
@@ -1544,7 +1561,13 @@ async function answerTurn(
       ? 'Uuli stopped waiting for this answer. Check any changes already made before trying again.'
       : r.ok
         ? UNREACHABLE
-        : providerMessage(agent, r.why, UNREACHABLE);
+        : providerMessage(
+            agent,
+            r.why,
+            turn?.native
+              ? 'The native work session could not finish. Check the checkout and any remote changes before retrying. Switch to Ask to use Uuli controls.'
+              : UNREACHABLE
+          );
   const report = writes.summary();
   const answer = report || shown(body || stated.join('\n') || (raw ? '' : failure));
   // The urgent steps after a scam, when the AI offered them this turn (`scam_steps`).

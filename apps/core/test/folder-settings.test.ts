@@ -429,6 +429,65 @@ console.log(JSON.stringify({loggedIn:true,accounts:mismatch?[]:[{id:process.env.
     const invoke = () =>
       request('meadowctl', undefined, { action: 'run_cli', args: ['projects', 'list'] });
     assert.doesNotMatch(JSON.stringify(await invoke()), /Forest Trail/);
+    active.mode = 'auto';
+    const { setPreset, sessionOf } = await import('../src/lib/server/live/session.ts');
+    const { idOf } = await import('../src/lib/server/chat-models.ts');
+    const { offerNativeWork } = await import('../src/lib/server/ai/native-work.ts');
+    assert.ok(setPreset(chat, session.session.id, idOf(agent), 'auto'));
+    active.write!.session = sessionOf(chat);
+    active.write!.macCommand = { signal, decision: () => {} };
+    const grant = offerNativeWork(active, signal, () => {});
+    for (let i = 0; i < 100 && !permitAsks().length; i++) await wait(15);
+    const review = permitAsks()[0];
+    assert.ok(review?.local?.nativeWork);
+    assert.match(JSON.stringify(review.fields), /meadowctl/);
+    assert.ok(!JSON.stringify(review).includes(values[0]));
+    assert.ok(answerPermit(review.id, review.code, true));
+    active.native = await grant;
+    assert.ok(active.native?.current());
+    const catalog = await (await rpc(active.token, 'tools/list', {})).json();
+    const names = catalog.result.tools.map((t: { name: string }) => t.name);
+    assert.ok(names.includes('folder_settings'));
+    for (const name of ['edit_file', 'run_check', 'commit', 'request_mac_command'])
+      assert.ok(!names.includes(name), name);
+    const details = await invoke();
+    if (process.platform === 'darwin') assert.match(JSON.stringify(details), /Forest Trail/);
+    if (process.platform === 'darwin') {
+      assert.equal(details.result._meta['uuli/outcome'], 'read');
+      const failed = await request('meadowctl', undefined, {
+        action: 'run_cli',
+        args: ['bad-command']
+      });
+      assert.equal(failed.result._meta['uuli/outcome'], 'failed');
+    }
+    assert.ok(!JSON.stringify(details).includes(values[0]));
+    assert.doesNotMatch(JSON.stringify(details), /masked-key-field/);
+    symlinkSync('../meadowctl/bin/meadowctl.js', join(modules, '.bin', 'trailctl'));
+    const enrollment = request('trailctl', ['MEADOW_API_TOKEN'], {
+      setupSteps: ['Open developer settings to create a token.']
+    });
+    const setupCard = await card();
+    assert.equal(setupCard.local?.credential?.cliSetup?.native, true);
+    assert.ok(
+      answerPermit(setupCard.id, setupCard.code, true, undefined, undefined, {
+        scope: 'chat',
+        label: 'Trail',
+        values: [values[0]],
+        useNow: true
+      })
+    );
+    assert.match(JSON.stringify(await enrollment), /approved for this work session/);
+    const firstRun = await request('trailctl', undefined, {
+      action: 'run_cli',
+      args: ['projects', 'list']
+    });
+    if (process.platform === 'darwin') assert.match(JSON.stringify(firstRun), /Forest Trail/);
+    assert.ok(!JSON.stringify(firstRun).includes(values[0]));
+    assert.equal(permitAsks().length, 0);
+    assert.ok(setCommandsFine(chat, session.session.id, false));
+    assert.ok(active.native && !active.native.current());
+    assert.doesNotMatch(JSON.stringify(await invoke()), /Forest Trail/);
+    delete active.native;
     stopSession(chat);
     if (process.platform === 'darwin')
       assert.match(JSON.stringify(checked), /response included the selected account ID/);
