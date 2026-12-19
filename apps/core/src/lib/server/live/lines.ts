@@ -30,6 +30,7 @@ export interface LiveLine {
 
 /** What one tool call read: its lines under a heading, and Uuli's own words about them. */
 export interface LiveRead {
+  commandSucceeded?: boolean;
   /** Non-file actions can succeed without creating a source line. */
   actionOutcome?: 'changed' | 'read';
   failed?: true;

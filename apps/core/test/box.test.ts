@@ -176,6 +176,42 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
     if (existsSync(tree)) assert.equal((await sh('git status --short', tree)).code, 0);
   });
 
+  test('preview variables stay inside the preview, hidden from command output', async () => {
+    const preview = {
+      remaining: () => 5000,
+      port: 5180,
+      onGroup: () => {},
+      variables: { STORE_NAME: 'demo' },
+      workerBindings: true
+    };
+    const result = await runBoxed({
+      folder: repo,
+      argv: [
+        '/bin/bash',
+        '-c',
+        'echo "$STORE_NAME" && test "$STORE_NAME" = demo && test "$CLOUDFLARE_INCLUDE_PROCESS_ENV" = true'
+      ],
+      preview
+    });
+    assert.equal(result.code, 0);
+    assert.equal(result.out, '');
+    assert.equal((await sh('test -z "$STORE_NAME"')).code, 0);
+    assert.equal(
+      (
+        await runBoxed({
+          folder: repo,
+          argv: ['/usr/bin/true'],
+          preview: { ...preview, variables: { NODE_OPTIONS: 'demo' } }
+        })
+      ).started,
+      false
+    );
+    for (const file of ['.dev.vars', '.env.development.local']) {
+      writeFileSync(join(repo, file), 'STORE_NAME=demo');
+      assert.notEqual((await sh('cat ' + file)).code, 0);
+    }
+  });
+
   test('tools get a fresh writable home per run without changing Mac settings or the repo', async () => {
     // Even tools that prefer a legacy home folder over XDG must use the temporary home.
     const realSettings = join(login, 'Library', 'Preferences', '.wrangler');

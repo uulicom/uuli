@@ -1,4 +1,5 @@
 export const services = {
+  preview: 'Development server',
   api: 'HTTPS API',
   cli: 'Command line tool',
   npm: 'npm registry'
@@ -34,6 +35,8 @@ export type CredentialChoice = {
   children?: boolean;
 };
 export const credentialUse = {
+  preview:
+    'Choose a folder and select this variable in its Development environment. Review each use before the server and its child processes receive it.',
   api: 'Send the token to this exact HTTPS address. Only use a service you trust. The chat AI can see the JSON response.',
   cli: 'Pass the named variable to this tool and its child processes. Each Mac command still needs approval.',
   npm: 'Only this registry receives the token. Uuli can follow download links without it and checks each package against the lockfile.'

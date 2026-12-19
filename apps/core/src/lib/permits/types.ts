@@ -75,6 +75,7 @@ export interface PermitAsk {
       suggested: import('../chats/pull-status.ts').PullStep;
       selected?: import('../chats/pull-status.ts').PullStep;
     };
+    privatePreview?: { selected?: 'session' | 'always'; sessionDefault?: boolean };
     preview?: 'checkout-pr' | 'dev-server' | 'open-preview';
     macCommand?: true;
     downloads?: true;

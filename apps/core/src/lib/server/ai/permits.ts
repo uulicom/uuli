@@ -688,7 +688,10 @@ export function answerPermit(
     p.settle(allow);
     return true;
   }
-  if (allow && p.view.local?.credential) {
+  if (allow && p.view.local?.privatePreview && p.view.local.preview === 'dev-server') {
+    if (selection !== undefined && selection !== 'session' && selection !== 'always') return false;
+    p.view.local.privatePreview.selected = selection;
+  } else if (allow && p.view.local?.credential) {
     if (!p.credential?.(selection)) return false;
   } else if (allow && p.view.local?.pullRequest) {
     if (!isPullStep(selection)) return false;

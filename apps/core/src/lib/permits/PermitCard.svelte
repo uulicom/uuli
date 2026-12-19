@@ -91,7 +91,8 @@
   async function reply(
     allow: boolean,
     remember: boolean | 'chat' = false,
-    launchScope?: 'chat' | 'always'
+    launchScope?: 'chat' | 'always',
+    privateChoice?: 'session' | 'always'
   ) {
     if (busy) return;
     busy = true;
@@ -102,7 +103,7 @@
         remember,
         launchScope,
         allow && ask.launch && selected >= 0 ? selected : undefined,
-        allow && ask.local?.pullRequest ? step : undefined
+        allow && ask.local?.pullRequest ? step : privateChoice
       );
       if (ask.local?.downloads && allow) window.dispatchEvent(new Event('uuli-download-access'));
       if (ask.local?.pages && remember) window.dispatchEvent(new Event('uuli-page-access'));
@@ -410,11 +411,13 @@
 {:else}
   <ActionCard
     icon="key"
-    label={ask.connection
-      ? 'Connected tool'
-      : ask.chat && !ask.once
-        ? 'Permission for this chat'
-        : 'One-time permission'}
+    label={ask.local?.privatePreview
+      ? 'Private access in Auto'
+      : ask.connection
+        ? 'Connected tool'
+        : ask.chat && !ask.once
+          ? 'Permission for this chat'
+          : 'One-time permission'}
     title={ask.local?.title ?? `Allow ${ask.tool} on ${ask.connection?.label ?? ask.server}?`}
     meta={minutes > 0 ? `Automatically declines in ${minutes} min` : 'Permission expired'}
   >
@@ -471,11 +474,52 @@
       </div>
     {:else}
       <p class="text-content-muted text-caption">
-        Allow it only if it is what you asked for. Words from messages or pages can try to steer
-        your AI.
+        {#if ask.local?.privatePreview}
+          Always allow saves access for this configuration across this folder’s chats. External or
+          unverified pull requests still ask.
+        {:else}Allow it only if it is what you asked for. Words from messages or pages can try to
+          steer your AI.{/if}
       </p>
       <div class="action-footer">
-        <Button size="sm" disabled={busy} onclick={() => void reply(true)}>{allowWords}</Button>
+        {#if ask.local?.privatePreview}
+          <Button
+            size="sm"
+            disabled={busy}
+            onclick={() =>
+              void reply(
+                true,
+                false,
+                undefined,
+                ask.local?.privatePreview?.sessionDefault ? 'session' : undefined
+              )}
+          >
+            {ask.local.privatePreview.sessionDefault ? 'Allow for this session' : 'Allow once'}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            onclick={() =>
+              void reply(
+                true,
+                false,
+                undefined,
+                ask.local?.privatePreview?.sessionDefault ? undefined : 'session'
+              )}
+          >
+            {ask.local.privatePreview.sessionDefault ? 'Allow once' : 'Allow for this session'}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            onclick={() => void reply(true, false, undefined, 'always')}
+          >
+            <Icon name="rocket" size={16} /> Always allow
+          </Button>
+        {:else}<Button size="sm" disabled={busy} onclick={() => void reply(true)}>
+            {allowWords}
+          </Button>{/if}
         {#if ask.local?.command}
           <Button
             variant="secondary"

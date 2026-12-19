@@ -1,6 +1,6 @@
 import { macCommandsAvailable } from '#lib/server/live/mac-command.ts';
 import { compatibleCheckout } from '#lib/chats/checkout.ts';
-import { previewToken, stopPreview } from '#lib/server/live/dev-server.ts';
+import { previewRows, previewToken, stopPreview } from '#lib/server/live/dev-server.ts';
 import { effectiveSession } from '#lib/server/live/mode.ts';
 import { chatChoiceKey } from '#lib/server/chat-models.ts';
 import { faster, type ChatChoice } from '#lib/chats/models.ts';
@@ -151,8 +151,17 @@ export async function POST({ params, request }) {
       typeof body.token === 'string'
     ) {
       const { openPreview } = await import('#lib/server/live/preview-browser.ts');
-      if (macCommandsAvailable() && (await logApproval(params.id, 'open-preview', 'allowed')))
-        return json({ ok: await openPreview(session.id, body.port, body.token, 'Default') });
+      const row = previewRows().find(
+        (r) => r.session === session.id && r.port === body.port && r.token === body.token
+      );
+      if (
+        row &&
+        macCommandsAvailable() &&
+        (await logApproval(params.id, 'open-preview', 'allowed'))
+      )
+        return json({
+          ok: await openPreview(session.id, row.port, row.token, row.browser ?? 'Default')
+        });
     }
     return json({ ok: false });
   }

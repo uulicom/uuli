@@ -4,15 +4,8 @@ import { approvePreview, previewAllowed } from './preview-approval.ts';
 import type { LiveTurn } from './turn.ts';
 import { said, actionResult } from './lines.ts';
 
-export const browsers = [
-  'Default',
-  'Microsoft Edge',
-  'Google Chrome',
-  'Safari',
-  'Firefox',
-  'Brave',
-  'Arc'
-] as const;
+import { browsers } from '../../chats/development.ts';
+export { browsers };
 type Browser = (typeof browsers)[number];
 const bundle: Record<Exclude<Browser, 'Default'>, string> = {
   'Microsoft Edge': 'com.microsoft.edgemac',
@@ -46,8 +39,34 @@ export async function openPreview(
   );
 }
 
-export async function requestBrowser(turn: LiveTurn, port?: number, browser: Browser = 'Default') {
+export async function requestBrowser(
+  turn: LiveTurn,
+  port?: number,
+  browser?: Browser,
+  configuration?: string
+) {
   const s = turn.write?.session;
+  const rows = previewRows().filter(
+    (r) =>
+      r.session === s?.id &&
+      (!configuration || r.configuration?.toLowerCase() === configuration.toLowerCase())
+  );
+  const targets = rows.filter((r) => r.primary);
+  port ??=
+    targets.length === 1
+      ? targets[0].port
+      : rows.length === 1 && !rows[0].target
+        ? rows[0].port
+        : undefined;
+  const config = rows.find((r) => r.port === port);
+  if (!config) return said('Choose a running preview by port. Use status to see available ports.');
+  const intent = turn.write?.previewIntent;
+  browser ??=
+    (intent?.browser && !intent.implicitBrowser
+      ? (intent.browser as Browser)
+      : (config?.browser as Browser | undefined)) ?? 'Default';
+  if (intent?.implicitBrowser && intent.browser === 'Default' && config)
+    intent.browser = config.browser;
   if (!s || !port || !(await previewAllowed(turn)))
     return said('Select a running development server by port.');
   const token = previewToken(s.id, port);

@@ -239,6 +239,10 @@ export const aiEvents = {
   'chat.packagePermission': z.strictObject({
     outcome: z.enum(['allowed', 'declined', 'unavailable'])
   }),
+  'chat.environment': z.strictObject({
+    phase: z.enum(['discover', 'launch']),
+    outcome: z.enum(['ready', 'failed', 'cancelled'])
+  }),
   'chat.modelChoice': z.strictObject({
     scope: z.enum(['chat', 'defaults', 'folder']),
     outcome: z.enum(['saved', 'reset', 'failed'])

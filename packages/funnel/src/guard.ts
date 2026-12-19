@@ -281,7 +281,7 @@ export function decideText(input: GuardInput, rules: Guardrail[]): GuardDecision
 const CREDENTIAL_NAME =
   /(^|[^a-z0-9])(id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$|passwords?|passwd|secrets?|backup[ _.-]?codes|recovery[ _.-]?codes|credentials?|authkey_)/;
 const KEY_EXTENSION = /\.(p8|pem|p12|pfx|kdbx|keystore|jks)$/;
-const ENV_FILE = /\.env(\.|$)/;
+const ENV_FILE = /\.(?:env|dev\.vars)(\.|$)/;
 
 /**
  * True for a file name that looks like a private key or secrets file. A ".key" file counts only

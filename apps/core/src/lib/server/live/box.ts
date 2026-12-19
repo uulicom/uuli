@@ -13,6 +13,7 @@
 // its own words, scripts off, and reaches only its registry's hosts, through Uuli's proxy
 // (`proxy.ts`). docs/decisions/2026-12-07_uuli-writes-on-the-mac.md,
 // docs/decisions/2026-12-10_the-box-opens-only-what-a-run-needs.md
+import { appVariable } from '../../chats/development.ts';
 import { packageProblem } from './package-failure.ts';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -280,6 +281,7 @@ export interface ProfileOptions {
   reads?: number;
   /** Whether `GIT` names the repo's git folder, when it is not the folder's own .git. */
   git?: boolean;
+  previewFiles?: number;
 }
 
 /**
@@ -340,9 +342,13 @@ export function profile(scratch: boolean, o: ProfileOptions = {}): string {
     '(deny file-read* file-write* (subpath (param "UULI")) (subpath (param "LOGS")))',
     // Each AI call's own folder, which holds the turn's token for Uuli's tools.
     '(deny file-read* file-write* (regex #"/uuli-ai-[^/]+(/|$)"))',
-    '(deny file-read* file-write* (regex #"/\\.env(\\.[A-Za-z0-9_]+)?$"))',
-    '(allow file-read* file-write* (regex #"/\\.env\\.(example|sample|template|dist)$"))',
+    '(deny file-read* file-write* (regex #"/\\.(env|dev\\.vars)(\\.[^/]+)*$"))',
+    '(allow file-read* file-write* (regex #"/\\.(env|dev\\.vars)\\.(example|sample|template|dist)$"))',
     // Programs: only from the system's and developer tools' places, PATH, the tools and the folder.
+    ...Array.from(
+      { length: o.previewFiles ?? 0 },
+      (_, i) => '(allow file-read* (literal (param "PREVIEW_' + i + '")))'
+    ),
     '(deny process-exec*)',
     `(allow process-exec* ${[
       ...RUN_FROM.map((p) => `(subpath ${q(p)})`),
@@ -489,7 +495,14 @@ export async function runBoxed(opts: {
   ms?: number;
   signal?: AbortSignal;
   /** Only the managed server can live beyond the command timeout, never beyond its session. */
-  preview?: { remaining: () => number; port: number; onGroup: (pid: number) => void };
+  preview?: {
+    variables?: Record<string, string>;
+    workerBindings?: boolean;
+    files?: string[];
+    remaining: () => number;
+    port: number;
+    onGroup: (pid: number) => void;
+  };
   /** A download the user allowed: its hosts, through Uuli's proxy, and the caches (`fetches.ts`). */
   net?: Net;
 }): Promise<BoxResult> {
@@ -531,6 +544,7 @@ export async function runBoxed(opts: {
     UULI: real(uuliHome()),
     LOGS: real(logsDir()),
     ...(git ? { GIT: git } : {}),
+    ...Object.fromEntries((opts.preview?.files ?? []).map((p, i) => ['PREVIEW_' + i, p])),
     ...Object.fromEntries(places.runs.map((p, i) => [`RUN_${i}`, p])),
     ...Object.fromEntries(places.reads.map((p, i) => [`READ_${i}`, p]))
   };
@@ -595,6 +609,7 @@ export async function runBoxed(opts: {
         ...(proxy ? { proxy } : {}),
         runs: places.runs.length,
         reads: places.reads.length,
+        previewFiles: opts.preview?.files?.length,
         git: !!git
       }),
       ...Object.entries(params).flatMap(([k, v]) => ['-D', `${k}=${v}`]),
@@ -604,7 +619,13 @@ export async function runBoxed(opts: {
     const ms = preview ? preview.remaining() : Math.min(opts.ms ?? RUN_MS, RUN_MS_MAX);
     if (opts.signal?.aborted || !Number.isFinite(ms) || ms <= 0) return none('The session ended.');
     if (preview) {
-      env.PORT = String(preview.port);
+      for (const [key, value] of Object.entries(preview.variables ?? {})) {
+        if (!appVariable(key) || Object.hasOwn(env, key))
+          return none('Reserved environment variable.');
+        env[key] = value;
+      }
+      if (preview.workerBindings) env.CLOUDFLARE_INCLUDE_PROCESS_ENV = 'true';
+      if (preview.port) env.PORT = String(preview.port);
       env.HOST = '127.0.0.1';
       env.BROWSER = 'none';
     }
@@ -629,7 +650,7 @@ export async function runBoxed(opts: {
       signal: r.signal,
       timedOut: r.timedOut,
       ms: Math.round(performance.now() - t0),
-      out: tailOf(r.out + note),
+      out: preview ? '' : tailOf(r.out + note),
       printed: r.printed
     };
   } finally {

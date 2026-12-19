@@ -107,7 +107,7 @@ export function requestsDevelopment(text: string) {
     /^(?:check ?out|pull|fetch|run|preview|test) (?:the )?(?:pr|pull request)\s*#?\d+\b/.test(
       request
     ) ||
-    /^(?:start|launch|spin up|run) (?:a |the |our )?(?:(?:local|development|dev|web) )*(?:server|tests?|test suite|build|type checks?)\b/.test(
+    /^(?:start|launch|spin up|run) (?:a |the |our )?(?:(?:local|development|dev|web) )*(?:server|configuration|tests?|test suite|build|type checks?)\b/.test(
       request
     ) ||
     (/\b(?:pr|pull request)\s*#?\d+\b/.test(words) &&

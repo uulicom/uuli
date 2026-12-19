@@ -26,6 +26,7 @@ export async function grantFor(
   target?: string,
   name?: string
 ): Promise<Grant | null> {
+  if (service === 'preview') return null;
   const chat = turn.chat;
   const signal = turn.write?.credentialSignal;
   if (!chat || !signal || !macCommandsAvailable()) return null;

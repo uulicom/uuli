@@ -137,6 +137,8 @@ test('isCredentialFile spots keys and secrets files by name only', () => {
     'id_rsa',
     'id_ed25519.pub',
     '.env',
+    '.dev.vars',
+    '.dev.vars.local',
     'prod.env.local',
     'github-recovery-codes.txt',
     'Backup Codes.pdf',

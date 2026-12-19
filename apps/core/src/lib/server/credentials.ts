@@ -1,3 +1,4 @@
+import { privateVariable } from '../chats/development.ts';
 import { randomUUID } from 'node:crypto';
 import { openSync, constants, readFileSync, fstatSync, closeSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -71,6 +72,7 @@ export function resolveCredential(
 }
 
 export function validTarget(service: Service, target?: string) {
+  if (service === 'preview') return !!target && privateVariable(target);
   if (service === 'cli') return validCliTarget(target);
   if (service === 'api') {
     if (
@@ -115,6 +117,7 @@ function importRegistryToken(registry: string) {
 export function validChoice(service: Service, c: CredentialChoice | undefined) {
   if (!c || typeof c !== 'object' || !['once', 'chat', 'folder'].includes(c.scope)) return false;
   if (c.scope === 'folder' && typeof c.folder !== 'string') return false;
+  if (service === 'preview' && (c.scope !== 'folder' || c.children)) return false;
   if (c.source === 'saved') return typeof c.id === 'string';
   if (c.source !== 'npm' && c.source !== 'new') return false;
   if (

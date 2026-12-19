@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { get, send, Refused } from '#lib/api.ts';
+  import DevelopmentSettings from './DevelopmentSettings.svelte';
+  import { asSetup, setupProblem, type Setup } from './development.ts';
   import Confirm from '#lib/ui/Confirm.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
@@ -37,6 +39,15 @@
   let mode = $state<ChatMode | ''>(initial.choice?.mode ?? '');
   let useMode = $state(false);
   const modeLabel = $derived(modes.find((m) => m.value === mode)?.label);
+  let tab = $state<'General' | 'Development environment'>('General');
+  let development = $state<Setup | undefined>(
+    initial.development ? asSetup(initial.development) : undefined
+  );
+  let source = $state(initial.project ?? '');
+  const tabs = ['General', 'Development environment'] as const;
+  const enabled = $derived(
+    import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV === 'daily' && !ids
+  );
   let project = $state(initial.project ?? '');
   let checkout = $state(initial.isolated === undefined ? '' : initial.isolated ? 'new' : 'current');
   let globalIsolation = $state<boolean>();
@@ -127,6 +138,27 @@
         done?.();
       } else {
         const next: FolderDefaults = {};
+        if (development) {
+          const d = development;
+          if (
+            project.trim() !== source ||
+            checkout !== 'new' ||
+            (connections === 'off' &&
+              d.launches.some((l) => l.services.some((s) => s.credentials.length)))
+          ) {
+            tab = 'Development environment';
+            failure =
+              'Review the project, worktree and connected tool settings, or turn off preview setup.';
+            return;
+          }
+          const problem = setupProblem(d);
+          if (problem) {
+            tab = 'Development environment';
+            failure = problem;
+            return;
+          }
+          next.development = d;
+        }
         if (profile)
           next.choice = {
             profile,
@@ -142,9 +174,11 @@
       close();
     } catch (e) {
       failure =
-        e instanceof Refused && e.status === 400 && project.trim()
-          ? 'Enter an existing project folder Uuli can read, or clear the path.'
-          : 'Couldn’t save. Check the folder and AI settings and try again.';
+        development && !ids
+          ? 'Check the project, startup command and selected variables. Refresh the list to see what is available.'
+          : e instanceof Refused && e.status === 400 && project.trim()
+            ? 'Enter an existing project folder Uuli can read, or clear the path.'
+            : 'Couldn’t save. Check the folder and AI settings and try again.';
     } finally {
       busy = false;
     }
@@ -184,6 +218,7 @@
     ? 'Move ' + chatsWord(ids.length) + ' to ' + folder.name + '?'
     : 'Settings for ' + folder.name}
   confirm={ids ? (apply ? 'Move and apply' : 'Move only') : 'Save settings'}
+  wide={enabled}
   danger={false}
   busy={busy || (!data && !failure && !ids)}
   onconfirm={submit}
@@ -191,242 +226,281 @@
     if (!busy) close();
   }}
 >
-  <div
-    class="flex min-w-0 flex-col gap-3 overflow-y-auto pe-1 text-small"
-    style="max-block-size: max(8rem, 100dvh - 13rem)"
-  >
-    {#if ids}
-      <p>
-        Choose which settings to apply. Leave everything unchecked to keep the current settings.
-      </p>
-      {#if profile}
-        <label class={row}>
-          <input
-            type="checkbox"
-            class={box}
-            disabled={!active}
-            checked={useAI}
-            onchange={(e) => {
-              useAI = e.currentTarget.checked;
-              if (!useAI) useMode = useModel = useEffort = false;
-            }}
-          />
-          AI · {active ? label(active) : 'Profile unavailable'}
-        </label>
-        {#if model}
+  {#if enabled}
+    <div
+      class="bg-surface-window border-border-subtle grid grid-cols-[2fr_3fr] rounded-12 border p-1 text-small"
+    >
+      {#each tabs as label}
+        <button
+          type="button"
+          aria-pressed={tab === label}
+          class="rounded-8 px-1 py-1.5 font-medium {tab === label
+            ? 'bg-surface-card shadow-1 text-accent-label'
+            : 'hover:text-content-primary'}"
+          onclick={() => {
+            tab = label;
+            failure = '';
+          }}
+        >
+          {label}
+        </button>
+      {/each}
+    </div>
+  {/if}
+  {#key tab}
+    <div
+      class="flex min-w-0 flex-col gap-3 overflow-y-auto pe-1 text-small"
+      style="max-block-size: max(8rem, 100dvh - 16rem)"
+    >
+      {#if ids}
+        <p>
+          Choose which settings to apply. Leave everything unchecked to keep the current settings.
+        </p>
+        {#if profile}
           <label class={row}>
             <input
               type="checkbox"
               class={box}
               disabled={!active}
-              checked={useAI && useModel}
+              checked={useAI}
               onchange={(e) => {
-                useModel = e.currentTarget.checked;
-                if (useModel) useAI = true;
-                else useEffort = false;
+                useAI = e.currentTarget.checked;
+                if (!useAI) useMode = useModel = useEffort = false;
               }}
             />
-            Model · {model}
+            AI · {active ? label(active) : 'Profile unavailable'}
           </label>
-          {#if effort}
+          {#if model}
             <label class={row}>
               <input
                 type="checkbox"
                 class={box}
                 disabled={!active}
-                checked={useAI && useModel && useEffort}
+                checked={useAI && useModel}
                 onchange={(e) => {
-                  useEffort = e.currentTarget.checked;
-                  if (useEffort) useAI = useModel = true;
+                  useModel = e.currentTarget.checked;
+                  if (useModel) useAI = true;
+                  else useEffort = false;
                 }}
               />
-              Reasoning · {level(effort)}
+              Model · {model}
             </label>
+            {#if effort}
+              <label class={row}>
+                <input
+                  type="checkbox"
+                  class={box}
+                  disabled={!active}
+                  checked={useAI && useModel && useEffort}
+                  onchange={(e) => {
+                    useEffort = e.currentTarget.checked;
+                    if (useEffort) useAI = useModel = true;
+                  }}
+                />
+                Reasoning · {level(effort)}
+              </label>
+            {/if}
           {/if}
+          {#if mode}
+            <label class={row}>
+              <input
+                type="checkbox"
+                class={box}
+                disabled={!active}
+                checked={useAI && useMode}
+                onchange={(e) => {
+                  useMode = e.currentTarget.checked;
+                  if (useMode) useAI = true;
+                }}
+              />
+              Mode · {modeLabel}
+            </label>
+            {#if useMode}
+              {@render scope()}
+            {/if}
+          {/if}
+          <p class="text-caption">
+            Choosing a model or mode also selects its AI. Switching profiles resets the chat’s model
+            and mode.
+          </p>
         {/if}
-        {#if mode}
+        {#if project}
           <label class={row}>
-            <input
-              type="checkbox"
-              class={box}
-              disabled={!active}
-              checked={useAI && useMode}
-              onchange={(e) => {
-                useMode = e.currentTarget.checked;
-                if (useMode) useAI = true;
-              }}
-            />
-            Mode · {modeLabel}
+            <input type="checkbox" class={box} bind:checked={useFolder} />
+            <span class="wrap-anywhere">Project folder · {project}</span>
           </label>
-          {#if useMode}
-            {@render scope()}
-          {/if}
         {/if}
-        <p class="text-caption">
-          Choosing a model or mode also selects its AI. Switching profiles resets the chat’s model
-          and mode.
-        </p>
-      {/if}
-      {#if project}
-        <label class={row}>
-          <input type="checkbox" class={box} bind:checked={useFolder} />
-          <span class="wrap-anywhere">Project folder · {project}</span>
-        </label>
-      {/if}
-      {#if connections}
-        <label class={row}>
-          <input type="checkbox" class={box} bind:checked={useConnections} />
-          Connected tools in work sessions · {connections === 'profile'
-            ? 'Use profile settings'
-            : 'Off'}
-        </label>
-      {/if}
-      {#if checkout}
-        <label class={row}>
-          <input type="checkbox" class={box} bind:checked={useCheckout} />
-          Work sessions · {checkout === 'new' ? 'Isolated worktree' : 'Current checkout'}
-        </label>
-      {/if}
-    {:else if data}
-      <p>New chats in this folder start with these settings. Existing chats stay as they are.</p>
-      <div class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2">
-        <span>AI profile</span>
-        <Dropdown
-          label="AI profile"
-          value={profile}
-          onchange={pickProfile}
-          options={[
-            { value: '', label: primary ? 'Uuli default · ' + label(primary) : 'Uuli default' },
-            ...data.profiles.map((p) => ({ value: p.id, label: label(p) })),
-            ...(profile && !active
-              ? [{ value: profile, label: 'Unavailable profile', disabled: true }]
-              : [])
-          ]}
+        {#if connections}
+          <label class={row}>
+            <input type="checkbox" class={box} bind:checked={useConnections} />
+            Connected tools in work sessions · {connections === 'profile'
+              ? 'Use profile settings'
+              : 'Off'}
+          </label>
+        {/if}
+        {#if checkout}
+          <label class={row}>
+            <input type="checkbox" class={box} bind:checked={useCheckout} />
+            Work sessions · {checkout === 'new' ? 'Isolated worktree' : 'Current checkout'}
+          </label>
+        {/if}
+        {#if initial.development}<p class="text-caption">
+            Isolated previews for this project use the destination folder’s setup. Private variables
+            need approval.
+          </p>{/if}
+      {:else if data && tab === 'Development environment'}
+        <DevelopmentSettings
+          id={folder.id}
+          project={project.trim()}
+          bind:development
+          bind:source
+          bind:checkout
+          connected={connections !== 'off'}
+          general={() => (tab = 'General')}
         />
-        {#if active}
-          <span>Model</span>
+      {:else if data}
+        <p>New chats in this folder start with these settings. Existing chats stay as they are.</p>
+        <div class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2">
+          <span>AI profile</span>
           <Dropdown
-            label="Model"
-            value={model}
-            onchange={pickModel}
+            label="AI profile"
+            value={profile}
+            onchange={pickProfile}
+            options={[
+              { value: '', label: primary ? 'Uuli default · ' + label(primary) : 'Uuli default' },
+              ...data.profiles.map((p) => ({ value: p.id, label: label(p) })),
+              ...(profile && !active
+                ? [{ value: profile, label: 'Unavailable profile', disabled: true }]
+                : [])
+            ]}
+          />
+          {#if active}
+            <span>Model</span>
+            <Dropdown
+              label="Model"
+              value={model}
+              onchange={pickModel}
+              options={[
+                {
+                  value: '',
+                  label:
+                    'Default' +
+                    (modelOf(active, active.saved) ? ' · ' + modelOf(active, active.saved)?.id : '')
+                },
+                ...active.models.map((m) => ({ value: m.id, label: m.id }))
+              ]}
+            />
+            {#if effective?.efforts.length}
+              <span>Reasoning</span>
+              <Dropdown
+                label="Reasoning level"
+                value={effort}
+                onchange={pickEffort}
+                options={[
+                  { value: '', label: fallback ? 'Default · ' + level(fallback) : 'Model default' },
+                  ...defaultEfforts(effective).map((v) => ({ value: v, label: level(v) }))
+                ]}
+              />
+            {/if}
+            {#if active.cli === 'codex' || active.cli === 'claude'}
+              <span>Mode</span>
+              <Dropdown
+                label="Chat mode"
+                value={mode}
+                onchange={pickMode}
+                options={[{ value: '', label: 'Uuli default · Ask me' }, ...modes]}
+              />
+            {/if}
+          {/if}
+        </div>
+        {#if mode && active}
+          {@render scope()}
+        {/if}
+        {#if (profile && !active) || (model && !effective)}
+          <p class="text-status-danger-label">
+            This selection is unavailable. Choose another AI or model.
+          </p>
+        {/if}
+        <div class="border-border-subtle flex flex-col gap-2 border-t pt-3">
+          <label class="flex flex-col gap-1">
+            Project folder
+            <input
+              class="field text-content-primary h-8 min-w-0 px-2.5"
+              placeholder="Use Uuli’s default"
+              bind:value={project}
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </label>
+          {#if locations.length}
+            <Dropdown
+              label="Choose a saved folder"
+              value=""
+              onchange={(v) => (project = v)}
+              options={[
+                { value: '', label: 'Choose a saved folder…' },
+                ...locations.map((v) => ({ value: v, label: v }))
+              ]}
+            />
+          {/if}
+          <p class="text-caption">
+            Enter a path like ~/Documents/Plans or leave it blank. File access settings still apply.
+          </p>
+        </div>
+        <div class="flex flex-col gap-1">
+          <span>Work sessions</span>
+          <Dropdown
+            label="Work sessions"
+            value={checkout}
+            onchange={(v) => (checkout = v)}
             options={[
               {
                 value: '',
                 label:
-                  'Default' +
-                  (modelOf(active, active.saved) ? ' · ' + modelOf(active, active.saved)?.id : '')
+                  globalIsolation === undefined
+                    ? 'Uuli default'
+                    : 'Uuli default · ' +
+                      (globalIsolation ? 'Isolated worktree' : 'Current checkout')
               },
-              ...active.models.map((m) => ({ value: m.id, label: m.id }))
+              { value: 'current', label: 'Current checkout' },
+              { value: 'new', label: 'Isolated worktree' }
             ]}
           />
-          {#if effective?.efforts.length}
-            <span>Reasoning</span>
-            <Dropdown
-              label="Reasoning level"
-              value={effort}
-              onchange={pickEffort}
-              options={[
-                { value: '', label: fallback ? 'Default · ' + level(fallback) : 'Model default' },
-                ...defaultEfforts(effective).map((v) => ({ value: v, label: level(v) }))
-              ]}
-            />
-          {/if}
-          {#if active.cli === 'codex' || active.cli === 'claude'}
-            <span>Mode</span>
-            <Dropdown
-              label="Chat mode"
-              value={mode}
-              onchange={pickMode}
-              options={[{ value: '', label: 'Uuli default · Ask me' }, ...modes]}
-            />
-          {/if}
-        {/if}
-      </div>
-      {#if mode && active}
-        {@render scope()}
-      {/if}
-      {#if (profile && !active) || (model && !effective)}
-        <p class="text-status-danger-label">
-          This selection is unavailable. Choose another AI or model.
-        </p>
-      {/if}
-      <div class="border-border-subtle flex flex-col gap-2 border-t pt-3">
-        <label class="flex flex-col gap-1">
-          Project folder
-          <input
-            class="field text-content-primary h-8 min-w-0 px-2.5"
-            placeholder="Use Uuli’s default"
-            bind:value={project}
-            autocomplete="off"
-            spellcheck="false"
-          />
-        </label>
-        {#if locations.length}
+          <p class="text-caption">
+            Start each chat on its own Git branch or work directly in the project. You can change
+            this when starting a session.
+          </p>
+          <span class="mt-2">Connected tools during work</span>
           <Dropdown
-            label="Choose a saved folder"
-            value=""
-            onchange={(v) => (project = v)}
+            label="Connected tools during work"
+            value={connections}
+            onchange={(v) => (connections = v)}
             options={[
-              { value: '', label: 'Choose a saved folder…' },
-              ...locations.map((v) => ({ value: v, label: v }))
+              { value: '', label: 'Uuli default · Use profile settings' },
+              { value: 'profile', label: 'Use profile settings' },
+              { value: 'off', label: 'Off during work sessions' }
             ]}
           />
-        {/if}
-        <p class="text-caption">
-          Enter a path like ~/Documents/Plans or leave it blank. File access settings still apply.
-        </p>
-      </div>
-      <div class="flex flex-col gap-1">
-        <span>Work sessions</span>
-        <Dropdown
-          label="Work sessions"
-          value={checkout}
-          onchange={(v) => (checkout = v)}
-          options={[
-            {
-              value: '',
-              label:
-                globalIsolation === undefined
-                  ? 'Uuli default'
-                  : 'Uuli default · ' + (globalIsolation ? 'Isolated worktree' : 'Current checkout')
-            },
-            { value: 'current', label: 'Current checkout' },
-            { value: 'new', label: 'Isolated worktree' }
-          ]}
-        />
-        <p class="text-caption">
-          Start each chat on its own Git branch or work directly in the project. You can change this
-          when starting a session.
-        </p>
-        <span class="mt-2">Connected tools during work</span>
-        <Dropdown
-          label="Connected tools during work"
-          value={connections}
-          onchange={(v) => (connections = v)}
-          options={[
-            { value: '', label: 'Uuli default · Use profile settings' },
-            { value: 'profile', label: 'Use profile settings' },
-            { value: 'off', label: 'Off during work sessions' }
-          ]}
-        />
-        <p class="text-caption">
-          Applies to new sessions. Your saved tool permissions stay intact.
-        </p>
-      </div>
-      <button
-        type="button"
-        class="text-accent-label self-start font-medium hover:underline"
-        onclick={() => {
-          pickProfile('');
-          project = '';
-          checkout = '';
-          connections = '';
-          failure = '';
-        }}
-      >
-        Use Uuli defaults
-      </button>
-    {/if}
-    {#if failure}<p role="alert" class="text-status-danger-label">{failure}</p>{/if}
-  </div>
+          <p class="text-caption">
+            Applies to new sessions. Your saved tool permissions stay intact.
+          </p>
+        </div>
+        <button
+          type="button"
+          class="text-accent-label self-start font-medium hover:underline"
+          onclick={() => {
+            pickProfile('');
+            development = undefined;
+            project = '';
+            checkout = '';
+            connections = '';
+            failure = '';
+          }}
+        >
+          Use Uuli defaults
+        </button>
+      {/if}
+      {#if failure}<p role="alert" class="text-status-danger-label">{failure}</p>{/if}
+    </div>
+  {/key}
 </Confirm>

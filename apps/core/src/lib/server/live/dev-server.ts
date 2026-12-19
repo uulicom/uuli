@@ -1,3 +1,16 @@
+import { checkPreviewFiles, linkPreviewFiles, PreviewFileError } from './preview-files.ts';
+import { privateAccess, allowSession, allowAlways, forgetSession } from './preview-access.ts';
+import { previewHead } from './worktree.ts';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { record } from '../diagnostics.ts';
+import {
+  developmentFor,
+  currentBindings,
+  serverVariables,
+  needsReview,
+  type Environment
+} from './development.ts';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { run } from '@uuli/platform';
@@ -10,7 +23,16 @@ import { said, actionResult } from './lines.ts';
 import type { LiveTurn } from './turn.ts';
 import { remainingFor, type Session } from './session.ts';
 
-type Spec = { command: string; port: number };
+import type { Launch, PreviewService } from '../../chats/development.ts';
+type Spec = {
+  command: string;
+  port: number;
+  configuration?: string;
+  service?: string;
+  target?: number;
+  browser?: Launch['browser'];
+  dynamic?: boolean;
+};
 type Server = Spec & {
   group?: number;
   session: string;
@@ -22,18 +44,23 @@ type Server = Spec & {
   done: Promise<void>;
   exit?: string;
 };
-type Input = Partial<Spec> & { action: 'start' | 'restart' | 'status' | 'stop' };
+type Input = Partial<Pick<Spec, 'port' | 'command' | 'configuration'>> & {
+  action: 'start' | 'restart' | 'status' | 'stop';
+};
 const state = globalThis as typeof globalThis & { uuliServers?: Map<number, Server> };
 const servers = (state.uuliServers ??= new Map<number, Server>());
-const preparing = new Set<number>();
-// An approval holds a port, but no process has started. Keep that distinction
-// visible even when the provider checks status while the first call is pending.
-const approvals = new Map<string, { port: number; cancel: AbortController }>();
-function pendingStatus(port: number) {
+// Several endpoints can belong to a single foreground process group.
+const discovering = new Set<Server>();
+const jobs = new Map<
+  string,
+  { ports: number[]; name?: string; cancel: AbortController; waiting: boolean }
+>();
+function pendingStatus(job: NonNullable<ReturnType<typeof jobs.get>>) {
+  const where = job.ports.length ? ' on port ' + job.ports.join(', ') : '';
   return (
-    'Waiting for your approval to start the server on port ' +
-    port +
-    '. The command has not run. Wait for the decision in this chat. Do not retry or switch ports.'
+    (job.waiting ? 'Waiting for your approval to start the server' : 'Preparing the preview') +
+    where +
+    '. Check status before retrying.'
   );
 }
 const address = (port: number) => 'http://127.0.0.1:' + port + '/';
@@ -61,15 +88,35 @@ function active(s: Server) {
 }
 export function previewRows() {
   return [...servers.values()]
-    .filter(active)
-    .map(({ chat, session, port, token, ready, httpStatus }) => ({
-      chat,
-      session,
-      port,
-      token,
-      ready,
-      httpStatus
-    }));
+    .filter((s) => active(s) && (!s.dynamic || !!s.httpStatus))
+    .map(
+      ({
+        chat,
+        session,
+        port,
+        token,
+        ready,
+        httpStatus,
+        configuration,
+        service,
+        dynamic,
+        browser,
+        target
+      }) => ({
+        configuration,
+        service,
+        dynamic,
+        browser,
+        target,
+        primary: target === port,
+        chat,
+        session,
+        port,
+        token,
+        ready,
+        httpStatus
+      })
+    );
 }
 export function previewToken(id: string, port: number) {
   const s = servers.get(port);
@@ -116,19 +163,70 @@ export async function readyUrl(id: string, port: number) {
   }
 }
 
-export async function stopPreview(id: string, port?: number) {
-  const pending = approvals.get(id);
-  if (pending && (port === undefined || port === pending.port)) pending.cancel.abort();
-  const matches = [...servers.values()].filter(
-    (s) => s.session === id && (port === undefined || s.port === port)
+export async function stopPreview(id: string, port?: number, configuration?: string) {
+  if (!port && !configuration) forgetSession(id);
+  const job = jobs.get(id);
+  if (job && (!configuration || configuration === job.name) && (!port || job.ports.includes(port)))
+    job.cancel.abort();
+  await stopRunning(id, port, configuration);
+}
+function processes(id: string) {
+  return [...new Set([...servers.values(), ...discovering])].filter(
+    (s) => s.session === id && (!s.dynamic || !s.port) && active(s)
   );
+}
+async function stopRunning(id: string, port?: number, configuration?: string) {
+  const matches = port ? [servers.get(port)] : processes(id);
   await Promise.all(
     matches.map(async (s) => {
+      if (!s || s.session !== id || (configuration && s.configuration !== configuration)) return;
       s.controller.abort();
       await s.done;
-      if (servers.get(s.port) === s) servers.delete(s.port);
+      removeEndpoints(s);
     })
   );
+}
+function removeEndpoints(s: Server) {
+  for (const [port, row] of servers) if (row.controller === s.controller) servers.delete(port);
+}
+
+// Only accept loopback listeners in the supervised group. readyUrl independently
+// checks all owners before and after HTTP, including when the browser opens.
+export function groupPorts(output: string, group: number) {
+  const ports = new Set<number>();
+  let owner = 0;
+  for (const line of output.split('\n')) {
+    if (line.startsWith('p')) owner = 0;
+    if (line.startsWith('g')) owner = Number(line.slice(1));
+    const match = /^n127\.0\.0\.1:(\d+)$/.exec(line);
+    if (group > 0 && owner === group && match && +match[1] >= 1024 && +match[1] <= 65535)
+      ports.add(+match[1]);
+  }
+  return ports;
+}
+async function discoverEndpoints(s: Server) {
+  if (!s.group || !active(s)) return;
+  const result = await run(
+    '/usr/sbin/lsof',
+    ['-nP', '-a', '-g', String(s.group), '-iTCP', '-sTCP:LISTEN', '-F', 'pgn'],
+    { timeoutMs: 2500 }
+  );
+  if (!active(s) || (!result.ok && !(result.code === 1 && !result.stdout && !result.stderr)))
+    return;
+  const ports = groupPorts(result.stdout, s.group);
+  for (const [port, row] of servers)
+    if (row.controller === s.controller && !ports.has(port)) servers.delete(port);
+  for (const port of ports) {
+    if (!active(s)) return;
+    const existing = servers.get(port);
+    if (existing && existing.controller !== s.controller && active(existing)) continue;
+    if (!existing || !active(existing)) {
+      const owned = ownsListener((await listeners(port)).stdout, s.group, port);
+      if (!active(s) || !owned || servers.get(port) !== existing) continue;
+      servers.set(port, { ...s, port, token: randomUUID() });
+    }
+    if (!servers.get(port)?.httpStatus) await readyUrl(s.session, port);
+  }
 }
 
 async function authorized(session: Session) {
@@ -145,11 +243,21 @@ async function authorized(session: Session) {
 }
 
 // Only a reviewed foreground command can be supervised. Never accept a PID from the model.
-export function supervise(session: Session, spec: Spec, valid = () => authorized(session)) {
+export function supervise(
+  session: Session,
+  spec: Spec,
+  valid = () => authorized(session),
+  settings?: {
+    variables: Record<string, string>;
+    workerBindings: boolean;
+    files?: string[];
+    release?: () => void;
+  }
+) {
   if (
     servers.has(spec.port) ||
     !Number.isInteger(spec.port) ||
-    spec.port < 1024 ||
+    (spec.port < 1024 && !(spec.port === 0 && spec.dynamic)) ||
     spec.port > 65535
   )
     throw new Error('Unavailable preview');
@@ -163,7 +271,22 @@ export function supervise(session: Session, spec: Spec, valid = () => authorized
     controller,
     done: Promise.resolve()
   };
-  servers.set(s.port, s);
+  if (spec.dynamic) discovering.add(s);
+  else servers.set(s.port, s);
+  const fastUntil = Date.now() + 15000;
+  let probe: ReturnType<typeof setTimeout> | undefined;
+  async function refresh() {
+    if (!active(s)) return;
+    try {
+      await discoverEndpoints(s);
+    } catch {
+      controller.abort();
+    }
+    if (active(s)) {
+      probe = setTimeout(refresh, Date.now() < fastUntil ? 500 : 5000);
+      probe.unref();
+    }
+  }
   const timer = setInterval(
     () =>
       void valid()
@@ -179,6 +302,7 @@ export function supervise(session: Session, spec: Spec, valid = () => authorized
     argv: ['/bin/bash', '--noprofile', '--norc', '-c', spec.command],
     signal: controller.signal,
     preview: {
+      ...settings,
       port: s.port,
       remaining: () => remainingFor(session),
       onGroup: (pid) => (s.group = pid)
@@ -193,7 +317,14 @@ export function supervise(session: Session, spec: Spec, valid = () => authorized
       s.exit = 'The server could not start.';
     })
     .finally(() => {
+      settings?.release?.();
       clearInterval(timer);
+      if (probe) clearTimeout(probe);
+      if (s.dynamic) {
+        discovering.delete(s);
+        removeEndpoints(s);
+        return;
+      }
       if (controller.signal.aborted || !remainingFor(session)) {
         if (servers.get(s.port) === s) servers.delete(s.port);
       } else
@@ -201,17 +332,106 @@ export function supervise(session: Session, spec: Spec, valid = () => authorized
           if (servers.get(s.port) === s) servers.delete(s.port);
         }, 60_000).unref();
     });
+  if (spec.dynamic) {
+    probe = setTimeout(refresh, 400);
+    probe.unref();
+  }
   return s;
 }
 
-function rootStatus(server: Server) {
+async function sameEnvironment(session: Session, env: Environment) {
+  const current = await developmentFor(session, env.launch.name);
+  if (!current || current.stamp !== env.stamp) return false;
+  for (const service of current.launch.services) {
+    if (!service.credentials.length) continue;
+    if (
+      session.connectors === false ||
+      (await effectiveSession(session.chat))?.connectors === false
+    )
+      return false;
+    await currentBindings(current, service);
+  }
+  return true;
+}
+
+function describe(row: ReturnType<typeof previewRows>[number]) {
   return (
-    'The server is running on port ' +
-    server.port +
-    '. HEAD / returned HTTP ' +
-    server.httpStatus +
-    '. Browser preview needs a successful response at /.'
+    [row.configuration, row.service, row.port].filter(Boolean).join(' · ') +
+    (row.ready
+      ? ' (ready)'
+      : row.httpStatus
+        ? ' (HTTP ' + row.httpStatus + ' at /)'
+        : ' (starting)') +
+    (row.primary ? ' (browser target)' : '')
   );
+}
+
+function configurations(env?: Environment) {
+  if (!env) return '';
+  return (
+    env.launches
+      .map(
+        (l, i) =>
+          l.name +
+          (i ? '' : ' (default)') +
+          ' configured ' +
+          l.services
+            .map((s) => (s.port ? 'on port ' + s.port : 'with automatic ports') + ' for ' + s.name)
+            .join(', ') +
+          (l.target ? ' · open ' + l.target : '')
+      )
+      .join('; ') + '. Use start with configuration only. '
+  );
+}
+
+function conflict(port: number, profile?: Environment) {
+  const alternatives = profile?.launches
+    .filter(
+      (l) =>
+        l.name !== profile.launch.name &&
+        l.target !== port &&
+        l.services.every((s) => s.port && s.port !== port)
+    )
+    .map((l) => l.name);
+  const hint = alternatives?.length
+    ? ' Configurations that avoid this port: ' + alternatives.join(', ') + '.'
+    : '';
+  return said(
+    'Port ' +
+      port +
+      ' is already in use. The other process was left running. Use another configuration, or change the service port and any dependent URLs together.' +
+      hint
+  );
+}
+
+async function launchFields(
+  turn: LiveTurn,
+  env: Environment | undefined,
+  services: PreviewService[],
+  install: string
+) {
+  const fields: Record<string, string> = {};
+  if (env) fields.Configuration = env.launch.name;
+  if (install) fields['Install first'] = install;
+  for (const [index, service] of services.entries()) {
+    const prefix = services.length > 1 ? index + 1 + ' · ' + service.name + ' / ' : '';
+    fields[prefix + 'Command'] = service.command;
+    fields[prefix + 'Address'] = service.port ? address(service.port) : 'Discover local ports';
+    if (!env) continue;
+    if (service.files.length) fields[prefix + 'Environment files'] = service.files.join('\n');
+    if (service.credentials.length) {
+      if (
+        turn.write?.session?.connectors === false ||
+        !turn.write?.credentialSignal ||
+        turn.write.credentialSignal.aborted
+      )
+        return;
+      fields[prefix + 'Keychain variables'] = (await currentBindings(env, service))
+        .map((r) => r.target)
+        .join('\n');
+    }
+  }
+  return fields;
 }
 
 export async function manageServer(turn: LiveTurn, input: Input) {
@@ -219,119 +439,345 @@ export async function manageServer(turn: LiveTurn, input: Input) {
   if (!session?.worktree || turn.chat !== session.chat)
     return said('Use an isolated work session.');
   const id = session.id;
+  const job = jobs.get(id);
+  const named =
+    input.configuration?.trim() ??
+    ((input.action === 'start' || input.action === 'restart') && !input.command && !input.port
+      ? turn.write?.previewIntent?.configuration
+      : undefined);
+  if (
+    job &&
+    input.action !== 'stop' &&
+    (!input.port || job.ports.includes(input.port) || input.action !== 'status')
+  )
+    return actionResult(pendingStatus(job), 'read');
+  const profile = input.action === 'stop' ? undefined : await developmentFor(session, named);
   const mine = previewRows().filter((row) => row.session === id);
-  const pending = approvals.get(id);
-  if (input.action === 'status' && pending && input.port === pending.port)
-    return actionResult(pendingStatus(pending.port), 'read');
+  if (named && !profile && input.action !== 'stop')
+    return said('Unknown launch configuration. Use status to list this folder’s configurations.');
   if (input.action === 'status' && !input.port)
     return actionResult(
-      (pending ? pendingStatus(pending.port) + ' ' : '') +
+      configurations(profile) +
         (mine.length
-          ? 'Managed server ports: ' +
-            mine
-              .map(
-                (row) =>
-                  row.port +
-                  (row.ready
-                    ? ' (ready)'
-                    : row.httpStatus
-                      ? ' (HTTP ' + row.httpStatus + ' at /)'
-                      : ' (starting)')
-              )
-              .join(', ') +
-            '. Check status by port for readiness.'
+          ? 'Managed server ports: ' + mine.map(describe).join(', ')
           : 'No managed servers in this session.'),
       'read'
     );
   const port =
-    input.port ?? (input.action !== 'start' && mine.length === 1 ? mine[0].port : undefined);
-  if (!port) return said('Specify the server port.');
-  const old = servers.get(port);
-  if (old && old.session !== id) return said('This port is unavailable.');
+    input.port ??
+    (!named && input.action !== 'start' && mine.length === 1 ? mine[0].port : undefined);
+  const old = port ? servers.get(port) : undefined;
+  if (old && old.session !== id && active(old)) return conflict(port!, profile);
   if (input.action === 'stop') {
-    const running = old && active(old);
-    const cancelling = pending?.port === port;
-    await stopPreview(id, port);
+    if (!port && !named) return said('Choose the port or configuration to stop.');
+    const matching = processes(id).filter(
+      (s) => !named || s.configuration?.toLowerCase() === named.toLowerCase()
+    );
+    const name = named
+      ? (matching[0]?.configuration ??
+        (job?.name?.toLowerCase() === named.toLowerCase() ? job.name : undefined))
+      : undefined;
+    if (named && !name) return said('No matching launch in this session.');
+    const changed = port
+      ? !!old && active(old) && (!name || name === old.configuration)
+      : !!matching.length;
+    const pending = job && (!name || job.name === name) && (!port || job.ports.includes(port));
+    await stopPreview(id, port, name);
     return actionResult(
-      (cancelling ? 'Cancelled the pending start. ' : '') +
-        'No server running in this session on port ' +
-        port +
-        '.',
-      running || cancelling ? 'changed' : 'read'
+      pending
+        ? 'Cancelled the pending start.'
+        : changed
+          ? 'Stopped the selected command and its child processes.'
+          : 'No matching server running.',
+      pending || changed ? 'changed' : 'read'
     );
   }
   if (!(await previewAllowed(turn))) return said('Check the session and command permission.');
-  if (input.action === 'status') {
+  if (input.action === 'status' && port) {
     const url = await readyUrl(id, port);
-    if (!url && old?.httpStatus && active(old) && !old.ready)
-      return actionResult(rootStatus(old), 'read');
     return actionResult(
       url
         ? 'Ready at ' + url
-        : (old?.exit ??
+        : old?.httpStatus
+          ? 'Server on port ' + port + ' returned HTTP ' + old.httpStatus + ' at /.'
+          : (old?.exit ??
             (old ? 'The local HTTP page is not ready.' : 'No managed server at that port.')),
       'read'
     );
   }
-  const waiting = approvals.get(id);
-  if (waiting) return actionResult(pendingStatus(waiting.port), 'read');
-  if (preparing.has(port) || (input.action === 'start' && old && !old.exit))
-    return said('A server is already starting or running at that port.');
-  const command = input.action === 'restart' ? old?.command : input.command;
-  if (!command || /[\r\n]/.test(command))
+  const restart = input.action === 'restart';
+  if (named && (input.command || input.port))
+    return said('Use the configuration name alone or a separate command and port.');
+  if (restart && old?.configuration && !named)
+    return said(
+      'Restart by configuration name to keep the service settings. This will restart all its commands.'
+    );
+  const one = profile?.launch.services.length === 1 ? profile.launch.services[0] : undefined;
+  let env =
+    profile &&
+    (!restart || named) &&
+    ((!input.command && !input.port) ||
+      (one &&
+        (!input.command || input.command === one.command) &&
+        (!input.port || input.port === one.port)))
+      ? profile
+      : undefined;
+  if (named && !env) return said('Check the configuration name.');
+  if (restart && !env && !old) return said('Choose a running server or configuration to restart.');
+  const command = restart ? old?.command : input.command;
+  if (!env && (!port || !command || /[\r\n]/.test(command)))
     return said('Provide the foreground command and loopback port with start.');
-  preparing.add(port);
+  const services = env?.launch.services ?? [
+    { name: 'App', port, command: command!, files: [], credentials: [] }
+  ];
+  const target = env?.launch.target;
+  const ports = [
+    ...new Set([...services.map((s) => s.port), target].filter((v): v is number => !!v))
+  ];
+  const name = env?.launch.name;
+  const previous = processes(id).filter((s) => (name ? s.configuration === name : s.port === port));
+  if (previous.length && !restart)
+    return said('This preview is already running. Check status before restarting.');
+  const waiting = jobs.get(id);
+  if (waiting) return actionResult(pendingStatus(waiting), 'read');
+  for (const p of ports)
+    if ([...jobs.values()].some((j) => j.ports.includes(p))) return conflict(p, profile);
+  const cancel = new AbortController();
+  const currentJob = { ports, name, cancel, waiting: true };
+  jobs.set(id, currentJob);
+  const started: Server[] = [];
+  let keep = false;
+  let stage: 'bindings' | 'files' | 'install' | 'launch' = 'bindings';
+  const cancelled = () =>
+    cancel.signal.aborted ||
+    turn.signal.aborted ||
+    turn.closed ||
+    turn.write?.macCommand?.signal.aborted;
   try {
-    const cancel = new AbortController();
-    approvals.set(id, { port, cancel });
+    for (const p of ports) {
+      const existing = servers.get(p);
+      if (existing && active(existing)) {
+        if (!previous.some((s) => s.controller === existing.controller))
+          return conflict(p, profile);
+      } else if ((await listeners(p)).stdout.trim()) return conflict(p, profile);
+    }
+    const install =
+      env?.launch.install && !existsSync(join(session.folder, 'node_modules'))
+        ? env.launch.install
+        : '';
+    const fields = await launchFields(turn, env, services, install);
+    if (!fields) return said('Enable connected tools to use Keychain variables.');
+    if (cancel.signal.aborted) return said('Startup cancelled.');
+    const privateSettings = services.some(needsReview);
+    const trust =
+      privateSettings && env && turn.mode === 'auto' && (await previewAllowed(turn, 'dev-server'))
+        ? await privateAccess(session, env)
+        : undefined;
+    const remember: { selected?: 'session' | 'always'; sessionDefault?: boolean } | undefined =
+      trust ? { sessionDefault: env?.launch.access === 'session' } : undefined;
+    if (cancel.signal.aborted) return said('Startup cancelled.');
+    const first = services[0];
     const approved = await approvePreview(
       turn,
-      { kind: 'dev-server', port, command, restart: input.action === 'restart' },
-      input.action === 'restart'
-        ? 'Restart the development server?'
-        : 'Start a development server?',
-      'This command can edit this worktree. It runs in the sandbox until you stop the server or end the session.',
-      { Command: command, Address: address(port) },
+      {
+        kind: 'dev-server',
+        port: first.port ?? 0,
+        command: first.command,
+        configuration: name,
+        privateSettings,
+        remember,
+        reusable: trust?.reusable,
+        restart,
+        explicitReview: !!env && env.launches[0] !== env.launch
+      },
+      privateSettings
+        ? 'Start with private variables?'
+        : restart
+          ? 'Restart this preview?'
+          : services.length > 1
+            ? 'Start these services?'
+            : 'Start a development server?',
+      privateSettings
+        ? 'Each command and its children can read the listed files and credentials. Private files are linked until the command stops.' +
+            (turn.mode === 'auto' && !trust
+              ? ' This revision needs one-time review because its source could not be verified as internal.'
+              : '')
+        : 'These commands can edit this worktree. They run in the sandbox until stopped or the session ends.',
+      fields,
       cancel.signal
-    ).finally(() => approvals.delete(id));
-    if (!approved || cancel.signal.aborted)
+    );
+    currentJob.waiting = false;
+    if (!approved || cancel.signal.aborted) {
+      if (env) record('chat.environment', { phase: 'launch', outcome: 'cancelled' });
       return said(
         'The server command did not run. Approval was declined, cancelled or expired. Do not retry.'
       );
-    if (servers.get(port) !== old) return said('Server changed. Check status.');
-    if (old) await stopPreview(id, port);
-    if ((await listeners(port)).stdout.trim())
-      return said(
-        'Port already occupied. Choose a different port. Nothing was stopped on that port.'
+    }
+    const allowed = async () =>
+      !cancelled() &&
+      (await previewAllowed(turn, approved === 'auto' ? 'dev-server' : undefined)) &&
+      (!env || (await sameEnvironment(session, env))) &&
+      (!trust || (await previewHead(session.worktree!)) === trust.head);
+    if (!(await allowed())) return said('Session or preview settings changed.');
+    if (env && trust && remember?.selected === 'always') {
+      const updated = await allowAlways(session, env);
+      if (!updated)
+        return said(
+          'The folder changed. Review private access in Folder Settings and start again.'
+        );
+      env = updated;
+    }
+    if (trust && remember?.selected === 'session') allowSession(id, trust.stamp);
+    if (restart) await stopRunning(id, name ? undefined : port, name);
+    stage = 'files';
+    const paths = services.flatMap((service) => service.files);
+    if (privateSettings && install) await checkPreviewFiles(session.worktree, paths);
+    if (install) {
+      stage = 'install';
+      const { runCommand } = await import('./writes.ts');
+      const result = await runCommand(turn, install, undefined, 600);
+      if (!result.commandSucceeded) {
+        record('chat.environment', { phase: 'launch', outcome: 'failed' });
+        return {
+          ...result,
+          notes: [...result.notes, 'Dependency setup did not finish. The preview was not started.']
+        };
+      }
+    }
+    if (!(await allowed())) return said('Session or preview settings changed.');
+    stage = 'bindings';
+    const environment = env;
+    const settings = environment
+      ? await Promise.all(
+          services.map(async (service) => ({
+            variables: await serverVariables(turn, environment, service),
+            workerBindings: service.files.some(
+              (f) => /(^|\/)\.dev\.vars(\.|$)/.test(f) && /\.(example|sample|template)$/.test(f)
+            )
+          }))
+        )
+      : [];
+    for (const p of ports) {
+      const existing = servers.get(p);
+      if ((existing && active(existing)) || (await listeners(p)).stdout.trim())
+        return conflict(p, profile);
+      if (existing && servers.get(p) === existing) servers.delete(p);
+    }
+    if (!(await allowed()) || cancelled()) return said('Session or preview settings changed.');
+    stage = 'files';
+    if (privateSettings) await checkPreviewFiles(session.worktree, paths);
+    if (cancelled() || (privateSettings && !(await allowed())))
+      return said('Session or preview settings changed.');
+    for (const [index, service] of services.entries()) {
+      const spec = {
+        port: service.port ?? 0,
+        command: service.command,
+        dynamic: !service.port,
+        configuration: name,
+        service: env ? service.name : undefined,
+        target,
+        browser: env?.launch.browser
+      };
+      const lease = environment ? linkPreviewFiles(session.worktree, service.files) : undefined;
+      try {
+        started.push(
+          supervise(
+            session,
+            spec,
+            environment
+              ? async () =>
+                  (await authorized(session)) && (await sameEnvironment(session, environment))
+              : undefined,
+            environment ? { ...settings[index], ...lease } : undefined
+          )
+        );
+      } catch (error) {
+        lease?.release();
+        throw error;
+      }
+    }
+    stage = 'launch';
+    const launched = () =>
+      previewRows().filter(
+        (r) =>
+          r.session === id && started.some((s) => s.controller === servers.get(r.port)?.controller)
       );
-    if (!(await previewAllowed(turn, approved === 'auto' ? 'dev-server' : undefined)))
-      return said('Session changed.');
-    const s = supervise(session, { command, port });
-    if (approved === 'auto' && turn.write?.previewIntent)
-      turn.write.previewIntent.startedToken = s.token;
-    for (let i = 0; i < 30 && !s.exit; i++) {
-      if (turn.signal.aborted || turn.closed || turn.write?.macCommand?.signal.aborted) {
-        await stopPreview(id, port);
-        return said('Startup cancelled.');
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline) {
+      if (cancelled()) return said('Startup cancelled.');
+      const failed = started.find((s) => s.exit || !active(s));
+      if (failed) {
+        if (env) record('chat.environment', { phase: 'launch', outcome: 'failed' });
+        return said(
+          (privateSettings
+            ? 'Uuli linked the selected files before launch and removes those links on exit. Do not copy files into this worktree. '
+            : '') +
+            (failed.service ?? 'Server') +
+            ' stopped. ' +
+            (failed.exit ?? 'Check the session permissions.') +
+            ' Check configuration and port conflicts.'
+        );
       }
       await delay(400);
-      const url = await readyUrl(id, port);
-      if (s.httpStatus && !s.ready && active(s)) return actionResult(rootStatus(s), 'changed');
-      if (url)
-        return actionResult(
-          'Server ready at ' + url + ' until stopped or this session ends.',
-          'changed'
-        );
+      await Promise.all(
+        started.filter((s) => !s.dynamic && !s.httpStatus).map((s) => readyUrl(id, s.port))
+      );
+      const rows = launched();
+      if (
+        !started.every((s) =>
+          rows.some((r) => servers.get(r.port)?.controller === s.controller && r.httpStatus)
+        )
+      )
+        continue;
+      if (target && !rows.some((r) => r.port === target && r.httpStatus)) continue;
+      const primary = target
+        ? rows.find((r) => r.port === target)
+        : rows.length === 1
+          ? rows[0]
+          : undefined;
+      if (primary && turn.write?.previewIntent?.server && (approved === 'auto' || privateSettings))
+        turn.write.previewIntent.startedToken = primary.token;
+      if (env)
+        record('chat.environment', {
+          phase: 'launch',
+          outcome: rows.every((r) => r.ready) ? 'ready' : 'failed'
+        });
+      keep = true;
+      return actionResult(
+        (primary?.ready ? 'Server ready at ' + address(primary.port) + '. ' : '') +
+          rows.map(describe).join(', ') +
+          (started.some((s) => s.dynamic) ? '. Check status for additional ports.' : ''),
+        'changed'
+      );
     }
-    if (!s.exit) {
-      await stopPreview(id, port);
-      return said('Startup timed out. Check the command, dependencies and port.');
-    }
+    if (env) record('chat.environment', { phase: 'launch', outcome: 'failed' });
     return said(
-      s.exit ??
-        'Server did not become ready on the requested port and was stopped. Check dependencies, command and port.'
+      'Startup timed out. Check for port conflicts, missing dependencies or a browser target that did not start. This launch was stopped.'
+    );
+  } catch (error) {
+    if (!env) throw error;
+    record('chat.environment', { phase: 'launch', outcome: 'failed' });
+    const message =
+      error instanceof PreviewFileError
+        ? error.message
+        : stage === 'files'
+          ? 'Uuli could not safely link the selected ignored files. Check .gitignore and existing worktree paths.'
+          : stage === 'bindings'
+            ? 'A Keychain grant or selected template is invalid. Check Credentials and the service’s template selections.'
+            : stage === 'install'
+              ? 'Dependency installation failed before any private files were linked. Check package access.'
+              : 'Could not start the managed process. Check the launch command and ports.';
+    return said(
+      message + ' Uuli manages private files at launch. Do not copy them or ask for their contents.'
     );
   } finally {
-    preparing.delete(port);
+    if (!keep)
+      await Promise.all(
+        started.map((s) => {
+          s.controller.abort();
+          return s.done;
+        })
+      );
+    jobs.delete(id);
   }
 }
