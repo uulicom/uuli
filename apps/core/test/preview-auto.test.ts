@@ -11,6 +11,7 @@ const root = useThrowawayHome('auto-local-preview', { scan: true });
 let seen: Record<string, string> | undefined;
 const platform = await import('@uuli/platform');
 let running = false;
+let cold = false;
 let failStart = false;
 platform.useSecretStore(platform.memorySecrets());
 const calls: string[] = [];
@@ -38,7 +39,11 @@ mock.module('@uuli/platform', {
       }
       if (cmd === '/usr/sbin/lsof')
         return { ok: true, stdout: running ? 'p123\ng123\nn127.0.0.1:4321\n' : '' };
-      if (cmd === '/usr/bin/curl') return { ok: true, stdout: '200' };
+      if (cmd === '/usr/bin/curl') {
+        const status = cold ? '500' : '200';
+        cold = false;
+        return { ok: true, stdout: status };
+      }
       throw new Error('Unexpected command ' + cmd);
     },
     openApp: async (bundle: string, url: string) => {
@@ -120,6 +125,7 @@ mock.module('../src/lib/server/live/worktree.ts', {
 mock.module('../src/lib/server/live/github.ts', {
   exports: {
     origin: async () => 'orchard/maps',
+    verifiedPull: async (_repo: string, n: number, head: string) => n === 829 && head === revision,
     fetchPull: async (_common: string, repo: string, number: number) => {
       calls.push(repo + '#' + number);
       return 'a'.repeat(40);
@@ -137,11 +143,12 @@ const { approvePreview, previewAllowed } =
   await import('../src/lib/server/live/preview-approval.ts');
 const prompt =
   'Pull PR #829, install dependencies, start the marketing server on port 4321 and open it in Microsoft Edge.';
-const command = 'cd apps/site && npm run dev -- --host 127.0.0.1 --port 4321 --strictPort';
+const command = 'cd apps/marketing && npm run dev -- --host 127.0.0.1 --port 4321 --strictPort';
 test('only direct, unambiguous requests confer preview permissions', () => {
   assert.deepEqual(previewIntent(prompt), {
     pr: 829,
     server: 'start',
+    app: 'marketing',
     port: 4321,
     browser: 'Microsoft Edge'
   });
@@ -251,6 +258,7 @@ for (const cli of ['codex', 'claude'] as const)
     async () => {
       calls.length = 0;
       const { turn, mem, chat, decisions } = await setup(cli);
+      revision = 'a'.repeat(40);
       try {
         const checkout = await checkoutPull(turn, 829);
         assert.equal(checkout.actionOutcome, 'changed', checkout.notes.join(' '));
@@ -278,6 +286,7 @@ for (const cli of ['codex', 'claude'] as const)
         assert.equal(calls.length, 3);
       } finally {
         await stopPreview(session.id);
+        revision = 'b'.repeat(40);
       }
     }
   );
@@ -303,8 +312,20 @@ test('a different target, skipped step, replacement server or changed authorizat
     single: true
   } as const;
   await check(start);
+  assert.equal(await approvePreview(turn, start, 'Preview?', 'Test', {}), false);
+  assert.equal(permitAsks().length, 0);
+  turn.write!.previewIntent = previewIntent(prompt);
   await check({ kind: 'checkout-pr', number: 830, repo: 'orchard/maps' });
-  await check({ kind: 'checkout-pr', number: 829, repo: 'orchard/maps' });
+  assert.equal(
+    await approvePreview(
+      turn,
+      { kind: 'checkout-pr', number: 829, repo: 'orchard/maps' },
+      'Preview?',
+      'Test',
+      {}
+    ),
+    false
+  );
   turn.write!.previewIntent = previewIntent('Check out https://github.com/Orchard/maps/pull/42');
   await check({ kind: 'checkout-pr', number: 42, repo: 'other/maps' });
   for (const action of [
@@ -376,7 +397,10 @@ test('folder settings discover, save and reopen large selections of files and Ke
 
 test('private folder setup needs review in Auto and launches only the approved server', async () => {
   calls.length = 0;
-  const { turn, mem, chat } = await setup('claude', 'Start the server and open the preview');
+  const { turn, mem, chat, decisions } = await setup(
+    'claude',
+    'Start the server and open the preview'
+  );
   const { createFolder, moveChats } = await import('../src/lib/server/chat-folders.ts');
   const { saveDefaults, folderDefaults, projectKey } =
     await import('../src/lib/server/folder-defaults.ts');
@@ -451,6 +475,7 @@ test('private folder setup needs review in Auto and launches only the approved s
     assert.ok(answerPermit(card.id, card.code, true));
     const result = await pending;
     assert.equal(result.actionOutcome, 'changed', result.notes.join(' '));
+    assert.deepEqual(decisions, ['You approved “Default” (private variables) once.']);
     assert.equal(seen?.STORE_API_KEY, token);
     assert.equal(seen?.STORE_NAME, undefined);
     assert.equal(existsSync(join(session.folder, '.dev.vars')), true);
@@ -469,11 +494,19 @@ test('private folder setup needs review in Auto and launches only the approved s
       assert.ok(ask?.local?.privatePreview);
       assert.ok(answerPermit(ask.id, ask.code, true, undefined, undefined, choice));
       const result = await launch;
+      assert.equal(
+        decisions.at(-1),
+        choice === 'always'
+          ? 'You chose Always allow for “Default” (private variables) in this folder.'
+          : 'You approved “Default” (private variables) for this work session.'
+      );
+      assert.doesNotMatch(decisions.join(' '), /STORE_API_KEY|fruit-entry|dev\.vars|npm ci/);
       assert.equal(result.actionOutcome, 'changed', result.notes.join(' '));
       await stopPreview(session.id, 4321);
       if (choice === 'always') {
         assert.equal((await developmentFor(session))?.launch.access, 'always');
         await stopPreview(session.id);
+        revision = 'b'.repeat(40);
       }
       turn.write!.previewIntent = previewIntent('Start the server');
       const next = await manageServer(turn, { action: 'start' });
@@ -492,7 +525,8 @@ test('private folder setup needs review in Auto and launches only the approved s
         assert.equal(permitAsks().length, 0);
       }
       await decline(manageServer(turn, { action: 'start' }), 'dev-server');
-      await decline(manageServer(turn, { action: 'start' }), 'dev-server');
+      assert.match((await manageServer(turn, { action: 'start' })).notes.join(' '), /declined/);
+      assert.equal(permitAsks().length, 0);
     } finally {
       failStart = false;
     }
@@ -536,7 +570,7 @@ test('private folder setup needs review in Auto and launches only the approved s
 
 test('named multi-service launches isolate variables, respect browser targets and stop together', async () => {
   multiple = true;
-  const { turn, mem, chat } = await setup(
+  const { turn, mem, chat, decisions } = await setup(
     'codex',
     'Start configuration Full stack and open the preview'
   );
@@ -612,6 +646,10 @@ test('named multi-service launches isolate variables, respect browser targets an
     assert.match(card.local!.title, /internet access/);
     assert.ok(answerPermit(card.id, card.code, true, undefined, undefined, 'always'));
     assert.equal((await pending).actionOutcome, 'changed');
+    assert.equal(
+      decisions.at(-1),
+      'You chose Always allow for “Full stack” (internet access) in this folder.'
+    );
     assert.deepEqual([...onlinePorts], [4343]);
     await manageServer(turn, { action: 'stop', configuration: full.name });
     assert.equal((await start()).actionOutcome, 'changed');
@@ -639,6 +677,10 @@ test('named multi-service launches isolate variables, respect browser targets an
     assert.match(ask.local!.detail!, /outside the sandbox/);
     assert.ok(answerPermit(ask.id, ask.code, true, undefined, undefined, 'always'));
     assert.equal((await reviewing).actionOutcome, 'changed');
+    assert.equal(
+      decisions.at(-1),
+      'You chose Always allow for “Full stack” (outside the sandbox) in this folder.'
+    );
     assert.deepEqual(
       nativeCalls,
       native.services.map((s) => s.command)
@@ -662,4 +704,179 @@ test('named multi-service launches isolate variables, respect browser targets an
     await stopPreview(session.id);
     multiple = false;
   }
+});
+
+const configure =
+  'Pull PR 829, configure and start just the marketing website, and open it in Edge.';
+test('an app request retains its scope and exclusions', () => {
+  assert.deepEqual(previewIntent(configure), {
+    pr: 829,
+    server: 'start',
+    app: 'marketing',
+    configure: true,
+    browser: 'Microsoft Edge'
+  });
+  assert.equal(previewIntent('Start only the billing app')?.app, 'billing');
+  for (const ask of [
+    'Do not start the billing app',
+    'Start the billing app and the admin app',
+    'Only pull PR 829 and start the server',
+    'Run the billing app unless busy'
+  ])
+    assert.equal(previewIntent(ask), undefined);
+});
+for (const cli of ['claude', 'codex'] as const)
+  test(
+    cli +
+      ' combines workspace setup and start, checks the revision and opens only the requested app',
+    async () => {
+      multiple = false;
+      calls.length = 0;
+      const { turn, mem, chat, decisions } = await setup(cli, configure);
+      const { createFolder, moveChats } = await import('../src/lib/server/chat-folders.ts');
+      const { saveDefaults, folderDefaults, projectKey } =
+        await import('../src/lib/server/folder-defaults.ts');
+      const { folderSettings } = await import('../src/lib/server/live/folder-settings.ts');
+      const line = crypto.randomUUID();
+      await mem.db.query(
+        "insert into chat_messages (id,chat_id,role,text) values ($1,$2,'you',$3)",
+        [line, chat, configure]
+      );
+      Object.assign(turn, { list: { line } });
+      const name = cli === 'claude' ? 'South' : 'North';
+      const folder = (await createFolder(name))!.id;
+      const source = join(realpathSync(root), 'home', name);
+      mkdirSync(join(source, '.git'), { recursive: true });
+      mkdirSync(join(source, 'apps/marketing'), { recursive: true });
+      writeFileSync(join(source, 'package.json'), JSON.stringify({ workspaces: ['apps/*'] }));
+      writeFileSync(
+        join(source, 'apps/marketing/package.json'),
+        JSON.stringify({ scripts: { dev: 'hidden' } })
+      );
+      const config = { project: '~/' + name, isolated: true };
+      await saveDefaults(folder, config);
+      await moveChats([chat], folder);
+      await mem.setSetting(projectKey(chat), config.project);
+      session.worktree!.source = source;
+      session.folder = session.worktree!.folder = mkdtempSync('/private/tmp/pv-');
+      const service = {
+        command,
+        port: 4321,
+        name: 'Marketing',
+        internet: true,
+        files: [],
+        credentials: []
+      };
+      const launch = {
+        name: 'Marketing',
+        install: '' as const,
+        browser: 'Microsoft Edge' as const,
+        services: [service]
+      };
+      try {
+        revision = 'a'.repeat(40);
+        const checkout = await checkoutPull(turn, 829);
+        assert.equal(checkout.actionOutcome, 'changed', checkout.notes.join(' '));
+        const stage = await folderSettings(
+          turn,
+          { action: 'propose', configurations: [launch] },
+          turn.signal
+        );
+        assert.match(stage.notes.join(' '), /prepared/);
+        assert.equal(permitAsks().length, 0);
+        const start = manageServer(turn, { action: 'start', configuration: 'Marketing' });
+        for (let i = 0; i < 150 && !permitAsks().length; i++)
+          await new Promise((r) => setTimeout(r, 10));
+        const card = permitAsks()[0];
+        if (!card) assert.fail((await start).notes.join(' '));
+        assert.ok(card?.local?.setupPreview);
+        assert.match(JSON.stringify(card.fields), /PR #829/);
+        cold = true;
+        assert.ok(
+          answerPermit(
+            card.id,
+            card.code,
+            true,
+            undefined,
+            undefined,
+            cli === 'claude' ? 'save' : undefined
+          )
+        );
+        const result = await start;
+        assert.match(
+          decisions.at(-1)!,
+          cli === 'claude'
+            ? /approved saving “Marketing” in this folder and starting it once/
+            : /approved “Marketing”.* once/
+        );
+        assert.match(result.notes.join(' '), /Server ready/);
+        assert.equal(
+          (await requestBrowser(turn, 4321, 'Safari')).actionOutcome === 'changed',
+          false
+        );
+        assert.equal((await requestBrowser(turn)).actionOutcome, 'changed');
+        assert.equal(!!(await folderDefaults(folder)).development, cli === 'claude');
+        await stopPreview(session.id);
+        const full = {
+          ...launch,
+          name: 'Stack',
+          services: [service, { ...service, name: 'Second', port: 4567, command: 'npm run dev' }]
+        };
+        await saveDefaults(folder, {
+          ...config,
+          development: { launches: [full, { ...launch, access: 'always' }] }
+        });
+        turn.write!.previewIntent = {
+          ...previewIntent(configure),
+          checkedOut: 829,
+          checkoutHead: revision
+        };
+        assert.match(
+          (await manageServer(turn, { action: 'start', configuration: 'Stack' })).notes.join(' '),
+          /Only the requested/
+        );
+        assert.equal((await manageServer(turn, { action: 'start' })).actionOutcome, 'changed');
+        assert.equal(permitAsks().length, 0);
+        await stopPreview(session.id);
+        revision = 'b'.repeat(40);
+        assert.match((await manageServer(turn, { action: 'start' })).notes.join(' '), /revision/);
+      } finally {
+        revision = 'b'.repeat(40);
+        await stopPreview(session.id);
+        rmSync(session.folder, { recursive: true, force: true });
+      }
+    }
+  );
+
+test('older preview approvals appear only on matching turns and never duplicate live receipts', async () => {
+  const { chat } = await setup('claude');
+  const { logApproval, restorePreviewDecisions } =
+    await import('../src/lib/server/approval-history.ts');
+  await logApproval(chat, 'dev-server-internet', 'allowed', 'once');
+  await logApproval(chat, 'dev-server', 'declined', 'once');
+  await logApproval(chat, 'dev-server', 'allowed', 'request');
+  await logApproval(chat, 'dev-server', 'allowed', 'always');
+  const reply = (decisions: string[] = []) => ({
+    role: 'uuli' as const,
+    created_at: new Date(Date.now() + 1000).toISOString(),
+    trail: {
+      steps: [{ kind: 'tool' as const, text: 'Managing the local preview', at: 0 }],
+      ms: 5000,
+      summary: '',
+      decisions
+    }
+  });
+  const old = reply(['Auto approved opening the local preview in Safari.']);
+  const earlier = reply();
+  earlier.created_at = new Date(Date.now() - 10000).toISOString();
+  const recent = reply(['You chose Always allow for “Shop” in this folder.']);
+  const recovered = [old, earlier, recent];
+  await restorePreviewDecisions(chat, recovered);
+  await restorePreviewDecisions(chat, recovered);
+  assert.equal(old.trail.decisions.length, 3);
+  assert.match(old.trail.decisions[0], /^Preview approval · Internet access · Allow once · /);
+  assert.match(old.trail.decisions[1], /^Preview approval · Always allow · /);
+  assert.equal(old.trail.decisions[2], 'Auto approved opening the local preview in Safari.');
+  assert.deepEqual(earlier.trail.decisions, []);
+  assert.equal(recent.trail.decisions.length, 1);
 });

@@ -211,3 +211,67 @@ test('early helper 404s wait for a browser target and many ports count once per 
   assert.equal(groups[0].port, 4245);
   assert.equal(groups[0].endpoints.length, 47);
 });
+
+test('service labels show each distinct name once', async () => {
+  const { serviceLabel } = await import('../src/lib/chats/resources.ts');
+  assert.equal(serviceLabel({ configuration: 'marketing', service: 'marketing' }), 'marketing');
+  assert.equal(serviceLabel({ configuration: 'Admin', service: ' admin ' }), 'admin');
+  assert.equal(serviceLabel({ configuration: 'Platform', service: 'Admin' }), 'Platform · Admin');
+  assert.equal(serviceLabel({ service: 'Admin' }), 'Admin');
+  assert.equal(serviceLabel({ configuration: 'Admin' }), 'Admin');
+  assert.equal(serviceLabel({}), '');
+});
+
+test(
+  'Stop all checks the snapshot and drains each service including helper ports, leaving the other chat running',
+  macOnly,
+  async () => {
+    const { byService, serviceId } = await import('../src/lib/chats/resources.ts');
+    const { stopListedPreviews } = await import('../src/lib/server/live/resources.ts');
+    const mine = project('bulk');
+    const other = project('other');
+    for (const s of [mine, other]) {
+      json(s.folder, 'package.json', { scripts: { dev: 'node server.cjs' } });
+      writeFileSync(
+        join(s.folder, 'server.cjs'),
+        serve + "http.createServer((_req,res)=>res.end('ok')).listen(0,'127.0.0.1');"
+      );
+    }
+    const start = (s: Session) =>
+      supervise(s, { command: 'npm run dev', dynamic: true, port: 0 }, async () => true);
+    const rows = (s: Session) => previewRows().filter((r) => r.session === s.id && r.ready);
+    const runs = [start(mine), start(mine), start(other)];
+    try {
+      const until = Date.now() + 20000;
+      while ((rows(mine).length !== 4 || rows(other).length !== 2) && Date.now() < until)
+        await wait(150);
+      const live = rows(mine);
+      assert.equal(live.length, 4);
+      const ids = byService(live).map(serviceId);
+      assert.equal(ids.length, 2);
+      assert.equal(await stopListedPreviews(other.chat, mine.id, ids), false);
+      for (const stale of [
+        [],
+        ids.slice(1),
+        [ids[0], ids[0]],
+        [ids[0], 'stale'],
+        [ids[0], serviceId(rows(other)[0])]
+      ]) {
+        assert.equal(await stopListedPreviews(mine.chat, mine.id, stale), false);
+        assert.equal(rows(mine).length, 4);
+      }
+      assert.equal(await stopListedPreviews(mine.chat, mine.id, ids.reverse()), true);
+      assert.equal(await stopListedPreviews(mine.chat, mine.id, ids), false);
+      assert.equal(rows(mine).length, 0);
+      for (const row of live)
+        await assert.rejects(
+          fetch('http://127.0.0.1:' + row.port + '/', { signal: AbortSignal.timeout(1500) })
+        );
+      assert.equal(rows(other).length, 2);
+      assert.ok(await readyUrl(other.id, rows(other)[0].port));
+    } finally {
+      await Promise.all([stopPreview(mine.id), stopPreview(other.id)]);
+      await Promise.all(runs.map((r) => r.done));
+    }
+  }
+);

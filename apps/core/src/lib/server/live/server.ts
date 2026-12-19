@@ -396,8 +396,21 @@ async function answer(
         ...(got.webFailure ? { 'uuli/webFailure': got.webFailure } : {})
       }
     };
+  // Inspecting a folder can return gated passages. It never mutates the folder.
+  if (
+    (tool === 'folder_settings' || tool === 'run_command') &&
+    got.actionOutcome === 'read' &&
+    !got.refused
+  )
+    return { ...text(out || 'Nothing to give.'), _meta: { 'uuli/outcome': 'read' } };
   // PR and server tools report a receipt or status, not a file change or citation.
-  if (got.actionOutcome && !got.refused && !got.lines.length && WRITES.has(tool)) {
+  // CLI setup also returns its executable as a gated passage.
+  if (
+    got.actionOutcome &&
+    !got.refused &&
+    (!got.lines.length || tool === 'folder_settings') &&
+    WRITES.has(tool)
+  ) {
     if (got.actionOutcome === 'changed') (turn.made ??= []).push(tool);
     return { ...text(out), _meta: { 'uuli/outcome': got.actionOutcome } };
   }
@@ -1494,7 +1507,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
       {
         title: 'Offer a work session',
         description:
-          'Shows a work session card for one Git repo. Call it when they ask for work in a repo that needs a session: running its tests, checks or commands, committing, or changes inside the repo. Offer this first, before making changes. End your reply after the offer. Uuli can continue after approval. Never ask them to type Continue.',
+          'Requests a work session for one Git repo. Uuli checks whether a card is needed. Call it when they ask for work in a repo that needs a session: running its tests, checks or commands, committing, or changes inside the repo. Offer this first, before making changes. End your reply after the offer. Uuli can continue after approval. Never ask them to type Continue.',
         inputSchema: {
           path: filePath(turn).describe('The repo, such as "~/code/app"'),
           ...(turn.write?.canPreview
@@ -1540,7 +1553,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
         {
           title: 'Manage a local development server',
           description:
-            'Start a managed foreground dev server in this isolated worktree. By default HOME is isolated and internet access is off unless enabled per service. Only a saved configuration explicitly set to run as the Mac user can run outside the sandbox. Never suggest bypassing a refusal. Check status for the saved choice. For one affected app, inspect folder_settings with changedPaths and prefer a matching app configuration before a full stack. Use status first. Start a saved launch by passing configuration alone. Uuli temporarily links selected private files per app at launch. Their absence before or after a run is expected. Never suggest copying secrets or bypassing the managed preview. Omit it for the folder default. Each launch may start multiple services and discover local ports. Use status for late arrivals. Stop or restart by configuration, or stop a command and all its listeners by port. Otherwise inspect package scripts and provide the command and its exact port (bind to 127.0.0.1). Request one server at a time. Wait for approval before starting another. If a call times out, check status before retrying. Never change ports to bypass a pending approval. Use distinct ports for multiple servers. Use status to list them. Pass port to check, restart or stop one. Use open only when asked. Omit browser for folder preference. No browser history permission needed. Never background a shell command.',
+            'Start a managed foreground dev server in this isolated worktree. By default HOME is isolated and internet access is off unless enabled per service. Only a saved configuration explicitly set to run as the Mac user can run outside the sandbox. Never suggest bypassing a refusal. Check status for the saved choice. For one affected app, inspect folder_settings with changedPaths and use a matching app configuration. For a named workspace without one, use folder_settings propose for one sandboxed service first, then start it by configuration name. Never substitute the full stack. Use status first. Start a saved launch by passing configuration alone. Uuli temporarily links selected private files per app at launch. Their absence before or after a run is expected. Never suggest copying secrets or bypassing the managed preview. Omit it for the folder default. Each launch may start multiple services and discover local ports. Use status for late arrivals. Stop or restart by configuration, or stop a command and all its listeners by port. Otherwise inspect package scripts and provide the command and its exact port (bind to 127.0.0.1). Request one server at a time. Wait for approval before starting another. If a call times out, check status before retrying. Never change ports to bypass a pending approval. Use distinct ports for multiple servers. Use status to list them. Pass port to check, restart or stop one. Use open only when asked. Omit browser for folder preference. No browser history permission needed. Never background a shell command.',
           inputSchema: {
             action: z.enum(['start', 'status', 'stop', 'restart', 'open']),
             command: z.string().trim().min(1).max(500).optional(),

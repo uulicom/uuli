@@ -45,7 +45,9 @@ await mem.db.query(
   [line, chat]
 );
 const signal = new AbortController().signal;
+const decisions: string[] = [];
 const turn = { chat, list: { line }, agent, signal, mode: 'auto' } as LiveTurn;
+turn.decision = (text) => decisions.push(text);
 const call = (input: Parameters<typeof folderSettings>[1]) => folderSettings(turn, input, signal);
 const path = '~/Orchard';
 mkdirSync(join(project, '.git'), { recursive: true });
@@ -118,6 +120,7 @@ test('Auto requires a review, saves an isolated launch and protects a simultaneo
   assert.match(JSON.stringify(card.fields), /apps\/shop\/\.env.local/);
   assert.equal((await declined).refused, true);
   assert.equal((await listFolders()).length, 0);
+  assert.deepEqual(decisions, []);
   const approved = call(input);
   await review(true);
   assert.equal((await approved).actionOutcome, 'changed');
@@ -130,6 +133,7 @@ test('Auto requires a review, saves an isolated launch and protects a simultaneo
   const stale = call({ action: 'propose', folder: 'Orchard', mode: 'ask' });
   await review(true, () => saveDefaults(id, { ...old, connectors: false }));
   assert.equal((await stale).actionOutcome, undefined);
+  assert.deepEqual(decisions, ['You approved saving “Store” in Folder Settings.']);
   assert.equal((await folderDefaults(id)).connectors, false);
   assert.equal((await folderDefaults(id)).choice?.mode, 'auto');
   const invalid = await call({
@@ -184,6 +188,7 @@ test('the provider receives ranked scripts through the gated chat tool', async (
         arguments: { action: 'inspect', project: path, changedPaths: ['apps/shop/index.ts'] }
       })
     ).json();
+    assert.equal(body.result._meta['uuli/outcome'], 'read');
     const answer = body.result.content.map((c: { text: string }) => c.text).join(' ');
     assert.match(answer, /apps\/shop/);
     assert.doesNotMatch(answer, /hidden body|ORCHARD_KEY/);

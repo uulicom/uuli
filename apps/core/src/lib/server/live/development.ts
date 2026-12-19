@@ -21,7 +21,9 @@ import {
   appVariable,
   privateVariable,
   asSetup,
+  launchScope,
   setupProblem,
+  type Launch,
   type SavedSetup,
   type PreviewService,
   type ProjectOptions
@@ -276,7 +278,7 @@ export async function projectOptions(
 
 // A folder configuration applies at launch only to this exact project and folder.
 // A change of source, folder or credential invalidates pending approval.
-export async function developmentFor(session: Session, name?: string) {
+export async function developmentFor(session: Session, name?: string, draft?: Launch) {
   const tree = session.worktree;
   if (!tree || !macCommandsAvailable()) return;
   const mem = await memory();
@@ -286,8 +288,11 @@ export async function developmentFor(session: Session, name?: string) {
   const folder = ctx?.path[0]?.id;
   if (!ctx || !folder) return;
   const defaults = await mem.getSetting<FolderDefaults>(folderKey(folder));
-  const config = defaults?.development;
-  if (!config || defaults.project !== project || !validDevelopment(config)) return;
+  const saved = defaults?.development;
+  if (draft && (draft.trusted || draft.access !== 'ask' || (saved && !validDevelopment(saved))))
+    return;
+  const config = draft ? { launches: [...(saved ? asSetup(saved).launches : []), draft] } : saved;
+  if (!config || !defaults || defaults.project !== project || !validDevelopment(config)) return;
   const access = await mem.getSetting<AccessChoice>('access');
   if (!access?.liveReads || !access.liveWrites || access.privateMode) return;
   const root = addable(project, access);
@@ -308,12 +313,21 @@ export async function developmentFor(session: Session, name?: string) {
   if (!launch) return;
   return {
     launch,
+    draft,
+    defaults,
     launches,
     config,
     project,
     root: root.path,
     ctx,
-    stamp: JSON.stringify([ctx.stamp, project, launch])
+    stamp: JSON.stringify([
+      ctx.stamp,
+      project,
+      launchScope(launch),
+      launch.browser,
+      launch.target,
+      launch.access
+    ])
   };
 }
 export type Environment = NonNullable<Awaited<ReturnType<typeof developmentFor>>>;
@@ -372,7 +386,11 @@ export async function currentBindings(env: Environment, service: PreviewService)
 
 export async function serverVariables(turn: LiveTurn, env: Environment, service: PreviewService) {
   const s = turn.write?.session;
-  if (!s || s.chat !== turn.chat || (await developmentFor(s, env.launch.name))?.stamp !== env.stamp)
+  if (
+    !s ||
+    s.chat !== turn.chat ||
+    (await developmentFor(s, env.launch.name, env.draft))?.stamp !== env.stamp
+  )
     throw new Error('Project changed');
   // Native files must stay app-local. Only templates for one app use the legacy process environment.
   const vars = loadVariables(env.root, service.files.filter(examplePath));

@@ -33,8 +33,10 @@ export async function checkoutPull(turn: LiveTurn, number?: number) {
     });
     if (!(await checkoutFetched(tree, sha, allowed)))
       return said('Could not verify the checkout. Check Git status before continuing. ' + fresh);
-    if (approved === 'auto' && turn.write?.previewIntent)
+    if (approved === 'auto' && turn.write?.previewIntent) {
       turn.write.previewIntent.checkedOut = number;
+      turn.write.previewIntent.checkoutHead = sha;
+    }
     const saved = await linkPull(turn.chat!, { repo, number, sha, kind: 'checkout' }).then(
       () => true,
       () => false

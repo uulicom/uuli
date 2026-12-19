@@ -34,7 +34,7 @@ export class PackageFailure extends Error {
     super((host ? host + code + '. ' : '') + reasons[reason]);
     this.reason = reason;
     this.retryable =
-      redirected === true &&
+      redirected !== undefined &&
       (reason === 'reset' ||
         reason === 'timeout' ||
         (reason === 'http' && [408, 500, 502, 503, 504].includes(status ?? 0)));

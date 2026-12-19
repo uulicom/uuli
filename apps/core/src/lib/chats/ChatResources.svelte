@@ -1,7 +1,7 @@
 <script lang="ts">
   import Icon from '../ui/Icon.svelte';
-  import { resources, controlPreview } from './pulls.svelte.ts';
-  import type { Preview } from './resources.ts';
+  import { resources, controlPreview, stopAllPreviews } from './pulls.svelte.ts';
+  import { serviceLabel, type Preview } from './resources.ts';
   let { chat }: { chat: string } = $props();
   const links = $derived(resources.links[chat] ?? []);
   const servers = $derived(resources.servers.filter((s) => s.chat === chat));
@@ -13,6 +13,15 @@
     busy = s.token;
     try {
       await controlPreview(s, action);
+    } finally {
+      busy = '';
+    }
+  }
+  async function stopAll() {
+    if (busy || servers.length < 2) return;
+    busy = 'all';
+    try {
+      if (await stopAllPreviews(servers)) expanded = false;
     } finally {
       busy = '';
     }
@@ -67,8 +76,22 @@
           class="absolute start-0 top-full mt-1 z-30 w-80 max-w-[75vw] max-h-[50vh] overflow-auto rounded-12 border border-border-subtle bg-surface-card shadow-lg p-2"
         >
           {#if servers.length}
-            <div class="px-2 py-1 text-content-muted">Running services</div>
+            <div class="flex items-center justify-between gap-2 px-2 py-1 text-content-muted">
+              Running services
+              {#if servers.length > 1}
+                <button
+                  type="button"
+                  class="shrink-0 rounded-6 px-2 py-1 font-medium text-status-danger-label hover:bg-surface-card-hover disabled:opacity-60"
+                  title="Stop all running services in this chat"
+                  disabled={!!busy}
+                  onclick={stopAll}
+                >
+                  {busy === 'all' ? 'Stopping…' : 'Stop all'}
+                </button>
+              {/if}
+            </div>
             {#each servers as s (s.token)}
+              {@const label = serviceLabel(s)}
               <div class="flex items-center gap-2 rounded-8 px-2 py-2 hover:bg-surface-card-hover">
                 <span
                   class="size-2 shrink-0 rounded-full {s.ready
@@ -77,8 +100,8 @@
                 ></span>
                 <button
                   type="button"
-                  class="flex min-w-0 items-center gap-1.5 text-small {s.ready
-                    ? 'text-accent-label hover:underline'
+                  class="min-w-0 text-start text-small {s.ready
+                    ? 'text-accent-label'
                     : 'text-content-secondary'}"
                   disabled={!s.ready || !!busy}
                   onclick={() => act(s, 'openPreview')}
@@ -90,15 +113,22 @@
                       ? 'Server running. HEAD / returned HTTP ' + s.httpStatus
                       : 'Waiting for the server'}
                 >
-                  <span class="truncate text-start">
-                    {#if s.service}<span class="block truncate text-caption text-content-secondary">
-                        {s.configuration} · {s.service}
-                      </span>{/if}127.0.0.1:{s.port}{#if s.trusted}
-                      <span class="ms-1 text-content-secondary">· Mac user</span>{/if}
-                  </span>{#if s.ready}<Icon name="external" size={13} />{:else}
-                    <span class="text-caption text-content-muted">
-                      {s.httpStatus ? 'HTTP ' + s.httpStatus : 'Starting'}
-                    </span>{/if}
+                  {#if label || s.trusted}
+                    <span class="flex items-center gap-1 text-caption text-content-secondary">
+                      {#if label}<span class="truncate">{label}</span>{/if}
+                      {#if s.trusted}<span class="shrink-0">{label ? '· ' : ''}Mac user</span>{/if}
+                    </span>
+                  {/if}
+                  <span class="flex items-center gap-1.5 {s.ready ? 'hover:underline' : ''}">
+                    <span class="truncate">127.0.0.1:{s.port}</span>
+                    {#if s.ready}
+                      <Icon name="external" size={13} />
+                    {:else}
+                      <span class="shrink-0 text-caption text-content-muted">
+                        {s.httpStatus ? 'HTTP ' + s.httpStatus : 'Starting'}
+                      </span>
+                    {/if}
+                  </span>
                 </button>
                 <button
                   type="button"

@@ -22,10 +22,23 @@ export type Preview = {
 };
 export type ChatResources = { links: Record<string, LinkedPull[]>; servers: Preview[] };
 
+// Each dynamic service may own several addresses, including a new primary.
+export const serviceId = (row: Preview) => row.launchId ?? row.token;
+
+export function serviceLabel({
+  configuration,
+  service
+}: Pick<Preview, 'configuration' | 'service'>) {
+  const group = configuration?.trim();
+  const name = service?.trim();
+  if (!group || !name || group.toLowerCase() === name.toLowerCase()) return name || group || '';
+  return group + ' · ' + name;
+}
+
 export function byService(rows: Preview[]) {
   const groups = new Map<string, Preview[]>();
   for (const row of rows) {
-    const key = row.launchId ?? row.token;
+    const key = serviceId(row);
     const group = groups.get(key) ?? [];
     group.push(row);
     groups.set(key, group);

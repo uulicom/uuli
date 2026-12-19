@@ -1137,6 +1137,7 @@ async function answerTurn(
       (turn.write?.session && (agent.cli === 'claude' || agent.cli === 'codex')))
   )
     turn.shareUpdate = (text, blocked) => progress.update(text, blocked);
+  if (turn && progress) turn.decision = (text) => progress.decision(text);
   if (turn && debug) turn.toolLog = [];
   if (turn && (turn.tools.files || turn.write) && input.chat && !turn.write?.session) {
     const project = await (await memory()).getSetting<string>(projectKey(input.chat));

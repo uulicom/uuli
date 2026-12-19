@@ -1,7 +1,12 @@
 import { memory } from '@uuli/memory';
-import { byService, type LinkedPull, type ChatResources } from '../../chats/resources.ts';
+import {
+  byService,
+  serviceId,
+  type LinkedPull,
+  type ChatResources
+} from '../../chats/resources.ts';
 import { macCommandsAvailable } from './mac-command.ts';
-import { previewRows } from './dev-server.ts';
+import { previewRows, stopPreview } from './dev-server.ts';
 import { githubRepo } from './pull-policy.ts';
 const prefix = 'linked-pulls:';
 export async function linkPull(chat: string, pull: LinkedPull) {
@@ -26,4 +31,23 @@ export async function resources(): Promise<ChatResources> {
     ),
     servers: byService(previewRows())
   };
+}
+
+// Validate the whole displayed list before aborting anything. Stop each group
+// once, without ending the session or clearing its private access grants.
+export async function stopListedPreviews(chat: string, session: string, ids: unknown) {
+  if (!Array.isArray(ids) || !ids.length || !ids.every((id) => typeof id === 'string'))
+    return false;
+  const expected = new Set(ids);
+  const current = byService(
+    previewRows().filter((row) => row.chat === chat && row.session === session)
+  );
+  if (
+    expected.size !== ids.length ||
+    current.length !== expected.size ||
+    current.some((row) => !expected.has(serviceId(row)))
+  )
+    return false;
+  await Promise.all(current.map((row) => stopPreview(session, row.port)));
+  return true;
 }

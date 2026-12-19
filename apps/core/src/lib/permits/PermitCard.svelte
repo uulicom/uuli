@@ -94,7 +94,7 @@
     allow: boolean,
     remember: boolean | 'chat' = false,
     launchScope?: 'chat' | 'always',
-    privateChoice?: 'session' | 'always'
+    privateChoice?: 'session' | 'always' | 'save'
   ) {
     if (busy) return;
     busy = true;
@@ -482,14 +482,26 @@
       </div>
     {:else}
       <p class="text-content-muted text-caption">
-        {#if ask.local?.privatePreview}
+        {#if ask.local?.setupPreview}
+          Saving adds this configuration to the folder. Private access is for this run only.
+        {:else if ask.local?.privatePreview}
           Always allow saves access for this configuration across this folder’s chats. External or
           unverified pull requests still ask.
         {:else}Allow it only if it is what you asked for. Words from messages or pages can try to
           steer your AI.{/if}
       </p>
       <div class="action-footer">
-        {#if ask.local?.privatePreview}
+        {#if ask.local?.setupPreview}
+          <Button size="sm" disabled={busy} onclick={() => void reply(true)}>Start once</Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            onclick={() => void reply(true, false, undefined, 'save')}
+          >
+            Save and start
+          </Button>
+        {:else if ask.local?.privatePreview}
           <Button
             size="sm"
             disabled={busy}
