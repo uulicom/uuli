@@ -867,12 +867,16 @@
 {/snippet}
 
 {#snippet decisions(receipts?: string[], actions = false)}
-  {#if receipts?.length}
+  <!-- Older turns recorded each successful CLI use as another permission choice. -->
+  {@const visible = actions
+    ? receipts
+    : receipts?.filter((text) => text !== 'Used the session’s saved CLI connection.')}
+  {#if visible?.length}
     <ul
       class="text-small text-content-secondary flex flex-col gap-1.5"
       aria-label={actions ? 'Your actions' : 'Your permission choices'}
     >
-      {#each receipts as receipt}
+      {#each visible as receipt}
         <li class="flex items-start gap-2">
           <span class="mt-0.5 shrink-0"><Icon name={actions ? 'check' : 'key'} size={15} /></span>
           <span class="copyable break-words">{receipt}</span>
