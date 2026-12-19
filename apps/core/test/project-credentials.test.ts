@@ -1,6 +1,6 @@
-import { mock, test } from 'node:test';
+import { after, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, readFileSync, symlinkSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, symlinkSync, mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -127,9 +127,11 @@ test('a private card authorizes only the chosen tree, closer credentials win, mo
 test('one use saves a reference without standing access and a chat grant does not travel', async () => {
   const chat = (await createChat({})).id;
   const target = '/opt/homebrew/bin/gh GH_TOKEN';
-  const request = () => grantFor(turn(chat), 'cli', 'Test', target);
+  const steps = ['Open the service settings and create a restricted token.'];
+  const request = () => grantFor(turn(chat), 'cli', 'Test', target, undefined, undefined, steps);
   const one = request();
   const card = await next();
+  assert.deepEqual(card.local?.credential?.setupSteps, steps);
   assert.ok(
     answerPermit(card.id, card.code, true, undefined, undefined, {
       source: 'new',
@@ -562,8 +564,14 @@ test('package redirects refuse insecure, private and credential-bearing links, l
     const start = stub.mock.callCount();
     await assert.rejects(get(integrity), /unsafe/);
     assert.equal(stub.mock.callCount(), start + 4);
+    statusCode = 503;
+    const unavailable = stub.mock.callCount();
+    await assert.rejects(get(integrity), /Package registry \(HTTP 503\)/);
+    assert.equal(stub.mock.callCount(), unavailable + 2);
     statusCode = 401;
+    const refused = stub.mock.callCount();
     await assert.rejects(get(integrity), /registry refused/);
+    assert.equal(stub.mock.callCount(), refused + 1);
     statusCode = 400;
     await assert.rejects(get(integrity), /Package registry \(HTTP 400\)/);
     assert.ok(!packageProblem(Error(token)).includes(token));
@@ -571,4 +579,223 @@ test('package redirects refuse insecure, private and credential-bearing links, l
     stub.mock.restore();
     syncBuiltinESMExports();
   }
+});
+
+test('any installed CLI can use a native login with literal arguments and one command review', async () => {
+  const chat = (await createChat({})).id;
+  assert.equal(mac.directCli('echo hello'), undefined);
+  const executable = '/opt/bin/orchard';
+  assert.deepEqual(mac.directCli(executable, []), { executable, args: [] });
+  assert.deepEqual(mac.directCli(executable, undefined, 'ORCHARD_TOKEN'), {
+    executable,
+    args: [],
+    variable: 'ORCHARD_TOKEN'
+  });
+  const args = ['projects', 'list', '--name', 'orchard & maps'];
+  const credential = mac.directCli(executable, args)!;
+  const command = JSON.stringify([executable, ...args]);
+  const result = mac.askMacCommand(
+    chat,
+    'Codex',
+    { command, credential, reason: 'List projects', cwd: '/tmp/orchard', ms: 1000 },
+    new AbortController().signal
+  );
+  const card = permitAsks().find((a) => a.chat === chat)!;
+  assert.equal(card.local?.macCommand, true);
+  assert.equal(card.local?.credential, undefined);
+  assert.ok(card.fields.some((f) => f.value === command));
+  assert.ok(card.fields.some((f) => f.name === 'Sign-in' && f.value.includes('active Mac login')));
+  assert.equal(answerPermit(card.id, card.code, false), true);
+  assert.equal(await result, false);
+});
+
+const toolsDir = mkdtempSync('/tmp/u');
+after(() => rmSync(toolsDir, { recursive: true, force: true }));
+test('a direct CLI gets only its own folder or chat variables, rotation and moves invalidate grants', async () => {
+  const mem = await memory();
+  await mem.setSetting('access', { agent, liveReads: true, liveWrites: true, aiReadsText: true });
+  const { saveCliVariables } = await import('../src/lib/server/credentials.ts');
+  const { cliSelection } = await import('../src/lib/server/live/credential-use.ts');
+  const base = (await createFolder('Variable scopes'))!.id;
+  const folder = (await createFolder('App', base))!.id;
+  const a = (await createChat({ folder })).id;
+  const b = (await createChat({ folder })).id;
+  const executable = join(toolsDir, 'orchardctl');
+  writeFileSync(
+    executable,
+    '#!/bin/sh\ntest "$ORCHARD_BEARER" = "synthetic-test" && test "$ORCHARD_REGION" = "east" && test -z "$OTHER_PROJECT" && echo ok\n',
+    { mode: 0o700 }
+  );
+  const variables = [
+    { name: 'ORCHARD_BEARER', value: 'synthetic-test' },
+    { name: 'ORCHARD_REGION', value: 'east' }
+  ];
+  const input = { folder: base, children: true, label: 'Orchard CLI', executable, variables };
+  assert.ok(await saveCliVariables(input));
+  const pick = async (chat: string) => {
+    const row = (await cliSelection(chat, executable))!.row!;
+    return (await grantFor(turn(chat), 'cli', 'Inspect', row.target, undefined, row.id))!;
+  };
+  const inherited = await pick(a);
+  assert.ok(inherited);
+  assert.equal((await cliSelection(a, executable + '2'))?.row, undefined);
+  assert.equal(await cliSelection(b, executable, 'OTHER_TOKEN'), null);
+  const env = await inherited.environment!();
+  assert.ok(env);
+  assert.equal(
+    execFileSync(executable, [], { env: { ...mac.macCommandEnv(), ...env } })
+      .toString()
+      .trim(),
+    'ok'
+  );
+  assert.ok(
+    await saveCliVariables({
+      ...input,
+      folder,
+      chat: a,
+      children: false,
+      variables: [{ name: 'OTHER_PROJECT', value: 'test-one' }]
+    })
+  );
+  assert.deepEqual(await (await pick(a)).environment!(), { OTHER_PROJECT: 'test-one' });
+  assert.deepEqual(await (await pick(b)).environment!(), env);
+  assert.equal(await inherited.environment!(), null);
+  const pending = await pick(a);
+  await moveChats([a], base);
+  assert.equal(await pending.environment!(), null);
+  assert.deepEqual(await (await pick(a)).environment!(), env);
+  const old = await pick(b);
+  assert.ok(
+    await saveCliVariables({
+      ...input,
+      id: old.row.id,
+      variables: [{ name: 'ORCHARD_BEARER' }, { name: 'ORCHARD_REGION', value: 'west' }]
+    })
+  );
+  assert.equal(await old.environment!(), null);
+  const updated = await pick(b);
+  assert.deepEqual(await updated.environment!(), {
+    ORCHARD_BEARER: 'synthetic-test',
+    ORCHARD_REGION: 'west'
+  });
+  assert.doesNotMatch(JSON.stringify(await credentials()), /synthetic-test|test-one/);
+  assert.ok(await removeCredential(updated.row.id));
+  assert.equal(await updated.environment!(), null);
+  for (const name of [
+    'PATH',
+    'LD_PRELOAD',
+    'NODE_OPTIONS',
+    'GIT_CONFIG_COUNT',
+    'HTTPS_PROXY',
+    'X=Z',
+    'DYLD_INSERT_LIBRARIES'
+  ]) {
+    assert.equal(
+      await saveCliVariables({ ...input, variables: [{ name, value: 'test-one' }] }),
+      false,
+      name
+    );
+  }
+  assert.equal(
+    await saveCliVariables({ ...input, variables: [variables[0], variables[0]] }),
+    false
+  );
+});
+
+test('Auto binds deployments to one folder, project, account, config, tool and explicit environment', async () => {
+  const { realpathSync } = await import('node:fs');
+  const { changeCliAction, saveCliVariables } = await import('../src/lib/server/credentials.ts');
+  const { folderCommand, actionPin } = await import('../src/lib/server/live/cli-trust.ts');
+  const { actionSpec } = await import('../src/lib/cli-actions.ts');
+  const mem = await memory();
+  const folder = (await createFolder('Publishing'))!.id;
+  const chat = (await createChat({ folder })).id;
+  const { chatChoiceKey } = await import('../src/lib/server/chat-models.ts');
+  await mem.setSetting(chatChoiceKey(chat), { mode: 'auto' });
+  const project = '~/Projects/Publishing';
+  const dir = join(root, 'home', 'Projects', 'Publishing');
+  mkdirSync(join(dir, '.git'), { recursive: true });
+  const executable = join(toolsDir, 'wrangler');
+  writeFileSync(executable, '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  const config = join(dir, 'wrangler.jsonc');
+  const original = '{// comment\n"name":"orchard",}';
+  writeFileSync(config, original);
+  await mem.setSetting('access', {
+    agent,
+    liveReads: true,
+    liveWrites: true,
+    aiReadsText: true,
+    folders: [{ path: project }]
+  });
+  await mem.setSetting('folder-defaults:' + folder, { project });
+  await mem.setSetting('chat-project:' + chat, project);
+  const work = turn(chat);
+  work.mode = 'auto';
+  work.write!.session = { chat, folder: realpathSync(dir) } as NonNullable<
+    typeof work.write
+  >['session'];
+  const ask = (q: string) => {
+    work.write!.directCliRequest = q;
+    return folderCommand(work);
+  };
+  const input = {
+    folder,
+    children: false,
+    label: 'Publisher',
+    executable,
+    variables: [
+      { name: 'CLOUDFLARE_API_TOKEN', value: token },
+      { name: 'CLOUDFLARE_ACCOUNT_ID', value: 'a'.repeat(32) }
+    ]
+  };
+  assert.ok(await saveCliVariables(input));
+  const row = (await credentials()).find((r) => r.folder === folder)!;
+  const action = { kind: 'preview' as const, directory: '', destination: 'orchard' };
+  assert.equal(actionSpec(row.target!, { ...action, destination: 'orchard --prod' }), undefined);
+  assert.equal(actionSpec(row.target!, { ...action, directory: '../elsewhere' }), undefined);
+  assert.equal(actionPin(realpathSync(dir), realpathSync(dir), row.target!, action), undefined);
+  assert.ok(await changeCliAction(row.id, folder, project, action));
+  assert.equal(await ask('Deploy orchard to production'), undefined);
+  assert.equal((await ask('Deploy orchard to preview'))?.args[0], 'preview');
+  assert.ok(await changeCliAction(row.id, folder, project, { ...action, kind: 'production' }));
+  for (const q of [
+    'Do not deploy orchard to production',
+    'Deploy orchard',
+    'Deploy another to production',
+    'Ship to production?',
+    'delete orchard',
+    'deploy orchard to production and delete'
+  ]) {
+    assert.equal(await ask(q), undefined, q);
+  }
+  const exact = 'Deploy orchard to production';
+  const ok = await ask(exact);
+  assert.deepEqual(ok?.args, ['deploy', '--name', 'orchard']);
+  await mem.setSetting(chatChoiceKey(chat), { mode: 'plan' });
+  assert.equal(await ask(exact), undefined);
+  await mem.setSetting(chatChoiceKey(chat), { mode: 'auto' });
+  work.mode = undefined;
+  assert.equal(await ask(exact), undefined);
+  work.mode = 'auto';
+  await mem.setSetting('linked-pulls:' + chat, { one: { kind: 'checkout' } });
+  assert.equal(await ask(exact), undefined);
+  await mem.setSetting('linked-pulls:' + chat, {});
+  writeFileSync(config, JSON.stringify({ account_id: 'b'.repeat(32) }));
+  assert.equal(await ask(exact), undefined);
+  assert.equal(
+    actionPin(realpathSync(dir), realpathSync(dir), row.target!, action, row.accountHash),
+    undefined
+  );
+  writeFileSync(config, original);
+  assert.ok(await ask(exact));
+  assert.ok(await changeCliAction(row.id, folder, project, undefined, ok!.id));
+  assert.equal(await ask(exact), undefined);
+  writeFileSync(executable, '#!/bin/sh\nexit 2\n');
+  assert.equal(await ask('Deploy orchard to preview'), undefined);
+  assert.ok(await saveCliVariables({ ...input, id: row.id }));
+  assert.equal((await credentials()).find((r) => r.folder === folder)?.actions, undefined);
+  const history = await mem.db.query(
+    "select category,decision from approval_history where category like 'cli:%'"
+  );
+  assert.ok(history.rows.some((r) => r.category === 'cli:production' && r.decision === 'revoked'));
 });

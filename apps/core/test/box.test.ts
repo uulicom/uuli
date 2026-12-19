@@ -168,6 +168,57 @@ describe("Uuli's proxy for a download", () => {
 });
 
 describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
+  test('bare project commands resolve without exposing credentials or shadowing system tools', async () => {
+    const bin = join(repo, 'node_modules', '.bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(
+      join(bin, 'orchardctl'),
+      '#!/bin/sh\n[ -z "$ORCHARD_TOKEN" ] && echo project-tool-ok\n',
+      { mode: 0o755 }
+    );
+    writeFileSync(join(bin, 'git'), '#!/bin/sh\nexit 91\n', { mode: 0o755 });
+    const result = await sh('command -v orchardctl && orchardctl && git --version');
+    assert.equal(result.code, 0, result.out);
+    assert.match(result.out, /node_modules\/\.bin\/orchardctl/);
+    assert.match(result.out, /project-tool-ok/);
+    const nested = join(repo, 'modules', 'shop');
+    mkdirSync(nested, { recursive: true });
+    const workspace = await runBoxed({
+      folder: repo,
+      cwd: nested,
+      argv: ['/bin/bash', '-c', 'orchardctl']
+    });
+    assert.equal(workspace.code, 0, workspace.out);
+    assert.match(workspace.out, /project-tool-ok/);
+    rmSync(join(bin, 'git'));
+    rmSync(join(bin, 'orchardctl'));
+  });
+  test('identity checks can read their variables and write only in temporary storage', async () => {
+    const tool = join(repo, 'orchardctl');
+    writeFileSync(
+      tool,
+      `#!/bin/sh
+[ "$PWD" = "$HOME" ] && [ "$ORCHARD_TOKEN" = sample ] || exit 3
+touch "$HOME/scratch" || exit 4
+if touch "$0.changed" 2>/dev/null; then exit 5; fi
+exit 0
+`,
+      { mode: 0o755 }
+    );
+    const identity = async () => ({ ORCHARD_TOKEN: 'sample' });
+    const run = await runBoxed({ folder: repo, argv: [tool, 'whoami'], identity });
+    assert.equal(run.code, 0, JSON.stringify(run));
+    assert.equal(existsSync(tool + '.changed'), false);
+    assert.equal(
+      (await runBoxed({ folder: repo, argv: [tool, 'deploy'], identity })).started,
+      false
+    );
+    assert.equal(
+      (await runBoxed({ folder: repo, argv: [tool, 'whoami'], identity: async () => null }))
+        .started,
+      false
+    );
+  });
   test('a normal run still works: git status and the repo’s own tests', async () => {
     const r = await sh('git status --short && npm test');
     assert.equal(r.code, 0, r.out);

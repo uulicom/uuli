@@ -268,6 +268,33 @@ export interface Fetching {
 /** What a run may reach besides localhost: nothing, or one download's hosts. */
 export type Net = false | Fetching;
 
+// Match only literal identity queries. Never let an agent pass arbitrary arguments as a check.
+export function identityQuery(args: string[]) {
+  return (
+    args.every((a) => /^[a-z-]+$/.test(a)) &&
+    /^(?:(?:auth )?whoami|auth status|account show|identity show)(?: --json)?$/.test(args.join(' '))
+  );
+}
+
+// Add local packages last, after built-in tools. Do not extend the sandbox's allowed paths.
+function commandPath(path: string, folder: string, cwd: string) {
+  const dirs = new Set<string>();
+  for (
+    let dir = real(cwd);
+    dir === folder || dir.startsWith(folder + '/');
+    dir = resolve(dir, '..')
+  ) {
+    const bin = join(dir, 'node_modules', '.bin');
+    try {
+      if (!bin.includes(':') && realpathSync(bin) === bin) dirs.add(bin);
+    } catch {
+      // The workspace has no installed executables here.
+    }
+    if (dir === folder) break;
+  }
+  return [path, ...dirs].join(':');
+}
+
 /** What a profile is made for beyond the folder. Every path comes in as a parameter. */
 export interface ProfileOptions {
   /** A download's kind: the caches, and for git the repo's .git. */
@@ -284,6 +311,8 @@ export interface ProfileOptions {
   git?: boolean;
   previewFiles?: number;
   internet?: boolean;
+  identity?: boolean;
+  checkout?: boolean;
 }
 
 /**
@@ -319,7 +348,7 @@ export function profile(scratch: boolean, o: ProfileOptions = {}): string {
       : `(allow network-outbound ${local('*')})`,
     ports.length ? `(deny network-outbound ${ports.map(local).join(' ')})` : '',
     o.proxy ? `(allow network-outbound ${local(o.proxy)})` : '',
-    '(allow network-bind network-inbound (local ip "localhost:*"))',
+    o.identity ? '' : '(allow network-bind network-inbound (local ip "localhost:*"))',
     '(allow network-outbound (remote unix-socket (subpath (param "TMP"))))',
     // Writes: the folder and the run's temp folder, never a .git, AI app folder or hook folder.
     '(deny file-write* (subpath "/"))',
@@ -336,6 +365,10 @@ export function profile(scratch: boolean, o: ProfileOptions = {}): string {
       : '',
     // A clone makes its own repo's .git, config and all, in a folder inside.
     o.net === 'clone' ? '(allow file-write* (regex (param "FOLDER_NESTED_GIT")))' : '',
+    // The identity check has a disposable working directory and read-only dependencies.
+    o.identity
+      ? '(deny file-write* (subpath "/"))\n(allow file-write* (subpath (param "TMP")) (literal "/dev/null"))'
+      : '',
     // Reads: a scratch copy reads nothing of the login's home; a real one nothing of its
     // Library, its dot-folders, another repo's .git or a key file. Then the tools reopen.
     // A path's metadata stays readable, so a tool can find its way through a shut folder.
@@ -346,12 +379,20 @@ export function profile(scratch: boolean, o: ProfileOptions = {}): string {
     '(deny file-read* (regex #"/\\.git(/|$)"))',
     `(allow file-read* ${[...TOOL_DIRS.map(home), ...nums(o.reads, 'READ')].join(' ')} (subpath (param "FOLDER")) (subpath (param "TMP"))${o.git ? ' (subpath (param "GIT"))' : ''})`,
     // Keys, logins and AI apps' data, and Uuli's own, whatever opened them above.
+    ...(o.checkout
+      ? [
+          '(allow file-read* (subpath (param "CHECKOUT")))',
+          '(deny file-read* (regex (param "LOGIN_KEYS")) (regex #"/\\.git(/|$)"))'
+        ]
+      : []),
     deny('file-read*', SECRET_DIRS.map(home)),
     '(deny file-read* file-write* (subpath (param "UULI")) (subpath (param "LOGS")))',
     // Each AI call's own folder, which holds the turn's token for Uuli's tools.
     '(deny file-read* file-write* (regex #"/uuli-ai-[^/]+(/|$)"))',
     '(deny file-read* file-write* (regex #"/\\.(env|dev\\.vars)(\\.[^/]+)*$"))',
-    '(allow file-read* file-write* (regex #"/\\.(env|dev\\.vars)\\.(example|sample|template|dist)$"))',
+    o.identity
+      ? ''
+      : '(allow file-read* file-write* (regex #"/\\.(env|dev\\.vars)\\.(example|sample|template|dist)$"))',
     // Programs: only from the system's and developer tools' places, PATH, the tools and the folder.
     ...Array.from(
       { length: o.previewFiles ?? 0 },
@@ -514,6 +555,10 @@ export async function runBoxed(opts: {
     port: number;
     onGroup: (pid: number) => void;
   };
+  /** One explicitly reviewed identity check. Revalidate and read Keychain only at spawn. */
+  identity?: () => Promise<Record<string, string> | null>;
+  /** A pinned executable explicitly included in native work. Same isolation as identity. */
+  connected?: { checkout: string; variables: () => Promise<Record<string, string> | null> };
   /** A download the user allowed: its hosts, through Uuli's proxy, and the caches (`fetches.ts`). */
   net?: Net;
 }): Promise<BoxResult> {
@@ -534,7 +579,18 @@ export async function runBoxed(opts: {
   if (net && !net.argv.length) return none('The download had no command, so nothing ran.');
   // A download cannot inherit the preview's wider access. Limit online services to
   // the worktree, approved files and developer tools under the user's home.
-  const internet = !net && opts.preview?.internet === true;
+  if (opts.connected && (opts.identity || !opts.argv.length)) return none('Invalid connected run.');
+  const isolated = opts.identity ?? opts.connected?.variables;
+  if (
+    isolated &&
+    (net ||
+      opts.preview ||
+      opts.cwd ||
+      !isAbsolute(opts.argv[0]) ||
+      (!opts.connected && !identityQuery(opts.argv.slice(1))))
+  )
+    return none('Unsupported identity check.');
+  const internet = !net && (!!isolated || opts.preview?.internet === true);
   const folder = real(opts.folder);
   const login = real(homedir());
   const base = join(real(tmpdir()), 'uuli-box');
@@ -542,11 +598,12 @@ export async function runBoxed(opts: {
   const tmp = real(mkdtempSync(join(base, 'run-')));
   mkdirSync(join(tmp, 'npm'), { recursive: true });
   const scratch = isScratchCopy() || !!process.env.UULI_SCAN_HOME;
-  const git = gitFolderOf(folder);
+  const git = isolated ? undefined : gitFolderOf(folder);
   const path = process.env.PATH ?? '/usr/bin:/bin:/usr/sbin:/sbin';
   const places = pathPlaces(path, login);
   const params: Record<string, string> = {
     FOLDER: folder,
+    ...(opts.connected ? { CHECKOUT: real(opts.connected.checkout) } : {}),
     TMP: tmp,
     LOGIN: login,
     // The login's dot-folders and key files: shut unless a tool folder reopens them.
@@ -579,7 +636,7 @@ export async function runBoxed(opts: {
         return none('Uuli could not open the way to the registry, so nothing ran.');
       }
     }
-    const shut = await closedPorts(folder);
+    const shut = isolated ? null : await closedPorts(folder);
     const proxy = door?.port;
     const closed = shut && proxy ? shut.filter((p) => p !== proxy) : shut;
     // Settings, logs and caches live only as long as this process group. Keep
@@ -587,7 +644,7 @@ export async function runBoxed(opts: {
     const home = join(tmp, 'home');
     mkdirSync(home, { mode: 0o700 });
     const env: NodeJS.ProcessEnv = {
-      PATH: path,
+      PATH: isolated || opts.preview || net ? path : commandPath(path, folder, opts.cwd ?? folder),
       HOME: home,
       XDG_CONFIG_HOME: join(home, '.config'),
       XDG_CACHE_HOME: join(home, '.cache'),
@@ -619,6 +676,8 @@ export async function runBoxed(opts: {
       '-p',
       profile(scratch || internet, {
         internet,
+        identity: !!isolated,
+        checkout: !!opts.connected,
         ...(net ? { net: net.kind } : {}),
         closed,
         ...(proxy ? { proxy } : {}),
@@ -644,9 +703,19 @@ export async function runBoxed(opts: {
       env.HOST = '127.0.0.1';
       env.BROWSER = 'none';
     }
+    if (isolated) {
+      const variables = await isolated();
+      if (!variables || !Object.keys(variables).length || opts.signal?.aborted)
+        return none('The saved connection or approval changed.');
+      for (const [key, value] of Object.entries(variables)) {
+        if (!appVariable(key) || Object.hasOwn(env, key))
+          return none('Reserved environment variable.');
+        env[key] = value;
+      }
+    }
     const evidence = preview ? (preview.evidence ?? previewEvidence()) : undefined;
     const r = await runGrouped(SANDBOX_EXEC, args, {
-      cwd: opts.cwd ? real(opts.cwd) : folder,
+      cwd: opts.connected ? params.CHECKOUT : isolated ? home : opts.cwd ? real(opts.cwd) : folder,
       env,
       ms,
       keep: HOLD_BYTES,
@@ -670,7 +739,13 @@ export async function runBoxed(opts: {
       ...(preview && r.code !== 0
         ? { previewIssue: previewAdvice(evidence?.issue() ?? 'unknown', internet) }
         : {}),
-      out: preview ? '' : tailOf(r.out + note),
+      out: preview
+        ? ''
+        : opts.connected
+          ? r.printed === r.out.length && r.printed <= OUT_CHARS
+            ? r.out
+            : '(long output withheld)'
+          : tailOf(r.out + note),
       printed: r.printed
     };
   } finally {

@@ -64,6 +64,7 @@ File tools default to Apply. Direct request shortcuts use `autoCreateFiles` and 
 - `WorkSession.svelte` and `changes.ts` handle file selection. See `docs/decisions/2026-12-17_choose-files-for-a-local-commit.md`.
 - `commit-message.ts` checks a selection against the active review and asks the chat provider for a subject. See `docs/decisions/2026-12-18_commit-subject.md`.
 - `commit.ts`: `commitFiles` (only the active session’s Git differences from `changes.ts` `sessionFiles`, separate from command snapshots, hooks off, `--no-verify`, no prompt for signing: `signingWithoutPrompt`), `undoCommit` (newest, same branch, on no remote: soft reset, then its files unstaged).
+- `github-profile.ts` scopes the GitHub CLI login to one folder’s work.
 - `pull-request.ts`, `github.ts` and `pull-watch.ts` handle GitHub approval, publishing and check monitoring in daily Dev. See `docs/decisions/2026-12-18_worktree-pull-requests.md`.
 - `guard.ts`: `whileCommandsRun`, in `hooks.server.ts`: while a boxed run is going, only requests with a page cookie given before it are answered; `/mcp/local` is left to its token.
 - `diff.ts`: `counts` and `shownDiff` for the card.

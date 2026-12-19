@@ -611,6 +611,8 @@ function waitForAnswer(
             yes &&
             (view.local?.credential ||
               view.local?.preview ||
+              view.local?.nativeWork ||
+              view.local?.nativeCommand ||
               view.local?.macCommand ||
               view.local?.pullRequest)
           )

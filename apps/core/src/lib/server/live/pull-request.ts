@@ -192,7 +192,7 @@ export async function publish(
       (await checkout(folder)).parent === sha &&
       (await github.origin(folder)) === repo;
     if (!(await stillValid())) return said(stopped);
-    const result = await githubCall(Buffer.byteLength(title + branch + repo), async () => {
+    const result = await githubCall(chat, Buffer.byteLength(title + branch + repo), async () => {
       const account = await github.account();
       const base = await github.destination(repo);
       if (base === branch || !(await github.compareBase(repo, base, parent)))
@@ -208,7 +208,8 @@ export async function publish(
         return said('Branch pushed. ' + stopped);
       const number = await github.openPull(repo, branch, base, sha, title);
       phase = 'PR #' + number + ' exists. Monitoring could not start.';
-      if (!(await stillValid())) return said(phase);
+      if (!(await stillValid()))
+        return said(phase + ' Check the GitHub CLI login in Folder settings > CLI access.');
       await save(chat, {
         repo,
         number,
@@ -252,7 +253,7 @@ export async function publish(
     return result;
   } catch {
     record('chat.pull', { outcome: 'error' }, 'warn');
-    return said(phase);
+    return said(phase + ' Check the GitHub CLI login in Folder settings > CLI access.');
   } finally {
     busy.delete(chat);
   }
@@ -309,7 +310,7 @@ async function updateCheckedOut(
     return said('Your privacy rules blocked the GitHub request.');
   const bytes = Buffer.byteLength(repo + number + sha);
   const read = () =>
-    githubCall(bytes, async () => ({
+    githubCall(chat, bytes, async () => ({
       user: await github.signedInUser(),
       target: await github.updateTarget(repo, number)
     }));
@@ -342,9 +343,9 @@ async function updateCheckedOut(
       );
     const active = await effectiveSession(chat);
     if (active?.fetchesFine && (await valid())) {
-      const fetched = await githubCall(bytes, () => github.fetchPull(common, repo, number)).catch(
-        () => null
-      );
+      const fetched = await githubCall(chat, bytes, () =>
+        github.fetchPull(common, repo, number)
+      ).catch(() => null);
       if (fetched === head)
         return said(
           'Compare ' +
@@ -365,7 +366,10 @@ async function updateCheckedOut(
   const pause = async (why: string, uncertain = false) =>
     (await recover(why, { uncertain })) ?? said(stopped);
   const first = await read().catch(() => null);
-  if (!first) return pause('Uuli couldn’t verify your GitHub CLI login or repository access.');
+  if (!first)
+    return pause(
+      'Uuli couldn’t verify your GitHub CLI login or repository access. Check Folder settings > CLI access.'
+    );
   const { user, target } = first;
   const request = work.directPush ?? '';
   const explicit =
@@ -399,7 +403,7 @@ async function updateCheckedOut(
 
   const separate = target.sha !== expected;
   if (separate) {
-    const ahead = await githubCall(bytes, () =>
+    const ahead = await githubCall(chat, bytes, () =>
       github.compareBase(repo, target.sha, expected)
     ).catch(() => false);
     const result = await recover('The PR changed since checkout.', { follow: ahead });
@@ -461,7 +465,7 @@ async function updateCheckedOut(
     return pause('The GitHub account or destination changed during review.');
   let pushed = false;
   try {
-    return await githubCall(bytes, async () => {
+    return await githubCall(chat, bytes, async () => {
       if (!(await current()) || (await github.account()) !== user.id || !(await valid()))
         return pause('The account or checkout changed just before the push.');
       await github.push(common, repo, sha, destination, separate ? '0'.repeat(40) : expected);

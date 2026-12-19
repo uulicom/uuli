@@ -1,3 +1,4 @@
+import { githubEnv, validLogin } from './github-profile.ts';
 import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -23,7 +24,11 @@ const binary = () => {
 };
 async function output(file: string, args: string[], extra: NodeJS.ProcessEnv = {}) {
   if (file !== '/usr/bin/git' && file !== binary()) throw new Error('Unsupported executable');
-  const r = await run(file, args, { cwd: '/', env: { ...env(), ...extra }, timeoutMs: 45000 });
+  const r = await run(file, args, {
+    cwd: '/',
+    env: { ...env(), ...githubEnv(), ...extra },
+    timeoutMs: 45000
+  });
   if (!r.ok) throw new Error('GitHub operation failed');
   return r.stdout.trim();
 }
@@ -321,4 +326,24 @@ export async function fetchPull(common: string, repo: string, number: number) {
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+// Only project login metadata leaves gh. Never request token fields.
+export async function logins() {
+  const rows: unknown = JSON.parse(
+    await output(binary(), [
+      'auth',
+      'status',
+      '--hostname',
+      'github.com',
+      '--json',
+      'hosts',
+      '--jq',
+      '[.hosts["github.com"][] | select(.state=="success") | {login,active}]'
+    ])
+  );
+  if (!Array.isArray(rows)) throw new Error('GitHub CLI login list unavailable');
+  return rows.flatMap((row) =>
+    validLogin(row?.login) ? [{ login: row.login as string, active: row.active === true }] : []
+  );
 }
