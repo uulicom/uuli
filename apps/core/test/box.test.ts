@@ -13,6 +13,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs';
 import { createServer, request, type Server } from 'node:http';
@@ -192,6 +193,47 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
     assert.match(workspace.out, /project-tool-ok/);
     rmSync(join(bin, 'git'));
     rmSync(join(bin, 'orchardctl'));
+  });
+  test('a connected package loads credential helpers without opening private files', async () => {
+    const checkout = join(repo, 'sample');
+    const folder = join(checkout, 'tools', 'node_modules');
+    const bin = join(folder, '.bin', 'orchard');
+    const pkg = join(folder, 'orchard');
+    mkdirSync(join(folder, '.bin'), { recursive: true });
+    mkdirSync(join(pkg, '.git'), { recursive: true });
+    const blocked = [
+      'credentials.json',
+      'secrets.js',
+      'tools/node_modules/other-credentials.json',
+      'tools/node_modules/orchard/.env.js',
+      'tools/node_modules/orchard/.credentials.js',
+      'tools/node_modules/orchard/.git/credentials.js',
+      'tools/node_modules/orchard/server.key',
+      'tools/node_modules/orchard/credential-link.js'
+    ];
+    for (const path of blocked.slice(0, -1)) writeFileSync(join(checkout, path), 'fixture');
+    symlinkSync('../../../credentials.json', join(pkg, 'credential-link.js'));
+    writeFileSync(join(pkg, 'credential_io-demo.js'), 'module.exports = "loaded"');
+    writeFileSync(
+      join(pkg, 'cli.cjs'),
+      `#!/usr/bin/env node
+const fs = require('node:fs');
+console.log(require('./credential_io-demo.js'));
+for (const path of ${JSON.stringify(blocked)}) {
+  try { fs.readFileSync(path); } catch (e) { if (['EPERM', 'EACCES'].includes(e.code)) continue; throw e; }
+  throw Error('unexpected access to ' + path);
+}
+`,
+      { mode: 0o755 }
+    );
+    symlinkSync('../orchard/cli.cjs', bin);
+    const run = await runBoxed({
+      folder,
+      argv: [bin, '--version'],
+      connected: { checkout, variables: async () => ({ ORCHARD_TOKEN: 'sample' }) }
+    });
+    assert.equal(run.code, 0, run.out);
+    assert.match(run.out, /loaded/);
   });
   test('identity checks can read their variables and write only in temporary storage', async () => {
     const tool = join(repo, 'orchardctl');
