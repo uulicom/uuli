@@ -520,6 +520,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
           return null;
         }
       : undefined;
+    if (live && ask) live.ask = ask;
     const result = await send<T>(
       { ...asked, model, bindInput, ask },
       system,

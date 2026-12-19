@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '@uuli/platform';
@@ -84,6 +84,57 @@ export async function destination(repo: string) {
     throw new Error('Unavailable repository');
   return String(info.default_branch);
 }
+// Derive the destination from GitHub. A tool call can only supply the PR number.
+export function updateBranch(
+  data: {
+    number?: number;
+    state?: string;
+    head?: { ref?: string; sha?: string; repo?: { full_name?: string } };
+    base?: { ref?: string; repo?: { full_name?: string } };
+  },
+  repo: string,
+  number: number,
+  defaultBranch: string
+) {
+  const branch = data.head?.ref;
+  if (
+    data.state !== 'open' ||
+    data.number !== number ||
+    data.head?.repo?.full_name?.toLowerCase() !== repo.toLowerCase() ||
+    data.base?.repo?.full_name?.toLowerCase() !== repo.toLowerCase() ||
+    !data.head?.sha ||
+    !/^[0-9a-f]{40}$/.test(data.head.sha) ||
+    !branch ||
+    branch === defaultBranch ||
+    !data.base.ref ||
+    branch === data.base.ref ||
+    !/^[\w][\w./-]*$/.test(branch) ||
+    branch.includes('..') ||
+    branch.includes('//') ||
+    branch.split('/').some((p) => p.startsWith('.') || p.endsWith('.lock')) ||
+    /[./]$/.test(branch)
+  )
+    return;
+  return { branch, sha: data.head.sha };
+}
+
+export async function updateTarget(repo: string, number: number) {
+  const base = await destination(repo);
+  const data = await api('repos/' + repo + '/pulls/' + number);
+  return updateBranch(data, repo, number, base);
+}
+
+export async function signedInUser() {
+  const user = await api('user', '--jq', '{id,login}');
+  if (
+    !Number.isSafeInteger(user.id) ||
+    typeof user.login !== 'string' ||
+    !/^[\w-]+$/.test(user.login)
+  )
+    throw new Error('Could not verify the GitHub account');
+  return { id: String(user.id), login: user.login as string };
+}
+
 export async function compareBase(repo: string, base: string, parent: string) {
   const info = await api(
     'repos/' + repo + '/compare/' + parent + '...' + encodeURIComponent(base) + '?per_page=1'
@@ -92,26 +143,46 @@ export async function compareBase(repo: string, base: string, parent: string) {
 }
 
 // The temporary repository has no project hooks, URL rewrites or credential helpers.
-export async function push(common: string, repo: string, sha: string, branch: string) {
+// The server's advertised ref must still match the reviewed PR. A normal push
+// alone could recreate a deleted branch. Only this disposable hook runs.
+export const checkUpdate = `#!/bin/sh
+read -r source sha target old || exit 1
+test "$target" = "$UULI_REVIEWED_REF" && test "$old" = "$UULI_REVIEWED_HEAD" || exit 1
+if read -r extra; then exit 1; fi
+exit 0
+`;
+
+export async function push(
+  common: string,
+  repo: string,
+  sha: string,
+  branch: string,
+  expected?: string
+) {
   const dir = await mkdtemp(join(tmpdir(), 'uuli-publish-'));
   try {
     await output('/usr/bin/git', ['init', '--bare', '--template=', dir]);
+    if (expected) await writeFile(join(dir, 'pre-push'), checkUpdate, { flag: 'wx', mode: 0o700 });
     await output(
       '/usr/bin/git',
       [
         '--git-dir=' + dir,
         '-c',
-        'core.hooksPath=/dev/null',
+        'core.hooksPath=' + (expected ? dir : '/dev/null'),
         '-c',
         'credential.helper=!' + binary() + ' auth git-credential',
         'push',
-        '--no-verify',
         '--no-follow-tags',
         '--no-recurse-submodules',
         'https://github.com/' + repo + '.git',
         sha + ':refs/heads/' + branch
       ],
-      { GIT_ALTERNATE_OBJECT_DIRECTORIES: join(common, 'objects') }
+      {
+        GIT_ALTERNATE_OBJECT_DIRECTORIES: join(common, 'objects'),
+        ...(expected
+          ? { UULI_REVIEWED_REF: 'refs/heads/' + branch, UULI_REVIEWED_HEAD: expected }
+          : {})
+      }
     );
   } finally {
     await rm(dir, { recursive: true, force: true });

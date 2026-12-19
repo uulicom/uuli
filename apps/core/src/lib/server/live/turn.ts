@@ -80,6 +80,7 @@ export interface WriteTurn {
   chat: string;
   session: Session | null;
   offered?: string;
+  directPush?: string;
   canPreview?: boolean;
   previewIntent?: import('./preview-intent.ts').PreviewIntent;
   credentialSignal?: AbortSignal;
@@ -111,6 +112,7 @@ export interface WriteTurn {
 }
 
 export interface LiveTurn {
+  ask?: import('../ai/questions.ts').QuestionHandler;
   mode?: ChatMode;
   diagnostics?: ReturnType<typeof scope>;
   onTool?: () => void;

@@ -17,6 +17,9 @@ let sha = 'a'.repeat(40);
 const parent = 'b'.repeat(40);
 const branch = 'uuli/orchard-123';
 const calls: string[] = [];
+let remote = parent;
+let login = '7';
+let beforePush: (() => void) | undefined;
 mock.module('../src/lib/server/live/mac-command.ts', {
   namedExports: { ...mac, macCommandsAvailable: () => true }
 });
@@ -37,12 +40,20 @@ mock.module('../src/lib/server/live/commit.ts', {
 mock.module('../src/lib/server/live/github.ts', {
   namedExports: {
     origin: async () => 'orchard/maps',
-    fetchPull: async () => sha,
-    account: async () => '7',
+    fetchPull: async (_common: string, _repo: string, num: number) => (num === 7 ? remote : sha),
+    account: async () => login,
+    signedInUser: async () => ({ id: login, login: 'mapmaker' }),
+    updateTarget: async () => ({ branch: 'fix/paths', sha: remote }),
     destination: async () => 'main',
     compareBase: async (_repo: string, _base: string, base: string) => base === parent,
-    push: async (_common: string, _repo: string, head: string, ref: string) =>
-      calls.push('push ' + head + ' ' + ref),
+    push: async (_common: string, _repo: string, head: string, ref: string, expected?: string) => {
+      beforePush?.();
+      if (expected && ref === 'fix/paths') {
+        if (expected !== remote) throw new Error('changed');
+        remote = head;
+      } else if (expected) assert.equal(expected, '0'.repeat(40));
+      calls.push('push ' + head + ' ' + ref);
+    },
     openPull: async () => {
       calls.push('open');
       return 42;
@@ -50,7 +61,7 @@ mock.module('../src/lib/server/live/github.ts', {
   }
 });
 const { createChat } = await import('../src/lib/server/chats.ts');
-const { publish } = await import('../src/lib/server/live/pull-request.ts');
+const { publish, directUpdate } = await import('../src/lib/server/live/pull-request.ts');
 const { load, stopWatch } = await import('../src/lib/server/live/pull-watch.ts');
 test('publish only the journaled commit, require review on ambiguity, reject stale heads and avoid duplicate PRs', async () => {
   const mem = await memory();
@@ -150,4 +161,189 @@ test('publish only the journaled commit, require review on ambiguity, reject sta
   assert.equal((await load(chat))?.merge, true);
   assert.match((await call()).notes.join(' '), /Already watching/);
   assert.equal(calls.length, 2);
+});
+
+test('direct push intent only authorizes this PR and never arbitrary commands', () => {
+  for (const request of [
+    'Push changes to GitHub',
+    'push',
+    'Please push my PR changes to github.',
+    'Commit and push these changes to PR #7'
+  ])
+    assert.ok(directUpdate(request, 7, true), request);
+  assert.ok(directUpdate('push to PR #7', 7, false));
+  for (const request of [
+    'Push to PR 70',
+    'do not push',
+    'can I push?',
+    'push then merge',
+    'force push',
+    'push to main',
+    '"push"',
+    'push --all'
+  ])
+    assert.equal(directUpdate(request, 7, true), false, request);
+  assert.equal(directUpdate('push', 7, false), false);
+  for (const variable of ['GH_TOKEN', 'GITHUB_TOKEN']) {
+    assert.ok(mac.usesGitHubLogin({ executable: '/opt/homebrew/bin/gh', variable, args: [] }));
+    assert.ok(!mac.usesGitHubLogin({ executable: '/opt/bin/tool', variable, args: [] }));
+  }
+});
+
+async function fixture() {
+  calls.length = 0;
+  remote = parent;
+  login = '7';
+  beforePush = undefined;
+  const agent = { cli: 'claude' as const };
+  const profile = idOf(agent);
+  const mem = await memory();
+  await mem.setSetting('access', { agent, liveReads: true, liveWrites: true, aiReadsText: true });
+  const { id: chat } = await createChat({});
+  await mem.setSetting(chatChoiceKey(chat), { profile, mode: 'auto' });
+  session = {
+    id: 'test',
+    chat,
+    folder: '/tmp/orchard',
+    worktree: { branch, folder: '/tmp/orchard', common: '/tmp/git' },
+    commandsFine: true,
+    fetchesFine: new Date().toISOString(),
+    preset: { mode: 'auto', profile }
+  } as Session;
+  const signal = AbortSignal.timeout(15000);
+  const receipts: string[] = [];
+  const prompts: string[] = [];
+  const turn = {
+    chat,
+    agent,
+    signal,
+    mode: 'auto',
+    write: {
+      chat,
+      session,
+      directPush: 'Push my changes to PR #7',
+      macCommand: { signal, decision: (text: string) => receipts.push(text) }
+    }
+  } as unknown as LiveTurn;
+  turn.ask = async ([q]) => {
+    prompts.push(q.question);
+    return [['Keep changes local']];
+  };
+  await (
+    await import('../src/lib/server/live/resources.ts')
+  ).linkPull(chat, { repo: 'orchard/maps', number: 7, kind: 'checkout', sha: parent });
+  const commit = (from: string, to: string) => {
+    sha = to;
+    const step = recordStart({
+      chat,
+      set: 'work',
+      path: session.folder,
+      kind: 'commit',
+      before: null,
+      after: null,
+      bytes: 0
+    });
+    recordDone(step.id, true, { commit: { sha, branch, parent: from } });
+    return step.id;
+  };
+  const id = commit(parent, 'a'.repeat(40));
+  const update = (number = 7) => publish(turn, '', 'create', number);
+  return { turn, update, receipts, prompts, commit, id, mem, chat };
+}
+
+async function review(allow: boolean, change?: () => void) {
+  for (let n = 0; n < 150 && !permitAsks().length; n++) await new Promise((r) => setTimeout(r, 20));
+  const card = permitAsks()[0];
+  assert.equal(card?.local?.preview, 'update-pr');
+  assert.ok(card.fields.some((f) => f.value === '@mapmaker'));
+  assert.ok(!card.local?.credential);
+  change?.();
+  assert.ok(answerPermit(card.id, card.code, allow));
+}
+
+test('Auto uses the linked branch and CLI without a token card, logs once and can push a subsequent commit', async () => {
+  const { update, receipts, commit, turn, id, mem, chat } = await fixture();
+  assert.match((await update(8)).notes[0], /did not check out/);
+  const r = await update();
+  assert.equal(r.actionOutcome, 'changed', r.notes.join(' '));
+  assert.deepEqual(calls, ['push ' + sha + ' fix/paths']);
+  assert.match(receipts[0], /^Auto approved/);
+  assert.match(receipts[1], /^Pushed/);
+  assert.ok(steps().find((s) => s.id === id)?.published);
+  const log = await mem.db.query(
+    "select scope from approval_history where chat_id=$1 and category='update-pr' and decision='allowed'",
+    [chat]
+  );
+  assert.deepEqual(log.rows, [{ scope: 'request' }]);
+  commit(sha, 'c'.repeat(40));
+  assert.match((await update()).notes[0], /Already handled/);
+  assert.equal((await publish({ ...turn }, '', 'create', 7)).actionOutcome, 'changed');
+  assert.equal(calls.length, 2);
+  assert.equal(permitAsks().length, 0);
+});
+
+test('manual review binds the commit, account and branch and a declined review stays declined', async () => {
+  for (const what of ['decline', 'local', 'login', 'remote', 'approved']) {
+    const { turn, update, prompts } = await fixture();
+    delete turn.write!.directPush;
+    const outcome = update();
+    await review(what !== 'decline', () => {
+      if (what === 'local') sha = 'f'.repeat(40);
+      if (what === 'login') login = '8';
+      if (what === 'remote') remote = 'f'.repeat(40);
+    });
+    const result = await outcome;
+    assert.equal(calls.length, what === 'approved' ? 1 : 0, what);
+    if (what === 'approved') assert.equal(result.actionOutcome, 'changed');
+    if (what === 'decline') assert.match((await update()).notes[0], /Already handled/);
+    if (what === 'login' || what === 'remote') assert.equal(prompts.length, 1);
+  }
+});
+
+test('a changed PR offers review, separate publication or local work, never a forced retry', async () => {
+  for (const choice of [
+    'Review the latest changes',
+    'Keep changes local',
+    'Open a separate PR',
+    'Tell me more',
+    null
+  ]) {
+    const { turn, update } = await fixture();
+    remote = 'd'.repeat(40);
+    turn.ask = async ([q]) => {
+      assert.deepEqual(
+        q.choices.map((c) => c.label),
+        ['Review the latest changes', 'Open a separate PR', 'Keep changes local']
+      );
+      return choice ? [[choice]] : null;
+    };
+    const task = update();
+    if (choice === 'Open a separate PR') await review(true);
+    const outcome = await task;
+    if (choice === 'Review the latest changes') assert.match(outcome.notes[0], /git diff/);
+    if (choice === 'Tell me more') assert.equal(outcome.lines[0]?.text, choice);
+    if (choice === 'Open a separate PR')
+      assert.deepEqual(calls, [
+        'push ' + sha + ' ' + branch + '-followup-' + sha.slice(0, 10),
+        'open'
+      ]);
+    else assert.deepEqual(calls, []);
+    assert.equal(remote, 'd'.repeat(40));
+  }
+  const { update, prompts } = await fixture();
+  beforePush = () => {
+    remote = 'e'.repeat(40);
+  };
+  await update();
+  assert.match(prompts[0], /did not confirm/);
+  assert.deepEqual(calls, []);
+});
+
+test('status and a direct Auto push stay with the linked PR even if the agent suggests opening a new one', async () => {
+  const { turn, chat } = await fixture();
+  const { pullStatus } = await import('../src/lib/server/live/pull-request.ts');
+  assert.match((await pullStatus(chat)).notes[0], /Checked out in this chat: PR #7/);
+  const result = await publish(turn, 'Follow-up', 'create');
+  assert.equal(result.actionOutcome, 'changed');
+  assert.deepEqual(calls, ['push ' + sha + ' fix/paths']);
 });

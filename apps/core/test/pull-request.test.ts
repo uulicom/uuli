@@ -49,6 +49,7 @@ let merges = 0;
 let current = view;
 let user = '7';
 let beforeView: (() => Promise<void>) | undefined;
+const { updateBranch, checkUpdate } = await import('../src/lib/server/live/github.ts');
 mock.module('../src/lib/server/live/github.ts', {
   namedExports: {
     account: async () => user,
@@ -296,4 +297,42 @@ test('ambiguous, delayed, skipped and unrelated workflows cannot signal release 
     { assets: [...assets, assets[0]].map((a) => ({ ...a, size: 0 })) }
   ])
     assert.equal(completeDraft({ ...draft, ...partial }), false);
+});
+
+test('a PR update cannot target a fork, default branch, base, invalid ref or a closed PR', () => {
+  const repo = { full_name: job.repo };
+  const head = { repo, ref: 'fix/maps', sha };
+  const pr = { head, base: { repo, ref: 'release' }, number: 7, state: 'open' };
+  assert.deepEqual(updateBranch(pr, job.repo, 7, 'main'), { branch: head.ref, sha });
+  for (const other of [
+    { ...pr, state: 'closed' },
+    { ...pr, number: 8 },
+    { ...pr, head: { ...head, repo: { full_name: 'other/maps' } } },
+    ...['main', 'release', '../other', '-f', 'x:y', 'x.lock', 'a b'].map((ref) => ({
+      ...pr,
+      head: { ...head, ref }
+    }))
+  ])
+    assert.equal(updateBranch(other, job.repo, 7, 'main'), undefined);
+});
+
+test('the disposable Git hook checks the exact remote ref before sending objects', async () => {
+  const { run } = await import('@uuli/platform');
+  const ref = 'refs/heads/fix/maps';
+  const line = 'HEAD ' + merged + ' ' + ref + ' ' + sha + '\n';
+  for (const input of [
+    line,
+    line.replace(sha, '0'.repeat(40)),
+    line.replace(sha, merged),
+    line + line,
+    line.replace(ref, 'refs/heads/main'),
+    ''
+  ]) {
+    const r = await run('/bin/sh', ['-c', checkUpdate], {
+      env: { UULI_REVIEWED_HEAD: sha, UULI_REVIEWED_REF: ref },
+      input: input || '\n',
+      timeoutMs: 2500
+    });
+    assert.equal(r.ok, input === line, input);
+  }
 });
