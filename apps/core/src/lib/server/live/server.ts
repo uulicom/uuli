@@ -146,7 +146,7 @@ export const TOOL_MS: Record<LiveTool, number> = {
   run_check: RUN_MS_MAX + PERMIT_WAIT_MS + 60_000,
   read_service: PERMIT_WAIT_MS + 45000,
   dev_server: RUN_MS_MAX + 3 * PERMIT_WAIT_MS + 60_000,
-  pull_request: PERMIT_WAIT_MS + 540000,
+  pull_request: 3 * PERMIT_WAIT_MS + 540000,
   request_mac_command: RUN_MS_MAX + 2 * PERMIT_WAIT_MS + 60_000,
   run_command: RUN_MS_MAX + 2 * PERMIT_WAIT_MS + 60_000,
   commit: PERMIT_WAIT_MS + 90_000,
@@ -1575,23 +1575,31 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
         {
           title: 'Manage a GitHub pull request',
           description:
-            'Use checkout with number to fetch an existing GitHub PR into a fresh isolated worktree. Wait for confirmation before starting any commands. To publish instead, use open after committing the requested files in this worktree. Choose where to stop. create opens or updates a PR only. checks also monitors PR checks without merging. merge merges when green. ci also monitors GitHub Actions after merge. Only select merge or ci if explicitly asked to merge. Respect the final choice on the approval card. Use status to check existing work.',
+            'Use checkout with number to fetch an existing GitHub PR into a fresh isolated worktree. Wait for confirmation before starting any commands. Use update with number to push this chat’s commits back to a checked-out PR when requested. Direct requests in Auto can proceed without another review. This stops after the push and uses the signed-in GitHub CLI. Never ask for a token. For a new PR, use open after committing the requested files in this worktree. Choose where to stop. create opens or updates a PR only. checks also monitors PR checks without merging. merge merges when green. ci also monitors GitHub Actions after merge. Only select merge or ci if explicitly asked to merge. Respect the final choice on the approval card. Use status to check existing work.',
           inputSchema: {
-            action: z.enum(['open', 'status', 'checkout']),
+            action: z.enum(['open', 'status', 'checkout', 'update']),
             number: z.number().int().positive().max(2147483647).optional(),
             title: z.string().trim().min(1).max(120).optional(),
             stopAfter: z.enum(['create', 'checks', 'merge', 'ci']).default('create')
           }
         },
         ({ action, title, stopAfter, number }) =>
-          answer(turn, 'pull_request', () =>
+          answer(turn, 'pull_request', (_gate, signal) =>
             action === 'checkout'
               ? checkoutPull(turn, number)
-              : action === 'status'
-                ? pullStatus(turn.chat!)
-                : title
-                  ? publish(turn, title, stopAfter)
-                  : Promise.resolve(said('Supply a pull request title.'))
+              : action === 'update'
+                ? number && stopAfter === 'create'
+                  ? publish(turn, '', 'create', number, signal)
+                  : Promise.resolve(
+                      said(
+                        'Supply the checked-out PR number. Update only pushes commits. Omit stopAfter.'
+                      )
+                    )
+                : action === 'status'
+                  ? pullStatus(turn.chat!)
+                  : title
+                    ? publish(turn, title, stopAfter)
+                    : Promise.resolve(said('Supply a pull request title.'))
           )
       );
 

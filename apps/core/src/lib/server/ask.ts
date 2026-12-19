@@ -1219,6 +1219,7 @@ async function answerTurn(
     ) {
       const { developmentFor } = await import('./live/development.ts');
       const setup = await developmentFor(work.session);
+      work.directPush = g.q;
       work.previewIntent = previewIntent(
         g.q,
         setup?.launches.map((l) => l.name)

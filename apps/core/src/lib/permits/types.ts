@@ -80,7 +80,7 @@ export interface PermitAsk {
     trusted?: true;
     internet?: true;
     privatePreview?: { selected?: 'session' | 'always'; sessionDefault?: boolean };
-    preview?: 'checkout-pr' | 'dev-server' | 'open-preview';
+    preview?: 'checkout-pr' | 'update-pr' | 'dev-server' | 'open-preview';
     macCommand?: true;
     downloads?: true;
     enable?: boolean;
