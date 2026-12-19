@@ -1,5 +1,6 @@
 import { error, json } from '@sveltejs/kit';
 import type { AccessChoice, WriteFolder } from '@uuli/contract';
+import { available, chooseProjectFolder, isUnavailable } from '@uuli/platform';
 import { memory } from '@uuli/memory';
 import { workDefault } from '#lib/server/folder-defaults.ts';
 import { readHome } from '#lib/server/homes.ts';
@@ -8,6 +9,10 @@ import { changeBytes, KEEP_DAYS } from '#lib/server/live/journal.ts';
 import { savingKey, chatField, fileSaving } from '#lib/server/live/file-saving.ts';
 import { shown } from '#lib/server/live/scope.ts';
 import { ADD_REFUSED, addable, writeFoldersOf } from '#lib/server/live/write-scope.ts';
+
+const canChooseProject = () =>
+  available('choose-folder') && !!readHome() && !process.env.UULI_SCAN_HOME;
+let choosing = false;
 
 /**
  * "Let Uuli change files when you ask" and the folders the user added for it
@@ -21,6 +26,7 @@ export async function GET(event?: { url: URL }) {
   const access = await (await memory()).getSetting<AccessChoice>('access');
   const home = readHome();
   return json({
+    canChooseProject: canChooseProject(),
     on: access?.liveWrites === true,
     asked: access?.liveWrites !== undefined,
     reads: access?.liveReads === true,
@@ -44,6 +50,7 @@ export async function GET(event?: { url: URL }) {
  */
 export async function POST({ request }) {
   const body = (await request.json()) as {
+    chooseProject?: unknown;
     isolated?: unknown;
     on?: unknown;
     add?: unknown;
@@ -55,6 +62,21 @@ export async function POST({ request }) {
     chat?: unknown;
   };
   const mem = await memory();
+  // Picking a path only updates the editor. It never adds a write grant.
+  if (body.chooseProject === true) {
+    if (!canChooseProject()) error(403);
+    if (choosing) error(409);
+    choosing = true;
+    try {
+      const path = await chooseProjectFolder();
+      if (path === null) return json({ project: null });
+      if (isUnavailable(path)) error(400);
+      const root = addable(path, await mem.getSetting<AccessChoice>('access'));
+      return json(root.ok ? { project: root.shown } : { message: ADD_REFUSED[root.why] });
+    } finally {
+      choosing = false;
+    }
+  }
   if (body.isolated !== undefined) {
     if (typeof body.isolated !== 'boolean') error(400);
     await mem.setSetting(workDefault, body.isolated);

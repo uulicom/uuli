@@ -71,6 +71,9 @@
   let useEffort = $state(false);
   let useFolder = $state(false);
   let data = $state<ChatModels>();
+  let resetting = $state(false);
+  let canChooseProject = $state(false);
+  let choosing = $state(false);
   let locations = $state<string[]>([]);
   const fingerprint = () =>
     JSON.stringify([profile, model, effort, mode, project, checkout, connections, development]);
@@ -100,13 +103,48 @@
       .then((v) => (data = v))
       .catch(() => (failure = 'Couldn’t load AI profiles. Close and try again.'));
     if (!ids)
-      void get<{ folders: { shown: string }[]; isolated: boolean }>('/api/live-writes')
+      void get<{ folders: { shown: string }[]; isolated: boolean; canChooseProject: boolean }>(
+        '/api/live-writes'
+      )
         .then((v) => {
+          canChooseProject = v.canChooseProject;
           locations = v.folders.map((f) => f.shown);
           globalIsolation = v.isolated;
         })
         .catch(() => {});
   });
+
+  async function browse() {
+    if (busy || choosing) return;
+    choosing = true;
+    const previous = project;
+    try {
+      const result = await send<{ project?: string | null; message?: string }>(
+        '/api/live-writes',
+        'POST',
+        { chooseProject: true }
+      );
+      if (project !== previous || result.project === null) return;
+      if (result.project) project = result.project;
+      failure = result.message ?? '';
+    } catch {
+      failure = 'Couldn’t open the folder picker. Enter the project path instead.';
+    } finally {
+      choosing = false;
+    }
+  }
+
+  function resetDefaults() {
+    resetting = false;
+    pickProfile('');
+    development = undefined;
+    visited = false;
+    source = '';
+    project = '';
+    checkout = '';
+    connections = '';
+    failure = '';
+  }
 
   function pickProfile(value: string) {
     profile = value;
@@ -358,7 +396,7 @@
           {folder.name}
         </h1>
         {#if enabled}
-          <div class="flex gap-5">
+          <div class="flex gap-4 @lg:gap-5 overflow-x-auto whitespace-nowrap">
             {#each tabs as label}
               <button
                 type="button"
@@ -389,16 +427,30 @@
                   Project &amp; work sessions
                 </h2>
                 <div class="flex flex-col gap-2">
-                  <label class="flex flex-col gap-1">
-                    Project folder
-                    <input
-                      class="field text-content-primary h-8 min-w-0 px-2.5"
-                      placeholder="Use Uuli’s default"
-                      bind:value={project}
-                      autocomplete="off"
-                      spellcheck="false"
-                    />
-                  </label>
+                  <div class="flex items-end gap-2">
+                    <label class="flex min-w-0 flex-1 flex-col gap-1">
+                      Project folder
+                      <input
+                        class="field text-content-primary h-8 min-w-0 px-2.5"
+                        placeholder="Use Uuli’s default"
+                        bind:value={project}
+                        autocomplete="off"
+                        spellcheck="false"
+                      />
+                    </label>
+                    {#if canChooseProject}
+                      <Button
+                        variant="secondary"
+                        class="h-8! text-small!"
+                        busy={choosing}
+                        disabled={busy}
+                        onclick={browse}
+                        aria-label="Browse for project folder"
+                      >
+                        <Icon name="folder" size={16} />Browse…
+                      </Button>
+                    {/if}
+                  </div>
                   {#if locations.length}
                     <Dropdown
                       label="Choose a saved folder"
@@ -411,8 +463,7 @@
                     />
                   {/if}
                   <p class="text-caption">
-                    Enter a path like ~/Documents/Plans or leave it blank. File access settings
-                    still apply.
+                    Leave blank to use Uuli’s default. File access settings still apply.
                   </p>
                 </div>
                 <div class="flex flex-col gap-1">
@@ -531,16 +582,10 @@
               <button
                 type="button"
                 class="text-accent-label justify-self-start font-medium hover:underline"
-                onclick={() => {
-                  pickProfile('');
-                  development = undefined;
-                  project = '';
-                  checkout = '';
-                  connections = '';
-                  failure = '';
-                }}
+                disabled={busy || choosing}
+                onclick={() => (resetting = true)}
               >
-                Use Uuli defaults
+                Reset to Defaults
               </button>
             </div>
           </div>
@@ -570,9 +615,29 @@
           <Button variant="quiet" disabled={busy} onclick={close}>
             {dirty ? 'Cancel' : 'Back'}
           </Button>
-          <Button {busy} disabled={!data || !dirty} onclick={submit}>Save settings</Button>
+          <Button {busy} disabled={!data || !dirty || choosing} onclick={submit}>
+            Save settings
+          </Button>
         </div>
       </div>
     </footer>
   </div>
+  {#if resetting}
+    <Confirm
+      title="Reset settings for {folder.name}?"
+      confirm="Reset to Defaults"
+      onconfirm={resetDefaults}
+      oncancel={() => (resetting = false)}
+    >
+      <p>
+        This resets the project path, AI preferences, work session defaults and connected tool
+        settings.{#if development || initial.development}
+          It also removes this folder’s development launch configurations.{/if}
+      </p>
+      <p>
+        Existing chats, files and saved credentials stay in place. Changes take effect when you save
+        settings.
+      </p>
+    </Confirm>
+  {/if}
 {/if}

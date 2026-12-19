@@ -32,7 +32,13 @@ export { isSandboxed } from './sandbox.ts';
 export { downloadMarks, isDownload } from './downloads.ts';
 export { indexedDetails, type MediaDetails } from './media.ts';
 export { accountFullName } from './actions/account.ts';
-export { filesInUse, lockedFiles, restoreFromTrash, trashFiles } from './actions/files.ts';
+export {
+  chooseProjectFolder,
+  filesInUse,
+  lockedFiles,
+  restoreFromTrash,
+  trashFiles
+} from './actions/files.ts';
 export { frontApp, frontWindowTitle } from './actions/front.ts';
 export {
   launchOnMac,
