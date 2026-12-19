@@ -474,12 +474,13 @@ console.log(JSON.stringify({loggedIn:true,accounts:mismatch?[]:[{id:process.env.
     assert.ok(names.includes('folder_settings'));
     for (const name of ['edit_file', 'run_check', 'commit', 'request_mac_command'])
       assert.ok(!names.includes(name), name);
+    const receipts: string[] = [];
+    active.decision = (text) => receipts.push(text);
     const details = await invoke();
     if (process.platform === 'darwin') assert.match(JSON.stringify(details), /Forest Trail/);
     if (process.platform === 'darwin') {
       assert.equal(details.result._meta['uuli/outcome'], 'read');
-      const receipts: string[] = [];
-      active.decision = (text) => receipts.push(text);
+      assert.deepEqual(receipts, []);
       const failed = await request('meadowctl', undefined, {
         action: 'run_cli',
         args: ['bad-command']
@@ -508,11 +509,16 @@ console.log(JSON.stringify({loggedIn:true,accounts:mismatch?[]:[{id:process.env.
     const confirmation = JSON.stringify(await enrollment);
     assert.match(confirmation, /Keychain for this chat/);
     assert.match(confirmation, /approved for this work session/);
+    assert.ok(receipts.includes('You allowed this CLI for the work session.'));
+    const beforeRun = [...receipts];
     const firstRun = await request('trailctl', undefined, {
       action: 'run_cli',
       args: ['projects', 'list']
     });
-    if (process.platform === 'darwin') assert.match(JSON.stringify(firstRun), /Forest Trail/);
+    if (process.platform === 'darwin') {
+      assert.match(JSON.stringify(firstRun), /Forest Trail/);
+      assert.deepEqual(receipts, beforeRun);
+    }
     assert.ok(!JSON.stringify(firstRun).includes(values[0]));
     assert.equal(permitAsks().length, 0);
     assert.ok(setCommandsFine(chat, session.session.id, false));
