@@ -29,7 +29,38 @@
   } = $props();
 
   const uid = $props.id();
+  let now = $state(Date.now());
+  const deadline = $derived(Date.parse(session.ends));
+  const remaining = $derived(deadline - now);
+  const soon = $derived(remaining <= 30 * 60_000);
   const until = $derived(clock(new Date(session.ends)));
+  const when = $derived(
+    until + (new Date(deadline).toDateString() !== new Date(now).toDateString() ? ' tomorrow' : '')
+  );
+  $effect(() => {
+    const end = deadline;
+    let timer: ReturnType<typeof setTimeout>;
+    function update() {
+      const current = Date.now();
+      now = current;
+      const left = end - current;
+      if (left <= 0) {
+        void read();
+        return;
+      }
+      timer = setTimeout(update, Math.min(left, 30_000));
+    }
+    update();
+    window.addEventListener('focus', updateOnFocus);
+    function updateOnFocus() {
+      clearTimeout(timer);
+      update();
+    }
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('focus', updateOnFocus);
+    };
+  });
   const pending = $derived(!!session.requestId && session.commands && !session.commandsFine);
   const folder = $derived(session.folder.split('/').at(-1));
   const count = $derived(session.files.length);
@@ -374,7 +405,11 @@
       ? 'p-1.5'
       : ''}"
   >
-    <div class="flex min-w-0 flex-[1_1_19rem] items-center gap-1">
+    <div
+      class="flex min-w-0 {answering && soon
+        ? 'flex-[1_1_15rem]'
+        : 'flex-[1_1_19rem]'} items-center gap-1"
+    >
       <button
         type="button"
         bind:this={detailsButton}
@@ -415,15 +450,26 @@
       {/if}
     </div>
     {#if activity}{@render activity()}{/if}
-    {#if !answering}
-      {#if !pending}
-        <span class="text-caption ms-auto">
-          {#if session.commands}{session.commandsFine ? 'Commands on' : 'Commands off'} ·
-          {/if}Until {until}
-        </span>
-      {/if}
-      {@render endSession()}
+    {#if (!answering && !pending) || soon}
+      <button
+        type="button"
+        class="row pressable text-caption ms-auto flex items-center gap-1.5 px-2 py-1.5 {soon
+          ? 'bg-status-caution-surface text-status-caution-label'
+          : 'hover:text-content-primary'}"
+        title="Review and renew session access"
+        aria-expanded={panel === 'details'}
+        onclick={() => (panel = panel === 'details' ? null : 'details')}
+      >
+        <Icon name="clock" size={14} />
+        {#if soon}{remaining <= 0
+            ? 'Access ended'
+            : 'Access ends in ' + Math.ceil(remaining / 60_000) + ' min'}
+        {:else}{session.commands
+            ? (session.commandsFine ? 'Commands on' : 'Commands off') + ' · Until ' + when
+            : 'Access until ' + when}{/if}
+      </button>
     {/if}
+    {#if !answering}{@render endSession()}{/if}
   </div>
   {#if panel}
     <div
@@ -593,10 +639,25 @@
             <dt class="text-content-muted">Branch</dt>
             <dd class="copyable font-mono break-all">{session.branch}</dd>
           {/if}
-          {#if answering}<dt class="text-content-muted">Ends</dt>
-            <dd>{until}</dd>{/if}
         </dl>
         <div class="border-border-subtle divide-border-subtle divide-y border-y">
+          <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2">
+            <div class="min-w-0 flex-1 basis-56">
+              <p class="font-medium">Session access until {when}</p>
+              <p class="text-caption text-content-muted">
+                Renew current permissions for 8 hours from now. When access ends, servers stop and
+                your files stay here.
+              </p>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={busy || remaining <= 0}
+              onclick={() => void post({ session: session.id, renew: true, ends: session.ends })}
+            >
+              Renew for 8 hours
+            </Button>
+          </div>
           <div class="flex flex-wrap items-center justify-between gap-3 py-2">
             <div class="min-w-0 flex-1 basis-56">
               <p class="font-medium">New files and edits</p>

@@ -24,6 +24,8 @@ export interface GroupedOptions {
   signal?: AbortSignal;
   /** Receive the new process group for a managed preview only. */
   onGroup?: (pid: number) => void;
+  /** A managed server may have gained time since launch. Check only at its deadline. */
+  renewFor?: () => number;
   /** How much of the output to keep, from the end. */
   keep?: number;
 }
@@ -73,10 +75,23 @@ export function runGrouped(
       end('SIGTERM');
       kill = setTimeout(() => end('SIGKILL'), 2_000).unref();
     };
-    const timer = setTimeout(() => {
+    let timer = setTimeout(deadline, opts.ms);
+    function deadline() {
+      if (finished) return;
+      if (opts.onGroup && opts.renewFor && !opts.signal?.aborted) {
+        try {
+          const more = opts.renewFor();
+          if (Number.isFinite(more) && more > 0) {
+            timer = setTimeout(deadline, more);
+            return;
+          }
+        } catch {
+          /* Stop when the current permission cannot be checked. */
+        }
+      }
       timedOut = true;
       stop();
-    }, opts.ms);
+    }
     opts.signal?.addEventListener('abort', stop, { once: true });
     if (opts.signal?.aborted) stop();
     const finish = (started: boolean, code: number | null, signal: string | null) => {

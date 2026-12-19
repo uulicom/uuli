@@ -16,24 +16,25 @@ export async function checkoutPull(turn: LiveTurn, number?: number) {
   try {
     if (!(await previewAllowed(turn)) || !(await pristine(tree))) return said(fresh);
     const repo = await origin(tree.folder);
-    if (
-      !(await approvePreview(
-        turn,
-        'checkout-pr',
-        'Check out PR #' + number + '?',
-        'Fetch from GitHub into this clean worktree. Your original checkout stays as it is. Only run code from authors you trust.',
-        { Repository: repo, Branch: tree.branch }
-      ))
-    )
-      return said('Checkout was not approved or access changed. Do not retry.');
+    const approved = await approvePreview(
+      turn,
+      { kind: 'checkout-pr', number, repo },
+      'Check out PR #' + number + '?',
+      'Fetch from GitHub into this clean worktree. Your original checkout stays as it is. Only run code from authors you trust.',
+      { Repository: repo, Branch: tree.branch }
+    );
+    if (!approved) return said('Checkout was not approved or access changed. Do not retry.');
     const allowed = async () =>
-      (await previewAllowed(turn)) && (await origin(tree.folder)) === repo;
+      (await previewAllowed(turn, approved === 'auto' ? 'checkout-pr' : undefined)) &&
+      (await origin(tree.folder)) === repo;
     const sha = await githubCall(Buffer.byteLength(repo + number), async () => {
       if (!(await allowed())) throw new Error('Access changed');
       return fetchPull(tree.common, repo, number);
     });
     if (!(await checkoutFetched(tree, sha, allowed)))
       return said('Could not verify the checkout. Check Git status before continuing. ' + fresh);
+    if (approved === 'auto' && turn.write?.previewIntent)
+      turn.write.previewIntent.checkedOut = number;
     const saved = await linkPull(turn.chat!, { repo, number, sha, kind: 'checkout' }).then(
       () => true,
       () => false

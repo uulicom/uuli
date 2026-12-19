@@ -1491,7 +1491,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     );
     return;
   }
-  const box = `It runs in a box: it may write only in ${turn.write.session.shown} (never its .git), reach only this Mac's own localhost, never the internet, and never open an app. ${FETCH_NOTE} Uuli keeps the folder as it was first, so Undo puts it back. The output comes back fenced.`;
+  const box = `The sandbox has a fresh temporary HOME for each run. Use working-directory paths for project files. Writes stay in ${turn.write.session.shown} (never its .git) and temporary storage. Localhost only. Cannot open apps. ${FETCH_NOTE} Uuli keeps the folder as it was first, so Undo puts it back. The output comes back fenced.`;
   server.registerTool(
     'list_checks' satisfies LiveTool,
     {
@@ -1517,7 +1517,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
         {
           title: 'Manage a local development server',
           description:
-            'Start a sandboxed foreground dev server in this isolated worktree. Inspect package scripts first. Provide the command and its exact port (bind to 127.0.0.1). Use distinct ports for multiple servers. Use status to list them. Pass port to check, restart or stop one. Use open with port and browser when asked to open a page. No browser history permission needed. Never background a shell command.',
+            'Start a sandboxed foreground dev server in this isolated worktree. HOME and settings are already isolated for the server lifetime. Inspect package scripts first. Provide the command and its exact port (bind to 127.0.0.1). Request one server at a time. Wait for approval before starting another. If a call times out, check status before retrying. Never change ports to bypass a pending approval. Use distinct ports for multiple servers. Use status to list them. Pass port to check, restart or stop one. Use open with port and browser when asked to open a page. No browser history permission needed. Never background a shell command.',
           inputSchema: {
             action: z.enum(['start', 'status', 'stop', 'restart', 'open']),
             command: z.string().trim().min(1).max(500).optional(),

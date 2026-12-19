@@ -8,7 +8,7 @@ import { approvePreview, previewAllowed } from './preview-approval.ts';
 import { runBoxed } from './box.ts';
 import { said, actionResult } from './lines.ts';
 import type { LiveTurn } from './turn.ts';
-import type { Session } from './session.ts';
+import { remainingFor, type Session } from './session.ts';
 
 type Spec = { command: string; port: number };
 type Server = Spec & {
@@ -26,6 +26,16 @@ type Input = Partial<Spec> & { action: 'start' | 'restart' | 'status' | 'stop' }
 const state = globalThis as typeof globalThis & { uuliServers?: Map<number, Server> };
 const servers = (state.uuliServers ??= new Map<number, Server>());
 const preparing = new Set<number>();
+// An approval holds a port, but no process has started. Keep that distinction
+// visible even when the provider checks status while the first call is pending.
+const approvals = new Map<string, { port: number; cancel: AbortController }>();
+function pendingStatus(port: number) {
+  return (
+    'Waiting for your approval to start the server on port ' +
+    port +
+    '. The command has not run. Wait for the decision in this chat. Do not retry or switch ports.'
+  );
+}
 const address = (port: number) => 'http://127.0.0.1:' + port + '/';
 
 export function ownsListener(output: string, group: number, port: number) {
@@ -107,6 +117,8 @@ export async function readyUrl(id: string, port: number) {
 }
 
 export async function stopPreview(id: string, port?: number) {
+  const pending = approvals.get(id);
+  if (pending && (port === undefined || port === pending.port)) pending.cancel.abort();
   const matches = [...servers.values()].filter(
     (s) => s.session === id && (port === undefined || s.port === port)
   );
@@ -166,7 +178,11 @@ export function supervise(session: Session, spec: Spec, valid = () => authorized
     folder: session.folder,
     argv: ['/bin/bash', '--noprofile', '--norc', '-c', spec.command],
     signal: controller.signal,
-    preview: { port: s.port, ends: session.ends, onGroup: (pid) => (s.group = pid) }
+    preview: {
+      port: s.port,
+      remaining: () => remainingFor(session),
+      onGroup: (pid) => (s.group = pid)
+    }
   })
     .then((r) => {
       s.exit = r.started
@@ -178,7 +194,7 @@ export function supervise(session: Session, spec: Spec, valid = () => authorized
     })
     .finally(() => {
       clearInterval(timer);
-      if (controller.signal.aborted || Date.now() >= Date.parse(session.ends)) {
+      if (controller.signal.aborted || !remainingFor(session)) {
         if (servers.get(s.port) === s) servers.delete(s.port);
       } else
         setTimeout(() => {
@@ -204,10 +220,14 @@ export async function manageServer(turn: LiveTurn, input: Input) {
     return said('Use an isolated work session.');
   const id = session.id;
   const mine = previewRows().filter((row) => row.session === id);
+  const pending = approvals.get(id);
+  if (input.action === 'status' && pending && input.port === pending.port)
+    return actionResult(pendingStatus(pending.port), 'read');
   if (input.action === 'status' && !input.port)
     return actionResult(
-      mine.length
-        ? 'Managed server ports: ' +
+      (pending ? pendingStatus(pending.port) + ' ' : '') +
+        (mine.length
+          ? 'Managed server ports: ' +
             mine
               .map(
                 (row) =>
@@ -220,7 +240,7 @@ export async function manageServer(turn: LiveTurn, input: Input) {
               )
               .join(', ') +
             '. Check status by port for readiness.'
-        : 'No managed servers in this session.',
+          : 'No managed servers in this session.'),
       'read'
     );
   const port =
@@ -230,10 +250,14 @@ export async function manageServer(turn: LiveTurn, input: Input) {
   if (old && old.session !== id) return said('This port is unavailable.');
   if (input.action === 'stop') {
     const running = old && active(old);
+    const cancelling = pending?.port === port;
     await stopPreview(id, port);
     return actionResult(
-      'No server running in this session on port ' + port + '.',
-      running ? 'changed' : 'read'
+      (cancelling ? 'Cancelled the pending start. ' : '') +
+        'No server running in this session on port ' +
+        port +
+        '.',
+      running || cancelling ? 'changed' : 'read'
     );
   }
   if (!(await previewAllowed(turn))) return said('Check the session and command permission.');
@@ -249,6 +273,8 @@ export async function manageServer(turn: LiveTurn, input: Input) {
       'read'
     );
   }
+  const waiting = approvals.get(id);
+  if (waiting) return actionResult(pendingStatus(waiting.port), 'read');
   if (preparing.has(port) || (input.action === 'start' && old && !old.exit))
     return said('A server is already starting or running at that port.');
   const command = input.action === 'restart' ? old?.command : input.command;
@@ -256,26 +282,33 @@ export async function manageServer(turn: LiveTurn, input: Input) {
     return said('Provide the foreground command and loopback port with start.');
   preparing.add(port);
   try {
-    if (
-      !(await approvePreview(
-        turn,
-        'dev-server',
-        input.action === 'restart'
-          ? 'Restart the development server?'
-          : 'Start a development server?',
-        'This command can edit this worktree. It runs in the sandbox until you stop the server or end the session.',
-        { Command: command, Address: address(port) }
-      ))
-    )
-      return said('Server request declined or expired. Do not retry.');
+    const cancel = new AbortController();
+    approvals.set(id, { port, cancel });
+    const approved = await approvePreview(
+      turn,
+      { kind: 'dev-server', port, command, restart: input.action === 'restart' },
+      input.action === 'restart'
+        ? 'Restart the development server?'
+        : 'Start a development server?',
+      'This command can edit this worktree. It runs in the sandbox until you stop the server or end the session.',
+      { Command: command, Address: address(port) },
+      cancel.signal
+    ).finally(() => approvals.delete(id));
+    if (!approved || cancel.signal.aborted)
+      return said(
+        'The server command did not run. Approval was declined, cancelled or expired. Do not retry.'
+      );
     if (servers.get(port) !== old) return said('Server changed. Check status.');
     if (old) await stopPreview(id, port);
     if ((await listeners(port)).stdout.trim())
       return said(
         'Port already occupied. Choose a different port. Nothing was stopped on that port.'
       );
-    if (!(await previewAllowed(turn))) return said('Session changed.');
+    if (!(await previewAllowed(turn, approved === 'auto' ? 'dev-server' : undefined)))
+      return said('Session changed.');
     const s = supervise(session, { command, port });
+    if (approved === 'auto' && turn.write?.previewIntent)
+      turn.write.previewIntent.startedToken = s.token;
     for (let i = 0; i < 30 && !s.exit; i++) {
       if (turn.signal.aborted || turn.closed || turn.write?.macCommand?.signal.aborted) {
         await stopPreview(id, port);

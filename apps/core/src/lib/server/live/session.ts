@@ -1,6 +1,6 @@
 import type { PreviewPurpose } from '../../chats/checkout.ts';
 // A work session: the user's yes, given in a chat, for Uuli to work in one repo for that chat for
-// up to 8 hours. Changes then apply as they are made, each with Undo, and the AI may run the repo's
+// up to 8 hours per approval. Changes then apply as they are made, each with Undo, and the AI may run the repo's
 // named checks and shell commands in the box. The yes adds the folder for writing for that chat
 // only. A commit needs the user's click, or a `commit` call whose `because` the consent gate finds
 // in what they typed that turn; nothing here reads what their words mean.
@@ -157,6 +157,39 @@ export function startSession(
   };
   save([...list, session]);
   return { ok: true, session };
+}
+
+// Only the current deadline can be renewed. A delayed click cannot reopen a stopped session.
+export function renewSession(chat: string, id: string, ends: string, now = Date.now()) {
+  const s = sessionOf(chat, now);
+  const next = now + SESSION_MS;
+  if (!s || s.id !== id || s.ends !== ends || next <= Date.parse(ends)) return false;
+  const list = all();
+  const current = list.find(
+    (row) => row.chat === chat && row.id === id && row.ends === ends && live(row, now)
+  );
+  if (!current) return false;
+  current.ends = new Date(next).toISOString();
+  save(list);
+  return true;
+}
+
+// Running jobs check the live grant again at the old deadline, including after a renewal.
+export function remainingFor(s: Pick<Session, 'chat' | 'id' | 'folder'>) {
+  const current = sessionOf(s.chat);
+  return current?.id === s.id && current.folder === s.folder
+    ? Math.max(0, Math.min(SESSION_MS, Date.parse(current.ends) - Date.now()))
+    : 0;
+}
+export function sessionDeadline({ chat, id, folder }: Session) {
+  const controller = new AbortController();
+  function check() {
+    const left = remainingFor({ chat, id, folder });
+    if (!left) controller.abort();
+    else setTimeout(check, left).unref();
+  }
+  check();
+  return controller.signal;
 }
 
 /** Ends the chat's session now. */

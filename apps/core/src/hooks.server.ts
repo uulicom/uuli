@@ -190,7 +190,11 @@ import { heardOn } from '#lib/server/live/turn.ts';
 export const handle: Handle = async ({ event, resolve }) => {
   heardOn(event.url);
   const refused = foreignHost(event.request) ?? lock(event) ?? whileCommandsRun(event);
-  if (refused) return refused;
+  if (refused) {
+    if (event.request.method === 'POST' && event.url.pathname.startsWith('/api/permits/'))
+      record('request.ended', { status: refused.status, ms: 0 });
+    return refused;
+  }
   // A stall names the routes it held up (`timing.ts`), by route, never the address asked.
   const write = event.request.method !== 'GET' && event.url.pathname !== '/api/updates';
   if (write && Date.now() < updateGate.restartingUntil)

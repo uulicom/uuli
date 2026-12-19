@@ -31,7 +31,7 @@
       'Save ordinary project edits automatically, even after reading outside sources. Commands and downloads use your existing permissions.',
     approve:
       'Also run checks and commands in the checkout sandbox. Commands can change files. Choose downloads separately when starting work.',
-    auto: 'Also read public pages and allow package and Git downloads where enabled. For a selected project with isolation on, Uuli can start a new worktree when the task needs it. Existing worktrees still need your approval to resume.'
+    auto: 'Also read public pages and allow package and Git downloads where enabled. Uuli can start a new isolated worktree. Resuming one still asks.'
   };
   async function select(mode: ChatMode) {
     if (locked || loading || mode === value) return;
@@ -102,9 +102,9 @@
             </span>{/if}
         </h3>
         <p class="text-small text-content-secondary mt-1">
-          {detail[mode.value]}{#if mode.value === 'auto' && import.meta.env.DEV}
-            Direct requests can publish this chat’s commits to GitHub and merge when green if you
-            explicitly ask.{/if}
+          {detail[mode.value]}{#if mode.value === 'auto' && import.meta.env.DEV}{' '}
+            When asked, Uuli can check out a PR, run a local server and open the preview in your chosen
+            browser. It can publish commits and merge when green on explicit request.{/if}
         </p>
       </section>
     {/each}
@@ -143,8 +143,9 @@
         <p>
           Allow public page reads in this chat. Sites receive full addresses. Allow package and Git
           downloads when enabled.
-          {#if import.meta.env.DEV}A direct request can publish this chat’s worktree commits to
-            GitHub. Ask to merge when green to let Uuli merge that exact commit after checks pass.{/if}
+          {#if import.meta.env.DEV}When you ask, Uuli can check out a PR, run its code in the
+            sandbox and open the preview in your browser without asking again. The page can make
+            network requests. Uuli can publish commits and merge when green on explicit request.{/if}
         </p>
       {/if}
       <p>Switch back to Ask me to remove these shortcuts.</p>

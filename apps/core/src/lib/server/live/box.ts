@@ -489,7 +489,7 @@ export async function runBoxed(opts: {
   ms?: number;
   signal?: AbortSignal;
   /** Only the managed server can live beyond the command timeout, never beyond its session. */
-  preview?: { ends: string; port: number; onGroup: (pid: number) => void };
+  preview?: { remaining: () => number; port: number; onGroup: (pid: number) => void };
   /** A download the user allowed: its hosts, through Uuli's proxy, and the caches (`fetches.ts`). */
   net?: Net;
 }): Promise<BoxResult> {
@@ -554,9 +554,22 @@ export async function runBoxed(opts: {
     const shut = await closedPorts(folder);
     const proxy = door?.port;
     const closed = shut && proxy ? shut.filter((p) => p !== proxy) : shut;
+    // Settings, logs and caches live only as long as this process group. Keep
+    // LOGIN in the sandbox profile pointed at the real home so its denials hold.
+    const home = join(tmp, 'home');
+    mkdirSync(home, { mode: 0o700 });
     const env: NodeJS.ProcessEnv = {
       PATH: path,
-      HOME: login,
+      HOME: home,
+      XDG_CONFIG_HOME: join(home, '.config'),
+      XDG_CACHE_HOME: join(home, '.cache'),
+      XDG_DATA_HOME: join(home, '.local', 'share'),
+      XDG_STATE_HOME: join(home, '.local', 'state'),
+      // Offline builds need to find the toolchains and modules already installed
+      // in these approved locations. Their read and download rules stay in profile().
+      ...(existsSync(join(login, '.rustup')) ? { RUSTUP_HOME: join(login, '.rustup') } : {}),
+      ...(existsSync(join(login, '.cargo')) ? { CARGO_HOME: join(login, '.cargo') } : {}),
+      ...(existsSync(join(login, 'go')) ? { GOPATH: join(login, 'go') } : {}),
       TMPDIR: tmp + '/',
       USER: process.env.USER ?? '',
       LOGNAME: process.env.LOGNAME ?? process.env.USER ?? '',
@@ -588,9 +601,7 @@ export async function runBoxed(opts: {
       ...(net ? net.argv : opts.argv)
     ];
     const preview = opts.preview;
-    const ms = preview
-      ? Math.min(8 * 60 * 60_000, Date.parse(preview.ends) - Date.now())
-      : Math.min(opts.ms ?? RUN_MS, RUN_MS_MAX);
+    const ms = preview ? preview.remaining() : Math.min(opts.ms ?? RUN_MS, RUN_MS_MAX);
     if (opts.signal?.aborted || !Number.isFinite(ms) || ms <= 0) return none('The session ended.');
     if (preview) {
       env.PORT = String(preview.port);
@@ -603,6 +614,7 @@ export async function runBoxed(opts: {
       ms,
       keep: HOLD_BYTES,
       onGroup: preview?.onGroup,
+      renewFor: preview?.remaining,
       ...(opts.signal ? { signal: opts.signal } : {})
     });
     if (!r.started) return none("This Mac's sandbox could not start, so nothing ran.");

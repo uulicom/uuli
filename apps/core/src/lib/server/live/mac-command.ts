@@ -15,7 +15,7 @@ import { fullTextAllowed } from '../mcp-grants.ts';
 import { OUT_CHARS, tailOf, type BoxResult } from './box.ts';
 import { boxRunning } from './guard.ts';
 import { withoutSecrets } from './lines.ts';
-import { recheckSession } from './session.ts';
+import { recheckSession, sessionDeadline } from './session.ts';
 import type { LiveTurn } from './turn.ts';
 
 export const MAC_COMMAND_RULE =
@@ -145,11 +145,7 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
     return 'Use a short, visible command and reason with no credentials or secret values. Nothing ran.';
   const { command, cwd, ms } = request;
   const identity = directory(cwd, session.folder);
-  const signal = AbortSignal.any([
-    approval.signal,
-    turn.signal,
-    AbortSignal.timeout(Math.max(0, Date.parse(session.ends) - Date.now()))
-  ]);
+  const signal = AbortSignal.any([approval.signal, turn.signal, sessionDeadline(session)]);
   const current = () => {
     const s = recheckSession(work.chat, session);
     return (

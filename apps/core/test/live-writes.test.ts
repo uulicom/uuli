@@ -1540,6 +1540,40 @@ describe('a work session', () => {
     }
   });
 
+  test('renewal extends the current grant only and running jobs follow the new deadline', async () => {
+    const { renewSession, SESSION_MS, remainingFor, sessionDeadline } =
+      await import('../src/lib/server/live/session.ts');
+    const chat = 'renew-test';
+    const started = startSession(chat, '~/Code/saltmarsh', ACCESS, Date.now() - SESSION_MS + 500);
+    assert.ok(started.ok);
+    const { session: s } = started;
+    try {
+      assert.ok(setCommandsFine(chat, s.id, true));
+      const deadline = sessionDeadline(s);
+      assert.equal(renewSession(chat, 'stale', s.ends), false);
+      assert.equal(renewSession('other', s.id, s.ends), false);
+      assert.equal(renewSession(chat, s.id, s.ends, Date.parse(s.ends)), false);
+      const now = Date.now();
+      assert.equal(renewSession(chat, s.id, s.ends, now), true);
+      assert.equal(renewSession(chat, s.id, s.ends), false);
+      assert.deepEqual(sessionOf(chat), {
+        ...s,
+        commandsFine: true,
+        ends: new Date(now + SESSION_MS).toISOString()
+      });
+      await new Promise((resolve) => setTimeout(resolve, 550));
+      assert.ok(remainingFor(s) > SESSION_MS - 10000);
+      assert.equal(deadline.aborted, false);
+      const next = sessionOf(chat)!;
+      assert.ok(stopSession(chat));
+      assert.equal(remainingFor(s), 0);
+      assert.equal(renewSession(chat, s.id, next.ends), false);
+      assert.ok(sessionDeadline(s).aborted);
+    } finally {
+      stopSession(chat);
+    }
+  });
+
   test('applies allowed edits and creates, then confirmed moves and deletions, each with Undo', async () => {
     assert.equal(startSession(CHAT, '~/Code/saltmarsh', ACCESS).ok, true);
     assert.equal(sessionOf(CHAT)!.checks[0].name, 'npm run test');
@@ -2694,10 +2728,37 @@ describe('Uuli’s own pages while a command runs', () => {
     cookies
   });
 
+  test('a window can approve during a preview across port changes and a hot reload', async () => {
+    const page = jar();
+    const at = (port: number, path: string, cookies = page) => ({
+      ...ev(path, cookies),
+      url: new URL('http://127.0.0.1:' + port + path)
+    });
+    assert.equal(whileCommandsRun(at(4610, '/chats/a')), null);
+    assert.equal(whileCommandsRun(at(4600, '/chats/b')), null);
+    assert.notEqual(page.get(PAGE_COOKIE + '_4610'), page.get(PAGE_COOKIE + '_4600'));
+    const end = boxRunning('/tmp/preview');
+    try {
+      const path = '../src/lib/server/live/guard.ts?reload';
+      const reloaded = (await import(path)) as typeof import('../src/lib/server/live/guard.ts');
+      assert.equal(reloaded.commandsRunning(), 1);
+      assert.equal(reloaded.whileCommandsRun(at(4610, '/api/permits/ask')), null);
+      const fresh = jar();
+      fresh.set(PAGE_COOKIE + '_4610', page.get(PAGE_COOKIE + '_4600')!);
+      assert.equal(reloaded.whileCommandsRun(at(4610, '/api/permits/ask', fresh))?.status, 403);
+      assert.equal(reloaded.whileCommandsRun(at(4610, '/chats/a', fresh))?.status, 403);
+      assert.equal(whileCommandsRun(at(4610, '/api/permits/ask', fresh))?.status, 403);
+      end();
+      assert.equal(reloaded.commandsRunning(), 0);
+    } finally {
+      end();
+    }
+  });
+
   test('answer a page opened before, and refuse a request from the command', () => {
     const page = jar();
     assert.equal(whileCommandsRun(ev('/chats/a', page)), null);
-    assert.ok(page.get(PAGE_COOKIE));
+    assert.ok(page.get(PAGE_COOKIE + '_80'));
     const end = boxRunning();
     try {
       assert.equal(whileCommandsRun(ev('/api/changes/c1', page)), null);
@@ -2705,7 +2766,7 @@ describe('Uuli’s own pages while a command runs', () => {
       assert.equal(whileCommandsRun(ev('/api/changes/c1', command))?.status, 403);
       // A page it loads gives it a cookie that is never honoured.
       assert.equal(whileCommandsRun(ev('/chats/a', command))?.status, 403);
-      assert.ok(command.get(PAGE_COOKIE));
+      assert.ok(command.get(PAGE_COOKIE + '_80'));
       assert.equal(whileCommandsRun(ev('/api/settings', command))?.status, 403);
       assert.equal(whileCommandsRun(ev('/mcp/local', command)), null);
     } finally {
@@ -3251,4 +3312,25 @@ test('Auto starts only the reviewed isolated project. Mode grants follow the pro
   stopSession(chat);
   offer(chat, dir);
   assert.equal(await start(), undefined);
+});
+
+test('Auto prepares a fresh worktree only for direct development requests', async () => {
+  const { requestsDevelopment } = await import('../src/lib/server/live/mode.ts');
+  for (const ask of [
+    'Michelle just pushed PR829. Can you get that pulled and up and running and open the page in Microsoft Edge?',
+    'Please check out PR #829',
+    'Can you start the dev server?',
+    'Run the tests'
+  ])
+    assert.ok(requestsDevelopment(ask), ask);
+  for (const ask of [
+    'Is PR829 green?',
+    'Do not start the server',
+    'Why run tests?',
+    'Tell me how to pull PR 829',
+    'Please review "run tests"',
+    'Open Edge',
+    'Start the server only if it is safe'
+  ])
+    assert.ok(!requestsDevelopment(ask), ask);
 });

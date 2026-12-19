@@ -28,6 +28,7 @@ type Category =
   | 'keychain'
   | 'connector-reconnect'
   | 'work-session'
+  | 'renew-work-session'
   | 'commands'
   | 'file-saving'
   | 'commit'

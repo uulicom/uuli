@@ -81,6 +81,7 @@ export interface WriteTurn {
   session: Session | null;
   offered?: string;
   canPreview?: boolean;
+  previewIntent?: import('./preview-intent.ts').PreviewIntent;
   credentialSignal?: AbortSignal;
   noReplay?: boolean;
   macCommand?: { signal: AbortSignal; decision: (text: string) => void };

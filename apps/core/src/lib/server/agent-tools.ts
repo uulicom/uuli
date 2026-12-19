@@ -454,6 +454,9 @@ export function toolArgs(
             [LIVE_SERVER]: {
               type: 'http',
               url: live.url,
+              // JSON responses start only after approval and execution. Claude otherwise
+              // stops waiting for HTTP headers after a minute, leaving a live card behind.
+              timeout: 22 * 60_000,
               headers: { Authorization: `Bearer ${live.token}` }
             }
           }
