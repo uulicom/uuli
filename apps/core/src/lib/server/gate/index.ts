@@ -170,6 +170,7 @@ export const EXITS = {
   'live:remove_event': ASKED,
   // The steps after a scam: the AI's answer is Uuli's own line, the policy the other chat tools have.
   'live:open_application': ASKED,
+  'live:capability_help': ASKED,
   'live:share_update': ASKED,
   'live:scam_steps': ASKED,
   // What the user told Uuli: the answer is Uuli's own line with the user's own words in it.

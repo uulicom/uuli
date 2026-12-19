@@ -1,4 +1,5 @@
 import type { ChatDriver, ToolApproval } from './chat-driver.ts';
+import { metricsEnabled, observeTokens } from './token-metrics.ts';
 import { record } from '../diagnostics.ts';
 import type { LinearUploads } from './linear-upload.ts';
 import type {
@@ -85,9 +86,15 @@ async function uploadServer(uploads: LinearUploads, current: () => Query, signal
 // Keep credentials and MCP configuration out of the SDK's generated arguments.
 export function claudeSdk(turn: Turn): ChatDriver {
   return async ({ start, emit, signal, env, executable }) => {
+    const observe = metricsEnabled() ? observeTokens('claude-sdk') : undefined;
     // The user's installed binary handles its own sign-in. Do not inject OAuth tokens.
     if (!executable || env.CLAUDE_CODE_OAUTH_TOKEN) return false;
     const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    const search =
+      turn.local &&
+      metricsEnabled() &&
+      process.env.UULI_CLAUDE_SEARCH === '1' &&
+      env.ENABLE_TOOL_SEARCH === 'true';
     const uploads = turn.review ? turn.uploads : undefined;
     const abortController = new AbortController();
     const cancel = () => abortController.abort();
@@ -116,7 +123,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
           strictMcpConfig: true,
           mcpServers,
           extraArgs: turn.config ? { 'mcp-config': turn.config } : undefined,
-          tools: [],
+          tools: search ? ['ToolSearch'] : [],
           permissionMode: 'default',
           includePartialMessages: true,
           allowedTools: [],
@@ -139,6 +146,8 @@ export function claudeSdk(turn: Turn): ChatDriver {
             : undefined,
           spawnClaudeCodeProcess: ({ args }) => start(args),
           canUseTool: async (name, input, options) => {
+            if (search && name === 'ToolSearch' && !options.mcpServer)
+              return { behavior: 'allow', updatedInput: input };
             const match = /^mcp__(.+?)__(.+)$/.exec(name);
             if (match && match[1] === transferServer) {
               if (
@@ -187,6 +196,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
                 await turn.writes.complete(block.tool_use_id, !block.is_error, block.content);
             }
           }
+          observe?.(event);
           emit(event);
           if (event.type === 'result') return true;
         }

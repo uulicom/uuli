@@ -36,6 +36,38 @@ export function requestedModel(value?: string) {
 const operation = z.enum(['request', 'auth', 'capabilities', 'version']);
 const status = z.enum(['ok', 'failed', 'no-ledger', 'threw']);
 export const aiEvents = {
+  'ai.systemSizes': z.strictObject({
+    base: count,
+    toolsRule: count,
+    preview: count,
+    login: count,
+    liveRule: count,
+    project: count,
+    skills: count,
+    writes: count,
+    list: count,
+    calendar: count,
+    privacy: count,
+    capabilityHelp: count.optional(),
+    borrowedRule: count
+  }),
+  'ai.tokenUsage': z.strictObject({
+    driver: z.enum(['codex-app', 'claude-sdk']),
+    kind: z.enum(['pass', 'snapshot']),
+    ordinal: count,
+    input: count.nullable(),
+    uncached: count.nullable(),
+    read: count.nullable(),
+    write: count.nullable(),
+    output: count.nullable()
+  }),
+  'ai.toolCatalog': z.strictObject({
+    definitions: count,
+    bytes: count,
+    group: z.enum(['lookups', 'other', 'combined']),
+    enabledFlags: count
+  }),
+  'ai.toolSize': z.strictObject({ chars: count }),
   'ai.started': z.strictObject({
     provider,
     purpose,

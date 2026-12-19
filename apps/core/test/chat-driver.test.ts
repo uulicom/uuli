@@ -602,6 +602,79 @@ test('Claude SDK uses the selected binary, strict tools, private inputs and one 
   child.emit('exit', 0);
 });
 
+test('Dev tool search exposes only ToolSearch and still denies unapproved connectors', async (t) => {
+  const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
+  const flags = { ...dev, UULI_DIAGNOSTICS: '1', UULI_TOKEN_METRICS: '1', UULI_CLAUDE_SEARCH: '1' };
+  const saved = { ...process.env };
+  Object.assign(process.env, flags);
+  t.after(() => {
+    for (const key of Object.keys(flags)) {
+      const v = saved[key];
+      if (v === undefined) delete process.env[key];
+      else process.env[key] = v;
+    }
+  });
+  const seen: string[] = [];
+  const { child, stdout, push } = await claudeWire((msg) => {
+    if (msg.type === 'user')
+      push({
+        type: 'control_request',
+        request_id: 'search',
+        request: {
+          subtype: 'can_use_tool',
+          tool_name: 'ToolSearch',
+          input: { query: 'list' },
+          tool_use_id: 'one'
+        }
+      });
+    if (msg.type === 'control_response') {
+      seen.push(msg.response.response.behavior);
+      if (msg.response.request_id === 'search')
+        push({
+          type: 'control_request',
+          request_id: 'external',
+          request: {
+            subtype: 'can_use_tool',
+            tool_name: 'mcp__sample__write',
+            input: {},
+            tool_use_id: 'two'
+          }
+        });
+      else
+        push({
+          type: 'result',
+          subtype: 'success',
+          result: 'done',
+          is_error: false,
+          session_id: 'fake'
+        });
+    }
+  });
+  const run = claudeSdk({
+    cwd: process.env.HOME!,
+    system: 'Test',
+    schema: null,
+    local: true,
+    input: JSON.stringify({ type: 'user', message: { role: 'user', content: 'Test' } })
+  });
+  let argsSeen: string[] = [];
+  const ok = await run({
+    signal: AbortSignal.timeout(5000),
+    env: { HOME: process.env.HOME, ENABLE_TOOL_SEARCH: 'true' },
+    executable: 'claude',
+    start(args) {
+      argsSeen = [...(args ?? [])];
+      return child as unknown as ReturnType<DriverHost['start']>;
+    },
+    emit: () => {}
+  });
+  stdout.end();
+  child.emit('exit', 0);
+  assert.ok(ok);
+  assert.match(argsSeen.join(' '), /--tools[= ]ToolSearch(?: |$)/);
+  assert.deepEqual(seen, ['allow', 'deny']);
+});
+
 test('Claude plugin tools ask for the right connection before running', async (t) => {
   const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
   const ai = { cli: 'claude' } as const;

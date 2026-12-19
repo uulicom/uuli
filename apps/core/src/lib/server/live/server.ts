@@ -1,3 +1,4 @@
+import { catalogSize, metricsEnabled } from '../ai/token-metrics.ts';
 import { history, record, resume, span } from '../diagnostics.ts';
 import { registerDevTools } from './dev-tools.ts';
 import { APPROVAL_RECEIPT, FILE_RECEIPT, WEB_TIMEOUT } from '#lib/chats/progress.ts';
@@ -155,6 +156,7 @@ export const TOOL_MS: Record<LiveTool, number> = {
   rename_event: 150_000,
   remove_event: 150_000,
   // The card of steps after a scam: each step's item read by id, older cards marked replaced.
+  capability_help: 5_000,
   share_update: 5_000,
   scam_steps: 5_000,
   // What the user told Uuli: kept on the turn, a relation or a style written at once.
@@ -516,6 +518,27 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
   hearTurn(server, turn, pending);
   if (scope !== 'other') registerLookups(server, turn);
   if (scope === 'lookups') return server;
+  const help = turn.capabilityHelp;
+  if (help?.size)
+    server.registerTool(
+      'capability_help',
+      {
+        description:
+          'Read local workflow instructions only. Available topics: ' +
+          Array.from(help.keys()).join(', '),
+        inputSchema: { topics: z.array(z.string().max(32)).min(1).max(6) }
+      },
+      async ({ topics }) => {
+        const groups = Array.from(new Set(topics));
+        const text = groups.every((key) => help.has(key))
+          ? groups.map((key) => 'Uuli v1 ' + key + '\n' + help.get(key)).join('\n\n')
+          : undefined;
+        return {
+          isError: !text,
+          content: [{ type: 'text' as const, text: text ?? 'Unavailable topic' }]
+        };
+      }
+    );
   const { access, now } = turn;
   const list = turn.list;
   if (list) {
@@ -1495,15 +1518,34 @@ export async function handleLocalMcp(request: Request): Promise<Response> {
       if (typeof name === 'string' && Object.hasOwn(LIVE_TOOLS, name))
         pending.push(name as LiveTool);
     };
-  await buildServer(turn, new URL(request.url).searchParams.get('scope'), pending).connect(
-    transport
-  );
+  const group = new URL(request.url).searchParams.get('scope');
+  await buildServer(turn, group, pending).connect(transport);
   return resume(turn.diagnostics, () =>
     span(async () => {
       const start = performance.now();
       try {
-        if (!turn.toolLog) return await transport.handleRequest(request);
-        return await logToolCalls(request, turn.toolLog, (r) => transport.handleRequest(r));
+        const response = await (turn.toolLog
+          ? logToolCalls(request, turn.toolLog, (r) => transport.handleRequest(r))
+          : transport.handleRequest(request));
+        if (metricsEnabled()) {
+          try {
+            for (const { result } of messagesOf(await response.clone().json())) {
+              if (!result) continue;
+              const size = catalogSize((result as { tools?: unknown }).tools);
+              if (size)
+                record('ai.toolCatalog', {
+                  ...size,
+                  group: group === 'lookups' || group === 'other' ? group : 'combined',
+                  enabledFlags: Object.values(turn.tools).filter((v) => v === true).length
+                });
+              if (Array.isArray(result.content))
+                record('ai.toolSize', { chars: textChars(result) });
+            }
+          } catch {
+            /* Empty and non-JSON replies have no measurable payload. */
+          }
+        }
+        return response;
       } finally {
         const ms = Math.round(performance.now() - start);
         for (const tool of pending)

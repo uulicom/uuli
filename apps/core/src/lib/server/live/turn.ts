@@ -104,6 +104,7 @@ export interface WriteTurn {
 
 export interface LiveTurn {
   diagnostics?: ReturnType<typeof scope>;
+  capabilityHelp?: ReadonlyMap<string, string>;
   onTool?: () => void;
   shareUpdate?: (text: string) => boolean;
   devTools?: import('./dev-tools.ts').DevTools;

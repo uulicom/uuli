@@ -223,6 +223,7 @@ export const LIVE_TOOLS = {
   install_tool: { label: 'Your chat asked to install a tool', does: 'offer' },
   // The list tools (docs/decisions/2026-12-07_chat-edits-the-list.md): the list with ids, or what
   // one change did, never more.
+  capability_help: { label: 'Your chat checked tool guidance', does: 'read' },
   list_items: { label: 'Your chat read your list', does: 'read' },
   change_item: { label: 'Your chat changed an item on your list', does: 'change' },
   add_item: { label: 'Your chat added to your list', does: 'change' },
