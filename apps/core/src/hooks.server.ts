@@ -35,7 +35,7 @@ import { memorySecrets, trashFiles, useSecretStore } from '@uuli/platform';
 // so no key of the owner's (an ElevenLabs key and its voices) shows in an invented person's copy.
 if (desktopDev() || isScratchCopy()) {
   const daily =
-    import.meta.env.DEV &&
+    import.meta.env?.DEV &&
     process.platform === 'darwin' &&
     process.env.VITE_UULI_DESKTOP_DEV === 'daily' &&
     process.env.UULI_APP === '1' &&
