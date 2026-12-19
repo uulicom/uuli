@@ -1,12 +1,269 @@
-import type { Credential } from '../../credentials.ts';
+import { createHash } from 'node:crypto';
+import { realpathSync, statSync } from 'node:fs';
+import type { AccessChoice } from '@uuli/contract';
+import { memory } from '@uuli/memory';
+import { cliOverrides, validExecutable, type Credential } from '../../credentials.ts';
+import { context, credentials } from '../credentials.ts';
+import { chatAccess } from '../chat-context.ts';
+import { idOf } from '../chat-models.ts';
+import { logApproval } from '../approval-history.ts';
+import { fullTextAllowed } from '../mcp-grants.ts';
+import { executablePin, projectToolPin } from '../live/cli-trust.ts';
+import { macCommandsAvailable } from '../live/mac-command.ts';
+import { addNativeConnection, sessionOf, setNativeWork, type Session } from '../live/session.ts';
+import type { LiveTurn } from '../live/turn.ts';
+import { askLocal, openPermitCall, closePermitCall } from './permits.ts';
+import { sensitiveInput } from '../direct-input.ts';
 
 export interface NativeWork {
   folder: string;
   provider: 'codex' | 'claude';
   current: () => boolean;
   hasOverrides?: boolean;
+  githubDirectory?: string;
   connection: (file: string, row: Credential, pin: string) => boolean;
   addConnection: (file: string, row: Credential, pin: string) => boolean;
   review: (decision: 'allowed' | 'declined' | 'expired' | 'cancelled') => Promise<void>;
   command: (command: string, cwd: string, reason: string, signal: AbortSignal) => Promise<boolean>;
+}
+
+export function checkoutIdentity(folder: string) {
+  try {
+    const info = statSync(folder);
+    if (info.isDirectory() && realpathSync(folder) === folder) return info.dev + ':' + info.ino;
+  } catch {
+    /* The checkout disappeared. */
+  }
+  return '';
+}
+
+export function eligible(s: Session | null, profile: string, id: string, folder: string) {
+  return !!(
+    s &&
+    s.id === id &&
+    s.folder === folder &&
+    s.connectors !== false &&
+    s.preset?.mode === 'auto' &&
+    s.preset.profile === profile &&
+    s.preset.edits &&
+    s.preset.commands
+  );
+}
+
+// Bind the review to the exact credential metadata and installed file. No secret values.
+export function binding(file: string, row: Credential, pin: string) {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        file,
+        row.id,
+        row.target,
+        row.variables,
+        row.accountHash,
+        row.projectToolPin,
+        row.folder,
+        row.chat,
+        row.chatPath,
+        pin
+      ])
+    )
+    .digest('hex');
+}
+async function connections(session: Session) {
+  const ctx = await context(session.chat);
+  const result: { label: string; key: string }[] = [];
+  if (!ctx) return result;
+  for (const [file, rows] of cliOverrides(
+    await credentials(),
+    ctx.path.map((f) => f.id),
+    session.chat
+  )) {
+    const row = rows[0];
+    if (rows.length !== 1 || !row?.keychain || !row.variables?.length || !validExecutable(file))
+      continue;
+    const local =
+      !!row.projectToolPin ||
+      file.startsWith((session.worktree?.source ?? session.folder) + '/') ||
+      file.includes('/node_modules/');
+    const pin = local
+      ? projectToolPin(file, session.worktree?.source ?? session.folder)
+      : executablePin(file, session.folder);
+    if (!pin || (local && row.projectToolPin !== pin)) continue;
+    result.push({
+      label: file + ' · ' + row.label + ' (' + row.variables.join(', ') + ')',
+      key: binding(file, row, pin)
+    });
+  }
+  return result;
+}
+
+export async function offerNativeWork(
+  turn: LiveTurn,
+  signal: AbortSignal,
+  notice: (text: string) => void
+): Promise<NativeWork | undefined> {
+  const session = turn.write?.session,
+    provider = turn.agent.cli;
+  if (
+    !macCommandsAvailable() ||
+    !session ||
+    session.chat !== turn.chat ||
+    turn.mode !== 'auto' ||
+    (provider !== 'codex' && provider !== 'claude') ||
+    !turn.write?.macCommand ||
+    session.preset?.native === false
+  )
+    return;
+  const { chat, folder, id } = session,
+    profile = idOf(turn.agent);
+  const root = checkoutIdentity(folder);
+  const name = provider === 'codex' ? 'Codex' : 'Claude';
+  const unchanged = (snapshot = sessionOf(chat)) =>
+    !!root &&
+    !turn.closed &&
+    !signal.aborted &&
+    !turn.signal.aborted &&
+    eligible(snapshot, profile, id, folder) &&
+    checkoutIdentity(folder) === root;
+  if (!unchanged()) return;
+  const allowed = async () => {
+    const access = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
+    return (
+      access?.liveReads &&
+      access.liveWrites &&
+      !access.privateMode &&
+      (await fullTextAllowed(access, turn.agent)) &&
+      unchanged()
+    );
+  };
+  if (!(await allowed())) return;
+  let grant = session.preset?.native;
+  if (!grant) {
+    const list = turn.write.credentialSignal ? await connections(session) : [];
+    const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
+    try {
+      const fields: Record<string, string> = { Checkout: session.shown };
+      if (list.length)
+        fields['Keychain overrides · allow any command with these accounts'] = list
+          .map((i) => i.label)
+          .join('\n');
+      const yes = await askLocal(
+        call,
+        {
+          nativeWork: name,
+          title: 'Use ' + name + ' directly in this checkout?',
+          detail:
+            provider === 'codex'
+              ? 'Codex uses your profile’s command rules and can edit files in this checkout. Its reviewer can approve network and wider Mac access automatically.'
+              : 'Claude Code uses your profile’s settings and runs commands as your Mac user. Its Auto mode reviews commands without Uuli’s sandbox.'
+        },
+        fields,
+        signal
+      );
+      if (!(await allowed()) || yes === null) return;
+      const choice = yes ? { root, connections: list.map((i) => i.key) } : false;
+      if (!setNativeWork(session, choice)) return;
+      if (!choice) {
+        notice('You kept Uuli controls for this work session.');
+        return;
+      }
+      grant = choice;
+    } finally {
+      closePermitCall(call);
+    }
+  }
+  const current = () => {
+    const snapshot = sessionOf(chat);
+    if (!unchanged(snapshot)) return false;
+    const active = snapshot?.preset?.native;
+    return (
+      !!active &&
+      active.root === root &&
+      grant.root === root &&
+      JSON.stringify(active.connections) === JSON.stringify(grant.connections)
+    );
+  };
+  if (!current()) return;
+  const { githubLogin, openGithubLogin } = await import('../live/github-profile.ts');
+  let githubDirectory: string | undefined;
+  try {
+    const login = await githubLogin(chat);
+    if (login) {
+      const { githubLedger } = await import('../live/pull-watch.ts');
+      const { signedInUser } = await import('../live/github.ts');
+      const profile = await openGithubLogin(login, () => githubLedger(0, signedInUser));
+      if (!current() || turn.signal.aborted) {
+        await profile.close();
+        return;
+      }
+      turn.signal.addEventListener(
+        'abort',
+        () => {
+          void profile.close().catch(() => {});
+        },
+        { once: true }
+      );
+      githubDirectory = profile.dir;
+    }
+  } catch {
+    notice(
+      'Uuli could not verify this folder’s GitHub login. Check CLI access in Folder settings. This turn will use Uuli controls.'
+    );
+    return;
+  }
+  turn.write.noReplay = true;
+  notice(name + ' is using native tools in ' + session.shown + ' for this work session.');
+  return {
+    folder,
+    provider,
+    current,
+    githubDirectory,
+    hasOverrides: grant.connections.length > 0,
+    addConnection: (file, row, pin) => {
+      const key = binding(file, row, pin);
+      if (!current() || !addNativeConnection(chat, id, root, key)) return false;
+      grant.connections.push(key);
+      return true;
+    },
+    connection: (file, row, pin) =>
+      current() && grant.connections.includes(binding(file, row, pin)),
+    review: async (decision) => {
+      await logApproval(chat, 'native-review', decision, 'once', turn.agent);
+      notice(
+        name +
+          ' review ' +
+          {
+            allowed: 'approved an action.',
+            declined: 'declined an action.',
+            expired: 'timed out.',
+            cancelled: 'was cancelled.'
+          }[decision]
+      );
+    },
+    command: async (command, cwd, reason, stop) => {
+      if (
+        !command ||
+        !current() ||
+        sensitiveInput(command, cwd, reason) ||
+        /[\p{C}]/u.test(command + cwd + reason)
+      )
+        return false;
+      const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
+      try {
+        const ok = await askLocal(
+          call,
+          {
+            nativeCommand: true,
+            title: 'Allow this ' + name + ' command?',
+            detail: name + ' requests approval'
+          },
+          { Command: command, Folder: cwd, Reason: reason || 'Additional access required' },
+          AbortSignal.any([stop, signal])
+        );
+        return !!ok && !stop.aborted && !!(await allowed()) && current();
+      } finally {
+        closePermitCall(call);
+      }
+    }
+  };
 }

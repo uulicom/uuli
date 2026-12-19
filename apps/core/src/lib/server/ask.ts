@@ -716,7 +716,7 @@ async function compose(
 }> {
   const fileRule = chat
     ? (gate.fullText
-        ? ' Use folder_settings when available to inspect and propose folder setup, profile, model, reasoning, mode, connected tools and development settings. Before asking for any CLI credentials, first explain how to obtain each value, including optional IDs and minimum permissions, using official instructions. Put these steps in setupSteps on the private card. For any CLI, discover the documented executable, required variableNames, optionalVariableNames and supported identityCommand from official instructions. Prefer JSON output when documented. Use folder_settings connect_cli with those names and setupSteps. No values. A successful exit alone does not confirm authentication. For a saved CLI use lookup_cli, or verify_cli to check a connection. If lookup_cli reports a session-approved override, use run_cli for the requested work, including verification. Never repeat setup or use a different account after failure. Only request overrideForChat for an explicit account change. Never propose an install just because a tool is absent from PATH. Never ask for values in chat. Saving is separate from verifying access. When explicitly asked to start separate chats or parallel agents, use start_chats if available for the requested items together. Chat attachments give you images or extracted document text for this turn only. Sharing one with another service requires an explicit request and a tool that can transfer the file. Only report an upload after confirmation from that service.'
+        ? ' Use folder_settings when available to inspect and propose folder setup, profile, model, reasoning, mode, connected tools and development settings. Before asking for any CLI credentials, first explain how to obtain each value, including optional IDs and minimum permissions, using official instructions. Put these steps in setupSteps on the private card. For tools in a repo, use the CLI name or the exact source-relative path to the installed executable, including nested dependencies. Prefer the underlying CLI when a wrapper supplies its own credentials. For any CLI, discover the documented executable, required variableNames, optionalVariableNames and supported identityCommand from official instructions. Prefer JSON output when documented. Use folder_settings connect_cli with those names and setupSteps. No values. A successful exit alone does not confirm authentication. For a saved CLI use lookup_cli, or verify_cli to check a connection. If lookup_cli reports a session-approved override, use run_cli for the requested work, including verification. Never repeat setup or use a different account after failure. Only request overrideForChat for an explicit account change. Never propose an install just because a tool is absent from PATH. Never ask for values in chat. Saving is separate from verifying access. When explicitly asked to start separate chats or parallel agents, use start_chats if available for the requested items together. Chat attachments give you images or extracted document text for this turn only. Sharing one with another service requires an explicit request and a tool that can transfer the file. Only report an upload after confirmation from that service.'
         : ' Attachments require full text access. Do not ask for a file.') +
       ' Honor their requested file format. If you cannot create it with the tools available now, explain the limit up front and ask before substituting another format. Only claim a file or link was created when a tool confirms it.'
     : '';
@@ -1348,6 +1348,23 @@ async function answerTurn(
     ...(progress ? { onLine: (e: Record<string, unknown>) => progress.line(e) } : {})
   };
   if (log) log.part = 'answer';
+  if (
+    turn &&
+    work?.session &&
+    progress &&
+    input.chat &&
+    gate.fullText &&
+    !input.screenContext &&
+    !input.context &&
+    !input.restarted &&
+    input.unreviewed === undefined &&
+    !input.spoken &&
+    turn.mode === 'auto' &&
+    work.canPreview
+  ) {
+    const { offerNativeWork } = await import('./ai/native-work.ts');
+    turn.native = await offerNativeWork(turn, workSignal, (text) => progress.decision(text));
+  }
   const r = await callAi<ShapedAnswer>(call);
   if (log) log.part = 'after';
   // A new checkout needs fresh tool bindings. Only repeat a question that did no work.
@@ -1544,7 +1561,13 @@ async function answerTurn(
       ? 'Uuli stopped waiting for this answer. Check any changes already made before trying again.'
       : r.ok
         ? UNREACHABLE
-        : providerMessage(agent, r.why, UNREACHABLE);
+        : providerMessage(
+            agent,
+            r.why,
+            turn?.native
+              ? 'The native work session could not finish. Check the checkout and any remote changes before retrying. Switch to Ask to use Uuli controls.'
+              : UNREACHABLE
+          );
   const report = writes.summary();
   const answer = report || shown(body || stated.join('\n') || (raw ? '' : failure));
   // The urgent steps after a scam, when the AI offered them this turn (`scam_steps`).

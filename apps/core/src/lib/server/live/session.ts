@@ -42,6 +42,7 @@ export interface Session {
     edits: boolean;
     commands: boolean;
     downloads: boolean;
+    native?: false | { root: string; connections: string[] };
   };
   fileSaving?: 'auto' | 'review';
   /**
@@ -214,6 +215,7 @@ export function setSessionConnectors(chat: string, id: string, connectors: boole
   const sessions = all();
   const current = sessions.find((s) => s.chat === chat && s.id === id && live(s, Date.now()));
   if (!current) return false;
+  if (!connectors && current.preset) delete current.preset.native;
   current.connectors = connectors;
   save(sessions);
   return true;
@@ -222,6 +224,36 @@ export function setSessionConnectors(chat: string, id: string, connectors: boole
 export function sessionAllowsTools(chat: string, id?: string) {
   const active = sessionOf(chat);
   return active?.id === id && active?.connectors !== false;
+}
+
+export function addNativeConnection(chat: string, id: string, root: string, key: string) {
+  const list = all();
+  const grant = list.find((s) => s.chat === chat && s.id === id && live(s, Date.now()))?.preset
+    ?.native;
+  if (!grant || grant.root !== root || grant.connections.includes(key)) return false;
+  grant.connections.push(key);
+  save(list);
+  return true;
+}
+export function setNativeWork(snapshot: Session, choice: NonNullable<Session['preset']>['native']) {
+  const list = all();
+  const current = list.find(
+    (s) => s.chat === snapshot.chat && s.id === snapshot.id && live(s, Date.now())
+  );
+  if (
+    !current ||
+    current.folder !== snapshot.folder ||
+    current.connectors === false ||
+    !current.preset?.commands ||
+    !current.preset.edits ||
+    current.preset.mode !== 'auto' ||
+    current.preset.profile !== snapshot.preset?.profile ||
+    current.preset.native !== undefined
+  )
+    return false;
+  current.preset.native = choice;
+  save(list);
+  return true;
 }
 
 // Mode shortcuts apply only to the reviewed checkout and login. Keep manual grants separate.
@@ -277,7 +309,10 @@ export function setSessionSaving(
   const sessions = all();
   const current = sessions.find((s) => s.chat === chat && s.id === id && live(s, Date.now()));
   if (!current) return false;
-  if (current.preset) current.preset.edits = false;
+  if (current.preset) {
+    delete current.preset.native;
+    current.preset.edits = false;
+  }
   if (mode === 'default') delete current.fileSaving;
   else current.fileSaving = mode;
   save(sessions);
@@ -296,6 +331,7 @@ export function setCommandsFine(
       if (s.chat !== chat || s.id !== id || !live(s, now)) return s;
       changed = true;
       if (s.preset) {
+        delete s.preset.native;
         s.preset.commands = false;
         if (!fine) s.preset.downloads = false;
       }

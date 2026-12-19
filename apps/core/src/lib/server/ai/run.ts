@@ -22,6 +22,7 @@ import { parse, stringify, type TomlTable } from 'smol-toml';
 import { callEnv, ownProfileDir } from '../agent-env.ts';
 
 export interface CliRun {
+  native?: import('./native-work.ts').NativeWork;
   cli: AgentCli;
   agent: AgentChoice;
   /** Any account on the Mac can read argv, so nothing secret goes here (MCP settings go by path). */
@@ -176,6 +177,16 @@ async function execute(run: CliRun): Promise<CliOut> {
   if (isSandboxed()) throw new NoAiInSandbox();
   const path = await pathList();
   if (run.signal?.aborted) return { code: null, stdout: '', stderr: 'stopped', timedOut: false };
+  if (
+    run.native &&
+    (process.platform !== 'darwin' ||
+      !run.driver ||
+      run.native.provider !== run.cli ||
+      run.ownSetup ||
+      run.args[0] !== (run.cli === 'codex' ? 'app-server' : '-p') ||
+      !run.native.current())
+  )
+    throw Error('Native work session ended.');
   const env = { ...callEnv(run.agent, path), ...run.env };
   const verified = run.codexKeychain ? await verifiedCodex(run, env.PATH) : undefined;
   if (run.signal?.aborted) return { code: null, stdout: '', stderr: 'stopped', timedOut: false };
@@ -184,6 +195,16 @@ async function execute(run: CliRun): Promise<CliOut> {
 
 /** How long a stopped process gets to end before it is ended outright, and then how long its pipes get to close. */
 export const STOP_GRACE_MS = 5_000;
+
+// Share the provider’s command rules and instructions directly. The chat still has
+// its own MCP configuration, history and cache. Never write a second rule store.
+export function useCodexRules(profile: string, home: string) {
+  if (profile === home) return;
+  for (const name of ['rules', 'AGENTS.md', 'AGENTS.override.md']) {
+    const source = join(profile, name);
+    if (lstatSync(source, { throwIfNoEntry: false })) symlinkSync(source, join(home, name));
+  }
+}
 
 // Each prompt gets private caches and temp files. Never copy a credential.
 // Path-bound keyrings keep their original profile identity under the same file restrictions.
@@ -524,21 +545,36 @@ function runProcess(run: CliRun, env: NodeJS.ProcessEnv, verified?: string): Pro
         throw new Error('Interactive chat needs an isolated Codex profile.');
       if (verified) env.HOME = home;
       executable = verified ?? tool.file;
-      file = '/usr/bin/sandbox-exec';
-      prefix = [
-        ...providerBox(run.cli, home, profile, folder, {
-          setup,
-          images: run.images?.map((p) => realpathSync(p)),
-          bound: env.CODEX_HOME === profile || !!env.CLAUDE_CONFIG_DIR,
-          command: args,
-          verifiedCodex: verified
-        }),
-        executable
-      ];
+      if (run.native) {
+        if (provider === 'codex') useCodexRules(profile, env.CODEX_HOME!);
+        // The provider applies its own command policy. Nested Seatbelt profiles cannot do this.
+        file = executable;
+        env.HOME = home;
+        env.SHELL = '/bin/zsh';
+        if (run.native.githubDirectory) {
+          delete env.GH_TOKEN;
+          delete env.GITHUB_TOKEN;
+          env.GH_CONFIG_DIR = run.native.githubDirectory;
+        }
+        if (provider === 'claude') delete env.CLAUDE_CODE_DISABLE_CLAUDE_MDS;
+      } else {
+        file = '/usr/bin/sandbox-exec';
+        prefix = [
+          ...providerBox(run.cli, home, profile, folder, {
+            setup,
+            images: run.images?.map((p) => realpathSync(p)),
+            bound: env.CODEX_HOME === profile || !!env.CLAUDE_CONFIG_DIR,
+            command: args,
+            verifiedCodex: verified
+          }),
+          executable
+        ];
+      }
     }
     function spawnCli(command: string[]) {
+      if (run.native && !run.native.current()) throw Error('Native checkout changed.');
       return spawnTool(file, [...prefix, ...command], {
-        cwd: run.cwd,
+        cwd: run.native?.provider === 'claude' ? run.native.folder : run.cwd,
         env,
         stdio: ['pipe', 'pipe', 'pipe']
       });

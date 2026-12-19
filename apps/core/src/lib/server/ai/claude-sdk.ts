@@ -12,6 +12,7 @@ import type {
 
 import { questionsOf, type QuestionHandler } from './questions.ts';
 interface Turn {
+  native?: import('./native-work.ts').NativeWork;
   ask?: QuestionHandler;
   bindInput?: import('./steering.ts').BindInput;
   cwd: string;
@@ -135,13 +136,20 @@ export function claudeSdk(turn: Turn): ChatDriver {
           pathToClaudeCodeExecutable: executable,
           env,
           persistSession: false,
-          settingSources: [],
+          // Let Claude load the selected account's own rules. Do not trust settings
+          // from a freshly fetched PR to authorize tools or install hooks.
+          settingSources: turn.native ? ['user'] : [],
+          ...(turn.native ? { managedSettings: { allowManagedHooksOnly: true } } : {}),
           settings: turn.settings,
           strictMcpConfig: true,
           mcpServers,
           extraArgs: turn.config ? { 'mcp-config': turn.config } : undefined,
-          tools: turn.ask ? ['AskUserQuestion'] : [],
-          permissionMode: 'default',
+          tools: [
+            ...(turn.native ? ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash'] : []),
+            ...(turn.ask ? ['AskUserQuestion'] : [])
+          ],
+          permissionMode: turn.native ? 'auto' : 'default',
+          ...(turn.native ? { askWhenAutoModeCannotCheck: true } : {}),
           includePartialMessages: true,
           allowedTools: [],
           // An inherited allow rule must still go through canUseTool and the write guard.
@@ -173,6 +181,20 @@ export function claudeSdk(turn: Turn): ChatDriver {
               );
               return { behavior: 'allow', updatedInput: { ...input, answers } };
             }
+            if (
+              turn.native &&
+              name === 'Bash' &&
+              !options.mcpServer &&
+              typeof input.command === 'string' &&
+              !input.run_in_background &&
+              (await turn.native.command(
+                input.command,
+                turn.cwd,
+                'Claude Code needs your review.',
+                options.signal
+              ))
+            )
+              return { behavior: 'allow', updatedInput: input };
             const match = /^mcp__(.+?)__(.+)$/.exec(name);
             if (match && match[1] === transferServer) {
               if (
@@ -218,6 +240,13 @@ export function claudeSdk(turn: Turn): ChatDriver {
       try {
         for await (const event of stream) {
           if (
+            turn.native &&
+            event.type === 'system' &&
+            event.subtype === 'init' &&
+            (event.cwd !== turn.cwd || event.permissionMode !== 'auto' || !turn.native.current())
+          )
+            return false;
+          if (
             turn.review &&
             turn.onLoginRequired &&
             event.type === 'system' &&
@@ -236,7 +265,44 @@ export function claudeSdk(turn: Turn): ChatDriver {
               await turn.writes?.complete(block.tool_use_id, !block.is_error, block.content);
             }
           }
-          emit(event);
+          if (turn.native && event.type === 'system' && event.subtype === 'permission_denied') {
+            if (!event.tool_name.startsWith('mcp__') && event.decision_reason_type !== 'canUseTool')
+              await turn.native.review('declined');
+            continue;
+          }
+          if (turn.native && event.type === 'result') {
+            emit({ ...event, permission_denials: [] });
+          } else if (turn.native && event.type === 'user') {
+            // Never retain a native tool result in the event log.
+            const blocks = event.message.content;
+            if (Array.isArray(blocks))
+              emit({
+                type: 'user',
+                message: {
+                  content: blocks.flatMap((b) =>
+                    b.type === 'tool_result'
+                      ? [{ type: b.type, tool_use_id: b.tool_use_id, is_error: b.is_error }]
+                      : []
+                  )
+                }
+              });
+          } else if (turn.native && event.type === 'assistant') {
+            emit({
+              type: 'assistant',
+              message: {
+                ...event.message,
+                content: event.message.content.map((b) =>
+                  b.type === 'tool_use' ? { type: b.type, id: b.id, name: b.name, input: {} } : b
+                )
+              }
+            });
+          } else if (
+            !turn.native ||
+            event.type !== 'stream_event' ||
+            event.event.type !== 'content_block_delta' ||
+            event.event.delta.type !== 'input_json_delta'
+          )
+            emit(event);
           if (event.type === 'result') {
             if (turn.review && turn.onLoginRequired) {
               // Connections can still be starting at init. Ask the same SDK process
