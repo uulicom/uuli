@@ -13,6 +13,6 @@
   },
   "dependencies": {
     "@uuli/contract": "*",
-    "koffi": "3.4.1"
+    "koffi": "3.5.0"
   }
 }
