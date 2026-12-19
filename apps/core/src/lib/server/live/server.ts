@@ -50,6 +50,7 @@ import { hasWebSearch, searchWeb } from './web-search.ts';
 import { searchHistory } from './history.ts';
 import { pageWait, readPage } from './pages.ts';
 import { chatScope, othersEntered, othersReadIn } from './taint.ts';
+import { checkoutPull } from './checkout-pull.ts';
 import { publish, pullStatus } from './pull-request.ts';
 import { said, type LiveRead } from './lines.ts';
 import { withReadOffer } from './read-asks.ts';
@@ -1473,20 +1474,23 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
         {
           title: 'Manage a GitHub pull request',
           description:
-            'Use after committing the requested files in this worktree. Choose where to stop. create opens or updates a PR only. checks also monitors PR checks without merging. merge merges when green. ci also monitors GitHub Actions after merge. Only select merge or ci if explicitly asked to merge. Respect the final choice on the approval card. Use status to check existing work.',
+            'Use checkout with number to fetch an existing GitHub PR into a fresh isolated worktree. Wait for confirmation before starting any commands. To publish instead, use open after committing the requested files in this worktree. Choose where to stop. create opens or updates a PR only. checks also monitors PR checks without merging. merge merges when green. ci also monitors GitHub Actions after merge. Only select merge or ci if explicitly asked to merge. Respect the final choice on the approval card. Use status to check existing work.',
           inputSchema: {
-            action: z.enum(['open', 'status']),
+            action: z.enum(['open', 'status', 'checkout']),
+            number: z.number().int().positive().max(2147483647).optional(),
             title: z.string().trim().min(1).max(120).optional(),
             stopAfter: z.enum(['create', 'checks', 'merge', 'ci']).default('create')
           }
         },
-        ({ action, title, stopAfter }) =>
+        ({ action, title, stopAfter, number }) =>
           answer(turn, 'pull_request', () =>
-            action === 'status'
-              ? pullStatus(turn.chat!)
-              : title
-                ? publish(turn, title, stopAfter)
-                : Promise.resolve(said('Supply a pull request title.'))
+            action === 'checkout'
+              ? checkoutPull(turn, number)
+              : action === 'status'
+                ? pullStatus(turn.chat!)
+                : title
+                  ? publish(turn, title, stopAfter)
+                  : Promise.resolve(said('Supply a pull request title.'))
           )
       );
 
