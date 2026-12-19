@@ -1,13 +1,27 @@
+import { githubKey } from './live/github-profile.ts';
 // Looking after many chats at once (select chats in the sidebar to delete,
 // archive or file them). A chat can be archived (tucked away, still found by search) and can sit
 // in one folder. Everything here takes many ids and says how many chats it changed, so the screen
 // can say the number it acted on.
 import { error } from '@sveltejs/kit';
-import { APPLY_DEFAULTS, checkDefaults, folderKey, projectKey } from './folder-defaults.ts';
+import {
+  APPLY_DEFAULTS,
+  chatDefaults,
+  checkDefaults,
+  folderKey,
+  connectorKey,
+  isolationKey,
+  previousTreesKey,
+  treeKey,
+  projectKey
+} from './folder-defaults.ts';
+import type { ChatChoice, FolderDefaults } from '../chats/models.ts';
+import { logFolderModes } from './approval-history.ts';
+import { sessionOf, setPreset } from './live/session.ts';
 import { chatChoiceKey } from './chat-models.ts';
 import { randomUUID } from 'node:crypto';
 import { memory } from '@uuli/memory';
-import { removeChatTraces } from './chat/debug.ts';
+import { finishDeletedChats } from './chats.ts';
 
 export interface ChatFolder {
   id: string;
@@ -50,20 +64,32 @@ export async function listFolders(): Promise<ChatFolder[]> {
 /** A new folder at the end. Null when the name is empty. */
 export async function createFolder(
   name: unknown,
-  parent: string | null = null
+  parent: string | null = null,
+  initial?: FolderDefaults
 ): Promise<ChatFolder | null> {
   const n = nameOf(name);
   if (!n) return null;
-  const r = await (
+  const id = randomUUID();
+  const defaults = initial ? await checkDefaults(initial, id) : undefined;
+  const created = await (
     await memory()
-  ).db.query<ChatFolder>(
-    `insert into chat_folders (id, name, position, parent_id)
+  ).db.transaction(async (tx) => {
+    const r = await tx.query<ChatFolder>(
+      `insert into chat_folders (id, name, position, parent_id)
      select $1, $2, (select coalesce(max(position), 0) + 1 from chat_folders), $3::text
      where $3::text is null or exists(select 1 from chat_folders where id=$3)
      returning *, 0 as count`,
-    [randomUUID(), n, parent]
-  );
-  return r.rows[0] ?? null;
+      [id, n, parent]
+    );
+    if (defaults && r.rows.length)
+      await tx.query('insert into settings(key,value) values ($1,$2::jsonb)', [
+        folderKey(id),
+        JSON.stringify(defaults)
+      ]);
+    return r.rows[0] ?? null;
+  });
+  if (created && defaults?.choice) await logFolderModes(new Map([[null, null]]), defaults.choice);
+  return created;
 }
 
 // Lock in stable order so simultaneous reciprocal moves cannot form a cycle.
@@ -128,12 +154,24 @@ export async function deleteFolder(
       [id]
     );
     await tx.query('delete from settings where key=any($1::text[])', [
-      [folderKey(id), ...gone.flatMap((id) => [chatChoiceKey(id), projectKey(id)])]
+      [
+        folderKey(id),
+        githubKey(id),
+        ...gone.flatMap((id) => [
+          chatChoiceKey(id),
+          projectKey(id),
+          isolationKey(id),
+          connectorKey(id),
+          previousTreesKey(id),
+          treeKey(id),
+          'github-watch:' + id,
+          'linked-pulls:' + id
+        ])
+      ]
     ]);
     return { ok: f.rows.length > 0, deleted: gone.length, released };
   });
-  // Once the chats are gone, their debug traces, which hold their words (`chat/debug.ts`).
-  await removeChatTraces(gone);
+  await finishDeletedChats(gone);
   return done;
 }
 
@@ -176,7 +214,8 @@ export async function moveChats(
   const db = (await memory()).db;
   const selected = apply === undefined ? undefined : await checkDefaults(apply);
   if (selected && !folder) error(400);
-  return db.transaction(async (tx) => {
+  const changes = new Map<string, ChatChoice | null>();
+  const count = await db.transaction(async (tx) => {
     if (folder !== null) {
       const f = await tx.query<{ matches: boolean }>(
         'select s.value @> $3::jsonb as matches from chat_folders f left join settings s on s.key=$2 where f.id=$1',
@@ -196,10 +235,30 @@ export async function moveChats(
       `update chats set folder_id = $2, archived_at = null where id = any($1::text[]) returning id`,
       [list, folder]
     );
-    if (selected)
-      await tx.query(APPLY_DEFAULTS, [r.rows.map((c) => c.id), JSON.stringify(selected)]);
+    if (selected) {
+      const moved = r.rows.map((c) => c.id);
+      if (selected.choice) {
+        const old = await tx.query<{ id: string; choice: ChatChoice | null }>(
+          "select id, value as choice from unnest($1::text[]) as ids(id) left join settings on key='chat-model:' || id",
+          [moved]
+        );
+        for (const { id, choice } of old.rows)
+          if (selected.choice.mode || (choice?.mode && choice.profile !== selected.choice.profile))
+            changes.set(id, choice);
+      }
+      await tx.query(APPLY_DEFAULTS, [moved, JSON.stringify(chatDefaults(selected))]);
+    }
     return r.rows.length;
   });
+  // A folder move never grants permissions to an already open checkout.
+  const next = selected?.choice;
+  for (const id of changes.keys()) {
+    const s = sessionOf(id);
+    if (s?.preset && (s.preset.profile !== next?.profile || s.preset.mode !== next?.mode))
+      setPreset(id, s.id, '');
+  }
+  await logFolderModes(changes, next);
+  return count;
 }
 
 /**
@@ -229,7 +288,20 @@ export async function deleteChats(
       [deleted.map((id) => 'chat:' + id)]
     );
     await tx.query('delete from settings where key=any($1::text[])', [
-      [...gone.map(folderKey), ...deleted.flatMap((id) => [chatChoiceKey(id), projectKey(id)])]
+      [
+        ...gone.map(folderKey),
+        ...gone.map(githubKey),
+        ...deleted.flatMap((id) => [
+          chatChoiceKey(id),
+          projectKey(id),
+          isolationKey(id),
+          connectorKey(id),
+          previousTreesKey(id),
+          treeKey(id),
+          'github-watch:' + id,
+          'linked-pulls:' + id
+        ])
+      ]
     ]);
     if (!gone.length) return { chats: c.rows.length, folders: 0 };
     await tx.query(`update chats set folder_id = null where folder_id = any($1::text[])`, [gone]);
@@ -239,7 +311,6 @@ export async function deleteChats(
     );
     return { chats: c.rows.length, folders: f.rows.length };
   });
-  // Once the chats are gone, their debug traces, which hold their words (`chat/debug.ts`).
-  await removeChatTraces(deleted);
+  await finishDeletedChats(deleted);
   return done;
 }

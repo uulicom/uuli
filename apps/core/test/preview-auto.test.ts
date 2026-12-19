@@ -1,0 +1,882 @@
+import assert from 'node:assert/strict';
+import { mock, test } from 'node:test';
+import { useThrowawayHome } from './home.ts';
+import type { LiveTurn } from '../src/lib/server/live/turn.ts';
+import type { Session } from '../src/lib/server/live/session.ts';
+import { previewIntent, previewCommand } from '../src/lib/server/live/preview-intent.ts';
+
+import { existsSync, mkdirSync, realpathSync, writeFileSync, rmSync, mkdtempSync } from 'node:fs';
+import { join } from 'node:path';
+const root = useThrowawayHome('auto-local-preview', { scan: true });
+let seen: Record<string, string> | undefined;
+const platform = await import('@uuli/platform');
+let running = false;
+let cold = false;
+let failStart = false;
+platform.useSecretStore(platform.memorySecrets());
+const calls: string[] = [];
+let multiple = false;
+const onlinePorts = new Set<number>();
+const activePorts = new Map<number, Record<string, string> | undefined>();
+mock.module('@uuli/platform', {
+  exports: {
+    ...platform,
+    run: async (cmd: string, args: string[]) => {
+      if (cmd === '/bin/ps')
+        return {
+          ok: true,
+          stdout: [...activePorts.keys(), 123].map((p) => [p, 1, p].join(' ')).join('\n')
+        };
+      if (cmd === '/usr/sbin/lsof' && multiple) {
+        if (args.includes('-g')) return { ok: true, stdout: '' };
+        const port = Number(args.find((arg) => arg.startsWith('-iTCP:'))?.split(':')[1]);
+        return {
+          ok: true,
+          stdout: activePorts.has(port)
+            ? 'p' + port + '\ng' + port + '\nn127.0.0.1:' + port + '\n'
+            : ''
+        };
+      }
+      if (cmd === '/usr/sbin/lsof')
+        return { ok: true, stdout: running ? 'p123\ng123\nn127.0.0.1:4321\n' : '' };
+      if (cmd === '/usr/bin/curl') {
+        const status = cold ? '500' : '200';
+        cold = false;
+        return { ok: true, stdout: status };
+      }
+      throw new Error('Unexpected command ' + cmd);
+    },
+    openApp: async (bundle: string, url: string) => {
+      calls.push(bundle + ' ' + url);
+      return true;
+    },
+    openItem: async () => {
+      throw new Error('Unexpected default browser');
+    }
+  }
+});
+const box = await import('../src/lib/server/live/box.ts');
+mock.module('../src/lib/server/live/box.ts', {
+  exports: {
+    ...box,
+    runBoxed: async ({
+      preview,
+      signal
+    }: {
+      preview: {
+        internet?: boolean;
+        port: number;
+        variables?: Record<string, string>;
+        onGroup: (pid: number) => void;
+      };
+      signal: AbortSignal;
+    }) => {
+      seen = preview.variables;
+      if (failStart)
+        return { started: true, code: 1, previewIssue: 'A required dependency is missing.' };
+      running = true;
+      calls.push('server');
+      if (preview.internet) onlinePorts.add(preview.port);
+      if (multiple) activePorts.set(preview.port, preview.variables);
+      preview.onGroup(multiple ? preview.port : 123);
+      return new Promise((resolve) =>
+        signal.addEventListener('abort', () => {
+          onlinePorts.delete(preview.port);
+          activePorts.delete(preview.port);
+          running = false;
+          resolve({ started: true, code: 0 });
+        })
+      );
+    }
+  }
+});
+let clean = true;
+const nativeCalls: string[] = [];
+mock.module('../src/lib/server/live/trusted-preview.ts', {
+  exports: {
+    runTrustedPreview: async (options: Parameters<typeof box.runBoxed>[0]) => {
+      nativeCalls.push(options.argv[4]);
+      return (await import('../src/lib/server/live/box.ts')).runBoxed(options);
+    }
+  }
+});
+const mac = await import('../src/lib/server/live/mac-command.ts');
+const trees = await import('../src/lib/server/live/worktree.ts');
+const mode = await import('../src/lib/server/live/mode.ts');
+let session: Session;
+let revision = 'b'.repeat(40);
+mock.module('../src/lib/server/live/mac-command.ts', {
+  exports: { ...mac, macCommandsAvailable: () => true }
+});
+mock.module('../src/lib/server/live/mode.ts', {
+  exports: { ...mode, effectiveSession: async () => session }
+});
+mock.module('../src/lib/server/live/worktree.ts', {
+  exports: {
+    ...trees,
+    linked: () => true,
+    previewHead: async () => revision,
+    cleanPreview: async () => clean,
+    unignoredPreviewFile: async () => undefined,
+    pristine: async () => true,
+    checkoutFetched: async () => true
+  }
+});
+mock.module('../src/lib/server/live/github.ts', {
+  exports: {
+    origin: async () => 'orchard/maps',
+    verifiedPull: async (_repo: string, n: number, head: string) => n === 829 && head === revision,
+    fetchPull: async (_common: string, repo: string, number: number) => {
+      calls.push(repo + '#' + number);
+      return 'a'.repeat(40);
+    }
+  }
+});
+const { idOf, chatChoiceKey } = await import('../src/lib/server/chat-models.ts');
+const { memory } = await import('@uuli/memory');
+const { permitAsks, answerPermit } = await import('../src/lib/server/ai/permits.ts');
+const { createChat } = await import('../src/lib/server/chats.ts');
+const { checkoutPull } = await import('../src/lib/server/live/checkout-pull.ts');
+const { manageServer, stopPreview } = await import('../src/lib/server/live/dev-server.ts');
+const { requestBrowser } = await import('../src/lib/server/live/preview-browser.ts');
+const { approvePreview, previewAllowed } =
+  await import('../src/lib/server/live/preview-approval.ts');
+const prompt =
+  'Pull PR #829, install dependencies, start the marketing server on port 4321 and open it in Microsoft Edge.';
+const command = 'cd apps/marketing && npm run dev -- --host 127.0.0.1 --port 4321 --strictPort';
+test('only direct, unambiguous requests confer preview permissions', () => {
+  assert.deepEqual(previewIntent(prompt), {
+    pr: 829,
+    server: 'start',
+    app: 'marketing',
+    port: 4321,
+    browser: 'Microsoft Edge'
+  });
+  assert.deepEqual(
+    previewIntent(
+      'Can you pull PR #829 locally and run the server so I can test out the new site changes Michele made?'
+    ),
+    { pr: 829, server: 'start' }
+  );
+  assert.deepEqual(
+    previewIntent(
+      'Michelle just pushed PR829. Can you get that pulled and up and running and open the page in Microsoft Edge?'
+    ),
+    { pr: 829, server: 'start', browser: 'Microsoft Edge' }
+  );
+  assert.deepEqual(previewIntent('Check out https://github.com/Orchard/maps/pull/42'), {
+    pr: 42,
+    repo: 'orchard/maps'
+  });
+  assert.deepEqual(previewIntent('Restart the dev server and open it in Edge'), {
+    server: 'restart',
+    browser: 'Microsoft Edge'
+  });
+  assert.deepEqual(previewIntent('Open the preview'), {
+    browser: 'Default',
+    implicitBrowser: true
+  });
+  assert.deepEqual(previewIntent('Open it in Edge'), { browser: 'Microsoft Edge' });
+  for (const text of [
+    'Should I pull PR 829?',
+    'Do not pull PR #1',
+    'check PR #2',
+    'pull PR #1 and pull PR #2',
+    'Start the server if safe',
+    'Start the server and open it in another browser',
+    'Start the server on port 80',
+    'pull PR #2\nand run it',
+    'open it',
+    'Open Edge',
+    'run npm ci'
+  ])
+    assert.equal(previewIntent(text), undefined, text);
+  for (const cmd of [
+    command,
+    'npm exec vite dev --host 127.0.0.1 --port 4321 --strictPort',
+    'npm run dev -w @orchard/site',
+    'PORT=4321 pnpm dev'
+  ])
+    assert.ok(previewCommand(cmd, 4321), cmd);
+  for (const cmd of [
+    'cd ../site && npm run dev',
+    'npm run dev &',
+    'npm start && npm run deploy',
+    'npm run dev -- --host 0.0.0.0',
+    'npm run dev --port 4322',
+    'PORT=4322 npm start',
+    'bash run.sh',
+    'npm run dev -- --open',
+    'npm run deploy'
+  ])
+    assert.equal(previewCommand(cmd, 4321), false, cmd);
+});
+
+async function setup(cli: 'claude' | 'codex', typed = prompt) {
+  const mem = await memory();
+  const agent = { cli };
+  const profile = idOf(agent);
+  const { id: chat } = await createChat({});
+  await mem.setSetting('access', {
+    agent,
+    liveReads: true,
+    liveWrites: true,
+    liveInstalls: true,
+    aiReadsText: true
+  });
+  await mem.setSetting(chatChoiceKey(chat), { profile, mode: 'auto' });
+  session = {
+    id: chat,
+    chat,
+    folder: '/tmp/orchard',
+    worktree: { branch: 'uuli/orchard-123', folder: '/tmp/orchard', common: '/tmp/git' },
+    commandsFine: true,
+    fetchesFine: 'yes',
+    preset: { mode: 'auto', profile }
+  } as Session;
+  const signal = AbortSignal.timeout(10000);
+  const decisions: string[] = [];
+  const turn = {
+    chat,
+    mode: 'auto',
+    agent,
+    signal,
+    write: {
+      chat,
+      session,
+      typed,
+      previewIntent: previewIntent(typed),
+      macCommand: { signal, decision: (text: string) => decisions.push(text) }
+    }
+  } as unknown as LiveTurn;
+  return { turn, mem, chat, decisions };
+}
+
+for (const cli of ['codex', 'claude'] as const)
+  test(
+    cli + ' checks out, starts and opens once, with chat decisions and private audit records',
+    async () => {
+      calls.length = 0;
+      const { turn, mem, chat, decisions } = await setup(cli);
+      revision = 'a'.repeat(40);
+      try {
+        const checkout = await checkoutPull(turn, 829);
+        assert.equal(checkout.actionOutcome, 'changed', checkout.notes.join(' '));
+        const server = await manageServer(turn, { action: 'start', command, port: 4321 });
+        assert.equal(server.actionOutcome, 'changed', server.notes.join(' '));
+        const open = await requestBrowser(turn, 4321, 'Microsoft Edge');
+        assert.equal(open.actionOutcome, 'changed', open.notes.join(' '));
+        assert.deepEqual(calls, [
+          'orchard/maps#829',
+          'server',
+          'com.microsoft.edgemac http://127.0.0.1:4321/'
+        ]);
+        assert.equal(decisions.filter((d) => d.startsWith('Auto approved')).length, 3);
+        assert.ok(decisions.some((d) => d.startsWith('Checked out PR #829')));
+        assert.equal(permitAsks().length, 0);
+        const rows = await mem.db.query(
+          "select category from approval_history where chat_id=$1 and provider=$2 and decision='allowed' and scope='request' order by category",
+          [chat, cli]
+        );
+        assert.deepEqual(
+          rows.rows.map((r) => r.category),
+          ['checkout-pr', 'dev-server', 'open-preview']
+        );
+        await decline(requestBrowser(turn, 4321, 'Microsoft Edge'), 'open-preview');
+        assert.equal(calls.length, 3);
+      } finally {
+        await stopPreview(session.id);
+        revision = 'b'.repeat(40);
+      }
+    }
+  );
+
+async function decline(result: Promise<unknown>, kind: string) {
+  for (let n = 0; n < 100 && !permitAsks().length; n++) await new Promise((r) => setTimeout(r, 10));
+  const card = permitAsks()[0];
+  assert.equal(card?.local?.preview, kind);
+  assert.ok(answerPermit(card.id, card.code, false));
+  await result;
+}
+
+test('a different target, skipped step, replacement server or changed authorization cannot reuse Auto', async () => {
+  const { turn, decisions } = await setup('codex');
+  const check = (action: Parameters<typeof approvePreview>[1]) =>
+    decline(approvePreview(turn, action, 'Preview?', 'Test', {}), action.kind);
+  const start = { kind: 'dev-server', command, port: 4321, restart: false } as const;
+  const open = {
+    kind: 'open-preview',
+    browser: 'Microsoft Edge',
+    port: 4321,
+    token: 'a',
+    single: true
+  } as const;
+  await check(start);
+  assert.equal(await approvePreview(turn, start, 'Preview?', 'Test', {}), false);
+  assert.equal(permitAsks().length, 0);
+  turn.write!.previewIntent = previewIntent(prompt);
+  await check({ kind: 'checkout-pr', number: 830, repo: 'orchard/maps' });
+  assert.equal(
+    await approvePreview(
+      turn,
+      { kind: 'checkout-pr', number: 829, repo: 'orchard/maps' },
+      'Preview?',
+      'Test',
+      {}
+    ),
+    false
+  );
+  turn.write!.previewIntent = previewIntent('Check out https://github.com/Orchard/maps/pull/42');
+  await check({ kind: 'checkout-pr', number: 42, repo: 'other/maps' });
+  for (const action of [
+    { ...start, port: 4322 },
+    { ...start, restart: true },
+    { ...open, browser: 'Safari' },
+    { ...open, token: 'b' }
+  ]) {
+    turn.write!.previewIntent = { ...previewIntent(prompt), checkedOut: 829, startedToken: 'a' };
+    await check(action);
+  }
+  turn.write!.previewIntent = previewIntent('Open the preview in Edge');
+  await check({ ...open, single: false });
+  assert.deepEqual(decisions, []);
+  assert.ok(await previewAllowed(turn, 'checkout-pr'));
+  session = { ...session, fetchesFine: null };
+  assert.equal(await previewAllowed(turn, 'checkout-pr'), false);
+  session = { ...session, preset: undefined };
+  assert.equal(await previewAllowed(turn, 'dev-server'), false);
+  session = { ...session, commandsFine: false };
+  assert.equal(await previewAllowed(turn), false);
+});
+
+test('folder settings discover, save and reopen large selections of files and Keychain entries', async () => {
+  await setup('codex');
+  const { createFolder } = await import('../src/lib/server/chat-folders.ts');
+  const { saveDefaults, folderDefaults } = await import('../src/lib/server/folder-defaults.ts');
+  const { saveBinding } = await import('../src/lib/server/credentials.ts');
+  const folder = (await createFolder('Services'))!.id;
+  const source = join(realpathSync(root), 'home', 'Services');
+  mkdirSync(join(source, '.git'), { recursive: true });
+  const files: string[] = [],
+    credentials: string[] = [];
+  for (let i = 0; i < 64; i++) {
+    const app = 'apps/site' + i;
+    mkdirSync(join(source, app), { recursive: true });
+    const name = app + '/.env';
+    writeFileSync(join(source, name), 'SITE_' + i + '=demo');
+    files.push(name);
+  }
+  for (let i = 0; i < 16; i++) {
+    const row = await saveBinding(
+      'preview',
+      {
+        scope: 'folder',
+        folder,
+        label: 'Example ' + i,
+        source: 'new',
+        token: 'demo-' + 'value' + i
+      },
+      undefined,
+      undefined,
+      'SITE_KEY_' + i
+    );
+    assert.ok(row);
+    credentials.push(row.id);
+  }
+  const development = { command, port: 4321, install: '', browser: 'Default', files, credentials };
+  const config = { project: '~/Services', isolated: true, development };
+  await saveDefaults(folder, config);
+  assert.deepEqual(await folderDefaults(folder), config);
+  await assert.rejects(
+    saveDefaults(folder, {
+      ...config,
+      development: { ...development, credentials: [...credentials, credentials[0]] }
+    })
+  );
+});
+
+test('private folder setup needs review in Auto and launches only the approved server', async () => {
+  calls.length = 0;
+  const { turn, mem, chat, decisions } = await setup(
+    'claude',
+    'Start the server and open the preview'
+  );
+  const { createFolder, moveChats } = await import('../src/lib/server/chat-folders.ts');
+  const { saveDefaults, folderDefaults, projectKey } =
+    await import('../src/lib/server/folder-defaults.ts');
+  const { developmentFor, projectOptions } = await import('../src/lib/server/live/development.ts');
+  const { saveBinding, removeCredential } = await import('../src/lib/server/credentials.ts');
+  const folder = (await createFolder('Garden'))!.id;
+  const source = join(realpathSync(root), 'home', 'Garden');
+  mkdirSync(join(source, '.git'), { recursive: true });
+  writeFileSync(join(source, '.dev.vars'), 'STORE_NAME=Orchard');
+  const project = '~/Garden';
+  const token = 'demo' + '-fruit-entry';
+  const row = await saveBinding(
+    'preview',
+    { scope: 'folder', folder, label: 'Inventory', source: 'new', token },
+    undefined,
+    undefined,
+    'STORE_API_KEY'
+  );
+  assert.ok(row);
+  const options = await projectOptions(folder, project);
+  assert.deepEqual(options?.files, ['.dev.vars']);
+  assert.ok(!JSON.stringify(options).includes(token));
+  mock.module('../src/lib/server/live/writes.ts', {
+    exports: {
+      runCommand: async (_turn: LiveTurn, cmd: string) => {
+        calls.push(cmd);
+        return { commandSucceeded: true };
+      }
+    }
+  });
+  const development = {
+    command,
+    port: 4321,
+    install: 'npm ci',
+    browser: 'Microsoft Edge',
+    files: ['.dev.vars'],
+    credentials: [row.id]
+  };
+  const config = { project, isolated: true, development };
+  await assert.rejects(saveDefaults(folder, { ...config, isolated: false }));
+  await assert.rejects(saveDefaults(folder, { ...config, connectors: false }));
+  await saveDefaults(folder, config);
+  assert.deepEqual(await folderDefaults(folder), config);
+  await moveChats([chat], folder);
+  await mem.setSetting(projectKey(chat), project);
+  session.worktree!.source = source;
+  // The managed worktree is simulated. macOS temporary paths include a random, key-like component.
+  session.folder = session.worktree!.folder = mkdtempSync('/private/tmp/pv-');
+  session.worktree!.initial = 'b'.repeat(40);
+  turn.write!.credentialSignal = turn.signal;
+  assert.ok(await developmentFor(session));
+  assert.equal(await developmentFor({ ...session, worktree: undefined }), undefined);
+  assert.equal(
+    await developmentFor({ ...session, worktree: { ...session.worktree!, source: root } }),
+    undefined
+  );
+  assert.match(
+    (await manageServer(turn, { action: 'status' })).notes.join(' '),
+    /configured on port 4321/
+  );
+  await decline(manageServer(turn, { action: 'start' }), 'dev-server');
+  assert.deepEqual(calls, []);
+  turn.write!.previewIntent = previewIntent('Start the server and open the preview');
+  try {
+    const pending = manageServer(turn, { action: 'start' });
+    for (let i = 0; i < 120 && !permitAsks().length; i++)
+      await new Promise((r) => setTimeout(r, 10));
+    const card = permitAsks()[0];
+    assert.ok(card);
+    assert.ok(!JSON.stringify(card).includes(token));
+    assert.match(JSON.stringify(card.fields), /STORE_API_KEY/);
+    assert.ok(answerPermit(card.id, card.code, true));
+    const result = await pending;
+    assert.equal(result.actionOutcome, 'changed', result.notes.join(' '));
+    assert.deepEqual(decisions, ['You approved “Default” (private variables) once.']);
+    assert.equal(seen?.STORE_API_KEY, token);
+    assert.equal(seen?.STORE_NAME, undefined);
+    assert.equal(existsSync(join(session.folder, '.dev.vars')), true);
+    assert.ok(!JSON.stringify(result).includes(token));
+    assert.equal((await requestBrowser(turn)).actionOutcome, 'changed');
+    assert.deepEqual(calls, ['npm ci', 'server', 'com.microsoft.edgemac http://127.0.0.1:4321/']);
+    await stopPreview(session.id, 4321);
+    assert.equal(existsSync(join(session.folder, '.dev.vars')), false);
+    for (const choice of ['session', 'always'] as const) {
+      if (choice === 'always') await stopPreview(session.id);
+      turn.write!.previewIntent = previewIntent('Start the server');
+      const launch = manageServer(turn, { action: 'start' });
+      for (let i = 0; i < 150 && !permitAsks().length; i++)
+        await new Promise((r) => setTimeout(r, 10));
+      const ask = permitAsks()[0];
+      assert.ok(ask?.local?.privatePreview);
+      assert.ok(answerPermit(ask.id, ask.code, true, undefined, undefined, choice));
+      const result = await launch;
+      assert.equal(
+        decisions.at(-1),
+        choice === 'always'
+          ? 'You chose Always allow for “Default” (private variables) in this folder.'
+          : 'You approved “Default” (private variables) for this work session.'
+      );
+      assert.doesNotMatch(decisions.join(' '), /STORE_API_KEY|fruit-entry|dev\.vars|npm ci/);
+      assert.equal(result.actionOutcome, 'changed', result.notes.join(' '));
+      await stopPreview(session.id, 4321);
+      if (choice === 'always') {
+        assert.equal((await developmentFor(session))?.launch.access, 'always');
+        await stopPreview(session.id);
+        revision = 'b'.repeat(40);
+      }
+      turn.write!.previewIntent = previewIntent('Start the server');
+      const next = await manageServer(turn, { action: 'start' });
+      assert.equal(next.actionOutcome, 'changed', next.notes.join(' '));
+      assert.equal(permitAsks().length, 0);
+      if (choice === 'session') await stopPreview(session.id, 4321);
+    }
+    // A failed Auto start can retry once in the same turn, then needs review.
+    turn.write!.previewIntent = previewIntent('Start the server');
+    await stopPreview(session.id, 4321);
+    failStart = true;
+    try {
+      for (let i = 0; i < 2; i++) {
+        const attempt = await manageServer(turn, { action: 'start' });
+        assert.match(attempt.notes.join(' '), /required dependency is missing/);
+        assert.equal(permitAsks().length, 0);
+      }
+      await decline(manageServer(turn, { action: 'start' }), 'dev-server');
+      assert.match((await manageServer(turn, { action: 'start' })).notes.join(' '), /declined/);
+      assert.equal(permitAsks().length, 0);
+    } finally {
+      failStart = false;
+    }
+    const logs = await mem.db.query<{ scope: string }>(
+      "select scope from approval_history where chat_id=$1 and category='dev-server' and decision='allowed'",
+      [chat]
+    );
+    for (const scope of ['once', 'session', 'always'])
+      assert.ok(logs.rows.some((r) => r.scope === scope));
+    await stopPreview(session.id, 4321);
+    revision = 'f'.repeat(40);
+    turn.write!.previewIntent = previewIntent('Start the server');
+    const unknown = manageServer(turn, { action: 'start' });
+    for (let i = 0; i < 120 && !permitAsks().length; i++)
+      await new Promise((r) => setTimeout(r, 10));
+    const review = permitAsks()[0];
+    assert.equal(review?.local?.preview, 'dev-server');
+    assert.equal(review.local?.privatePreview, undefined);
+    assert.equal(answerPermit(review.id, review.code, true, undefined, undefined, 'always'), false);
+    assert.ok(answerPermit(review.id, review.code, false));
+    await unknown;
+    revision = 'b'.repeat(40);
+    writeFileSync(join(session.folder, '.dev.vars'), 'APP_NAME=Existing');
+    turn.write!.previewIntent = previewIntent('Start the server');
+    const conflict = await manageServer(turn, { action: 'start' });
+    assert.match(conflict.notes[0], /already contains .dev.vars/);
+    assert.doesNotMatch(JSON.stringify(conflict), /Existing|Orchard/);
+    rmSync(join(session.folder, '.dev.vars'));
+    turn.write!.previewIntent = previewIntent('Start the server');
+    assert.equal((await manageServer(turn, { action: 'start' })).actionOutcome, 'changed');
+    await removeCredential(row.id);
+    for (let i = 0; i < 35 && running; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(running, false);
+    await moveChats([chat], null);
+    assert.equal(await developmentFor(session), undefined);
+  } finally {
+    await stopPreview(session.id);
+    rmSync(session.folder, { recursive: true, force: true });
+  }
+});
+
+test('named multi-service launches isolate variables, respect browser targets and stop together', async () => {
+  multiple = true;
+  const { turn, mem, chat, decisions } = await setup(
+    'codex',
+    'Start configuration Full stack and open the preview'
+  );
+  const { createFolder, moveChats } = await import('../src/lib/server/chat-folders.ts');
+  const { saveDefaults, projectKey } = await import('../src/lib/server/folder-defaults.ts');
+  const folder = (await createFolder('Group'))!.id;
+  const source = join(realpathSync(root), 'home', 'Group');
+  mkdirSync(join(source, '.git'), { recursive: true });
+  for (const name of ['app', 'api']) {
+    mkdirSync(join(source, name));
+    writeFileSync(join(source, name, '.env.example'), 'STORE_NAME=' + name);
+  }
+  const first = {
+    name: 'Site',
+    port: 4321,
+    command: 'npm run dev -w site',
+    files: ['app/.env.example'],
+    credentials: []
+  };
+  const second = {
+    ...first,
+    name: 'API',
+    port: 4343,
+    command: 'npm run dev -w api',
+    files: ['api/.env.example']
+  };
+  const launch = { name: 'Site alone', browser: 'Microsoft Edge', install: '', services: [first] };
+  const full = { ...launch, name: 'Full stack', services: [second, first], target: 4321 };
+  const config = { project: '~/Group', isolated: true, development: { launches: [launch, full] } };
+  await saveDefaults(folder, config);
+  await moveChats([chat], folder);
+  await mem.setSetting(projectKey(chat), config.project);
+  session.worktree!.source = source;
+  turn.write!.previewIntent = previewIntent('Start configuration Full stack and open the preview', [
+    'Site alone',
+    'Full stack'
+  ]);
+  assert.equal(turn.write!.previewIntent?.configuration, 'Full stack');
+  try {
+    calls.length = 0;
+    const unknown = await manageServer(turn, { action: 'start', configuration: 'unknown' });
+    assert.match(unknown.notes[0], /Unknown/);
+    const result = await manageServer(turn, { action: 'start', configuration: 'Full stack' });
+    assert.equal(result.actionOutcome, 'changed', result.notes.join(' '));
+    assert.equal(activePorts.get(4321)?.STORE_NAME, 'app');
+    assert.equal(activePorts.get(4343)?.STORE_NAME, 'api');
+    assert.equal((await requestBrowser(turn)).actionOutcome, 'changed');
+    assert.equal(calls.at(-1), 'com.microsoft.edgemac http://127.0.0.1:4321/');
+    const collision = await manageServer(turn, { action: 'start', configuration: 'Site alone' });
+    assert.match(collision.notes[0], /already in use/);
+    assert.equal(activePorts.size, 2);
+    await manageServer(turn, { action: 'stop', port: 4321 });
+    assert.equal(activePorts.size, 1);
+    assert.match((await requestBrowser(turn)).notes[0], /Choose a running preview/);
+    await manageServer(turn, { action: 'stop', configuration: 'Full stack' });
+    assert.equal(activePorts.size, 0);
+
+    // Internet alone needs review. Only the requested service and its children get it.
+    const online = { ...full, services: [{ ...second, internet: true }, first] };
+    await saveDefaults(folder, { ...config, development: { launches: [online] } });
+    session.worktree!.initial = revision;
+    const start = () => {
+      turn.write!.previewIntent = previewIntent('Start configuration Full stack', [full.name]);
+      return manageServer(turn, { action: 'start', configuration: full.name });
+    };
+    await decline(start(), 'dev-server');
+    assert.equal(activePorts.size, 0);
+    const pending = start();
+    for (let i = 0; i < 120 && !permitAsks().length; i++)
+      await new Promise((r) => setTimeout(r, 10));
+    const card = permitAsks()[0];
+    assert.equal(card.local?.internet, true);
+    assert.match(card.local!.title, /internet access/);
+    assert.ok(answerPermit(card.id, card.code, true, undefined, undefined, 'always'));
+    assert.equal((await pending).actionOutcome, 'changed');
+    assert.equal(
+      decisions.at(-1),
+      'You chose Always allow for “Full stack” (internet access) in this folder.'
+    );
+    assert.deepEqual([...onlinePorts], [4343]);
+    await manageServer(turn, { action: 'stop', configuration: full.name });
+    assert.equal((await start()).actionOutcome, 'changed');
+    assert.equal(permitAsks().length, 0);
+    assert.deepEqual([...onlinePorts], [4343]);
+    const records = await mem.db.query(
+      "select scope from approval_history where chat_id=$1 and category='dev-server-internet' and decision='allowed'",
+      [chat]
+    );
+    assert.equal(records.rows.length, 2);
+    assert.ok(records.rows.every((r) => r.scope === 'always'));
+    // Revoking access in settings stops the existing processes too.
+    await saveDefaults(folder, config);
+    for (let i = 0; i < 70 && activePorts.size; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(onlinePorts.size, 0);
+    assert.equal(activePorts.size, 0);
+    assert.deepEqual(nativeCalls, []);
+    const native = { ...full, trusted: true };
+    await saveDefaults(folder, { ...config, development: { launches: [native] } });
+    const reviewing = start();
+    for (let i = 0; i < 120 && !permitAsks().length; i++)
+      await new Promise((r) => setTimeout(r, 10));
+    const ask = permitAsks()[0];
+    assert.equal(ask.local?.trusted, true);
+    assert.match(ask.local!.detail!, /outside the sandbox/);
+    assert.ok(answerPermit(ask.id, ask.code, true, undefined, undefined, 'always'));
+    assert.equal((await reviewing).actionOutcome, 'changed');
+    assert.equal(
+      decisions.at(-1),
+      'You chose Always allow for “Full stack” (outside the sandbox) in this folder.'
+    );
+    assert.deepEqual(
+      nativeCalls,
+      native.services.map((s) => s.command)
+    );
+    await manageServer(turn, { action: 'stop', configuration: full.name });
+    assert.equal((await start()).actionOutcome, 'changed');
+    assert.equal(permitAsks().length, 0);
+    await manageServer(turn, { action: 'stop', configuration: full.name });
+    const audit = await mem.db.query(
+      "select scope from approval_history where chat_id=$1 and category='dev-server-trusted' and decision='allowed'",
+      [chat]
+    );
+    assert.equal(audit.rows.length, 2);
+    clean = false;
+    await decline(start(), 'dev-server');
+    clean = true;
+    revision = 'e'.repeat(40);
+    await decline(start(), 'dev-server');
+    assert.equal(nativeCalls.length, 4);
+  } finally {
+    await stopPreview(session.id);
+    multiple = false;
+  }
+});
+
+const configure =
+  'Pull PR 829, configure and start just the marketing website, and open it in Edge.';
+test('an app request retains its scope and exclusions', () => {
+  assert.deepEqual(previewIntent(configure), {
+    pr: 829,
+    server: 'start',
+    app: 'marketing',
+    configure: true,
+    browser: 'Microsoft Edge'
+  });
+  assert.equal(previewIntent('Start only the billing app')?.app, 'billing');
+  for (const ask of [
+    'Do not start the billing app',
+    'Start the billing app and the admin app',
+    'Only pull PR 829 and start the server',
+    'Run the billing app unless busy'
+  ])
+    assert.equal(previewIntent(ask), undefined);
+});
+for (const cli of ['claude', 'codex'] as const)
+  test(
+    cli +
+      ' combines workspace setup and start, checks the revision and opens only the requested app',
+    async () => {
+      multiple = false;
+      calls.length = 0;
+      const { turn, mem, chat, decisions } = await setup(cli, configure);
+      const { createFolder, moveChats } = await import('../src/lib/server/chat-folders.ts');
+      const { saveDefaults, folderDefaults, projectKey } =
+        await import('../src/lib/server/folder-defaults.ts');
+      const { folderSettings } = await import('../src/lib/server/live/folder-settings.ts');
+      const line = crypto.randomUUID();
+      await mem.db.query(
+        "insert into chat_messages (id,chat_id,role,text) values ($1,$2,'you',$3)",
+        [line, chat, configure]
+      );
+      Object.assign(turn, { list: { line } });
+      const name = cli === 'claude' ? 'South' : 'North';
+      const folder = (await createFolder(name))!.id;
+      const source = join(realpathSync(root), 'home', name);
+      mkdirSync(join(source, '.git'), { recursive: true });
+      mkdirSync(join(source, 'apps/marketing'), { recursive: true });
+      writeFileSync(join(source, 'package.json'), JSON.stringify({ workspaces: ['apps/*'] }));
+      writeFileSync(
+        join(source, 'apps/marketing/package.json'),
+        JSON.stringify({ scripts: { dev: 'hidden' } })
+      );
+      const config = { project: '~/' + name, isolated: true };
+      await saveDefaults(folder, config);
+      await moveChats([chat], folder);
+      await mem.setSetting(projectKey(chat), config.project);
+      session.worktree!.source = source;
+      session.folder = session.worktree!.folder = mkdtempSync('/private/tmp/pv-');
+      const service = {
+        command,
+        port: 4321,
+        name: 'Marketing',
+        internet: true,
+        files: [],
+        credentials: []
+      };
+      const launch = {
+        name: 'Marketing',
+        install: '' as const,
+        browser: 'Microsoft Edge' as const,
+        services: [service]
+      };
+      try {
+        revision = 'a'.repeat(40);
+        const checkout = await checkoutPull(turn, 829);
+        assert.equal(checkout.actionOutcome, 'changed', checkout.notes.join(' '));
+        const stage = await folderSettings(
+          turn,
+          { action: 'propose', configurations: [launch] },
+          turn.signal
+        );
+        assert.match(stage.notes.join(' '), /prepared/);
+        assert.equal(permitAsks().length, 0);
+        const start = manageServer(turn, { action: 'start', configuration: 'Marketing' });
+        for (let i = 0; i < 150 && !permitAsks().length; i++)
+          await new Promise((r) => setTimeout(r, 10));
+        const card = permitAsks()[0];
+        if (!card) assert.fail((await start).notes.join(' '));
+        assert.ok(card?.local?.setupPreview);
+        assert.match(JSON.stringify(card.fields), /PR #829/);
+        cold = true;
+        assert.ok(
+          answerPermit(
+            card.id,
+            card.code,
+            true,
+            undefined,
+            undefined,
+            cli === 'claude' ? 'save' : undefined
+          )
+        );
+        const result = await start;
+        assert.match(
+          decisions.at(-1)!,
+          cli === 'claude'
+            ? /approved saving “Marketing” in this folder and starting it once/
+            : /approved “Marketing”.* once/
+        );
+        assert.match(result.notes.join(' '), /Server ready/);
+        assert.equal(
+          (await requestBrowser(turn, 4321, 'Safari')).actionOutcome === 'changed',
+          false
+        );
+        assert.equal((await requestBrowser(turn)).actionOutcome, 'changed');
+        assert.equal(!!(await folderDefaults(folder)).development, cli === 'claude');
+        await stopPreview(session.id);
+        const full = {
+          ...launch,
+          name: 'Stack',
+          services: [service, { ...service, name: 'Second', port: 4567, command: 'npm run dev' }]
+        };
+        await saveDefaults(folder, {
+          ...config,
+          development: { launches: [full, { ...launch, access: 'always' }] }
+        });
+        turn.write!.previewIntent = {
+          ...previewIntent(configure),
+          checkedOut: 829,
+          checkoutHead: revision
+        };
+        assert.match(
+          (await manageServer(turn, { action: 'start', configuration: 'Stack' })).notes.join(' '),
+          /Only the requested/
+        );
+        assert.equal((await manageServer(turn, { action: 'start' })).actionOutcome, 'changed');
+        assert.equal(permitAsks().length, 0);
+        await stopPreview(session.id);
+        revision = 'b'.repeat(40);
+        assert.match((await manageServer(turn, { action: 'start' })).notes.join(' '), /revision/);
+      } finally {
+        revision = 'b'.repeat(40);
+        await stopPreview(session.id);
+        rmSync(session.folder, { recursive: true, force: true });
+      }
+    }
+  );
+
+test('older preview approvals appear only on matching turns and never duplicate live receipts', async () => {
+  const { chat } = await setup('claude');
+  const { logApproval, restorePreviewDecisions } =
+    await import('../src/lib/server/approval-history.ts');
+  await logApproval(chat, 'dev-server-internet', 'allowed', 'once');
+  await logApproval(chat, 'dev-server', 'declined', 'once');
+  await logApproval(chat, 'dev-server', 'allowed', 'request');
+  await logApproval(chat, 'dev-server', 'allowed', 'always');
+  const reply = (decisions: string[] = []) => ({
+    role: 'uuli' as const,
+    created_at: new Date(Date.now() + 1000).toISOString(),
+    trail: {
+      steps: [{ kind: 'tool' as const, text: 'Managing the local preview', at: 0 }],
+      ms: 5000,
+      summary: '',
+      decisions
+    }
+  });
+  const old = reply(['Auto approved opening the local preview in Safari.']);
+  const earlier = reply();
+  earlier.created_at = new Date(Date.now() - 10000).toISOString();
+  const recent = reply(['You chose Always allow for “Shop” in this folder.']);
+  const recovered = [old, earlier, recent];
+  await restorePreviewDecisions(chat, recovered);
+  await restorePreviewDecisions(chat, recovered);
+  assert.equal(old.trail.decisions.length, 3);
+  assert.match(old.trail.decisions[0], /^Preview approval · Internet access · Allow once · /);
+  assert.match(old.trail.decisions[1], /^Preview approval · Always allow · /);
+  assert.equal(old.trail.decisions[2], 'Auto approved opening the local preview in Safari.');
+  assert.deepEqual(earlier.trail.decisions, []);
+  assert.equal(recent.trail.decisions.length, 1);
+});

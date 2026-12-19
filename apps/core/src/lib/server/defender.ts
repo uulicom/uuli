@@ -1,4 +1,4 @@
-// Defender: how safe this Mac is today, checked read-only. Uuli never changes a setting; each
+// Defender: how safe this Mac is today, checked read-only. The report never changes a setting; each
 // finding says why and how to fix it. Secrets are counted and their files named, never read out.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,7 +8,10 @@ import { NO_HOME, readHome } from './homes.ts';
 
 export type Level = 'good' | 'warn' | 'bad' | 'info';
 
+import { firewallState, type FirewallState } from '../firewall.ts';
+
 export interface Finding {
+  firewall?: FirewallState;
   id: string;
   area: 'protection' | 'exposure' | 'secrets' | 'software';
   level: Level;
@@ -83,27 +86,41 @@ async function protection(): Promise<Finding[]> {
     pane: fvOn ? undefined : PANE.security
   });
 
-  const fwOn = /enabled/i.test(fw.out) && !/disabled/i.test(fw.out);
-  out.push({
-    id: 'firewall',
-    area: 'protection',
-    level: fwOn ? 'good' : 'warn',
-    title: fwOn ? 'The firewall is on' : 'The firewall is off',
-    detail: fwOn
-      ? /enabled/i.test(stealth.out)
-        ? 'On, in stealth mode.'
-        : 'On.'
-      : 'Apps on this Mac can accept connections from any network you join.',
-    why: 'On café and hotel Wi-Fi, the firewall stops strangers on the same network from reaching apps that listen for connections.',
-    fix: fwOn
-      ? undefined
-      : [
-          'Open Network, then Firewall.',
-          'Switch the firewall on.',
-          'Under Options, consider turning on stealth mode.'
-        ],
-    pane: fwOn ? undefined : PANE.firewall
-  });
+  const firewall = firewallState(fw);
+  if (firewall === 'unverified') {
+    out.push({
+      id: 'firewall',
+      firewall,
+      area: 'protection',
+      level: 'warn',
+      title: 'Firewall status unverified',
+      detail: 'Uuli couldn’t read the firewall switch. Check again or look in Network settings.',
+      pane: PANE.firewall
+    });
+  } else {
+    const fwOn = firewall === 'on';
+    out.push({
+      id: 'firewall',
+      firewall,
+      area: 'protection',
+      level: fwOn ? 'good' : 'warn',
+      title: fwOn ? 'The firewall is on' : 'The firewall is off',
+      detail: fwOn
+        ? /enabled/i.test(stealth.out)
+          ? 'On, in stealth mode.'
+          : 'On.'
+        : 'Apps on this Mac can accept connections from any network you join.',
+      why: 'The firewall helps block unwanted incoming connections on shared networks.',
+      fix: fwOn
+        ? undefined
+        : [
+            'Open Network, then Firewall.',
+            'Switch the firewall on.',
+            'Return to Defender and choose Check again to verify the firewall switch.'
+          ],
+      pane: fwOn ? undefined : PANE.firewall
+    });
+  }
 
   const gkOn = /enabled/i.test(gk.out + gk.err);
   out.push({

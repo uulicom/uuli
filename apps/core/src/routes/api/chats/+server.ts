@@ -1,3 +1,5 @@
+import { logApproval } from '#lib/server/approval-history.ts';
+import { faster, type ChatChoice } from '#lib/chats/models.ts';
 import { checkedChoice, chatChoiceKey } from '#lib/server/chat-models.ts';
 import { checkInput } from '#lib/server/direct-input.ts';
 import { error, json } from '@sveltejs/kit';
@@ -14,6 +16,17 @@ const EMPTY_KEPT = '10 minutes';
  * only in the chat itself.
  */
 export async function GET(event?: { url: URL }) {
+  if (import.meta.env?.DEV && event?.url.searchParams.has('pulls')) {
+    const { visiblePulls } = await import('#lib/server/live/pull-watch.ts');
+    if (event.url.searchParams.has('resources')) {
+      const { resources } = await import('#lib/server/live/resources.ts');
+      return json(
+        { rows: await visiblePulls(), ...(await resources()) },
+        { headers: { 'cache-control': 'no-store' } }
+      );
+    }
+    return json(await visiblePulls(), { headers: { 'cache-control': 'no-store' } });
+  }
   if (event?.url.searchParams.has('activity'))
     return json({ active: activeChats() }, { headers: { 'cache-control': 'no-store' } });
   return json({ chats: await shownChats(await listChats()) });
@@ -43,7 +56,11 @@ export async function POST({ request }) {
   );
   for (const { id } of empty.rows) await deleteChat(id, { onlyEmpty: true });
   const choice = body.choice != null ? await checkedChoice(body.choice) : null;
-  const chat = await createChat(body);
+  const chat = await createChat(body, !choice);
   if (choice) await (await memory()).setSetting(chatChoiceKey(chat.id), choice);
+  const applied =
+    choice ??
+    (body.folder ? await (await memory()).getSetting<ChatChoice>(chatChoiceKey(chat.id)) : null);
+  if (faster(applied?.mode)) await logApproval(chat.id, 'chat-mode', 'allowed', 'chat');
   return json({ chat });
 }

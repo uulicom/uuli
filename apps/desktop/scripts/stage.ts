@@ -39,6 +39,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { dictationFiles } from '../../../packages/models/src/dictation-files.ts';
 import { readManifest } from '../../../packages/models/scripts/shipping.ts';
 
@@ -484,6 +485,26 @@ function size(dir: string): string {
   return `${Math.round(bytes(dir) / 1e6)} MB`;
 }
 
+// A chat driver can run without permission to use any connected service.
+export async function checkChatDefaults(chat: Response) {
+  if (!chat.ok) throw Error(`The chat tools preview returned HTTP ${chat.status}.`);
+  const state = (await chat.json()) as Record<string, unknown> | null;
+  const defaults = {
+    available: true,
+    connectors: false,
+    keychain: false,
+    permissions: [],
+    grants: [],
+    skills: null,
+    commands: null,
+    otherPreviews: false
+  };
+  for (const [field, expected] of Object.entries(defaults)) {
+    if (!isDeepStrictEqual(state?.[field], expected))
+      throw Error(`Unexpected ${field} setting for chat tools on a new profile.`);
+  }
+}
+
 /** Start the staged core on a spare port and home, and wait for it to answer. */
 async function smoke(withPostgres: boolean): Promise<void> {
   const port = 4690;
@@ -551,13 +572,7 @@ async function smoke(withPostgres: boolean): Promise<void> {
         console.log(`Smoke: memory opened on ${h.memory}.`);
         if (process.platform === 'darwin') {
           const chat = await fetch(`http://127.0.0.1:${port}/api/agent-tools?preview`, { headers });
-          const state = (await chat.json()) as {
-            available?: boolean;
-            enabled?: boolean;
-            connectors?: boolean;
-          };
-          if (!chat.ok || !state.available || state.enabled !== false || state.connectors !== false)
-            throw Error('Expected desktop chat tools with no permissions on a new profile.');
+          await checkChatDefaults(chat);
           console.log('Smoke: desktop chat tools are available with permissions off.');
         }
         if (!WINDOWS) {

@@ -13,6 +13,7 @@
   let {
     title,
     confirm,
+    wide = false,
     busy = false,
     danger = true,
     onconfirm,
@@ -23,6 +24,7 @@
     title: string;
     /** The danger button's words: "Delete 7 chats". */
     confirm: string;
+    wide?: boolean;
     busy?: boolean;
     danger?: boolean;
     onconfirm: () => void | Promise<void>;
@@ -83,7 +85,9 @@
     aria-labelledby="{uid}-title"
     aria-describedby={children ? `${uid}-body` : undefined}
     tabindex="-1"
-    class="bg-surface-card border-border-control shadow-3 relative flex w-full max-w-[26rem] flex-col gap-3 rounded-16 border p-5 outline-none"
+    class="bg-surface-card border-border-control shadow-3 relative flex w-full {wide
+      ? 'max-w-[32rem]'
+      : 'max-w-[26rem]'} flex-col gap-3 rounded-16 border p-5 outline-none"
     in:fly={{ y: 10, duration: ms(180) }}
     out:fade={{ duration: ms(100) }}
     onkeydown={key}

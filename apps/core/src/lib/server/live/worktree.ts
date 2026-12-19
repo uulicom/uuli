@@ -1,0 +1,689 @@
+// The start card chooses one of two local revisions. No command or path comes from the AI.
+// docs/decisions/2026-12-17_isolated-worktrees.md
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import type { AccessChoice } from '@uuli/contract';
+import { memory } from '@uuli/memory';
+import { isUnavailable, run, runGrouped, trashFiles } from '@uuli/platform';
+import { previousTreesKey, treeKey, connectorKey } from '../folder-defaults.ts';
+import { readHome } from '../homes.ts';
+import { boxMissing, gitFolderOf, SANDBOX_EXEC } from './box.ts';
+import { recordDone, recordStart, newId } from './journal.ts';
+import { addable } from './write-scope.ts';
+import {
+  reserveCheckout,
+  sharedCheckout,
+  sessionOf,
+  startSession,
+  stopSession,
+  recentTrees,
+  type Checkout
+} from './session.ts';
+import { record } from '../diagnostics.ts';
+import { commandsRunning } from './guard.ts';
+
+export type Worktree = {
+  source: string;
+  common: string;
+  folder: string;
+  branch: string;
+  initial?: string;
+};
+export type StartMode = 'current' | 'head' | 'main' | 'local' | 'resume';
+
+const failure = (message: string) => ({ ok: false as const, message });
+const missing =
+  'Uuli couldn’t verify this worktree. Check the project and branch or start a new worktree.';
+const directory = (path: string) =>
+  lstatSync(path, { throwIfNoEntry: false })?.isDirectory() && realpathSync(path) === path;
+const location = () => join(realpathSync(readHome()!), 'Uuli Worktrees');
+
+// The project selected in folder settings can itself be a linked checkout.
+function commonDir(source: string) {
+  const marker = join(source, '.git');
+  if (directory(marker)) return marker;
+  if (!lstatSync(marker).isFile()) return null;
+  const common = gitFolderOf(source);
+  if (!common || basename(common) !== '.git' || !directory(common)) return null;
+  const reg = readFileSync(marker, 'utf8').trimEnd().slice('gitdir: '.length);
+  if (
+    dirname(reg) !== join(common, 'worktrees') ||
+    !directory(reg) ||
+    readFileSync(join(reg, 'gitdir'), 'utf8').trimEnd() !== marker
+  )
+    return null;
+  return common;
+}
+
+// This is a hint for the picker. Git verifies the chosen commit again at start.
+export function preferredBase(source: string, access: AccessChoice): 'main' | 'local' | 'head' {
+  try {
+    const repo = addable(source, access);
+    if (!repo.ok || repo.kind !== 'code') return 'head';
+    const common = commonDir(repo.path);
+    if (!common || !addable(dirname(common), access).ok) return 'head';
+    const packed = join(common, 'packed-refs');
+    const info = lstatSync(packed, { throwIfNoEntry: false });
+    const refs = info?.isFile() && info.size <= 4_000_000 ? readFileSync(packed, 'utf8') : '';
+    for (const [key, name] of [
+      ['main', 'refs/remotes/origin/main'],
+      ['local', 'refs/heads/main']
+    ] as const) {
+      const ref = join(common, name);
+      if (lstatSync(ref, { throwIfNoEntry: false })?.isFile() || refs.includes(' ' + name + '\n'))
+        return key;
+    }
+  } catch {
+    // No readable main ref. Show the explicit current commit option.
+  }
+  return 'head';
+}
+
+// Check both halves of the Git link. A renamed, replaced or switched checkout cannot inherit a grant.
+export function linked(tree: Worktree) {
+  try {
+    const { source, folder, branch } = tree;
+    if (
+      !readHome() ||
+      dirname(folder) !== location() ||
+      !directory(folder) ||
+      commonDir(source) !== tree.common
+    )
+      return false;
+    const marker = join(folder, '.git');
+    if (!lstatSync(marker).isFile()) return false;
+    const reg = join(tree.common, 'worktrees', basename(folder));
+    if (!directory(reg) || readFileSync(marker, 'utf8').trimEnd() !== 'gitdir: ' + reg)
+      return false;
+    const value = (name: string) => readFileSync(join(reg, name), 'utf8').trimEnd();
+    return (
+      value('gitdir') === marker &&
+      realpathSync(join(reg, value('commondir'))) === tree.common &&
+      value('HEAD') === 'ref: refs/heads/' + branch
+    );
+  } catch {
+    return false;
+  }
+}
+
+// Only Git itself may write the managed checkout and its registration. This profile is never used
+// for chat commands. Disable hooks, external programs, network and global Git configuration.
+type GitMode = 'create' | 'inspect' | 'unregister' | 'remove';
+const profile = (mode: GitMode) => `(version 1)
+(allow default)
+(deny network*)
+(deny file-write*)
+(allow file-write* (literal "/dev/null"))
+${mode === 'unregister' || mode === 'remove' ? '(allow file-write* (subpath (param "REG")))' : ''}
+${mode === 'remove' ? '(allow file-write* (subpath (param "DEST")))' : ''}
+${
+  mode === 'create'
+    ? `(allow file-write* (subpath (param "DEST"))
+  (literal (param "WORKTREES")) (subpath (param "REG"))
+  (literal (param "HEADS")) (literal (param "LOGS"))
+  (literal (param "REF")) (literal (param "LOCK")) (literal (param "LOG")))`
+    : ''
+}
+(deny process-exec*)
+(allow process-exec* (literal "/usr/bin/git")
+  (regex #"^/Applications/Xcode[^/]*[.]app/Contents/Developer/usr/(bin|libexec/git-core)/git$")
+  (regex #"^/Library/Developer/CommandLineTools/usr/(bin|libexec/git-core)/git$"))`;
+
+async function git(tree: Worktree, cwd: string, args: string[], mode: GitMode = 'create') {
+  const tool = await run('/usr/bin/xcrun', ['--find', 'git'], {
+    timeoutMs: 5000,
+    env: { PATH: '/usr/bin:/bin' }
+  });
+  const gitPath = tool.stdout.trim();
+  if (
+    !tool.ok ||
+    !/^\/(?:Applications\/Xcode[^/]*\.app\/Contents\/Developer|Library\/Developer\/CommandLineTools)\/usr\/bin\/git$/.test(
+      gitPath
+    )
+  )
+    return null;
+  const root = tree.common;
+  const heads = join(root, 'refs', 'heads');
+  const logs = join(root, 'logs', 'refs', 'heads');
+  const params = {
+    DEST: tree.folder,
+    WORKTREES: join(root, 'worktrees'),
+    REG: join(root, 'worktrees', basename(tree.folder)),
+    HEADS: join(heads, 'uuli'),
+    LOGS: join(logs, 'uuli'),
+    REF: join(heads, tree.branch),
+    LOCK: join(heads, tree.branch + '.lock'),
+    LOG: join(logs, tree.branch)
+  };
+  const result = await runGrouped(
+    SANDBOX_EXEC,
+    [
+      '-p',
+      profile(mode),
+      ...Object.entries(params).flatMap(([k, v]) => ['-D', k + '=' + v]),
+      gitPath,
+      '--no-pager',
+      '-c',
+      'core.hooksPath=/dev/null',
+      '-c',
+      'core.fsmonitor=false',
+      '-c',
+      'submodule.recurse=false',
+      '-c',
+      'core.sparseCheckout=false',
+      ...args
+    ],
+    {
+      cwd,
+      ms: 120_000,
+      env: {
+        PATH: '/usr/bin:/bin',
+        HOME: '/var/empty',
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_NO_LAZY_FETCH: '1',
+        GIT_ALLOW_PROTOCOL: '',
+        GIT_TERMINAL_PROMPT: '0',
+        GIT_OPTIONAL_LOCKS: '0',
+        LC_ALL: 'C'
+      }
+    }
+  );
+
+  if (!result.started || result.code !== 0 || result.timedOut || result.printed > result.out.length)
+    return null;
+  return mode === 'inspect' ? result.out : result.out.trim();
+}
+
+export async function cleanPreview(tree: Worktree) {
+  return (
+    linked(tree) &&
+    (await git(
+      tree,
+      tree.folder,
+      ['status', '--porcelain=v1', '--untracked-files=normal'],
+      'inspect'
+    )) === '' &&
+    linked(tree)
+  );
+}
+
+export async function previewHead(tree: Worktree) {
+  if (!linked(tree)) return;
+  const sha = (await git(tree, tree.folder, ['rev-parse', '--verify', 'HEAD'], 'inspect'))?.trim();
+  return sha && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha) && linked(tree) ? sha : undefined;
+}
+
+// check-ignore without --no-index excludes tracked paths, including missing tracked files.
+export async function unignoredPreviewFile(tree: Worktree, paths: string[]) {
+  if (!paths.length) return;
+  if (!linked(tree)) return paths[0];
+  const result = await git(tree, tree.folder, ['check-ignore', '--', ...paths], 'inspect');
+  const ignored = new Set(result?.trimEnd().split('\n'));
+  return linked(tree) ? paths.find((path) => !ignored.has(path)) : paths[0];
+}
+
+async function create(
+  chat: string,
+  source: string,
+  base: 'main' | 'local' | 'head',
+  access: AccessChoice
+) {
+  const root = location();
+  const common = commonDir(source);
+  if (!common || !addable(dirname(common), access).ok)
+    return failure('Choose a Git checkout whose main project Uuli can access.');
+  if (!existsSync(root)) mkdirSync(root, { mode: 0o700 });
+  if (
+    !directory(root) ||
+    source === root ||
+    root.startsWith(source + '/') ||
+    existsSync(join(root, '.git'))
+  )
+    return failure(
+      'Choose a project outside ~/Uuli Worktrees and check that folder is not a link or repository.'
+    );
+  const slug =
+    basename(source)
+      .replace(/[^a-zA-Z0-9_-]/g, '-')
+      .slice(0, 48) +
+    '-' +
+    randomBytes(6).toString('hex');
+  const tree: Worktree = { source, common, folder: join(root, slug), branch: 'uuli/' + slug };
+  const ref =
+    base === 'main' ? 'refs/remotes/origin/main' : base === 'local' ? 'refs/heads/main' : 'HEAD';
+  const sha = await git(tree, source, ['rev-parse', '--verify', '-q', ref + '^{commit}']);
+  if (!sha || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha))
+    return failure(
+      base === 'main'
+        ? 'No local origin/main commit is available. Choose the current commit or fetch main first.'
+        : 'Uuli needs a local Git commit to start an isolated worktree.'
+    );
+  const step = recordStart({
+    chat,
+    kind: 'worktree',
+    set: newId('c'),
+    path: tree.folder,
+    bytes: 0,
+    before: null,
+    after: null
+  });
+  let ok = false;
+  try {
+    const r = await git(tree, source, [
+      'worktree',
+      'add',
+      '--quiet',
+      '--no-track',
+      '-b',
+      tree.branch,
+      '--',
+      tree.folder,
+      sha
+    ]);
+    ok =
+      r !== null &&
+      linked(tree) &&
+      (await git(tree, tree.folder, ['rev-parse', '--verify', 'HEAD'])) === sha &&
+      (await git(tree, tree.folder, ['status', '--porcelain=v1', '--untracked-files=all'])) === '';
+    if (!ok)
+      return failure(
+        'Uuli couldn’t finish creating the worktree. No session started. Check ~/Uuli Worktrees before trying again.'
+      );
+    return { ok: true as const, tree: { ...tree, initial: sha } };
+  } finally {
+    recordDone(step.id, ok);
+  }
+}
+
+const starting = new Set<string>();
+const unsafe = 'Uuli couldn’t verify this worktree. You can still end the session and keep it.';
+const inUse = 'Finish the running work before cleaning up this worktree.';
+const registration = (tree: Worktree) => join(tree.common, 'worktrees', basename(tree.folder));
+
+// A stopped checkout is a cleanup target only. Never start a session or grant
+// writes to inspect it. Use the latest saved record in preference to older ones.
+async function chatCheckouts(ids: string[]) {
+  const found = new Map<string, Checkout>();
+  const wanted = new Set(ids);
+  const add = (chat: string, tree: Worktree) => {
+    if (!tree?.folder) return;
+    const active = sessionOf(chat);
+    const id = active?.worktree?.folder === tree.folder ? active.id : null;
+    found.set(JSON.stringify([chat, tree.folder]), {
+      chat,
+      folder: tree.folder,
+      id,
+      worktree: tree
+    });
+  };
+  for (const s of recentTrees(wanted)) add(s.chat, s.worktree!);
+  const keys = new Map(
+    ids.flatMap(
+      (id) =>
+        [
+          [treeKey(id), id],
+          [previousTreesKey(id), id]
+        ] as const
+    )
+  );
+  const settings = await (
+    await memory()
+  ).db.query<{ key: string; value: Worktree | Worktree[] }>(
+    'select key,value from settings where key=any($1::text[])',
+    [Array.from(keys.keys())]
+  );
+  for (const { key, value } of settings.rows) {
+    for (const tree of Array.isArray(value) ? value : [value]) add(keys.get(key)!, tree);
+  }
+  return [...found.values()].filter((s) => existsSync(s.folder));
+}
+
+export async function reviewChatTrees(ids: string[], busy: (chat: string) => boolean) {
+  const rows = [];
+  for (const target of await chatCheckouts(ids)) {
+    const review =
+      busy(target.chat) || commandsRunning(target.folder) || starting.has(target.chat)
+        ? { reason: inUse }
+        : await reviewRemoval(target);
+    rows.push({
+      chat: target.chat,
+      name: basename(target.folder),
+      active: target.id !== null,
+      ...review
+    });
+  }
+  return rows;
+}
+
+export async function cleanChatTree(
+  chat: string,
+  name: string,
+  mode: 'trash' | 'permanent',
+  token: string,
+  busy: () => boolean,
+  trash = trashFiles
+) {
+  const target = (await chatCheckouts([chat])).find((s) => basename(s.folder) === name);
+  if (!target) return failure(unsafe);
+  const result = await removeWorktree(target, mode, token, busy, trash);
+  return { ...result, session: target.id };
+}
+
+function removable(session: Checkout, tree: Worktree) {
+  const reg = registration(tree);
+  return (
+    (session.id === null || sessionOf(session.chat)?.id === session.id) &&
+    session.folder === tree.folder &&
+    tree.source !== tree.folder &&
+    tree.branch === 'uuli/' + basename(tree.folder) &&
+    /^[a-zA-Z0-9_-]{1,48}-[0-9a-f]{12}$/.test(basename(tree.folder)) &&
+    linked(tree) &&
+    !sharedCheckout(session) &&
+    ![
+      'locked',
+      'index.lock',
+      'HEAD.lock',
+      'MERGE_HEAD',
+      'REBASE_HEAD',
+      'rebase-merge',
+      'rebase-apply',
+      'CHERRY_PICK_HEAD',
+      'REVERT_HEAD',
+      'sequencer',
+      'modules'
+    ].some((name) => lstatSync(join(reg, name), { throwIfNoEntry: false }))
+  );
+}
+
+type Removal = { token: string; deleteToken: string; dirty: boolean } | { reason: string };
+export async function reviewRemoval(session: Checkout): Promise<Removal> {
+  const tree = session.worktree;
+  try {
+    if (!tree || !removable(session, tree)) return { reason: unsafe };
+    const mem = await memory();
+    const saved =
+      session.id !== null
+        ? await mem.getSetting<Worktree>(treeKey(session.chat))
+        : (await chatCheckouts([session.chat])).find(
+            (s) => s.folder === tree.folder && s.id === null
+          )?.worktree;
+    const access = await mem.getSetting<AccessChoice>('access');
+    if (
+      !saved ||
+      saved.source !== tree.source ||
+      saved.folder !== tree.folder ||
+      saved.branch !== tree.branch ||
+      saved.common !== tree.common ||
+      !access?.liveReads ||
+      !access.liveWrites ||
+      access.privateMode ||
+      !addable(tree.source, access).ok ||
+      boxMissing()
+    )
+      return { reason: unsafe };
+    const inspect = (args: string[]) => git(tree, tree.folder, args, 'inspect');
+    const [head, status] = await Promise.all([
+      inspect(['rev-parse', '--verify', 'HEAD']),
+      inspect([
+        'status',
+        '--porcelain=v1',
+        '--no-renames',
+        '-z',
+        '--untracked-files=all',
+        '--ignored=matching',
+        '--ignore-submodules=none'
+      ])
+    ]);
+    if (
+      !head ||
+      !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head.trim()) ||
+      status === null ||
+      !removable(session, tree)
+    )
+      return { reason: unsafe };
+    const entries = status.split('\0').filter(Boolean);
+    // The Git index may hold a staged version that no longer exists in the folder.
+    if (entries.some((e) => ![' ', '?', '!'].includes(e[0])))
+      return {
+        reason: 'Commit or unstage your staged changes before cleaning up this worktree.'
+      };
+    const dirty = entries.some((e) => e[0] !== '!');
+    const identity = (path: string) => {
+      const s = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      return s ? `${s.dev}:${s.ino}:${s.mtimeNs}:${s.ctimeNs}` : null;
+    };
+    // Status alone doesn't change when someone edits an already modified file.
+    const changed = entries.map((e) => {
+      const path = join(tree.folder, e.slice(3));
+      if (!path.startsWith(tree.folder + '/') || !directory(dirname(path))) return null;
+      return identity(path);
+    });
+    const token = createHash('sha256')
+      .update(
+        JSON.stringify([
+          session.chat,
+          session.id,
+          tree,
+          head,
+          status,
+          changed,
+          identity(tree.folder),
+          identity(registration(tree)),
+          identity(join(tree.folder, '.git'))
+        ])
+      )
+      .digest('hex');
+    // A reviewed Trash request must never be accepted as a permanent deletion.
+    const deleteToken = createHash('sha256')
+      .update('delete:' + token)
+      .digest('hex');
+    return { token, deleteToken, dirty };
+  } catch {
+    return { reason: unsafe };
+  }
+}
+
+export async function removeWorktree(
+  session: Checkout,
+  mode: 'trash' | 'permanent',
+  token: unknown,
+  answering: () => boolean,
+  trash = trashFiles
+) {
+  const tree = session.worktree;
+  if (
+    !tree ||
+    (mode !== 'trash' && mode !== 'permanent') ||
+    typeof token !== 'string' ||
+    starting.has(session.chat)
+  )
+    return failure(unsafe);
+  const permanent = mode === 'permanent';
+  starting.add(session.chat);
+  let outcome: 'trashed' | 'deleted' | 'cleanupFailed' = 'cleanupFailed';
+  let release: (() => void) | null = null;
+  try {
+    const check = await reviewRemoval(session);
+    if ('reason' in check) return failure(check.reason);
+    if ((permanent ? check.deleteToken : check.token) !== token)
+      return failure('The worktree changed. Review it again before cleanup.');
+    if (answering() || commandsRunning(session.folder) || !removable(session, tree))
+      return failure(inUse);
+    release = reserveCheckout(session);
+    if (!release) return failure(inUse);
+    const step = recordStart({
+      chat: session.chat,
+      kind: permanent ? 'worktreeDelete' : 'worktreeTrash',
+      set: newId('c'),
+      path: tree.folder,
+      bytes: 0,
+      before: null,
+      after: null
+    });
+    let removed = false;
+    try {
+      if (permanent) {
+        // Only Git can remove the verified checkout and its own registration. One
+        // --force permits reviewed edits, never a locked checkout. Keep all refs.
+        const result = await git(
+          tree,
+          tree.source,
+          ['worktree', 'remove', ...(check.dirty ? ['--force'] : []), '--', tree.folder],
+          'remove'
+        );
+        removed =
+          result !== null &&
+          !lstatSync(tree.folder, { throwIfNoEntry: false }) &&
+          !lstatSync(registration(tree), { throwIfNoEntry: false });
+        if (!removed)
+          return failure(
+            'Git couldn’t finish deleting the worktree. Check the folder for remaining files.'
+          );
+      } else {
+        const result = await trash([tree.folder]);
+        removed =
+          !isUnavailable(result) &&
+          !!result[0] &&
+          !lstatSync(tree.folder, { throwIfNoEntry: false });
+        if (!removed)
+          return failure(
+            'Finder couldn’t move the worktree to Trash. Check the folder and Finder permissions.'
+          );
+      }
+    } finally {
+      recordDone(step.id, removed);
+    }
+    if (session.id !== null) stopSession(session.chat);
+    const mem = await memory();
+    await mem.db.query("delete from settings where key=$1 and value->>'folder'=$2", [
+      treeKey(session.chat),
+      tree.folder
+    ]);
+    const previous = await mem.getSetting<Worktree[]>(previousTreesKey(session.chat));
+    if (previous?.some((t) => t.folder === tree.folder))
+      await mem.setSetting(
+        previousTreesKey(session.chat),
+        previous.filter((t) => t.folder !== tree.folder)
+      );
+    if (permanent) {
+      outcome = 'deleted';
+      return { ok: true as const };
+    }
+    const cleared = await git(
+      tree,
+      tree.source,
+      ['worktree', 'remove', '--', tree.folder],
+      'unregister'
+    );
+    if (cleared === null)
+      return {
+        ok: true as const,
+        warning: 'The worktree is in Trash, but Git still lists it. The branch is safe.'
+      };
+    outcome = 'trashed';
+    return { ok: true as const };
+  } catch {
+    return failure('Uuli couldn’t finish cleanup. Check the worktree folder and Git status.');
+  } finally {
+    release?.();
+    starting.delete(session.chat);
+    record('chat.worktree', { outcome });
+  }
+}
+
+export async function beginWork(chat: string, path: string, mode: StartMode) {
+  if (starting.has(chat) || sessionOf(chat))
+    return failure('A session is already starting or active in this chat.');
+  starting.add(chat);
+  const isolated = mode !== 'current';
+  let outcome: 'created' | 'resumed' | 'failed' = 'failed';
+  try {
+    const mem = await memory();
+    const access = await mem.getSetting<AccessChoice>('access');
+    if (!access?.liveReads || !access.liveWrites || access.privateMode)
+      return failure('Enable file access before starting work.');
+    const connectors = (await mem.getSetting<boolean>(connectorKey(chat))) !== false;
+    if (!isolated) return startSession(chat, path, access, Date.now(), undefined, connectors);
+    const a = addable(path, access);
+    if (!a.ok || a.kind !== 'code' || !readHome() || boxMissing())
+      return failure('Choose an available Git project on this Mac.');
+    let tree: Worktree;
+    if (mode === 'resume') {
+      const saved = await mem.getSetting<Worktree>(treeKey(chat));
+      if (!saved || saved.source !== a.path || !linked(saved)) return failure(missing);
+      tree = saved;
+    } else {
+      const made = await create(chat, a.path, mode, access);
+      if (!made.ok) return made;
+      tree = made.tree;
+      const previous = await chatCheckouts([chat]);
+      if (previous.length)
+        await mem.setSetting(
+          previousTreesKey(chat),
+          previous.map((s) => s.worktree)
+        );
+      await mem.setSetting(treeKey(chat), tree);
+    }
+    const now = await mem.getSetting<AccessChoice>('access');
+    if (
+      !now?.liveReads ||
+      !now.liveWrites ||
+      now.privateMode ||
+      !addable(a.path, now).ok ||
+      !linked(tree) ||
+      sessionOf(chat)
+    )
+      return failure(missing);
+    const result = startSession(chat, tree.folder, now, Date.now(), tree, connectors);
+    if (result.ok) outcome = mode === 'resume' ? 'resumed' : 'created';
+    return result;
+  } catch {
+    return failure(
+      'Uuli couldn’t open this checkout. Check the project folder and Git installation.'
+    );
+  } finally {
+    starting.delete(chat);
+    if (isolated) record('chat.worktree', { outcome });
+  }
+}
+
+// Never repurpose a checkout with local work, even ignored output or a clean local commit.
+export async function pristine(tree: Worktree) {
+  return (
+    !!tree.initial &&
+    /^uuli\/[\w.-]+$/.test(tree.branch) &&
+    linked(tree) &&
+    (await git(tree, tree.folder, ['rev-parse', '--verify', 'HEAD'])) === tree.initial &&
+    (await git(
+      tree,
+      tree.folder,
+      ['status', '--porcelain=v1', '--ignored', '--untracked-files=all'],
+      'inspect'
+    )) === ''
+  );
+}
+
+export async function checkoutFetched(
+  tree: Worktree,
+  sha: string,
+  allowed: () => Promise<boolean>
+) {
+  if (!/^[a-f0-9]{40}$/.test(sha) || !(await pristine(tree)) || !(await allowed()) || !linked(tree))
+    return false;
+  // -B moves only our fresh branch, including for a PR based on an older main. Never force files.
+  const result = await git(tree, tree.folder, [
+    'checkout',
+    '--quiet',
+    '--no-overwrite-ignore',
+    '-B',
+    tree.branch,
+    sha
+  ]);
+  return (
+    result !== null &&
+    linked(tree) &&
+    (await git(tree, tree.folder, ['rev-parse', '--verify', 'HEAD'])) === sha
+  );
+}

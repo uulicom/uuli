@@ -149,3 +149,37 @@ test('the signed-in window alone cannot report a verified update', () => {
   event.request.headers.set('x-uuli-shell', KEY);
   assert.equal(fromShell(event.request), true);
 });
+
+test('only a successful shell sign-in restores a page during a command', async () => {
+  const { boxRunning, restoreDevPage, whileCommandsRun } =
+    await import('../src/lib/server/live/guard.ts');
+  const stop = boxRunning();
+  try {
+    const tab = ev('/api/chats');
+    const valid = ev('/sign-in?key=' + KEY);
+    const invalid = ev('/sign-in?key=wrong');
+    const refused = lock(invalid)!;
+    restoreDevPage(invalid.url, refused);
+    assert.equal(refused.headers.get('set-cookie'), null);
+    const signed = lock(valid)!;
+    restoreDevPage(valid.url, signed);
+    const page = signed.headers.getSetCookie().find((s) => s.startsWith('uuli_page_4600='));
+    assert.ok(page?.includes('HttpOnly'));
+    const get = (name: string) =>
+      name === 'uuli_page_4600' ? page?.split(';')[0].split('=')[1] : undefined;
+    const set = () => {};
+    assert.equal(whileCommandsRun({ ...tab, cookies: { get, set } }), null);
+    assert.equal(whileCommandsRun({ ...tab, cookies: { get: () => undefined, set } })?.status, 403);
+  } finally {
+    stop();
+  }
+});
+
+test('Dev reopens a single active chat, groups its services and leaves unrelated destinations alone', async () => {
+  const { resumePage } = await import('../src/lib/server/runtime.ts');
+  assert.equal(resumePage([], []), '/');
+  assert.equal(resumePage(['a'], ['b']), '/chats/a');
+  assert.equal(resumePage([], ['b', 'b']), '/chats/b');
+  assert.equal(resumePage(['a', 'b'], []), '/home');
+  assert.equal(resumePage([], ['../bad']), '/home');
+});

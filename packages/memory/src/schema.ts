@@ -270,6 +270,18 @@ create table if not exists chats (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+-- Decisions only. No card data, command arguments, paths, addresses or approval tokens.
+create table if not exists approval_history (
+  id text primary key,
+  decided_at timestamptz not null default now(),
+  chat_id text references chats (id) on delete cascade,
+  provider text,
+  profile_id text,
+  category text not null,
+  decision text not null,
+  scope text not null
+);
+create index if not exists approval_history_time on approval_history (decided_at);
 create table if not exists chat_messages (
   id text primary key,
   chat_id text not null references chats (id) on delete cascade,

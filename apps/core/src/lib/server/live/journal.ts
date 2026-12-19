@@ -30,7 +30,17 @@ import { uuliHome } from '@uuli/memory';
 /** How long the file as it was is kept after a change. */
 export const KEEP_DAYS = 30;
 
-export type StepKind = 'edit' | 'write' | 'create' | 'delete' | 'move' | 'command' | 'commit';
+export type StepKind =
+  | 'edit'
+  | 'write'
+  | 'create'
+  | 'delete'
+  | 'move'
+  | 'command'
+  | 'commit'
+  | 'worktree'
+  | 'worktreeTrash'
+  | 'worktreeDelete';
 
 /** One change Uuli made, as the journal holds it. */
 export interface Step {
@@ -73,6 +83,7 @@ type Line =
       changed?: string[];
       commit?: Step['commit'];
     }
+  | { type: 'published'; id: string }
   | { type: 'undo'; id: string; at: string; ok: boolean };
 
 /** What the journal knows of a step now. */
@@ -80,6 +91,7 @@ export interface StepState extends Step {
   done: boolean;
   ok: boolean;
   undone: boolean;
+  published?: boolean;
 }
 
 export const changesDir = (): string => join(uuliHome(), 'changes');
@@ -121,6 +133,9 @@ export function steps(): StepState[] {
       if (l.after !== undefined) s.after = l.after;
       if (l.changed) s.changed = l.changed;
       if (l.commit) s.commit = l.commit;
+    } else if (l.type === 'published') {
+      const s = byId.get(l.id);
+      if (s) s.published = true;
     } else if (l.type === 'undo') {
       const s = byId.get(l.id);
       if (s && l.ok) s.undone = true;
@@ -349,6 +364,9 @@ export function recordDone(
   write({ type: 'done', id, ok, ...more });
 }
 
+export function recordPublished(id: string) {
+  write({ type: 'published', id });
+}
 export function recordUndo(id: string, ok: boolean): void {
   write({ type: 'undo', id, at: new Date().toISOString(), ok });
 }

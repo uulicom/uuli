@@ -1,0 +1,92 @@
+import type { ProviderQuestion } from '#lib/permits/types.ts';
+import { sensitiveInput } from '../direct-input.ts';
+
+export type QuestionHandler = (
+  questions: ProviderQuestion[],
+  signal: AbortSignal
+) => Promise<string[][] | null>;
+
+function text(value: unknown, limit: number): value is string {
+  return (
+    typeof value === 'string' &&
+    !!value.trim() &&
+    value.length <= limit &&
+    !/[\p{Cf}\p{Cc}]/u.test(value.replace(/[\n\r\t]/g, '')) &&
+    !sensitiveInput(value)
+  );
+}
+
+// The provider owns the ids. Only positional answers come back from the window.
+export function questionsOf(provider: 'Claude' | 'Codex', raw: unknown): ProviderQuestion[] | null {
+  if (!Array.isArray(raw) || !raw.length || raw.length > 4) return null;
+  const result: ProviderQuestion[] = [];
+  for (const q of raw) {
+    const id = provider === 'Claude' ? q?.question : q?.id;
+    if (
+      !text(id, 2000) ||
+      !text(q.question, 2000) ||
+      q.isSecret ||
+      result.some((r) => r.id === id) ||
+      ['__proto__', 'constructor', 'prototype'].includes(id)
+    )
+      return null;
+    const options = q.options ?? [];
+    if (!Array.isArray(options) || options.length > 12) return null;
+    const choices: ProviderQuestion['choices'] = [];
+    for (const option of options) {
+      const description = option?.description ?? '';
+      if (
+        !text(option?.label, 400) ||
+        (description !== '' && !text(description, 1500)) ||
+        choices.some((c) => c.label === option.label)
+      )
+        return null;
+      choices.push({ label: option.label, description });
+    }
+    result.push({
+      id,
+      question: q.question,
+      choices,
+      multiple: provider === 'Claude' && q.multiSelect === true
+    });
+  }
+  return result;
+}
+
+// Newer Codex models deliver a batch on an async agent message, without question ids.
+export function asyncQuestions(raw: unknown): ProviderQuestion[] | null {
+  if (!Array.isArray(raw) || raw.length > 4) return null;
+  const batch = [];
+  for (const q of raw) {
+    const options = q?.options ?? [];
+    if (!Array.isArray(options) || options.length > 12 || q?.isSecret) return null;
+    batch.push({
+      id: String(batch.length + 1),
+      question: q?.title,
+      options: options.map((label: unknown) => ({ label }))
+    });
+  }
+  return questionsOf('Codex', batch);
+}
+
+export function validReplies(
+  questions: ProviderQuestion[],
+  replies: unknown
+): replies is string[][] {
+  return (
+    Array.isArray(replies) &&
+    replies.length === questions.length &&
+    questions.every((q, i) => {
+      const answers = replies[i];
+      return (
+        Array.isArray(answers) &&
+        answers.length > 0 &&
+        answers.length <= 12 &&
+        new Set(answers).size === answers.length &&
+        answers.every((a) => text(a, 2000)) &&
+        (answers.length === 1 ||
+          (q.multiple && answers.every((a) => q.choices.some((c) => c.label === a))))
+      );
+    })
+  );
+}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Dropdown from '#lib/ui/Dropdown.svelte';
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import { missingLink, fillLink } from './release-link.ts';
   import { slide } from 'svelte/transition';
@@ -193,15 +194,15 @@
         ? 'Draft for ' + to
         : shapeLabel(r.shape, sends, r.app)}
       {#if alternatives.length > 1 && !reviewing && !editing && !holding && !over}
-        <select
-          class="bg-surface-inset text-caption ms-auto max-w-28 rounded-6 p-1"
-          aria-label="Draft version"
+        <Dropdown
+          label="Draft version"
+          size="sm"
+          class="ms-auto max-w-28"
           disabled={busy}
           value={text}
-          onchange={(e) => changeWords(e.currentTarget.value)}
-        >
-          {#each alternatives as words, i}<option value={words}>Version {i + 1}</option>{/each}
-        </select>
+          onchange={changeWords}
+          options={alternatives.map((words, i) => ({ value: words, label: 'Version ' + (i + 1) }))}
+        />
       {/if}
     </div>
   {/if}

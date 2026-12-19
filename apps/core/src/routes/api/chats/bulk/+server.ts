@@ -1,4 +1,9 @@
 import { error, json } from '@sveltejs/kit';
+import { memory } from '@uuli/memory';
+import { logApproval } from '#lib/server/approval-history.ts';
+import { BULK_MAX } from '#lib/server/chat-folders.ts';
+import { reviewChatTrees, cleanChatTree } from '#lib/server/live/worktree.ts';
+import { finishWorkRequest, workRequest } from '#lib/server/live/work-wait.ts';
 import { waiting } from '#lib/server/chats.ts';
 import { archiveChats, deleteChats, moveChats, unarchiveChats } from '#lib/server/chat-folders.ts';
 
@@ -11,6 +16,9 @@ import { archiveChats, deleteChats, moveChats, unarchiveChats } from '#lib/serve
 export async function POST({ request }) {
   const body = (await request.json().catch(() => ({}))) as {
     action?: string;
+    mode?: unknown;
+    token?: unknown;
+    name?: unknown;
     ids?: unknown;
     folder?: unknown;
     apply?: unknown;
@@ -18,6 +26,46 @@ export async function POST({ request }) {
   };
   if (!Array.isArray(body.ids)) error(400, 'ids expected');
   switch (body.action) {
+    case 'review-trees':
+    case 'clean-tree': {
+      if (body.ids.length > BULK_MAX || body.ids.some((id) => typeof id !== 'string'))
+        error(400, 'Invalid chat list');
+      const db = (await memory()).db;
+      const { rows } = await db.query<{ id: string }>(
+        'select id from chats where id=any($1::text[])',
+        [body.ids]
+      );
+      const busy = (id: string) => waiting(id).thinking;
+      if (body.action === 'review-trees')
+        return json({
+          trees: await reviewChatTrees(
+            rows.map((c) => c.id),
+            busy
+          )
+        });
+      if (
+        body.ids.length !== 1 ||
+        rows.length !== 1 ||
+        typeof body.name !== 'string' ||
+        typeof body.token !== 'string' ||
+        (body.mode !== 'trash' && body.mode !== 'permanent')
+      )
+        error(400, 'Invalid cleanup choice');
+      const chat = rows[0].id;
+      const result = await cleanChatTree(chat, body.name, body.mode, body.token, () => busy(chat));
+      if (!result.ok) return json(result);
+      if (result.session) {
+        finishWorkRequest(chat, workRequest(chat, 'commands', result.session), null);
+        await logApproval(chat, 'work-session', 'revoked', 'session');
+      }
+      await logApproval(
+        chat,
+        body.mode === 'trash' ? 'trash-worktree' : 'delete-worktree',
+        'allowed',
+        'once'
+      );
+      return json({ ok: true, warning: result.warning });
+    }
     case 'archive':
       return json({ ok: true, chats: await archiveChats(body.ids) });
     case 'unarchive':

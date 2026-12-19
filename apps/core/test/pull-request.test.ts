@@ -1,0 +1,377 @@
+import assert from 'node:assert/strict';
+import { mock, test } from 'node:test';
+import { useThrowawayHome } from './home.ts';
+import type { PullView } from '../src/lib/server/live/pull-policy.ts';
+import type { Job } from '../src/lib/server/live/pull-watch.ts';
+useThrowawayHome('pulls');
+const { directRequest, githubRepo, nextState, pushResult, completeDraft } =
+  await import('../src/lib/server/live/pull-policy.ts');
+const sha = 'a'.repeat(40);
+const job: Job = {
+  repo: 'orchard/maps',
+  number: 7,
+  branch: 'uuli/maps-a',
+  base: 'main',
+  merge: true,
+  state: 'waiting',
+  profile: 'example',
+  account: '7',
+  auto: false,
+  until: Date.now() + 60000,
+  sha
+};
+const view: PullView = {
+  number: 7,
+  headRefName: job.branch,
+  headRefOid: sha,
+  baseRefName: 'main',
+  state: 'OPEN',
+  isCrossRepository: false,
+  isDraft: false,
+  mergeStateStatus: 'CLEAN',
+  reviewDecision: '',
+  statusCheckRollup: [{ name: 'check', status: 'COMPLETED', conclusion: 'SUCCESS' }]
+};
+const merged = 'd'.repeat(40);
+const run = {
+  id: 93,
+  path: 'test.yml',
+  event: 'push',
+  head_branch: 'main',
+  head_sha: merged,
+  status: 'completed',
+  conclusion: 'success'
+};
+let runs = [run];
+let reads = 0;
+let draftId: number | undefined = 19;
+let merges = 0;
+let current = view;
+let user = '7';
+let beforeView: (() => Promise<void>) | undefined;
+const { updateBranch, checkUpdate } = await import('../src/lib/server/live/github.ts');
+mock.module('../src/lib/server/live/github.ts', {
+  namedExports: {
+    account: async () => user,
+    viewPull: async () => {
+      await beforeView?.();
+      return current;
+    },
+    mergePull: async () => {
+      merges++;
+      return { sha: merged };
+    },
+    pushRuns: async (j: Job) => {
+      reads++;
+      assert.equal(j.mergeSha, merged);
+      return { total_count: runs.length, workflow_runs: runs };
+    },
+    includedDraft: async () => draftId
+  }
+});
+const mac = await import('../src/lib/server/live/mac-command.ts');
+mock.module('../src/lib/server/live/mac-command.ts', {
+  namedExports: { ...mac, macCommandsAvailable: () => true }
+});
+const { memory } = await import('@uuli/memory');
+const { createChat } = await import('../src/lib/server/chats.ts');
+const { idOf } = await import('../src/lib/server/chat-models.ts');
+const { save, pollPulls, load, stopWatch } = await import('../src/lib/server/live/pull-watch.ts');
+test('Auto only skips review on an explicit matching request', () => {
+  assert.ok(
+    directRequest(
+      'Go ahead and put the privacy lookup fix in a PR And then merge it once it goes green.',
+      true
+    )
+  );
+  assert.ok(directRequest('Open a pull request', false));
+  for (const q of [
+    'Open a PR',
+    'Do not open a PR',
+    'Explain how to cut a PR',
+    '"open a PR and merge when green"',
+    'Create a PR but wait before merging',
+    'Open a PR and merge if green unless I say otherwise'
+  ])
+    assert.ok(!directRequest(q, true));
+  assert.ok(!directRequest('open a PR and merge when green', false));
+});
+test('only exact GitHub origins are accepted', () => {
+  for (const url of [
+    'https://github.com/orchard/maps.git',
+    'git@github.com:orchard/maps.git',
+    'ssh://git@github.com/orchard/maps'
+  ])
+    assert.equal(githubRepo(url), job.repo);
+  for (const url of [
+    'https://github.com.bad.test/orchard/maps',
+    'https://github.com/../test',
+    'git://github.com/orchard/maps',
+    'file:///a',
+    'https://github.com/owner/name?branch=x',
+    'https://github.com/one/two\nhttps://github.com/one/two'
+  ])
+    assert.equal(githubRepo(url), undefined);
+});
+test('never merge without successful checks on the exact approved commit', () => {
+  assert.equal(nextState({ ...job, merge: false }, view), 'green');
+  assert.equal(nextState(job, view), 'confirming');
+  const confirmed = { ...job, state: 'confirming' as const };
+  assert.equal(nextState(confirmed, view), 'merge');
+  assert.equal(
+    nextState(
+      { ...confirmed, step: 'checks', merge: false },
+      { ...view, reviewDecision: 'REVIEW_REQUIRED' }
+    ),
+    'green'
+  );
+  assert.equal(nextState({ ...confirmed, step: 'create' }, view), 'green');
+  const project = { ...confirmed, repo: 'uulicom/uuli' };
+  assert.equal(nextState(project, view), 'waiting');
+  assert.equal(
+    nextState(project, {
+      ...view,
+      statusCheckRollup: [{ name: 'check', workflowName: 'Check', conclusion: 'SUCCESS' }]
+    }),
+    'merge'
+  );
+  for (const change of [
+    { headRefOid: 'b'.repeat(40) },
+    { baseRefName: 'release' },
+    { isCrossRepository: true },
+    { headRefName: 'other' },
+    { number: 12 }
+  ])
+    assert.equal(nextState(confirmed, { ...view, ...change }), 'changed');
+  for (const change of [
+    { isDraft: true },
+    { reviewDecision: 'CHANGES_REQUESTED' },
+    { reviewDecision: 'REVIEW_REQUIRED' },
+    { mergeStateStatus: 'DIRTY' },
+    { mergeStateStatus: 'BLOCKED' }
+  ])
+    assert.equal(nextState(confirmed, { ...view, ...change }), 'review');
+  for (const statusCheckRollup of [
+    [],
+    [{ state: 'PENDING' }],
+    [{ conclusion: 'SKIPPED' }],
+    [{ conclusion: 'NEUTRAL' }]
+  ])
+    assert.equal(nextState(confirmed, { ...view, statusCheckRollup }), 'waiting');
+  assert.equal(
+    nextState(confirmed, { ...view, statusCheckRollup: [{ conclusion: 'FAILURE' }] }),
+    'failed'
+  );
+});
+const { chatStatus } = await import('../src/lib/chats/activity.ts');
+test('watch status stays separate from running answers and approvals', () => {
+  assert.equal(chatStatus(false, false, false, [], false, false, 'waiting')?.group, 'Running');
+  assert.equal(chatStatus(false, false, false, [], false, false, 'failed')?.group, 'Needs you');
+  assert.equal(
+    chatStatus(false, true, false, [], false, false, 'merged')?.label,
+    'Approval needed'
+  );
+});
+test('a persisted watch merges once, respects stop and never follows a new head or account', async () => {
+  const mem = await memory();
+  const agent = { cli: 'codex' as const };
+  await mem.setSetting('access', { agent, liveReads: true, liveWrites: true, aiReadsText: true });
+  const { id } = await createChat({});
+  const start = () => save(id, { ...job, profile: idOf(agent), until: Date.now() + 60000 });
+  await start();
+  await pollPulls();
+  assert.equal((await load(id))?.state, 'confirming');
+  beforeView = async () => {
+    beforeView = undefined;
+    assert.ok(await stopWatch(id, 7, sha, 'confirming'));
+  };
+  await pollPulls();
+  assert.equal((await load(id))?.state, 'stopped');
+  await pollPulls();
+  assert.equal(merges, 0);
+  await start();
+  await pollPulls();
+  current = { ...view, headRefOid: 'b'.repeat(40) };
+  await pollPulls();
+  assert.equal((await load(id))?.state, 'changed');
+  assert.equal(merges, 0);
+  current = view;
+  await start();
+  user = '8';
+  await pollPulls();
+  assert.equal((await load(id))?.state, 'paused');
+  assert.equal(merges, 0);
+  user = '7';
+  await start();
+  await pollPulls();
+  await Promise.all([pollPulls(), pollPulls()]);
+  await pollPulls();
+  assert.equal(merges, 1);
+  assert.equal((await load(id))?.state, 'merged');
+});
+
+test('monitoring uses the merged revision and cannot grant another merge', async () => {
+  const agent = { cli: 'codex' as const };
+  const { id } = await createChat({});
+  const start = () =>
+    save(id, { ...job, step: 'ci', profile: idOf(agent), until: Date.now() + 60000 });
+  const count = merges;
+  current = view;
+  await start();
+  await pollPulls();
+  await pollPulls();
+  assert.equal((await load(id))?.state, 'monitoring');
+  assert.equal((await load(id))?.mergeSha, merged);
+  runs = [{ ...run, conclusion: 'failure' }];
+  await pollPulls();
+  await pollPulls();
+  assert.equal((await load(id))?.state, 'ciFailed');
+  assert.equal(merges, count + 1);
+  assert.equal(reads, 1);
+  current = { ...view, state: 'MERGED', mergeCommit: { oid: merged } };
+  await start();
+  await pollPulls();
+  assert.ok(await stopWatch(id, job.number, sha, 'monitoring'));
+  await pollPulls();
+  assert.equal((await load(id))?.state, 'ciStopped');
+  assert.equal(reads, 1);
+  await start();
+  await pollPulls();
+  const post = (await load(id))!;
+  runs = [run];
+  await save(id, { ...post, mergedAt: Date.now() - 120000 });
+  await pollPulls();
+  assert.equal((await load(id))?.state, 'ciPassed');
+  await save(id, { ...post, mergedAt: Date.now() - 120000, repo: 'uulicom/uuli' });
+  await pollPulls();
+  assert.equal((await load(id))?.state, 'draftReady');
+  runs = [{ ...run, conclusion: 'cancelled' }];
+  draftId = undefined;
+  await save(id, { ...post, mergedAt: Date.now() - 120000, repo: 'uulicom/uuli' });
+  await pollPulls();
+  const waiting = (await load(id))!;
+  assert.equal(waiting.state, 'awaitingDraft');
+  draftId = 34;
+  await save(id, { ...waiting, retryAt: 0 });
+  await pollPulls();
+  assert.equal((await load(id))?.draftId, 34);
+  assert.equal(merges, count + 1);
+});
+
+test('ambiguous, delayed, skipped and unrelated workflows cannot signal release readiness', () => {
+  const result = (list: (typeof run)[], elapsed = 1000000) =>
+    pushResult(
+      { ...job, mergeSha: merged },
+      { total_count: list.length, workflow_runs: list },
+      elapsed
+    ).state;
+  assert.equal(result([], 1), 'monitoring');
+  assert.equal(result([]), 'noCI');
+  assert.equal(result([run], 200), 'monitoring');
+  assert.equal(result([{ ...run, head_sha: sha }]), 'ciUnknown');
+  assert.equal(result([{ ...run, event: 'pull_request' }]), 'ciUnknown');
+  assert.equal(result([{ ...run, head_branch: 'test' }]), 'ciUnknown');
+  assert.equal(result([run, { ...run, status: 'in_progress' }]), 'monitoring');
+  assert.equal(result([run, { ...run, conclusion: 'cancelled' }]), 'ciSkipped');
+  assert.equal(result([{ ...run, conclusion: 'skipped' }]), 'ciSkipped');
+  assert.equal(result([run]), 'ciPassed');
+  assert.equal(
+    pushResult(
+      { ...job, repo: 'uulicom/uuli', mergeSha: merged },
+      { total_count: 1, workflow_runs: [run] },
+      80000
+    ).state,
+    'noDraft'
+  );
+  const stem = 'Uuli-1.2.3-macOS-arm64-123-1';
+  const assets = ['.dmg', '.models.json', '.app.tar.gz', '.app.tar.gz.sig']
+    .map((ext) => stem + ext)
+    .concat(['SHA256SUMS-123-1.txt', 'latest.json'])
+    .map((name) => ({ name, state: 'uploaded', size: 25 }));
+  const draft = { draft: true, tag_name: 'v1.2.3', target_commitish: merged, assets };
+  assert.equal(completeDraft(draft), true);
+  for (const partial of [
+    { draft: false },
+    { target_commitish: 'main' },
+    { assets: assets.slice(1) },
+    { assets: [...assets, assets[0]].map((a) => ({ ...a, size: 0 })) }
+  ])
+    assert.equal(completeDraft({ ...draft, ...partial }), false);
+});
+
+test('a PR update cannot target a fork, default branch, base, invalid ref or a closed PR', () => {
+  const repo = { full_name: job.repo };
+  const head = { repo, ref: 'fix/maps', sha };
+  const pr = { head, base: { repo, ref: 'release' }, number: 7, state: 'open' };
+  assert.deepEqual(updateBranch(pr, job.repo, 7, 'main'), { branch: head.ref, sha });
+  for (const other of [
+    { ...pr, state: 'closed' },
+    { ...pr, number: 8 },
+    { ...pr, head: { ...head, repo: { full_name: 'other/maps' } } },
+    ...['main', 'release', '../other', '-f', 'x:y', 'x.lock', 'a b'].map((ref) => ({
+      ...pr,
+      head: { ...head, ref }
+    }))
+  ])
+    assert.equal(updateBranch(other, job.repo, 7, 'main'), undefined);
+});
+
+test('the disposable Git hook checks the exact remote ref before sending objects', async () => {
+  const { run } = await import('@uuli/platform');
+  const ref = 'refs/heads/fix/maps';
+  const line = 'HEAD ' + merged + ' ' + ref + ' ' + sha + '\n';
+  for (const input of [
+    line,
+    line.replace(sha, '0'.repeat(40)),
+    line.replace(sha, merged),
+    line + line,
+    line.replace(ref, 'refs/heads/main'),
+    ''
+  ]) {
+    const r = await run('/bin/sh', ['-c', checkUpdate], {
+      env: { UULI_REVIEWED_HEAD: sha, UULI_REVIEWED_REF: ref },
+      input: input || '\n',
+      timeoutMs: 2500
+    });
+    assert.equal(r.ok, input === line, input);
+  }
+});
+
+test('concurrent folder logins are private, verified and removed after use', async () => {
+  const { githubEnv, withGithubLogin } = await import('../src/lib/server/live/github-profile.ts');
+  const { readFileSync, existsSync } = await import('node:fs');
+  const initial = process.env.GH_CONFIG_DIR;
+  const paths = await Promise.all(
+    ['orchard', 'meadow'].map((login) =>
+      withGithubLogin(
+        login,
+        async () => ({ login }),
+        async () => {
+          const dir = githubEnv().GH_CONFIG_DIR!;
+          const text = readFileSync(dir + '/hosts.yml', 'utf8');
+          assert.match(text, new RegExp('user: "' + login + '"'));
+          assert.doesNotMatch(text, /token|password/i);
+          await new Promise((r) => setTimeout(r, 10));
+          assert.equal(githubEnv().GH_CONFIG_DIR, dir);
+          return dir;
+        }
+      )
+    )
+  );
+  assert.notEqual(paths[0], paths[1]);
+  assert.ok(paths.every((dir) => !existsSync(dir)));
+  assert.equal(process.env.GH_CONFIG_DIR, initial);
+  assert.deepEqual(githubEnv(), {});
+  let ran = false;
+  for (const login of ['meadow', 'invalid\nname'])
+    await assert.rejects(
+      withGithubLogin(
+        login,
+        async () => ({ login: 'orchard' }),
+        async () => {
+          ran = true;
+        }
+      )
+    );
+  assert.equal(ran, false);
+});

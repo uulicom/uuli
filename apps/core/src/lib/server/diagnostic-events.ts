@@ -96,6 +96,7 @@ export const events = {
     scope: z.enum(['chat', 'always']),
     outcome: z.enum(['saved', 'revoked', 'missed'])
   }),
+  'chat.commitSelection': z.strictObject({ outcome: z.enum(['committed', 'stale', 'refused']) }),
   'chat.card': z.strictObject({ outcome: z.enum(['saved', 'missed']) }),
   'chat.save': z.strictObject({
     kind: z.enum(['savedNote', 'savedTask']),

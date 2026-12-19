@@ -4,6 +4,7 @@
 import { send } from '#lib/api.ts';
 import type { PermitAsk } from './types.ts';
 
+export const reviewTarget = $state<{ current?: { id: string; target: string } }>({});
 export const permits = $state<{ asks: PermitAsk[]; shownIn: string | null }>({
   asks: [],
   // The chat whose page is open, which shows that chat's cards itself.
@@ -45,14 +46,26 @@ export async function answer(
   allow: boolean,
   remember: boolean | 'chat' = false,
   launchScope?: 'chat' | 'always',
-  launchIndex?: number
+  launchIndex?: number,
+  selection?:
+    | import('../credentials.ts').CliAnswer
+    | import('../credentials.ts').CredentialChoice
+    | import('./types.ts').ChatSelection
+    | string[][]
+    | 'save'
+    | 'session'
+    | 'always'
+    | import('../chats/pull-status.ts').PullStep
 ): Promise<void> {
   await send(`/api/permits/${encodeURIComponent(ask.id)}`, 'POST', {
     allow,
     code: ask.code,
     launchScope,
     launchIndex,
+    selection,
     ...(remember ? { remember } : {})
   });
   permits.asks = permits.asks.filter((a) => a.id !== ask.id);
+  if (typeof window !== 'undefined')
+    window.dispatchEvent(new CustomEvent('uuli-permit-answered', { detail: ask.chat }));
 }

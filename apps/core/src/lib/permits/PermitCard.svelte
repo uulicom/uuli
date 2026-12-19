@@ -1,10 +1,17 @@
 <script lang="ts">
+  import Dropdown from '#lib/ui/Dropdown.svelte';
+  import { pullSteps, merges, type PullStep } from '../chats/pull-status.ts';
+  import CliSetup from './CliSetup.svelte';
+  import CredentialForm from '../settings/CredentialForm.svelte';
+  import QuestionCard from './QuestionCard.svelte';
+  import StartChats from './StartChats.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import PageOptions from '#lib/chats/PageOptions.svelte';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import Button from '#lib/ui/Button.svelte';
 
   import { toast } from '#lib/ui/toast.svelte.ts';
+  import { Refused } from '#lib/api.ts';
   import { answer } from './permits.svelte.ts';
   import type { PermitAsk } from './types.ts';
 
@@ -19,6 +26,11 @@
   /** A value longer than this shows cut, with Show all. */
   const SHORT = 400;
 
+  let chosen = $state<{ id: string; step: PullStep }>();
+  const step = $derived(
+    chosen?.id === ask.id ? chosen.step : (ask.local?.pullRequest?.suggested ?? 'create')
+  );
+  const steps = Object.keys(pullSteps) as PullStep[];
   let confirming = $state(false);
   let busy = $state(false);
   let whole = $state<Record<string, boolean>>({});
@@ -31,7 +43,15 @@
 
   const minutes = $derived(Math.max(0, Math.ceil((ask.until - now) / 60_000)));
   const allowWords = $derived(
-    ask.once ? 'Allow once' : ask.chat ? 'Allow in this chat' : 'Allow for this request'
+    ask.local?.folderSettings
+      ? 'Save settings'
+      : ask.local?.commit
+        ? 'Commit locally'
+        : ask.once
+          ? 'Allow once'
+          : ask.chat
+            ? 'Allow in this chat'
+            : 'Allow for this request'
   );
 
   const fields = $derived(
@@ -39,36 +59,43 @@
   );
   const setup = $derived(ask.setup);
   const copy = $derived(
-    setup &&
-      {
-        interactive: {
-          title: 'Enable interactive chats with ' + setup.provider + '?',
+    setup?.setting === 'connector-reconnect'
+      ? {
+          title: 'Sign in to ' + setup.service + ' again?',
           detail:
-            setup.provider === 'Claude'
-              ? 'Required for connected tools across this profile’s chats. Claude usage charges may apply.'
-              : 'Required for connected tools across this profile’s chats.',
-          action: 'Enable'
-        },
-        connectors: {
-          title: 'Let ' + setup.provider + ' use connected tools?',
-          detail:
-            'Choose which services to always allow as you go. Changes affect your real accounts.',
-          action: 'Enable connected tools'
-        },
-        keychain: {
-          title: 'Let Codex use the login Keychain?',
-          detail:
-            'Codex couldn’t use the saved sign-in. During connected chats, the verified Codex app can read your entire login Keychain database file. This goes beyond one service. Uuli does not read or copy it.',
-          action: 'Allow Keychain access'
+            setup.provider +
+            ' needs a fresh sign-in for ' +
+            setup.host +
+            '. ' +
+            (setup.retry
+              ? 'Finish signing in through your browser and Uuli will retry once.'
+              : 'Uuli won’t repeat any actions. You can continue after signing in.') +
+            ' Your tool approvals stay the same.',
+          action: 'Reconnect ' + setup.service
         }
-      }[setup.setting]
+      : setup &&
+          {
+            connectors: {
+              title: 'Let ' + setup.provider + ' use connected tools?',
+              detail:
+                'Choose which services to always allow as you go. Changes affect your real accounts.',
+              action: 'Enable connected tools'
+            },
+            keychain: {
+              title: 'Let Codex use the login Keychain?',
+              detail:
+                'Codex couldn’t use the saved sign-in. During connected chats, the verified Codex app can read your entire login Keychain database file. This goes beyond one service. Uuli does not read or copy it.',
+              action: 'Allow Keychain access'
+            }
+          }[setup.setting]
   );
   let selected = $state(-1);
   const needsChoice = $derived(!!ask.launch && ask.launch.choices.length > 1 && selected < 0);
   async function reply(
     allow: boolean,
     remember: boolean | 'chat' = false,
-    launchScope?: 'chat' | 'always'
+    launchScope?: 'chat' | 'always',
+    privateChoice?: 'session' | 'always' | 'save'
   ) {
     if (busy) return;
     busy = true;
@@ -78,29 +105,82 @@
         allow,
         remember,
         launchScope,
-        allow && ask.launch && selected >= 0 ? selected : undefined
+        allow && ask.launch && selected >= 0 ? selected : undefined,
+        allow && ask.local?.pullRequest ? step : privateChoice
       );
+      if (ask.local?.downloads && allow) window.dispatchEvent(new Event('uuli-download-access'));
       if (ask.local?.pages && remember) window.dispatchEvent(new Event('uuli-page-access'));
-    } catch {
-      toast('That ask is no longer waiting, so nothing ran.');
+    } catch (error) {
+      const status = error instanceof Refused ? error.status : undefined;
+      toast(
+        status === 404
+          ? 'This request is no longer available. Check the chat for updates.'
+          : status === 403
+            ? 'Uuli couldn’t verify this window while a command was running. Try again when it stops.'
+            : status === 401
+              ? 'Uuli couldn’t verify this window. Reopen Uuli to reconnect.'
+              : 'Uuli couldn’t confirm your choice. Check the chat before trying again.'
+      );
     }
     busy = false;
   }
 </script>
 
-{#if ask.launch}
+{#if ask.local?.credential}
+  {@const prompt = ask.local.credential}
+  <ActionCard
+    icon="key"
+    approval
+    label="Credential request"
+    title={ask.local.title}
+    meta={ask.local.detail}
+  >
+    {#if prompt.setupSteps?.length}
+      <div class="grid gap-1 text-small">
+        <h4 class="font-medium">
+          Where to find your values <span class="text-caption text-content-secondary">
+            · AI guidance
+          </span>
+        </h4>
+        <ol class="list-decimal ps-5 space-y-1 text-content-secondary wrap-anywhere">
+          {#each prompt.setupSteps as step}<li>{step}</li>{/each}
+        </ol>
+        <p class="font-medium">Enter values only in this form. Keep them out of chat.</p>
+      </div>
+    {/if}
+    {#if prompt.cliSetup}
+      {#key ask.id}<CliSetup {ask} setup={prompt.cliSetup} cancel={() => void reply(false)} />{/key}
+    {:else}
+      {#key ask.id}<CredentialForm
+          {prompt}
+          folders={prompt.folders}
+          cancel={() => void reply(false)}
+          save={async (_service, _target, choice) => {
+            await answer(ask, true, false, undefined, undefined, choice);
+            return true;
+          }}
+        />{/key}
+    {/if}
+  </ActionCard>
+{:else if ask.questions}
+  {#key ask.id}<QuestionCard {ask} questions={ask.questions} />{/key}
+{:else if ask.chats}
+  {#key ask.id}<StartChats {ask} batch={ask.chats} />{/key}
+{:else if ask.launch}
   <ActionCard icon="app" label="App permission" title={'Open ' + ask.launch.app + '?'}>
     {#if ask.launch.choices.length > 1}
-      <label class="text-small flex flex-col gap-1">
+      <div class="text-small flex flex-col gap-1">
         Choose the application
-        <select
-          class="bg-surface-card border-border-control rounded-8 border p-2 min-w-0"
+        <Dropdown
+          class="w-full"
+          label="Choose the application"
           bind:value={selected}
-        >
-          <option value={-1} disabled>Select an installed copy</option>
-          {#each ask.launch.choices as name, i}<option value={i}>{name}</option>{/each}
-        </select>
-      </label>
+          options={[
+            { value: -1, label: 'Select an installed copy', disabled: true },
+            ...ask.launch.choices.map((name, i) => ({ value: i, label: name }))
+          ]}
+        />
+      </div>
     {:else}
       <p class="text-small text-content-secondary wrap-anywhere">{ask.launch.choices[0]}</p>
     {/if}
@@ -167,6 +247,146 @@
       </Button>
     </div>
   </ActionCard>
+{:else if ask.local?.pullRequest}
+  <ActionCard icon="layers" label={'GitHub · ' + ask.local.detail} title={ask.local.title}>
+    <dl class="text-small grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+      {#each fields as field (field.name)}
+        <dt class="text-content-muted">{field.name}</dt>
+        <dd class="min-w-0 wrap-anywhere" dir="ltr">{field.value}</dd>
+      {/each}
+    </dl>
+    <fieldset class="grid gap-1" disabled={busy}>
+      <legend class="text-small font-medium mb-1">How far should Uuli go?</legend>
+      {#each steps as option, i}
+        <label
+          class="flex items-center gap-2 cursor-pointer rounded-8 px-2 py-1.5 text-small {step ===
+          option
+            ? 'bg-accent-surface text-accent-label'
+            : 'hover:bg-surface-card-hover'}"
+        >
+          <input
+            type="radio"
+            name={'pull-' + ask.id}
+            checked={step === option}
+            onchange={() => (chosen = { id: ask.id, step: option })}
+            class="accent-accent"
+          />
+          <span>{i + 1}. {pullSteps[option]}</span>
+        </label>
+      {/each}
+    </fieldset>
+    <p class="text-small text-content-secondary">
+      {#if step === 'create'}
+        Push this commit and open or update the PR. Stop there.
+      {:else if step === 'checks'}
+        Open or update the PR and report check results. Leave merging to you.
+      {:else if step === 'merge'}
+        Open or update the PR, watch checks and merge this commit when green. Stop at merge.
+      {:else}
+        Open or update the PR, merge when green and follow GitHub Actions on the merged commit.
+        {ask.local.detail.toLowerCase() === 'uulicom/uuli'
+          ? 'Check the Mac draft for this change.'
+          : 'A passing workflow alone cannot confirm a release.'}
+      {/if}
+      {#if merges(step)}
+        Repository rules may deploy on merge.{/if}
+      {#if step !== 'create'}
+        Watch for up to 24 hours while Dev is open.{/if}
+    </p>
+    <div class="action-footer">
+      <Button size="sm" disabled={busy} onclick={() => void reply(true)}>
+        {merges(step)
+          ? 'Approve PR and merge when green'
+          : step === 'checks'
+            ? 'Create PR and monitor'
+            : 'Create PR only'}
+      </Button>
+      <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
+        Not now
+      </Button>
+    </div>
+  </ActionCard>
+{:else if ask.local?.nativeWork}
+  <ActionCard icon="terminal" label="Auto · Work session" title={ask.local.title}>
+    <p class="text-small text-content-secondary">{ask.local.detail}</p>
+    <dl class="action-detail grid gap-2 text-small">
+      {#each fields as field (field.name)}
+        <div>
+          <dt class="text-caption text-content-muted font-semibold">{field.name}</dt>
+          <dd class="whitespace-pre-wrap wrap-anywhere" dir="ltr">{field.value}</dd>
+        </div>
+      {/each}
+    </dl>
+    <p class="text-small text-content-secondary">
+      Only use this for trusted code. Commands can use signed-in accounts, read personal files,
+      deploy or delete remote resources and spend money. File contents and output can go directly to {ask
+        .local.nativeWork} without Uuli’s filters or Undo.
+    </p>
+    <p class="text-caption text-content-muted">
+      {#if fields.length > 1}Uuli passes these credentials only to the listed tools and their
+        children. They can read this checkout and use the internet. Your AI receives filtered
+        results.{' '}{/if}Switch modes or end this work session to turn it off.
+    </p>
+    <div class="action-footer">
+      <Button size="sm" disabled={busy} onclick={() => void reply(true)}>
+        Use {ask.local.nativeWork} tools
+      </Button>
+      <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
+        Keep Uuli controls
+      </Button>
+    </div>
+  </ActionCard>
+{:else if ask.local?.macCommand || ask.local?.nativeCommand}
+  <ActionCard icon="terminal" label={ask.local.detail + ' · Mac access'} title={ask.local.title}>
+    <dl class="text-small grid min-w-0 gap-1">
+      {#each fields as field (field.name)}
+        <dt class="text-caption text-content-muted font-semibold">{field.name}</dt>
+        <dd class="min-w-0 mb-1 wrap-anywhere whitespace-pre-wrap" dir="ltr">
+          {#if field.name === 'Command'}<code
+              class="action-detail block whitespace-pre-wrap wrap-anywhere"
+            >
+              {field.value}
+            </code>{:else}{field.value}{/if}
+        </dd>
+      {/each}
+    </dl>
+    <p class="text-small text-content-secondary">
+      This runs as you. It can change files outside the project, use signed-in accounts, send data
+      or spend tokens. {ask.local.nativeCommand
+        ? 'Uuli Undo does not cover this command.'
+        : 'Undo only covers tracked project files.'}
+    </p>
+    <div class="action-footer">
+      <Button size="sm" disabled={busy} onclick={() => void reply(true)}>
+        Run once and continue
+      </Button>
+      <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
+        Not now
+      </Button>
+    </div>
+  </ActionCard>
+{:else if ask.local?.downloads}
+  <ActionCard icon="key" label="Work session" title={ask.local.title} meta={ask.local.detail}>
+    <code class="action-detail text-small wrap-anywhere whitespace-pre-wrap">
+      {ask.fields[0]?.value}
+    </code>
+    <p class="text-small text-content-secondary">
+      Run this command and allow package and Git downloads in this checkout until the session ends.
+    </p>
+    {#if ask.local.enable}
+      <p class="text-small text-content-secondary">
+        This also turns on install requests in Settings. Installing tools still requires approval.
+      </p>
+    {/if}
+    <div class="action-footer">
+      <Button size="sm" disabled={busy} onclick={() => void reply(true)}>
+        {ask.local.enable ? 'Enable requests and allow downloads' : 'Allow downloads and continue'}
+      </Button>
+      <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
+        Not now
+      </Button>
+    </div>
+  </ActionCard>
 {:else if ask.local?.pages}
   <ActionCard
     icon="key"
@@ -228,8 +448,7 @@
     title={copy.title}
     meta={copy.detail}
   >
-    {#if where}<p class="text-content-muted text-caption">From a chat</p>{/if}
-    {#if setup?.setting !== 'interactive'}
+    {#if setup?.setting !== 'connector-reconnect'}
       <p class="text-small text-content-muted">
         Applies to this profile’s chats. Turn off in Settings → Clients.
       </p>
@@ -244,11 +463,19 @@
 {:else}
   <ActionCard
     icon="key"
-    label={ask.connection
-      ? 'Connected tool'
-      : ask.chat && !ask.once
-        ? 'Permission for this chat'
-        : 'One-time permission'}
+    label={ask.local?.folderSettings
+      ? 'Folder settings'
+      : ask.local?.trusted
+        ? 'Outside the sandbox'
+        : ask.local?.internet
+          ? 'Development server'
+          : ask.local?.privatePreview
+            ? 'Private access in Auto'
+            : ask.connection
+              ? 'Connected tool'
+              : ask.chat && !ask.once
+                ? 'Permission for this chat'
+                : 'One-time permission'}
     title={ask.local?.title ?? `Allow ${ask.tool} on ${ask.connection?.label ?? ask.server}?`}
     meta={minutes > 0 ? `Automatically declines in ${minutes} min` : 'Permission expired'}
   >
@@ -305,11 +532,64 @@
       </div>
     {:else}
       <p class="text-content-muted text-caption">
-        Allow it only if it is what you asked for. Words from messages or pages can try to steer
-        your AI.
+        {#if ask.local?.setupPreview}
+          Saving adds this configuration to the folder. Private access is for this run only.
+        {:else if ask.local?.privatePreview}
+          Always allow saves access for this configuration across this folder’s chats. External or
+          unverified pull requests still ask.
+        {:else}Allow it only if it is what you asked for. Words from messages or pages can try to
+          steer your AI.{/if}
       </p>
       <div class="action-footer">
-        <Button size="sm" disabled={busy} onclick={() => void reply(true)}>{allowWords}</Button>
+        {#if ask.local?.setupPreview}
+          <Button size="sm" disabled={busy} onclick={() => void reply(true)}>Start once</Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            onclick={() => void reply(true, false, undefined, 'save')}
+          >
+            Save and start
+          </Button>
+        {:else if ask.local?.privatePreview}
+          <Button
+            size="sm"
+            disabled={busy}
+            onclick={() =>
+              void reply(
+                true,
+                false,
+                undefined,
+                ask.local?.privatePreview?.sessionDefault ? 'session' : undefined
+              )}
+          >
+            {ask.local.privatePreview.sessionDefault ? 'Allow for this session' : 'Allow once'}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            onclick={() =>
+              void reply(
+                true,
+                false,
+                undefined,
+                ask.local?.privatePreview?.sessionDefault ? undefined : 'session'
+              )}
+          >
+            {ask.local.privatePreview.sessionDefault ? 'Allow once' : 'Allow for this session'}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            onclick={() => void reply(true, false, undefined, 'always')}
+          >
+            <Icon name="rocket" size={16} /> Always allow
+          </Button>
+        {:else}<Button size="sm" disabled={busy} onclick={() => void reply(true)}>
+            {allowWords}
+          </Button>{/if}
         {#if ask.local?.command}
           <Button
             variant="secondary"

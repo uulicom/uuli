@@ -20,12 +20,11 @@ import {
 
 /**
  * What matters to you: every care with its level (sure, asking, watching), and the questions to ask
- * now. Reads what matters again first when the last read is over 30 minutes old. ?questions=1
- * answers only the questions, for Home. ?due=1 answers only the cares due a nudge, each with its
- * line ("Last time: 9 days ago."), for Home.
+ * now. The full page and the watcher refresh the inferences every 30 minutes. Home's questions
+ * and nudges use the last completed read, with answers and due dates checked at request time.
  */
 export async function GET({ url }) {
-  await refreshCares();
+  if (!url.searchParams.has('due') && !url.searchParams.has('questions')) await refreshCares();
   if (url.searchParams.has('due')) {
     const now = new Date();
     return json({ due: (await dueCares(now)).map((c) => ({ ...c, line: nudgeLine(c, now) })) });

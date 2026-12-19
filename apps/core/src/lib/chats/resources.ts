@@ -1,0 +1,55 @@
+export type LinkedPull = {
+  repo: string;
+  number: number;
+  sha: string;
+  kind: 'checkout' | 'published';
+};
+export type Preview = {
+  chat: string;
+  session: string;
+  endpoints?: Preview[];
+  launchId?: string;
+  trusted?: boolean;
+  port: number;
+  token: string;
+  configuration?: string;
+  service?: string;
+  browser?: string;
+  primary?: boolean;
+  dynamic?: boolean;
+  ready: boolean;
+  httpStatus?: number;
+};
+export type ChatResources = { links: Record<string, LinkedPull[]>; servers: Preview[] };
+
+// Each dynamic service may own several addresses, including a new primary.
+export const serviceId = (row: Preview) => row.launchId ?? row.token;
+
+export function serviceLabel({
+  configuration,
+  service
+}: Pick<Preview, 'configuration' | 'service'>) {
+  const group = configuration?.trim();
+  const name = service?.trim();
+  if (!group || !name || group.toLowerCase() === name.toLowerCase()) return name || group || '';
+  return group + ' · ' + name;
+}
+
+export function byService(rows: Preview[]) {
+  const groups = new Map<string, Preview[]>();
+  for (const row of rows) {
+    const key = serviceId(row);
+    const group = groups.get(key) ?? [];
+    group.push(row);
+    groups.set(key, group);
+  }
+  return [...groups.values()].map((group) => {
+    group.sort(
+      (a, b) =>
+        Number(b.primary) - Number(a.primary) ||
+        Number(b.ready) - Number(a.ready) ||
+        a.port - b.port
+    );
+    return { ...group[0], endpoints: group.slice(1) };
+  });
+}

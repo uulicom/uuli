@@ -11,6 +11,7 @@ import { profileId, grants } from './mcp-grants.ts';
 import { ownProfileDir, grokProfile } from './agent-env.ts';
 import { readHome, NO_HOME, desktopDev } from './homes.ts';
 import {
+  modes,
   defaultEfforts,
   modelOf,
   reasoningOf,
@@ -204,15 +205,22 @@ export function validChoice(p: ChatProfile, raw: unknown): ModelChoice | null {
 }
 
 export async function checkedChoice(raw: unknown, settings = false): Promise<ChatChoice> {
-  const { profile, override } = object(raw);
+  const { profile, override, mode } = object(raw);
   const { profiles, primary } = await catalog();
   const p = profiles.find((p) => p.id === profile);
   if (!p || (settings && primary !== profile)) error(409, 'Check your AI profile in Settings.');
-  if (!settings && override === undefined) return { profile: p.id };
+  const choice: ChatChoice = { profile: p.id };
+  if (mode !== undefined) {
+    const selected = modes.find((entry) => entry.value === mode);
+    if (!selected || settings || (p.cli !== 'claude' && p.cli !== 'codex'))
+      error(400, 'Choose a mode for this chat.');
+    choice.mode = selected.value;
+  }
+  if (!settings && override === undefined) return choice;
   const pick = validChoice(p, override);
   if (!pick || (settings && pick.effort === 'persistent'))
     error(400, 'Check the model and reasoning level.');
-  return { profile: p.id, override: pick };
+  return { ...choice, override: pick };
 }
 
 // Snapshot a turn before accepting any files. A removed profile never falls back to a
@@ -239,6 +247,12 @@ export async function chatTarget(chat: string) {
     (selected.model && selected.model !== p.inherited.model
       ? reasoningOf(p, selected)
       : p.inherited.effort);
-  return { primary, agent, model: model || undefined, effort: effort || undefined };
+  return {
+    primary,
+    agent,
+    ...(pick?.mode ? { mode: pick.mode, autoProject: pick.autoProject } : {}),
+    model: model || undefined,
+    effort: effort || undefined
+  };
 }
 export type ChatTarget = Awaited<ReturnType<typeof chatTarget>>;

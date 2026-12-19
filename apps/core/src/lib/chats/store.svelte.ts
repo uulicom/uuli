@@ -65,13 +65,15 @@ export function watchActivity() {
       if (!active || abort.signal.aborted) return;
       // A send can finish between snapshots, even before it appeared in the sidebar.
       const ended = Object.keys(chats.thinking).filter((id) => !Object.hasOwn(active, id));
+      const added = Object.keys(active).some((id) => !Object.hasOwn(chats.active, id));
       chats.active = active;
       for (const id of Object.keys(active)) chats.thinking[id] = true;
       // Catch up on finished replies when their chat was closed or its stream dropped.
       for (const id of ended) {
         if (chats.thinking[id]) await refresh(chats, id);
       }
-      if (ended.length) await loadChats();
+      if (added || ended.length) await loadChats();
+      if (ended.length) refreshFolders();
     } catch {
       // A missed snapshot does not mean a run stopped.
     } finally {
@@ -91,6 +93,9 @@ export function watchActivity() {
 }
 
 let listRevision = 0;
+function refreshFolders() {
+  void import('./folders.svelte.ts').then((m) => m.loadFolders()).catch(() => {});
+}
 export async function loadChats() {
   const revision = ++listRevision;
   const r = await fetch('/api/chats');
@@ -117,7 +122,10 @@ export function followAnswer(id: string): () => void {
   const again = async () => {
     source?.close();
     source = null;
-    if ((await refresh(chats, id)) && !chats.thinking[id]) void loadChats().catch(() => {});
+    if ((await refresh(chats, id)) && !chats.thinking[id]) {
+      void loadChats().catch(() => {});
+      refreshFolders();
+    }
     // Sent but not yet answering on the server, or the stream dropped: listen again shortly.
     if (!stopped && chats.thinking[id]) retry = setTimeout(connect, 400);
   };
@@ -338,6 +346,8 @@ export async function tryAgain(id: string, answer: string) {
 export async function readFolder(id: string, answer: string, path: string, yes: boolean) {
   try {
     const r = await answerReadFolder(chats, id, answer, path, yes);
+    if (typeof window !== 'undefined')
+      window.dispatchEvent(new CustomEvent('uuli-review-updated', { detail: id }));
     if (!r.ok) toast(r.message ?? 'That did not save. Try again.');
     return r.ok;
   } catch {
@@ -347,7 +357,12 @@ export async function readFolder(id: string, answer: string, path: string, yes: 
 }
 
 /** The chat's lines read again, after an Undo the core decides how to show. */
-export const readAgain = (id: string) => refresh(chats, id);
+export async function readAgain(id: string) {
+  const ok = await refresh(chats, id);
+  if (typeof window !== 'undefined')
+    window.dispatchEvent(new CustomEvent('uuli-review-updated', { detail: id }));
+  return ok;
+}
 
 /**
  * Undo on what Uuli noted from your line: it forgets it, and a care it marked done is as it was.

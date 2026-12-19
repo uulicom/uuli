@@ -16,6 +16,7 @@ import {
   WEB_TIMEOUT,
   type ChatActivity,
   type ChatUpdate,
+  type FollowUp,
   type ProgressView,
   type Step,
   type Trail
@@ -55,12 +56,38 @@ export class AnswerProgress {
   private shapeBlock = -1;
   private steps: Step[] = [];
   private decisions: string[] = [];
+  private blocked = false;
   private updates: ChatUpdate[] = [];
   private anchor?: string;
+  steer?: import('./ai/steering.ts').Steer;
+  workTurn = false;
+  private followUps: FollowUp[] = [];
+  private pendingUpdates?: ChatUpdate[];
+
+  // A provider can publish an update before it acknowledges the follow-up.
+  // Keep the update's timestamp and publish it once its parent is known.
+  beginFollowUp() {
+    this.pendingUpdates = [];
+  }
+
+  finishFollowUp(line: string, delivery: FollowUp['delivery'] | 'queue') {
+    if (delivery !== 'queue') {
+      this.anchor = line;
+      this.followUps.push({ line, delivery });
+    }
+    for (const update of this.pendingUpdates ?? []) this.publish(update);
+    this.pendingUpdates = undefined;
+    this.notify();
+  }
   private storePost?: (message: ChatUpdate & { id: string; after: string }) => Promise<void>;
   private writing = Promise.resolve();
   private stored = new Set<string>();
   private files = new Map<string, ChangeSet>();
+  private workApproval?: ProgressView['workApproval'];
+  waitingForWork(kind?: ProgressView['workApproval']) {
+    this.workApproval = kind;
+    this.notify();
+  }
   private fileRevision = 0;
 
   fileChanged(set: ChangeSet) {
@@ -90,24 +117,42 @@ export class AnswerProgress {
 
   activity(): ChatActivity {
     const started = Math.round(performance.timeOrigin + this.started);
+    const fileReviews = this.fileSets().reduce((n, set) => {
+      const waiting = set.items.filter((i) => i.state === 'waiting').length;
+      return (
+        n + (waiting && set.items.some((i) => i.state === 'waiting' && i.folder) ? 1 : waiting)
+      );
+    }, 0);
     return {
       started,
       last: started + this.lastActivity,
       updates: this.updates.length,
-      ...(this.fileSets().some((set) => set.items.some((i) => i.state === 'waiting'))
-        ? { review: true }
-        : {}),
+      ...(this.workApproval || fileReviews ? { review: true } : {}),
+      ...(this.workApproval ? { workApproval: this.workApproval } : {}),
+      ...(fileReviews ? { fileReviews, fileRevision: this.fileRevision } : {}),
+      ...(this.blocked ? { blocked: true } : {}),
       provider: this.provider
     };
   }
 
   // Completed, user-facing messages only. Never promote reasoning or tool results.
-  update(raw: string): boolean {
-    if (!this.provider || raw.length > 4000 || this.updates.length >= 24) return false;
+  update(raw: string, blocked = false): boolean {
+    if (
+      !this.provider ||
+      raw.length > 4000 ||
+      this.updates.length + (this.pendingUpdates?.length ?? 0) >= 24
+    )
+      return false;
     const text = shownDraft(this.swap ? this.swap(raw) : raw).trim();
     if (!text || /^[{[]/.test(text) || text.length > 4000 || sensitiveInput(text)) return false;
     if (!this.say || decideText({ text }, this.say).action !== 'keep') return false;
-    if (this.updates.some((u) => u.text === text)) return true;
+    if (
+      this.updates.some((u) => u.text === text) ||
+      this.pendingUpdates?.some((u) => u.text === text)
+    )
+      return true;
+    this.blocked = blocked;
+    this.lastActivity = this.now();
     const message = {
       id: crypto.randomUUID(),
       text,
@@ -115,10 +160,17 @@ export class AnswerProgress {
       sentAt: Date.now(),
       provider: this.provider
     };
+    if (this.pendingUpdates) this.pendingUpdates.push(message);
+    else this.publish(message);
+    this.notify();
+    return true;
+  }
+
+  private publish(message: ChatUpdate) {
     const store = this.storePost;
     const after = this.anchor;
-    if (store && after) {
-      const post = { ...message, after };
+    if (store && after && message.id) {
+      const post = { ...message, id: message.id, after };
       this.updates.push(post);
       // Keep the arrival order. A missed write falls back to the answer's trail.
       this.writing = this.writing
@@ -128,8 +180,6 @@ export class AnswerProgress {
         })
         .catch(() => {});
     } else this.updates.push(message);
-    this.notify();
-    return true;
   }
 
   // Uuli's permission receipts stay separate from model text and the folded steps.
@@ -174,9 +224,11 @@ export class AnswerProgress {
     const draft = shownDraft(raw);
     return {
       started: Math.round(performance.timeOrigin + this.started),
+      ...(this.workApproval ? { workApproval: this.workApproval } : {}),
       ...(this.fileRevision ? { fileRevision: this.fileRevision } : {}),
       ...(this.updates.length ? { updates: [...this.updates] } : {}),
       lastActivity: this.lastActivity,
+      ...(this.followUps.length ? { followUps: [...this.followUps] } : {}),
       ...(this.decisions.length ? { decisions: [...this.decisions] } : {}),
       steps: this.steps.map((s) => ({ ...s })),
       draft: this.swap ? this.swap(draft) : draft,
@@ -265,6 +317,7 @@ export class AnswerProgress {
   /** "Send now": the answer being made stops and starts again with what was added. */
   again(question: string, setup = false): void {
     this.safely(() => {
+      this.blocked = false;
       this.question = question;
       this.endSteps(this.now());
       this.events = [];
@@ -314,10 +367,12 @@ export class AnswerProgress {
     const ms = this.now();
     this.endSteps(ms);
     return {
+      ...(this.followUps.length ? { followUps: [...this.followUps] } : {}),
       ...(this.decisions.length ? { decisions: [...this.decisions] } : {}),
       steps: this.steps.map((s) => ({ ...s })),
       ms,
       ...(this.updates.length ? { updates: [...this.updates] } : {}),
+      ...(this.blocked ? { blocked: true } : {}),
       summary: this.summary()
     };
   }
@@ -410,6 +465,7 @@ export class AnswerProgress {
         this.toolStart(id, `mcp__${str(item.server)}__${str(item.tool)}`, obj(item.arguments));
       else if (item.type === 'web_search' && !this.calls.has(id)) this.search(id, item.query);
       else if (item.type === 'command_execution' && !this.calls.has(id)) this.command(id);
+      else if (item.type === 'file_change' && !this.calls.has(id)) this.toolStart(id, 'Edit', {});
       return;
     }
     if (type !== 'item.completed') return;
@@ -431,6 +487,9 @@ export class AnswerProgress {
     } else if (item.type === 'web_search') {
       if (!this.calls.has(id)) this.search(id, item.query);
       this.toolEnd(id, undefined, !!item.error || item.status === 'failed');
+    } else if (item.type === 'file_change') {
+      if (!this.calls.has(id)) this.toolStart(id, 'Edit', {});
+      this.toolEnd(id, undefined, item.status !== 'completed');
     } else if (item.type === 'command_execution') {
       if (!this.calls.has(id)) this.command(id);
       const code = item.exit_code;
@@ -791,6 +850,15 @@ function liveWords(
   const asked = words ? quote(words) : null;
   const dates = datesIn(input);
   switch (tool) {
+    case 'folder_settings':
+      return {
+        kind,
+        text: 'Checking folder settings',
+        done: 'checked folder settings',
+        verb: 'use'
+      };
+    case 'start_chats':
+      return { kind, text: 'Preparing chats', done: 'requested separate chats', verb: 'use' };
     case 'open_application':
       return { kind, text: 'Opening an app', done: 'requested an app', verb: 'use' };
     case 'share_update':
@@ -933,8 +1001,8 @@ function liveWords(
       return {
         kind,
         verb: 'check',
-        text: 'Offering a work session',
-        done: 'offered a work session'
+        text: 'Checking work session access',
+        done: 'checked work session access'
       };
     case 'list_checks':
       return {
@@ -942,6 +1010,34 @@ function liveWords(
         verb: 'check',
         text: "Looking at the repo's checks",
         done: 'looked at the checks'
+      };
+    case 'read_service':
+      return {
+        kind,
+        verb: 'use',
+        text: 'Reading a connected service',
+        done: 'checked a connected service'
+      };
+    case 'dev_server':
+      return {
+        kind,
+        verb: 'use',
+        text: 'Managing the local preview',
+        done: 'checked the local preview'
+      };
+    case 'pull_request':
+      return {
+        kind,
+        verb: 'use',
+        text: 'Checking the GitHub pull request',
+        done: 'checked the pull request'
+      };
+    case 'request_mac_command':
+      return {
+        kind,
+        verb: 'use',
+        text: 'Requesting one Mac command',
+        done: 'requested one Mac command'
       };
     case 'run_check':
     case 'run_command':
@@ -993,6 +1089,22 @@ export function toolWords(
   input: Record<string, unknown>,
   quote: (text: string) => string | null
 ): { kind: Step['kind']; text: string; done: string; verb: Verb } {
+  if (name === 'Edit' || name === 'Write')
+    return {
+      kind: 'write',
+      text: 'Editing project files',
+      done: 'edited project files',
+      verb: 'use'
+    };
+  if (name === 'Bash')
+    return { kind: 'command', text: 'Running a command', done: 'ran a command', verb: 'use' };
+  if (name === 'Read' || name === 'Glob' || name === 'Grep')
+    return {
+      kind: 'tool',
+      text: 'Checking project files',
+      done: 'checked project files',
+      verb: 'read'
+    };
   const m = /^mcp__(.+?)__(.+)$/.exec(name);
   const server = m ? m[1] : '';
   const tool = m ? m[2] : name;

@@ -1,12 +1,18 @@
 <script lang="ts">
+  import { holdComposer } from '#lib/voice/composer-dictation.ts';
+  import { HUD_CHANNEL, hudCounts, type HudChat } from '#lib/chats/hud.ts';
+  import { followPermits, permits } from '#lib/permits/permits.svelte.ts';
+  import Notifications from './Notifications.svelte';
+  import { hudEvent } from './notify.ts';
   import { cancelShortcutMatches } from '#lib/settings/voice-shortcut.ts';
   import { onMount, tick } from 'svelte';
   import { still } from '#lib/ui/motion.ts';
   import MarkCircle from '#lib/brand/MarkCircle.svelte';
+  import UuliDraw from '#lib/brand/UuliDraw.svelte';
   import Button from '#lib/ui/Button.svelte';
   import Chip from '#lib/ui/Chip.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
-  import Icon from '#lib/ui/Icon.svelte';
+  import Icon, { type IconName } from '#lib/ui/Icon.svelte';
   import { voiceHeaders, voiceState, voiceID, signalBand } from '#lib/voice/diagnostics.ts';
   import { MicrophoneError } from '#lib/voice/inputs.ts';
   import Microphone from '#lib/voice/Microphone.svelte';
@@ -29,7 +35,7 @@
 
   /**
    * The pill (docs/decisions/2026-12-11_the-pill-sees-the-window-when-you-ask.md): Uuli over
-   * every app. Closed, it is the mark alone. Pointing at it opens the microphone where the mark
+   * every app. Closed, it shows the mark and any pending decision count. Pointing at it opens the microphone where the mark
    * was and a line to type; an ask takes a picture of the front window or each full window the
    * user marked. While Uuli works a larger mark sits over its status bar,
    * with the keys back in the app. An answer unfolds under it; a draft goes into the app's text box only
@@ -236,6 +242,37 @@
   let slot = 2;
   let over = $state(false);
   let open = $state(false);
+  let notifications = $state(false);
+  let openFailed = $state(false);
+  let rows = $state.raw<HudChat[]>([]);
+  const counts = $derived(hudCounts(rows, permits.asks));
+  onMount(followPermits);
+  onMount(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel(HUD_CHANNEL);
+    channel.onmessage = ({ data }) => {
+      if (Array.isArray(data?.rows)) {
+        // Keep a live review mounted across identical activity snapshots.
+        rows = data.rows.map((row: HudChat) => {
+          const previous = rows.find((old) => old.id === row.id);
+          return previous && JSON.stringify(previous) === JSON.stringify(row) ? previous : row;
+        });
+      }
+    };
+    channel.postMessage('snapshot');
+    const update = (e: Event) => {
+      if (e.type === 'uuli-permit-answered') hudEvent('answered');
+      const refresh = (e as CustomEvent).detail;
+      if (refresh) channel.postMessage({ refresh });
+    };
+    window.addEventListener('uuli-review-updated', update);
+    window.addEventListener('uuli-permit-answered', update);
+    return () => {
+      channel.close();
+      window.removeEventListener('uuli-review-updated', update);
+      window.removeEventListener('uuli-permit-answered', update);
+    };
+  });
   let typing = $state(false);
   let text = $state('');
   let preview = $state('');
@@ -327,7 +364,7 @@
   $effect(() => {
     const pid = front?.pid;
     windowTitle = '';
-    if (!unfolded || choosingMic || picking || !app || !pid || !inShell()) return;
+    if (!unfolded || notifications || choosingMic || picking || !app || !pid || !inShell()) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
@@ -347,6 +384,8 @@
     clearTimeout(closing);
     clearTimeout(opening);
     if (!next) {
+      openFailed = false;
+      notifications = false;
       choosingMic = false;
       micChoice = '';
     }
@@ -358,15 +397,20 @@
     over = isOver;
     clearTimeout(closing);
     clearTimeout(opening);
-    if (isOver) opening = setTimeout(() => (open = true), 140);
-    else if (!pinned) closing = setTimeout(() => (open = false), 320);
+    if (isOver)
+      opening = setTimeout(() => {
+        if (!open && !busy && !held && !recording && !dragging)
+          notifications = counts.decisions > 0;
+        open = true;
+      }, 140);
+    else if (!pinned || notifications) closing = setTimeout(() => setOpen(false), 320);
   }
 
   // Nothing of the user's is left in it and the pointer is away: it closes.
   $effect(() => {
     if (!pinned && !over && open && inShell()) {
       clearTimeout(closing);
-      closing = setTimeout(() => (open = false), 320);
+      closing = setTimeout(() => setOpen(false), 320);
     }
   });
 
@@ -416,7 +460,7 @@
 
   // Pointing at a waiting answer is seeing it.
   $effect(() => {
-    if (unfolded) waiting = false;
+    if (unfolded && !notifications) waiting = false;
   });
 
   /** Folds to the row. What is in the pill stays, to point at again. */
@@ -463,6 +507,7 @@
 
   /** Opens the line and puts the keys in it. */
   async function focusLine() {
+    notifications = false;
     compactReply = false;
     setOpen(true);
     await shell('pill_keys');
@@ -471,6 +516,7 @@
   }
 
   function releaseEditor(editor?: Editor | null) {
+    editor?.composer?.cancel();
     if (editor?.id) void post({ action: 'cancel', editor: editor.id });
   }
 
@@ -537,6 +583,10 @@
   }
 
   function cancelPill() {
+    if (notifications) {
+      notifications = false;
+      return;
+    }
     if (dictationId !== null) return dismissDictation(dictationId);
     close();
   }
@@ -1323,6 +1373,22 @@
     return data ? new Uint8Array(data) : new Uint8Array([micState.unavailable]);
   }
 
+  async function captureEditor(h: Hold): Promise<Editor | null> {
+    // Capture the original field at key-down, including search and rename
+    // fields. Never look for a new destination after recording.
+    const native = post<Editor>({ action: 'cursor', context: h.target }, h.trace);
+    if (!h.target?.own) return native;
+    const composer = await holdComposer().catch(() => null);
+    if (composer) {
+      void native.then(releaseEditor);
+      voiceState(h.trace, 'dictation', 'composer-ready');
+      return { composer };
+    }
+    const editor = await native;
+    if (!editor?.id) voiceState(h.trace, 'dictation', 'composer-unavailable');
+    return editor;
+  }
+
   async function beginHold(h: Hold) {
     starting = true;
     micPermission = false;
@@ -1339,8 +1405,7 @@
       voice: true,
       quiet: true
     });
-    if (h.kind === 'dictation' && !warpDictation(h))
-      h.editor = post<Editor>({ action: 'cursor', context: h.target }, h.trace);
+    if (h.kind === 'dictation' && !warpDictation(h)) h.editor = captureEditor(h);
     const opened = performance.now();
     async function check() {
       if (h !== held || h.released) return;
@@ -1437,11 +1502,12 @@
         voiceState(h.trace, h.kind, 'target-changed');
         return fail('Recording stopped. Try again in the original window.');
       }
-      if (warpDictation(h) && h.target?.pid !== target?.pid) h.warpMoved = true;
+      if (h.kind === 'dictation' && h.target?.pid !== target?.pid) h.targetMoved = true;
       void endHold(h);
       return;
     }
     if (held || recording || busy || picking || asking || onceAnswer || dragging) return;
+    notifications = false;
     compactReply = false;
     suggestion = null;
     if (
@@ -1505,7 +1571,7 @@
         : 'Use Copy transcript to paste it yourself.';
       if (warpDictation(h)) {
         const posted =
-          !h.warpMoved && (await shell<boolean>('pill_warp', { id: h.id, text: words }));
+          !h.targetMoved && (await shell<boolean>('pill_warp', { id: h.id, text: words }));
         if (h !== held) return;
         held = null;
         transcript = words;
@@ -1516,6 +1582,24 @@
       }
       const editor = await h.editor;
       if (h !== held) return;
+      if (editor?.composer) {
+        if (h.targetMoved) editor.composer.cancel();
+        const result = h.targetMoved ? 'moved' : await editor.composer.deliver(words);
+        if (h !== held) return;
+        held = null;
+        transcript = result === 'inserted' && copied ? '' : words;
+        if (result === 'inserted') {
+          voiceState(h.trace, h.kind, 'composer-inserted');
+          preview = '';
+          return done(copied ? 'Dictated and copied' : 'Dictated · Not copied');
+        }
+        voiceState(h.trace, h.kind, result === 'moved' ? 'target-changed' : 'unverified');
+        return fail(
+          (result === 'moved'
+            ? 'The original chat or cursor changed. '
+            : 'Check the chat draft before pasting. ') + recovery
+        );
+      }
       const response = editor?.id
         ? await post<{ ok?: boolean; error?: string }>(
             {
@@ -1730,6 +1814,7 @@
     if (held || busy || picking || asking || onceAnswer || transcribing || dragging) return;
     if (starting) return cancelVoice();
     if (listening && listener) return stopListening(listener);
+    notifications = false;
     choosingMic = false;
     micChoice = '';
     spoken.stop();
@@ -1862,6 +1947,11 @@
     press = null;
     // A click on the bare mark, before the pill has opened, is the click on the microphone
     // that takes its place. With something already in the pill, it opens to that.
+    if (closed && counts.decisions > 0) {
+      notifications = true;
+      setOpen(true);
+      return;
+    }
     if (closed && !recording && !busy && !result && !note && !text && !asking) {
       void toggleVoice();
     } else void focusLine();
@@ -1909,7 +1999,7 @@
       .catch(() => {});
     const unlisten = listen({
       front: (f) => {
-        if (held && warpDictation(held) && held.target?.pid !== f?.pid) held.warpMoved = true;
+        if (held?.kind === 'dictation' && held.target?.pid !== f?.pid) held.targetMoved = true;
         // Another app came forward: what is open here was about the one before.
         if (front && f && f.bundle !== front.bundle) {
           if (
@@ -2034,8 +2124,39 @@
   const shortcutWidth = $derived(
     held?.kind === 'agent' || (busy && voiceAsk) ? 'w-[27rem]' : held ? 'w-[18rem]' : ''
   );
-  const border = devProfile ? 'border-status-success-label' : 'border-accent';
+  const border = devProfile ? 'border-dev-profile' : 'border-accent';
+  // The shell measures the visible row. Keep its usual footprint during a drag or voice status.
+  const notify = $derived(
+    counts.decisions > 0 && !unfolded && !showActivity && !dragging && !flash && !waiting
+  );
+  const drawer = $derived(unfolded && notifications && !showActivity);
+  async function openUuli() {
+    if (!inShell()) {
+      window.open('/', '_blank', 'noopener');
+      return;
+    }
+    if (await shell<boolean>('pill_open')) fold();
+    else openFailed = true;
+  }
+
+  function toggleNotifications() {
+    choosingMic = false;
+    typing = false;
+    notifications = !notifications;
+  }
 </script>
+
+{#snippet statusCount(icon: IconName, count: number, label: string, tone: string)}
+  {#if count > 0}
+    <span class="flex items-center gap-0.5 {tone}" title={label}>
+      <span class="grid size-5 place-items-center rounded-full bg-current">
+        <Icon name={icon} size={14} stroke={2.2} class="text-content-inverted" />
+      </span>
+      <span aria-hidden="true">{count > 99 ? '99+' : count}</span>
+      <span class="sr-only">{count} {label}</span>
+    </span>
+  {/if}
+{/snippet}
 
 <svelte:head>
   <title>Uuli</title>
@@ -2060,15 +2181,19 @@
     <div
       use:grow
       class:compact={!starting && !listening}
-      class="active-mark bg-surface-card shadow-2 relative z-10 -mb-2 grid size-[68px] place-items-center rounded-full border-2 {border}"
+      class="active-mark bg-ink-900 shadow-2 relative z-10 -mb-2 grid size-[68px] place-items-center rounded-full border-2 {border}"
     >
-      <MarkCircle size={52} label="Uuli" />
+      <MarkCircle size={64} label="Uuli" />
     </div>
   {/if}
   <div
-    class="bg-surface-card shadow-2 relative flex overflow-hidden border {border} {unfolded &&
-    !showActivity
-      ? 'rounded-20 w-[27rem]'
+    class="shadow-2 relative flex {notify ? 'border-2' : 'border'} {border} {unfolded ||
+    showActivity ||
+    flash ||
+    waiting
+      ? 'bg-surface-card overflow-hidden'
+      : 'bg-ink-900'} {unfolded && !showActivity
+      ? 'rounded-20 w-[33rem]'
       : 'rounded-full'} {edge === 'bottom' ? 'flex-col-reverse' : 'flex-col'}"
   >
     <!-- svelte-ignore a11y_no_static_element_interactions -- the row is a handle: its button carries the role -->
@@ -2077,14 +2202,12 @@
         ? unfolded
           ? 'h-11 w-[19rem] ps-1.5 pe-3.5'
           : 'h-11 max-w-[30rem] px-3.5'
-        : 'h-8 cursor-grab px-[3px] active:cursor-grabbing'} {showActivity
-        ? shortcutWidth
-        : ''} {unfolded && !showActivity
-        ? edge === 'left'
-          ? 'justify-start'
-          : edge === 'right'
-            ? 'justify-end'
-            : 'justify-center'
+        : notify
+          ? 'size-16 justify-center cursor-grab active:cursor-grabbing'
+          : 'h-8 cursor-grab active:cursor-grabbing'} {unfolded || flash || waiting
+        ? 'px-[3px]'
+        : ''} {showActivity ? shortcutWidth : ''} {unfolded && !showActivity
+        ? 'justify-center text-caption text-content-muted font-semibold tabular-nums'
         : ''}"
       onpointerdown={(e) => {
         if (!held && !busy && !recording) rowDown(e);
@@ -2141,36 +2264,88 @@
           {/if}
           <Icon name={openingMic ? 'clock' : 'mic'} size={15} />
         </button>
-        {#if inShell() && !recording}
-          <button
-            type="button"
-            class="pressable text-content-secondary hover:bg-surface-card-hover absolute grid size-6 place-items-center rounded-full {edge ===
-            'left'
-              ? 'start-8'
-              : edge === 'right'
-                ? 'end-8'
-                : 'start-[calc(50%+1rem)]'}"
-            title="Choose microphone"
-            aria-label="Choose microphone"
-            aria-expanded={choosingMic}
-            onclick={() => {
-              setOpen(true);
-              choosingMic = !choosingMic;
-            }}
+        {#if !showActivity}
+          {#if inShell() && !recording}
+            <button
+              type="button"
+              class="pressable text-content-secondary hover:bg-surface-card-hover absolute start-[calc(50%+1rem)] grid size-6 place-items-center rounded-full"
+              title="Choose microphone"
+              aria-label="Choose microphone"
+              aria-expanded={choosingMic}
+              onclick={() => {
+                setOpen(true);
+                notifications = false;
+                choosingMic = !choosingMic;
+              }}
+            >
+              <Icon name="chevron-down" size={16} class={choosingMic ? 'rotate-180' : ''} />
+            </button>
+          {/if}
+          <div
+            class="absolute start-2 end-2 flex items-center justify-between pointer-events-none"
+            role="group"
+            aria-label="Chat activity"
           >
-            <Icon name="chevron-down" size={16} class={choosingMic ? 'rotate-180' : ''} />
-          </button>
-        {/if}
-        {#if canClear && !choosingMic && !recording && !picking}
-          <Button
-            variant="quiet"
-            size="sm"
-            class="absolute {edge === 'right' ? 'start-1' : 'end-1'}"
-            title="Clear the pill and start a new request"
-            onclick={startFresh}
-          >
-            <Icon name="x" size={13} /> Clear
-          </Button>
+            <div class="pointer-events-auto flex items-center gap-1.5">
+              {#if drawer}
+                <button
+                  type="button"
+                  onclick={toggleNotifications}
+                  class="pressable text-accent-label hover:bg-accent-surface grid size-7 place-items-center rounded-full"
+                  aria-label="Back to chat"
+                  title="Back to chat"
+                >
+                  <Icon name="chevron-right" class="rotate-180" size={19} />
+                </button>
+              {:else if canClear && !choosingMic && !recording && !picking}
+                <button
+                  type="button"
+                  onclick={startFresh}
+                  class="pressable text-content-secondary hover:bg-surface-card-hover grid size-7 place-items-center rounded-full"
+                  aria-label="Clear the pill and start a new request"
+                  title="Clear the pill and start a new request"
+                >
+                  <Icon name="x" size={16} />
+                </button>
+              {/if}
+              {@render statusCount('clock', counts.running, 'Running', 'text-accent-label')}
+              {@render statusCount(
+                'key',
+                counts.waiting,
+                'Waiting for you',
+                'text-status-caution-label'
+              )}
+              {@render statusCount('alert', counts.blocked, 'Blocked', 'text-status-caution-label')}
+              {@render statusCount(
+                'check',
+                counts.finished,
+                'Unread finished chats, including stopped runs',
+                'text-status-success-label'
+              )}
+            </div>
+            <div class="pointer-events-auto flex items-center gap-1">
+              <button
+                type="button"
+                class="pressable text-accent-label hover:bg-accent-surface flex h-7 items-center gap-1 rounded-8 px-2"
+                onclick={openUuli}
+              >
+                Open Uuli <Icon name="external" size={14} />
+              </button>
+              <button
+                type="button"
+                aria-label={'Notifications, ' + counts.decisions + ' waiting'}
+                title="Notifications"
+                aria-pressed={drawer}
+                onclick={toggleNotifications}
+                class="pressable text-accent-label aria-pressed:bg-accent-surface hover:bg-accent-surface flex h-7 items-center gap-1 rounded-8 px-1.5"
+              >
+                <Icon name="bell" size={17} />
+                {#if counts.decisions > 0}
+                  <span>{counts.decisions > 99 ? '99+' : counts.decisions}</span>
+                {/if}
+              </button>
+            </div>
+          </div>
         {/if}
       {/if}
       {#if showActivity}
@@ -2205,7 +2380,24 @@
           {/if}
         </span>
       {:else if !unfolded}
-        <MarkCircle size={26} label="Uuli" />
+        {#if notify}
+          <UuliDraw loop width={48} />
+        {:else}
+          <MarkCircle size={flash || waiting ? 26 : 32} label="Uuli" />
+        {/if}
+        {#if counts.decisions && !dragging}
+          <span
+            class="bg-accent-label text-action-primary-label pointer-events-none grid place-items-center rounded-full px-1 font-bold tabular-nums {notify
+              ? 'text-small absolute -inset-bs-1 -end-1 h-[22px] min-w-[22px]'
+              : 'text-caption h-[18px] min-w-[18px]'}"
+            role="status"
+            aria-label={counts.decisions === 1
+              ? '1 decision waiting'
+              : counts.decisions + ' decisions waiting'}
+          >
+            {counts.decisions > 99 ? '99+' : counts.decisions}
+          </span>
+        {/if}
         <span
           class="text-body max-w-[29rem] min-w-0 truncate font-medium {!dragging &&
           (flash || waiting)
@@ -2238,7 +2430,14 @@
       {/if}
     </div>
 
-    {#if unfolded && choosingMic}
+    {#if openFailed}
+      <p class="text-caption text-content-secondary px-3 py-1" role="alert">
+        Couldn’t open Uuli. Try again from the Dock.
+      </p>
+    {/if}
+    {#if drawer}
+      <Notifications {rows} close={fold} />
+    {:else if unfolded && choosingMic}
       <div class="border-border-subtle {edge === 'bottom' ? 'border-b' : 'border-t'}">
         <Microphone
           onpick={(name) => {
@@ -2248,7 +2447,7 @@
           }}
         />
       </div>
-    {:else if unfolded && !showActivity}
+    {:else if unfolded && !showActivity && !drawer}
       <div
         class="border-border-subtle flex flex-col gap-2 px-2.5 pb-2.5 {edge === 'bottom'
           ? 'border-b pt-2.5'

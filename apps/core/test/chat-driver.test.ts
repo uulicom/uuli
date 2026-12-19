@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict';
-import { afterEach, test } from 'node:test';
+import { afterEach, mock, test } from 'node:test';
 import { PassThrough } from 'node:stream';
 import { useThrowawayHome } from './home.ts';
 import type { DriverHost } from '../src/lib/server/ai/chat-driver.ts';
 
 useThrowawayHome('chat-driver');
+// Give only the work-session fixture a filesystem. A scan-home override would
+// also switch off the desktop connector being exercised here.
+const homes = await import('../src/lib/server/homes.ts');
+let projectHome: string | undefined;
+mock.module('../src/lib/server/homes.ts', {
+  exports: { ...homes, readHome: (env?: NodeJS.ProcessEnv) => projectHome ?? homes.readHome(env) }
+});
 const { memory } = await import('@uuli/memory');
 const { sealedAsk } = await import('./fake-cli.ts');
 const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
@@ -21,7 +28,7 @@ const {
   reviewTool
 } = await import('../src/lib/server/ai/chat-driver.ts');
 const { codexApp } = await import('../src/lib/server/ai/codex-app.ts');
-const { POST } = await import('../src/routes/api/agent-tools/+server.ts');
+const { GET, POST } = await import('../src/routes/api/agent-tools/+server.ts');
 const agent = { cli: 'codex' } as const;
 const scope = { chat: 'one', scope: 'chat:one', where: 'A chat' };
 const settings = { agent, aiReadsText: true, sources: {}, folders: [] };
@@ -61,7 +68,29 @@ test('installed Mac chat tools require the desktop shell and exclude synthetic h
     assert.equal(chatToolsAvailable({ ...installed, ...override }, 'darwin'), false);
 });
 
-test('interactive chats need a supported launcher, the selected profile and a separate opt-in', async () => {
+test('the Mac installer checks the permissions returned by a fresh chat profile', async () => {
+  const { checkChatDefaults } = await import('../../desktop/scripts/stage.ts');
+  Object.assign(process.env, dev);
+  const url = new URL('http://localhost/api/agent-tools?preview');
+  const response = await GET({ url } as Parameters<typeof GET>[0]);
+  const state = await response.clone().json();
+  await checkChatDefaults(response);
+  await assert.rejects(checkChatDefaults(new Response(null, { status: 503 })), /HTTP 503/);
+  for (const change of [
+    { available: false },
+    { connectors: true },
+    { keychain: true },
+    { permissions: [{}] },
+    { grants: [{}] },
+    { skills: 'saved' },
+    { commands: 'saved' },
+    { otherPreviews: true },
+    { connectors: undefined }
+  ])
+    await assert.rejects(checkChatDefaults(Response.json({ ...state, ...change })), /new profile/);
+});
+
+test('chat connectors need a supported launcher and separate profile permission', async () => {
   const db = await enable(false);
   assert.equal((await chatPreview(agent))?.connectors, false);
   assert.equal(await chatPreview({ ...agent, profileDir: 'other' }), null);
@@ -94,7 +123,7 @@ test('the Keychain switch is a separate, revocable Codex-only permission', async
   assert.equal((await chatPreview(agent))?.keychain, false);
   await db.setSetting('access', { ...settings, agent: { cli: 'claude' } });
   await assert.rejects(change(true, true, 'claude-sdk'));
-  assert.equal(await chatPreview({ cli: 'claude' }), null);
+  assert.equal((await chatPreview({ cli: 'claude' }))?.connectors, false);
 });
 
 test('one click only approves its own action, even with identical simultaneous requests', async () => {
@@ -160,7 +189,7 @@ function wire() {
   const send = (method: string, params: unknown) => receive({ method, params });
   const controller = new AbortController();
   stdin.on('data', (d) => writes.push(JSON.parse(String(d))));
-  function ready() {
+  function ready(tool = true) {
     receive({ id: 0, result: {} });
     receive({
       id: 1,
@@ -182,7 +211,7 @@ function wire() {
     });
     receive({ id: 3, result: { turn: { id: 'turn' } } });
     send('turn/started', { ...ids, turn: { id: 'turn' } });
-    send('item/started', { ...ids, item });
+    if (tool) send('item/started', { ...ids, item });
   }
   function ask(id: number, change: Record<string, unknown> = {}) {
     receive({
@@ -478,6 +507,12 @@ test('Claude uses the selected profile’s enabled plugin endpoints without load
   assert.deepEqual(chatServers(ai), { tracker });
   enable(true);
   assert.deepEqual(chatServers(ai), { tracker, 'plugin:inbox:inbox': remote });
+  const { loginTarget, mentionsService } = await import('../src/lib/server/ai/connector-login.ts');
+  const pluginLogin = loginTarget(chatServers(ai), 'plugin:inbox:inbox')!;
+  assert.equal(pluginLogin.server, 'plugin:inbox:inbox');
+  assert.ok(mentionsService('Check Inbox.', pluginLogin.server));
+  assert.ok(!mentionsService('Check Inboxer.', pluginLogin.server));
+  assert.equal(loginTarget(chatServers(ai), 'plugin:inbox:secret'), undefined);
   const alias = profileDir + '-alias';
   symlinkSync(profileDir, alias, 'dir');
   install('user', dir.replace(profileDir, alias));
@@ -799,7 +834,7 @@ test('switching the main AI retains only the selected profile’s driver, grants
   assert.equal(await chatPreview(agent), null);
   const claude = { cli: 'claude' } as const;
   await db.setSetting('access', { ...settings, agent: claude });
-  assert.equal(await chatPreview(claude), null);
+  assert.equal((await chatPreview(claude))?.connectors, false);
   const enableClaude = { preview: true, driver: 'claude-sdk', connectors: true };
   await post(enableClaude);
   await post(enableClaude);
@@ -819,7 +854,7 @@ test('switching the main AI retains only the selected profile’s driver, grants
   await post({ resetOthers: true });
   assert.equal((await chatPreview(agent))?.keychain, true);
   await db.setSetting('access', { ...settings, agent: claude });
-  assert.equal(await chatPreview(claude), null);
+  assert.equal((await chatPreview(claude))?.connectors, false);
   await clearPreviews();
 });
 
@@ -830,7 +865,7 @@ test('setting up another chat profile keeps both approvals separate and revocabl
   const inWork = <T>(run: () => T) =>
     withChatTarget({ primary: agent, agent: work, model: undefined, effort: undefined }, run);
   const pending = inWork(() => offerChatSetup(scope.chat, work, null, false));
-  for (const setting of ['interactive', 'connectors']) {
+  for (const setting of ['connectors']) {
     const card = await nextSetup();
     assert.equal(card.setup?.setting, setting);
     assert.equal(answerPermit(card.id, card.code, true), true);
@@ -845,7 +880,7 @@ test('setting up another chat profile keeps both approvals separate and revocabl
       body: JSON.stringify({ resetOthers: true })
     })
   } as Parameters<typeof POST>[0]);
-  assert.equal(await inWork(() => chatPreview(work)), null);
+  assert.equal((await inWork(() => chatPreview(work)))?.connectors, false);
   assert.equal((await chatPreview(agent))?.connectors, true);
 });
 
@@ -879,6 +914,340 @@ test('Not now, Stop and Private mode leave the pending switch off', async () => 
   }
 });
 
+test('a named, expired Linear login offers one reconnect and retries the original question once', async (t) => {
+  const { writeFileSync, mkdtempSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { useEmbedder } = await import('@uuli/models');
+  const { axis } = await import('./fake-embed.ts');
+  const { answerQuestion } = await import('../src/lib/server/ask.ts');
+  useEmbedder(async (texts) => texts.map(() => axis(0)));
+  t.after(() => useEmbedder(null));
+  const profileDir = mkdtempSync(join(process.env.HOME!, 'codex_'));
+  const selected = { ...agent, profileDir };
+  const config = join(profileDir, 'config.toml');
+  const db = await enable();
+  await db.setSetting('access', { ...settings, agent: selected });
+  await db.setSetting(previewKey(selected), {
+    driver: 'codex-app',
+    profile: profileDir,
+    connectors: true,
+    keychain: true
+  });
+  const { loginTarget } = await import('../src/lib/server/ai/connector-login.ts');
+  const recovery = {
+    targets: [loginTarget({ linear: { url: 'https://mcp.linear.app/mcp' } }, 'linear')!],
+    retry: true
+  };
+  writeFileSync(config, '[mcp_servers.linear]\nurl="https://other.example/mcp"');
+  assert.equal(
+    await offerChatSetup(scope.chat, selected, await chatPreview(selected), recovery),
+    'changed'
+  );
+  writeFileSync(config, '[mcp_servers.linear]\nurl="https://mcp.linear.app/mcp"');
+  const decline = offerChatSetup(scope.chat, selected, await chatPreview(selected), recovery);
+  const card = await nextSetup();
+  assert.equal(card.setup?.setting, 'connector-reconnect');
+  assert.ok(answerPermit(card.id, card.code, false));
+  assert.equal(await decline, 'declined');
+  const changed = offerChatSetup(scope.chat, selected, await chatPreview(selected), recovery);
+  const old = await nextSetup();
+  writeFileSync(config, '[mcp_servers.linear]\nurl="https://other.example/mcp"');
+  assert.ok(answerPermit(old.id, old.code, true));
+  assert.equal(await changed, 'changed');
+  writeFileSync(config, '[mcp_servers.linear]\nurl="https://mcp.linear.app/mcp"');
+  const seen: string[] = [];
+  t.after(
+    watchPermits((cards) => {
+      for (const card of cards)
+        if (card.setup) {
+          seen.push(card.setup.setting);
+          queueMicrotask(() => answerPermit(card.id, card.code, true));
+        }
+    })
+  );
+  const question = 'Check Linear for the ticket.';
+  let turns = 0,
+    logins = 0;
+  useCliRunner(async (run) => {
+    if (!run.driver) {
+      assert.deepEqual(run.args, ['mcp', 'login', 'linear']);
+      assert.equal(run.agent.profileDir, profileDir);
+      assert.equal(run.input, '');
+      logins++;
+      return { code: 0, stdout: '', stderr: '', timedOut: false };
+    }
+    turns++;
+    assert.ok(run.input.includes(question));
+    const w = wire();
+    const events: string[] = [];
+    const result = run.driver({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: (e) => events.push(JSON.stringify(e))
+    });
+    w.ready(false);
+    if (turns === 1)
+      w.send('mcpServer/startupStatus/updated', {
+        name: 'linear',
+        status: 'failed',
+        failureReason: 'reauthenticationRequired'
+      });
+    const text = JSON.stringify({
+      answer: turns === 1 ? 'Needs access' : 'Reconnected.',
+      permissions: turns === 1 ? ['agentTools'] : [],
+      sources: []
+    });
+    w.send('item/completed', { ...ids, item: { type: 'agentMessage', text } });
+    w.send('turn/completed', { ...ids, turn: { id: 'turn', status: 'completed' } });
+    return { code: (await result) ? 0 : 1, stdout: events.join('\n'), stderr: '', timedOut: false };
+  });
+  const response = await answerQuestion({
+    chat: scope.chat,
+    question,
+    signal: AbortSignal.timeout(6000)
+  });
+  assert.equal(response.answer, 'Reconnected.');
+  assert.deepEqual(seen, ['connector-reconnect']);
+  assert.equal(logins, 1);
+  assert.equal(turns, 2);
+  await db.setSetting('access', settings);
+});
+
+test('Claude uses the selected profile to reconnect only a named service and resumes once', async (t) => {
+  const { writeFileSync, mkdtempSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { useEmbedder } = await import('@uuli/models');
+  const { axis } = await import('./fake-embed.ts');
+  const { answerQuestion } = await import('../src/lib/server/ask.ts');
+  useEmbedder(async (texts) => texts.map(() => axis(0)));
+  t.after(() => useEmbedder(null));
+  const profileDir = mkdtempSync(join(process.env.HOME!, 'claude_'));
+  const selected = { cli: 'claude' as const, profileDir };
+  const db = await enable();
+  await db.setSetting('access', { ...settings, agent: selected });
+  t.after(async () => {
+    await db.setSetting('access', settings);
+  });
+  await db.setSetting(previewKey(selected), {
+    driver: 'claude-sdk',
+    profile: profileDir,
+    connectors: true
+  });
+  writeFileSync(
+    join(profileDir, '.claude.json'),
+    JSON.stringify({
+      mcpServers: {
+        'task-board': { type: 'http', url: 'https://tasks.example/mcp' },
+        unrelated: { type: 'sse', url: 'https://unrelated.example/sse' }
+      }
+    })
+  );
+  const cardsSeen: unknown[] = [];
+  t.after(
+    watchPermits((cards) => {
+      for (const c of cards) {
+        cardsSeen.push(c.setup);
+        queueMicrotask(() => answerPermit(c.id, c.code, true));
+      }
+    })
+  );
+  let turns = 0;
+  const logins: string[][] = [];
+  const question = 'Check Task Board for my assignments.';
+  useCliRunner(async (run) => {
+    if (!run.driver) {
+      assert.equal(run.agent.profileDir, profileDir);
+      assert.equal(run.cli, 'claude');
+      assert.equal(run.input, '');
+      logins.push(run.args);
+      return { code: 0, stdout: '', stderr: '', timedOut: false };
+    }
+    turns++;
+    assert.ok(run.input.includes(question));
+    const events: string[] = [];
+    const { child, stdout, push } = await claudeWire((frame) => {
+      if (frame.type === 'user') {
+        push({
+          type: 'system',
+          subtype: 'init',
+          mcp_servers: [
+            { name: 'unrelated', status: 'needs-auth' },
+            { name: 'task-board', status: turns === 1 ? 'pending' : 'connected' }
+          ]
+        });
+        push({
+          type: 'result',
+          subtype: 'success',
+          is_error: false,
+          session_id: 'fixture',
+          result: '',
+          structured_output: {
+            answer: turns === 1 ? 'I need access.' : 'Your list is ready.',
+            sources: [],
+            permissions: turns === 1 ? ['agentTools'] : []
+          }
+        });
+      } else if (frame.request?.subtype === 'mcp_status') {
+        push({
+          type: 'control_response',
+          response: {
+            subtype: 'success',
+            request_id: frame.request_id,
+            response: {
+              mcpServers: [
+                { name: 'task-board', status: 'needs-auth' },
+                { name: 'unrelated', status: 'needs-auth' }
+              ]
+            }
+          }
+        });
+      }
+    });
+    const ok = await run.driver({
+      signal: AbortSignal.timeout(5000),
+      env: { HOME: process.env.HOME },
+      executable: 'claude',
+      start: () => child as unknown as ReturnType<DriverHost['start']>,
+      emit: (e) => events.push(JSON.stringify(e))
+    });
+    stdout.end();
+    child.emit('exit', 0);
+    return { code: ok ? 0 : 1, stdout: events.join('\n'), stderr: '', timedOut: false };
+  });
+  const response = await answerQuestion({
+    chat: scope.chat,
+    question,
+    signal: AbortSignal.timeout(12000)
+  });
+  assert.deepEqual(cardsSeen, [
+    {
+      setting: 'connector-reconnect',
+      service: 'Task Board',
+      host: 'tasks.example',
+      provider: 'Claude',
+      retry: true
+    }
+  ]);
+  assert.deepEqual(logins, [['mcp', 'login', 'task-board']]);
+  assert.equal(turns, 2);
+  assert.equal(response.answer, 'Your list is ready.');
+});
+
+test('a Codex transport 401 offers reconnect without replaying the write or trusting tool content', async (t) => {
+  const { writeFileSync, mkdtempSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { useEmbedder } = await import('@uuli/models');
+  const { axis } = await import('./fake-embed.ts');
+  const { answerQuestion } = await import('../src/lib/server/ask.ts');
+  useEmbedder(async (texts) => texts.map(() => axis(0)));
+  t.after(() => useEmbedder(null));
+  const profileDir = mkdtempSync(join(process.env.HOME!, 'codex_'));
+  const selected = { ...agent, profileDir };
+  const db = await enable();
+  await db.setSetting('access', { ...settings, agent: selected });
+  t.after(async () => {
+    await db.setSetting('access', settings);
+  });
+  await db.setSetting(previewKey(selected), {
+    driver: 'codex-app',
+    profile: profileDir,
+    connectors: true,
+    keychain: true
+  });
+  writeFileSync(
+    join(profileDir, 'config.toml'),
+    '[mcp_servers.tracker]\nurl="https://work.example/mcp"'
+  );
+  const cardsSeen: unknown[] = [];
+  t.after(
+    watchPermits((cards) => {
+      for (const c of cards) {
+        cardsSeen.push(c.setup);
+        queueMicrotask(() => answerPermit(c.id, c.code, true));
+      }
+    })
+  );
+  let turns = 0;
+  const logins: string[][] = [];
+  useCliRunner(async (run) => {
+    if (!run.driver) {
+      logins.push(run.args);
+      return { code: 0, stdout: '', stderr: '', timedOut: false };
+    }
+    turns++;
+    const w = wire();
+    const events: string[] = [];
+    const result = run.driver({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: (e) => events.push(JSON.stringify(e))
+    });
+    w.ready(false);
+    const change = {
+      type: 'mcpToolCall',
+      id: 'write',
+      server: 'tracker',
+      tool: 'create_task',
+      arguments: {}
+    };
+    w.send('item/started', { ...ids, item: change });
+    w.send('item/completed', {
+      ...ids,
+      item: {
+        ...change,
+        status: 'failed',
+        ...(turns === 1
+          ? { error: { code: 401 } }
+          : {
+              result: {
+                isError: true,
+                content: [{ type: 'text', text: 'unauthorized, login required' }]
+              }
+            })
+      }
+    });
+    w.send('item/completed', {
+      ...ids,
+      item: {
+        type: 'agentMessage',
+        text: JSON.stringify({
+          answer: 'The write was not confirmed.',
+          sources: [],
+          permissions: []
+        })
+      }
+    });
+    w.send('turn/completed', { ...ids, turn: { id: 'turn', status: 'completed' } });
+    return { code: (await result) ? 0 : 1, stdout: events.join('\n'), stderr: '', timedOut: false };
+  });
+  const request = {
+    chat: scope.chat,
+    question: 'Create the task.',
+    signal: AbortSignal.timeout(6000)
+  };
+  const response = await answerQuestion(request);
+  assert.deepEqual(cardsSeen, [
+    {
+      setting: 'connector-reconnect',
+      provider: 'Codex',
+      host: 'work.example',
+      service: 'Tracker',
+      retry: false
+    }
+  ]);
+  assert.equal(turns, 1);
+  assert.match(response.answer, /not confirmed/);
+  assert.match(response.answer, /didn’t repeat/);
+  await answerQuestion(request);
+  assert.equal(cardsSeen.length, 1);
+  assert.deepEqual(logins, [['mcp', 'login', 'tracker']]);
+  assert.equal(turns, 2);
+});
+
 test('only sign-in failures on a configured server can identify a missing sign-in', async () => {
   const w = wire();
   const seen: string[] = [];
@@ -892,6 +1261,8 @@ test('only sign-in failures on a configured server can identify a missing sign-i
   for (const [name, error] of [
     ['other', 'login required'],
     ['tracker', 'timeout'],
+    ['tracker', '403 forbidden, login required'],
+    ['tracker', 'permission denied'],
     ['tracker', 'login required']
   ])
     w.send('mcpServer/startupStatus/updated', { name, error, status: 'failed' });
@@ -901,68 +1272,76 @@ test('only sign-in failures on a configured server can identify a missing sign-i
 });
 
 for (const cli of ['claude', 'codex'] as const)
-  test(cli + ' chat continues with the original question after the two setup cards', async (t) => {
-    const { useEmbedder } = await import('@uuli/models');
-    const { axis } = await import('./fake-embed.ts');
-    const { answerQuestion } = await import('../src/lib/server/ask.ts');
-    const { fakeCli } = await import('./fake-cli.ts');
-    useEmbedder(async (texts) => texts.map(() => axis(0)));
-    t.after(() => useEmbedder(null));
-    const db = await enable(false);
-    await clearPreviews();
-    await db.setSetting('access', { ...settings, agent: { cli } });
-    const seen: string[] = [];
-    const stop = watchPermits((cards) => {
-      for (const card of cards) {
-        if (!card.setup) continue;
-        seen.push(card.setup.setting);
-        queueMicrotask(() => answerPermit(card.id, card.code, true));
-      }
-    });
-    t.after(stop);
-    const question = 'Look up the ticket in Tracker.';
-    const request = { answer: 'I need connected tools.', sources: [], permissions: ['agentTools'] };
-    const final = { answer: 'Ready to look up your ticket.', sources: [], permissions: [] };
-    const fake = fakeCli((run) => {
-      const value = run.driver ? final : request;
-      if (cli === 'claude') return { value };
-      const stream = [
-        { type: 'thread.started' },
-        {
-          type: 'item.completed',
-          item: { type: 'agent_message', id: 'message', text: JSON.stringify(value) }
-        },
-        { type: 'turn.completed' }
-      ];
-      return { value, stdout: stream.map((x) => JSON.stringify(x)).join('\n') };
-    });
-    useCliRunner(fake.runner);
-    const response = await answerQuestion({
-      chat: scope.chat,
-      question,
-      signal: AbortSignal.timeout(6000)
-    });
-    assert.deepEqual(seen, ['interactive', 'connectors']);
-    assert.equal(response.answer, final.answer);
-    assert.equal(fake.runs.length, 2);
-    assert.ok(fake.runs[1].driver);
-    assert.ok(fake.runs.every((run) => run.input.includes(question)));
-    assert.equal((await chatPreview({ cli }))?.keychain, false);
-    await clearPreviews();
-    const { useReactor } = await import('@uuli/models');
-    useReactor(async () => null);
-    t.after(() => useReactor(null));
-    const { createChat, getChat, say } = await import('../src/lib/server/chats.ts');
-    const chat = await createChat({});
-    await say(chat.id, question);
-    const provider = cli === 'codex' ? 'Codex' : 'Claude';
-    const answer = (await getChat(chat.id))!.messages.at(-1)!;
-    assert.deepEqual(answer.trail?.decisions, [
-      'You enabled interactive chats with ' + provider + '.',
-      'You enabled connected tools for ' + provider + '.'
-    ]);
-    assert.ok(!answer.text.includes('You enabled'));
-  });
+  test(
+    cli + ' chat continues with the original question after just the connector approval',
+    async (t) => {
+      const { useEmbedder } = await import('@uuli/models');
+      const { axis } = await import('./fake-embed.ts');
+      const { answerQuestion } = await import('../src/lib/server/ask.ts');
+      const { fakeCli } = await import('./fake-cli.ts');
+      useEmbedder(async (texts) => texts.map(() => axis(0)));
+      t.after(() => useEmbedder(null));
+      const db = await enable(false);
+      await clearPreviews();
+      await db.setSetting('access', { ...settings, agent: { cli } });
+      const seen: string[] = [];
+      const stop = watchPermits((cards) => {
+        for (const card of cards) {
+          if (!card.setup) continue;
+          seen.push(card.setup.setting);
+          queueMicrotask(() => answerPermit(card.id, card.code, true));
+        }
+      });
+      t.after(stop);
+      const question = 'Look up the ticket in Tracker.';
+      const request = {
+        answer: 'I need connected tools.',
+        sources: [],
+        permissions: ['agentTools']
+      };
+      const final = { answer: 'Ready to look up your ticket.', sources: [], permissions: [] };
+      const fake = fakeCli((run) => {
+        assert.ok(run.driver);
+        const value = seen.length % 2 === 0 ? request : final;
+        if (cli === 'claude') return { value };
+        const stream = [
+          { type: 'thread.started' },
+          {
+            type: 'item.completed',
+            item: { type: 'agent_message', id: 'message', text: JSON.stringify(value) }
+          },
+          { type: 'turn.completed' }
+        ];
+        return { value, stdout: stream.map((x) => JSON.stringify(x)).join('\n') };
+      });
+      useCliRunner(fake.runner);
+      const response = await answerQuestion({
+        chat: scope.chat,
+        question,
+        signal: AbortSignal.timeout(6000)
+      });
+      assert.deepEqual(seen, ['connectors']);
+      assert.equal(response.answer, final.answer);
+      assert.equal(fake.runs.length, 2);
+      assert.ok(fake.runs[1].driver);
+      assert.ok(fake.runs.every((run) => run.input.includes(question)));
+      assert.equal((await chatPreview({ cli }))?.keychain, false);
+      await clearPreviews();
+      const { useReactor } = await import('@uuli/models');
+      useReactor(async () => null);
+      t.after(() => useReactor(null));
+      const { createChat, getChat, say } = await import('../src/lib/server/chats.ts');
+      const chat = await createChat({});
+      seen.length = 0;
+      await say(chat.id, question);
+      const provider = cli === 'codex' ? 'Codex' : 'Claude';
+      const answer = (await getChat(chat.id))!.messages.at(-1)!;
+      assert.deepEqual(answer.trail?.decisions, [
+        'You enabled connected tools for ' + provider + '.'
+      ]);
+      assert.ok(!answer.text.includes('You enabled'));
+    }
+  );
 
 test('Claude cannot promise automatic setup when connected tools are already on', async (t) => {
   const { useEmbedder } = await import('@uuli/models');
@@ -1827,4 +2206,580 @@ test('Codex App Server preserves public commentary without making it the answer'
   assert.equal(await result, true);
   assert.ok(seen.some((e) => (e.item as { phase?: string })?.phase === 'commentary'));
   assert.equal(turnText(turnSteps(seen)), '{"answer":"TEST-1"}');
+});
+
+for (const cli of ['claude', 'codex'] as const) {
+  test(
+    cli + ' uses one interactive attempt with no saved grants, even when the driver fails',
+    async () => {
+      Object.assign(process.env, dev);
+      const db = await memory();
+      const agent = { cli, profileDir: '/tmp/empty-chat-profile' };
+      await db.setSetting('access', { ...settings, agent });
+      await clearPreviews();
+      assert.equal((await chatPreview(agent))?.connectors, false);
+      let attempts = 0;
+      useCliRunner(async (run) => {
+        attempts++;
+        assert.ok(run.driver);
+        assert.ok(!run.codexKeychain);
+        assert.ok(
+          !run.chatInput?.system.includes('Report a change only after the service confirms it.')
+        );
+        return { code: 1, stdout: '', stderr: '', timedOut: false };
+      });
+      const result = await callAi({
+        ...(await sealedAsk('chat', 'Help.', 'Read the repo.')),
+        agent,
+        permit: scope,
+        tools: true,
+        ms: 5000
+      });
+      assert.equal(result.ok, false);
+      assert.equal(attempts, 1);
+    }
+  );
+}
+
+test('Codex steering binds to the exact live thread and turn, with no replay on disconnect', async () => {
+  const w = wire();
+  let steer: import('../src/lib/server/ai/steering.ts').Steer | undefined;
+  const result = codexApp({
+    ...base,
+    bindInput: (send) => {
+      steer = send;
+    }
+  })({ start: w.start, signal: w.controller.signal, env: {}, executable: 'codex', emit: () => {} });
+  w.ready();
+  const send = await waitForUpload(() => steer);
+  const first = send('Focus on tests');
+  const frame = w.writes.find((f) => f.method === 'turn/steer')!;
+  assert.deepEqual(frame.params, {
+    threadId: 'thread',
+    expectedTurnId: 'turn',
+    input: [{ type: 'text', text: 'Focus on tests', text_elements: [] }]
+  });
+  w.receive({ id: frame.id, result: { turnId: 'turn' } });
+  assert.equal(await first, 'sent');
+  const last = send('Pause');
+  w.done();
+  assert.equal(await result, true);
+  assert.equal(await last, 'unknown');
+  assert.equal(steer, undefined);
+  assert.equal(w.writes.filter((f) => f.method === 'turn/start').length, 1);
+});
+test('Claude streams a follow-up through the same SDK request', async () => {
+  const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
+  const frames: Record<string, any>[] = [];
+  const { child, stdout, push } = await claudeWire((msg) => frames.push(msg));
+  let steer: import('../src/lib/server/ai/steering.ts').Steer | undefined;
+  const result = claudeSdk({
+    cwd: process.env.HOME!,
+    system: 'Test',
+    schema: null,
+    local: true,
+    bindInput: (send) => {
+      steer = send;
+    },
+    input: JSON.stringify({ type: 'user', message: { role: 'user', content: 'Check my repo' } })
+  })({
+    signal: AbortSignal.timeout(5000),
+    env: { HOME: process.env.HOME },
+    executable: 'claude',
+    start: () => child as unknown as ReturnType<DriverHost['start']>,
+    emit: () => {}
+  });
+  const send = await waitForUpload(() => steer);
+  assert.equal(await send('Focus on tests'), 'sent');
+  await waitForUpload(() => frames.find((f) => f.message?.content === 'Focus on tests'));
+  push({
+    type: 'result',
+    subtype: 'success',
+    result: 'finished',
+    is_error: false,
+    session_id: 'fake'
+  });
+  assert.ok(await result);
+  assert.equal(steer, undefined);
+  stdout.end();
+  child.emit('exit', 0);
+});
+
+test(
+  'a work chat seals and records Send now before steering the existing provider',
+  { timeout: 12000 },
+  async (t) => {
+    const { mkdirSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { useEmbedder, useReactor } = await import('@uuli/models');
+    const { ownAxes } = await import('./fake-embed.ts');
+    const { startSession, stopSession } = await import('../src/lib/server/live/session.ts');
+    const { createChat, say, getChat } = await import('../src/lib/server/chats.ts');
+    const db = await enable(true);
+    const dir = join(process.env.HOME!, 'mock-project');
+    mkdirSync(join(dir, '.git'), { recursive: true });
+    const access = { ...settings, liveReads: true, liveWrites: true };
+    await db.setSetting('access', access);
+    useEmbedder(ownAxes());
+    useReactor(async () => null);
+    const { id } = await createChat({});
+    const w = wire();
+    t.after(() => {
+      stopSession(id);
+      useEmbedder(null);
+      useReactor(null);
+      w.stdout.end();
+    });
+    projectHome = process.env.HOME;
+    t.after(() => {
+      projectHome = undefined;
+    });
+    assert.ok(startSession(id, dir, access).ok);
+    let attempts = 0;
+    useCliRunner(async (run) => {
+      if (!run.driver) return { code: 0, stdout: '', stderr: '', timedOut: false };
+      attempts++;
+      const events: string[] = [];
+      const result = run.driver({
+        start: w.start,
+        signal: w.controller.signal,
+        env: {},
+        executable: 'codex',
+        emit: (e) => {
+          events.push(JSON.stringify(e));
+          run.onLine?.(JSON.stringify(e));
+        }
+      });
+      w.ready();
+      const ok = await result;
+      return { code: ok ? 0 : 1, stdout: events.join('\n'), stderr: '', timedOut: false };
+    });
+    const initial = say(id, 'Check the project.');
+    await waitForUpload(() => w.writes.find((frame) => frame.method === 'turn/start'));
+    const correction = say(id, 'Only look at the tests.', { now: true });
+    const frame = await waitForUpload(() => w.writes.find((f) => f.method === 'turn/steer'));
+    assert.match(JSON.stringify(frame.params), /Only look at the tests/);
+    const rows = (await db.egress({ limit: 2 })).filter((r) => r.purpose === 'chat');
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].tools, true);
+    assert.equal(rows[1].tools, true);
+    w.send('item/completed', {
+      ...ids,
+      item: { id: 'mid', type: 'agentMessage', phase: 'commentary', text: 'Starting verification.' }
+    });
+    w.receive({ id: frame.id, result: { turnId: 'turn' } });
+    w.done();
+    const [first, second] = await Promise.all([initial, correction]);
+    assert.ok(first?.reply);
+    assert.equal(second?.reply.id, first.reply.id);
+    assert.equal(attempts, 1);
+    const messages = (await getChat(id))!.messages;
+    assert.deepEqual(
+      messages.map((m) => m.role),
+      ['you', 'you', 'uuli']
+    );
+    assert.equal(messages[1].trail?.posts?.[0].text, 'Starting verification.');
+    assert.equal(messages[1].trail?.posts?.[0].after, messages[1].id);
+    assert.deepEqual(messages[2].trail?.followUps, [{ line: messages[1].id, delivery: 'sent' }]);
+    assert.equal(messages[2].trail?.decisions, undefined);
+  }
+);
+
+const exampleQuestion = {
+  id: 'color',
+  question: 'Choose a color?',
+  options: [
+    { label: 'Teal', description: 'Use the Dev accent' },
+    { label: 'Purple', description: 'Use the release accent' }
+  ]
+};
+test('Codex routes a typed answer to its current turn without answering unrelated requests', async () => {
+  const w = wire();
+  const seen: string[] = [];
+  const result = codexApp({
+    ...base,
+    ask: async (questions) => {
+      seen.push(questions[0].question);
+      return [['Blue instead']];
+    }
+  })({ start: w.start, signal: w.controller.signal, env: {}, executable: 'codex', emit: () => {} });
+  w.ready();
+  const ask = (id: number, extra: object = {}) =>
+    w.receive({
+      id,
+      method: 'item/tool/requestUserInput',
+      params: { ...ids, itemId: 'q', questions: [exampleQuestion], ...extra }
+    });
+  ask(71, { turnId: 'stale' });
+  ask(72, { questions: [{ ...exampleQuestion, isSecret: true }] });
+  ask(73, { itemId: item.id });
+  ask(74);
+  await waitForUpload(() => w.writes.find((frame) => frame.id === 74));
+  assert.deepEqual(seen, [exampleQuestion.question]);
+  assert.deepEqual(w.writes.find((f) => f.id === 74)?.result, {
+    answers: { color: { answers: ['Blue instead'] } }
+  });
+  for (const id of [71, 72, 73])
+    assert.deepEqual(w.writes.find((f) => f.id === id)?.result, { answers: {} });
+  w.done();
+  assert.ok(await result);
+});
+test('Claude gets choices and a custom answer keyed by the original questions', async () => {
+  const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
+  const questions = [
+    { ...exampleQuestion, multiSelect: true },
+    { question: 'Which shape?', options: [] }
+  ];
+  const { child, push } = await claudeWire((msg) => {
+    if (msg.type === 'user')
+      push({
+        type: 'control_request',
+        request_id: 'q1',
+        request: {
+          subtype: 'can_use_tool',
+          tool_name: 'AskUserQuestion',
+          input: { questions },
+          tool_use_id: 'ask1'
+        }
+      });
+    if (msg.type === 'control_response' && msg.response?.request_id === 'q1') {
+      assert.deepEqual(msg.response.response.updatedInput, {
+        questions,
+        answers: { 'Choose a color?': 'Teal, Purple', 'Which shape?': 'Square' }
+      });
+      push({
+        type: 'result',
+        subtype: 'success',
+        result: 'finished',
+        is_error: false,
+        session_id: 'fake'
+      });
+    }
+  });
+  const run = claudeSdk({
+    cwd: process.env.HOME!,
+    input: JSON.stringify({
+      type: 'user',
+      message: { role: 'user', content: [{ type: 'text', text: 'Test' }] }
+    }),
+    system: 'Test',
+    schema: null,
+    local: false,
+    ask: async (qs) => {
+      assert.equal(qs[0].multiple, true);
+      return [['Teal', 'Purple'], ['Square']];
+    }
+  });
+  assert.ok(
+    await run({
+      signal: AbortSignal.timeout(5000),
+      env: { HOME: process.env.HOME },
+      executable: '/usr/local/bin/claude',
+      start(args) {
+        assert.match(args?.join(' ') ?? '', /--tools[= ]AskUserQuestion/);
+        return child as unknown as ReturnType<DriverHost['start']>;
+      },
+      emit: () => {}
+    })
+  );
+});
+test('a question requires complete answers, cannot save access, and cancel stops only its turn', async () => {
+  const { askQuestions, rememberPermit } = await import('../src/lib/server/ai/permits.ts');
+  const { questionsOf } = await import('../src/lib/server/ai/questions.ts');
+  const questions = questionsOf('Codex', [exampleQuestion])!;
+  assert.equal(questionsOf('Codex', [exampleQuestion, exampleQuestion]), null);
+  assert.equal(questionsOf('Codex', [{ ...exampleQuestion, isSecret: true }]), null);
+  let cancelled = 0;
+  const call = openPermitCall({ ...scope, cancelQuestion: () => cancelled++ }, [], true);
+  const ac = new AbortController();
+  try {
+    const ask = () => askQuestions(call, 'Codex', questions, ac.signal);
+    const first = ask();
+    const card = permitAsks().find((c) => c.questions)!;
+    assert.equal(await rememberPermit(card.id, card.code), false);
+    for (const invalid of [undefined, [], [[]], [['a', 'b']], [[' ']], [[42]]])
+      assert.equal(answerPermit(card.id, card.code, true, undefined, undefined, invalid), false);
+    assert.equal(answerPermit(card.id, 'wrong', false), false);
+    assert.equal(answerPermit(card.id, card.code, true, undefined, undefined, [['Teal']]), true);
+    assert.deepEqual(await first, [['Teal']]);
+    assert.equal(cancelled, 0);
+    const second = ask();
+    const next = permitAsks().find((c) => c.questions)!;
+    assert.equal(answerPermit(card.id, card.code, false), false);
+    assert.ok(answerPermit(next.id, next.code, false));
+    assert.equal(await second, null);
+    assert.equal(cancelled, 1);
+    const last = ask();
+    ac.abort();
+    assert.equal(await last, null);
+    assert.equal(cancelled, 1);
+    assert.ok(!permitAsks().some((c) => c.questions));
+  } finally {
+    closePermitCall(call);
+  }
+});
+
+test('a chat without connectors can answer a Codex question on the same request', async () => {
+  await enable(false);
+  let checked = false;
+  useCliRunner(async (run) => {
+    const w = wire();
+    assert.ok(run.args.includes('features.default_mode_request_user_input=true'));
+    assert.ok(run.driver);
+    const events: string[] = [];
+    const done = run.driver({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: (e) => {
+        events.push(JSON.stringify(e));
+        run.onLine?.(JSON.stringify(e));
+      }
+    });
+    w.ready();
+    w.receive({
+      id: 91,
+      method: 'item/tool/requestUserInput',
+      params: { ...ids, itemId: 'q', questions: [exampleQuestion] }
+    });
+    const card = await waitForUpload(() => permitAsks().find((c) => c.questions));
+    assert.equal(card.chat, scope.chat);
+    assert.ok(answerPermit(card.id, card.code, true, undefined, undefined, [['Teal']]));
+    const frame = await waitForUpload(() => w.writes.find((f) => f.id === 91));
+    assert.deepEqual(frame.result, { answers: { color: { answers: ['Teal'] } } });
+    w.done();
+    assert.ok(await done);
+    checked = true;
+    return { code: 0, stdout: events.join('\n'), stderr: '', timedOut: false };
+  });
+  const result = await callAi({
+    ...(await sealedAsk('chat', 'Help', 'Choose the style')),
+    agent,
+    permit: { ...scope, cancelQuestion: () => assert.fail('cancelled') },
+    tools: false,
+    schema: { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'] },
+    ms: 5000
+  });
+  assert.ok(checked);
+  assert.ok(result.ok);
+  assert.deepEqual(permitAsks(), []);
+});
+
+const asyncItem = {
+  id: 'choose',
+  type: 'agentMessage',
+  delivery: 'async',
+  phase: 'final_answer',
+  text: 'Which approach?',
+  questions: [{ title: 'Which approach?', options: ['One', 'Two', 'Three'] }]
+};
+
+test('an async Codex choice is shown once and steered to the running turn', async () => {
+  const w = wire();
+  let count = 0;
+  const result = codexApp({
+    ...base,
+    ask: async (questions) => {
+      count++;
+      assert.deepEqual(
+        questions[0].choices.map((c) => c.label),
+        asyncItem.questions[0].options
+      );
+      return [['Two']];
+    }
+  })({ start: w.start, signal: w.controller.signal, env: {}, executable: 'codex', emit: () => {} });
+  w.ready();
+  w.send('item/completed', { ...ids, turnId: 'other', item: { ...asyncItem, id: 'old' } });
+  w.send('item/started', { ...ids, item: asyncItem });
+  w.send('item/completed', { ...ids, item: asyncItem });
+  w.send('item/completed', { ...ids, item: asyncItem });
+  const frame = await waitForUpload(() => w.writes.find((f) => f.method === 'turn/steer'));
+  assert.match(JSON.stringify(frame.params), /Two/);
+  w.receive({ id: frame.id, result: { turnId: 'turn' } });
+  w.done();
+  assert.ok(await result);
+  assert.equal(count, 1);
+  assert.equal(w.writes.filter((f) => f.method === 'turn/start').length, 1);
+});
+
+test('an async Codex card outlives the provider turn and continues on the original thread', async () => {
+  await enable(false);
+  useCliRunner(async (run) => {
+    const w = wire();
+    const events: string[] = [];
+    const done = run.driver!({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: (e) => {
+        events.push(JSON.stringify(e));
+        run.onLine?.(JSON.stringify(e));
+      }
+    });
+    w.ready();
+    w.send('item/completed', { ...ids, item: asyncItem });
+    w.done();
+    const card = await waitForUpload(() => permitAsks().find((c) => c.questions));
+    assert.equal(card.chat, scope.chat);
+    assert.equal(card.questions?.[0].question, 'Which approach?');
+    assert.ok(answerPermit(card.id, card.code, true, undefined, undefined, [['Custom approach']]));
+    const start = await waitForUpload(() => w.writes.filter((f) => f.method === 'turn/start')[1]);
+    const params = start.params as { threadId: string; input: unknown[]; outputSchema: unknown };
+    assert.equal(params.threadId, ids.threadId);
+    assert.ok(params.outputSchema);
+    assert.match(JSON.stringify(params.input), /Custom approach/);
+    assert.doesNotMatch(JSON.stringify(params.input), /Original request/);
+    assert.equal(
+      events.some((e) => e.includes('Which approach?')),
+      false
+    );
+    w.receive({ id: start.id, result: { turn: { id: 'next' } } });
+    const next = { threadId: 'thread', turnId: 'next' };
+    w.send('turn/started', { ...next, turn: { id: 'next' } });
+    w.send('item/completed', {
+      ...next,
+      item: { type: 'agentMessage', text: '{"answer":"Got it"}' }
+    });
+    w.send('turn/completed', { ...next, turn: { id: 'next', status: 'completed' } });
+    assert.ok(await done);
+    return { code: 0, stdout: events.join('\n'), stderr: '', timedOut: false };
+  });
+  const result = await callAi<{ answer: string }>({
+    ...(await sealedAsk('chat', 'Help', 'Original request')),
+    agent,
+    permit: { ...scope, cancelQuestion: () => assert.fail('cancelled') },
+    tools: false,
+    schema: { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'] },
+    ms: 5000
+  });
+  assert.ok(result.ok);
+  assert.equal(result.value.answer, 'Got it');
+  assert.deepEqual(permitAsks(), []);
+});
+
+test('a work session keeps profile tools and rejects stale or disabled approvals', async (t) => {
+  const { mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { startSession, setSessionConnectors, stopSession } =
+    await import('../src/lib/server/live/session.ts');
+  const { connectedTurn } = await import('../src/lib/server/ai/chat-driver.ts');
+  const db = await enable();
+  projectHome = process.env.HOME!;
+  const dir = join(projectHome, 'connected-project');
+  mkdirSync(join(dir, '.git'), { recursive: true });
+  const access = { ...settings, liveReads: true, liveWrites: true };
+  await db.setSetting('access', access);
+  t.after(() => {
+    stopSession(scope.chat);
+    projectHome = undefined;
+  });
+  const first = startSession(scope.chat, dir, access);
+  assert.ok(first.ok);
+  const call = openPermitCall({ ...scope, sessionId: first.session.id }, [], true);
+  t.after(() => closePermitCall(call));
+  assert.equal(await connectedTurn(call, agent), true);
+  const plan = reviewTool(
+    call,
+    agent,
+    undefined,
+    { linear: { url: 'https://mcp.linear.app/mcp' } },
+    undefined,
+    true
+  );
+  assert.equal(await plan('linear', 'save_issue', { title: 'Example' }), false);
+  assert.equal(await plan('other', 'get_issue', {}), false);
+  const pending = plan('linear', 'get_issue', { id: 'TEST-1' });
+  const card = await waitForUpload(() => permitAsks()[0]);
+  assert.ok(setSessionConnectors(scope.chat, first.session.id, false));
+  assert.ok(answerPermit(card.id, card.code, true));
+  assert.equal(await pending, false);
+  assert.equal(await connectedTurn(call, agent), false);
+  assert.ok(setSessionConnectors(scope.chat, first.session.id, true));
+  assert.equal(await connectedTurn(call, agent), true);
+  stopSession(scope.chat);
+  assert.ok(startSession(scope.chat, dir, access).ok);
+  assert.equal(await connectedTurn(call, agent), false);
+});
+
+test('native Codex requires the reviewed workspace and reports reviews without command output', async () => {
+  for (const variant of ['ok', 'wrong-folder', 'wide-access', 'no-review'] as const) {
+    const w = wire();
+    const events: unknown[] = [];
+    const reviews: string[] = [];
+    const result = codexApp({
+      ...base,
+      native: {
+        provider: 'codex',
+        folder: base.cwd,
+        current: () => true,
+        command: async () => false,
+        review: async (d) => {
+          reviews.push(d);
+        },
+        connection: () => false,
+        addConnection: () => false
+      }
+    })({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: (e) => events.push(e)
+    });
+    w.receive({ id: 0, result: {} });
+    w.receive({
+      id: 1,
+      result: {
+        config: {
+          features: { tool_call_mcp_elicitation: true, unified_exec: true, shell_tool: true },
+          apps: { _default: { approvals_reviewer: 'user', default_tools_approval_mode: 'prompt' } },
+          shell_environment_policy: { inherit: 'core' }
+        }
+      }
+    });
+    w.receive({
+      id: 2,
+      result: {
+        cwd: variant === 'wrong-folder' ? '/other' : base.cwd,
+        thread: { id: 'thread', ephemeral: true },
+        approvalPolicy: 'on-request',
+        approvalsReviewer: variant === 'no-review' ? 'user' : 'auto_review',
+        sandbox: {
+          type: 'workspaceWrite',
+          networkAccess: variant === 'wide-access',
+          excludeTmpdirEnvVar: true,
+          excludeSlashTmp: true,
+          writableRoots: []
+        }
+      }
+    });
+    if (variant !== 'ok') {
+      assert.equal(await result, false);
+      assert.ok(!w.writes.some((r) => r.method === 'turn/start'));
+      continue;
+    }
+    w.receive({ id: 3, result: { turn: { id: 'turn' } } });
+    w.send('turn/started', { ...ids, turn: { id: 'turn' } });
+    w.send('item/autoApprovalReview/completed', {
+      ...ids,
+      review: { status: 'approved', rationale: 'hidden details' }
+    });
+    w.send('item/completed', {
+      ...ids,
+      item: {
+        id: 'a',
+        type: 'commandExecution',
+        exitCode: 0,
+        command: 'hidden command',
+        aggregatedOutput: 'hidden result'
+      }
+    });
+    w.done();
+    assert.equal(await result, true);
+    assert.deepEqual(reviews, ['allowed']);
+    assert.doesNotMatch(JSON.stringify(events), /hidden/);
+    assert.ok(JSON.stringify(events).includes('command_execution'));
+  }
 });

@@ -14,15 +14,15 @@ import type { ToolCallTrace } from '#lib/chats/turn-trace.ts';
 import type { StandIns } from '../gate/stand-ins.ts';
 import type { ChangeSet } from './changes.ts';
 import { installsOn } from './installs.ts';
-import { sessionOf, type Session } from './session.ts';
+import type { ChatMode } from '../../chats/models.ts';
+import { idOf } from '../chat-models.ts';
+import { sessionOf, forMode, type Session } from './session.ts';
 import { writeRoots, type WriteRoot } from './write-scope.ts';
 import { chatScope, othersCount, othersEntered } from './taint.ts';
 
 /** The files and changed lines a turn may change before each further change waits for Apply. */
 export const TURN_FILES = 20;
 export const TURN_LINES = 2_000;
-/** The checks and commands one turn may run. */
-export const TURN_RUNS = 8;
 
 /** Said to a call whose turn has ended. */
 export const ENDED = 'This question has ended.';
@@ -79,6 +79,18 @@ export interface TurnTools {
 export interface WriteTurn {
   chat: string;
   session: Session | null;
+  offered?: string;
+  canPreview?: boolean;
+  directPush?: string;
+  directCliRequest?: string;
+  previewIntent?: import('./preview-intent.ts').PreviewIntent;
+  cliSignal?: AbortSignal;
+  credentialSignal?: AbortSignal;
+  noReplay?: boolean;
+  macCommand?: { signal: AbortSignal; decision: (text: string) => void };
+  requestCommit?: (fields: Record<string, string>) => Promise<boolean>;
+  requestCommands?: () => Promise<boolean>;
+  requestDownloads?: (command: string) => Promise<boolean>;
   roots: WriteRoot[];
   set: ChangeSet | null;
   /** Tell the open chat about a review card before the answer finishes. */
@@ -89,10 +101,9 @@ export interface WriteTurn {
    * here is made at once (`consent.ts`).
    */
   typed: string;
-  /** The files changed so far, the lines, and the checks and commands run. */
+  /** The files and lines changed so far. */
   files: Set<string>;
   lines: number;
-  runs: number;
   /**
    * Their Uuli Drafts folder as the AI is shown it, where a new file goes when they name no folder
    * (`draftsFolderOf` in `writes.ts`); absent when no write folder holds it.
@@ -103,10 +114,15 @@ export interface WriteTurn {
 }
 
 export interface LiveTurn {
+  native?: import('../ai/native-work.ts').NativeWork;
+  ask?: import('../ai/questions.ts').QuestionHandler;
+  mode?: ChatMode;
   diagnostics?: ReturnType<typeof scope>;
   capabilityHelp?: ReadonlyMap<string, string>;
   onTool?: () => void;
-  shareUpdate?: (text: string) => boolean;
+  decision?: (text: string) => void;
+  shareUpdate?: (text: string, blocked?: boolean) => boolean;
+  canStartChats?: boolean;
   devTools?: import('./dev-tools.ts').DevTools;
   pagePermit?: import('../ai/permits.ts').PermitCall;
   webModel?: string;
@@ -218,6 +234,7 @@ export function turnTools(
  * not on. Closed by `closeTurn` when the call ends, or at once when `signal` fires.
  */
 export function openTurn(opts: {
+  mode?: ChatMode;
   makeIdea?: boolean;
   agent: AgentChoice;
   access: AccessChoice | null;
@@ -243,15 +260,24 @@ export function openTurn(opts: {
 }): LiveTurn | null {
   const tools = turnTools(opts.access, !!opts.list, opts.makeIdea);
   if (!tools) return null;
+  if (opts.mode === 'plan') {
+    delete tools.writes;
+    delete tools.installs;
+  }
   const calendar =
-    opts.list && opts.chat && tools.calendar && calendarChangesOn(opts.access)
+    opts.mode !== 'plan' &&
+    opts.list &&
+    opts.chat &&
+    tools.calendar &&
+    calendarChangesOn(opts.access)
       ? calendarTurn(opts.chat, opts.list.line, opts.question ?? '', opts.offer)
       : undefined;
   if (calendar) tools.calendarChanges = true;
   const write =
-    opts.chat && !tools.listOnly
+    opts.mode !== 'plan' && opts.chat && !tools.listOnly
       ? writeTurn(opts.chat, opts.access, opts.question ?? '')
       : undefined;
+  if (write?.session) write.session = forMode(write.session, opts.mode, idOf(opts.agent));
   const ended = new AbortController();
   const chat = opts.chat ?? opts.list?.chat ?? null;
   // Fresh lines of others' words in the prompt are a new entry: a tool the user allowed before
@@ -260,9 +286,11 @@ export function openTurn(opts: {
   const turn: LiveTurn = {
     token: randomBytes(32).toString('base64url'),
     agent: opts.agent,
+    mode: opts.mode,
     access: opts.access,
     tools,
     ...(write ? { write } : {}),
+    ...(write?.session ? { project: write.session.folder } : {}),
     ...(opts.list ? { list: opts.list } : {}),
     ...(calendar ? { calendar } : {}),
     ...(opts.standIns ? { standIns: opts.standIns } : {}),
@@ -280,7 +308,8 @@ export function openTurn(opts: {
   };
   open.set(keyOf(turn.token), turn);
   enders.set(turn, ended);
-  opts.signal?.addEventListener('abort', () => closeTurn(turn), { once: true });
+  if (opts.signal?.aborted) closeTurn(turn);
+  else opts.signal?.addEventListener('abort', () => closeTurn(turn), { once: true });
   return turn;
 }
 
@@ -301,12 +330,13 @@ export function writeTurn(
   return {
     chat,
     session,
-    roots: writeRoots(access, session?.folder ?? null),
+    roots: writeRoots(access, session?.folder ?? null).filter(
+      (root) => !session?.worktree || root.session
+    ),
     typed: typedOf(question),
     set: null,
     files: new Set(),
-    lines: 0,
-    runs: 0
+    lines: 0
   };
 }
 
@@ -324,6 +354,29 @@ export function closeTurn(turn: LiveTurn): void {
   delete turn.onTool;
   open.delete(keyOf(turn.token));
   enders.get(turn)?.abort();
+}
+
+// A private CLI card belongs to local work. Provider connectors separately
+// control service reads, package credentials and preview credentials.
+export function enableCredentialRequests(
+  turn: LiveTurn,
+  workSignal: AbortSignal,
+  providerTools: boolean
+) {
+  const work = turn.write;
+  if (
+    !work?.canPreview ||
+    turn.mode === 'plan' ||
+    turn.tools.makeIdea ||
+    work.session?.connectors === false
+  )
+    return;
+  work.cliSignal = AbortSignal.any([workSignal, turn.signal]);
+  if (providerTools) work.credentialSignal = work.cliSignal;
+}
+
+export function closeChatTurns(chat: string) {
+  for (const turn of open.values()) if (turn.chat === chat) closeTurn(turn);
 }
 
 /** How many turns are open now, for tests. */

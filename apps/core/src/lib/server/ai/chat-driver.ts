@@ -1,3 +1,5 @@
+import { reconnectService, stillConfigured } from '../agent-tools.ts';
+import { serviceName, type LoginTarget } from './connector-login.ts';
 import { chatAccess, sameProfile } from '../chat-context.ts';
 import { createHash } from 'node:crypto';
 import type { AccessChoice, AgentChoice } from '@uuli/contract';
@@ -6,7 +8,7 @@ import { isSandboxed } from '@uuli/platform';
 import { fullTextAllowed, sharingSignal } from '../mcp-grants.ts';
 import { openMatcher } from '../gate/match.ts';
 import { record } from '../diagnostics.ts';
-import { sessionOf } from '../live/session.ts';
+import { sessionOf, sessionAllowsTools } from '../live/session.ts';
 import {
   askChatSetup,
   decide,
@@ -34,11 +36,20 @@ export function chatToolsAvailable(env = process.env, os = process.platform) {
   return os === 'darwin' && !!env.UULI_RESOURCES && !isSandboxed(env);
 }
 
+// Transport selection is independent of tool grants and the desktop connection settings.
+export function inlineDriver(agent: AgentChoice): Preview | null {
+  if (agent.cli !== 'codex' && agent.cli !== 'claude') return null;
+  if (agent.cli === 'claude' && process.env.CLAUDE_CODE_OAUTH_TOKEN) return null;
+  return {
+    driver: agent.cli === 'codex' ? 'codex-app' : 'claude-sdk',
+    profile: agent.profileDir ?? '',
+    connectors: false
+  };
+}
+
 export function availableDriver(agent?: AgentChoice | null): Driver | null {
   if (!chatToolsAvailable()) return null;
-  if (agent?.cli === 'codex') return 'codex-app';
-  if (agent?.cli === 'claude' && !process.env.CLAUDE_CODE_OAUTH_TOKEN) return 'claude-sdk';
-  return null;
+  return agent ? (inlineDriver(agent)?.driver ?? null) : null;
 }
 
 export const PREVIEW_SETTING = 'chatDriverPreview';
@@ -83,7 +94,7 @@ export async function chatPreview(agent?: AgentChoice | null): Promise<Preview |
   if (saved) return saved.driver === driver && saved.profile === profile ? saved : null;
   // Upgrade an existing primary login once. A more recent profile choice always wins.
   const legacy = await mem.getSetting<Preview>(PREVIEW_SETTING);
-  if (legacy?.driver !== driver || legacy.profile !== profile) return null;
+  if (legacy?.driver !== driver || legacy.profile !== profile) return inlineDriver(agent);
   await mem.db.query(
     `with old as (delete from settings where key=$1 and value @> $2::jsonb returning value)
      insert into settings (key,value) select $3,value from old on conflict(key) do nothing`,
@@ -134,24 +145,28 @@ export function scopedPermission(
   return { allowed, save };
 }
 
+type Recovery = { targets: LoginTarget[]; retry: boolean };
+
 // A model may ask for setup. Only these fixed cards can grant it, one switch at a time.
 export async function offerChatSetup(
   chat: string,
   agent: AgentChoice,
   initial: Preview | null,
-  loginBlocked: boolean,
+  loginBlocked: boolean | Recovery,
   stop?: AbortSignal,
   decision?: (text: string) => void
-): Promise<'continue' | 'declined' | 'changed' | 'unavailable'> {
+): Promise<'continue' | 'reconnected' | 'login-failed' | 'declined' | 'changed' | 'unavailable'> {
   const driver = availableDriver(agent);
-  if (
-    !driver ||
-    (initial?.connectors && !(driver === 'codex-app' && !initial.keychain && loginBlocked))
-  )
-    return 'unavailable';
+  const needsKeychain = driver === 'codex-app' && !initial?.keychain && !!loginBlocked;
+  const recovery =
+    initial?.connectors && typeof loginBlocked === 'object' && loginBlocked.targets.length
+      ? loginBlocked
+      : null;
+  if (!driver || (initial?.connectors && !needsKeychain && !recovery)) return 'unavailable';
   const signal = stop ? AbortSignal.any([stop, sharingSignal()]) : sharingSignal();
   const mem = await memory();
-  let expected = initial;
+  const sessionId = sessionOf(chat)?.id;
+  let expected = initial ?? inlineDriver(agent);
   const current = async () => {
     const access = chatAccess(await mem.getSetting<AccessChoice>('access'));
     const saved = await chatPreview(agent);
@@ -162,18 +177,43 @@ export async function offerChatSetup(
       (await fullTextAllowed(access, agent)) &&
       saved?.connectors === expected?.connectors &&
       !!saved?.keychain === !!expected?.keychain &&
-      !sessionOf(chat) &&
+      sessionAllowsTools(chat, sessionId) &&
       !signal.aborted
     );
   };
+  if (recovery && !needsKeychain) {
+    const provider = driver === 'codex-app' ? 'Codex' : 'Claude';
+    const valid = async () =>
+      (await current()) && recovery.targets.every((t) => stillConfigured(agent, t));
+    for (const target of recovery.targets) {
+      if (!(await valid())) return 'changed';
+      const reply = await askChatSetup(
+        chat,
+        {
+          setting: 'connector-reconnect',
+          provider,
+          service: target.label,
+          host: new URL(target.endpoint).hostname,
+          retry: recovery.retry
+        },
+        signal
+      );
+      if (!(await valid())) return 'changed';
+      if (!reply.allow) return 'declined';
+      decision?.('Finish signing in to ' + target.label + ' in your browser.');
+      const ok = await reconnectService(agent, target, signal, valid);
+      if (!(await valid())) return 'changed';
+      if (!ok) return 'login-failed';
+      decision?.('You reconnected ' + target.label + ' to ' + provider + '.');
+    }
+    return 'reconnected';
+  }
   while (await current()) {
-    const setting = !expected
-      ? 'interactive'
-      : !expected.connectors
-        ? 'connectors'
-        : loginBlocked && !expected.keychain && driver === 'codex-app'
-          ? 'keychain'
-          : null;
+    const setting = !expected?.connectors
+      ? 'connectors'
+      : loginBlocked && !expected.keychain && driver === 'codex-app'
+        ? 'keychain'
+        : null;
     if (!setting) return 'continue';
     const reply = await askChatSetup(
       chat,
@@ -192,7 +232,7 @@ export async function offerChatSetup(
       expected = {
         driver,
         profile: agent.profileDir ?? '',
-        connectors: setting !== 'interactive',
+        connectors: true,
         keychain: setting === 'keychain'
       };
       if (setting === 'keychain') {
@@ -202,7 +242,6 @@ export async function offerChatSetup(
     if (outcome === 'enabled' || outcome === 'declined') {
       const provider = driver === 'codex-app' ? 'Codex' : 'Claude';
       const choice = {
-        interactive: 'interactive chats with ' + provider,
         connectors: 'connected tools for ' + provider,
         keychain: 'login Keychain access for Codex'
       }[setting];
@@ -266,7 +305,7 @@ function connectionFor(
     endpoint = definition.url;
     host = new URL(endpoint).hostname;
   }
-  const name = driver === 'claude-sdk' ? service.replace(/^plugin:[^:]+:/, '') : service;
+  const name = serviceName(service);
   const label = name.charAt(0).toUpperCase() + name.slice(1);
   const profile = agent.profileDir ?? '';
   const id = createHash('sha256')
@@ -346,7 +385,7 @@ export async function currentChatProfile(
     (await fullTextAllowed(access, agent)) &&
     !cancelled?.aborted &&
     !!call.chat &&
-    !sessionOf(call.chat) &&
+    sessionAllowsTools(call.chat, call.sessionId) &&
     !call.closed
   );
 }
@@ -356,12 +395,23 @@ export function reviewTool(
   agent: AgentChoice,
   stop?: AbortSignal,
   servers: Record<string, unknown> = {},
-  uploads?: Pick<import('./linear-upload.ts').LinearUploads, 'server' | 'assets' | 'attempted'>
+  uploads?: Pick<import('./linear-upload.ts').LinearUploads, 'server' | 'assets' | 'attempted'>,
+  plan = false
 ): ToolApproval {
   return async (service, tool, input, signal, origin, requestId, lookup) => {
     const cancelled = signal && stop ? AbortSignal.any([signal, stop]) : (signal ?? stop);
     const active = () => connectedTurn(call, agent, cancelled);
     if (!(await active())) return false;
+    // A connector name alone cannot attest that an operation is read-only.
+    if (
+      plan &&
+      ((servers[service] as { url?: string } | undefined)?.url !== 'https://mcp.linear.app/mcp' ||
+        (origin && origin.server !== service) ||
+        !/^(?:get_(?:issue|project|team|user|document|milestone|issue_status)|list_(?:issues|projects|teams|users|comments|milestones|documents|cycles|issue_statuses|issue_labels)|search_documentation)$/.test(
+          tool
+        ))
+    )
+      return false;
     const serialized = JSON.stringify(input);
     let check = serialized;
     // A Linear asset path contains three random IDs. Only recognize URLs returned by

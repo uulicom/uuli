@@ -1,7 +1,6 @@
 <script lang="ts">
   import { platform } from '#lib/platform.svelte.ts';
   import { page } from '$app/state';
-  import Logo from '#lib/brand/Logo.svelte';
   import { kept, waitingCount } from '#lib/keepers/store.svelte.ts';
   import Count from '#lib/ui/Count.svelte';
   import Icon from '#lib/ui/Icon.svelte';
@@ -19,7 +18,7 @@
   const keys = $derived(platform.shortcut);
 
   /**
-   * The sidebar: Uuli's mark at the top, the box that asks or jumps, where
+   * The sidebar: the box that asks or jumps, where
    * everything is in two short groups, your chats (`ChatList.svelte`), and at the foot whether Uuli is reading.
    * "You are here" is one highlight that glides to the place you chose; the list's count marks
    * each change; a new chat rises into the top of the list and the rest make room.
@@ -200,14 +199,6 @@
         : 'group-hover/edge:bg-border-strong group-focus-visible/edge:bg-accent bg-transparent'}"
     ></span>
   </div>
-  <a
-    href="/home"
-    class="flex items-center justify-between gap-2.5 rounded-10 px-1.5"
-    aria-label="Uuli, home"
-  >
-    <Logo width={58} label="" />
-  </a>
-
   <button
     type="button"
     class="bg-surface-card border-border-subtle text-content-muted hover:text-content-secondary hover:border-border-control pressable text-small flex h-8.5 items-center gap-2 rounded-10 border px-2.5 text-start"
@@ -257,7 +248,6 @@
   <ChatList hereMark={here_mark} />
 
   <div class="flex flex-col gap-0.5">
-    {#each group('app') as p (p.href)}{@render place(p)}{/each}
     {#if import.meta.env.DEV}
       {#if import.meta.env.VITE_UULI_DESKTOP_DEV}
         <a
@@ -274,6 +264,39 @@
         Reveal lab
       </a>
     {/if}
-    <Breather />
+    <div class="border-border-subtle mt-1 border-t pt-2.5">
+      <Breather>
+        <nav aria-label="Uuli shortcuts" class="ms-auto flex shrink-0 items-center">
+          {#each group('app') as p (p.href)}
+            {@const on = here(p.href)}
+            {@const name = p.href === '/usage' ? 'Usage' : p.label}
+            <a
+              href={p.href}
+              aria-label={name}
+              aria-current={on ? 'page' : undefined}
+              class="shortcut pressable relative isolate grid size-8 place-items-center rounded-8 {on
+                ? 'text-accent-label'
+                : 'text-content-secondary hover:bg-surface-card-hover hover:text-content-primary'}"
+            >
+              {#if on}{@render here_mark()}{/if}
+              <Icon name={p.icon} size={18} stroke={1.8} />
+              <span
+                aria-hidden="true"
+                class="tooltip pointer-events-none text-caption bg-surface-inverted text-content-inverted rounded-6 absolute end-0 bottom-full mb-1.5 hidden px-2 py-1 font-medium"
+              >
+                {name}
+              </span>
+            </a>
+          {/each}
+        </nav>
+      </Breather>
+    </div>
   </div>
 </aside>
+
+<style>
+  .shortcut:focus-visible .tooltip,
+  nav:not(:has(:focus-visible)) .shortcut:hover .tooltip {
+    display: block;
+  }
+</style>

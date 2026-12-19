@@ -317,6 +317,64 @@ describe('reading Messages into the log', () => {
     assert.equal(await messagesFrom([reader('test.off', false)], NOW), null);
   });
 
+  test('the oldest active cursor covers later readers, live sources and out-of-order dates', async () => {
+    const mem = await memory();
+    await mem.db.query(
+      `insert into events (id, source, kind, at, seen)
+       values ('messages:1', 'messages', 'message', $1, now()),
+              ('messages:2', 'messages', 'message', $2, now()),
+              ('messages.live:3', 'messages.live', 'message', $3, now()),
+              ('messages:4', 'messages', 'message', $4, now()),
+              ('messages-other:5', 'messages-other', 'message', $1, now())`,
+      [daysBack(500), daysBack(2), daysBack(6), daysBack(1)].map((d) => d.toISOString())
+    );
+    const last = await mem.headSeq();
+    await mem.setSetting('processors', {
+      older: { seq: last - 4 },
+      newer: { seq: last - 2 },
+      paused: { seq: 0 }
+    });
+    const readers = [reader('newer'), reader('older'), reader('paused', false)];
+    assert.deepEqual(await messagesFrom(readers, NOW), daysBack(6));
+    assert.deepEqual(await messagesFrom([reader('newer')], NOW), daysBack(1));
+    assert.deepEqual(await messagesFrom([...readers, reader('new')], NOW), YEAR_AGO(NOW));
+    assert.deepEqual(await messagesFrom([reader('paused'), reader('new')], NOW), daysBack(500));
+  });
+
+  test('a stalled reader stops fetching at the gap and hands off the preceding pages together', async (t) => {
+    const { Memory } = await import('@uuli/memory');
+    const mem = await memory();
+    // A deletion on the first page was covered by a re-read. The gap on the next page was not.
+    await mem.db.query(
+      `insert into events (id, at, seen, source, kind, body)
+       select 'messages:' || i, $1::timestamptz - i * interval '1 minute', $1,
+         'messages', 'message', case when i in (4, 540) then '{}'::jsonb
+                                   else jsonb_build_object('text', 'line ' || i) end
+       from generate_series(1, 3000) i`,
+      [NOW.toISOString()]
+    );
+    const late = textReader('test.late');
+    const runs = t.mock.method(late, 'run');
+    const reads = t.mock.method(Memory.prototype, 'events');
+    await runProcessors([late], { now: NOW, unreturned: new Set(['messages:4']) });
+    assert.equal(runs.mock.callCount(), 1);
+    assert.equal(late.texts.length, 538);
+    assert.equal(late.texts[3], 'line 5');
+    assert.equal(late.texts.at(-1), 'line 539');
+    assert.equal(await processorCursor(late.id), (await mem.headSeq()) - (3000 - 539));
+    const fetched = await Promise.all(reads.mock.calls.map((c) => c.result!));
+    assert.ok(fetched.flat().length < 3000, 'no need to read to the end after the first gap');
+    // The earliest date can be at the very end of the backlog. Read it without loading bodies.
+    const count = reads.mock.callCount();
+    assert.deepEqual(
+      await messagesFrom([late, reader('inactive', false)], NOW),
+      new Date(NOW.getTime() - 3000 * 60_000)
+    );
+    assert.equal(reads.mock.callCount(), count);
+    await runProcessors([late], { now: NOW });
+    assert.equal(runs.mock.callCount(), 1, 'the next pass still waits at the same gap');
+  });
+
   test('a deleted message stops a text reader only until a re-read covers its time, then the reader passes it and reads the next', async () => {
     addMessage(1, daysBack(20), 'The harbor walk is on for Sunday');
     addMessage(2, daysBack(10), 'Bring a coat for the harbor walk');

@@ -1,14 +1,19 @@
 import type { Front } from './shell.ts';
 import type { Strokes } from '#lib/screen/geometry.ts';
 
-export type Editor = { id?: string; error?: string; reason?: string };
+export type Editor = {
+  composer?: import('#lib/voice/composer-dictation.ts').ComposerHold;
+  id?: string;
+  error?: string;
+  reason?: string;
+};
 export type Hold = {
   trace?: string;
   id: number;
   kind: 'agent' | 'dictation';
   target: Front | null;
   editor?: Promise<Editor | null>;
-  warpMoved?: boolean;
+  targetMoved?: boolean;
   draw: boolean;
   released: boolean;
   marks: ReturnType<typeof Promise.withResolvers<Strokes | null>>;

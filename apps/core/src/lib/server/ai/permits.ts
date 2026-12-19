@@ -1,3 +1,6 @@
+import { isPullStep } from '../../chats/pull-status.ts';
+import { validReplies } from './questions.ts';
+import { permitAudit } from '../approval-history.ts';
 import { scope as diagnosticScope, resume, span, record } from '../diagnostics.ts';
 // Your AI's tools ask you first: a tool from the user's own MCP servers runs only after they allow
 // it. A yes holds for that tool in that chat until someone else's words enter the chat after it,
@@ -28,6 +31,8 @@ const KEPT_SCOPES = 500;
 
 /** Who the card is for and where it shows. */
 export interface PermitScope {
+  sessionId?: string;
+  cancelQuestion?: () => void;
   line?: string;
   question?: string;
   confirmed?: (text: string) => void;
@@ -76,6 +81,8 @@ export interface ConnectionPermission {
 export type SavePermission = (pending: () => boolean, chatOnly: boolean) => Promise<boolean>;
 
 interface Pending {
+  credential?: (selection: unknown) => boolean;
+  reply?: (answers: string[][]) => void;
   connection?: ConnectionPermission;
   saveLocal?: SavePermission;
   saving?: boolean;
@@ -86,7 +93,12 @@ interface Pending {
   name: string;
   /** What the call reaches (`targetsOf`): a yes covers these and no others. */
   targets: Set<string>;
-  settle: (allow: boolean, why?: string, launchScope?: 'chat' | 'always') => void;
+  settle: (
+    allow: boolean,
+    why?: string,
+    launchScope?: 'chat' | 'always',
+    saved?: 'chat' | 'always'
+  ) => void;
 }
 
 // On globalThis, so a code reload in development does not drop a call that is waiting.
@@ -250,6 +262,12 @@ export function closePermitCall(call: PermitCall): void {
   for (const p of [...state.pending.values()]) if (p.call === call) p.settle(false, NO_ANSWER);
 }
 
+// A deleted chat cannot answer, including through an older HUD card.
+export function closeChatPermits(chat: string) {
+  for (const call of state.calls.values()) if (call.chat === chat) closePermitCall(call);
+  forgetPermits('chat:' + chat);
+}
+
 /** The open call this bearer token belongs to, or null. */
 export function permitCallOf(token: string): PermitCall | null {
   if (!token) return null;
@@ -388,7 +406,8 @@ export async function askLocal(
   local: NonNullable<PermitAsk['local']>,
   input: Record<string, string>,
   signal: AbortSignal,
-  saveLocal?: SavePermission
+  saveLocal?: SavePermission,
+  credential?: (selection: unknown) => boolean
 ) {
   if (!call.chat || !call.once || call.closed || signal.aborted) return false;
   const { fields, cut } = fieldsOf(input);
@@ -412,7 +431,9 @@ export async function askLocal(
     new Set(),
     signal,
     undefined,
-    local.skills || local.navigation || local.pages || local.command ? saveLocal : undefined
+    local.skills || local.navigation || local.pages || local.command ? saveLocal : undefined,
+    undefined,
+    credential
   );
   if (answer.why === NO_ANSWER) return null;
   if (answer.allow) othersEntered(call.scope);
@@ -471,6 +492,22 @@ export async function askLaunch(
   launch: NonNullable<PermitAsk['launch']>,
   signal: AbortSignal
 ) {
+  return askOnce(chat, { tool: 'open_application', launch }, signal);
+}
+
+export function askChats(
+  chat: string,
+  chats: NonNullable<PermitAsk['chats']>,
+  signal: AbortSignal
+) {
+  return askOnce(chat, { tool: 'start_chats', chats }, signal);
+}
+
+async function askOnce(
+  chat: string,
+  request: Pick<PermitAsk, 'tool' | 'launch' | 'chats'>,
+  signal: AbortSignal
+) {
   const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
   try {
     return await waitForAnswer(
@@ -480,9 +517,8 @@ export async function askLaunch(
         chat,
         where: call.where,
         server: 'Uuli',
-        tool: 'open_application',
+        ...request,
         fields: [],
-        launch,
         once: true,
         until: Date.now() + PERMIT_WAIT_MS
       },
@@ -496,6 +532,43 @@ export async function askLaunch(
   }
 }
 
+export async function askQuestions(
+  call: PermitCall,
+  provider: string,
+  questions: NonNullable<PermitAsk['questions']>,
+  signal: AbortSignal
+): Promise<string[][] | null> {
+  if (!call.chat || !call.once || !call.cancelQuestion || call.closed || signal.aborted)
+    return null;
+  const view: PermitAsk = {
+    id: randomBytes(12).toString('base64url'),
+    code: randomBytes(18).toString('base64url'),
+    chat: call.chat,
+    where: call.where,
+    server: provider,
+    tool: 'question',
+    questions,
+    fields: [],
+    once: true,
+    until: Date.now() + PERMIT_WAIT_MS
+  };
+  let replies: string[][] | null = null;
+  const answer = await waitForAnswer(
+    view,
+    call,
+    'question',
+    new Set(),
+    signal,
+    undefined,
+    undefined,
+    (values) => {
+      replies = values;
+    }
+  );
+  if (!answer.allow && !signal.aborted && !call.closed) call.cancelQuestion();
+  return answer.allow ? replies : null;
+}
+
 function waitForAnswer(
   view: PermitAsk,
   call: PermitCall,
@@ -503,25 +576,64 @@ function waitForAnswer(
   targets: Set<string>,
   signal?: AbortSignal,
   connection?: ConnectionPermission,
-  saveLocal?: SavePermission
+  saveLocal?: SavePermission,
+  reply?: (answers: string[][]) => void,
+  credential?: (selection: unknown) => boolean
 ) {
   const { id } = view;
   return new Promise<{ allow: boolean; why?: string; launchScope?: 'chat' | 'always' }>(
     (resolve) => {
+      const audit = view.questions ? null : permitAudit(view);
       let done = false;
-      const settle = (yes: boolean, why?: string, launchScope?: 'chat' | 'always') => {
+      const settle = (
+        yes: boolean,
+        why?: string,
+        launchScope?: 'chat' | 'always',
+        saved?: 'chat' | 'always'
+      ) => {
         if (done) return;
         done = true;
         clearTimeout(timer);
         signal?.removeEventListener('abort', gone);
         state.pending.delete(id);
         tell();
-        resolve({ allow: yes, why, ...(launchScope ? { launchScope } : {}) });
+        if (!audit) return resolve({ allow: yes, why });
+        const decision = yes
+          ? 'allowed'
+          : why === NO_ANSWER
+            ? Date.now() >= view.until
+              ? 'expired'
+              : 'cancelled'
+            : 'declined';
+        void audit(decision, saved ?? launchScope).then((recorded) => {
+          if (
+            !recorded &&
+            yes &&
+            (view.local?.credential ||
+              view.local?.preview ||
+              view.local?.nativeWork ||
+              view.local?.nativeCommand ||
+              view.local?.macCommand ||
+              view.local?.pullRequest)
+          )
+            return resolve({ allow: false, why: NO_ANSWER });
+          resolve({ allow: yes, why, ...(launchScope ? { launchScope } : {}) });
+        });
       };
       const timer = setTimeout(() => settle(false, NO_ANSWER), PERMIT_WAIT_MS);
       const gone = () => settle(false, NO_ANSWER);
       signal?.addEventListener('abort', gone, { once: true });
-      state.pending.set(id, { view, call, name, targets, settle, connection, saveLocal });
+      state.pending.set(id, {
+        view,
+        call,
+        name,
+        targets,
+        settle,
+        connection,
+        saveLocal,
+        reply,
+        credential
+      });
       tell();
       if (signal?.aborted) gone();
     }
@@ -551,7 +663,8 @@ export function answerPermit(
   code: string,
   allow: boolean,
   launchScope?: 'chat' | 'always',
-  launchIndex?: number
+  launchIndex?: number,
+  selection?: unknown
 ): boolean {
   const p = state.pending.get(id);
   if (!p || p.saving || typeof code !== 'string' || !sameCode(p.view.code, code)) return false;
@@ -568,6 +681,47 @@ export function answerPermit(
     p.view.launch.selected = index;
   } else if (launchIndex !== undefined) return false;
 
+  if (p.view.questions) {
+    if (!p.reply) return false;
+    if (allow) {
+      if (!validReplies(p.view.questions, selection)) return false;
+      p.reply(selection);
+    } else if (selection !== undefined) return false;
+    p.settle(allow);
+    return true;
+  }
+  if (allow && p.view.local?.setupPreview && p.view.local.preview === 'dev-server') {
+    if (selection !== undefined && selection !== 'save') return false;
+    p.view.local.setupPreview.save = selection === 'save';
+  } else if (allow && p.view.local?.privatePreview && p.view.local.preview === 'dev-server') {
+    if (selection !== undefined && selection !== 'session' && selection !== 'always') return false;
+    p.view.local.privatePreview.selected = selection;
+  } else if (allow && p.view.local?.credential) {
+    if (!p.credential?.(selection)) return false;
+  } else if (allow && p.view.local?.pullRequest) {
+    if (!isPullStep(selection)) return false;
+    p.view.local.pullRequest.selected = selection;
+  } else if (allow && p.view.chats) {
+    if (!selection || typeof selection !== 'object') return false;
+    const { selected, worktrees, commands, autoSave } = selection as Partial<
+      NonNullable<NonNullable<PermitAsk['chats']>['choice']>
+    >;
+    const n = p.view.chats.tasks.length;
+    if (
+      !Array.isArray(selected) ||
+      !selected.length ||
+      selected.length > n ||
+      new Set(selected).size !== selected.length ||
+      selected.some((index) => !Number.isSafeInteger(index) || index < 0 || index >= n) ||
+      typeof worktrees !== 'boolean' ||
+      typeof commands !== 'boolean' ||
+      typeof autoSave !== 'boolean' ||
+      (worktrees && !p.view.chats.base) ||
+      (!worktrees && (commands || autoSave))
+    )
+      return false;
+    p.view.chats.choice = { selected: [...selected], worktrees, commands, autoSave };
+  } else if (selection !== undefined) return false;
   if (allow && !p.call.once) {
     keepAllowed(p.call.scope, p.name, p.targets);
     for (const other of [...state.pending.values()])
@@ -589,7 +743,7 @@ export function answerPermit(
         ? 'You allowed one upload of ' + marker + ' to Linear for ' + issue + '.'
         : 'You declined the upload of ' + marker + ' to Linear.'
     );
-  } else if (!p.view.setup && !p.view.local) {
+  } else if (!p.view.setup && !p.view.local && !p.view.chats) {
     const service =
       p.view.connection?.label ??
       (/^[a-zA-Z0-9_.-]{1,60}$/.test(p.view.server) ? p.view.server : 'the connected service');
@@ -612,6 +766,8 @@ export async function rememberPermit(id: string, code: string, chatOnly = false)
   if (
     !p ||
     p.saving ||
+    p.view.local?.credential ||
+    p.view.questions ||
     !sameCode(p.view.code, code) ||
     (chatOnly && !p.view.local?.navigation && !p.view.local?.pages)
   )
@@ -628,9 +784,9 @@ export async function rememberPermit(id: string, code: string, chatOnly = false)
       if (p.view.local?.pages) {
         for (const other of [...state.pending.values()]) {
           if (other.call === p.call && other.view.local?.pages && Date.now() < other.view.until)
-            other.settle(true);
+            other.settle(true, undefined, undefined, chatOnly ? 'chat' : 'always');
         }
-      } else p.settle(true);
+      } else p.settle(true, undefined, undefined, chatOnly ? 'chat' : 'always');
       return true;
     }
     if (!p.connection || !(await p.connection.save(current)) || !current()) return false;
@@ -643,7 +799,7 @@ export async function rememberPermit(id: string, code: string, chatOnly = false)
         other.connection?.id === p.connection.id &&
         Date.now() < other.view.until
       )
-        other.settle(true);
+        other.settle(true, undefined, undefined, chatOnly ? 'chat' : 'always');
     }
     return true;
   } finally {

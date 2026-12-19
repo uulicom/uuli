@@ -8,6 +8,7 @@ export const AI_PURPOSES = {
   reveal: { label: 'Writing your reveal', tools: false },
   buckets: { label: 'Naming your topics and the parts of your life', tools: false },
   chat: { label: 'A chat you started', tools: true },
+  'commit-message': { label: 'Drafting a commit message', tools: false },
   'web-search': { label: 'Searching the web for your chat', tools: false },
   // Tier 2 of the chat check: a few sentences of a chat's answer and the lines they cite, which
   // already left in the chat's own call (docs/decisions/2026-12-07_one-truth-layer.md).
@@ -35,6 +36,7 @@ export const AI_PURPOSES = {
   models: { label: 'Downloading a model to run on this Mac', tools: false },
   'connector-upload': { label: 'A file you shared from chat', tools: false },
   'open-brain': { label: 'Importing your Open Brain thoughts', tools: false },
+  'service-request': { label: 'Reading a service with your approved credential', tools: false },
   fetch: { label: 'Packages or models you chose to download', tools: false },
   // A page's address to its own site, when a chat asked to read it
   // (docs/decisions/2026-12-07_uuli-keeps-page-addresses-and-reads-pages-on-ask.md).
@@ -63,6 +65,7 @@ export type AiPurpose = Exclude<
   | 'models'
   | 'connector-upload'
   | 'open-brain'
+  | 'service-request'
   | 'fetch'
   | 'page'
   | 'roast'
@@ -119,6 +122,7 @@ const AI_APPS: Record<string, string> = { claude: 'Claude', codex: 'Codex', grok
 /** Where an install or a download went: a package's name to its registry. */
 const REGISTRIES: Record<string, string> = {
   'huggingface.co': 'To Hugging Face for a dictation model',
+  'models.uuli.com': 'To models.uuli.com for local models',
   homebrew: 'To Homebrew',
   npm: 'To the npm registry',
   pypi: 'To PyPI',
@@ -217,6 +221,10 @@ export const LIVE_TOOLS = {
   offer_work_session: { label: 'Your chat offered a work session', does: 'change' },
   list_checks: { label: "Your chat listed a repo's checks", does: 'read' },
   run_check: { label: 'Your chat ran a check', does: 'read' },
+  read_service: { label: 'Your chat read an authenticated service', does: 'read' },
+  dev_server: { label: 'Your chat managed a local development server', does: 'change' },
+  pull_request: { label: 'Your chat managed a GitHub pull request', does: 'change' },
+  request_mac_command: { label: 'Your chat requested a Mac command', does: 'offer' },
   run_command: { label: 'Your chat ran a command', does: 'read' },
   commit: { label: 'Your chat made a commit', does: 'change' },
   // docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md
@@ -242,6 +250,8 @@ export const LIVE_TOOLS = {
   remove_event: { label: 'Your chat took an event off your calendar', does: 'change' },
   // The urgent steps after a scam (docs/decisions/2026-12-09_uuli-speaks-only-from-state-or-stays-silent.md):
   // the AI names known steps; what goes back is Uuli's own line, never the user's words.
+  folder_settings: { label: 'Your chat requested folder settings', does: 'change' },
+  start_chats: { label: 'Your chat requested separate chats', does: 'change' },
   open_application: { label: 'Your chat requested an app on this Mac', does: 'change' },
   share_update: { label: 'Your chat shared a progress update', does: 'keep' },
   scam_steps: { label: 'Your chat offered the steps after a scam', does: 'keep' },

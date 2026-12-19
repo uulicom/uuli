@@ -34,6 +34,7 @@ const { checkWrite, writeRoots, addable, secondLook, writeFoldersOf } =
   await import('../src/lib/server/live/write-scope.ts');
 const {
   getSet,
+  sessionFiles,
   setsOf,
   codeFor,
   applySet,
@@ -143,6 +144,29 @@ const turnFor = (question = '', chat = CHAT) =>
 describe('where a chat may write', () => {
   beforeEach(() => stopSession(CHAT));
 
+  test('deleting a chat revokes its work session and live tools while another chat keeps working', async () => {
+    const { createChat, deleteChat } = await import('../src/lib/server/chats.ts');
+    const { id } = await createChat({});
+    const other = await createChat({});
+    assert.ok(startSession(id, realRepo(), ACCESS).ok);
+    assert.ok(startSession(other.id, realRepo(), ACCESS).ok);
+    const a = turnFor('', id);
+    const b = turnFor('', other.id);
+    try {
+      await deleteChat(id);
+      assert.equal(sessionOf(id), null);
+      assert.equal(a.signal.aborted, true);
+      assert.equal((await rpc(a.token, 'tools/list', {})).status, 401);
+      assert.ok(sessionOf(other.id));
+      assert.equal(b.closed, false);
+      assert.ok(existsSync(join(repo, 'README.md')));
+    } finally {
+      closeTurn(a);
+      closeTurn(b);
+      await deleteChat(other.id);
+    }
+  });
+
   test('only in added folders and a session folder, never .git, built folders, keys or links', () => {
     const roots = writeRoots(ACCESS);
     const why = (p: string) => {
@@ -224,6 +248,10 @@ describe('a change that waits for Apply', () => {
       'live:list_checks',
       'live:run_check',
       'live:run_command',
+      'live:pull_request',
+      'live:read_service',
+      'live:dev_server',
+      'live:request_mac_command',
       'live:commit',
       'live:make_spreadsheet',
       'live:convert_image',
@@ -1310,12 +1338,67 @@ describe('a refused change in the chat', () => {
     assert.equal(set.items[0].state, 'discarded');
   });
 
-  test('the AI can show "Let Uuli work here" for a repo, and only for a repo', async () => {
+  test('PR and server requests restrict only the offered checkout, including a delayed start click', async () => {
+    const { createChat, deleteChat } = await import('../src/lib/server/chats.ts');
+    const { POST, GET } = await import('../src/routes/api/chats/[id]/work/+server.ts');
+    const { compatibleCheckout } = await import('../src/lib/chats/checkout.ts');
+    const { previewPurpose } = await import('../src/lib/server/live/writes.ts');
+    const { id } = await createChat({});
+    await (await memory()).setSetting('access', ACCESS);
+    const turn = turnFor('Pull PR #42 and start a server', id);
+    turn.write!.canPreview = true;
+    try {
+      await call(turn.token, 'offer_work_session', { path: '~/Code/saltmarsh' });
+      const response = await GET({ params: { id } } as Parameters<typeof GET>[0]);
+      const offer = (await response.json()).offers[0];
+      assert.equal(offer.purpose, 'checkout-pr');
+      for (const [checkout, commands] of [
+        ['current', true],
+        ['resume', true],
+        ['head', false]
+      ]) {
+        const request = new Request('http://localhost/api/chats/work', {
+          method: 'POST',
+          body: JSON.stringify({ start: offer.path, checkout, commands })
+        });
+        const response = await POST({ request, params: { id } } as Parameters<typeof POST>[0]);
+        assert.equal((await response.json()).ok, false);
+        assert.equal(sessionOf(id), null);
+      }
+      clearOffers(id);
+      const server = turnFor('Show me the site', id);
+      server.write!.canPreview = true;
+      try {
+        await call(server.token, 'offer_work_session', {
+          path: '~/Code/saltmarsh',
+          purpose: 'dev-server'
+        });
+        const view = await GET({ params: { id } } as Parameters<typeof GET>[0]);
+        assert.equal((await view.json()).offers[0].purpose, 'dev-server');
+      } finally {
+        closeTurn(server);
+      }
+      assert.equal(previewPurpose('Run the server tests'), undefined);
+      assert.equal(previewPurpose('Comment on https://github.com/example/repo/pull/42'), undefined);
+      assert.equal(previewPurpose('Please run the dev server'), 'dev-server');
+      assert.equal(previewPurpose('Update the README'), undefined);
+      assert.equal(previewPurpose('Try this locally', 'checkout-pr'), 'checkout-pr');
+      assert.equal(compatibleCheckout('dev-server', 'resume'), true);
+      assert.equal(compatibleCheckout('dev-server', 'current'), false);
+      assert.equal(compatibleCheckout(undefined, 'current'), true);
+      assert.equal(compatibleCheckout('checkout-pr', 'main'), true);
+    } finally {
+      closeTurn(turn);
+      await deleteChat(id);
+    }
+  });
+
+  test('the AI can offer the work session card only for a repo', async () => {
     const turn = turnFor();
     const said = await call(turn.token, 'offer_work_session', { path: '~/Code/saltmarsh' });
     const not = await call(turn.token, 'offer_work_session', { path: '~/Notes' });
     closeTurn(turn);
-    assert.match(said, /the user now sees "Let Uuli work here" for ~\/Code\/saltmarsh/);
+    assert.match(said, /work session card for ~\/Code\/saltmarsh .*Uuli handles approval/);
     assert.deepEqual(offersOf(CHAT), [realRepo()]);
     assert.match(not, /not in a repo/);
   });
@@ -1326,6 +1409,70 @@ describe('a work session', () => {
     stopSession(CHAT);
     const mem = await memory();
     await mem.setSetting('access', ACCESS);
+  });
+
+  test('reading the handoff allows ordinary project files only, with the user’s shortcuts and Undo', async () => {
+    const chat = 'handoff';
+    assert.ok(startSession(chat, '~/Code/saltmarsh', ACCESS).ok);
+    const session = sessionOf(chat)!;
+    const turn = turnFor('Write the test', chat);
+    const write = (path: string) => call(turn.token, 'write_file', { path, text: 'export {};\n' });
+    try {
+      assert.match(
+        await call(turn.token, 'read_file', { path: '~/Notes/heron.md' }),
+        /their_words/
+      );
+      assert.match(
+        await write('~/Code/saltmarsh/src/shore.test.ts'),
+        /Applied in the work session/
+      );
+      assert.match(await write('~/Code/saltmarsh/CLAUDE.md'), /Waiting for the user's approval/);
+      assert.match(await write('~/Notes/shore.md'), /Waiting for the user's approval/);
+      assert.match(
+        await call(turn.token, 'commit', { message: 'Shore', because: 'Write the test' }),
+        /Uuli made no commit/
+      );
+      const review = await sessionFiles(session);
+      assert.deepEqual(review.files, ['src/shore.test.ts']);
+      assert.ok(review.stillCurrent(review.branch, review.parent));
+      assert.equal(review.stillCurrent('different-branch', review.parent), false);
+      await (await memory()).setSetting('access', { ...ACCESS, autoCreateFiles: false });
+      assert.match(await write('~/Code/saltmarsh/src/new.ts'), /Waiting for the user's approval/);
+      assert.ok(startSession(chat, '~/Code/saltmarsh', ACCESS).ok);
+      assert.equal(review.stillCurrent(review.branch, review.parent), false);
+      assert.deepEqual((await sessionFiles(sessionOf(chat)!)).files, []);
+    } finally {
+      closeTurn(turn);
+      stopSession(chat);
+      await undoSet(setsOf(chat).at(-1)!);
+      await (await memory()).setSetting('access', ACCESS);
+    }
+    assert.ok(!existsSync(join(repo, 'src/shore.test.ts')));
+  });
+
+  test('only the remaining Git diff can be reviewed and another edit invalidates the review', async () => {
+    const chat = 'review';
+    assert.ok(startSession(chat, '~/Code/saltmarsh', ACCESS).ok);
+    const session = sessionOf(chat)!;
+    const turn = turnFor('', chat);
+    const path = join(repo, 'src/extra.ts');
+    try {
+      await call(turn.token, 'write_file', {
+        path: '~/Code/saltmarsh/src/extra.ts',
+        text: 'export {};\n'
+      });
+      const review = await sessionFiles(session);
+      assert.deepEqual(review.files, ['src/extra.ts']);
+      writeFileSync(path, 'a different edit');
+      assert.equal(review.stillCurrent(review.branch, review.parent), false);
+      assert.equal((await sessionFiles(session)).blocked, true);
+      rmSync(path);
+      assert.deepEqual((await sessionFiles(session)).files, []);
+    } finally {
+      closeTurn(turn);
+      stopSession(chat);
+      rmSync(path, { force: true });
+    }
   });
 
   test('a chat with write access uses the idle clock with and without a work session', async (t) => {
@@ -1362,6 +1509,69 @@ describe('a work session', () => {
       assert.equal(result.answer, 'The file is ready.');
     }
     assert.equal(observed.length, 2);
+  });
+
+  test('managed server status succeeds without file changes and invalid actions still fail', async () => {
+    assert.ok(startSession(CHAT, '~/Code/saltmarsh', ACCESS).ok);
+    const turn = turnFor();
+    try {
+      const w = turn.write!;
+      const folder = realRepo();
+      w.session = {
+        ...w.session!,
+        worktree: { source: folder, common: join(folder, '.git'), folder, branch: 'test' }
+      };
+      w.macCommand = { signal: turn.signal, decision: () => {} };
+      const invoke = async (action: string) =>
+        (
+          await (
+            await rpc(turn.token, 'tools/call', { name: 'dev_server', arguments: { action } })
+          ).json()
+        ).result;
+      const result = await invoke('status');
+      assert.ok(!result.isError);
+      assert.match(result.content[0].text, /No managed servers/);
+      assert.equal(result._meta['uuli/outcome'], 'read');
+      assert.equal(turn.made?.length ?? 0, 0);
+      assert.equal((await invoke('start')).isError, true);
+    } finally {
+      closeTurn(turn);
+      stopSession(CHAT);
+    }
+  });
+
+  test('renewal extends the current grant only and running jobs follow the new deadline', async () => {
+    const { renewSession, SESSION_MS, remainingFor, sessionDeadline } =
+      await import('../src/lib/server/live/session.ts');
+    const chat = 'renew-test';
+    const started = startSession(chat, '~/Code/saltmarsh', ACCESS, Date.now() - SESSION_MS + 500);
+    assert.ok(started.ok);
+    const { session: s } = started;
+    try {
+      assert.ok(setCommandsFine(chat, s.id, true));
+      const deadline = sessionDeadline(s);
+      assert.equal(renewSession(chat, 'stale', s.ends), false);
+      assert.equal(renewSession('other', s.id, s.ends), false);
+      assert.equal(renewSession(chat, s.id, s.ends, Date.parse(s.ends)), false);
+      const now = Date.now();
+      assert.equal(renewSession(chat, s.id, s.ends, now), true);
+      assert.equal(renewSession(chat, s.id, s.ends), false);
+      assert.deepEqual(sessionOf(chat), {
+        ...s,
+        commandsFine: true,
+        ends: new Date(now + SESSION_MS).toISOString()
+      });
+      await new Promise((resolve) => setTimeout(resolve, 550));
+      assert.ok(remainingFor(s) > SESSION_MS - 10000);
+      assert.equal(deadline.aborted, false);
+      const next = sessionOf(chat)!;
+      assert.ok(stopSession(chat));
+      assert.equal(remainingFor(s), 0);
+      assert.equal(renewSession(chat, s.id, next.ends), false);
+      assert.ok(sessionDeadline(s).aborted);
+    } finally {
+      stopSession(chat);
+    }
   });
 
   test('applies allowed edits and creates, then confirmed moves and deletions, each with Undo', async () => {
@@ -1436,6 +1646,123 @@ describe('a work session', () => {
     } finally {
       closeTurn(turn);
       stopSession(CHAT);
+    }
+  });
+
+  test('a subject uses the selected current changes only and never commits', async () => {
+    const { draftMessage } = await import('#lib/server/live/commit-message.ts');
+    const { fakeCli } = await import('./fake-cli.ts');
+    const { useCliRunner } = await import('#lib/server/ai/run.ts');
+    const chat = 'subject';
+    const fake = fakeCli(() => ({ text: 'Explain the marsh tide' }));
+    useCliRunner(fake.runner);
+    assert.ok(startSession(chat, '~/Code/saltmarsh', ACCESS).ok);
+    const session = sessionOf(chat)!;
+    const turn = turnFor('', chat);
+    const head = git('rev-parse', 'HEAD');
+    const signal = new AbortController().signal;
+    try {
+      for (const file of ['water', 'unrelated'])
+        await call(turn.token, 'write_file', {
+          path: '~/Code/saltmarsh/' + file + '.md',
+          text: 'A note on ' + file + ' dynamics.'
+        });
+      const review = await sessionFiles(session);
+      const opts = { session: session.id, review: review.review, files: ['water.md'] };
+      assert.ok('error' in (await draftMessage(chat, { ...opts, files: ['README.md'] }, signal)));
+      assert.equal(fake.runs.length, 0);
+      assert.deepEqual(await draftMessage(chat, opts, signal), {
+        message: 'Explain the marsh tide'
+      });
+      const rows = await (await memory()).egress({ limit: 5 });
+      assert.ok(rows.some((r) => r.purpose === 'commit-message'));
+      const runs = JSON.stringify(fake.runs);
+      assert.match(runs, /water dynamics/);
+      assert.doesNotMatch(runs, /unrelated/);
+      writeFileSync(join(repo, 'water.md'), 'different');
+      assert.ok('error' in (await draftMessage(chat, opts, signal)));
+      assert.equal(fake.runs.length, 1);
+      assert.equal(git('rev-parse', 'HEAD'), head);
+      assert.equal(git('diff', '--cached', '--name-only'), '');
+    } finally {
+      useCliRunner(null);
+      closeTurn(turn);
+      stopSession(chat);
+      for (const name of ['water', 'unrelated']) rmSync(join(repo, name + '.md'), { force: true });
+    }
+  });
+
+  test('only overlapping paths and failed outputs need a click, and changed files cancel a pending commit', async () => {
+    const { newSet, addItem, commandVersion } = await import('#lib/server/live/changes.ts');
+    const chat = 'review-overlaps';
+    const files = ['earlier.txt', 'new.txt', 'partial.txt'];
+    const head = git('rev-parse', 'HEAD');
+    assert.ok(startSession(chat, '~/Code/saltmarsh', ACCESS).ok);
+    const session = sessionOf(chat)!;
+    const turn = turnFor('commit these changes', chat);
+    try {
+      for (const f of files) writeFileSync(join(repo, f), 'one');
+      const set = newSet(chat, 'session', session.folder, session.id);
+      const item = {
+        kind: 'command' as const,
+        path: session.folder,
+        root: session.folder,
+        shown: session.shown,
+        state: 'applied' as const,
+        added: 0,
+        removed: 0
+      };
+      addItem(set, {
+        ...item,
+        code: 0,
+        changed: files.slice(0, 2),
+        overlaps: [files[0]],
+        versions: files.slice(0, 2).map((f) => commandVersion(join(repo, f)))
+      });
+      addItem(set, { ...item, code: 1, changed: [files[2]] });
+      const review = await sessionFiles(session);
+      assert.deepEqual(review.files, ['new.txt']);
+      assert.equal(review.select(files, false), null);
+      assert.deepEqual(review.select(files, true)?.files, files);
+      const commit = () =>
+        call(turn.token, 'commit', { message: 'Update report', because: 'commit these changes' });
+      const subset = (paths: string[]) =>
+        call(turn.token, 'commit', {
+          message: 'Update report',
+          because: 'commit these changes',
+          paths
+        });
+      turn.write!.requestCommit = async (fields) => {
+        assert.equal(fields.Files, 'new.txt');
+        return false;
+      };
+      assert.match(await subset(['../escape']), /No commit made/);
+      assert.match(await subset(['new.txt']), /declined/);
+      assert.equal(git('rev-parse', 'HEAD'), head);
+      turn.write!.requestCommit = async () => false;
+      assert.match(await commit(), /declined/);
+      turn.write!.requestCommit = async (fields) => {
+        assert.equal(fields.Files, files.join('\n'));
+        writeFileSync(join(repo, files[0]), 'two');
+        return true;
+      };
+      assert.match(await commit(), /changed/);
+      assert.equal(git('rev-parse', 'HEAD'), head);
+      turn.write!.requestCommit = async () => true;
+      assert.match(await commit(), /Committed 3 files/);
+      const saved = setsOf(chat).at(-1)!;
+      assert.ok(
+        (
+          await undoItem(
+            saved,
+            saved.items.find((i) => i.kind === 'commit')!
+          )
+        ).ok
+      );
+    } finally {
+      closeTurn(turn);
+      stopSession(chat);
+      for (const f of files) rmSync(join(repo, f), { force: true });
     }
   });
 
@@ -1606,6 +1933,871 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
     assert.doesNotMatch(profile(true), new RegExp(dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   });
 
+  test('a sandboxed preview reads app-local ignored files without leaking them to commands or Git', async () => {
+    const { beginWork, previewHead } = await import('../src/lib/server/live/worktree.ts');
+    const { checkPreviewFiles, linkPreviewFiles, recoverPreviewFiles } =
+      await import('../src/lib/server/live/preview-files.ts');
+    const { supervise } = await import('../src/lib/server/live/dev-server.ts');
+    await (await memory()).setSetting('access', ACCESS);
+    const work = await beginWork('file-preview', repo, 'head');
+    assert.ok(work.ok, work.ok ? '' : work.message);
+    const s = work.session,
+      tree = s.worktree!;
+    const names = ['src/.dev.vars', '.env.local'];
+    const dst = join(s.folder, names[0]);
+    try {
+      assert.equal(await previewHead(tree), tree.initial);
+      await assert.rejects(checkPreviewFiles(tree, names), /ignored/);
+      writeFileSync(join(s.folder, '.gitignore'), 'node_modules\n.dev.vars\n.env.local\n');
+      await checkPreviewFiles(tree, names);
+      writeFileSync(join(repo, names[0]), 'APP_NAME=Orchard');
+      assert.throws(() => linkPreviewFiles(tree, names), /original checkout/);
+      assert.equal(existsSync(dst), false);
+      writeFileSync(join(repo, names[1]), 'APP_NAME=Garden');
+      const a = linkPreviewFiles(tree, names);
+      const b = linkPreviewFiles(tree, [names[0]]);
+      const argv = [
+        '/bin/bash',
+        '-c',
+        'test "$(cat src/.dev.vars)" = APP_NAME=Orchard || exit 31; test "$(cat .env.local)" = APP_NAME=Garden || exit 32; (echo denied > src/.dev.vars) && exit 33; echo hidden'
+      ];
+      try {
+        assert.equal(
+          git('-C', s.folder, 'ls-files', '--others', '--exclude-standard', '--', ...names),
+          ''
+        );
+        const plain = await runBoxed({ folder: s.folder, argv, ms: 5000 });
+        assert.notEqual(plain.code, 0);
+        for (const internet of [false, true]) {
+          const preview = await runBoxed({
+            folder: s.folder,
+            argv,
+            preview: {
+              files: a.files,
+              port: 0,
+              onGroup: () => {},
+              remaining: () => 5000,
+              internet
+            }
+          });
+          assert.equal(preview.code, 0, preview.why);
+          assert.equal(preview.out, '');
+        }
+        assert.equal(readFileSync(join(repo, names[0]), 'utf8'), 'APP_NAME=Orchard');
+      } finally {
+        a.release();
+      }
+      assert.equal(existsSync(dst), true);
+      assert.equal(existsSync(join(s.folder, names[1])), false);
+      b.release();
+      assert.equal(existsSync(dst), false);
+      const lease = linkPreviewFiles(tree, names);
+      const failed = supervise(s, { command: 'exit 1', port: 0, dynamic: true }, async () => true, {
+        ...lease,
+        variables: {},
+        workerBindings: false
+      });
+      await failed.done;
+      assert.equal(existsSync(dst), false);
+      const interrupted = linkPreviewFiles(tree, names);
+      recoverPreviewFiles();
+      assert.ok(existsSync(dst));
+      // Simulate a fresh app process without the previous process's live handles.
+      (
+        globalThis as typeof globalThis & { uuliPreviewLeases: Map<string, unknown> }
+      ).uuliPreviewLeases.clear();
+      recoverPreviewFiles();
+      assert.equal(existsSync(dst), false);
+      assert.equal(existsSync(join(s.folder, names[1])), false);
+      interrupted.release();
+      const replaced = linkPreviewFiles(tree, names);
+      rmSync(dst);
+      writeFileSync(dst, 'untouched');
+      replaced.release();
+      assert.throws(() => linkPreviewFiles(tree, names), /already contains/);
+      assert.equal(readFileSync(dst, 'utf8'), 'untouched');
+      assert.throws(() => linkPreviewFiles(tree, ['away/.env']), /nested/);
+    } finally {
+      for (const file of names) rmSync(join(repo, file), { force: true });
+      stopSession('file-preview');
+    }
+  });
+  test('a root command chooses two ports in an isolated worktree and stops them together', async () => {
+    const { beginWork } = await import('../src/lib/server/live/worktree.ts');
+    const { supervise, previewRows, stopPreview } =
+      await import('../src/lib/server/live/dev-server.ts');
+    const { createServer } = await import('node:net');
+    await (await memory()).setSetting('access', ACCESS);
+    const work = await beginWork('multi-preview', repo, 'head');
+    assert.ok(work.ok, work.ok ? '' : work.message);
+    const s = work.session;
+    const outside = createServer();
+    await new Promise<void>((resolve) => outside.listen(0, '127.0.0.1', resolve));
+    const other = outside.address();
+    assert.ok(other && typeof other !== 'string');
+    try {
+      const server = supervise(
+        s,
+        {
+          port: 0,
+          dynamic: true,
+          configuration: 'All apps',
+          service: 'Root',
+          command: `node -e "if(process.env.PORT)process.exit(2);for(let i=0;i<2;i++)require('http').createServer((req,res)=>res.end('ok')).listen(0,'127.0.0.1')"`
+        },
+        async () => true
+      );
+      const mine = () => previewRows().filter((r) => r.session === s.id && r.ready);
+      for (let i = 0; i < 50 && !server.exit && mine().length < 2; i++)
+        await new Promise((r) => setTimeout(r, 200));
+      const rows = mine();
+      assert.equal(rows.length, 2, server.exit);
+      assert.ok(rows.every((r) => r.port !== other.port && r.configuration === 'All apps'));
+      assert.notEqual(rows[0].token, rows[1].token);
+      await stopPreview(s.id, rows[0].port);
+      await server.done;
+      assert.equal(mine().length, 0);
+      assert.ok(outside.listening);
+      const wildcard = supervise(
+        s,
+        {
+          port: 0,
+          dynamic: true,
+          command: `node -e "require('net').createServer(c=>c.destroy()).listen(0,'0.0.0.0')"`
+        },
+        async () => true,
+        { internet: true, variables: {}, workerBindings: false }
+      );
+      for (let i = 0; i < 40 && !wildcard.exit; i++) await new Promise((r) => setTimeout(r, 100));
+      assert.match(wildcard.exit ?? '', /outside localhost|exited with code/);
+      assert.equal(mine().length, 0);
+      await wildcard.done;
+    } finally {
+      outside.close();
+      await stopPreview(s.id);
+      stopSession('multi-preview');
+    }
+  });
+  test('the managed preview checks group ownership, serves a local page and stops on revocation', async () => {
+    const { supervise, stopPreview, readyUrl, previewToken, ownsListener, previewRows } =
+      await import('../src/lib/server/live/dev-server.ts');
+    const { createServer } = await import('node:net');
+    assert.equal(ownsListener('p101\ng90\nn127.0.0.1:3000', 90, 3000), true);
+    assert.equal(ownsListener('p101\ng91\nn127.0.0.1:3000', 90, 3000), false);
+    assert.equal(ownsListener('p101\ng90\nn*:3000', 90, 3000), false);
+    async function reserve() {
+      const socket = createServer();
+      await new Promise<void>((resolve) => socket.listen(0, '127.0.0.1', resolve));
+      const addr = socket.address();
+      assert.ok(addr && typeof addr !== 'string');
+      return {
+        port: addr.port,
+        release: () => new Promise<void>((resolve) => socket.close(() => resolve()))
+      };
+    }
+    const [firstPort, secondPort] = await Promise.all([reserve(), reserve()]);
+    const { port } = firstPort;
+    await Promise.all([firstPort.release(), secondPort.release()]);
+    const started = startSession('server-check', realRepo(), ACCESS);
+    assert.ok(started.ok);
+    const session = started.session;
+    let valid = true;
+    const spec = {
+      command: `node -e "require('http').createServer((req,res)=>res.end('ok')).listen(+process.env.PORT,'127.0.0.1')"`,
+      port
+    };
+    try {
+      const server = supervise(session, spec, async () => valid);
+      assert.throws(() => supervise(session, spec));
+      const second = supervise(session, { ...spec, port: secondPort.port }, async () => true);
+      async function checkReady(s: typeof server) {
+        let url;
+        for (let i = 0; i < 25 && !s.exit && !url; i++) {
+          await new Promise((r) => setTimeout(r, 200));
+          url = await readyUrl(session.id, s.port);
+        }
+        assert.equal(url, 'http://127.0.0.1:' + s.port + '/', s.exit);
+      }
+      await Promise.all([checkReady(server), checkReady(second)]);
+      const ports = () =>
+        previewRows()
+          .filter((s) => s.session === session.id && s.ready)
+          .map((s) => s.port);
+      assert.deepEqual(ports(), [port, secondPort.port]);
+      assert.equal(await readyUrl('different', port), undefined);
+      assert.ok(previewToken(session.id, secondPort.port));
+      assert.equal(previewToken('other', secondPort.port), undefined);
+      await stopPreview('other', port);
+      assert.ok(previewToken(session.id, port));
+      await stopPreview(session.id, secondPort.port);
+      await second.done;
+      assert.deepEqual(ports(), [port]);
+      assert.equal(await readyUrl(session.id, port), 'http://127.0.0.1:' + port + '/');
+      const api = supervise(
+        session,
+        {
+          port: secondPort.port,
+          command: spec.command.replace("res.end('ok')", 'res.writeHead(404).end()')
+        },
+        async () => true
+      );
+      for (let i = 0; i < 25 && !api.exit && !api.httpStatus; i++) {
+        await new Promise((r) => setTimeout(r, 200));
+        assert.equal(await readyUrl(session.id, api.port), undefined);
+      }
+      assert.equal(previewRows().find((s) => s.port === api.port)?.httpStatus, 404);
+      assert.deepEqual(ports(), [port]);
+      await stopPreview(session.id, api.port);
+      valid = false;
+      await server.done;
+      assert.equal(previewToken(session.id, port), undefined);
+      const restarted = supervise(session, spec, async () => true);
+      await stopPreview(session.id);
+      await restarted.done;
+      assert.equal(await readyUrl(session.id, port), undefined);
+    } finally {
+      await stopPreview(session.id);
+      stopSession('server-check');
+    }
+  });
+
+  test('checkout only moves the clean isolated branch, never the dirty project or a local commit', async () => {
+    const { beginWork, checkoutFetched } = await import('../src/lib/server/live/worktree.ts');
+    await (await memory()).setSetting('access', ACCESS);
+    const base = git('rev-parse', 'HEAD');
+    const entries = git('ls-tree', 'HEAD').replace(
+      git('rev-parse', 'HEAD:README.md'),
+      git('rev-parse', 'HEAD:package.json')
+    );
+    const changedTree = execFileSync('git', ['-C', repo, 'mktree'], {
+      input: entries + '\n',
+      encoding: 'utf8'
+    }).trim();
+    const tip = git('commit-tree', changedTree, '-m', 'An unrelated PR');
+    const made = await beginWork('pr-test', repo, 'head');
+    assert.ok(made.ok, made.ok ? '' : made.message);
+    const tree = made.session.worktree!;
+    const local = join(repo, 'private.txt');
+    writeFileSync(local, 'mine');
+    try {
+      const dirty = join(tree.folder, 'local.txt');
+      writeFileSync(dirty, 'preserve');
+      assert.equal(await checkoutFetched(tree, tip, async () => true), false);
+      rmSync(dirty);
+      assert.equal(await checkoutFetched(tree, tip, async () => false), false);
+      assert.equal(await checkoutFetched(tree, tip, async () => true), true);
+      assert.equal(git('-C', tree.folder, 'rev-parse', 'HEAD'), tip);
+      assert.equal(
+        readFileSync(join(tree.folder, 'README.md'), 'utf8').trim(),
+        git('show', 'HEAD:package.json')
+      );
+      assert.equal(await checkoutFetched(tree, base, async () => true), false);
+      assert.equal(git('rev-parse', 'HEAD'), base);
+      assert.equal(readFileSync(local, 'utf8'), 'mine');
+    } finally {
+      stopSession('pr-test');
+      git('worktree', 'remove', '--force', tree.folder);
+      rmSync(local);
+    }
+  });
+
+  test('the picker prefers origin/main even from an older branch and reads packed refs', async () => {
+    const { preferredBase, beginWork } = await import('../src/lib/server/live/worktree.ts');
+    await (await memory()).setSetting('access', ACCESS);
+    const ref = 'refs/remotes/origin/main';
+    const base = git('rev-parse', 'HEAD');
+    const next = git('commit-tree', 'HEAD^{tree}', '-p', base, '-m', 'Future main');
+    git('update-ref', ref, next);
+    try {
+      assert.equal(preferredBase(realRepo(), ACCESS), 'main');
+      git('pack-refs', '--all');
+      assert.equal(preferredBase(realRepo(), ACCESS), 'main');
+      const made = await beginWork('trunk-check', repo, 'main');
+      assert.ok(made.ok, made.ok ? '' : made.message);
+      assert.equal(git('-C', made.session.folder, 'rev-parse', 'HEAD'), next);
+      assert.equal(git('rev-parse', 'HEAD'), base);
+      stopSession('trunk-check');
+      git('worktree', 'remove', '--force', made.session.folder);
+    } finally {
+      git('update-ref', '-d', ref);
+    }
+    assert.notEqual(preferredBase(realRepo(), ACCESS), 'main');
+  });
+
+  test('the start card creates a complete worktree and resumes it with fresh permissions', async () => {
+    const { beginWork } = await import('../src/lib/server/live/worktree.ts');
+    const { createChat } = await import('../src/lib/server/chats.ts');
+    const { POST } = await import('../src/routes/api/chats/[id]/work/+server.ts');
+    const { id: chat } = await createChat({});
+    const endSession = async (session: string) => {
+      const request = new Request('http://localhost/api/chats/' + chat + '/work', {
+        method: 'POST',
+        body: JSON.stringify({ stop: true, session })
+      });
+      return (await POST({ request, params: { id: chat } } as Parameters<typeof POST>[0])).json();
+    };
+    await (await memory()).setSetting('access', ACCESS);
+    const original = git('branch', '--show-current');
+    const path = join(repo, 'src', 'unsaved.ts');
+    writeFileSync(path, 'original');
+    try {
+      const made = await beginWork(chat, repo, 'head');
+      assert.ok(made.ok, made.ok ? '' : made.message);
+      const s = made.session;
+      assert.ok(s.worktree);
+      assert.equal(s.worktree.source, realRepo());
+      assert.notEqual(s.folder, realRepo());
+      assert.ok(existsSync(join(s.folder, 'package.json')));
+      assert.ok(!existsSync(join(s.folder, 'src', 'unsaved.ts')));
+      assert.equal(git('branch', '--show-current'), original);
+      assert.equal(readFileSync(path, 'utf8'), 'original');
+      assert.ok(setCommandsFine(chat, s.id, true));
+      const turn = turnFor('Make a test in the worktree', chat);
+      try {
+        assert.match(
+          await call(turn.token, 'write_file', {
+            path: 'src/worktree.test.ts',
+            text: 'export {};'
+          }),
+          /Applied in the work session/
+        );
+        assert.ok(existsSync(join(s.folder, 'src/worktree.test.ts')));
+        assert.ok(!existsSync(join(repo, 'src/worktree.test.ts')));
+        assert.match(
+          await call(turn.token, 'write_file', { path: '~/Notes/keep-out.md', text: 'outside' }),
+          /outside this session/
+        );
+        assert.match(
+          await call(turn.token, 'run_command', {
+            command: 'test -f worktree.test.ts',
+            cwd: 'src'
+          }),
+          /exit code 0/
+        );
+        assert.match(
+          await call(turn.token, 'run_command', { command: 'pwd', cwd: '..' }),
+          /only in the work session/
+        );
+      } finally {
+        closeTurn(turn);
+      }
+      const sibling = await beginWork('second-chat', s.folder, 'head');
+      assert.ok(sibling.ok, sibling.ok ? '' : sibling.message);
+      assert.notEqual(sibling.session.folder, s.folder);
+      assert.ok(!existsSync(join(sibling.session.folder, 'src/worktree.test.ts')));
+      stopSession('second-chat');
+      git('worktree', 'remove', '--force', sibling.session.folder);
+      writeFileSync(join(s.folder, 'src', 'saved.ts'), 'work');
+      assert.ok((await endSession(s.id)).ok);
+      assert.ok(!sessionOf(chat));
+      const resumed = await beginWork(chat, repo, 'resume');
+      assert.ok(resumed.ok);
+      assert.equal(resumed.session.folder, s.folder);
+      // Delayed confirmation from the old session must leave this one running.
+      assert.equal((await endSession(s.id)).ok, false);
+      assert.equal(sessionOf(chat)?.id, resumed.session.id);
+      assert.equal(readFileSync(join(s.folder, 'src', 'saved.ts'), 'utf8'), 'work');
+      assert.ok(!resumed.session.commandsFine);
+      assert.ok(!resumed.session.commitsFine);
+      assert.equal(resumed.session.fetchesFine, null);
+      assert.ok(stopSession(chat));
+      git('worktree', 'remove', '--force', s.folder);
+      assert.ok(!(await beginWork(chat, repo, 'resume')).ok);
+      assert.ok(!sessionOf(chat));
+    } finally {
+      stopSession(chat);
+      rmSync(path, { force: true });
+    }
+  });
+
+  test('archive and delete review each owned worktree, even after Stop, without granting a session', async () => {
+    const { beginWork, cleanChatTree, reviewChatTrees } =
+      await import('../src/lib/server/live/worktree.ts');
+    const { createChat } = await import('../src/lib/server/chats.ts');
+    const { POST } = await import('../src/routes/api/chats/bulk/+server.ts');
+    const { previousTreesKey } = await import('../src/lib/server/folder-defaults.ts');
+    const { id: chat } = await createChat({});
+    const { id: other } = await createChat({});
+    const db = await memory();
+    await db.setSetting('access', ACCESS);
+    const request = async (action: string, extra: Record<string, unknown> = {}) =>
+      (
+        await POST({
+          request: new Request('http://localhost/api/chats/bulk', {
+            method: 'POST',
+            body: JSON.stringify({ action, ids: [chat], ...extra })
+          })
+        } as Parameters<typeof POST>[0])
+      ).json();
+    const first = await beginWork(chat, repo, 'head');
+    assert.ok(first.ok);
+    const older = first.session;
+    stopSession(chat);
+    const paths = [older.folder];
+    try {
+      writeFileSync(join(older.folder, 'scratch.md'), 'draft');
+      const second = await beginWork(chat, repo, 'head');
+      assert.ok(second.ok);
+      paths.push(second.session.folder);
+      assert.ok((await db.getSetting<unknown[]>(previousTreesKey(chat)))?.length);
+      const review = await request('review-trees');
+      assert.equal(review.trees.length, 2);
+      const old = review.trees.find((row: { active: boolean }) => !row.active);
+      assert.ok(old.dirty);
+      assert.deepEqual(await reviewChatTrees([other], () => false), []);
+      assert.equal(
+        (await cleanChatTree(other, old.name, 'permanent', old.deleteToken, () => false)).ok,
+        false
+      );
+      const remove = (token: string) =>
+        request('clean-tree', { name: old.name, mode: 'permanent', token });
+      assert.equal((await remove(old.token)).ok, false);
+      writeFileSync(join(older.folder, 'scratch.md'), 'new changes');
+      assert.equal((await remove(old.deleteToken)).ok, false);
+      assert.ok(existsSync(older.folder));
+      const fresh = (await request('review-trees')).trees.find(
+        (row: { active: boolean }) => !row.active
+      );
+      assert.equal((await remove(fresh.deleteToken)).ok, true);
+      assert.ok(!existsSync(older.folder));
+      assert.equal(sessionOf(chat)?.id, second.session.id);
+      assert.ok(git('rev-parse', older.worktree!.branch));
+      stopSession(chat);
+      await request('archive');
+      const remaining = (await request('review-trees')).trees;
+      assert.equal(remaining.length, 1);
+      assert.ok(remaining[0].token && !remaining[0].active);
+      assert.ok(!sessionOf(chat));
+      await request('delete');
+      assert.ok(existsSync(second.session.folder));
+      assert.equal((await request('review-trees')).trees.length, 0);
+      assert.ok(!(await db.getSetting(previousTreesKey(chat))));
+    } finally {
+      stopSession(chat);
+      for (const folder of paths)
+        if (existsSync(folder)) git('worktree', 'remove', '--force', folder);
+    }
+  });
+
+  test('only a freshly reviewed, idle isolated worktree can go to Trash, keeping the branch', async () => {
+    const { beginWork, reviewRemoval, removeWorktree } =
+      await import('../src/lib/server/live/worktree.ts');
+    const { createChat } = await import('../src/lib/server/chats.ts');
+    const { GET } = await import('../src/routes/api/chats/[id]/work/+server.ts');
+    const { renameSync } = await import('node:fs');
+    const { id: chat } = await createChat({});
+    const other = chat + '-shared';
+    await (await memory()).setSetting('access', ACCESS);
+    const head = git('rev-parse', 'HEAD');
+    const made = await beginWork(chat, repo, 'head');
+    assert.ok(made.ok);
+    const s = made.session;
+    const tree = s.worktree!;
+    const review = async () => {
+      const check = await reviewRemoval(s);
+      assert.ok('token' in check, JSON.stringify(check));
+      return check;
+    };
+    const moved = join(home, 'simulated-trash');
+    const trash = async (paths: string[]) => {
+      assert.deepEqual(paths, [s.folder]);
+      assert.equal(startSession(other, s.folder, ACCESS).ok, false);
+      renameSync(paths[0], moved);
+      return [moved];
+    };
+    try {
+      const clean = await review();
+      assert.equal(clean.dirty, false);
+      writeFileSync(join(s.folder, 'scratch.md'), 'draft');
+      assert.equal((await removeWorktree(s, 'trash', clean.token, () => false, trash)).ok, false);
+      const dirty = await review();
+      assert.ok(dirty.dirty);
+      assert.equal((await removeWorktree(s, 'trash', dirty.token, () => true, trash)).ok, false);
+      assert.equal(
+        (
+          await removeWorktree(
+            s,
+            'trash',
+            dirty.token,
+            () => false,
+            async () => [null]
+          )
+        ).ok,
+        false
+      );
+      assert.equal(sessionOf(chat)?.id, s.id);
+      writeFileSync(join(s.folder, 'scratch.md'), 'updated draft');
+      assert.equal((await removeWorktree(s, 'trash', dirty.token, () => false, trash)).ok, false);
+      assert.ok(startSession(other, s.folder, ACCESS).ok);
+      assert.ok('reason' in (await reviewRemoval(s)));
+      stopSession(other);
+      git('worktree', 'lock', s.folder);
+      assert.ok('reason' in (await reviewRemoval(s)));
+      git('worktree', 'unlock', s.folder);
+      git('-C', s.folder, 'add', 'scratch.md');
+      const staged = await reviewRemoval(s);
+      assert.ok('reason' in staged && staged.reason.includes('staged'));
+      git('-C', s.folder, 'restore', '--staged', '--', 'scratch.md');
+      const url = new URL('http://localhost/api/chats/' + chat + '/work?ending=1');
+      const response = await (
+        await GET({ params: { id: chat }, url } as Parameters<typeof GET>[0])
+      ).json();
+      assert.ok(response.session.cleanup.dirty);
+      const result = await removeWorktree(
+        s,
+        'trash',
+        response.session.cleanup.token,
+        () => false,
+        trash
+      );
+      assert.deepEqual(result, { ok: true });
+      assert.ok(!sessionOf(chat));
+      assert.equal(readFileSync(join(moved, 'scratch.md'), 'utf8'), 'updated draft');
+      assert.ok(!git('worktree', 'list', '--porcelain').includes(s.folder));
+      assert.equal(git('rev-parse', tree.branch), head);
+      assert.equal(git('rev-parse', 'HEAD'), head);
+      assert.ok(!(await beginWork(chat, repo, 'resume')).ok);
+      assert.ok(startSession(chat, repo, ACCESS).ok);
+      assert.ok('reason' in (await reviewRemoval(sessionOf(chat)!)));
+      assert.equal((await removeWorktree(s, 'trash', dirty.token, () => false, trash)).ok, false);
+      assert.equal(sessionOf(chat)?.folder, realRepo());
+    } finally {
+      stopSession(other);
+      stopSession(chat);
+      if (existsSync(s.folder)) git('worktree', 'remove', '--force', s.folder);
+    }
+  });
+
+  test('permanent cleanup needs its own fresh confirmation and removes only the linked checkout', async () => {
+    const { beginWork, reviewRemoval } = await import('../src/lib/server/live/worktree.ts');
+    const { createChat } = await import('../src/lib/server/chats.ts');
+    const { POST } = await import('../src/routes/api/chats/[id]/work/+server.ts');
+    const { id: chat } = await createChat({});
+    await (await memory()).setSetting('access', ACCESS);
+    const head = git('rev-parse', 'HEAD');
+    const original = readFileSync(join(repo, 'README.md'), 'utf8');
+    const remove = async (session: string, deletePermanently: unknown) => {
+      const request = new Request('http://localhost/api/chats/' + chat + '/work', {
+        method: 'POST',
+        body: JSON.stringify({ stop: true, session, deletePermanently })
+      });
+      return (await POST({ params: { id: chat }, request } as Parameters<typeof POST>[0])).json();
+    };
+    for (const dirty of [true, false]) {
+      const made = await beginWork(chat, repo, 'head');
+      assert.ok(made.ok);
+      const s = made.session;
+      assert.ok(s.worktree);
+      assert.equal(realpathSync(join(home, 'Uuli Worktrees')), realpathSync(join(s.folder, '..')));
+      try {
+        git('-C', s.folder, 'commit', '--allow-empty', '-qm', 'Keep this commit');
+        const tip = git('-C', s.folder, 'rev-parse', 'HEAD');
+        assert.notEqual(tip, head);
+        mkdirSync(join(s.folder, 'node_modules'));
+        writeFileSync(join(s.folder, 'node_modules', 'ignored.txt'), 'ignored');
+        if (dirty) {
+          writeFileSync(join(s.folder, 'draft.md'), 'unsaved');
+          symlinkSync(join(repo, 'README.md'), join(s.folder, 'link'));
+          const first = await reviewRemoval(s);
+          assert.ok('deleteToken' in first);
+          assert.equal((await remove(s.id, first.token)).ok, false);
+          assert.equal((await remove(s.id, true)).ok, false);
+          writeFileSync(join(s.folder, 'draft.md'), 'new version');
+          assert.equal((await remove(s.id, first.deleteToken)).ok, false);
+          assert.equal(readFileSync(join(s.folder, 'draft.md'), 'utf8'), 'new version');
+        }
+        const check = await reviewRemoval(s);
+        assert.ok('deleteToken' in check);
+        assert.equal(check.dirty, dirty);
+        const r = await remove(s.id, check.deleteToken);
+        assert.ok(r.ok, r.message);
+        assert.ok(!existsSync(s.folder));
+        assert.ok(!sessionOf(chat));
+        assert.ok(!git('worktree', 'list', '--porcelain').includes(s.folder));
+        assert.equal(git('rev-parse', s.worktree.branch), tip);
+        assert.equal(git('rev-parse', 'HEAD'), head);
+        assert.equal(readFileSync(join(repo, 'README.md'), 'utf8'), original);
+        assert.ok(!(await beginWork(chat, repo, 'resume')).ok);
+        assert.equal((await remove(s.id, check.deleteToken)).ok, false);
+      } finally {
+        stopSession(chat);
+        if (existsSync(s.folder)) git('worktree', 'remove', '--force', s.folder);
+      }
+    }
+    const ordinary = startSession(chat, repo, ACCESS);
+    assert.ok(ordinary.ok);
+    try {
+      assert.equal((await remove(ordinary.session.id, 'forged')).ok, false);
+      assert.equal(sessionOf(chat)?.folder, realRepo());
+    } finally {
+      stopSession(chat);
+    }
+  });
+
+  test('a prepared worktree can read the handoff, write the test and run Git without touching the original', async () => {
+    const chat = 'worktree';
+    const sibling = join(home, 'Code', 'coast');
+    git('worktree', 'add', '-q', '-b', 'coast-check', sibling, 'HEAD');
+    try {
+      assert.ok(startSession(chat, '~/Code/coast', ACCESS).ok);
+      const session = sessionOf(chat)!;
+      assert.ok(setCommandsFine(chat, session.id, true));
+      const turn = turnFor('Build the test', chat);
+      try {
+        await call(turn.token, 'read_file', { path: '~/Notes/heron.md' });
+        assert.match(
+          await call(turn.token, 'write_file', {
+            path: '~/Code/coast/src/shore.test.ts',
+            text: 'export {};\n'
+          }),
+          /Applied in the work session/
+        );
+        const output = await call(turn.token, 'run_command', {
+          command: 'git branch --show-current && test -f package.json && test -f src/shore.test.ts'
+        });
+        assert.match(output, /exit code 0/);
+        assert.match(output, /coast-check/);
+        assert.ok(!existsSync(join(repo, 'src/shore.test.ts')));
+        const review = await sessionFiles(session);
+        assert.equal(review.branch, 'coast-check');
+        assert.deepEqual(review.files, ['src/shore.test.ts']);
+        assert.ok(review.stillCurrent(review.branch, review.parent));
+      } finally {
+        closeTurn(turn);
+        stopSession(chat);
+      }
+    } finally {
+      git('worktree', 'remove', '--force', sibling);
+    }
+  });
+
+  test('the review panel commits only selected paths and can split an older batch across commits', async () => {
+    const { POST } = await import('../src/routes/api/chats/[id]/work/+server.ts');
+    const { createChat } = await import('../src/lib/server/chats.ts');
+    const { newSet, addItem, commandVersion } = await import('../src/lib/server/live/changes.ts');
+    const { id: chat } = await createChat({});
+    assert.ok(startSession(chat, '~/Code/saltmarsh', ACCESS).ok);
+    const session = sessionOf(chat)!;
+    const folder = session.folder;
+    const files = Array.from({ length: 130 }, (_, i) => 'sample-' + (i + 1) + '.md').sort();
+    const regular = ['cover.md', 'index.md'];
+    const other = 'separate.md';
+    const unsafe = ['bad-run.md', 'overlap.md', 'replaced.md'];
+    const created = [...files, ...regular, ...unsafe, other];
+    const commit = async (review: string, paths: unknown, confirmUnverified = false) => {
+      const request = new Request('http://localhost/api/chats/' + chat + '/work', {
+        method: 'POST',
+        body: JSON.stringify({
+          session: session.id,
+          commit: 'Samples',
+          review,
+          files: paths,
+          confirmUnverified
+        })
+      });
+      return (await POST({ request, params: { id: chat } } as Parameters<typeof POST>[0])).json();
+    };
+    const head = git('rev-parse', 'HEAD');
+    try {
+      for (const file of created) writeFileSync(join(folder, file), 'sample\n');
+      git('add', '--', other);
+      const set = newSet(chat, 'session', folder, session.id);
+      const command = {
+        kind: 'command' as const,
+        path: folder,
+        root: folder,
+        shown: session.shown,
+        state: 'applied' as const,
+        added: 0,
+        removed: 0,
+        code: 0
+      };
+      addItem(set, { ...command, changed: files });
+      addItem(set, {
+        ...command,
+        changed: regular,
+        versions: regular.map((f) => commandVersion(join(folder, f))!)
+      });
+      addItem(set, { ...command, changed: [unsafe[0]], code: 1 });
+      addItem(set, { ...command, changed: [unsafe[1]], dirty: true });
+      addItem(set, { ...command, changed: [unsafe[2]], versions: ['unverified'] });
+      const review = await sessionFiles(session);
+      assert.deepEqual(review.files, regular);
+      assert.deepEqual(
+        review.exclusions.find((g) => g.reason.includes('record file versions'))?.paths,
+        files
+      );
+      assert.equal(review.select([unsafe[0]], false), null);
+      assert.deepEqual(review.select([unsafe[0]], true)?.files, [unsafe[0]]);
+      assert.equal(review.select(files, false), null);
+      for (const paths of [
+        [],
+        [regular[0], regular[0]],
+        ['../outside'],
+        [other],
+        ...unsafe.slice(1).map((f) => [f]),
+        [1],
+        undefined
+      ])
+        assert.equal(review.select(paths, true), null);
+      assert.equal((await commit(review.review, [regular[0], files[0]])).ok, false);
+      assert.equal((await commit(review.review, [other], true)).ok, false);
+      const selected = review.select([files[0]], true)!;
+      writeFileSync(join(folder, files[0]), 'different\n');
+      assert.equal(selected.stillCurrent(review.branch, review.parent), false);
+      assert.equal((await commit(review.review, files, true)).ok, false);
+      assert.equal(git('rev-parse', 'HEAD'), head);
+      const current = await sessionFiles(session);
+      const first = await commit(current.review, [regular[0], ...files.slice(0, 3)], true);
+      assert.ok(first.ok, first.message);
+      assert.deepEqual(git('show', '--format=', '--name-only', 'HEAD').split('\n').sort(), [
+        regular[0],
+        ...files.slice(0, 3)
+      ]);
+      assert.deepEqual(first.view.session.files, [regular[1]]);
+      assert.deepEqual(
+        first.view.session.exclusions.find((g: { reason: string }) =>
+          g.reason.includes('record file versions')
+        )?.paths,
+        files.slice(3)
+      );
+      const second = await commit(first.view.session.review, files.slice(3), true);
+      assert.ok(second.ok, second.message);
+      assert.deepEqual(
+        git('show', '--format=', '--name-only', 'HEAD').split('\n').sort(),
+        files.slice(3)
+      );
+      assert.deepEqual(second.view.session.files, [regular[1]]);
+      assert.equal(second.view.session.excluded, unsafe.length);
+      const third = await commit(second.view.session.review, [regular[1]]);
+      assert.ok(third.ok, third.message);
+      assert.equal(git('show', '--format=', '--name-only', 'HEAD'), regular[1]);
+      assert.equal(git('diff', '--cached', '--name-only'), other);
+    } finally {
+      for (const set of setsOf(chat).reverse()) await undoSet(set);
+      stopSession(chat);
+      git('restore', '--staged', '--', other);
+      for (const file of created) rmSync(join(folder, file), { force: true });
+    }
+    assert.equal(git('rev-parse', 'HEAD'), head);
+  });
+
+  test('a successful batch joins the reviewed commit without taking unrelated staged files', async () => {
+    const { commitFiles, undoCommit } = await import('../src/lib/server/live/commit.ts');
+    const { steps } = await import('../src/lib/server/live/journal.ts');
+    const chat = 'batch';
+    assert.ok(startSession(chat, '~/Code/saltmarsh', ACCESS).ok);
+    const session = sessionOf(chat)!;
+    assert.ok(setCommandsFine(chat, session.id, true));
+    const turn = turnFor('Create the report and commit the files', chat);
+    const unrelated = 'other-draft.md';
+    writeFileSync(join(repo, unrelated), 'draft');
+    git('add', '--', unrelated);
+    try {
+      assert.match(
+        await call(turn.token, 'write_file', {
+          path: '~/Code/saltmarsh/report.md',
+          text: 'report\n'
+        }),
+        /Applied/
+      );
+      assert.match(
+        await call(turn.token, 'run_command', {
+          command: 'for n in {1..130}; do echo sample > "sample-$n.md"; done'
+        }),
+        /exit code 0/
+      );
+      const expected = [
+        'report.md',
+        ...Array.from({ length: 130 }, (_, n) => 'sample-' + (n + 1) + '.md')
+      ].sort();
+      const review = await sessionFiles(session);
+      assert.deepEqual(review.files, expected);
+      assert.equal(review.excluded, 0);
+      assert.equal(review.blocked, false);
+      assert.ok(review.reviewOnly);
+      assert.match(
+        await call(turn.token, 'commit', { message: 'Generate', because: 'commit the files' }),
+        /Uuli made no commit/
+      );
+      const set = setsOf(chat)[0];
+      const batch = set.items.find((i) => i.kind === 'command')!;
+      const versions = batch.versions;
+      delete batch.versions;
+      const old = await sessionFiles(session);
+      assert.deepEqual(old.files, ['report.md']);
+      assert.equal(old.excluded, 130);
+      assert.deepEqual(old.exclusions[0].paths, expected.slice(1));
+      assert.match(old.exclusions[0].reason, /verify/);
+      assert.notEqual(old.review, review.review);
+      batch.versions = versions;
+      const result = await commitFiles({
+        repo,
+        chat,
+        files: review.files,
+        set: set.id,
+        message: 'Generate reports',
+        stillCurrent: review.stillCurrent
+      });
+      assert.ok(result.ok);
+      try {
+        assert.deepEqual(
+          git('show', '--name-only', '--format=', 'HEAD').split('\n').sort(),
+          expected
+        );
+        assert.equal(git('diff', '--cached', '--name-only'), unrelated);
+      } finally {
+        assert.ok((await undoCommit(steps().find((s) => s.id === result.step)!)).ok);
+      }
+      writeFileSync(join(repo, 'sample-51.md'), 'edited\n');
+      assert.equal(review.stillCurrent(review.branch, review.parent), false);
+      assert.equal((await sessionFiles(session)).blocked, true);
+    } finally {
+      closeTurn(turn);
+      stopSession(chat);
+      for (const set of setsOf(chat).reverse()) await undoSet(set);
+      git('restore', '--staged', '--', unrelated);
+      rmSync(join(repo, unrelated), { force: true });
+    }
+  });
+
+  test('failed command snapshots stay reversible and separate from commits past eight calls', async () => {
+    const chat = 'coast';
+    assert.ok(startSession(chat, '~/Code/saltmarsh', ACCESS).ok);
+    const session = sessionOf(chat)!;
+    assert.ok(setCommandsFine(chat, session.id, true));
+    const turn = turnFor('', chat);
+    const run = (command: string) => call(turn.token, 'run_command', { command });
+    try {
+      assert.match(
+        await run(
+          'mkdir -p .worktrees/coast.git copy; echo data > .worktrees/coast.git/HEAD; echo data > copy/partial; exit 1'
+        ),
+        /exit code 1/
+      );
+      for (let n = 0; n < 7; n++) assert.match(await run('pwd'), /exit code 0/);
+      assert.match(await run('echo tide > src/ninth.txt'), /exit code 0/);
+      const review = await sessionFiles(session);
+      assert.deepEqual(review.files, ['src/ninth.txt']);
+      assert.equal(review.excluded, 2);
+      assert.match(review.exclusions[0].reason, /failed/);
+      assert.deepEqual(review.exclusions.find((g) => g.selectable)?.paths, ['copy/partial']);
+      assert.deepEqual(review.exclusions.find((g) => !g.selectable)?.paths, [
+        '.worktrees/coast.git/HEAD'
+      ]);
+      assert.equal(review.blocked, false);
+      assert.equal(setsOf(chat)[0].items[0].changed?.length, 2);
+      assert.ok(setCommandsFine(chat, session.id, false));
+      assert.match(await run('pwd'), /Allow checks and commands/);
+    } finally {
+      closeTurn(turn);
+      stopSession(chat);
+      await undoSet(setsOf(chat).at(-1)!);
+    }
+    assert.ok(!existsSync(join(repo, 'copy/partial')));
+    assert.ok(!existsSync(join(repo, 'src/ninth.txt')));
+  });
+
   test('a command in a work session is kept first and undone back', async () => {
     startSession(CHAT, '~/Code/saltmarsh', ACCESS);
     const turn = turnFor();
@@ -1681,10 +2873,37 @@ describe('Uuli’s own pages while a command runs', () => {
     cookies
   });
 
+  test('a window can approve during a preview across port changes and a hot reload', async () => {
+    const page = jar();
+    const at = (port: number, path: string, cookies = page) => ({
+      ...ev(path, cookies),
+      url: new URL('http://127.0.0.1:' + port + path)
+    });
+    assert.equal(whileCommandsRun(at(4610, '/chats/a')), null);
+    assert.equal(whileCommandsRun(at(4600, '/chats/b')), null);
+    assert.notEqual(page.get(PAGE_COOKIE + '_4610'), page.get(PAGE_COOKIE + '_4600'));
+    const end = boxRunning('/tmp/preview');
+    try {
+      const path = '../src/lib/server/live/guard.ts?reload';
+      const reloaded = (await import(path)) as typeof import('../src/lib/server/live/guard.ts');
+      assert.equal(reloaded.commandsRunning(), 1);
+      assert.equal(reloaded.whileCommandsRun(at(4610, '/api/permits/ask')), null);
+      const fresh = jar();
+      fresh.set(PAGE_COOKIE + '_4610', page.get(PAGE_COOKIE + '_4600')!);
+      assert.equal(reloaded.whileCommandsRun(at(4610, '/api/permits/ask', fresh))?.status, 403);
+      assert.equal(reloaded.whileCommandsRun(at(4610, '/chats/a', fresh))?.status, 403);
+      assert.equal(whileCommandsRun(at(4610, '/api/permits/ask', fresh))?.status, 403);
+      end();
+      assert.equal(reloaded.commandsRunning(), 0);
+    } finally {
+      end();
+    }
+  });
+
   test('answer a page opened before, and refuse a request from the command', () => {
     const page = jar();
     assert.equal(whileCommandsRun(ev('/chats/a', page)), null);
-    assert.ok(page.get(PAGE_COOKIE));
+    assert.ok(page.get(PAGE_COOKIE + '_80'));
     const end = boxRunning();
     try {
       assert.equal(whileCommandsRun(ev('/api/changes/c1', page)), null);
@@ -1692,7 +2911,7 @@ describe('Uuli’s own pages while a command runs', () => {
       assert.equal(whileCommandsRun(ev('/api/changes/c1', command))?.status, 403);
       // A page it loads gives it a cookie that is never honoured.
       assert.equal(whileCommandsRun(ev('/chats/a', command))?.status, 403);
-      assert.ok(command.get(PAGE_COOKIE));
+      assert.ok(command.get(PAGE_COOKIE + '_80'));
       assert.equal(whileCommandsRun(ev('/api/settings', command))?.status, 403);
       assert.equal(whileCommandsRun(ev('/mcp/local', command)), null);
     } finally {
@@ -2006,3 +3225,333 @@ test('an inline PNG uses only the generated snapshot, before and after approval'
   writeFileSync(path, 'a different file');
   assert.deepEqual(Buffer.from(await (await get(item.id)).arrayBuffer()), png);
 });
+
+test('a work request pauses once and refreshes its tools after explicit approval', async (t) => {
+  const { fakeCli } = await import('./fake-cli.ts');
+  const { toolThrough } = await import('./tool-notes.ts');
+  const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
+  const { answerQuestion } = await import('../src/lib/server/ask.ts');
+  const { AnswerProgress } = await import('../src/lib/server/chat-progress.ts');
+  const { workRequest, finishWorkRequest } = await import('../src/lib/server/live/work-wait.ts');
+  const chat = 'work-reentry';
+  const db = await memory();
+  await db.setSetting('access', ACCESS);
+  const fake = fakeCli(async (run) => {
+    if (fake.runs.length === 1)
+      await toolThrough(run, 'offer_work_session', { path: '~/Code/saltmarsh' });
+    else assert.ok(sessionOf(chat));
+    return { text: fake.runs.length === 1 ? 'Ready to start.' : 'The session is active.' };
+  });
+  useCliRunner(fake.runner);
+  const stop = new AbortController();
+  t.after(() => {
+    stop.abort();
+    useCliRunner(null);
+    stopSession(chat);
+    clearOffers(chat);
+  });
+  const question = 'Run the project checks';
+  const progress = new AnswerProgress(question, []);
+  const answer = answerQuestion({ chat, question, progress, signal: stop.signal });
+  for (let i = 0; i < 200 && !progress.view().workApproval; i++)
+    await new Promise((r) => setTimeout(r, 10));
+  assert.equal(progress.view().workApproval, 'start');
+  assert.ok(progress.activity().review);
+  const id = workRequest(chat, 'start', realRepo());
+  assert.ok(id);
+  const session = startSession(chat, realRepo(), ACCESS);
+  assert.ok(session.ok);
+  finishWorkRequest(chat, id, session.session.id);
+  assert.equal((await answer).answer, 'The session is active.');
+  assert.equal(fake.runs.length, 2);
+});
+
+test('a work session waits on an actual file decision without retrying the write', async (t) => {
+  const chat = 'work-review';
+  const db = await memory();
+  await db.setSetting('access', ACCESS);
+  assert.ok(startSession(chat, realRepo(), ACCESS).ok);
+  const turn = openTurn({
+    agent: ACCESS.agent,
+    access: ACCESS,
+    chat,
+    question: 'Delete the disposable file',
+    firstLine: 1,
+    now: new Date()
+  })!;
+  const file = join(repo, 'disposable.txt');
+  writeFileSync(file, 'sample');
+  t.after(() => {
+    closeTurn(turn);
+    stopSession(chat);
+    rmSync(file, { force: true });
+  });
+  const seen = Promise.withResolvers<void>();
+  turn.write!.onChange = () => seen.resolve();
+  const result = call(turn.token, 'delete_file', {
+    path: '~/Code/saltmarsh/disposable.txt',
+    because: 'Delete the disposable file'
+  });
+  await Promise.race([seen.promise, result]);
+  const set = turn.write!.set!;
+  assert.equal(set.items[0].state, 'waiting');
+  assert.equal(existsSync(file), true);
+  assert.equal(applySet(set, codeFor(set), ACCESS).applied, 1);
+  assert.match(await result, /user applied/);
+  assert.equal(existsSync(file), false);
+  assert.equal(set.items.length, 1);
+});
+
+test('the review can allow future ordinary writes in just this checkout until revoked', async (t) => {
+  const { createChat } = await import('../src/lib/server/chats.ts');
+  const { POST } = await import('../src/routes/api/changes/[id]/+server.ts');
+  const { POST: work } = await import('../src/routes/api/chats/[id]/work/+server.ts');
+  const access = { ...ACCESS, autoCreateFiles: false, autoEditFiles: false };
+  const db = await memory();
+  await db.setSetting('access', access);
+  const { id: chat } = await createChat({});
+  const request = (body: object) =>
+    new Request('http://localhost/api', { method: 'POST', body: JSON.stringify(body) });
+  const start = async (body: object) =>
+    (
+      await work({ params: { id: chat }, request: request(body) } as Parameters<typeof work>[0])
+    ).json();
+  const first = await start({ start: realRepo(), checkout: 'head' });
+  assert.ok(first.ok, first.message);
+  const session = sessionOf(chat)!;
+  const turn = openTurn({
+    agent: access.agent,
+    access,
+    chat,
+    firstLine: 1,
+    now: new Date(),
+    othersBefore: { chat: true, prompt: false },
+    question: 'Write the tests'
+  })!;
+  t.after(async () => {
+    closeTurn(turn);
+    stopSession(chat);
+    await db.setSetting('access', ACCESS);
+  });
+  const write = (path: string, text = 'export {};') =>
+    call(turn.token, 'write_file', { path, text });
+  await write('src/first.ts');
+  const set = turn.write!.set!;
+  const decide = async (body: object) =>
+    (
+      await POST({ params: { id: set.id }, request: request(body) } as Parameters<typeof POST>[0])
+    ).json();
+  const a = set.items[0];
+  assert.match(a.why!, /off for new files/);
+  assert.ok(a.allowSessionSaving);
+  assert.ok(a.at);
+  const stale = codeFor(set);
+  await write('src/second.ts');
+  const b = set.items[1];
+  assert.equal((await decide({ apply: stale, only: [a.id], autoSave: true })).ok, false);
+  assert.equal(sessionOf(chat)?.fileSaving, undefined);
+  assert.equal((await decide({ apply: codeFor(set), only: [a.id], autoSave: true })).applied, 1);
+  assert.equal(sessionOf(chat)?.fileSaving, 'auto');
+  assert.equal(sessionOf(chat)?.commandsFine, undefined);
+  assert.ok(existsSync(join(session.folder, 'src/first.ts')));
+  assert.ok(!existsSync(join(repo, 'src/first.ts')));
+  assert.equal(b.state, 'waiting');
+  await write('src/third.ts');
+  assert.ok(existsSync(join(session.folder, 'src/third.ts')));
+  await write('src/third.ts', 'export const x = 1;');
+  assert.equal(readFileSync(join(session.folder, 'src/third.ts'), 'utf8'), 'export const x = 1;');
+  await write('run.sh', 'echo test');
+  const script = set.items.at(-1)!;
+  assert.equal(script.state, 'waiting');
+  assert.match(script.why!, /runs/);
+  assert.equal(
+    (await decide({ apply: codeFor(set), only: [script.id], autoSave: true })).ok,
+    false
+  );
+  assert.ok((await decide({ discard: codeFor(set), only: [b.id] })).ok);
+  assert.equal(b.state, 'discarded');
+  assert.equal(script.state, 'waiting');
+  turn.write!.lines = TURN_LINES;
+  await write('src/large.ts');
+  assert.ok(existsSync(join(session.folder, 'src/large.ts')));
+  assert.ok((await start({ session: session.id, fileSaving: 'review' })).ok);
+  turn.write!.lines = 0;
+  await write('src/third.ts', 'export const x = 2;');
+  assert.match(set.items.at(-1)!.why!, /off for edits/);
+  assert.equal(readFileSync(join(session.folder, 'src/third.ts'), 'utf8'), 'export const x = 1;');
+  stopSession(chat);
+  const next = await start({ start: realRepo(), checkout: 'current' });
+  assert.ok(next.ok, next.message);
+  assert.equal(next.view.session.fileSaving, 'default');
+  assert.ok(!(await start({ session: session.id, fileSaving: 'auto' })).ok);
+  assert.equal(sessionOf(chat)?.fileSaving, undefined);
+  assert.deepEqual(await db.getSetting('access'), access);
+});
+
+test('Auto starts only the reviewed isolated project. Mode grants follow the profile and revocation', async (t) => {
+  const { idOf, chatChoiceKey } = await import('../src/lib/server/chat-models.ts');
+  const { projectKey, isolationKey } = await import('../src/lib/server/folder-defaults.ts');
+  const { startAuto, modeScope } = await import('../src/lib/server/live/mode.ts');
+  const {
+    offer,
+    clearOffers,
+    forMode,
+    recheckSession,
+    setCommandsFine,
+    setSessionSaving,
+    setPreset
+  } = await import('../src/lib/server/live/session.ts');
+  const { createChat } = await import('../src/lib/server/chats.ts');
+  const mem = await memory();
+  const access = { ...ACCESS, liveInstalls: true, autoCreateFiles: false, autoEditFiles: false };
+  await mem.setSetting('access', access);
+  const { id: chat } = await createChat({});
+  const dir = realRepo();
+  const project = '~/Code/saltmarsh';
+  const profile = idOf(access.agent);
+  t.after(async () => {
+    stopSession(chat);
+    clearOffers(chat);
+    await mem.setSetting('access', ACCESS);
+  });
+  await mem.setSetting(projectKey(chat), project);
+  await mem.setSetting(isolationKey(chat), true);
+  await mem.setSetting(chatChoiceKey(chat), { profile, mode: 'auto', autoProject: project });
+  const start = (path = dir) =>
+    startAuto(chat, path, access.agent, project, new AbortController().signal);
+  assert.equal((await modeScope(chat)).project, project);
+  assert.equal(await start(), undefined);
+  offer(chat, dir);
+  assert.equal(await start(dir + '/elsewhere'), undefined);
+  assert.equal(await startAuto(chat, dir, access.agent, project, AbortSignal.abort()), undefined);
+  const s = await start();
+  assert.ok(s?.worktree);
+  assert.notEqual(s.folder, dir);
+  const turn = openTurn({
+    agent: access.agent,
+    access,
+    chat,
+    mode: 'auto',
+    firstLine: 1,
+    now: new Date(),
+    othersBefore: { chat: true, prompt: false }
+  })!;
+  t.after(() => closeTurn(turn));
+  const snapshot = turn.write!.session!;
+  assert.equal(snapshot.commandsFine, true);
+  assert.ok(snapshot.fetchesFine);
+  assert.equal(snapshot.fileSaving, 'auto');
+  assert.ok(!forMode(sessionOf(chat), 'auto', 'another')?.commandsFine);
+  assert.ok(!forMode(sessionOf(chat), 'ask', profile)?.commandsFine);
+  assert.ok(setCommandsFine(chat, s.id, false));
+  assert.ok(setSessionSaving(chat, s.id, 'review'));
+  const now = recheckSession(chat, snapshot)!;
+  assert.equal(now.commandsFine, false);
+  assert.ok(!now.fetchesFine);
+  assert.equal(now.fileSaving, 'review');
+  assert.ok(setPreset(chat, s.id, profile, 'edits'));
+  assert.equal(forMode(sessionOf(chat), 'edits', profile)?.commandsFine, false);
+  assert.ok(setPreset(chat, s.id, profile, 'approve'));
+  assert.equal(forMode(sessionOf(chat), 'approve', profile)?.commandsFine, true);
+  assert.ok(!forMode(sessionOf(chat), 'approve', profile)?.fetchesFine);
+  stopSession(chat);
+  offer(chat, dir);
+  assert.equal(await start(), undefined);
+});
+
+test('Auto prepares a fresh worktree only for direct development requests', async () => {
+  const { requestsDevelopment } = await import('../src/lib/server/live/mode.ts');
+  for (const ask of [
+    'Michelle just pushed PR829. Can you get that pulled and up and running and open the page in Microsoft Edge?',
+    'Please check out PR #829',
+    'Can you start the dev server?',
+    'Run the tests'
+  ])
+    assert.ok(requestsDevelopment(ask), ask);
+  for (const ask of [
+    'Is PR829 green?',
+    'Do not start the server',
+    'Why run tests?',
+    'Tell me how to pull PR 829',
+    'Please review "run tests"',
+    'Open Edge',
+    'Start the server only if it is safe'
+  ])
+    assert.ok(!requestsDevelopment(ask), ask);
+});
+
+for (const fallback of [false, true])
+  test(
+    'Auto keeps the worktree card hidden until a real choice is needed: ' +
+      (fallback ? 'manual fallback' : 'isolated start'),
+    async (t) => {
+      const { createChat, say } = await import('../src/lib/server/chats.ts');
+      const { fakeCli } = await import('./fake-cli.ts');
+      const { toolThrough } = await import('./tool-notes.ts');
+      const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
+      const { GET } = await import('../src/routes/api/chats/[id]/work/+server.ts');
+      const { idOf, chatChoiceKey } = await import('../src/lib/server/chat-models.ts');
+      const { projectKey, isolationKey } = await import('../src/lib/server/folder-defaults.ts');
+      const { workRequest, finishWorkRequest } =
+        await import('../src/lib/server/live/work-wait.ts');
+      const mem = await memory();
+      await mem.setSetting('access', ACCESS);
+      const { id } = await createChat({});
+      const project = '~/Code/saltmarsh';
+      await mem.setSetting(projectKey(id), project);
+      await mem.setSetting(isolationKey(id), true);
+      await mem.setSetting(chatChoiceKey(id), {
+        profile: idOf(ACCESS.agent),
+        mode: 'auto',
+        autoProject: project
+      });
+      const view = async () => (await GET({ params: { id } } as Parameters<typeof GET>[0])).json();
+      const stop = new AbortController();
+      t.after(() => {
+        stop.abort();
+        useCliRunner(null);
+        stopSession(id);
+        clearOffers(id);
+      });
+      let during: Awaited<ReturnType<typeof view>> | undefined,
+        receipt = '';
+      const fake = fakeCli(async (run) => {
+        if (fake.runs.length === 1) {
+          receipt = await toolThrough(run, 'offer_work_session', { path: project });
+          during = await view();
+          if (fallback) {
+            await mem.setSetting(isolationKey(id), false);
+            during = await view();
+          }
+        }
+        return { text: 'Checked the session.' };
+      });
+      useCliRunner(fake.runner);
+      const run = say(id, 'I need you to poll PR 829. And then run both marketing and admin.', {
+        signal: stop.signal
+      });
+      for (let i = 0; i < 300 && !sessionOf(id) && !workRequest(id, 'start', realRepo()); i++)
+        await new Promise((r) => setTimeout(r, 10));
+      const request = workRequest(id, 'start', realRepo());
+      if (!during) {
+        stop.abort();
+        await run;
+      }
+      assert.ok(during);
+      assert.deepEqual(during.offers, []);
+      assert.equal(during.project, null);
+      assert.doesNotMatch(receipt, /waiting for your approval|card .*above/);
+      if (fallback) {
+        assert.ok(request);
+        const manual = await view();
+        assert.equal(manual.offers[0].requestId, request);
+        finishWorkRequest(id, request, null);
+      } else {
+        assert.equal(request, undefined);
+        assert.ok(sessionOf(id)?.worktree);
+      }
+      await run;
+      assert.equal(fake.runs.length, fallback ? 1 : 2);
+      if (!fallback) assert.deepEqual((await view()).offers, []);
+    }
+  );

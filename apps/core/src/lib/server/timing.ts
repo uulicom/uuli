@@ -1,7 +1,7 @@
 // Production timing goes through the same closed schema as every other event.
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { step } from './diagnostic-events.ts';
+import { step, type Fields } from './diagnostic-events.ts';
 import { record, framesOf } from './diagnostics.ts';
 import { isScratchCopy } from './homes.ts';
 
@@ -19,6 +19,24 @@ let current: Trace | null = null;
  */
 export const STALL_MS = 100;
 const TICK_MS = 50;
+
+/**
+ * Identify slow phases of a request or a background read, even outside a run. The same
+ * threshold as database.operation. Elapsed time includes waits, unlike a stall's CPU time.
+ * Never pass the request, result or error to diagnostics.
+ */
+export async function timeRead<T>(
+  phase: Fields<'read.slow'>['phase'],
+  read: () => Promise<T>
+): Promise<T> {
+  const start = performance.now();
+  try {
+    return await read();
+  } finally {
+    const ms = Math.round(performance.now() - start);
+    if (ms >= 250) record('read.slow', { phase, ms }, 'warn');
+  }
+}
 
 const g = globalThis as unknown as {
   uuliStallWatch?: ReturnType<typeof setInterval>;

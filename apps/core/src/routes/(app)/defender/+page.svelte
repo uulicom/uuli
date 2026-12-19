@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { DefenderReport as Report, Finding, Level } from '#lib/server/defender.ts';
-  import { dateWords } from '@uuli/contract';
+  import { clock, dateWords } from '@uuli/contract';
   import { ms } from '#lib/ui/motion.ts';
   import { slide } from 'svelte/transition';
+  import { firewallComparison } from '#lib/firewall.ts';
   import { onMount } from 'svelte';
   import KeeperRow from '#lib/keepers/KeeperRow.svelte';
   import { kept, refreshKept } from '#lib/keepers/store.svelte.ts';
@@ -13,8 +14,8 @@
   import { platform } from '#lib/platform.svelte.ts';
 
   /**
-   * Defender: how safe this Mac is today, and messages that look like scams. Read-only: Uuli
-   * explains and opens the right setting; the user flips the switch.
+   * Defender: how safe this Mac is today, and messages that look like scams. Uuli
+   * can enable the firewall on request. Other fixes are guided.
    */
   let report = $state<Report | null>(null);
   let loading = $state(true);
@@ -25,17 +26,83 @@
   /** The computer's own words: "this Mac", "this PC". */
   const w = $derived(platform.words);
 
-  async function load(fresh = false) {
+  let comparison = $state<ReturnType<typeof firewallComparison> | null>(null);
+  let failed = $state(false);
+
+  let enabling = $state(false);
+  let manual = $state(false);
+  let notice = $state('');
+
+  async function enableFirewall() {
+    if (loading || failed || off || !report) return;
+    enabling = true;
+    manual = false;
     loading = true;
-    const [r] = await Promise.all([
-      off ? null : fetch(`/api/defender${fresh ? '?fresh=1' : ''}`),
-      // The dashboard loads the list on navigation. Check again refreshes it too.
-      fresh ? refreshKept() : null
-    ]);
-    if (r?.ok) report = await r.json();
-    loading = false;
-    // Things to fix open by default.
-    for (const f of report?.findings ?? []) if (f.level === 'bad') open[f.id] = true;
+    comparison = null;
+    notice = 'Waiting for macOS…';
+    try {
+      const response = await fetch('/api/defender', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-uuli-action': 'enable-firewall' },
+        body: JSON.stringify({ action: 'enable-firewall' })
+      });
+      const outcome = response.ok ? (await response.json()).outcome : 'failed';
+      switch (outcome) {
+        case 'requested':
+          notice = '';
+          break;
+        case 'on':
+          notice = 'The firewall was already on when Uuli checked.';
+          break;
+        case 'busy':
+          notice = 'Another firewall request is in progress. Check again when it finishes.';
+          break;
+        case 'cancelled':
+          notice = 'You cancelled the firewall change.';
+          break;
+        case 'unverified':
+          notice = 'Uuli couldn’t confirm the firewall was off, so it skipped the change.';
+          break;
+        default:
+          notice = 'Uuli couldn’t complete the request. You can use Network settings.';
+      }
+    } catch {
+      notice =
+        'Uuli lost contact with the firewall request. Check again if approval is still pending.';
+    } finally {
+      enabling = false;
+      loading = false;
+      await load(true, true);
+    }
+  }
+
+  async function load(fresh = false, afterRequest = false) {
+    if (off || (fresh && loading)) return;
+    if (!afterRequest) notice = '';
+    const before = report;
+    comparison = null;
+    failed = false;
+    loading = true;
+    try {
+      if (fresh) void refreshKept().catch(() => {});
+      const response = await fetch(`/api/defender${fresh ? '?fresh=1' : ''}`, {
+        cache: 'no-store'
+      });
+      const next: Report | null = response.ok ? await response.json() : null;
+      if (!next?.score || !Array.isArray(next.findings) || !Number.isFinite(Date.parse(next.at)))
+        throw new Error('Report unavailable');
+      if (fresh && before) {
+        if (Date.parse(next.at) <= Date.parse(before.at)) throw new Error('Stale report');
+        comparison = firewallComparison(before, next, new Date().toISOString());
+      }
+      report = next;
+      for (const f of next.findings) if (f.level === 'bad') open[f.id] = true;
+    } catch {
+      failed = true;
+      if (before) comparison = firewallComparison(before, null, new Date().toISOString());
+    } finally {
+      loading = false;
+    }
   }
 
   onMount(() => void load());
@@ -82,6 +149,7 @@
   const total = $derived(report ? LEVELS.reduce((n, l) => n + report!.score[l.id], 0) : 0);
 
   const verdict = $derived.by(() => {
+    if (failed) return 'The latest check failed.';
     if (!report) return '';
     const { bad, warn } = report.score;
     if (bad)
@@ -96,8 +164,8 @@
   <Button
     size="sm"
     variant="secondary"
-    busy={loading}
-    disabled={!!off}
+    busy={loading && !enabling}
+    disabled={!!off || enabling}
     title={off}
     onclick={() => load(true)}
   >
@@ -118,6 +186,7 @@
 {/snippet}
 
 {#snippet finding(f: Finding, i: number)}
+  {@const quick = f.id === 'firewall' && f.firewall === 'off' && !failed}
   <article class="card in-turn overflow-hidden" style:--i={Math.min(i, 8)}>
     <button
       type="button"
@@ -147,10 +216,10 @@
     </button>
     {#if open[f.id]}
       <div
-        class="flex flex-col gap-3 pe-4 pt-1 pb-4 ps-[3.75rem]"
+        class="flex flex-col gap-4 pe-4 pt-1 pb-4 ps-4 sm:ps-[3.75rem]"
         transition:slide={{ duration: ms(200) }}
       >
-        {#if f.why}<p class="text-content-secondary text-body max-w-[40rem]">{f.why}</p>{/if}
+        {#if f.why}<p class="text-content-secondary text-small max-w-[40rem]">{f.why}</p>{/if}
         {#if f.extensions?.length}
           <div
             class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] items-start gap-3"
@@ -177,27 +246,59 @@
             {@render items(f.items, f.title)}
           </div>
         {/if}
-        {#if f.fix?.length}
-          <ol class="flex max-w-[40rem] flex-col gap-1.5">
-            {#each f.fix as step, i (i)}
-              <li class="text-body flex items-start gap-2.5">
-                <span
-                  class="bg-surface-inset text-content-secondary text-caption mt-px grid size-5 shrink-0 place-items-center rounded-full font-semibold tabular-nums"
-                  aria-hidden="true"
-                >
-                  {i + 1}
-                </span>
-                <span class="min-w-0">{step}</span>
-              </li>
-            {/each}
-          </ol>
+        {#if quick}
+          <div class="flex flex-col gap-2.5">
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <Button
+                busy={enabling}
+                disabled={loading}
+                onclick={enableFirewall}
+                aria-describedby="firewall-help"
+              >
+                {#if !enabling}<Icon name="shield" size={16} />{/if}
+                {enabling ? 'Waiting for macOS…' : 'Turn on Firewall'}
+              </Button>
+              <Button
+                variant="quiet"
+                size="sm"
+                aria-expanded={manual}
+                aria-controls="firewall-steps"
+                onclick={() => (manual = !manual)}
+              >
+                {manual ? 'Hide manual steps' : 'Manual steps'}
+                <Icon name="chevron-down" size={14} class={manual ? 'rotate-180' : ''} />
+              </Button>
+            </div>
+            <p id="firewall-help" class="text-small text-content-muted flex items-start gap-1.5">
+              <Icon name="lock" size={14} class="mt-0.5" />
+              macOS may ask for admin approval. Defender will verify the change.
+            </p>
+          </div>
         {/if}
-        {#if f.pane}
-          <div>
-            <Button size="sm" onclick={() => pane(f.pane!)}>
-              Open {w.settingsApp}
-              <Icon name="external" size={14} />
-            </Button>
+        {#if f.fix?.length || f.pane}
+          <div id={quick ? 'firewall-steps' : undefined} hidden={quick && !manual}>
+            <div class="border-border-subtle flex flex-col items-start gap-3 border-t pt-3">
+              {#if f.fix?.length}
+                <ol class="flex max-w-[40rem] flex-col gap-2">
+                  {#each f.fix as step, number (number)}
+                    <li class="text-small text-content-secondary flex items-start gap-2.5">
+                      <span
+                        class="bg-surface-inset text-content-secondary text-caption grid size-5 shrink-0 place-items-center rounded-full font-semibold tabular-nums"
+                        aria-hidden="true"
+                      >
+                        {number + 1}
+                      </span>
+                      <span class="min-w-0">{step}</span>
+                    </li>
+                  {/each}
+                </ol>
+              {/if}
+              {#if f.pane}
+                <Button variant="secondary" size="sm" onclick={() => pane(f.pane!)}>
+                  Open {w.settingsApp}<Icon name="external" size={14} />
+                </Button>
+              {/if}
+            </div>
           </div>
         {/if}
       </div>
@@ -210,9 +311,55 @@
   width="mid"
   lede={off
     ? `${off}: its checks look at how macOS is set up.`
-    : `${loading && !report ? `Checking this ${w.computer}…` : verdict} Uuli only looks; you decide what to change.`}
+    : `${loading && !report ? `Checking this ${w.computer}…` : verdict} You decide what to change.`}
   {actions}
 >
+  {#if notice || (loading && report && !enabling)}
+    <p class="text-small text-content-secondary flex items-center gap-2" role="status">
+      <Icon name={loading ? 'clock' : 'info'} size={16} />
+      {notice}
+      {loading && !enabling ? 'Checking again…' : ''}
+    </p>
+  {/if}
+  {#if comparison}
+    {@const verified = comparison.result === 'on'}
+    <div class="card flex items-start gap-3 px-4 py-3" role="status">
+      <span
+        class="grid size-8 shrink-0 place-items-center rounded-full {verified
+          ? TINT.good
+          : TINT.warn}"
+      >
+        <Icon name={verified ? 'shield' : 'alert'} size={16} />
+      </span>
+      <div class="min-w-0 flex-1">
+        <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <h2 class="text-body font-semibold">
+            {comparison.result === 'unverified'
+              ? 'Firewall status unverified'
+              : comparison.result === comparison.before
+                ? `Firewall is still ${comparison.result}`
+                : `Firewall is now ${comparison.result}`}
+          </h2>
+          <span class="text-caption text-content-muted">
+            {comparison.result === 'unverified' ? 'Attempted' : 'Checked'}
+            <time datetime={comparison.at}>{clock(new Date(comparison.at))}</time>
+          </span>
+        </div>
+        <p class="text-small text-content-secondary mt-1">
+          Previous status was {comparison.before}. App exceptions and incoming connections weren’t
+          tested.
+        </p>
+      </div>
+    </div>
+  {/if}
+  {#if failed}
+    <p role="alert">
+      Defender couldn’t finish. {report
+        ? 'The results below are from the previous check.'
+        : 'Status unverified.'} Try Check again.
+    </p>
+  {/if}
+
   {#if !report && loading && !off}
     <p class="text-content-muted text-body flex items-center gap-2.5" aria-live="polite">
       <span

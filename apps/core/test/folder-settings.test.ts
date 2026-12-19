@@ -1,0 +1,749 @@
+import assert from 'node:assert/strict';
+import { after, mock, test } from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, symlinkSync } from 'node:fs';
+import { join, delimiter } from 'node:path';
+import { useThrowawayHome } from './home.ts';
+import type { LiveTurn } from '../src/lib/server/live/turn.ts';
+
+// A generated macOS TMPDIR component can resemble a credential in an executable path.
+if (process.platform === 'darwin') process.env.TMPDIR = '/private/tmp';
+useThrowawayHome('fs', { scan: true });
+const home = process.env.UULI_SCAN_HOME!;
+const project = join(home, 'Orchard');
+const bin = join(home, 'bin');
+mkdirSync(bin);
+process.env.PATH = bin + delimiter + process.env.PATH;
+process.env.UULI_APP = '1';
+process.env.VITE_UULI_DESKTOP_DEV = 'daily';
+const profileDir = join(home, '.claude');
+mkdirSync(profileDir);
+writeFileSync(join(profileDir, 'settings.json'), '{}');
+writeFileSync(join(bin, 'claude'), '', { mode: 0o700 });
+const toolsDir = mkdtempSync('/tmp/uuli-cli-');
+after(() => rmSync(toolsDir, { recursive: true, force: true }));
+const mac = await import('../src/lib/server/live/mac-command.ts');
+mock.module('../src/lib/server/live/mac-command.ts', {
+  exports: { ...mac, macCommandsAvailable: () => true, macCommandEnv: () => ({ PATH: toolsDir }) }
+});
+const { memory } = await import('@uuli/memory');
+const { folderSettings } = await import('../src/lib/server/live/folder-settings.ts');
+const { createChat } = await import('../src/lib/server/chats.ts');
+const { listFolders } = await import('../src/lib/server/chat-folders.ts');
+const { folderDefaults, saveDefaults } = await import('../src/lib/server/folder-defaults.ts');
+const { permitAsks, answerPermit } = await import('../src/lib/server/ai/permits.ts');
+const mem = await memory();
+const agent = { cli: 'claude' as const, profileDir };
+await mem.setSetting('access', {
+  liveReads: true,
+  liveWrites: true,
+  agent,
+  aiReadsText: true,
+  folders: [],
+  sources: {}
+});
+const chat = (await createChat({})).id;
+const line = crypto.randomUUID();
+await mem.db.query(
+  "insert into chat_messages (id,chat_id,role,text) values ($1,$2,'you','Set up Orchard')",
+  [line, chat]
+);
+const signal = new AbortController().signal;
+const decisions: string[] = [];
+const turn = { chat, list: { line }, agent, signal, mode: 'auto' } as LiveTurn;
+turn.decision = (text) => decisions.push(text);
+const call = (input: Parameters<typeof folderSettings>[1]) => folderSettings(turn, input, signal);
+const path = '~/Orchard';
+mkdirSync(join(project, '.git'), { recursive: true });
+writeFileSync(
+  join(project, 'package.json'),
+  JSON.stringify({ workspaces: ['apps/*', '../outside'], scripts: { 'dev:all': 'hidden body' } })
+);
+for (const dir of ['apps/shop', 'apps/api', '../outside']) {
+  mkdirSync(join(project, dir), { recursive: true });
+  writeFileSync(
+    join(project, dir, 'package.json'),
+    JSON.stringify({ scripts: { dev: 'hidden body', deploy: 'hidden body' } })
+  );
+}
+symlinkSync(join(home, 'outside'), join(project, 'apps/link'));
+writeFileSync(join(project, 'apps/shop/.env.local'), 'ORCHARD_KEY=hidden');
+const config = {
+  name: 'Store',
+  install: 'npm ci',
+  browser: 'Safari',
+  services: [
+    { name: 'Shop', command: 'cd apps/shop && npm run dev', files: ['apps/shop/.env.local'] }
+  ]
+} as const;
+async function review(allow: boolean, before?: () => Promise<unknown>) {
+  for (let i = 0; i < 200 && !permitAsks().length; i++) await wait(20);
+  const card = permitAsks()[0];
+  assert.ok(card?.local?.folderSettings);
+  await before?.();
+  assert.ok(answerPermit(card.id, card.code, allow));
+  return card;
+}
+test('one changed workspace ranks first and discovery never includes values, bodies or linked packages', async () => {
+  const got = await call({
+    action: 'inspect',
+    project: path,
+    changedPaths: ['apps/shop/src/index.ts']
+  });
+  const text = JSON.stringify(got);
+  assert.match(text, /apps\/shop/);
+  assert.doesNotMatch(text, /hidden|deploy|outside|apps\/link/);
+  const scripts = got.lines.find((l) => l.passage?.head?.endsWith('scripts'))!;
+  assert.equal(JSON.parse(scripts.passage!.passage)[0].command, config.services[0].command);
+  assert.equal(permitAsks().length, 0);
+});
+test('Auto requires a review, saves an isolated launch and protects a simultaneous edit', async () => {
+  const input = {
+    action: 'propose' as const,
+    create: 'Orchard',
+    project: path,
+    configurations: [
+      structuredClone({
+        ...config,
+        services: [{ ...config.services[0], files: [...config.services[0].files] }]
+      })
+    ],
+    profile: 'claude',
+    mode: 'auto' as const,
+    connectors: true
+  };
+  assert.equal((await folderSettings({ ...turn, mode: 'plan' }, input, signal)).refused, true);
+  const declined = call(input);
+  const card = await Promise.race([
+    review(false),
+    declined.then((x) => {
+      throw Error(JSON.stringify(x));
+    })
+  ]);
+  assert.doesNotMatch(JSON.stringify(card.fields), /hidden/);
+  assert.match(JSON.stringify(card.fields), /apps\/shop\/\.env.local/);
+  assert.equal((await declined).refused, true);
+  assert.equal((await listFolders()).length, 0);
+  assert.deepEqual(decisions, []);
+  const approved = call(input);
+  await review(true);
+  assert.equal((await approved).actionOutcome, 'changed');
+  const { id } = (await listFolders())[0];
+  const old = await folderDefaults(id);
+  assert.equal(old.isolated, true);
+  assert.equal(old.choice?.mode, 'auto');
+  assert.equal(old.connectors, true);
+  assert.ok(old.development);
+  const stale = call({ action: 'propose', folder: 'Orchard', mode: 'ask' });
+  await review(true, () => saveDefaults(id, { ...old, connectors: false }));
+  assert.equal((await stale).actionOutcome, undefined);
+  assert.deepEqual(decisions, ['You approved saving “Store” in Folder Settings.']);
+  assert.equal((await folderDefaults(id)).connectors, false);
+  assert.equal((await folderDefaults(id)).choice?.mode, 'auto');
+  const invalid = await call({
+    ...input,
+    configurations: [
+      { ...config, services: [{ ...config.services[0], files: ['../outside/.env'] }] }
+    ],
+    create: 'Other'
+  });
+  assert.equal(invalid.actionOutcome, undefined);
+  assert.equal(permitAsks().length, 0);
+});
+
+async function rpc(token: string, method: string, params?: Record<string, unknown>, scope = '') {
+  return handleLocalMcp(
+    new Request('http://127.0.0.1/mcp/local' + scope, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        authorization: `Bearer ${token}`,
+        'mcp-protocol-version': '2025-06-18'
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, ...(params && { params }) })
+    })
+  );
+}
+
+const { handleLocalMcp } = await import('../src/lib/server/live/server.ts');
+const { openTurn, closeTurn, enableCredentialRequests } =
+  await import('../src/lib/server/live/turn.ts');
+test('the provider receives ranked scripts through the gated chat tool', async () => {
+  const access = {
+    agent,
+    sources: {},
+    folders: [],
+    liveReads: true,
+    liveWrites: true,
+    aiReadsText: true
+  };
+  const active = openTurn({
+    agent,
+    chat,
+    access,
+    firstLine: 1,
+    now: new Date(),
+    list: { chat, line, done: [], own: { text: 'Set up Orchard', sentences: [], quoted: [] } }
+  })!;
+  try {
+    const body = await (
+      await rpc(active.token, 'tools/call', {
+        name: 'folder_settings',
+        arguments: { action: 'inspect', project: path, changedPaths: ['apps/shop/index.ts'] }
+      })
+    ).json();
+    assert.equal(body.result._meta['uuli/outcome'], 'read');
+    const answer = body.result.content.map((c: { text: string }) => c.text).join(' ');
+    assert.match(answer, /apps\/shop/);
+    assert.doesNotMatch(answer, /hidden body|ORCHARD_KEY/);
+  } finally {
+    closeTurn(active);
+  }
+});
+
+test('connected CLI checks identifiers separately and keeps sensitive arguments blocked', async () => {
+  const { sensitiveCliArgs } = await import('../src/lib/server/live/cli-output.ts');
+  const { sensitiveInput } = await import('../src/lib/server/direct-input.ts');
+  const slug = 'crimson-dandelion-58409217';
+  const query = 'org_id=org-example-abc2139';
+  assert.ok(sensitiveInput(query));
+  assert.ok(sensitiveInput(slug));
+  for (const args of [
+    ['api', '/usage', '-Q', query],
+    ['api', '/usage?' + query + '&from=2026-12-17'],
+    ['show', '--project-id', slug],
+    ['show', '--project-id=' + slug]
+  ])
+    assert.equal(sensitiveCliArgs(args), false);
+  for (const args of [
+    ['api', '/usage?' + query + '&token=sample'],
+    ['--project-id=sk-crimson-dandelion-58409217'],
+    ['--project-id=' + 'aC3pVt1Om0q98zXx7BNZ9sJ15'],
+    ['--account-id', slug, 'password=sample'],
+    ['--session-token=' + slug],
+    ['--note', slug]
+  ])
+    assert.equal(sensitiveCliArgs(args), true);
+});
+
+test('connected CLI results retain project joins and mask only unsafe JSON fields', async () => {
+  const { filteredOutput } = await import('../src/lib/server/live/cli-output.ts');
+  const slug = 'crimson-dandelion-58409217';
+  const secret = 'autumn-harvest-12345678';
+  const raw = JSON.stringify({
+    projects: [
+      { id: slug, name: 'Orchard', note: slug, other: secret, password: 'sample' },
+      { id: secret, name: 'Meadow', nested: { access_token: 'sample' } },
+      { id: 'sk-crimson-dandelion-58409217', name: 'Woods' }
+    ],
+    usage: [{ project_id: slug, units: 5, opaque: 'aC3pVt1Om0q98zXx7BNZ9sJ15' }]
+  });
+  const result = filteredOutput(raw, [secret]);
+  const parsed = JSON.parse(result);
+  assert.equal(parsed.projects[0].id, slug);
+  assert.equal(parsed.projects[0].note, '[private]');
+  assert.equal(parsed.usage[0].project_id, slug);
+  assert.equal(parsed.usage[0].units, 5);
+  assert.equal(parsed.projects[2].id, '[private]');
+  assert.doesNotMatch(result, /autumn|sample|aC3pVt1|sk-crimson/);
+  assert.equal(filteredOutput('prefix ' + slug, [secret]), '[private]');
+});
+
+test('private CLI setup works through the chat tool with no session, values stay out of replies and chat overrides replace the whole set', async () => {
+  const { moveChats, createFolder } = await import('../src/lib/server/chat-folders.ts');
+  const { credentials, readCliVariables } = await import('../src/lib/server/credentials.ts');
+  const { cliSelection } = await import('../src/lib/server/live/credential-use.ts');
+  const folder = (await createFolder('Publishing'))!.id;
+  await moveChats([chat], folder);
+  const other = (await createChat({ folder })).id;
+  const { githubKey, githubLogin } = await import('../src/lib/server/live/github-profile.ts');
+  const outside = (await createChat({})).id;
+  await mem.setSetting(githubKey(folder), 'meadow');
+  assert.equal(await githubLogin(chat), 'meadow');
+  assert.equal(await githubLogin(other), 'meadow');
+  assert.equal(await githubLogin(outside), '');
+  await mem.setSetting(githubKey(folder), '');
+  assert.equal(await githubLogin(chat), '');
+  const executable = join(toolsDir, 'meadowctl');
+  writeFileSync(executable, '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  const start = () => {
+    const active = openTurn({
+      agent,
+      chat,
+      access: {
+        agent,
+        sources: {},
+        folders: [],
+        liveReads: true,
+        liveWrites: true,
+        aiReadsText: true
+      },
+      firstLine: 1,
+      now: new Date(),
+      list: { chat, line, done: [], own: { text: 'Connect the CLI', sentences: [], quoted: [] } }
+    })!;
+    active.write!.canPreview = true;
+    enableCredentialRequests(active, active.signal, false);
+    assert.equal(active.write!.credentialSignal, undefined);
+    assert.ok(active.write!.cliSignal);
+    return active;
+  };
+  let active = start();
+  const request = async (
+    cli: string,
+    variableNames?: string[],
+    options: Record<string, unknown> = {}
+  ) =>
+    (
+      await rpc(active.token, 'tools/call', {
+        name: 'folder_settings',
+        arguments: { action: 'connect_cli', cli, variableNames, ...options }
+      })
+    ).json();
+  const card = async () => {
+    for (let i = 0; i < 120 && !permitAsks().length; i++) await wait(15);
+    const ask = permitAsks()[0];
+    assert.ok(ask?.local?.credential?.cliSetup);
+    return ask;
+  };
+  try {
+    const connect = (overrideForChat = false) =>
+      request('meadowctl', ['MEADOW_API_TOKEN'], {
+        optionalVariableNames: ['MEADOW_ACCOUNT_ID', 'MEADOW_REGION'],
+        setupSteps: [
+          'Open developer settings to create a token.',
+          'Copy account ID and region from the account page if needed.'
+        ],
+        identityCommand: 'auth status --json',
+        overrideForChat
+      });
+    const { connectorKey } = await import('../src/lib/server/folder-defaults.ts');
+    await mem.setSetting(connectorKey(chat), false);
+    assert.match(JSON.stringify(await connect()), /Check Connected tools/);
+    assert.equal(permitAsks().length, 0);
+    await mem.setSetting(connectorKey(chat), true);
+    const wrongScope = await request('meadowctl', ['MEADOW_TOKEN'], { folder: 'Other' });
+    assert.match(JSON.stringify(wrongScope), /Omit folder and project/);
+    assert.equal(permitAsks().length, 0);
+    const invalid = await request('meadowctl', ['MEADOW_TOKEN'], {
+      identityCommand: 'deploy --prod',
+      setupSteps: ['Check settings.']
+    });
+    assert.ok(invalid.result?.isError || invalid.error);
+    assert.equal(permitAsks().length, 0);
+    const overlap = await request('meadowctl', ['MEADOW_TOKEN'], {
+      optionalVariableNames: ['MEADOW_TOKEN'],
+      setupSteps: ['Create a token.']
+    });
+    assert.match(JSON.stringify(overlap), /without overlaps/);
+    assert.equal(permitAsks().length, 0);
+    const first = connect();
+    const ask = await card();
+    assert.deepEqual(ask.local!.credential!.cliSetup?.names, [
+      'MEADOW_API_TOKEN',
+      'MEADOW_ACCOUNT_ID',
+      'MEADOW_REGION'
+    ]);
+    assert.deepEqual(ask.local!.credential!.cliSetup!.optional, [
+      'MEADOW_ACCOUNT_ID',
+      'MEADOW_REGION'
+    ]);
+    const values = ['synthetic' + '-orchard-token', 'orchard-42', ''];
+    assert.equal(
+      answerPermit(ask.id, ask.code, true, undefined, undefined, {
+        scope: 'folder',
+        label: 'Publisher',
+        values
+      }),
+      true
+    );
+    const result = await first;
+    assert.equal(result.result._meta?.['uuli/outcome'], 'changed', JSON.stringify(result.result));
+    const row = (await cliSelection(other, executable))!.row!;
+    assert.equal(row.folder, folder);
+    assert.equal((await readCliVariables(row))?.MEADOW_API_TOKEN, values[0]);
+    for (const value of values.filter(Boolean))
+      assert.ok(!JSON.stringify([ask, result, await credentials()]).includes(value));
+    assert.match(ask.local!.credential!.setupSteps!.join(' '), /Copy account ID/);
+    const reused = await request('meadowctl');
+    assert.equal(reused.result._meta?.['uuli/outcome'], 'read');
+    assert.match(JSON.stringify(reused), /saved folder connection/);
+    assert.equal(permitAsks().length, 0);
+    const saveOnly = await request('meadowctl', undefined, {
+      action: 'verify_cli',
+      identityCommand: 'auth status --json'
+    });
+    assert.match(JSON.stringify(saveOnly), /save-only choice/);
+    assert.equal(permitAsks().length, 0);
+    const second = connect(true);
+    const next = await card();
+    assert.equal(next.local!.credential!.cliSetup?.folderTaken, true);
+    assert.equal(
+      answerPermit(next.id, next.code, true, undefined, undefined, {
+        scope: 'folder',
+        label: 'Other',
+        values
+      }),
+      false
+    );
+    assert.equal(
+      answerPermit(next.id, next.code, true, undefined, undefined, {
+        scope: 'chat',
+        label: 'Other',
+        values: ['other' + '-secret', '', '']
+      }),
+      true
+    );
+    await second;
+    const own = (await cliSelection(chat, executable))!.row!;
+    const lookup = await request('meadowctl', undefined, { action: 'lookup_cli' });
+    assert.match(JSON.stringify(lookup), /saved chat connection/);
+    assert.ok(!JSON.stringify(lookup).includes(values[0]));
+    assert.equal(permitAsks().length, 0);
+    assert.deepEqual(await readCliVariables(own), { MEADOW_API_TOKEN: 'other' + '-secret' });
+    assert.equal((await cliSelection(other, executable))?.row?.id, row.id);
+    const audit = await mem.db.query(
+      "select scope from approval_history where category='credential:cli' and chat_id=$1 and decision='allowed'",
+      [chat]
+    );
+    assert.deepEqual(audit.rows.map((r) => r.scope).sort(), ['chat', 'folder']);
+    writeFileSync(join(toolsDir, 'orchardctl'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+    await request('orchardctl', ['NODE_OPTIONS']);
+    assert.equal(permitAsks().length, 0);
+    const missing = await request('orchardctl', ['ORCHARD_AUTH']);
+    assert.match(JSON.stringify(missing), /setupSteps/);
+    assert.equal(permitAsks().length, 0);
+    const setupSteps = [
+      'Open account settings and create a read-only token.',
+      'Copy the region from the project details.'
+    ];
+    const third = request('orchardctl', ['ORCHARD_AUTH', 'ORCHARD_REGION'], { setupSteps });
+    const generic = await card();
+    assert.deepEqual(generic.local!.credential!.setupSteps, setupSteps);
+    assert.deepEqual(generic.local!.credential!.cliSetup?.names, [
+      'ORCHARD_AUTH',
+      'ORCHARD_REGION'
+    ]);
+    assert.ok(answerPermit(generic.id, generic.code, false));
+    await third;
+    // Real npm layout, including the symlink. No Meadow on the Mac path.
+    rmSync(executable);
+    const modules = join(project, 'node_modules');
+    const local = join(modules, '.bin', 'meadowctl');
+    const entry = join(modules, 'meadowctl', 'bin', 'meadowctl.js');
+    mkdirSync(join(modules, '.bin'), { recursive: true });
+    mkdirSync(join(modules, 'meadowctl', 'bin'), { recursive: true });
+    const fail = join(modules, 'wrong-account');
+    writeFileSync(
+      entry,
+      `#!/usr/bin/env node
+const token = process.env.MEADOW_API_TOKEN;
+if (token && process.argv.slice(2).join(' ') === 'usage -Q org_id=org-example-abc2139') {
+  console.log(JSON.stringify({usage:[{project_id:'crimson-dandelion-58409217',units:5,token,echo:Buffer.from(token).toString('hex')}]}));
+  process.exit(0);
+}
+if (process.argv[2] === 'bad-command') {
+  console.error('Error: EPERM: operation not permitted, open credential_' + token + '.js');
+  process.exit(1);
+}
+if(token && process.argv.slice(2).join(' ')==='projects list' && require('node:fs').existsSync('node_modules/.bin/meadowctl')){
+try { require('node:fs').writeFileSync('connected-write-test','should not happen'); process.exit(7) } catch {}
+console.log(JSON.stringify({project:'Forest Trail',value:token,token:'masked-key-field'}));process.exit(0)}
+if (!token || process.argv.slice(2).join(' ') !== 'auth status --json') process.exit(5);
+const mismatch = require('node:fs').existsSync(require('node:path').join(__dirname,'../../wrong-account'));
+console.log(JSON.stringify({loggedIn:true,accounts:mismatch?[]:[{id:process.env.MEADOW_ACCOUNT_ID}],email:token}));
+`,
+      { mode: 0o755 }
+    );
+    symlinkSync('../meadowctl/bin/meadowctl.js', local);
+    await saveDefaults(folder, { project: path });
+    const localCall = connect();
+    const localCard = await card();
+    assert.equal(localCard.local!.credential!.cliSetup?.executable, local);
+    assert.ok(localCard.local!.credential!.cliSetup?.projectTool);
+    assert.ok(
+      answerPermit(localCard.id, localCard.code, true, undefined, undefined, {
+        scope: 'folder',
+        label: 'Local',
+        verify: true,
+        values
+      })
+    );
+    const receipt = await localCall;
+    assert.equal(receipt.result._meta?.['uuli/outcome'], 'changed', JSON.stringify(receipt.result));
+    assert.ok(!JSON.stringify(receipt).includes(values[0]));
+    if (process.platform === 'darwin')
+      assert.match(JSON.stringify(receipt), /response included the selected account ID/);
+    const duplicate = await request('meadowctl', undefined, {
+      action: 'verify_cli',
+      identityCommand: 'auth status --json'
+    });
+    assert.equal(permitAsks().length, 0);
+    if (process.platform === 'darwin')
+      assert.match(JSON.stringify(duplicate), /response included the selected account ID/);
+    closeTurn(active);
+    const { startSession, stopSession, setCommandsFine } =
+      await import('../src/lib/server/live/session.ts');
+    const session = startSession(chat, path, { folders: [] });
+    assert.ok(session.ok);
+    assert.ok(setCommandsFine(chat, session.session.id, true));
+    active = start();
+    const verify = rpc(active.token, 'tools/call', {
+      name: 'run_command',
+      arguments: { command: 'meadowctl auth status --json' }
+    }).then((r) => r.json());
+    const check = await card();
+    assert.equal(check.local!.credential!.cliSetup!.existing, 'folder');
+    assert.equal(check.local!.credential!.cliSetup!.check, 'meadowctl auth status --json');
+    assert.equal(
+      answerPermit(check.id, check.code, true, undefined, undefined, { verify: true, values }),
+      false
+    );
+    assert.ok(answerPermit(check.id, check.code, true, undefined, undefined, { verify: true }));
+    const checked = await verify;
+    const invoke = () =>
+      request('meadowctl', undefined, { action: 'run_cli', args: ['projects', 'list'] });
+    assert.doesNotMatch(JSON.stringify(await invoke()), /Forest Trail/);
+    active.mode = 'auto';
+    const { setPreset, sessionOf } = await import('../src/lib/server/live/session.ts');
+    const { idOf } = await import('../src/lib/server/chat-models.ts');
+    const { offerNativeWork } = await import('../src/lib/server/ai/native-work.ts');
+    assert.ok(setPreset(chat, session.session.id, idOf(agent), 'auto'));
+    active.write!.session = sessionOf(chat);
+    active.write!.macCommand = { signal, decision: () => {} };
+    const grant = offerNativeWork(active, signal, () => {});
+    for (let i = 0; i < 100 && !permitAsks().length; i++) await wait(15);
+    const review = permitAsks()[0];
+    assert.ok(review?.local?.nativeWork);
+    assert.match(JSON.stringify(review.fields), /meadowctl/);
+    assert.ok(!JSON.stringify(review).includes(values[0]));
+    assert.ok(answerPermit(review.id, review.code, true));
+    active.native = await grant;
+    assert.ok(active.native?.current());
+    const catalog = await (await rpc(active.token, 'tools/list', {})).json();
+    const names = catalog.result.tools.map((t: { name: string }) => t.name);
+    assert.ok(names.includes('folder_settings'));
+    for (const name of ['edit_file', 'run_check', 'commit', 'request_mac_command'])
+      assert.ok(!names.includes(name), name);
+    const receipts: string[] = [];
+    active.decision = (text) => receipts.push(text);
+    const details = await invoke();
+    if (process.platform === 'darwin') assert.match(JSON.stringify(details), /Forest Trail/);
+    if (process.platform === 'darwin') {
+      assert.equal(details.result._meta['uuli/outcome'], 'read');
+      const report = await request('meadowctl', undefined, {
+        action: 'run_cli',
+        args: ['usage', '-Q', 'org_id=org-example-abc2139']
+      });
+      assert.equal(report.result._meta['uuli/outcome'], 'read');
+      assert.match(JSON.stringify(report), /crimson-dandelion-58409217/);
+      assert.match(JSON.stringify(report), /all chats in this folder/);
+      assert.ok(!JSON.stringify(report).includes(values[0]));
+      assert.ok(!JSON.stringify(report).includes(Buffer.from(values[0]).toString('hex')));
+      assert.match(JSON.stringify(report), /\[private\]/);
+      const denied = await request('meadowctl', undefined, {
+        action: 'run_cli',
+        args: ['usage', '-Q', 'token=sample']
+      });
+      assert.match(JSON.stringify(denied), /argument looks like a credential/);
+      assert.doesNotMatch(JSON.stringify(denied), /outside the approved session/);
+      assert.deepEqual(receipts, []);
+      const failed = await request('meadowctl', undefined, {
+        action: 'run_cli',
+        args: ['bad-command']
+      });
+      assert.equal(failed.result._meta['uuli/outcome'], 'failed');
+      assert.match(JSON.stringify(failed), /file permission error/);
+      assert.match(receipts.at(-1) ?? '', /file permission error/);
+      assert.ok(!JSON.stringify([failed, receipts]).includes(values[0]));
+    }
+    assert.ok(!JSON.stringify(details).includes(values[0]));
+    assert.doesNotMatch(JSON.stringify(details), /masked-key-field/);
+    symlinkSync('../meadowctl/bin/meadowctl.js', join(modules, '.bin', 'trailctl'));
+    const enrollment = request('trailctl', ['MEADOW_API_TOKEN'], {
+      setupSteps: ['Open developer settings to create a token.']
+    });
+    const setupCard = await card();
+    assert.equal(setupCard.local?.credential?.cliSetup?.native, true);
+    assert.ok(
+      answerPermit(setupCard.id, setupCard.code, true, undefined, undefined, {
+        scope: 'chat',
+        label: 'Trail',
+        values: [values[0]],
+        useNow: true
+      })
+    );
+    const confirmation = JSON.stringify(await enrollment);
+    assert.match(confirmation, /Keychain for this chat/);
+    assert.match(confirmation, /approved for this work session/);
+    assert.ok(receipts.includes('You allowed this CLI for the work session.'));
+    const beforeRun = [...receipts];
+    const firstRun = await request('trailctl', undefined, {
+      action: 'run_cli',
+      args: ['projects', 'list']
+    });
+    if (process.platform === 'darwin') {
+      assert.match(JSON.stringify(firstRun), /Forest Trail/);
+      assert.deepEqual(receipts, beforeRun);
+    }
+    assert.ok(!JSON.stringify(firstRun).includes(values[0]));
+    assert.equal(permitAsks().length, 0);
+    assert.ok(setCommandsFine(chat, session.session.id, false));
+    assert.ok(active.native && !active.native.current());
+    assert.doesNotMatch(JSON.stringify(await invoke()), /Forest Trail/);
+    delete active.native;
+    stopSession(chat);
+    if (process.platform === 'darwin')
+      assert.match(JSON.stringify(checked), /response included the selected account ID/);
+    assert.equal(checked.result._meta?.['uuli/outcome'], 'read');
+    for (const value of values.filter(Boolean))
+      assert.ok(!JSON.stringify([checked, receipt]).includes(value));
+    const checkedHistory = await mem.db.query(
+      "select scope from approval_history where category='cli:verify' and chat_id=$1 and decision='allowed'",
+      [chat]
+    );
+    assert.deepEqual(
+      checkedHistory.rows.map((r) => r.scope),
+      ['once', 'once']
+    );
+    const saved = (await cliSelection(other, local))!.row!;
+    closeTurn(active);
+    active = start();
+    writeFileSync(fail, '');
+    const retry = request('meadowctl', undefined, {
+      action: 'verify_cli',
+      identityCommand: 'auth status --json'
+    });
+    const retryCard = await card();
+    assert.ok(
+      answerPermit(retryCard.id, retryCard.code, true, undefined, undefined, { verify: true })
+    );
+    const mismatch = await retry;
+    if (process.platform === 'darwin')
+      assert.match(JSON.stringify(mismatch), /did not include the selected account ID/);
+    assert.equal((await cliSelection(chat, local))!.row?.id, saved.id);
+    assert.ok(!JSON.stringify(mismatch).includes(values[0]));
+    assert.equal(permitAsks().length, 0);
+    const { projectToolPin } = await import('../src/lib/server/live/cli-trust.ts');
+    assert.ok(saved.projectToolPin);
+    assert.equal(saved.projectToolPin, projectToolPin(local, project));
+    assert.equal(projectToolPin(local, join(home, 'elsewhere')), '');
+    writeFileSync(entry, '#!/bin/sh\nexit 2\n');
+    assert.notEqual(saved.projectToolPin, projectToolPin(local, project));
+    const changed = await request('meadowctl');
+    assert.match(JSON.stringify(changed), /outdated or changed/);
+    assert.equal(permitAsks().length, 0);
+    const pending = connect(true);
+    const pendingAsk = await card();
+    writeFileSync(entry, '#!/bin/sh\nexit 123\n');
+    assert.ok(
+      answerPermit(pendingAsk.id, pendingAsk.code, true, undefined, undefined, {
+        scope: 'chat',
+        label: 'Local',
+        values
+      })
+    );
+    await pending;
+    assert.equal((await cliSelection(chat, local))!.row?.id, saved.id);
+    symlinkSync(join(toolsDir, 'orchardctl'), join(modules, '.bin', 'escape'));
+    assert.equal(projectToolPin(join(modules, '.bin', 'escape'), project), '');
+    const nested = join(project, 'tools', 'demo', 'node_modules');
+    mkdirSync(join(nested, '.bin'), { recursive: true });
+    const bin = join(nested, '.bin', 'democtl');
+    writeFileSync(join(nested, 'demo.js'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    symlinkSync('../demo.js', bin);
+    const setup = request('democtl', ['DEMO_API_KEY'], { setupSteps });
+    const nestedAsk = await card();
+    assert.equal(nestedAsk.local!.credential!.cliSetup!.executable, bin);
+    assert.ok(
+      answerPermit(nestedAsk.id, nestedAsk.code, true, undefined, undefined, {
+        scope: 'chat',
+        label: 'Nested',
+        values: ['sample' + '-secret']
+      })
+    );
+    await setup;
+    assert.ok((await cliSelection(chat, bin))?.row?.projectToolPin);
+    const explicit = 'tools/demo/node_modules/.bin/democtl';
+    assert.match(
+      JSON.stringify(await request(explicit, undefined, { action: 'lookup_cli' })),
+      /saved chat connection/
+    );
+    const dir = join(project, 'My Tools');
+    mkdirSync(dir);
+    const file = join(dir, 'example');
+    writeFileSync(file, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    const standalone = request('./My Tools/example', ['EXAMPLE_API_KEY'], { setupSteps });
+    const prompt = await card();
+    assert.equal(prompt.local!.credential!.cliSetup!.executable, file);
+    assert.ok(
+      answerPermit(prompt.id, prompt.code, true, undefined, undefined, {
+        scope: 'folder',
+        label: 'App',
+        values: ['test' + '-value']
+      })
+    );
+    await standalone;
+    assert.ok((await cliSelection(chat, file))?.row?.projectToolPin);
+    assert.match(
+      JSON.stringify(await request('example', undefined, { action: 'lookup_cli' })),
+      /saved folder connection/
+    );
+    const { localExecutable } = await import('../src/lib/server/live/cli-setup.ts');
+    assert.equal(localExecutable('democtl', project)?.file, bin);
+    writeFileSync(join(modules, '.bin', 'democtl'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    assert.equal(localExecutable('democtl', project), undefined);
+    assert.match(
+      JSON.stringify(await request('democtl', undefined, { action: 'lookup_cli' })),
+      /saved chat connection/
+    );
+    symlinkSync(join(toolsDir, 'orchardctl'), join(dir, 'outside'));
+    for (const bad of [
+      'My Tools/outside',
+      '../demo',
+      '/bin/sh',
+      './.git/config',
+      'node_modules/.bin/escape',
+      'tools/../My Tools/example'
+    ])
+      assert.equal(localExecutable(bad, project), undefined);
+    writeFileSync(file, '#!/bin/sh\nexit 1\n');
+    assert.match(
+      JSON.stringify(await request('example', undefined, { action: 'lookup_cli' })),
+      /outdated or changed/
+    );
+    assert.equal(permitAsks().length, 0);
+
+    await saveDefaults(folder, {});
+    await mem.db.query('delete from settings where key=$1', ['chat-project:' + chat]);
+    const manual = connect();
+    const manualAsk = await card();
+    assert.ok(manualAsk.local!.credential!.cliSetup?.needsProject);
+    assert.ok(
+      answerPermit(manualAsk.id, manualAsk.code, true, undefined, undefined, {
+        scope: 'chat',
+        label: 'Manual',
+        values,
+        project: path
+      })
+    );
+    await manual;
+    assert.equal((await cliSelection(chat, local))!.row?.chat, chat);
+
+    const fourth = request('orchardctl', ['ORCHARD_AUTH'], { setupSteps });
+    const stale = await card();
+    await moveChats([chat], null);
+    assert.ok(
+      answerPermit(stale.id, stale.code, true, undefined, undefined, {
+        scope: 'folder',
+        label: 'Changed',
+        values: ['other' + '-secret']
+      })
+    );
+    await fourth;
+    assert.ok(!(await credentials()).some((r) => r.target?.includes('orchardctl')));
+  } finally {
+    closeTurn(active);
+  }
+});

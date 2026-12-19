@@ -25,6 +25,7 @@ export interface SecretStore {
 }
 
 let store: SecretStore | null = null;
+let systemService: string | undefined;
 let sandboxStore: SecretStore | null = null;
 
 /**
@@ -32,15 +33,18 @@ let sandboxStore: SecretStore | null = null;
  * `next` instead of the system keychain, where the feature works on this system. `null` gives the
  * keychain back, or in a sandbox the store kept in memory.
  */
-export function useSecretStore(next: SecretStore | null): void {
+export function useSecretStore(next: SecretStore | null, keepInKeychain?: string): void {
   store = next;
+  systemService = next ? keepInKeychain : undefined;
 }
 
 /**
  * The store `useSecretStore` set; else in a sandbox one kept in this process's memory, the same
  * one each time; else null, when the system keychain is in use.
  */
-export function secretStore(): SecretStore | null {
+export function secretStore(id?: SecretId): SecretStore | null {
+  // An isolated Dev profile can keep one service durable. Tests never reach the Keychain.
+  if (systemService && id?.service === systemService && !isSandboxed()) return null;
   if (store) return store;
   return isSandboxed() ? (sandboxStore ??= memorySecrets()) : null;
 }
@@ -71,7 +75,7 @@ export async function readSecret(
 ): Promise<string | null | Unavailable> {
   const off = unavailable('secrets');
   if (off) return off;
-  const own = secretStore();
+  const own = secretStore(id);
   if (own) return own.read(id);
   if (os === 'win32') return windows.readSecret(id);
   const r = await runAction(
@@ -95,7 +99,7 @@ export async function saveSecret(
 ): Promise<boolean | Unavailable> {
   const off = unavailable('secrets');
   if (off) return off;
-  const own = secretStore();
+  const own = secretStore(id);
   if (own) return own.save(id, value);
   if (os === 'win32') return windows.saveSecret(id, value);
   // The command goes in on stdin, never as arguments: every account on the Mac can read a
@@ -119,7 +123,7 @@ function quoted(field: string): string {
 export async function deleteSecret(id: SecretId): Promise<boolean | Unavailable> {
   const off = unavailable('secrets');
   if (off) return off;
-  const own = secretStore();
+  const own = secretStore(id);
   if (own) return own.delete(id);
   if (os === 'win32') return windows.deleteSecret(id);
   const r = await runAction(

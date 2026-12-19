@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Dropdown from '#lib/ui/Dropdown.svelte';
   import { tick, type Snippet } from 'svelte';
   import { slide } from 'svelte/transition';
   import Avatar from '#lib/ui/Avatar.svelte';
@@ -266,12 +267,6 @@
       e.preventDefault();
       onremove(m);
     }
-  }
-
-  function sendTo(source: Source, e: Event) {
-    const select = e.currentTarget as HTMLSelectElement;
-    if (select.value) onmove(source, select.value);
-    select.value = '';
   }
 </script>
 
@@ -855,14 +850,18 @@
                   </Button>
                 {/if}
                 {#if others.length && b.sources.length > 1}
-                  <select
-                    class="field text-small h-7 max-w-full min-w-0 px-1.5"
-                    aria-label="Move {s.name} to another bucket"
-                    onchange={(e) => sendTo(s, e)}
-                  >
-                    <option value="">Move to…</option>
-                    {#each others as o (o.id)}<option value={o.id}>{o.name}</option>{/each}
-                  </select>
+                  <Dropdown
+                    label="Move {s.name} to another bucket"
+                    size="sm"
+                    value=""
+                    onchange={(v) => {
+                      if (v) onmove(s, v);
+                    }}
+                    options={[
+                      { value: '', label: 'Move to…', disabled: true },
+                      ...others.map((o) => ({ value: o.id, label: o.name }))
+                    ]}
+                  />
                 {/if}
               </div>
             {/if}

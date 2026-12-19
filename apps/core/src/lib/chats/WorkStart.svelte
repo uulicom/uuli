@@ -1,0 +1,162 @@
+<script lang="ts">
+  import { compatibleCheckout } from './checkout.ts';
+  import { faster } from './models.ts';
+  import { untrack } from 'svelte';
+  import ActionCard from './ActionCard.svelte';
+  import Button from '#lib/ui/Button.svelte';
+  import Dropdown from '#lib/ui/Dropdown.svelte';
+  import type { WorkOffer } from './work.svelte.ts';
+
+  let {
+    compact = false,
+    offer,
+    busy,
+    post,
+    cancel
+  }: {
+    compact?: boolean;
+    offer: WorkOffer;
+    busy: boolean;
+    post: (body: Record<string, unknown>) => Promise<boolean>;
+    cancel: () => void;
+  } = $props();
+  let checkout = $state<string>(
+    untrack(() =>
+      offer.isolated || offer.purpose
+        ? offer.resume && compatibleCheckout(offer.purpose, 'resume')
+          ? 'resume'
+          : offer.base
+        : 'current'
+    )
+  );
+  let autoSave = $state(untrack(() => faster(offer.mode)));
+  let commands = $state(untrack(() => offer.mode === 'approve' || offer.mode === 'auto'));
+  let downloads = $state(untrack(() => offer.mode === 'auto' && !!offer.downloads));
+  let details = $state(false);
+  const choices = $derived(
+    [
+      ...(offer.resume ? [{ value: 'resume', label: 'Resume · ' + offer.resume }] : []),
+      { value: 'head', label: 'New worktree from current commit' },
+      ...(offer.base === 'main' ? [{ value: 'main', label: 'New worktree from origin/main' }] : []),
+      ...(offer.base === 'local' ? [{ value: 'local', label: 'New worktree from main' }] : []),
+      { value: 'current', label: 'Work in this folder' }
+    ].filter((option) => compatibleCheckout(offer.purpose, option.value))
+  );
+</script>
+
+<ActionCard
+  icon="briefcase"
+  label="Work session · 8 hours, renewable"
+  title={offer.shown}
+  class="text-small mx-auto mb-2 w-full max-w-[44rem]"
+>
+  <div class="flex min-w-0 flex-col gap-2">
+    {#if offer.purpose === 'dev-server'}
+      <p class="text-content-secondary text-small">
+        Development servers run in an isolated worktree.
+      </p>
+    {/if}
+    {#if offer.purpose === 'checkout-pr'}
+      <p class="text-content-secondary text-small">
+        Uuli will check out the PR in a new worktree. Your current folder stays untouched.
+      </p>
+    {:else if choices.length === 1}
+      <p class="font-medium">{choices[0].label}</p>
+    {:else}
+      <Dropdown
+        label="Checkout"
+        size={compact ? 'sm' : 'md'}
+        value={checkout}
+        disabled={busy}
+        onchange={(v) => (checkout = v)}
+        options={choices}
+      />
+    {/if}
+    {#if checkout === 'current'}
+      <p class="text-content-muted text-caption">
+        Uuli can edit your uncommitted changes.{#if offer.previews}
+          Choose a new worktree for PR checkout or development servers.{/if}
+      </p>
+    {/if}
+    <label class="flex items-center gap-2">
+      <input
+        type="checkbox"
+        class="accent-(--color-accent) size-4 shrink-0"
+        bind:checked={autoSave}
+        disabled={busy}
+      />
+      Auto-save new files and edits for this session
+    </label>
+    {#if autoSave}
+      <p class="text-caption text-content-muted ms-6">
+        Includes large changes and edits after reading other sources. Sensitive files, moves and
+        deletions still need approval.
+      </p>
+    {/if}
+    <label class="flex items-center gap-2">
+      <input
+        type="checkbox"
+        class="accent-(--color-accent) size-4 shrink-0"
+        bind:checked={commands}
+        disabled={busy}
+      />
+      Allow checks and commands that can edit files
+    </label>
+    {#if offer.purpose && !commands}
+      <p class="text-caption text-content-muted ms-6">
+        Required for {offer.purpose === 'checkout-pr' ? 'PR checkout' : 'development servers'}.
+      </p>
+    {/if}
+    {#if commands && offer.downloads && (offer.mode === 'approve' || offer.mode === 'auto')}
+      <label class="flex items-center gap-2">
+        <input
+          type="checkbox"
+          class="accent-(--color-accent) size-4 shrink-0"
+          bind:checked={downloads}
+          disabled={busy}
+        />Allow package and Git downloads for this session
+      </label>
+    {/if}
+  </div>
+  <div class="action-footer">
+    <button
+      type="button"
+      class="text-content-muted hover:text-content text-caption me-auto cursor-pointer underline-offset-2 hover:underline"
+      aria-expanded={details}
+      onclick={() => (details = !details)}
+    >
+      {details ? 'Hide details' : 'Details'}
+    </button>
+    <Button variant="quiet" size="sm" disabled={busy} onclick={cancel}>Not now</Button>
+    <Button
+      variant="primary"
+      size="sm"
+      disabled={busy || (!!offer.purpose && !commands)}
+      onclick={() =>
+        void post({
+          start: offer.path,
+          requestId: offer.requestId,
+          checkout,
+          commands,
+          mode: offer.mode,
+          downloads: commands && downloads,
+          fileSaving: autoSave ? 'auto' : 'default'
+        })}
+    >
+      {busy ? 'Starting…' : offer.requestId ? 'Start and continue' : 'Start session'}
+    </Button>
+  </div>
+  {#if details}
+    <div class="action-detail text-content-secondary text-caption">
+      {#if checkout === 'resume'}
+        Uuli reopens this chat’s worktree with your changes intact.
+      {:else if checkout === 'current'}
+        Uuli works directly in this folder on the current branch.
+      {:else}
+        Uuli creates a branch in <code>~/Uuli Worktrees</code> using local Git history. Uncommitted changes
+        stay in the original folder.
+      {/if}
+      {#if !autoSave}Your file review settings apply.{/if} Commit approvals stay separate.
+    </div>
+  {/if}
+</ActionCard>

@@ -32,7 +32,7 @@
     "@uuli/platform": "*",
     "@uuli/topics": "*",
     "fflate": "^0.8.4",
-    "highlight.js": "^11.12.0",
+    "highlight.js": "^11.13.0",
     "pdf-lib": "^1.17.1",
     "pdfkit": "^0.21.0",
     "pngjs": "7.0.0",
@@ -46,15 +46,15 @@
     "@anthropic-ai/claude-agent-sdk": "0.3.351",
     "@internationalized/date": "3.12.4",
     "@sveltejs/adapter-node": "^6.0.7",
-    "@sveltejs/kit": "^3.5.1",
+    "@sveltejs/kit": "^3.5.3",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tailwindcss/vite": "^4.3.3",
     "@types/pdfkit": "^0.17.7",
     "@types/pngjs": "6.0.5",
     "bits-ui": "2.24.1",
-    "svelte": "^5.60.2",
-    "svelte-check": "^4.7.9",
+    "svelte": "^5.61.1",
+    "svelte-check": "^4.8.1",
     "tailwindcss": "^4.3.3",
-    "vite": "^8.4.1"
+    "vite": "^8.4.4"
   }
 }

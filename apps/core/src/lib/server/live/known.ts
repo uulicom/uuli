@@ -222,10 +222,11 @@ export async function searchMemory(
     offset?: number;
     vector?: (q: string) => Promise<number[]>;
     fileAccess?: AccessChoice | null;
+    signal?: AbortSignal;
   } = {}
 ): Promise<LiveRead> {
-  const mem = await memory();
   const { items, notes, documents } = await searchContext(query, gate, now, opts);
+  opts.signal?.throwIfAborted();
   const lines: LiveLine[] = items.map(({ n: _number, searchScore: _rank, ...e }) => ({
     ...e,
     cite: asCite(e.cite)
@@ -234,9 +235,10 @@ export async function searchMemory(
     return { heading: '', lines, notes: ['No matching evidence found.', ...notes] };
   const files =
     opts.fileAccess !== undefined
-      ? await filesOfDocs(mem, documents)
+      ? await filesOfDocs(await memory(), documents)
       : new Map<string, { key: string }>();
   for (const p of documents) {
+    opts.signal?.throwIfAborted();
     const line = lines.find((l) => l.cite === `passage:${p.id}`);
     if (!line?.passage) continue;
     const path = files.get(p.item)?.key;

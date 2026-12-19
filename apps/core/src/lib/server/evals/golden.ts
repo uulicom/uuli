@@ -199,10 +199,15 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
     unitOnly:
       'Only the user can request an import. test/open-brain-direct.test.ts checks its ledger rows.'
   },
+  'service-request': {
+    unitOnly:
+      'Only an authorized credential can read a service. test/project-credentials.test.ts checks the request and ledger with simulated credentials.'
+  },
   fetch: {
     unitOnly:
       'a download runs only in a work session the user allowed it in, which no eval starts; test/installs.test.ts checks its ledger row'
   },
+  'commit-message': { unitOnly: 'Selected changes only, checked in test/live-writes.test.ts.' },
   'web-search': { unitOnly: 'A public lookup in a chat, checked in test/live-server.test.ts.' },
   'live:search_web': { unitOnly: LIVE_UNIT },
   page: {
@@ -270,6 +275,10 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
   'live:list_checks': { unitOnly: WRITE_UNIT },
   'live:run_check': { unitOnly: WRITE_UNIT },
   'live:run_command': { unitOnly: WRITE_UNIT },
+  'live:pull_request': { unitOnly: WRITE_UNIT },
+  'live:read_service': { unitOnly: WRITE_UNIT },
+  'live:dev_server': { unitOnly: WRITE_UNIT },
+  'live:request_mac_command': { unitOnly: WRITE_UNIT },
   'live:commit': { unitOnly: WRITE_UNIT },
   'live:install_tool': {
     unitOnly:
@@ -293,6 +302,12 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
   'live:move_event': { unitOnly: CALENDAR_UNIT },
   'live:rename_event': { unitOnly: CALENDAR_UNIT },
   'live:remove_event': { unitOnly: CALENDAR_UNIT },
+  'live:folder_settings': {
+    unitOnly: 'test/folder-settings.test.ts covers folder inspection and approval.'
+  },
+  'live:start_chats': {
+    unitOnly: 'test/chat-handoff.test.ts covers selecting and starting separate chats.'
+  },
   'live:open_application': {
     unitOnly: 'test/chat-launch.test.ts verifies approval with a simulated app launch.'
   },

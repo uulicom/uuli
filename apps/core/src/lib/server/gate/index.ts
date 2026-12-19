@@ -56,6 +56,7 @@ const FULL_TEXT: ExitPolicy = { ...READS, passages: 'switch' };
 
 export const EXITS = {
   chat: ASKED,
+  'commit-message': { ...ASKED, picture: null },
   'web-search': { ...ASKED, picture: null },
   'live:search_web': ASKED,
   // The chat's own policy: the check sends only lines the chat's own call already sent.
@@ -88,6 +89,7 @@ export const EXITS = {
   models: OWN_WORDS,
   'connector-upload': OWN_WORDS,
   'open-brain': OWN_WORDS,
+  'service-request': OWN_WORDS,
   fetch: OWN_WORDS,
   // A page's address to its own site, nothing else.
   page: OWN_WORDS,
@@ -149,6 +151,10 @@ export const EXITS = {
   'live:list_checks': ASKED,
   'live:run_check': ASKED,
   'live:run_command': ASKED,
+  'live:pull_request': ASKED,
+  'live:read_service': ASKED,
+  'live:dev_server': ASKED,
+  'live:request_mac_command': ASKED,
   'live:commit': ASKED,
   'live:install_tool': ASKED,
   // The list tools: the list with ids, others' titles fenced, as the chat's own list lines go
@@ -169,6 +175,8 @@ export const EXITS = {
   'live:rename_event': ASKED,
   'live:remove_event': ASKED,
   // The steps after a scam: the AI's answer is Uuli's own line, the policy the other chat tools have.
+  'live:folder_settings': ASKED,
+  'live:start_chats': ASKED,
   'live:open_application': ASKED,
   'live:capability_help': ASKED,
   'live:share_update': ASKED,

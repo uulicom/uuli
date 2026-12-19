@@ -65,16 +65,27 @@ export interface ChatUpdate {
 
 /** Safe for the sidebar, including private chats. No tool names or chat text. */
 export interface ChatActivity {
+  blocked?: boolean;
   started: number;
   last: number;
   updates: number;
   review?: boolean;
+  fileReviews?: number;
+  fileRevision?: number;
+  workApproval?: ProgressView['workApproval'];
   provider?: AgentCli;
 }
 
+export interface FollowUp {
+  line: string;
+  delivery: 'sent' | 'unknown';
+}
+
 export interface ProgressView {
+  followUps?: FollowUp[];
   started?: number;
   /** Refresh the chat's own cards only when a file changes. Never stream their contents. */
+  workApproval?: 'start' | 'commands';
   fileRevision?: number;
   updates?: ChatUpdate[];
   lastActivity?: number;
@@ -105,6 +116,8 @@ export interface PageVisit {
 }
 
 export interface Trail {
+  followUps?: FollowUp[];
+  blocked?: boolean;
   /** Original send time, even if a queued message moves after its pending answer. */
   sentAt?: number;
   /** Independent updates following this line. The answer references them by id. */

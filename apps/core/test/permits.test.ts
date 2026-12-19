@@ -350,7 +350,7 @@ test('the permit tool streams the decision as one text block holding the JSON', 
   });
 });
 
-test('a Claude chat with tools runs its card through the asking server, end to end', async () => {
+test('a Claude Make request with tools runs its card through the asking server, end to end', async () => {
   const mem = await memory();
   await mem.setSetting('access', {
     aiReadsText: true,
@@ -390,7 +390,7 @@ test('a Claude chat with tools runs its card through the asking server, end to e
   useCliRunner(fake.runner);
   try {
     const r = await callAi({
-      ...(await sealedAsk('chat', 'You help.', 'Send Robin the plan.')),
+      ...(await sealedAsk('make', 'You help.', 'Send Robin the plan.')),
       agent: { cli: 'claude', profileDir: dir },
       tools: true,
       permit: { scope: 'chat:chat-a', chat: 'chat-a', where: 'A chat' },
@@ -416,4 +416,104 @@ test('with Codex as the AI, the tools switch gives no tools', async () => {
     agentTools: true
   });
   assert.equal(await toolsAllowed(), false);
+});
+
+test('approved Mac commands carry the login name without inheriting provider credentials', async () => {
+  const { macCommandEnv } = await import('../src/lib/server/live/mac-command.ts');
+  const { userInfo } = await import('node:os');
+  const env = macCommandEnv();
+  assert.ok(env.USER);
+  assert.equal(env.USER, userInfo().username);
+  assert.equal(env.LOGNAME, env.USER);
+  assert.equal(env.HOME, process.env.HOME);
+  assert.deepEqual(Object.keys(env).sort(), [
+    'GIT_TERMINAL_PROMPT',
+    'HOME',
+    'LANG',
+    'LOGNAME',
+    'PATH',
+    'SHELL',
+    'TERM',
+    'TMPDIR',
+    'USER'
+  ]);
+});
+
+test('a Mac command has one decision, never a reusable permission, with metadata-only history', async () => {
+  const { askMacCommand, reviewable } = await import('../src/lib/server/live/mac-command.ts');
+  const mem = await memory();
+  const { createChat } = await import('../src/lib/server/chats.ts');
+  const { id } = await createChat({});
+  const info = {
+    command: 'UULI_TOKEN_METRICS=1 node example.js',
+    cwd: '/tmp/demo',
+    reason: 'Verify this example',
+    ms: 1000
+  };
+  assert.ok(reviewable(info));
+  for (const command of [
+    ' ',
+    'echo \u202ehidden',
+    'echo \x00text',
+    'echo \x1b[0m',
+    'x'.repeat(4001)
+  ])
+    assert.ok(!reviewable({ ...info, command }));
+  const ac = new AbortController();
+  const codes = [];
+  for (const decision of [true, false, null]) {
+    const answer = askMacCommand(id, 'Codex', info, ac.signal);
+    const c = await nextCard(0);
+    codes.push(c.code);
+    assert.ok(c.local?.macCommand);
+    assert.deepEqual(
+      c.fields.map((f) => f.value),
+      [info.reason, info.cwd, info.command]
+    );
+    assert.equal(await permits.rememberPermit(c.id, c.code), false);
+    assert.equal(answerPermit(c.id, 'old', true), false);
+    if (decision === null) ac.abort();
+    else assert.ok(answerPermit(c.id, c.code, decision));
+    assert.equal(await answer, decision);
+    assert.equal(answerPermit(c.id, c.code, true), false);
+  }
+  const { rows } = await mem.db.query(
+    'select * from approval_history where chat_id=$1 and category=$2',
+    [id, 'mac-command']
+  );
+  assert.deepEqual(rows.map((r) => r.decision).sort(), ['allowed', 'cancelled', 'declined']);
+  assert.ok(rows.every((r) => r.scope === 'once' && r.decided_at));
+  for (const field of [...codes, info.command, info.reason, info.cwd])
+    assert.ok(!JSON.stringify(rows).includes(field));
+});
+
+test('a saved permission logs each covered card once without saving the URL', async () => {
+  const mem = await memory();
+  const { createChat } = await import('../src/lib/server/chats.ts');
+  const { id } = await createChat({});
+  const c = permits.openPermitCall({ chat: id, scope: 'chat:' + id, where: 'A chat' }, [], true);
+  try {
+    const local = { pages: true as const, title: 'Read this page?', detail: '' };
+    const asks = ['one', 'two'].map((path) =>
+      permits.askLocal(
+        c,
+        local,
+        { URL: 'https://example.invalid/' + path },
+        new AbortController().signal,
+        async () => true
+      )
+    );
+    const [first] = permitAsks();
+    assert.ok(await permits.rememberPermit(first.id, first.code, true));
+    assert.deepEqual(await Promise.all(asks), [true, true]);
+    assert.equal(answerPermit(first.id, first.code, true), false);
+    const { rows } = await mem.db.query('select * from approval_history where chat_id=$1', [id]);
+    assert.equal(rows.length, 2);
+    assert.ok(
+      rows.every((r) => r.category === 'web-page' && r.scope === 'chat' && r.decision === 'allowed')
+    );
+    assert.ok(!JSON.stringify(rows).includes('example.invalid'));
+  } finally {
+    closePermitCall(c);
+  }
 });

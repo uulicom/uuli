@@ -1,0 +1,136 @@
+import type { AccessChoice, AgentChoice } from '@uuli/contract';
+import { memory } from '@uuli/memory';
+import type { ChatChoice, ModeScope } from '../../chats/models.ts';
+import { logApproval } from '../approval-history.ts';
+import { chatChoiceKey, idOf } from '../chat-models.ts';
+import { projectKey, treeKey, isolateByDefault } from '../folder-defaults.ts';
+import { previewIntent } from './preview-intent.ts';
+import { installsOn } from './installs.ts';
+import { clearOffers, offersOf, sessionOf, setPreset, forMode } from './session.ts';
+import { beginWork, linked, preferredBase, type Worktree } from './worktree.ts';
+import { addable } from './write-scope.ts';
+
+export async function modeScope(chat: string): Promise<ModeScope> {
+  const mem = await memory();
+  const access = await mem.getSetting<AccessChoice>('access');
+  const downloads = installsOn(access);
+  const s = sessionOf(chat);
+  if (s) return { session: s.id, folder: s.shown, downloads };
+  if (
+    access?.liveReads &&
+    access.liveWrites &&
+    !access.privateMode &&
+    (await isolateByDefault(chat))
+  ) {
+    const project = await mem.getSetting<string>(projectKey(chat));
+    const root = project && addable(project, access);
+    const saved = await mem.getSetting<Worktree>(treeKey(chat));
+    if (
+      root &&
+      root.ok &&
+      root.kind === 'code' &&
+      root.shown === project &&
+      !(saved && linked(saved))
+    )
+      return { project, downloads };
+  }
+  return { downloads };
+}
+
+export async function effectiveSession(chat: string) {
+  const pick = await (await memory()).getSetting<ChatChoice>(chatChoiceKey(chat));
+  return forMode(sessionOf(chat), pick?.mode, pick?.profile);
+}
+
+export async function logPreset(chat: string, choice: ChatChoice, downloads: boolean) {
+  await logApproval(chat, 'file-saving', 'allowed', 'session');
+  if (choice.mode !== 'edits') await logApproval(chat, 'commands', 'allowed', 'session');
+  if (choice.mode === 'auto' && downloads)
+    await logApproval(chat, 'downloads', 'allowed', 'session');
+}
+
+// Never resume an old checkout or follow an offer to a different project automatically.
+export async function startAuto(
+  chat: string,
+  path: string,
+  agent: AgentChoice,
+  approved: string | undefined,
+  signal: AbortSignal,
+  direct = false
+) {
+  const intended = () => (direct ? !offersOf(chat).length : offersOf(chat).includes(path));
+  if (!approved || signal.aborted || !intended()) return;
+  const mem = await memory();
+  const scope = await modeScope(chat);
+  if (scope.project !== approved) return;
+  const access = await mem.getSetting<AccessChoice>('access');
+  const choice = await mem.getSetting<ChatChoice>(chatChoiceKey(chat));
+  const root = addable(approved, access);
+  if (
+    !access ||
+    !root.ok ||
+    root.path !== path ||
+    choice?.mode !== 'auto' ||
+    choice.autoProject !== approved ||
+    choice.profile !== idOf(agent) ||
+    signal.aborted ||
+    !intended()
+  )
+    return;
+  const r = await beginWork(chat, path, preferredBase(path, access));
+  if (!r.ok) return;
+  clearOffers(chat);
+  await logApproval(chat, 'work-session', 'allowed', 'session', agent);
+  if (!signal.aborted && setPreset(chat, r.session.id, choice.profile, 'auto', scope.downloads))
+    await logPreset(chat, choice, scope.downloads);
+  return r.session;
+}
+
+// Only prepare the already approved isolated project. This recognizes a direct request,
+// never authorizes a fetch, a server start, a browser launch or an external action.
+export function requestsDevelopment(text: string) {
+  const intent = previewIntent(text);
+  if (intent?.pr || intent?.server === 'start') return true;
+  if (
+    text.length > 1500 ||
+    /[\n`"“”]|\b(?:never|not|no|without|don't|don’t|won't|can't|stop|avoid|instead|unless|explain|example|hypothetical|why|how|if|would i|should|plan|only|elsewhere)\b/i.test(
+      text
+    )
+  )
+    return false;
+  const words = text.toLowerCase().trim().replace(/\s+/g, ' ');
+  const request = words.replace(
+    /^(?:[\w .'-]{1,70}?(?:pushed|opened|created) (?:a )?(?:pr|pull request)\s*#?\d+[.!] +)?(?:(?:can|could|would) you |please |go ahead and ){0,3}/,
+    ''
+  );
+  return (
+    /^(?:check ?out|pull|fetch|run|preview|test) (?:the )?(?:pr|pull request)\s*#?\d+\b/.test(
+      request
+    ) ||
+    /^(?:start|launch|spin up|run) (?:a |the |our )?(?:(?:local|development|dev|web) )*(?:server|configuration|tests?|test suite|build|type checks?)\b/.test(
+      request
+    ) ||
+    (/\b(?:pr|pull request)\s*#?\d+\b/.test(words) &&
+      /^get (?:that|it|this) (?:pulled|up and running)\b/.test(request))
+  );
+}
+export async function prepareAutoProject(
+  chat: string,
+  question: string,
+  agent: AgentChoice,
+  approved: string | undefined,
+  signal: AbortSignal
+) {
+  if (
+    !approved ||
+    signal.aborted ||
+    sessionOf(chat) ||
+    offersOf(chat).length ||
+    !requestsDevelopment(question)
+  )
+    return;
+  const access = await (await memory()).getSetting<AccessChoice>('access');
+  const root = addable(approved, access);
+  if (!root.ok || root.kind !== 'code' || root.shown !== approved) return;
+  return startAuto(chat, root.path, agent, approved, signal, true);
+}

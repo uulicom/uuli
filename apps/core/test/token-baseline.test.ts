@@ -40,7 +40,9 @@ function capture(turn: Envelope) {
     throw new Error('Offline fixture cannot start a driver');
   };
 }
-mock.module('#lib/server/ai/codex-app.ts', { exports: { codexApp: capture } });
+mock.module('#lib/server/ai/codex-app.ts', {
+  exports: { codexApp: capture, nativeCodexArgs: () => [] }
+});
 mock.module('#lib/server/ai/claude-sdk.ts', { exports: { claudeSdk: capture } });
 
 const { codexStream } = await import('./fake-cli.ts');

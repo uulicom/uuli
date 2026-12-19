@@ -1,8 +1,16 @@
 <script lang="ts">
+  import ChatFind from '#lib/chats/ChatFind.svelte';
+  import ChatTitle from '#lib/chats/ChatTitle.svelte';
+  import DeleteWork, { deletionWork } from '#lib/chats/DeleteWork.svelte';
+  import PromptNav from '#lib/chats/PromptNav.svelte';
+  import ChatResources from '#lib/chats/ChatResources.svelte';
+  import PullBar from '#lib/chats/PullBar.svelte';
   import ModelPicker from '#lib/chats/ModelPicker.svelte';
+  import { restoreCaret, watchComposer } from '#lib/voice/composer-dictation.ts';
   import Attachments from '#lib/chats/Attachments.svelte';
   import { checkMarkedFiles, withMarkers } from '#lib/chats/attachments.ts';
-  import { reviewInput, inputOffset } from '#lib/input-warning.ts';
+  import { inputOffset } from '#lib/input-warning.ts';
+  import DraftWarning from '#lib/chats/DraftWarning.svelte';
   import { unfinished } from '#lib/unfinished.svelte.ts';
   import ActionCard from '#lib/chats/ActionCard.svelte';
   import { suggestedPreference } from '#lib/settings/preferences.ts';
@@ -13,6 +21,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import type { RevealClip } from '#lib/reveal/voice.ts';
   import { slide } from 'svelte/transition';
+  import { reviewTrees } from '#lib/chats/cleanup.svelte.ts';
   import { askBeforeDelete, mayDelete, saysKept, type DeleteAsk } from '#lib/chats/delete.ts';
   import {
     answerAsking,
@@ -43,6 +52,8 @@
     doneButton,
     heldLink,
     lineActions,
+    FOLLOW_UP,
+    followUpReceipts,
     threadLines,
     sentTime,
     type ThreadLine,
@@ -59,6 +70,7 @@
   import { NO_AI, NO_AI_LINE } from '#lib/no-ai.ts';
   import Button from '#lib/ui/Button.svelte';
   import { refreshWatch, watch } from '#lib/shell/watch.svelte.ts';
+  import { followTail } from '#lib/chats/follow-tail.ts';
   import { unseenPosts, atChatTail } from '#lib/chats/activity.ts';
   import { noteCard, updateReads } from '#lib/chats/store.svelte.ts';
   import PermissionCard from '#lib/chats/PermissionCard.svelte';
@@ -75,7 +87,7 @@
   import { work } from '#lib/chats/work.svelte.ts';
   import InstallCard from '#lib/chats/InstallCard.svelte';
   import PermitCard from '#lib/permits/PermitCard.svelte';
-  import { permits } from '#lib/permits/permits.svelte.ts';
+  import { permits, reviewTarget } from '#lib/permits/permits.svelte.ts';
   import { installs } from '#lib/chats/installs.svelte.ts';
   import RuleMade from '#lib/chats/RuleMade.svelte';
   import DraftCard from '#lib/chats/DraftCard.svelte';
@@ -141,15 +153,15 @@
   });
 
   const all = $derived(chats.lines[id] ?? []);
-  /** The conversation so far; what waits for the next turn shows under the thinking line. */
-  const lines = $derived(all.filter((l) => !l.queued && !l.blocked));
-  const queued = $derived(all.filter((l) => l.queued));
   const thinking = $derived(!!chats.thinking[id]);
   /**
    * What the answer being made is doing: its real steps as they happen, and the answer as the AI
    * writes it. Once the answer is in, the steps fold into one line under it.
    */
   const progress = $derived(thinking ? chats.progress[id] : undefined);
+  const waiting = (l: ThreadLine) => l.queued && !progress?.followUps?.some((f) => f.line === l.id);
+  const lines = $derived(all.filter((l) => !waiting(l) && !l.blocked));
+  const queued = $derived(all.filter(waiting));
   async function stopAnswer(stopLine: string) {
     const result = await runSave(
       () => postChat<{ ok: boolean }>('/api/chats/' + encodeURIComponent(id), 'POST', { stopLine }),
@@ -165,15 +177,6 @@
   let savingModel = $state(false);
   const currentAI = $derived(
     progress?.steps.find((s) => s.provider)?.provider ?? chatAI ?? selected?.agent
-  );
-  const providerLabel = $derived(
-    currentAI
-      ? AI_NAME[currentAI]
-      : selected?.privateMode
-        ? 'Private mode'
-        : selected
-          ? 'Choose AI'
-          : 'AI settings'
   );
   $effect(() => {
     void id;
@@ -196,6 +199,7 @@
   const activities = $derived(liveActivityRows(progress?.steps ?? [], true));
   const liveRows = $derived(showAll ? activities : activities.slice(-ACTIVITY_PAGE));
   const messages = $derived(threadLines(lines, progress?.updates, chats.active[id]?.started));
+  const receipts = $derived(followUpReceipts(lines, progress?.followUps));
   // Use stable post ids so a read live update stays read when the final answer arrives.
   const updateIds = $derived.by(() => {
     const trail = lastLine?.trail;
@@ -211,11 +215,13 @@
   });
   const unseen = $derived(unseenPosts(updateIds, updateReads[id]));
   const updateCount = $derived(unseen.length);
+  let tail: ReturnType<typeof followTail> | undefined;
   function jumpToUpdates() {
     const posts = scroller?.querySelectorAll<HTMLElement>('[data-chat-update]');
     const first = Array.from(posts ?? []).find((p) => p.dataset.chatUpdate === unseen[0]);
     if (first) first.scrollIntoView({ block: 'start' });
     else scroller?.scrollTo({ top: scroller.scrollHeight });
+    tail?.jumped();
   }
   function readTail() {
     if (
@@ -255,9 +261,46 @@
   });
   let earlierSteps = $state<Record<string, number>>({});
   const current = $derived(liveRows.at(-1));
+  // The HUD points to one decision, including when its chat is already open.
+  $effect(() => {
+    const request = reviewTarget.current;
+    const panel = scroller;
+    if (!request || request.id !== id || !panel || !historyReady) return;
+    let frame = 0;
+    const find = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const card = panel.querySelector<HTMLElement>(
+          '[data-approval="' + CSS.escape(request.target) + '"]'
+        );
+        if (!card) return;
+        card.scrollIntoView({ block: 'center', behavior: 'instant' });
+        tail?.jumped();
+        card.tabIndex = -1;
+        card.focus({ preventScroll: true });
+        reviewTarget.current = undefined;
+      });
+    };
+    const observer = new MutationObserver(find);
+    observer.observe(panel, { childList: true, subtree: true });
+    find();
+    const timer = setTimeout(() => {
+      reviewTarget.current = undefined;
+    }, 3000);
+    return () => {
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  });
   const chatAsks = $derived(permits.asks.filter((a) => a.chat === id));
   const timeline = $derived(
     withCards(messages, thinking ? chats.liveSets?.[id] : undefined, chatAsks)
+  );
+  const awaitingApproval = $derived(
+    chatAsks.length > 0 ||
+      !!progress?.workApproval ||
+      !!chats.liveSets?.[id]?.some((set) => set.items.some((item) => item.state === 'waiting'))
   );
   const waitingForSetup = $derived(chatAsks.some((ask) => ask.setup));
   /** The clock for "so far", ticking while Uuli answers. */
@@ -281,6 +324,11 @@
   const composerWarning = $derived(
     checkMarkedFiles(composer.files) ?? (hint ? undefined : all.findLast((l) => l.blocked)?.failed)
   );
+  const draftHint = $derived(composerWarning ? undefined : hint);
+  const sendLabel = $derived(
+    draftHint ? 'Review flagged text' : thinking ? 'Send after this answer' : 'Send'
+  );
+  let content = $state<HTMLElement>();
   let scroller = $state<HTMLElement | undefined>();
   let box = $state<HTMLTextAreaElement | undefined>();
   let form = $state<HTMLFormElement | undefined>();
@@ -405,16 +453,15 @@
   $effect(() => {
     if (progress?.draft) written.chat = id;
   });
-  // The answer as it is written stays in view, unless you have scrolled up to read.
-  $effect.pre(() => {
-    void chatAsks.at(-1)?.id;
-    void progress?.updates?.length;
-    void progress?.draft.length;
-    void progress?.steps.length;
-    void chats.liveSets?.[id];
-    const s = scroller;
-    if (!s || !atChatTail(s)) return;
-    void tick().then(() => s.scrollTo({ top: s.scrollHeight }));
+  // Follow actual layout, including late cards, image loads and composer height changes.
+  $effect(() => {
+    void id;
+    if (!scroller || !content) return;
+    tail = followTail(scroller, content);
+    return () => {
+      tail?.destroy();
+      tail = undefined;
+    };
   });
 
   /** An answer that was showing as it was written takes its place without rising in again. */
@@ -444,7 +491,19 @@
 
   $effect(() => {
     void id;
-    void tick().then(() => box?.focus());
+    const field = box;
+    if (!field) return;
+    const stop = watchComposer(field);
+    let active = true;
+    void tick().then(() => {
+      if (!active) return;
+      field.focus({ preventScroll: true });
+      restoreCaret(field);
+    });
+    return () => {
+      active = false;
+      stop();
+    };
   });
 
   // A toast sits above the message box, so it never covers what is being typed.
@@ -455,20 +514,6 @@
     return () => {
       if (toasts.above === el) toasts.above = null;
     };
-  });
-
-  // A finished reply must not pull someone away from an earlier update.
-  let viewing = '';
-  $effect.pre(() => {
-    void all.length;
-    void thinking;
-    const s = scroller;
-    const entering = viewing !== id;
-    viewing = id;
-    if (!entering && s && !atChatTail(s)) return;
-    void tick().then(() =>
-      scroller?.scrollTo({ top: scroller.scrollHeight, behavior: ms(1) ? 'smooth' : 'auto' })
-    );
   });
 
   // The box grows with what is typed, up to about six lines.
@@ -522,8 +567,18 @@
     if (all.some((l) => l.blocked)) chats.lines[id] = all.filter((l) => !l.blocked);
   }
 
+  function showFlaggedText() {
+    if (!draftHint || !box) return;
+    const start = inputOffset(box.value, draftHint);
+    const word = box.value.slice(start).match(/^\S+/u)?.[0] ?? '';
+    box.focus();
+    box.setSelectionRange(start, start + word.length);
+  }
+
   /** Sends what is typed. While Uuli answers it waits its turn, unless `now`. */
   function submit(q?: string, now = false, review?: string) {
+    // A second click or Enter should locate the issue, never retry or approve it.
+    if (q === undefined && !review && draftHint) return showFlaggedText();
     const files = q === undefined ? composer.files : [];
     const t = withMarkers(q ?? text, files);
     if (!t || !id || savingModel) return;
@@ -592,7 +647,9 @@
   }
 
   async function remove() {
-    if (!(await runSave(() => removeChat(id), toast))) return;
+    const target = id;
+    if (!(await reviewTrees([target], 'Delete')) || id !== target) return;
+    if (!(await runSave(() => removeChat(target), toast))) return;
     await goto(chats.list[0] ? `/chats/${chats.list[0].id}` : '/home');
   }
 
@@ -738,6 +795,12 @@
   }
 
   /** The day a "tell me about my day" chat is about, when its context names one. */
+  const sourceChat = $derived(
+    chat?.context?.startsWith('handoff:')
+      ? chats.list.find((row) => row.id === chat?.context?.slice(8))
+      : undefined
+  );
+  const delegated = $derived(chats.list.filter((row) => row.context === 'handoff:' + id));
   const day = $derived(chat?.context?.startsWith('day:') ? chat.context.slice(4) : '');
   const SUGGEST =
     new Date().getHours() < 12
@@ -804,12 +867,16 @@
 {/snippet}
 
 {#snippet decisions(receipts?: string[], actions = false)}
-  {#if receipts?.length}
+  <!-- Older turns recorded each successful CLI use as another permission choice. -->
+  {@const visible = actions
+    ? receipts
+    : receipts?.filter((text) => text !== 'Used the session’s saved CLI connection.')}
+  {#if visible?.length}
     <ul
       class="text-small text-content-secondary flex flex-col gap-1.5"
       aria-label={actions ? 'Your actions' : 'Your permission choices'}
     >
-      {#each receipts as receipt}
+      {#each visible as receipt}
         <li class="flex items-start gap-2">
           <span class="mt-0.5 shrink-0"><Icon name={actions ? 'check' : 'key'} size={15} /></span>
           <span class="copyable break-words">{receipt}</span>
@@ -1104,7 +1171,7 @@
     <div class="min-w-0 flex-1">
       <!-- A private chat's real title shows only here; lists show "Private chat, <day>". -->
       <h1 class="text-heading font-display flex items-center gap-2 font-semibold">
-        <span class="truncate">{chats.titles[id] || chat?.title || 'New chat'}</span>
+        {#key id}<ChatTitle {id} title={chats.titles[id] || chat?.title || 'New chat'} />{/key}
         {#if chat?.private}
           <span
             class="text-content-muted shrink-0"
@@ -1116,6 +1183,7 @@
           </span>
         {/if}
       </h1>
+      {#if import.meta.env.DEV}{#key id}<ChatResources chat={id} />{/key}{/if}
       {#if confirming && saysKept(ask, id)}
         <p class="text-content-secondary text-small" role="status">
           What Uuli learned from it stays on What matters, under {TOLD.heading}.
@@ -1124,18 +1192,8 @@
         <p class="text-content-muted text-small truncate">About your day, {dateWords(day)}</p>
       {/if}
     </div>
-    <div class="flex shrink-0 items-center gap-1">
-      <a
-        href={NO_AI_LINE.href}
-        data-chat-ai
-        class="pressable text-accent-label bg-accent-surface text-small me-1 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 font-medium hover:bg-surface-inset"
-        aria-label={currentAI ? 'Chat AI, ' + providerLabel + '. Open AI settings' : providerLabel}
-        title={currentAI
-          ? 'Chat AI · ' + providerLabel + ' · Open AI settings'
-          : 'Open AI settings'}
-      >
-        <Icon name="sparkle" size={14} />{providerLabel}
-      </a>
+    <div class="flex min-w-0 items-center gap-1">
+      {#key id}<ChatFind view={scroller} jumped={() => tail?.jumped()} />{/key}
       <button
         type="button"
         class="{ICON_BTN} text-content-muted hover:bg-surface-card-hover"
@@ -1172,6 +1230,12 @@
         <Icon name="trash" size={17} />
       </button>
     </div>
+    {#if sourceChat}<a
+        class="pressable text-accent-label text-small shrink-0 font-semibold"
+        href={'/chats/' + encodeURIComponent(sourceChat.id)}
+      >
+        Source chat
+      </a>{/if}
     {#if chat?.context?.startsWith('task:')}<a
         class="pressable text-accent-label text-small shrink-0 font-semibold"
         href={'/list#item=' + encodeURIComponent(chat.context.slice(5))}
@@ -1179,12 +1243,33 @@
         Back to task
       </a>{/if}
   </header>
+  {#if delegated.length}
+    {#key id}
+      <details class="mx-auto w-full max-w-[44rem] px-4 py-2 text-small">
+        <summary class="cursor-pointer text-content-secondary">
+          {delegated.length}
+          {delegated.length === 1 ? 'chat' : 'chats'} started here
+        </summary>
+        <div class="flex flex-wrap gap-x-4 gap-y-2 pt-2 max-h-32 overflow-y-auto">
+          {#each delegated as child (child.id)}
+            <a
+              class="pressable text-accent-label font-semibold wrap-anywhere"
+              href={'/chats/' + encodeURIComponent(child.id)}
+            >
+              {child.title}
+            </a>
+          {/each}
+        </div>
+      </details>
+    {/key}
+  {/if}
   {#if savingPanel === id}
     <div class="mx-auto my-2 max-h-[40vh] w-full max-w-[44rem] overflow-auto px-4">
       {#key id}<FileSaving chat={id} />{/key}
     </div>
   {/if}
   {#if confirming}
+    {@const work = deletionWork([id])}
     <div data-confirm-delete class="mx-auto my-2 w-full max-w-[44rem] px-4">
       <ActionCard
         icon="trash"
@@ -1197,12 +1282,16 @@
             ? 'The conversation will be deleted. What Uuli learned stays in What matters.'
             : 'This removes the conversation. You can’t undo this.'}
       >
+        {#if work}<DeleteWork {work} />{/if}
         <div class="action-footer">
-          <Button disabled={!mayDelete(ask, id)} onclick={askRemove}>Delete chat</Button><Button
-            variant="quiet"
-            onclick={cancelConfirm}
+          <Button variant="secondary" onclick={cancelConfirm}>Cancel</Button>
+          <Button
+            variant="danger"
+            class="text-status-danger-label! bg-status-danger-surface!"
+            disabled={!mayDelete(ask, id)}
+            onclick={askRemove}
           >
-            Cancel
+            {work ? 'Stop work and delete' : 'Delete chat'}
           </Button>
         </div>
       </ActionCard>
@@ -1229,9 +1318,17 @@
   <div
     bind:this={scroller}
     onscroll={readTail}
-    class="min-h-0 flex-1 overflow-y-auto px-6 py-6 md:px-9"
+    class="min-h-0 flex-1 overflow-y-auto ps-6 pe-11 py-6 md:ps-9 [overflow-anchor:none]"
   >
-    <div class="@container mx-auto flex min-h-full max-w-[44rem] flex-col gap-5">
+    {#if lines.some((l) => l.role === 'you')}{#key id}<PromptNav
+          view={scroller}
+          {box}
+          jumped={() => tail?.jumped()}
+        />{/key}{/if}
+    <div
+      bind:this={content}
+      class="@container mx-auto flex min-h-full max-w-[44rem] flex-col gap-5"
+    >
       {#each timeline as l (l.key ?? l.id)}
         <!-- One line that cannot be shown never takes the chat with it: it shows plainly, and the
              error goes to the server's log. -->
@@ -1239,7 +1336,12 @@
           {#if 'change' in l}
             <ChangeSummary sets={[l.change]} chat={id} drafts={draftsIn(l.trail)} />
           {:else if 'permit' in l}
-            <div class="max-w-[85%]" in:land={{ duration: 200 }}>
+            <div
+              data-approval={l.id}
+              tabindex="-1"
+              class="max-w-[85%] rounded-16 focus:outline-accent focus:outline-2"
+              in:land={{ duration: 200 }}
+            >
               <PermitCard ask={l.permit} />
             </div>
           {:else if l.post}
@@ -1254,7 +1356,7 @@
                 <span aria-hidden="true">·</span>
                 {#if Number.isFinite(sentTime(l))}{@render timestamp(l)}{:else}{took(l.post.at)} in{/if}
               </header>
-              <div class="markdown text-reading copyable break-words">
+              <div data-find-text class="markdown text-reading copyable break-words">
                 {@html renderMarkdown(l.text)}
               </div>
               <div class="-ms-2 flex flex-wrap items-center gap-0.5">
@@ -1262,12 +1364,15 @@
               </div>
             </article>
           {:else if l.role === 'you'}
+            {@const delivery = receipts.delivery.get(l.id)}
             <div
+              data-prompt
               class="group ms-auto flex max-w-[85%] flex-col items-end gap-1"
               in:land={{ duration: 200 }}
             >
               <div class="relative">
                 <p
+                  data-find-text
                   class="copyable bg-surface-inset text-reading rounded-14 rounded-ee-4 px-3.5 py-2 break-words whitespace-pre-wrap"
                 >
                   <span class="sr-only">You: </span>{bubbleText(l)}
@@ -1321,6 +1426,15 @@
                 <span class="me-2">{@render timestamp(l)}</span>
                 {@render keepActions(l, lineActions(l))}
               </div>
+              {#if delivery}
+                <p
+                  role="status"
+                  class="text-caption text-content-secondary flex items-start justify-end gap-1.5"
+                >
+                  <Icon name={delivery === 'sent' ? 'check' : 'alert'} size={14} class="shrink-0" />
+                  {FOLLOW_UP[delivery]}
+                </p>
+              {/if}
             </div>
             {#if l.failed}
               <p class="text-status-danger-label text-small ms-auto -mt-3.5" role="status">
@@ -1334,7 +1448,7 @@
           {:else}
             {@const held = heldLink(l.held)}
             {@const actions = lineActions(l)}
-            {@render decisions(l.trail?.decisions)}
+            {@render decisions(receipts.decisions.get(l.id) ?? l.trail?.decisions)}
             <article
               class="group flex min-w-0 flex-col gap-3"
               aria-label="Uuli's answer"
@@ -1345,7 +1459,7 @@
               {:else}
                 <!-- Uuli's own words, then each piece the AI wrote to send, a card with its own Copy. -->
                 {#if l.text.trim()}
-                  <div class="markdown text-reading copyable break-words">
+                  <div data-find-text class="markdown text-reading copyable break-words">
                     {@html renderMarkdown(l.text)}
                   </div>
                 {/if}
@@ -1627,7 +1741,7 @@
       <span class="sr-only" aria-live="polite">{progress?.updates?.at(-1)?.text ?? ''}</span>
       {#if waitingForSetup}
         {#if progress?.draft}
-          <div class="markdown text-reading break-words" role="status">
+          <div data-find-text class="markdown text-reading break-words" role="status">
             {@html renderMarkdown(progress.draft)}
           </div>
         {/if}
@@ -1655,7 +1769,7 @@
             {/if}
             <p class="sr-only" role="status">{current?.text ?? ''}</p>
             {#if progress.draft}
-              <div class="markdown text-reading break-words" aria-hidden="true">
+              <div data-find-text class="markdown text-reading break-words" aria-hidden="true">
                 {@html renderMarkdown(progress.draft)}
               </div>
             {/if}
@@ -1715,33 +1829,35 @@
   </div>
 
   <div class="max-h-[50vh] overflow-y-auto px-6 pt-1 pb-3 md:px-9">
-    {#if liveLine || updateCount}
-      <div class="mx-auto mb-1 flex max-w-[44rem] flex-wrap items-center justify-end gap-2">
-        {#if liveLine}
-          <span class="text-content-secondary text-caption me-auto">
-            {chatAsks.length ? 'Waiting for your approval' : 'Working'} · {took(elapsed)}
-            {#if !chatAsks.length && quiet >= 60000}
-              · Last activity {took(quiet)} ago
-            {/if}
-          </span>
-        {/if}
-        {#if updateCount}
-          <button
-            type="button"
-            class="text-accent-label text-caption rounded-6 px-2 py-1 font-medium hover:underline"
-            onclick={jumpToUpdates}
-          >
-            {updateCount === 1 ? '1 new update' : updateCount + ' new updates'}
-          </button>
-        {/if}
-        {#if liveLine}
-          {@const line = liveLine}
-          <Button size="sm" variant="secondary" onclick={() => void stopAnswer(line)}>
-            Stop answering
-          </Button>
-        {/if}
-      </div>
-    {/if}
+    {#snippet activity()}
+      {#if liveLine}
+        <span class="text-content-secondary text-caption tabular-nums">
+          {chatAsks.some((a) => a.questions)
+            ? 'Waiting for your answer'
+            : awaitingApproval
+              ? 'Waiting for approval'
+              : 'Working'} · {took(elapsed)}
+          {#if !awaitingApproval && quiet >= 60000}
+            · Last activity {took(quiet)} ago
+          {/if}
+        </span>
+      {/if}
+      {#if updateCount}
+        <button
+          type="button"
+          class="text-accent-label text-caption rounded-6 px-2 py-1 font-medium hover:underline"
+          onclick={jumpToUpdates}
+        >
+          {updateCount === 1 ? '1 new update' : updateCount + ' new updates'}
+        </button>
+      {/if}
+      {#if liveLine}
+        {@const line = liveLine}
+        <Button size="sm" variant="quiet" onclick={() => void stopAnswer(line)}>
+          Stop answering
+        </Button>
+      {/if}
+    {/snippet}
     {#if transcribing}
       <p class="text-small text-content-secondary mx-auto max-w-[44rem]" role="status">
         Transcribing on this Mac…
@@ -1769,7 +1885,13 @@
       <LiveWritesAsk chat={id} line={lastLine.id} />
     {/if}
     <!-- Reads the work again whenever an answer starts or lands, so its Apply shows with it. -->
-    <WorkBar chat={id} answers={lines.length * 2 + (thinking ? 1 : 0)} />
+    {#if import.meta.env.DEV}<PullBar chat={id} />{/if}
+    <WorkBar
+      chat={id}
+      answers={lines.length * 2 + (thinking ? 1 : 0)}
+      answering={!!liveLine}
+      activity={liveLine || updateCount ? activity : undefined}
+    />
     {#if quickChanges}
       <div
         class="settle-in mx-auto mb-2 flex w-full max-w-[44rem] flex-wrap gap-2"
@@ -1799,8 +1921,19 @@
             rows="1"
             placeholder={listening ? 'Listening…' : 'Message Uuli'}
             aria-label="Message Uuli"
-            class="composer-scroll copyable text-reading placeholder:text-content-muted min-w-0 flex-auto resize-none bg-transparent py-1.5 pe-2 outline-none"
+            aria-describedby={draftHint ? 'draft-warning' : undefined}
+            class="composer-scroll copyable cursor-text caret-content-primary text-reading placeholder:text-content-muted min-w-0 flex-auto resize-none bg-transparent py-1.5 pe-2 outline-none"
             onkeydown={typing}></textarea>
+          {#if draftHint}
+            <DraftWarning
+              hint={draftHint}
+              provider={currentAI ? AI_NAME[currentAI] : 'your AI'}
+              {thinking}
+              busy={savingModel}
+              locate={showFlaggedText}
+              approve={(now, review) => submit(undefined, now, review)}
+            />
+          {/if}
           {#snippet actions()}
             <button
               type="button"
@@ -1824,13 +1957,15 @@
             <!-- One filled button in view: while "What's true?" is open, its Save is the filled one. -->
             <Button
               type="submit"
-              variant={wrong ? 'quiet' : 'primary'}
-              class="size-9! px-0! disabled:scale-90 disabled:opacity-30!"
+              variant={draftHint || wrong ? 'quiet' : 'primary'}
+              class="size-9! px-0! disabled:scale-90 disabled:opacity-30! {draftHint
+                ? 'bg-status-caution-surface! text-status-caution-label! ring-1 ring-status-caution'
+                : ''}"
               disabled={savingModel || (!text.trim() && !composer.files.length)}
-              aria-label={thinking ? 'Send after this answer' : 'Send'}
-              title={thinking ? 'Send after this answer' : 'Send'}
+              aria-label={sendLabel}
+              title={sendLabel}
             >
-              <Icon name="send" size={17} stroke={2} />
+              <Icon name={draftHint ? 'alert' : 'send'} size={draftHint ? 20 : 17} stroke={2} />
             </Button>
           {/snippet}
         </Attachments>
@@ -1846,51 +1981,7 @@
           }}
         />{/key}
     </form>
-    {#if hint && !composerWarning}
-      <div
-        class="text-small mx-auto mt-2 flex max-w-[44rem] flex-wrap items-center justify-center gap-2"
-      >
-        <p class="text-content-secondary min-w-48 flex-1" role="status">
-          {reviewInput(hint, 'your draft')}
-          {#if hint.review}
-            Sending shares the full text with {currentAI ? AI_NAME[currentAI] : 'your AI'}. You can
-            read it in this window until it closes or reloads. Uuli won’t save it in chat history.
-          {:else}This draft stays in this window.{/if}
-        </p>
-        <Button
-          size="sm"
-          variant="quiet"
-          onclick={() => {
-            if (!hint || !box) return;
-            const offset = inputOffset(box.value, hint);
-            box.focus();
-            box.setSelectionRange(offset, offset);
-          }}
-        >
-          Go to text
-        </Button>
-        {#if hint.review}
-          <Button
-            size="sm"
-            variant="quiet"
-            disabled={savingModel}
-            onclick={() => submit(undefined, false, hint?.review)}
-          >
-            {thinking ? 'Queue anyway' : 'Send anyway'}
-          </Button>
-          {#if thinking}
-            <Button
-              size="sm"
-              variant="quiet"
-              disabled={savingModel}
-              onclick={() => submit(undefined, true, hint?.review)}
-            >
-              Send now
-            </Button>
-          {/if}
-        {/if}
-      </div>
-    {:else}
+    {#if !draftHint}
       <p class="text-content-muted text-caption mx-auto mt-2 max-w-[44rem] text-center">
         {#if composerWarning}
           <span class="text-status-danger-label" role="status">{composerWarning}</span>

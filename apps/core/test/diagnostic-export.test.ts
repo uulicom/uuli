@@ -19,6 +19,46 @@ const post = (payload: unknown) =>
   } as Parameters<typeof POST>[0]);
 const secret = 'pretend-token-do-not-save@example.invalid';
 
+test('slow reads report just their phase and elapsed time, even when a read throws', async (t) => {
+  const { timeRead } = await import('#lib/server/timing.ts');
+  const db = openHistory(join(root, 'slow-reads'));
+  t.after(() => db.close());
+  let ms = 0;
+  t.mock.method(performance, 'now', () => ms);
+  await withHistory(db, async () => {
+    await timeRead('search.index', async () => (ms += 249));
+    assert.equal(
+      await timeRead('recall.names', async () => {
+        ms += 250;
+        return secret;
+      }),
+      secret
+    );
+    await assert.rejects(
+      timeRead('cares.refresh', async () => {
+        ms += 700;
+        throw new Error(secret);
+      })
+    );
+    // @ts-expect-error neither a caller's label nor a query is a permitted phase
+    record('read.slow', { phase: secret, ms: 500 });
+    // @ts-expect-error no search terms beside a valid phase
+    record('read.slow', { phase: 'search.index', ms: 500, query: secret });
+  });
+  const rows = db.read(0);
+  assert.deepEqual(
+    rows.map((r) => r.data),
+    [
+      { phase: 'recall.names', ms: 250 },
+      { phase: 'cares.refresh', ms: 700 }
+    ]
+  );
+  assert.ok(!JSON.stringify(rows).includes(secret));
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  assert.match(strFromU8(files['events.jsonl']), /"event":"read.slow"/);
+  for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
+});
+
 test('the same closed schema guards storage, report and clear', async () => {
   const dir = join(root, 'log', 'Diagnostics');
   const downloads = join(process.env.HOME!, 'Downloads');
@@ -40,8 +80,10 @@ test('the same closed schema guards storage, report and clear', async () => {
       'provider.check',
       'mcp.denied',
       'chat.stopped',
+      'chat.commitSelection',
       'voice.state',
       'chat.failed',
+      'hud.notification',
       'ui.failed',
       'database.operation',
       'openBrain.import',
@@ -66,6 +108,8 @@ test('the same closed schema guards storage, report and clear', async () => {
       }
     }
     record('openBrain.import', { outcome: 'complete', token: secret } as { outcome: 'complete' });
+    // @ts-expect-error commit selections must never log file names
+    record('chat.commitSelection', { outcome: 'committed', files: [secret] });
     const rows = db.read(0);
     assert.equal(rows.length, 3);
     assert.equal(db.add({ ...rows[0], build: secret }), false);
@@ -230,22 +274,58 @@ test('a rename never records the new title', async (t) => {
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
   assert.match(strFromU8(files['events.jsonl']), /chat.rename/);
 });
-test('file permissions export only a scope and outcome, never the folder or chat', async (t) => {
-  const db = openHistory(join(root, 'saving'));
+test('a handoff stores and exports only the batch outcome', async (t) => {
+  const db = openHistory(join(root, 'handoff'));
   t.after(() => db.close());
   await withHistory(db, () => {
-    const event = { scope: 'chat', mode: 'chat', outcome: 'saved' } as const;
-    record('chat.fileSaving', event);
-    record('chat.fileSaving', { ...event, folder: secret } as typeof event);
-    record('chat.fileSaving', { ...event, scope: secret as 'chat' });
+    record('chat.handoff', { outcome: 'partial' });
+    record('chat.handoff', { outcome: 'started', brief: secret } as { outcome: 'started' });
+    record('chat.handoff', { outcome: secret as 'declined' });
   });
   assert.equal(db.read(0).length, 1);
   assert.ok(!JSON.stringify(db.read(0)).includes(secret));
   const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
+  assert.match(strFromU8(files['events.jsonl']), /chat.handoff/);
+});
+test('file permissions export only a scope and outcome, never the folder or chat', async (t) => {
+  const db = openHistory(join(root, 'saving'));
+  t.after(() => db.close());
+  await withHistory(db, () => {
+    const event = { scope: 'chat', mode: 'chat', outcome: 'saved' } as const;
+    record('chat.worktree', { outcome: 'created' });
+    record('chat.worktree', { outcome: 'trashed' });
+    record('chat.worktree', { outcome: 'deleted' });
+    record('chat.worktree', { outcome: 'failed', folder: secret } as { outcome: 'failed' });
+    record('chat.fileSaving', event);
+    record('chat.fileSaving', { ...event, folder: secret } as typeof event);
+    record('chat.fileSaving', { ...event, scope: secret as 'chat' });
+  });
+  assert.equal(db.read(0).length, 4);
+  assert.ok(!JSON.stringify(db.read(0)).includes(secret));
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
   assert.match(strFromU8(files['events.jsonl']), /chat.fileSaving/);
+  assert.match(strFromU8(files['events.jsonl']), /deleted/);
+  assert.match(strFromU8(files['events.jsonl']), /trashed/);
 });
 
+test('package approvals omit the command and project from storage and exports', async (t) => {
+  const db = openHistory(join(root, 'package-approval'));
+  t.after(() => db.close());
+  await withHistory(db, () => {
+    record('chat.packagePermission', { outcome: 'allowed' });
+    record('chat.packagePermission', { outcome: 'allowed', command: secret, folder: secret } as {
+      outcome: 'allowed';
+    });
+    record('chat.packagePermission', { outcome: secret as 'declined' });
+  });
+  assert.equal(db.read(0).length, 1);
+  assert.ok(!JSON.stringify(db.read(0)).includes(secret));
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
+  assert.match(strFromU8(files['events.jsonl']), /chat.packagePermission/);
+});
 test('web failures store and export only known outcomes', async (t) => {
   const db = openHistory(join(root, 'web'));
   t.after(() => db.close());
@@ -466,6 +546,35 @@ test('model choices omit profile, model and reasoning in history and exports', a
   });
 });
 
+test('environment events omit commands, paths and values in history and exports', async (t) => {
+  const db = openHistory(join(root, 'environment'));
+  t.after(() => db.close());
+  const data = { phase: 'launch', outcome: 'failed', issue: 'temporary' } as const;
+  await withHistory(db, async () => {
+    trace(() => {
+      record('chat.environment', data);
+      for (const extra of [
+        { phase: secret },
+        { outcome: secret },
+        { issue: secret },
+        { variables: secret },
+        { model: secret },
+        { command: secret },
+        { project: secret },
+        { folder: secret }
+      ])
+        record('chat.environment', { ...data, ...extra } as typeof data);
+    });
+    assert.deepEqual(
+      db.read(0).map((r) => r.data),
+      [data]
+    );
+    const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+    assert.deepEqual(JSON.parse(strFromU8(files['events.jsonl']).trim()).data, data);
+    for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
+  });
+});
+
 test('connection diagnostics omit connector details in history and exports', async (t) => {
   const db = openHistory(join(root, 'connection'));
   t.after(() => db.close());
@@ -604,4 +713,36 @@ test('app launch logs and exports an outcome without app or file names', async (
   const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
   assert.match(strFromU8(files['events.jsonl']), /chat.launch/);
+});
+
+test('HUD actions keep only the outcome in local history and exports', async () => {
+  const db = openHistory(join(root, 'hud'));
+  await withHistory(db, async () => {
+    record('hud.notification', { outcome: 'opened' });
+    // @ts-expect-error HUD chat names and commands must never be stored
+    record('hud.notification', { outcome: 'failed', title: secret, command: secret });
+  });
+  const rows = db.read(0);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].data, { outcome: 'opened' });
+  assert.ok(!JSON.stringify(rows).includes(secret));
+  const archive = await bundle(db, { action: 'export', range: 'day' });
+  const files = unzipSync(archive!.bytes);
+  assert.match(strFromU8(files['events.jsonl']), /hud.notification/);
+  for (const contents of Object.values(files)) assert.ok(!strFromU8(contents).includes(secret));
+  db.close();
+});
+test('GitHub outcomes never record branch or repository details', async (t) => {
+  const db = openHistory(join(root, 'pulls'));
+  t.after(() => db.close());
+  await withHistory(db, () => {
+    const event = { outcome: 'merged' } as const;
+    record('chat.pull', event);
+    record('chat.pull', { ...event, branch: secret, repo: secret } as typeof event);
+  });
+  assert.equal(db.read(0).length, 1);
+  assert.ok(!JSON.stringify(db.read(0)).includes(secret));
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
+  assert.match(strFromU8(files['events.jsonl']), /chat.pull/);
 });

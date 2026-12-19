@@ -1,3 +1,4 @@
+import { watching, pullLabels, type PullState } from './pull-status.ts';
 import type { Line } from './thread.ts';
 import type { ChatActivity } from './progress.ts';
 
@@ -7,19 +8,23 @@ export type Group = (typeof groups)[number];
 export type ChatStatus = {
   group: Group;
   label: string;
-  icon: 'alert' | 'check' | 'clock' | 'pause' | 'key';
+  icon: 'chat' | 'alert' | 'check' | 'clock' | 'pause' | 'key';
   duration?: number;
 };
 
 export function chatStatus(
   running: boolean,
-  permission: boolean,
+  permission: boolean | 'question',
   unread: boolean,
   lines: readonly Line[] = [],
-  review = false
+  review = false,
+  blocked = false,
+  pull?: PullState
 ): ChatStatus | undefined {
+  if (permission === 'question') return { group: 'Needs you', label: 'Question', icon: 'chat' };
   if (permission) return { group: 'Needs you', label: 'Approval needed', icon: 'key' };
   if (review) return { group: 'Needs you', label: 'Review needed', icon: 'key' };
+  if (running && blocked) return { group: 'Needs you', label: 'Blocked', icon: 'alert' };
   if (running) return { group: 'Running', label: 'Running', icon: 'clock' };
   const last = lines.at(-1);
   const trail = last?.trail;
@@ -34,6 +39,21 @@ export function chatStatus(
     )
   )
     return { group: 'Needs you', label: 'Review needed', icon: 'key' };
+  if (unread && trail?.blocked && !trail.stopped)
+    return { group: 'Needs you', label: 'Blocked', icon: 'alert' };
+  if (pull && pull !== 'stopped' && pull !== 'closed') {
+    if (watching(pull))
+      return {
+        group: 'Running',
+        label: pull === 'monitoring' || pull === 'awaitingDraft' ? pullLabels[pull] : 'Watching PR',
+        icon: 'clock'
+      };
+    if (
+      ['created', 'merged', 'green', 'ciPassed', 'noCI', 'draftReady', 'ciStopped'].includes(pull)
+    )
+      return { group: 'Finished', label: pullLabels[pull], icon: 'check' };
+    return { group: 'Needs you', label: pullLabels[pull], icon: 'alert' };
+  }
   if (!unread || last?.role !== 'uuli') return;
   return trail?.stopped
     ? { group: 'Finished', label: 'Stopped', icon: 'pause', duration: trail.ms }

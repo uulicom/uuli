@@ -14,6 +14,8 @@ mod overlay;
 mod page_zoom;
 #[cfg(target_os = "macos")]
 mod pill;
+#[cfg(all(target_os = "macos", debug_assertions))]
+mod runtime;
 mod server;
 mod startup;
 use startup::{Issue, Step};
@@ -58,6 +60,16 @@ fn desktop_dev(app: &AppHandle) -> bool {
 }
 
 fn main() {
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == runtime::FLAG)
+    {
+        if runtime::run().is_err() {
+            std::process::exit(1);
+        }
+        return;
+    }
     let builder = tauri::Builder::<Wry>::default();
     // A second Uuli on Windows brings the running one's window forward and quits, before it
     // starts anything of its own (apps/desktop/CLAUDE.md, step 1). macOS keeps one copy of an
@@ -146,6 +158,7 @@ fn main() {
         startup::startup_export,
         appearance::set_appearance,
         pill::pill_settings,
+        pill::pill_open,
         pill::pill_chat,
         pill::audio::pill_audio,
         pill::audio::pill_warp,
@@ -245,7 +258,7 @@ fn start(app: &AppHandle) {
     };
     startup::step(Step::Checking);
     show_loading(app);
-    if server::port_taken(port) {
+    if !(dev && !fresh) && server::port_taken(port) {
         return startup_error(
             app,
             Issue::Busy,
@@ -275,11 +288,14 @@ fn start(app: &AppHandle) {
 
     // A new key for this launch: the windows sign in with it, and Node gets it
     // on its stdin.
-    match server::new_key() {
-        Ok(key) => server::set_key(key),
-        Err(_) => return startup_error(app, Issue::Key, "Uuli could not create a sign-in key."),
+    if !dev || fresh {
+        match server::new_key() {
+            Ok(key) => server::set_key(key),
+            Err(_) => {
+                return startup_error(app, Issue::Key, "Uuli could not create a sign-in key.")
+            }
+        }
     }
-
     let (home, log) = if dev {
         let home = if fresh {
             let Ok(id) = server::new_key() else {
@@ -330,7 +346,11 @@ fn start(app: &AppHandle) {
         code,
         resources,
         port,
-        path: env::login_path(),
+        path: if dev && !fresh {
+            String::new()
+        } else {
+            env::login_path()
+        },
         home,
         log,
     };
@@ -365,6 +385,14 @@ fn start(app: &AppHandle) {
             menu::start(app.clone(), port);
         }
     };
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    if dev && !fresh {
+        startup::step(Step::Starting);
+        if let Err((issue, message)) = runtime::attach(&server.home, on_ready) {
+            startup_error(app, issue, message);
+        }
+        return;
+    }
     if let Err((issue, message)) = server.supervise(on_ready) {
         startup_error(app, issue, &message);
     }
@@ -544,10 +572,14 @@ fn show(app: &AppHandle) {
         .get_webview_window(MAIN)
         .or_else(|| app.get_webview_window(LOADING));
     if let Some(window) = window {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
+        let _ = bring_forward(&window);
     }
+}
+
+fn bring_forward(window: &WebviewWindow) -> tauri::Result<()> {
+    window.show()?;
+    window.unminimize()?;
+    window.set_focus()
 }
 
 /// The menu bar item "Ask Uuli about this app" and Control Option U. On the Mac they open the

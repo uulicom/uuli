@@ -11,6 +11,9 @@ export interface WorkDiffLine {
 }
 
 export interface WorkItem {
+  at?: string;
+  allowSessionSaving?: boolean;
+  dirty?: boolean;
   id: string;
   kind: 'edit' | 'write' | 'create' | 'delete' | 'move' | 'command' | 'check' | 'commit';
   path?: string;
@@ -43,6 +46,8 @@ export interface WorkItem {
 }
 
 export interface WorkSet {
+  sessionId?: string;
+  partial?: boolean;
   id: string;
   message: string | null;
   at: string;
@@ -56,7 +61,12 @@ export interface WorkSet {
 
 export interface WorkSession {
   id: string;
+  isolated: boolean;
+  cleanup?: { token: string; deleteToken: string; dirty: boolean } | { reason: string };
+  requestId?: string;
+  connectors?: boolean;
   commandsFine: boolean;
+  fileSaving?: 'default' | 'auto' | 'review';
   folder: string;
   ends: string;
   checks: string[];
@@ -65,13 +75,31 @@ export interface WorkSession {
   fetchesFine: string | null;
   fetches: boolean;
   commands: boolean;
-  toCommit: number;
-  theirs: boolean;
+  branch: string;
+  files: string[];
+  review: string;
+  excluded: number;
+  exclusions: { reason: string; paths: string[]; selectable: boolean }[];
+  unavailable: boolean;
+  blocked: boolean;
 }
 
+export type WorkOffer = {
+  previews?: boolean;
+  purpose?: import('./checkout.ts').PreviewPurpose;
+  mode?: import('./models.ts').ChatMode;
+  downloads?: boolean;
+  requestId?: string;
+  base: 'main' | 'local' | 'head';
+  path: string;
+  shown: string;
+  isolated: boolean;
+  resume: string | null;
+};
 export interface WorkView {
   session: WorkSession | null;
-  offers: { path: string; shown: string }[];
+  offers: WorkOffer[];
+  project: WorkOffer | null;
 }
 
 class Work {
@@ -86,11 +114,13 @@ class Work {
    * answer that arrives late never replaces a newer one. A failed read keeps what it had and says so
    * (`failed`).
    */
-  async load(chat: string): Promise<void> {
+  async load(chat: string, ending = false): Promise<void> {
     const n = ++this.#asked;
     let v: WorkView | null = null;
     try {
-      const r = await fetch(`/api/chats/${encodeURIComponent(chat)}/work`);
+      const r = await fetch(
+        `/api/chats/${encodeURIComponent(chat)}/work${ending ? '?ending=1' : ''}`
+      );
       if (r.ok) v = (await r.json()) as WorkView;
     } catch (e) {
       console.error('uuli: could not read what this chat changed', e);

@@ -9,6 +9,28 @@ import * as windows from './files-windows.ts';
 import { runAction } from './run.ts';
 import { unavailable, type Unavailable } from './unavailable.ts';
 
+/** Native macOS folder dialog. No shell, project data or input paths in the script. */
+export async function chooseProjectFolder(): Promise<string | null | Unavailable> {
+  const off = unavailable('choose-folder');
+  if (off) return off;
+  const script = [
+    'activate',
+    'try',
+    'return POSIX path of (choose folder with prompt "Choose a project folder for Uuli")',
+    'on error number -128',
+    'return ""',
+    'end try'
+  ];
+  const result = await runAction(
+    '/usr/bin/osascript',
+    script.flatMap((line) => ['-e', line]),
+    { timeoutMs: 300_000 }
+  );
+  if (!result.ok) throw new Error('Could not open the project folder picker.');
+  const path = result.stdout.replace(/\n$/, '');
+  return path || null;
+}
+
 const AS_TRASH = [
   'on run argv',
   'set out to ""',

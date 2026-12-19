@@ -1,6 +1,11 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { get, send, Refused } from '#lib/api.ts';
+  import CliAccess from './CliAccess.svelte';
+  import DevelopmentSettings from './DevelopmentSettings.svelte';
+  import { asSetup, setupProblem, type Setup } from './development.ts';
+  import Button from '#lib/ui/Button.svelte';
+  import Icon from '#lib/ui/Icon.svelte';
   import Confirm from '#lib/ui/Confirm.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
@@ -8,6 +13,8 @@
   import { chatsWord, moveChats, type ChatFolder } from './folders.svelte.ts';
   import {
     defaultEfforts,
+    modes,
+    type ChatMode,
     modelOf,
     reasoningOf,
     type ChatModels,
@@ -20,26 +27,62 @@
     defaults,
     ids,
     done,
+    dirty = $bindable(false),
+    busy = $bindable(false),
     close
   }: {
     folder: ChatFolder;
     defaults: FolderDefaults;
     ids?: string[];
     done?: () => void;
+    dirty?: boolean;
+    busy?: boolean;
     close: () => void;
   } = $props();
+  let visited = $state(false);
+  $effect(() => {
+    if (tab === 'Development environment') visited = true;
+  });
   const initial = untrack(() => defaults);
   let profile = $state(initial.choice?.profile ?? '');
   let model = $state(initial.choice?.override?.model ?? '');
   let effort = $state(initial.choice?.override?.effort ?? '');
+  let mode = $state<ChatMode | ''>(initial.choice?.mode ?? '');
+  let useMode = $state(false);
+  const modeLabel = $derived(modes.find((m) => m.value === mode)?.label);
+  let tab = $state<'General' | 'Development environment' | 'CLI access'>('General');
+  let development = $state<Setup | undefined>(
+    initial.development ? asSetup(initial.development) : undefined
+  );
+  let source = $state(initial.project ?? '');
+  const tabs = ['General', 'Development environment', 'CLI access'] as const;
+  const enabled = $derived(
+    import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV === 'daily' && !ids
+  );
   let project = $state(initial.project ?? '');
+  let checkout = $state(initial.isolated === undefined ? '' : initial.isolated ? 'new' : 'current');
+  let globalIsolation = $state<boolean>();
+  let connections = $state(
+    initial.connectors === undefined ? '' : initial.connectors ? 'profile' : 'off'
+  );
+  let useConnections = $state(false);
+  let useCheckout = $state(false);
   let useAI = $state(false);
   let useModel = $state(false);
   let useEffort = $state(false);
   let useFolder = $state(false);
   let data = $state<ChatModels>();
+  let resetting = $state(false);
+  let canChooseProject = $state(false);
+  let choosing = $state(false);
   let locations = $state<string[]>([]);
-  let busy = $state(false);
+  const fingerprint = () =>
+    JSON.stringify([profile, model, effort, mode, project, checkout, connections, development]);
+  const before = untrack(fingerprint);
+  $effect(() => {
+    dirty = fingerprint() !== before;
+  });
+  const section = 'grid min-w-0 gap-3 rounded-14 border border-border-subtle bg-surface-card p-5';
   let failure = $state('');
   const label = (p: ChatProfile) => AI_NAME[p.cli] + (p.label === 'Default' ? '' : ' · ' + p.label);
   const primary = $derived(data?.profiles.find((p) => p.id === data?.primary));
@@ -52,7 +95,7 @@
   );
   const level = (s: string) =>
     s === 'xhigh' ? 'Extra high' : s.charAt(0).toUpperCase() + s.slice(1);
-  const apply = $derived(useAI || useFolder);
+  const apply = $derived(useAI || useFolder || useCheckout || useConnections);
   const box = 'accent-(--color-accent) size-4 shrink-0';
   const row =
     'bg-surface-window text-content-primary flex items-center gap-3 rounded-8 px-3 py-2 text-small';
@@ -61,13 +104,52 @@
       .then((v) => (data = v))
       .catch(() => (failure = 'Couldn’t load AI profiles. Close and try again.'));
     if (!ids)
-      void get<{ folders: { shown: string }[] }>('/api/live-writes')
-        .then((v) => (locations = v.folders.map((f) => f.shown)))
+      void get<{ folders: { shown: string }[]; isolated: boolean; canChooseProject: boolean }>(
+        '/api/live-writes'
+      )
+        .then((v) => {
+          canChooseProject = v.canChooseProject;
+          locations = v.folders.map((f) => f.shown);
+          globalIsolation = v.isolated;
+        })
         .catch(() => {});
   });
 
+  async function browse() {
+    if (busy || choosing) return;
+    choosing = true;
+    const previous = project;
+    try {
+      const result = await send<{ project?: string | null; message?: string }>(
+        '/api/live-writes',
+        'POST',
+        { chooseProject: true }
+      );
+      if (project !== previous || result.project === null) return;
+      if (result.project) project = result.project;
+      failure = result.message ?? '';
+    } catch {
+      failure = 'Couldn’t open the folder picker. Enter the project path instead.';
+    } finally {
+      choosing = false;
+    }
+  }
+
+  function resetDefaults() {
+    resetting = false;
+    pickProfile('');
+    development = undefined;
+    visited = false;
+    source = '';
+    project = '';
+    checkout = '';
+    connections = '';
+    failure = '';
+  }
+
   function pickProfile(value: string) {
     profile = value;
+    mode = '';
     model = '';
     effort = '';
   }
@@ -83,6 +165,10 @@
     }
     effort = value;
   }
+  function pickMode(value: ChatMode | '') {
+    if (value && active) profile = active.id;
+    mode = value;
+  }
   async function submit() {
     if (busy || (!ids && !data)) return;
     busy = true;
@@ -91,9 +177,12 @@
       if (ids) {
         const selected: FolderDefaults = {};
         if (useFolder) selected.project = project;
+        if (useConnections) selected.connectors = connections === 'profile';
+        if (useCheckout) selected.isolated = checkout === 'new';
         if (useAI)
           selected.choice = {
             profile,
+            ...(useMode && mode ? { mode } : {}),
             ...(useModel && model ? { override: { model, effort: useEffort ? effort : '' } } : {})
           };
         if (!(await moveChats(ids, folder.id, apply ? selected : undefined))) {
@@ -104,40 +193,98 @@
         done?.();
       } else {
         const next: FolderDefaults = {};
-        if (profile) next.choice = { profile, ...(model ? { override: { model, effort } } : {}) };
+        if (development) {
+          const d = development;
+          if (
+            project.trim() !== source ||
+            checkout !== 'new' ||
+            (connections === 'off' &&
+              d.launches.some((l) => l.services.some((s) => s.credentials.length)))
+          ) {
+            tab = 'Development environment';
+            failure =
+              'Review the project, worktree and connected tool settings, or turn off preview setup.';
+            return;
+          }
+          const problem = setupProblem(d);
+          if (problem) {
+            tab = 'Development environment';
+            failure = problem;
+            return;
+          }
+          next.development = d;
+        }
+        if (profile)
+          next.choice = {
+            profile,
+            ...(mode ? { mode } : {}),
+            ...(model ? { override: { model, effort } } : {})
+          };
         if (project.trim()) next.project = project.trim();
+        if (connections) next.connectors = connections === 'profile';
+        if (checkout) next.isolated = checkout === 'new';
         await send('/api/chats/folders/' + encodeURIComponent(folder.id), 'PUT', next);
         toast('Folder settings saved.');
       }
+      busy = false;
+      dirty = false;
       close();
     } catch (e) {
       failure =
-        e instanceof Refused && e.status === 400 && project.trim()
-          ? 'Enter an existing project folder Uuli can read, or clear the path.'
-          : 'Couldn’t save. Check the folder and AI settings and try again.';
+        development && !ids
+          ? 'Check the project, startup command and selected variables. Refresh the list to see what is available.'
+          : e instanceof Refused && e.status === 400 && project.trim()
+            ? 'Enter an existing project folder Uuli can read, or clear the path.'
+            : 'Couldn’t save. Check the folder and AI settings and try again.';
     } finally {
       busy = false;
     }
   }
 </script>
 
-<Confirm
-  title={ids
-    ? 'Move ' + chatsWord(ids.length) + ' to ' + folder.name + '?'
-    : 'Settings for ' + folder.name}
-  confirm={ids ? (apply ? 'Move and apply' : 'Move only') : 'Save settings'}
-  danger={false}
-  busy={busy || (!data && !failure && !ids)}
-  onconfirm={submit}
-  oncancel={() => {
-    if (!busy) close();
-  }}
->
-  <div
-    class="flex min-w-0 flex-col gap-3 overflow-y-auto pe-1 text-small"
-    style="max-block-size: max(8rem, 100dvh - 13rem)"
+{#snippet scope()}
+  <p class="text-caption text-content-secondary">
+    {#if mode === 'plan'}
+      Inspect and plan without making changes.
+    {:else if mode === 'ask'}
+      Use existing approvals and ask before granting new access.
+    {:else}
+      {#if mode === 'edits'}
+        Uuli saves ordinary edits in approved checkouts, even after reading outside sources.
+      {:else}
+        Uuli can save edits and run sandboxed commands in approved checkouts, even after reading
+        outside sources.
+      {/if}
+      {#if mode === 'auto'}
+        Auto adds public web reads and permitted package and Git downloads.
+        {#if import.meta.env.DEV}When asked, Uuli can check out a PR, start an approved service and
+          open the preview in your browser.{/if}
+        {#if project.trim() && (!ids || useFolder) && ((ids && !useCheckout) || checkout !== 'current')}
+          With isolation on, Uuli can start a worktree in the selected project.
+        {/if}
+      {/if}
+      {#if ids}
+        Current work sessions get no new checkout permissions.
+      {/if}
+    {/if}
+  </p>
+{/snippet}
+
+{#if ids}
+  <Confirm
+    title={'Move ' + chatsWord(ids.length) + ' to ' + folder.name + '?'}
+    confirm={apply ? 'Move and apply' : 'Move only'}
+    danger={false}
+    {busy}
+    onconfirm={submit}
+    oncancel={() => {
+      if (!busy) close();
+    }}
   >
-    {#if ids}
+    <div
+      class="flex min-w-0 flex-col gap-3 overflow-y-auto text-small"
+      style="max-block-size:max(8rem,100dvh - 16rem)"
+    >
       <p>
         Choose which settings to apply. Leave everything unchecked to keep the current settings.
       </p>
@@ -150,7 +297,7 @@
             checked={useAI}
             onchange={(e) => {
               useAI = e.currentTarget.checked;
-              if (!useAI) useModel = useEffort = false;
+              if (!useAI) useMode = useModel = useEffort = false;
             }}
           />
           AI · {active ? label(active) : 'Profile unavailable'}
@@ -186,9 +333,27 @@
             </label>
           {/if}
         {/if}
+        {#if mode}
+          <label class={row}>
+            <input
+              type="checkbox"
+              class={box}
+              disabled={!active}
+              checked={useAI && useMode}
+              onchange={(e) => {
+                useMode = e.currentTarget.checked;
+                if (useMode) useAI = true;
+              }}
+            />
+            Mode · {modeLabel}
+          </label>
+          {#if useMode}
+            {@render scope()}
+          {/if}
+        {/if}
         <p class="text-caption">
-          Choosing a model also selects its AI. Changing AI or model resets incompatible choices to
-          their defaults.
+          Choosing a model or mode also selects its AI. Switching profiles resets the chat’s model
+          and mode.
         </p>
       {/if}
       {#if project}
@@ -197,96 +362,294 @@
           <span class="wrap-anywhere">Project folder · {project}</span>
         </label>
       {/if}
-    {:else if data}
-      <p>New chats in this folder start with these settings. Existing chats stay as they are.</p>
-      <div class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2">
-        <span>AI profile</span>
-        <Dropdown
-          label="AI profile"
-          value={profile}
-          onchange={pickProfile}
-          options={[
-            { value: '', label: primary ? 'Uuli default · ' + label(primary) : 'Uuli default' },
-            ...data.profiles.map((p) => ({ value: p.id, label: label(p) })),
-            ...(profile && !active
-              ? [{ value: profile, label: 'Unavailable profile', disabled: true }]
-              : [])
-          ]}
-        />
-        {#if active}
-          <span>Model</span>
-          <Dropdown
-            label="Model"
-            value={model}
-            onchange={pickModel}
-            options={[
-              {
-                value: '',
-                label:
-                  'Default' +
-                  (modelOf(active, active.saved) ? ' · ' + modelOf(active, active.saved)?.id : '')
-              },
-              ...active.models.map((m) => ({ value: m.id, label: m.id }))
-            ]}
-          />
-          {#if effective?.efforts.length}
-            <span>Reasoning</span>
-            <Dropdown
-              label="Reasoning level"
-              value={effort}
-              onchange={pickEffort}
-              options={[
-                { value: '', label: fallback ? 'Default · ' + level(fallback) : 'Model default' },
-                ...defaultEfforts(effective).map((v) => ({ value: v, label: level(v) }))
-              ]}
-            />
-          {/if}
-        {/if}
-      </div>
-      {#if (profile && !active) || (model && !effective)}
-        <p class="text-status-danger-label">
-          This selection is unavailable. Choose another AI or model.
-        </p>
-      {/if}
-      <div class="border-border-subtle flex flex-col gap-2 border-t pt-3">
-        <label class="flex flex-col gap-1">
-          Project folder
-          <input
-            class="field text-content-primary h-8 min-w-0 px-2.5"
-            placeholder="Use Uuli’s default"
-            bind:value={project}
-            autocomplete="off"
-            spellcheck="false"
-          />
+      {#if connections}
+        <label class={row}>
+          <input type="checkbox" class={box} bind:checked={useConnections} />
+          Connected tools in work sessions · {connections === 'profile'
+            ? 'Use profile settings'
+            : 'Off'}
         </label>
-        {#if locations.length}
-          <Dropdown
-            label="Choose a saved folder"
-            value=""
-            onchange={(v) => (project = v)}
-            options={[
-              { value: '', label: 'Choose a saved folder…' },
-              ...locations.map((v) => ({ value: v, label: v }))
-            ]}
-          />
+      {/if}
+      {#if checkout}
+        <label class={row}>
+          <input type="checkbox" class={box} bind:checked={useCheckout} />
+          Work sessions · {checkout === 'new' ? 'Isolated worktree' : 'Current checkout'}
+        </label>
+      {/if}
+      {#if initial.development}<p class="text-caption">
+          Isolated previews for this project use the destination folder’s setup. Private variables
+          need approval.
+        </p>{/if}
+
+      {#if failure}<p role="alert" class="text-status-danger-label">{failure}</p>{/if}
+    </div>
+  </Confirm>
+{:else}
+  <div class="@container flex h-full min-h-0 flex-col text-small text-content-secondary">
+    <header class="border-b border-border-subtle pt-5 px-5 @2xl:px-9">
+      <div class="mx-auto max-w-[68rem]">
+        <div
+          class="flex items-center gap-2 text-caption font-medium text-content-muted max-sm:ps-7"
+        >
+          <Icon name="folder" size={15} />Folder settings
+        </div>
+        <h1 class="mt-1 mb-4 text-xl font-semibold text-content-primary wrap-anywhere">
+          {folder.name}
+        </h1>
+        {#if enabled}
+          <div class="flex gap-4 @lg:gap-5 overflow-x-auto whitespace-nowrap">
+            {#each tabs as label}
+              <button
+                type="button"
+                class="pb-3 border-b-2 font-medium {tab === label
+                  ? 'border-accent text-accent-label'
+                  : 'border-transparent hover:text-content-primary'}"
+                aria-pressed={tab === label}
+                onclick={() => {
+                  tab = label;
+                  failure = '';
+                }}
+              >
+                {label}
+              </button>
+            {/each}
+          </div>
         {/if}
-        <p class="text-caption">
-          Enter a path like ~/Documents/Plans or leave it blank. File access and work sessions still
-          need permission.
-        </p>
       </div>
-      <button
-        type="button"
-        class="text-accent-label self-start font-medium hover:underline"
-        onclick={() => {
-          pickProfile('');
-          project = '';
-          failure = '';
-        }}
-      >
-        Use Uuli defaults
-      </button>
-    {/if}
-    {#if failure}<p role="alert" class="text-status-danger-label">{failure}</p>{/if}
+    </header>
+    <div class="min-h-0 flex-1 overflow-y-auto px-5 @2xl:px-9 py-6">
+      <div class="mx-auto max-w-[68rem]">
+        {#if data}
+          <div hidden={tab !== 'General'}>
+            <p class="mb-5">New chats use these defaults. Existing chats keep their settings.</p>
+            <div class="grid items-start gap-5 @3xl:grid-cols-2">
+              <section class={section}>
+                <h2 class="font-semibold text-base text-content-primary">
+                  Project &amp; work sessions
+                </h2>
+                <div class="flex flex-col gap-2">
+                  <div class="flex items-end gap-2">
+                    <label class="flex min-w-0 flex-1 flex-col gap-1">
+                      Project folder
+                      <input
+                        class="field text-content-primary h-8 min-w-0 px-2.5"
+                        placeholder="Use Uuli’s default"
+                        bind:value={project}
+                        autocomplete="off"
+                        spellcheck="false"
+                      />
+                    </label>
+                    {#if canChooseProject}
+                      <Button
+                        variant="secondary"
+                        class="h-8! text-small!"
+                        busy={choosing}
+                        disabled={busy}
+                        onclick={browse}
+                        aria-label="Browse for project folder"
+                      >
+                        <Icon name="folder" size={16} />Browse…
+                      </Button>
+                    {/if}
+                  </div>
+                  {#if locations.length}
+                    <Dropdown
+                      label="Choose a saved folder"
+                      value=""
+                      onchange={(v) => (project = v)}
+                      options={[
+                        { value: '', label: 'Choose a saved folder…' },
+                        ...locations.map((v) => ({ value: v, label: v }))
+                      ]}
+                    />
+                  {/if}
+                  <p class="text-caption">
+                    Leave blank to use Uuli’s default. File access settings still apply.
+                  </p>
+                </div>
+                <div class="flex flex-col gap-1">
+                  <span>Work sessions</span>
+                  <Dropdown
+                    label="Work sessions"
+                    value={checkout}
+                    onchange={(v) => (checkout = v)}
+                    options={[
+                      {
+                        value: '',
+                        label:
+                          globalIsolation === undefined
+                            ? 'Uuli default'
+                            : 'Uuli default · ' +
+                              (globalIsolation ? 'Isolated worktree' : 'Current checkout')
+                      },
+                      { value: 'current', label: 'Current checkout' },
+                      { value: 'new', label: 'Isolated worktree' }
+                    ]}
+                  />
+                  <p class="text-caption">
+                    Start each chat on its own Git branch or work directly in the project. You can
+                    change this when starting a session.
+                  </p>
+                  <span class="mt-2">Connected tools during work</span>
+                  <Dropdown
+                    label="Connected tools during work"
+                    value={connections}
+                    onchange={(v) => (connections = v)}
+                    options={[
+                      { value: '', label: 'Uuli default · Use profile settings' },
+                      { value: 'profile', label: 'Use profile settings' },
+                      { value: 'off', label: 'Off during work sessions' }
+                    ]}
+                  />
+                  <p class="text-caption">
+                    Applies to new sessions. Your saved tool permissions stay intact.
+                  </p>
+                </div>
+              </section>
+              <section class={'@container ' + section}>
+                <h2 class="font-semibold text-base text-content-primary">AI &amp; permissions</h2>
+                <div class="grid items-center @sm:grid-cols-[7rem_minmax(0,1fr)] gap-x-2 gap-y-3">
+                  <span>AI profile</span>
+                  <Dropdown
+                    label="AI profile"
+                    value={profile}
+                    onchange={pickProfile}
+                    options={[
+                      {
+                        value: '',
+                        label: primary ? 'Uuli default · ' + label(primary) : 'Uuli default'
+                      },
+                      ...data.profiles.map((p) => ({ value: p.id, label: label(p) })),
+                      ...(profile && !active
+                        ? [{ value: profile, label: 'Unavailable profile', disabled: true }]
+                        : [])
+                    ]}
+                  />
+                  {#if active}
+                    <span>Model</span>
+                    <Dropdown
+                      label="Model"
+                      value={model}
+                      onchange={pickModel}
+                      options={[
+                        {
+                          value: '',
+                          label:
+                            'Default' +
+                            (modelOf(active, active.saved)
+                              ? ' · ' + modelOf(active, active.saved)?.id
+                              : '')
+                        },
+                        ...active.models.map((m) => ({ value: m.id, label: m.id }))
+                      ]}
+                    />
+                    {#if effective?.efforts.length}
+                      <span>Reasoning</span>
+                      <Dropdown
+                        label="Reasoning level"
+                        value={effort}
+                        onchange={pickEffort}
+                        options={[
+                          {
+                            value: '',
+                            label: fallback ? 'Default · ' + level(fallback) : 'Model default'
+                          },
+                          ...defaultEfforts(effective).map((v) => ({ value: v, label: level(v) }))
+                        ]}
+                      />
+                    {/if}
+                    {#if active.cli === 'codex' || active.cli === 'claude'}
+                      <span>Mode</span>
+                      <Dropdown
+                        label="Chat mode"
+                        value={mode}
+                        onchange={pickMode}
+                        options={[{ value: '', label: 'Uuli default · Ask me' }, ...modes]}
+                      />
+                    {/if}
+                  {/if}
+                </div>
+                {#if mode && active}
+                  {@render scope()}
+                {/if}
+                {#if (profile && !active) || (model && !effective)}
+                  <p class="text-status-danger-label">
+                    This selection is unavailable. Choose another AI or model.
+                  </p>
+                {/if}
+              </section>
+            </div>
+            <div class="mt-5">
+              <button
+                type="button"
+                class="text-accent-label justify-self-start font-medium hover:underline"
+                disabled={busy || choosing}
+                onclick={() => (resetting = true)}
+              >
+                Reset to Defaults
+              </button>
+            </div>
+          </div>
+          {#if enabled}
+            {#if tab === 'CLI access'}
+              {#key folder.id}<CliAccess
+                  {folder}
+                  project={initial.project === project ? project : ''}
+                  connected={connections !== 'off'}
+                />{/key}
+            {/if}
+            <div hidden={tab !== 'Development environment'}>
+              {#if visited || tab === 'Development environment'}
+                <DevelopmentSettings
+                  id={folder.id}
+                  project={project.trim()}
+                  bind:development
+                  bind:source
+                  bind:checkout
+                  connected={connections !== 'off'}
+                  general={() => (tab = 'General')}
+                />
+              {/if}
+            </div>
+          {/if}
+        {:else if !failure}<p role="status">Loading settings…</p>{/if}
+      </div>
+    </div>
+    <footer class="border-t border-border-subtle px-5 @2xl:px-9 py-4">
+      <div class="mx-auto flex max-w-[68rem] items-center gap-3 flex-wrap">
+        {#if failure}<p role="alert" class="flex-1 text-status-danger-label">{failure}</p>
+        {:else if dirty}<p class="text-caption text-content-muted">Unsaved changes</p>{/if}
+        <div class="ms-auto flex gap-2">
+          <Button variant="quiet" disabled={busy} onclick={close}>
+            {dirty ? 'Cancel' : 'Back'}
+          </Button>
+          {#if tab !== 'CLI access' || dirty}<Button
+              {busy}
+              disabled={!data || !dirty || choosing}
+              onclick={submit}
+            >
+              Save settings
+            </Button>{/if}
+        </div>
+      </div>
+    </footer>
   </div>
-</Confirm>
+  {#if resetting}
+    <Confirm
+      title="Reset settings for {folder.name}?"
+      confirm="Reset to Defaults"
+      onconfirm={resetDefaults}
+      oncancel={() => (resetting = false)}
+    >
+      <p>
+        This resets the project path, AI preferences, work session defaults and connected tool
+        settings.{#if development || initial.development}
+          It also removes this folder’s development launch configurations.{/if}
+      </p>
+      <p>
+        Existing chats, files and saved credentials stay in place. Changes take effect when you save
+        settings.
+      </p>
+    </Confirm>
+  {/if}
+{/if}

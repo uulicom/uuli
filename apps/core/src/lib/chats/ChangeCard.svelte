@@ -17,7 +17,7 @@
     proposedAction
   } from './change-head.ts';
   import { readAgain } from './store.svelte.ts';
-  import type { WorkItem, WorkSet } from './work.svelte.ts';
+  import { work, type WorkItem, type WorkSet } from './work.svelte.ts';
 
   /**
    * What one answer changed on this Mac: each file with its diff, each check and command, and the
@@ -29,9 +29,16 @@
   let {
     set,
     chat,
+    session,
     wholeSet = true,
     drafts = []
-  }: { wholeSet?: boolean; set: WorkSet; chat: string; drafts?: { text: string }[] } = $props();
+  }: {
+    session?: import('./work.svelte.ts').WorkSession | null;
+    wholeSet?: boolean;
+    set: WorkSet;
+    chat: string;
+    drafts?: { text: string }[];
+  } = $props();
 
   let open = $state<Record<string, boolean>>({});
   let missing = $state<Record<string, boolean>>({});
@@ -82,6 +89,11 @@
     const r = undo ? await runUndo(run, toast) : await runSave(run, toast);
     if (r && !r.value.ok && r.value.message) toast(r.value.message);
     if (r?.value.left?.length) toast(r.value.left.join(' '));
+    if (body.autoSave && r?.value.ok && work.chat === chat) {
+      await work.load(chat);
+      if (work.chat === chat && work.view?.session?.fileSaving === 'auto')
+        toast('Auto-save is on. Change it in Session details.');
+    }
     await again();
   }
 
@@ -127,6 +139,15 @@
 
   const single = $derived(set.items.length === 1 ? set.items[0] : undefined);
   const saved = $derived(single && savedFileLabel(single));
+  const review = $derived(single?.state === 'waiting' && !single.folder ? single : undefined);
+  const activeSession = $derived(session ?? (work.chat === chat ? work.view?.session : null));
+  const allowSaving = $derived(
+    review?.allowSessionSaving &&
+      set.sessionId &&
+      activeSession?.id === set.sessionId &&
+      activeSession.fileSaving !== 'auto'
+  );
+  const only = $derived(set.items.filter((i) => i.state === 'waiting').map((i) => i.id));
   async function copyPath(path: string) {
     try {
       await navigator.clipboard.writeText(path);
@@ -147,10 +168,43 @@
   const failed = $derived(
     set.items.some((i) => i.state === 'failed' || i.timedOut || (i.code != null && i.code !== 0))
   );
+  const ran = $derived(
+    set.items.length > 0 && set.items.every((i) => i.kind === 'command' || i.kind === 'check')
+  );
+  const affected = $derived(
+    ran
+      ? new Set(set.items.flatMap((i) => (i.state === 'applied' ? (i.changed ?? []) : []))).size
+      : 0
+  );
   const complete = $derived(
     set.items.length > 0 && set.items.every((i) => i.state === 'applied') && !failed
   );
   const pending = $derived(!!card.button || asks.length > 0);
+  const heading = $derived(
+    file ||
+      (pending
+        ? card.head
+        : affected
+          ? affected + (affected === 1 ? ' file changed' : ' files changed')
+          : single
+            ? proposedAction(single)
+            : ran
+              ? 'Commands and checks'
+              : 'File changes')
+  );
+  const label = $derived(
+    asks.length
+      ? 'Folder access'
+      : pending
+        ? 'Your review'
+        : ran
+          ? 'Command activity'
+          : failed
+            ? 'Change failed'
+            : complete
+              ? (saved ?? 'Done')
+              : 'Activity'
+  );
   const icons = {
     create: 'file',
     edit: 'pencil',
@@ -196,19 +250,13 @@
 {/snippet}
 
 <ActionCard
-  icon={asks.length ? 'folder-plus' : single ? icons[single.kind] : 'layers'}
-  tone={risky || failed ? 'danger' : pending ? 'review' : complete ? 'done' : 'neutral'}
-  label={asks.length
-    ? 'Folder access'
-    : pending
-      ? 'Your review'
-      : failed
-        ? 'Needs attention'
-        : complete
-          ? (saved ?? 'Done')
-          : 'Activity'}
-  title={file || (pending ? card.head : single ? proposedAction(single) : 'Changes on this Mac')}
-  meta={file && pending ? card.head : saved && single?.doc ? docWords(single) : undefined}
+  approval={pending}
+  icon={asks.length ? 'folder-plus' : ran ? 'terminal' : single ? icons[single.kind] : 'layers'}
+  tone={risky || (failed && !ran) ? 'danger' : pending ? 'review' : complete ? 'done' : 'neutral'}
+  {label}
+  title={heading}
+  meta={review?.why ??
+    (file && pending ? card.head : saved && single?.doc ? docWords(single) : undefined)}
 >
   {#snippet headerEnd()}
     {#if saved && single}
@@ -217,6 +265,11 @@
       </div>
     {/if}
   {/snippet}
+  {#if review?.dirty && set.mode === 'session'}
+    <p class="text-status-caution-label text-caption">
+      This file already has uncommitted changes. Check the diff before saving.
+    </p>
+  {/if}
   {#if set.expired && grouped.completed}
     <p class="text-caption text-content-muted">Undo history has expired.</p>
   {/if}
@@ -272,7 +325,7 @@
                 {#if i.sha}<span class="text-content-muted">
                     {i.sha.slice(0, 8)}, not pushed
                   </span>{/if}
-                {#if i.changed?.length && i.kind !== 'commit'}
+                {#if i.changed?.length && i.kind !== 'commit' && !single}
                   <span class="text-content-muted">
                     {i.changed.length}
                     {i.changed.length === 1 ? 'file' : 'files'} changed
@@ -301,6 +354,20 @@
                 </div>
               {/if}
             </div>
+          {/if}
+          {#if (i.kind === 'command' || i.kind === 'check') && i.changed?.length}
+            {#if i.changed.length === 1}
+              <code class="text-content-secondary copyable text-caption wrap-anywhere">
+                {i.changed[0]}
+              </code>
+            {:else}
+              <details class="text-caption text-content-secondary">
+                <summary class="cursor-pointer">View affected files</summary>
+                <ul class="max-h-48 overflow-auto font-mono copyable">
+                  {#each i.changed as path}<li class="wrap-anywhere">{path}</li>{/each}
+                </ul>
+              </details>
+            {/if}
           {/if}
           {#if showPath && i.toShown}
             <div class="ms-auto flex min-w-0 max-w-full items-center gap-2 text-end">
@@ -368,7 +435,7 @@
               {/if}
             </div>
           {/if}
-          {#if i.why && i.state === 'waiting'}
+          {#if i.why && i.state === 'waiting' && !review}
             <p class="text-status-caution-label text-caption">{i.why}</p>
           {/if}
           {#if i.note}<p class="text-content-muted text-caption">{i.note}</p>{/if}
@@ -395,17 +462,33 @@
       {/each}
     </ul>
   {/each}
+  {#if allowSaving}
+    <p class="text-caption text-content-secondary">
+      Auto-save includes this file, new files and edits in this checkout, even large changes or
+      changes after reading other sources. Sensitive changes still need review.
+    </p>
+  {/if}
   {#if card.button || (wholeSet && !set.expired && grouped.completed > 1)}
     <div class="action-footer">
       {#if card.button && set.code}
-        <Button size="sm" disabled={blocked} onclick={() => void act({ apply: set.code })}>
-          {card.button}
+        <Button size="sm" disabled={blocked} onclick={() => void act({ apply: set.code, only })}>
+          {allowSaving && review?.kind !== 'write' ? 'Save once' : card.button}
         </Button>
+        {#if allowSaving}
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={blocked}
+            onclick={() => void act({ apply: set.code, only, autoSave: true })}
+          >
+            <Icon name="rocket" size={15} /> Auto-save this session
+          </Button>
+        {/if}
         <Button
           variant="quiet"
           size="sm"
           disabled={blocked}
-          onclick={() => void act({ discard: set.code })}
+          onclick={() => void act({ discard: set.code, only })}
         >
           {set.items.length > 1 ? discardLabel(grouped.pending) : 'Discard'}
         </Button>

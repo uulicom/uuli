@@ -1,5 +1,15 @@
 import type { FolderDefaults } from '../chats/models.ts';
-import { APPLY_DEFAULTS, folderKey, projectKey, safeFolderDefaults } from './folder-defaults.ts';
+import {
+  APPLY_DEFAULTS,
+  chatDefaults,
+  folderKey,
+  connectorKey,
+  isolationKey,
+  previousTreesKey,
+  treeKey,
+  projectKey,
+  safeFolderDefaults
+} from './folder-defaults.ts';
 import { chatTarget, chatChoiceKey, type ChatTarget } from './chat-models.ts';
 import { withChatTarget } from './chat-context.ts';
 import { error } from '@sveltejs/kit';
@@ -27,6 +37,10 @@ import { addReadFolder } from './live/read-asks.ts';
 import { linkInstalls } from './live/installs.ts';
 import type { Learned as LessonLearned } from './lessons/index.ts';
 import { oneNotePerText } from './chat/own-words.ts';
+import { closeChatPermits } from './ai/permits.ts';
+import { clearOffers, stopSessions } from './live/session.ts';
+import { closeChatTurns } from './live/turn.ts';
+import { stopPreview } from './live/dev-server.ts';
 import { removeChatTraces, writeTrace } from './chat/debug.ts';
 import { keepNotes, withStillRight, type NoteOut, type NoteShown } from './noted.ts';
 import { MEANING, reactTo, tookBack } from './reactions/index.ts';
@@ -138,11 +152,14 @@ export async function chatPieces(most = 6): Promise<ChatPiece[]> {
   return r.rows;
 }
 
-export async function createChat(opts: {
-  title?: string;
-  context?: string | null;
-  folder?: string;
-}): Promise<Chat> {
+export async function createChat(
+  opts: {
+    title?: string;
+    context?: string | null;
+    folder?: string;
+  },
+  inheritChoice = true
+): Promise<Chat> {
   const db = (await memory()).db;
   const id = randomUUID();
   if (opts.folder !== undefined) {
@@ -159,11 +176,12 @@ export async function createChat(opts: {
         'select value from settings where key=$1',
         [key]
       );
-      if (prefs.rows.length)
-        await tx.query(APPLY_DEFAULTS, [
-          [id],
-          JSON.stringify(safeFolderDefaults(prefs.rows[0].value))
-        ]);
+      if (prefs.rows.length) {
+        const defaults = safeFolderDefaults(prefs.rows[0].value);
+        // Explicit choices and delegated chats provide their own profile and permissions.
+        if (!inheritChoice) delete defaults.choice;
+        await tx.query(APPLY_DEFAULTS, [[id], JSON.stringify(chatDefaults(defaults))]);
+      }
       return result.rows[0];
     });
   }
@@ -248,16 +266,23 @@ export async function deleteChat(id: string, opts: { onlyEmpty?: boolean } = {})
         await tx.query(
           `select 1 from chats c where id=$1 and not title_renamed
        and not exists (select 1 from chat_messages m where m.chat_id = c.id)
-       and not exists (select 1 from unfinished u where u.chat_id = c.id) for update`,
-          [id]
+       and not exists (select 1 from unfinished u where u.chat_id = c.id)
+       and not exists (select 1 from settings where key in ($2,$3)) for update`,
+          [id, treeKey(id), previousTreesKey(id)]
         )
       ).rows.length
     )
       return false;
     await nameByDate(tx);
-    await tx.query('delete from settings where key in ($1,$2)', [
+    await tx.query('delete from settings where key in ($1,$2,$3,$4,$5,$6,$7,$8)', [
       chatChoiceKey(id),
-      projectKey(id)
+      projectKey(id),
+      isolationKey(id),
+      connectorKey(id),
+      previousTreesKey(id),
+      treeKey(id),
+      'github-watch:' + id,
+      'linked-pulls:' + id
     ]);
     await tx.query(
       "update settings set value=value - $1::text where (key like 'file-saving:%' or key like 'web-pages:%') and value ? $1",
@@ -266,7 +291,7 @@ export async function deleteChat(id: string, opts: { onlyEmpty?: boolean } = {})
     await tx.query(`delete from chats where id = $1`, [id]);
     return true;
   });
-  if (removed) await removeChatTraces([id]);
+  if (removed) await finishDeletedChats([id]);
 }
 
 /** What a turn's answer is, and the lines of the user's it kept, for the page to say. */
@@ -294,6 +319,8 @@ interface Waiting {
 }
 
 interface Live {
+  deleted?: boolean;
+  steering?: Promise<void>;
   /** The turn being answered. */
   asking: Waiting[];
   /** What was sent meanwhile, for the next turn. */
@@ -315,6 +342,24 @@ interface Live {
 const g = globalThis as typeof globalThis & { uuliChatsLive?: Map<string, Live> };
 const live = (g.uuliChatsLive ??= new Map<string, Live>());
 export const chatsRunning = () => live.size > 0;
+
+// Run only after the delete commits. Stop answering normally keeps queued
+// messages, but deleting the chat must discard the entire queue.
+export async function finishDeletedChats(ids: readonly string[]) {
+  if (!ids.length) return;
+  for (const id of ids) {
+    const l = live.get(id);
+    if (l) {
+      l.deleted = true;
+      l.stop?.abort(STOP_ANSWER);
+    }
+    closeChatTurns(id);
+    closeChatPermits(id);
+    clearOffers(id);
+  }
+  const stopped = stopSessions(new Set(ids));
+  await Promise.all([removeChatTraces(ids), ...stopped.map((session) => stopPreview(session))]);
+}
 
 /** Only this answer's work, including changes made before it restarted. */
 export const liveFileSets = (id: string) => live.get(id)?.progress?.fileSets() ?? [];
@@ -450,9 +495,8 @@ export async function say(
         live.set(id, { asking: [w], queued: [], stop: null, progress: null, watching: new Set() });
         void answerTurns(id, chat.context);
       } else if (opts.now && l.stop && l.stop.signal.reason !== STOP_ANSWER) {
-        l.asking.push(...l.queued, w);
-        l.queued = [];
-        l.stop.abort();
+        l.queued.push(w);
+        joinNow(l);
       } else l.queued.push(w);
       // The line is durable and belongs to a turn. Never acknowledge before both are true.
       opts.onAccepted?.(line);
@@ -470,10 +514,47 @@ export async function say(
 export function sendNow(id: string): boolean {
   const l = live.get(id);
   if (!l?.queued.length || !l.stop || l.stop.signal.reason === STOP_ANSWER) return false;
-  l.asking.push(...l.queued);
-  l.queued = [];
-  l.stop.abort();
+  joinNow(l);
   return true;
+}
+
+function joinNow(l: Live) {
+  const progress = l.progress;
+  if (!progress?.workTurn) {
+    l.asking.push(...l.queued);
+    l.queued = [];
+    l.stop?.abort();
+    return;
+  }
+  // Work may already have made changes. Keep incompatible messages in the normal queue.
+  const send = progress.steer;
+  const w = l.queued[0];
+  if (
+    !send ||
+    l.steering ||
+    l.queued.length !== 1 ||
+    !w ||
+    w.reviewed ||
+    w.attachments?.length ||
+    w.spoken ||
+    w.screenContext ||
+    w.signal ||
+    !w.target
+  )
+    return;
+  progress.beginFollowUp();
+  l.steering = withChatTarget(w.target, () => send(w.text))
+    .catch(() => 'unknown' as const)
+    .then((delivery) => {
+      if (delivery !== 'queue') {
+        l.queued.shift();
+        l.asking.push(w);
+      }
+      progress.finishFollowUp(w.line, delivery);
+    })
+    .finally(() => {
+      l.steering = undefined;
+    });
 }
 
 // A delayed click must never stop the next question. Send now uses a different
@@ -618,7 +699,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
   const db = (await memory()).db;
   const l = live.get(id)!;
   try {
-    while (l.asking.length) {
+    while (!l.deleted && l.asking.length) {
       const foundTurn = await resume(l.asking.at(-1)?.diagnosticScope, async () => {
         const stop = new AbortController();
         l.stop = stop;
@@ -626,7 +707,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         const waitingLines = new Set(l.queued.map((w) => w.line));
         const outcomes = new Map<string, NonNullable<Turn['writes']>>();
         const found = await loadChat(id, outcomes);
-        if (!found) return false;
+        if (!found || l.deleted) return false;
         // History leaves out this turn, what waits, and failed lines.
         const history = found.messages
           .filter((m) => !m.failed && !asking.has(m.id) && !waitingLines.has(m.id))
@@ -722,6 +803,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
                 history,
                 context,
                 signal: stop.signal,
+                cancelQuestion: cancel,
                 progress,
                 refs,
                 keep: reviewed ? undefined : keep,
@@ -737,6 +819,9 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         } finally {
           signal?.removeEventListener('abort', cancel);
         }
+        progress.steer = undefined;
+        await l.steering;
+        if (l.deleted) return false;
         // Send now added more: ask again with all of it, keeping nothing.
         const stopped = stop.signal.reason === STOP_ANSWER;
         if (stop.signal.aborted && !stopped) return true;
@@ -744,6 +829,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         l.stop = null;
         const finished = progress.finish();
         await progress.finishPosts(finished);
+        if (l.deleted) return false;
         if (!stopped && a?.answer && finished.updates)
           finished.updates = finished.updates.filter((post) => post.text !== a.answer.trim());
         // Uuli's own lines about the answer sit beside it, kept with its trail, never in its text.
@@ -798,6 +884,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             trail.stopped ||
             trail.signIn ||
             trail.diagnostic ||
+            trail.followUps?.length ||
             trail.postIds?.length ||
             trail.updates?.length ||
             trail.steps.length ||
@@ -812,12 +899,18 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             a?.othersRead === true
           ]
         );
+        if (l.deleted) return false;
         await db.query(`update chats set updated_at = now() where id = $1`, [id]);
+        if (l.deleted) return false;
         // The debug trace never fails the turn: the answer is kept already.
         if (a?.trace)
           await writeTrace(id, answerId, { ...a.trace, message: answerId }).catch((e: unknown) =>
             console.error('uuli: could not keep the chat debug trace', e)
           );
+        if (l.deleted) {
+          await removeChatTraces([id]);
+          return false;
+        }
         // What this turn changed on the Mac shows under this answer (`live/changes.ts`).
         try {
           linkInstalls(id, r.rows[0].id);
@@ -879,8 +972,9 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
       if (!foundTurn) break;
     }
   } catch (e) {
-    record('chat.failed', { reason: 'exception' }, 'error', framesOf(e));
+    if (!l.deleted) record('chat.failed', { reason: 'exception' }, 'error', framesOf(e));
   } finally {
+    if (l.deleted) record('chat.stopped', { ms: l.progress?.view().ms ?? 0 });
     live.delete(id);
     l.progress?.finish();
     tell(l, null);

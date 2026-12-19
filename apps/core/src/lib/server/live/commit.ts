@@ -3,13 +3,13 @@
 // commits unless that signing works without a prompt, and never a push. Undo is a soft reset while
 // the commit is still the branch's newest and on no remote. Git runs here, outside the box, with
 // fixed arguments: the AI never runs git itself to commit. docs/decisions/2026-12-07_uuli-writes-on-the-mac.md
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { gitEnv } from '@uuli/funnel';
 import { run } from '@uuli/platform';
 import { readHome } from '../homes.ts';
-import { recordDone, recordStart, recordUndo, type StepState } from './journal.ts';
+import { changesDir, recordDone, recordStart, recordUndo, type StepState } from './journal.ts';
 
 const SAFE = [
   '-c',
@@ -18,6 +18,7 @@ const SAFE = [
   'core.hooksPath=/dev/null',
   '-c',
   'core.pager=cat',
+  '--literal-pathspecs',
   '--no-pager'
 ];
 
@@ -36,6 +37,7 @@ export const COMMIT_WORDS = {
   theirs:
     'One of these files had your own changes before Uuli changed it, and a commit would carry them too. Uuli left the commit to you.',
   failed: 'Git could not make the commit.',
+  stale: 'The work session or its files changed. Review the files again before committing.',
   notNewest: 'This commit is no longer the newest on its branch, so Uuli left it.',
   pushed: 'This commit is on a remote already, so Uuli left it.',
   moved: 'The repo is on another branch now, so Uuli left the commit.'
@@ -69,24 +71,32 @@ export async function signingWithoutPrompt(repo: string): Promise<boolean | 'off
   return false;
 }
 
-/** The files among `paths` (relative to the repo) that had changes before Uuli touched them. */
-export async function dirtyNow(repo: string, paths?: string[]): Promise<Set<string>> {
+/** Bind review to the checkout the user saw, including a detached HEAD. */
+export async function checkout(repo: string) {
+  const [ref, head] = await Promise.all([
+    git(repo, ['symbolic-ref', '--short', '-q', 'HEAD']),
+    git(repo, ['rev-parse', '--verify', '-q', 'HEAD'])
+  ]);
+  return { branch: ref.stdout.trim(), parent: head.stdout.trim() };
+}
+
+/** Files with changes, or null if Git could not give the full list. */
+export async function dirtyNow(repo: string, paths?: string[]): Promise<Set<string> | null> {
   const r = await git(repo, [
     'status',
     '--porcelain=v1',
+    '--no-renames',
     '-z',
     '--untracked-files=all',
     ...(paths?.length ? ['--', ...paths] : [])
   ]);
   const out = new Set<string>();
-  if (!r.ok) return out;
+  if (!r.ok || (r.stdout && !r.stdout.endsWith('\0'))) return null;
   const parts = r.stdout.split('\0');
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i];
     if (p.length < 4) continue;
     out.add(p.slice(3));
-    // A rename lists its old name next.
-    if (p[0] === 'R' || p[0] === 'C') i++;
   }
   return out;
 }
@@ -102,6 +112,7 @@ export async function commitFiles(opts: {
   message: string;
   set: string;
   chat: string;
+  stillCurrent: (branch: string, parent: string) => boolean;
 }): Promise<Committed> {
   const { repo } = opts;
   const files = [...new Set(opts.files)].sort();
@@ -111,10 +122,10 @@ export async function commitFiles(opts: {
   const name = (await git(repo, ['config', '--get', 'user.name'])).stdout.trim();
   const email = (await git(repo, ['config', '--get', 'user.email'])).stdout.trim();
   if (!name || !email) return { ok: false, message: COMMIT_WORDS.noName };
-  const parent = (await git(repo, ['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim();
-  const branch = (await git(repo, ['symbolic-ref', '--short', '-q', 'HEAD'])).stdout.trim();
+  const { branch, parent } = await checkout(repo);
   const message =
     opts.message.replace(/\r\n?/g, '\n').trim().slice(0, 2_000) || 'Changes made with Uuli';
+  if (!opts.stillCurrent(branch, parent)) return { ok: false, message: COMMIT_WORDS.stale };
   const step = recordStart({
     set: opts.set,
     chat: opts.chat,
@@ -125,23 +136,39 @@ export async function commitFiles(opts: {
     bytes: 0,
     changed: files
   });
-  const add = await git(repo, ['add', '-A', '--', ...files]);
-  const commit = add.ok
-    ? await git(
-        repo,
-        [
-          ...(signing === 'off' ? ['-c', 'commit.gpgsign=false'] : []),
-          'commit',
-          '--no-verify',
-          '-q',
-          '-F',
-          '-',
-          '--',
-          ...files
-        ],
-        message
-      )
-    : add;
+  // Use the same literal list for staging and committing, even beyond the OS argument limit.
+  const list = join(changesDir(), step.id + '.paths');
+  const paths = ['--pathspec-from-file=' + list, '--pathspec-file-nul'];
+  writeFileSync(list, files.join('\0') + '\0', { flag: 'wx', mode: 0o600 });
+  let commit;
+  try {
+    const add = await git(repo, ['add', '-A', ...paths]);
+    if (add.ok) {
+      const current = await checkout(repo);
+      if (!opts.stillCurrent(current.branch, current.parent)) {
+        recordDone(step.id, false);
+        return { ok: false, message: COMMIT_WORDS.stale };
+      }
+    }
+    commit = add.ok
+      ? await git(
+          repo,
+          [
+            ...(signing === 'off' ? ['-c', 'commit.gpgsign=false'] : []),
+            'commit',
+            '--no-verify',
+            '--only',
+            '-q',
+            '-F',
+            '-',
+            ...paths
+          ],
+          message
+        )
+      : add;
+  } finally {
+    unlinkSync(list);
+  }
   if (!commit.ok) {
     console.error('uuli: a commit failed', commit.stderr.slice(0, 400));
     recordDone(step.id, false);
@@ -160,6 +187,7 @@ export async function commitFiles(opts: {
 export async function undoCommit(
   s: StepState
 ): Promise<{ ok: true } | { ok: false; message: string }> {
+  if (s.published) return { ok: false, message: COMMIT_WORDS.pushed };
   const c = s.commit;
   if (!c) return { ok: false, message: COMMIT_WORDS.failed };
   const head = (await git(s.path, ['rev-parse', 'HEAD'])).stdout.trim();
@@ -177,13 +205,40 @@ export async function undoCommit(
     ? await git(s.path, ['reset', '--soft', c.parent])
     : await git(s.path, ['update-ref', '-d', 'HEAD']);
   if (!r.ok) return { ok: false, message: COMMIT_WORDS.failed };
-  if (held.length)
-    await (c.parent
-      ? git(s.path, ['reset', '-q', '--', ...held])
-      : git(s.path, ['rm', '--cached', '-q', '-r', '--ignore-unmatch', '--', ...held]));
+  if (held.length) {
+    const args = c.parent ? ['reset', '-q'] : ['rm', '--cached', '-q', '-r', '--ignore-unmatch'];
+    const unstaged = await git(
+      s.path,
+      [...args, '--pathspec-from-file=-', '--pathspec-file-nul'],
+      held.join('\0') + '\0'
+    );
+    if (!unstaged.ok) return { ok: false, message: COMMIT_WORDS.failed };
+  }
   recordUndo(s.id, true);
   return { ok: true };
 }
 
 /** Whether `repo` holds a git folder. */
 export const isRepo = (repo: string): boolean => existsSync(join(repo, '.git'));
+
+// Only the exact literal paths selected by the user. Never run a repo's external diff driver.
+export async function selectedDiff(repo: string, parent: string, files: string[]) {
+  const args = ['--', ...files];
+  const [diff, untracked] = await Promise.all([
+    parent
+      ? git(repo, [
+          'diff',
+          '--no-ext-diff',
+          '--no-textconv',
+          '--no-renames',
+          '--no-color',
+          '--unified=1',
+          parent,
+          ...args
+        ])
+      : Promise.resolve({ ok: true, stdout: '' }),
+    git(repo, ['ls-files', '--others', '--exclude-standard', '-z', ...args])
+  ]);
+  if (!diff.ok || !untracked.ok) return null;
+  return { patch: diff.stdout, added: new Set(untracked.stdout.split('\0').filter(Boolean)) };
+}

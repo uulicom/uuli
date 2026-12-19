@@ -3,7 +3,7 @@ import type { ModelFiles } from './model-files.ts';
 export const dictationFiles: Record<string, ModelFiles> = {
   'parakeet-v2': {
     repo: 'istupakov/parakeet-tdt-0.6b-v2-onnx',
-    rev: '109a6cdeeff6c99d6d0e487ae24cffdef58c3d84',
+    rev: '5ac8d5d6b28c87dea37b33896e08e89bf2d352cb',
     files: [
       ['nemo128.onnx', 139764, 'a9fde1486ebfcc08f328d75ad4610c67835fea58c73ba57e3209a6f6cf019e9f'],
       [
@@ -21,7 +21,7 @@ export const dictationFiles: Record<string, ModelFiles> = {
   },
   'parakeet-v3': {
     repo: 'istupakov/parakeet-tdt-0.6b-v3-onnx',
-    rev: '36f28a2de19134f6ff12d6fe9da639041b92ae7f',
+    rev: '676e7dfc730a954fba4463b3c03611ab513fa273',
     files: [
       ['nemo128.onnx', 139764, 'a9fde1486ebfcc08f328d75ad4610c67835fea58c73ba57e3209a6f6cf019e9f'],
       [

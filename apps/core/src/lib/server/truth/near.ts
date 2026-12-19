@@ -2,37 +2,71 @@
 // vector is made from its text the first time it is read this way and kept on its row, so a chat
 // embeds only what is new. A vector is no fact: it never changes what stands.
 import type { Claim, ClaimId } from '@uuli/contract';
-import { memory } from '@uuli/memory';
-import { embed } from '@uuli/models';
+import { breathe, memory } from '@uuli/memory';
+import { embed, embedderName } from '@uuli/models';
+import { timeRead } from '../timing.ts';
+
+// The database returns the full vector for each hit. Keep decoding bounded, and save new
+// vectors often enough that a timed-out search leaves progress even with the model cache off.
+const READ_BATCH = 256;
+const SAVE_BATCH = 64;
 
 /** Each claim's vector, embedding and keeping those that have none. */
-export async function claimVectors(claims: readonly Claim[]): Promise<Map<ClaimId, number[]>> {
+export async function claimVectors(
+  claims: readonly Claim[],
+  signal?: AbortSignal
+): Promise<Map<ClaimId, number[]>> {
+  signal?.throwIfAborted();
   const out = new Map<ClaimId, number[]>();
   if (!claims.length) return out;
   const mem = await memory();
-  const r = await mem.db.query<{ id: string; v: string }>(
-    `select id, embedding::text as v from claims where id = any($1) and embedding is not null`,
-    [claims.map((c) => c.id)]
-  );
-  for (const row of r.rows) out.set(row.id as ClaimId, JSON.parse(row.v) as number[]);
-  const missing = claims.filter((c) => !out.has(c.id));
-  if (!missing.length) return out;
-  const vectors = await embed(missing.map((c) => c.text)).catch((e: unknown) => {
-    console.error('uuli: could not embed claims for recall', e);
-    return null;
-  });
-  if (!vectors) return out;
-  for (const [i, c] of missing.entries()) {
-    const v = vectors[i];
-    if (!v?.length) continue;
-    out.set(c.id, v);
-    await mem.db
-      .query(`update claims set embedding = $2::vector where id = $1 and embedding is null`, [
-        c.id,
-        JSON.stringify(v)
-      ])
-      .catch(() => {});
+  const model = embedderName();
+  for (let i = 0; i < claims.length; i += READ_BATCH) {
+    signal?.throwIfAborted();
+    const { rows } = await mem.db.query<{ id: string; v: string }>(
+      `select id, embedding::text as v from claims where id = any($1) and embedding is not null`,
+      [claims.slice(i, i + READ_BATCH).map((c) => c.id)]
+    );
+    signal?.throwIfAborted();
+    for (const row of rows) out.set(row.id as ClaimId, JSON.parse(row.v) as number[]);
+    await breathe();
   }
+  const missing = claims.filter((c) => !out.has(c.id));
+  for (let i = 0; i < missing.length; i += SAVE_BATCH) {
+    signal?.throwIfAborted();
+    if (model !== embedderName()) break;
+    const batch = missing.slice(i, i + SAVE_BATCH);
+    const vectors = await embed(
+      batch.map((c) => c.text),
+      { signal }
+    ).catch((e: unknown) => {
+      signal?.throwIfAborted();
+      console.error('uuli: could not embed claims for recall', e);
+      return null;
+    });
+    signal?.throwIfAborted();
+    if (!vectors || model !== embedderName()) break;
+    const ready = batch.flatMap(({ id, text }, j) =>
+      vectors[j]?.length ? [{ id, text, vector: vectors[j] }] : []
+    );
+    if (!ready.length) continue;
+    for (const { id, vector } of ready) out.set(id, vector);
+    // A reword or a Forget during inference must win over the old vector.
+    await mem.db
+      .query(
+        `update claims as c set embedding = v.e::vector
+         from unnest($1::text[], $2::text[], $3::text[]) as v(id, words, e)
+         where c.id = v.id and c.text = v.words and c.embedding is null`,
+        [
+          ready.map((c) => c.id),
+          ready.map((c) => c.text),
+          ready.map((c) => JSON.stringify(c.vector))
+        ]
+      )
+      .catch(() => {});
+    await breathe();
+  }
+  signal?.throwIfAborted();
   return out;
 }
 
@@ -68,9 +102,13 @@ const cosine = (a: number[], b: number[]): number => {
  */
 export async function nearestClaims(
   claims: readonly Claim[],
-  qvec: number[] | null
+  qvec: number[] | null,
+  signal?: AbortSignal
 ): Promise<{ claim: Claim; score: number; vector: number[] | null }[]> {
-  const vectors = qvec ? await claimVectors(claims) : new Map<ClaimId, number[]>();
+  const vectors = qvec
+    ? await timeRead('recall.claims', () => claimVectors(claims, signal))
+    : new Map<ClaimId, number[]>();
+  signal?.throwIfAborted();
   const scored = claims.map((claim, i) => {
     const vector = vectors.get(claim.id) ?? null;
     return { claim, i, vector, score: qvec && vector ? cosine(qvec, vector) : -Infinity };

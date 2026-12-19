@@ -1,0 +1,1 @@
+Claude and Codex can share short public milestones in a work session. Codex also keeps them in persistent mode. The existing chat filter and ordering apply. Only explicit blockers mark a chat as needing attention. A later progress update clears that flag. The sidebar gets the flag and timing only. Quiet work is still running.

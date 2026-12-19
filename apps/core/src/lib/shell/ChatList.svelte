@@ -1,8 +1,21 @@
 <script lang="ts">
+  import {
+    arrange,
+    layoutOf,
+    orders,
+    placeAt,
+    type Layout,
+    type Order
+  } from '#lib/chats/chat-order.ts';
+  import { pulls, resources, watchPulls } from '#lib/chats/pulls.svelte.ts';
+  $effect(watchPulls);
+  import DeleteWork, { deletionWork } from '#lib/chats/DeleteWork.svelte';
   import { unfinished } from '#lib/unfinished.svelte.ts';
+  import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import type { Snippet } from 'svelte';
   import { flip } from 'svelte/animate';
+  import { slide } from 'svelte/transition';
   import { SvelteSet } from 'svelte/reactivity';
   import {
     archiveChats,
@@ -23,10 +36,12 @@
   import {
     chats,
     loadChats,
+    readAgain,
     startChat,
     updateReads,
     type ChatRow
   } from '#lib/chats/store.svelte.ts';
+  import { HUD_CHANNEL, hudChat } from '#lib/chats/hud.ts';
   import { groups, chatStatus, activityLabel, elapsed, type Group } from '#lib/chats/activity.ts';
   import { AI_NAME } from '#lib/chats/progress.ts';
   import { permits } from '#lib/permits/permits.svelte.ts';
@@ -39,13 +54,12 @@
   import { toast } from '#lib/ui/toast.svelte.ts';
   import Confirm from '#lib/ui/Confirm.svelte';
   import Icon, { type IconName } from '#lib/ui/Icon.svelte';
-  import { FLIP, land } from '#lib/ui/motion.ts';
+  import { FLIP, land, ms } from '#lib/ui/motion.ts';
   import { palette } from './palette.svelte.ts';
 
   /**
    * Your chats in the sidebar.
-   * Pointing at the list, or reaching it with the keyboard, shows a column of checkboxes at the
-   * start of the rows and one beside "Chats" that picks them all. With anything picked the
+   * Select chats reveals checkboxes and a box beside "Chats" to pick them all. With anything picked the
    * column stays and a bar says how many, with Archive, Move, Delete and Clear. Shift with a
    * click picks a run of rows; Escape clears. Folders sit above loose chats, each with a count;
    * the Archive sits at the end, closed, and the search field finds what is in it. Delete always
@@ -76,7 +90,7 @@
   let anchor = $state<string | null>(null);
 
   /** How many chats before the list offers its tools. */
-  const TOOLS_FROM = 5;
+  const TOOLS_FROM = 2;
 
   let query = $state('');
   let searching = $state(false);
@@ -113,6 +127,12 @@
     };
   });
   const match = (c: ChatRow) => !q || titleOf(c).toLowerCase().includes(q) || saidIn.has(c.id);
+
+  // Reordering may move a whole folder, but resizing it must never scale its label.
+  function reorderFolder(_node: Element, { from, to }: { from: DOMRect; to: DOMRect }) {
+    const dy = from.top - to.top;
+    return { ...FLIP, css: (_t: number, u: number) => `transform: translateY(${dy * u}px)` };
+  }
 
   // Which folders are closed is a per-viewer convenience, kept in local storage when it is there.
   const CLOSED = 'uuli-chat-folders-closed';
@@ -152,19 +172,58 @@
   const inside = (id: string) => current.filter((c) => c.folder_id === id);
   const statuses = $derived.by(() => {
     const approvals = new Set(permits.asks.map((a) => a.chat));
+    const questions = new Set(permits.asks.filter((a) => a.questions).map((a) => a.chat));
     return new Map(
       current.map(({ id }) => [
         id,
         chatStatus(
           !!chats.thinking[id],
-          approvals.has(id),
+          questions.has(id) ? 'question' : approvals.has(id),
           !!chats.unread[id],
           chats.lines[id],
-          chats.active[id]?.review
+          chats.active[id]?.review,
+          chats.active[id]?.blocked,
+          pulls.rows[id]?.state
         )
       ])
     );
   });
+  // Publish on change and when the pill starts after the dashboard.
+  const hudRows = $derived.by(() => {
+    const pending = new Set(permits.asks.map((a) => a.chat));
+    return current.flatMap(({ id, title }) => {
+      const row = hudChat(
+        id,
+        title,
+        !!chats.thinking[id],
+        !!chats.unread[id],
+        chats.lines[id],
+        chats.active[id],
+        pending.has(id),
+        pulls.rows[id]?.state
+      );
+      return row ? [row] : [];
+    });
+  });
+  $effect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel(HUD_CHANNEL);
+    const publish = () => channel.postMessage({ rows: hudRows });
+    channel.onmessage = ({ data }) => {
+      if (data === 'snapshot') publish();
+      if (data?.refresh && current.some((c) => c.id === data.refresh)) {
+        void readAgain(data.refresh);
+        window.dispatchEvent(new Event('uuli-download-access'));
+        window.dispatchEvent(new Event('uuli-page-access'));
+      }
+    };
+    $effect(() => publish());
+    return () => {
+      channel.postMessage({ rows: [] });
+      channel.close();
+    };
+  });
+
   const counts = $derived(
     groups
       .map((group) => ({
@@ -177,13 +236,156 @@
   $effect(() => {
     if (searching || !counts.some((g) => g.group === filter)) filter = undefined;
   });
+  const prefKey = 'uuli-chat-layout-v1';
+  function readLayout() {
+    try {
+      return layoutOf(localStorage.getItem(prefKey));
+    } catch {
+      return layoutOf(null);
+    }
+  }
+  let layout = $state(readLayout());
+  const ordered = $derived(
+    arrange(chats.list, layout.order, layout.chats, titleOf, (c) => {
+      const group = statuses.get(c.id)?.group;
+      return group ? groups.indexOf(group) : groups.length;
+    })
+  );
+  const folderOrder = $derived(arrange(folders.list, layout.order, layout.folders, (f) => f.name));
+  function saveLayout(next: Layout) {
+    layout = next;
+    try {
+      localStorage.setItem(prefKey, JSON.stringify(next));
+    } catch {
+      toast('Chat order will last until this window closes.');
+    }
+  }
+  const ids = (rows: { id: string }[]) => rows.map((r) => r.id);
+  function reorder(order: Order) {
+    saveLayout({
+      ...layout,
+      order,
+      ...(order === 'manual' && !layout.chats.length && !layout.folders.length
+        ? { chats: ids(ordered), folders: ids(folderOrder) }
+        : {})
+    });
+  }
+  $effect(() => {
+    if (layout.order !== 'manual') return;
+    const chatIds = ids(ordered),
+      folderIds = ids(folderOrder);
+    if (
+      (chatIds.length && JSON.stringify(chatIds) !== JSON.stringify(layout.chats)) ||
+      (folderIds.length && JSON.stringify(folderIds) !== JSON.stringify(layout.folders))
+    )
+      saveLayout({
+        ...layout,
+        chats: chatIds.length ? chatIds : layout.chats,
+        folders: folderIds.length ? folderIds : layout.folders
+      });
+  });
+  type SortRow = { kind: 'chats' | 'folders'; id: string; parent?: string | null };
+  let dragging = $state<SortRow>();
+  function position(row: SortRow, target: string, after: boolean) {
+    const all = { chats: ids(ordered), folders: ids(folderOrder) };
+    saveLayout({
+      ...layout,
+      ...all,
+      order: 'manual',
+      [row.kind]: placeAt(all[row.kind], row.id, target, after)
+    });
+  }
+  function sequence(node: HTMLElement, row: SortRow) {
+    function start(e: DragEvent) {
+      if (!canArrange || !e.dataTransfer) {
+        e.preventDefault();
+        return;
+      }
+      dragging = row;
+      e.dataTransfer.setData('text/plain', 'Uuli');
+      e.dataTransfer.effectAllowed = 'move';
+    }
+    function leave(e?: DragEvent) {
+      if (e?.relatedTarget instanceof Node && node.contains(e.relatedTarget)) return;
+      delete node.dataset.insert;
+    }
+    function over(e: DragEvent) {
+      const src = dragging;
+      if (!src || !canArrange || src.id === row.id) return;
+      const inside = src.kind === 'chats' && row.kind === 'folders' && src.parent !== row.id;
+      if (!inside && (src.kind !== row.kind || (src.parent ?? null) !== (row.parent ?? null)))
+        return;
+      e.preventDefault();
+      const rect = node.getBoundingClientRect();
+      node.dataset.insert = inside
+        ? 'inside'
+        : e.clientY < rect.top + rect.height / 2
+          ? 'before'
+          : 'after';
+    }
+    function drop(e: DragEvent) {
+      const src = dragging;
+      const at = node.dataset.insert;
+      leave();
+      if (!src || !at || !canArrange) return;
+      e.preventDefault();
+      dragging = undefined;
+      if (at === 'inside') {
+        const f = folders.list.find((f) => f.id === row.id);
+        if (f && src.kind === 'chats') void review(f, [src.id]);
+      } else if (src.kind === row.kind && (src.parent ?? null) === (row.parent ?? null))
+        position(src, row.id, at === 'after');
+    }
+    function end() {
+      dragging = undefined;
+      leave();
+    }
+    node.addEventListener('dragstart', start);
+    node.addEventListener('dragover', over);
+    node.addEventListener('dragleave', leave);
+    node.addEventListener('drop', drop);
+    node.addEventListener('dragend', end);
+    return {
+      update(next: SortRow) {
+        row = next;
+      },
+      destroy() {
+        node.removeEventListener('dragstart', start);
+        node.removeEventListener('dragover', over);
+        node.removeEventListener('dragleave', leave);
+        node.removeEventListener('drop', drop);
+        node.removeEventListener('dragend', end);
+      }
+    };
+  }
+  function steps(row: SortRow): Item[] {
+    if (layout.order !== 'manual' || !canArrange) return [];
+    const siblings =
+      row.kind === 'chats'
+        ? ordered.filter((c) => !c.archived_at && (c.folder_id ?? null) === (row.parent ?? null))
+        : folderOrder.filter((f) => f.parent_id === row.parent);
+    const i = siblings.findIndex((r) => r.id === row.id);
+    if (i < 0) return [];
+    const options: Item[] = [];
+    if (i > 0)
+      options.push({ label: 'Move up', run: () => position(row, siblings[i - 1].id, false) });
+    if (i + 1 < siblings.length)
+      options.push({ label: 'Move down', run: () => position(row, siblings[i + 1].id, true) });
+    return options;
+  }
+  const visibleSet = $derived(new Set(ids(current)));
   const shown = $derived(
-    current.filter((c) => (filter ? statuses.get(c.id)?.group === filter : match(c)))
+    ordered.filter(
+      (c) =>
+        !c.archived_at &&
+        visibleSet.has(c.id) &&
+        (filter ? statuses.get(c.id)?.group === filter : match(c))
+    )
   );
   const loose = $derived(shown.filter((c) => filter || !c.folder_id || !known.has(c.folder_id)));
   const archived = $derived(chats.list.filter((c) => c.archived_at));
   const archivedShown = $derived(filter ? [] : archived.filter(match));
-  const tree = $derived(folderTree(folders.list));
+  const tree = $derived(folderTree(folderOrder));
   function revealFolder(id: string) {
     const entry = tree.find((x) => x.f.id === id);
     for (const key of [...(entry?.ancestors ?? []), id]) if (closed.has(key)) fold(key);
@@ -203,17 +405,26 @@
       for (const { f, ancestors } of tree)
         if (matches.has(f.id)) for (const id of ancestors) matches.add(id);
     return tree
-      .filter(({ f, ancestors }) =>
-        q ? matches.has(f.id) : !ancestors.some((id) => closed.has(id))
-      )
+      .filter(({ f }) => !q || matches.has(f.id))
       .map((entry) => ({ ...entry, rows: rowsByFolder.get(entry.f.id) ?? [] }));
+  });
+  // Keep each branch together so it can slide shut under its stationary header.
+  const branches = $derived.by(() => {
+    const groups = new Map<string | null, typeof filed>();
+    for (const entry of filed) {
+      const parent = entry.ancestors.at(-1) ?? null;
+      const group = groups.get(parent);
+      if (group) group.push(entry);
+      else groups.set(parent, [entry]);
+    }
+    return groups;
   });
   const isOpen = (id: string) => !!q || !closed.has(id);
   const showArchive = $derived(!!q || archiveOpen);
   /** The chat rows on screen, top to bottom, for picking a run. */
   const visible = $derived(
     [
-      ...filed.flatMap((x) => (isOpen(x.f.id) ? x.rows : [])),
+      ...filed.flatMap((x) => (isOpen(x.f.id) && x.ancestors.every(isOpen) ? x.rows : [])),
       ...loose,
       ...(showArchive ? archivedShown : [])
     ].map((c) => c.id)
@@ -228,9 +439,10 @@
 
   const chosen = $derived(chats.list.filter((c) => picked.has(c.id)));
   const chosenFolders = $derived(folders.list.filter((f) => pickedFolders.has(f.id)));
-  const selecting = $derived(chosen.length > 0 || chosenFolders.length > 0);
+  let choosing = $state(false);
+  const selecting = $derived(choosing || chosen.length > 0 || chosenFolders.length > 0);
   /**
-   * Select all, Search and New folder wait until there are chats to sort: five or more, or a
+   * Select all, Search and New folder wait until there are chats to sort: two or more, or a
    * folder already. While hidden, rows show no checkbox either; each row's menu still archives and
    * deletes.
    */
@@ -273,6 +485,7 @@
     else for (const c of shown) picked.add(c.id);
   }
   function clear() {
+    choosing = false;
     picked.clear();
     pickedFolders.clear();
     anchor = null;
@@ -286,6 +499,7 @@
     then?: string[];
     parent?: string;
   } | null>(null);
+  const canArrange = $derived(!searching && !filter && !selecting && !naming);
   let list = $state<HTMLElement | undefined>();
   function newFolder(then?: string[], parent?: string) {
     if (parent) {
@@ -353,13 +567,13 @@
         run: () => unknown;
       };
   let menu = $state<{
-    kind: 'chat' | 'folder' | 'move' | 'parent';
+    kind: 'sort' | 'chat' | 'folder' | 'move' | 'parent';
     id?: string;
     from: HTMLElement;
     start: number;
     top: number;
   } | null>(null);
-  function openMenu(e: MouseEvent, kind: 'chat' | 'folder' | 'move', id?: string) {
+  function openMenu(e: MouseEvent, kind: 'sort' | 'chat' | 'folder' | 'move', id?: string) {
     const from = e.currentTarget as HTMLElement;
     const r = from.getBoundingClientRect();
     const rtl = getComputedStyle(from).direction === 'rtl';
@@ -377,6 +591,10 @@
     done?: () => void;
   }>();
   async function review(folder: ChatFolder, ids?: string[], done?: () => void) {
+    if (!ids) {
+      await goto('/folders/' + encodeURIComponent(folder.id));
+      return;
+    }
     const defaults = await get<FolderDefaults>(
       '/api/chats/folders/' + encodeURIComponent(folder.id)
     ).catch(() => null);
@@ -385,7 +603,13 @@
       revealFolder(folder.id);
       done?.();
     };
-    if (ids && !defaults.choice && !defaults.project) {
+    if (
+      ids &&
+      !defaults.choice &&
+      !defaults.project &&
+      defaults.isolated === undefined &&
+      defaults.connectors === undefined
+    ) {
       if (await moveChats(ids, folder.id)) finish();
       return;
     }
@@ -417,6 +641,34 @@
   const items = $derived.by<Item[]>(() => {
     const m = menu;
     if (!m) return [];
+    if (m.kind === 'sort')
+      return [
+        { head: 'Sort chats' },
+        ...Object.entries(orders).map(([key, label]) => ({
+          label,
+          on: key === layout.order,
+          run: () => reorder(key as Order)
+        })),
+        { head: 'Layout' },
+        {
+          label: 'Show activity details',
+          on: !layout.compact,
+          run: () => saveLayout({ ...layout, compact: false })
+        },
+        {
+          label: 'Compact rows',
+          on: layout.compact,
+          run: () => saveLayout({ ...layout, compact: true })
+        },
+        { head: '' },
+        {
+          label: 'Select chats',
+          icon: 'check',
+          run: () => {
+            choosing = true;
+          }
+        }
+      ];
     if (m.kind === 'move')
       return moveItems(
         chosen.map((c) => c.id),
@@ -451,6 +703,7 @@
       const f = folders.list.find((x) => x.id === m.id);
       if (!f) return [];
       return [
+        ...steps({ kind: 'folders', id: f.id, parent: f.parent_id }),
         { label: 'New chat here', icon: 'plus', run: () => newChatHere(f.id) },
         { label: 'New subfolder…', icon: 'folder-plus', run: () => newFolder(undefined, f.id) },
         { label: 'Settings…', icon: 'settings', run: () => review(f) },
@@ -478,6 +731,7 @@
         icon: 'pencil',
         run: () => (naming = { id: c.id, chat: true, text: c.private ? '' : c.title })
       },
+      ...steps({ kind: 'chats', id: c.id, parent: c.folder_id }),
       c.archived_at
         ? { label: 'Bring back', icon: 'undo', run: () => unarchiveChats([c.id]) }
         : { label: 'Archive', icon: 'archive', run: () => archiveChats([c.id]) },
@@ -529,6 +783,11 @@
     | null
   >(null);
   let busy = $state(false);
+  const work = $derived.by(() => {
+    if (!ask) return null;
+    if (ask.kind === 'chats') return deletionWork(ask.ids);
+    return ask.withChats ? deletionWork(inside(ask.id).map((c) => c.id)) : null;
+  });
   const asked = $derived.by(() => {
     const a = ask;
     if (!a) return null;
@@ -596,6 +855,7 @@
     const a = ask;
     if (!a || busy) return;
     busy = true;
+    ask = null;
     try {
       if (a.kind === 'folder') await deleteFolder(a.id, a.withChats);
       else {
@@ -617,14 +877,11 @@
     return { update: (v: boolean) => (node.indeterminate = v) };
   };
 
-  // The checkbox column: where a pointer can hover, hidden until the list is pointed at, reached by
-  // keyboard, or in use; on a touch screen always there, with the rows moved aside for it.
-  const PICK =
-    'ease-out-soft absolute inset-y-0 start-0.5 z-10 my-auto flex size-6 items-center justify-center hide-until-hover transition-opacity duration-(--motion-fast) group-hover/chats:opacity-100 group-has-[:focus-visible]/chats:opacity-100 group-data-[selecting=true]/chats:opacity-100';
-  const SHIFT =
-    'ease-out-soft ps-7 [@media(hover:hover)]:ps-2.5 transition-[padding] duration-(--motion-fast) group-hover/chats:ps-7 group-has-[:focus-visible]/chats:ps-7 group-data-[selecting=true]/chats:ps-7';
-  /** Rows move aside for the checkbox column only while the list offers it. */
-  const shift = $derived(tools ? SHIFT : 'ps-2.5');
+  const PICK = $derived(
+    'absolute inset-y-0 start-0.5 z-10 my-auto size-6 items-center justify-center ' +
+      (selecting ? 'flex' : 'hidden')
+  );
+  const shift = $derived(selecting ? 'ps-7' : 'ps-2.5');
   const BOX = 'accent-(--color-accent) size-3.5';
   const DOTS =
     'text-content-muted hover:text-content-primary hover:bg-surface-card-hover pressable me-0.5 size-6 shrink-0 items-center justify-center rounded-6';
@@ -645,6 +902,7 @@
 {#snippet row(c: ChatRow)}
   {@const on = page.url.pathname === `/chats/${c.id}`}
   {@const status = statuses.get(c.id)}
+  {@const count = resources.servers.filter((s) => s.chat === c.id).length}
   {@const active = chats.thinking[c.id] ? chats.active[c.id] : undefined}
   {@const sel = picked.has(c.id)}
   {@const menuOpen = menu?.kind === 'chat' && menu.id === c.id}
@@ -654,7 +912,9 @@
     {@render nameField('Rename chat')}
   {:else}
     <div
-      class="group/row relative isolate flex {said || status
+      use:sequence={{ kind: 'chats', id: c.id, parent: c.folder_id }}
+      draggable={canArrange && !c.archived_at}
+      class="group/row relative isolate flex {said || (status && !layout.compact)
         ? 'min-h-7.5 py-1'
         : 'h-7.5'} items-center rounded-8 {on
         ? 'text-content-primary'
@@ -676,12 +936,30 @@
       {/if}
       <a
         href="/chats/{c.id}"
+        draggable="false"
+        title={titleOf(c)}
         class="text-small pressable flex h-full min-w-0 flex-1 items-center gap-2 rounded-8 pe-2 {shift}"
         aria-current={on ? 'page' : undefined}
       >
         <span class="flex min-w-0 flex-1 flex-col">
           <span class="flex items-center gap-1">
+            {#if status && layout.compact}<span
+                aria-label={status.label}
+                role="img"
+                title={status.label}
+                class={tone(status.group)}
+              >
+                <Icon name={status.icon} size={13} />
+              </span>{/if}
             <span class="min-w-0 flex-1 truncate">{titleOf(c)}</span>
+            {#if count}<span
+                class="inline-flex shrink-0 items-center gap-1 text-caption tabular-nums text-content-muted"
+                title={count + (count === 1 ? ' service running' : ' services running')}
+              >
+                <Icon name="server" size={13} />{count}<span class="sr-only">
+                  {count === 1 ? ' service' : ' services'}
+                </span>
+              </span>{/if}
             {#if unfinished('chat:' + c.id).entry}
               <span class="text-accent-label text-caption">Draft</span>
             {/if}
@@ -689,7 +967,7 @@
           {#if said}<span class="text-content-muted text-caption line-clamp-2 font-normal">
               {said}
             </span>{/if}
-          {#if status}
+          {#if status && !layout.compact}
             {@const label = activityLabel(status, active, now, updateReads[c.id])}
             {@const duration = active ? now - active.started : status.duration}
             <span
@@ -714,7 +992,7 @@
         type="button"
         class="{DOTS} {menuOpen
           ? 'flex'
-          : 'hidden group-hover/row:flex group-has-[:focus-visible]/row:flex'}"
+          : 'flex hide-until-hover group-hover/row:opacity-100 group-focus-within/row:opacity-100'}"
         aria-label="More for {titleOf(c)}"
         aria-haspopup="menu"
         aria-expanded={menuOpen}
@@ -771,6 +1049,17 @@
       <button
         type="button"
         class={HEAD_BUTTON}
+        aria-label="Sort chats and change layout"
+        title={'Sort chats · ' + orders[layout.order]}
+        aria-haspopup="menu"
+        aria-expanded={menu?.kind === 'sort'}
+        onclick={(e) => openMenu(e, 'sort')}
+      >
+        <Icon name="sort" size={16} />
+      </button>
+      <button
+        type="button"
+        class={HEAD_BUTTON}
         aria-label="Search chats"
         aria-pressed={searching}
         title="Search chats, the Archive too"
@@ -805,7 +1094,7 @@
 
   {#if !searching && counts.length}
     <div
-      class="flex flex-wrap items-center gap-1 px-1 pb-2"
+      class="filters flex items-center gap-1 px-1 pb-2"
       role="group"
       aria-label="Filter chats by status"
     >
@@ -813,14 +1102,26 @@
         <button
           type="button"
           aria-pressed={filter === entry.group}
+          title={entry.group + ' · ' + entry.count}
+          aria-label={entry.group + ' · ' + entry.count}
           disabled={selecting}
-          class="text-caption pressable hover:bg-surface-card bg-surface-inset flex flex-auto flex-col-reverse items-center rounded-8 px-1 py-1 font-medium {tone(
+          class="text-caption pressable hover:bg-surface-card bg-surface-inset flex flex-auto gap-1.5 justify-center items-center rounded-6 px-1.5 py-1 font-medium {tone(
             entry.group
           )} {filter === entry.group ? 'bg-surface-card ring-border-control ring-1' : ''}"
           onclick={() => (filter = filter === entry.group ? undefined : entry.group)}
         >
-          <span>{entry.group}</span>
-          <span class="text-small font-semibold tabular-nums">{entry.count}</span>
+          <span class="status-word">{entry.group}</span>
+          <span class="status-symbol">
+            <Icon
+              size={14}
+              name={entry.group === 'Needs you'
+                ? 'key'
+                : entry.group === 'Running'
+                  ? 'clock'
+                  : 'check'}
+            />
+          </span>
+          <span class="font-semibold tabular-nums">{entry.count}</span>
         </button>
       {/each}
     </div>
@@ -847,7 +1148,12 @@
 
   <!-- Said aloud as the selection changes; the bar below is the same words to see. -->
   <p class="sr-only" aria-live="polite">{selecting ? said : ''}</p>
-  {#if selecting}
+  {#if choosing && !chosen.length && !chosenFolders.length}<button
+      class="text-caption text-accent-label px-2 py-1"
+      onclick={clear}
+    >
+      Cancel selection
+    </button>{:else if selecting}
     <div
       class="bg-surface-card border-border-subtle mb-1 flex flex-col gap-1 rounded-10 border p-1"
       role="toolbar"
@@ -928,85 +1234,94 @@
     {#if naming?.id === 'new' && !naming.parent}
       <li>{@render nameField('Name the new folder')}</li>
     {/if}
-    {#each filed as { f, rows, ancestors, path } (f.id)}
-      {@const open = isOpen(f.id)}
-      {@const count = inside(f.id).length}
-      {@const menuOpen = menu?.kind === 'folder' && menu.id === f.id}
-      <li
-        animate:flip={FLIP}
-        in:land
-        style:margin-inline-start={Math.min(ancestors.length * 0.875, 4) + 'rem'}
-      >
-        {#if naming?.id === f.id}
-          {@render nameField(`Rename ${f.name}`)}
-        {:else}
-          <div
-            class="group/row text-content-secondary hover:text-content-primary hover:bg-surface-card relative flex h-7.5 items-center rounded-8"
-          >
-            <label class={PICK}>
-              <input
-                type="checkbox"
-                class={BOX}
-                checked={pickedFolders.has(f.id)}
-                aria-label="Select the folder {f.name} and its {chatsWord(count)}"
-                onchange={() => toggleFolder(f)}
-              />
-            </label>
-            <button
-              type="button"
-              class="text-small pressable flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-8 pe-2 text-start font-medium {shift}"
-              aria-expanded={open}
-              title={path}
-              onclick={() => fold(f.id)}
+    {#snippet folderRows(parent: string | null)}
+      {#each branches.get(parent) ?? [] as { f, rows, ancestors, path } (f.id)}
+        {@const open = isOpen(f.id)}
+        {@const count = inside(f.id).length}
+        {@const menuOpen = menu?.kind === 'folder' && menu.id === f.id}
+        <li animate:reorderFolder class:ms-4={ancestors.length > 0 && ancestors.length <= 4}>
+          {#if naming?.id === f.id}
+            {@render nameField(`Rename ${f.name}`)}
+          {:else}
+            <div
+              use:sequence={{ kind: 'folders', id: f.id, parent: f.parent_id }}
+              draggable={canArrange}
+              class="group/row text-content-secondary hover:text-content-primary hover:bg-surface-card relative flex h-7.5 items-center rounded-8"
             >
-              <Icon
-                name="chevron-right"
-                size={13}
-                class="ease-out-soft transition-[rotate] duration-(--motion-fast) {open
-                  ? 'rotate-90'
-                  : ''}"
-              />
-              <span class="min-w-0 flex-1 truncate">{f.name}</span>
-              <span class="text-content-muted text-caption font-normal">
-                {count}<span class="sr-only"> {count === 1 ? 'chat' : 'chats'}</span>
-              </span>
-            </button>
-            <button
-              type="button"
-              class="{DOTS} flex hide-until-hover group-hover/row:opacity-100 group-focus-within/row:opacity-100"
-              title="New chat here"
-              aria-label="New chat in {f.name}"
-              disabled={starting}
-              onclick={() => void newChatHere(f.id)}
-            >
-              <Icon name="plus" size={15} />
-            </button>
-            <button
-              type="button"
-              class="{DOTS} {menuOpen
-                ? 'flex'
-                : 'flex hide-until-hover group-hover/row:opacity-100 group-focus-within/row:opacity-100'}"
-              aria-label="More for the folder {f.name}"
-              aria-haspopup="menu"
-              aria-expanded={menuOpen}
-              onclick={(e) => openMenu(e, 'folder', f.id)}
-            >
-              <Icon name="dots" size={15} stroke={2.4} />
-            </button>
-          </div>
-        {/if}
-        {#if naming?.parent === f.id}
-          <div class="ms-3.5">{@render nameField('Name the new subfolder')}</div>
-        {/if}
-        {#if open && rows.length}
-          <ul class="border-border-subtle ms-3 mt-0.5 flex flex-col gap-0.5 border-s ps-1">
-            {#each rows as c (c.id)}
-              <li animate:flip={FLIP} in:land>{@render row(c)}</li>
-            {/each}
-          </ul>
-        {/if}
-      </li>
-    {/each}
+              <label class={PICK}>
+                <input
+                  type="checkbox"
+                  class={BOX}
+                  checked={pickedFolders.has(f.id)}
+                  aria-label="Select the folder {f.name} and its {chatsWord(count)}"
+                  onchange={() => toggleFolder(f)}
+                />
+              </label>
+              <button
+                type="button"
+                class="text-small flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-8 pe-2 text-start font-medium {shift}"
+                aria-expanded={open}
+                title={path}
+                onclick={() => fold(f.id)}
+              >
+                <Icon
+                  name="chevron-right"
+                  size={13}
+                  class="ease-out-soft transition-[rotate] duration-(--motion-fast) {open
+                    ? 'rotate-90'
+                    : ''}"
+                />
+                <Icon name="folder" size={16} class="shrink-0" />
+                <span class="min-w-0 flex-1 truncate">{f.name}</span>
+                <span class="text-content-muted text-caption font-normal">
+                  {count || ''}<span class="sr-only"> {count === 1 ? 'chat' : 'chats'}</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                class="{DOTS} flex hide-until-hover group-hover/row:opacity-100 group-focus-within/row:opacity-100"
+                title="New chat here"
+                aria-label="New chat in {f.name}"
+                disabled={starting}
+                onclick={() => void newChatHere(f.id)}
+              >
+                <Icon name="plus" size={15} />
+              </button>
+              <button
+                type="button"
+                class="{DOTS} {menuOpen
+                  ? 'flex'
+                  : 'flex hide-until-hover group-hover/row:opacity-100 group-focus-within/row:opacity-100'}"
+                aria-label="More for the folder {f.name}"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                onclick={(e) => openMenu(e, 'folder', f.id)}
+              >
+                <Icon name="dots" size={15} stroke={2.4} />
+              </button>
+            </div>
+          {/if}
+          {#if naming?.parent === f.id}
+            <div class="ms-4">{@render nameField('Name the new subfolder')}</div>
+          {/if}
+          {#if open && (rows.length || branches.has(f.id))}
+            <div transition:slide={{ duration: ms(180) }} class="mt-0.5 flex flex-col gap-0.5">
+              {#if rows.length}
+                <ul class="border-border-subtle ms-3.5 flex flex-col gap-0.5 border-s ps-1">
+                  {#each rows as c (c.id)}
+                    <li animate:flip={FLIP} in:land>{@render row(c)}</li>
+                  {/each}
+                </ul>
+              {/if}
+              {#if branches.has(f.id)}
+                <ul class="flex flex-col gap-0.5">{@render folderRows(f.id)}</ul>
+              {/if}
+            </div>
+          {/if}
+        </li>
+      {/each}
+    {/snippet}
+    {@render folderRows(null)}
     {#each loose as c (c.id)}
       <li animate:flip={FLIP} in:land>{@render row(c)}</li>
     {/each}
@@ -1061,7 +1376,11 @@
       <div
         role="menu"
         tabindex="-1"
-        aria-label={menu.kind === 'move' ? 'Move to folder' : 'More'}
+        aria-label={menu.kind === 'sort'
+          ? 'Sort chats and change layout'
+          : menu.kind === 'move'
+            ? 'Move to folder'
+            : 'More'}
         class="bg-surface-card border-border-control shadow-3 absolute flex max-h-[60vh] w-64 max-w-[90vw] flex-col overflow-y-auto rounded-10 border p-1"
         style:inset-inline-start="{menu.start}px"
         style:inset-block-start="{menu.top}px"
@@ -1114,7 +1433,7 @@
 {#if ask && asked}
   <Confirm
     title={asked.title}
-    confirm={asked.confirm}
+    confirm={work ? 'Stop work and delete' : asked.confirm}
     {busy}
     onconfirm={confirmed}
     oncancel={() => (ask = null)}
@@ -1126,5 +1445,34 @@
         Also delete its {chatsWord(asked.n)}
       </label>
     {/if}
+    {#if work}<DeleteWork {work} />{/if}
   </Confirm>
 {/if}
+
+<style>
+  .filters {
+    container-type: inline-size;
+  }
+  .status-symbol {
+    display: none;
+  }
+  @container (width < 17rem) {
+    .status-symbol {
+      display: inline-flex;
+    }
+    .status-word {
+      display: none;
+    }
+  }
+
+  :global([data-insert='before']) {
+    box-shadow: inset 0 2px var(--color-accent);
+  }
+  :global([data-insert='after']) {
+    box-shadow: inset 0 -2px var(--color-accent);
+  }
+  :global([data-insert='inside']) {
+    background: var(--color-surface-inset);
+    outline: 1px solid var(--color-accent-line);
+  }
+</style>

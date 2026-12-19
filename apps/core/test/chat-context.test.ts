@@ -162,7 +162,7 @@ describe('what a chat sends its AI and keeps of a turn', () => {
     }
     let system = '';
     reply = (run) => {
-      system = run.args[run.args.indexOf('--system-prompt') + 1] ?? '';
+      system = run.chatInput?.system ?? run.args[run.args.indexOf('--system-prompt') + 1] ?? '';
       return { text: 'Here is the recap.' };
     };
     await say(id, 'What happened in this chat?');
@@ -189,7 +189,7 @@ describe('what a chat sends its AI and keeps of a turn', () => {
     let system = '';
     reply = (run) => {
       if (asked.length === 1) return { text: DRAFT };
-      system = run.args[run.args.indexOf('--system-prompt') + 1] ?? '';
+      system = run.chatInput?.system ?? run.args[run.args.indexOf('--system-prompt') + 1] ?? '';
       // The second answer quotes its own first draft and changes it.
       const kept = /> (Hi Ines[^\n]*?late this morning\.)/.exec(run.input)?.[1] ?? 'not seen';
       return { text: `Here it is without that line:\n\n> ${kept}` };
@@ -642,6 +642,64 @@ describe('one turn at a time', () => {
     assert.ok((await later)?.reply.trail?.stopped);
     assert.equal(asked.length, 1);
   });
+
+  for (const how of ['single', 'bulk', 'folder']) {
+    test(
+      'Deleting a running chat cancels its entire queue and outstanding cards via ' + how,
+      async () => {
+        const { deleteChat } = await import('../src/lib/server/chats.ts');
+        const { createFolder, deleteFolder, deleteChats } =
+          await import('../src/lib/server/chat-folders.ts');
+        const { askMacCommand } = await import('../src/lib/server/live/mac-command.ts');
+        const { permitAsks, answerPermit } = await import('../src/lib/server/ai/permits.ts');
+        const { offer, offersOf } = await import('../src/lib/server/live/session.ts');
+        asked = [];
+        answerNext = [];
+        const folder = await createFolder('Workshop');
+        assert.ok(folder);
+        const { id } = await createChat({ folder: folder.id });
+        const other = await createChat({});
+        const first = say(id, 'First question');
+        await until(() => asked.length === 1);
+        const later = say(id, 'Queued question');
+        await until(() => waiting(id).queued.length === 1);
+        const controller = new AbortController();
+        const request = (chat: string) =>
+          askMacCommand(
+            chat,
+            'Claude',
+            { command: 'echo test', cwd: root, reason: 'Check', ms: 1000 },
+            controller.signal
+          );
+        const three = [request(id), request(id), request(id)];
+        const separate = request(other.id);
+        try {
+          const cards = permitAsks().filter((p) => p.chat === id);
+          assert.equal(cards.length, 3);
+          offer(id, root);
+          await deleteChat(id, { onlyEmpty: true });
+          assert.equal(permitAsks().filter((p) => p.chat === id).length, 3);
+          assert.equal(waiting(id).thinking, true);
+          if (how === 'folder') await deleteFolder(folder.id, { chats: 'delete' });
+          else if (how === 'bulk') await deleteChats([id]);
+          else await deleteChat(id);
+          assert.equal(permitAsks().filter((p) => p.chat === id).length, 0);
+          assert.equal(permitAsks().filter((p) => p.chat === other.id).length, 1);
+          for (const card of cards) assert.equal(answerPermit(card.id, card.code, true), false);
+          assert.deepEqual(await Promise.all(three), [null, null, null]);
+          await until(() => !waiting(id).thinking);
+          assert.deepEqual(await Promise.all([first, later]), [null, null]);
+          assert.equal(asked.length, 1);
+          assert.deepEqual(offersOf(id), []);
+          assert.ok(!(await getChat(id)));
+        } finally {
+          controller.abort();
+          await separate;
+          answerNext.at(-1)?.();
+        }
+      }
+    );
+  }
 
   test('Stop answering ends only the selected turn, never resubmits it, and preserves the queue', async () => {
     asked = [];

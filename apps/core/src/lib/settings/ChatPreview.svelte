@@ -9,7 +9,6 @@
     available: boolean;
     cli: string | null;
     driver: 'codex-app' | 'claude-sdk' | null;
-    enabled: boolean;
     otherPreviews?: boolean;
     commands: string | null;
     skills: string | null;
@@ -91,19 +90,17 @@
       busy = false;
     }
   }
-  async function change(preview: boolean, connectors: boolean, keychain = false) {
+  async function change(connectors: boolean, keychain = false) {
     if (!previewState || busy) return;
     busy = true;
     try {
       await send('/api/agent-tools', 'POST', {
-        preview,
         connectors,
         keychain,
         driver: previewState.driver
       });
       previewState = {
         ...previewState,
-        enabled: preview,
         connectors,
         keychain,
         permissions: connectors ? previewState.permissions : [],
@@ -111,7 +108,7 @@
       };
     } catch {
       previewState = { ...previewState };
-      toast('Could not change interactive chats. Check your AI and sharing settings.');
+      toast('Could not change connected tools. Check your AI and sharing settings.');
     } finally {
       busy = false;
     }
@@ -123,105 +120,84 @@
 {:else if previewState?.driver}
   <div class="flex items-center gap-4 px-4 py-3">
     <div class="min-w-0 flex-1">
-      <div class="text-body font-medium">Interactive chats</div>
+      <div class="text-body font-medium">Use connected tools in chats</div>
       <p class="text-content-muted text-small mt-0.5 max-w-[34rem]">
-        {#if previewState.driver === 'codex-app'}Use Codex App Server for chats.{:else}Use the
-          Claude Agent SDK with your installed Claude Code. Usage counts against its configured
-          account. API charges may apply.{/if}
-        The enhanced connector lets your AI pause for approval. These settings stay with this profile
-        when you switch AIs. Changing them stops current requests.
+        {previewState.driver === 'codex-app'
+          ? 'Use Codex apps and supported HTTPS connections. Some connections that need Mac Keychain access may appear signed out.'
+          : 'Use supported HTTPS servers from Claude Code. Local programs and servers with custom headers stay off.'}
+        Uuli asks before a service runs unless you always allow it. Turning tools off clears saved service
+        and window permissions.
         {#if !previewState.allowed}Allow your AI to read text for this profile first.{/if}
       </p>
     </div>
     {#key busy}<Toggle
-        label="Interactive chats"
-        checked={previewState.enabled}
-        disabled={busy || (!previewState.allowed && !previewState.enabled)}
-        onchange={(on) => change(on, false)}
+        label="Use connected tools in chats"
+        checked={previewState.connectors}
+        disabled={busy || (!previewState.allowed && !previewState.connectors)}
+        onchange={(on) => change(on)}
       />{/key}
   </div>
-  {#if previewState.enabled}
+  {#if previewState.connectors}
+    {#each previewState.permissions as grant (grant.id)}
+      <div class="flex items-center gap-4 px-4 py-3">
+        <div class="min-w-0 flex-1">
+          <div class="text-body font-medium">{grant.label}</div>
+          <p class="text-content-muted text-small mt-0.5">
+            {grant.chatOnly ? 'Allowed in one chat' : 'Always allowed for this profile'}
+          </p>
+        </div>
+        <button
+          class="pressable text-small text-content-primary rounded-4"
+          type="button"
+          disabled={busy}
+          onclick={() => void revoke(grant.id)}
+        >
+          Ask each time
+        </button>
+      </div>
+    {/each}
+    {#each previewState.grants as grant (grant.id)}
+      <div class="flex items-center gap-4 px-4 py-3">
+        <div class="min-w-0 flex-1">
+          <div class="text-body font-medium">
+            <Icon name="rocket" size={16} class="inline-block align-text-bottom" /> Always allow all
+            {grant.label} tools
+          </div>
+          <p class="text-content-muted text-small mt-0.5 break-words">{grant.host}</p>
+        </div>
+        <button
+          class="pressable text-small text-content-primary rounded-4"
+          type="button"
+          disabled={busy}
+          onclick={() => void revoke(grant.id)}
+        >
+          Ask every time
+        </button>
+      </div>
+    {/each}
+  {/if}
+  {#if previewState.driver === 'codex-app' && previewState.connectors}
     <div class="flex items-center gap-4 px-4 py-3">
       <div class="min-w-0 flex-1">
-        <div class="text-body font-medium">Use connected tools in chats</div>
+        <div class="text-body font-medium">Let Codex use the login Keychain</div>
         <p class="text-content-muted text-small mt-0.5 max-w-[34rem]">
-          {previewState.driver === 'codex-app'
-            ? 'Use Codex apps and supported HTTPS connections. Some connections that need Mac Keychain access may appear signed out.'
-            : 'Use supported HTTPS servers from Claude Code. Local programs and servers with custom headers stay off.'}
-          Uuli asks before a service runs unless you always allow it. Computer Use also needs file access
-          and your approval for the app. Turning tools off clears saved service and window permissions.
+          Some connections, including Linear, need this to recognize your sign-in. During connected
+          chats, the verified Codex app can read the entire login Keychain database file. This goes
+          beyond Linear. Your Mac still controls access to individual passwords. Uuli does not read
+          or copy the file.
         </p>
       </div>
       {#key busy}<Toggle
-          label="Use connected tools in chats"
-          checked={previewState.connectors}
-          disabled={busy || (!previewState.allowed && !previewState.connectors)}
+          label="Let Codex use the login Keychain"
+          checked={previewState.keychain}
+          disabled={busy || (!previewState.allowed && !previewState.keychain)}
           onchange={(on) => change(true, on)}
         />{/key}
     </div>
-    {#if previewState.connectors}
-      {#each previewState.permissions as grant (grant.id)}
-        <div class="flex items-center gap-4 px-4 py-3">
-          <div class="min-w-0 flex-1">
-            <div class="text-body font-medium">{grant.label}</div>
-            <p class="text-content-muted text-small mt-0.5">
-              {grant.chatOnly ? 'Allowed in one chat' : 'Always allowed for this profile'}
-            </p>
-          </div>
-          <button
-            class="pressable text-small text-content-primary rounded-4"
-            type="button"
-            disabled={busy}
-            onclick={() => void revoke(grant.id)}
-          >
-            Ask each time
-          </button>
-        </div>
-      {/each}
-      {#each previewState.grants as grant (grant.id)}
-        <div class="flex items-center gap-4 px-4 py-3">
-          <div class="min-w-0 flex-1">
-            <div class="text-body font-medium">
-              <Icon name="rocket" size={16} class="inline-block align-text-bottom" /> Always allow all
-              {grant.label} tools
-            </div>
-            <p class="text-content-muted text-small mt-0.5 break-words">{grant.host}</p>
-          </div>
-          <button
-            class="pressable text-small text-content-primary rounded-4"
-            type="button"
-            disabled={busy}
-            onclick={() => void revoke(grant.id)}
-          >
-            Ask every time
-          </button>
-        </div>
-      {/each}
-    {/if}
-    {#if previewState.driver === 'codex-app' && previewState.connectors}
-      <div class="flex items-center gap-4 px-4 py-3">
-        <div class="min-w-0 flex-1">
-          <div class="text-body font-medium">Let Codex use the login Keychain</div>
-          <p class="text-content-muted text-small mt-0.5 max-w-[34rem]">
-            Some connections, including Linear, need this to recognize your sign-in. During
-            connected chats, the verified Codex app can read the entire login Keychain database
-            file. This goes beyond Linear. Your Mac still controls access to individual passwords.
-            Uuli does not read or copy the file.
-          </p>
-        </div>
-        {#key busy}<Toggle
-            label="Let Codex use the login Keychain"
-            checked={previewState.keychain}
-            disabled={busy || (!previewState.allowed && !previewState.keychain)}
-            onchange={(on) => change(true, true, on)}
-          />{/key}
-      </div>
-    {/if}
   {/if}
 {:else if previewState?.available && previewState.cli === 'claude'}
   <p class="text-small text-content-muted px-4 py-3">
-    Claude Code uses your existing sign-in. Interactive chats are unavailable with an injected OAuth
-    token.
+    Claude Code uses your existing sign-in. Chats are unavailable with an injected OAuth token.
   </p>
 {/if}
 
@@ -280,8 +256,7 @@
     <div class="min-w-0 flex-1">
       <div class="text-body font-medium">Other AI profiles</div>
       <p class="text-content-muted text-small mt-0.5">
-        Reset interactive chat, skill and tool permissions for all other profiles. This stops
-        current requests.
+        Reset skill and tool permissions for all other profiles. This stops current requests.
       </p>
     </div>
     <button

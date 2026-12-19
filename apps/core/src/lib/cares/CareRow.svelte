@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Dropdown from '#lib/ui/Dropdown.svelte';
   import Button from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import {
@@ -91,19 +92,17 @@
         <div
           class="text-content-secondary text-small mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1"
         >
-          <label class="flex items-center gap-1.5">
+          <div class="flex items-center gap-1.5">
             Nudge me
-            <select
-              class="field text-small h-7 px-2 disabled:opacity-45"
+            <Dropdown
+              label="Nudge me"
+              size="sm"
               value={c.every_days ?? 0}
               disabled={busy}
-              onchange={(e) => void rhythm(Number(e.currentTarget.value))}
-            >
-              {#each RHYTHMS as r (r.every)}
-                <option value={r.every}>{r.name.toLowerCase()}</option>
-              {/each}
-            </select>
-          </label>
+              onchange={(v) => void rhythm(v)}
+              options={RHYTHMS.map((r) => ({ value: r.every, label: r.name.toLowerCase() }))}
+            />
+          </div>
           {#if c.when}<span>{c.when}</span>{/if}
           {#if c.every_days}
             <Button size="sm" variant="quiet" disabled={busy} onclick={done}>I just did</Button>

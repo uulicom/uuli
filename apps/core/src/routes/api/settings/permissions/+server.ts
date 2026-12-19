@@ -1,3 +1,4 @@
+import { logApproval } from '#lib/server/approval-history.ts';
 import { keepCardAction } from '#lib/server/chat-actions.ts';
 import { draftsIn } from '#lib/draft-cards.ts';
 import { getChat } from '#lib/server/chats.ts';
@@ -134,6 +135,7 @@ export async function POST({ request, fetch }) {
     // A chat may be removed while Settings saves the choice. Never tell the person
     // an enabled permission failed just because the chat receipt was lost.
     if (!kept && !allow && setup !== true) error(409);
+    await logApproval(chat, `setting:${choice}`, allow ? 'allowed' : 'declined', 'always');
     return json({ ok: true, recorded: kept });
   } finally {
     saving.delete(choice);

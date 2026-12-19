@@ -363,6 +363,8 @@ describe('what may start a process or fetch', () => {
    * it runs. None but the runner gives `claude` or `codex` a prompt.
    */
   const VARIABLE_COMMANDS: Record<string, string> = {
+    'apps/core/src/lib/server/live/mac-command.ts#prepareMacCommand':
+      'One reviewed Mac command, or one user-approved absolute tool path and exact arguments with a scoped Keychain token',
     'packages/models/src/background.ts#start':
       'only the bundled model worker, private IPC and no command-line arguments',
     'packages/models/src/speech.ts#start':
@@ -387,6 +389,12 @@ describe('what may start a process or fetch', () => {
       "the Mac's sandbox-exec for work sessions or the fixed interpreter for an approved skill script",
     'apps/core/src/lib/server/live/skill-run.ts#execute':
       'a private copy of an installed script named by a skill, with separate approval for its bytes and literal arguments',
+    'apps/core/src/lib/server/live/github.ts#output':
+      'Apple Git and the installed GitHub CLI for a reviewed worktree pull request, with fixed arguments and no shell input',
+    'apps/core/src/lib/server/live/worktree.ts#git':
+      'Apple Git inside sandbox-exec, with fixed local worktree and verification arguments on a start click',
+    'apps/core/src/lib/server/live/dev-server.ts#supervise':
+      'A managed preview runs a checked command in its worktree sandbox or a specifically approved native launch with the user’s Mac permissions',
     'apps/core/src/lib/server/live/box.ts#runBoxed':
       "a work session's check or shell command, inside sandbox-exec with a profile made for its folder",
     'apps/core/src/lib/server/screen/look.ts#startEditor':

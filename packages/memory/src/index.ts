@@ -122,6 +122,9 @@ export interface NodeRow {
   category: string | null;
 }
 
+/** Just what recall needs to find a name or count messages with a contact. */
+export type EntityName = Pick<NodeRow, 'id' | 'type' | 'weight' | 'label' | 'facts'>;
+
 export interface NodeInput {
   id: string;
   type: MemoryNode['type'];
@@ -394,6 +397,29 @@ export class Memory {
     return r.rows;
   }
 
+  /**
+   * Visible entities in weight order, without decoding every node's text and tokens. Page by
+   * the indexed id so each read lets other callers through. Stable sort keeps id order on ties.
+   */
+  async entityNames(signal?: AbortSignal): Promise<EntityName[]> {
+    const names: EntityName[] = [];
+    const limit = 2048;
+    for (;;) {
+      signal?.throwIfAborted();
+      const { rows } = await this.db.query<EntityName>(
+        `select id, type, weight, label, facts from nodes
+         where type = 'entity' and not hidden and ($1::text is null or id > $1)
+         order by id limit $2`,
+        [names.at(-1)?.id ?? null, limit]
+      );
+      names.push(...rows);
+      if (rows.length < limit) break;
+      await breathe();
+    }
+    signal?.throwIfAborted();
+    return names.sort((a, b) => b.weight - a.weight);
+  }
+
   async node(id: string): Promise<NodeRow | null> {
     const r = await this.db.query<NodeRow>(`select ${COLUMNS} from nodes where id = $1`, [id]);
     return r.rows[0] ?? null;
@@ -513,18 +539,45 @@ export class Memory {
    * Nodes not hidden whose label or text holds any of these words as a whole word, case aside.
    * The score is how many of the words a node holds; ties go to the heavier node.
    */
-  async wordNodes(words: string[], limit: number): Promise<SearchHit[]> {
+  async wordNodes(words: string[], limit: number, signal?: AbortSignal): Promise<SearchHit[]> {
     if (words.length === 0) return [];
-    const r = await this.db.query<SearchHit>(
-      `select ${COLUMNS}, s.score from nodes n
-       cross join lateral (
-         select count(*)::int as score from unnest($1::text[]) w
-         where n.label ~* ('\\m' || w || '\\M') or n.text ~* ('\\m' || w || '\\M')) s
-       where not n.hidden and s.score > 0
-       order by s.score desc, n.weight desc, n.id limit $2`,
-      [words.map(literal), limit]
-    );
-    return r.rows;
+    const patterns = words.map((w) => `\\m${literal(w)}\\M`);
+    // Native Postgres scores in its own process. PGlite scores on this thread, so split its
+    // scan at indexed id boundaries. Each range can contribute at most the requested limit.
+    const hits: SearchHit[] = [];
+    let after: string | null = null;
+    for (;;) {
+      signal?.throwIfAborted();
+      const through: string | null =
+        this.db instanceof PGlite
+          ? ((
+              await this.db.query<{ id: string }>(
+                `select id from nodes where ($1::text is null or id > $1)
+             order by id offset 4095 limit 1`,
+                [after]
+              )
+            ).rows[0]?.id ?? null)
+          : null;
+      signal?.throwIfAborted();
+      const r = await this.db.query<SearchHit>(
+        `select ${COLUMNS}, s.score from nodes n
+         cross join lateral (
+           select count(*)::int as score from unnest($1::text[]) w
+           where n.label ~* w or (n.text <> '' and n.text ~* w)) s
+         where not n.hidden and s.score > 0
+           and ($3::text is null or n.id > $3) and ($4::text is null or n.id <= $4)
+         order by s.score desc, n.weight desc, n.id limit $2`,
+        [patterns, limit, after, through]
+      );
+      if (after === null && through === null) return r.rows;
+      hits.push(...r.rows);
+      // Stable sort keeps the database's id order for equally scored, equally heavy hits.
+      hits.sort((a, b) => b.score - a.score || b.weight - a.weight);
+      if (hits.length > limit) hits.length = limit;
+      if (through === null) return hits;
+      after = through;
+      await breathe();
+    }
   }
 
   /** Sets what the rules decide for each node, as they are now. */
@@ -651,6 +704,21 @@ export class Memory {
 
   events(q: EventQuery = {}): Promise<LoggedEvent[]> {
     return log.events(this.db, q);
+  }
+
+  /** Read as far as needed, in log order. A new append never extends a read in progress. */
+  async *eventPages(q: Omit<EventQuery, 'limit'>): AsyncGenerator<LoggedEvent[]> {
+    const throughSeq = q.throughSeq ?? (await this.headSeq());
+    const limit = 512;
+    let afterSeq = q.afterSeq ?? 0;
+    while (afterSeq < throughSeq) {
+      const page = await this.events({ ...q, afterSeq, throughSeq, limit });
+      if (!page.length) return;
+      afterSeq = page[page.length - 1].seq;
+      yield page;
+      if (page.length < limit) return;
+      await breathe();
+    }
   }
 
   headSeq(): Promise<number> {
@@ -1222,6 +1290,7 @@ export class Memory {
       // Keep exclusions, the disclosure ledger, migration markers and text age limits.
       if (options.personal) {
         await tx.query('delete from unfinished');
+        await tx.query('delete from approval_history');
         await tx.query('delete from chats');
         await tx.query('delete from chat_folders');
         await tx.query('delete from lessons');

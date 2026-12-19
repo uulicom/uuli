@@ -1,13 +1,16 @@
+import type { PreviewPurpose } from '../../chats/checkout.ts';
 // A work session: the user's yes, given in a chat, for Uuli to work in one repo for that chat for
-// up to 8 hours. Changes then apply as they are made, each with Undo, and the AI may run the repo's
+// up to 8 hours per approval. Changes then apply as they are made, each with Undo, and the AI may run the repo's
 // named checks and shell commands in the box. The yes adds the folder for writing for that chat
 // only. A commit needs the user's click, or a `commit` call whose `because` the consent gate finds
 // in what they typed that turn; nothing here reads what their words mean.
 // docs/decisions/2026-12-07_uuli-writes-on-the-mac.md
+import { faster, type ChatMode } from '../../chats/models.ts';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
 import { readHome } from '../homes.ts';
+import { linked, type Worktree } from './worktree.ts';
 import { findChecks } from './checks.ts';
 import { changesDir, newId } from './journal.ts';
 import { shown } from './scope.ts';
@@ -25,12 +28,23 @@ export interface Session {
   started: string;
   ends: string;
   stopped?: string;
+  worktree?: Worktree;
   /** The checks as they read when the user said yes: a check whose command changed needs a new one. */
   checks: { name: string; command: string; pin: string }[];
   /** A standing yes for commits in this session, as a click set it; null until then, or after they took it back. */
   commitsFine: string | null;
   /** Checks and commands need a separate yes, bound to this session id. */
   commandsFine?: boolean;
+  connectors?: boolean;
+  preset?: {
+    profile: string;
+    mode: ChatMode;
+    edits: boolean;
+    commands: boolean;
+    downloads: boolean;
+    native?: false | { root: string; connections: string[] };
+  };
+  fileSaving?: 'auto' | 'review';
   /**
    * When the user allowed package downloads in this session (the "Allow downloads" click); null or
    * absent until then.
@@ -60,9 +74,42 @@ function save(list: Session[]): void {
 
 const live = (s: Session, now: number) => !s.stopped && Date.parse(s.ends) > now;
 
+// A Finder move is asynchronous. Keep this checkout out of new grants until it finishes.
+const closing = new Map<string, string>();
+const insideCheckout = (root: string, path: string) => path === root || path.startsWith(root + '/');
+// Old builds kept just the last checkout in settings. While their session records
+// survive, we can also identify earlier checkouts without guessing from a path.
+export function recentTrees(chats: Set<string>) {
+  return all().filter((s) => s.worktree && chats.has(s.chat));
+}
+
+export type Checkout = { chat: string; folder: string; id: string | null; worktree?: Worktree };
+export function sharedCheckout(s: Checkout) {
+  return all().some(
+    (other) =>
+      other.id !== s.id &&
+      live(other, Date.now()) &&
+      (insideCheckout(s.folder, other.folder) ||
+        (other.worktree && insideCheckout(s.folder, other.worktree.source)))
+  );
+}
+export function reserveCheckout(s: Checkout) {
+  if (closing.has(s.chat) || (s.id !== null && sessionOf(s.chat)?.id !== s.id) || sharedCheckout(s))
+    return null;
+  closing.set(s.chat, s.folder);
+  return () => closing.delete(s.chat);
+}
+
 /** The chat's work session now, or null. */
 export function sessionOf(chat: string, now = Date.now()): Session | null {
-  return all().find((s) => s.chat === chat && live(s, now)) ?? null;
+  if (closing.has(chat)) return null;
+  const session = all().find((s) => s.chat === chat && live(s, now));
+  if (
+    session?.worktree &&
+    (session.folder !== session.worktree.folder || !linked(session.worktree))
+  )
+    return null;
+  return session ?? null;
 }
 
 /**
@@ -74,7 +121,9 @@ export function startSession(
   chat: string,
   folder: string,
   access: Pick<AccessChoice, 'folders'> | null,
-  now = Date.now()
+  now = Date.now(),
+  worktree?: Worktree,
+  connectors = true
 ): { ok: true; session: Session } | { ok: false; message: string } {
   const a = addable(folder, access);
   if (!a.ok) return { ok: false, message: ADD_REFUSED[a.why] };
@@ -84,13 +133,22 @@ export function startSession(
       message:
         'A work session is for a code folder (one with git). In an everyday folder Uuli asks for approval before making changes outside the scope of your request.'
     };
+  if (
+    closing.has(chat) ||
+    [...closing.values()].some(
+      (root) => insideCheckout(root, a.path) || (worktree && insideCheckout(root, worktree.source))
+    )
+  )
+    return { ok: false, message: 'Wait for worktree cleanup to finish.' };
   const list = all().map((s) =>
     s.chat === chat && live(s, now) ? { ...s, stopped: new Date(now).toISOString() } : s
   );
   const session: Session = {
     id: newId('w'),
+    connectors,
     chat,
     folder: a.path,
+    ...(worktree ? { worktree } : {}),
     shown: shown(a.path, readHome()),
     started: new Date(now).toISOString(),
     ends: new Date(now + SESSION_MS).toISOString(),
@@ -102,17 +160,163 @@ export function startSession(
   return { ok: true, session };
 }
 
+// Only the current deadline can be renewed. A delayed click cannot reopen a stopped session.
+export function renewSession(chat: string, id: string, ends: string, now = Date.now()) {
+  const s = sessionOf(chat, now);
+  const next = now + SESSION_MS;
+  if (!s || s.id !== id || s.ends !== ends || next <= Date.parse(ends)) return false;
+  const list = all();
+  const current = list.find(
+    (row) => row.chat === chat && row.id === id && row.ends === ends && live(row, now)
+  );
+  if (!current) return false;
+  current.ends = new Date(next).toISOString();
+  save(list);
+  return true;
+}
+
+// Running jobs check the live grant again at the old deadline, including after a renewal.
+export function remainingFor(s: Pick<Session, 'chat' | 'id' | 'folder'>) {
+  const current = sessionOf(s.chat);
+  return current?.id === s.id && current.folder === s.folder
+    ? Math.max(0, Math.min(SESSION_MS, Date.parse(current.ends) - Date.now()))
+    : 0;
+}
+export function sessionDeadline({ chat, id, folder }: Session) {
+  const controller = new AbortController();
+  function check() {
+    const left = remainingFor({ chat, id, folder });
+    if (!left) controller.abort();
+    else setTimeout(check, left).unref();
+  }
+  check();
+  return controller.signal;
+}
+
 /** Ends the chat's session now. */
 export function stopSession(chat: string, now = Date.now()): boolean {
-  let stopped = false;
-  save(
-    all().map((s) => {
-      if (s.chat !== chat || !live(s, now)) return s;
-      stopped = true;
-      return { ...s, stopped: new Date(now).toISOString() };
-    })
-  );
+  return stopSessions(new Set([chat]), now).length > 0;
+}
+
+// One journal update for a whole selection, even if a checkout has gone missing.
+export function stopSessions(chats: ReadonlySet<string>, now = Date.now()) {
+  const stopped: string[] = [];
+  const sessions = all().map((s) => {
+    if (!chats.has(s.chat) || !live(s, now)) return s;
+    stopped.push(s.id);
+    return { ...s, stopped: new Date(now).toISOString() };
+  });
+  if (stopped.length) save(sessions);
   return stopped;
+}
+
+export function setSessionConnectors(chat: string, id: string, connectors: boolean) {
+  if (sessionOf(chat)?.id !== id) return false;
+  const sessions = all();
+  const current = sessions.find((s) => s.chat === chat && s.id === id && live(s, Date.now()));
+  if (!current) return false;
+  if (!connectors && current.preset) delete current.preset.native;
+  current.connectors = connectors;
+  save(sessions);
+  return true;
+}
+
+export function sessionAllowsTools(chat: string, id?: string) {
+  const active = sessionOf(chat);
+  return active?.id === id && active?.connectors !== false;
+}
+
+export function addNativeConnection(chat: string, id: string, root: string, key: string) {
+  const list = all();
+  const grant = list.find((s) => s.chat === chat && s.id === id && live(s, Date.now()))?.preset
+    ?.native;
+  if (!grant || grant.root !== root || grant.connections.includes(key)) return false;
+  grant.connections.push(key);
+  save(list);
+  return true;
+}
+export function setNativeWork(snapshot: Session, choice: NonNullable<Session['preset']>['native']) {
+  const list = all();
+  const current = list.find(
+    (s) => s.chat === snapshot.chat && s.id === snapshot.id && live(s, Date.now())
+  );
+  if (
+    !current ||
+    current.folder !== snapshot.folder ||
+    current.connectors === false ||
+    !current.preset?.commands ||
+    !current.preset.edits ||
+    current.preset.mode !== 'auto' ||
+    current.preset.profile !== snapshot.preset?.profile ||
+    current.preset.native !== undefined
+  )
+    return false;
+  current.preset.native = choice;
+  save(list);
+  return true;
+}
+
+// Mode shortcuts apply only to the reviewed checkout and login. Keep manual grants separate.
+export function setPreset(
+  chat: string,
+  id: string,
+  profile: string,
+  mode?: ChatMode,
+  downloads = false,
+  edits = true,
+  commands = mode !== 'edits'
+) {
+  const sessions = all();
+  const s = sessions.find((s) => s.chat === chat && s.id === id && live(s, Date.now()));
+  if (!s || sessionOf(chat)?.id !== id) return false;
+  if (faster(mode) && mode)
+    s.preset = {
+      profile,
+      mode,
+      edits,
+      commands,
+      downloads: commands && downloads
+    };
+  else delete s.preset;
+  save(sessions);
+  return true;
+}
+
+export function forMode(s: Session | null, mode?: ChatMode, profile?: string) {
+  if (!s) return null;
+  const { preset, ...base } = s;
+  if (!preset || preset.mode !== mode || preset.profile !== profile) return base;
+  return {
+    ...s,
+    ...(preset.edits ? { fileSaving: 'auto' as const } : {}),
+    ...(preset.commands ? { commandsFine: true } : {}),
+    ...(preset.downloads ? { fetchesFine: s.started } : {})
+  };
+}
+
+export function recheckSession(chat: string, snapshot?: Session | null) {
+  const current = sessionOf(chat);
+  if (!current || current.id !== snapshot?.id) return current;
+  return forMode(current, snapshot.preset?.mode, snapshot.preset?.profile);
+}
+
+export function setSessionSaving(
+  chat: string,
+  id: string,
+  mode: 'auto' | 'review' | 'default'
+): boolean {
+  if (sessionOf(chat)?.id !== id) return false;
+  const sessions = all();
+  const current = sessions.find((s) => s.chat === chat && s.id === id && live(s, Date.now()));
+  if (!current) return false;
+  if (current.preset) {
+    delete current.preset.native;
+    current.preset.edits = false;
+  }
+  if (mode === 'default') delete current.fileSaving;
+  else current.fileSaving = mode;
+  save(sessions);
+  return true;
 }
 
 export function setCommandsFine(
@@ -126,6 +330,11 @@ export function setCommandsFine(
     all().map((s) => {
       if (s.chat !== chat || s.id !== id || !live(s, now)) return s;
       changed = true;
+      if (s.preset) {
+        delete s.preset.native;
+        s.preset.commands = false;
+        if (!fine) s.preset.downloads = false;
+      }
       return { ...s, commandsFine: fine, ...(!fine ? { fetchesFine: null } : {}) };
     })
   );
@@ -151,6 +360,7 @@ export function setFetchesFine(chat: string, fine: boolean, now = Date.now()): S
   save(
     all().map((s) => {
       if (s.chat !== chat || !live(s, now)) return s;
+      if (s.preset) s.preset.downloads = false;
       out = { ...s, fetchesFine: fine ? new Date(now).toISOString() : null };
       return out;
     })
@@ -162,17 +372,20 @@ export function setFetchesFine(chat: string, fine: boolean, now = Date.now()): S
 export const sessionFolderThere = (s: Session): boolean => existsSync(s.folder);
 
 /** Repos a chat's AI tried to change this run, offered on a card for a work session. */
-const offers = new Map<string, Set<string>>();
+const offers = new Map<string, Map<string, PreviewPurpose | undefined>>();
 
 /** Offers the user a work session in `folder` for `chat`; the card shows it, the click decides. */
-export function offer(chat: string, folder: string): void {
-  const s = offers.get(chat) ?? new Set<string>();
-  s.add(folder);
+export function offer(chat: string, folder: string, purpose?: PreviewPurpose): void {
+  const s = offers.get(chat) ?? new Map<string, PreviewPurpose | undefined>();
+  const earlier = s.get(folder);
+  s.set(folder, earlier === 'checkout-pr' ? earlier : (purpose ?? earlier));
   offers.set(chat, s);
 }
 
 /** The repos offered in a chat, as real paths. */
-export const offersOf = (chat: string): string[] => [...(offers.get(chat) ?? [])];
+export const offersOf = (chat: string): string[] => [...(offers.get(chat)?.keys() ?? [])];
+
+export const purposeOf = (chat: string, folder: string) => offers.get(chat)?.get(folder);
 
 /** Drops the chat's offers: a session started, or the user said not now. */
 export const clearOffers = (chat: string): void => void offers.delete(chat);

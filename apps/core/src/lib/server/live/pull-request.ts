@@ -1,0 +1,588 @@
+import { linkPull } from './resources.ts';
+import { memory } from '@uuli/memory';
+import type { AccessChoice } from '@uuli/contract';
+import { logApproval } from '../approval-history.ts';
+import { askLocal, closePermitCall, openPermitCall } from '../ai/permits.ts';
+import { chatChoiceKey, idOf } from '../chat-models.ts';
+import { record } from '../diagnostics.ts';
+import { fullTextAllowed } from '../mcp-grants.ts';
+import { openMatcher } from '../gate/match.ts';
+import type { Session } from './session.ts';
+import { effectiveSession } from './mode.ts';
+import { linked } from './worktree.ts';
+import { steps, recordPublished } from './journal.ts';
+import { checkout } from './commit.ts';
+import { macCommandsAvailable, reviewable } from './mac-command.ts';
+import { said, actionResult, type LiveRead } from './lines.ts';
+import type { LiveTurn } from './turn.ts';
+import * as github from './github.ts';
+import { githubCall, load, save } from './pull-watch.ts';
+import { directRequest } from './pull-policy.ts';
+import { watching, pullLabels, merges, type PullStep } from '../../chats/pull-status.ts';
+import type { LinkedPull } from '../../chats/resources.ts';
+
+async function pullLinks(chat: string) {
+  return Object.values(
+    (await (await memory()).getSetting<Record<string, LinkedPull>>('linked-pulls:' + chat)) ?? {}
+  );
+}
+
+const reviewedUpdates = new WeakSet<LiveTurn>();
+
+// Only a direct request in this turn. Without a number there must be a single linked PR.
+export function directUpdate(text: string, number: number, single: boolean) {
+  const words = text.trim().replace(/\s+/g, ' ').replace(/[.!]$/, '');
+  const m =
+    /^(?:please |go ahead and )?(?:commit(?: (?:my |the |these )?changes)? and )?push(?: up)?(?: (?:it|this|these|(?:(?:my|our|the|these|those|this|all|your) )?(?:pr )?(?:changes|commits?|updates?|fixes)))?(?: (?:back )?to (?:github|(?:the |this )?(?:pr|pull request)(?: ?#?(\d+))?))?$/i.exec(
+      words
+    );
+  return !!m && (m[1] ? Number(m[1]) === number : single);
+}
+
+const busy = new Set<string>();
+const stopped = 'The session, checkout or access changed. Review it before publishing.';
+export async function publish(
+  turn: LiveTurn,
+  title: string,
+  step: PullStep,
+  update?: number,
+  cancel?: AbortSignal
+) {
+  const work = turn.write;
+  const session = work?.session;
+  const tree = session?.worktree;
+  const chat = turn.chat;
+  if (
+    !work?.macCommand ||
+    !session ||
+    !tree ||
+    !chat ||
+    chat !== work.chat ||
+    !macCommandsAvailable()
+  )
+    return said('Start an isolated worktree in Uuli Dev with commands enabled.');
+  if (busy.has(chat)) return said('A pull request is already being prepared.');
+  busy.add(chat);
+  let phase = 'Check the origin and your GitHub CLI sign-in.';
+  try {
+    const signal = AbortSignal.any([
+      turn.signal,
+      work.macCommand.signal,
+      ...(cancel ? [cancel] : [])
+    ]);
+    const { folder, branch, common } = tree;
+    const profile = idOf(turn.agent);
+    const valid = async () => {
+      const access = await (await memory()).getSetting<AccessChoice>('access');
+      const active: Session | null = await effectiveSession(chat);
+      const choice = await (await memory()).getSetting<{ profile: string }>(chatChoiceKey(chat));
+      return (
+        !signal.aborted &&
+        !turn.closed &&
+        access?.agent &&
+        (choice?.profile ?? idOf(access.agent)) === profile &&
+        !access.privateMode &&
+        access.liveReads &&
+        access.liveWrites &&
+        (await fullTextAllowed(access, turn.agent)) &&
+        active?.id === session.id &&
+        active.commandsFine &&
+        active.folder === folder &&
+        active.worktree?.branch === branch &&
+        linked(tree)
+      );
+    };
+    if (!(await valid()) || !/^uuli\/[\w.-]+$/.test(branch)) return said(stopped);
+    const { parent: sha } = await checkout(folder);
+    const history = steps().filter(
+      (s) =>
+        s.chat === chat && s.ok && !s.undone && s.path === folder && s.commit?.branch === branch
+    );
+    const publishing: string[] = [];
+    let parent = sha;
+    for (const item of history.reverse())
+      if (item.commit?.sha === parent) {
+        publishing.push(item.id);
+        parent = item.commit.parent;
+      }
+    if (!/^[a-f0-9]{40}$/.test(sha) || parent === sha || !/^[a-f0-9]{40}$/.test(parent))
+      return said(
+        'First commit the requested files using the commit tool. Only commits made by this chat can be published.'
+      );
+    const previous = await load(chat);
+    if (previous?.state === 'uncertain')
+      return said('Verify the previous merge on GitHub before dismissing it in chat.');
+    if (previous && watching(previous.state))
+      return said(
+        'Already watching PR #' +
+          previous.number +
+          '. Stop that watch in chat before changing its scope.'
+      );
+    const repo = await github.origin(folder);
+    if (update === undefined && work.directPush && step === 'create') {
+      const links = await pullLinks(chat);
+      const request = work.directPush;
+      const matches = links.filter(
+        (p) =>
+          p.kind === 'checkout' &&
+          p.repo === repo &&
+          directUpdate(request, p.number, links.length === 1)
+      );
+      if (matches.length === 1) update = matches[0].number;
+    }
+    if (update !== undefined) {
+      if (step !== 'create' || !Number.isSafeInteger(update) || update < 1)
+        return said('Supply the checked-out PR number. An update only pushes commits.');
+      return await updateCheckedOut(turn, {
+        chat,
+        repo,
+        number: update,
+        branch,
+        folder,
+        common,
+        sha,
+        history,
+        profile,
+        valid,
+        signal
+      });
+    }
+    if (!reviewable({ command: title, reason: repo, cwd: branch, ms: 0 }) || /[\r\n]/.test(title))
+      return said('Choose a short, plain pull request title.');
+    const matcher = await openMatcher();
+    if (
+      (await matcher.judge([title, repo, branch].map((text) => ({ text })))).some((v) => v !== null)
+    )
+      return said('Your privacy rules blocked the GitHub request.');
+    const auto =
+      session.preset?.mode === 'auto' &&
+      session.preset.profile === profile &&
+      (step === 'create' || step === 'merge') &&
+      directRequest(work.typed, merges(step));
+    if (!auto) {
+      const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
+      try {
+        const pullRequest: { suggested: PullStep; selected?: PullStep } = { suggested: step };
+        const ok = await askLocal(
+          call,
+          {
+            pullRequest,
+            title: 'Create a pull request?',
+            detail: repo
+          },
+          {
+            Title: title,
+            Branch: branch,
+            Commit: sha,
+            Destination: 'Default branch of ' + repo
+          },
+          signal
+        );
+        if (!ok || !pullRequest.selected)
+          return said('The request was declined or expired. Do not retry.');
+        step = pullRequest.selected;
+      } finally {
+        closePermitCall(call);
+      }
+    } else if (!(await logApproval(chat, `pull-request:${step}`, 'allowed', 'request', turn.agent)))
+      return said('Could not save the approval.');
+    const stillValid = async () =>
+      (await valid()) &&
+      (!auto || ((await effectiveSession(chat)) as Session | null)?.preset?.mode === 'auto') &&
+      (await checkout(folder)).parent === sha &&
+      (await github.origin(folder)) === repo;
+    if (!(await stillValid())) return said(stopped);
+    const result = await githubCall(chat, Buffer.byteLength(title + branch + repo), async () => {
+      const account = await github.account();
+      const base = await github.destination(repo);
+      if (base === branch || !(await github.compareBase(repo, base, parent)))
+        return said(
+          'The worktree includes earlier work outside this chat. If asked to update the checked-out PR, use pull_request update with its number. Never request tokens or push via commands.'
+        );
+      if (!(await stillValid()) || (await github.account()) !== account) return said(stopped);
+      phase = 'Could not confirm the push. Check the branch on GitHub before retrying.';
+      await github.push(common, repo, sha, branch);
+      for (const id of publishing) recordPublished(id);
+      phase = 'Branch pushed. Check GitHub for the PR before retrying.';
+      if (!(await stillValid()) || (await github.account()) !== account)
+        return said('Branch pushed. ' + stopped);
+      const number = await github.openPull(repo, branch, base, sha, title);
+      phase = 'PR #' + number + ' exists. Monitoring could not start.';
+      if (!(await stillValid()))
+        return said(phase + ' Check the GitHub CLI login in Folder settings > CLI access.');
+      await save(chat, {
+        repo,
+        number,
+        branch,
+        sha,
+        base,
+        account,
+        auto,
+        profile,
+        step,
+        merge: merges(step),
+        state: step === 'create' ? 'created' : 'waiting',
+        until: Date.now() + 86400000
+      });
+      await linkPull(chat, { repo, number, sha, kind: 'published' }).catch(() => {
+        work.macCommand?.decision('Could not keep a separate link to the PR.');
+      });
+      const text =
+        'PR #' +
+        number +
+        ' on GitHub. ' +
+        {
+          create: 'PR only. Leave it open without monitoring.',
+          checks: 'Watching checks only.',
+          merge: 'Watching to merge when green.',
+          ci: 'Watching to merge when green and monitor post-merge CI.'
+        }[step];
+      work.macCommand?.decision(text);
+      return actionResult(
+        text +
+          ' https://github.com/' +
+          repo +
+          '/pull/' +
+          number +
+          (step === 'create'
+            ? ' Do not poll or merge.'
+            : ' Uuli checks in the background for up to 24 hours. Do not poll or wait in chat.'),
+        'changed'
+      );
+    });
+    return result;
+  } catch {
+    record('chat.pull', { outcome: 'error' }, 'warn');
+    return said(phase + ' Check the GitHub CLI login in Folder settings > CLI access.');
+  } finally {
+    busy.delete(chat);
+  }
+}
+
+async function updateCheckedOut(
+  turn: LiveTurn,
+  context: {
+    chat: string;
+    repo: string;
+    number: number;
+    branch: string;
+    folder: string;
+    common: string;
+    sha: string;
+    history: ReturnType<typeof steps>;
+    profile: string;
+    valid: () => Promise<boolean | undefined>;
+    signal: AbortSignal;
+  }
+) {
+  const { chat, repo, number, branch, folder, common, sha, history, profile, valid, signal } =
+    context;
+  const work = turn.write!;
+  const decision = work.macCommand!.decision;
+  const checkedOut = (p: LinkedPull) =>
+    p.kind === 'checkout' && p.repo === repo && p.number === number;
+  const all = await pullLinks(chat);
+  const original = all.find(checkedOut);
+  if (!original || !/^[a-f0-9]{40}$/.test(original.sha))
+    return said(
+      'This chat did not check out that PR. Ask which checked-out PR to update. Do not push or request a token.'
+    );
+  const expected = original.sha;
+  if (sha === expected) return said('No new committed changes to push.');
+  const ids: string[] = [];
+  let cursor = sha;
+  for (const item of history) {
+    if (item.commit?.sha !== cursor) continue;
+    if (item.published) break;
+    ids.push(item.id);
+    cursor = item.commit.parent;
+    if (cursor === expected) break;
+  }
+  if (cursor !== expected || !(await valid()))
+    return said(
+      'Only commits by this chat directly on the checked-out PR can be pushed. Ask whether to review local history or keep the changes local.'
+    );
+  if (reviewedUpdates.has(turn))
+    return said('Already handled an update request this turn. Do not retry.');
+  reviewedUpdates.add(turn);
+  const matcher = await openMatcher();
+  if ((await matcher.judge([{ text: repo }])).some((v) => v !== null))
+    return said('Your privacy rules blocked the GitHub request.');
+  const bytes = Buffer.byteLength(repo + number + sha);
+  const read = () =>
+    githubCall(chat, bytes, async () => ({
+      user: await github.signedInUser(),
+      target: await github.updateTarget(repo, number)
+    }));
+  // Keep recovery inside the same live question and privacy gates as provider questions.
+  const recover = async (
+    why: string,
+    options: { follow?: boolean; uncertain?: boolean } = {}
+  ): Promise<LiveRead | null> => {
+    if (!(await valid())) return said(stopped);
+    const choice = await recovery(turn, number, signal, why, options);
+    if (choice === 'separate') return null;
+    if (choice !== 'review') return choice;
+    const reviewOnly = ' Review only. Do not edit, push, merge or request tokens.';
+    if (!(await valid())) return said(stopped);
+    const info = await read().catch(() => null);
+    if (!info?.target)
+      return said(
+        why +
+          ' No open same-repository branch with push access could be verified. Check the linked PR and active CLI account.' +
+          reviewOnly
+      );
+    const head = info.target.sha;
+    if (head === sha) return said('GitHub already shows the local commit on this PR.' + reviewOnly);
+    if (head === expected)
+      return said(
+        'The PR still points to the original commit. Review the local changes with git diff ' +
+          expected +
+          ' HEAD.' +
+          reviewOnly
+      );
+    const active = await effectiveSession(chat);
+    if (active?.fetchesFine && (await valid())) {
+      const fetched = await githubCall(chat, bytes, () =>
+        github.fetchPull(common, repo, number)
+      ).catch(() => null);
+      if (fetched === head)
+        return said(
+          'Compare ' +
+            expected +
+            ' to ' +
+            head +
+            ' using git diff in the sandbox. The remote objects are available locally. Summarize overlap with local changes.' +
+            reviewOnly
+        );
+    }
+    return said(
+      'The PR has moved to ' +
+        head +
+        '. The updated files could not be fetched. Explain how to enable Git downloads.' +
+        reviewOnly
+    );
+  };
+  const pause = async (why: string, uncertain = false) =>
+    (await recover(why, { uncertain })) ?? said(stopped);
+  const first = await read().catch(() => null);
+  if (!first)
+    return pause(
+      'Uuli couldn’t verify your GitHub CLI login or repository access. Check Folder settings > CLI access.'
+    );
+  const { user, target } = first;
+  const request = work.directPush ?? '';
+  const explicit =
+    turn.mode === 'auto' &&
+    work.session?.preset?.mode === 'auto' &&
+    work.session.preset.profile === profile &&
+    directUpdate(request, number, all.length === 1);
+  const current = async () => {
+    const active: Session | null = await effectiveSession(chat);
+    const local = await checkout(folder);
+    const latest = await pullLinks(chat);
+    return (
+      (!explicit ||
+        (active?.preset?.mode === 'auto' &&
+          active.preset.profile === profile &&
+          (latest.length === 1 || directUpdate(request, number, false)))) &&
+      latest.some((p) => checkedOut(p) && p.sha === expected) &&
+      local.parent === sha &&
+      local.branch === branch &&
+      (await github.origin(folder)) === repo &&
+      (await valid())
+    );
+  };
+  if (!(await current())) return pause('The local commit or checkout changed.');
+  if (!target) return pause('The PR is closed, comes from a fork or has an unsupported branch.');
+  if (
+    !reviewable({ command: target.branch, reason: repo, cwd: branch, ms: 0 }) ||
+    (await matcher.judge([{ text: target.branch }, { text: user.login }])).some((v) => v !== null)
+  )
+    return said('Your privacy rules blocked the GitHub request.');
+
+  const separate = target.sha !== expected;
+  if (separate) {
+    const ahead = await githubCall(chat, bytes, () =>
+      github.compareBase(repo, target.sha, expected)
+    ).catch(() => false);
+    const result = await recover('The PR changed since checkout.', { follow: ahead });
+    if (result) return result;
+  }
+  const destination = separate ? branch + '-followup-' + sha.slice(0, 10) : target.branch;
+  const title = 'Follow-up to PR #' + number;
+  const auto = explicit && !separate;
+  if (!(await current())) return pause('The local commit or checkout changed.');
+  if (auto) {
+    if (!(await logApproval(chat, 'update-pr', 'allowed', 'request', turn.agent)))
+      return said('Could not save the approval. Nothing was pushed.');
+  } else {
+    const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
+    try {
+      const ok = await askLocal(
+        call,
+        {
+          preview: 'update-pr',
+          title: separate ? 'Open a separate PR?' : 'Push changes to PR #' + number + '?',
+          detail: separate
+            ? 'Push a new branch for review against the PR branch. The original stays unchanged. GitHub may run checks.'
+            : 'Use your GitHub CLI account to update this branch. GitHub may run checks. Uuli will leave the PR open.'
+        },
+        {
+          Repository: repo,
+          Account: '@' + user.login,
+          Branch: destination,
+          ...(separate ? { Title: title, Base: target.branch } : {}),
+          'Current PR head': target.sha,
+          'New head': sha,
+          Commits: String(ids.length)
+        },
+        signal
+      );
+      if (!ok) return said('Request declined or expired. Nothing was pushed. Do not retry.');
+    } finally {
+      closePermitCall(call);
+    }
+  }
+  decision(
+    (auto ? 'Auto approved' : 'You approved') +
+      ' pushing ' +
+      sha.slice(0, 10) +
+      (separate ? ' as a separate follow-up to ' : ' to ') +
+      repo +
+      ' PR #' +
+      number +
+      '.'
+  );
+  const latest = await read().catch(() => null);
+  if (!(await current())) return pause('The local commit or checkout changed.');
+  if (
+    !latest ||
+    latest.user.id !== user.id ||
+    latest.target?.branch !== target.branch ||
+    latest.target.sha !== target.sha
+  )
+    return pause('The GitHub account or destination changed during review.');
+  let pushed = false;
+  try {
+    return await githubCall(chat, bytes, async () => {
+      if (!(await current()) || (await github.account()) !== user.id || !(await valid()))
+        return pause('The account or checkout changed just before the push.');
+      await github.push(common, repo, sha, destination, separate ? '0'.repeat(40) : expected);
+      pushed = true;
+      for (const id of ids) recordPublished(id);
+      const after = await github.updateTarget(repo, number);
+      if (
+        after?.branch !== target.branch ||
+        after.sha !== (separate ? target.sha : sha) ||
+        !(await current())
+      )
+        return pause('Push succeeded but the PR changed.', true);
+      if (separate && (await github.account()) !== user.id)
+        return said('Pushed the new branch. Sign-in changed before opening the PR.');
+      const linkedNumber = separate
+        ? await github.openPull(repo, destination, target.branch, sha, title)
+        : number;
+      await linkPull(chat, {
+        repo,
+        number: linkedNumber,
+        sha,
+        kind: separate ? 'published' : 'checkout'
+      });
+      const receipt =
+        (separate
+          ? 'Opened follow-up PR #' + linkedNumber
+          : 'Pushed ' + sha.slice(0, 10) + ' to PR #' + number) + ' on GitHub.';
+      decision(receipt);
+      return actionResult(
+        receipt +
+          ' https://github.com/' +
+          repo +
+          '/pull/' +
+          linkedNumber +
+          ' Leave the PR open. Do not merge.',
+        'changed'
+      );
+    });
+  } catch {
+    return pause(
+      pushed
+        ? 'The push succeeded but the PR could not be confirmed.'
+        : 'GitHub did not confirm the push.',
+      true
+    );
+  }
+}
+
+async function recovery(
+  turn: LiveTurn,
+  number: number,
+  signal: AbortSignal,
+  why: string,
+  { follow: separate, uncertain }: { follow?: boolean; uncertain?: boolean }
+): Promise<LiveRead | 'review' | 'separate'> {
+  const review = 'Review the latest changes';
+  const follow = 'Open a separate PR';
+  const local = uncertain ? 'Leave it here' : 'Keep changes local';
+  const question = 'PR #' + number + '. ' + why + ' What would you like to do?';
+  if (!turn.ask) return said(question + ' Ask the user before continuing. Do not push.');
+  const answer = (
+    await turn.ask(
+      [
+        {
+          id: 'pull-recovery',
+          question,
+          multiple: false,
+          choices: [
+            { label: review, description: 'Check what changed without editing files or pushing.' },
+            ...(separate
+              ? [
+                  {
+                    label: follow,
+                    description:
+                      'Review a new PR against the updated branch. Keep the original PR intact.'
+                  }
+                ]
+              : []),
+            { label: local, description: 'Leave your worktree as it is.' }
+          ]
+        }
+      ],
+      signal
+    )
+  )?.[0]?.[0];
+  if (!answer || signal.aborted || answer === local)
+    return said('Leave the worktree as it is. Do not retry or push.');
+  if (separate && answer === follow) return 'separate' as const;
+  if (answer === review) return 'review';
+  return {
+    ...said('Follow the user’s reply. Do not treat it as authorization to publish.'),
+    heading: 'Your answer',
+    lines: [{ cite: 'chat' as const, text: answer, mine: true }]
+  };
+}
+
+export async function pullStatus(chat: string) {
+  const job = await load(chat);
+  if (!job) {
+    const numbers = (await pullLinks(chat))
+      .filter((p) => p.kind === 'checkout' && Number.isSafeInteger(p.number))
+      .map((p) => '#' + p.number);
+    if (numbers.length)
+      return said(
+        'Checked out in this chat: PR ' +
+          numbers.join(', ') +
+          '. To push requested commits, use pull_request update with the PR number. Uuli uses the signed-in GitHub CLI.'
+      );
+  }
+  return said(
+    job
+      ? 'PR #' +
+          job.number +
+          '. ' +
+          pullLabels[job.state] +
+          '. ' +
+          (job.step === 'create' ? 'PR only.' : job.merge ? 'Merge requested.' : 'Watch only.')
+      : 'No pull request tracked for this chat.'
+  );
+}

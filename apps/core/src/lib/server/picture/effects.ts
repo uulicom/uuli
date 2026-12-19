@@ -142,6 +142,11 @@ export function careLine(c: Care): PictureLine | null {
   return { ...line, short: shortOf(line) };
 }
 
+/** The cares section alone, for callers that read told claims separately. */
+export function carePicture(cares: Care[]): Picture {
+  return { lines: cares.map(careLine).filter((l): l is PictureLine => l !== null) };
+}
+
 /**
  * A line the user told Uuli or a chat learned, as it stands in the truth layer, as a picture line.
  * The user's own word is `said`; a learned line they made their own with "That's me" is

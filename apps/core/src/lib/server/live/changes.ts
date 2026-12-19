@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
-import { undoCommit } from './commit.ts';
+import { checkout, dirtyNow, isRepo, undoCommit } from './commit.ts';
 import { counts, shownDiff, type DiffLine } from './diff.ts';
 import {
   applyFile,
@@ -21,6 +21,7 @@ import {
   changesDir,
   KEEP_DAYS,
   hashNow,
+  statPrint,
   image,
   keepImage,
   newId,
@@ -30,8 +31,8 @@ import {
   type StepState
 } from './journal.ts';
 import { readHome } from '../homes.ts';
-import { shown } from './scope.ts';
-import { sessionOf } from './session.ts';
+import { refusalOf, shown } from './scope.ts';
+import { sessionOf, setSessionSaving, type Session } from './session.ts';
 import { restoreSnapshot } from './snapshot.ts';
 import { checkWrite, secondLook, WRITE_REFUSED, writeRoots } from './write-scope.ts';
 
@@ -46,6 +47,8 @@ export type ItemState = 'waiting' | 'applied' | 'skipped' | 'undone' | 'discarde
 /** One file's change, one command or one commit in a set. */
 export interface Item {
   id: string;
+  at?: string;
+  allowSessionSaving?: boolean;
   kind: ItemKind;
   /** The file, or a command's folder, as a real path and as the user would write it. */
   path: string;
@@ -71,11 +74,16 @@ export interface Item {
   last?: string | null;
   /** The file held the user's own uncommitted changes before Uuli touched it. */
   dirty?: boolean;
+  /** Only paths already dirty before this command. Older records have one dirty flag. */
+  overlaps?: string[];
   command?: string;
   code?: number | null;
   seconds?: number;
   timedOut?: boolean;
   changed?: string[];
+  /** File versions left by a successful command, separate from the full Undo list. */
+  versions?: (string | null)[];
+  reviewOnly?: boolean;
   sha?: string;
   /** The file is not text: no line counts and no diff. */
   binary?: true;
@@ -103,6 +111,7 @@ export interface ChangeSet {
   mode: 'ask' | 'session';
   /** The work session's folder, in a session. */
   folder?: string;
+  sessionId?: string;
   items: Item[];
   /** The hash of the page's one-time Apply code, once the page asked for one. */
   code?: string;
@@ -115,10 +124,35 @@ const cache = ((globalThis as { uuliFileSets?: Map<string, ChangeSet> }).uuliFil
   ChangeSet
 >());
 
+// Wait for the existing one-use Apply or Discard handler. The model has no approval code.
+const watchers = ((
+  globalThis as { uuliReviewWatchers?: WeakMap<ChangeSet, Set<() => void>> }
+).uuliReviewWatchers ??= new WeakMap<ChangeSet, Set<() => void>>());
+export function awaitReview(set: ChangeSet, item: Item, signal: AbortSignal, ms: number) {
+  return new Promise<Item['state']>((resolve) => {
+    const updates = watchers.get(set) ?? new Set<() => void>();
+    watchers.set(set, updates);
+    const end = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', end);
+      updates.delete(check);
+      resolve(item.state);
+    };
+    const check = () => {
+      if (item.state !== 'waiting' || signal.aborted) end();
+    };
+    const timer = setTimeout(end, ms);
+    updates.add(check);
+    signal.addEventListener('abort', end, { once: true });
+    check();
+  });
+}
+
 export function saveSet(set: ChangeSet): void {
   cache.set(set.id, set);
   mkdirSync(dir(), { recursive: true, mode: 0o700 });
   writeFileSync(join(dir(), `${set.id}.json`), JSON.stringify(set), { mode: 0o600 });
+  watchers.get(set)?.forEach((check) => check());
 }
 
 /** A change that waited past `WAIT_MS` is dropped, its new text with it. */
@@ -174,7 +208,12 @@ export function setsOf(chat: string): ChangeSet[] {
   return out.sort((a, b) => a.at.localeCompare(b.at));
 }
 
-export function newSet(chat: string, mode: ChangeSet['mode'], folder?: string): ChangeSet {
+export function newSet(
+  chat: string,
+  mode: ChangeSet['mode'],
+  folder?: string,
+  sessionId?: string
+): ChangeSet {
   const set: ChangeSet = {
     id: newId('c'),
     chat,
@@ -182,6 +221,7 @@ export function newSet(chat: string, mode: ChangeSet['mode'], folder?: string): 
     at: new Date().toISOString(),
     mode,
     ...(folder ? { folder } : {}),
+    ...(sessionId ? { sessionId } : {}),
     items: []
   };
   return set;
@@ -282,6 +322,8 @@ export function wait(
     root: string;
     base: string | null;
     baseText: string | null;
+    allowSessionSaving?: boolean;
+    dirty?: boolean;
     text: string | null;
     why?: string | null;
     /** New bytes for a file that is not text, in place of `text`. */
@@ -294,8 +336,11 @@ export function wait(
 ): Item {
   if (c.baseText !== null) keepImage(Buffer.from(c.baseText, 'utf8'));
   const item = c.bytes || c.binary ? waitBinary(set, c) : waitText(set, c);
-  if (c.folder) {
-    item.folder = c.folder;
+  if (c.folder || c.dirty || c.allowSessionSaving || item.allowSessionSaving) {
+    if (c.allowSessionSaving) item.allowSessionSaving = true;
+    else delete item.allowSessionSaving;
+    if (c.folder) item.folder = c.folder;
+    if (c.dirty) item.dirty = true;
     saveSet(set);
   }
   return item;
@@ -314,12 +359,13 @@ function waitText(set: ChangeSet, c: Parameters<typeof wait>[1]): Item {
     had.added = added;
     had.removed = removed;
     had.kind = c.text === null ? 'delete' : had.kind === 'create' ? 'create' : c.kind;
-    if (c.why && !had.why) had.why = c.why;
+    if (c.why) had.why = c.why;
     saveSet(set);
     return had;
   }
   const item: Item = {
     id: newId('i'),
+    at: new Date().toISOString(),
     kind: c.kind,
     path: c.path,
     shown: c.shown,
@@ -357,12 +403,13 @@ function waitBinary(set: ChangeSet, c: Parameters<typeof wait>[1]): Item {
       kind: !blob ? 'delete' : had.kind === 'create' ? 'create' : c.kind
     });
     if (!blob) had.text = null;
-    if (c.why && !had.why) had.why = c.why;
+    if (c.why) had.why = c.why;
     saveSet(set);
     return had;
   }
   const item: Item = {
     id: newId('i'),
+    at: new Date().toISOString(),
     kind: c.kind,
     path: c.path,
     shown: c.shown,
@@ -420,6 +467,7 @@ export function applied(
   const n = c.binary ? { added: 0, removed: 0 } : counts(read(c.step.before), read(c.step.after));
   const item: Item = {
     id: newId('i'),
+    at: new Date().toISOString(),
     kind: c.kind,
     path: c.path,
     shown: c.shown,
@@ -442,7 +490,7 @@ export function applied(
 
 /** Adds an item that is not a file change (a command, a check, a commit, a move). */
 export function addItem(set: ChangeSet, item: Omit<Item, 'id'>): Item {
-  const i = { id: newId('i'), ...item };
+  const i = { id: newId('i'), at: new Date().toISOString(), ...item };
   set.items.push(i);
   saveSet(set);
   return i;
@@ -459,13 +507,40 @@ export function applySet(
   set: ChangeSet,
   code: unknown,
   access: AccessChoice | null,
-  only?: string[]
+  only?: string[],
+  autoSave = false
 ): { ok: boolean; message?: string; applied: number; skipped: number } {
   if (!codeOk(set, code)) return { ok: false, message: SET_WORDS.code, applied: 0, skipped: 0 };
+  // A session grant must come from one eligible, versioned review.
+  if (
+    autoSave &&
+    (!set.sessionId ||
+      only?.length !== 1 ||
+      !set.items.some(
+        (i) =>
+          i.id === only[0] &&
+          i.state === 'waiting' &&
+          i.allowSessionSaving &&
+          !i.folder &&
+          i.root === set.folder &&
+          ['create', 'edit', 'write'].includes(i.kind)
+      ))
+  )
+    return { ok: false, message: SET_WORDS.code, applied: 0, skipped: 0 };
   // The code is spent: the next Apply needs a new one from the page.
   delete set.code;
   given.delete(set.id);
-  const roots = writeRoots(access, sessionOf(set.chat)?.folder ?? null);
+  const current = sessionOf(set.chat);
+  if (set.sessionId && current?.id !== set.sessionId)
+    return {
+      ok: false,
+      message: 'This work session ended. Ask again in the current checkout.',
+      applied: 0,
+      skipped: 0
+    };
+  const roots = writeRoots(access, current?.folder ?? null).filter(
+    (root) => !current?.worktree || root.session
+  );
   let n = 0;
   let skipped = 0;
   for (const i of set.items) {
@@ -519,6 +594,13 @@ export function applySet(
     }
   }
   saveSet(set);
+  if (autoSave && n === 1 && set.sessionId && !setSessionSaving(set.chat, set.sessionId, 'auto'))
+    return {
+      ok: false,
+      message: 'File saved. The session ended before automatic saving could start.',
+      applied: n,
+      skipped
+    };
   return {
     ok: n + skipped > 0,
     ...(n + skipped ? {} : { message: SET_WORDS.none }),
@@ -553,12 +635,16 @@ export function answerFolder(set: ChangeSet, folder: string, yes: boolean): numb
 }
 
 /** Drops what waits in a set, on the page's click with its code. */
-export function discardSet(set: ChangeSet, code: unknown): { ok: boolean; message?: string } {
+export function discardSet(
+  set: ChangeSet,
+  code: unknown,
+  only?: string[]
+): { ok: boolean; message?: string } {
   if (!codeOk(set, code)) return { ok: false, message: SET_WORDS.code };
   delete set.code;
   given.delete(set.id);
   for (const i of set.items)
-    if (i.state === 'waiting') {
+    if (i.state === 'waiting' && (!only || only.includes(i.id))) {
       i.state = 'discarded';
       delete i.text;
       delete i.blob;
@@ -617,33 +703,245 @@ export async function undoSet(set: ChangeSet): Promise<{ undone: number; left: s
   return { undone, left };
 }
 
-/** The files a session's sets changed and still hold, relative to the repo, for a commit. */
-export function sessionFiles(chat: string, folder: string): { files: string[]; dirty: string[] } {
-  const files = new Set<string>();
+/** Never stage a directory, a link or another checkout into the parent repo. */
+export function projectPath(folder: string, rel: string): boolean {
+  const parts = rel.split('/');
+  let dir = folder;
+  const target = join(folder, rel);
+  for (const part of parts) {
+    if (!part || part === '.' || part === '..' || /^(?:\.worktrees|.*\.git)$/i.test(part))
+      return false;
+    dir = join(dir, part);
+    let info;
+    try {
+      info = lstatSync(dir, { throwIfNoEntry: false });
+    } catch {
+      return false;
+    }
+    if (info && !(dir === target ? info.isFile() : info.isDirectory())) return false;
+    if (
+      info?.isDirectory() &&
+      (existsSync(join(dir, '.git')) ||
+        (existsSync(join(dir, 'HEAD')) &&
+          existsSync(join(dir, 'objects')) &&
+          existsSync(join(dir, 'refs'))))
+    )
+      return false;
+  }
+  return true;
+}
+
+// Bind a command's review to the file it left, without reading generated files into memory.
+export function commandVersion(path: string) {
+  try {
+    const s = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (!s) return null;
+    if (s.isFile()) return `file:${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}:${s.mode}`;
+  } catch {
+    // An unreadable path cannot be verified as a deletion.
+  }
+  return 'unverified';
+}
+
+/** Undo keeps all effects, including partial checkouts. A commit needs current, attributable changes. */
+export async function sessionFiles(session: Session) {
+  const { chat, folder } = session;
+  const versions = new Map<string, string | null>();
+  const skipped = new Map<string, string>();
+  // A successful command from an older build can lack versions. Only the user can include it.
+  const unrecorded = new Set<string>();
+  const reviewable = new Set<string>();
+  const manual = new Set<string>();
   const dirty = new Set<string>();
+  const record = (
+    rel: string,
+    version: string | null | undefined,
+    overlap?: boolean,
+    failed = false,
+    legacyCommand = false
+  ) => {
+    if (rel.startsWith('../')) return;
+    const exclude = (reason: string) => {
+      if (legacyCommand && !failed && !overlap && !dirty.has(rel) && !skipped.has(rel))
+        unrecorded.add(rel);
+      else unrecorded.delete(rel);
+      skipped.set(rel, reason);
+      versions.delete(rel);
+    };
+    if (failed) {
+      reviewable.add(rel);
+      return exclude('This command failed or timed out. Its changes may be incomplete.');
+    }
+    if (version === undefined)
+      return exclude(
+        'Uuli didn’t record file versions for this command, so it can’t verify later edits.'
+      );
+    if (version === 'unverified' || !projectPath(folder, rel))
+      return exclude('Uuli couldn’t verify a regular file in this project.');
+    if (overlap && !versions.has(rel)) {
+      dirty.add(rel);
+      unrecorded.delete(rel);
+    }
+    versions.set(rel, version);
+  };
   for (const set of setsOf(chat)) {
     if (set.folder !== folder) continue;
+    // Older sessions only recorded a folder. Keep their Undo, never infer commit permission.
+    if (!set.sessionId && set.at >= session.started) {
+      for (const item of set.items) {
+        if (item.state !== 'applied' || item.kind === 'commit') continue;
+        for (const f of item.changed ?? [relative(folder, item.path)]) {
+          reviewable.delete(f);
+          unrecorded.delete(f);
+          skipped.set(f, 'Uuli couldn’t verify which session made this change.');
+        }
+      }
+    }
+    if (set.sessionId !== session.id) continue;
     for (const i of set.items) {
       if (i.state !== 'applied') continue;
       if (i.kind === 'command' || i.kind === 'check') {
-        for (const f of i.changed ?? []) files.add(f);
-        continue;
-      }
-      if (i.kind === 'commit') {
-        files.clear();
-        dirty.clear();
-        continue;
-      }
-      for (const p of [i.path, i.to]) {
-        if (!p) continue;
-        const rel = relative(folder, p);
-        if (rel.startsWith('..')) continue;
-        files.add(rel);
-        if (i.dirty) dirty.add(rel);
+        i.changed?.forEach((rel, index) => {
+          record(
+            rel,
+            i.versions?.[index],
+            i.overlaps?.includes(rel) ?? i.dirty,
+            i.code !== 0 || !!i.timedOut,
+            i.versions === undefined
+          );
+          if (i.reviewOnly) manual.add(rel);
+        });
+      } else if (i.kind === 'commit') {
+        // Retire only the paths in this commit. The rest can be committed separately.
+        for (const path of i.changed ?? [...versions.keys()]) {
+          versions.delete(path);
+          dirty.delete(path);
+          reviewable.delete(path);
+          manual.delete(path);
+          skipped.delete(path);
+          unrecorded.delete(path);
+        }
+      } else {
+        record(relative(folder, i.path), i.kind === 'move' ? null : i.last, i.dirty);
+        if (i.to) record(relative(folder, i.to), i.last, i.dirty);
       }
     }
   }
-  return { files: [...files], dirty: [...dirty] };
+  const [{ branch, parent }, status] = await Promise.all([
+    checkout(folder),
+    versions.size || skipped.size ? dirtyNow(folder) : new Set<string>()
+  ]);
+  const candidates = [...versions.keys()].filter((f) => status?.has(f) && !skipped.has(f)).sort();
+  const matches = (rel: string) => {
+    if (!projectPath(folder, rel)) return false;
+    const version = versions.get(rel);
+    const path = join(folder, rel);
+    return version === null
+      ? !existsSync(path)
+      : version?.startsWith('file:')
+        ? commandVersion(path) === version
+        : version?.startsWith('stat:')
+          ? statPrint(path) === version
+          : hashNow(path) === version;
+  };
+  const files = candidates.filter((f) => {
+    if (!dirty.has(f) && matches(f)) return true;
+    reviewable.add(f);
+    skipped.set(f, 'These files may include edits made outside this session.');
+    return false;
+  });
+  // The tool still stops on overlaps. The panel can commit the other files individually.
+  const blocked = files.length !== candidates.length;
+  const home = readHome();
+  const unverifiedVersion = (file: string) => {
+    if (!home || !projectPath(folder, file)) return;
+    const path = join(folder, file);
+    if (refusalOf(path, home)) return;
+    const current = commandVersion(path);
+    return current?.startsWith('file:') ? current : undefined;
+  };
+  const optional = new Map<string, string>();
+  const outside = new Map<string, string[]>();
+  const choices = new Map<string, string[]>();
+  for (const [file, reason] of skipped) {
+    if (!status?.has(file)) continue;
+    const current =
+      unrecorded.has(file) || reviewable.has(file) ? unverifiedVersion(file) : undefined;
+    if (current) {
+      optional.set(file, current);
+      const group = choices.get(reason) ?? [];
+      group.push(file);
+      choices.set(reason, group);
+      continue;
+    }
+    const group = outside.get(reason) ?? [];
+    group.push(file);
+    outside.set(reason, group);
+  }
+  const exclusions = Array.from(outside, ([reason, paths]) => ({
+    reason,
+    paths: paths.sort(),
+    selectable: false
+  }));
+  for (const [reason, paths] of choices) {
+    exclusions.unshift({ reason, paths: paths.sort(), selectable: true });
+  }
+  const review = hash(
+    JSON.stringify([
+      session.id,
+      branch,
+      parent,
+      files.map((f) => [f, versions.get(f)]),
+      [...optional]
+    ])
+  );
+  const sameCheckout = (ref: string, head: string) =>
+    isRepo(folder) && branch === ref && head === parent && sessionOf(chat)?.id === session.id;
+  const stillCurrent = (ref: string, head: string) =>
+    !blocked && sameCheckout(ref, head) && files.every(matches);
+
+  // The browser can narrow this review, never supply new paths or grant the AI permission.
+  function select(requested: unknown, confirmed: unknown) {
+    if (
+      !Array.isArray(requested) ||
+      !requested.length ||
+      requested.length > files.length + optional.size
+    )
+      return null;
+    const allowed = new Set(files);
+    const selected = new Set<string>();
+    for (const f of requested) {
+      if (
+        typeof f !== 'string' ||
+        selected.has(f) ||
+        (!allowed.has(f) && !(confirmed === true && optional.has(f)))
+      )
+        return null;
+      selected.add(f);
+    }
+    const paths = [...selected].sort();
+    return {
+      files: paths,
+      stillCurrent: (ref: string, head: string) =>
+        sameCheckout(ref, head) &&
+        paths.every((f) =>
+          optional.has(f) ? unverifiedVersion(f) === optional.get(f) : matches(f)
+        )
+    };
+  }
+  return {
+    branch: branch || parent.slice(0, 8),
+    parent,
+    files,
+    blocked,
+    review,
+    stillCurrent,
+    unavailable: !status || !isRepo(folder) || (!branch && !parent),
+    select,
+    reviewOnly: files.some((f) => manual.has(f)),
+    exclusions,
+    excluded: exclusions.reduce((sum, group) => sum + group.paths.length, 0)
+  };
 }
 
 /** Kinds of file that run, install or lead elsewhere when opened: only shown in Finder, never opened. */
@@ -704,6 +1002,12 @@ export function pictureOf(set: ChangeSet, id: string) {
   return type ? { type, bytes } : null;
 }
 
+// Older item ids contain the creation time followed by eight random hex digits.
+function itemTime(id: string, fallback: string) {
+  const stamp = /^i([0-9a-z]{8})[0-9a-f]{8}$/.exec(id);
+  return stamp ? new Date(parseInt(stamp[1], 36)).toISOString() : fallback;
+}
+
 /** The most review text the card shows. */
 const SOURCE_SHOWN = 200_000;
 
@@ -717,12 +1021,13 @@ export function setView(set: ChangeSet) {
     ...(expired ? { expired: true } : {}),
     id: set.id,
     message: set.message,
+    sessionId: set.sessionId,
     at: set.at,
     mode: set.mode,
     // "Let Uuli save in <folder>?": the folders its waiting changes need the user's Yes to.
     asks: foldersAsked(set).map((path) => ({ path, shown: shown(path, readHome()) })),
     items: set.items.map((i) => {
-      const { text: _t, base: _b, last: _l, steps: _s, blob: _o, doc, ...rest } = i;
+      const { text: _t, base: _b, last: _l, steps: _s, blob: _o, versions: _v, doc, ...rest } = i;
       // A pending card from an earlier version keeps its original explanation on disk.
       if (rest.why?.includes('your Apply'))
         rest.why = rest.why.startsWith("Someone else's words")
@@ -733,6 +1038,7 @@ export function setView(set: ChangeSet) {
         doc && !picture ? image(doc.source)?.toString('utf8').slice(0, SOURCE_SHOWN) : undefined;
       return {
         ...rest,
+        at: i.at ?? itemTime(i.id, set.at),
         ...(_s && _s.length > 1 ? { revisions: _s.length } : {}),
         ...(picture ? { picture: true } : {}),
         ...(doc

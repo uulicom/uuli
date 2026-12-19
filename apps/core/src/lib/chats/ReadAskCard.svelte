@@ -32,7 +32,7 @@
       {done === 'yes' ? 'You let Uuli read ' : 'You declined read access to '}{a.shown}.
     </p>
   {:else}
-    <ActionCard icon="folder-plus" label="Folder access" title={a.shown} tone="review">
+    <ActionCard approval icon="folder-plus" label="Folder access" title={a.shown} tone="review">
       <div class="flex flex-col gap-0.5">
         <p class="text-small font-semibold">
           {#if a.kind === 'titles'}

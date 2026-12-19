@@ -38,7 +38,8 @@ const stem = (w: string) => (w.length > 4 && w.endsWith('s') ? w.slice(0, -1) : 
 export async function heldMatters(
   held: readonly HeldRead[],
   question: string,
-  qvec: number[] | null
+  qvec: number[] | null,
+  signal?: AbortSignal
 ): Promise<boolean[]> {
   const asked = new Set(
     significantWords(question)
@@ -50,7 +51,12 @@ export async function heldMatters(
   );
   if (!qvec) return byWords;
   const need = held.flatMap((h, i) => (byWords[i] || h.vector ? [] : [i]));
-  const fresh = need.length ? await embed(need.map((i) => held[i].text)) : [];
+  const fresh = need.length
+    ? await embed(
+        need.map((i) => held[i].text),
+        { signal }
+      )
+    : [];
   const vectorOf = new Map(need.map((i, j) => [i, fresh[j]]));
   return held.map(
     (h, i) => byWords[i] || similarity(h.vector ?? vectorOf.get(i)!, qvec) >= HELD_NEAR

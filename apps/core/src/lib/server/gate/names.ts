@@ -4,7 +4,7 @@
 // N". A name is found only where it is written exactly as stored, capital included: "will" and
 // "mark" are words, "Will" and "Mark" are the people. A name Uuli never noted leaves as written.
 // docs/decisions/2026-12-09_everything-found-is-fenced-and-names-match-as-written.md
-import { memory } from '@uuli/memory';
+import { breathe, memory } from '@uuli/memory';
 import { ownerNames } from '../owner.ts';
 import { nameSpeaker, readPeople } from '../people.ts';
 import { listRows } from '../truth/list.ts';
@@ -127,9 +127,15 @@ async function knownFullNames(orgs: ReadonlySet<string>): Promise<string[]> {
     ...items.flatMap((k) => (k.who ? [k.who] : [])),
     ...people.map((p) => p.name)
   ];
-  return [...new Set(noted.map((n) => words(n).join(' ')))].filter(
-    (n) => words(n).length >= 2 && !isOrganisation(n, orgs)
-  );
+  const full = new Set<string>();
+  for (const [i, name] of noted.entries()) {
+    if (i % 1024 === 0) await breathe();
+    const parts = words(name);
+    if (parts.length < 2) continue;
+    const joined = parts.join(' ');
+    if (!orgs.has(joined.toLowerCase())) full.add(joined);
+  }
+  return [...full];
 }
 
 /** The namer for one gate, read when the gate opens. */
@@ -167,25 +173,35 @@ export async function openNamer(names: ExitPolicy['names'], forReveal = false): 
   // own (that is the user, not a contact who shares it). Each is kept as it is written, and found
   // only so: a lower-case "may" or "sam ruiz" goes through as written.
   const own = new Set(mine.map((n) => n.toLowerCase()));
-  const known = new Map<string, string[]>();
-  const add = (written: string, person: string) => {
-    const had = known.get(written) ?? [];
-    if (!had.some((p) => keyOf(p) === keyOf(person))) known.set(written, [...had, person]);
+  const known = new Set<string>();
+  const byFirst = new Map<string, Map<string, string>>();
+  const lengths = new Set<number>();
+  const add = (written: string) => {
+    known.add(written);
+    lengths.add(written.length);
   };
   // A full name with a contact number is a known person too: the reveal names them on the user's
   // screen. Only the whole name: a first name alone goes only for the people noted now.
-  const numbered = [...shared.book.keys()]
-    .filter((k) => words(k).length >= 2 && !isOrganisation(k, orgs))
-    .map(capName);
-  for (const n of [...full, ...numbered]) add(n, n);
-  if (firstNames)
-    for (const n of full) {
-      const first = words(n)[0];
-      if (!own.has(first.toLowerCase())) add(first, n);
-    }
+  let i = 0;
+  for (const key of shared.book.keys()) {
+    if (i++ % 1024 === 0) await breathe();
+    if (words(key).length >= 2 && !isOrganisation(key, orgs)) add(capName(key));
+  }
+  for (const [i, n] of full.entries()) {
+    if (i % 1024 === 0) await breathe();
+    add(n);
+    if (!firstNames) continue;
+    const first = words(n)[0];
+    if (own.has(first.toLowerCase())) continue;
+    add(first);
+    // Count the same full name only once without walking every person sharing this first name.
+    const people = byFirst.get(first) ?? new Map<string, string>();
+    const key = n.toLowerCase();
+    if (!people.has(key)) people.set(key, n);
+    byFirst.set(first, people);
+  }
   // Longest first, so "Sam Raman Jones" goes before "Sam Raman", and a full name before its first.
-  const keys = [...known.keys()].sort((a, b) => b.length - a.length);
-  const backstop = keys.length ? wholeName(keys, 'gu') : null;
+  const longestFirst = [...lengths].sort((a, b) => b - a);
   /** Whether this exit says the person's name: their label holds it, as it does with names on. */
   const asWritten = (person: string) => {
     const said = speak(person);
@@ -194,10 +210,11 @@ export async function openNamer(names: ExitPolicy['names'], forReveal = false): 
 
   /** A backstop match as it leaves. A first name is never widened to the full name. */
   function backstopName(found: string): string {
-    const people = known.get(found) ?? [found];
-    if (words(found).length >= 2) return name(people[0]);
-    if (people.every(asWritten)) return found;
-    return people.length > 1 ? 'someone' : name(people[0]);
+    const people = byFirst.get(found);
+    if (!people) return name(found);
+    for (const person of people.values())
+      if (!asWritten(person)) return people.size > 1 ? 'someone' : name(person);
+    return found;
   }
 
   function rename(text: string, people: string[] = []): string {
@@ -208,7 +225,26 @@ export async function openNamer(names: ExitPolicy['names'], forReveal = false): 
     for (const p of [...people].sort((a, b) => b.length - a.length)) {
       if (p.trim()) out = out.replace(wholeName([p.trim()], 'gu'), () => name(p));
     }
-    return backstop ? out.replace(backstop, (found) => backstopName(found)) : out;
+    if (!known.size) return out;
+
+    // Look up whole phrases in this line. Compiling every contact into one alternation can
+    // hold the server for the entire first replacement. Match as written, left to right,
+    // never searching the replacement itself. Known names have no surrounding whitespace.
+    let result = '';
+    let after = 0;
+    for (const { index } of out.matchAll(/(?<![\p{L}\p{N}])(?=\S)/gu)) {
+      if (index < after) continue;
+      for (const length of longestFirst) {
+        const end = index + length;
+        if (end > out.length) continue;
+        const found = out.slice(index, end);
+        if (!known.has(found) || /^[\p{L}\p{N}]/u.test(out.slice(end))) continue;
+        result += out.slice(after, index) + backstopName(found);
+        after = end;
+        break;
+      }
+    }
+    return result + out.slice(after);
   }
 
   return { name, rename, saved: () => shared.saving };

@@ -1,3 +1,4 @@
+import { needsLogin, type LoginNotice } from './connector-login.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { createInterface } from 'node:readline';
 import { metricsEnabled, observeTokens } from './token-metrics.ts';
@@ -101,7 +102,59 @@ function commentOutcome(item: Frame): Comment['outcome'] {
   return toolError || item.error ? 'tool-error' : 'unconfirmed';
 }
 
+import { asyncQuestions, questionsOf, type QuestionHandler } from './questions.ts';
+export function nativeCodexArgs(githubDirectory?: string) {
+  return [
+    '--enable',
+    'shell_tool',
+    '--enable',
+    'unified_exec',
+    '--disable',
+    'view_image',
+    '--disable',
+    'browser_use',
+    '--disable',
+    'computer_use',
+    '-c',
+    'apps._default.approvals_reviewer="user"',
+    '-c',
+    'allow_login_shell=false',
+    '-c',
+    'shell_environment_policy.inherit="core"',
+    '-c',
+    'shell_environment_policy.include_only=["PATH","HOME","USER","LOGNAME","SHELL","LANG","LC_ALL","TERM","TMPDIR","TZ"' +
+      (githubDirectory ? ',"GH_CONFIG_DIR"' : '') +
+      ']',
+    ...(githubDirectory
+      ? ['-c', 'shell_environment_policy.set.GH_CONFIG_DIR=' + JSON.stringify(githubDirectory)]
+      : []),
+    '-c',
+    'sandbox_workspace_write.exclude_slash_tmp=true',
+    '-c',
+    'sandbox_workspace_write.exclude_tmpdir_env_var=true',
+    '-c',
+    'sandbox_workspace_write.network_access=false'
+  ];
+}
+
+function nativePolicy(data: Frame, cwd: string) {
+  const policy = obj(data.sandbox);
+  return (
+    data.cwd === cwd &&
+    data.approvalsReviewer === 'auto_review' &&
+    policy.type === 'workspaceWrite' &&
+    policy.networkAccess === false &&
+    policy.excludeTmpdirEnvVar === true &&
+    policy.excludeSlashTmp === true &&
+    Array.isArray(policy.writableRoots) &&
+    policy.writableRoots.every((root) => root === cwd)
+  );
+}
+
 interface Turn {
+  native?: import('./native-work.ts').NativeWork;
+  ask?: QuestionHandler;
+  bindInput?: import('./steering.ts').BindInput;
   cwd: string;
   system: string;
   prompt: string;
@@ -111,7 +164,7 @@ interface Turn {
   review?: ToolApproval;
   writes?: import('./connector-writes.ts').ConnectorWrites;
   uploads?: LinearUploads;
-  onLoginRequired?: (server: string) => void;
+  onLoginRequired?: LoginNotice;
   servers?: Record<string, unknown>;
 }
 
@@ -141,6 +194,59 @@ export function codexApp(turn: Turn): ChatDriver {
     // Replies to client requests are separate from the server's permission request IDs.
     let nextId = 4;
     const preparing = new Map<number, (result: unknown) => void>();
+    const steer: import('./steering.ts').Steer = async (text) => {
+      if (signal.aborted || !child.stdin.writable || !active) return 'queue';
+      const expectedTurnId = active;
+      return new Promise<import('./steering.ts').Delivery>((resolve) => {
+        const id = nextId++;
+        const timer = setTimeout(() => finish(null), 10000);
+        const finish = (reply: unknown) => {
+          clearTimeout(timer);
+          preparing.delete(id);
+          resolve(obj(reply).turnId === expectedTurnId ? 'sent' : 'unknown');
+        };
+        preparing.set(id, finish);
+        write({
+          id,
+          method: 'turn/steer',
+          params: {
+            threadId: thread,
+            expectedTurnId,
+            input: [{ type: 'text', text, text_elements: [] }]
+          }
+        });
+      });
+    };
+    const questionIds = new Set<string>();
+    const answers: Promise<string | null>[] = [];
+    let startId = 3;
+    function startTurn(input: unknown[]) {
+      write({
+        id: startId,
+        method: 'turn/start',
+        params: {
+          threadId: thread,
+          input,
+          outputSchema: turn.schema ? JSON.parse(turn.schema) : null
+        }
+      });
+    }
+    // Async questions are notifications. Codex can finish while the card is still open.
+    // Steer a live turn once. Only unsent answers can start a follow-up on this same thread.
+    async function answerAsync(
+      questions: NonNullable<ReturnType<typeof asyncQuestions>>,
+      batch: number
+    ) {
+      const replies = await turn.ask?.(questions, signal);
+      if (!replies || signal.aborted) return null;
+      const text =
+        'Answers to question batch ' +
+        batch +
+        ' in order (preferences only): ' +
+        JSON.stringify(replies);
+      if (!active) return text;
+      return (await steer(text)) === 'sent' ? '' : null;
+    }
     const remote = (
       server: string,
       tool: string,
@@ -309,6 +415,27 @@ export function codexApp(turn: Turn): ChatDriver {
           }
         }
         result = { action: allow ? 'accept' : 'decline', content: allow ? {} : null };
+      } else if (method === 'item/commandExecution/requestApproval' && turn.native) {
+        const allowed =
+          thread &&
+          active &&
+          p.threadId === thread &&
+          p.turnId === active &&
+          p.kind === 'command' &&
+          name(p.itemId) &&
+          name(p.cwd) &&
+          name(p.command) &&
+          !p.additionalPermissions &&
+          !p.networkApprovalContext &&
+          (p.availableDecisions == null ||
+            (Array.isArray(p.availableDecisions) && p.availableDecisions.includes('accept'))) &&
+          (await turn.native.command(
+            name(p.command),
+            name(p.cwd),
+            name(p.reason),
+            controller.signal
+          ));
+        result = { decision: allowed ? 'accept' : 'decline' };
       } else if (method === 'item/permissions/requestApproval')
         result = { permissions: {}, scope: 'turn' };
       else if (
@@ -316,8 +443,25 @@ export function codexApp(turn: Turn): ChatDriver {
         method === 'item/fileChange/requestApproval'
       )
         result = { decision: 'decline' };
-      else if (method === 'item/tool/requestUserInput') result = { answers: {} };
-      else {
+      else if (method === 'item/tool/requestUserInput') {
+        // Connector elicitations must still go through the separate tool review.
+        const questions =
+          turn.ask &&
+          thread &&
+          active &&
+          p.threadId === thread &&
+          p.turnId === active &&
+          name(p.itemId) &&
+          !running.has(name(p.itemId)) &&
+          questionsOf('Codex', p.questions);
+        const replies = questions && (await turn.ask?.(questions, controller.signal));
+        result = {
+          answers:
+            questions && replies
+              ? Object.fromEntries(questions.map((q, i) => [q.id, { answers: replies[i] }]))
+              : {}
+        };
+      } else {
         pending.delete(id);
         write({ id, error: { code: -32601, message: 'Unsupported request' } });
         return;
@@ -350,11 +494,11 @@ export function codexApp(turn: Turn): ChatDriver {
           continue;
         }
         if (!method) {
-          if (typeof id === 'number' && id >= 4 && id < nextId) {
+          if (typeof id === 'number' && id >= 4 && id < nextId && id !== startId) {
             preparing.get(id)?.(frame.error ? null : frame.result);
             continue;
           }
-          if (id !== phase || frame.error || !frame.result) return false;
+          if (id !== (phase === 3 ? startId : phase) || frame.error || !frame.result) return false;
           const data = obj(frame.result);
           if (phase === 0) {
             write({ method: 'initialized' });
@@ -364,7 +508,25 @@ export function codexApp(turn: Turn): ChatDriver {
               params: { cwd: turn.cwd, includeLayers: false }
             });
           } else if (phase === 1) {
-            if (!promptsForApps(obj(data.config))) return false;
+            const config = obj(data.config);
+            const shell = obj(config.shell_environment_policy);
+            if (
+              turn.native?.githubDirectory &&
+              (obj(shell.set).GH_CONFIG_DIR !== turn.native.githubDirectory ||
+                !Array.isArray(shell.include_only) ||
+                !shell.include_only.includes('GH_CONFIG_DIR'))
+            )
+              return false;
+            if (!promptsForApps(config)) return false;
+            if (
+              turn.native &&
+              (!turn.native.current() ||
+                obj(config.features).shell_tool !== true ||
+                obj(config.features).unified_exec !== true ||
+                shell.inherit !== 'core' ||
+                obj(obj(config.apps)._default).approvals_reviewer !== 'user')
+            )
+              return false;
             write({
               id: 2,
               method: 'thread/start',
@@ -376,14 +538,14 @@ export function codexApp(turn: Turn): ChatDriver {
                     ? Object.fromEntries(
                         Object.entries(turn.servers).map(([key, value]) => [
                           'mcp_servers.' + key,
-                          value
+                          turn.native ? { ...obj(value), approvals_reviewer: 'user' } : value
                         ])
                       )
                     : undefined,
                 model: turn.model,
                 approvalPolicy: 'on-request',
-                approvalsReviewer: 'user',
-                sandbox: 'read-only',
+                approvalsReviewer: turn.native ? 'auto_review' : 'user',
+                sandbox: turn.native ? 'workspace-write' : 'read-only',
                 dynamicTools: uploads ? [uploads.spec] : undefined,
                 developerInstructions: uploads
                   ? turn.system +
@@ -397,9 +559,11 @@ export function codexApp(turn: Turn): ChatDriver {
               !thread ||
               obj(data.thread).ephemeral !== true ||
               data.approvalPolicy !== 'on-request' ||
-              data.approvalsReviewer !== 'user' ||
-              obj(data.sandbox).type !== 'readOnly' ||
-              obj(data.sandbox).networkAccess !== false
+              (turn.native
+                ? !turn.native.current() || !nativePolicy(data, turn.cwd)
+                : data.approvalsReviewer !== 'user' ||
+                  obj(data.sandbox).type !== 'readOnly' ||
+                  obj(data.sandbox).networkAccess !== false)
             )
               return false;
             emit({ type: 'thread.started', thread_id: thread });
@@ -407,15 +571,7 @@ export function codexApp(turn: Turn): ChatDriver {
               ...turn.images.map((path) => ({ type: 'localImage', path })),
               { type: 'text', text: turn.prompt, text_elements: [] }
             ];
-            write({
-              id: 3,
-              method: 'turn/start',
-              params: {
-                threadId: thread,
-                input,
-                outputSchema: turn.schema ? JSON.parse(turn.schema) : null
-              }
-            });
+            startTurn(input);
           } else if (phase === 3) {
             const next = name(obj(data.turn).id);
             if (!next || (active && active !== next)) return false;
@@ -430,9 +586,9 @@ export function codexApp(turn: Turn): ChatDriver {
           turn.servers &&
           p.status === 'failed' &&
           Object.hasOwn(turn.servers, name(p.name)) &&
-          /\b(login|log in|sign in|not authenticated|authentication required|unauthorized)\b/i.test(
-            name(p.error)
-          )
+          (p.failureReason === 'reauthenticationRequired' ||
+            needsLogin(name(p.error)) ||
+            needsLogin(name(obj(p.error).message)))
         ) {
           turn.onLoginRequired?.(name(p.name));
         }
@@ -447,16 +603,53 @@ export function codexApp(turn: Turn): ChatDriver {
           const next = name(obj(p.turn).id);
           if (!next || (active && active !== next)) return false;
           active = next;
+          turn.bindInput?.(steer);
           emit({ type: 'turn.started' });
           continue;
         }
         if (!active) continue;
         if (method === 'turn/completed' && obj(p.turn).id === active) {
           if (obj(p.turn).status !== 'completed' || pending.size) return false;
+          if (answers.length) {
+            active = '';
+            turn.bindInput?.();
+            // A missing acknowledgement is ambiguous. Never send the same answer twice.
+            for (const finish of preparing.values()) finish(null);
+            const replies = await Promise.all(answers.splice(0));
+            if (signal.aborted || replies.includes(null)) return false;
+            const input = replies
+              .filter(Boolean)
+              .map((text) => ({ type: 'text', text, text_elements: [] }));
+            if (input.length) {
+              phase = 3;
+              startId = nextId++;
+              startTurn(input);
+              continue;
+            }
+          }
           emit({ type: 'turn.completed', usage });
           return true;
         }
         if (p.turnId !== active) continue;
+        if (method === 'item/autoApprovalReview/completed' && turn.native) {
+          const status = obj(p.review).status;
+          if (
+            status === 'approved' ||
+            status === 'denied' ||
+            status === 'timedOut' ||
+            status === 'aborted'
+          )
+            await turn.native.review(
+              status === 'approved'
+                ? 'allowed'
+                : status === 'denied'
+                  ? 'declined'
+                  : status === 'timedOut'
+                    ? 'expired'
+                    : 'cancelled'
+            );
+          continue;
+        }
         if (method === 'thread/tokenUsage/updated') {
           if (uploads?.assets.size) uploadOrder = 'after-usage-update';
           observe?.(obj(p.tokenUsage));
@@ -478,6 +671,20 @@ export function codexApp(turn: Turn): ChatDriver {
         }
         if (method === 'item/started' || method === 'item/completed') {
           const item = obj(p.item);
+          if (
+            item.type === 'agentMessage' &&
+            item.delivery === 'async' &&
+            item.questions != null &&
+            turn.ask
+          ) {
+            const key = name(item.id);
+            if (method === 'item/started' || !key || questionIds.has(key)) continue;
+            const questions = asyncQuestions(item.questions);
+            if (!questions || running.has(key)) return false;
+            questionIds.add(key);
+            answers.push(answerAsync(questions, questionIds.size).catch(() => null));
+            continue;
+          }
           const type = (
             {
               agentMessage: 'agent_message',
@@ -493,6 +700,18 @@ export function codexApp(turn: Turn): ChatDriver {
             if (method === 'item/started') running.set(name(item.id), item);
             else {
               const id = name(item.id);
+              const server = name(running.get(id)?.server) || name(item.server);
+              const error = obj(item.error);
+              if (
+                turn.review &&
+                turn.servers &&
+                Object.hasOwn(turn.servers, server) &&
+                (error.code === 401 ||
+                  error.status === 401 ||
+                  needsLogin(name(error.message) || name(item.error)))
+              ) {
+                turn.onLoginRequired?.(server, true);
+              }
               running.delete(id);
               const comment = comments.get(id);
               if (comment) {
@@ -500,6 +719,13 @@ export function codexApp(turn: Turn): ChatDriver {
                 comments.delete(id);
               }
             }
+          }
+          if (turn.native && (type === 'command_execution' || type === 'file_change')) {
+            emit({
+              type: method.replace('/', '.'),
+              item: { type, id: item.id, status: item.status, exit_code: item.exitCode }
+            });
+            continue;
           }
           const result = obj(item.result);
           const isError = result.isError === true || result.is_error === true;
@@ -539,6 +765,8 @@ export function codexApp(turn: Turn): ChatDriver {
       }
       return false;
     } finally {
+      turn.bindInput?.();
+      for (const finish of preparing.values()) finish(null);
       for (const comment of comments.values())
         record('chat.linearComment', { ...comment, outcome: 'unconfirmed' });
       signal.removeEventListener('abort', cancel);

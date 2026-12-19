@@ -1,3 +1,5 @@
+import { needsLogin, type LoginNotice } from './connector-login.ts';
+import { inputStream } from './steering.ts';
 import type { ChatDriver, ToolApproval } from './chat-driver.ts';
 import { metricsEnabled, observeTokens } from './token-metrics.ts';
 import { record } from '../diagnostics.ts';
@@ -9,7 +11,11 @@ import type {
   SDKUserMessage
 } from '@anthropic-ai/claude-agent-sdk';
 
+import { questionsOf, type QuestionHandler } from './questions.ts';
 interface Turn {
+  native?: import('./native-work.ts').NativeWork;
+  ask?: QuestionHandler;
+  bindInput?: import('./steering.ts').BindInput;
   cwd: string;
   model?: string;
   effort?: Options['effort'];
@@ -20,6 +26,7 @@ interface Turn {
   settings?: string;
   local: boolean;
   review?: ToolApproval;
+  onLoginRequired?: LoginNotice;
   uploads?: LinearUploads;
   writes?: import('./connector-writes.ts').ConnectorWrites;
 }
@@ -101,10 +108,28 @@ export function claudeSdk(turn: Turn): ChatDriver {
     if (signal.aborted) return false;
     signal.addEventListener('abort', cancel, { once: true });
     try {
+      const additions = inputStream();
       async function* prompt(): AsyncGenerator<SDKUserMessage> {
         yield { ...JSON.parse(turn.input), parent_tool_use_id: null, session_id: '' };
+        // Keep the control channel open through the final MCP status check.
+        if (turn.bindInput || (turn.review && turn.onLoginRequired)) {
+          turn.bindInput?.(additions.send);
+          for await (const text of additions.messages()) {
+            yield {
+              type: 'user',
+              message: { role: 'user', content: text },
+              client_composed: true,
+              parent_tool_use_id: null,
+              session_id: ''
+            };
+          }
+        }
       }
       let stream: Query;
+      const attempted = new Map<string, string>();
+      const failed = new Set<string>();
+      const expired = new Set<string>();
+      let pending = false;
       const mcpServers = uploads
         ? await uploadServer(uploads, () => stream, abortController.signal)
         : undefined;
@@ -118,13 +143,21 @@ export function claudeSdk(turn: Turn): ChatDriver {
           pathToClaudeCodeExecutable: executable,
           env,
           persistSession: false,
-          settingSources: [],
+          // Let Claude load the selected account's own rules. Do not trust settings
+          // from a freshly fetched PR to authorize tools or install hooks.
+          settingSources: turn.native ? ['user'] : [],
+          ...(turn.native ? { managedSettings: { allowManagedHooksOnly: true } } : {}),
           settings: turn.settings,
           strictMcpConfig: true,
           mcpServers,
           extraArgs: turn.config ? { 'mcp-config': turn.config } : undefined,
-          tools: search ? ['ToolSearch'] : [],
-          permissionMode: 'default',
+          tools: [
+            ...(search ? ['ToolSearch'] : []),
+            ...(turn.native ? ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash'] : []),
+            ...(turn.ask ? ['AskUserQuestion'] : [])
+          ],
+          permissionMode: turn.native ? 'auto' : 'default',
+          ...(turn.native ? { askWhenAutoModeCannotCheck: true } : {}),
           includePartialMessages: true,
           allowedTools: [],
           // An inherited allow rule must still go through canUseTool and the write guard.
@@ -147,6 +180,30 @@ export function claudeSdk(turn: Turn): ChatDriver {
           spawnClaudeCodeProcess: ({ args }) => start(args),
           canUseTool: async (name, input, options) => {
             if (search && name === 'ToolSearch' && !options.mcpServer)
+              return { behavior: 'allow', updatedInput: input };
+            if (name === 'AskUserQuestion' && turn.ask && !options.mcpServer) {
+              const questions = questionsOf('Claude', input.questions);
+              const replies = questions && (await turn.ask(questions, options.signal));
+              if (!questions || !replies || options.signal.aborted)
+                return { behavior: 'deny', message: 'No answer was provided.' };
+              const answers = Object.fromEntries(
+                questions.map((q, i) => [q.id, replies[i].join(', ')])
+              );
+              return { behavior: 'allow', updatedInput: { ...input, answers } };
+            }
+            if (
+              turn.native &&
+              name === 'Bash' &&
+              !options.mcpServer &&
+              typeof input.command === 'string' &&
+              !input.run_in_background &&
+              (await turn.native.command(
+                input.command,
+                turn.cwd,
+                'Claude Code needs your review.',
+                options.signal
+              ))
+            )
               return { behavior: 'allow', updatedInput: input };
             const match = /^mcp__(.+?)__(.+)$/.exec(name);
             if (match && match[1] === transferServer) {
@@ -182,26 +239,117 @@ export function claudeSdk(turn: Turn): ChatDriver {
                 undefined,
                 options.toolUseID
               ))
-            )
+            ) {
+              if (options.toolUseID) attempted.set(options.toolUseID, service);
               return { behavior: 'allow', updatedInput: input };
+            }
             return { behavior: 'deny', message: 'Uuli did not receive permission for this call.' };
           }
         }
       });
       try {
         for await (const event of stream) {
-          if (turn.writes && event.type === 'user' && Array.isArray(event.message.content)) {
-            for (const block of event.message.content) {
-              if (block.type === 'tool_result')
-                await turn.writes.complete(block.tool_use_id, !block.is_error, block.content);
+          if (
+            turn.native &&
+            event.type === 'system' &&
+            event.subtype === 'init' &&
+            (event.cwd !== turn.cwd || event.permissionMode !== 'auto' || !turn.native.current())
+          )
+            return false;
+          if (
+            turn.review &&
+            turn.onLoginRequired &&
+            event.type === 'system' &&
+            event.subtype === 'init'
+          ) {
+            for (const server of event.mcp_servers ?? []) {
+              if (server.status === 'needs-auth') expired.add(server.name);
+              if (server.status === 'pending' || server.status === 'failed') pending = true;
             }
           }
           observe?.(event);
-          emit(event);
-          if (event.type === 'result') return true;
+          if (event.type === 'user' && Array.isArray(event.message.content)) {
+            for (const block of event.message.content) {
+              if (block.type !== 'tool_result') continue;
+              const server = attempted.get(block.tool_use_id);
+              if (server && block.is_error) failed.add(server);
+              await turn.writes?.complete(block.tool_use_id, !block.is_error, block.content);
+            }
+          }
+          if (turn.native && event.type === 'system' && event.subtype === 'permission_denied') {
+            if (!event.tool_name.startsWith('mcp__') && event.decision_reason_type !== 'canUseTool')
+              await turn.native.review('declined');
+            continue;
+          }
+          if (turn.native && event.type === 'result') {
+            emit({ ...event, permission_denials: [] });
+          } else if (turn.native && event.type === 'user') {
+            // Never retain a native tool result in the event log.
+            const blocks = event.message.content;
+            if (Array.isArray(blocks))
+              emit({
+                type: 'user',
+                message: {
+                  content: blocks.flatMap((b) =>
+                    b.type === 'tool_result'
+                      ? [{ type: b.type, tool_use_id: b.tool_use_id, is_error: b.is_error }]
+                      : []
+                  )
+                }
+              });
+          } else if (turn.native && event.type === 'assistant') {
+            emit({
+              type: 'assistant',
+              message: {
+                ...event.message,
+                content: event.message.content.map((b) =>
+                  b.type === 'tool_use' ? { type: b.type, id: b.id, name: b.name, input: {} } : b
+                )
+              }
+            });
+          } else if (
+            !turn.native ||
+            event.type !== 'stream_event' ||
+            event.event.type !== 'content_block_delta' ||
+            event.event.delta.type !== 'input_json_delta'
+          )
+            emit(event);
+          if (event.type === 'result') {
+            if (turn.review && turn.onLoginRequired) {
+              // Connections can still be starting at init. Ask the same SDK process
+              // for status, never infer sign-in from text in tool results.
+              if (pending || failed.size) {
+                let timer: ReturnType<typeof setTimeout> | undefined;
+                try {
+                  const rows = await Promise.race([
+                    stream.mcpServerStatus(),
+                    new Promise<[]>((resolve) => {
+                      timer = setTimeout(() => resolve([]), 1000);
+                    })
+                  ]);
+                  for (const row of rows) {
+                    if (
+                      row.status === 'needs-auth' ||
+                      (row.status === 'failed' && needsLogin(row.error ?? ''))
+                    )
+                      expired.add(row.name);
+                    else if (row.status === 'connected') expired.delete(row.name);
+                  }
+                } catch {
+                  /* Older CLIs can close the stream at result. */
+                } finally {
+                  clearTimeout(timer);
+                }
+              }
+              for (const server of expired) turn.onLoginRequired(server, failed.has(server));
+            }
+            return true;
+          }
         }
         return false;
       } finally {
+        turn.bindInput?.();
+        additions.close();
         abortController.abort();
         stream.close();
       }

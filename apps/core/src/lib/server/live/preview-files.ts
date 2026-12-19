@@ -1,0 +1,168 @@
+// Give the managed command read access to the selected originals. Nothing copies
+// their contents into Git, a journal, temporary storage or a process-wide map.
+import {
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  readdirSync,
+  realpathSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync
+} from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { environmentPath, examplePath } from '../../chats/development.ts';
+import { changesDir } from './journal.ts';
+import { fileAt } from './development.ts';
+import { unignoredPreviewFile, linked, type Worktree } from './worktree.ts';
+
+type Entry = { tree: Worktree; name: string; inode: number; created: number };
+type Lease = { entry: Entry; count: number; record: string };
+const state = globalThis as typeof globalThis & { uuliPreviewLeases?: Map<string, Lease> };
+const leases = (state.uuliPreviewLeases ??= new Map<string, Lease>());
+const ledger = () => join(changesDir(), 'preview-links');
+export class PreviewFileError extends Error {}
+
+function destination(tree: Worktree, name: string) {
+  if (!environmentPath(name) || examplePath(name) || !linked(tree))
+    throw new PreviewFileError('Check the selected private files and worktree in Folder Settings.');
+  const path = join(tree.folder, name);
+  let parent = tree.folder;
+  for (const part of name.split('/').slice(0, -1)) {
+    parent = join(parent, part);
+    if (
+      !lstatSync(parent, { throwIfNoEntry: false })?.isDirectory() ||
+      realpathSync(parent) !== parent ||
+      lstatSync(join(parent, '.git'), { throwIfNoEntry: false })
+    )
+      throw new PreviewFileError(
+        'A selected app folder is missing, linked or in a nested repository in this checkout. Review ' +
+          name +
+          ' in Folder Settings.'
+      );
+  }
+  return path;
+}
+
+function ours(entry: Entry, path: string) {
+  const st = lstatSync(path, { throwIfNoEntry: false });
+  return (
+    st?.isSymbolicLink() &&
+    st.ino === entry.inode &&
+    st.birthtimeMs === entry.created &&
+    readlinkSync(path) === join(entry.tree.source, entry.name)
+  );
+}
+
+function clean(entry: Entry, record: string) {
+  try {
+    const path = destination(entry.tree, entry.name);
+    if (ours(entry, path)) unlinkSync(path);
+    unlinkSync(record);
+  } catch {
+    /* Keep the receipt for recovery. Never remove an unverified replacement. */
+  }
+}
+
+// After an interrupted app exit, remove only links with the same checkout,
+// identity and target. The receipt contains paths and metadata only.
+export function recoverPreviewFiles() {
+  let files: string[];
+  try {
+    files = readdirSync(ledger());
+  } catch {
+    return;
+  }
+  for (const file of files) {
+    if (!/^[a-f0-9-]{36}\.json$/.test(file)) continue;
+    const record = join(ledger(), file);
+    try {
+      const entry: Entry = JSON.parse(readFileSync(record, 'utf8'));
+      if (!leases.has(join(entry.tree.folder, entry.name))) clean(entry, record);
+    } catch {
+      continue;
+    }
+  }
+}
+
+export async function checkPreviewFiles(tree: Worktree, files: string[]) {
+  const paths = [...new Set(files.filter((f) => !examplePath(f)))];
+  for (const name of paths) destination(tree, name);
+  const unsafe = await unignoredPreviewFile(tree, paths);
+  if (unsafe)
+    throw new PreviewFileError(
+      'Git could not verify that ' +
+        unsafe +
+        ' is ignored and untracked. Check this branch’s .gitignore or deselect the file. No private files were linked.'
+    );
+}
+
+export function linkPreviewFiles(tree: Worktree, files: string[]) {
+  const held: Lease[] = [];
+  const release = () => {
+    for (const lease of held.splice(0)) {
+      if (--lease.count) continue;
+      leases.delete(join(tree.folder, lease.entry.name));
+      clean(lease.entry, lease.record);
+    }
+  };
+  try {
+    for (const name of files.filter((f) => !examplePath(f))) {
+      const path = destination(tree, name);
+      let source: string;
+      try {
+        source = fileAt(tree.source, name).path;
+      } catch {
+        throw new PreviewFileError(
+          'Cannot use ' +
+            name +
+            ' in the original checkout. Check that it is a regular private file, then refresh Folder Settings.'
+        );
+      }
+      let lease = leases.get(path);
+      if (lease) {
+        if (lease.entry.tree.source !== tree.source || !ours(lease.entry, path))
+          throw new PreviewFileError(
+            'A managed link changed. Stop the other service and review ' + name + '.'
+          );
+      } else {
+        if (lstatSync(path, { throwIfNoEntry: false }))
+          throw new PreviewFileError(
+            'The worktree already contains ' +
+              name +
+              '. It was left untouched. Use a fresh worktree or deselect that file.'
+          );
+        mkdirSync(ledger(), { recursive: true, mode: 0o700 });
+        const record = join(ledger(), randomUUID() + '.json');
+        symlinkSync(source, path);
+        const st = lstatSync(path);
+        const entry = { tree, name, inode: st.ino, created: st.birthtimeMs };
+        try {
+          if (!ours(entry, path)) throw new Error();
+          writeFileSync(record, JSON.stringify(entry), { flag: 'wx', mode: 0o600 });
+        } catch {
+          if (ours(entry, path)) unlinkSync(path);
+          throw new PreviewFileError(
+            'Could not register the temporary link for ' + name + '. Check worktree access.'
+          );
+        }
+        lease = { entry, record, count: 0 };
+        leases.set(path, lease);
+      }
+      lease.count++;
+      held.push(lease);
+    }
+    return {
+      files: held.flatMap(({ entry }) => [
+        join(tree.source, entry.name),
+        join(tree.folder, entry.name)
+      ]),
+      release
+    };
+  } catch (e) {
+    release();
+    throw e;
+  }
+}

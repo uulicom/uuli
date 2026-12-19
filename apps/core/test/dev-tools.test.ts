@@ -463,7 +463,7 @@ test('simulated notes: one approval covers five selections, navigation and readi
   }
 });
 
-test('ordinary Claude chat offers a skill card with no SDK or connector opt-in', async (t) => {
+test('Claude SDK offers a skill card without connector opt-in', async (t) => {
   const { fakeCli, claudeStream } = await import('./fake-cli.ts');
   const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
   const { answerQuestion } = await import('../src/lib/server/ask.ts');
@@ -499,16 +499,22 @@ test('ordinary Claude chat offers a skill card with no SDK or connector opt-in',
   writeFileSync(join(dir, 'SKILL.md'), 'A made-up skill.');
   let listed = '';
   const fake = fakeCli(async (run) => {
-    const index = run.args.indexOf('--mcp-config');
-    if (index < 0) return { text: 'ok' };
-    assert.ok(!run.driver);
-    assert.match(run.args[run.args.indexOf('--system-prompt') + 1], /call list_skills first/);
+    if (!run.chatInput?.config) return { text: 'ok' };
+    assert.ok(run.driver);
     assert.match(
-      run.args[run.args.indexOf('--system-prompt') + 1],
+      run.chatInput?.system ?? run.args[run.args.indexOf('--system-prompt') + 1],
+      /call list_skills first/
+    );
+    assert.match(
+      run.chatInput?.system ?? run.args[run.args.indexOf('--system-prompt') + 1],
       /check list_skills for a matching workflow/
     );
-    const config = JSON.parse(readFileSync(run.args[index + 1], 'utf8'));
+    const config = JSON.parse(readFileSync(run.chatInput.config, 'utf8'));
     assert.deepEqual(Object.keys(config.mcpServers), ['uuli-local']);
+    // The interactive driver must wait for two permission cards plus a full command.
+    const { PERMIT_WAIT_MS } = await import('../src/lib/permits/types.ts');
+    const { RUN_MS_MAX } = await import('../src/lib/server/live/box.ts');
+    assert.ok(config.mcpServers['uuli-local'].timeout > 2 * PERMIT_WAIT_MS + RUN_MS_MAX + 60_000);
     const token = config.mcpServers['uuli-local'].headers.Authorization.slice('Bearer '.length);
     const pending = rpc(token, 'list_folder', { path: '~/.claude/skills' });
     for (let i = 0; i < 200 && !permitAsks().length; i++)
@@ -634,7 +640,7 @@ for (const cli of ['claude', 'codex'] as const) {
       assert.match(JSON.stringify(await pending), /Guide to flowers/);
       assert.equal(await rememberPermit(grant.id, grant.code), false);
       assert.match(decisions.at(-1)!, /always allow skills/);
-      assert.equal(await chatPreview(agent), null);
+      assert.equal((await chatPreview(agent))?.connectors, false);
       const key = skillKey(agent);
       assert.equal((await settings()).skills, key);
       assert.equal((await settings()).otherPreviews, false);

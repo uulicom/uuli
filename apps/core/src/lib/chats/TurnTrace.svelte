@@ -24,6 +24,7 @@
     requestText,
     sentChars,
     tokensOf,
+    usageFor,
     whyWords
   } from './turn-trace-view.ts';
 
@@ -33,6 +34,7 @@
   // Which Copy said Copied: the raw prompt's, or a timeline row's by its key.
   let copied = $state<string | null>(null);
 
+  const usage = $derived(usageFor(trace.calls ?? []));
   const parts = $derived(partsView(trace.parts));
   // The AI call that wrote the answer: an older trace file may lack it.
   const shown = $derived(answerCall(trace));
@@ -144,6 +146,24 @@
 <div class="bg-surface-card flex flex-col gap-4 rounded-12 px-4 py-3">
   <div class="flex flex-col gap-1.5">
     <h3 class="text-body font-semibold">What this turn saw</h3>
+    {#if usage.count}
+      <section aria-label="Recorded AI calls" class="bg-surface-inset rounded-8 p-3 text-small">
+        <div class="font-medium">Recorded AI calls · {usage.count}</div>
+        <div class="mt-1 flex flex-wrap gap-x-5 gap-y-1 tabular-nums">
+          {#each [['Input', usage.input], ['Output', usage.output], ['Total', usage.total]] as pair}
+            {@const metric = pair[1] as typeof usage.total}
+            <span>
+              {pair[0]} <strong>{metric.value?.toLocaleString() ?? 'Unknown'}</strong>
+              {#if metric.known && metric.known < usage.count}
+                ({metric.known} of {usage.count} calls){/if}
+            </span>
+          {/each}
+        </div>
+        <p class="text-caption text-content-muted">
+          Provider token counts for this trace. Separate tool requests may be missing.
+        </p>
+      </section>
+    {/if}
     {#if parts.length || shown}
       <dl class="text-small grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5">
         {#if parts.length}
@@ -156,6 +176,16 @@
           <dd>{chars(p.chars)}</dd>
         {/each}
         {#if shown}
+          {#if shown.driver}
+            <dt class="text-content-muted">Answer driver</dt>
+            <dd>{shown.driver === 'codex-app' ? 'Codex App Server' : 'Claude Agent SDK'}</dd>
+          {/if}
+          <dt class="text-content-muted">Answer request</dt>
+          <dd>
+            System {chars(shown.system?.length ?? 0)} · Prompt {chars(shown.prompt?.length ?? 0)}
+            {#if shown.schemaChars !== undefined}
+              · Schema {chars(shown.schemaChars)}{/if}
+          </dd>
           <dt class="text-content-muted">Sent</dt>
           <dd>
             {chars(sentChars(shown))}
@@ -169,7 +199,7 @@
             </span>
           </dd>
           {#if typeof shown.tokens === 'number'}
-            <dt class="text-content-muted">Tokens used</dt>
+            <dt class="text-content-muted">Answer tokens used</dt>
             <dd>
               {shown.tokens.toLocaleString('en-US')}
               <span class="text-content-muted text-caption">(as the AI app said)</span>

@@ -326,3 +326,25 @@ describe('What Uuli changed lists what a chat changed, newest first', () => {
     assert.match(row.chatTitle!, /^Private chat, /);
   });
 });
+
+test('Settings lists only commands with recorded file changes', async () => {
+  const id = await chatWith('Check the orchard map');
+  const set = newSet(id, 'session');
+  const run = {
+    kind: 'command' as const,
+    path: '/project',
+    shown: '~/project',
+    root: '/project',
+    state: 'applied' as const,
+    added: 0,
+    removed: 0,
+    code: 1,
+    command: 'grep orchard map.ts'
+  };
+  addItem(set, { ...run, changed: [] });
+  saveSet(set);
+  assert.ok(!(await chatChanges()).some((r) => r.id === set.id));
+  addItem(set, { ...run, command: 'npm test', changed: ['map.ts'] });
+  saveSet(set);
+  assert.equal((await chatChanges()).find((r) => r.id === set.id)?.count, 1);
+});

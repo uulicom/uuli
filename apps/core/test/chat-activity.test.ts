@@ -17,6 +17,7 @@ test('approval takes precedence, and finished work clears on reading', () => {
     trail: { ms: 3200, steps: [], summary: '' }
   };
   assert.equal(chatStatus(true, true, false)?.group, 'Needs you');
+  assert.equal(chatStatus(true, 'question', false)?.label, 'Question');
   assert.equal(chatStatus(true, false, false, [], true)?.label, 'Review needed');
   assert.equal(chatStatus(true, false, true, [line])?.group, 'Running');
   assert.equal(chatStatus(false, false, true, [line])?.duration, 3200);
@@ -180,4 +181,115 @@ test('file cards and pending approvals stay between the same updates across hand
     'next',
     'change-new'
   ]);
+});
+
+test('explicit work blockers survive reload, while a live approval takes priority', () => {
+  assert.equal(chatStatus(true, false, false, [], false, true)?.group, 'Needs you');
+  assert.equal(chatStatus(true, true, false, [], false, true)?.label, 'Approval needed');
+  assert.equal(
+    chatStatus(false, false, true, [{ role: 'uuli', trail: { blocked: true } } as Line])?.label,
+    'Blocked'
+  );
+});
+
+test('follow-up confirmations stay with the sender live and after reopening', async () => {
+  const { followUpReceipts, FOLLOW_UP } = await import('../src/lib/chats/thread.ts');
+  const trail = { steps: [], ms: 0, summary: '' };
+  const first: Line = { id: 'q', role: 'you', text: 'Create a file' };
+  const next: Line = { id: 'f', role: 'you', text: 'Verify it', trail: { ...trail, sentAt: 200 } };
+  const followUps = [{ line: 'f', delivery: 'sent' as const }];
+  const done: Line = { id: 'a', role: 'uuli', text: 'Done', trail: { ...trail, followUps } };
+  assert.equal(followUpReceipts([first, next], followUps).delivery.get('f'), 'sent');
+  assert.equal(followUpReceipts([first, next, done]).delivery.get('f'), 'sent');
+  done.trail = { ...trail, decisions: ['Allowed commands', FOLLOW_UP.sent] };
+  const old = followUpReceipts([first, next, done]);
+  assert.equal(old.delivery.get('f'), 'sent');
+  assert.deepEqual(old.decisions.get('a'), ['Allowed commands']);
+  assert.equal(followUpReceipts([first, next, { ...next, id: 'other' }, done]).decisions.size, 0);
+});
+
+test('late reviews stay between updates through approval and history reload', async () => {
+  const { withCards } = await import('../src/lib/chats/timeline.ts');
+  const { threadLines } = await import('../src/lib/chats/thread.ts');
+  const at = (ms: number) => new Date(ms).toISOString();
+  const question: Line = { id: 'q', role: 'you', text: 'Add tests', created_at: at(100) };
+  const updates = [300, 500].map((sentAt) => ({
+    id: String(sentAt),
+    provider: 'codex' as const,
+    after: 'q',
+    sentAt,
+    at: sentAt - 100,
+    text: 'Update'
+  }));
+  const file = (id: string, time: number) => ({
+    id,
+    at: at(time),
+    state: 'waiting' as const,
+    kind: 'create' as const,
+    why: 'Review new files',
+    shown: id,
+    added: 1,
+    removed: 0,
+    diff: []
+  });
+  const cmd = {
+    ...file('command', 200),
+    kind: 'command' as const,
+    state: 'applied' as const,
+    why: undefined
+  };
+  const set = {
+    id: 's',
+    mode: 'session' as const,
+    at: at(150),
+    message: null,
+    items: [cmd, file('a', 400), file('b', 600)]
+  };
+  const live = withCards(threadLines([question], updates), [set]);
+  assert.deepEqual(
+    live.map((r) => r.id),
+    ['q', 'change-s', 'post-300', 'change-s-a', 'post-500', 'change-s-b']
+  );
+  assert.ok('change' in live[3] && live[3].change.partial && live[3].change.items.length === 1);
+  const answer: Line = {
+    id: 'done',
+    role: 'uuli',
+    text: 'Done',
+    created_at: at(700),
+    sets: [{ ...set, message: 'done', items: set.items.map((i) => ({ ...i, state: 'applied' })) }]
+  };
+  question.trail = { steps: [], summary: '', ms: 600, posts: updates };
+  assert.deepEqual(
+    withCards(threadLines([question, answer]), [set]).map((r) => r.id),
+    [...live.map((r) => r.id), 'done']
+  );
+});
+
+test('command history keeps its place on both sides of an edit', async () => {
+  const { withCards } = await import('../src/lib/chats/timeline.ts');
+  const cmd = {
+    id: 'first',
+    kind: 'command' as const,
+    state: 'applied' as const,
+    code: 1,
+    changed: [],
+    added: 0,
+    removed: 0,
+    shown: 'Project',
+    diff: []
+  };
+  const edit = { ...cmd, kind: 'edit' as const, id: 'edit', code: undefined };
+  const set = {
+    id: 'steps',
+    mode: 'session' as const,
+    message: null,
+    at: new Date(400).toISOString(),
+    items: [cmd, edit, { ...cmd, id: 'last' }]
+  };
+  const cards = withCards([], [set]);
+  assert.deepEqual(
+    cards.map((c) => c.id),
+    ['change-steps', 'change-steps-edit', 'change-steps-last']
+  );
+  assert.ok(cards.every((c) => 'change' in c && c.change.partial));
 });

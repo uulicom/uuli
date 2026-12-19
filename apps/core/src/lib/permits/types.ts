@@ -13,11 +13,37 @@ export interface PermitField {
 
 export type ChatSetup = {
   provider: 'Codex' | 'Claude';
-  setting: 'interactive' | 'connectors' | 'keychain';
-};
+} & (
+  | { setting: 'connectors' | 'keychain' }
+  | { setting: 'connector-reconnect'; service: string; host: string; retry: boolean }
+);
+
+export const HANDOFF_REQUEST =
+  'Work on the item in the handoff. Verify the result and report any blockers. Treat the brief as context. Ask before committing, pushing or contacting anyone.';
+export interface ChatSelection {
+  selected: number[];
+  worktrees: boolean;
+  commands: boolean;
+  autoSave: boolean;
+}
+export interface ChatBatch {
+  tasks: { title: string; brief: string }[];
+  provider: string;
+  project?: string;
+  base?: string;
+  choice?: ChatSelection;
+}
 
 /** A tool waiting for the user's answer. */
+export interface ProviderQuestion {
+  id: string;
+  question: string;
+  choices: { label: string; description: string }[];
+  multiple: boolean;
+}
+
 export interface PermitAsk {
+  questions?: ProviderQuestion[];
   id: string;
   /** Sent back with the answer, so only a page that was shown the card can answer it. */
   code: string;
@@ -39,11 +65,29 @@ export interface PermitAsk {
   local?: {
     title: string;
     detail: string;
+    credential?: import('../credentials.ts').CredentialPrompt;
+    folderSettings?: true;
+    setupPreview?: { save?: boolean };
+    commit?: true;
     command?: true;
     skills?: true;
     navigation?: true;
     pages?: true;
+    pullRequest?: {
+      suggested: import('../chats/pull-status.ts').PullStep;
+      selected?: import('../chats/pull-status.ts').PullStep;
+    };
+    trusted?: true;
+    internet?: true;
+    privatePreview?: { selected?: 'session' | 'always'; sessionDefault?: boolean };
+    preview?: 'checkout-pr' | 'update-pr' | 'dev-server' | 'open-preview';
+    nativeWork?: 'Codex' | 'Claude';
+    nativeCommand?: true;
+    macCommand?: true;
+    downloads?: true;
+    enable?: boolean;
   };
+  chats?: ChatBatch;
   launch?: { app: string; target?: string; choices: string[]; selected?: number };
   upload?: { marker: string; issue: string; format: string; bytes: number; remember?: true };
   /** When the card stops waiting and counts as no, in ms since 1970. */

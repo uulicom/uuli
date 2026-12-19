@@ -1,6 +1,8 @@
 fn main() {
     #[cfg(target_os = "macos")]
     {
+        println!("cargo:rerun-if-changed=src/runtime_peer.m");
+        println!("cargo:rustc-link-lib=framework=Security");
         println!("cargo:rerun-if-changed=src/pill/microphone.m");
         println!("cargo:rerun-if-changed=src/pill/pressure.m");
         println!("cargo:rerun-if-changed=src/pill/launch.m");
@@ -19,6 +21,7 @@ fn main() {
             std::env::set_var("MACOSX_DEPLOYMENT_TARGET", "13.0");
         }
         cc::Build::new()
+            .file("src/runtime_peer.m")
             .file("src/pill/microphone.m")
             .file("src/pill/pressure.m")
             .file("src/pill/launch.m")
@@ -40,6 +43,7 @@ fn main() {
             "set_appearance",
             "paste_draft",
             "pill_settings",
+            "pill_open",
             "pill_chat",
             "pill_audio",
             "pill_warp",

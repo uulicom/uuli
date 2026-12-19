@@ -656,16 +656,21 @@ export async function messagesFrom(
 ): Promise<Date | null> {
   const mem = await memory();
   let start: Date | null = null;
+  let after: number | undefined;
   for (const reader of readers) {
     if (!(await reader.active(now))) continue;
     const seq = await processorCursor(reader.id);
-    const first =
-      seq === null
-        ? YEAR_AGO(now)
-        : (await mem.events({ sources: [source], afterSeq: seq }))
-            .map((e) => new Date(e.at))
-            .reduce<Date | null>((a, b) => (a && a <= b ? a : b), null);
-    if (first && (!start || first < start)) start = first;
+    if (seq === null) start = YEAR_AGO(now);
+    else after = Math.min(after ?? seq, seq);
   }
-  return start;
+  if (after === undefined) return start;
+  // Pending ranges overlap. The oldest cursor covers them all, and only the earliest date is
+  // needed, even if the log holds a year of unprocessed messages.
+  const { rows } = await mem.db.query<{ first: Date | null }>(
+    `select min(at) as first from events
+     where seq > $1 and (source = $2 or starts_with(source, $2 || '.'))`,
+    [after, source]
+  );
+  const first = rows[0].first;
+  return first && (!start || first < start) ? first : start;
 }

@@ -69,7 +69,8 @@ function request(input: Input) {
   return models.run({ input }, async () => (await import('./inference.ts')).infer(input));
 }
 
-type Embedder = (texts: string[], opts: { query?: boolean }) => Promise<number[][]>;
+type EmbedOptions = { query?: boolean; signal?: AbortSignal };
+type Embedder = (texts: string[], opts: EmbedOptions) => Promise<number[][]>;
 
 let embedder: Embedder | null = null;
 
@@ -94,7 +95,8 @@ export function canEmbed(): boolean {
  * Embed texts into unit vectors (384 numbers each) with the model in use (`scale.ts`). Each model
  * has its own prefix for a search string (`query: true`) and for what is stored.
  */
-export async function embed(texts: string[], opts: { query?: boolean } = {}): Promise<number[][]> {
+export async function embed(texts: string[], opts: EmbedOptions = {}): Promise<number[][]> {
+  opts.signal?.throwIfAborted();
   if (texts.length === 0) return [];
   if (embedder) return embedder(texts, opts);
   // node --test sets NODE_TEST_CONTEXT in every test file's process. Refusing there, before any
@@ -105,6 +107,7 @@ export async function embed(texts: string[], opts: { query?: boolean } = {}): Pr
   const started = generation;
   const spec = embedderSpec();
   await prepareEmbedding(spec.name === 'bge-small-en');
+  opts.signal?.throwIfAborted();
   const inputs = texts.map((t) =>
     `${opts.query ? spec.query : spec.passage}${t}`.slice(0, EMBED_CHARS)
   );
@@ -116,6 +119,8 @@ export async function embed(texts: string[], opts: { query?: boolean } = {}): Pr
     if (started !== generation) throw new Error('embed: the model changed');
     const batch = missing.slice(i, i + BATCH);
     const res = await embedBatch(batch);
+    // A search can expire during inference. Leave the shared worker and other callers alone.
+    opts.signal?.throwIfAborted();
     if (started !== generation) throw new Error('embed: the model changed');
     const [n, d] = res.dims;
     for (let r = 0; r < n; r++) {
@@ -172,7 +177,7 @@ async function embedBatch(texts: string[]): Promise<Batch> {
   return result as Batch;
 }
 
-export async function embedOne(text: string, opts: { query?: boolean } = {}): Promise<number[]> {
+export async function embedOne(text: string, opts: EmbedOptions = {}): Promise<number[]> {
   const [v] = await embed([text], opts);
   return v;
 }
