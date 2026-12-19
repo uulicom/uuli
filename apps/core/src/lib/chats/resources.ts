@@ -9,6 +9,11 @@ export type Preview = {
   session: string;
   port: number;
   token: string;
+  configuration?: string;
+  service?: string;
+  browser?: string;
+  primary?: boolean;
+  dynamic?: boolean;
   ready: boolean;
   httpStatus?: number;
 };

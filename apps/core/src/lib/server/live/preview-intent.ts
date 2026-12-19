@@ -4,8 +4,10 @@ export type PreviewIntent = {
   pr?: number;
   repo?: string;
   server?: 'start' | 'restart';
+  configuration?: string;
   port?: number;
   browser?: string;
+  implicitBrowser?: boolean;
   checkedOut?: number;
   startedToken?: string;
   used?: Set<'checkout-pr' | 'dev-server' | 'open-preview'>;
@@ -24,7 +26,10 @@ const browserNames: Record<string, string> = {
   'default browser': 'Default'
 };
 
-export function previewIntent(text: string): PreviewIntent | undefined {
+export function previewIntent(
+  text: string,
+  configurations: readonly string[] = []
+): PreviewIntent | undefined {
   if (
     text.length > 750 ||
     /[\r\n`"“”]|\b(?:no|never|not|without|unless|if|avoid|instead|only|before|after|except|stop|don['’]t|can['’]t|won['’]t)\b/i.test(
@@ -82,6 +87,15 @@ export function previewIntent(text: string): PreviewIntent | undefined {
       install = true;
       continue;
     }
+    const named = /^(start|restart|launch|run|spin up) (?:the )?(?:configuration )?(.+)$/.exec(
+      part
+    );
+    const match = named && configurations.find((name) => name.toLowerCase() === named[2]);
+    if (match && !result.server && !result.browser) {
+      result.server = named![1] === 'restart' ? 'restart' : 'start';
+      result.configuration = match;
+      continue;
+    }
     const server =
       /^(start|restart|launch|run|spin up|fire up) (?:a |the |our )?(?:(?:local|marketing|development|dev|web|frontend|backend|app|vite) ){0,4}(?:server|site|website|app|it)(?: locally)?(?: (?:on|at) (?:port )?(\d+))?$/.exec(
         part
@@ -104,6 +118,7 @@ export function previewIntent(text: string): PreviewIntent | undefined {
     if (open?.[2] && result.port && result.port !== Number(open[2])) return;
     if (open?.[2]) result.port = Number(open[2]);
     result.browser = browserNames[browser];
+    if (open && !open[3]) result.implicitBrowser = true;
   }
   if (result.port !== undefined && (result.port < 1024 || result.port > 65535)) return;
   if (install && !result.server) return;
@@ -111,41 +126,4 @@ export function previewIntent(text: string): PreviewIntent | undefined {
   return result;
 }
 
-// Only a foreground project script or local dev runner. Shell programs, extra
-// commands, downloads and unfamiliar arguments still get the exact command card.
-export function previewCommand(command: string, port: number) {
-  if (!/^[a-zA-Z0-9_./@:= &-]+$/.test(command) || command.includes('..')) return false;
-  let cmd = command
-    .trim()
-    .replace(/ +/g, ' ')
-    .replace(/^cd (?:\.\/)?[\w@-]+(?:\/[\w@-]+)* && /, '');
-  if (cmd.includes('&')) return false;
-  cmd = cmd.replace(
-    /^(?:(?:WRANGLER_LOG_PATH=(?:\.\/)?\.wrangler[\w./-]*|WRANGLER_SEND_METRICS=false|BROWSER=none|HOST=127\.0\.0\.1|PORT=\d+) )+/,
-    (prefix) =>
-      prefix.split(' ').some((s) => s.startsWith('PORT=') && s !== 'PORT=' + port) ? 'invalid ' : ''
-  );
-  const runner =
-    /^(?:(?:npm|pnpm|yarn|bun) (?:run )?(?:dev|start|serve|preview)(?::[\w-]+)?|(?:(?:npm exec (?:-- )?|npx (?:--no-install )?|pnpm exec |(?:\.\/)?(?:[\w-]+\/)*node_modules\/\.bin\/))?vite(?: dev| serve| preview)?)(?: |$)/.exec(
-      cmd
-    );
-  if (!runner) return false;
-  const flags = cmd.slice(runner[0].length).split(' ').filter(Boolean);
-  for (let i = 0; i < flags.length; i++) {
-    const flag = flags[i];
-    if (['--', '--strictPort', '--strict-port', '--no-open'].includes(flag)) continue;
-    const [name, inline] = flag.split('=');
-    if (flag.split('=').length > 2) return false;
-    const value = inline ?? flags[++i];
-    if (!value) return false;
-    if (name === '--host' && value === '127.0.0.1') continue;
-    if ((name === '--port' || name === '-p') && value === String(port)) continue;
-    if (
-      ['-w', '--workspace', '--filter'].includes(name) &&
-      /^@?[\w][\w.-]*(?:\/[\w.-]+)?$/.test(value)
-    )
-      continue;
-    return false;
-  }
-  return true;
-}
+export { previewCommand } from '../../chats/development.ts';

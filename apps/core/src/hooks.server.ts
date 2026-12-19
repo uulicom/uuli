@@ -20,6 +20,7 @@ import { primeOwnSetup } from '#lib/server/agent-tools.ts';
 import { foreignHost } from '#lib/server/local-only.ts';
 import { lock, startSignIn } from '#lib/server/sign-in.ts';
 import { whileCommandsRun } from '#lib/server/live/guard.ts';
+import { recoverPreviewFiles } from '#lib/server/live/preview-files.ts';
 import { prune } from '#lib/server/live/journal.ts';
 import { modelStore, searchPack } from '#lib/server/model-packs.ts';
 import { useSavedEmbedder } from '#lib/server/embedder.ts';
@@ -85,6 +86,7 @@ if (history() && !gDiagnostics.uuliDiagnosticsStarted) {
 // A development reload is still the same process. Honor a pending reset only on restart.
 const g = globalThis as unknown as { uuliPruneClock?: ReturnType<typeof setInterval> };
 if (!g.uuliPruneClock) {
+  if (import.meta.env?.DEV && desktopDev()) recoverPreviewFiles();
   startupStep('memory');
   try {
     await maintainMemory();

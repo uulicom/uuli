@@ -142,7 +142,7 @@ export const TOOL_MS: Record<LiveTool, number> = {
   // A run takes as long as its own limit, and the copy of the folder before it.
   run_check: RUN_MS_MAX + PERMIT_WAIT_MS + 60_000,
   read_service: PERMIT_WAIT_MS + 45000,
-  dev_server: PERMIT_WAIT_MS + 60000,
+  dev_server: RUN_MS_MAX + 3 * PERMIT_WAIT_MS + 60_000,
   pull_request: PERMIT_WAIT_MS + 540000,
   request_mac_command: RUN_MS_MAX + 2 * PERMIT_WAIT_MS + 60_000,
   run_command: RUN_MS_MAX + 2 * PERMIT_WAIT_MS + 60_000,
@@ -1517,10 +1517,11 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
         {
           title: 'Manage a local development server',
           description:
-            'Start a sandboxed foreground dev server in this isolated worktree. HOME and settings are already isolated for the server lifetime. Inspect package scripts first. Provide the command and its exact port (bind to 127.0.0.1). Request one server at a time. Wait for approval before starting another. If a call times out, check status before retrying. Never change ports to bypass a pending approval. Use distinct ports for multiple servers. Use status to list them. Pass port to check, restart or stop one. Use open with port and browser when asked to open a page. No browser history permission needed. Never background a shell command.',
+            'Start a sandboxed foreground dev server in this isolated worktree. HOME and settings are already isolated for the server lifetime. Use status first. Start a saved launch by passing configuration alone. Uuli temporarily links selected private files per app at launch. Their absence before or after a run is expected. Never suggest copying secrets or bypassing the managed preview. Omit it for the folder default. Each launch may start multiple services and discover local ports. Use status for late arrivals. Stop or restart by configuration, or stop a command and all its listeners by port. Otherwise inspect package scripts and provide the command and its exact port (bind to 127.0.0.1). Request one server at a time. Wait for approval before starting another. If a call times out, check status before retrying. Never change ports to bypass a pending approval. Use distinct ports for multiple servers. Use status to list them. Pass port to check, restart or stop one. Use open only when asked. Omit browser for folder preference. No browser history permission needed. Never background a shell command.',
           inputSchema: {
             action: z.enum(['start', 'status', 'stop', 'restart', 'open']),
             command: z.string().trim().min(1).max(500).optional(),
+            configuration: z.string().trim().min(1).max(48).optional(),
             browser: z.enum(browsers).optional(),
             port: z.number().int().min(1024).max(65535).optional()
           }
@@ -1528,7 +1529,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
         (input) =>
           answer(turn, 'dev_server', () =>
             input.action === 'open'
-              ? requestBrowser(turn, input.port, input.browser)
+              ? requestBrowser(turn, input.port, input.browser, input.configuration)
               : manageServer(turn, { ...input, action: input.action })
           )
       );

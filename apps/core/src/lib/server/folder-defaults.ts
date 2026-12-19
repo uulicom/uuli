@@ -1,9 +1,10 @@
+import { asSetup } from '../chats/development.ts';
 import { isAbsolute } from 'node:path';
 import { error } from '@sveltejs/kit';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import type { FolderDefaults } from '../chats/models.ts';
-import { logFolderModes } from './approval-history.ts';
+import { logApproval, logFolderModes } from './approval-history.ts';
 import { checkedChoice } from './chat-models.ts';
 import { sensitiveInput } from './direct-input.ts';
 import { addable } from './live/write-scope.ts';
@@ -25,17 +26,22 @@ export async function isolateByDefault(chat: string) {
     : (await mem.getSetting<boolean>(workDefault)) === true;
 }
 
-export async function checkDefaults(raw: unknown): Promise<FolderDefaults> {
+export async function checkDefaults(raw: unknown, folder?: string): Promise<FolderDefaults> {
   if (
     !raw ||
     typeof raw !== 'object' ||
     Array.isArray(raw) ||
     Object.keys(raw).some(
-      (k) => k !== 'choice' && k !== 'project' && k !== 'isolated' && k !== 'connectors'
+      (k) =>
+        k !== 'choice' &&
+        k !== 'project' &&
+        k !== 'isolated' &&
+        k !== 'connectors' &&
+        k !== 'development'
     )
   )
     error(400);
-  const { choice, project, isolated, connectors } = raw as FolderDefaults;
+  const { choice, project, isolated, connectors, development } = raw as FolderDefaults;
   const defaults: FolderDefaults = {};
   if (connectors !== undefined) {
     if (typeof connectors !== 'boolean') error(400);
@@ -64,6 +70,23 @@ export async function checkDefaults(raw: unknown): Promise<FolderDefaults> {
     if (!result.ok || sensitiveInput(result.shown) || /\p{Cc}/u.test(result.shown)) error(400);
     defaults.project = result.shown;
   }
+  if (development !== undefined) {
+    const { validDevelopment, projectOptions } = await import('./live/development.ts');
+    if (!folder || !defaults.project || isolated !== true || !validDevelopment(development))
+      error(400);
+    const services = asSetup(development).launches.flatMap((l) => l.services);
+    if (connectors === false && services.some((s) => s.credentials.length)) error(400);
+    const options = await projectOptions(folder, defaults.project);
+    if (
+      !options ||
+      services.flatMap((s) => s.files).some((f) => !options.files.includes(f)) ||
+      services
+        .flatMap((s) => s.credentials)
+        .some((id) => !options.credentials.some((c) => c.id === id))
+    )
+      error(409);
+    defaults.development = development;
+  }
   return defaults;
 }
 
@@ -85,7 +108,7 @@ export async function folderDefaults(id: string) {
 }
 
 export async function saveDefaults(id: string, raw: unknown) {
-  const defaults = await checkDefaults(raw);
+  const defaults = await checkDefaults(raw, id);
   const db = (await memory()).db;
   const old = await db.transaction(async (tx) => {
     const result = await tx.query<{ value: FolderDefaults | null }>(
@@ -107,6 +130,13 @@ export async function saveDefaults(id: string, raw: unknown) {
       );
     return result.rows[0].value;
   });
+  if (JSON.stringify(old?.development) !== JSON.stringify(defaults.development))
+    await logApproval(
+      null,
+      'development-environment',
+      defaults.development ? 'allowed' : 'revoked',
+      'folder'
+    );
   if (
     old?.choice?.mode !== defaults.choice?.mode ||
     old?.choice?.profile !== defaults.choice?.profile ||

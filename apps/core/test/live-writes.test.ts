@@ -1933,6 +1933,129 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
     assert.doesNotMatch(profile(true), new RegExp(dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   });
 
+  test('a sandboxed preview reads app-local ignored files without leaking them to commands or Git', async () => {
+    const { beginWork, previewHead } = await import('../src/lib/server/live/worktree.ts');
+    const { checkPreviewFiles, linkPreviewFiles, recoverPreviewFiles } =
+      await import('../src/lib/server/live/preview-files.ts');
+    const { supervise } = await import('../src/lib/server/live/dev-server.ts');
+    await (await memory()).setSetting('access', ACCESS);
+    const work = await beginWork('file-preview', repo, 'head');
+    assert.ok(work.ok, work.ok ? '' : work.message);
+    const s = work.session,
+      tree = s.worktree!;
+    const names = ['src/.dev.vars', '.env.local'];
+    const dst = join(s.folder, names[0]);
+    try {
+      assert.equal(await previewHead(tree), tree.initial);
+      await assert.rejects(checkPreviewFiles(tree, names), /ignored/);
+      writeFileSync(join(s.folder, '.gitignore'), 'node_modules\n.dev.vars\n.env.local\n');
+      await checkPreviewFiles(tree, names);
+      writeFileSync(join(repo, names[0]), 'APP_NAME=Orchard');
+      assert.throws(() => linkPreviewFiles(tree, names), /original checkout/);
+      assert.equal(existsSync(dst), false);
+      writeFileSync(join(repo, names[1]), 'APP_NAME=Garden');
+      const a = linkPreviewFiles(tree, names);
+      const b = linkPreviewFiles(tree, [names[0]]);
+      const argv = [
+        '/bin/bash',
+        '-c',
+        'test "$(cat src/.dev.vars)" = APP_NAME=Orchard || exit 31; test "$(cat .env.local)" = APP_NAME=Garden || exit 32; (echo denied > src/.dev.vars) && exit 33; echo hidden'
+      ];
+      try {
+        assert.equal(
+          git('-C', s.folder, 'ls-files', '--others', '--exclude-standard', '--', ...names),
+          ''
+        );
+        const plain = await runBoxed({ folder: s.folder, argv, ms: 5000 });
+        assert.notEqual(plain.code, 0);
+        const preview = await runBoxed({
+          folder: s.folder,
+          argv,
+          preview: { files: a.files, port: 0, onGroup: () => {}, remaining: () => 5000 }
+        });
+        assert.equal(preview.code, 0, preview.why);
+        assert.equal(preview.out, '');
+        assert.equal(readFileSync(join(repo, names[0]), 'utf8'), 'APP_NAME=Orchard');
+      } finally {
+        a.release();
+      }
+      assert.equal(existsSync(dst), true);
+      assert.equal(existsSync(join(s.folder, names[1])), false);
+      b.release();
+      assert.equal(existsSync(dst), false);
+      const lease = linkPreviewFiles(tree, names);
+      const failed = supervise(s, { command: 'exit 1', port: 0, dynamic: true }, async () => true, {
+        ...lease,
+        variables: {},
+        workerBindings: false
+      });
+      await failed.done;
+      assert.equal(existsSync(dst), false);
+      const interrupted = linkPreviewFiles(tree, names);
+      recoverPreviewFiles();
+      assert.ok(existsSync(dst));
+      // Simulate a fresh app process without the previous process's live handles.
+      (
+        globalThis as typeof globalThis & { uuliPreviewLeases: Map<string, unknown> }
+      ).uuliPreviewLeases.clear();
+      recoverPreviewFiles();
+      assert.equal(existsSync(dst), false);
+      assert.equal(existsSync(join(s.folder, names[1])), false);
+      interrupted.release();
+      const replaced = linkPreviewFiles(tree, names);
+      rmSync(dst);
+      writeFileSync(dst, 'untouched');
+      replaced.release();
+      assert.throws(() => linkPreviewFiles(tree, names), /already contains/);
+      assert.equal(readFileSync(dst, 'utf8'), 'untouched');
+      assert.throws(() => linkPreviewFiles(tree, ['away/.env']), /nested/);
+    } finally {
+      for (const file of names) rmSync(join(repo, file), { force: true });
+      stopSession('file-preview');
+    }
+  });
+  test('a root command chooses two ports in an isolated worktree and stops them together', async () => {
+    const { beginWork } = await import('../src/lib/server/live/worktree.ts');
+    const { supervise, previewRows, stopPreview } =
+      await import('../src/lib/server/live/dev-server.ts');
+    const { createServer } = await import('node:net');
+    await (await memory()).setSetting('access', ACCESS);
+    const work = await beginWork('multi-preview', repo, 'head');
+    assert.ok(work.ok, work.ok ? '' : work.message);
+    const s = work.session;
+    const outside = createServer();
+    await new Promise<void>((resolve) => outside.listen(0, '127.0.0.1', resolve));
+    const other = outside.address();
+    assert.ok(other && typeof other !== 'string');
+    try {
+      const server = supervise(
+        s,
+        {
+          port: 0,
+          dynamic: true,
+          configuration: 'All apps',
+          service: 'Root',
+          command: `node -e "if(process.env.PORT)process.exit(2);for(let i=0;i<2;i++)require('http').createServer((req,res)=>res.end('ok')).listen(0,'127.0.0.1')"`
+        },
+        async () => true
+      );
+      const mine = () => previewRows().filter((r) => r.session === s.id && r.ready);
+      for (let i = 0; i < 50 && !server.exit && mine().length < 2; i++)
+        await new Promise((r) => setTimeout(r, 200));
+      const rows = mine();
+      assert.equal(rows.length, 2, server.exit);
+      assert.ok(rows.every((r) => r.port !== other.port && r.configuration === 'All apps'));
+      assert.notEqual(rows[0].token, rows[1].token);
+      await stopPreview(s.id, rows[0].port);
+      await server.done;
+      assert.equal(mine().length, 0);
+      assert.ok(outside.listening);
+    } finally {
+      outside.close();
+      await stopPreview(s.id);
+      stopSession('multi-preview');
+    }
+  });
   test('the managed preview checks group ownership, serves a local page and stops on revocation', async () => {
     const { supervise, stopPreview, readyUrl, previewToken, ownsListener, previewRows } =
       await import('../src/lib/server/live/dev-server.ts');

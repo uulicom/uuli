@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { privateVariable } from '../chats/development.ts';
   import { untrack } from 'svelte';
   import {
     registryAddress,
@@ -62,7 +63,9 @@
         ? scheme + ' ' + path.trim()
         : service === 'cli'
           ? path.trim() + ' ' + variable.trim()
-          : registryAddress(path))
+          : service === 'preview'
+            ? variable.trim()
+            : registryAddress(path))
   );
   const types = (Object.keys(services) as Service[]).map((value) => ({
     value,
@@ -75,12 +78,21 @@
     ...(service === 'npm' ? [{ value: 'npm', label: 'Import from ~/.npmrc' }] : [])
   ]);
   const scopes = $derived([
-    { value: 'once', label: prompt ? 'Once, then ask each time' : 'Ask each time' },
+    ...(service === 'preview'
+      ? []
+      : [{ value: 'once', label: prompt ? 'Once, then ask each time' : 'Ask each time' }]),
     ...(prompt ? [{ value: 'chat', label: 'This chat' }] : []),
-    ...folders.map((f) => ({ value: f.id, label: '🚀 Always in ' + f.name }))
+    ...folders.map((f) => ({
+      value: f.id,
+      label: (service === 'preview' ? 'In ' : '🚀 Always in ') + f.name
+    }))
   ]);
   function changeType(value: Service) {
     service = value;
+    if (value === 'preview') {
+      scope = folders[0]?.id ?? '';
+      children = false;
+    }
     selected = 'new';
     path = '';
     variable = '';
@@ -93,6 +105,15 @@
   async function submit() {
     if (busy) return;
     problem = '';
+    if (service === 'preview' && !folder) {
+      problem = 'Choose a chat folder for this variable.';
+      return;
+    }
+    if (service === 'preview' && (!target || !privateVariable(target))) {
+      problem =
+        'Use a private app variable like SERVICE_TOKEN. Public names and runtime settings are reserved.';
+      return;
+    }
     if (service === 'npm' && !target) {
       problem = 'Enter the HTTPS registry address, including its path if it has one.';
       return;
@@ -176,7 +197,18 @@
       </div>
       {@render nameField()}
     </fieldset>
-    {#if service === 'cli'}
+    {#if service === 'preview'}
+      <label class="grid min-w-0 gap-1">
+        Private variable
+        <input
+          class="field min-w-0 h-9 w-full px-3"
+          placeholder="SERVICE_TOKEN"
+          bind:value={variable}
+          autocomplete="off"
+          spellcheck="false"
+        />
+      </label>
+    {:else if service === 'cli'}
       <div class="grid gap-3 min-w-0 @md:grid-cols-[3fr_2fr]">
         <label class="grid min-w-0 gap-1">
           Executable path<input
@@ -287,7 +319,7 @@
       disabled={busy}
     />
   </div>
-  {#if folder}
+  {#if folder && service !== 'preview'}
     {#if ancestor}<p class="text-caption text-content-secondary">
         Includes all chats and subfolders in {folder.name}.
       </p>

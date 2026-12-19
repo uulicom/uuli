@@ -4,6 +4,16 @@ import { deleteFolder, renameFolder, moveFolder } from '#lib/server/chat-folders
 import { folderDefaults, saveDefaults } from '#lib/server/folder-defaults.ts';
 import { record } from '#lib/server/diagnostics.ts';
 
+export async function POST({ params, request }) {
+  await folderDefaults(params.id);
+  const { projectOptions } = await import('#lib/server/live/development.ts');
+  const body = await request.json().catch(() => null);
+  const options = await projectOptions(params.id, body?.project, body?.scripts === true);
+  record('chat.environment', { phase: 'discover', outcome: options ? 'ready' : 'failed' });
+  if (!options) error(400);
+  return json(options, { headers: { 'cache-control': 'no-store' } });
+}
+
 export async function GET({ params }) {
   return json(await folderDefaults(params.id), { headers: { 'cache-control': 'no-store' } });
 }

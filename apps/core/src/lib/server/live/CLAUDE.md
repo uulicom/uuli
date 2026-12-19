@@ -82,9 +82,11 @@ Routes: `/api/chats/[id]/installs` (cards with codes; install, not now, uninstal
 
 ## Local project previews in Dev
 
+- `preview-files.ts` owns temporary ignored links, sandbox read paths and recovery. `preview-access.ts` checks revision trust and scoped permissions.
+- `development.ts` validates folder preview settings, discovers project files by name and resolves approved server variables at launch. See `docs/decisions/2026-12-18_folder-development-environment.md`.
 - `mode.ts` can prepare an approved isolated Auto project for a direct development request. `preview-intent.ts` and `preview-approval.ts` match and record individual Auto requests or show a card. See `docs/decisions/2026-12-18_auto-local-previews.md`.
 - `checkout-pull.ts` fetches a numbered GitHub pull request and changes only a pristine Uuli worktree. `resources.ts` keeps checkout and publication links with the chat.
-- `dev-server.ts` tracks foreground process groups by session and port. Stop one by port or stop all on session end. `preview-browser.ts` rechecks ownership and the HTTP response before opening a loopback page. Test with disposable repositories, local servers and stand-in browser calls in `test/live-writes.test.ts` and `test/preview-browser.test.ts`.
+- `dev-server.ts` tracks foreground process groups by session and port. Folder launches run one or more services. A blank port discovers HTTP listeners owned by the group. Stop the entire command by port, all its sibling commands by configuration or all commands on session end. `preview-browser.ts` rechecks ownership and the HTTP response before opening a loopback page. Test with disposable repositories, local servers and stand-in browser calls in `test/live-writes.test.ts` and `test/preview-browser.test.ts`.
 
 ## Wiring
 

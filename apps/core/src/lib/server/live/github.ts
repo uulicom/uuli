@@ -46,6 +46,33 @@ export async function origin(folder: string) {
     throw new Error('Unsupported origin');
   return repo;
 }
+// A fork, missing metadata or a different revision always needs a fresh decision.
+export function trustedPull(
+  data: { head?: { sha?: string; repo?: { full_name?: string } }; author_association?: string },
+  repo: string,
+  sha: string
+) {
+  return (
+    data.head?.sha === sha &&
+    data.head?.repo?.full_name?.toLowerCase() === repo.toLowerCase() &&
+    ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(data.author_association ?? '')
+  );
+}
+export async function verifiedPull(repo: string, number: number, sha: string) {
+  if (
+    !Number.isSafeInteger(number) ||
+    number < 1 ||
+    githubRepo('https://github.com/' + repo) !== repo
+  )
+    return false;
+  const result = await output(binary(), [
+    'api',
+    'repos/' + repo + '/pulls/' + number,
+    '--jq',
+    '{author_association, head: {sha: .head.sha, repo: {full_name: .head.repo.full_name}}}'
+  ]);
+  return trustedPull(JSON.parse(result), repo, sha);
+}
 export async function destination(repo: string) {
   const info = await api('repos/' + repo);
   if (

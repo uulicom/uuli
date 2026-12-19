@@ -64,7 +64,7 @@
       {#if expanded}
         <div
           id={uid}
-          class="absolute start-0 top-full mt-1 z-30 w-72 max-w-[75vw] max-h-[50vh] overflow-auto rounded-12 border border-border-subtle bg-surface-card shadow-lg p-2"
+          class="absolute start-0 top-full mt-1 z-30 w-80 max-w-[75vw] max-h-[50vh] overflow-auto rounded-12 border border-border-subtle bg-surface-card shadow-lg p-2"
         >
           {#if servers.length}
             <div class="px-2 py-1 text-content-muted">Development servers</div>
@@ -83,24 +83,33 @@
                   disabled={!s.ready || !!busy}
                   onclick={() => act(s, 'openPreview')}
                   title={s.ready
-                    ? 'Open in default browser'
+                    ? s.browser && s.browser !== 'Default'
+                      ? 'Open in ' + s.browser
+                      : 'Open in default browser'
                     : s.httpStatus
                       ? 'Server running. HEAD / returned HTTP ' + s.httpStatus
                       : 'Waiting for the server'}
                 >
-                  127.0.0.1:{s.port}{#if s.ready}<Icon name="external" size={13} />{:else}
+                  <span class="truncate text-start">
+                    {#if s.service}<span class="block truncate text-caption text-content-secondary">
+                        {s.configuration} · {s.service}
+                      </span>{/if}127.0.0.1:{s.port}
+                  </span>{#if s.ready}<Icon name="external" size={13} />{:else}
                     <span class="text-caption text-content-muted">
                       {s.httpStatus ? 'HTTP ' + s.httpStatus : 'Starting'}
                     </span>{/if}
                 </button>
                 <button
                   type="button"
-                  class="ms-auto rounded-6 border border-border-subtle px-2 py-1 hover:text-status-danger-label"
+                  class="ms-auto shrink-0 rounded-6 border border-border-subtle px-2 py-1 hover:text-status-danger-label"
                   disabled={!!busy}
-                  aria-label="Stop server on port {s.port}"
+                  title={s.dynamic ? 'Stop this command and all its ports' : 'Stop server'}
+                  aria-label={s.dynamic
+                    ? 'Stop command and all ports including ' + s.port
+                    : 'Stop server on port ' + s.port}
                   onclick={() => act(s, 'stopPreview')}
                 >
-                  Stop
+                  {s.dynamic ? 'Stop group' : 'Stop'}
                 </button>
               </div>
             {/each}

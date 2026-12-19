@@ -19,6 +19,7 @@ export type ChatChoice = {
 };
 export type ModeScope = { session?: string; folder?: string; project?: string; downloads: boolean };
 export type FolderDefaults = {
+  development?: import('./development.ts').SavedSetup;
   choice?: ChatChoice;
   project?: string;
   isolated?: boolean;

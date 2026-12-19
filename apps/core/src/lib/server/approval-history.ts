@@ -9,6 +9,7 @@ import { catalog, idOf, chatChoiceKey, chatTarget } from './chat-models.ts';
 
 type Category =
   | `credential:${import('../credentials.ts').Service}`
+  | 'development-environment'
   | 'chat-mode'
   | 'pull-request'
   | `pull-request:${import('../chats/pull-status.ts').PullStep}`
@@ -136,7 +137,8 @@ export function permitAudit(view: PermitAsk) {
       decision === 'allowed' && view.local?.pullRequest?.selected
         ? `pull-request:${view.local.pullRequest.selected}`
         : category,
-      view.local?.credential?.scope ??
+      view.local?.privatePreview?.selected ??
+        view.local?.credential?.scope ??
         scope ??
         (view.setup && view.setup.setting !== 'connector-reconnect'
           ? 'always'

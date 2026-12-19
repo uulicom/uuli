@@ -51,6 +51,8 @@ export async function answer(
     | import('../credentials.ts').CredentialChoice
     | import('./types.ts').ChatSelection
     | string[][]
+    | 'session'
+    | 'always'
     | import('../chats/pull-status.ts').PullStep
 ): Promise<void> {
   await send(`/api/permits/${encodeURIComponent(ask.id)}`, 'POST', {

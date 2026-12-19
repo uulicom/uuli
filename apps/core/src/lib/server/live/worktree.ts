@@ -196,6 +196,21 @@ async function git(tree: Worktree, cwd: string, args: string[], mode: GitMode = 
   return mode === 'inspect' ? result.out : result.out.trim();
 }
 
+export async function previewHead(tree: Worktree) {
+  if (!linked(tree)) return;
+  const sha = (await git(tree, tree.folder, ['rev-parse', '--verify', 'HEAD'], 'inspect'))?.trim();
+  return sha && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha) && linked(tree) ? sha : undefined;
+}
+
+// check-ignore without --no-index excludes tracked paths, including missing tracked files.
+export async function unignoredPreviewFile(tree: Worktree, paths: string[]) {
+  if (!paths.length) return;
+  if (!linked(tree)) return paths[0];
+  const result = await git(tree, tree.folder, ['check-ignore', '--', ...paths], 'inspect');
+  const ignored = new Set(result?.trimEnd().split('\n'));
+  return linked(tree) ? paths.find((path) => !ignored.has(path)) : paths[0];
+}
+
 async function create(
   chat: string,
   source: string,

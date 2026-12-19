@@ -546,6 +546,34 @@ test('model choices omit profile, model and reasoning in history and exports', a
   });
 });
 
+test('environment events omit commands, paths and values in history and exports', async (t) => {
+  const db = openHistory(join(root, 'environment'));
+  t.after(() => db.close());
+  const data = { phase: 'launch', outcome: 'ready' } as const;
+  await withHistory(db, async () => {
+    trace(() => {
+      record('chat.environment', data);
+      for (const extra of [
+        { phase: secret },
+        { outcome: secret },
+        { variables: secret },
+        { model: secret },
+        { command: secret },
+        { project: secret },
+        { folder: secret }
+      ])
+        record('chat.environment', { ...data, ...extra } as typeof data);
+    });
+    assert.deepEqual(
+      db.read(0).map((r) => r.data),
+      [data]
+    );
+    const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+    assert.deepEqual(JSON.parse(strFromU8(files['events.jsonl']).trim()).data, data);
+    for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
+  });
+});
+
 test('connection diagnostics omit connector details in history and exports', async (t) => {
   const db = openHistory(join(root, 'connection'));
   t.after(() => db.close());

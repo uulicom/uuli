@@ -1,0 +1,464 @@
+<script lang="ts">
+  import { send } from '#lib/api.ts';
+  import Dropdown from '#lib/ui/Dropdown.svelte';
+  import Icon from '#lib/ui/Icon.svelte';
+  import {
+    browsers,
+    dependencyCommands,
+    examplePath,
+    launchScope,
+    type PreviewAccess,
+    type ProjectOptions,
+    type Setup,
+    type Launch,
+    type PreviewService
+  } from './development.ts';
+  let {
+    id,
+    project,
+    source = $bindable(),
+    checkout = $bindable(),
+    connected,
+    development = $bindable(),
+    general
+  }: {
+    id: string;
+    project: string;
+    source: string;
+    checkout: string;
+    connected: boolean;
+    development: Setup | undefined;
+    general: () => void;
+  } = $props();
+  let options = $state<ProjectOptions>();
+  let suggest = $state(false);
+  let attempt = $state(0),
+    failed = $state(false);
+  const active = $derived(!!development && project === source && checkout === 'new' && !!project);
+  $effect(() => {
+    if (!active) return;
+    void attempt;
+    let current = true;
+    options = undefined;
+    failed = false;
+    void send<ProjectOptions>('/api/chats/folders/' + encodeURIComponent(id), 'POST', {
+      project,
+      scripts: suggest
+    })
+      .then((data) => {
+        if (current) options = data;
+      })
+      .catch(() => {
+        if (current) failed = true;
+      });
+    return () => {
+      current = false;
+    };
+  });
+  let selected = $state(0),
+    editing = $state(0);
+  const service = (name: string): PreviewService => ({
+    name,
+    command: 'npm run dev',
+    files: [],
+    credentials: []
+  });
+  const launch = (name: string): Launch => ({
+    name,
+    install: '',
+    browser: 'Default',
+    services: [service('App')]
+  });
+  function enable() {
+    source = project;
+    checkout = 'new';
+    selected = editing = 0;
+    development = { launches: [launch('Development')] };
+  }
+  function select(index: number) {
+    selected = index;
+    editing = 0;
+  }
+  const reviewed = new WeakMap<Launch, string>();
+  let resetFor = $state('');
+  const choices: { value: PreviewAccess; label: string }[] = [
+    { value: 'ask', label: 'Ask' },
+    { value: 'session', label: 'Allow per session' },
+    { value: 'always', label: 'Always allow' }
+  ];
+  function access(l: Launch, choice: PreviewAccess) {
+    l.access = choice;
+    reviewed.set(l, launchScope(l));
+    resetFor = '';
+  }
+  $effect(() => {
+    for (const l of development?.launches ?? []) {
+      const scope = launchScope(l);
+      if (!reviewed.has(l)) reviewed.set(l, scope);
+      if (l.access && l.access !== 'ask' && reviewed.get(l) !== scope) {
+        access(l, 'ask');
+        resetFor = l.name;
+      }
+    }
+  });
+  const field = 'field text-content-primary h-9 min-w-0 w-full px-2.5';
+  const link = 'text-accent-label font-medium hover:underline';
+  const card = 'border-border-subtle bg-surface-window flex flex-col rounded-12 border';
+  const check = 'accent-(--color-accent) size-4 shrink-0';
+</script>
+
+<div class="flex items-center gap-3 py-1">
+  <span
+    class="bg-surface-window text-accent-label flex size-9 shrink-0 items-center justify-center rounded-8"
+  >
+    <Icon name="folder" size={19} />
+  </span>
+  <div class="min-w-0 flex-1">
+    <p class="text-content-primary font-semibold">Set up isolated previews</p>
+    <button
+      type="button"
+      class="{link} text-caption max-w-full truncate"
+      onclick={general}
+      title={project}
+    >
+      {project || 'Choose a project in General'}
+    </button>
+  </div>
+  <button
+    type="button"
+    role="switch"
+    aria-label="Set up isolated previews"
+    aria-checked={!!development}
+    disabled={!project && !development}
+    onclick={() => {
+      if (development) development = undefined;
+      else enable();
+    }}
+    class="flex h-6 w-10 shrink-0 items-center rounded-full p-0.5 disabled:opacity-40 {development
+      ? 'bg-accent justify-end'
+      : 'bg-content-secondary justify-start'}"
+  >
+    <span class="size-5 rounded-full bg-white shadow-1"></span>
+  </button>
+</div>
+{#if !development}
+  <p>
+    When you ask to preview this project, Uuli can install dependencies, load variables and start
+    your server. Enabling setup selects isolated worktrees for new chats.
+  </p>
+{:else if !active}
+  <p>
+    The project or checkout changed. <button type="button" class={link} onclick={general}>
+      Review General
+    </button> or turn off setup to clear these settings.
+  </p>
+  {#if project}<button type="button" class="{link} self-start" onclick={enable}>
+      Set up fresh for this project
+    </button>{/if}
+{:else}
+  {@const list = development.launches}
+  {@const config = list[selected]}
+  {@const services = config.services}
+  {@const d = services[editing]}
+  <div class="border-border-subtle grid min-w-0 gap-2 border-t pt-3">
+    <div class="flex items-center justify-between gap-3">
+      <span class="font-semibold text-content-primary">Launch configuration</span>
+      <button
+        type="button"
+        class="{link} text-caption"
+        onclick={() => {
+          list.push(launch('Setup ' + (list.length + 1)));
+          select(list.length - 1);
+        }}
+      >
+        + New configuration
+      </button>
+    </div>
+    <div class="flex items-center gap-2">
+      <Dropdown
+        class="min-w-0 flex-1"
+        label="Launch configuration"
+        value={selected}
+        onchange={select}
+        options={list.map((l, i) => ({
+          value: i,
+          label: (l.name || 'Untitled') + (i === 0 ? ' · Default' : '')
+        }))}
+      />
+      {#if selected !== 0}
+        <button
+          type="button"
+          class="{link} text-caption"
+          onclick={() => {
+            const [picked] = list.splice(selected, 1);
+            list.unshift(picked);
+            selected = 0;
+          }}
+        >
+          Make default
+        </button>
+      {/if}
+      {#if list.length > 1}
+        <button
+          type="button"
+          class="text-caption hover:text-status-danger-label"
+          aria-label="Remove configuration"
+          onclick={() => {
+            list.splice(selected, 1);
+            select(0);
+          }}
+        >
+          Remove
+        </button>
+      {/if}
+    </div>
+    <div class="grid min-w-0 grid-cols-2 gap-x-3 gap-y-2 text-caption">
+      <label class="grid min-w-0 gap-1">
+        Configuration name<input
+          class={field}
+          maxlength="48"
+          bind:value={config.name}
+          spellcheck="false"
+          autocomplete="off"
+        />
+      </label>
+      <div class="grid min-w-0 gap-1">
+        Dependencies<Dropdown
+          class="h-9"
+          label="Dependencies"
+          options={dependencyCommands.map((value) => ({
+            value,
+            label: value || 'Skip installation'
+          }))}
+          bind:value={config.install}
+        />
+      </div>
+      <div class="grid min-w-0 gap-1">
+        Browser<Dropdown
+          class="h-9"
+          label="Browser"
+          options={browsers.map((value) => ({
+            value,
+            label: value === 'Default' ? 'System default' : value
+          }))}
+          bind:value={config.browser}
+        />
+      </div>
+      <label class="grid min-w-0 gap-1">
+        Browser port<input
+          type="number"
+          placeholder="Auto"
+          min="1024"
+          max="65535"
+          class={field}
+          bind:value={() => config.target, (value) => (config.target = value ?? undefined)}
+        />
+      </label>
+    </div>
+    <p class="text-caption">
+      Set a browser port to choose which site opens when several are running.
+    </p>
+  </div>
+  <div class="grid min-w-0 gap-2 border-t border-border-subtle pt-3">
+    <div class="flex items-center justify-between">
+      <span class="font-semibold text-content-primary">
+        Services <span class="text-content-muted font-normal">{services.length}</span>
+      </span>
+      <button
+        type="button"
+        class="{link} text-caption"
+        onclick={() => {
+          services.push(service('Service ' + (services.length + 1)));
+          editing = services.length - 1;
+        }}
+      >
+        + Add service
+      </button>
+    </div>
+    {#if services.length > 1}
+      <div class="flex items-center gap-2">
+        <Dropdown
+          class="min-w-0 flex-1"
+          label="Edit service"
+          value={editing}
+          options={services.map((v, i) => ({
+            value: i,
+            label: (v.name || 'Untitled') + ' · ' + (v.port || 'Auto')
+          }))}
+          onchange={(i) => (editing = i)}
+        />
+        <button
+          type="button"
+          class="text-caption hover:text-status-danger-label"
+          aria-label="Remove service"
+          onclick={() => {
+            services.splice(editing, 1);
+            editing = 0;
+          }}
+        >
+          Remove
+        </button>
+      </div>
+    {/if}
+    <div class="grid min-w-0 grid-cols-[minmax(0,1fr)_7rem] gap-x-3 gap-y-2 text-caption">
+      <label class="grid min-w-0 gap-1">
+        Service name<input
+          class={field}
+          maxlength="48"
+          bind:value={d.name}
+          autocomplete="off"
+          spellcheck="false"
+        />
+      </label>
+      <label class="grid min-w-0 gap-1">
+        Local port<input
+          class={field}
+          type="number"
+          min="1024"
+          max="65535"
+          placeholder="Auto"
+          bind:value={() => d.port, (value) => (d.port = value ?? undefined)}
+        />
+      </label>
+      <label class="col-span-2 grid gap-1">
+        Start command<input
+          class="{field} font-mono"
+          maxlength="300"
+          bind:value={d.command}
+          autocomplete="off"
+          spellcheck="false"
+        />
+      </label>
+    </div>
+    {#if !suggest}
+      <button
+        type="button"
+        class="{link} justify-self-start text-caption"
+        onclick={() => (suggest = true)}
+      >
+        Find scripts in package.json
+      </button>
+    {:else if options?.scripts?.length}
+      <Dropdown
+        label="Project scripts"
+        value=""
+        options={[
+          { value: '', label: 'Choose a project script…' },
+          ...options.scripts.map((value) => ({ value, label: value }))
+        ]}
+        onchange={(value) => {
+          if (value) d.command = value;
+        }}
+      />
+    {:else if options}
+      <p class="text-caption">No supported dev scripts found in the root package.json.</p>
+    {/if}
+    <p class="text-caption">
+      All services start together. Leave the local port blank for scripts that choose their own
+      ports.
+    </p>
+  </div>
+  {#if config.services.some((s) => s.files.some((f) => !examplePath(f)) || s.credentials.length)}
+    <div class="grid gap-2 border-t border-border-subtle pt-3">
+      <span class="text-content-primary font-semibold">Private access in Auto</span>
+      <div
+        class="bg-surface-inset flex flex-wrap gap-1 rounded-12 p-1"
+        role="group"
+        aria-label="Private access in Auto"
+      >
+        {#each choices as choice}
+          {@const current = (config.access ?? 'ask') === choice.value}
+          <button
+            type="button"
+            aria-pressed={current}
+            class="inline-flex grow items-center justify-center rounded-8 px-2 py-1.5 text-caption font-medium gap-1 {current
+              ? 'bg-surface-card text-accent-label shadow-1'
+              : 'hover:bg-surface-card-hover'}"
+            onclick={() => access(config, choice.value)}
+          >
+            {#if choice.value === 'always'}<Icon name="rocket" size={14} />{/if}{choice.label}
+          </button>
+        {/each}
+      </div>
+      <p class="text-caption">
+        {#if resetFor === config.name}Your changes reset access to Ask.
+        {/if}
+        {#if config.access === 'always'}When you request this configuration, its commands can use
+          these private files and credentials across chats in this folder.
+        {:else if config.access === 'session'}Approve the first start in each work session to allow
+          restarts for that session.
+        {:else}Review each start that uses private files or credentials.{/if}
+        External or unverified pull requests always ask.
+      </p>
+    </div>
+  {/if}
+  {#key d}
+    <div class="border-border-subtle flex items-center justify-between border-t pt-3">
+      <span class="text-content-primary font-semibold">
+        Server variables · {d.name}
+        <span class="text-content-muted font-normal">{d.files.length + d.credentials.length}</span>
+      </span>
+      <button type="button" class="{link} text-caption" onclick={() => attempt++}>Refresh</button>
+    </div>
+    <p class="text-caption">
+      Private files appear at their original project paths while this service runs. Its child
+      processes can read them and share its Keychain variables.
+    </p>
+    {#if failed}<p role="alert">
+        Choose an accessible Git project in General and enable file access in Settings.
+      </p>
+    {:else if !options}<p role="status">Finding environment files…</p>
+    {:else}
+      {@const files = [...new Set([...options.files, ...d.files])]}
+      <div class={card}>
+        {#each files as file}
+          <label
+            class="border-border-subtle flex items-center gap-2.5 border-b px-3 py-2 last:border-b-0"
+          >
+            <input class={check} type="checkbox" bind:group={d.files} value={file} />
+            <span class="text-content-primary flex-1 break-all font-mono text-caption">{file}</span>
+            <span class="text-caption">
+              {!options.files.includes(file)
+                ? 'Unavailable'
+                : examplePath(file)
+                  ? 'Example'
+                  : 'Private'}
+            </span>
+          </label>
+        {:else}<p class="p-3 text-caption">No .env or .dev.vars files found.</p>{/each}
+        {#if options.truncated}<p class="p-2 text-caption">
+            Showing a limited list from this project.
+          </p>{/if}
+      </div>
+      <div class="flex items-center gap-1.5 font-medium">
+        <Icon name="lock" size={15} />Mac Keychain
+      </div>
+      {#if options.credentials.length || d.credentials.length}
+        <div class={card}>
+          {#each [...new Set([...options.credentials.map((c) => c.id), ...d.credentials])] as key}
+            {@const row = options.credentials.find((c) => c.id === key)}
+            <label
+              class="border-border-subtle flex items-center gap-2.5 border-b px-3 py-2 last:border-b-0"
+            >
+              <input
+                class={check}
+                type="checkbox"
+                bind:group={d.credentials}
+                value={key}
+                disabled={!d.credentials.includes(key) && !connected}
+              />
+              <span class="text-content-primary break-all text-caption">
+                {row ? row.label + ' · ' + row.variable : 'Unavailable credential'}
+              </span>
+            </label>
+          {/each}
+        </div>
+      {:else}<p class="text-caption">
+          Add a Development server credential for this folder in Settings → Credentials.
+        </p>{/if}
+      {#if !connected}<p class="text-caption">
+          Enable connected tools in General to use Keychain variables.
+        </p>{/if}
+    {/if}
+  {/key}
+{/if}

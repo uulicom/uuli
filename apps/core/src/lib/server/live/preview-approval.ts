@@ -13,7 +13,17 @@ import type { LiveTurn } from './turn.ts';
 
 type Action =
   | { kind: 'checkout-pr'; number: number; repo: string }
-  | { kind: 'dev-server'; command: string; port: number; restart: boolean }
+  | {
+      kind: 'dev-server';
+      command: string;
+      port: number;
+      restart: boolean;
+      privateSettings?: boolean;
+      reusable?: 'session' | 'always';
+      remember?: { selected?: 'session' | 'always'; sessionDefault?: boolean };
+      configuration?: string;
+      explicitReview?: boolean;
+    }
   | { kind: 'open-preview'; port: number; browser: string; token: string; single: boolean };
 
 function requested(turn: LiveTurn, action: Action) {
@@ -27,6 +37,10 @@ function requested(turn: LiveTurn, action: Action) {
   if (intent.port && intent.port !== action.port) return false;
   if (action.kind === 'dev-server')
     return (
+      (!action.privateSettings || !!action.reusable) &&
+      (intent.configuration
+        ? intent.configuration === action.configuration
+        : !action.explicitReview) &&
       intent.server === (action.restart ? 'restart' : 'start') &&
       previewCommand(action.command, action.port)
     );
@@ -107,7 +121,13 @@ export async function approvePreview(
     // Reserve before awaiting the audit write so parallel calls cannot reuse this request.
     (intent.used ??= new Set()).add(preview);
     if (
-      !(await logApproval(w.chat, preview, 'allowed', 'request', turn.agent)) ||
+      !(await logApproval(
+        w.chat,
+        preview,
+        'allowed',
+        action.kind === 'dev-server' && action.privateSettings ? action.reusable : 'request',
+        turn.agent
+      )) ||
       !(await previewAllowed(turn, preview)) ||
       cancel?.aborted
     )
@@ -116,7 +136,9 @@ export async function approvePreview(
       action.kind === 'checkout-pr'
         ? 'Auto approved checkout of PR #' + action.number + ' in this worktree.'
         : action.kind === 'dev-server'
-          ? 'Auto approved a sandboxed server on port ' + action.port + '.'
+          ? action.configuration
+            ? 'Auto approved the ' + action.configuration + ' preview.'
+            : 'Auto approved a sandboxed server on port ' + action.port + '.'
           : 'Auto approved opening the local preview in ' +
             (action.browser === 'Default' ? 'your default browser' : action.browser) +
             '.'
@@ -129,7 +151,14 @@ export async function approvePreview(
   try {
     const yes = await askLocal(
       call,
-      { preview, title, detail },
+      {
+        preview,
+        title,
+        detail,
+        ...(action.kind === 'dev-server' && action.remember
+          ? { privatePreview: action.remember }
+          : {})
+      },
       input,
       AbortSignal.any([w.macCommand.signal, turn.signal, ...(cancel ? [cancel] : [])])
     );

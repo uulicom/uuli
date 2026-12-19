@@ -1183,6 +1183,7 @@ async function boxed(
     ? `It changed ${changed.length} ${changed.length === 1 ? 'file' : 'files'}: ${changed.slice(0, 20).join(', ')}${changed.length > 20 ? ' and more' : ''}. Undo puts them back.`
     : 'It changed no file Uuli keeps track of.';
   return {
+    commandSucceeded: r.code === 0 && !r.timedOut,
     heading: approved
       ? 'Ran once outside the sandbox on this Mac'
       : 'Ran just now, in the box, on this Mac',
