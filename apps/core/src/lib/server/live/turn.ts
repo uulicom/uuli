@@ -81,6 +81,7 @@ export interface WriteTurn {
   session: Session | null;
   offered?: string;
   canPreview?: boolean;
+  credentialSignal?: AbortSignal;
   noReplay?: boolean;
   macCommand?: { signal: AbortSignal; decision: (text: string) => void };
   requestCommit?: (fields: Record<string, string>) => Promise<boolean>;

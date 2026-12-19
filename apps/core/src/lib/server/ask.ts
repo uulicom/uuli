@@ -1169,6 +1169,8 @@ async function answerTurn(
     (agent.cli === 'claude' || agent.cli === 'codex')
   )
     work.canPreview = true;
+  if (turn && work?.canPreview && ownTools && !input.screenContext)
+    work.credentialSignal = AbortSignal.any([workSignal, turn.signal]);
   if (
     work?.session &&
     progress &&

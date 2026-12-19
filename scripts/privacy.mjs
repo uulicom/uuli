@@ -11,6 +11,7 @@ const destinations = {
   models: 'models.uuli.com',
   'open-brain': 'Supabase for Open Brain',
   'connector-upload': 'Linear (with one-time or issue-specific approval)',
+  'service-request': 'Approved service host',
   fetch: 'Package registry, git host, Hugging Face or models.uuli.com',
   page: 'Page host'
 };

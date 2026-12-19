@@ -89,6 +89,7 @@ export const EXITS = {
   models: OWN_WORDS,
   'connector-upload': OWN_WORDS,
   'open-brain': OWN_WORDS,
+  'service-request': OWN_WORDS,
   fetch: OWN_WORDS,
   // A page's address to its own site, nothing else.
   page: OWN_WORDS,
@@ -151,6 +152,7 @@ export const EXITS = {
   'live:run_check': ASKED,
   'live:run_command': ASKED,
   'live:pull_request': ASKED,
+  'live:read_service': ASKED,
   'live:dev_server': ASKED,
   'live:request_mac_command': ASKED,
   'live:commit': ASKED,

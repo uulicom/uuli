@@ -1,6 +1,7 @@
 <script lang="ts">
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { pullSteps, merges, type PullStep } from '../chats/pull-status.ts';
+  import CredentialForm from '../settings/CredentialForm.svelte';
   import QuestionCard from './QuestionCard.svelte';
   import StartChats from './StartChats.svelte';
   import Icon from '#lib/ui/Icon.svelte';
@@ -111,7 +112,26 @@
   }
 </script>
 
-{#if ask.questions}
+{#if ask.local?.credential}
+  {@const prompt = ask.local.credential}
+  <ActionCard
+    icon="key"
+    approval
+    label="Credential request"
+    title={ask.local.title}
+    meta={ask.local.detail}
+  >
+    {#key ask.id}<CredentialForm
+        {prompt}
+        folders={prompt.folders}
+        cancel={() => void reply(false)}
+        save={async (_service, _target, choice) => {
+          await answer(ask, true, false, undefined, undefined, choice);
+          return true;
+        }}
+      />{/key}
+  </ActionCard>
+{:else if ask.questions}
   {#key ask.id}<QuestionCard {ask} questions={ask.questions} />{/key}
 {:else if ask.chats}
   {#key ask.id}<StartChats {ask} batch={ask.chats} />{/key}

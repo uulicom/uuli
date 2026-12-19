@@ -13,6 +13,7 @@
 // its own words, scripts off, and reaches only its registry's hosts, through Uuli's proxy
 // (`proxy.ts`). docs/decisions/2026-12-07_uuli-writes-on-the-mac.md,
 // docs/decisions/2026-12-10_the-box-opens-only-what-a-run-needs.md
+import { packageProblem } from './package-failure.ts';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -256,6 +257,7 @@ export const FETCH_CACHES = [
  * info); 'clone' also a new repo's .git inside the folder.
  */
 export interface Fetching {
+  prepareCache?: (folder: string) => Promise<void>;
   kind: 'packages' | 'git' | 'clone';
   hosts: string[];
   argv: string[];
@@ -535,6 +537,13 @@ export async function runBoxed(opts: {
   let door: Door | null = null;
   const ended = boxRunning(opts.preview ? folder : undefined);
   try {
+    if (net?.prepareCache) {
+      try {
+        await net.prepareCache(join(tmp, 'npm'));
+      } catch (error) {
+        return none(packageProblem(error));
+      }
+    }
     if (net) {
       try {
         door = await openDoor(net.hosts);

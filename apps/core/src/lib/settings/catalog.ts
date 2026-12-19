@@ -227,6 +227,17 @@ export const settings = [
     'Choose where Uuli may create, move or delete files.',
     'save write folders'
   ),
+  ...(import.meta.env?.VITE_UULI_DESKTOP_DEV === 'daily'
+    ? [
+        entry(
+          'actions',
+          'project-credentials',
+          'Credentials',
+          'Manage tokens in Mac Keychain and folder access.',
+          'api service registry npm token cli'
+        )
+      ]
+    : []),
   entry('actions', 'install', 'Install tools', 'Manage software installs from chat.', 'homebrew'),
   entry(
     'actions',

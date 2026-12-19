@@ -36,6 +36,7 @@ export const AI_PURPOSES = {
   models: { label: 'Downloading a model to run on this Mac', tools: false },
   'connector-upload': { label: 'A file you shared from chat', tools: false },
   'open-brain': { label: 'Importing your Open Brain thoughts', tools: false },
+  'service-request': { label: 'Reading a service with your approved credential', tools: false },
   fetch: { label: 'Packages or models you chose to download', tools: false },
   // A page's address to its own site, when a chat asked to read it
   // (docs/decisions/2026-12-07_uuli-keeps-page-addresses-and-reads-pages-on-ask.md).
@@ -64,6 +65,7 @@ export type AiPurpose = Exclude<
   | 'models'
   | 'connector-upload'
   | 'open-brain'
+  | 'service-request'
   | 'fetch'
   | 'page'
   | 'roast'
@@ -219,6 +221,7 @@ export const LIVE_TOOLS = {
   offer_work_session: { label: 'Your chat offered a work session', does: 'change' },
   list_checks: { label: "Your chat listed a repo's checks", does: 'read' },
   run_check: { label: 'Your chat ran a check', does: 'read' },
+  read_service: { label: 'Your chat read an authenticated service', does: 'read' },
   dev_server: { label: 'Your chat managed a local development server', does: 'change' },
   pull_request: { label: 'Your chat managed a GitHub pull request', does: 'change' },
   request_mac_command: { label: 'Your chat requested a Mac command', does: 'offer' },

@@ -58,6 +58,9 @@ test('in a sandbox secrets are kept in memory and the system keychain is never r
   const started = catchStarts(t);
   const { deleteSecret, readSecret, saveSecret, secretStore, useSecretStore } =
     await import('../src/index.ts');
+  const { memorySecrets } = await import('../src/index.ts');
+  useSecretStore(memorySecrets(), 'ai.uuli.project.dev');
+  assert.notEqual(secretStore({ service: 'ai.uuli.project.dev', account: 'example' }), null);
   useSecretStore(null);
   const id = { service: 'ai.uuli.sandbox-test', account: 'sandbox' };
   assert.notEqual(secretStore(), null, 'a store in place of the keychain');

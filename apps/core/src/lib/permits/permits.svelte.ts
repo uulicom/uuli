@@ -48,7 +48,10 @@ export async function answer(
   launchScope?: 'chat' | 'always',
   launchIndex?: number,
   selection?:
-    import('./types.ts').ChatSelection | string[][] | import('../chats/pull-status.ts').PullStep
+    | import('../credentials.ts').CredentialChoice
+    | import('./types.ts').ChatSelection
+    | string[][]
+    | import('../chats/pull-status.ts').PullStep
 ): Promise<void> {
   await send(`/api/permits/${encodeURIComponent(ask.id)}`, 'POST', {
     allow,

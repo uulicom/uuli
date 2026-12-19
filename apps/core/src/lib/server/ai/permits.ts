@@ -81,6 +81,7 @@ export interface ConnectionPermission {
 export type SavePermission = (pending: () => boolean, chatOnly: boolean) => Promise<boolean>;
 
 interface Pending {
+  credential?: (selection: unknown) => boolean;
   reply?: (answers: string[][]) => void;
   connection?: ConnectionPermission;
   saveLocal?: SavePermission;
@@ -405,7 +406,8 @@ export async function askLocal(
   local: NonNullable<PermitAsk['local']>,
   input: Record<string, string>,
   signal: AbortSignal,
-  saveLocal?: SavePermission
+  saveLocal?: SavePermission,
+  credential?: (selection: unknown) => boolean
 ) {
   if (!call.chat || !call.once || call.closed || signal.aborted) return false;
   const { fields, cut } = fieldsOf(input);
@@ -429,7 +431,9 @@ export async function askLocal(
     new Set(),
     signal,
     undefined,
-    local.skills || local.navigation || local.pages || local.command ? saveLocal : undefined
+    local.skills || local.navigation || local.pages || local.command ? saveLocal : undefined,
+    undefined,
+    credential
   );
   if (answer.why === NO_ANSWER) return null;
   if (answer.allow) othersEntered(call.scope);
@@ -573,7 +577,8 @@ function waitForAnswer(
   signal?: AbortSignal,
   connection?: ConnectionPermission,
   saveLocal?: SavePermission,
-  reply?: (answers: string[][]) => void
+  reply?: (answers: string[][]) => void,
+  credential?: (selection: unknown) => boolean
 ) {
   const { id } = view;
   return new Promise<{ allow: boolean; why?: string; launchScope?: 'chat' | 'always' }>(
@@ -604,7 +609,10 @@ function waitForAnswer(
           if (
             !recorded &&
             yes &&
-            (view.local?.preview || view.local?.macCommand || view.local?.pullRequest)
+            (view.local?.credential ||
+              view.local?.preview ||
+              view.local?.macCommand ||
+              view.local?.pullRequest)
           )
             return resolve({ allow: false, why: NO_ANSWER });
           resolve({ allow: yes, why, ...(launchScope ? { launchScope } : {}) });
@@ -613,7 +621,17 @@ function waitForAnswer(
       const timer = setTimeout(() => settle(false, NO_ANSWER), PERMIT_WAIT_MS);
       const gone = () => settle(false, NO_ANSWER);
       signal?.addEventListener('abort', gone, { once: true });
-      state.pending.set(id, { view, call, name, targets, settle, connection, saveLocal, reply });
+      state.pending.set(id, {
+        view,
+        call,
+        name,
+        targets,
+        settle,
+        connection,
+        saveLocal,
+        reply,
+        credential
+      });
       tell();
       if (signal?.aborted) gone();
     }
@@ -670,7 +688,9 @@ export function answerPermit(
     p.settle(allow);
     return true;
   }
-  if (allow && p.view.local?.pullRequest) {
+  if (allow && p.view.local?.credential) {
+    if (!p.credential?.(selection)) return false;
+  } else if (allow && p.view.local?.pullRequest) {
     if (!isPullStep(selection)) return false;
     p.view.local.pullRequest.selected = selection;
   } else if (allow && p.view.chats) {
@@ -738,6 +758,7 @@ export async function rememberPermit(id: string, code: string, chatOnly = false)
   if (
     !p ||
     p.saving ||
+    p.view.local?.credential ||
     p.view.questions ||
     !sameCode(p.view.code, code) ||
     (chatOnly && !p.view.local?.navigation && !p.view.local?.pages)
