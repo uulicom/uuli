@@ -641,6 +641,7 @@
     const a = ask;
     if (!a || busy) return;
     busy = true;
+    ask = null;
     try {
       if (a.kind === 'folder') await deleteFolder(a.id, a.withChats);
       else {

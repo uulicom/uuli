@@ -14,6 +14,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import type { RevealClip } from '#lib/reveal/voice.ts';
   import { slide } from 'svelte/transition';
+  import { reviewTrees } from '#lib/chats/cleanup.svelte.ts';
   import { askBeforeDelete, mayDelete, saysKept, type DeleteAsk } from '#lib/chats/delete.ts';
   import {
     answerAsking,
@@ -636,7 +637,9 @@
   }
 
   async function remove() {
-    if (!(await runSave(() => removeChat(id), toast))) return;
+    const target = id;
+    if (!(await reviewTrees([target], 'Delete')) || id !== target) return;
+    if (!(await runSave(() => removeChat(target), toast))) return;
     await goto(chats.list[0] ? `/chats/${chats.list[0].id}` : '/home');
   }
 

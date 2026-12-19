@@ -16,6 +16,7 @@
   import Palette from '#lib/shell/Palette.svelte';
   import { palette } from '#lib/shell/palette.svelte.ts';
   import ProviderNotice from '#lib/shell/ProviderNotice.svelte';
+  import WorktreeCleanup from '#lib/chats/WorktreeCleanup.svelte';
   import Sidebar from '#lib/shell/Sidebar.svelte';
   import { pollWatch } from '#lib/shell/watch.svelte.ts';
   import Icon from '#lib/ui/Icon.svelte';
@@ -154,6 +155,7 @@
   </div>
 </div>
 
+<WorktreeCleanup />
 <Palette />
 <PermitLayer />
 <Toasts />
