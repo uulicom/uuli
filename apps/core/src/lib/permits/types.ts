@@ -70,6 +70,10 @@ export interface PermitAsk {
     skills?: true;
     navigation?: true;
     pages?: true;
+    pullRequest?: {
+      suggested: import('../chats/pull-status.ts').PullStep;
+      selected?: import('../chats/pull-status.ts').PullStep;
+    };
     macCommand?: true;
     downloads?: true;
     enable?: boolean;

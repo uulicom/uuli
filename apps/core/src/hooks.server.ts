@@ -25,6 +25,7 @@ import { modelStore, searchPack } from '#lib/server/model-packs.ts';
 import { useSavedEmbedder } from '#lib/server/embedder.ts';
 import { forgetOneTimeCodes } from '#lib/server/codes.ts';
 import { releaseHeld } from '#lib/server/ready/index.ts';
+import { startPulls } from '#lib/server/live/pull-watch.ts';
 import { startWatcher } from '#lib/server/watch/sweep.ts';
 import { answering, watchStalls } from '#lib/server/timing.ts';
 import { desktopDev, isScratchCopy } from '#lib/server/homes.ts';
@@ -137,6 +138,7 @@ watchStalls();
 // so they run through a breather too. UULI_NO_WATCH=1 keeps both stopped.
 if (process.env.UULI_NO_WATCH !== '1') {
   startWatcher();
+  startPulls();
   startAbilities();
 }
 

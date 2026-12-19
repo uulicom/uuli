@@ -19,7 +19,7 @@ import { recheckSession } from './session.ts';
 import type { LiveTurn } from './turn.ts';
 
 export const MAC_COMMAND_RULE =
-  'For work the user requested that needs access beyond the work session sandbox, call request_mac_command with the smallest exact command and a clear reason. Use it before reporting an access blocker or asking the user to run a command themselves. Explain external effects, including network destinations and any paid runs. Use ordinary tools and package approvals when sufficient. Never escalate a declined operation, request secrets, push, or use this for unrelated work. Wait for the result and continue.';
+  'For work the user requested that needs access beyond the work session sandbox, call request_mac_command with the smallest exact command and a clear reason. Use it before reporting an access blocker or asking the user to run a command themselves. Explain external effects, including network destinations and any paid runs. Use ordinary tools and package approvals when sufficient. Never escalate a declined operation, request secrets, push with a command, or use this for unrelated work. For a requested GitHub PR in an isolated worktree, use commit for the selected changes first, then pull_request. Use stopAfter=create by default, checks to monitor, merge to merge when green, ci to also follow post-merge Actions. Only request merge or ci with explicit merge permission. Wait for the result and continue.';
 
 export function macCommandsAvailable() {
   return (

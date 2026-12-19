@@ -187,6 +187,7 @@ export async function commitFiles(opts: {
 export async function undoCommit(
   s: StepState
 ): Promise<{ ok: true } | { ok: false; message: string }> {
+  if (s.published) return { ok: false, message: COMMIT_WORDS.pushed };
   const c = s.commit;
   if (!c) return { ok: false, message: COMMIT_WORDS.failed };
   const head = (await git(s.path, ['rev-parse', 'HEAD'])).stdout.trim();

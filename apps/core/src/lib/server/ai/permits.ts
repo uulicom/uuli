@@ -1,3 +1,4 @@
+import { isPullStep } from '../../chats/pull-status.ts';
 import { validReplies } from './questions.ts';
 import { permitAudit } from '../approval-history.ts';
 import { scope as diagnosticScope, resume, span, record } from '../diagnostics.ts';
@@ -594,7 +595,7 @@ function waitForAnswer(
               : 'cancelled'
             : 'declined';
         void audit(decision, saved ?? launchScope).then((recorded) => {
-          if (!recorded && yes && view.local?.macCommand)
+          if (!recorded && yes && (view.local?.macCommand || view.local?.pullRequest))
             return resolve({ allow: false, why: NO_ANSWER });
           resolve({ allow: yes, why, ...(launchScope ? { launchScope } : {}) });
         });
@@ -659,7 +660,10 @@ export function answerPermit(
     p.settle(allow);
     return true;
   }
-  if (allow && p.view.chats) {
+  if (allow && p.view.local?.pullRequest) {
+    if (!isPullStep(selection)) return false;
+    p.view.local.pullRequest.selected = selection;
+  } else if (allow && p.view.chats) {
     if (!selection || typeof selection !== 'object') return false;
     const { selected, worktrees, commands, autoSave } = selection as Partial<
       NonNullable<NonNullable<PermitAsk['chats']>['choice']>

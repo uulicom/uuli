@@ -9,6 +9,8 @@ import { catalog, idOf, chatChoiceKey, chatTarget } from './chat-models.ts';
 
 type Category =
   | 'chat-mode'
+  | 'pull-request'
+  | `pull-request:${import('../chats/pull-status.ts').PullStep}`
   | 'mac-command'
   | 'skill-command'
   | 'skills'
@@ -110,6 +112,7 @@ function categoryOf(view: PermitAsk): Category {
   const local = view.local;
   if (!local) return 'connected-tool';
   if (local.commit) return 'commit';
+  if (local.pullRequest) return 'pull-request';
   if (local.macCommand) return 'mac-command';
   if (local.command) return 'skill-command';
   if (local.skills) return 'skills';
@@ -125,7 +128,9 @@ export function permitAudit(view: PermitAsk) {
   return async (decision: Decision, scope?: Scope) => {
     const log = (c: Category, s: Scope) => logApproval(view.chat, c, decision, s, agent);
     const recorded = await log(
-      category,
+      decision === 'allowed' && view.local?.pullRequest?.selected
+        ? `pull-request:${view.local.pullRequest.selected}`
+        : category,
       scope ??
         (view.setup && view.setup.setting !== 'connector-reconnect'
           ? 'always'

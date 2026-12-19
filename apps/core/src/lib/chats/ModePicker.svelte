@@ -101,7 +101,11 @@
               Selected
             </span>{/if}
         </h3>
-        <p class="text-small text-content-secondary mt-1">{detail[mode.value]}</p>
+        <p class="text-small text-content-secondary mt-1">
+          {detail[mode.value]}{#if mode.value === 'auto' && import.meta.env.DEV}
+            Direct requests can publish this chat’s commits to GitHub and merge when green if you
+            explicitly ask.{/if}
+        </p>
       </section>
     {/each}
   </div>
@@ -139,6 +143,8 @@
         <p>
           Allow public page reads in this chat. Sites receive full addresses. Allow package and Git
           downloads when enabled.
+          {#if import.meta.env.DEV}A direct request can publish this chat’s worktree commits to
+            GitHub. Ask to merge when green to let Uuli merge that exact commit after checks pass.{/if}
         </p>
       {/if}
       <p>Switch back to Ask me to remove these shortcuts.</p>

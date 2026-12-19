@@ -1,0 +1,187 @@
+import { existsSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { run } from '@uuli/platform';
+import { macCommandEnv } from './mac-command.ts';
+import { completeDraft, installer, githubRepo, type PullView } from './pull-policy.ts';
+import type { PullStatus } from '../../chats/pull-status.ts';
+
+const env = () => ({
+  ...macCommandEnv(),
+  GH_HOST: 'github.com',
+  GH_PROMPT_DISABLED: '1',
+  GH_NO_UPDATE_NOTIFIER: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_NO_REPLACE_OBJECTS: '1'
+});
+const binary = () => {
+  const gh = ['/opt/homebrew/bin/gh', '/usr/local/bin/gh'].find((p) => existsSync(p));
+  if (!gh) throw new Error('GitHub CLI unavailable');
+  return gh;
+};
+async function output(file: string, args: string[], extra: NodeJS.ProcessEnv = {}) {
+  if (file !== '/usr/bin/git' && file !== binary()) throw new Error('Unsupported executable');
+  const r = await run(file, args, { cwd: '/', env: { ...env(), ...extra }, timeoutMs: 45000 });
+  if (!r.ok) throw new Error('GitHub operation failed');
+  return r.stdout.trim();
+}
+const api = async (path: string, ...args: string[]) =>
+  JSON.parse(await output(binary(), ['api', path, ...args]));
+export const account = () => output(binary(), ['api', 'user', '--jq', '.id']);
+export async function origin(folder: string) {
+  const git = (...args: string[]) =>
+    output('/usr/bin/git', [
+      '-C',
+      folder,
+      '-c',
+      'core.hooksPath=/dev/null',
+      '-c',
+      'core.fsmonitor=false',
+      ...args
+    ]);
+  const repo = githubRepo(await git('remote', 'get-url', '--push', '--all', 'origin'));
+  if (!repo || githubRepo(await git('remote', 'get-url', '--all', 'origin')) !== repo)
+    throw new Error('Unsupported origin');
+  return repo;
+}
+export async function destination(repo: string) {
+  const info = await api('repos/' + repo);
+  if (
+    info.full_name?.toLowerCase() !== repo.toLowerCase() ||
+    !info.permissions?.push ||
+    info.archived ||
+    !/^[\w][\w./-]*$/.test(info.default_branch)
+  )
+    throw new Error('Unavailable repository');
+  return String(info.default_branch);
+}
+export async function compareBase(repo: string, base: string, parent: string) {
+  const info = await api(
+    'repos/' + repo + '/compare/' + parent + '...' + encodeURIComponent(base) + '?per_page=1'
+  );
+  return info.status === 'identical' || info.status === 'ahead';
+}
+
+// The temporary repository has no project hooks, URL rewrites or credential helpers.
+export async function push(common: string, repo: string, sha: string, branch: string) {
+  const dir = await mkdtemp(join(tmpdir(), 'uuli-publish-'));
+  try {
+    await output('/usr/bin/git', ['init', '--bare', '--template=', dir]);
+    await output(
+      '/usr/bin/git',
+      [
+        '--git-dir=' + dir,
+        '-c',
+        'core.hooksPath=/dev/null',
+        '-c',
+        'credential.helper=!' + binary() + ' auth git-credential',
+        'push',
+        '--no-verify',
+        '--no-follow-tags',
+        '--no-recurse-submodules',
+        'https://github.com/' + repo + '.git',
+        sha + ':refs/heads/' + branch
+      ],
+      { GIT_ALTERNATE_OBJECT_DIRECTORIES: join(common, 'objects') }
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+export async function openPull(
+  repo: string,
+  branch: string,
+  base: string,
+  sha: string,
+  title: string
+) {
+  const path = 'repos/' + repo + '/pulls';
+  const existing = await api(
+    path + '?state=open&head=' + encodeURIComponent(repo.split('/')[0] + ':' + branch)
+  );
+  if (existing.length > 1) throw new Error('Multiple pull requests');
+  const pr =
+    existing[0] ??
+    (await api(
+      path,
+      '-X',
+      'POST',
+      '-f',
+      'head=' + branch,
+      '-f',
+      'base=' + base,
+      '-f',
+      'title=' + title,
+      '-f',
+      'body=Changes from the reviewed worktree commit ' + sha + '.'
+    ));
+  if (
+    pr.head.sha !== sha ||
+    pr.head.ref !== branch ||
+    pr.head.repo.full_name !== pr.base.repo.full_name ||
+    pr.base.ref !== base ||
+    !Number.isSafeInteger(pr.number)
+  )
+    throw new Error('Pull request changed');
+  return Number(pr.number);
+}
+export async function viewPull(job: PullStatus): Promise<PullView> {
+  return JSON.parse(
+    await output(binary(), [
+      'pr',
+      'view',
+      String(job.number),
+      '-R',
+      job.repo,
+      '--json',
+      'number,headRefName,headRefOid,baseRefName,mergeCommit,state,isCrossRepository,isDraft,mergeStateStatus,reviewDecision,statusCheckRollup'
+    ])
+  );
+}
+export async function mergePull(job: PullStatus) {
+  const r = await api(
+    'repos/' + job.repo + '/pulls/' + job.number + '/merge',
+    '-X',
+    'PUT',
+    '-f',
+    'sha=' + job.sha,
+    '-f',
+    'merge_method=merge'
+  );
+  return r.merged === true ? { sha: typeof r.sha === 'string' ? r.sha : undefined } : null;
+}
+
+export async function pushRuns(job: PullStatus) {
+  if (!job.mergeSha || !/^[a-f0-9]{40}$/.test(job.mergeSha))
+    throw new Error('Missing merge commit');
+  return api(
+    'repos/' +
+      job.repo +
+      '/actions/runs?event=push&per_page=100&branch=' +
+      encodeURIComponent(job.base) +
+      '&head_sha=' +
+      job.mergeSha,
+    '--jq',
+    '{total_count,workflow_runs:[.workflow_runs[] | {id,path,head_sha,head_branch,event,status,conclusion}]}'
+  );
+}
+
+export async function includedDraft(job: PullStatus): Promise<number | undefined> {
+  if (!installer(job) || !job.mergeSha || !/^[a-f0-9]{40}$/.test(job.mergeSha)) return;
+  const drafts = await api(
+    'repos/' + job.repo + '/releases?per_page=30',
+    '--jq',
+    '[.[]|select(.draft)|{id,draft,tag_name,target_commitish,assets:[.assets[]|{state,name,size}]}]'
+  );
+  for (const draft of drafts.filter(completeDraft).slice(0, 3)) {
+    if (
+      Number.isSafeInteger(draft.id) &&
+      (draft.target_commitish === job.mergeSha ||
+        (await compareBase(job.repo, draft.target_commitish, job.mergeSha)))
+    )
+      return draft.id;
+  }
+}

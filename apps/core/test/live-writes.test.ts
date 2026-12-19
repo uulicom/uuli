@@ -225,6 +225,7 @@ describe('a change that waits for Apply', () => {
       'live:list_checks',
       'live:run_check',
       'live:run_command',
+      'live:pull_request',
       'live:request_mac_command',
       'live:commit',
       'live:make_spreadsheet',
@@ -1582,6 +1583,19 @@ describe('a work session', () => {
       assert.deepEqual(review.select(files, true)?.files, files);
       const commit = () =>
         call(turn.token, 'commit', { message: 'Update report', because: 'commit these changes' });
+      const subset = (paths: string[]) =>
+        call(turn.token, 'commit', {
+          message: 'Update report',
+          because: 'commit these changes',
+          paths
+        });
+      turn.write!.requestCommit = async (fields) => {
+        assert.equal(fields.Files, 'new.txt');
+        return false;
+      };
+      assert.match(await subset(['../escape']), /No commit made/);
+      assert.match(await subset(['new.txt']), /declined/);
+      assert.equal(git('rev-parse', 'HEAD'), head);
       turn.write!.requestCommit = async () => false;
       assert.match(await commit(), /declined/);
       turn.write!.requestCommit = async (fields) => {

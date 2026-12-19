@@ -1,0 +1,249 @@
+import { memory } from '@uuli/memory';
+import type { AccessChoice } from '@uuli/contract';
+import { recorded } from '../ai/ledger.ts';
+import { openGate } from '../gate/index.ts';
+import { chatChoiceKey, idOf } from '../chat-models.ts';
+import { fullTextAllowed } from '../mcp-grants.ts';
+import { record } from '../diagnostics.ts';
+import { logApproval } from '../approval-history.ts';
+import { macCommandsAvailable } from './mac-command.ts';
+import { nextState, installer, pushResult } from './pull-policy.ts';
+import * as github from './github.ts';
+import { watching, type PullStatus } from '../../chats/pull-status.ts';
+import type { ChatChoice } from '../../chats/models.ts';
+
+export type Job = PullStatus & {
+  account: string;
+  profile: string;
+  auto: boolean;
+  mergedAt?: number;
+  retryAt?: number;
+  errors?: number;
+};
+const prefix = 'github-watch:';
+export const key = (chat: string) => prefix + chat;
+export async function load(chat: string) {
+  return (await memory()).getSetting<Job>(key(chat));
+}
+export async function save(chat: string, job: Job) {
+  await (await memory()).setSetting(key(chat), job);
+  record('chat.pull', { outcome: job.state });
+}
+export async function githubCall<T>(bytes: number, fn: () => Promise<T>) {
+  const gate = await openGate('live:pull_request');
+  if (!gate.fullText || !macCommandsAvailable()) throw new Error('Access changed');
+  const row = await recorded(
+    { gate, to: 'GitHub', profile: null, model: null, tools: false, bytes, pieces: 1 },
+    async () => ({ ok: true, tokens: null, value: await fn() })
+  );
+  if (!('out' in row)) throw new Error('No ledger');
+  return row.out.value;
+}
+async function allowed(chat: string, job: Job) {
+  const mem = await memory();
+  const access = await mem.getSetting<AccessChoice>('access');
+  const choice = await mem.getSetting<ChatChoice>(chatChoiceKey(chat));
+  if (
+    !access?.agent ||
+    !access.liveReads ||
+    !access.liveWrites ||
+    access.privateMode ||
+    !access.aiReadsText ||
+    (choice?.profile ?? idOf(access.agent)) !== job.profile ||
+    (job.auto && choice?.mode !== 'auto')
+  )
+    return false;
+  if (idOf(access.agent) === job.profile) {
+    if (!(await fullTextAllowed(access, access.agent))) return false;
+  } else {
+    const { chatTarget } = await import('../chat-models.ts');
+    const selected = await chatTarget(chat);
+    if (
+      !selected ||
+      idOf(selected.agent) !== job.profile ||
+      !(await fullTextAllowed(access, selected.agent))
+    )
+      return false;
+  }
+  return !!(await mem.db.query('select id from chats where id=$1', [chat])).rows.length;
+}
+// A poll, cancellation and a restarted server can overlap. Only one owns this transition.
+async function change(chat: string, job: Job, state: Job['state'], extra: Partial<Job> = {}) {
+  const { rows } = await (
+    await memory()
+  ).db.query('update settings set value=$3::jsonb where key=$1 and value=$2::jsonb returning key', [
+    key(chat),
+    JSON.stringify(job),
+    JSON.stringify({ ...job, ...extra, state })
+  ]);
+  if (rows.length) record('chat.pull', { outcome: state });
+  return rows.length === 1;
+}
+export async function stopWatch(chat: string, number: number, sha: string, expected: string) {
+  const job = await load(chat);
+  if (!job || job.number !== number || job.sha !== sha) return false;
+  if (!watching(job.state)) {
+    if (expected !== job.state) return false;
+    await (
+      await memory()
+    ).db.query("delete from settings where key=$1 and value->>'sha'=$2 and value->>'state'=$3", [
+      key(chat),
+      sha,
+      expected
+    ]);
+    return true;
+  }
+  if (!watching(expected as Job['state'])) return false;
+  if (!(await change(chat, job, job.mergeSha ? 'ciStopped' : 'stopped'))) return false;
+  await logApproval(chat, 'pull-request', 'revoked');
+  return true;
+}
+async function afterMerge(chat: string, job: Job, sha?: string) {
+  if (job.step !== 'ci') return change(chat, job, 'merged');
+  if (!sha || !/^[a-f0-9]{40}$/.test(sha)) return change(chat, job, 'ciUnknown');
+  return change(chat, job, 'monitoring', { mergeSha: sha, mergedAt: Date.now() });
+}
+
+// Read-only from this point. A timeout, restart or API failure must never retry the merge.
+async function monitor(chat: string, job: Job) {
+  const now = Date.now();
+  if (job.until <= now) return change(chat, job, 'ciUnknown');
+  if (job.retryAt && job.retryAt > now) return;
+  try {
+    if (!(await allowed(chat, job)) || !job.mergeSha || !job.mergedAt)
+      return change(chat, job, 'ciUnknown');
+    const elapsed = now - job.mergedAt;
+    const result = await githubCall(
+      0,
+      async (): Promise<Pick<Job, 'state' | 'runId' | 'draftId'>> => {
+        if ((await github.account()) !== job.account) return { state: 'ciUnknown' };
+        const ci = pushResult(job, await github.pushRuns(job), elapsed);
+        if (installer(job) && (ci.state === 'noDraft' || ci.state === 'ciSkipped')) {
+          const draftId = await github.includedDraft(job);
+          if (draftId) return { state: 'draftReady', draftId, runId: ci.runId };
+          // A newer installer build may replace a queued run, or GitHub may still be attaching assets.
+          if (elapsed < (ci.state === 'ciSkipped' ? 7200000 : 600000))
+            return {
+              state: ci.state === 'ciSkipped' ? 'awaitingDraft' : 'monitoring',
+              runId: ci.runId
+            };
+        }
+        return ci;
+      }
+    );
+    const retryAt = now + (elapsed < 600000 ? 30000 : 120000);
+    return change(chat, job, result.state, {
+      runId: result.runId,
+      draftId: result.draftId,
+      retryAt,
+      errors: 0
+    });
+  } catch {
+    const errors = (job.errors ?? 0) + 1;
+    return change(chat, job, errors >= 4 ? 'ciUnknown' : job.state, {
+      errors,
+      retryAt: now + 60000 * errors
+    });
+  }
+}
+async function poll(chat: string, job: Job) {
+  if (job.state === 'monitoring' || job.state === 'awaitingDraft') return monitor(chat, job);
+  let state: Job['state'] = 'paused';
+  try {
+    if (job.until <= Date.now()) state = 'stopped';
+    else if (await allowed(chat, job)) {
+      let mergedSha: string | undefined;
+      const next = await githubCall(0, async () => {
+        if ((await github.account()) !== job.account) return 'paused' as const;
+        const view = await github.viewPull(job);
+        mergedSha = view.mergeCommit?.oid;
+        return nextState(job, view);
+      });
+      if (next === 'merged') return afterMerge(chat, job, mergedSha);
+      if (next === 'merge') {
+        // If the server exits mid-merge, the next process must not retry it.
+        if (!(await change(chat, job, 'uncertain'))) return;
+        job = { ...job, state: 'uncertain' };
+        state = 'uncertain';
+        const ok = await githubCall(0, async () => {
+          if (
+            !(await allowed(chat, job)) ||
+            job.until <= Date.now() ||
+            (await github.account()) !== job.account ||
+            nextState({ ...job, state: 'confirming' }, await github.viewPull(job)) !== 'merge'
+          )
+            return false;
+          const claimed = await load(chat);
+          if (
+            claimed?.state !== 'uncertain' ||
+            claimed.until !== job.until ||
+            claimed.sha !== job.sha
+          )
+            return false;
+          return github.mergePull(job);
+        });
+        if (ok) return afterMerge(chat, job, ok.sha);
+        state = 'review';
+      } else state = next;
+    }
+  } catch {
+    /* Keep GitHub output out of history. */
+  }
+  if (state !== job.state) await change(chat, job, state);
+}
+let busy = false;
+export async function pollPulls() {
+  if (busy || !macCommandsAvailable()) return;
+  busy = true;
+  try {
+    const rows = await (
+      await memory()
+    ).db.query<{ key: string; value: Job }>(
+      "select key,value from settings where key like 'github-watch:%' and value->>'state' in ('waiting','confirming','monitoring','awaitingDraft')"
+    );
+    for (const row of rows.rows) await poll(row.key.slice(prefix.length), row.value);
+  } finally {
+    busy = false;
+  }
+}
+export function startPulls() {
+  if (!macCommandsAvailable()) return;
+  const host = globalThis as typeof globalThis & { uuliPullTimer?: ReturnType<typeof setInterval> };
+  clearInterval(host.uuliPullTimer);
+  host.uuliPullTimer = setInterval(
+    () => void pollPulls().catch(() => record('chat.pull', { outcome: 'paused' })),
+    30000
+  );
+  host.uuliPullTimer.unref();
+}
+
+export async function visiblePulls() {
+  if (!macCommandsAvailable()) return {};
+  const rows = await (
+    await memory()
+  ).db.query<{ key: string; value: Job }>(
+    "select key,value from settings where key like 'github-watch:%'"
+  );
+  return Object.fromEntries(
+    rows.rows.map(({ key, value }) => {
+      const {
+        number,
+        branch,
+        repo,
+        sha,
+        base,
+        state,
+        merge,
+        until,
+        step,
+        runId,
+        draftId,
+        mergeSha
+      } = value;
+      return [
+        key.slice(prefix.length),
+        { number, branch, repo, sha, base, state, merge, until, step, runId, draftId, mergeSha }
+      ];
+    })
+  );
+}

@@ -50,6 +50,7 @@ import { hasWebSearch, searchWeb } from './web-search.ts';
 import { searchHistory } from './history.ts';
 import { pageWait, readPage } from './pages.ts';
 import { chatScope, othersEntered, othersReadIn } from './taint.ts';
+import { publish, pullStatus } from './pull-request.ts';
 import { said, type LiveRead } from './lines.ts';
 import { withReadOffer } from './read-asks.ts';
 import { repoHistory } from './repo.ts';
@@ -136,6 +137,7 @@ export const TOOL_MS: Record<LiveTool, number> = {
   list_checks: 5_000,
   // A run takes as long as its own limit, and the copy of the folder before it.
   run_check: RUN_MS_MAX + PERMIT_WAIT_MS + 60_000,
+  pull_request: PERMIT_WAIT_MS + 540000,
   request_mac_command: RUN_MS_MAX + 2 * PERMIT_WAIT_MS + 60_000,
   run_command: RUN_MS_MAX + 2 * PERMIT_WAIT_MS + 60_000,
   commit: PERMIT_WAIT_MS + 90_000,
@@ -1446,6 +1448,29 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     ({ name }) => answer(turn, 'run_check', () => runCheck(turn, name))
   );
   if (turn.write.macCommand) {
+    if (turn.write.session?.worktree)
+      server.registerTool(
+        'pull_request' satisfies LiveTool,
+        {
+          title: 'Manage a GitHub pull request',
+          description:
+            'Use after committing the requested files in this worktree. Choose where to stop. create opens or updates a PR only. checks also monitors PR checks without merging. merge merges when green. ci also monitors GitHub Actions after merge. Only select merge or ci if explicitly asked to merge. Respect the final choice on the approval card. Use status to check existing work.',
+          inputSchema: {
+            action: z.enum(['open', 'status']),
+            title: z.string().trim().min(1).max(120).optional(),
+            stopAfter: z.enum(['create', 'checks', 'merge', 'ci']).default('create')
+          }
+        },
+        ({ action, title, stopAfter }) =>
+          answer(turn, 'pull_request', () =>
+            action === 'status'
+              ? pullStatus(turn.chat!)
+              : title
+                ? publish(turn, title, stopAfter)
+                : Promise.resolve(said('Supply a pull request title.'))
+          )
+      );
+
     server.registerTool(
       'request_mac_command' satisfies LiveTool,
       {
@@ -1488,10 +1513,15 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     'commit' satisfies LiveTool,
     {
       title: 'Commit the changes',
-      description: `Commits the files Uuli changed in this work session with message, hooks off, never pushed. Only when the user asks for a commit this turn (give because: their words) or pressed Commit fine for the session; if review is needed, call this tool and wait for the one-time decision. Never work around a refusal.`,
-      inputSchema: { message: z.string(), ...BECAUSE_SAID }
+      description: `Commits the files Uuli changed in this work session with message, hooks off, never pushed. For a requested commit or pull request, give because using their words. Pass paths to include only the requested repository-relative files and leave unrelated changes alone. Respect session permissions. If review is needed, call this tool and wait for the one-time decision. Never work around a refusal.`,
+      inputSchema: {
+        message: z.string(),
+        paths: z.array(z.string().min(1)).min(1).max(2000).optional(),
+        ...BECAUSE_SAID
+      }
     },
-    ({ message, ...a }) => answer(turn, 'commit', () => commit(turn, message, callOf(turn, a)))
+    ({ message, paths, ...a }) =>
+      answer(turn, 'commit', () => commit(turn, message, callOf(turn, a), paths))
   );
 }
 

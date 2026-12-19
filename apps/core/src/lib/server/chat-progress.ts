@@ -1000,6 +1000,13 @@ function liveWords(
         text: "Looking at the repo's checks",
         done: 'looked at the checks'
       };
+    case 'pull_request':
+      return {
+        kind,
+        verb: 'use',
+        text: 'Checking the GitHub pull request',
+        done: 'checked the pull request'
+      };
     case 'request_mac_command':
       return {
         kind,
