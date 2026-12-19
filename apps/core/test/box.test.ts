@@ -235,6 +235,59 @@ for (const path of ${JSON.stringify(blocked)}) {
     assert.equal(run.code, 0, run.out);
     assert.match(run.out, /loaded/);
   });
+  test('a connected tool receives its variables but only masked output leaves the runner', async () => {
+    const tool = join(repo, 'echo-fixture');
+    const account = 'gentle-meadow-12345678';
+    const value = 'orchard +/ start!';
+    const inherited = process.env.ORCHARD_BEARER;
+    writeFileSync(
+      tool,
+      `#!/usr/bin/env node
+const { ORCHARD_LOGIN: login, ORCHARD_BEARER: bearer } = process.env;
+if (login !== ${JSON.stringify(account)} || bearer !== ${JSON.stringify(value)}) process.exit(8);
+if (process.argv[2] === 'long') {
+  console.log(bearer + 'x'.repeat(13000));
+} else if (process.argv[2] === 'fail') {
+  console.error("Error: EPERM: open credential_" + bearer + ".js");
+  console.error(login);
+  process.exit(1);
+} else {
+  console.log(JSON.stringify({ name:'Orchard', id:login, [bearer]: 'discard', note: bearer,
+    encoded: Buffer.from(bearer).toString('base64'), url: encodeURIComponent(bearer),
+    form: new URLSearchParams({v:bearer}).toString(), bytes: Buffer.from(bearer).toString('hex') }));
+}
+`,
+      { mode: 0o755 }
+    );
+    const run = (flag: string) =>
+      runBoxed({
+        folder: repo,
+        argv: [tool, flag],
+        connected: {
+          checkout: repo,
+          variables: async () => ({ ORCHARD_LOGIN: account, ORCHARD_BEARER: value })
+        }
+      });
+    const success = await run('list');
+    assert.equal(success.code, 0);
+    assert.deepEqual(JSON.parse(success.out), {
+      name: 'Orchard',
+      id: '[private]',
+      note: '[private]',
+      encoded: '[private]',
+      url: '[private]',
+      form: 'v=[private]',
+      bytes: '[private]'
+    });
+    const failure = await run('fail');
+    assert.equal(failure.code, 1);
+    assert.match(failure.cliStatus ?? '', /file permission error/);
+    const long = await run('long');
+    assert.equal(long.out, '(long output withheld)');
+    for (const secret of [account, value])
+      assert.ok(!JSON.stringify([success, failure, long]).includes(secret));
+    assert.equal(process.env.ORCHARD_BEARER, inherited);
+  });
   test('identity checks can read their variables and write only in temporary storage', async () => {
     const tool = join(repo, 'orchardctl');
     writeFileSync(

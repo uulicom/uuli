@@ -1,3 +1,4 @@
+import { credentialOutput } from '../credential-output.ts';
 import { record } from '../diagnostics.ts';
 import { PackageFailure } from '../live/package-failure.ts';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -78,14 +79,13 @@ export async function download(
             throw new PackageFailure('redirect');
           return { ok: true, tokens: null, data: packageLink(result, url, token) };
         }
-        if (
-          result.includes(token) ||
-          (operation !== 'package' &&
-            JSON.stringify(JSON.parse(result.toString('utf8'))).includes(
-              JSON.stringify(token).slice(1, -1)
-            ))
-        )
-          throw Error('Unsafe result');
+        if (result.includes(token)) throw Error('Unsafe result');
+        if (operation === 'api') {
+          const { contains } = credentialOutput([token]);
+          const text = result.toString('utf8');
+          if (contains(text) || contains(JSON.stringify(JSON.parse(text))))
+            throw Error('Unsafe result');
+        }
         return { ok: true, tokens: null, data: result };
       }
     ).catch(async (error: unknown) => {
