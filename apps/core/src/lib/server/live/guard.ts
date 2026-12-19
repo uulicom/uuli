@@ -26,6 +26,15 @@ const { given, previews } = guard;
 
 const keyOf = (v: string) => createHash('sha256').update(v).digest('hex');
 
+// A verified shell sign-in can restore its page even after WebKit lost session cookies.
+export function restoreDevPage(url: URL, response: Response) {
+  if (url.pathname !== '/sign-in' || response.status !== 303 || !guard.running) return;
+  const name = PAGE_COOKIE + '_' + (url.port || '80');
+  const value = randomBytes(24).toString('base64url');
+  given.add(keyOf(name + ':' + value));
+  response.headers.append('set-cookie', name + '=' + value + '; Path=/; HttpOnly; SameSite=Strict');
+}
+
 /** Marks a boxed run as started; call the answer when it ends. */
 export function boxRunning(previewFolder?: string): () => void {
   guard.running++;

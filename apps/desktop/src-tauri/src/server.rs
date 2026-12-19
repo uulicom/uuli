@@ -82,6 +82,8 @@ static KEY: OnceLock<String> = OnceLock::new();
 
 /// Node's pid while it runs, 0 otherwise.
 static NODE_PID: AtomicI32 = AtomicI32::new(0);
+#[cfg(all(target_os = "macos", debug_assertions))]
+pub(crate) static AVAILABLE: AtomicBool = AtomicBool::new(false);
 static QUITTING: AtomicBool = AtomicBool::new(false);
 /// Held while Node starts or the shell begins to quit, so the two never race.
 /// The supervisor notifies it when Node is gone.
@@ -166,8 +168,13 @@ impl Server {
                         &self.log,
                         &format!("core answered after {} ms", started.elapsed().as_millis()),
                     );
+                    #[cfg(all(target_os = "macos", debug_assertions))]
+                    AVAILABLE.store(true, SeqCst);
                     on_ready();
-                    child.wait()
+                    let status = child.wait();
+                    #[cfg(all(target_os = "macos", debug_assertions))]
+                    AVAILABLE.store(false, SeqCst);
+                    status
                 }
                 Ready::Exited(status) => Ok(status),
                 Ready::TimedOut => {
@@ -358,7 +365,7 @@ fn sign_in_with(server: &Url, key: Option<&str>, to: &str, fragment: Option<&str
 /// (`PASSED`); `spawn` sets the rest. Nothing in it can load code into Node,
 /// such as `NODE_OPTIONS`, even one set for every app with `launchctl setenv`.
 #[cfg(unix)]
-fn clean_env(command: &mut Command) {
+pub(crate) fn clean_env(command: &mut Command) {
     command.env_clear();
     for (name, value) in std::env::vars_os() {
         if name.to_str().is_some_and(passes) {
@@ -487,7 +494,7 @@ pub fn update_request(port: u16, body: &str) -> Option<(u16, String)> {
     request(port,format!("POST /api/updates HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nCookie: uuli_key_{port}={k}\r\nX-Uuli-Shell: {k}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",body.len()))
 }
 
-fn request(port: u16, head: String) -> Option<(u16, String)> {
+pub(crate) fn request(port: u16, head: String) -> Option<(u16, String)> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(500)).ok()?;
     stream

@@ -1,6 +1,6 @@
 // The core's server hooks.
 //
-// In the Mac app (UULI_APP=1) the server quits when the app does: on SIGTERM,
+// In the Mac app the server quits with its supervisor, on SIGTERM,
 // once adapter-node has closed the HTTP server, and when the app's stdin pipe
 // closes, which happens however the app ends, Force Quit included. The shell
 // side of this is apps/desktop/CLAUDE.md. Under `vite dev` neither applies.
@@ -18,8 +18,8 @@ import { memory, observeDatabase, memoryEngine } from '@uuli/memory';
 import { startAbilities } from '#lib/server/abilities/run.ts';
 import { primeOwnSetup } from '#lib/server/agent-tools.ts';
 import { foreignHost } from '#lib/server/local-only.ts';
-import { lock, startSignIn } from '#lib/server/sign-in.ts';
-import { whileCommandsRun } from '#lib/server/live/guard.ts';
+import { fromShell, lock, startSignIn } from '#lib/server/sign-in.ts';
+import { restoreDevPage, whileCommandsRun, commandsRunning } from '#lib/server/live/guard.ts';
 import { recoverPreviewFiles } from '#lib/server/live/preview-files.ts';
 import { prune } from '#lib/server/live/journal.ts';
 import { modelStore, searchPack } from '#lib/server/model-packs.ts';
@@ -191,7 +191,45 @@ import { heardOn } from '#lib/server/live/turn.ts';
 
 export const handle: Handle = async ({ event, resolve }) => {
   heardOn(event.url);
-  const refused = foreignHost(event.request) ?? lock(event) ?? whileCommandsRun(event);
+  const denied = foreignHost(event.request) ?? lock(event);
+  if (
+    import.meta.env?.DEV &&
+    process.env.VITE_UULI_DESKTOP_DEV === 'daily' &&
+    process.env.UULI_APP === '1'
+  ) {
+    if (denied?.status === 303 && event.url.pathname === '/sign-in') {
+      restoreDevPage(event.url, denied);
+      if (denied.headers.get('location') === '/') {
+        const { resumePage } = await import('#lib/server/runtime.ts');
+        const { activeChats } = await import('#lib/server/chats.ts');
+        const { previewRows } = await import('#lib/server/live/dev-server.ts');
+        denied.headers.set(
+          'location',
+          resumePage(
+            Object.keys(activeChats()),
+            previewRows().map((row) => row.chat)
+          )
+        );
+      }
+    }
+    if (
+      !denied &&
+      event.url.pathname === '/api/health' &&
+      event.request.method === 'POST' &&
+      fromShell(event.request)
+    ) {
+      const mode = event.url.searchParams.get('window');
+      if (mode !== 'detached' && mode !== 'attached') return new Response(null, { status: 400 });
+      const { setDetached } = await import('#lib/server/runtime.ts');
+      setDetached(mode === 'detached');
+      if (mode === 'attached') return new Response('busy');
+      const { chatsRunning } = await import('#lib/server/chats.ts');
+      const { previewsRunning } = await import('#lib/server/live/dev-server.ts');
+      const busy = chatsRunning() || previewsRunning() || commandsRunning() || updateGate.writes;
+      return new Response(busy ? 'busy' : 'idle', { headers: { 'cache-control': 'no-store' } });
+    }
+  }
+  const refused = denied ?? whileCommandsRun(event);
   if (refused) {
     if (event.request.method === 'POST' && event.url.pathname.startsWith('/api/permits/'))
       record('request.ended', { status: refused.status, ms: 0 });
