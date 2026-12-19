@@ -27,7 +27,7 @@ export async function checkoutPull(turn: LiveTurn, number?: number) {
     const allowed = async () =>
       (await previewAllowed(turn, approved === 'auto' ? 'checkout-pr' : undefined)) &&
       (await origin(tree.folder)) === repo;
-    const sha = await githubCall(Buffer.byteLength(repo + number), async () => {
+    const sha = await githubCall(turn.chat!, Buffer.byteLength(repo + number), async () => {
       if (!(await allowed())) throw new Error('Access changed');
       return fetchPull(tree.common, repo, number);
     });
@@ -63,7 +63,7 @@ export async function checkoutPull(turn: LiveTurn, number?: number) {
     );
   } catch {
     return said(
-      'Could not verify the GitHub origin or fetch that PR. Check its number and GitHub CLI sign-in.'
+      'Could not verify the GitHub origin or fetch that PR. Check its number, repository access and GitHub CLI login in Folder settings > CLI access. Do not switch accounts globally.'
     );
   } finally {
     busy.delete(tree.folder);

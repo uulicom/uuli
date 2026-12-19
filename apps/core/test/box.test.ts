@@ -13,6 +13,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs';
 import { createServer, request, type Server } from 'node:http';
@@ -168,6 +169,151 @@ describe("Uuli's proxy for a download", () => {
 });
 
 describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
+  test('bare project commands resolve without exposing credentials or shadowing system tools', async () => {
+    const bin = join(repo, 'node_modules', '.bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(
+      join(bin, 'orchardctl'),
+      '#!/bin/sh\n[ -z "$ORCHARD_TOKEN" ] && echo project-tool-ok\n',
+      { mode: 0o755 }
+    );
+    writeFileSync(join(bin, 'git'), '#!/bin/sh\nexit 91\n', { mode: 0o755 });
+    const result = await sh('command -v orchardctl && orchardctl && git --version');
+    assert.equal(result.code, 0, result.out);
+    assert.match(result.out, /node_modules\/\.bin\/orchardctl/);
+    assert.match(result.out, /project-tool-ok/);
+    const nested = join(repo, 'modules', 'shop');
+    mkdirSync(nested, { recursive: true });
+    const workspace = await runBoxed({
+      folder: repo,
+      cwd: nested,
+      argv: ['/bin/bash', '-c', 'orchardctl']
+    });
+    assert.equal(workspace.code, 0, workspace.out);
+    assert.match(workspace.out, /project-tool-ok/);
+    rmSync(join(bin, 'git'));
+    rmSync(join(bin, 'orchardctl'));
+  });
+  test('a connected package loads credential helpers without opening private files', async () => {
+    const checkout = join(repo, 'sample');
+    const folder = join(checkout, 'tools', 'node_modules');
+    const bin = join(folder, '.bin', 'orchard');
+    const pkg = join(folder, 'orchard');
+    mkdirSync(join(folder, '.bin'), { recursive: true });
+    mkdirSync(join(pkg, '.git'), { recursive: true });
+    const blocked = [
+      'credentials.json',
+      'secrets.js',
+      'tools/node_modules/other-credentials.json',
+      'tools/node_modules/orchard/.env.js',
+      'tools/node_modules/orchard/.credentials.js',
+      'tools/node_modules/orchard/.git/credentials.js',
+      'tools/node_modules/orchard/server.key',
+      'tools/node_modules/orchard/credential-link.js'
+    ];
+    for (const path of blocked.slice(0, -1)) writeFileSync(join(checkout, path), 'fixture');
+    symlinkSync('../../../credentials.json', join(pkg, 'credential-link.js'));
+    writeFileSync(join(pkg, 'credential_io-demo.js'), 'module.exports = "loaded"');
+    writeFileSync(
+      join(pkg, 'cli.cjs'),
+      `#!/usr/bin/env node
+const fs = require('node:fs');
+console.log(require('./credential_io-demo.js'));
+for (const path of ${JSON.stringify(blocked)}) {
+  try { fs.readFileSync(path); } catch (e) { if (['EPERM', 'EACCES'].includes(e.code)) continue; throw e; }
+  throw Error('unexpected access to ' + path);
+}
+`,
+      { mode: 0o755 }
+    );
+    symlinkSync('../orchard/cli.cjs', bin);
+    const run = await runBoxed({
+      folder,
+      argv: [bin, '--version'],
+      connected: { checkout, variables: async () => ({ ORCHARD_TOKEN: 'sample' }) }
+    });
+    assert.equal(run.code, 0, run.out);
+    assert.match(run.out, /loaded/);
+  });
+  test('a connected tool receives its variables but only masked output leaves the runner', async () => {
+    const tool = join(repo, 'echo-fixture');
+    const account = 'gentle-meadow-12345678';
+    const value = 'orchard +/ start!';
+    const inherited = process.env.ORCHARD_BEARER;
+    writeFileSync(
+      tool,
+      `#!/usr/bin/env node
+const { ORCHARD_LOGIN: login, ORCHARD_BEARER: bearer } = process.env;
+if (login !== ${JSON.stringify(account)} || bearer !== ${JSON.stringify(value)}) process.exit(8);
+if (process.argv[2] === 'long') {
+  console.log(bearer + 'x'.repeat(13000));
+} else if (process.argv[2] === 'fail') {
+  console.error("Error: EPERM: open credential_" + bearer + ".js");
+  console.error(login);
+  process.exit(1);
+} else {
+  console.log(JSON.stringify({ name:'Orchard', id:login, [bearer]: 'discard', note: bearer,
+    encoded: Buffer.from(bearer).toString('base64'), url: encodeURIComponent(bearer),
+    form: new URLSearchParams({v:bearer}).toString(), bytes: Buffer.from(bearer).toString('hex') }));
+}
+`,
+      { mode: 0o755 }
+    );
+    const run = (flag: string) =>
+      runBoxed({
+        folder: repo,
+        argv: [tool, flag],
+        connected: {
+          checkout: repo,
+          variables: async () => ({ ORCHARD_LOGIN: account, ORCHARD_BEARER: value })
+        }
+      });
+    const success = await run('list');
+    assert.equal(success.code, 0);
+    assert.deepEqual(JSON.parse(success.out), {
+      name: 'Orchard',
+      id: '[private]',
+      note: '[private]',
+      encoded: '[private]',
+      url: '[private]',
+      form: 'v=[private]',
+      bytes: '[private]'
+    });
+    const failure = await run('fail');
+    assert.equal(failure.code, 1);
+    assert.match(failure.cliStatus ?? '', /file permission error/);
+    const long = await run('long');
+    assert.equal(long.out, '(long output withheld)');
+    for (const secret of [account, value])
+      assert.ok(!JSON.stringify([success, failure, long]).includes(secret));
+    assert.equal(process.env.ORCHARD_BEARER, inherited);
+  });
+  test('identity checks can read their variables and write only in temporary storage', async () => {
+    const tool = join(repo, 'orchardctl');
+    writeFileSync(
+      tool,
+      `#!/bin/sh
+[ "$PWD" = "$HOME" ] && [ "$ORCHARD_TOKEN" = sample ] || exit 3
+touch "$HOME/scratch" || exit 4
+if touch "$0.changed" 2>/dev/null; then exit 5; fi
+exit 0
+`,
+      { mode: 0o755 }
+    );
+    const identity = async () => ({ ORCHARD_TOKEN: 'sample' });
+    const run = await runBoxed({ folder: repo, argv: [tool, 'whoami'], identity });
+    assert.equal(run.code, 0, JSON.stringify(run));
+    assert.equal(existsSync(tool + '.changed'), false);
+    assert.equal(
+      (await runBoxed({ folder: repo, argv: [tool, 'deploy'], identity })).started,
+      false
+    );
+    assert.equal(
+      (await runBoxed({ folder: repo, argv: [tool, 'whoami'], identity: async () => null }))
+        .started,
+      false
+    );
+  });
   test('a normal run still works: git status and the repo’s own tests', async () => {
     const r = await sh('git status --short && npm test');
     assert.equal(r.code, 0, r.out);

@@ -1,6 +1,8 @@
+import { cliTarget } from '../../credentials.ts';
 import { realpathSync, statSync } from 'node:fs';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { isAbsolute, relative } from 'node:path';
+
 import { chatAccess } from '../chat-context.ts';
 import { memory } from '@uuli/memory';
 import { isSandboxed, runGrouped } from '@uuli/platform';
@@ -19,7 +21,7 @@ import { recheckSession, sessionDeadline } from './session.ts';
 import type { LiveTurn } from './turn.ts';
 
 export const MAC_COMMAND_RULE =
-  'For work the user requested that needs access beyond the work session sandbox, call request_mac_command with the smallest exact command and a clear reason. Use it before reporting an access blocker or asking the user to run a command themselves. Explain external effects, including network destinations and any paid runs. When explicitly asked to deploy to production or preview or list projects or PRs in Auto, try request_mac_command with command "@folder" and a reason only for the matching saved action. Never retry a deployment after an uncertain outcome. First look up saved CLIs with folder_settings lookup_cli. Use verify_cli for a requested connection check. For new credentials provide setupSteps first. Otherwise prefer an installed CLI sign-in. Pass the absolute executable as command with separate args (even []), omitting credentialEnv. Uuli applies the matching chat or folder environment variables to direct CLI calls. When asked to use an account override, use that executable and literal args. Do not print environment variables or infer the account from a sandboxed shell. Use the exact installed executable, never a wrapper or shell to use a saved token. A sandbox login failure does not establish that the Mac is signed out. Prefer a connected tool or dedicated action. Use credentialEnv only for an explicitly requested token or a tool that needs one. Never read login files, print credentials, source shell startup files or replay a potentially completed change. Use ordinary tools and package approvals when sufficient. Never escalate a declined operation, request secrets, push with a command, or use this for unrelated work. If dev_server or pull_request is unavailable in the current checkout, explain how to end the session and start a new worktree for that action. Do not substitute Mac commands for PR checkout or a managed server. For a local development server use dev_server in an isolated worktree. Open the verified preview with dev_server action open and the requested browser. Never request browser history for this or background a run_command. For an existing GitHub PR, use pull_request action checkout with its number in a fresh isolated worktree, never merge it. To push changes back to a checked-out PR when asked, commit the selected files then use pull_request action update with its number. GitHub operations use the signed-in GitHub CLI. Never request GH_TOKEN, GITHUB_TOKEN or a Mac command for this. To publish a new GitHub PR in an isolated worktree, use commit for the selected changes first, then pull_request. Use stopAfter=create by default, checks to monitor, merge to merge when green, ci to also follow post-merge Actions. Only request merge or ci with explicit merge permission. Wait for the result and continue.';
+  'For work the user requested that needs access beyond the work session sandbox, call request_mac_command with the smallest exact command and a clear reason. Use it before reporting an access blocker or asking the user to run a command themselves. Explain external effects, including network destinations and any paid runs. When explicitly asked to deploy to production or preview or list projects or PRs in Auto, try request_mac_command with command "@folder" and a reason only for the matching saved action. Never retry a deployment after an uncertain outcome. First look up saved CLIs with folder_settings lookup_cli. Use verify_cli for a requested connection check. For new credentials provide setupSteps first. Otherwise prefer an installed CLI sign-in. Pass the absolute executable as command with separate args (even []), omitting credentialEnv. Uuli applies the matching chat or folder environment variables to direct CLI calls. When asked to use an account override, use that executable and literal args. Do not print environment variables or infer the account from a sandboxed shell. Use the exact installed executable, never a wrapper or shell to use a saved token. A sandbox login failure does not establish that the Mac is signed out. Prefer a connected tool or dedicated action. Use credentialEnv only for an explicitly requested token or a tool that needs one. Never read login files, print credentials, source shell startup files or replay a potentially completed change. Use ordinary tools and package approvals when sufficient. Never escalate a declined operation, request secrets, push with a command, or use this for unrelated work. If dev_server or pull_request is unavailable in the current checkout, explain how to end the session and start a new worktree for that action. Do not substitute Mac commands for PR checkout or a managed server. For a local development server use dev_server in an isolated worktree. Open the verified preview with dev_server action open and the requested browser. Never request browser history for this or background a run_command. For an existing GitHub PR, use pull_request action checkout with its number in a fresh isolated worktree, never merge it. To push changes back to a checked-out PR when asked, commit the selected files then use pull_request action update with its number. GitHub operations use the folder’s GitHub CLI login or the active login by default. Never change the global account. If access fails, suggest Folder settings > CLI access. Never request GH_TOKEN, GITHUB_TOKEN or a Mac command for this. To publish a new GitHub PR in an isolated worktree, use commit for the selected changes first, then pull_request. Use stopAfter=create by default, checks to monitor, merge to merge when green, ci to also follow post-merge Actions. Only request merge or ci with explicit merge permission. Wait for the result and continue.';
 
 export function macCommandsAvailable() {
   return (
@@ -32,7 +34,27 @@ export function macCommandsAvailable() {
   );
 }
 
-export type CredentialCommand = { executable: string; variable: string; args: string[] };
+export type CredentialCommand = {
+  setupSteps?: string[];
+  executable: string;
+  variable?: string;
+  args: string[];
+};
+
+// Providing arguments always requests direct execution, even without an injected token.
+export function directCli(
+  command: string,
+  args?: string[],
+  variable?: string,
+  setupSteps?: string[]
+): CredentialCommand | undefined {
+  if (!args && !variable) return;
+  return {
+    executable: command,
+    args: args ?? [],
+    ...(variable ? { variable, ...(setupSteps ? { setupSteps } : {}) } : {})
+  };
+}
 export function usesGitHubLogin(cli: CredentialCommand) {
   return (
     /(?:^|\/)gh$/.test(cli.executable) && ['GH_TOKEN', 'GITHUB_TOKEN'].includes(cli.variable ?? '')
@@ -45,6 +67,7 @@ type Request = {
   reason: string;
   ms: number;
 };
+const used = new WeakSet<LiveTurn>();
 const stopped = 'Access changed or the session ended. Nothing ran. Do not retry.';
 const declined =
   'The user declined this command or the request expired. Nothing ran. Do not retry.';
@@ -71,7 +94,8 @@ export async function askMacCommand(
   provider: string,
   request: Request,
   signal: AbortSignal,
-  credentialLabel?: string
+  credentialLabel?: string,
+  variables?: string[]
 ) {
   const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
   try {
@@ -86,15 +110,21 @@ export async function askMacCommand(
         Reason: request.reason,
         Folder: request.cwd,
         Command: request.command,
-        ...(request.credential
+        ...(variables ? { Variables: variables.join(', ') } : {}),
+        ...(request.credential?.variable
           ? {
               Credential:
                 'Pass ' +
                 (credentialLabel ? '“' + credentialLabel + '” as ' : '') +
-                request.credential.variable +
+                (variables ? 'the listed variables' : request.credential.variable) +
                 ' to this tool and its children. Only approve a trusted tool and project. Output is withheld.'
             }
-          : {})
+          : request.credential
+            ? {
+                'Sign-in':
+                  'Use this tool’s own settings and any active Mac login. Uuli won’t add a token. Check the account and project before running.'
+              }
+            : {})
       },
       signal
     );
@@ -183,22 +213,17 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
   )
     return 'Uuli cannot show the full request under your privacy rules. Nothing ran.';
   if (!current()) return stopped;
-  const cli = request.credential;
+  let cli = request.credential;
+  let bindingCurrent = async () => true;
+  const { executablePin, folderCommand, projectToolPin } = await import('./cli-trust.ts');
+  const local =
+    cli &&
+    (cli.executable.startsWith((session.worktree?.source ?? session.folder) + '/') ||
+      cli.executable.includes('/node_modules/'));
   const fingerprint = () => {
     if (!cli) return '';
-    try {
-      const path = realpathSync(cli.executable);
-      const info = statSync(path);
-      if (
-        !info.isFile() ||
-        !(info.mode & 0o111) ||
-        !relative(session.folder, path).startsWith('../')
-      )
-        return '';
-      return JSON.stringify([path, info.dev, info.ino, info.size, info.ctimeMs]);
-    } catch {
-      return '';
-    }
+    if (local) return projectToolPin(cli.executable, session.worktree?.source ?? session.folder);
+    return executablePin(cli.executable, session.folder);
   };
   const identityOfTool = fingerprint();
   let grant: import('./credential-use.ts').Grant | null = null;
@@ -206,45 +231,89 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
     if (
       command !== JSON.stringify([cli.executable, ...cli.args]) ||
       !identityOfTool ||
-      !work.credentialSignal ||
+      /[\p{C}]/u.test(cli.executable) ||
       cli.args.some((a) => /[\p{C}]/u.test(a))
     )
-      return stopped;
-    if (usesGitHubLogin(cli)) {
-      const { context, credentials, resolveCredential } = await import('../credentials.ts');
-      const scope = await context(work.chat);
-      if (
-        !scope ||
-        !resolveCredential(await credentials(), 'cli', scope, cli.executable + ' ' + cli.variable)
-      )
-        return 'No command ran. GitHub CLI uses its existing sign-in. Use pull_request update with the checked-out PR number for requested changes, or open for a new PR. Do not request tokens or push with commands.';
-    }
-    grant = await (
-      await import('./credential-use.ts')
-    ).grantFor(
-      turn,
-      'cli',
-      'Use a token for this command. You will review the exact command separately.',
-      cli.executable + ' ' + cli.variable
-    );
-    if (!grant || !current())
-      return 'Credential unavailable, declined or expired. Nothing ran. Never request an uncredentialed retry or ask for a token in chat.';
+      return local
+        ? 'Use the saved CLI from this session’s source repository. Worktree copies and links outside its dependencies are unavailable. Nothing ran.'
+        : 'Use an absolute path to an installed executable outside this worktree, with visible arguments. Nothing ran.';
   }
-  const yes = await askMacCommand(
-    work.chat,
-    turn.agent.cli === 'codex' ? 'Codex' : 'Claude',
-    request,
-    signal,
-    grant?.row.label
-  );
-  approval.decision(
-    yes
-      ? 'You allowed one command outside the sandbox.'
-      : yes === null
-        ? 'The Mac command request expired.'
-        : 'You declined the Mac command.'
-  );
-  if (!yes) return declined;
+  if (cli) {
+    const { cliSelection, grantFor } = await import('./credential-use.ts');
+    const { executable, variable: requested } = cli;
+    const selected = await cliSelection(work.chat, executable, requested);
+    if (!selected)
+      return 'The CLI account is ambiguous or the requested variable conflicts with this folder. Check Folder settings > CLI access. Nothing ran. Do not switch accounts or retry with a shell.';
+    if ((local || selected.row?.projectToolPin) && selected.row?.projectToolPin !== identityOfTool)
+      return 'Project CLI missing, changed or not approved for this account. Review CLI access in this folder. Do not install globally or retry with a shell.';
+    const variable = cliTarget(selected.row?.target)[1] || requested;
+    if (usesGitHubLogin(cli) && !selected.row)
+      return 'No command ran. GitHub CLI uses its existing sign-in. Use pull_request update with the checked-out PR number for requested changes, or open for a new PR. Do not request tokens or push with commands.';
+    if (variable) {
+      if (!work.cliSignal)
+        return 'This command needs the configured token. Check connected tool access for this session. Nothing ran. Do not retry under a different login.';
+      if (!selected.row?.keychain && !cli.setupSteps?.length)
+        return 'Provide setupSteps showing where to get each value before requesting a new CLI credential. No card was shown or command run.';
+      cli = { ...cli, variable };
+      grant = await grantFor(
+        turn,
+        'cli',
+        'Use a token for this command. You will review the exact command separately.',
+        executable + ' ' + variable,
+        undefined,
+        selected.row?.id,
+        cli.setupSteps
+      );
+      if (!grant || !current())
+        return 'Credential unavailable, declined or expired. Nothing ran. Never request an uncredentialed retry or ask for a token in chat.';
+    }
+    const expected = grant?.row.chat || grant?.row.folder ? grant.row.id : undefined;
+    bindingCurrent = async () => {
+      const now = await cliSelection(work.chat, executable, requested);
+      return !!now && now.stamp === selected.stamp && now.row?.id === expected;
+    };
+    if (!(await bindingCurrent())) return stopped;
+  }
+  const match = async () => {
+    if (local || !grant || !cli || !work.directCliRequest) return;
+    const trusted = await folderCommand(turn);
+    if (
+      trusted &&
+      trusted.credential === grant.row.id &&
+      trusted.cwd === cwd &&
+      command === JSON.stringify([trusted.executable, ...trusted.args])
+    )
+      return trusted;
+  };
+  const trusted = await match();
+  if (trusted) {
+    if (used.has(turn)) return 'This request already used its saved action. Do not repeat it.';
+    used.add(turn);
+    work.noReplay = true;
+    const { logApproval } = await import('../approval-history.ts');
+    if (!(await logApproval(work.chat, `cli:${trusted.kind}`, 'allowed', 'always', turn.agent)))
+      return stopped;
+    approval.decision(
+      'Auto used Always allow for ' + trusted.kind + ' · ' + trusted.destination + '.'
+    );
+  } else {
+    const yes = await askMacCommand(
+      work.chat,
+      turn.agent.cli === 'codex' ? 'Codex' : 'Claude',
+      { ...request, credential: cli },
+      signal,
+      grant?.row.label,
+      grant?.row.variables
+    );
+    approval.decision(
+      yes
+        ? 'You allowed one command outside the sandbox.'
+        : yes === null
+          ? 'The Mac command request expired.'
+          : 'You declined the Mac command.'
+    );
+    if (!yes) return declined;
+  }
   let spent = false;
   return async (): Promise<BoxResult> => {
     const noRun: BoxResult = {
@@ -282,33 +351,67 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
         if (!(await allowed()) || !current()) return { ok: false, tokens: null };
         const end = boxRunning();
         try {
-          if (cli) {
-            const secret = await grant?.token();
-            if (!secret || !current() || fingerprint() !== identityOfTool)
+          if (cli && fingerprint() !== identityOfTool) return { ok: false, tokens: null };
+          if (cli?.variable) {
+            const variables = await grant?.environment?.();
+            if (!variables || !current() || fingerprint() !== identityOfTool)
               return { ok: false, tokens: null };
-            env[cli.variable] = secret;
+            Object.assign(env, variables);
           }
-          const r = await runGrouped(
-            cli?.executable ?? '/bin/bash',
-            cli?.args ?? ['--noprofile', '--norc', '-c', command],
-            {
-              cwd,
-              env,
-              ms,
-              signal,
-              keep: OUT_CHARS
+          if (cli && (!(await bindingCurrent()) || !current() || fingerprint() !== identityOfTool))
+            return { ok: false, tokens: null };
+          if (
+            trusted &&
+            ((await match())?.id !== trusted.id || !current() || fingerprint() !== identityOfTool)
+          )
+            return { ok: false, tokens: null };
+          const { githubLogin, openGithubLogin } = await import('./github-profile.ts');
+          const login = (
+            cli ? /\/(gh|git)$/.test(cli.executable) && !cli.variable : /\b(gh|git)\b/.test(command)
+          )
+            ? await githubLogin(work.chat)
+            : '';
+          const gh = login
+            ? await openGithubLogin(login, async () => {
+                const { githubLedger } = await import('./pull-watch.ts');
+                return githubLedger(0, (await import('./github.ts')).signedInUser);
+              }).catch(() => null)
+            : undefined;
+          if (gh === null) {
+            result = {
+              ...noRun,
+              why: 'Check the GitHub CLI login in Folder settings > CLI access. Nothing ran.'
+            };
+            return { ok: false, tokens: null };
+          }
+          try {
+            if (gh) {
+              if (
+                !current() ||
+                (cli && fingerprint() !== identityOfTool) ||
+                (await githubLogin(work.chat)) !== login
+              )
+                return { ok: false, tokens: null };
+              env.GH_CONFIG_DIR = gh.dir;
             }
-          );
-          result = {
-            ...r,
-            out: cli
-              ? 'Output withheld for this authenticated command.'
-              : r.printed > OUT_CHARS
-                ? '(long output withheld)'
-                : tailOf(r.out),
-            why: 'The Mac command could not start.'
-          };
-          return { ok: r.started && r.code === 0 && !r.timedOut, tokens: null };
+            const r = await runGrouped(
+              cli?.executable ?? '/bin/bash',
+              cli?.args ?? ['--noprofile', '--norc', '-c', command],
+              { cwd, env, ms, signal, keep: OUT_CHARS }
+            );
+            result = {
+              ...r,
+              out: cli?.variable
+                ? 'Output withheld for this authenticated command.'
+                : r.printed > OUT_CHARS
+                  ? '(long output withheld)'
+                  : tailOf(r.out),
+              why: 'The Mac command could not start.'
+            };
+            return { ok: r.started && r.code === 0 && !r.timedOut, tokens: null };
+          } finally {
+            await gh?.close();
+          }
         } finally {
           end();
         }

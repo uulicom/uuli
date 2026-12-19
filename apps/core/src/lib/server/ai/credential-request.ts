@@ -1,3 +1,5 @@
+import { credentialOutput } from '../credential-output.ts';
+import { record } from '../diagnostics.ts';
 import { PackageFailure } from '../live/package-failure.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 import { request } from 'node:https';
@@ -77,20 +79,27 @@ export async function download(
             throw new PackageFailure('redirect');
           return { ok: true, tokens: null, data: packageLink(result, url, token) };
         }
-        if (
-          result.includes(token) ||
-          (operation !== 'package' &&
-            JSON.stringify(JSON.parse(result.toString('utf8'))).includes(
-              JSON.stringify(token).slice(1, -1)
-            ))
-        )
-          throw Error('Unsafe result');
+        if (result.includes(token)) throw Error('Unsafe result');
+        if (operation === 'api') {
+          const { contains } = credentialOutput([token]);
+          const text = result.toString('utf8');
+          if (contains(text) || contains(JSON.stringify(JSON.parse(text))))
+            throw Error('Unsafe result');
+        }
         return { ok: true, tokens: null, data: result };
       }
     ).catch(async (error: unknown) => {
-      // One retry of an interrupted anonymous GET. Account for each attempt and recheck access.
-      if (retried || deadline.aborted || !(error instanceof PackageFailure) || !error.retryable)
+      // One retry of an interrupted locked package GET. Account for each attempt and recheck access.
+      if (
+        operation !== 'package' ||
+        !integrity ||
+        retried ||
+        deadline.aborted ||
+        !(error instanceof PackageFailure) ||
+        !error.retryable
+      )
         throw error;
+      record('chat.preview', { step: 'package', outcome: 'retry' });
       retried = true;
       await delay(350);
       return null;

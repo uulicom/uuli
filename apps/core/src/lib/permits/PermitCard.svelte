@@ -1,6 +1,7 @@
 <script lang="ts">
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { pullSteps, merges, type PullStep } from '../chats/pull-status.ts';
+  import CliSetup from './CliSetup.svelte';
   import CredentialForm from '../settings/CredentialForm.svelte';
   import QuestionCard from './QuestionCard.svelte';
   import StartChats from './StartChats.svelte';
@@ -134,15 +135,32 @@
     title={ask.local.title}
     meta={ask.local.detail}
   >
-    {#key ask.id}<CredentialForm
-        {prompt}
-        folders={prompt.folders}
-        cancel={() => void reply(false)}
-        save={async (_service, _target, choice) => {
-          await answer(ask, true, false, undefined, undefined, choice);
-          return true;
-        }}
-      />{/key}
+    {#if prompt.setupSteps?.length}
+      <div class="grid gap-1 text-small">
+        <h4 class="font-medium">
+          Where to find your values <span class="text-caption text-content-secondary">
+            · AI guidance
+          </span>
+        </h4>
+        <ol class="list-decimal ps-5 space-y-1 text-content-secondary wrap-anywhere">
+          {#each prompt.setupSteps as step}<li>{step}</li>{/each}
+        </ol>
+        <p class="font-medium">Enter values only in this form. Keep them out of chat.</p>
+      </div>
+    {/if}
+    {#if prompt.cliSetup}
+      {#key ask.id}<CliSetup {ask} setup={prompt.cliSetup} cancel={() => void reply(false)} />{/key}
+    {:else}
+      {#key ask.id}<CredentialForm
+          {prompt}
+          folders={prompt.folders}
+          cancel={() => void reply(false)}
+          save={async (_service, _target, choice) => {
+            await answer(ask, true, false, undefined, undefined, choice);
+            return true;
+          }}
+        />{/key}
+    {/if}
   </ActionCard>
 {:else if ask.questions}
   {#key ask.id}<QuestionCard {ask} questions={ask.questions} />{/key}
@@ -288,7 +306,37 @@
       </Button>
     </div>
   </ActionCard>
-{:else if ask.local?.macCommand}
+{:else if ask.local?.nativeWork}
+  <ActionCard icon="terminal" label="Auto · Work session" title={ask.local.title}>
+    <p class="text-small text-content-secondary">{ask.local.detail}</p>
+    <dl class="action-detail grid gap-2 text-small">
+      {#each fields as field (field.name)}
+        <div>
+          <dt class="text-caption text-content-muted font-semibold">{field.name}</dt>
+          <dd class="whitespace-pre-wrap wrap-anywhere" dir="ltr">{field.value}</dd>
+        </div>
+      {/each}
+    </dl>
+    <p class="text-small text-content-secondary">
+      Only use this for trusted code. Commands can use signed-in accounts, read personal files,
+      deploy or delete remote resources and spend money. File contents and output can go directly to {ask
+        .local.nativeWork} without Uuli’s filters or Undo.
+    </p>
+    <p class="text-caption text-content-muted">
+      {#if fields.length > 1}Uuli passes these credentials only to the listed tools and their
+        children. They can read this checkout and use the internet. Your AI receives filtered
+        results.{' '}{/if}Switch modes or end this work session to turn it off.
+    </p>
+    <div class="action-footer">
+      <Button size="sm" disabled={busy} onclick={() => void reply(true)}>
+        Use {ask.local.nativeWork} tools
+      </Button>
+      <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
+        Keep Uuli controls
+      </Button>
+    </div>
+  </ActionCard>
+{:else if ask.local?.macCommand || ask.local?.nativeCommand}
   <ActionCard icon="terminal" label={ask.local.detail + ' · Mac access'} title={ask.local.title}>
     <dl class="text-small grid min-w-0 gap-1">
       {#each fields as field (field.name)}
@@ -304,7 +352,9 @@
     </dl>
     <p class="text-small text-content-secondary">
       This runs as you. It can change files outside the project, use signed-in accounts, send data
-      or spend tokens. Undo only covers tracked project files.
+      or spend tokens. {ask.local.nativeCommand
+        ? 'Uuli Undo does not cover this command.'
+        : 'Undo only covers tracked project files.'}
     </p>
     <div class="action-footer">
       <Button size="sm" disabled={busy} onclick={() => void reply(true)}>

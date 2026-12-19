@@ -14,7 +14,7 @@ import { memory } from '@uuli/memory';
 import { tainted } from './taint.ts';
 import { fileSaving } from './file-saving.ts';
 import type { AccessChoice, BecauseSaid, ConsentVerdict } from '@uuli/contract';
-import { boxMissing, runBoxed, RUN_MS, RUN_MS_MAX, type Net } from './box.ts';
+import { boxMissing, identityQuery, runBoxed, RUN_MS, RUN_MS_MAX, type Net } from './box.ts';
 import {
   addItem,
   applied,
@@ -1213,7 +1213,14 @@ async function boxed(
           ]
         : []),
       ...(approved
-        ? ['Undo covers only tracked project files. Other effects may remain.']
+        ? [
+            'Undo covers only tracked project files. Other effects may remain.',
+            ...(c.credential && r.code !== 0
+              ? [
+                  'Check for partial effects. Never repeat a write automatically. If sign-in is required, ask which account or credential to use through Uuli. Never request a token in chat.'
+                ]
+              : [])
+          ]
         : c.net && c.net.prepareCache && r.code !== 0
           ? [
               'Check the lockfile and Credentials in Settings. Do not retry this install outside the sandbox.'
@@ -1285,6 +1292,34 @@ export async function runCommand(
       ms,
       macReason
     });
+  // A plain identity check for a connected tool belongs to its scoped, reviewed runner.
+  // Never attach a grant to bash, a compound command or an arbitrary path.
+  if (w.cliSignal && s.connectors !== false && turn.list?.line) {
+    const [cli, ...args] = command.trim().split(/ +/);
+    if (/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(cli) && identityQuery(args)) {
+      const { context, credentials } = await import('../credentials.ts');
+      const { cliOverrides } = await import('../../credentials.ts');
+      const ctx = await context(w.chat);
+      if (
+        ctx &&
+        [
+          ...cliOverrides(
+            await credentials(),
+            ctx.path.map((f) => f.id),
+            w.chat
+          ).keys()
+        ].some((path) => basename(path) === cli)
+      ) {
+        const { folderSettings } = await import('./folder-settings.ts');
+        return folderSettings(
+          turn,
+          { action: 'verify_cli', cli, identityCommand: args.join(' ') },
+          w.cliSignal,
+          () => commandsAllowed(w) === true
+        );
+      }
+    }
+  }
   // A package download reaches the internet only with the user's yes for this session.
   const net = await commandNet(
     w.chat,

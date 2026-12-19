@@ -17,6 +17,12 @@ type Category =
   | 'pull-request'
   | `pull-request:${import('../chats/pull-status.ts').PullStep}`
   | NonNullable<NonNullable<PermitAsk['local']>['preview']>
+  | `cli:${import('../cli-actions.ts').ActionKind}`
+  | 'native-work'
+  | 'native-review'
+  | 'native-command'
+  | 'native-cli'
+  | 'cli:verify'
   | 'mac-command'
   | 'skill-command'
   | 'skills'
@@ -118,6 +124,7 @@ function categoryOf(view: PermitAsk): Category {
   if (view.chats) return 'child-chats';
   const local = view.local;
   if (!local) return 'connected-tool';
+  if (local.credential?.cliSetup?.existing) return 'cli:verify';
   if (local.credential) return ('credential:' + local.credential.service) as Category;
   if (local.preview === 'dev-server' && local.trusted) return 'dev-server-trusted';
   if (local.preview === 'dev-server' && local.internet) return 'dev-server-internet';
@@ -125,6 +132,8 @@ function categoryOf(view: PermitAsk): Category {
   if (local.folderSettings) return 'folder-settings';
   if (local.commit) return 'commit';
   if (local.pullRequest) return 'pull-request';
+  if (local.nativeWork) return 'native-work';
+  if (local.nativeCommand) return 'native-command';
   if (local.macCommand) return 'mac-command';
   if (local.command) return 'skill-command';
   if (local.skills) return 'skills';
@@ -148,7 +157,7 @@ export function permitAudit(view: PermitAsk) {
         scope ??
         (view.setup && view.setup.setting !== 'connector-reconnect'
           ? 'always'
-          : view.local?.downloads
+          : view.local?.nativeWork || view.local?.downloads
             ? 'session'
             : usualScope)
     );
@@ -159,6 +168,27 @@ export function permitAudit(view: PermitAsk) {
       !(await log('folder-settings', 'once'))
     )
       return false;
+    if (
+      recorded &&
+      decision === 'allowed' &&
+      view.local?.credential?.verify &&
+      category !== 'cli:verify' &&
+      !(await log('cli:verify', 'once'))
+    )
+      return false;
+    if (
+      recorded &&
+      decision === 'allowed' &&
+      view.local?.credential?.nativeAccess &&
+      !(await log('native-cli', 'session'))
+    )
+      return false;
+    const batch = view.chats?.choice;
+    if (batch?.worktrees && decision === 'allowed') {
+      await log('work-session', 'session');
+      if (batch.commands) await log('commands', 'session');
+      if (batch.autoSave) await log('file-saving', 'session');
+    }
     return recorded;
   };
 }
