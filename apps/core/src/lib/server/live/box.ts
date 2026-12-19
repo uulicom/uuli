@@ -486,6 +486,8 @@ export async function runBoxed(opts: {
   cwd?: string;
   ms?: number;
   signal?: AbortSignal;
+  /** Only the managed server can live beyond the command timeout, never beyond its session. */
+  preview?: { ends: string; port: number; onGroup: (pid: number) => void };
   /** A download the user allowed: its hosts, through Uuli's proxy, and the caches (`fetches.ts`). */
   net?: Net;
 }): Promise<BoxResult> {
@@ -531,7 +533,7 @@ export async function runBoxed(opts: {
     ...Object.fromEntries(places.reads.map((p, i) => [`READ_${i}`, p]))
   };
   let door: Door | null = null;
-  const ended = boxRunning();
+  const ended = boxRunning(opts.preview ? folder : undefined);
   try {
     if (net) {
       try {
@@ -576,12 +578,22 @@ export async function runBoxed(opts: {
       ...Object.entries(params).flatMap(([k, v]) => ['-D', `${k}=${v}`]),
       ...(net ? net.argv : opts.argv)
     ];
-    const ms = Math.min(opts.ms ?? RUN_MS, RUN_MS_MAX);
+    const preview = opts.preview;
+    const ms = preview
+      ? Math.min(8 * 60 * 60_000, Date.parse(preview.ends) - Date.now())
+      : Math.min(opts.ms ?? RUN_MS, RUN_MS_MAX);
+    if (opts.signal?.aborted || !Number.isFinite(ms) || ms <= 0) return none('The session ended.');
+    if (preview) {
+      env.PORT = String(preview.port);
+      env.HOST = '127.0.0.1';
+      env.BROWSER = 'none';
+    }
     const r = await runGrouped(SANDBOX_EXEC, args, {
       cwd: opts.cwd ? real(opts.cwd) : folder,
       env,
       ms,
       keep: HOLD_BYTES,
+      onGroup: preview?.onGroup,
       ...(opts.signal ? { signal: opts.signal } : {})
     });
     if (!r.started) return none("This Mac's sandbox could not start, so nothing ran.");

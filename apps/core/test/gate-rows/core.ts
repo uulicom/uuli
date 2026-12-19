@@ -236,6 +236,7 @@ export const BUILDERS = {
   'live:run_check': viaLive('live:run_check'),
   'live:run_command': viaLive('live:run_command'),
   'live:pull_request': viaLive('live:pull_request'),
+  'live:dev_server': viaLive('live:dev_server'),
   'live:request_mac_command': viaLive('live:request_mac_command'),
   'live:commit': viaLive('live:commit'),
   'live:install_tool': viaLive('live:install_tool'),

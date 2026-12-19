@@ -1,0 +1,127 @@
+<script lang="ts">
+  import Icon from '../ui/Icon.svelte';
+  import { resources, controlPreview } from './pulls.svelte.ts';
+  import type { Preview } from './resources.ts';
+  let { chat }: { chat: string } = $props();
+  const links = $derived(resources.links[chat] ?? []);
+  const servers = $derived(resources.servers.filter((s) => s.chat === chat));
+  let expanded = $state(false);
+  let busy = $state('');
+  let region = $state<HTMLElement>();
+  const uid = $props.id();
+  async function act(s: Preview, action: 'stopPreview' | 'openPreview') {
+    busy = s.token;
+    try {
+      await controlPreview(s, action);
+    } finally {
+      busy = '';
+    }
+  }
+  const chip =
+    'inline-flex items-center gap-1.5 rounded-6 px-1.5 py-0.5 hover:bg-surface-card-hover';
+</script>
+
+<svelte:window
+  onpointerdown={(e) => {
+    if (expanded && !region?.contains(e.target as Node)) expanded = false;
+  }}
+  onkeydown={(e) => {
+    if (e.key === 'Escape') expanded = false;
+  }}
+/>
+{#if links.length || servers.length}
+  <div
+    bind:this={region}
+    class="relative text-caption text-content-secondary mt-1 flex flex-wrap items-center gap-1 font-medium"
+  >
+    {#each links.slice(0, 2) as link (link.repo + '#' + link.number)}
+      <a
+        class="{chip} text-accent-label bg-surface-inset"
+        href={'https://github.com/' + link.repo + '/pull/' + link.number}
+        target="_blank"
+        rel="noreferrer"
+        title={link.repo +
+          ' · ' +
+          (link.kind === 'checkout' ? 'Checked out' : 'Published') +
+          ' · ' +
+          link.sha.slice(0, 8)}
+      >
+        <Icon name="pull" size={14} />PR #{link.number}<Icon name="external" size={11} />
+      </a>
+    {/each}
+    {#if servers.length || links.length > 2}
+      <button
+        type="button"
+        class="{chip} bg-surface-inset"
+        aria-expanded={expanded}
+        aria-controls={uid}
+        onclick={() => (expanded = !expanded)}
+      >
+        {#if servers.length}<Icon name="server" size={14} />{servers.length}
+          {servers.length === 1 ? 'server' : 'servers'}{:else}+{links.length - 2} more{/if}
+        <Icon name="chevron-down" size={13} class={expanded ? 'rotate-180' : ''} />
+      </button>
+      {#if expanded}
+        <div
+          id={uid}
+          class="absolute start-0 top-full mt-1 z-30 w-72 max-w-[75vw] max-h-[50vh] overflow-auto rounded-12 border border-border-subtle bg-surface-card shadow-lg p-2"
+        >
+          {#if servers.length}
+            <div class="px-2 py-1 text-content-muted">Development servers</div>
+            {#each servers as s (s.token)}
+              <div class="flex items-center gap-2 rounded-8 px-2 py-2 hover:bg-surface-card-hover">
+                <span
+                  class="size-2 shrink-0 rounded-full {s.ready
+                    ? 'bg-status-success'
+                    : 'bg-content-muted'}"
+                ></span>
+                <button
+                  type="button"
+                  class="flex min-w-0 items-center gap-1.5 text-small {s.ready
+                    ? 'text-accent-label hover:underline'
+                    : 'text-content-secondary'}"
+                  disabled={!s.ready || !!busy}
+                  onclick={() => act(s, 'openPreview')}
+                  title={s.ready
+                    ? 'Open in default browser'
+                    : s.httpStatus
+                      ? 'Server running. HEAD / returned HTTP ' + s.httpStatus
+                      : 'Waiting for the server'}
+                >
+                  127.0.0.1:{s.port}{#if s.ready}<Icon name="external" size={13} />{:else}
+                    <span class="text-caption text-content-muted">
+                      {s.httpStatus ? 'HTTP ' + s.httpStatus : 'Starting'}
+                    </span>{/if}
+                </button>
+                <button
+                  type="button"
+                  class="ms-auto rounded-6 border border-border-subtle px-2 py-1 hover:text-status-danger-label"
+                  disabled={!!busy}
+                  aria-label="Stop server on port {s.port}"
+                  onclick={() => act(s, 'stopPreview')}
+                >
+                  Stop
+                </button>
+              </div>
+            {/each}
+          {/if}
+          {#if links.length > 2}
+            <div class="px-2 py-1 text-content-muted">Pull requests</div>
+            {#each links as link}
+              <a
+                href={'https://github.com/' + link.repo + '/pull/' + link.number}
+                target="_blank"
+                rel="noreferrer"
+                class="{chip} w-full text-accent-label"
+              >
+                <Icon name="pull" size={14} /><span class="truncate">
+                  {link.repo} #{link.number}
+                </span>
+              </a>
+            {/each}
+          {/if}
+        </div>
+      {/if}
+    {/if}
+  </div>
+{/if}

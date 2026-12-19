@@ -249,6 +249,7 @@ describe('a change that waits for Apply', () => {
       'live:run_check',
       'live:run_command',
       'live:pull_request',
+      'live:dev_server',
       'live:request_mac_command',
       'live:commit',
       'live:make_spreadsheet',
@@ -1336,6 +1337,61 @@ describe('a refused change in the chat', () => {
     assert.equal(set.items[0].state, 'discarded');
   });
 
+  test('PR and server requests restrict only the offered checkout, including a delayed start click', async () => {
+    const { createChat, deleteChat } = await import('../src/lib/server/chats.ts');
+    const { POST, GET } = await import('../src/routes/api/chats/[id]/work/+server.ts');
+    const { compatibleCheckout } = await import('../src/lib/chats/checkout.ts');
+    const { previewPurpose } = await import('../src/lib/server/live/writes.ts');
+    const { id } = await createChat({});
+    await (await memory()).setSetting('access', ACCESS);
+    const turn = turnFor('Pull PR #42 and start a server', id);
+    turn.write!.canPreview = true;
+    try {
+      await call(turn.token, 'offer_work_session', { path: '~/Code/saltmarsh' });
+      const response = await GET({ params: { id } } as Parameters<typeof GET>[0]);
+      const offer = (await response.json()).offers[0];
+      assert.equal(offer.purpose, 'checkout-pr');
+      for (const [checkout, commands] of [
+        ['current', true],
+        ['resume', true],
+        ['head', false]
+      ]) {
+        const request = new Request('http://localhost/api/chats/work', {
+          method: 'POST',
+          body: JSON.stringify({ start: offer.path, checkout, commands })
+        });
+        const response = await POST({ request, params: { id } } as Parameters<typeof POST>[0]);
+        assert.equal((await response.json()).ok, false);
+        assert.equal(sessionOf(id), null);
+      }
+      clearOffers(id);
+      const server = turnFor('Show me the site', id);
+      server.write!.canPreview = true;
+      try {
+        await call(server.token, 'offer_work_session', {
+          path: '~/Code/saltmarsh',
+          purpose: 'dev-server'
+        });
+        const view = await GET({ params: { id } } as Parameters<typeof GET>[0]);
+        assert.equal((await view.json()).offers[0].purpose, 'dev-server');
+      } finally {
+        closeTurn(server);
+      }
+      assert.equal(previewPurpose('Run the server tests'), undefined);
+      assert.equal(previewPurpose('Comment on https://github.com/example/repo/pull/42'), undefined);
+      assert.equal(previewPurpose('Please run the dev server'), 'dev-server');
+      assert.equal(previewPurpose('Update the README'), undefined);
+      assert.equal(previewPurpose('Try this locally', 'checkout-pr'), 'checkout-pr');
+      assert.equal(compatibleCheckout('dev-server', 'resume'), true);
+      assert.equal(compatibleCheckout('dev-server', 'current'), false);
+      assert.equal(compatibleCheckout(undefined, 'current'), true);
+      assert.equal(compatibleCheckout('checkout-pr', 'main'), true);
+    } finally {
+      closeTurn(turn);
+      await deleteChat(id);
+    }
+  });
+
   test('the AI can offer the work session card only for a repo', async () => {
     const turn = turnFor();
     const said = await call(turn.token, 'offer_work_session', { path: '~/Code/saltmarsh' });
@@ -1452,6 +1508,35 @@ describe('a work session', () => {
       assert.equal(result.answer, 'The file is ready.');
     }
     assert.equal(observed.length, 2);
+  });
+
+  test('managed server status succeeds without file changes and invalid actions still fail', async () => {
+    assert.ok(startSession(CHAT, '~/Code/saltmarsh', ACCESS).ok);
+    const turn = turnFor();
+    try {
+      const w = turn.write!;
+      const folder = realRepo();
+      w.session = {
+        ...w.session!,
+        worktree: { source: folder, common: join(folder, '.git'), folder, branch: 'test' }
+      };
+      w.macCommand = { signal: turn.signal, decision: () => {} };
+      const invoke = async (action: string) =>
+        (
+          await (
+            await rpc(turn.token, 'tools/call', { name: 'dev_server', arguments: { action } })
+          ).json()
+        ).result;
+      const result = await invoke('status');
+      assert.ok(!result.isError);
+      assert.match(result.content[0].text, /No managed servers/);
+      assert.equal(result._meta['uuli/outcome'], 'read');
+      assert.equal(turn.made?.length ?? 0, 0);
+      assert.equal((await invoke('start')).isError, true);
+    } finally {
+      closeTurn(turn);
+      stopSession(CHAT);
+    }
   });
 
   test('applies allowed edits and creates, then confirmed moves and deletions, each with Undo', async () => {
@@ -1813,11 +1898,102 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
     assert.doesNotMatch(profile(true), new RegExp(dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   });
 
+  test('the managed preview checks group ownership, serves a local page and stops on revocation', async () => {
+    const { supervise, stopPreview, readyUrl, previewToken, ownsListener, previewRows } =
+      await import('../src/lib/server/live/dev-server.ts');
+    const { createServer } = await import('node:net');
+    assert.equal(ownsListener('p101\ng90\nn127.0.0.1:3000', 90, 3000), true);
+    assert.equal(ownsListener('p101\ng91\nn127.0.0.1:3000', 90, 3000), false);
+    assert.equal(ownsListener('p101\ng90\nn*:3000', 90, 3000), false);
+    async function reserve() {
+      const socket = createServer();
+      await new Promise<void>((resolve) => socket.listen(0, '127.0.0.1', resolve));
+      const addr = socket.address();
+      assert.ok(addr && typeof addr !== 'string');
+      return {
+        port: addr.port,
+        release: () => new Promise<void>((resolve) => socket.close(() => resolve()))
+      };
+    }
+    const [firstPort, secondPort] = await Promise.all([reserve(), reserve()]);
+    const { port } = firstPort;
+    await Promise.all([firstPort.release(), secondPort.release()]);
+    const started = startSession('server-check', realRepo(), ACCESS);
+    assert.ok(started.ok);
+    const session = started.session;
+    let valid = true;
+    const spec = {
+      command: `node -e "require('http').createServer((req,res)=>res.end('ok')).listen(+process.env.PORT,'127.0.0.1')"`,
+      port
+    };
+    try {
+      const server = supervise(session, spec, async () => valid);
+      assert.throws(() => supervise(session, spec));
+      const second = supervise(session, { ...spec, port: secondPort.port }, async () => true);
+      async function checkReady(s: typeof server) {
+        let url;
+        for (let i = 0; i < 25 && !s.exit && !url; i++) {
+          await new Promise((r) => setTimeout(r, 200));
+          url = await readyUrl(session.id, s.port);
+        }
+        assert.equal(url, 'http://127.0.0.1:' + s.port + '/', s.exit);
+      }
+      await Promise.all([checkReady(server), checkReady(second)]);
+      const ports = () =>
+        previewRows()
+          .filter((s) => s.session === session.id && s.ready)
+          .map((s) => s.port);
+      assert.deepEqual(ports(), [port, secondPort.port]);
+      assert.equal(await readyUrl('different', port), undefined);
+      assert.ok(previewToken(session.id, secondPort.port));
+      assert.equal(previewToken('other', secondPort.port), undefined);
+      await stopPreview('other', port);
+      assert.ok(previewToken(session.id, port));
+      await stopPreview(session.id, secondPort.port);
+      await second.done;
+      assert.deepEqual(ports(), [port]);
+      assert.equal(await readyUrl(session.id, port), 'http://127.0.0.1:' + port + '/');
+      const api = supervise(
+        session,
+        {
+          port: secondPort.port,
+          command: spec.command.replace("res.end('ok')", 'res.writeHead(404).end()')
+        },
+        async () => true
+      );
+      for (let i = 0; i < 25 && !api.exit && !api.httpStatus; i++) {
+        await new Promise((r) => setTimeout(r, 200));
+        assert.equal(await readyUrl(session.id, api.port), undefined);
+      }
+      assert.equal(previewRows().find((s) => s.port === api.port)?.httpStatus, 404);
+      assert.deepEqual(ports(), [port]);
+      await stopPreview(session.id, api.port);
+      valid = false;
+      await server.done;
+      assert.equal(previewToken(session.id, port), undefined);
+      const restarted = supervise(session, spec, async () => true);
+      await stopPreview(session.id);
+      await restarted.done;
+      assert.equal(await readyUrl(session.id, port), undefined);
+    } finally {
+      await stopPreview(session.id);
+      stopSession('server-check');
+    }
+  });
+
   test('checkout only moves the clean isolated branch, never the dirty project or a local commit', async () => {
     const { beginWork, checkoutFetched } = await import('../src/lib/server/live/worktree.ts');
     await (await memory()).setSetting('access', ACCESS);
     const base = git('rev-parse', 'HEAD');
-    const tip = git('commit-tree', 'HEAD^{tree}', '-m', 'An unrelated PR');
+    const entries = git('ls-tree', 'HEAD').replace(
+      git('rev-parse', 'HEAD:README.md'),
+      git('rev-parse', 'HEAD:package.json')
+    );
+    const changedTree = execFileSync('git', ['-C', repo, 'mktree'], {
+      input: entries + '\n',
+      encoding: 'utf8'
+    }).trim();
+    const tip = git('commit-tree', changedTree, '-m', 'An unrelated PR');
     const made = await beginWork('pr-test', repo, 'head');
     assert.ok(made.ok, made.ok ? '' : made.message);
     const tree = made.session.worktree!;
@@ -1831,6 +2007,10 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
       assert.equal(await checkoutFetched(tree, tip, async () => false), false);
       assert.equal(await checkoutFetched(tree, tip, async () => true), true);
       assert.equal(git('-C', tree.folder, 'rev-parse', 'HEAD'), tip);
+      assert.equal(
+        readFileSync(join(tree.folder, 'README.md'), 'utf8').trim(),
+        git('show', 'HEAD:package.json')
+      );
       assert.equal(await checkoutFetched(tree, base, async () => true), false);
       assert.equal(git('rev-parse', 'HEAD'), base);
       assert.equal(readFileSync(local, 'utf8'), 'mine');

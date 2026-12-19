@@ -18,6 +18,13 @@ const EMPTY_KEPT = '10 minutes';
 export async function GET(event?: { url: URL }) {
   if (import.meta.env?.DEV && event?.url.searchParams.has('pulls')) {
     const { visiblePulls } = await import('#lib/server/live/pull-watch.ts');
+    if (event.url.searchParams.has('resources')) {
+      const { resources } = await import('#lib/server/live/resources.ts');
+      return json(
+        { rows: await visiblePulls(), ...(await resources()) },
+        { headers: { 'cache-control': 'no-store' } }
+      );
+    }
     return json(await visiblePulls(), { headers: { 'cache-control': 'no-store' } });
   }
   if (event?.url.searchParams.has('activity'))

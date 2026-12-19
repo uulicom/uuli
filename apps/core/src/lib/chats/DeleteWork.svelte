@@ -1,11 +1,11 @@
 <script module lang="ts">
   import { chats } from './store.svelte.ts';
   import { permits } from '../permits/permits.svelte.ts';
-  import { pulls } from './pulls.svelte.ts';
+  import { pulls, resources } from './pulls.svelte.ts';
   import { workToStop } from './delete-work.ts';
 
   export function deletionWork(ids: string[]) {
-    return workToStop(ids, chats, permits.asks, pulls.rows);
+    return workToStop(ids, chats, permits.asks, resources.servers, pulls.rows);
   }
 </script>
 
@@ -24,6 +24,9 @@
     <p class="mt-1">
       {#if work.answering}Uuli will stop responding, cancel pending approvals and discard queued
         messages.{/if}
+      {#if work.previews}{work.previews === 1
+          ? 'The development server will stop.'
+          : work.previews + ' development servers will stop.'}{/if}
       {#if work.monitoring}PR monitoring will stop.{/if}
       File changes won’t be undone.
     </p>

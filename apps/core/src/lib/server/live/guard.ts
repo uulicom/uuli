@@ -12,22 +12,35 @@ export const PAGE_COOKIE = 'uuli_page';
 /** Cookies by hash: when each was first given, and whether a command was running then. */
 const given = new Map<string, { during: boolean }>();
 let running = 0;
+const previews = new Map<symbol, string>();
 
 const keyOf = (v: string) => createHash('sha256').update(v).digest('hex');
 
 /** Marks a boxed run as started; call the answer when it ends. */
-export function boxRunning(): () => void {
+export function boxRunning(previewFolder?: string): () => void {
   running++;
+  const key = Symbol();
+  if (previewFolder) previews.set(key, previewFolder);
   let ended = false;
   return () => {
     if (ended) return;
     ended = true;
+    previews.delete(key);
     running = Math.max(0, running - 1);
   };
 }
 
 /** Whether a command runs now, for tests. */
-export const commandsRunning = (): number => running;
+export const commandsRunning = (folder?: string): number => {
+  if (!folder) return running;
+  // A preview in a different isolated checkout must not block unrelated cleanup.
+  return (
+    running -
+    [...previews.values()].filter(
+      (f) => f !== folder && !f.startsWith(folder + '/') && !folder.startsWith(f + '/')
+    ).length
+  );
+};
 
 /** What the guard needs of a request: its path, method and cookie jar, as SvelteKit gives them. */
 export interface Guarded {

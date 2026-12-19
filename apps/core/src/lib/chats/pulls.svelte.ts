@@ -2,18 +2,26 @@ import { get, send } from '../api.ts';
 import { toast } from '../ui/toast.svelte.ts';
 import type { PullStatus } from './pull-status.ts';
 
+import type { ChatResources, Preview } from './resources.ts';
+export const resources = $state<ChatResources>({ links: {}, servers: [] });
 export const pulls = $state<{ rows: Record<string, PullStatus> }>({ rows: {} });
 let version = 0;
 async function refresh() {
   const id = ++version;
-  const result = await get<Record<string, PullStatus>>('/api/chats?pulls');
-  if (id === version) pulls.rows = result;
+  const result = await get<ChatResources & { rows: Record<string, PullStatus> }>(
+    '/api/chats?pulls&resources'
+  );
+  if (id === version) {
+    pulls.rows = result.rows;
+    resources.links = result.links;
+    resources.servers = result.servers;
+  }
 }
 export function watchPulls() {
   if (!import.meta.env.DEV) return;
   const check = () => void refresh().catch(() => {});
   check();
-  const timer = setInterval(check, 12000);
+  const timer = setInterval(check, 5000);
   window.addEventListener('focus', check);
   return () => {
     clearInterval(timer);
@@ -31,5 +39,19 @@ export async function stopPull(chat: string, job: PullStatus) {
     await refresh();
   } catch {
     toast('Could not update this watch. Check the pull request.');
+  }
+}
+
+export async function controlPreview(s: Preview, action: 'openPreview' | 'stopPreview') {
+  try {
+    const r = await send<{ ok: boolean }>(
+      '/api/chats/' + encodeURIComponent(s.chat) + '/work',
+      'POST',
+      { session: s.session, port: s.port, token: s.token, [action]: true }
+    );
+    if (!r.ok) toast('This preview changed or is unavailable. Check its status.');
+    await refresh();
+  } catch {
+    toast('Couldn’t update the preview. Check the server in chat.');
   }
 }

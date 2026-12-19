@@ -10,7 +10,6 @@ const trees = await import('../src/lib/server/live/worktree.ts');
 const mode = await import('../src/lib/server/live/mode.ts');
 const { idOf, chatChoiceKey } = await import('../src/lib/server/chat-models.ts');
 const { memory } = await import('@uuli/memory');
-const { createChat } = await import('../src/lib/server/chats.ts');
 const { recordStart, recordDone, steps } = await import('../src/lib/server/live/journal.ts');
 const { permitAsks, answerPermit } = await import('../src/lib/server/ai/permits.ts');
 let session: Session;
@@ -25,7 +24,12 @@ mock.module('../src/lib/server/live/mode.ts', {
   namedExports: { ...mode, effectiveSession: async () => session }
 });
 mock.module('../src/lib/server/live/worktree.ts', {
-  namedExports: { ...trees, linked: () => true }
+  namedExports: {
+    ...trees,
+    linked: () => true,
+    pristine: async () => true,
+    checkoutFetched: async () => true
+  }
 });
 mock.module('../src/lib/server/live/commit.ts', {
   namedExports: { ...git, checkout: async () => ({ branch, parent: sha }) }
@@ -33,6 +37,7 @@ mock.module('../src/lib/server/live/commit.ts', {
 mock.module('../src/lib/server/live/github.ts', {
   namedExports: {
     origin: async () => 'orchard/maps',
+    fetchPull: async () => sha,
     account: async () => '7',
     destination: async () => 'main',
     compareBase: async (_repo: string, _base: string, base: string) => base === parent,
@@ -44,6 +49,7 @@ mock.module('../src/lib/server/live/github.ts', {
     }
   }
 });
+const { createChat } = await import('../src/lib/server/chats.ts');
 const { publish } = await import('../src/lib/server/live/pull-request.ts');
 const { load, stopWatch } = await import('../src/lib/server/live/pull-watch.ts');
 test('publish only the journaled commit, require review on ambiguity, reject stale heads and avoid duplicate PRs', async () => {
@@ -72,6 +78,21 @@ test('publish only the journaled commit, require review on ambiguity, reject sta
       macCommand: { signal, decision: () => {} }
     }
   } as unknown as LiveTurn;
+  const { checkoutPull } = await import('../src/lib/server/live/checkout-pull.ts');
+  assert.ok(
+    await (await import('../src/lib/server/live/preview-approval.ts')).previewAllowed(turn)
+  );
+  for (const allowed of [false, true]) {
+    const checkout = checkoutPull(turn, 829);
+    for (let n = 0; n < 100 && !permitAsks().length; n++)
+      await new Promise((r) => setTimeout(r, 20));
+    const card = permitAsks()[0];
+    assert.equal(card?.local?.preview, 'checkout-pr');
+    assert.ok(answerPermit(card.id, card.code, allowed));
+    const reply = await checkout;
+    assert.equal(reply.actionOutcome, allowed ? 'changed' : undefined);
+    assert.match(reply.notes[0], allowed ? /Checked out PR #829/ : /not approved/);
+  }
   const call = () => publish(turn, 'Update map labels', 'merge');
   assert.match((await call()).notes.join(' '), /First commit/);
   const step = recordStart({
@@ -105,6 +126,7 @@ test('publish only the journaled commit, require review on ambiguity, reject sta
     assert.ok(answerPermit(question.id, question.code, true, undefined, undefined, stage));
     const answer = await pendingChoice;
     assert.match(answer.notes.join(' '), /PR #42/);
+    assert.equal(answer.actionOutcome, 'changed');
     const job = await load(chat);
     assert.equal(job?.step, stage);
     assert.equal(job?.state, stage === 'create' ? 'created' : 'waiting');

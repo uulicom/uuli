@@ -7,7 +7,7 @@
     type Layout,
     type Order
   } from '#lib/chats/chat-order.ts';
-  import { pulls, watchPulls } from '#lib/chats/pulls.svelte.ts';
+  import { pulls, resources, watchPulls } from '#lib/chats/pulls.svelte.ts';
   $effect(watchPulls);
   import DeleteWork, { deletionWork } from '#lib/chats/DeleteWork.svelte';
   import { unfinished } from '#lib/unfinished.svelte.ts';
@@ -897,6 +897,7 @@
 {#snippet row(c: ChatRow)}
   {@const on = page.url.pathname === `/chats/${c.id}`}
   {@const status = statuses.get(c.id)}
+  {@const count = resources.servers.filter((s) => s.chat === c.id).length}
   {@const active = chats.thinking[c.id] ? chats.active[c.id] : undefined}
   {@const sel = picked.has(c.id)}
   {@const menuOpen = menu?.kind === 'chat' && menu.id === c.id}
@@ -946,6 +947,14 @@
                 <Icon name={status.icon} size={13} />
               </span>{/if}
             <span class="min-w-0 flex-1 truncate">{titleOf(c)}</span>
+            {#if count}<span
+                class="inline-flex shrink-0 items-center gap-1 text-caption tabular-nums text-content-muted"
+                title={count + (count === 1 ? ' server running' : ' servers running')}
+              >
+                <Icon name="server" size={13} />{count}<span class="sr-only">
+                  {count === 1 ? ' server' : ' servers'}
+                </span>
+              </span>{/if}
             {#if unfinished('chat:' + c.id).entry}
               <span class="text-accent-label text-caption">Draft</span>
             {/if}

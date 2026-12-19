@@ -30,6 +30,8 @@ export interface LiveLine {
 
 /** What one tool call read: its lines under a heading, and Uuli's own words about them. */
 export interface LiveRead {
+  /** Non-file actions can succeed without creating a source line. */
+  actionOutcome?: 'changed' | 'read';
   failed?: true;
   refused?: true;
   webFailure?: 'timeout' | 'limit' | 'unverified' | 'cancelled';
@@ -46,6 +48,11 @@ export interface LiveRead {
 
 /** A read that found nothing to send, with Uuli's own words saying why. */
 export const said = (note: string): LiveRead => ({ heading: '', lines: [], notes: [note] });
+
+export const actionResult = (note: string, actionOutcome: 'changed' | 'read'): LiveRead => ({
+  ...said(note),
+  actionOutcome
+});
 
 export const waitingFor = (note: string): LiveRead => ({ ...said(note), waiting: true });
 

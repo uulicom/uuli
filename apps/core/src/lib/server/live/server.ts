@@ -50,6 +50,8 @@ import { hasWebSearch, searchWeb } from './web-search.ts';
 import { searchHistory } from './history.ts';
 import { pageWait, readPage } from './pages.ts';
 import { chatScope, othersEntered, othersReadIn } from './taint.ts';
+import { browsers, requestBrowser } from './preview-browser.ts';
+import { manageServer } from './dev-server.ts';
 import { checkoutPull } from './checkout-pull.ts';
 import { publish, pullStatus } from './pull-request.ts';
 import { said, type LiveRead } from './lines.ts';
@@ -138,6 +140,7 @@ export const TOOL_MS: Record<LiveTool, number> = {
   list_checks: 5_000,
   // A run takes as long as its own limit, and the copy of the folder before it.
   run_check: RUN_MS_MAX + PERMIT_WAIT_MS + 60_000,
+  dev_server: PERMIT_WAIT_MS + 60000,
   pull_request: PERMIT_WAIT_MS + 540000,
   request_mac_command: RUN_MS_MAX + 2 * PERMIT_WAIT_MS + 60_000,
   run_command: RUN_MS_MAX + 2 * PERMIT_WAIT_MS + 60_000,
@@ -388,6 +391,11 @@ async function answer(
         ...(got.webFailure ? { 'uuli/webFailure': got.webFailure } : {})
       }
     };
+  // PR and server tools report a receipt or status, not a file change or citation.
+  if (got.actionOutcome && !got.refused && !got.lines.length && WRITES.has(tool)) {
+    if (got.actionOutcome === 'changed') (turn.made ??= []).push(tool);
+    return { ...text(out), _meta: { 'uuli/outcome': got.actionOutcome } };
+  }
   if (WRITES.has(tool) && !got.lines.length)
     return { ...text(out || 'Nothing changed.'), isError: true };
   if (WRITES.has(tool)) (turn.made ??= []).push(tool);
@@ -887,15 +895,17 @@ function hearTurn(server: McpServer, turn: LiveTurn, pending: LiveTool[]): void 
             ? 'failed'
             : waiting
               ? 'waiting'
-              : KEEPS.has(tool as LiveTool)
-                ? keptOutcome(tool, verdict, !!isError)
-                : !WRITES.has(tool as LiveTool) && isError
-                  ? 'refused'
-                  : !WRITES.has(tool as LiveTool)
-                    ? 'read'
-                    : isError
-                      ? 'refused'
-                      : 'changed';
+              : meta?.['uuli/outcome'] === 'read' && !isError
+                ? 'read'
+                : KEEPS.has(tool as LiveTool)
+                  ? keptOutcome(tool, verdict, !!isError)
+                  : !WRITES.has(tool as LiveTool) && isError
+                    ? 'refused'
+                    : !WRITES.has(tool as LiveTool)
+                      ? 'read'
+                      : isError
+                        ? 'refused'
+                        : 'changed';
         record(
           'mcp.live',
           {
@@ -1441,10 +1451,23 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
       {
         title: 'Offer a work session',
         description:
-          'Shows a work session card for one Git repo, with the choice of a new isolated Git worktree or the current checkout. Call it when they ask for work in a repo that needs a session: running its tests, checks or commands, committing, or changes inside the repo. Offer this first, before making changes. End your reply after the offer. Uuli can continue after approval. Never ask them to type Continue.',
-        inputSchema: { path: filePath(turn).describe('The repo, such as "~/code/app"') }
+          'Shows a work session card for one Git repo. Call it when they ask for work in a repo that needs a session: running its tests, checks or commands, committing, or changes inside the repo. Offer this first, before making changes. End your reply after the offer. Uuli can continue after approval. Never ask them to type Continue.',
+        inputSchema: {
+          path: filePath(turn).describe('The repo, such as "~/code/app"'),
+          ...(turn.write?.canPreview
+            ? {
+                purpose: z
+                  .enum(['checkout-pr', 'dev-server'])
+                  .optional()
+                  .describe(
+                    'Use checkout-pr to check out or test an existing PR, including when starting servers. Use dev-server to start a managed local server without checkout. Omit for ordinary work.'
+                  )
+              }
+            : {})
+        }
       },
-      ({ path }) => answer(turn, 'offer_work_session', async () => offerSession(turn, path))
+      ({ path, purpose }) =>
+        answer(turn, 'offer_work_session', async () => offerSession(turn, path, purpose))
     );
     return;
   }
@@ -1468,6 +1491,27 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     ({ name }) => answer(turn, 'run_check', () => runCheck(turn, name))
   );
   if (turn.write.macCommand) {
+    if (turn.write.session?.worktree)
+      server.registerTool(
+        'dev_server' satisfies LiveTool,
+        {
+          title: 'Manage a local development server',
+          description:
+            'Start a sandboxed foreground dev server in this isolated worktree. Inspect package scripts first. Provide the command and its exact port (bind to 127.0.0.1). Use distinct ports for multiple servers. Use status to list them. Pass port to check, restart or stop one. Use open with port and browser when asked to open a page. No browser history permission needed. Never background a shell command.',
+          inputSchema: {
+            action: z.enum(['start', 'status', 'stop', 'restart', 'open']),
+            command: z.string().trim().min(1).max(500).optional(),
+            browser: z.enum(browsers).optional(),
+            port: z.number().int().min(1024).max(65535).optional()
+          }
+        },
+        (input) =>
+          answer(turn, 'dev_server', () =>
+            input.action === 'open'
+              ? requestBrowser(turn, input.port, input.browser)
+              : manageServer(turn, { ...input, action: input.action })
+          )
+      );
     if (turn.write.session?.worktree)
       server.registerTool(
         'pull_request' satisfies LiveTool,

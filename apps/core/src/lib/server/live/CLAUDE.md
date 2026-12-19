@@ -78,6 +78,12 @@ Ruling: `docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md`. Under the
 
 Routes: `/api/chats/[id]/installs` (cards with codes; install, not now, uninstall), `/api/installs` (the switch, "Tools Uuli installed", uninstall), `/api/chats/[id]/work` `{ fetchesFine }`. UI: `lib/chats/InstallCard.svelte`, `installs.svelte.ts`, "Allow downloads" in `WorkBar.svelte`, `lib/settings/LiveInstalls.svelte`. Test: `test/installs.test.ts` (a stand-in runner; the box test runs on the Mac only).
 
+## Local project previews in Dev
+
+- `mode.ts` can prepare an approved isolated Auto project for a direct development request. Each PR checkout, server start or restart, and model-requested browser launch needs a separate decision in `preview-approval.ts`.
+- `checkout-pull.ts` fetches a numbered GitHub pull request and changes only a pristine Uuli worktree. `resources.ts` keeps checkout and publication links with the chat.
+- `dev-server.ts` tracks foreground process groups by session and port. Stop one by port or stop all on session end. `preview-browser.ts` rechecks ownership and the HTTP response before opening a loopback page. Test with disposable repositories, local servers and stand-in browser calls in `test/live-writes.test.ts` and `test/preview-browser.test.ts`.
+
 ## Wiring
 
 Wiring: `ask.ts` opens the turn and adds its lines to the answer's evidence; `ai/call.ts` passes it to `agent-tools.ts` `toolArgs`, which writes the server and token into the call's 0600 file (Claude) or a `-c` entry with the token in `UULI_LOCAL_TOKEN` (Codex). `answer-rules.ts` `sourcesRule` tells the AI what it can read. Tests: `test/live-server.test.ts`, `test/live-chat.test.ts`, `test/live-pages.test.ts`, and the read tools' part of `test/ai-call.test.ts`.

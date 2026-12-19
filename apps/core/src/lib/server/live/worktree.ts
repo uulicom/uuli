@@ -316,7 +316,7 @@ export async function reviewChatTrees(ids: string[], busy: (chat: string) => boo
   const rows = [];
   for (const target of await chatCheckouts(ids)) {
     const review =
-      busy(target.chat) || commandsRunning() || starting.has(target.chat)
+      busy(target.chat) || commandsRunning(target.folder) || starting.has(target.chat)
         ? { reason: inUse }
         : await reviewRemoval(target);
     rows.push({
@@ -481,7 +481,8 @@ export async function removeWorktree(
     if ('reason' in check) return failure(check.reason);
     if ((permanent ? check.deleteToken : check.token) !== token)
       return failure('The worktree changed. Review it again before cleanup.');
-    if (answering() || commandsRunning() || !removable(session, tree)) return failure(inUse);
+    if (answering() || commandsRunning(session.folder) || !removable(session, tree))
+      return failure(inUse);
     release = reserveCheckout(session);
     if (!release) return failure(inUse);
     const step = recordStart({
