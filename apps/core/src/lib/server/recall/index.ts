@@ -17,7 +17,14 @@ import {
   userDayStart,
   WEEKDAYS
 } from '@uuli/contract';
-import { memory, type Memory, type NodeRow, type SearchHit } from '@uuli/memory';
+import {
+  breathe,
+  memory,
+  type EntityName,
+  type Memory,
+  type NodeRow,
+  type SearchHit
+} from '@uuli/memory';
 import { embed, embedOne, similarity } from '@uuli/models';
 import { shorten, tokenize } from '@uuli/topics';
 import {
@@ -34,8 +41,8 @@ import type { Member } from '../life/candidates.ts';
 import { whereNow } from '../life/place.ts';
 import { addressLine, bucketLine, lifeBuckets, whereLine } from '../life/store.ts';
 import { nameSpeaker, sphereLines } from '../people.ts';
-import { linesFor } from '../picture/effects.ts';
-import { readPicture } from '../picture/index.ts';
+import { timeRead } from '../timing.ts';
+import { carePicture, linesFor } from '../picture/effects.ts';
 import { maySayNode } from '../gate/calendar.ts';
 import { EXITS, heldSince, type Gate } from '../gate/index.ts';
 import type { PassagePart } from '../gate/types.ts';
@@ -203,18 +210,29 @@ const strings = (x: unknown): string[] =>
 
 const escape = (s: string) => s.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
 
-/** Whether `name` stands in `text` as a whole word or phrase, in any case or only as written. */
-function namesWhole(
-  text: string,
-  name: string,
-  match: 'any case' | 'as written' = 'any case'
-): boolean {
-  const n = name.trim();
-  if (n.length < 3) return false;
-  return new RegExp(
-    `(^|[^\\p{L}\\p{N}])${escape(n)}($|[^\\p{L}\\p{N}])`,
-    match === 'any case' ? 'iu' : 'u'
-  ).test(text);
+/**
+ * Most names cannot occur in this question. Reject those with a literal check before compiling
+ * the Unicode word boundaries. Outside ASCII, /iu folds more than lowercasing does (e.g. ς and σ).
+ */
+function namesWhole(text: string) {
+  const ascii = /^[\x00-\x7f]*$/;
+  // Smart quotes and accented words elsewhere in the question cannot alter an ASCII match.
+  // Leave the exceptional letters that /iu treats as ASCII (ſ, K) to the regex engine.
+  const foldsToAscii = /[a-z]/iu.test(text.replace(/[A-Za-z]+/g, ''));
+  const lower = foldsToAscii ? null : text.toLowerCase();
+  return (name: string, exact = false): boolean => {
+    const n = name.trim();
+    if (n.length < 3 || n.length > text.length) return false;
+    if (exact) {
+      if (!text.includes(n)) return false;
+    } else if (lower !== null && ascii.test(n)) {
+      if (!lower.includes(n.toLowerCase())) return false;
+    } else if (!new RegExp(escape(n), 'iu').test(text)) return false;
+    return new RegExp(
+      `(^|[^\\p{L}\\p{N}])${escape(n)}($|[^\\p{L}\\p{N}])`,
+      exact ? 'u' : 'iu'
+    ).test(text);
+  };
 }
 
 /** The edge kinds a walk follows. Not `in-bucket`: a bucket links everything it holds. */
@@ -232,25 +250,36 @@ const fullName = (label: string) => label.trim().toLowerCase().split(/\s+/).join
  * Will. One person met twice (by email and on WhatsApp, two nodes with one name) is still one
  * name: each node with it is named (a blind run, 8 Dec: two "Dana Iyer" and "Dana" found neither).
  */
-async function namedThings(mem: Memory, question: string): Promise<NodeRow[]> {
-  const things = await mem.nodes({ type: 'entity' });
+async function namedThings(
+  things: EntityName[],
+  question: string,
+  signal?: AbortSignal
+): Promise<string[]> {
+  const matches = namesWhole(question);
   const firsts = new Map<string, Set<string>>();
-  for (const n of things.filter(isPerson)) {
-    const first = firstName(n.label);
-    firsts.set(first, (firsts.get(first) ?? new Set()).add(fullName(n.label)));
-  }
-  const byFirstName = (n: NodeRow) =>
-    isPerson(n) &&
-    firsts.get(firstName(n.label))?.size === 1 &&
-    namesWhole(question, firstName(n.label), 'as written');
-  return things
-    .filter(
-      (n) =>
-        [n.label, ...strings(n.facts.aliases), ...strings(n.facts.handles)].some((x) =>
-          namesWhole(question, x)
-        ) || byFirstName(n)
+  const candidates: { id: string; first?: string }[] = [];
+  for (const [i, node] of things.entries()) {
+    if (i % 512 === 0) {
+      await breathe();
+      signal?.throwIfAborted();
+    }
+    const first = isPerson(node) ? firstName(node.label) : '';
+    // Even a full match counts against another person's first name. Check uniqueness only
+    // for first names present in the question, then take the first five in memory's order.
+    const byFirst = first && matches(first, true);
+    if (byFirst) firsts.set(first, (firsts.get(first) ?? new Set()).add(fullName(node.label)));
+    if (
+      matches(node.label) ||
+      strings(node.facts.aliases).some((a) => matches(a)) ||
+      strings(node.facts.handles).some((h) => matches(h))
     )
-    .slice(0, 5);
+      candidates.push({ id: node.id });
+    else if (byFirst) candidates.push({ id: node.id, first });
+  }
+  return candidates
+    .filter(({ first }) => !first || firsts.get(first)?.size === 1)
+    .slice(0, 5)
+    .map(({ id }) => id);
 }
 
 /** The nodes a query is `about`, in its order. A hidden or missing id is dropped. */
@@ -323,12 +352,14 @@ async function walkFrom(
   starts: NodeRow[],
   now: Date,
   withText: boolean,
-  gate: Gate
+  gate: Gate,
+  signal?: AbortSignal
 ): Promise<{ line: Candidate; kind: WalkKind }[]> {
   const out: { line: Candidate; kind: WalkKind; node?: string }[] = [];
   const fenced = fencesTheirs(gate, withText);
   let list: KeeperNow[] | undefined;
   for (const n of starts.filter((s) => maySayNode(s, gate))) {
+    signal?.throwIfAborted();
     out.push({ line: startLine(n, gate), kind: 'node', node: n.id });
     const near = await mem.db.query<NodeRow>(
       `select n.* from edges e
@@ -337,7 +368,9 @@ async function walkFrom(
        order by e.weight desc limit 6`,
       [n.id, WALK_KINDS]
     );
+    signal?.throwIfAborted();
     const replaced = await replacedNodes(near.rows);
+    signal?.throwIfAborted();
     for (const m of near.rows.filter((r) => maySayNode(r, gate) && !replaced.has(r.id)))
       out.push({ line: nodeLine(m, gate), kind: 'node', node: m.id });
     if (n.type !== 'entity') continue;
@@ -352,6 +385,7 @@ async function walkFrom(
         .slice(0, 8)
     };
     // Each item as it stands now (`truth/`): its status after settling, and what is open.
+    signal?.throwIfAborted();
     const settled = await settledItems(
       keepers.rows.map((k) => k.id),
       now
@@ -378,6 +412,7 @@ async function walkFrom(
         }
       });
     }
+    signal?.throwIfAborted();
     const moments = await mem.db.query<{
       id: string;
       at: Date;
@@ -435,6 +470,7 @@ async function walkFrom(
       });
     }
   }
+  signal?.throwIfAborted();
   const vectors = await storedVectors(
     mem,
     out.flatMap((x) => x.node ?? [])
@@ -451,10 +487,12 @@ async function walkFrom(
  */
 async function people(
   mem: Memory,
+  things: EntityName[],
   now: Date,
   gate: Gate,
   /** Only the People page's lines: who each person is to them, as they wrote it. */
-  pageOnly = false
+  pageOnly = false,
+  signal?: AbortSignal
 ): Promise<{ lines: Candidate[]; failed: boolean }> {
   if (pageOnly) {
     const sphere = await sphereLines(gate).catch((e: unknown) => {
@@ -472,8 +510,9 @@ async function people(
      where kind = 'message' and at >= $1 group by h`,
     [new Date(now.getTime() - 90 * DAY_MS).toISOString()]
   );
+  signal?.throwIfAborted();
   const byHandle = new Map(counts.rows.map((r) => [r.handle, r.n]));
-  const persons = (await mem.nodes({ type: 'entity' }))
+  const persons = things
     .filter(isPerson)
     .map((n) => {
       const handles = strings(n.facts.handles);
@@ -751,18 +790,11 @@ async function topics(
  * gate before a name in it becomes a role. Held lines come back `held` to keep their numbers. What
  * the user told Uuli is read from the truth layer (`toldLines`), not here.
  */
-async function pictured(
-  mem: Memory,
-  gate: Gate,
-  qvec: number[] | null,
-  withText: boolean,
-  now: Date
-): Promise<{ cares: Candidate[] }> {
-  void mem;
-  void qvec;
+async function pictured(gate: Gate, withText: boolean, now: Date): Promise<{ cares: Candidate[] }> {
   const hears = EXITS[gate.exit].picture;
   if (!hears) return { cares: [] };
-  const picture = await readPicture();
+  const rows = await listCares();
+  const picture = carePicture(rows);
   const speak =
     EXITS[gate.exit].names !== 'as-noted'
       ? gate.name
@@ -770,9 +802,7 @@ async function pictured(
         ? null
         : await nameSpeaker().catch(() => () => undefined);
   const heard = linesFor(picture, { hears, speak });
-  const own = new Map(
-    picture.lines.filter((l) => l.section === 'cares').map((l) => [l.id, l.text])
-  );
+  const own = new Map(picture.lines.map((l) => [l.id, l.text]));
   const caresKept = new Set(
     (
       await gate.keep(heard.cares.map((line) => ({ line, text: own.get(line.id) ?? line.text })))
@@ -782,7 +812,7 @@ async function pictured(
   // (`live/care-done.ts`); every reader hears when it was last done and whether it is due, so the
   // AI raises it only when it is.
   const idOf = (id: string) => (gate.exit === 'chat' ? `(id care:${id}) ` : '');
-  const careOf = new Map((await listCares().catch(() => [])).map((c) => [c.id, c]));
+  const careOf = new Map(rows.map((c) => [c.id, c]));
   const cares = heard.cares.map((line): Candidate => {
     const care = careOf.get(line.id);
     const when = care ? timing(care, now) : '';
@@ -1032,12 +1062,17 @@ export async function recall(
     /** Rank only evidence for this explicit lookup before filling any section's budget. */
     search?: {
       vector: number[] | null;
+      signal?: AbortSignal;
       matches: Awaited<ReturnType<typeof memoryMatches>>;
       scores: Map<string, number>;
     };
   }
 ): Promise<Recalled> {
   const { gate } = opts;
+  // A live search can expire while another request holds the database. Stop between reads
+  // and before any model work, without interrupting the shared connection or the gate's ledger.
+  const signal = opts.search?.signal;
+  signal?.throwIfAborted();
   const core = opts.core === true;
   // The gate keeps one running count for its call; recall reports the part it held itself.
   const heldBefore = gate.withheld();
@@ -1070,6 +1105,7 @@ export async function recall(
   const sayable = (h: SearchHit) => maySayNode(h, gate);
   const meaning = (await nearest(mem, vectors)).filter(sayable);
   // A hit's why: its meaning score when the meaning search found it, else a word match.
+  signal?.throwIfAborted();
   const scoreOf = new Map(meaning.map((h) => [h.id, h.score]));
   const hitWhy = <C extends Candidate>(cs: C[]): C[] =>
     cs.map((c) => {
@@ -1093,12 +1129,13 @@ export async function recall(
       : undefined);
   const around = interleave(
     meaning,
-    words.length ? (await mem.wordNodes(words, 24)).filter(sayable) : []
+    words.length ? (await mem.wordNodes(words, 24, signal)).filter(sayable) : []
   );
   const found = direct
     ? interleave(direct.nodes.filter(sayable).slice(0, FOUND_NODES), around)
     : around;
   // A node that says a claim the user replaced is not sent: their word is among the told lines.
+  signal?.throwIfAborted();
   const replaced = await replacedNodes(found);
   const hits = found.filter((h) => !replaced.has(h.id));
   const hitVectors = await storedVectors(
@@ -1106,6 +1143,7 @@ export async function recall(
     hits.map((h) => h.id)
   );
   // The headline as built, only its sentences whose claims all stand, marked as Uuli's guess.
+  signal?.throwIfAborted();
   const headline: Candidate[] = core
     ? []
     : await headlineLine().catch((e: unknown) => {
@@ -1167,6 +1205,7 @@ export async function recall(
     asOfWhen && past?.days.includes(userToday) && asOfWhen.to <= startOfDay(addDays(today, 1))
       ? undefined
       : asOfWhen;
+  signal?.throwIfAborted();
   const coming = ahead
     ? await aheadLines(ahead, {
         now,
@@ -1187,9 +1226,11 @@ export async function recall(
     (coming ?? []).flatMap((l) => (l.cite.startsWith('ahead:keeper:') ? (l.refs ?? []) : []))
   );
   // The core sends no list: the AI reads it with `list_items`.
+  signal?.throwIfAborted();
   const listBlock = core
     ? { rows: [] as ListRow[], held: [] as string[], heldText: [] as string[], unread: 0 }
     : await keepersContext(gate, withText, now);
+  signal?.throwIfAborted();
   const listRowsNewest = fencesTheirs(gate, withText)
     ? await withTheirNewest(
         listBlock.rows,
@@ -1232,21 +1273,26 @@ export async function recall(
       ...(mine ? { mine } : {})
     }));
   const list = asCandidates(listRowsNewest.rows);
+  signal?.throwIfAborted();
   const picture = core
     ? null
-    : await pictured(mem, gate, qvec, withText, now).catch((e: unknown) => {
+    : await pictured(gate, withText, now).catch((e: unknown) => {
         console.error('uuli: the picture could not be read', e);
         fail('cares');
         return null;
       });
   // What they told Uuli, as it stands: a line they corrected is gone, their word in its place.
+  signal?.throwIfAborted();
   const told: Candidate[] = EXITS[gate.exit].picture
     ? (
-        await toldLines(qvec, now, EXITS[gate.exit].picture ?? 'inside').catch((e: unknown) => {
-          console.error('uuli: what they told Uuli could not be read', e);
-          fail('told');
-          return [];
-        })
+        await toldLines(qvec, now, EXITS[gate.exit].picture ?? 'inside', true, signal).catch(
+          (e: unknown) => {
+            signal?.throwIfAborted();
+            console.error('uuli: what they told Uuli could not be read', e);
+            fail('told');
+            return [];
+          }
+        )
       ).map((l) => ({
         ...l,
         part: 'told' as const,
@@ -1273,14 +1319,20 @@ export async function recall(
           fail('buckets');
           return [] as Candidate[];
         });
-  const about = await aboutNodes(mem, q.about ?? []);
-  const named = (await Promise.all(asked.map((line) => namedThings(mem, line)))).flat();
-  const starts = [...about, ...named].filter(
-    (n, i, all) => all.findIndex((x) => x.id === n.id) === i
-  );
+  signal?.throwIfAborted();
+  // The named things and the most messaged people use the same visible entities.
+  const things = core ? [] : await timeRead('recall.entities', () => mem.entityNames(signal));
+  const named: string[] = [];
+  for (const line of asked)
+    named.push(...(await timeRead('recall.names', () => namedThings(things, line, signal))));
+  signal?.throwIfAborted();
+  // Read complete nodes only for the starts, rechecking visibility after the name scan.
+  const starts = await aboutNodes(mem, [...new Set([...(q.about ?? []), ...named])]);
+  const about = starts.filter((n) => q.about?.includes(n.id));
   // The people sheet goes with every question: it carries who each person is to the user. The
   // core sends the People page's lines alone, as the user wrote them.
-  const folks = await people(mem, now, gate, core);
+  signal?.throwIfAborted();
+  const folks = await timeRead('recall.people', () => people(mem, things, now, gate, core, signal));
   if (folks.failed) fail('people');
   // A coming event the question finds goes beside the day's events, with its time, so Uuli's claims
   // never crowd it out; one already under Coming up is not said twice.
@@ -1288,6 +1340,7 @@ export async function recall(
     (coming ?? []).flatMap((l) => (l.cite.startsWith('ahead:node:') ? [l.cite.slice(11)] : []))
   );
   const isEvent = (h: SearchHit) => h.source === 'calendar' && h.kind === 'upcoming';
+  signal?.throwIfAborted();
   const eventHits = await settledHits(
     hitLines(
       hits.filter((h) => isEvent(h) && !underAhead.has(h.id)),
@@ -1302,6 +1355,7 @@ export async function recall(
     gate,
     !!opts.search && gate.exit === 'live:search_memory'
   );
+  signal?.throwIfAborted();
   const topicLines = core ? [] : await topics(mem, qvec, w, q.budget);
   // The list and a day ahead's calendar fill a budget of their own, so a plan always has what they
   // owe and what is on: the day's events, the day's items, the list, then any event the question found.
@@ -1309,9 +1363,11 @@ export async function recall(
   // What the question names gets room before Uuli's claims, so the one it asks about is sent: open
   // items, then the person's newest messages, then done and past items. Jodie, eval 13: five done
   // items with Matt took the room and his "Yep I'll get them" was cut.
-  const walked = await walkFrom(mem, starts, now, withText, gate);
+  signal?.throwIfAborted();
+  const walked = await walkFrom(mem, starts, now, withText, gate, signal);
   const walk = (kind: WalkKind) => walked.filter((x) => x.kind === kind).map((x) => x.line);
   const byName = because({ kind: 'named' });
+  signal?.throwIfAborted();
   const lines: Candidate[] = [
     ...told,
     ...because({ kind: 'order', note: 'what matters to them' })(picture?.cares ?? []),
@@ -1335,6 +1391,7 @@ export async function recall(
               now,
               ...(w ? { w } : {}),
               held: !!w,
+              signal,
               search: !!opts.search
             }
           )
@@ -1402,6 +1459,7 @@ export async function recall(
       direct: line === question ? direct?.passages : undefined
     });
   // The core sends none: the AI reads them with `search_memory` and `read_text`.
+  signal?.throwIfAborted();
   const said = await Promise.all([
     core ? [] : passagesFor(question, qvec),
     earlier[0] && !core ? passagesFor(earlier[0], vectors[1] ?? null) : []
@@ -1434,6 +1492,7 @@ export async function recall(
       n: i + 1
     })
   );
+  signal?.throwIfAborted();
   const sifted = await gate.sift(numbered.filter((c) => !c.held));
   // What was held that bears on the question: in the time asked about, or near it by meaning. The
   // rest is counted for the ledger only, so an answer never mentions a hold that has nothing to do
@@ -1448,10 +1507,12 @@ export async function recall(
       vector: line.vector
     }))
   ];
-  const matters = await heldMatters(heldRead, question, qvec).catch((e: unknown) => {
+  const matters = await heldMatters(heldRead, question, qvec, signal).catch((e: unknown) => {
+    signal?.throwIfAborted();
     console.error('uuli: whether what was held bears on the question could not be read', e);
     return heldRead.map(() => true);
   });
+  signal?.throwIfAborted();
   gate.aside(besides(heldRead, matters));
   // A held line keeps its place and its number as a stand-in: a timed one as its time (`heldAs`),
   // so a day the user's own settings hold something on is never read as free, and any other that
@@ -1488,7 +1549,10 @@ export async function recall(
     const unstored = qvec
       ? allowed.filter((l) => !l.vector && (l.cite === 'reveal' || l.cite.startsWith('cares:')))
       : [];
-    const vectors = await embed(unstored.map((l) => l.text));
+    const vectors = await embed(
+      unstored.map((l) => l.text),
+      { signal }
+    );
     const extra = new Map(unstored.map((l, i) => [l.n, vectors[i]]));
     const related = new Set(walked.map(({ line }) => line.cite));
     const direct = new Set(starts.map((n) => n.id));
@@ -1513,6 +1577,7 @@ export async function recall(
       if (rank) ranks.set(line.n, rank);
     }
   }
+  signal?.throwIfAborted();
   const kept = search
     ? allowed.filter((l) => ranks.has(l.n)).sort((a, b) => ranks.get(b.n)! - ranks.get(a.n)!)
     : allowed;

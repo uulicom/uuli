@@ -198,6 +198,58 @@ describe('the local endpoint', () => {
     }
   });
 
+  for (const stop of ['timeout', 'end turn'] as const)
+    test(`a memory search stops after its current model call on ${stop}`, async (t) => {
+      const { useEmbedder } = await import('@uuli/models');
+      const mem = await memory();
+      const queries = t.mock.method(mem.db, 'query');
+      const turn = openTurn({
+        agent: ACCESS.agent,
+        access: ACCESS,
+        firstLine: 1,
+        now: new Date()
+      })!;
+      const started = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      const embed = ownAxes();
+      let signal: AbortSignal | undefined;
+      useEmbedder(async (texts, opts) => {
+        if (texts[0] === 'orchard schedule') {
+          signal = opts.signal;
+          started.resolve();
+          await resume.promise;
+        }
+        return embed(texts);
+      });
+      try {
+        t.mock.timers.enable({ apis: ['setTimeout'] });
+        const slow = call(turn.token, 'search_memory', { query: 'orchard schedule' });
+        await started.promise;
+        if (stop === 'timeout') t.mock.timers.tick(10_000);
+        else closeTurn(turn);
+        assert.match(await slow, stop === 'timeout' ? /too long/ : /question has ended/);
+        assert.ok(signal?.aborted);
+        if (stop === 'timeout') {
+          assert.equal(turn.signal.aborted, false);
+          const next = await call(turn.token, 'search_memory', { query: 'pear varieties' });
+          assert.match(next, /No matching evidence/);
+          assert.equal((await mem.egress({ limit: 5 })).length, 2);
+        }
+        const before = queries.mock.callCount();
+        resume.resolve();
+        await new Promise<void>((done) => setImmediate(done));
+        assert.equal(
+          queries.mock.callCount(),
+          before,
+          'no more reads when the late vector arrives'
+        );
+      } finally {
+        resume.resolve();
+        useEmbedder(ownAxes());
+        closeTurn(turn);
+      }
+    });
+
   test('a chat can search the public web with either login and the Mac read switch off', async () => {
     const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
     const { fakeCli, claudeStream, codexStream } = await import('./fake-cli.ts');

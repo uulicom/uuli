@@ -3,6 +3,7 @@
 // suggest; code checks every number, id and switch it names, and nothing else.
 // docs/decisions/2026-12-10_uuli-suggests-what-it-could-do-next.md
 import { createHash } from 'node:crypto';
+import { setImmediate } from 'node:timers/promises';
 import type { AccessChoice, ClaimId } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import {
@@ -19,13 +20,14 @@ import {
 import type { Words } from '../platform.ts';
 import { afterRunState } from './after-run.ts';
 import { callAi } from './ai/call.ts';
+import { listCares } from './cares/store.ts';
 import { openGate, type SealedRequest } from './gate/index.ts';
 import type { Part } from './gate/types.ts';
 import { contactNames, withContactNames } from './gate/names.ts';
 import { lifeBuckets } from './life/store.ts';
-import { linesFor } from './picture/effects.ts';
+import { carePicture, linesFor } from './picture/effects.ts';
 import { markGuess } from './picture/guess.ts';
-import { readPicture } from './picture/index.ts';
+import { timeRead } from './timing.ts';
 import { aheadLines } from './recall/ahead.ts';
 import { slottedParts, TOLD_HEADING } from './recall/prompt.ts';
 import { forgetsSoFar, inMirrorTurn } from './run-turn.ts';
@@ -248,7 +250,7 @@ export async function ideasPrompt(now = new Date()): Promise<IdeasPrompt> {
     })
   );
 
-  const cares = linesFor(await readPicture(), { hears: 'inside', speak: null }).cares;
+  const cares = linesFor(carePicture(await listCares()), { hears: 'inside', speak: null }).cares;
   const careLines = await gate.keep(cares.map((c) => ({ text: c.text, vector: c.vector })));
 
   const ahead = await aheadLines(
@@ -429,13 +431,15 @@ export function lookForIdeas(now = new Date()): Promise<void> {
 }
 
 async function askIdeas(now: Date): Promise<void> {
+  // Give Home's pending reads a turn before building the next prompt in the background.
+  await setImmediate();
   const mem = await memory();
   const access = await mem.getSetting<AccessChoice>('access');
   if (!access?.agent) return;
   const read = await inMirrorTurn(async () =>
     (await mem.getSetting<string>('summary')) && (await mem.latestReveal())
       ? {
-          prompt: await ideasPrompt(now),
+          prompt: await timeRead('ideas.prepare', () => ideasPrompt(now)),
           forgets: forgetsSoFar(),
           aside: new Set(((await mem.getSetting<Aside[]>('ideas-aside')) ?? []).map((a) => a.id))
         }
@@ -473,8 +477,12 @@ export async function ideasView(now = new Date()): Promise<IdeasView> {
   const look = await mem.getSetting<Look>('ideas');
   const aside = new Set(((await mem.getSetting<Aside[]>('ideas-aside')) ?? []).map((a) => a.id));
   const later = (await mem.getSetting<Record<string, string>>('ideas-later')) ?? {};
+  // Home polls while a look is running. Check only the claims the saved cards depend on.
+  const ids = [...new Set(look?.ideas.flatMap((i) => i.restsOn) ?? [])];
   const stands = new Set(
-    (await standing({ sources: ['uuli.reveal'], slots: [null] })).map((c) => c.id)
+    ids.length
+      ? (await standing({ ids, sources: ['uuli.reveal'], slots: [null] })).map((c) => c.id)
+      : []
   );
   const ideas = (look?.ideas ?? [])
     // Older Make cards had no checked piece or prompt and could promise work in other apps.

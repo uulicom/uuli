@@ -136,7 +136,8 @@ export async function toldLines(
   now: Date,
   hears: 'inside' | 'connected' = 'inside',
   /** Say how long ago each was said: a chat's prompt does, the reveal's and the Mirror's do not. */
-  aged = true
+  aged = true,
+  signal?: AbortSignal
 ): Promise<TruthLine[]> {
   // Only what holds today: a line told "from 1 January" waits for its day, and the line it
   // replaced is kept for the days before (`truth/holds.ts`).
@@ -144,7 +145,7 @@ export async function toldLines(
     await standing({ sources: ['you', LEARNED_SOURCE], slots: [null] }),
     now
   ).filter(toldUuli);
-  const near = await nearestClaims(told, qvec);
+  const near = await nearestClaims(told, qvec, signal);
   const first = new Set(near.slice(0, NEAREST_TOLD).map((n) => n.claim.id));
   // What the user told Uuli themselves goes before what a chat learned, even a learned line they
   // made their own with "That's me".
@@ -195,7 +196,13 @@ export async function uuliLines(
   qvec: number[] | null,
   about: readonly string[],
   hiddenTopics: ReadonlySet<string>,
-  opts: { now: Date; w?: { from?: string; to?: string }; held?: boolean; search?: boolean }
+  opts: {
+    now: Date;
+    w?: { from?: string; to?: string };
+    held?: boolean;
+    search?: boolean;
+    signal?: AbortSignal;
+  }
 ): Promise<TruthLine[]> {
   const q = { sources: ['uuli.reveal', 'uuli.mirror', 'uuli.topics'], slots: [null] };
   // A line whose window is not today (one a telling replaced from a day on) comes only with
@@ -206,7 +213,7 @@ export async function uuliLines(
   ].filter((c) => !c.handle?.startsWith('headline:') && !hiddenTopics.has(c.subject));
   const aboutThem = about.length ? all.filter((c) => c.about.some((id) => about.includes(id))) : [];
   // With no question nothing is near, so none comes that way (else every claim would go).
-  const nearest = qvec ? (await nearestClaims(all, qvec)).slice(0, UULI_LINES) : [];
+  const nearest = qvec ? (await nearestClaims(all, qvec, opts.signal)).slice(0, UULI_LINES) : [];
   const near = nearest.map((n) => n.claim);
   const vectors = new Map(nearest.map((n) => [n.claim.id, n.vector]));
   // What the user said still holds is theirs now, said with no guess mark.

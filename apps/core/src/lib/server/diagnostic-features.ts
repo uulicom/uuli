@@ -12,6 +12,21 @@ export const featureEvents = {
   'openBrain.import': z.strictObject({
     outcome: z.enum(['complete', 'review', 'cancelled', 'failed', 'local', 'remote', 'stale'])
   }),
+  'read.slow': z.strictObject({
+    phase: z.enum([
+      'search.vector',
+      'search.index',
+      'recall.entities',
+      'recall.names',
+      'recall.people',
+      'recall.claims',
+      'ideas.prepare',
+      'order.list',
+      'cares.refresh',
+      'processors.run'
+    ]),
+    ms: count
+  }),
   'database.operation': z.strictObject({
     operation: z.enum([
       'connect',

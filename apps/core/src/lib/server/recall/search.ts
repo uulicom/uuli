@@ -2,6 +2,7 @@
 import { memory } from '@uuli/memory';
 import { embedOne } from '@uuli/models';
 import type { Gate } from '../gate/index.ts';
+import { timeRead } from '../timing.ts';
 import { FIND_MEANING, listFound, memoryMatches, searchWords, tokensOf } from '../kept-search.ts';
 import { recall, type SentLine } from './index.ts';
 import { findLines, type FoundLine } from './find.ts';
@@ -18,28 +19,44 @@ export async function searchContext(
     offset?: number;
     about?: string[];
     vector?: (q: string) => Promise<number[]>;
+    signal?: AbortSignal;
   } = {}
 ) {
+  const { signal } = options;
+  signal?.throwIfAborted();
   const connected = gate.exit === 'mcp:search_thoughts';
   const purpose = connected ? 'mcp:search_thoughts' : 'chat';
   const budget = passageBudget(purpose);
   const limit = options.limit ?? 30;
   const mem = await memory();
   const words = searchWords(query);
-  const embedQuery = options.vector ?? ((text: string) => embedOne(text, { query: true }));
-  const vector = query.trim() ? await embedQuery(query.trim()).catch(() => null) : null;
-  const [matches, listed, names] = await Promise.all([
-    memoryMatches(mem, words, vector, FIND_MEANING, (p) => maySend(p, gate, gate.passages)),
-    listFound(words, { most: true, limit, vector, min: FIND_MEANING, now }),
-    words.length === 2 && tokensOf(query).length === 2 && !options.about?.length
-      ? mem.db.query<{ label: string }>(
-          `select distinct lower(label) as label from nodes
+  const embedQuery = options.vector ?? ((text: string) => embedOne(text, { query: true, signal }));
+  const vector = query.trim()
+    ? await timeRead('search.vector', () => embedQuery(query.trim())).catch(() => null)
+    : null;
+  signal?.throwIfAborted();
+  const [matches, listed, names] = await timeRead('search.index', () =>
+    Promise.all([
+      memoryMatches(
+        mem,
+        words,
+        vector,
+        FIND_MEANING,
+        (p) => maySend(p, gate, gate.passages),
+        signal
+      ),
+      listFound(words, { most: true, limit, vector, min: FIND_MEANING, now, signal }),
+      words.length === 2 && tokensOf(query).length === 2 && !options.about?.length
+        ? mem.db.query<{ label: string }>(
+            `select distinct lower(label) as label from nodes
           where not hidden and type = 'entity' and facts->>'kind' = 'person'
           and regexp_split_to_array(lower(label), '[^[:alnum:]]+') && $1::text[]`,
-          [words]
-        )
-      : Promise.resolve({ rows: [] })
-  ]);
+            [words]
+          )
+        : Promise.resolve({ rows: [] })
+    ])
+  );
+  signal?.throwIfAborted();
   // A shared part of a person's name cannot identify a particular family member.
   // A complete local name still gets the usual graph expansion and aliases.
   const people = names.rows.map(({ label }) => tokensOf(label));
@@ -58,9 +75,10 @@ export async function searchContext(
       now,
       withText: !connected,
       passageText: true,
-      search: { vector, matches, scores }
+      search: { vector, matches, scores, signal }
     }
   );
+  signal?.throwIfAborted();
   const activity = connected
     ? await findLines(query, { gate, now, withText: false, search: { vector, listed } })
     : [];

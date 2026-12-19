@@ -99,12 +99,19 @@ export async function orderList(
     })
   ]);
   const seen = picture ?? { lines: [] };
+  // A note can protect time without linking to a particular item. Check only the lines that
+  // can touch an item in the per-row pass. The order still sees every protected window.
+  const links = {
+    lines: seen.lines.filter((l) =>
+      l.effects.some((e) => e.kind === 'person' || e.kind === 'topic')
+    )
+  };
   const partial: OrderPart[] = [
     ...(picture ? [] : (['picture'] as const)),
     ...(ahead ? [] : (['events'] as const))
   ];
   const placed = placeAll({
-    items: open.map((k) => orderItem(k, seen)),
+    items: open.map((k) => orderItem(k, links)),
     inputs: orderInputs(seen),
     events: ahead ?? [],
     now,

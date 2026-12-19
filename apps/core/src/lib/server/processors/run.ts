@@ -73,14 +73,18 @@ async function runContract(mem: Memory, p: Processor, head: number): Promise<voi
     await mem.deleteThingsBy(p.id);
     seq = 0;
   }
-  const events = (await mem.events({ kinds: p.listens, afterSeq: seq })).filter(
-    (e) => e.seq <= head
-  );
+  if (stored?.version === p.version && seq === head) return;
   const writer = mem.writer(p.id);
   try {
-    for (const e of events) {
-      await p.apply(e, writer);
-      seq = e.seq;
+    for await (const page of mem.eventPages({
+      kinds: p.listens,
+      afterSeq: seq,
+      throughSeq: head
+    })) {
+      for (const e of page) {
+        await p.apply(e, writer);
+        seq = e.seq;
+      }
     }
     seq = head;
   } finally {
@@ -98,18 +102,30 @@ async function runCore(
   call: { head: number; now: Date; unreturned: ReadonlySet<string> }
 ): Promise<void> {
   if (!(await p.active(call.now))) return;
-  const seq = (await cursors(mem))[p.id]?.seq ?? 0;
-  const events = (await mem.events({ kinds: p.listens, afterSeq: seq })).filter(
-    (e) => e.seq <= call.head
-  );
-  const textGone = (e: LoggedEvent) =>
-    TEXT_KINDS.includes(e.kind) && typeof e.body.text !== 'string';
-  const lost = (e: LoggedEvent) => textGone(e) && call.unreturned.has(e.id);
-  const stop = events.findIndex((e) => textGone(e) && !lost(e));
-  const before = stop === -1 ? events : events.slice(0, stop);
-  const ready = before.filter((e) => !lost(e));
+  const stored = (await cursors(mem))[p.id];
+  if (stored?.seq === call.head) return;
+  // A stripped message can hold several readers at the same place across many sweeps. Stop
+  // fetching at that page. Still give the processor one ordered batch and save only on success.
+  const ready: LoggedEvent[] = [];
+  let last = stored?.seq ?? 0;
+  let seq = call.head;
+  pages: for await (const page of mem.eventPages({
+    kinds: p.listens,
+    afterSeq: last,
+    throughSeq: call.head
+  })) {
+    for (const e of page) {
+      if (TEXT_KINDS.includes(e.kind) && typeof e.body.text !== 'string') {
+        if (!call.unreturned.has(e.id)) {
+          seq = last;
+          break pages;
+        }
+      } else ready.push(e);
+      last = e.seq;
+    }
+  }
   if (ready.length) await p.run(ready, call.now);
-  await saveCursor(mem, p.id, { seq: stop === -1 ? call.head : (before.at(-1)?.seq ?? seq) });
+  if (seq !== stored?.seq) await saveCursor(mem, p.id, { seq });
 }
 
 /** Deletes each hand-off kind up to the lowest cursor among its listeners; none listening, none. */

@@ -73,7 +73,9 @@ export function peopleCares(
   const byConv = new Map<string, MsgSignal[]>();
   for (const m of msgs) {
     if (m.group || !m.conversation) continue;
-    byConv.set(m.conversation, [...(byConv.get(m.conversation) ?? []), m]);
+    const list = byConv.get(m.conversation);
+    if (list) list.push(m);
+    else byConv.set(m.conversation, [m]);
   }
   const quick: (InferredCare & { n: number })[] = [];
   const touch: (InferredCare & { n: number })[] = [];
