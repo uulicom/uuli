@@ -139,7 +139,7 @@ export async function offerNativeWork(
   if (!(await allowed())) return;
   let grant = session.preset?.native;
   if (!grant) {
-    const list = turn.write.credentialSignal ? await connections(session) : [];
+    const list = turn.write.cliSignal ? await connections(session) : [];
     const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
     try {
       const fields: Record<string, string> = { Checkout: session.shown };
