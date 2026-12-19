@@ -18,7 +18,7 @@ import { appVariable } from '../../chats/development.ts';
 import { packageProblem } from './package-failure.ts';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { uuliHome } from '@uuli/memory';
 import { logsDir, runGrouped, unavailable } from '@uuli/platform';
 import { isScratchCopy } from '../homes.ts';
@@ -313,6 +313,7 @@ export interface ProfileOptions {
   internet?: boolean;
   identity?: boolean;
   checkout?: boolean;
+  packageBin?: boolean;
 }
 
 /**
@@ -382,7 +383,12 @@ export function profile(scratch: boolean, o: ProfileOptions = {}): string {
     ...(o.checkout
       ? [
           '(allow file-read* (subpath (param "CHECKOUT")))',
-          '(deny file-read* (regex (param "LOGIN_KEYS")) (regex #"/\\.git(/|$)"))'
+          // Only the package's installed modules may have names like credential_io.js.
+          // Narrow the filename filter without reopening any other denied paths.
+          o.packageBin
+            ? '(deny file-read* (require-all (regex (param "LOGIN_KEYS")) (require-not (require-all (subpath (param "FOLDER")) (regex #"/[a-zA-Z0-9_][^/]*[.][cm]?js$")))))'
+            : '(deny file-read* (regex (param "LOGIN_KEYS")))',
+          '(deny file-read* (regex #"/\\.git(/|$)"))'
         ]
       : []),
     deny('file-read*', SECRET_DIRS.map(home)),
@@ -678,6 +684,10 @@ export async function runBoxed(opts: {
         internet,
         identity: !!isolated,
         checkout: !!opts.connected,
+        packageBin:
+          !!opts.connected &&
+          folder.endsWith('/node_modules') &&
+          real(dirname(opts.argv[0])) === join(folder, '.bin'),
         ...(net ? { net: net.kind } : {}),
         closed,
         ...(proxy ? { proxy } : {}),

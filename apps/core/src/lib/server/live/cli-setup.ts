@@ -8,7 +8,7 @@ import {
   type CredentialPrompt,
   type CliAnswer
 } from '../../credentials.ts';
-import { runBoxed } from './box.ts';
+import { runBoxed, type BoxResult } from './box.ts';
 import { record } from '../diagnostics.ts';
 import type { Fields } from '../diagnostic-events.ts';
 import { recorded } from '../ai/ledger.ts';
@@ -97,6 +97,18 @@ function receipt(file: string, message: string, changed = false): LiveRead {
       }
     ]
   };
+}
+
+// Classify before masking. Even a module name can cause the entire error line to be withheld.
+function commandStatus(run: BoxResult) {
+  if (run.timedOut) return 'The connected CLI timed out.';
+  if (run.signal) return 'The connected CLI was interrupted.';
+  if (run.code === 0) return 'Connected command completed.';
+  if (/\b(?:EPERM|EACCES)\b[^\n]*\b(?:open|stat|lstat|scandir|readlink|access)\b/i.test(run.out))
+    return 'The CLI reported a file permission error. Check sandbox access and installed dependencies before retrying. Keep the saved connection.';
+  if (/\b(?:ERR_)?MODULE_NOT_FOUND\b/.test(run.out))
+    return 'The CLI could not load a module. Check the installed dependencies. Keep the saved connection.';
+  return 'Connected command failed.';
 }
 
 // No shell, work session, inherited login, or output to the agent. Only a fixed status leaves here.
@@ -371,6 +383,7 @@ export async function connectCli(
             tokens: null,
             started: run.started,
             code: run.code,
+            status: commandStatus(run),
             output: filteredOutput(run.out, values)
           };
         }
@@ -381,12 +394,12 @@ export async function connectCli(
         );
       if (!(await matches()))
         return refuse('Access changed during execution. Output withheld. Do not retry.');
-      turn.decision?.('Used the session’s saved CLI connection.');
+      turn.decision?.(
+        result.out.ok ? 'Used the session’s saved CLI connection.' : result.out.status
+      );
       return {
         ...actionResult(
-          result.out.ok
-            ? 'Connected command completed.'
-            : 'Connected command failed or timed out. Check for partial effects before any retry.',
+          result.out.status + (result.out.ok ? '' : ' Check for partial effects before any retry.'),
           'read'
         ),
         failed: result.out.ok ? undefined : true,
@@ -580,10 +593,9 @@ export async function connectCli(
       return refuse(
         'Could not save the variables. Check CLI access for an existing set and check Keychain access. Never request values in chat.'
       );
-    turn.decision?.(
-      'You saved CLI variables in Keychain for ' +
-        (scope === 'chat' ? 'this chat.' : 'this folder.')
-    );
+    const destination = scope === 'chat' ? 'this chat' : 'all chats in this folder';
+    const savedNote = 'Saved CLI variables in Keychain for ' + destination + '. ';
+    turn.decision?.('You saved CLI variables in Keychain for ' + destination + '.');
     if (prompt.nativeAccess && savedId && (await current())) {
       const saved = (await cliSelection(chat, tool.file))?.row;
       if (
@@ -593,11 +605,12 @@ export async function connectCli(
       ) {
         turn.decision?.('You allowed this CLI for the work session.');
         return actionResult(
-          'Saved and approved for this work session. Continue now with folder_settings run_cli using this CLI name and literal args. No command ran yet.',
+          savedNote +
+            'CLI access approved for this work session. Continue now with folder_settings run_cli using this CLI name and literal args. No command ran yet.',
           'changed'
         );
       }
-      return refuse('Saved in Keychain. Session access changed before the tool could be enabled.');
+      return refuse(savedNote + 'Session access changed before the tool could be enabled.');
     }
     let message = 'No command ran. Authentication is unverified. Respect the save-only choice.';
     if (prompt.verify && args && savedId) {
@@ -608,7 +621,7 @@ export async function connectCli(
     if (savedId) decisions.set(savedId, message);
     if (turn.native)
       return actionResult(
-        'Saved in Keychain. No command ran. Respect the save-only choice. Do not try another account.',
+        savedNote + 'No command ran. Respect the save-only choice. Do not try another account.',
         'changed'
       );
     return receipt(
