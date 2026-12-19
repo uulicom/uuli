@@ -1,5 +1,6 @@
 <script lang="ts">
   import ModelPicker from '#lib/chats/ModelPicker.svelte';
+  import { restoreCaret, watchComposer } from '#lib/voice/composer-dictation.ts';
   import Attachments from '#lib/chats/Attachments.svelte';
   import { checkMarkedFiles, withMarkers } from '#lib/chats/attachments.ts';
   import { inputOffset } from '#lib/input-warning.ts';
@@ -492,7 +493,19 @@
 
   $effect(() => {
     void id;
-    void tick().then(() => box?.focus());
+    const field = box;
+    if (!field) return;
+    const stop = watchComposer(field);
+    let active = true;
+    void tick().then(() => {
+      if (!active) return;
+      field.focus({ preventScroll: true });
+      restoreCaret(field);
+    });
+    return () => {
+      active = false;
+      stop();
+    };
   });
 
   // A toast sits above the message box, so it never covers what is being typed.
@@ -1901,7 +1914,7 @@
             placeholder={listening ? 'Listening…' : 'Message Uuli'}
             aria-label="Message Uuli"
             aria-describedby={draftHint ? 'draft-warning' : undefined}
-            class="composer-scroll copyable text-reading placeholder:text-content-muted min-w-0 flex-auto resize-none bg-transparent py-1.5 pe-2 outline-none"
+            class="composer-scroll copyable cursor-text caret-content-primary text-reading placeholder:text-content-muted min-w-0 flex-auto resize-none bg-transparent py-1.5 pe-2 outline-none"
             onkeydown={typing}></textarea>
           {#if draftHint}
             <DraftWarning

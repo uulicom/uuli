@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { holdComposer } from '#lib/voice/composer-dictation.ts';
   import { HUD_CHANNEL, hudCounts, type HudChat } from '#lib/chats/hud.ts';
   import { followPermits, permits } from '#lib/permits/permits.svelte.ts';
   import Notifications from './Notifications.svelte';
@@ -515,6 +516,7 @@
   }
 
   function releaseEditor(editor?: Editor | null) {
+    editor?.composer?.cancel();
     if (editor?.id) void post({ action: 'cancel', editor: editor.id });
   }
 
@@ -1371,6 +1373,22 @@
     return data ? new Uint8Array(data) : new Uint8Array([micState.unavailable]);
   }
 
+  async function captureEditor(h: Hold): Promise<Editor | null> {
+    // Capture the original field at key-down, including search and rename
+    // fields. Never look for a new destination after recording.
+    const native = post<Editor>({ action: 'cursor', context: h.target }, h.trace);
+    if (!h.target?.own) return native;
+    const composer = await holdComposer().catch(() => null);
+    if (composer) {
+      void native.then(releaseEditor);
+      voiceState(h.trace, 'dictation', 'composer-ready');
+      return { composer };
+    }
+    const editor = await native;
+    if (!editor?.id) voiceState(h.trace, 'dictation', 'composer-unavailable');
+    return editor;
+  }
+
   async function beginHold(h: Hold) {
     starting = true;
     micPermission = false;
@@ -1387,8 +1405,7 @@
       voice: true,
       quiet: true
     });
-    if (h.kind === 'dictation' && !warpDictation(h))
-      h.editor = post<Editor>({ action: 'cursor', context: h.target }, h.trace);
+    if (h.kind === 'dictation' && !warpDictation(h)) h.editor = captureEditor(h);
     const opened = performance.now();
     async function check() {
       if (h !== held || h.released) return;
@@ -1485,7 +1502,7 @@
         voiceState(h.trace, h.kind, 'target-changed');
         return fail('Recording stopped. Try again in the original window.');
       }
-      if (warpDictation(h) && h.target?.pid !== target?.pid) h.warpMoved = true;
+      if (h.kind === 'dictation' && h.target?.pid !== target?.pid) h.targetMoved = true;
       void endHold(h);
       return;
     }
@@ -1554,7 +1571,7 @@
         : 'Use Copy transcript to paste it yourself.';
       if (warpDictation(h)) {
         const posted =
-          !h.warpMoved && (await shell<boolean>('pill_warp', { id: h.id, text: words }));
+          !h.targetMoved && (await shell<boolean>('pill_warp', { id: h.id, text: words }));
         if (h !== held) return;
         held = null;
         transcript = words;
@@ -1565,6 +1582,24 @@
       }
       const editor = await h.editor;
       if (h !== held) return;
+      if (editor?.composer) {
+        if (h.targetMoved) editor.composer.cancel();
+        const result = h.targetMoved ? 'moved' : await editor.composer.deliver(words);
+        if (h !== held) return;
+        held = null;
+        transcript = result === 'inserted' && copied ? '' : words;
+        if (result === 'inserted') {
+          voiceState(h.trace, h.kind, 'composer-inserted');
+          preview = '';
+          return done(copied ? 'Dictated and copied' : 'Dictated · Not copied');
+        }
+        voiceState(h.trace, h.kind, result === 'moved' ? 'target-changed' : 'unverified');
+        return fail(
+          (result === 'moved'
+            ? 'The original chat or cursor changed. '
+            : 'Check the chat draft before pasting. ') + recovery
+        );
+      }
       const response = editor?.id
         ? await post<{ ok?: boolean; error?: string }>(
             {
@@ -1964,7 +1999,7 @@
       .catch(() => {});
     const unlisten = listen({
       front: (f) => {
-        if (held && warpDictation(held) && held.target?.pid !== f?.pid) held.warpMoved = true;
+        if (held?.kind === 'dictation' && held.target?.pid !== f?.pid) held.targetMoved = true;
         // Another app came forward: what is open here was about the one before.
         if (front && f && f.bundle !== front.bundle) {
           if (

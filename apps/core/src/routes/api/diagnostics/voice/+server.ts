@@ -21,6 +21,7 @@ export const POST: RequestHandler = async ({ request }) => {
     'denied',
     'unavailable',
     'disconnected',
+    'composer-unavailable',
     'interrupted',
     'silent',
     'no-speech',
