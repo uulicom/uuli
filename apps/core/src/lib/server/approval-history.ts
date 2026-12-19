@@ -22,6 +22,7 @@ type Category =
   | 'child-chats'
   | 'connectors'
   | 'keychain'
+  | 'connector-reconnect'
   | 'work-session'
   | 'commands'
   | 'file-saving'
@@ -125,7 +126,12 @@ export function permitAudit(view: PermitAsk) {
     const log = (c: Category, s: Scope) => logApproval(view.chat, c, decision, s, agent);
     const recorded = await log(
       category,
-      scope ?? (view.setup ? 'always' : view.local?.downloads ? 'session' : usualScope)
+      scope ??
+        (view.setup && view.setup.setting !== 'connector-reconnect'
+          ? 'always'
+          : view.local?.downloads
+            ? 'session'
+            : usualScope)
     );
     const batch = view.chats?.choice;
     if (batch?.worktrees && decision === 'allowed') {

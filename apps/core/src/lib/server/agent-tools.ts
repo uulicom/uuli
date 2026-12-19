@@ -1,10 +1,9 @@
 import { chatAccess } from './chat-context.ts';
-// Your AI's tools: whether chats, Make something and Change may use the MCP servers of the AI
-// login the user picked. Off by default; never Uuli's own (`uuli`); only on calls the user started;
-// Claude only, and each tool asks the user first (`ai/permits.ts`). Codex cannot stop to ask, so
-// it gets none (docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md).
-// Except in an isolated web lookup, built-in tools stay off: Claude's with `--tools ''`, Codex's with `CODEX_BUILTINS_OFF` (whose
-// unified_exec flag Codex may not honour, so a shell is not proven gone).
+// Profile discovery, login and filtered tool configuration. Interactive chats use
+// the same server inventory for permissions and reconnecting a service.
+import { openGate } from './gate/index.ts';
+import { recorded } from './ai/ledger.ts';
+import { loginTarget, type LoginTarget } from './ai/connector-login.ts';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -290,6 +289,59 @@ export function chatServers(agent: AgentChoice) {
       : { url: server.url, default_tools_approval_mode: 'prompt' };
   }
   return approved;
+}
+
+export function stillConfigured(agent: AgentChoice, target: LoginTarget) {
+  const live = loginTarget(chatServers(agent), target.server);
+  return live?.endpoint === target.endpoint && live.transport === target.transport;
+}
+
+export async function reconnectService(
+  agent: AgentChoice,
+  target: LoginTarget,
+  signal: AbortSignal,
+  current: () => Promise<boolean>
+) {
+  if (agent.cli !== 'codex' && agent.cli !== 'claude') return false;
+  try {
+    const gate = await openGate('provider-login');
+    const result = await recorded(
+      {
+        gate,
+        to: 'login:' + agent.cli,
+        profile: null,
+        model: null,
+        tools: false,
+        bytes: 0,
+        pieces: 0
+      },
+      async () => {
+        if (!(await current()) || !stillConfigured(agent, target) || signal.aborted)
+          return { ok: false, tokens: null };
+        // Keep project config out of the provider's own login command.
+        const cwd = mkdtempSync(join(tmpdir(), 'uuli-login-'));
+        try {
+          const login = await runCli({
+            cli: agent.cli,
+            agent,
+            args: ['mcp', 'login', target.server],
+            ...(agent.cli === 'claude' ? { env: CLAUDEAI_CONNECTORS_OFF } : {}),
+            input: '',
+            cwd,
+            signal,
+            ms: 300_000
+          });
+          return { ok: login.code === 0 && !login.timedOut && !signal.aborted, tokens: null };
+        } finally {
+          rmSync(cwd, { recursive: true, force: true });
+        }
+      }
+    );
+    return result.ledgerId !== null && result.out.ok;
+  } catch {
+    // Sign-in output can contain OAuth URLs and account details.
+    return false;
+  }
 }
 
 /** The MCP servers that login's config names, `uuli` and disabled ones included, for Settings. */

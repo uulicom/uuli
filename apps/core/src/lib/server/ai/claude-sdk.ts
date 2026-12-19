@@ -1,3 +1,4 @@
+import { needsLogin, type LoginNotice } from './connector-login.ts';
 import { inputStream } from './steering.ts';
 import type { ChatDriver, ToolApproval } from './chat-driver.ts';
 import { record } from '../diagnostics.ts';
@@ -23,6 +24,7 @@ interface Turn {
   settings?: string;
   local: boolean;
   review?: ToolApproval;
+  onLoginRequired?: LoginNotice;
   uploads?: LinearUploads;
   writes?: import('./connector-writes.ts').ConnectorWrites;
 }
@@ -101,8 +103,9 @@ export function claudeSdk(turn: Turn): ChatDriver {
       const additions = inputStream();
       async function* prompt(): AsyncGenerator<SDKUserMessage> {
         yield { ...JSON.parse(turn.input), parent_tool_use_id: null, session_id: '' };
-        if (turn.bindInput) {
-          turn.bindInput(additions.send);
+        // Keep the control channel open through the final MCP status check.
+        if (turn.bindInput || (turn.review && turn.onLoginRequired)) {
+          turn.bindInput?.(additions.send);
           for await (const text of additions.messages()) {
             yield {
               type: 'user',
@@ -115,6 +118,10 @@ export function claudeSdk(turn: Turn): ChatDriver {
         }
       }
       let stream: Query;
+      const attempted = new Map<string, string>();
+      const failed = new Set<string>();
+      const expired = new Set<string>();
+      let pending = false;
       const mcpServers = uploads
         ? await uploadServer(uploads, () => stream, abortController.signal)
         : undefined;
@@ -200,22 +207,67 @@ export function claudeSdk(turn: Turn): ChatDriver {
                 undefined,
                 options.toolUseID
               ))
-            )
+            ) {
+              if (options.toolUseID) attempted.set(options.toolUseID, service);
               return { behavior: 'allow', updatedInput: input };
+            }
             return { behavior: 'deny', message: 'Uuli did not receive permission for this call.' };
           }
         }
       });
       try {
         for await (const event of stream) {
-          if (turn.writes && event.type === 'user' && Array.isArray(event.message.content)) {
+          if (
+            turn.review &&
+            turn.onLoginRequired &&
+            event.type === 'system' &&
+            event.subtype === 'init'
+          ) {
+            for (const server of event.mcp_servers ?? []) {
+              if (server.status === 'needs-auth') expired.add(server.name);
+              if (server.status === 'pending' || server.status === 'failed') pending = true;
+            }
+          }
+          if (event.type === 'user' && Array.isArray(event.message.content)) {
             for (const block of event.message.content) {
-              if (block.type === 'tool_result')
-                await turn.writes.complete(block.tool_use_id, !block.is_error, block.content);
+              if (block.type !== 'tool_result') continue;
+              const server = attempted.get(block.tool_use_id);
+              if (server && block.is_error) failed.add(server);
+              await turn.writes?.complete(block.tool_use_id, !block.is_error, block.content);
             }
           }
           emit(event);
-          if (event.type === 'result') return true;
+          if (event.type === 'result') {
+            if (turn.review && turn.onLoginRequired) {
+              // Connections can still be starting at init. Ask the same SDK process
+              // for status, never infer sign-in from text in tool results.
+              if (pending || failed.size) {
+                let timer: ReturnType<typeof setTimeout> | undefined;
+                try {
+                  const rows = await Promise.race([
+                    stream.mcpServerStatus(),
+                    new Promise<[]>((resolve) => {
+                      timer = setTimeout(() => resolve([]), 1000);
+                    })
+                  ]);
+                  for (const row of rows) {
+                    if (
+                      row.status === 'needs-auth' ||
+                      (row.status === 'failed' && needsLogin(row.error ?? ''))
+                    )
+                      expired.add(row.name);
+                    else if (row.status === 'connected') expired.delete(row.name);
+                  }
+                } catch {
+                  /* Older CLIs can close the stream at result. */
+                } finally {
+                  clearTimeout(timer);
+                }
+              }
+              for (const server of expired) turn.onLoginRequired(server, failed.has(server));
+            }
+            return true;
+          }
         }
         return false;
       } finally {

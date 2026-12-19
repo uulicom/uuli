@@ -99,7 +99,9 @@ export async function runCli(run: CliRun): Promise<CliOut> {
     const operation =
       run.args[0] === '--version'
         ? 'version'
-        : run.args[0] === 'auth' || run.args[0] === 'models'
+        : run.args[0] === 'auth' ||
+            run.args[0] === 'models' ||
+            (run.args[0] === 'mcp' && run.args[1] === 'login')
           ? 'auth'
           : run.args[0] === '--help' || run.args[0] === 'features'
             ? 'capabilities'
