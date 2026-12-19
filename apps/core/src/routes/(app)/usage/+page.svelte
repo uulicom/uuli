@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Dropdown from '#lib/ui/Dropdown.svelte';
   import { clock, dateWords, dayOf, weekdayOf, WEEKDAYS, HOUR_MS } from '@uuli/contract';
   import { onMount } from 'svelte';
   import { get } from '#lib/api.ts';
@@ -172,9 +173,11 @@
               {#if totals.unsplit}{@render metric('Unsplit', 'unsplit', totals.unsplit)}{/if}
             {/if}
             {#if choices.length > 1}
-              <select class="card text-small px-3 py-2" aria-label="Provider" bind:value={provider}>
-                {#each choices as v}<option value={v.name}>{v.name}</option>{/each}
-              </select>
+              <Dropdown
+                label="Provider"
+                bind:value={provider}
+                options={choices.map((v) => ({ value: v.name, label: v.name }))}
+              />
             {/if}
           </div>
         </div>

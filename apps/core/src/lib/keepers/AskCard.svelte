@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Dropdown from '#lib/ui/Dropdown.svelte';
   import { dueBucket, dueFrom } from '@uuli/contract';
   import { send } from '#lib/api.ts';
   import { slide } from 'svelte/transition';
@@ -257,16 +258,15 @@
         <p class="text-small font-semibold">{dayDoubt.line}</p>
         {#if askWhere}
           <div class="flex flex-wrap items-center gap-2">
-            <select
-              class="border-border-control text-small h-7.5 rounded-8 border px-2"
-              aria-label="Their time zone"
+            <Dropdown
+              label="Their time zone"
+              size="sm"
               bind:value={zone}
-            >
-              <option value="" disabled>Pick a city</option>
-              {#each zones as z (z)}
-                <option value={z}>{z.replace(/_/g, ' ')}</option>
-              {/each}
-            </select>
+              options={[
+                { value: '', label: 'Pick a city', disabled: true },
+                ...zones.map((z) => ({ value: z, label: z.replace(/_/g, ' ') }))
+              ]}
+            />
             <button
               type="button"
               class="pressable text-small h-7.5 rounded-8 px-3 {LOOK.secondary}"

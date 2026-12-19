@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Dropdown from '#lib/ui/Dropdown.svelte';
   import { pullSteps, merges, type PullStep } from '../chats/pull-status.ts';
   import QuestionCard from './QuestionCard.svelte';
   import StartChats from './StartChats.svelte';
@@ -117,16 +118,18 @@
 {:else if ask.launch}
   <ActionCard icon="app" label="App permission" title={'Open ' + ask.launch.app + '?'}>
     {#if ask.launch.choices.length > 1}
-      <label class="text-small flex flex-col gap-1">
+      <div class="text-small flex flex-col gap-1">
         Choose the application
-        <select
-          class="bg-surface-card border-border-control rounded-8 border p-2 min-w-0"
+        <Dropdown
+          class="w-full"
+          label="Choose the application"
           bind:value={selected}
-        >
-          <option value={-1} disabled>Select an installed copy</option>
-          {#each ask.launch.choices as name, i}<option value={i}>{name}</option>{/each}
-        </select>
-      </label>
+          options={[
+            { value: -1, label: 'Select an installed copy', disabled: true },
+            ...ask.launch.choices.map((name, i) => ({ value: i, label: name }))
+          ]}
+        />
+      </div>
     {:else}
       <p class="text-small text-content-secondary wrap-anywhere">{ask.launch.choices[0]}</p>
     {/if}
