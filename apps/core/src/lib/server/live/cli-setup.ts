@@ -394,9 +394,7 @@ export async function connectCli(
         );
       if (!(await matches()))
         return refuse('Access changed during execution. Output withheld. Do not retry.');
-      turn.decision?.(
-        result.out.ok ? 'Used the session’s saved CLI connection.' : result.out.status
-      );
+      if (!result.out.ok) turn.decision?.(result.out.status);
       return {
         ...actionResult(
           result.out.status + (result.out.ok ? '' : ' Check for partial effects before any retry.'),
