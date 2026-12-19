@@ -1,6 +1,7 @@
 import { needsLogin, type LoginNotice } from './connector-login.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { createInterface } from 'node:readline';
+import { metricsEnabled, observeTokens } from './token-metrics.ts';
 import { record } from '../diagnostics.ts';
 import type { Fields } from '../diagnostic-events.ts';
 import type { LinearUploads } from './linear-upload.ts';
@@ -170,6 +171,7 @@ interface Turn {
 // One connection, one ephemeral thread, one turn. Never replay a failed turn.
 export function codexApp(turn: Turn): ChatDriver {
   return async ({ start, emit, signal }) => {
+    const observe = metricsEnabled() ? observeTokens('codex-app') : undefined;
     const child = start();
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
     const write = (frame: Frame) => {
@@ -650,6 +652,7 @@ export function codexApp(turn: Turn): ChatDriver {
         }
         if (method === 'thread/tokenUsage/updated') {
           if (uploads?.assets.size) uploadOrder = 'after-usage-update';
+          observe?.(obj(p.tokenUsage));
           const counts = obj(obj(p.tokenUsage).total);
           usage = {
             input_tokens: counts.inputTokens,

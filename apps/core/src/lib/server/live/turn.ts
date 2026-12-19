@@ -118,6 +118,7 @@ export interface LiveTurn {
   ask?: import('../ai/questions.ts').QuestionHandler;
   mode?: ChatMode;
   diagnostics?: ReturnType<typeof scope>;
+  capabilityHelp?: ReadonlyMap<string, string>;
   onTool?: () => void;
   decision?: (text: string) => void;
   shareUpdate?: (text: string, blocked?: boolean) => boolean;
