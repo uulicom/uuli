@@ -28,7 +28,7 @@ export async function privateAccess(s: Session, env: Environment) {
       const repo = await origin(tree.folder);
       if (
         repo !== pull.repo ||
-        !(await githubCall(Buffer.byteLength(repo + pull.number), () =>
+        !(await githubCall(s.chat, Buffer.byteLength(repo + pull.number), () =>
           verifiedPull(repo, pull.number, head)
         ))
       )

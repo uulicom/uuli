@@ -1,3 +1,4 @@
+import { githubKey } from './live/github-profile.ts';
 // Looking after many chats at once (select chats in the sidebar to delete,
 // archive or file them). A chat can be archived (tucked away, still found by search) and can sit
 // in one folder. Everything here takes many ids and says how many chats it changed, so the screen
@@ -155,6 +156,7 @@ export async function deleteFolder(
     await tx.query('delete from settings where key=any($1::text[])', [
       [
         folderKey(id),
+        githubKey(id),
         ...gone.flatMap((id) => [
           chatChoiceKey(id),
           projectKey(id),
@@ -288,6 +290,7 @@ export async function deleteChats(
     await tx.query('delete from settings where key=any($1::text[])', [
       [
         ...gone.map(folderKey),
+        ...gone.map(githubKey),
         ...deleted.flatMap((id) => [
           chatChoiceKey(id),
           projectKey(id),

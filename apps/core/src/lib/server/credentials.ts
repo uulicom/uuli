@@ -1,3 +1,4 @@
+import { cliTarget } from '../credentials.ts';
 import { actionSpec, type ActionInput } from '../cli-actions.ts';
 import { privateVariable } from '../chats/development.ts';
 import { createHash, randomUUID } from 'node:crypto';
@@ -316,7 +317,7 @@ export async function changeCliAction(
         !input ||
         !actionSpec(row.target, input) ||
         row.variables?.some(
-          (n) => n !== row.target?.split(' ')[1] && n !== accountVariable(row.target)
+          (n) => n !== cliTarget(row.target)[1] && n !== accountVariable(row.target)
         ) ||
         (accountVariable(row.target) && !row.accountHash) ||
         sensitiveInput(input.destination, input.directory)
@@ -346,7 +347,7 @@ function validValue(value: unknown): value is string {
 }
 export async function readCliVariables(row: Credential) {
   if (row.service !== 'cli' || !row.target) return null;
-  const [tool, name] = row.target.split(' ');
+  const [tool, name] = cliTarget(row.target);
   if (!validExecutable(tool)) return null;
   if (!row.variables) {
     const secret = await readBoundSecret(row);
@@ -380,7 +381,8 @@ export async function readCliVariables(row: Credential) {
 export async function saveCliVariables(
   c: CliSettings,
   approvedCard?: () => Promise<boolean>,
-  savedId?: (id: string) => void
+  savedId?: (id: string) => void,
+  approvedRoot?: string
 ) {
   return locked(async () => {
     if (
@@ -414,7 +416,7 @@ export async function saveCliVariables(
     const previous = list.find((r) => r.id === c.id);
     const same = (r: Credential) =>
       r.service === 'cli' &&
-      r.target?.split(' ')[0] === c.executable &&
+      cliTarget(r.target)[0] === c.executable &&
       (c.chat ? r.chat === c.chat && r.chatPath === ctx?.stamp : r.folder === c.folder);
     if (c.id && (!previous || !same(previous))) return false;
     if (list.some((r) => r !== previous && same(r))) return false;
@@ -435,9 +437,18 @@ export async function saveCliVariables(
     const index = names.indexOf(accountVariable(target));
     if (index >= 0 && !/^[0-9a-f]{32}$/i.test(values[index])) return false;
     let localPin: string | undefined;
-    if (c.executable.includes('/node_modules/')) {
+    const { folderDefaults } = await import('./folder-defaults.ts');
+    const source =
+      approvedRoot ?? (c.folder ? (await folderDefaults(c.folder)).project : undefined);
+    const root = source?.replace(/^~\//, homedir() + '/').replace(/\/$/, '');
+    if (
+      (root && c.executable.startsWith(root + '/')) ||
+      previous?.projectToolPin ||
+      c.executable.includes('/node_modules/')
+    ) {
+      if (!root) return false;
       const { projectToolPin } = await import('./live/cli-trust.ts');
-      localPin = projectToolPin(c.executable, c.executable.split('/node_modules/')[0]);
+      localPin = projectToolPin(c.executable, root);
       if (!localPin) return false;
     }
     const row: Credential = {

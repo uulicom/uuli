@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { cliTarget } from '../credentials.ts';
+
   import { onMount } from 'svelte';
   import { get, send } from '#lib/api.ts';
   import { cliOverrides, type Credential, type CliSettings } from '../credentials.ts';
@@ -13,10 +15,63 @@
   let { folder, connected, project }: { folder: ChatFolder; project: string; connected: boolean } =
     $props();
   let data = $state<{
+    githubLogin: string;
     rows: Credential[];
     folders: ChatFolder[];
     chats: { id: string; title: string }[];
   }>();
+  type Account = { login: string; active: boolean };
+  let accounts = $state<Account[]>(),
+    loading = $state(false),
+    githubError = $state(''),
+    githubMessage = $state('');
+  const logins = $derived([
+    { value: '', label: 'Use active login' },
+    ...(accounts ?? []).map((a) => ({
+      value: a.login,
+      label: '@' + a.login + (a.active ? ' (active)' : '')
+    })),
+    ...(data?.githubLogin && !accounts?.some((a) => a.login === data?.githubLogin)
+      ? [
+          {
+            value: data.githubLogin,
+            label: '@' + data.githubLogin + (accounts ? ' (unavailable)' : '')
+          }
+        ]
+      : [])
+  ]);
+  async function github(login?: string) {
+    if (!data || loading) return;
+    const id = folder.id;
+    loading = true;
+    githubError = githubMessage = '';
+    try {
+      const r = await send<{ ok: boolean; accounts?: Account[] }>('/api/credentials', 'POST', {
+        github: login === undefined ? 'list' : 'select',
+        folder: id,
+        login
+      });
+      if (id !== folder.id) return;
+      if (!r.ok) throw new Error();
+      if (login === undefined) {
+        accounts = r.accounts ?? [];
+        if (!accounts.length)
+          githubError = 'No logins found. Sign in with gh auth login, then refresh.';
+      } else {
+        data.githubLogin = login;
+        githubMessage = login
+          ? 'Using @' + login + ' for new work in ' + folder.name + '.'
+          : 'Using the active GitHub CLI login for new work.';
+      }
+    } catch {
+      githubError =
+        login === undefined
+          ? 'Couldn’t check GitHub CLI. Check your connection and gh auth status.'
+          : 'Couldn’t verify or save this login. Your previous choice still applies.';
+    } finally {
+      loading = false;
+    }
+  }
   let chat = $state('');
   const options = $derived([
     { value: '', label: 'Folder default' },
@@ -72,6 +127,46 @@
 
 <div class="grid gap-5 items-start @4xl:grid-cols-[minmax(0,2fr)_minmax(15rem,1fr)]">
   <section class="grid min-w-0 gap-4">
+    {#if data}
+      <div class="grid min-w-0 gap-2 border-b border-border-subtle pb-5">
+        <h2 class="text-base font-semibold text-content-primary">GitHub CLI</h2>
+        <p class="text-small">
+          Choose a github.com login for chats in <strong class="font-medium text-content-primary">
+            {folder.name}
+          </strong>. Other folders and Terminal keep their own login.
+        </p>
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="min-w-0 flex-1 basis-48">
+            <Dropdown
+              class="w-full min-w-0"
+              label="GitHub CLI login"
+              options={logins}
+              value={data.githubLogin ?? ''}
+              disabled={loading || (!accounts && !data.githubLogin)}
+              onchange={(value) => void github(value)}
+            />
+          </div>
+          <Button size="sm" disabled={loading} onclick={() => void github()}>
+            {loading ? 'Checking…' : accounts ? 'Refresh' : 'Find logins'}
+          </Button>
+        </div>
+        {#if githubError}<p role="alert" class="text-small text-status-danger-label">
+            {githubError}
+          </p>
+        {:else if githubMessage}<p role="status" class="text-small text-accent-label">
+            {githubMessage}
+          </p>
+        {:else if accounts && data.githubLogin && !accounts.some((a) => a.login === data?.githubLogin)}<p
+            role="alert"
+            class="text-small text-status-danger-label"
+          >
+            Sign in again or choose another login.
+          </p>
+        {:else}<p class="text-caption text-content-muted">
+            Checks signed-in accounts with GitHub. Uuli saves only the login name.
+          </p>{/if}
+      </div>
+    {/if}
     <div class="flex items-center justify-between gap-2 flex-wrap">
       <h2 class="text-base font-semibold text-content-primary">CLI variables</h2>
       {#if data && !edit}<Button
@@ -142,7 +237,7 @@
               <div class="flex items-center flex-wrap gap-2">
                 <div class="flex-1 min-w-0">
                   <p class="font-medium text-content-primary break-words">{row.label}</p>
-                  {#each row.variables ?? [row.target?.split(' ')[1]] as variable}
+                  {#each row.variables ?? [cliTarget(row.target)[1]] as variable}
                     <code class="block break-all text-caption">{variable}</code>
                   {/each}
                 </div>

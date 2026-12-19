@@ -336,3 +336,42 @@ test('the disposable Git hook checks the exact remote ref before sending objects
     assert.equal(r.ok, input === line, input);
   }
 });
+
+test('concurrent folder logins are private, verified and removed after use', async () => {
+  const { githubEnv, withGithubLogin } = await import('../src/lib/server/live/github-profile.ts');
+  const { readFileSync, existsSync } = await import('node:fs');
+  const initial = process.env.GH_CONFIG_DIR;
+  const paths = await Promise.all(
+    ['orchard', 'meadow'].map((login) =>
+      withGithubLogin(
+        login,
+        async () => ({ login }),
+        async () => {
+          const dir = githubEnv().GH_CONFIG_DIR!;
+          const text = readFileSync(dir + '/hosts.yml', 'utf8');
+          assert.match(text, new RegExp('user: "' + login + '"'));
+          assert.doesNotMatch(text, /token|password/i);
+          await new Promise((r) => setTimeout(r, 10));
+          assert.equal(githubEnv().GH_CONFIG_DIR, dir);
+          return dir;
+        }
+      )
+    )
+  );
+  assert.notEqual(paths[0], paths[1]);
+  assert.ok(paths.every((dir) => !existsSync(dir)));
+  assert.equal(process.env.GH_CONFIG_DIR, initial);
+  assert.deepEqual(githubEnv(), {});
+  let ran = false;
+  for (const login of ['meadow', 'invalid\nname'])
+    await assert.rejects(
+      withGithubLogin(
+        login,
+        async () => ({ login: 'orchard' }),
+        async () => {
+          ran = true;
+        }
+      )
+    );
+  assert.equal(ran, false);
+});

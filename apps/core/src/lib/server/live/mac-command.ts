@@ -1,3 +1,4 @@
+import { cliTarget } from '../../credentials.ts';
 import { realpathSync, statSync } from 'node:fs';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { isAbsolute, relative } from 'node:path';
@@ -20,7 +21,7 @@ import { recheckSession, sessionDeadline } from './session.ts';
 import type { LiveTurn } from './turn.ts';
 
 export const MAC_COMMAND_RULE =
-  'For work the user requested that needs access beyond the work session sandbox, call request_mac_command with the smallest exact command and a clear reason. Use it before reporting an access blocker or asking the user to run a command themselves. Explain external effects, including network destinations and any paid runs. When explicitly asked to deploy to production or preview or list projects or PRs in Auto, try request_mac_command with command "@folder" and a reason only for the matching saved action. Never retry a deployment after an uncertain outcome. First look up saved CLIs with folder_settings lookup_cli. Use verify_cli for a requested connection check. For new credentials provide setupSteps first. Otherwise prefer an installed CLI sign-in. Pass the absolute executable as command with separate args (even []), omitting credentialEnv. Uuli applies the matching chat or folder environment variables to direct CLI calls. When asked to use an account override, use that executable and literal args. Do not print environment variables or infer the account from a sandboxed shell. Use the exact installed executable, never a wrapper or shell to use a saved token. A sandbox login failure does not establish that the Mac is signed out. Prefer a connected tool or dedicated action. Use credentialEnv only for an explicitly requested token or a tool that needs one. Never read login files, print credentials, source shell startup files or replay a potentially completed change. Use ordinary tools and package approvals when sufficient. Never escalate a declined operation, request secrets, push with a command, or use this for unrelated work. If dev_server or pull_request is unavailable in the current checkout, explain how to end the session and start a new worktree for that action. Do not substitute Mac commands for PR checkout or a managed server. For a local development server use dev_server in an isolated worktree. Open the verified preview with dev_server action open and the requested browser. Never request browser history for this or background a run_command. For an existing GitHub PR, use pull_request action checkout with its number in a fresh isolated worktree, never merge it. To push changes back to a checked-out PR when asked, commit the selected files then use pull_request action update with its number. GitHub operations use the signed-in GitHub CLI. Never request GH_TOKEN, GITHUB_TOKEN or a Mac command for this. To publish a new GitHub PR in an isolated worktree, use commit for the selected changes first, then pull_request. Use stopAfter=create by default, checks to monitor, merge to merge when green, ci to also follow post-merge Actions. Only request merge or ci with explicit merge permission. Wait for the result and continue.';
+  'For work the user requested that needs access beyond the work session sandbox, call request_mac_command with the smallest exact command and a clear reason. Use it before reporting an access blocker or asking the user to run a command themselves. Explain external effects, including network destinations and any paid runs. When explicitly asked to deploy to production or preview or list projects or PRs in Auto, try request_mac_command with command "@folder" and a reason only for the matching saved action. Never retry a deployment after an uncertain outcome. First look up saved CLIs with folder_settings lookup_cli. Use verify_cli for a requested connection check. For new credentials provide setupSteps first. Otherwise prefer an installed CLI sign-in. Pass the absolute executable as command with separate args (even []), omitting credentialEnv. Uuli applies the matching chat or folder environment variables to direct CLI calls. When asked to use an account override, use that executable and literal args. Do not print environment variables or infer the account from a sandboxed shell. Use the exact installed executable, never a wrapper or shell to use a saved token. A sandbox login failure does not establish that the Mac is signed out. Prefer a connected tool or dedicated action. Use credentialEnv only for an explicitly requested token or a tool that needs one. Never read login files, print credentials, source shell startup files or replay a potentially completed change. Use ordinary tools and package approvals when sufficient. Never escalate a declined operation, request secrets, push with a command, or use this for unrelated work. If dev_server or pull_request is unavailable in the current checkout, explain how to end the session and start a new worktree for that action. Do not substitute Mac commands for PR checkout or a managed server. For a local development server use dev_server in an isolated worktree. Open the verified preview with dev_server action open and the requested browser. Never request browser history for this or background a run_command. For an existing GitHub PR, use pull_request action checkout with its number in a fresh isolated worktree, never merge it. To push changes back to a checked-out PR when asked, commit the selected files then use pull_request action update with its number. GitHub operations use the folder’s GitHub CLI login or the active login by default. Never change the global account. If access fails, suggest Folder settings > CLI access. Never request GH_TOKEN, GITHUB_TOKEN or a Mac command for this. To publish a new GitHub PR in an isolated worktree, use commit for the selected changes first, then pull_request. Use stopAfter=create by default, checks to monitor, merge to merge when green, ci to also follow post-merge Actions. Only request merge or ci with explicit merge permission. Wait for the result and continue.';
 
 export function macCommandsAvailable() {
   return (
@@ -215,7 +216,10 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
   let cli = request.credential;
   let bindingCurrent = async () => true;
   const { executablePin, folderCommand, projectToolPin } = await import('./cli-trust.ts');
-  const local = cli?.executable.includes('/node_modules/');
+  const local =
+    cli &&
+    (cli.executable.startsWith((session.worktree?.source ?? session.folder) + '/') ||
+      cli.executable.includes('/node_modules/'));
   const fingerprint = () => {
     if (!cli) return '';
     if (local) return projectToolPin(cli.executable, session.worktree?.source ?? session.folder);
@@ -240,9 +244,9 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
     const selected = await cliSelection(work.chat, executable, requested);
     if (!selected)
       return 'The CLI account is ambiguous or the requested variable conflicts with this folder. Check Folder settings > CLI access. Nothing ran. Do not switch accounts or retry with a shell.';
-    if (local && selected.row?.projectToolPin !== identityOfTool)
+    if ((local || selected.row?.projectToolPin) && selected.row?.projectToolPin !== identityOfTool)
       return 'Project CLI missing, changed or not approved for this account. Review CLI access in this folder. Do not install globally or retry with a shell.';
-    const variable = selected.row?.target?.split(' ')[1] ?? requested;
+    const variable = cliTarget(selected.row?.target)[1] || requested;
     if (usesGitHubLogin(cli) && !selected.row)
       return 'No command ran. GitHub CLI uses its existing sign-in. Use pull_request update with the checked-out PR number for requested changes, or open for a new PR. Do not request tokens or push with commands.';
     if (variable) {
@@ -361,27 +365,53 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
             ((await match())?.id !== trusted.id || !current() || fingerprint() !== identityOfTool)
           )
             return { ok: false, tokens: null };
-          const r = await runGrouped(
-            cli?.executable ?? '/bin/bash',
-            cli?.args ?? ['--noprofile', '--norc', '-c', command],
-            {
-              cwd,
-              env,
-              ms,
-              signal,
-              keep: OUT_CHARS
+          const { githubLogin, openGithubLogin } = await import('./github-profile.ts');
+          const login = (
+            cli ? /\/(gh|git)$/.test(cli.executable) && !cli.variable : /\b(gh|git)\b/.test(command)
+          )
+            ? await githubLogin(work.chat)
+            : '';
+          const gh = login
+            ? await openGithubLogin(login, async () => {
+                const { githubLedger } = await import('./pull-watch.ts');
+                return githubLedger(0, (await import('./github.ts')).signedInUser);
+              }).catch(() => null)
+            : undefined;
+          if (gh === null) {
+            result = {
+              ...noRun,
+              why: 'Check the GitHub CLI login in Folder settings > CLI access. Nothing ran.'
+            };
+            return { ok: false, tokens: null };
+          }
+          try {
+            if (gh) {
+              if (
+                !current() ||
+                (cli && fingerprint() !== identityOfTool) ||
+                (await githubLogin(work.chat)) !== login
+              )
+                return { ok: false, tokens: null };
+              env.GH_CONFIG_DIR = gh.dir;
             }
-          );
-          result = {
-            ...r,
-            out: cli?.variable
-              ? 'Output withheld for this authenticated command.'
-              : r.printed > OUT_CHARS
-                ? '(long output withheld)'
-                : tailOf(r.out),
-            why: 'The Mac command could not start.'
-          };
-          return { ok: r.started && r.code === 0 && !r.timedOut, tokens: null };
+            const r = await runGrouped(
+              cli?.executable ?? '/bin/bash',
+              cli?.args ?? ['--noprofile', '--norc', '-c', command],
+              { cwd, env, ms, signal, keep: OUT_CHARS }
+            );
+            result = {
+              ...r,
+              out: cli?.variable
+                ? 'Output withheld for this authenticated command.'
+                : r.printed > OUT_CHARS
+                  ? '(long output withheld)'
+                  : tailOf(r.out),
+              why: 'The Mac command could not start.'
+            };
+            return { ok: r.started && r.code === 0 && !r.timedOut, tokens: null };
+          } finally {
+            await gh?.close();
+          }
         } finally {
           end();
         }

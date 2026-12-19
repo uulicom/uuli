@@ -1,3 +1,4 @@
+import { cliTarget } from './credentials.ts';
 export type ActionKind = 'read' | 'preview' | 'production';
 export type ActionInput = { kind: ActionKind; destination: string; directory: string };
 export type CliAction = ActionInput & { id: string; project: string; pin: string };
@@ -5,7 +6,7 @@ export type CliAction = ActionInput & { id: string; project: string; pin: string
 // Only accept arguments constructed here. A tool name or a branch called "preview"
 // alone cannot establish what will be published.
 export function actionOptions(target: string) {
-  const [path, variable] = target.split(' ');
+  const [path, variable] = cliTarget(target);
   if (path.includes('/node_modules/')) return;
   const tool = path.split('/').at(-1);
   if (tool === 'wrangler' && variable === 'CLOUDFLARE_API_TOKEN')

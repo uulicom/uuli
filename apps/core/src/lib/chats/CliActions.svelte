@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { cliTarget } from '../credentials.ts';
+
   import { send } from '#lib/api.ts';
   import Button from '#lib/ui/Button.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
@@ -19,7 +21,7 @@
     directory = $state(''),
     kind = $state<ActionKind>('preview');
   const extra = $derived(
-    row.variables?.some((n) => n !== row.target?.split(' ')[1] && n !== accountVariable(row.target))
+    row.variables?.some((n) => n !== cliTarget(row.target)[1] && n !== accountVariable(row.target))
   );
   const missingAccount = $derived(accountVariable(row.target) && !row.accountHash);
   const options = $derived(actionOptions(row.target!));
@@ -149,7 +151,7 @@
               {project}{input.directory ? '/' + input.directory : ''}
             </code>
             <code class="break-all text-content-primary">
-              {row.target?.split(' ')[0]}
+              {cliTarget(row.target)[0]}
               {spec.args.join(' ')}
             </code>
             <p>Ask “{spec.prompt}” in {name}.</p>
