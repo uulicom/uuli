@@ -1,0 +1,53 @@
+import type { LiveTurn } from './turn.ts';
+import { said } from './lines.ts';
+import { checkoutFetched, pristine } from './worktree.ts';
+import { approvePreview, previewAllowed } from './preview-approval.ts';
+import { origin, fetchPull } from './github.ts';
+import { githubCall } from './pull-watch.ts';
+const busy = new Set<string>();
+export async function checkoutPull(turn: LiveTurn, number?: number) {
+  const tree = turn.write?.session?.worktree;
+  const fresh = 'Use a fresh isolated worktree with commands enabled. Keep existing work intact.';
+  if (!number || !Number.isSafeInteger(number) || number < 1)
+    return said('Supply the GitHub PR number.');
+  if (!tree || busy.has(tree.folder)) return said(fresh);
+  busy.add(tree.folder);
+  try {
+    if (!(await previewAllowed(turn)) || !(await pristine(tree))) return said(fresh);
+    const repo = await origin(tree.folder);
+    if (
+      !(await approvePreview(
+        turn,
+        'checkout-pr',
+        'Check out PR #' + number + '?',
+        'Fetch from GitHub into this clean worktree. Your original checkout stays as it is. Only run code from authors you trust.',
+        { Repository: repo, Branch: tree.branch }
+      ))
+    )
+      return said('Checkout was not approved or access changed. Do not retry.');
+    const allowed = async () =>
+      (await previewAllowed(turn)) && (await origin(tree.folder)) === repo;
+    const sha = await githubCall(Buffer.byteLength(repo + number), async () => {
+      if (!(await allowed())) throw new Error('Access changed');
+      return fetchPull(tree.common, repo, number);
+    });
+    if (!(await checkoutFetched(tree, sha, allowed)))
+      return said('Could not verify the checkout. Check Git status before continuing. ' + fresh);
+    turn.write!.macCommand!.decision(
+      'Checked out PR #' + number + ' at ' + sha.slice(0, 10) + ' in the isolated worktree.'
+    );
+    return said(
+      'Checked out PR #' +
+        number +
+        ' at ' +
+        sha +
+        '. Inspect the new files and dependencies before running anything.'
+    );
+  } catch {
+    return said(
+      'Could not verify the GitHub origin or fetch that PR. Check its number and GitHub CLI sign-in.'
+    );
+  } finally {
+    busy.delete(tree.folder);
+  }
+}

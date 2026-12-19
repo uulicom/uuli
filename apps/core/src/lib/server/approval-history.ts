@@ -11,6 +11,7 @@ type Category =
   | 'chat-mode'
   | 'pull-request'
   | `pull-request:${import('../chats/pull-status.ts').PullStep}`
+  | NonNullable<NonNullable<PermitAsk['local']>['preview']>
   | 'mac-command'
   | 'skill-command'
   | 'skills'
@@ -111,6 +112,7 @@ function categoryOf(view: PermitAsk): Category {
   if (view.chats) return 'child-chats';
   const local = view.local;
   if (!local) return 'connected-tool';
+  if (local.preview) return local.preview;
   if (local.commit) return 'commit';
   if (local.pullRequest) return 'pull-request';
   if (local.macCommand) return 'mac-command';

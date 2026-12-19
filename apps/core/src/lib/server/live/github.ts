@@ -185,3 +185,42 @@ export async function includedDraft(job: PullStatus): Promise<number | undefined
       return draft.id;
   }
 }
+
+// Fetch through a disposable bare repository. The project supplies neither credentials nor
+// URL rewrites. Only objects enter the shared store. No project refs or FETCH_HEAD change.
+export async function fetchPull(common: string, repo: string, number: number) {
+  if (
+    githubRepo('https://github.com/' + repo) !== repo ||
+    !Number.isSafeInteger(number) ||
+    number < 1
+  )
+    throw new Error('Invalid PR');
+  const dir = await mkdtemp(join(tmpdir(), 'uuli-fetch-'));
+  try {
+    await output('/usr/bin/git', ['init', '--bare', '--template=', dir]);
+    const git = ['--git-dir=' + dir, '-c', 'core.hooksPath=/dev/null'];
+    const objects = { GIT_OBJECT_DIRECTORY: join(common, 'objects') };
+    await output(
+      '/usr/bin/git',
+      [
+        ...git,
+        '-c',
+        'credential.helper=!' + binary() + ' auth git-credential',
+        'fetch',
+        '--no-auto-maintenance',
+        '--no-tags',
+        '--no-recurse-submodules',
+        'https://github.com/' + repo + '.git',
+        'refs/pull/' + number + '/head'
+      ],
+      objects
+    );
+    return await output(
+      '/usr/bin/git',
+      [...git, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}'],
+      objects
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}

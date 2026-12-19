@@ -23,7 +23,13 @@ import {
 import { record } from '../diagnostics.ts';
 import { commandsRunning } from './guard.ts';
 
-export type Worktree = { source: string; common: string; folder: string; branch: string };
+export type Worktree = {
+  source: string;
+  common: string;
+  folder: string;
+  branch: string;
+  initial?: string;
+};
 export type StartMode = 'current' | 'head' | 'main' | 'local' | 'resume';
 
 const failure = (message: string) => ({ ok: false as const, message });
@@ -257,7 +263,7 @@ async function create(
       return failure(
         'Uuli couldn’t finish creating the worktree. No session started. Check ~/Uuli Worktrees before trying again.'
       );
-    return { ok: true as const, tree };
+    return { ok: true as const, tree: { ...tree, initial: sha } };
   } finally {
     recordDone(step.id, ok);
   }
@@ -612,4 +618,43 @@ export async function beginWork(chat: string, path: string, mode: StartMode) {
     starting.delete(chat);
     if (isolated) record('chat.worktree', { outcome });
   }
+}
+
+// Never repurpose a checkout with local work, even ignored output or a clean local commit.
+export async function pristine(tree: Worktree) {
+  return (
+    !!tree.initial &&
+    /^uuli\/[\w.-]+$/.test(tree.branch) &&
+    linked(tree) &&
+    (await git(tree, tree.folder, ['rev-parse', '--verify', 'HEAD'])) === tree.initial &&
+    (await git(
+      tree,
+      tree.folder,
+      ['status', '--porcelain=v1', '--ignored', '--untracked-files=all'],
+      'inspect'
+    )) === ''
+  );
+}
+
+export async function checkoutFetched(
+  tree: Worktree,
+  sha: string,
+  allowed: () => Promise<boolean>
+) {
+  if (!/^[a-f0-9]{40}$/.test(sha) || !(await pristine(tree)) || !(await allowed()) || !linked(tree))
+    return false;
+  // -B moves only our fresh branch, including for a PR based on an older main. Never force files.
+  const result = await git(tree, tree.folder, [
+    'checkout',
+    '--quiet',
+    '--no-overwrite-ignore',
+    '-B',
+    tree.branch,
+    sha
+  ]);
+  return (
+    result !== null &&
+    linked(tree) &&
+    (await git(tree, tree.folder, ['rev-parse', '--verify', 'HEAD'])) === sha
+  );
 }

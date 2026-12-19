@@ -601,7 +601,11 @@ function waitForAnswer(
               : 'cancelled'
             : 'declined';
         void audit(decision, saved ?? launchScope).then((recorded) => {
-          if (!recorded && yes && (view.local?.macCommand || view.local?.pullRequest))
+          if (
+            !recorded &&
+            yes &&
+            (view.local?.preview || view.local?.macCommand || view.local?.pullRequest)
+          )
             return resolve({ allow: false, why: NO_ANSWER });
           resolve({ allow: yes, why, ...(launchScope ? { launchScope } : {}) });
         });

@@ -1813,6 +1813,34 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
     assert.doesNotMatch(profile(true), new RegExp(dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   });
 
+  test('checkout only moves the clean isolated branch, never the dirty project or a local commit', async () => {
+    const { beginWork, checkoutFetched } = await import('../src/lib/server/live/worktree.ts');
+    await (await memory()).setSetting('access', ACCESS);
+    const base = git('rev-parse', 'HEAD');
+    const tip = git('commit-tree', 'HEAD^{tree}', '-m', 'An unrelated PR');
+    const made = await beginWork('pr-test', repo, 'head');
+    assert.ok(made.ok, made.ok ? '' : made.message);
+    const tree = made.session.worktree!;
+    const local = join(repo, 'private.txt');
+    writeFileSync(local, 'mine');
+    try {
+      const dirty = join(tree.folder, 'local.txt');
+      writeFileSync(dirty, 'preserve');
+      assert.equal(await checkoutFetched(tree, tip, async () => true), false);
+      rmSync(dirty);
+      assert.equal(await checkoutFetched(tree, tip, async () => false), false);
+      assert.equal(await checkoutFetched(tree, tip, async () => true), true);
+      assert.equal(git('-C', tree.folder, 'rev-parse', 'HEAD'), tip);
+      assert.equal(await checkoutFetched(tree, base, async () => true), false);
+      assert.equal(git('rev-parse', 'HEAD'), base);
+      assert.equal(readFileSync(local, 'utf8'), 'mine');
+    } finally {
+      stopSession('pr-test');
+      git('worktree', 'remove', '--force', tree.folder);
+      rmSync(local);
+    }
+  });
+
   test('the picker prefers origin/main even from an older branch and reads packed refs', async () => {
     const { preferredBase, beginWork } = await import('../src/lib/server/live/worktree.ts');
     await (await memory()).setSetting('access', ACCESS);
