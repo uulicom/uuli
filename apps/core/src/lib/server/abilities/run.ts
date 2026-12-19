@@ -1,3 +1,4 @@
+import { detached } from '../runtime.ts';
 // Runs Uuli's abilities on their own clock and keeps their notes. Not the watcher's clock: an
 // ability reads only Uuli's own list, so it runs during a breather too.
 import { dueFrom, type Ability, type ListItem } from '@uuli/contract';
@@ -63,6 +64,7 @@ const g = globalThis as unknown as {
 export function startAbilities() {
   g.uuliAbilities ??= {};
   g.uuliAbilities.tick = (id) =>
+    !detached() &&
     void runAbilities(
       new Date(),
       ABILITIES.filter((a) => a.id === id)

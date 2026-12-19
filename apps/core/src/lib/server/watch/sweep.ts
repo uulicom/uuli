@@ -1,3 +1,4 @@
+import { detached } from '../runtime.ts';
 // The watcher (docs/decisions/2026-11-19_uuli-notes-the-day-with-a-breather.md): while on, it
 // reads all sources every two minutes, changed Mac inboxes every three seconds and the front app
 // every 20 seconds. The processors turn that into moments
@@ -323,9 +324,15 @@ export async function sampleFrontOnce(sample: () => Promise<void> = sampleFront)
  */
 export function startWatcher() {
   g.uuliWatch ??= {};
-  g.uuliWatch.tick = () => void sweepNow();
-  g.uuliWatch.inboxTick = () => void checkInboxes();
-  g.uuliWatch.frontTick = () => void sampleFrontOnce();
+  g.uuliWatch.tick = () => {
+    if (!detached()) void sweepNow();
+  };
+  g.uuliWatch.inboxTick = () => {
+    if (!detached()) void checkInboxes();
+  };
+  g.uuliWatch.frontTick = () => {
+    if (!detached()) void sampleFrontOnce();
+  };
   if (g.uuliWatch.sweep) return;
   if (os === 'darwin') setInterval(() => g.uuliWatch?.inboxTick?.(), INBOX_MS).unref();
   g.uuliWatch.sweep = setInterval(() => g.uuliWatch?.tick?.(), SWEEP_MS);
