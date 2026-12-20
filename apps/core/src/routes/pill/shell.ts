@@ -64,6 +64,7 @@ export interface PillHooks {
   pressure(level: 'normal' | 'warning' | 'critical'): void;
   voice(mode: 'agent' | 'dictation', down: boolean, target: Front | null, id: number): void;
   cancel(ticket: number): void;
+  interruptHold(id: number): void;
   cancelChanged(binding: string): void;
   ink(visible: boolean): void;
   drawn(marks: import('#lib/screen/geometry.ts').Strokes | null): void;

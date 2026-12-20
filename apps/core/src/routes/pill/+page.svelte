@@ -2068,6 +2068,9 @@
       cancel: (ticket) => {
         if (ticket === cancelTicket && canCancel) cancelPill();
       },
+      interruptHold: (id) => {
+        if (held?.id === id && !held.released) cancelPill();
+      },
       cancelChanged: (binding) => {
         cancelKey = binding;
       },

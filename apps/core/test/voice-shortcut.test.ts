@@ -10,6 +10,7 @@ import {
 } from '../src/routes/pill/voice.ts';
 import {
   activeShortcut,
+  ModifierRecorder,
   cancelShortcutMatches,
   shortcutLabel,
   voiceShortcut
@@ -107,4 +108,34 @@ test('a custom Cancel replaces plain Escape and does not take Force Quit', () =>
   assert.ok(!cancelShortcutMatches({ ...plain, metaKey: true, altKey: true }, 'Escape'));
   assert.ok(!cancelShortcutMatches(plain, 'Control+KeyX'));
   assert.ok(cancelShortcutMatches({ ...plain, ctrlKey: true, code: 'KeyX' }, 'Control+KeyX'));
+});
+
+test('record a lone modifier on release and never fall back to it after another key', () => {
+  const r = new ModifierRecorder();
+  for (const [key, flag, expected] of [
+    ['Meta', 'metaKey', 'Command'],
+    ['Alt', 'altKey', 'Alt'],
+    ['Control', 'ctrlKey', 'Control'],
+    ['Shift', 'shiftKey', 'Shift']
+  ] as const) {
+    const up = {
+      key,
+      code: key + 'Left',
+      type: 'keyup',
+      metaKey: false,
+      altKey: false,
+      ctrlKey: false,
+      shiftKey: false
+    };
+    const down = { ...up, type: 'keydown', [flag]: true };
+    assert.equal(r.record(up), null);
+    assert.equal(r.record(down), null);
+    assert.equal(r.record(up), expected);
+    r.record(down);
+    r.record({ ...down, key: 'c', code: 'KeyC' });
+    assert.equal(r.record(up), null);
+    r.record(down);
+    r.record({ ...down, key: 'Control', code: 'ControlRight', ctrlKey: true });
+    assert.equal(r.record(up), null);
+  }
 });

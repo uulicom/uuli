@@ -242,7 +242,18 @@ pub fn pressing() -> bool {
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
+    fn CGEventSourceFlagsState(state: i32) -> u64;
     fn CGEventSourceCounterForEventType(state: i32, kind: u32) -> u32;
+}
+
+pub fn modifier_state() -> (u64, u32) {
+    // SAFETY: combined session (0), flags-changed events (12), no pointers.
+    unsafe {
+        (
+            CGEventSourceFlagsState(0),
+            CGEventSourceCounterForEventType(0, 12),
+        )
+    }
 }
 
 /// How many times the main mouse button has gone down in this login: a count, so a click between

@@ -18,6 +18,7 @@ pub mod audio;
 mod native;
 pub mod place;
 mod playback;
+mod solo;
 mod warp;
 
 use std::path::{Path, PathBuf};
@@ -103,6 +104,7 @@ struct State {
     hover: bool,
     /// The count of mouse presses at the last look, to tell a press somewhere else.
     presses: u32,
+    solo: solo::Watch,
     front: Option<Front>,
     focus: Option<(i32, u32)>,
     last_focus_check: Option<std::time::Instant>,
@@ -298,7 +300,7 @@ pub fn open(app: &AppHandle, server: &Url, dev_home: Option<&Path>) {
         }
         for (binding, mode) in [(&kept.voice, "agent"), (&kept.dictation, "dictation")] {
             if let Some(keys) = binding {
-                if voice_key(keys)
+                if self::binding(keys)
                     .and_then(|key| register_voice(&handle, key, mode))
                     .is_err()
                 {
@@ -319,12 +321,13 @@ pub fn open(app: &AppHandle, server: &Url, dev_home: Option<&Path>) {
             speak_replies: kept.speak_replies,
             voice: kept.voice,
             dictation: kept.dictation,
-            cancel: kept.cancel.filter(|v| voice_key(v).is_ok()),
+            cancel: kept.cancel.filter(|v| binding(v).is_ok()),
             microphone: kept.microphone,
             size: CLOSED,
             placed: None,
             hover: false,
             presses: native::presses(),
+            solo: solo::Watch::default(),
             front: None,
             focus: None,
             last_focus_check: None,
@@ -391,6 +394,7 @@ fn tick(app: &AppHandle) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
+    solo::poll(app);
     let mut says: Vec<(&str, String)> = Vec::new();
     {
         let mut guard = state();
@@ -677,7 +681,12 @@ fn preferences(
     let next = shown.unwrap_or(s.shown);
     let changed = next != s.shown;
     let shortcuts = app.global_shortcut();
-    let active = |v: &str| voice_key(v).is_ok_and(|key| shortcuts.is_registered(key));
+    let active = |v: &str| {
+        binding(v).is_ok_and(|key| match key {
+            Binding::Modifier(_) => true,
+            Binding::Shortcut(key) => shortcuts.is_registered(key),
+        })
+    };
     if [voice.is_some(), dictation.is_some(), cancel.is_some()]
         .into_iter()
         .filter(|v| *v)
@@ -690,17 +699,19 @@ fn preferences(
     if let Some(keys) = cancel {
         let pending = (!keys.is_empty() && keys != "Escape").then_some(keys);
         if pending != s.cancel {
-            if let Some(key) = pending.as_deref().map(voice_key).transpose()? {
+            if let Some(key) = pending.as_deref().map(binding).transpose()? {
                 if [s.voice.as_deref(), s.dictation.as_deref()]
                     .into_iter()
                     .flatten()
-                    .any(|value| voice_key(value) == Ok(key))
+                    .any(|value| binding(value) == Ok(key))
                 {
                     return Err("duplicate");
                 }
                 // Verify a new binding before changing the saved shortcut.
-                shortcuts.register(key).map_err(|_| "taken")?;
-                shortcuts.unregister(key).map_err(|_| "taken")?;
+                if let Binding::Shortcut(key) = key {
+                    shortcuts.register(key).map_err(|_| "taken")?;
+                    shortcuts.unregister(key).map_err(|_| "taken")?;
+                }
             }
             let old = std::mem::replace(&mut s.cancel, pending);
             if save(s, next, s.voice.clone(), s.dictation.clone()).is_err() {
@@ -730,13 +741,13 @@ fn preferences(
         let old_key = old
             .as_deref()
             .filter(|v| active(v))
-            .and_then(|v| voice_key(v).ok());
-        let new_key = new.as_deref().map(voice_key).transpose()?;
+            .and_then(|v| binding(v).ok());
+        let new_key = new.as_deref().map(binding).transpose()?;
         if new_key.is_some()
             && [other.as_deref(), s.cancel.as_deref()]
                 .into_iter()
                 .flatten()
-                .any(|v| voice_key(v).ok() == new_key)
+                .any(|v| binding(v).ok() == new_key)
         {
             return Err("duplicate");
         }
@@ -750,10 +761,16 @@ fn preferences(
             (new, s.dictation.clone())
         };
         let saved = save(s, next, agent.clone(), dictate.clone()).is_ok();
-        let released =
-            !replacing || old_key.is_none_or(|key| saved && shortcuts.unregister(key).is_ok());
+        let released = !replacing
+            || old_key.is_none_or(|key| {
+                saved
+                    && match key {
+                        Binding::Shortcut(key) => shortcuts.unregister(key).is_ok(),
+                        Binding::Modifier(_) => true,
+                    }
+            });
         if !saved || !released {
-            if let Some(key) = new_key.filter(|_| replacing) {
+            if let Some(Binding::Shortcut(key)) = new_key.filter(|_| replacing) {
                 let _ = shortcuts.unregister(key);
             }
             if saved {
@@ -823,6 +840,18 @@ pub fn toggle(app: &AppHandle) {
     });
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Binding {
+    Modifier(Modifiers),
+    Shortcut(Shortcut),
+}
+fn binding(keys: &str) -> Result<Binding, &'static str> {
+    if let Some(key) = solo::modifier(keys) {
+        return Ok(Binding::Modifier(key));
+    }
+    voice_key(keys).map(Binding::Shortcut)
+}
+
 fn voice_key(keys: &str) -> Result<Shortcut, &'static str> {
     let key = keys.parse::<Shortcut>().map_err(|_| "invalid")?;
     let code = key.key.to_string();
@@ -890,11 +919,28 @@ fn voice_key(keys: &str) -> Result<Shortcut, &'static str> {
     Ok(key)
 }
 
-fn register_voice(app: &AppHandle, key: Shortcut, mode: &'static str) -> Result<(), &'static str> {
+fn capturing() -> bool {
+    CAPTURE_UNTIL
+        .lock()
+        .is_ok_and(|until| until.is_some_and(|end| end > std::time::Instant::now()))
+}
+
+fn voice_edge(app: &AppHandle, mode: &'static str, down: bool) -> Option<u32> {
+    let front = native::front();
+    let id = audio::edge(mode, down, front.as_ref())?;
+    let target = front_json(front.as_ref());
+    tell(app, PILL, &format!("voice('{mode}',{down},{target},{id})"));
+    Some(id)
+}
+
+fn register_voice(app: &AppHandle, key: Binding, mode: &'static str) -> Result<(), &'static str> {
+    let Binding::Shortcut(key) = key else {
+        return Ok(());
+    };
     app.global_shortcut()
         .on_shortcut(key, move |app, _, event| {
             let down = event.state() == ShortcutState::Pressed;
-            if down && CAPTURE_UNTIL.lock().is_ok_and(|until| until.is_some_and(|end| end > std::time::Instant::now())) {
+            if down && capturing() {
                 if let Some(main) = app.get_webview_window(crate::MAIN).filter(|w| w.is_focused().unwrap_or(false)) {
                     if let Some(s) = state().as_ref() {
                         let value = if mode == "agent" { &s.voice } else { &s.dictation };
@@ -903,20 +949,7 @@ fn register_voice(app: &AppHandle, key: Shortcut, mode: &'static str) -> Result<
                     return;
                 }
             }
-            let original = down.then(native::front).flatten();
-            let Some(id) = audio::edge(mode, down, original.as_ref()) else {
-                return;
-            };
-            let target = if down {
-                front_json(original.as_ref())
-            } else {
-                front_json(native::front().as_ref())
-            };
-            tell(
-                app,
-                PILL,
-                &format!("voice('{}',{down},{target},{id})", mode),
-            );
+            voice_edge(app, mode, down);
         })
         .map_err(|_| "taken")
 }
@@ -1297,15 +1330,20 @@ struct Escape {
 }
 
 fn cancel_keys(custom: Option<&str>, held: Option<&str>) -> Vec<Shortcut> {
-    if let Some(key) = custom.and_then(|v| voice_key(v).ok()) {
-        return vec![key];
+    if let Some(key) = custom.and_then(|v| binding(v).ok()) {
+        return match key {
+            Binding::Modifier(_) => vec![],
+            Binding::Shortcut(key) => vec![key],
+        };
     }
     escape_keys(held)
 }
 
 fn escape_keys(binding: Option<&str>) -> Vec<Shortcut> {
     let mut keys = vec![Shortcut::new(None, Code::Escape)];
-    if let Some(key) = binding.and_then(|s| voice_key(s).ok()) {
+    if let Some(mods) = binding.and_then(solo::modifier) {
+        keys.push(Shortcut::new(Some(mods), Code::Escape));
+    } else if let Some(key) = binding.and_then(|s| voice_key(s).ok()) {
         // Command Option Escape belongs to Force Quit.
         if !key.mods.contains(Modifiers::SUPER | Modifiers::ALT) {
             keys.push(Shortcut::new(Some(key.mods), Code::Escape));
@@ -1341,7 +1379,7 @@ fn arm_cancel(app: &AppHandle, s: &mut State, watch: CancelWatch) {
             })
             .is_ok()
     });
-    if keys.is_empty() {
+    if keys.is_empty() && s.cancel.as_deref().and_then(solo::modifier).is_none() {
         crate::say("the Cancel shortcut is unavailable");
     }
     s.escape = Some(Escape {
@@ -1374,10 +1412,11 @@ pub fn pill_cancel_key(
             hold,
             dictation: dictation.unwrap_or(false),
         };
+        let single = s.cancel.as_deref().and_then(solo::modifier).is_some();
         if let Some(e) = s
             .escape
             .as_mut()
-            .filter(|e| e.watch == watch && !e.keys.is_empty())
+            .filter(|e| e.watch == watch && (single || !e.keys.is_empty()))
         {
             e.since = std::time::Instant::now();
             return;
@@ -1390,6 +1429,12 @@ pub fn pill_cancel_key(
 #[test]
 fn cancel_defaults_to_escape_and_custom_keys_replace_it() {
     let plain = Shortcut::new(None, Code::Escape);
+    assert_eq!(binding("Command"), Ok(Binding::Modifier(Modifiers::SUPER)));
+    assert_eq!(
+        cancel_keys(None, Some("Command")),
+        vec![plain, Shortcut::new(Some(Modifiers::SUPER), Code::Escape)]
+    );
+    assert!(cancel_keys(Some("Shift"), None).is_empty());
     assert_eq!(
         cancel_keys(None, Some("Command+ArrowUp")),
         vec![plain, Shortcut::new(Some(Modifiers::SUPER), Code::Escape)]

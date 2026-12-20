@@ -5,6 +5,7 @@
   import Toggle from '#lib/ui/Toggle.svelte';
   import VoiceKeys from './VoiceKeys.svelte';
   import {
+    ModifierRecorder,
     shortcutLabel,
     voiceShortcut,
     voiceBridge as bridge,
@@ -23,6 +24,7 @@
   type Shortcut = Binding | 'cancel';
   const bindings: Shortcut[] = ['dictation', 'voice', 'cancel'];
   const cancelLabel = $derived(shortcutLabel(settings?.cancel ?? 'Escape'));
+  let modifier = new ModifierRecorder();
   let pressed = $state('');
   let saving = $state(false);
   let recording = $state<Shortcut | null>(null);
@@ -54,7 +56,7 @@
       else if (reason === 'duplicate')
         error = 'Ask Uuli, Dictation and Cancel each need a different shortcut.';
       else if (reason === 'invalid')
-        error = 'Try another key with Command, Option or Control, or use a function key.';
+        error = 'Try a modifier by itself, a combination or F1 to F20.';
       else if (reason === 'reserved') error = 'Control + Option + U already opens Ask Uuli.';
       else error = 'Uuli could not load or save these settings. Try again.';
     } finally {
@@ -72,6 +74,7 @@
   function choose(name: Shortcut) {
     error = '';
     pressed = '';
+    modifier = new ModifierRecorder();
     recording = recording === name ? null : name;
   }
 
@@ -89,6 +92,8 @@
       error = '';
       return;
     }
+    const single = modifier.record(e);
+    if (single) return saveShortcut(single);
     if (['Meta', 'Control', 'Alt', 'Shift'].includes(e.key)) {
       pressed = [
         e.ctrlKey && 'Control',
@@ -103,7 +108,7 @@
     if (e.type !== 'keydown') return;
     const voice = voiceShortcut(e);
     if (!voice) {
-      error = 'Hold Command, Control or Option with a key, or press F1 to F20.';
+      error = 'Try a modifier by itself, a combination or F1 to F20.';
       return;
     }
     saveShortcut(voice);
@@ -201,7 +206,7 @@
           <h3 class="text-reading font-semibold">{title}</h3>
           {#if choosing}
             <p class="text-small text-content-secondary mt-1" role="status">
-              Press your shortcut to save it. Escape cancels.
+              Press a shortcut or release a single modifier to save it. Escape cancels.
             </p>
           {:else}
             <p class="text-content-secondary text-small mt-1 max-w-[34rem]">
@@ -211,6 +216,12 @@
                   ? `Hold to speak and draw on the window. Release to ask Uuli. ${cancelLabel} cancels.`
                   : 'Hold to speak. Release to type at your cursor and copy your words to the clipboard. Typing requires Accessibility.'}
             </p>
+            {#if keys && ['Command', 'Alt', 'Control', 'Shift'].includes(keys)}
+              <p class="text-small text-content-secondary mt-1">
+                Hold {shortcutLabel(keys)} alone until Uuli responds. Using it with other keys can interrupt
+                the hold.
+              </p>
+            {/if}
             {#if keys && !active}
               <p class="text-small text-status-caution-label mt-1 font-medium">
                 Unavailable. Choose a different shortcut.

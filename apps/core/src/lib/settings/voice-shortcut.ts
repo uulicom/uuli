@@ -1,5 +1,35 @@
 type Keys = Pick<KeyboardEvent, 'code' | 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey'>;
 
+const modifiers = { Meta: 'Command', Control: 'Control', Alt: 'Alt', Shift: 'Shift' };
+
+// Commit a single modifier on release only if nothing else joined it.
+export class ModifierRecorder {
+  private pending = '';
+  private blocked = false;
+  record(e: Keys & Pick<KeyboardEvent, 'key' | 'type'>) {
+    const keys = [
+      e.ctrlKey && 'Control',
+      e.altKey && 'Alt',
+      e.shiftKey && 'Shift',
+      e.metaKey && 'Command'
+    ].filter(Boolean);
+    const name = Object.hasOwn(modifiers, e.key)
+      ? modifiers[e.key as keyof typeof modifiers]
+      : null;
+    if (e.type === 'keydown') {
+      if (name && keys.length === 1 && !this.blocked && !this.pending) this.pending = e.code;
+      else this.blocked = true;
+      return null;
+    }
+    const solo = !this.blocked && !keys.length && this.pending && this.pending === e.code;
+    if (!keys.length) {
+      this.pending = '';
+      this.blocked = false;
+    }
+    return solo ? name : null;
+  }
+}
+
 /** Use physical keys so Option does not turn the shortcut into a special character. */
 export function voiceShortcut(e: Keys): string | null {
   const fn = /^F(?:[1-9]|1\d|20)$/.test(e.code);
