@@ -172,13 +172,13 @@
 -->
 <aside
   id="sidebar"
-  class="relative z-30 flex h-full shrink-0 flex-col gap-4 px-2.5 pt-11 pb-2.5 max-sm:fixed max-sm:inset-y-0 [@media(max-height:720px)]:gap-2.5 {open
+  class="relative z-30 flex h-full shrink-0 flex-col gap-4 pt-11 pe-3 pb-2.5 ps-2.5 max-sm:fixed max-sm:inset-y-0 [@media(max-height:720px)]:gap-2.5 {open
     ? 'max-sm:bg-surface-window max-sm:shadow-3 max-sm:max-inline-[calc(100vw-3rem)] max-sm:start-0 max-sm:z-50'
     : 'max-sm:invisible max-sm:end-full'} {dragging ? 'select-none' : ''}"
   style:inline-size="{width}px"
   aria-label="Uuli"
 >
-  <!-- The resize edge: a thin strip on the inline end, wider to grab than to see. -->
+  <!-- Keep the whole grip in the sidebar padding so a native preview never covers it. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -- a focusable separator with a value is the ARIA window-splitter pattern, which the lint does not know -->
   <div
     role="separator"
@@ -188,13 +188,13 @@
     aria-valuemax={MAX}
     aria-valuenow={width}
     tabindex="0"
-    class="group/edge absolute inset-y-0 -end-1.5 z-40 w-3 cursor-col-resize focus-visible:outline-none"
+    class="group/edge absolute inset-y-0 end-0 z-40 w-3 cursor-col-resize focus-visible:outline-none"
     onpointerdown={startDrag}
     ondblclick={() => keep(DEFAULT)}
     onkeydown={nudge}
   >
     <span
-      class="ease-out-soft absolute inset-y-0 start-1/2 w-px -translate-x-1/2 transition-colors duration-(--motion-fast) {dragging
+      class="ease-out-soft absolute inset-y-0 end-0 w-px transition-colors duration-(--motion-fast) {dragging
         ? 'bg-accent'
         : 'group-hover/edge:bg-border-strong group-focus-visible/edge:bg-accent bg-transparent'}"
     ></span>
