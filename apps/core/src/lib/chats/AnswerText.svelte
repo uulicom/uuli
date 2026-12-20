@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import Icon from '#lib/ui/Icon.svelte';
+  import Button from '#lib/ui/Button.svelte';
   import MediaPreview from './MediaPreview.svelte';
   import { answerParts } from '#lib/ui/markdown.ts';
   import { choicesFor, type Target } from './passages.ts';
@@ -12,6 +13,7 @@
     edited = false
   }: { line: string; text: string; open: (target: Target) => void; edited?: boolean } = $props();
   const parts = $derived(edited ? [] : answerParts(text));
+  let preview = $state<{ line: string; index: number; source: string }>();
   let body: HTMLElement;
   let handle: HTMLButtonElement;
   let active = $state<HTMLElement>();
@@ -115,6 +117,33 @@
               <summary class="cursor-pointer py-1 hover:text-accent-label">SVG source</summary>
               <pre class="max-h-80 overflow-auto"><code>{part.drawing}</code></pre>
             </details>
+          </div>
+        {:else if 'page' in part}
+          {@const showing =
+            preview?.line === line && preview.index === index && preview.source === part.page}
+          <div class="my-3 min-w-0">
+            <div class="mb-2 flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-expanded={showing}
+                onclick={() => (preview = showing ? undefined : { line, index, source: part.page })}
+              >
+                {showing ? 'Show code' : 'Preview HTML'}
+              </Button>
+              <span class="text-caption text-content-secondary">Offline in Uuli</span>
+            </div>
+            {#if showing}
+              <MediaPreview
+                setId=""
+                itemId=""
+                name="HTML preview"
+                media={{ type: 'html', revision: line + '-' + index }}
+                documentSource={part.page}
+              />
+            {:else}
+              {@html part.code}
+            {/if}
           </div>
         {:else}{@html part.html}{/if}
       {/each}

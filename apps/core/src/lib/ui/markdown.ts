@@ -187,7 +187,7 @@ const indentOf = (line: string) => (/^\s*/.exec(line)?.[0] ?? '').replace(/\t/g,
 export function renderMarkdown(md: string): string {
   return render(md);
 }
-type Part = { html: string } | { drawing: string };
+type Part = { html: string } | { drawing: string } | { page: string; code: string };
 export function answerParts(md: string): Part[] {
   const parts: Part[] = [];
   const html = render(md, parts);
@@ -262,6 +262,17 @@ function render(md: string, parts?: Part[]): string {
       ) {
         if (out.length) parts.push({ html: out.splice(0).join('') });
         parts.push({ drawing: source });
+      } else if (
+        parts &&
+        !inItem &&
+        i < lines.length &&
+        lines[i].trim() === fence[2] &&
+        /^(?:html|htm|text\/html|)$/.test(language) &&
+        source.length <= 2 * 1024 * 1024 &&
+        /^\s*(?:<!doctype\s+html\s*>\s*)?<html(?:\s[^>]*)?>[\s\S]*<\/html>\s*$/i.test(source)
+      ) {
+        if (out.length) parts.push({ html: out.splice(0).join('') });
+        parts.push({ page: source, code: codeBlock(source, language) });
       } else out.push(codeBlock(source, language));
       continue;
     }

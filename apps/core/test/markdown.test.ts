@@ -258,3 +258,24 @@ test('completed SVGs are separate from answer markup and source remains inert', 
     assert.ok(result.every((p) => 'html' in p && !p.html.includes('<svg')));
   }
 });
+
+test('HTML previews need a closed document in a finished answer block and keep code inert', () => {
+  const page =
+    '<!doctype html>\n<html lang="en"><body><script>doSomething()</script></body></html>';
+  const block = '~~~html\n' + page + '\n~~~';
+  const parts = answerParts('Before\n' + block + '\nAfter');
+  assert.equal(parts.length, 3);
+  assert.ok('page' in parts[1] && parts[1].page === page && !parts[1].code.includes('<script>'));
+  assert.ok(!renderMarkdown(block).includes('<script>'));
+  for (const s of [
+    page,
+    block.slice(0, -3),
+    block + 'junk',
+    block.replace('html\n', 'js\n'),
+    block.replace('</html>', ''),
+    block.replace('<body>', 'a'.repeat(2097153)),
+    '~~~html\n<button>Start</button>\n~~~'
+  ]) {
+    assert.ok(answerParts(s).every((p) => 'html' in p && !p.html.includes('<script>')));
+  }
+});
