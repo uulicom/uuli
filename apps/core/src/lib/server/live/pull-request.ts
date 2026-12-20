@@ -60,7 +60,7 @@ export async function publish(
     chat !== work.chat ||
     !macCommandsAvailable()
   )
-    return said('Start an isolated worktree in Uuli Dev with commands enabled.');
+    return said('Start an isolated worktree in Uuli with commands enabled.');
   if (busy.has(chat)) return said('A pull request is already being prepared.');
   busy.add(chat);
   let phase = 'Check the origin and your GitHub CLI sign-in.';
