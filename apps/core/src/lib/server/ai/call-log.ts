@@ -3,6 +3,7 @@
 // it. With no log open nothing is heard and nothing changes.
 // docs/decisions/2026-12-09_a-chat-turn-shows-what-it-saw.md
 import type { TokenCounts } from '@uuli/contract';
+import { outsideMetrics } from './turn-metrics.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { CallPart, TracedCall } from '#lib/chats/turn-trace.ts';
 
@@ -65,7 +66,7 @@ export const callLog = (): CallLog | undefined => open.getStore();
  * Runs `fn` heard by no log. Work a turn only schedules, such as a held rebuild, would otherwise
  * inherit the turn's context through its timer and show as the turn's own call.
  */
-export const outsideCallLog = <T>(fn: () => T): T => open.exit(fn);
+export const outsideCallLog = <T>(fn: () => T): T => outsideMetrics(() => open.exit(fn));
 
 /** One streamed event and when it came, a `performance.now()` time. */
 export interface Heard {

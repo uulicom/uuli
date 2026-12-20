@@ -323,13 +323,36 @@
         .local.nativeWork} without Uuli’s filters or Undo.
     </p>
     <p class="text-caption text-content-muted">
-      {#if fields.length > 1}Uuli passes these credentials only to the listed tools and their
-        children. They can read this checkout and use the internet. Your AI receives filtered
-        results.{' '}{/if}Switch modes or end this work session to turn it off.
+      {#if fields.some((f) => f.name.startsWith('Keychain overrides'))}Uuli passes these credentials
+        only to the listed tools and their children. They can read this checkout and use the
+        internet. Your AI receives filtered results.{' '}{/if}Switch modes or end this work session
+      to turn it off.
     </p>
+    {#if ask.local.developer}
+      <p class="text-small text-content-secondary">
+        Developer Mode lets all compatible AI profiles use their own tools and the listed
+        connections in this folder’s project. Commands can run as your Mac user. New chats use Auto
+        and isolated worktrees where supported. Server permissions stay separate. Turn it off in
+        Folder Settings.
+      </p>
+    {/if}
     <div class="action-footer">
-      <Button size="sm" disabled={busy} onclick={() => void reply(true)}>
-        Use {ask.local.nativeWork} tools
+      {#if ask.local.developer}
+        <Button
+          size="sm"
+          disabled={busy}
+          onclick={() => void reply(true, false, undefined, 'always')}
+        >
+          Enable Developer Mode and continue
+        </Button>
+      {/if}
+      <Button
+        variant={ask.local.developer ? 'secondary' : 'primary'}
+        size="sm"
+        disabled={busy}
+        onclick={() => void reply(true)}
+      >
+        Use {ask.local.nativeWork} this session
       </Button>
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
         Keep Uuli controls

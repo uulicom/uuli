@@ -20,7 +20,13 @@ export async function GET({ params }) {
 
 export async function PUT({ params, request }) {
   try {
-    const defaults = await saveDefaults(params.id, await request.json().catch(() => null));
+    const data = await request.json().catch(() => null);
+    const defaults = await saveDefaults(
+      params.id,
+      data,
+      undefined,
+      data?.developer === true ? { connections: [] } : undefined
+    );
     record('chat.modelChoice', {
       scope: 'folder',
       outcome: defaults.choice || defaults.project ? 'saved' : 'reset'

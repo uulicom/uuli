@@ -51,6 +51,32 @@ export async function origin(folder: string) {
     throw new Error('Unsupported origin');
   return repo;
 }
+// Verify the authenticated account, never the PR author's association or a public member list.
+export async function organizationMember(repo: string) {
+  const owner = repo.split('/')[0];
+  if (!validLogin(owner) || githubRepo('https://github.com/' + repo) !== repo) return;
+  const user = await signedInUser();
+  const membership = await api(
+    'user/memberships/orgs/' + owner,
+    '--jq',
+    '{state,org:.organization.login,id:.user.id}'
+  );
+  if (activeMembership(membership, owner, user.id)) return user.id;
+}
+export function activeMembership(
+  membership: { state?: unknown; org?: unknown; id?: unknown } | null,
+  owner: string,
+  userId: string
+) {
+  return (
+    membership?.state === 'active' &&
+    typeof membership.org === 'string' &&
+    membership.org.toLowerCase() === owner.toLowerCase() &&
+    Number.isSafeInteger(membership.id) &&
+    String(membership.id) === userId
+  );
+}
+
 // A fork, missing metadata or a different revision always needs a fresh decision.
 export function trustedPull(
   data: { head?: { sha?: string; repo?: { full_name?: string } }; author_association?: string },

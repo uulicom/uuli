@@ -2,9 +2,9 @@ import type { AccessChoice, AgentChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import type { ChatChoice, ModeScope } from '../../chats/models.ts';
 import { logApproval } from '../approval-history.ts';
-import { chatChoiceKey, idOf } from '../chat-models.ts';
-import { projectKey, treeKey, isolateByDefault } from '../folder-defaults.ts';
-import { previewIntent } from './preview-intent.ts';
+import { chatChoiceKey, checkedChoice, idOf } from '../chat-models.ts';
+import { projectKey, treeKey, isolateByDefault, developerFolder } from '../folder-defaults.ts';
+import { memberCheckoutIntent, previewIntent } from './preview-intent.ts';
 import { installsOn } from './installs.ts';
 import { clearOffers, offersOf, sessionOf, setPreset, forMode } from './session.ts';
 import { beginWork, linked, preferredBase, type Worktree } from './worktree.ts';
@@ -35,6 +35,40 @@ export async function modeScope(chat: string): Promise<ModeScope> {
       return { project, downloads };
   }
   return { downloads };
+}
+
+// An explicit chat mode wins. Only a folder-wide grant can carry Auto across profiles.
+// Never use a profile switch to enable commands in a manual or unrelated checkout.
+export async function developerChoice(chat: string, choice: ChatChoice, old?: ChatChoice | null) {
+  if (choice.mode || (old?.mode && old.mode !== 'auto')) return;
+  const { macCommandsAvailable } = await import('./mac-command.ts');
+  if (!macCommandsAvailable()) return;
+  const mem = await memory();
+  const access = await mem.getSetting<AccessChoice>('access');
+  if (
+    !access?.liveReads ||
+    !access.liveWrites ||
+    access.privateMode ||
+    !(await isolateByDefault(chat))
+  )
+    return;
+  const project = await mem.getSetting<string>(projectKey(chat));
+  const root = project && addable(project, access);
+  if (!root || !root.ok || root.kind !== 'code') return;
+  const session = sessionOf(chat);
+  if (
+    session &&
+    (session.worktree?.source !== root.path ||
+      session.connectors === false ||
+      session.preset?.mode !== 'auto' ||
+      session.preset.profile !== old?.profile)
+  )
+    return;
+  const grant = (await developerFolder(chat, choice.profile, root.path))?.saved;
+  if (grant?.scope !== 'folder') return;
+  const next = await checkedChoice(choice, false, true);
+  if (next.mode !== 'auto') return;
+  return { choice: { ...next, autoProject: root.shown }, session, grant };
 }
 
 export async function effectiveSession(chat: string) {
@@ -90,7 +124,7 @@ export async function startAuto(
 // never authorizes a fetch, a server start, a browser launch or an external action.
 export function requestsDevelopment(text: string) {
   const intent = previewIntent(text);
-  if (intent?.pr || intent?.server === 'start') return true;
+  if (intent?.pr || memberCheckoutIntent(text) || intent?.server === 'start') return true;
   if (
     text.length > 1500 ||
     /[\n`"“”]|\b(?:never|not|no|without|don't|don’t|won't|can't|stop|avoid|instead|unless|explain|example|hypothetical|why|how|if|would i|should|plan|only|elsewhere)\b/i.test(
@@ -114,6 +148,7 @@ export function requestsDevelopment(text: string) {
       /^get (?:that|it|this) (?:pulled|up and running)\b/.test(request))
   );
 }
+// Developer Mode starts a fresh, approved isolated project before the provider selects its tools.
 export async function prepareAutoProject(
   chat: string,
   question: string,
@@ -121,16 +156,14 @@ export async function prepareAutoProject(
   approved: string | undefined,
   signal: AbortSignal
 ) {
-  if (
-    !approved ||
-    signal.aborted ||
-    sessionOf(chat) ||
-    offersOf(chat).length ||
-    !requestsDevelopment(question)
-  )
-    return;
+  if (!approved || signal.aborted || sessionOf(chat) || offersOf(chat).length) return;
   const access = await (await memory()).getSetting<AccessChoice>('access');
   const root = addable(approved, access);
   if (!root.ok || root.kind !== 'code' || root.shown !== approved) return;
+  if (
+    !requestsDevelopment(question) &&
+    !(await developerFolder(chat, idOf(agent), root.path))?.saved
+  )
+    return;
   return startAuto(chat, root.path, agent, approved, signal, true);
 }

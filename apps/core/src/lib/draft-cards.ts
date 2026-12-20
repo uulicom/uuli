@@ -100,7 +100,9 @@ export function withDrafts(text: string, trail: unknown): string {
   if (!cards.length) return text;
   return [
     text,
-    ...cards.map((d) => `${CARD_HEAD} ${d.n}, ${d.as}${d.to ? ` to ${d.to}` : ''}:\n${d.text}`)
+    ...(cards.length > 1 ? [`Draft set (${cards.length} pieces):`] : []),
+    ...cards.map((d) => `${CARD_HEAD} ${d.n}, ${d.as}${d.to ? ` to ${d.to}` : ''}:\n${d.text}`),
+    ...(cards.length > 1 ? ['End of draft set.'] : [])
   ]
     .filter((t) => t.trim())
     .join('\n\n');

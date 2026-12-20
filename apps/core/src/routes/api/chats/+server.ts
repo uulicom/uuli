@@ -1,3 +1,4 @@
+import { developerChoice } from '#lib/server/live/mode.ts';
 import { logApproval } from '#lib/server/approval-history.ts';
 import { faster, type ChatChoice } from '#lib/chats/models.ts';
 import { checkedChoice, chatChoiceKey } from '#lib/server/chat-models.ts';
@@ -55,8 +56,11 @@ export async function POST({ request }) {
     [EMPTY_KEPT]
   );
   for (const { id } of empty.rows) await deleteChat(id, { onlyEmpty: true });
-  const choice = body.choice != null ? await checkedChoice(body.choice) : null;
+  let choice = body.choice != null ? await checkedChoice(body.choice) : null;
   const chat = await createChat(body, !choice);
+  if (choice && body.folder && !choice.mode) {
+    choice = (await developerChoice(chat.id, choice))?.choice ?? choice;
+  }
   if (choice) await (await memory()).setSetting(chatChoiceKey(chat.id), choice);
   const applied =
     choice ??

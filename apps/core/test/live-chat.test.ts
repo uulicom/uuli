@@ -1032,3 +1032,99 @@ test('file access decisions go through the Settings handler once and do not repl
   assert.deepEqual(await (await choose(true)).json(), { ok: true, recorded: false });
   assert.deepEqual(await (await memory()).getSetting('access'), { ...ACCESS, liveWrites: true });
 });
+
+test('both providers write ordinary pieces inline and keep revisions in history', async () => {
+  const { createChat, say, getChat } = await import('../src/lib/server/chats.ts');
+  const { CHAT_SCHEMA } = await import('../src/lib/server/ask.ts');
+  assert.equal('drafts' in CHAT_SCHEMA.properties, false);
+  for (const cli of ['claude', 'codex'] as const) {
+    await (await memory()).mergeSetting('access', { agent: { cli } });
+    const replies = [
+      'Start at noon.\n\nRing the bell.',
+      'Start at two.\n\nRing the bell.',
+      'Ring the bell.'
+    ];
+    const next = [...replies];
+    const client = fakeCli(() => ({ value: { answer: next.shift(), sources: [] } }));
+    useCliRunner(client.runner);
+    const { id } = await createChat({});
+    await say(id, 'Write an invitation for noon and a separate host note to ring the bell.');
+    await say(id, 'Move noon to two. Keep everything else.');
+    await say(id, 'Only the note, please.');
+    assert.equal(client.runs.length, 3);
+    assert.match(systemOf(client.runs[0]), /directly in answer as Markdown/);
+    assert.doesNotMatch(systemOf(client.runs[0]), /return the finished pieces together in drafts/);
+    assert.match(client.runs[1].input, /Start at noon[\s\S]*Ring the bell/);
+    assert.match(client.runs[2].input, /Start at two[\s\S]*Ring the bell/);
+    const answers = (await getChat(id))!.messages.filter((m) => m.role === 'uuli');
+    assert.deepEqual(
+      answers.map((a) => a.text),
+      replies
+    );
+    for (const a of answers) assert.deepEqual(draftsIn(a.trail), []);
+  }
+});
+
+test('response cards never save files, duplicate a tool card or accept partial batches', async () => {
+  const card = { as: 'note', to: '', text: 'A new version.', around: [], check_lines: [] };
+  const bad = fakeCli(() => ({
+    value: { answer: 'Here.', sources: [], drafts: [card, { ...card, save: true }] }
+  }));
+  useCliRunner(bad.runner);
+  const rejected = await answerQuestion({
+    chat: 'chat-declarations',
+    question: 'Write two notes.'
+  });
+  assert.equal(rejected.saved, undefined);
+  assert.equal(rejected.drafts, undefined);
+  const mixed = fakeCli(async (run) => {
+    await callThrough(run, 'draft', { as: 'note', text: 'Original.' });
+    return { value: { answer: 'Here.', sources: [], drafts: [card] } };
+  });
+  useCliRunner(mixed.runner);
+  const kept = await answerQuestion({ chat: 'chat-declarations', question: 'Write a note.' });
+  assert.deepEqual(
+    kept.drafts?.map((d) => d.text),
+    ['Original.']
+  );
+});
+
+test('saving a local excerpt keeps the answer intact and carries the latest copy into this chat only', async () => {
+  const { createChat, getChat, say } = await import('#lib/server/chats.ts');
+  const { POST } = await import('../src/routes/api/chats/[id]/+server.ts');
+  const client = fakeCli(() => ({ value: { answer: 'Bring a lantern.', sources: [] } }));
+  useCliRunner(client.runner);
+  const { id } = await createChat({});
+  await say(id, 'Write the announcement.');
+  const [prompt, answer] = (await getChat(id))!.messages;
+  const save = (text: string, line = answer.id, chat = id) =>
+    POST({
+      params: { id: chat },
+      request: new Request('http://127.0.0.1/', {
+        method: 'POST',
+        body: JSON.stringify({ saveExcerpt: { line, text } })
+      })
+    } as never);
+  await assert.rejects(save('  '), { status: 400 });
+  await assert.rejects(save('x'.repeat(8001)), { status: 400 });
+  await assert.rejects(save('wrong', prompt.id), { status: 409 });
+  await assert.rejects(save('wrong', answer.id, (await createChat({})).id), { status: 409 });
+  await assert.rejects(save('github token: ' + ['ghp', 'aB23'.repeat(9)].join('_')), {
+    status: 422
+  });
+  // An older answer can predate the activity trail.
+  await (
+    await memory()
+  ).db.query("update chat_messages set trail='null'::jsonb where id=$1", [answer.id]);
+  await save('Bring a torch.');
+  await save('Bring a torch.');
+  await save('Bring a candle.');
+  assert.equal(client.runs.length, 1);
+  const stored = (await getChat(id))!.messages[1];
+  assert.equal(stored.text, 'Bring a lantern.');
+  assert.deepEqual(stored.trail?.steps, []);
+  assert.deepEqual(stored.trail?.excerpts, ['Bring a torch.', 'Bring a candle.']);
+  await say(id, 'Use my edit.');
+  assert.match(client.runs[1].input, /Bring a candle\./);
+  assert.doesNotMatch(client.runs[1].input, /Bring a torch\./);
+});

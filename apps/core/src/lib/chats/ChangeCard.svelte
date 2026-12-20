@@ -1,5 +1,7 @@
 <script lang="ts">
+  import Confirm from '#lib/ui/Confirm.svelte';
   import ActionCard from '#lib/chats/ActionCard.svelte';
+  import MediaPreview from './MediaPreview.svelte';
   import FilePreview from './FilePreview.svelte';
   import { send } from '#lib/api.ts';
   import Button from '#lib/ui/Button.svelte';
@@ -215,16 +217,48 @@
     check: 'check',
     commit: 'layers'
   } as const;
+  let removal = $state<{ target: string | true; path?: string }>();
+  const undoLabel = (i: WorkItem) =>
+    i.kind === 'create'
+      ? 'Remove saved file'
+      : i.kind === 'write' || i.kind === 'edit'
+        ? 'Restore previous version'
+        : 'Undo';
+  function requestUndo(item?: WorkItem) {
+    if (item?.kind === 'create') removal = { target: item.id, path: item.shown };
+    else if (!item && set.items.some((i) => changedSomething(i) && i.kind === 'create'))
+      removal = { target: true };
+    else void act({ undo: item?.id ?? true }, true);
+  }
   function expanded(i: WorkItem) {
     return (
       open[i.id] ??
-      ((single?.id === i.id &&
-        i.state === 'waiting' &&
-        (i.source !== undefined || i.diff.length > 0)) ||
-        drafts.some((d) => draftMatches(d.text, i)))
+      (!i.media &&
+        ((single?.id === i.id &&
+          i.state === 'waiting' &&
+          (i.source !== undefined || i.diff.length > 0)) ||
+          drafts.some((d) => draftMatches(d.text, i))))
     );
   }
 </script>
+
+{#if removal}
+  <Confirm
+    title={removal.path
+      ? 'Remove this saved file from your Mac?'
+      : 'Undo these changes and remove newly saved files?'}
+    confirm={removal.path ? 'Remove saved file' : 'Undo changes'}
+    oncancel={() => (removal = undefined)}
+    onconfirm={() => {
+      const target = removal?.target;
+      removal = undefined;
+      if (target && !blocked) void act({ undo: target }, true);
+    }}
+  >
+    {#if removal.path}<p class="wrap-anywhere">{removal.path}</p>{/if}
+    <p>Uuli skips files that have changed since it saved them.</p>
+  </Confirm>
+{/if}
 
 {#snippet pathLine(shown: string, path?: string, compact = false)}
   <div class="flex min-w-0 items-center gap-1">
@@ -306,7 +340,12 @@
         {@const preview = i.kind === 'create'}
         {@const showPath =
           !saved && i.kind !== 'command' && i.kind !== 'check' && i.kind !== 'commit'}
-        {@const toggle = previewLabel(i, expanded(i))}
+        {@const toggle =
+          i.media?.type === 'html' && i.diff.length && i.kind === 'create'
+            ? expanded(i)
+              ? 'Hide code'
+              : 'Show code'
+            : previewLabel(i, expanded(i))}
         <li class="flex min-w-0 flex-col gap-2 {saved ? '' : 'action-detail'}">
           {#if !saved || (i.kind !== 'create' && !i.doc && !i.binary)}
             <div class="text-small flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -375,7 +414,16 @@
               {@render pathLine(i.toShown, i.to)}
             </div>
           {/if}
-          {#if i.picture}
+          {#if i.media}
+            {#key i.media.revision}
+              <MediaPreview
+                setId={set.id}
+                itemId={i.id}
+                name={i.shown.split('/').at(-1) ?? i.shown}
+                media={i.media}
+              />
+            {/key}
+          {:else if i.picture && !set.expired}
             {#if missing[i.id]}
               <p class="text-small text-content-muted">Image preview unavailable.</p>
             {:else}
@@ -428,9 +476,10 @@
                   size="sm"
                   class="ms-auto"
                   disabled={blocked}
-                  onclick={() => void act({ undo: i.id }, true)}
+                  onclick={() => requestUndo(i)}
                 >
-                  <Icon name="undo" size={14} /> Undo
+                  <Icon name="undo" size={14} />
+                  {undoLabel(i)}
                 </Button>
               {/if}
             </div>
@@ -442,7 +491,7 @@
           {#if expanded(i) && i.source !== undefined}
             <pre
               class="bg-surface-page text-small max-h-80 overflow-auto rounded-8 px-2 py-1.5 font-mono whitespace-pre-wrap">{i.source}</pre>
-          {:else if expanded(i) && preview}
+          {:else if expanded(i) && preview && !i.media}
             <FilePreview item={i} />
           {:else if expanded(i)}
             <pre
@@ -494,12 +543,7 @@
         </Button>
       {/if}
       {#if wholeSet && !set.expired && grouped.completed > 1}
-        <Button
-          variant="quiet"
-          size="sm"
-          disabled={blocked}
-          onclick={() => void act({ undo: true }, true)}
-        >
+        <Button variant="quiet" size="sm" disabled={blocked} onclick={() => requestUndo()}>
           <Icon name="undo" size={14} /> Undo {grouped.completed} completed changes
         </Button>
       {/if}

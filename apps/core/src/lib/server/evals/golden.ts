@@ -347,6 +347,10 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
     unitOnly:
       "earlier chats are searched only when the chat's AI asks in a turn; test/chat-search-tools.test.ts checks what it finds, that it never gives the chat being answered, and that rules and fences hold"
   },
+  'live:read_attachment': {
+    unitOnly:
+      'test/chat-attachments.test.ts checks chat isolation, fresh checks, paging and deletion of saved attachments.'
+  },
   'live:read_chat': {
     unitOnly:
       "an earlier chat is read only when the chat's AI asks for it by its id in a turn; test/chat-search-tools.test.ts checks it reads the whole chat in order, reads on, and never the chat being answered"

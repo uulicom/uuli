@@ -1,7 +1,12 @@
 //! Mac screen coordinates are in points, including on displays with different scale factors.
-use objc2::MainThreadMarker;
+use std::{cell::RefCell, ptr::NonNull};
+
+use block2::RcBlock;
+use objc2::{rc::Weak, MainThreadMarker};
+use objc2_app_kit::{NSOpenPanel, NSWindowDidBecomeKeyNotification};
 use objc2_app_kit::{NSScreen, NSWindow, NSWindowStyleMask};
 use objc2_foundation::{ns_string, NSPoint, NSRect, NSSize, NSString, NSUserDefaults};
+use objc2_foundation::{NSNotification, NSNotificationCenter, NSOperationQueue};
 use tauri::{AppHandle, Manager, WebviewWindow};
 
 fn key(app: &AppHandle) -> &'static NSString {
@@ -69,13 +74,17 @@ fn placement(saved: NSRect, screens: &[NSRect], fallback: NSRect) -> NSRect {
             && c.y < s.origin.y + s.size.height
     });
     let visible = screen.copied().unwrap_or(fallback);
+    if screen.is_none() {
+        return fit(centered(saved.size, center(visible)), visible);
+    }
+    fit(saved, visible)
+}
+
+fn fit(saved: NSRect, visible: NSRect) -> NSRect {
     let size = NSSize::new(
         saved.size.width.min(visible.size.width),
         saved.size.height.min(visible.size.height),
     );
-    if screen.is_none() {
-        return centered(size, center(visible));
-    }
     let x = visible.origin.x;
     let y = visible.origin.y;
     NSRect::new(
@@ -91,6 +100,55 @@ fn placement(saved: NSRect, screens: &[NSRect], fallback: NSRect) -> NSRect {
         ),
         size,
     )
+}
+
+fn picker_frame(main: NSRect, panel: NSSize, visible: NSRect) -> NSRect {
+    fit(centered(panel, center(main)), visible)
+}
+
+// WebKit's file input opens a standalone AppKit panel. Use the main window's
+// current display, even when the floating pill or the pointer is on another one.
+pub fn follow_main_window(window: &NSWindow) {
+    let main = Weak::new(window);
+    let previous = RefCell::new(Weak::<NSOpenPanel>::default());
+    let opened = RcBlock::new(move |note: NonNull<NSNotification>| {
+        // SAFETY: AppKit keeps the notification alive throughout this main-queue callback.
+        let Some(object) = (unsafe { note.as_ref() }).object() else {
+            return;
+        };
+        let Some(panel) = object.downcast_ref::<NSOpenPanel>() else {
+            return;
+        };
+        if panel.isSheet() || panel.parentWindow().is_some() || panel.sheetParent().is_some() {
+            return;
+        }
+        // Do not undo a user's drag when they switch apps and return.
+        if previous
+            .borrow()
+            .load()
+            .is_some_and(|last| std::ptr::eq(&*last, panel))
+        {
+            return;
+        }
+        let Some(main) = main.load() else { return };
+        if !main.isVisible() || main.isMiniaturized() || !main.isOnActiveSpace() {
+            return;
+        }
+        let Some(screen) = main.screen() else { return };
+        previous.replace(Weak::new(panel));
+        let frame = picker_frame(main.frame(), panel.frame().size, screen.visibleFrame());
+        panel.setFrame_display(frame, true);
+    });
+    // SAFETY: the notification name is an AppKit constant. The center owns the
+    // observer for the app lifetime. Both windows are held weakly.
+    unsafe {
+        let _ = NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(NSWindowDidBecomeKeyNotification),
+            None,
+            Some(&NSOperationQueue::mainQueue()),
+            &opened,
+        );
+    }
 }
 
 fn restore(window: &WebviewWindow, loading: bool) {
@@ -143,6 +201,36 @@ mod tests {
         assert_eq!(
             centered(NSSize::new(360., 200.), center(main)),
             frame(-1240., 40., 360., 200.)
+        );
+    }
+    #[test]
+    fn picker_follows_the_live_window_between_displays() {
+        let panel = NSSize::new(881., 448.);
+        let second = frame(0., -1890., 3360., 1860.);
+        assert_eq!(
+            picker_frame(frame(1680., -1890., 1680., 1860.), panel, second),
+            frame(2080., -1184., 881., 448.)
+        );
+        assert_eq!(
+            picker_frame(
+                frame(-1700., -270., 1280., 820.),
+                panel,
+                frame(-1920., -300., 1920., 1050.)
+            ),
+            frame(-1501., -84., 881., 448.)
+        );
+    }
+    #[test]
+    fn picker_stays_inside_the_usable_screen_near_edges() {
+        let screen = frame(0., 40., 1440., 830.);
+        let main = frame(-350., 550., 900., 640.);
+        assert_eq!(
+            picker_frame(main, NSSize::new(880., 448.), screen),
+            frame(0., 422., 880., 448.)
+        );
+        assert_eq!(
+            picker_frame(main, NSSize::new(1600., 1000.), screen),
+            screen
         );
     }
     #[test]

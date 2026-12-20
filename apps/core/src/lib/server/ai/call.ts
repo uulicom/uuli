@@ -15,6 +15,7 @@ import { requestedModel } from '../diagnostic-ai.ts';
 import { compact, promptVariant } from './compact.ts';
 import { metricsEnabled } from './token-metrics.ts';
 import { record, scope, span, framesOf } from '../diagnostics.ts';
+import { beginDevCall } from './turn-metrics.ts';
 import { TurnTime } from './turn-time.ts';
 import { trackRequest } from './health.ts';
 import { fullTextAllowed, sharingSignal } from '../mcp-grants.ts';
@@ -385,7 +386,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       : '',
     // A turn that may change files (docs/decisions/2026-12-07_uuli-writes-on-the-mac.md).
     live?.native
-      ? 'Native work session. Use your own file, patch, shell and test tools in the selected checkout. Follow the user’s requested scope. Check repository instructions. Use native permission review when needed. Keep commands foregrounded. Use Uuli for memory, folder settings, worktree PR checkout, managed development servers, opening previews, chat organization and parallel chats. Run ordinary commands directly using your own tools and permission rules. No Uuli CLI registration is needed. The GitHub CLI uses the folder login if selected. Never switch the global sign-in or override GH_CONFIG_DIR. ' +
+      ? 'Native work session. Use your own file, patch, shell and test tools in the selected checkout. Follow the user’s requested scope. Check repository instructions. Use native permission review when needed. Keep commands foregrounded. For a requested video you generate in this checkout, attach the finished local file once with finish_file using its project path and version "local". Use Uuli for memory, folder settings, worktree PR checkout, managed development servers, opening previews, chat organization and parallel chats. Run ordinary commands directly using your own tools and permission rules. No Uuli CLI registration is needed. The GitHub CLI uses the folder login if selected. Never switch the global sign-in or override GH_CONFIG_DIR. ' +
         (live.native.hasOverrides
           ? 'For service account work check folder_settings lookup_cli once per service for a selected Keychain override. Use run_cli with literal args only for that override. Otherwise use your normal shell and installed login.'
           : 'Use the normal shell and installed login. Skip CLI setup and lookup unless the user wants to connect an account or a login is missing.') +
@@ -418,6 +419,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
   const log = callLog();
   const part = log?.part;
   clock.start = performance.now();
+  clock.metrics = beginDevCall(asked.agent.cli, clock.start, live);
   if (log) clock.heard = [];
   mark(
     'ai.send',
@@ -644,6 +646,14 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       }
     | undefined;
   const why = r.ledgerId === null ? r.why : r.out.ok ? null : r.out.why;
+  clock.metrics?.finish(
+    r.ledgerId,
+    res?.usage,
+    since(clock.firstLine),
+    since(clock.firstText),
+    res?.duration_api_ms,
+    clock.cancelled ? 'cancelled' : why
+  );
   mark(
     'ai.done',
     {
@@ -854,6 +864,7 @@ function keepExchange(
 
 /** When a call started, first heard back and first wrote text, and the CLI's own result line. */
 interface Clock {
+  metrics?: ReturnType<typeof beginDevCall>;
   start: number;
   firstLine?: number;
   firstText?: number;
@@ -977,14 +988,15 @@ async function send<T>(
       const heard = clock.heard;
       // A traced turn hears the stream too, without asking for more of it than the caller did.
       const onLine =
-        req.onLine || heard || turnTime
+        req.onLine || heard || turnTime || clock.metrics
           ? (line: string) => {
               const event = parseObject(line);
               if (!event) return;
               turnTime?.event(event);
+              clock.metrics?.event(event);
               if (heard && (event.type === 'assistant' || event.type === 'user'))
                 heard.push({ at: performance.now(), event });
-              if (!req.onLine) return;
+              if (!req.onLine && !clock.metrics) return;
               clock.firstLine ??= performance.now();
               const delta = (event.event as { delta?: { partial_json?: string; text?: string } })
                 ?.delta;
@@ -993,7 +1005,7 @@ async function send<T>(
                 clock.firstText ??= performance.now();
                 clock.chars = (clock.chars ?? 0) + piece.length;
               }
-              req.onLine(dashFree(event));
+              req.onLine?.(dashFree(event));
             }
           : undefined;
       // With tools on, the events are the only place Claude says which tools it ran.
@@ -1036,6 +1048,21 @@ async function send<T>(
                     : {})
                 },
                 driver: claudeSdk({
+                  warm:
+                    req.permit?.chat &&
+                    !native &&
+                    !pictured &&
+                    !review &&
+                    !tools &&
+                    (!config || live)
+                      ? {
+                          chat: req.permit.chat,
+                          profile: req.agent.profileDir,
+                          servers: config
+                            ? JSON.parse(readFileSync(config, 'utf8')).mcpServers
+                            : undefined
+                        }
+                      : undefined,
                   native,
                   ask: req.ask,
                   bindInput: req.bindInput,
@@ -1204,6 +1231,7 @@ async function send<T>(
       chatInput: app ? { system, schema, model: req.model, effort: req.effort } : undefined,
       driver: app
         ? codexApp({
+            observeUsage: clock.metrics?.observe,
             native,
             ask: req.ask,
             bindInput: req.bindInput,
@@ -1230,11 +1258,12 @@ async function send<T>(
       turnTime,
       ms: req.ms,
       onLine:
-        req.onLine || clock.heard || turnTime
+        req.onLine || clock.heard || turnTime || clock.metrics
           ? (line: string) => {
               const event = parseObject(line);
               if (!event) return;
               turnTime?.event(event);
+              clock.metrics?.event(event);
               clock.firstLine ??= performance.now();
               if ((event.item as { type?: unknown } | undefined)?.type === 'agent_message')
                 clock.firstText ??= performance.now();
@@ -1263,12 +1292,14 @@ async function send<T>(
       (app && !turn
         ? { ok: false, why: 'unreadable' }
         : codexAnswer<T>(outPath, turn, schema !== null));
+    const final = events.findLast((e) => e.type === 'turn.completed');
+    if (clock.metrics) clock.result = { usage: final?.usage };
     if (!answer.ok && !out.timedOut) {
       const issue = providerIssue(out, events, null);
-      if (issue) return { ok: false, why: issue, tokens: null, ...toolsUsed };
+      if (issue)
+        return { ok: false, why: issue, ...tokenCounts(final?.usage, 'codex'), ...toolsUsed };
     }
     if (answer.ok && req.schema) restoreOptionalFields(answer.value, req.schema);
-    const final = events.findLast((e) => e.type === 'turn.completed');
     return { ...answer, ...tokenCounts(final?.usage, 'codex'), ...toolsUsed };
   } catch (e) {
     if (e instanceof NoAiInSandbox) throw e;
@@ -1285,6 +1316,27 @@ async function send<T>(
     if (permit) closePermitCall(permit);
     rmSync(cwd, { recursive: true, force: true });
   }
+}
+
+export async function prepareClaudeChat(
+  chat: string,
+  agent: AgentChoice,
+  schema: string,
+  model?: string,
+  effort?: string
+) {
+  const { warmClaude } = await import('./claude-warm.ts');
+  warmClaude(
+    agent,
+    {
+      chat,
+      profile: agent.profileDir,
+      model: model ?? agent.model,
+      effort: claudeEffort(effort),
+      schema
+    },
+    runCli
+  );
 }
 
 function claudeEffort(value?: string) {

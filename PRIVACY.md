@@ -124,6 +124,7 @@ After you allow reading for a connected profile in Settings, Claude Code, Codex 
 
 Claude and Codex can pause to ask permission in chat. Interactive chats and connected tools each start off. Enable them in chat or in Settings. Each choice follows the selected AI profile. You can remove saved permissions in Settings. Private mode clears them.
 
+- **Chat attachments** stay in the local chat database as extracted text or cleaned images with recognized text. Your selected AI receives them when you send the message and can request them again in that chat while full text is allowed. Switching providers in the chat gives the new provider the same option. Deleting the chat removes its copies. Your original files stay where they are.
 - **Connected tools** send the approved inputs to the service and can return results to your AI. Allowing all tools for a service can include writes and deletions. An upload to a Linear issue needs separate approval for that attachment or a saved permission for that issue.
 - **Codex Keychain access** is optional. Some connections need it to sign in. It permits the verified Codex executable to read the Mac login Keychain database file, which covers more than one service. Uuli does not read or copy that database.
 - **Skills** can share names and instructions with your AI after approval, even with connected tools off. Running a script needs additional permission.

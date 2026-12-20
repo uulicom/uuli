@@ -291,6 +291,15 @@ create table if not exists chat_messages (
   created_at timestamptz not null default now()
 );
 create index if not exists chat_messages_chat on chat_messages (chat_id, created_at);
+-- The checked representation stays outside message history and search.
+create table if not exists chat_attachments (
+  message_id text not null references chat_messages(id) on delete cascade,
+  position_in_message integer not null,
+  marker text not null,
+  body text not null,
+  png bytea,
+  primary key (message_id, position_in_message)
+);
 
 -- Your voice (docs/decisions/2026-11-20_your-voice-studied-on-the-mac.md): pieces of
 -- the user's own writing (messages they sent, their commit messages, documents they wrote, their

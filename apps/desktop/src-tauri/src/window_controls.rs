@@ -36,6 +36,7 @@ pub fn install<R: Runtime>(window: &WebviewWindow<R>) {
         // this main-thread closure.
         let window = unsafe { &*(ptr as *const NSWindow) };
         install_toolbar(window, mtm);
+        crate::window_frame::follow_main_window(window);
         // SAFETY: the live window's NSWindow, on the main thread.
         unsafe { instant_zoom(ptr) };
     });

@@ -18,6 +18,43 @@ const libraries = [
 ];
 const prelude = `
 const self = globalThis;
+function joinWav(clips,gap=0) {
+  function bad(){throw Error('Matching PCM WAV files required')}
+  if(!clips.length||!Number.isFinite(gap)||gap<0)bad();
+  const parts=clips.map(bytes=>{
+    const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.length);
+    const u32=i=>view.getUint32(i,true);
+    const u16=i=>view.getUint16(i,true);
+    if(u32(0)!==0x46464952||u32(8)!==0x45564157)bad();
+    let fmt,data;
+    for(let i=12;i+8<=bytes.length;){
+      const n=u32(i+4),start=i+8;
+      if(start+n>bytes.length)bad();
+      if(u32(i)===0x20746d66&&n>=16)fmt=start;
+      if(u32(i)===0x61746164)data=bytes.subarray(start,start+n);
+      i=start+n+(n%2);
+    }
+    if(!fmt||!data||!data.length||u16(fmt)!==1)bad();
+    const rate=u32(fmt+4),align=u16(fmt+12),bits=u16(fmt+14);
+    if(!rate||!align||![8,16,24,32].includes(bits)||align*8!==u16(fmt+2)*bits||u32(fmt+8)!==rate*align||data.length%align)bad();
+    return {fmt:bytes.subarray(fmt,fmt+16),data,rate,align,bits};
+  });
+  const {fmt,rate,align,bits}=parts[0];
+  if(parts.some(p=>p.fmt.some((b,i)=>b!==fmt[i])))bad();
+  const pause=Math.round(gap*rate)*align;
+  const size=parts.reduce((n,p)=>n+p.data.length,0)+pause*(parts.length-1);
+  if(size>24*1024*1024-45)bad();
+  const out=new Uint8Array(44+size+size%2),v=new DataView(out.buffer);
+  const set=(i,x)=>v.setUint32(i,x,true);
+  set(0,0x46464952);set(4,out.length-8);set(8,0x45564157);
+  set(12,0x20746d66);set(16,16);out.set(fmt,20);set(36,0x61746164);set(40,size);
+  let at=44;
+  for(const p of parts){
+    if(at!==44){if(bits===8)out.fill(128,at,at+pause);at+=pause;}
+    out.set(p.data,at);at+=p.data.length;
+  }
+  return out;
+}
 const console = { log(){}, warn(){}, error(){}, info(){}, debug(){} };
 const setTimeout = (fn, delay, ...args) => Promise.resolve().then(()=>fn(...args));
 const setImmediate = (fn, ...args) => setTimeout(fn, 0, ...args);
@@ -27,7 +64,7 @@ function clearImmediate(){}
 /** @param {string} code */
 const wrap = (code) => `
 (async function(){
-  const images = pictures.map(p=>p.data);
+  const images = pictures.map(p=>p.data);\n  const files = inputBuffers.map(b=>new Uint8Array(b));
   const result = await (async function(){
     ${code}
   })();
@@ -49,8 +86,8 @@ function failure(message) {
   throw new GenerationError(message);
 }
 
-/** @param {{code:string, pictures: {width:number,height:number,data:string}[]}} input */
-async function run({ code, pictures }) {
+/** @param {{code:string, pictures: {width:number,height:number,data:string}[],sources?:Uint8Array[]}} input */
+async function run({ code, pictures, sources = [] }) {
   const engine = await newQuickJSWASMModuleFromVariant(variant);
   const rt = engine.newRuntime();
   rt.setMemoryLimit(192 * 1024 * 1024);
@@ -67,6 +104,10 @@ async function run({ code, pictures }) {
     const message = vm.getString(error).slice(0, 180);
     if (/interrupt|out of memory|stack overflow/i.test(message) || Date.now() > end)
       failure('The generator exceeded its time or memory limit. Simplify the program.');
+    if (message.includes('Matching PCM WAV files required'))
+      failure(
+        'Use matching PCM WAV clips with the same rate, bit depth and channel count, up to 24 MB combined.'
+      );
     if (message.includes('Return a file'))
       failure('Return a deck, PDF, ZIP, text, Uint8Array or ArrayBuffer.');
     const name = /^(SyntaxError|ReferenceError|TypeError|RangeError):/.exec(message)?.[1];
@@ -112,6 +153,14 @@ async function run({ code, pictures }) {
   }
   vm.setProp(vm.global, 'pictures', inputs);
   inputs.dispose();
+  const files = vm.newArray();
+  for (const [i, bytes] of sources.entries()) {
+    const copy = vm.newArrayBuffer(bytes.slice().buffer);
+    vm.setProp(files, i, copy);
+    copy.dispose();
+  }
+  vm.setProp(vm.global, 'inputBuffers', files);
+  files.dispose();
   const promise = evaluate(wrap(code), 'design.js');
   while (rt.hasPendingJob()) {
     const result = rt.executePendingJobs(100);

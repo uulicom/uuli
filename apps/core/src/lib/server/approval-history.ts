@@ -152,7 +152,8 @@ export function permitAudit(view: PermitAsk) {
       decision === 'allowed' && view.local?.pullRequest?.selected
         ? `pull-request:${view.local.pullRequest.selected}`
         : category,
-      view.local?.privatePreview?.selected ??
+      (view.local?.developer?.selected ? 'folder' : undefined) ??
+        view.local?.privatePreview?.selected ??
         view.local?.credential?.scope ??
         scope ??
         (view.setup && view.setup.setting !== 'connector-reconnect'

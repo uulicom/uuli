@@ -13,6 +13,8 @@ export interface WorkDiffLine {
 export interface WorkItem {
   at?: string;
   allowSessionSaving?: boolean;
+  /** Native output grants no Uuli commit permission or Undo step. */
+  previewOnly?: true;
   dirty?: boolean;
   id: string;
   kind: 'edit' | 'write' | 'create' | 'delete' | 'move' | 'command' | 'check' | 'commit';
@@ -35,6 +37,7 @@ export interface WorkItem {
   /** The file is not text: no line counts and no diff. */
   binary?: boolean;
   picture?: boolean;
+  media?: { type: 'image' | 'audio' | 'video' | 'pdf' | 'html'; revision: string };
   /** A document Uuli made, and the Markdown it came from. */
   doc?: { name: string; bytes: number; pages?: number; detail?: string };
   source?: string;

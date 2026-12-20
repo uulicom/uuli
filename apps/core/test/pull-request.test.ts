@@ -49,7 +49,8 @@ let merges = 0;
 let current = view;
 let user = '7';
 let beforeView: (() => Promise<void>) | undefined;
-const { updateBranch, checkUpdate } = await import('../src/lib/server/live/github.ts');
+const { activeMembership, updateBranch, checkUpdate } =
+  await import('../src/lib/server/live/github.ts');
 mock.module('../src/lib/server/live/github.ts', {
   namedExports: {
     account: async () => user,
@@ -374,4 +375,19 @@ test('concurrent folder logins are private, verified and removed after use', asy
       )
     );
   assert.equal(ran, false);
+});
+
+test('GitHub membership must be active for this organization and this authenticated account', () => {
+  const reply = { state: 'active', org: 'Orchard', id: 42 };
+  assert.ok(activeMembership(reply, 'orchard', '42'));
+  for (const data of [
+    null,
+    {},
+    { ...reply, state: 'pending' },
+    { ...reply, id: '42' },
+    { ...reply, org: 'Meadow' },
+    { ...reply, id: 43 }
+  ]) {
+    assert.equal(activeMembership(data, 'orchard', '42'), false);
+  }
 });

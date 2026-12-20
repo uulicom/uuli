@@ -13,7 +13,7 @@ import type { AccessChoice } from '@uuli/contract';
 import type { LiveTurn } from './turn.ts';
 
 type Action =
-  | { kind: 'checkout-pr'; number: number; repo: string }
+  | { kind: 'checkout-pr'; number: number; repo: string; member?: string }
   | {
       kind: 'dev-server';
       command: string;
@@ -71,7 +71,9 @@ function requested(turn: LiveTurn, action: Action) {
     return false;
   if (action.kind === 'checkout-pr')
     return (
-      intent.pr === action.number && (!intent.repo || intent.repo === action.repo.toLowerCase())
+      (!intent.memberOnly || !!action.member) &&
+      intent.pr === action.number &&
+      (!intent.repo || intent.repo === action.repo.toLowerCase())
     );
   if (intent.pr && intent.checkedOut !== intent.pr) return false;
   if (intent.port && intent.port !== action.port) return false;

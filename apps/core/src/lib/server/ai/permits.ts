@@ -690,7 +690,10 @@ export function answerPermit(
     p.settle(allow);
     return true;
   }
-  if (allow && p.view.local?.setupPreview && p.view.local.preview === 'dev-server') {
+  if (allow && p.view.local?.nativeWork && p.view.local.developer) {
+    if (selection !== undefined && selection !== 'always') return false;
+    p.view.local.developer.selected = selection === 'always';
+  } else if (allow && p.view.local?.setupPreview && p.view.local.preview === 'dev-server') {
     if (selection !== undefined && selection !== 'save') return false;
     p.view.local.setupPreview.save = selection === 'save';
   } else if (allow && p.view.local?.privatePreview && p.view.local.preview === 'dev-server') {

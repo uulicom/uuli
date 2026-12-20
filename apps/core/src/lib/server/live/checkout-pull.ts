@@ -16,9 +16,21 @@ export async function checkoutPull(turn: LiveTurn, number?: number) {
   try {
     if (!(await previewAllowed(turn)) || !(await pristine(tree))) return said(fresh);
     const repo = await origin(tree.folder);
+    const intent = turn.write?.previewIntent;
+    const member =
+      intent?.memberOnly &&
+      !intent.declined &&
+      !intent.used?.has('checkout-pr') &&
+      intent.pr === number &&
+      (!intent.repo || intent.repo === repo.toLowerCase()) &&
+      (await previewAllowed(turn, 'checkout-pr'))
+        ? await githubCall(turn.chat!, Buffer.byteLength(repo), async () =>
+            (await import('./github.ts')).organizationMember(repo)
+          ).catch(() => undefined)
+        : undefined;
     const approved = await approvePreview(
       turn,
-      { kind: 'checkout-pr', number, repo },
+      { kind: 'checkout-pr', number, repo, member },
       'Check out PR #' + number + '?',
       'Fetch from GitHub into this clean worktree. Your original checkout stays as it is. Only run code from authors you trust.',
       { Repository: repo, Branch: tree.branch }
@@ -29,10 +41,26 @@ export async function checkoutPull(turn: LiveTurn, number?: number) {
       (await origin(tree.folder)) === repo;
     const sha = await githubCall(turn.chat!, Buffer.byteLength(repo + number), async () => {
       if (!(await allowed())) throw new Error('Access changed');
+      if (
+        approved === 'auto' &&
+        member &&
+        (await (await import('./github.ts')).account()) !== member
+      )
+        throw new Error('Account changed');
       return fetchPull(tree.common, repo, number);
     });
+    if (
+      turn.native &&
+      !(await githubCall(turn.chat!, Buffer.byteLength(repo + number), async () =>
+        (await import('./github.ts')).verifiedPull(repo, number, sha)
+      ).catch(() => false))
+    )
+      return said(
+        'This revision needs a separate review. Ask for checkout in a new managed turn before running its code.'
+      );
     if (!(await checkoutFetched(tree, sha, allowed)))
       return said('Could not verify the checkout. Check Git status before continuing. ' + fresh);
+    if (!turn.native) (await import('./session.ts')).clearCheckoutAccess(turn.write!.session!);
     if (approved === 'auto' && turn.write?.previewIntent) {
       turn.write.previewIntent.checkedOut = number;
       turn.write.previewIntent.checkoutHead = sha;

@@ -211,6 +211,13 @@ test('connection and idle events export only known reasons, never credentials or
       reason: 'timeout'
     } as const;
     record('provider.check', status);
+    record('claude.warm', { phase: 'ready', ms: 1 });
+    record('chat.visible', { phase: 'text', ms: 2 });
+    record('claude.warm', { phase: secret as 'claimed', ms: 1 });
+    record('chat.visible', { phase: 'text', ms: 2, message: secret } as {
+      phase: 'text';
+      ms: number;
+    });
     record('mcp.denied', { reason: 'setup' });
     record('cli.ended', ended);
     record('chat.stopped', { ms: 42 });
@@ -220,12 +227,19 @@ test('connection and idle events export only known reasons, never credentials or
     record('chat.stopped', { ms: 42, message: secret } as { ms: number });
   });
   const rows = db.read(0);
-  assert.equal(rows.length, 4);
+  assert.equal(rows.length, 6);
   assert.ok(!JSON.stringify(rows).includes(secret));
   const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
   const timeline = strFromU8(files['events.jsonl']);
-  for (const event of ['provider.check', 'cli.ended', 'mcp.denied', 'chat.stopped'])
+  for (const event of [
+    'provider.check',
+    'cli.ended',
+    'mcp.denied',
+    'chat.stopped',
+    'chat.visible',
+    'claude.warm'
+  ])
     assert.ok(timeline.includes(event));
 });
 
@@ -783,4 +797,28 @@ test('Claude startup diagnostics retain only an identity outcome and duration', 
   const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
   assert.match(strFromU8(files['events.jsonl']), /claude.startup/);
   for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
+});
+
+test('generated file diagnostics keep paths and content out of history and exports', async (t) => {
+  const db = openHistory(join(root, 'generated'));
+  t.after(() => db.close());
+  withHistory(db, () => {
+    record('file.reuse', { outcome: 'ready' });
+    record('file.preview', { kind: 'pdf', outcome: 'ready' });
+    // @ts-expect-error no file or source text
+    record('file.preview', { kind: 'pdf', outcome: 'ready', source: secret });
+    // @ts-expect-error paths are private
+    record('file.reuse', { outcome: 'ready', path: secret });
+    // @ts-expect-error no free text
+    record('file.reuse', { outcome: secret });
+  });
+  const rows = db.read(0);
+  assert.deepEqual(
+    rows.map((x) => x.data),
+    [{ outcome: 'ready' }, { kind: 'pdf', outcome: 'ready' }]
+  );
+  const files = unzipSync((await bundle(db, { action: 'export', range: 'day' }))!.bytes);
+  assert.match(strFromU8(files['events.jsonl']), /file.reuse/);
+  assert.match(strFromU8(files['events.jsonl']), /file.preview/);
+  for (const file of Object.values(files)) assert.ok(!strFromU8(file).includes(secret));
 });

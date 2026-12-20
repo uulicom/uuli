@@ -260,7 +260,7 @@ export function lineActions(
   return actions;
 }
 
-/** Files only travel with the original request. Older messages have just their inline labels. */
+/** Run again starts a new request. A saved snapshot is never silently attached as a new upload. */
 export function repeatPrompt(line: Line, answer?: Line) {
   const files =
     line.trail?.hasFiles ||

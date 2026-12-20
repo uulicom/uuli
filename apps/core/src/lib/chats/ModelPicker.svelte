@@ -7,6 +7,7 @@
   import { toast } from '#lib/ui/toast.svelte.ts';
   import { AI_NAME } from './progress.ts';
   import {
+    supportsAuto,
     defaultEfforts,
     modelOf,
     reasoningOf,
@@ -90,7 +91,7 @@
     onchange?.(active?.cli, active?.signInId);
   });
 
-  async function choose(next: ChatChoice | null, reviewed?: ModeScope) {
+  async function choose(next: ChatChoice | null, reviewed?: ModeScope, switchProfile?: string) {
     if (locked || !data) return;
     if (!chat && !defaults) {
       home = next;
@@ -99,15 +100,17 @@
     saving = true;
     const version = ++generation;
     try {
-      await send(
+      const result = await send<{ choice?: ChatChoice | null }>(
         '/api/chat-models',
         'POST',
-        defaults ? { defaults: true, choice: next } : { chat, choice: next, reviewed }
+        defaults
+          ? { defaults: true, choice: next }
+          : { chat, choice: next, reviewed, switchProfile }
       );
       if (version !== generation) return;
       if (defaults && active && next?.override) active.saved = next.override;
       else {
-        data.choice = next;
+        data.choice = switchProfile ? (result.choice ?? null) : next;
         window.dispatchEvent(new Event('uuli-download-access'));
       }
     } catch {
@@ -175,7 +178,18 @@
               : ' · ' + p.label)
         }))}
         value={active?.id ?? ''}
-        onchange={(profile) => void choose(profile === data?.primary ? null : { profile })}
+        onchange={(profile) => {
+          const mode = choice?.mode;
+          const keep =
+            chat &&
+            (mode === 'plan' || mode === 'ask') &&
+            supportsAuto(data?.profiles.find((p) => p.id === profile)?.cli);
+          void choose(
+            keep ? { profile, mode } : profile === data?.primary ? null : { profile },
+            undefined,
+            profile
+          );
+        }}
       />
     {/if}
     {#if active && selected}
@@ -213,7 +227,7 @@
           onchange={(effort) => change({ model: selected.model, effort })}
         />
       {/if}
-      {#if !defaults && (active.cli === 'codex' || active.cli === 'claude')}
+      {#if !defaults && supportsAuto(active.cli)}
         {@const profile = active}
         {#key (chat ?? 'home') + profile.id}
           <ModePicker

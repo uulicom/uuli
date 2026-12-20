@@ -1,6 +1,7 @@
 import type { AgentCli } from '@uuli/contract';
 
 export type ModelChoice = { model: string; effort: string };
+export const supportsAuto = (cli?: AgentCli) => cli === 'codex' || cli === 'claude';
 export const modes = [
   { value: 'plan', label: 'Plan' },
   { value: 'ask', label: 'Ask me' },
@@ -19,6 +20,8 @@ export type ChatChoice = {
 };
 export type ModeScope = { session?: string; folder?: string; project?: string; downloads: boolean };
 export type FolderDefaults = {
+  // Grants without a scope are legacy approvals for one profile only.
+  developer?: { scope?: 'folder'; identity: string; connections: string[] };
   development?: import('./development.ts').SavedSetup;
   choice?: ChatChoice;
   project?: string;

@@ -1,5 +1,7 @@
 <script lang="ts">
   import { send } from '#lib/api.ts';
+  import Button from '#lib/ui/Button.svelte';
+  import Confirm from '#lib/ui/Confirm.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
   import Icon from '#lib/ui/Icon.svelte';
@@ -19,6 +21,8 @@
     project,
     source = $bindable(),
     checkout = $bindable(),
+    globalIsolation,
+    developer,
     connected,
     development = $bindable(),
     general
@@ -27,6 +31,8 @@
     project: string;
     source: string;
     checkout: string;
+    globalIsolation: boolean | undefined;
+    developer: boolean;
     connected: boolean;
     development: Setup | undefined;
     general: () => void;
@@ -35,6 +41,8 @@
   let suggest = $state(false);
   let attempt = $state(0),
     failed = $state(false);
+  const isolated = $derived(checkout === '' ? globalIsolation : checkout === 'new');
+  let clearing = $state(false);
   const active = $derived(!!development && project === source && checkout === 'new' && !!project);
   $effect(() => {
     if (!active) return;
@@ -71,7 +79,7 @@
     browser: 'Default',
     services: [service('App')]
   });
-  function enable() {
+  function addConfiguration() {
     source = project;
     checkout = 'new';
     selected = editing = 0;
@@ -117,7 +125,20 @@
     <Icon name="folder" size={19} />
   </span>
   <div class="min-w-0 flex-1">
-    <p class="text-content-primary font-semibold">Isolated previews</p>
+    <h2 class="text-content-primary font-semibold">Isolated worktrees</h2>
+    <p id="worktree-help" class="text-caption text-content-secondary">
+      {#if active}
+        Saved preview servers require an isolated worktree for each new chat.
+      {:else if developer}
+        Each new chat works on its own Git branch. Turning this off also turns off Developer Mode.
+      {:else if isolated === undefined}
+        Choose a work session default in General.
+      {:else if isolated}
+        Each new chat works on its own Git branch.
+      {:else}
+        New chats work in the current checkout.
+      {/if}
+    </p>
     <button
       type="button"
       class="{link} text-caption max-w-full truncate"
@@ -127,38 +148,80 @@
       {project || 'Choose a project in General'}
     </button>
   </div>
-  <button
-    type="button"
-    role="switch"
-    aria-label="Set up isolated previews"
-    aria-checked={!!development}
-    disabled={!project && !development}
-    onclick={() => {
-      if (development) development = undefined;
-      else enable();
-    }}
-    class="flex h-6 w-10 shrink-0 items-center rounded-full p-0.5 disabled:opacity-40 {development
-      ? 'bg-accent justify-end'
-      : 'bg-content-secondary justify-start'}"
-  >
-    <span class="size-5 rounded-full bg-white shadow-1"></span>
-  </button>
+  <Toggle
+    label="Isolated worktrees"
+    describedBy="worktree-help"
+    disabled={active || isolated === undefined}
+    checked={isolated === true}
+    onchange={(on) => (checkout = on ? 'new' : 'current')}
+  />
 </div>
-{#if !development}
+
+<div
+  class="flex flex-wrap gap-3 items-center justify-between border-t border-border-subtle pt-5 mb-4"
+>
+  <div class="min-w-0 flex-1 basis-64 grid gap-1">
+    <h2 class="text-content-primary font-semibold text-base">Preview servers</h2>
+    <p class="text-small text-content-secondary">
+      {#if development}
+        Each configuration controls how its servers run and when Uuli asks for approval.
+      {:else}
+        Ask Uuli in chat to set up a preview, or add a configuration here.
+        {#if checkout !== 'new'}Adding one selects isolated worktrees for this folder.{/if}
+      {/if}
+    </p>
+  </div>
+  {#if !development}
+    <Button variant="secondary" disabled={!project} onclick={addConfiguration}>
+      Add configuration
+    </Button>
+  {:else}
+    <button
+      type="button"
+      class="text-caption hover:text-status-danger-label"
+      onclick={() => (clearing = true)}
+    >
+      {development.launches.length === 1 ? 'Remove configuration' : 'Remove all configurations'}
+    </button>
+  {/if}
+</div>
+{#if clearing && development}
+  <Confirm
+    title={development.launches.length === 1
+      ? 'Remove this server configuration?'
+      : 'Remove all ' + development.launches.length + ' server configurations?'}
+    confirm="Remove"
+    oncancel={() => (clearing = false)}
+    onconfirm={() => {
+      clearing = false;
+      development = undefined;
+      select(0);
+      resetFor = '';
+    }}
+  >
+    <p>
+      Saving will remove the server commands, variable selections and launch permissions. Worktree
+      settings and Keychain values stay in place.
+    </p>
+  </Confirm>
+{/if}
+{#if development && !active}
   <p>
-    When you ask to preview this project, Uuli can install dependencies, load variables and start
-    your server. Enabling setup selects isolated worktrees for new chats.
+    {#if project !== source || !project}
+      These servers belong to a different project. <button
+        type="button"
+        class={link}
+        onclick={general}
+      >
+        Review General
+      </button> or remove the configurations before setting up this project.
+    {:else}
+      <button type="button" class={link} onclick={() => (checkout = 'new')}>
+        Use isolated worktrees
+      </button> to keep your server configurations.
+    {/if}
   </p>
-{:else if !active}
-  <p>
-    The project or checkout changed. <button type="button" class={link} onclick={general}>
-      Review General
-    </button> or turn off setup to clear these settings.
-  </p>
-  {#if project}<button type="button" class="{link} self-start" onclick={enable}>
-      Set up fresh for this project
-    </button>{/if}
-{:else}
+{:else if development}
   {@const list = development.launches}
   {@const config = list[selected]}
   {@const services = config.services}
@@ -282,20 +345,20 @@
         </p>
         <div class="flex items-start justify-between gap-4 rounded-12 bg-surface-inset p-3">
           <div class="grid gap-1">
-            <span class="font-semibold text-content-primary">Run as my Mac user</span>
+            <span class="font-semibold text-content-primary">Run servers as my Mac user</span>
             <p id="trusted-launch-help" class="text-caption">
               {#if config.trusted}
                 All services in this configuration run outside the sandbox. They and their children
                 can change files across your Mac, use credentials, access the internet and expose
                 servers to your network.
               {:else}
-                Services run in the sandbox. Turn this on only for trusted projects that need your
-                Mac account’s access.
+                These servers run in the sandbox. Turn this on only if they need your Mac account’s
+                access.
               {/if}
             </p>
           </div>
           <Toggle
-            label="Run as my Mac user"
+            label="Run servers as my Mac user"
             describedBy="trusted-launch-help"
             checked={config.trusted === true}
             onchange={(on) => (config.trusted = on)}

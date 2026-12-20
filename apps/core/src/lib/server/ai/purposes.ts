@@ -269,6 +269,7 @@ export const LIVE_TOOLS = {
   app_time: { label: 'Your chat read your app time', does: 'read' },
   // Earlier chats, found and read whole (docs/decisions/2026-12-09_a-chat-can-find-and-open-earlier-chats.md).
   search_chats: { label: 'Your chat searched your earlier chats', does: 'read' },
+  read_attachment: { label: 'Your chat reopened an attachment in this chat', does: 'read' },
   read_chat: { label: 'Your chat read one of your earlier chats', does: 'read' },
   // A piece for the user to send, and how they write (docs/decisions/2026-12-09_a-piece-is-what-the-ai-declared.md):
   // a card checked for its reader is kept, never sent; the voice is read through its own gate.

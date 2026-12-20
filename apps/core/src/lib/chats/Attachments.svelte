@@ -272,6 +272,11 @@
         {/each}
       </ul>
     </Tooltip.Provider>
+    {#if composer.files.some((item) => !item.problem)}
+      <p class="text-small text-content-muted">
+        Uuli keeps a local copy for this chat. Deleting the chat removes it.
+      </p>
+    {/if}
   {/if}
   {#if problem}<p role="status" class="text-small text-status-danger-label">{problem}</p>{/if}
   {@render children()}
