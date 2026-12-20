@@ -61,6 +61,45 @@ fn desktop_dev(app: &AppHandle) -> bool {
         && app.config().identifier == "ai.uuli.desktop.dev"
 }
 
+#[cfg(target_os = "macos")]
+static CLOSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(target_os = "macos")]
+static CLEANUP: std::sync::Once = std::sync::Once::new();
+
+#[cfg(target_os = "macos")]
+fn close_services() {
+    CLEANUP.call_once(|| {
+        let log = shell_log();
+        let start = std::time::Instant::now();
+        server::stop();
+        let core = start.elapsed();
+        let unmount = std::time::Instant::now();
+        vault::close();
+        server::note(
+            log,
+            &format!(
+                "shutdown core_ms={} vault_ms={}",
+                core.as_millis(),
+                unmount.elapsed().as_millis()
+            ),
+        );
+    });
+}
+
+fn hide_windows(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    window_frame::save(app);
+    for window in app.webview_windows().values() {
+        let _ = window.hide();
+    }
+}
+
+static SHELL_LOG: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+fn shell_log() -> &'static std::path::Path {
+    SHELL_LOG.get_or_init(env::log_file)
+}
+
 fn main() {
     #[cfg(all(target_os = "macos", debug_assertions))]
     if std::env::args_os()
@@ -94,6 +133,11 @@ fn main() {
     let builder = builder
         .setup(|app| {
             let handle = app.handle().clone();
+            if desktop_dev(&handle) {
+                let fresh = std::env::args_os().any(|arg| arg == "--fresh");
+                let name = if fresh { "fresh.log" } else { "core.log" };
+                let _ = SHELL_LOG.set(env::home().join("Library/Logs/Uuli Dev").join(name));
+            }
             #[cfg(target_os = "macos")]
             appearance::restore(&handle);
             #[cfg(target_os = "macos")]
@@ -199,22 +243,39 @@ fn main() {
         RunEvent::ExitRequested {
             code: None, api, ..
         } if !desktop_dev(app) => api.prevent_exit(),
+        // Keep AppKit responsive until the core has stopped and the vault is closed.
+        // Tauri restarts cannot be deferred. They use the final Exit fallback below.
+        #[cfg(target_os = "macos")]
+        RunEvent::ExitRequested { code, api, .. }
+            if code != Some(tauri::RESTART_EXIT_CODE) && !CLEANUP.is_completed() =>
+        {
+            api.prevent_exit();
+            if !CLOSING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                hide_windows(app);
+                let handle = app.clone();
+                thread::spawn(move || {
+                    say("quitting");
+                    close_services();
+                    handle.exit(code.unwrap_or(0));
+                });
+            }
+        }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen {
             has_visible_windows: false,
             ..
         } => show(app),
-        // Windows go first, so the wait for Node never shows a spinning wheel.
+        #[cfg(target_os = "macos")]
+        RunEvent::Exit if !CLEANUP.is_completed() => {
+            hide_windows(app);
+            say("quitting");
+            close_services();
+        }
+        #[cfg(not(target_os = "macos"))]
         RunEvent::Exit => {
-            #[cfg(target_os = "macos")]
-            window_frame::save(app);
-            for window in app.webview_windows().values() {
-                let _ = window.hide();
-            }
+            hide_windows(app);
             say("quitting");
             server::stop();
-            #[cfg(target_os = "macos")]
-            vault::close();
         }
         _ => {}
     });
@@ -308,12 +369,7 @@ fn start(app: &AppHandle) {
         } else {
             env::home().join("Library/Application Support/Uuli Dev")
         };
-        let log = env::home().join("Library/Logs/Uuli Dev").join(if fresh {
-            "fresh.log"
-        } else {
-            "core.log"
-        });
-        (home, log)
+        (home, shell_log().to_path_buf())
     } else {
         (env::uuli_home(), env::log_file())
     };
@@ -571,6 +627,10 @@ fn open_in_browser(url: &Url) {
 
 /// Brings the main window forward, or the loading window while it starts.
 fn show(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    if CLOSING.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
     let window = app
         .get_webview_window(MAIN)
         .or_else(|| app.get_webview_window(LOADING));
@@ -669,7 +729,7 @@ fn say(line: &str) {
         _ => "shell event",
     };
     eprintln!("uuli: {category}");
-    server::note(&env::log_file(), category);
+    server::note(shell_log(), category);
 }
 
 /// Shows a message. Only call it off the main thread: it waits for OK.
