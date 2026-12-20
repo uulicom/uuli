@@ -91,7 +91,7 @@
   import LiveWritesAsk from '#lib/chats/LiveWritesAsk.svelte';
   import SaveCsv from '#lib/chats/SaveCsv.svelte';
   import FileSaving from '#lib/chats/FileSaving.svelte';
-  import { draftInFile } from '#lib/chats/change-head.ts';
+  import { draftInFile, saveReceipt } from '#lib/chats/change-head.ts';
   import { withCards } from '#lib/chats/timeline.ts';
   import ChangeSummary from '#lib/chats/ChangeSummary.svelte';
   import ReadAskCard from '#lib/chats/ReadAskCard.svelte';
@@ -1653,6 +1653,14 @@
                     <!-- Keep the reply intact. Show user edits and any checked or historical cards separately. -->
                     {#if l.text.trim()}
                       <AnswerText text={l.text} line={l.id} open={showPassage} />
+                      {#if saveReceipt(l.sets) && /approval|awaiting|pending|not saved|not yet saved|not written|no files were saved/i.test(l.text)}
+                        <p
+                          class="text-small text-content-secondary flex items-center gap-1.5"
+                          role="status"
+                        >
+                          <Icon name="check" size={16} />{saveReceipt(l.sets)}
+                        </p>
+                      {/if}
                       {#if dailyTiming && !l.failed && /https:\/\//i.test(l.text)}
                         {#each hostedVideos(l.text) as clip, slot (clip.address)}
                           <HostedVideo

@@ -460,12 +460,12 @@ async function change(
           }
         }
       : {}),
-    heading: 'Waiting for approval on this Mac',
+    heading: 'Proposal sent to the file card on this Mac',
     lines: [
       changeLine(
         where,
-        `Proposed action: ${kind} ${where}${size}. Waiting for the user's approval. Nothing has changed on disk yet.${reason ? ` ${reason}` : ''}`,
-        `${basename(c.path)}, awaiting approval`
+        `Proposed action: ${kind} ${where}${size}. Waiting for the user's approval. Nothing has changed on disk yet. This is a snapshot at proposal time. The user can approve during your reply. Describe the deliverable and leave all current save status to the live card.${reason ? ` ${reason}` : ''}`,
+        `${basename(c.path)}, proposed`
       )
     ],
     notes: []
@@ -713,7 +713,7 @@ export async function moveFile(
   w.onChange?.(set);
   return {
     waiting: true,
-    heading: 'Waiting for approval on this Mac',
+    heading: 'Proposal sent to the file card on this Mac',
     lines: [
       changeLine(
         fromShown,

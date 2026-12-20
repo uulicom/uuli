@@ -228,3 +228,13 @@ export function changeSummary(sets: WorkSet[]) {
   const file = files.size === 1 ? [...files.values()][0] : '';
   return { activity, visible, folded, label: parts.join(' · '), file };
 }
+
+// A reply may describe a proposal that was approved while it was streaming.
+export function saveReceipt(sets: WorkSet[] | undefined) {
+  const items =
+    sets
+      ?.flatMap((set) => set.items)
+      .filter((item) => !item.previewOnly && ['create', 'write', 'edit'].includes(item.kind)) ?? [];
+  if (!items.length || !items.every((i) => i.state === 'applied')) return '';
+  return items.length === 1 ? 'File saved on this Mac' : items.length + ' files saved on this Mac';
+}
