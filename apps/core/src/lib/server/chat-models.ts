@@ -12,6 +12,7 @@ import { ownProfileDir, grokProfile } from './agent-env.ts';
 import { readHome, NO_HOME, desktopDev } from './homes.ts';
 import {
   modes,
+  supportsAuto,
   defaultEfforts,
   modelOf,
   reasoningOf,
@@ -204,16 +205,20 @@ export function validChoice(p: ChatProfile, raw: unknown): ModelChoice | null {
   return { model, effort };
 }
 
-export async function checkedChoice(raw: unknown, settings = false): Promise<ChatChoice> {
+export async function checkedChoice(
+  raw: unknown,
+  settings = false,
+  inheritAuto = false
+): Promise<ChatChoice> {
   const { profile, override, mode } = object(raw);
   const { profiles, primary } = await catalog();
   const p = profiles.find((p) => p.id === profile);
   if (!p || (settings && primary !== profile)) error(409, 'Check your AI profile in Settings.');
   const choice: ChatChoice = { profile: p.id };
+  if (inheritAuto && mode === undefined && supportsAuto(p.cli)) choice.mode = 'auto';
   if (mode !== undefined) {
     const selected = modes.find((entry) => entry.value === mode);
-    if (!selected || settings || (p.cli !== 'claude' && p.cli !== 'codex'))
-      error(400, 'Choose a mode for this chat.');
+    if (!selected || settings || !supportsAuto(p.cli)) error(400, 'Choose a mode for this chat.');
     choice.mode = selected.value;
   }
   if (!settings && override === undefined) return choice;

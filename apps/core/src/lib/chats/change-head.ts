@@ -2,7 +2,9 @@
 import type { WorkItem, WorkSet } from './work.svelte.ts';
 
 export const changedSomething = (i: WorkItem): boolean =>
-  i.state === 'applied' && (!(i.kind === 'command' || i.kind === 'check') || !!i.changed?.length);
+  !i.previewOnly &&
+  i.state === 'applied' &&
+  (!(i.kind === 'command' || i.kind === 'check') || !!i.changed?.length);
 
 const readyToApprove = (i: WorkItem) => i.state === 'waiting' && !i.folder;
 
@@ -82,8 +84,14 @@ export function discardLabel(count: number) {
 }
 
 export function previewLabel(item: WorkItem, expanded: boolean) {
-  if (item.source !== undefined)
-    return expanded ? 'Hide what it came from' : 'Show what it came from';
+  if (item.source !== undefined) {
+    const details =
+      item.media?.type === 'audio' ||
+      item.media?.type === 'video' ||
+      /^v\d+, .+, \d+ bytes$/.test(item.source);
+    if (details) return expanded ? 'Hide file details' : 'Show file details';
+    return expanded ? 'Hide source text' : 'Show source text';
+  }
   if (!item.diff.length) return null;
   if (item.kind === 'create') {
     if (item.state === 'waiting') return expanded ? 'Hide preview' : 'Preview file';
@@ -93,6 +101,7 @@ export function previewLabel(item: WorkItem, expanded: boolean) {
 }
 
 export function savedFileLabel(item: WorkItem) {
+  if (item.previewOnly) return 'Video preview';
   if (item.state !== 'applied' || !['create', 'edit', 'write'].includes(item.kind)) return null;
   if (item.kind !== 'create' || item.doc || item.binary) return 'File saved';
   return 'File saved · ' + item.added + (item.added === 1 ? ' line' : ' lines');
@@ -176,6 +185,7 @@ export function changeSummary(sets: WorkSet[]) {
         continue;
       }
       if (
+        (i.media && (set.mode === 'ask' || i.doc)) ||
         i.state !== 'applied' ||
         i.timedOut ||
         i.note ||

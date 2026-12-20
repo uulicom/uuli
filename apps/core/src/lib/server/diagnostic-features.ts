@@ -9,6 +9,13 @@ const pending = {
   occurredAtMs: count
 };
 export const featureEvents = {
+  'file.preview': z.strictObject({
+    kind: z.enum(['image', 'audio', 'video', 'pdf', 'html']),
+    outcome: z.enum(['ready', 'unavailable'])
+  }),
+  'file.reuse': z.strictObject({
+    outcome: z.enum(['ready', 'unavailable', 'changed', 'large', 'pending', 'ambiguous'])
+  }),
   'cli.check': z.strictObject({
     outcome: z.enum([
       'unavailable',

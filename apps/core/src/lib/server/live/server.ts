@@ -1,5 +1,6 @@
 import { catalogSize, metricsEnabled } from '../ai/token-metrics.ts';
 import { readService } from './service-read.ts';
+import { withLiveMetrics } from '../ai/turn-metrics.ts';
 import { history, record, resume, span } from '../diagnostics.ts';
 import { folderInput, folderSettings, setupSteps } from './folder-settings.ts';
 import { directCli, macCommandsAvailable } from './mac-command.ts';
@@ -89,6 +90,7 @@ import { registerNote } from './note-tool.ts';
 import { registerForget } from '../chat/forget.ts';
 import { registerBucketUse } from '../life/picks.ts';
 import { registerDayTools } from './read-day-tool.ts';
+import { readAttachment } from '../chat-files.ts';
 import { registerChats } from './chats.ts';
 import { INSTALL_MS, installTool } from './installs.ts';
 import { overlay } from './changes.ts';
@@ -183,6 +185,7 @@ export const TOOL_MS: Record<LiveTool, number> = {
   // Earlier chats, by words and by meaning (the newest lines embedded on the Mac), or one whole.
   search_chats: 15_000,
   read_chat: 5_000,
+  read_attachment: 10_000,
   // A piece for the user to send, checked for its reader; the voice for one reader.
   draft: 10_000,
   how_they_write: 15_000
@@ -258,7 +261,8 @@ async function answer(
   turn: LiveTurn,
   tool: LiveTool,
   read: (gate: Gate, signal: AbortSignal) => Promise<LiveRead>,
-  search?: object
+  search?: object,
+  emitImage?: (bytes: Uint8Array) => void
 ) {
   const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
   if (turn.closed) return { ...text(ENDED), isError: true };
@@ -354,6 +358,15 @@ async function answer(
         isError: true
       };
   }
+  const image =
+    tool === 'read_attachment' &&
+    gate.fullText &&
+    numbered.length &&
+    !gate.withheld().length &&
+    !got.refused &&
+    !got.failed
+      ? got.attachmentPng
+      : undefined;
   const receipt = got.waiting ? APPROVAL_RECEIPT : got.appliedFile ? FILE_RECEIPT : '';
   const r = await recorded(
     {
@@ -362,7 +375,7 @@ async function answer(
       profile: turn.agent.profileDir ? basename(turn.agent.profileDir) : null,
       model: null,
       tools: false,
-      bytes: Buffer.byteLength(out) + Buffer.byteLength(receipt),
+      bytes: Buffer.byteLength(out) + Buffer.byteLength(receipt) + (image?.byteLength ?? 0),
       pieces: numbered.length
     },
     async () => ({ ok: !got.failed && !got.refused, tokens: null })
@@ -428,6 +441,7 @@ async function answer(
     return text([HELD_CHANGE, out].filter(Boolean).join('\n\n'));
   if (got.refused || (tool === 'read_page' && (!got.page || got.page.outcome === 'unavailable')))
     return { ...text(out), isError: true };
+  if (image && !turn.closed) emitImage?.(image);
   return text(out || 'Nothing to give.');
 }
 
@@ -596,6 +610,55 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
   const list = turn.list;
   if (list) {
     registerList(server, turn, list);
+    if (turn.chat && turn.snapshots?.length && turn.chat === list.chat) {
+      server.registerTool(
+        'read_attachment' satisfies LiveTool,
+        {
+          title: 'Read an earlier attachment',
+          description:
+            'Reopen a numbered snapshot in this chat only. Use for verification or missing details. For a new calculation on known results, use the chat directly. Omit number to list snapshots. ' +
+            FENCED,
+          inputSchema: {
+            number: z.number().int().positive().optional(),
+            offset: z.number().int().nonnegative().default(0)
+          }
+        },
+        async ({ number, offset }) => {
+          let png: Uint8Array | undefined;
+          const result = await answer(
+            turn,
+            'read_attachment',
+            async (gate) => {
+              if (!gate.fullText) return { ...said('Full text access required.'), refused: true };
+              if (number === undefined) {
+                const entries = turn
+                  .snapshots!.slice(offset, offset + 40)
+                  .map((a, i) => offset + i + 1 + ' ' + a.marker + ' ' + a.sent);
+                if (offset + 40 < turn.snapshots!.length)
+                  entries.push('More follows at offset ' + (offset + 40));
+                return said(entries.join('\n') || 'No more attachments.');
+              }
+              return readAttachment(turn, number, offset, gate.fullText);
+            },
+            undefined,
+            (bytes) => {
+              png = bytes;
+            }
+          );
+          if (!png) return result;
+          return {
+            content: [
+              ...result.content,
+              {
+                type: 'image' as const,
+                mimeType: 'image/png',
+                data: Buffer.from(png).toString('base64')
+              }
+            ]
+          };
+        }
+      );
+    }
     if (turn.mode !== 'plan')
       registerDraft(server, turn, (read) => answer(turn, 'how_they_write', read));
     registerDayTools(server, now, (tool, read) => answer(turn, tool, read));
@@ -1001,6 +1064,7 @@ function hearTurn(server: McpServer, turn: LiveTurn, pending: LiveTool[]): void 
         if (
           !debug ||
           [
+            'read_attachment',
             'folder_settings',
             'start_chats',
             'open_application',
@@ -1330,18 +1394,32 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
       'edit_file' satisfies LiveTool,
       {
         title: 'Change part of a file',
-        description: `Replaces old_text with new_text in one text file on the user's Mac. old_text must be in the file exactly once, spaces and line breaks too, unless all is true. Read the file first. ${where}`,
+        description: `Use for targeted changes, including HTML. To make a revised copy of a file created in this chat, give save_as. Unchanged lines are preserved even if clipped in a read. Replaces old_text with new_text in one text file on the user's Mac. old_text must be in the file exactly once, spaces and line breaks too, unless all is true. Read the file first. ${where}`,
         inputSchema: {
           path: filePath(turn).describe('The file, such as "~/code/app/src/list.ts"'),
           old_text: z.string(),
           new_text: z.string(),
+          save_as: filePath(turn)
+            .optional()
+            .describe('New path for a separate copy, leaving path unchanged.'),
+          edits: z
+            .array(
+              z.object({
+                old_text: z.string().min(1),
+                new_text: z.string(),
+                all: z.boolean().optional()
+              })
+            )
+            .max(24)
+            .optional()
+            .describe('Additional replacements in order. All apply together or none do.'),
           all: z.boolean().optional(),
           ...BECAUSE_SAID
         }
       },
-      ({ path, old_text, new_text, all, because, said }) =>
+      ({ path, old_text, new_text, all, because, said, save_as, edits }) =>
         answer(turn, 'edit_file', () =>
-          editFile(turn, path, old_text, new_text, all ?? false, { because, said })
+          editFile(turn, path, old_text, new_text, all ?? false, { because, said }, save_as, edits)
         )
     );
     server.registerTool(
@@ -1390,7 +1468,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     'design_file' satisfies LiveTool,
     {
       title: 'Design and inspect a file',
-      description: `Run your own JavaScript to create one finished file in an isolated workspace. Choose the composition, typography, layout, colors and data displays yourself. Returns a structural report, including slide object bounds. Check it and revise by rerunning with improved code. Only the latest successful version can go to finish_file. No disk, Node, imports, network or shell. Use plain JS inside an async function body, 15 seconds, 192 MB, file up to 24 MB. Globals include PptxGenJS 4, PDFLib, JSZip, fflate and TextEncoder. For editable presentations construct new PptxGenJS(), set deck.layout='LAYOUT_WIDE' if desired, add slides and return deck. Use deck.ShapeType and deck.ChartType. You can return a PDFLib.PDFDocument, JSZip, Uint8Array, ArrayBuffer or UTF-8 string. Never call writeFile. images[0] is the first selected PNG data URI. pictures[0] has data, width and height. Use addImage({data:images[0],x,y,w,h}) with the correct aspect ratio. Original SVG drawings follow any selected native images.`,
+      description: `Run your own JavaScript to create one finished file in an isolated workspace. Choose the composition, typography, layout, colors and data displays yourself. Returns a structural report, including slide object bounds. Check it and revise by rerunning with improved code. Only the latest successful version can go to finish_file. For revisions or combinations reuse originals via sources, including WAV, images, PDF and HTML. No disk, Node, imports, network or shell. Use plain JS inside an async function body, 15 seconds, 192 MB, file up to 24 MB. Globals include PptxGenJS 4, PDFLib, JSZip, fflate and TextEncoder. For editable presentations construct new PptxGenJS(), set deck.layout='LAYOUT_WIDE' if desired, add slides and return deck. Use deck.ShapeType and deck.ChartType. You can return a PDFLib.PDFDocument, JSZip, Uint8Array, ArrayBuffer or UTF-8 string. Never call writeFile. images[0] is the first selected PNG data URI. pictures[0] has data, width and height. Use addImage({data:images[0],x,y,w,h}) with the correct aspect ratio. Original SVG drawings follow any selected native images.`,
       inputSchema: {
         format: z
           .string()
@@ -1402,6 +1480,14 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
           .min(1)
           .max(160000)
           .describe('Complete JavaScript function body including a return statement.'),
+        sources: z
+          .array(z.string().min(1).max(4096))
+          .min(1)
+          .max(8)
+          .optional()
+          .describe(
+            'Exact saved filenames from this chat, in order, 24 MB combined. In your code files[0], files[1], etc are Uint8Array copies. Use new TextDecoder().decode(files[0]) for text. For WAV use return joinWav(files, 1) for one second of silence between matching PCM clips.'
+          ),
         ...(turn.write?.imageHome
           ? {
               generated: z
@@ -1422,7 +1508,11 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     'finish_file' satisfies LiveTool,
     {
       title: 'Return a designed file',
-      description: `Offer the exact bytes of the latest checked design_file version to the user. Keep the requested extension. No need to run the code again. ${where}`,
+      description:
+        `Offer the exact bytes of the latest checked design_file version to the user. Keep the requested extension. No need to run the code again. ${where}` +
+        (turn.native
+          ? ' For each requested video you generate with native tools, save it inside this checkout and call this once with version "local" and its path to display it in chat. MP4, M4V, MOV or WebM up to 100 MB. No remote URLs.'
+          : ''),
       inputSchema: { version: z.string().max(32), path: filePath(turn), ...BECAUSE_SAID }
     },
     ({ path, version, because, said }) =>
@@ -1785,38 +1875,40 @@ export async function handleLocalMcp(request: Request): Promise<Response> {
     };
   const group = new URL(request.url).searchParams.get('scope');
   await buildServer(turn, group, pending).connect(transport);
-  return resume(turn.diagnostics, () =>
-    span(async () => {
-      const start = performance.now();
-      try {
-        const response = await (turn.toolLog
-          ? logToolCalls(request, turn.toolLog, (r) => transport.handleRequest(r))
-          : transport.handleRequest(request));
-        if (metricsEnabled()) {
-          try {
-            for (const { result } of messagesOf(await response.clone().json())) {
-              if (!result) continue;
-              const size = catalogSize((result as { tools?: unknown }).tools);
-              if (size)
-                record('ai.toolCatalog', {
-                  ...size,
-                  group: group === 'lookups' || group === 'other' ? group : 'combined',
-                  enabledFlags: Object.values(turn.tools).filter((v) => v === true).length
-                });
-              if (Array.isArray(result.content))
-                record('ai.toolSize', { chars: textChars(result) });
+  return withLiveMetrics(turn, () =>
+    resume(turn.diagnostics, () =>
+      span(async () => {
+        const start = performance.now();
+        try {
+          const response = await (turn.toolLog
+            ? logToolCalls(request, turn.toolLog, (r) => transport.handleRequest(r))
+            : transport.handleRequest(request));
+          if (metricsEnabled()) {
+            try {
+              for (const { result } of messagesOf(await response.clone().json())) {
+                if (!result) continue;
+                const size = catalogSize((result as { tools?: unknown }).tools);
+                if (size)
+                  record('ai.toolCatalog', {
+                    ...size,
+                    group: group === 'lookups' || group === 'other' ? group : 'combined',
+                    enabledFlags: Object.values(turn.tools).filter((v) => v === true).length
+                  });
+                if (Array.isArray(result.content))
+                  record('ai.toolSize', { chars: textChars(result) });
+              }
+            } catch {
+              /* Empty and non-JSON replies have no measurable payload. */
             }
-          } catch {
-            /* Empty and non-JSON replies have no measurable payload. */
           }
+          return response;
+        } finally {
+          const ms = Math.round(performance.now() - start);
+          for (const tool of pending)
+            record('mcp.live', { tool, ms, reason: 'refused', beforeTool: true });
         }
-        return response;
-      } finally {
-        const ms = Math.round(performance.now() - start);
-        for (const tool of pending)
-          record('mcp.live', { tool, ms, reason: 'refused', beforeTool: true });
-      }
-    })
+      })
+    )
   );
 }
 

@@ -21,6 +21,7 @@ import {
   changesDir,
   KEEP_DAYS,
   hashNow,
+  hashOf,
   statPrint,
   image,
   keepImage,
@@ -34,7 +35,8 @@ import { readHome } from '../homes.ts';
 import { refusalOf, shown } from './scope.ts';
 import { sessionOf, setSessionSaving, type Session } from './session.ts';
 import { restoreSnapshot } from './snapshot.ts';
-import { checkWrite, secondLook, WRITE_REFUSED, writeRoots } from './write-scope.ts';
+import { videoPath } from './video.ts';
+import { ANY_MAX_BYTES, checkWrite, secondLook, WRITE_REFUSED, writeRoots } from './write-scope.ts';
 
 /** How long a change waits for Apply before it is dropped. */
 export const WAIT_MS = 24 * 60 * 60_000;
@@ -49,6 +51,8 @@ export interface Item {
   id: string;
   at?: string;
   allowSessionSaving?: boolean;
+  /** Native output grants no Uuli commit permission or Undo step. */
+  previewOnly?: true;
   kind: ItemKind;
   /** The file, or a command's folder, as a real path and as the user would write it. */
   path: string;
@@ -94,6 +98,7 @@ export interface Item {
   /** A document Uuli made: its kind, size, pages and the hash of its review text. */
   doc?: {
     generated?: true;
+    authored?: true;
     name: string;
     bytes: number;
     pages?: number;
@@ -658,7 +663,8 @@ export async function undoItem(
   set: ChangeSet,
   item: Item
 ): Promise<{ ok: boolean; message?: string }> {
-  if (item.state !== 'applied') return { ok: false, message: 'That change is not applied.' };
+  if (item.previewOnly || item.state !== 'applied')
+    return { ok: false, message: 'That change is not applied.' };
   const byId = new Map(steps().map((s) => [s.id, s]));
   if (item.steps?.some((id) => !byId.has(id)))
     return finish(set, item, false, 'The Undo history for this change has expired.');
@@ -695,7 +701,7 @@ export async function undoSet(set: ChangeSet): Promise<{ undone: number; left: s
   let undone = 0;
   const left: string[] = [];
   for (const i of [...set.items].reverse()) {
-    if (i.state !== 'applied') continue;
+    if (i.previewOnly || i.state !== 'applied') continue;
     const r = await undoItem(set, i);
     if (r.ok) undone++;
     else left.push(`${i.shown}: ${r.message}`);
@@ -789,7 +795,7 @@ export async function sessionFiles(session: Session) {
     // Older sessions only recorded a folder. Keep their Undo, never infer commit permission.
     if (!set.sessionId && set.at >= session.started) {
       for (const item of set.items) {
-        if (item.state !== 'applied' || item.kind === 'commit') continue;
+        if (item.previewOnly || item.state !== 'applied' || item.kind === 'commit') continue;
         for (const f of item.changed ?? [relative(folder, item.path)]) {
           reviewable.delete(f);
           unrecorded.delete(f);
@@ -799,7 +805,7 @@ export async function sessionFiles(session: Session) {
     }
     if (set.sessionId !== session.id) continue;
     for (const i of set.items) {
-      if (i.state !== 'applied') continue;
+      if (i.previewOnly || i.state !== 'applied') continue;
       if (i.kind === 'command' || i.kind === 'check') {
         i.changed?.forEach((rel, index) => {
           record(
@@ -972,6 +978,34 @@ export function openTarget(item: Item): { path: string; open: boolean } | null {
   return { path, open: !runs };
 }
 
+// A card always shows the version it proposed or saved, even after a later edit.
+export function mediaView(i: Item) {
+  if (!['create', 'write', 'edit'].includes(i.kind)) return;
+  const hash =
+    i.state === 'waiting'
+      ? (i.blob ?? (typeof i.text === 'string' ? hashOf(i.text) : null))
+      : i.state === 'applied'
+        ? i.last
+        : null;
+  if (!hash || !/^[a-f0-9]{64}$/.test(hash)) return;
+  const type = /[.]html?$/i.test(i.path)
+    ? 'html'
+    : !i.doc || !i.binary
+      ? null
+      : /[.]wav$/i.test(i.path)
+        ? 'audio'
+        : videoPath(i.path)
+          ? 'video'
+          : /[.]pdf$/i.test(i.path)
+            ? 'pdf'
+            : /[.](png|jpe?g|webp|gif)$/i.test(i.path)
+              ? 'image'
+              : null;
+  if (!type || (i.doc && i.doc.bytes > (type === 'video' ? ANY_MAX_BYTES : 24 * 1024 * 1024)))
+    return;
+  return { type, revision: hashOf(i.id + hash).slice(0, 16) } as const;
+}
+
 // The card can show only the bytes Uuli made for this item. Never open a path from the request.
 function previewHash(item: Item) {
   if (
@@ -1035,11 +1069,14 @@ export function setView(set: ChangeSet) {
           : rest.why.replace('your Apply', 'your approval');
       const picture = !!previewHash(i);
       const source =
-        doc && !picture ? image(doc.source)?.toString('utf8').slice(0, SOURCE_SHOWN) : undefined;
+        doc && !picture && !i.previewOnly
+          ? image(doc.source)?.toString('utf8').slice(0, SOURCE_SHOWN)
+          : undefined;
       return {
         ...rest,
         at: i.at ?? itemTime(i.id, set.at),
         ...(_s && _s.length > 1 ? { revisions: _s.length } : {}),
+        media: expired ? undefined : mediaView(i),
         ...(picture ? { picture: true } : {}),
         ...(doc
           ? {

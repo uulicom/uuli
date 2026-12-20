@@ -192,6 +192,7 @@ export const EXITS = {
   // Earlier chats: the user's lines and Uuli's, all fenced, Uuli's as a message is (links, codes
   // and long numbers out, held when aimed at an AI) (docs/decisions/2026-12-09_a-chat-can-find-and-open-earlier-chats.md).
   'live:search_chats': ASKED,
+  'live:read_attachment': ASKED,
   'live:read_chat': ASKED,
   // A piece for the user to send is checked inside its call; the voice for one reader, the user's
   // own lines judged as they leave (docs/decisions/2026-12-09_a-piece-is-what-the-ai-declared.md).

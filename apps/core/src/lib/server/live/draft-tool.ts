@@ -212,8 +212,8 @@ export async function howTheyWrite(
 }
 
 /** The tool descriptions, said once here so the tests read the same words. */
-export const DRAFT_DESCRIPTION = `Every message, reply, email, note or post you write for the user to send or keep goes in a draft call, one call per piece: Uuli shows each as a card under your answer with its own Copy, and checks it for the person it is for. to: who it is for: their name when you know it from what you are given, else their role in English ("your partner", "your manager"), whatever language the user wrote in; leave it out for a piece that is the user's own. text: the piece alone, ready to paste, line breaks as they should be sent. around: the ids of the rules you wrote it around. check_lines: optional. Include only unresolved conflicts that could change whether they send the draft. The card shows those records on screen. Never write the piece in your answer too. For a revision, work from the last draft and keep what they did not ask to change. If it was in another chat, find it with search_chats and open it with read_chat. The card stays in this chat. Use save only when they request a separate file or their drafts folder. A quote in your answer is only a quote.`;
-export const VOICE_DESCRIPTION = `How the user writes, so a piece sounds like them: call it before you write a draft. register: texting, team-chat, long-form or spoken, by where it goes. to: who it is for, as in draft. about: what the piece is about, in a few words. Their own lines in it are to hear the voice only.`;
+export const DRAFT_DESCRIPTION = `Use only for a requested file save, an accepted Make idea, or a piece that requires recipient checks for audience rules, private references or conflicting facts. For ordinary writing, answer directly in Markdown instead. Uuli shows each as a card under your answer with its own Copy, and checks it for the person it is for. to: who it is for: their name when you know it from what you are given, else their role in English ("your partner", "your manager"), whatever language the user wrote in; leave it out for a piece that is the user's own. text: the piece alone, ready to paste, line breaks as they should be sent. around: the ids of the rules you wrote it around. check_lines: optional. Include only unresolved conflicts that could change whether they send the draft. The card shows those records on screen. Never write the piece in your answer too. For a revision, keep the latest set together in order, including unchanged companion pieces, unless they request a subset or removal. Respect corrections, changes of reader and current privacy rules. If it was in another chat, find it with search_chats and open it with read_chat. The card stays in this chat. Use save only when they request a separate file or their drafts folder. A quote in your answer is only a quote.`;
+export const VOICE_DESCRIPTION = `How the user writes, so a piece sounds like them: Use when asked to match their personal voice or when their usual correspondence matters. Skip for self-contained wording, even when a tone is specified. register: texting, team-chat, long-form or spoken, by where it goes. to: who it is for, as in draft. about: what the piece is about, in a few words. Their own lines in it are to hear the voice only.`;
 
 /**
  * Registers `draft` and `how_they_write` on a chat turn's server. `read` answers a read through
@@ -248,7 +248,7 @@ export function registerDraft(
           .boolean()
           .optional()
           .describe(
-            'True only for a separate file in Uuli Drafts. A request to keep the draft here uses the card alone'
+            'True only for a separate file in Uuli Drafts. Keeping text in chat needs no file'
           ),
         title: z.string().max(80).optional().describe('A short title for the saved piece')
       }

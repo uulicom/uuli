@@ -121,7 +121,11 @@ test('saved files have one status and new text files show plain lines', () => {
   const doc = { ...text, binary: true, doc: { name: 'PDF', bytes: 100 }, diff: [] };
   assert.equal(savedFileLabel(doc), 'File saved');
   assert.equal(previewLabel(doc, false), null);
-  assert.equal(previewLabel({ ...doc, source: 'Example' }, false), 'Show what it came from');
+  assert.equal(previewLabel({ ...doc, source: 'Example' }, false), 'Show source text');
+  assert.equal(
+    previewLabel({ ...doc, source: 'v1, WAV file, 256 bytes' }, false),
+    'Show file details'
+  );
   for (const kind of ['move', 'delete', 'commit', 'command', 'check'] as const)
     assert.equal(savedFileLabel({ ...text, kind }), null);
 });
@@ -225,4 +229,21 @@ test('commands that edit files stay with Undo, even after an error', () => {
   assert.deepEqual(summary.visible[0].items, [failed, pending]);
   assert.deepEqual(summary.folded[0].items, [passed]);
   assert.equal(summary.label, '1 file changed · 1 command');
+});
+
+test('several delivered files stay visible, native previews never promise Undo', () => {
+  const clip = item('applied', {
+    kind: 'create',
+    previewOnly: true,
+    media: { type: 'video', revision: '1' },
+    doc: { name: 'video', bytes: 18 }
+  });
+  const sound = item('applied', {
+    kind: 'create',
+    media: { type: 'audio', revision: '2' },
+    doc: { name: 'audio', bytes: 78 }
+  });
+  const set = workSet([clip, sound], 'session');
+  assert.equal(changeSummary([set]).visible[0].items.length, 2);
+  assert.equal(changeGroups(set).completed, 1);
 });

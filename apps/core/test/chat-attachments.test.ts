@@ -232,6 +232,16 @@ test('current files reach the selected provider, with no filename, local path or
       .slice(start)
       .find((r) => r.input.includes('Garden plant list'));
     assert.ok(got);
+    if (cli === 'claude') {
+      const { earlierFiles } = await import('#lib/server/chat-files.ts');
+      const lines = (await getChat(id))!.messages.map((m) => m.id);
+      const files = await earlierFiles(id, lines);
+      const n = files.findIndex((f) => f.marker === '[#Image 2]') + 1;
+      assert.ok(n > 0);
+      const image = (await reopen(id, lines, n)).find((c) => c.type === 'image');
+      assert.equal(image?.mimeType, 'image/png');
+      assert.ok(image?.data);
+    }
     assert.match(got.input, /Review \[#Image 2\] against \[#File 1\]/);
     assert.match(got.input, /\[#Image 2\] is attached image 1/);
     if (cli === 'codex') {
@@ -295,4 +305,114 @@ test('attachment budgets reflect the agent, image size and remaining context', (
   assert.equal(fitsChat(codex, 100, Array(30).fill(large)), false);
   assert.equal(fitsChat(codex, 100, Array(30).fill(small)), true);
   assert.equal(fitsChat(codex, 100, Array(4).fill({ ...small, bytes: 13 * 1024 * 1024 })), false);
+});
+
+async function reopen(chat: string, lines: string[], number: number, owner = chat) {
+  const { earlierFiles } = await import('#lib/server/chat-files.ts');
+  const { handleLocalMcp } = await import('#lib/server/live/server.ts');
+  const { closeTurn, openTurn } = await import('#lib/server/live/turn.ts');
+  const { ownWords } = await import('#lib/server/chat/own-words.ts');
+  const agent = { cli: 'claude' as const };
+  const access = { agent, sources: {}, folders: [], aiReadsText: true };
+  const question = 'Check the original attachment';
+  const turn = openTurn({
+    agent,
+    access,
+    firstLine: 1,
+    now: new Date(),
+    chat,
+    question,
+    list: { chat, line: 'line-now', own: ownWords(question), done: [] }
+  })!;
+  turn.snapshots = await earlierFiles(owner, lines);
+  try {
+    const response = await handleLocalMcp(
+      new Request('http://127.0.0.1/mcp/local', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          authorization: 'Bearer ' + turn.token,
+          'mcp-protocol-version': '2025-06-18'
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'read_attachment', arguments: { number } }
+        })
+      })
+    );
+    const { result } = await response.json();
+    assert.ok(result);
+    return result.content as { type: string; text?: string; mimeType?: string; data?: string }[];
+  } finally {
+    closeTurn(turn);
+  }
+}
+
+test('follow-ups reuse results, read a checked snapshot only on demand and respect current access', async (t) => {
+  const { earlierFiles } = await import('#lib/server/chat-files.ts');
+  const { deleteChat } = await import('#lib/server/chats.ts');
+  const mem = await memory();
+  const fake = fakeCli(() => ({ text: 'Damage $32, size $30, delay $8. Total $70.' }));
+  useCliRunner(fake.runner);
+  models.useEmbedder(ownAxes());
+  models.useReactor(async () => null);
+  t.after(() => {
+    useCliRunner(null);
+    models.useEmbedder(null);
+    models.useReactor(null);
+  });
+  const access = { sources: {}, folders: [], aiReadsText: true, agent: { cli: 'claude' } };
+  await mem.setSetting('access', access);
+  const { id } = await createChat({ title: 'Refunds' });
+  const csv = 'id,reason,amount\nr2,damage,18\nr4,damage,14';
+  const answer = await (await post(id, formOf(csv, 'csv'))).json();
+  assert.equal(answer.reply.failed, false);
+  const start = fake.runs.length;
+  const follow = await POST({
+    params: { id },
+    request: new Request('http://localhost/api/chats/' + id, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'Add another size refund of $7.' })
+    })
+  } as never);
+  assert.equal((await follow.json()).reply.failed, false);
+  const prompts = fake.runs
+    .slice(start)
+    .map((r) => [r.chatInput?.system, r.input].join('\n'))
+    .join('\n');
+  assert.match(prompts, /read_attachment/);
+  assert.match(prompts, /\$70/);
+  assert.match(prompts, /newer corrections/);
+  assert.match(prompts, /up-to-date source/);
+  assert.doesNotMatch(prompts, /r2,damage,18|item\.csv/);
+  const messages = (await getChat(id))!.messages;
+  assert.doesNotMatch(JSON.stringify(messages), /r2,damage,18|item\.csv/);
+  const lines = messages.map((m) => m.id);
+  const files = await earlierFiles(id, lines);
+  assert.equal(files.length, 1);
+  assert.match(JSON.stringify(await reopen(id, lines, 1)), /r2,damage,18/);
+  const other = await createChat({ title: 'Other' });
+  assert.deepEqual(await earlierFiles(other.id, lines), []);
+  assert.doesNotMatch(JSON.stringify(await reopen(other.id, lines, 1, id)), /r2,damage,18/);
+  await mem.setSetting('access', { ...access, aiReadsText: false });
+  assert.doesNotMatch(JSON.stringify(await reopen(id, lines, 1)), /r2,damage,18/);
+  await mem.setSetting('access', access);
+  await mem.db.query('update chat_attachments set body=$1 where message_id=$2', [
+    csv + '\nAPI key: invented-credential',
+    files[0].line
+  ]);
+  assert.doesNotMatch(
+    JSON.stringify(await reopen(id, lines, 1)),
+    /r2,damage,18|invented-credential/
+  );
+  await deleteChat(id);
+  assert.equal(
+    (await mem.db.query('select 1 from chat_attachments where message_id=$1', [files[0].line])).rows
+      .length,
+    0
+  );
 });

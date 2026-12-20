@@ -1,0 +1,141 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import Icon from '#lib/ui/Icon.svelte';
+  import { renderMarkdown } from '#lib/ui/markdown.ts';
+  import { choicesFor, type Target } from './passages.ts';
+
+  let {
+    line,
+    text,
+    open,
+    edited = false
+  }: { line: string; text: string; open: (target: Target) => void; edited?: boolean } = $props();
+  let body: HTMLElement;
+  let handle: HTMLButtonElement;
+  let active = $state<HTMLElement>();
+  let offset = $state(0);
+  let hover = $state(false);
+  let label = $state('Paragraph');
+  let keyboard = false;
+  const selector = 'p,li,blockquote,pre,h3,h4,.markdown-table';
+  function blocks() {
+    return edited
+      ? [body]
+      : Array.from(body.querySelectorAll<HTMLElement>(selector)).filter(
+          (el) => !el.matches('li > p:first-child')
+        );
+  }
+  function point(el: HTMLElement) {
+    active = el;
+    label = edited
+      ? 'Edited copy'
+      : el.matches('li')
+        ? 'List item'
+        : el.matches('h3,h4')
+          ? 'Heading'
+          : el.matches('pre')
+            ? 'Code'
+            : el.matches('blockquote')
+              ? 'Quotation'
+              : el.matches('.markdown-table')
+                ? 'Table'
+                : 'Paragraph';
+    offset = el.getBoundingClientRect().top - body.getBoundingClientRect().top;
+  }
+  function move(event: PointerEvent) {
+    if (event.buttons || !(event.target instanceof Element) || handle.contains(event.target))
+      return;
+    const el = edited ? body : event.target.closest<HTMLElement>(selector);
+    if (el && body.contains(el)) {
+      keyboard = false;
+      if (active !== el) point(el);
+      hover = true;
+    }
+  }
+  function key(event: KeyboardEvent) {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    const all = blocks();
+    if (!all.length) return;
+    event.preventDefault();
+    const at = active ? all.indexOf(active) : 0;
+    const i =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? all.length - 1
+          : at + (event.key === 'ArrowDown' ? 1 : -1);
+    keyboard = true;
+    point(all[(i + all.length) % all.length]);
+    active?.scrollIntoView({ block: 'nearest' });
+  }
+  function show() {
+    const el = active && body.contains(active) ? active : blocks()[0];
+    if (!el) return;
+    const choices = edited ? [{ text, label: 'Edited copy' }] : choicesFor(el);
+    if (choices[0].text.trim())
+      open({ line, rect: handle.getBoundingClientRect(), choices, trigger: handle });
+  }
+  onMount(() => {
+    const wrapper = body.parentElement!;
+    function leave() {
+      hover = false;
+    }
+    wrapper.addEventListener('pointermove', move);
+    wrapper.addEventListener('pointerleave', leave);
+    return () => {
+      wrapper.removeEventListener('pointermove', move);
+      wrapper.removeEventListener('pointerleave', leave);
+    };
+  });
+</script>
+
+<div class="relative min-w-0">
+  <div
+    bind:this={body}
+    data-answer-line={line}
+    data-find-text
+    class="text-reading copyable break-words"
+    class:markdown={!edited}
+    class:whitespace-pre-wrap={edited}
+  >
+    {#if edited}{text}{:else}{@html renderMarkdown(text)}{/if}
+  </div>
+  <button
+    bind:this={handle}
+    type="button"
+    aria-label={label + ' actions'}
+    title={label + ' actions · ↑ ↓ to change block'}
+    class="handle text-content-muted hover:text-accent-label hover:bg-accent-surface rounded-6 absolute flex items-center justify-center"
+    class:visible={hover}
+    style:inset-block-start={offset + 'px'}
+    onfocus={() => {
+      if (!hover && !keyboard) {
+        const first = blocks()[0];
+        if (first) point(first);
+      }
+    }}
+    onkeydown={key}
+    onclick={show}
+  >
+    <Icon name="grip" size={18} stroke={3} />
+  </button>
+</div>
+
+<style>
+  .handle {
+    inset-inline-start: -24px;
+    inline-size: 24px;
+    block-size: 24px;
+    opacity: 0;
+  }
+  .handle.visible,
+  .handle:focus-visible,
+  .handle:hover {
+    opacity: 1;
+  }
+  @media (hover: none) {
+    .handle {
+      opacity: 1;
+    }
+  }
+</style>

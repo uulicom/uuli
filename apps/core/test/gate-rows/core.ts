@@ -263,6 +263,7 @@ export const BUILDERS = {
   'live:read_day': viaLive('live:read_day'),
   'live:app_time': viaLive('live:app_time'),
   'live:search_chats': viaLive('live:search_chats'),
+  'live:read_attachment': viaLive('live:read_attachment'),
   'live:read_chat': viaLive('live:read_chat'),
   'live:draft': viaLive('live:draft'),
   'live:how_they_write': viaLive('live:how_they_write')

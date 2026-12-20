@@ -1,3 +1,4 @@
+import { mediaOf } from '#lib/server/live/media.ts';
 import { logApproval } from '#lib/server/approval-history.ts';
 import { shown } from '#lib/server/live/scope.ts';
 import { readHome } from '#lib/server/homes.ts';
@@ -24,13 +25,23 @@ import {
 export async function GET({ params, url }) {
   const set = getSet(params.id);
   if (!set) error(404);
-  const id = url.searchParams.get('picture');
+  const media = url.searchParams.get('media');
+  const id = media ?? url.searchParams.get('picture');
   if (id !== null) {
-    const picture = pictureOf(set, id);
+    const picture =
+      media !== null
+        ? await mediaOf(
+            set,
+            id,
+            url.searchParams.get('v'),
+            Number(url.searchParams.get('page') ?? 1)
+          )
+        : pictureOf(set, id);
     if (!picture) error(404);
     return new Response(new Uint8Array(picture.bytes), {
       headers: {
         'content-type': picture.type,
+        ...('pages' in picture ? { 'x-page-count': String(picture.pages) } : {}),
         'cache-control': 'private, no-store',
         'x-content-type-options': 'nosniff',
         'cross-origin-resource-policy': 'same-origin',

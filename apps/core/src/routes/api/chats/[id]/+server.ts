@@ -12,6 +12,7 @@ import { error, json } from '@sveltejs/kit';
 import {
   deleteChat,
   editChatDraft,
+  saveChatExcerpt,
   getChat,
   liveFileSets,
   restoreReaction,
@@ -113,6 +114,36 @@ export async function POST({ params, request }) {
     if (!result) error((await getChat(params.id)) ? 500 : 404);
     return json(withAnswerSets(params.id, result));
   }
+  if (import.meta.env?.DEV && process.env.VITE_UULI_DESKTOP_DEV === 'daily') {
+    const action = request.headers.get('x-uuli-composer');
+    if (action === 'warm') {
+      const target = await chatTarget(params.id);
+      if (target?.agent.cli === 'claude' && target.mode !== 'plan' && (await getChat(params.id))) {
+        const { prepareClaudeChat } = await import('#lib/server/ai/call.ts');
+        const { CHAT_SCHEMA } = await import('#lib/server/ask.ts');
+        await prepareClaudeChat(
+          params.id,
+          target.agent,
+          JSON.stringify(CHAT_SCHEMA),
+          target.model,
+          target.effort
+        );
+      }
+      return json({ ok: true });
+    }
+    if (action === 'visible') {
+      const { phase, ms } = await request.json();
+      if (
+        !['text', 'draft', 'complete'].includes(phase) ||
+        !Number.isSafeInteger(ms) ||
+        ms < 0 ||
+        ms > 86400000
+      )
+        error(400);
+      record('chat.visible', { phase, ms });
+      return json({ ok: true });
+    }
+  }
   if (request.headers.get('content-type')?.startsWith('multipart/form-data')) {
     const target = await chatTarget(params.id);
     return submit((onAccepted) =>
@@ -130,6 +161,7 @@ export async function POST({ params, request }) {
     saveLine?: { line?: unknown; update?: unknown; kind?: unknown; undo?: unknown; edit?: unknown };
     sendNow?: boolean;
     stopLine?: string;
+    saveExcerpt?: { line: string; text: string };
     editDraft?: { line: string; n: number; previous: string; text: string };
     takeBack?: string;
     restore?: { line?: string; emoji?: string };
@@ -207,6 +239,26 @@ export async function POST({ params, request }) {
   }
   if (typeof body.titlePrivate === 'boolean' || body.titlePrivate === null) {
     if (!(await markPrivate(params.id, body.titlePrivate))) error(404);
+    return json({ ok: true });
+  }
+  if (body.saveExcerpt) {
+    const { line, text } = body.saveExcerpt;
+    if (
+      typeof line !== 'string' ||
+      typeof text !== 'string' ||
+      !text.trim() ||
+      text.length > DRAFT_CHARS ||
+      text.includes('\0')
+    )
+      error(400);
+    checkInput('edit', text);
+    try {
+      if (!(await saveChatExcerpt(params.id, line, text))) error(409);
+      record('chat.excerpt', { outcome: 'saved' });
+    } catch (e) {
+      record('chat.excerpt', { outcome: 'failed' }, 'warn');
+      throw e;
+    }
     return json({ ok: true });
   }
   if (body.editDraft) {

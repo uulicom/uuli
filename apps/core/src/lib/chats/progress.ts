@@ -116,6 +116,7 @@ export interface PageVisit {
 }
 
 export interface Trail {
+  excerpts?: string[];
   followUps?: FollowUp[];
   blocked?: boolean;
   /** Original send time, even if a queued message moves after its pending answer. */

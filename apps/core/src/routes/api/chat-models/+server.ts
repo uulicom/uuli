@@ -4,8 +4,8 @@ import { memory } from '@uuli/memory';
 import { catalog, chatChoiceKey, checkedChoice, defaultsKey } from '#lib/server/chat-models.ts';
 import { revokePages } from '#lib/server/live/page-access.ts';
 import { faster, type ChatChoice } from '#lib/chats/models.ts';
-import { modeScope, logPreset } from '#lib/server/live/mode.ts';
-import { sessionOf, setPreset } from '#lib/server/live/session.ts';
+import { developerChoice, modeScope, logPreset } from '#lib/server/live/mode.ts';
+import { sessionOf, setPreset, switchDeveloperProfile } from '#lib/server/live/session.ts';
 import { logApproval } from '#lib/server/approval-history.ts';
 import { waiting } from '#lib/server/chats.ts';
 
@@ -31,7 +31,8 @@ export async function DELETE({ request }) {
 }
 
 export async function POST({ request }) {
-  const { chat, choice, defaults, reviewed } = (await request.json().catch(() => null)) ?? {};
+  const { chat, choice, defaults, reviewed, switchProfile } =
+    (await request.json().catch(() => null)) ?? {};
   const scope = defaults === true ? 'defaults' : 'chat';
   try {
     const mem = await memory();
@@ -44,13 +45,27 @@ export async function POST({ request }) {
       });
     } else {
       if (typeof chat !== 'string' || !chat || defaults !== undefined) error(400);
-      const target = choice === null ? null : await checkedChoice(choice);
+      let target = choice === null ? null : await checkedChoice(choice);
       if (!(await mem.db.query('select 1 from chats where id=$1', [chat])).rows.length) error(404);
       if (waiting(chat).thinking) error(409);
       const old = await mem.getSetting<ChatChoice>(chatChoiceKey(chat));
+      // A provider selection is distinct from Reset or an explicit mode change.
+      const folder =
+        typeof switchProfile === 'string' &&
+        switchProfile !== old?.profile &&
+        !target?.mode &&
+        (target === null || target.profile === switchProfile)
+          ? await developerChoice(chat, target ?? { profile: switchProfile }, old)
+          : undefined;
+      if (folder) {
+        if (waiting(chat).thinking || folder.session?.id !== sessionOf(chat)?.id) error(409);
+        target = folder.choice;
+        if (folder.session && !switchDeveloperProfile(folder.session, target.profile, folder.grant))
+          error(409);
+      }
       const change = old?.mode !== target?.mode || old?.profile !== target?.profile;
       if (!change && target && old?.autoProject) target.autoProject = old.autoProject;
-      if (change && target && faster(target.mode)) {
+      if (!folder && change && target && faster(target.mode)) {
         const now = await modeScope(chat);
         if (
           !reviewed ||
@@ -66,7 +81,7 @@ export async function POST({ request }) {
           !setPreset(chat, now.session, target.profile, target.mode, now.downloads)
         )
           error(409);
-      } else if (change) {
+      } else if (!folder && change) {
         const s = sessionOf(chat);
         if (s?.preset) setPreset(chat, s.id, '');
       }
@@ -77,6 +92,7 @@ export async function POST({ request }) {
           await logPreset(chat, target, reviewed.downloads);
       }
       record('chat.modelChoice', { scope, outcome: target ? 'saved' : 'reset' });
+      if (switchProfile) return json({ ok: true, choice: target });
     }
     return json({ ok: true });
   } catch (e) {

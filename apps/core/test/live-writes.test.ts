@@ -598,6 +598,95 @@ describe('documents and files that are not text', () => {
     assert.equal((await undoItem(set, set.items[0])).ok, true);
   });
 
+  test('saved sources keep sample bytes across turns and reject stale or unrelated input', async () => {
+    const chat = 'sample-clips';
+    const { savedInputs } = await import('#lib/server/live/inputs.ts');
+    const name = 'notes.wav';
+    const path = '~/Notes/' + name;
+    const bytes = Buffer.from(
+      '524946462800000057415645666d74201000000001000100401f0000803e0000020010006461746104000000ab12cd34',
+      'hex'
+    );
+    const turn = turnFor('', chat);
+    assert.match(
+      await call(turn.token, 'design_file', {
+        format: 'wav',
+        code: 'return new Uint8Array(' + JSON.stringify([...bytes]) + ')'
+      }),
+      /In memory only/
+    );
+    await call(turn.token, 'finish_file', { path, version: 'v1' });
+    closeTurn(turn);
+    const set = setsOf(chat).at(-1)!;
+    const next = turnFor('', chat);
+    assert.match(String(await savedInputs(next, [name])), /waiting/);
+    assert.equal(applySet(set, codeFor(set), ACCESS).applied, 1);
+    const other = turnFor('', 'other-clips');
+    assert.equal(typeof (await savedInputs(other, [path])), 'string');
+    closeTurn(other);
+    assert.equal(
+      typeof (await savedInputs({ ...next, access: { ...ACCESS, titlesOnly: [notes] } }, [name])),
+      'string'
+    );
+    assert.equal(
+      typeof (await savedInputs({ ...next, access: { ...ACCESS, liveReads: false } }, [name])),
+      'string'
+    );
+    const answer = await call(next.token, 'design_file', {
+      format: 'wav',
+      sources: [path, name],
+      code: 'return joinWav(files,1)'
+    });
+    assert.match(answer, /16052 bytes/);
+    await call(next.token, 'finish_file', { path: '~/Notes/both.wav', version: 'v1' });
+    const made = setsOf(chat).at(-1)!;
+    assert.equal(applySet(made, codeFor(made), ACCESS).applied, 1);
+    const merged = readFileSync(join(notes, 'both.wav'));
+    assert.deepEqual(
+      merged.subarray(44),
+      Buffer.concat([bytes.subarray(44), Buffer.alloc(16000), bytes.subarray(44)])
+    );
+    writeFileSync(join(notes, name), 'another file');
+    assert.equal(typeof (await savedInputs(next, [name])), 'string');
+    closeTurn(next);
+  });
+
+  test('edits apply atomically to a separate saved copy without rewriting clipped lines', async () => {
+    const chat = 'pages-copy';
+    const turn = turnFor('', chat);
+    const original = '<main>Start' + 'x'.repeat(2048) + 'End</main>';
+    const path = '~/Notes/original.html';
+    await call(turn.token, 'write_file', { path, text: original });
+    closeTurn(turn);
+    const set = setsOf(chat).at(-1)!;
+    assert.equal(applySet(set, codeFor(set), ACCESS).applied, 1);
+    const next = turnFor('', chat);
+    const args = { path, old_text: 'Start', new_text: 'First', save_as: '~/Notes/copy.html' };
+    assert.match(
+      await call(next.token, 'edit_file', {
+        ...args,
+        edits: [{ old_text: 'absent', new_text: 'Last' }]
+      }),
+      /not in the file/
+    );
+    assert.equal(setsOf(chat).length, 1);
+    assert.match(
+      await call(next.token, 'edit_file', {
+        ...args,
+        edits: [{ old_text: 'End', new_text: 'Last' }]
+      }),
+      /Waiting for/
+    );
+    closeTurn(next);
+    const copy = setsOf(chat).at(-1)!;
+    assert.equal(applySet(copy, codeFor(copy), ACCESS).applied, 1);
+    assert.equal(
+      readFileSync(join(notes, 'copy.html'), 'utf8'),
+      original.replace('Start', 'First').replace('End', 'Last')
+    );
+    assert.equal(readFileSync(join(notes, 'original.html'), 'utf8'), original);
+  });
+
   test('a failed design, a fake deck and a cancelled render leave no file', async () => {
     const turn = turnFor();
     for (const code of [
@@ -1409,6 +1498,37 @@ describe('a work session', () => {
     stopSession(CHAT);
     const mem = await memory();
     await mem.setSetting('access', ACCESS);
+  });
+
+  test('a new native video stays local and gives no undo or commit rights', async () => {
+    const chat = 'native-film';
+    assert.ok(startSession(chat, '~/Code/saltmarsh', ACCESS).ok);
+    const turn = turnFor('Make a video', chat);
+    const path = join(realRepo(), 'demo.mp4');
+    const { finishFile } = await import('#lib/server/live/writes.ts');
+    const attach = (file = path) => finishFile(turn, file, 'local', {});
+    try {
+      writeFileSync(path, Buffer.from('000000106674797069736f6d00000000', 'hex'));
+      assert.ok((await attach()).failed);
+      turn.native = { folder: realRepo(), current: () => true } as NonNullable<typeof turn.native>;
+      assert.ok((await attach(join(notes, 'elsewhere.mp4'))).failed);
+      assert.ok((await attach('https://example.invalid/demo.mp4')).failed);
+      assert.match((await attach()).notes!.join(' '), /preview is attached/);
+      await attach();
+      const set = turn.write!.set!;
+      assert.equal(set.items.length, 1);
+      assert.equal(setView(set).items[0].media?.type, 'video');
+      assert.deepEqual((await sessionFiles(sessionOf(chat)!)).files, []);
+      const { undoSet } = await import('#lib/server/live/changes.ts');
+      assert.equal((await undoSet(set)).undone, 0);
+      assert.ok(existsSync(path));
+      stopSession(chat);
+      assert.ok((await attach()).failed);
+    } finally {
+      rmSync(path, { force: true });
+      closeTurn(turn);
+      stopSession(chat);
+    }
   });
 
   test('reading the handoff allows ordinary project files only, with the user’s shortcuts and Undo', async () => {
@@ -3555,3 +3675,88 @@ for (const fallback of [false, true])
       if (!fallback) assert.deepEqual((await view()).offers, []);
     }
   );
+
+test('media cards serve only their selected snapshot and stop on discard', async (t) => {
+  const { newSet, wait, discardSet } = await import('#lib/server/live/changes.ts');
+  const { keepImage } = await import('#lib/server/live/journal.ts');
+  const { GET } = await import('../src/routes/api/changes/[id]/+server.ts');
+  const set = newSet('media-page', 'ask');
+  const path = join(notes, 'preview.html');
+  const text = '<main>Hi</main><script>throw Error()</script>';
+  const item = wait(set, {
+    kind: 'create',
+    path,
+    shown: path,
+    root: notes,
+    base: null,
+    baseText: null,
+    text
+  });
+  const rev = () => setView(set).items[0].media?.revision;
+  const get = (id: string, v = rev(), page = 1) =>
+    GET({
+      params: { id: set.id },
+      url: new URL('http://localhost/?media=' + id + '&v=' + v + '&page=' + page)
+    } as Parameters<typeof GET>[0]);
+  const response = await get(item.id);
+  assert.match(response.headers.get('content-type')!, /^text\/plain/);
+  assert.match(response.headers.get('content-security-policy')!, /sandbox/);
+  assert.equal(await response.text(), text);
+  const old = rev();
+  item.text = 'updated';
+  await assert.rejects(get(item.id, old), { status: 404 });
+  assert.equal(await (await get(item.id)).text(), 'updated');
+  const latest = rev();
+  discardSet(set, codeFor(set));
+  await assert.rejects(get(item.id, latest), { status: 404 });
+  const add = (name: string, bytes: Buffer) => {
+    const dest = join(notes, name);
+    const i = wait(set, {
+      kind: 'create',
+      path: dest,
+      shown: dest,
+      root: notes,
+      base: null,
+      baseText: null,
+      text: null,
+      binary: true,
+      bytes,
+      doc: { name, bytes: bytes.length, source: keepImage(Buffer.from('review')) }
+    });
+    return (page = 1) =>
+      get(i.id, setView(set).items.find((x) => x.id === i.id)!.media!.revision, page);
+  };
+  const wav = Buffer.from(
+    '524946462800000057415645666d74201000000001000100401f0000803e0000020010006461746104000000ab12cd34',
+    'hex'
+  );
+  const sound = await add('test.wav', wav)();
+  assert.equal(sound.headers.get('content-type'), 'audio/wav');
+  assert.deepEqual(Buffer.from(await sound.arrayBuffer()), wav);
+  for (const [file, header, mime] of [
+    ['clip.MP4', '000000106674797069736f6d00000000', 'video/mp4'],
+    ['clip.m4v', '00000010667479704d34562000000000', 'video/mp4'],
+    ['clip.mov', '00000010667479707174202000000000', 'video/quicktime'],
+    ['clip.webm', '1a45dfa3004282847765626d00000000', 'video/webm']
+  ]) {
+    const bytes = Buffer.from(header, 'hex');
+    const video = await add(file, bytes)();
+    assert.equal(video.headers.get('content-type'), mime);
+    assert.deepEqual(Buffer.from(await video.arrayBuffer()), bytes);
+  }
+  await assert.rejects(add('fake.mp4', Buffer.from(text))(), { status: 404 });
+  await assert.rejects(add('wrong.wav', Buffer.from(text))(), { status: 404 });
+  if (mac)
+    await t.test('the PDF preview returns only local raster pages', async () => {
+      const { PDFDocument } = await import('pdf-lib');
+      const pdf = await PDFDocument.create();
+      pdf.addPage().drawText('Example');
+      pdf.addPage().drawText('Second page');
+      const load = add('demo.pdf', Buffer.from(await pdf.save()));
+      const page = await load(2);
+      assert.equal(page.headers.get('x-page-count'), '2');
+      assert.equal(page.headers.get('content-type'), 'image/png');
+      assert.equal(Buffer.from(await page.arrayBuffer()).toString('ascii', 1, 4), 'PNG');
+      await assert.rejects(load(3), { status: 404 });
+    });
+});

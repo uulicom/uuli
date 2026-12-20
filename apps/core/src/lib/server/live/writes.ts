@@ -33,6 +33,7 @@ import { findChecks } from './checks.ts';
 import { commitFiles, dirtyNow, COMMIT_WORDS } from './commit.ts';
 import { counts } from './diff.ts';
 import { commandNet } from './fetches.ts';
+import { savedInputs } from './inputs.ts';
 import { design, takeDesign, type Design } from './workspace.ts';
 import type { Visuals } from './visuals.ts';
 import { DOC_NAMES, formatOf, makeDocument, sizeWords, type PaperSize } from './document.ts';
@@ -67,7 +68,11 @@ import {
   type LiveRead
 } from './lines.ts';
 import { chatConsent, whyWaiting } from './consent.ts';
-import { check, shown } from './scope.ts';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { cloudOnly } from '@uuli/platform';
+import { videoType, videoPath } from './video.ts';
+import { check, shown, titlesOnlyAt } from './scope.ts';
 import type { CitePrefix } from '../recall/prompt.ts';
 import { offer, sessionOf, recheckSession } from './session.ts';
 import { changedSince, takeSnapshot } from './snapshot.ts';
@@ -548,31 +553,59 @@ export async function editFile(
   oldText: string,
   newText: string,
   all: boolean,
-  bs: BecauseSaid = {}
+  bs: BecauseSaid = {},
+  saveAs?: string,
+  edits: { old_text: string; new_text: string; all?: boolean }[] = []
 ): Promise<LiveRead> {
   const w = writer(turn);
   if (typeof w === 'string') return said(w);
   const c = checkOrOffer(turn, w, asked, false);
   if (!c.ok) return refused(turn, w, asked, c);
+  if (saveAs) {
+    const source = await savedInputs(turn, [c.path]);
+    if (typeof source === 'string') return said(source);
+    if (source[0].includes(0)) return said(WRITE_REFUSED.notText);
+    return patch(source[0].toString('utf8'), saveAs);
+  }
   const now = current(w, c.path);
   if (now === 'binary') return said(WRITE_REFUSED.notText);
   if (now.text === null) return said('There is no file there. Create it with write_file.');
-  if (!oldText) return said('old_text is empty: give the exact lines to replace.');
-  if (holdsHeld(newText) || holdsHeld(oldText)) return said(HELD);
-  if (newText.length > NEW_TEXT_MAX) return said(TOO_BIG);
-  const found = now.text.split(oldText).length - 1;
-  if (found === 0)
-    return said(
-      'old_text is not in the file as it is now. Read the file again and copy the lines exactly, spaces too.'
-    );
-  if (found > 1 && !all)
-    return said(
-      `old_text is in the file ${found} times. Give more lines around it so it is there once, or set all to true.`
-    );
-  const text = all
-    ? now.text.split(oldText).join(newText)
-    : now.text.replace(oldText, () => newText);
-  return change(turn, w, c, 'edit', now.text, text, undefined, bs);
+  return patch(now.text);
+
+  function patch(original: string, copy?: string) {
+    let text = original;
+    for (const op of [{ old_text: oldText, new_text: newText, all }, ...edits]) {
+      if (!op.old_text) return said('old_text is empty: give the exact lines to replace.');
+      if (holdsHeld(op.new_text) || holdsHeld(op.old_text)) return said(HELD);
+      const found = text.split(op.old_text).length - 1;
+      if (!found)
+        return said(
+          'old_text is not in the file as it is now. Read the file again and copy the lines exactly, spaces too.'
+        );
+      if (found > 1 && !op.all)
+        return said(
+          'old_text is in the file ' +
+            found +
+            ' times. Give more lines around it so it is there once, or set all to true.'
+        );
+      const length = text.length + (op.new_text.length - op.old_text.length) * found;
+      if (op.new_text.length > NEW_TEXT_MAX || length > Math.max(NEW_TEXT_MAX, original.length))
+        return said(TOO_BIG);
+      text = op.all
+        ? text.split(op.old_text).join(op.new_text)
+        : text.replace(op.old_text, () => op.new_text);
+    }
+    if (typeof w === 'string' || !c.ok || turn.closed || turn.signal.aborted)
+      return said('This question has ended.');
+    if (!copy) return change(turn, w, c, 'edit', original, text, undefined, bs);
+    const dest = checkOrOffer(turn, w, copy, false);
+    if (!dest.ok) return refused(turn, w, copy, dest);
+    if (dest.exists || overlay(w.set, dest.path))
+      return said('Choose a new filename for the copy.');
+    if (text.length > NEW_TEXT_MAX || holdsHeld(text))
+      return said(text.length > NEW_TEXT_MAX ? TOO_BIG : HELD);
+    return change(turn, w, dest, 'create', null, text, undefined, bs);
+  }
 }
 
 export async function writeFile(
@@ -739,6 +772,7 @@ export async function makeDocumentFile(
       c,
       made.bytes,
       {
+        authored: true,
         name: DOC_NAMES[format],
         pages: made.pages,
         detail:
@@ -751,6 +785,7 @@ export async function makeDocumentFile(
     );
   const pages = made.pages ? `, ${made.pages} ${made.pages === 1 ? 'page' : 'pages'}` : '';
   const doc = {
+    authored: true as const,
     name: DOC_NAMES[format],
     bytes: made.bytes.length,
     ...(made.pages ? { pages: made.pages } : {}),
@@ -844,7 +879,14 @@ async function place(
   w: WriteTurn,
   c: WriteChecked & { ok: true },
   bytes: Buffer,
-  doc: { name: string; pages?: number; detail?: string; from: string; generated?: true },
+  doc: {
+    name: string;
+    pages?: number;
+    detail?: string;
+    from: string;
+    generated?: true;
+    authored?: true;
+  },
   bs: BecauseSaid
 ): Promise<LiveRead> {
   if (bytes.length > KIT_MAX_BYTES)
@@ -864,6 +906,7 @@ async function place(
       binary: true,
       doc: {
         name: doc.name,
+        ...(doc.authored ? { authored: true as const } : {}),
         ...(doc.generated ? { generated: true as const } : {}),
         bytes: bytes.length,
         ...(doc.pages ? { pages: doc.pages } : {}),
@@ -887,6 +930,94 @@ export async function designFile(turn: LiveTurn, input: Design): Promise<LiveRea
   return result.ok ? said(result.summary) : failed(result.message);
 }
 
+// Native tools already wrote this output. Attach a snapshot, without granting
+// commit eligibility, fabricating an undo step or sending the bytes to the AI.
+async function showNativeVideo(turn: LiveTurn, w: WriteTurn, asked: string): Promise<LiveRead> {
+  const unavailable: LiveRead = {
+    ...said(
+      'No preview added. Use a new local MP4, MOV, M4V or WebM in this work session, up to 100 MB.'
+    ),
+    failed: true
+  };
+  const folder = w.session?.folder;
+  const active = () =>
+    !turn.closed &&
+    !turn.signal.aborted &&
+    turn.chat === w.chat &&
+    turn.native?.folder === folder &&
+    turn.native?.current() &&
+    sessionOf(w.chat)?.id === w.session?.id;
+  if (
+    !folder ||
+    !active() ||
+    !turn.tools.files ||
+    !turn.access?.liveReads ||
+    turn.access.aiReadsText === false ||
+    !videoPath(asked) ||
+    !projectPath(folder, relative(folder, asked))
+  )
+    return unavailable;
+  const c = checkWrite(asked, turn.access, w.roots, true);
+  if (!c.ok || c.path !== asked || c.root.path !== folder || titlesOnlyAt(c.path, turn.access))
+    return unavailable;
+  try {
+    if ((await cloudOnly([c.path])).has(c.path)) return unavailable;
+    const handle = await open(
+      c.path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+    );
+    try {
+      const before = await handle.stat();
+      if (
+        !before.isFile() ||
+        before.nlink !== 1 ||
+        before.size > KIT_MAX_BYTES ||
+        before.birthtimeMs < turn.now.getTime() ||
+        before.size < 16
+      )
+        return unavailable;
+      const bytes = Buffer.alloc(before.size);
+      let at = 0;
+      while (at < bytes.length) {
+        const read = await handle.read(bytes, at, bytes.length - at, at);
+        if (!read.bytesRead) return unavailable;
+        at += read.bytesRead;
+      }
+      const after = statSync(c.path);
+      if (
+        before.dev !== after.dev ||
+        before.ino !== after.ino ||
+        before.ctimeMs !== after.ctimeMs ||
+        !projectPath(folder, relative(folder, c.path)) ||
+        !active() ||
+        !videoType(c.path, bytes)
+      )
+        return unavailable;
+      const set = setOf(w);
+      const last = keepImage(bytes);
+      if (!set.items.some((i) => i.path === c.path && i.last === last))
+        addItem(set, {
+          kind: 'create',
+          state: 'applied',
+          previewOnly: true,
+          root: folder,
+          path: c.path,
+          shown: shown(c.path, c.home),
+          added: 0,
+          removed: 0,
+          binary: true,
+          last,
+          doc: { name: 'video', bytes: bytes.length, source: '' }
+        });
+      return said('The local video preview is attached. No file was changed.');
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return unavailable;
+  }
+}
+
 export async function finishFile(
   turn: LiveTurn,
   asked: string,
@@ -895,6 +1026,7 @@ export async function finishFile(
 ): Promise<LiveRead> {
   const w = writer(turn);
   if (typeof w === 'string') return said(w);
+  if (version === 'local') return showNativeVideo(turn, w, asked);
   const c = checkOrOffer(turn, w, asked, true);
   if (!c.ok) return refused(turn, w, asked, c);
   const file = takeDesign(turn, version, extname(c.path).slice(1).toLowerCase());

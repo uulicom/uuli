@@ -172,6 +172,7 @@ test('a chat is told where facts come from, to plan every open item, and money w
   assert.match(moneyRule('£'), /£18, never a bare 18/);
   assert.match(moneyRule(null), /never a bare number/);
   assert.match(moneyRule(null), /short list, one amount per line/);
+  assert.match(moneyRule(null), /single calculation give the result inline/);
   const built = await chatPrompt({ question: 'how much do I owe Rowan?' });
   assert.ok(built.system.includes(SOURCE_RULE));
   assert.ok(built.system.includes('Write every amount of money with its currency sign'));

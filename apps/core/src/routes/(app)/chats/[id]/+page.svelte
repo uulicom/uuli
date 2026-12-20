@@ -1,4 +1,7 @@
 <script lang="ts">
+  import AnswerText from '#lib/chats/AnswerText.svelte';
+  import TextActions from '#lib/chats/TextActions.svelte';
+  import { addQuote, type Target } from '#lib/chats/passages.ts';
   import ChatFind from '#lib/chats/ChatFind.svelte';
   import ChatTitle from '#lib/chats/ChatTitle.svelte';
   import DeleteWork, { deletionWork } from '#lib/chats/DeleteWork.svelte';
@@ -563,6 +566,86 @@
     };
   });
 
+  const dailyTiming = import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV === 'daily';
+  function composerEvent(
+    chatId: string,
+    event: 'warm' | 'visible',
+    timing?: { phase: string; ms: number }
+  ) {
+    void postChat('/api/chats/' + encodeURIComponent(chatId), 'POST', timing ?? {}, {
+      'x-uuli-composer': event
+    }).catch(() => {});
+  }
+  let warmedAt = -Infinity;
+  let warmedChat = '';
+  function prepareReply(event?: Event) {
+    clearWarning();
+    if (
+      !dailyTiming ||
+      currentAI !== 'claude' ||
+      thinking ||
+      !id ||
+      selected?.privateMode ||
+      !((event?.target as HTMLTextAreaElement | undefined)?.value ?? text).trim()
+    )
+      return;
+    const now = performance.now();
+    if (warmedChat === id && now - warmedAt < 20000) return;
+    warmedAt = now;
+    warmedChat = id;
+    composerEvent(id, 'warm');
+  }
+  type Timing = { chat: string; start: number; previous?: string; seen: Set<string> };
+  let timing = $state.raw<Timing>();
+  function markAfterPaint(run: Timing, phase: 'text' | 'draft' | 'complete', element: Element) {
+    if (run.seen.has(phase)) return;
+    run.seen.add(phase);
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (run !== timing || id !== run.chat || document.hidden) return;
+        if (
+          !element.isConnected &&
+          phase === 'text' &&
+          document.querySelector('[data-latest-answer] .markdown')
+        ) {
+          composerEvent(run.chat, 'visible', {
+            phase,
+            ms: Math.round(performance.now() - run.start)
+          });
+          return;
+        }
+        if (!element.isConnected) {
+          run.seen.delete(phase);
+          return;
+        }
+        composerEvent(run.chat, 'visible', {
+          phase,
+          ms: Math.round(performance.now() - run.start)
+        });
+        if (phase === 'complete') timing = undefined;
+      })
+    );
+  }
+  $effect(() => {
+    const run = timing;
+    if (!run) return;
+    if (id !== run.chat) {
+      timing = undefined;
+      return;
+    }
+    const final = lastLine?.role === 'uuli' && lastLine.id !== run.previous ? lastLine : null;
+    const element = final
+      ? document.querySelector('[data-latest-answer]')
+      : progress?.draft?.trim()
+        ? document.querySelector('[data-streaming-answer]')
+        : null;
+    if (!element || document.hidden) return;
+    if (final) {
+      if (draftsIn(final.trail).length) markAfterPaint(run, 'draft', element);
+      if (final.text.trim()) markAfterPaint(run, 'text', element);
+      markAfterPaint(run, 'complete', element);
+    } else if (element.textContent?.trim()) markAfterPaint(run, 'text', element);
+  });
   function clearWarning() {
     if (all.some((l) => l.blocked)) chats.lines[id] = all.filter((l) => !l.blocked);
   }
@@ -584,8 +667,29 @@
     if (!t || !id || savingModel) return;
     const done = q === undefined ? composer.submit() : undefined;
     if (!review) void offerNote(id, t);
+    if (dailyTiming) {
+      warmedAt = -Infinity;
+      timing = thinking
+        ? undefined
+        : { chat: id, previous: lastLine?.id, start: performance.now(), seen: new Set() };
+    }
     void send(id, t, now, files, review).then((ok) => done?.(ok));
     box?.focus();
+  }
+
+  let textActions = $state<TextActions>();
+  function showPassage(target: Target) {
+    void textActions?.open(target);
+  }
+  async function quoteText(value: string) {
+    const current = id;
+    composer.text = addQuote(text, value);
+    await tick();
+    if (!box || current !== id) return;
+    box.focus();
+    box.setSelectionRange(text.length, text.length);
+    box.scrollTop = box.scrollHeight;
+    prepareReply();
   }
 
   function typing(e: KeyboardEvent) {
@@ -867,10 +971,15 @@
 {/snippet}
 
 {#snippet decisions(receipts?: string[], actions = false)}
-  <!-- Older turns recorded each successful CLI use as another permission choice. -->
+  <!-- Hide routine approvals and CLI reuse on older turns too. -->
   {@const visible = actions
     ? receipts
-    : receipts?.filter((text) => text !== 'Used the session’s saved CLI connection.')}
+    : receipts?.filter(
+        (text) =>
+          text !== 'Used the session’s saved CLI connection.' &&
+          text !== 'Codex review approved an action.' &&
+          text !== 'Claude review approved an action.'
+      )}
   {#if visible?.length}
     <ul
       class="text-small text-content-secondary flex flex-col gap-1.5"
@@ -1451,18 +1560,25 @@
             {@render decisions(receipts.decisions.get(l.id) ?? l.trail?.decisions)}
             <article
               class="group flex min-w-0 flex-col gap-3"
+              data-latest-answer={dailyTiming && lastLine?.id === l.id ? '' : undefined}
               aria-label="Uuli's answer"
               in:land={{ duration: landFor(l) }}
             >
               {#if l.text === NO_AI}
                 <p class="text-reading"><LinkLine line={NO_AI_LINE} /></p>
               {:else}
-                <!-- Uuli's own words, then each piece the AI wrote to send, a card with its own Copy. -->
+                <!-- Keep the reply intact. Show user edits and any checked or historical cards separately. -->
                 {#if l.text.trim()}
-                  <div data-find-text class="markdown text-reading copyable break-words">
-                    {@html renderMarkdown(l.text)}
-                  </div>
+                  <AnswerText text={l.text} line={l.id} open={showPassage} />
                 {/if}
+                {#each l.trail?.excerpts ?? [] as excerpt, i}
+                  <div class="border-accent-label/40 border-s-2 ps-4">
+                    <div class="text-small text-content-muted mb-1">
+                      Your edited copy {(l.trail?.excerpts?.length ?? 0) > 1 ? i + 1 : ''}
+                    </div>
+                    <AnswerText text={excerpt} line={l.id} edited open={showPassage} />
+                  </div>
+                {/each}
                 {#each draftsIn(l.trail) as draft (draft.n)}
                   <DraftCard
                     {draft}
@@ -1741,7 +1857,12 @@
       <span class="sr-only" aria-live="polite">{progress?.updates?.at(-1)?.text ?? ''}</span>
       {#if waitingForSetup}
         {#if progress?.draft}
-          <div data-find-text class="markdown text-reading break-words" role="status">
+          <div
+            data-streaming-answer
+            data-find-text
+            class="markdown text-reading break-words"
+            role="status"
+          >
             {@html renderMarkdown(progress.draft)}
           </div>
         {/if}
@@ -1769,7 +1890,12 @@
             {/if}
             <p class="sr-only" role="status">{current?.text ?? ''}</p>
             {#if progress.draft}
-              <div data-find-text class="markdown text-reading break-words" aria-hidden="true">
+              <div
+                data-streaming-answer
+                data-find-text
+                class="markdown text-reading break-words"
+                aria-hidden="true"
+              >
                 {@html renderMarkdown(progress.draft)}
               </div>
             {/if}
@@ -1917,7 +2043,7 @@
           <textarea
             bind:this={box}
             bind:value={composer.text}
-            oninput={clearWarning}
+            oninput={prepareReply}
             rows="1"
             placeholder={listening ? 'Listening…' : 'Message Uuli'}
             aria-label="Message Uuli"
@@ -2000,6 +2126,18 @@
     {/if}
   </div>
 </main>
+{#if content}
+  {#key id}
+    <TextActions
+      bind:this={textActions}
+      chat={id}
+      root={content}
+      quote={quoteText}
+      explain={(q) => submit(q)}
+      disabled={savingModel || !currentAI}
+    />
+  {/key}
+{/if}
 
 <style>
   @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {

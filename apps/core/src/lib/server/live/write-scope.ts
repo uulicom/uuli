@@ -85,6 +85,7 @@ const NOT_TEXT = new Set([
   'mp4',
   'mov',
   'm4v',
+  'webm',
   'avi',
   'mkv',
   'sqlite',

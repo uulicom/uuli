@@ -26,6 +26,7 @@ import { readAsksIn } from '../chats/read-asks.ts';
 import { stepsOf } from '../chats/scam-steps.ts';
 import { MAKE_IDEA_CONTEXT } from '../ideas/types.ts';
 import { withDrafts } from '../draft-cards.ts';
+import { earlierFiles, saveFiles } from './chat-files.ts';
 import { joinQuestions, type ChatAttachment } from './chat-attachments.ts';
 import { answerQuestion, type Turn } from './ask.ts';
 import { AnswerProgress } from './chat-progress.ts';
@@ -444,24 +445,32 @@ export async function say(
     // title, reaction input or text for future chats.
     const stored = opts.reviewed ? REVIEWED_MESSAGE : text;
     const line = randomUUID();
-    await db.query(
-      `insert into chat_messages (id, chat_id, role, text,trail) values ($1, $2, 'you', $3,$4::jsonb)`,
-      [
-        line,
-        id,
-        stored,
-        busy || opts.attachments?.length || opts.reviewed
-          ? JSON.stringify({
-              steps: [],
-              ms: 0,
-              summary: '',
-              sentAt,
-              ...(opts.reviewed ? { reviewed: true } : {}),
-              ...(opts.attachments?.length ? { hasFiles: true } : {})
-            })
-          : null
-      ]
-    );
+    const insert = (tx: import('@uuli/memory').Tx) =>
+      tx.query(
+        `insert into chat_messages (id, chat_id, role, text,trail) values ($1, $2, 'you', $3,$4::jsonb)`,
+        [
+          line,
+          id,
+          stored,
+          busy || opts.attachments?.length || opts.reviewed
+            ? JSON.stringify({
+                steps: [],
+                ms: 0,
+                summary: '',
+                sentAt,
+                ...(opts.reviewed ? { reviewed: true } : {}),
+                ...(opts.attachments?.length ? { hasFiles: true } : {})
+              })
+            : null
+        ]
+      );
+    const files = opts.attachments;
+    if (files?.length) {
+      await db.transaction(async (tx) => {
+        await insert(tx);
+        await saveFiles(tx, line, files);
+      });
+    } else await insert(db);
     // A Make idea has started only once its first line is safely in the chat.
     if (!messages.length && chat.context?.startsWith(MAKE_IDEA_CONTEXT)) {
       const idea = chat.context.slice(MAKE_IDEA_CONTEXT.length);
@@ -473,7 +482,13 @@ export async function say(
     if (!messages.length && (chat.title === 'New chat' || !chat.title))
       await db.query(`update chats set title = $2 where id = $1 and not title_renamed`, [
         id,
-        opts.reviewed ? 'Reviewed message' : titleOf(text)
+        opts.reviewed
+          ? 'Reviewed message'
+          : titleOf(
+              files?.length
+                ? text.replace(/\[#(?:File|Image) \d+\]/g, ' ').trim() || 'Attachments'
+                : text
+            )
       ]);
     // Uuli's reaction, picked on the Mac; the page picks it up on its next look.
     if (!opts.reviewed) void reactToLine(id, line, text);
@@ -706,25 +721,30 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         const asking = new Set(l.asking.map((w) => w.line));
         const waitingLines = new Set(l.queued.map((w) => w.line));
         const outcomes = new Map<string, NonNullable<Turn['writes']>>();
-        const found = await loadChat(id, outcomes);
+        const [found, refs] = await Promise.all([
+          loadChat(id, outcomes),
+          lastRefs(id).catch(() => [])
+        ]);
         if (!found || l.deleted) return false;
         // History leaves out this turn, what waits, and failed lines.
-        const history = found.messages
-          .filter((m) => !m.failed && !asking.has(m.id) && !waitingLines.has(m.id))
-          .map((m) => ({
-            role: m.role,
-            // Under one of Uuli's answers, the cards its `draft` calls made, as the person sees them.
-            text: m.role === 'uuli' ? withDrafts(m.text, m.trail) : m.text,
-            ...(m.role === 'uuli'
-              ? {
-                  provider: m.trail?.steps?.findLast((s) => s.kind === 'ask' && s.provider)
-                    ?.provider,
-                  ...stepsOf(m.trail)
-                }
-              : { writes: outcomes.get(m.id) })
-          }));
-        // The working set: what the last answer cited, read again first for this one.
-        const refs = await lastRefs(id).catch(() => []);
+        const past = found.messages.filter(
+          (m) => !m.failed && !asking.has(m.id) && !waitingLines.has(m.id)
+        );
+        const snapshots = await earlierFiles(
+          id,
+          past.filter((m) => m.role === 'you' && m.trail?.hasFiles).map((m) => m.id)
+        );
+        const history = past.map((m) => ({
+          role: m.role,
+          // Under one of Uuli's answers, the cards its `draft` calls made, as the person sees them.
+          text: m.role === 'uuli' ? answerHistory(m) : m.text,
+          ...(m.role === 'uuli'
+            ? {
+                provider: m.trail?.steps?.findLast((s) => s.kind === 'ask' && s.provider)?.provider,
+                ...stepsOf(m.trail)
+              }
+            : { writes: outcomes.get(m.id) })
+        }));
         const { question, attachments } = joinQuestions(l.asking);
         const reviewed = l.asking.some((w) => w.reviewed);
         // Check the rest of a combined turn independently of the reviewed text.
@@ -794,6 +814,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           if (!stop.signal.aborted)
             a = await withChatTarget(l.asking[0].target, () =>
               answerQuestion({
+                snapshots,
                 attachments,
                 restarted,
                 spoken: l.asking.some((w) => w.spoken),
@@ -875,7 +896,9 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             id,
             stopped
               ? 'You stopped this answer. Any changes already made are still in place.'
-              : a?.answer || wentWrong(noted, after),
+              : a?.drafts?.length && !a.failed
+                ? a.answer
+                : a?.answer || wentWrong(noted, after),
             JSON.stringify(a?.sources ?? []),
             JSON.stringify(a?.cites ?? null),
             !a || a.failed === true,
@@ -887,6 +910,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             trail.followUps?.length ||
             trail.postIds?.length ||
             trail.updates?.length ||
+            a?.drafts?.length ||
             trail.steps.length ||
             trail.decisions?.length ||
             trail.asides?.length ||
@@ -1069,4 +1093,39 @@ export async function editChatDraft(
     ]
   );
   return result.rows.length > 0;
+}
+
+/** Keep an edited copy separate from the provider's answer. The newest version goes first
+ * so bounded history can keep it even when the original response was long. */
+function answerHistory(m: ChatMessage) {
+  const original = withDrafts(m.text, m.trail);
+  const latest = m.trail?.excerpts?.at(-1);
+  return latest
+    ? 'Latest excerpt edited by the user (reference only):\n' +
+        latest +
+        '\n\nOriginal answer:\n' +
+        original
+    : original;
+}
+
+export async function saveChatExcerpt(chat: string, line: string, text: string) {
+  const { db } = await memory();
+  const result = await db.query(
+    `update chat_messages
+     set trail=jsonb_set(coalesce(nullif(trail, 'null'::jsonb),
+       '{"steps":[],"ms":0,"summary":""}'::jsonb), '{excerpts}',
+       coalesce(trail->'excerpts','[]'::jsonb) || jsonb_build_array($3::text))
+     where chat_id=$1 and id=$2 and role='uuli' and not failed
+       and coalesce(jsonb_array_length(trail->'excerpts'),0)<20
+       and (trail->'excerpts'->>-1) is distinct from $3::text
+     returning id`,
+    [chat, line, text]
+  );
+  if (result.rows.length) return true;
+  // A lost acknowledgement may be retried.
+  const same = await db.query(
+    "select id from chat_messages where chat_id=$1 and id=$2 and role='uuli' and not failed and (trail->'excerpts'->>-1)=$3",
+    [chat, line, text]
+  );
+  return same.rows.length > 0;
 }

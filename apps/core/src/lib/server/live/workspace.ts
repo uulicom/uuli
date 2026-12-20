@@ -3,12 +3,14 @@
 import { Worker } from 'node:worker_threads';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { savedInputs } from './inputs.ts';
 import { picturesFor } from './visuals.ts';
 import type { LiveTurn } from './turn.ts';
 
 export interface Design {
   format: string;
   code: string;
+  sources?: string[];
   generated?: number[];
   drawings?: string[];
 }
@@ -38,12 +40,13 @@ function render(
   code: string,
   ext: string,
   pictures: { width: number; height: number; data: string }[],
+  sources: Buffer[],
   signal: AbortSignal
 ) {
   return new Promise<Result | Failure>((resolve) => {
     if (signal.aborted) return resolve(stopped);
     const worker = new Worker(join(dirname(fileURLToPath(import.meta.url)), 'generator.mjs'), {
-      workerData: { code, ext, pictures },
+      workerData: { code, ext, pictures, sources },
       env: {},
       execArgv: [],
       resourceLimits: { maxOldGenerationSizeMb: 192, maxYoungGenerationSizeMb: 32, stackSizeMb: 4 },
@@ -101,7 +104,9 @@ export async function design(
       const { width, height, bytes } = pictures.get(id)!;
       return { width, height, data: 'data:image/png;base64,' + bytes.toString('base64') };
     });
-    const result = await render(input.code, format, inputs, turn.signal);
+    const sources = input.sources?.length ? await savedInputs(turn, input.sources) : [];
+    if (typeof sources === 'string') return { ok: false, message: sources };
+    const result = await render(input.code, format, inputs, sources, turn.signal);
     if (!result.ok) return result;
     if (turn.signal.aborted || turn.closed) return stopped;
     const version = 'v' + turn.calls;

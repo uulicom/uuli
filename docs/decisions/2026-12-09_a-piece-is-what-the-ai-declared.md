@@ -7,12 +7,20 @@ it is written. The AI is told the rules before it writes and names what it wrote
 
 ## Decision
 
-A piece of writing for the user to send is what the chat's AI declares with its `draft` tool. No
-code reads the user's words or the answer's words to decide whether something is a piece, who it is
-for, or which rule it left out.
+Decision (2026-12-19, owner): Ordinary writing and its revisions go in the chat answer.
+The user can select a passage directly. This keeps the response shape stable and lets the
+provider start showing the words as it writes. Keep related pieces together under headings
+unless the user asks to change only one. Follow audience rules for every reader.
 
-1. `draft { to?, as: text | email | note | post, text, around?, replaces?, check_lines? }` makes one
-   card under the answer. The card is the call: its `to` and its text, byte for byte.
+1. Reserve the `draft` tool for explicit file saves, accepted Make ideas and reader checks
+   involving privacy rules, private references or unresolved conflicts. Each call makes one
+   card. Keep existing cards readable. Never parse prose to infer a card or a recipient.
+   A multi-card answer travels in chat history as one ordered set with a count and end marker.
+   When revising that set, the AI returns the unchanged pieces too unless the user narrows
+   the request. Each declaration still goes through the current reader checks. Never fill
+   a gap by copying saved text around those checks. A partial history can require clarification.
+   A card alone is a complete answer. Dates supplied as wording do not require a schedule check.
+   Look up personal style for requests that need it, including matching past correspondence.
 2. The card's reader is the person its `to` names, found by the one matcher (`gate/reader.ts`).
    No `to` is the user's own. No word check runs on the card after it is written: nothing is held,
    rewritten or let in once.
