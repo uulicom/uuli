@@ -349,7 +349,7 @@ describe('the chat debug trace', () => {
     }
   });
 
-  test("a long first turn's cut tail is the history cut, and its start is what was sent", async () => {
+  test('a long first turn fits whole and the trace records no artificial cut', async () => {
     await setChatDebug(true);
     const { id } = await createChat({});
     const long = Array.from(
@@ -365,11 +365,102 @@ describe('the chat debug trace', () => {
     assert.ok(said);
     const trace = (await (await getTrace(id, said.reply.id)).json()) as TurnTrace;
     const cut = trace.cut.filter((c) => c.why === 'history');
-    assert.equal(cut.length, 1, JSON.stringify(cut));
-    assert.equal(cut[0].section, 'conversation');
-    assert.ok(cut[0].text.length > 0 && long.endsWith(cut[0].text), 'exactly its tail');
-    const start = long.slice(0, long.length - cut[0].text.length);
-    assert.ok(asked[0].input.includes(start), 'the kept start was sent');
+    assert.deepEqual(cut, []);
+    assert.ok(asked[0].input.includes(long), 'the final note was sent too');
+  });
+
+  test('compaction follows optional priorities, keeps the transcript and carries a summary into the next compaction', async () => {
+    const { compactContext, getChat } = await import('../src/lib/server/chats.ts');
+    const { id } = await createChat({});
+    await say(id, 'The sunroom marker is violet.');
+    await say(id, 'The guest room marker is green.');
+    const instructions = systemOf(asked.at(-1)!);
+    assert.match(instructions, /You are Uuli/);
+    const before = (await getChat(id))!.messages;
+    const last = before.at(-1)!.id;
+    asked = [];
+    assert.equal(await compactContext(id, before[1].id, ''), false);
+    assert.equal(asked.length, 0);
+    reply = () => ({ value: { summary: 'Guest room uses green.' } });
+    assert.equal(await compactContext(id, last, 'Keep only the guest room.'), true);
+    assert.match(asked[0].input, /Keep only the guest room/);
+    assert.match(asked[0].input, /sunroom marker/);
+    assert.equal(await compactContext(id, last, ''), false);
+    const read = (await getChat(id))!.messages;
+    assert.deepEqual(
+      read.map((m) => m.text),
+      before.map((m) => m.text)
+    );
+    assert.ok(!JSON.stringify(read).includes('Guest room uses green.'));
+    asked = [];
+    reply = CITES_ONE;
+    const next = await say(id, 'Which rooms are mentioned?');
+    assert.ok(next);
+    assert.match(asked[0].input, /Guest room uses green/);
+    assert.equal(systemOf(asked[0]), instructions);
+    assert.doesNotMatch(systemOf(asked[0]), /Guest room uses green|Keep only the guest room/);
+    assert.doesNotMatch(asked[0].input, /sunroom marker|Keep only the guest room/);
+    reply = () => ({ value: { summary: 'There is a green guest room.' } });
+    assert.equal(await compactContext(id, next.reply.id, ''), true);
+    assert.match(asked[1].input, /Guest room uses green/);
+    assert.match(asked[1].input, /Which rooms are mentioned/);
+    assert.doesNotMatch(asked[1].input, /What to keep|sunroom marker/);
+  });
+
+  test('long compaction considers the middle and repeats the priority on each pass', async () => {
+    const { summarize } = await import('../src/lib/server/compact.ts');
+    const { chatTarget } = await import('../src/lib/server/chat-models.ts');
+    const { historyBudget } = await import('../src/lib/server/chat-window.ts');
+    const { id } = await createChat({});
+    const target = (await chatTarget(id))!;
+    const size = Math.floor(historyBudget(target.agent, {}) * 0.37);
+    const history = ['Start', 'Middle', 'End'].map((label) => ({
+      role: 'you' as const,
+      text: label + ' of the orchard. ' + 'apple tree. '.repeat(Math.ceil(size / 12))
+    }));
+    reply = () => ({
+      value: { summary: asked.length === 1 ? 'Middle rows are planted.' : 'All rows planted.' }
+    });
+    const summary = await summarize(target, history, 'Preserve planting details.');
+    assert.equal(summary, 'All rows planted.');
+    assert.equal(asked.length, 2);
+    assert.match(asked[0].input, /Middle of the orchard/);
+    assert.match(asked[1].input, /Middle rows are planted/);
+    assert.match(asked[1].input, /End of the orchard/);
+    for (const run of asked) assert.match(run.input, /Preserve planting details/);
+  });
+
+  test('cancelled compaction cannot replace context or save the instruction', async () => {
+    const { compactContext, getChat } = await import('../src/lib/server/chats.ts');
+    const { id } = await createChat({});
+    const first = await say(id, 'The studio marker is pink.');
+    const controller = new AbortController();
+    reply = () => {
+      controller.abort();
+      return { value: { summary: 'An abandoned summary.' } };
+    };
+    await compactContext(id, first!.reply.id, 'Keep studio details', controller.signal).then(
+      (ok) => assert.equal(ok, false),
+      () => assert.ok(controller.signal.aborted)
+    );
+    const read = await getChat(id);
+    assert.equal(read!.messages.at(-1)?.trail?.carry, undefined);
+    assert.doesNotMatch(JSON.stringify(read), /Keep studio details|abandoned summary/);
+    reply = () => ({ value: { summary: 'Pink studio.' } });
+    assert.ok(await compactContext(id, first!.reply.id, ''));
+  });
+
+  test('unsuccessful compaction leaves prior context available', async () => {
+    const { compactContext, getChat } = await import('../src/lib/server/chats.ts');
+    const { id } = await createChat({});
+    const first = await say(id, 'The orchard marker is red.');
+    reply = () => ({ value: { summary: '  ' } });
+    await assert.rejects(compactContext(id, first!.reply.id, ''));
+    assert.equal((await getChat(id))!.messages.at(-1)?.trail?.carry, undefined);
+    reply = CITES_ONE;
+    asked = [];
+    await say(id, 'Which marker?');
+    assert.match(asked[0].input, /orchard marker/);
   });
 
   test("a turn's trace holds its AI call with each model request and tool call inside it, in order, with what went and came back", async () => {
@@ -577,6 +668,27 @@ describe('the chat debug trace', () => {
 
     assert.equal(unheard.ok, true);
     assert.deepEqual([heard.ok, heard.ok && heard.value], [true, unheard.ok && unheard.value]);
+  });
+
+  test('retrying a failed turn preserves a fresh start through subsequent replies', async () => {
+    const { compactContext, tryAgain } = await import('../src/lib/server/chats.ts');
+    const { id } = await createChat({});
+    await say(id, 'The old paint color is violet.');
+    reply = () => ({ code: 1 });
+    const failed = await say(id, 'Name a new paint color.');
+    assert.ok(failed?.reply.failed);
+    reply = () => ({ value: { summary: 'Choosing another color.' } });
+    assert.equal(await compactContext(id, failed.reply.id, ''), true);
+    asked = [];
+    reply = CITES_ONE;
+    assert.ok(await tryAgain(id, failed.reply.id));
+    await say(id, 'Tell me another.');
+    assert.equal(asked.length, 2);
+    for (const request of asked) {
+      assert.match(request.input, /Choosing another color/);
+      assert.ok(!request.input.includes('old paint color'));
+      assert.ok(request.input.includes('Name a new paint color.'));
+    }
   });
 
   test('a turn whose AI call failed is traced with that call failed', async () => {

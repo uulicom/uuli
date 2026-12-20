@@ -184,7 +184,7 @@ test('"done" in a chat is one note per thing said, and its line closes no list i
 });
 
 test('a long chat keeps what the user said early, by length, not the last 8 lines', async () => {
-  const { recentTurns, PAST_BUDGET } = await import('../src/lib/server/ask.ts');
+  const { fitHistory } = await import('../src/lib/server/chat-window.ts');
   const history = [
     { role: 'you', text: 'what is on this weekend?' },
     { role: 'uuli', text: 'Saturday: film with Robin at the dock.' },
@@ -194,7 +194,7 @@ test('a long chat keeps what the user said early, by length, not the last 8 line
       text: `line ${i} ${'x'.repeat(300)}`
     }))
   ];
-  const kept = recentTurns(history);
+  const kept = fitHistory(history, 16_000);
   assert.equal(kept.length, history.length);
   assert.ok(kept.some((h) => h.text === 'Filming with Robin is already done.'));
   // Past the budget, the user's own lines still go, short; Uuli's older lines drop first.
@@ -202,7 +202,7 @@ test('a long chat keeps what the user said early, by length, not the last 8 line
     { role: 'you', text: 'Filming with Robin is already done.' },
     ...Array.from({ length: 30 }, (_, i) => ({ role: 'uuli', text: 'y'.repeat(1500) + i }))
   ];
-  const cut = recentTurns(long);
+  const cut = fitHistory(long, 16_000);
   assert.equal(cut[0].text, 'Filming with Robin is already done.');
-  assert.ok(cut.reduce((n, h) => n + h.text.length, 0) <= PAST_BUDGET + 300);
+  assert.ok(cut.reduce((n, h) => n + h.text.length, 0) <= 16_000);
 });

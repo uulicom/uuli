@@ -130,6 +130,10 @@
    * turn at a time: what you send while it answers waits under
    * the thinking line. Send now restarts the reply with all queued messages.
    */
+  import PreviewStrip from '#lib/chats/PreviewStrip.svelte';
+  import { PreviewTabs, setPreviewTabs } from '#lib/chats/preview-tabs.svelte.ts';
+  const previews = new PreviewTabs();
+  setPreviewTabs(previews);
   const id = $derived(page.params.id ?? '');
   let savingPanel = $state('');
   // This chat's tool asks show here, in the chat; the layer over the screen shows the rest.
@@ -159,6 +163,9 @@
 
   const all = $derived(chats.lines[id] ?? []);
   const thinking = $derived(!!chats.thinking[id]);
+  $effect(() => {
+    previews.answering = thinking;
+  });
   /**
    * What the answer being made is doing: its real steps as they happen, and the answer as the AI
    * writes it. Once the answer is in, the steps fold into one line under it.
@@ -1356,784 +1363,811 @@
         Back to task
       </a>{/if}
   </header>
-  {#if delegated.length}
-    {#key id}
-      <details class="mx-auto w-full max-w-[44rem] px-4 py-2 text-small">
-        <summary class="cursor-pointer text-content-secondary">
-          {delegated.length}
-          {delegated.length === 1 ? 'chat' : 'chats'} started here
-        </summary>
-        <div class="flex flex-wrap gap-x-4 gap-y-2 pt-2 max-h-32 overflow-y-auto">
-          {#each delegated as child (child.id)}
-            <a
-              class="pressable text-accent-label font-semibold wrap-anywhere"
-              href={'/chats/' + encodeURIComponent(child.id)}
-            >
-              {child.title}
-            </a>
-          {/each}
-        </div>
-      </details>
-    {/key}
-  {/if}
-  {#if savingPanel === id}
-    <div class="mx-auto my-2 max-h-[40vh] w-full max-w-[44rem] overflow-auto px-4">
-      {#key id}<FileSaving chat={id} />{/key}
-    </div>
-  {/if}
-  {#if confirming}
-    {@const work = deletionWork([id])}
-    <div data-confirm-delete class="mx-auto my-2 w-full max-w-[44rem] px-4">
-      <ActionCard
-        icon="trash"
-        tone="danger"
-        label="Delete chat"
-        title={`Delete “${chats.titles[id] || chat?.title || 'this chat'}”?`}
-        meta={ask?.answer === 'asking'
-          ? 'Checking saved notes…'
-          : saysKept(ask, id)
-            ? 'The conversation will be deleted. What Uuli learned stays in What matters.'
-            : 'This removes the conversation. You can’t undo this.'}
-      >
-        {#if work}<DeleteWork {work} />{/if}
-        <div class="action-footer">
-          <Button variant="secondary" onclick={cancelConfirm}>Cancel</Button>
-          <Button
-            variant="danger"
-            class="text-status-danger-label! bg-status-danger-surface!"
-            disabled={!mayDelete(ask, id)}
-            onclick={askRemove}
-          >
-            {work ? 'Stop work and delete' : 'Delete chat'}
-          </Button>
-        </div>
-      </ActionCard>
-    </div>
-  {:else if voicePrompt}
-    <ActionCard
-      class="mx-auto my-2 w-full max-w-[44rem]"
-      icon="speaker"
-      label="This conversation"
-      title="Read new replies aloud?"
-      meta="Uuli uses the voice in Settings. If you chose ElevenLabs, it receives the words to speak."
-    >
-      <div class="action-footer">
-        <Button onclick={toggleReading}>Turn on reading</Button><Button
-          variant="quiet"
-          onclick={() => (voicePrompt = false)}
-        >
-          Not now
-        </Button>
+  <PreviewStrip />
+  <div class="relative min-h-0 flex-1">
+    {#if previews.current}
+      <div class="absolute inset-0 z-10 flex flex-col overflow-auto bg-surface-page pb-2">
+        {#key previews.current.id}{@render previews.current.body(true)}{/key}
       </div>
-    </ActionCard>
-  {/if}
-
-  <div
-    bind:this={scroller}
-    onscroll={readTail}
-    class="min-h-0 flex-1 overflow-y-auto ps-6 pe-11 py-6 md:ps-9 [overflow-anchor:none]"
-  >
-    {#if lines.some((l) => l.role === 'you')}{#key id}<PromptNav
-          view={scroller}
-          {box}
-          jumped={() => tail?.jumped()}
-        />{/key}{/if}
+    {/if}
     <div
-      bind:this={content}
-      class="@container mx-auto flex min-h-full max-w-[44rem] flex-col gap-5"
+      class="flex h-full min-h-0 flex-col"
+      inert={!!previews.current}
+      class:invisible={!!previews.current}
     >
-      {#each timeline as l (l.key ?? l.id)}
-        <!-- One line that cannot be shown never takes the chat with it: it shows plainly, and the
-             error goes to the server's log. -->
-        <svelte:boundary onerror={(e) => reportError(e, 'a chat line')}>
-          {#if 'change' in l}
-            <ChangeSummary sets={[l.change]} chat={id} drafts={draftsIn(l.trail)} />
-          {:else if 'permit' in l}
-            <div
-              data-approval={l.id}
-              tabindex="-1"
-              class="max-w-[85%] rounded-16 focus:outline-accent focus:outline-2"
-              in:land={{ duration: 200 }}
-            >
-              <PermitCard ask={l.permit} />
+      {#if delegated.length}
+        {#key id}
+          <details class="mx-auto w-full max-w-[44rem] px-4 py-2 text-small">
+            <summary class="cursor-pointer text-content-secondary">
+              {delegated.length}
+              {delegated.length === 1 ? 'chat' : 'chats'} started here
+            </summary>
+            <div class="flex flex-wrap gap-x-4 gap-y-2 pt-2 max-h-32 overflow-y-auto">
+              {#each delegated as child (child.id)}
+                <a
+                  class="pressable text-accent-label font-semibold wrap-anywhere"
+                  href={'/chats/' + encodeURIComponent(child.id)}
+                >
+                  {child.title}
+                </a>
+              {/each}
             </div>
-          {:else if l.post}
-            <article
-              data-chat-update={l.id}
-              class="flex min-w-0 scroll-mt-4 flex-col gap-1.5"
-              aria-label={AI_NAME[l.post.provider] + ' update'}
-            >
-              <header class="text-caption text-content-muted flex flex-wrap items-center gap-1.5">
-                <span class="text-accent-label font-semibold">{AI_NAME[l.post.provider]}</span>
-                <span>Update</span>
-                <span aria-hidden="true">·</span>
-                {#if Number.isFinite(sentTime(l))}{@render timestamp(l)}{:else}{took(l.post.at)} in{/if}
-              </header>
-              <div data-find-text class="markdown text-reading copyable break-words">
-                {@html renderMarkdown(l.text)}
-              </div>
-              <div class="-ms-2 flex flex-wrap items-center gap-0.5">
-                {@render keepActions(l, lineActions(l))}
-              </div>
-            </article>
-          {:else if l.role === 'you'}
-            {@const delivery = receipts.delivery.get(l.id)}
-            <div
-              data-prompt
-              class="group ms-auto flex max-w-[85%] flex-col items-end gap-1"
-              in:land={{ duration: 200 }}
-            >
-              <div class="relative">
-                <p
-                  data-find-text
-                  class="copyable bg-surface-inset text-reading rounded-14 rounded-ee-4 px-3.5 py-2 break-words whitespace-pre-wrap"
-                >
-                  <span class="sr-only">You: </span>{bubbleText(l)}
-                </p>
-                {@render reaction(l)}
-              </div>
-              {@render notedLines(l)}
-              {#if offer?.chat === id && !l.failed && l.text === offer.words && !l.noted?.length && lines.findLast((x) => x.role === 'you') === l && !l.trail?.savedNote}
-                <ActionCard
-                  icon="memory"
-                  label="Suggested memory"
-                  title="Remember this preference?"
-                  class="text-small mt-1"
-                >
-                  {#if editingNote}
-                    <input
-                      class="field w-full px-2 py-1"
-                      aria-label="Note to remember"
-                      maxlength={200}
-                      bind:value={edit}
-                    />
-                  {:else}<p class="action-detail text-content-secondary">{edit}</p>{/if}
-                  <p class="text-content-muted">
-                    Saved notes can inform answers to connected AI apps.
-                  </p>
-                  <div class="action-footer">
-                    <button
-                      class="action-primary pressable"
-                      disabled={noteBusy || !edit.trim()}
-                      onclick={() => keepPreference(l)}
-                    >
-                      Save note
-                    </button>
-                    {#if !editingNote}<button
-                        disabled={noteBusy}
-                        onclick={() => (editingNote = true)}
-                      >
-                        Edit
-                      </button>{/if}
-                    <button disabled={noteBusy} onclick={() => (offer = null)}>Skip</button>
-                  </div>
-                </ActionCard>
-              {/if}
-              <!-- Leave room below the reaction badge on a short prompt. -->
-              <div
-                class="relative -me-2 flex flex-wrap justify-end items-center gap-0.5 {l.reaction &&
-                !l.noted?.length
-                  ? 'mt-3'
-                  : ''}"
+          </details>
+        {/key}
+      {/if}
+      {#if savingPanel === id}
+        <div class="mx-auto my-2 max-h-[40vh] w-full max-w-[44rem] overflow-auto px-4">
+          {#key id}<FileSaving chat={id} />{/key}
+        </div>
+      {/if}
+      {#if confirming}
+        {@const work = deletionWork([id])}
+        <div data-confirm-delete class="mx-auto my-2 w-full max-w-[44rem] px-4">
+          <ActionCard
+            icon="trash"
+            tone="danger"
+            label="Delete chat"
+            title={`Delete “${chats.titles[id] || chat?.title || 'this chat'}”?`}
+            meta={ask?.answer === 'asking'
+              ? 'Checking saved notes…'
+              : saysKept(ask, id)
+                ? 'The conversation will be deleted. What Uuli learned stays in What matters.'
+                : 'This removes the conversation. You can’t undo this.'}
+          >
+            {#if work}<DeleteWork {work} />{/if}
+            <div class="action-footer">
+              <Button variant="secondary" onclick={cancelConfirm}>Cancel</Button>
+              <Button
+                variant="danger"
+                class="text-status-danger-label! bg-status-danger-surface!"
+                disabled={!mayDelete(ask, id)}
+                onclick={askRemove}
               >
-                <span class="me-2">{@render timestamp(l)}</span>
-                {@render keepActions(l, lineActions(l))}
-              </div>
-              {#if delivery}
-                <p
-                  role="status"
-                  class="text-caption text-content-secondary flex items-start justify-end gap-1.5"
-                >
-                  <Icon name={delivery === 'sent' ? 'check' : 'alert'} size={14} class="shrink-0" />
-                  {FOLLOW_UP[delivery]}
-                </p>
-              {/if}
+                {work ? 'Stop work and delete' : 'Delete chat'}
+              </Button>
             </div>
-            {#if l.failed}
-              <p class="text-status-danger-label text-small ms-auto -mt-3.5" role="status">
-                {l.failed}
-              </p>
-            {/if}
-            {@render decisions(
-              l.trail?.cardActions?.map((a) => a.text),
-              true
-            )}
-          {:else}
-            {@const held = heldLink(l.held)}
-            {@const actions = lineActions(l)}
-            {@render decisions(receipts.decisions.get(l.id) ?? l.trail?.decisions)}
-            <article
-              class="group flex min-w-0 flex-col gap-3"
-              data-latest-answer={dailyTiming && lastLine?.id === l.id ? '' : undefined}
-              aria-label="Uuli's answer"
-              in:land={{ duration: landFor(l) }}
+          </ActionCard>
+        </div>
+      {:else if voicePrompt}
+        <ActionCard
+          class="mx-auto my-2 w-full max-w-[44rem]"
+          icon="speaker"
+          label="This conversation"
+          title="Read new replies aloud?"
+          meta="Uuli uses the voice in Settings. If you chose ElevenLabs, it receives the words to speak."
+        >
+          <div class="action-footer">
+            <Button onclick={toggleReading}>Turn on reading</Button><Button
+              variant="quiet"
+              onclick={() => (voicePrompt = false)}
             >
-              {#if l.text === NO_AI}
-                <p class="text-reading"><LinkLine line={NO_AI_LINE} /></p>
-              {:else}
-                <!-- Keep the reply intact. Show user edits and any checked or historical cards separately. -->
-                {#if l.text.trim()}
-                  <AnswerText text={l.text} line={l.id} open={showPassage} />
-                {/if}
-                {#each l.trail?.excerpts ?? [] as excerpt, i}
-                  <div class="border-accent-label/40 border-s-2 ps-4">
-                    <div class="text-small text-content-muted mb-1">
-                      Your edited copy {(l.trail?.excerpts?.length ?? 0) > 1 ? i + 1 : ''}
-                    </div>
-                    <AnswerText text={excerpt} line={l.id} edited open={showPassage} />
+              Not now
+            </Button>
+          </div>
+        </ActionCard>
+      {/if}
+
+      <div
+        bind:this={scroller}
+        onscroll={readTail}
+        class="min-h-0 flex-1 overflow-y-auto ps-6 pe-11 py-6 md:ps-9 [overflow-anchor:none]"
+      >
+        {#if lines.some((l) => l.role === 'you')}{#key id}<PromptNav
+              view={scroller}
+              {box}
+              jumped={() => tail?.jumped()}
+            />{/key}{/if}
+        <div
+          bind:this={content}
+          class="@container mx-auto flex min-h-full max-w-[44rem] flex-col gap-5"
+        >
+          {#each timeline as l (l.key ?? l.id)}
+            <!-- One line that cannot be shown never takes the chat with it: it shows plainly, and the
+             error goes to the server's log. -->
+            <svelte:boundary onerror={(e) => reportError(e, 'a chat line')}>
+              {#if 'change' in l}
+                <ChangeSummary sets={[l.change]} chat={id} drafts={draftsIn(l.trail)} />
+              {:else if 'permit' in l}
+                <div
+                  data-approval={l.id}
+                  tabindex="-1"
+                  class="max-w-[85%] rounded-16 focus:outline-accent focus:outline-2"
+                  in:land={{ duration: 200 }}
+                >
+                  <PermitCard ask={l.permit} />
+                </div>
+              {:else if l.post}
+                <article
+                  data-chat-update={l.id}
+                  class="flex min-w-0 scroll-mt-4 flex-col gap-1.5"
+                  aria-label={AI_NAME[l.post.provider] + ' update'}
+                >
+                  <header
+                    class="text-caption text-content-muted flex flex-wrap items-center gap-1.5"
+                  >
+                    <span class="text-accent-label font-semibold">{AI_NAME[l.post.provider]}</span>
+                    <span>Update</span>
+                    <span aria-hidden="true">·</span>
+                    {#if Number.isFinite(sentTime(l))}{@render timestamp(l)}{:else}{took(l.post.at)} in{/if}
+                  </header>
+                  <div data-find-text class="markdown text-reading copyable break-words">
+                    {@html renderMarkdown(l.text)}
                   </div>
-                {/each}
-                {#each draftsIn(l.trail) as draft (draft.n)}
-                  <DraftCard
-                    {draft}
-                    inFile={draftInFile(draft.text, work.setsFor(id, l.id))}
-                    chat={id}
-                    line={l.id}
-                    older={older.has(`${l.id}:${draft.n}`)}
-                  />
-                {/each}
+                  <div class="-ms-2 flex flex-wrap items-center gap-0.5">
+                    {@render keepActions(l, lineActions(l))}
+                  </div>
+                </article>
+              {:else if l.role === 'you'}
+                {@const delivery = receipts.delivery.get(l.id)}
+                <div
+                  data-prompt
+                  class="group ms-auto flex max-w-[85%] flex-col items-end gap-1"
+                  in:land={{ duration: 200 }}
+                >
+                  <div class="relative">
+                    <p
+                      data-find-text
+                      class="copyable bg-surface-inset text-reading rounded-14 rounded-ee-4 px-3.5 py-2 break-words whitespace-pre-wrap"
+                    >
+                      <span class="sr-only">You: </span>{bubbleText(l)}
+                    </p>
+                    {@render reaction(l)}
+                  </div>
+                  {@render notedLines(l)}
+                  {#if offer?.chat === id && !l.failed && l.text === offer.words && !l.noted?.length && lines.findLast((x) => x.role === 'you') === l && !l.trail?.savedNote}
+                    <ActionCard
+                      icon="memory"
+                      label="Suggested memory"
+                      title="Remember this preference?"
+                      class="text-small mt-1"
+                    >
+                      {#if editingNote}
+                        <input
+                          class="field w-full px-2 py-1"
+                          aria-label="Note to remember"
+                          maxlength={200}
+                          bind:value={edit}
+                        />
+                      {:else}<p class="action-detail text-content-secondary">{edit}</p>{/if}
+                      <p class="text-content-muted">
+                        Saved notes can inform answers to connected AI apps.
+                      </p>
+                      <div class="action-footer">
+                        <button
+                          class="action-primary pressable"
+                          disabled={noteBusy || !edit.trim()}
+                          onclick={() => keepPreference(l)}
+                        >
+                          Save note
+                        </button>
+                        {#if !editingNote}<button
+                            disabled={noteBusy}
+                            onclick={() => (editingNote = true)}
+                          >
+                            Edit
+                          </button>{/if}
+                        <button disabled={noteBusy} onclick={() => (offer = null)}>Skip</button>
+                      </div>
+                    </ActionCard>
+                  {/if}
+                  <!-- Leave room below the reaction badge on a short prompt. -->
+                  <div
+                    class="relative -me-2 flex flex-wrap justify-end items-center gap-0.5 {l.reaction &&
+                    !l.noted?.length
+                      ? 'mt-3'
+                      : ''}"
+                  >
+                    <span class="me-2">{@render timestamp(l)}</span>
+                    {@render keepActions(l, lineActions(l))}
+                  </div>
+                  {#if delivery}
+                    <p
+                      role="status"
+                      class="text-caption text-content-secondary flex items-start justify-end gap-1.5"
+                    >
+                      <Icon
+                        name={delivery === 'sent' ? 'check' : 'alert'}
+                        size={14}
+                        class="shrink-0"
+                      />
+                      {FOLLOW_UP[delivery]}
+                    </p>
+                  {/if}
+                </div>
+                {#if l.failed}
+                  <p class="text-status-danger-label text-small ms-auto -mt-3.5" role="status">
+                    {l.failed}
+                  </p>
+                {/if}
                 {@render decisions(
                   l.trail?.cardActions?.map((a) => a.text),
                   true
                 )}
-                {#if l === lastLine && requested.length}
-                  {#key l.id}<PermissionCard
-                      {requested}
-                      chat={id}
-                      line={l.id}
-                      answered={l.trail?.cardActions?.map((a) => a.key) ?? []}
-                    />{/key}
-                {/if}
-                {#if l.trail?.asides?.length}
-                  <!-- Uuli's own lines about the answer: beside it, never written into it. -->
-                  <Asides asides={l.trail.asides} />
-                {/if}
-              {/if}
-              {#if l.failed && !l.trail?.stopped && l.text !== NO_AI}
-                {@const retry = l.id === lines.at(-1)?.id && !thinking}
-                {@const canRetry = retry && !l.trail?.attachments && !l.trail?.reviewed}
-                {#if retry && l.trail?.reviewed}
-                  <p class="text-small text-content-secondary">
-                    Uuli didn’t keep the reviewed text. Enter it again to retry.
-                  </p>
-                {/if}
-                {#if retry && l.trail?.attachments}
-                  <p class="text-small text-content-secondary">
-                    Check your attachments in the message box and send again. Files stay in this
-                    window only.
-                  </p>
-                {/if}
-                <!-- Older failed replies kept only the provider step and Uuli's fixed message. -->
-                {@const used = l.trail?.steps.find((s) => s.provider)?.provider}
-                {@const signIn =
-                  l.trail?.signIn?.cli ??
-                  (used && l.text === signInMessage(used) ? used : undefined)}
-                {#if signIn}
-                  {#if retry}
-                    {#key l.id}<ChatSignIn
-                        chat={id}
-                        cli={signIn}
-                        notice={chatAI === signIn &&
-                        (!l.trail?.signIn?.id || signInId === l.trail.signIn.id)
-                          ? signInId
-                          : undefined}
-                        retry={canRetry ? () => void tryAgain(id, l.id) : undefined}
-                      />{/key}
-                  {/if}
-                {:else if canRetry || l.trail?.diagnostic}
-                  <InterruptedAnswer
-                    diagnostic={l.trail?.diagnostic}
-                    retry={canRetry ? () => void tryAgain(id, l.id) : undefined}
-                  />
-                {/if}
-              {/if}
-              {#if l.trail?.steps.length}
-                {@const used = l.trail.steps.find((s) => s.provider)?.provider}
-                <!-- What the answer took, folded into one quiet line; it opens to the steps. -->
-                <div>
-                  <button
-                    type="button"
-                    class="text-content-muted hover:text-content-secondary text-caption pressable -ms-1 flex items-center gap-1 rounded-4 px-1"
-                    aria-expanded={!!trailOpen[l.id]}
-                    onclick={() => (trailOpen[l.id] = !trailOpen[l.id])}
-                  >
-                    <span
-                      class="ease-out-soft flex transition-transform duration-(--motion-fast) {trailOpen[
-                        l.id
-                      ]
-                        ? 'rotate-90'
-                        : ''}"
-                    >
-                      <Icon name="chevron-right" size={12} stroke={2} />
-                    </span>
-                    <span class="text-start">
-                      {used ? AI_NAME[used] : 'Activity'} · {took(l.trail.ms)} · {l.trail.steps
-                        .length}
-                      {l.trail.steps.length === 1 ? 'step' : 'steps'}
-                    </span>
-                  </button>
-                  {#if trailOpen[l.id]}
-                    {@const rows = activityRows(l.trail.steps)}
-                    {@const end = rows.length - (earlierSteps[l.id] ?? 0)}
-                    <ol
-                      class="text-content-secondary text-small bg-surface-card border-border-subtle rounded-12 border mt-2 flex flex-col gap-2 p-3"
-                      transition:slide={{ duration: ms(200) }}
-                    >
-                      {#each rows.slice(Math.max(0, end - ACTIVITY_PAGE), end) as s (s.key)}
-                        {@render stepRow(s, false)}
-                      {/each}
-                    </ol>
-                    {#if l.trail.pages?.length}
-                      <details class="ms-5 text-caption">
-                        <summary>Page details</summary>
-                        {#each l.trail.pages as visit}
-                          <p>
-                            {visit.host ?? 'Page'} · {visit.outcome === 'cached'
-                              ? 'Read from this Mac'
-                              : visit.outcome === 'fetched'
-                                ? 'Fetched from site'
-                                : 'Unavailable'}
-                          </p>
-                        {/each}
-                      </details>
+              {:else}
+                {@const held = heldLink(l.held)}
+                {@const actions = lineActions(l)}
+                {@render decisions(receipts.decisions.get(l.id) ?? l.trail?.decisions)}
+                <article
+                  class="group flex min-w-0 flex-col gap-3"
+                  data-latest-answer={dailyTiming && lastLine?.id === l.id ? '' : undefined}
+                  aria-label="Uuli's answer"
+                  in:land={{ duration: landFor(l) }}
+                >
+                  {#if l.text === NO_AI}
+                    <p class="text-reading"><LinkLine line={NO_AI_LINE} /></p>
+                  {:else}
+                    <!-- Keep the reply intact. Show user edits and any checked or historical cards separately. -->
+                    {#if l.text.trim()}
+                      <AnswerText text={l.text} line={l.id} open={showPassage} />
                     {/if}
-                    {#if rows.length > ACTIVITY_PAGE}
-                      <div class="text-content-muted text-caption mt-1 flex gap-3 ps-5">
-                        <button
-                          type="button"
-                          class="hover:underline disabled:opacity-40"
-                          disabled={end <= ACTIVITY_PAGE}
-                          onclick={() =>
-                            (earlierSteps[l.id] = (earlierSteps[l.id] ?? 0) + ACTIVITY_PAGE)}
-                        >
-                          Earlier activity
-                        </button>
-                        <button
-                          type="button"
-                          class="hover:underline disabled:opacity-40"
-                          disabled={end === rows.length}
-                          onclick={() =>
-                            (earlierSteps[l.id] = (earlierSteps[l.id] ?? 0) - ACTIVITY_PAGE)}
-                        >
-                          Later activity
-                        </button>
+                    {#each l.trail?.excerpts ?? [] as excerpt, i}
+                      <div class="border-accent-label/40 border-s-2 ps-4">
+                        <div class="text-small text-content-muted mb-1">
+                          Your edited copy {(l.trail?.excerpts?.length ?? 0) > 1 ? i + 1 : ''}
+                        </div>
+                        <AnswerText text={excerpt} line={l.id} edited open={showPassage} />
                       </div>
+                    {/each}
+                    {#each draftsIn(l.trail) as draft (draft.n)}
+                      <DraftCard
+                        {draft}
+                        inFile={draftInFile(draft.text, work.setsFor(id, l.id))}
+                        chat={id}
+                        line={l.id}
+                        older={older.has(`${l.id}:${draft.n}`)}
+                      />
+                    {/each}
+                    {@render decisions(
+                      l.trail?.cardActions?.map((a) => a.text),
+                      true
+                    )}
+                    {#if l === lastLine && requested.length}
+                      {#key l.id}<PermissionCard
+                          {requested}
+                          chat={id}
+                          line={l.id}
+                          answered={l.trail?.cardActions?.map((a) => a.key) ?? []}
+                        />{/key}
                     {/if}
-                    {@render correction(l, actions)}
+                    {#if l.trail?.asides?.length}
+                      <!-- Uuli's own lines about the answer: beside it, never written into it. -->
+                      <Asides asides={l.trail.asides} />
+                    {/if}
                   {/if}
-                </div>
-              {/if}
-              {#if !l.trail?.steps.length}
-                {@render correction(l, actions)}
-              {/if}
-              {#if debugOn}
-                <TurnTraceLink chat={id} message={l.id} />
-              {/if}
-              {#if l.rules?.length}
-                <RuleMade
-                  rules={l.rules}
-                  chat={id}
-                  line={l.id}
-                  actions={l.trail?.cardActions ?? []}
-                />
-              {/if}
-              <!-- After acting on a scam: the urgent steps, each one tap onto the list. -->
-              {#if scamStepsIn(l.trail)}
-                {@const scamOffer = scamStepsIn(l.trail)!}
-                <ScamSteps chat={id} line={l.id} offer={scamOffer} />
-              {/if}
-              <!-- A folder this answer could not read, with one press to add it (2026-12-10). -->
-              {#if readAsksIn(l.trail).length}
-                <ReadAskCard asks={readAsksIn(l.trail)} chat={id} answer={l.id} />
-              {/if}
-              <!-- A tool this answer asked to install, with Install or Uninstall (2026-12-07). -->
-              {#each installs.for(id, l.id) as item (item.id)}
-                <InstallCard {item} chat={id} />
-              {/each}
-              {#if held}
-                <p class="text-content-muted text-caption">
-                  {#if typeof held === 'string'}{held}{:else}<LinkLine line={held} />{/if}
-                </p>
-              {/if}
-              {#if actions.length}
-                <div class="-ms-2 flex flex-wrap items-center gap-0.5">
-                  <span class="mx-2">{@render timestamp(l)}</span>
-                  {@render keepActions(l, actions)}
-                  {#if corrected.includes(l.id)}
-                    <span class="text-content-muted text-small px-2" aria-live="polite">
-                      Uuli will remember you said this.
-                    </span>
-                    {#if offers[l.id]}
+                  {#if l.failed && !l.trail?.stopped && l.text !== NO_AI}
+                    {@const retry = l.id === lines.at(-1)?.id && !thinking}
+                    {@const canRetry = retry && !l.trail?.attachments && !l.trail?.reviewed}
+                    {#if retry && l.trail?.reviewed}
+                      <p class="text-small text-content-secondary">
+                        Uuli didn’t keep the reviewed text. Enter it again to retry.
+                      </p>
+                    {/if}
+                    {#if retry && l.trail?.attachments}
+                      <p class="text-small text-content-secondary">
+                        Check your attachments in the message box and send again. Files stay in this
+                        window only.
+                      </p>
+                    {/if}
+                    <!-- Older failed replies kept only the provider step and Uuli's fixed message. -->
+                    {@const used = l.trail?.steps.find((s) => s.provider)?.provider}
+                    {@const signIn =
+                      l.trail?.signIn?.cli ??
+                      (used && l.text === signInMessage(used) ? used : undefined)}
+                    {#if signIn}
+                      {#if retry}
+                        {#key l.id}<ChatSignIn
+                            chat={id}
+                            cli={signIn}
+                            notice={chatAI === signIn &&
+                            (!l.trail?.signIn?.id || signInId === l.trail.signIn.id)
+                              ? signInId
+                              : undefined}
+                            retry={canRetry ? () => void tryAgain(id, l.id) : undefined}
+                          />{/key}
+                      {/if}
+                    {:else if canRetry || l.trail?.diagnostic}
+                      <InterruptedAnswer
+                        diagnostic={l.trail?.diagnostic}
+                        retry={canRetry ? () => void tryAgain(id, l.id) : undefined}
+                      />
+                    {/if}
+                  {/if}
+                  {#if l.trail?.steps.length}
+                    {@const used = l.trail.steps.find((s) => s.provider)?.provider}
+                    <!-- What the answer took, folded into one quiet line; it opens to the steps. -->
+                    <div>
                       <button
                         type="button"
-                        class="{QUIET_ACTION} min-w-0"
-                        disabled={marking}
-                        onclick={() => void markDone(l.id, offers[l.id])}
+                        class="text-content-muted hover:text-content-secondary text-caption pressable -ms-1 flex items-center gap-1 rounded-4 px-1"
+                        aria-expanded={!!trailOpen[l.id]}
+                        onclick={() => (trailOpen[l.id] = !trailOpen[l.id])}
                       >
-                        <Icon name="check" size={14} />
-                        <span class="truncate">{offers[l.id].label}</span>
+                        <span
+                          class="ease-out-soft flex transition-transform duration-(--motion-fast) {trailOpen[
+                            l.id
+                          ]
+                            ? 'rotate-90'
+                            : ''}"
+                        >
+                          <Icon name="chevron-right" size={12} stroke={2} />
+                        </span>
+                        <span class="text-start">
+                          {used ? AI_NAME[used] : 'Activity'} · {took(l.trail.ms)} · {l.trail.steps
+                            .length}
+                          {l.trail.steps.length === 1 ? 'step' : 'steps'}
+                        </span>
                       </button>
-                    {/if}
+                      {#if trailOpen[l.id]}
+                        {@const rows = activityRows(l.trail.steps)}
+                        {@const end = rows.length - (earlierSteps[l.id] ?? 0)}
+                        <ol
+                          class="text-content-secondary text-small bg-surface-card border-border-subtle rounded-12 border mt-2 flex flex-col gap-2 p-3"
+                          transition:slide={{ duration: ms(200) }}
+                        >
+                          {#each rows.slice(Math.max(0, end - ACTIVITY_PAGE), end) as s (s.key)}
+                            {@render stepRow(s, false)}
+                          {/each}
+                        </ol>
+                        {#if l.trail.pages?.length}
+                          <details class="ms-5 text-caption">
+                            <summary>Page details</summary>
+                            {#each l.trail.pages as visit}
+                              <p>
+                                {visit.host ?? 'Page'} · {visit.outcome === 'cached'
+                                  ? 'Read from this Mac'
+                                  : visit.outcome === 'fetched'
+                                    ? 'Fetched from site'
+                                    : 'Unavailable'}
+                              </p>
+                            {/each}
+                          </details>
+                        {/if}
+                        {#if rows.length > ACTIVITY_PAGE}
+                          <div class="text-content-muted text-caption mt-1 flex gap-3 ps-5">
+                            <button
+                              type="button"
+                              class="hover:underline disabled:opacity-40"
+                              disabled={end <= ACTIVITY_PAGE}
+                              onclick={() =>
+                                (earlierSteps[l.id] = (earlierSteps[l.id] ?? 0) + ACTIVITY_PAGE)}
+                            >
+                              Earlier activity
+                            </button>
+                            <button
+                              type="button"
+                              class="hover:underline disabled:opacity-40"
+                              disabled={end === rows.length}
+                              onclick={() =>
+                                (earlierSteps[l.id] = (earlierSteps[l.id] ?? 0) - ACTIVITY_PAGE)}
+                            >
+                              Later activity
+                            </button>
+                          </div>
+                        {/if}
+                        {@render correction(l, actions)}
+                      {/if}
+                    </div>
                   {/if}
-                </div>
-              {:else}
-                {@render timestamp(l)}
-              {/if}
-              {#if wrong === l.id}
-                <ActionCard
-                  icon="pencil"
-                  label="Correct an answer"
-                  title="What should Uuli remember instead?"
-                >
-                  <form
-                    class="action-footer"
-                    onsubmit={(e) => {
-                      e.preventDefault();
-                      void sayWrong(l.id);
-                    }}
-                  >
-                    <!-- svelte-ignore a11y_autofocus -- the field opens because the user asked to type into it -->
-                    <input
-                      bind:value={truth.text}
-                      autofocus
-                      disabled={saving}
-                      placeholder="What's true?"
-                      aria-label="What's true?"
-                      onkeydown={(e) => e.key === 'Escape' && (wrong = '')}
-                      class="field text-body h-9 w-full min-w-0 px-3"
+                  {#if !l.trail?.steps.length}
+                    {@render correction(l, actions)}
+                  {/if}
+                  {#if debugOn}
+                    <TurnTraceLink chat={id} message={l.id} />
+                  {/if}
+                  {#if l.rules?.length}
+                    <RuleMade
+                      rules={l.rules}
+                      chat={id}
+                      line={l.id}
+                      actions={l.trail?.cardActions ?? []}
                     />
-                    <Button size="sm" type="submit" busy={saving} disabled={!truth.text.trim()}>
-                      Save correction
-                    </Button>
-                    <Button variant="quiet" size="sm" onclick={() => (wrong = '')}>Cancel</Button>
-                  </form>
-                </ActionCard>
+                  {/if}
+                  <!-- After acting on a scam: the urgent steps, each one tap onto the list. -->
+                  {#if scamStepsIn(l.trail)}
+                    {@const scamOffer = scamStepsIn(l.trail)!}
+                    <ScamSteps chat={id} line={l.id} offer={scamOffer} />
+                  {/if}
+                  <!-- A folder this answer could not read, with one press to add it (2026-12-10). -->
+                  {#if readAsksIn(l.trail).length}
+                    <ReadAskCard asks={readAsksIn(l.trail)} chat={id} answer={l.id} />
+                  {/if}
+                  <!-- A tool this answer asked to install, with Install or Uninstall (2026-12-07). -->
+                  {#each installs.for(id, l.id) as item (item.id)}
+                    <InstallCard {item} chat={id} />
+                  {/each}
+                  {#if held}
+                    <p class="text-content-muted text-caption">
+                      {#if typeof held === 'string'}{held}{:else}<LinkLine line={held} />{/if}
+                    </p>
+                  {/if}
+                  {#if actions.length}
+                    <div class="-ms-2 flex flex-wrap items-center gap-0.5">
+                      <span class="mx-2">{@render timestamp(l)}</span>
+                      {@render keepActions(l, actions)}
+                      {#if corrected.includes(l.id)}
+                        <span class="text-content-muted text-small px-2" aria-live="polite">
+                          Uuli will remember you said this.
+                        </span>
+                        {#if offers[l.id]}
+                          <button
+                            type="button"
+                            class="{QUIET_ACTION} min-w-0"
+                            disabled={marking}
+                            onclick={() => void markDone(l.id, offers[l.id])}
+                          >
+                            <Icon name="check" size={14} />
+                            <span class="truncate">{offers[l.id].label}</span>
+                          </button>
+                        {/if}
+                      {/if}
+                    </div>
+                  {:else}
+                    {@render timestamp(l)}
+                  {/if}
+                  {#if wrong === l.id}
+                    <ActionCard
+                      icon="pencil"
+                      label="Correct an answer"
+                      title="What should Uuli remember instead?"
+                    >
+                      <form
+                        class="action-footer"
+                        onsubmit={(e) => {
+                          e.preventDefault();
+                          void sayWrong(l.id);
+                        }}
+                      >
+                        <!-- svelte-ignore a11y_autofocus -- the field opens because the user asked to type into it -->
+                        <input
+                          bind:value={truth.text}
+                          autofocus
+                          disabled={saving}
+                          placeholder="What's true?"
+                          aria-label="What's true?"
+                          onkeydown={(e) => e.key === 'Escape' && (wrong = '')}
+                          class="field text-body h-9 w-full min-w-0 px-3"
+                        />
+                        <Button size="sm" type="submit" busy={saving} disabled={!truth.text.trim()}>
+                          Save correction
+                        </Button>
+                        <Button variant="quiet" size="sm" onclick={() => (wrong = '')}>
+                          Cancel
+                        </Button>
+                      </form>
+                    </ActionCard>
+                  {/if}
+                </article>
               {/if}
-            </article>
-          {/if}
-          {#snippet failed()}
-            {#if 'change' in l || 'permit' in l}
-              <p class="text-content-secondary text-small">
-                Couldn’t display this card. Reopen the chat to try again.
-              </p>
-            {:else}
-              <p
-                class="text-reading break-words whitespace-pre-wrap {l.role === 'you'
-                  ? 'bg-surface-inset rounded-14 ms-auto max-w-[85%] px-3.5 py-2'
-                  : ''}"
+              {#snippet failed()}
+                {#if 'change' in l || 'permit' in l}
+                  <p class="text-content-secondary text-small">
+                    Couldn’t display this card. Reopen the chat to try again.
+                  </p>
+                {:else}
+                  <p
+                    class="text-reading break-words whitespace-pre-wrap {l.role === 'you'
+                      ? 'bg-surface-inset rounded-14 ms-auto max-w-[85%] px-3.5 py-2'
+                      : ''}"
+                  >
+                    {l.text}
+                  </p>
+                {/if}
+              {/snippet}
+            </svelte:boundary>
+          {:else}
+            {#if !historyReady}
+              <div class="text-content-secondary text-small flex items-center gap-2" role="status">
+                {#if loadFailed === id}
+                  Uuli couldn’t load this conversation.
+                  <Button variant="secondary" size="sm" onclick={() => void loadThread(id)}>
+                    Try again
+                  </Button>
+                {:else}
+                  Loading messages…
+                {/if}
+              </div>
+            {:else if !thinking}
+              <div
+                class="settle-in m-auto flex max-w-[30rem] flex-col items-center gap-4 py-6 text-center"
               >
-                {l.text}
-              </p>
+                <div>
+                  <h2 class="text-heading font-semibold">What's on your mind?</h2>
+                  <p class="text-content-muted text-body mt-1">
+                    Ask anything, or think out loud. Uuli answers from what it knows on this {w.computer}.
+                  </p>
+                </div>
+                <div class="flex flex-wrap justify-center gap-1.5">
+                  {#each SUGGEST as s (s)}
+                    <Chip onclick={() => submit(s)}>{s}</Chip>
+                  {/each}
+                </div>
+              </div>
             {/if}
-          {/snippet}
-        </svelte:boundary>
-      {:else}
-        {#if !historyReady}
-          <div class="text-content-secondary text-small flex items-center gap-2" role="status">
-            {#if loadFailed === id}
-              Uuli couldn’t load this conversation.
-              <Button variant="secondary" size="sm" onclick={() => void loadThread(id)}>
-                Try again
-              </Button>
-            {:else}
-              Loading messages…
-            {/if}
+          {/each}
+          <div class="empty:hidden" aria-live="polite">
+            {@render decisions(progress?.decisions)}
           </div>
-        {:else if !thinking}
-          <div
-            class="settle-in m-auto flex max-w-[30rem] flex-col items-center gap-4 py-6 text-center"
-          >
-            <div>
-              <h2 class="text-heading font-semibold">What's on your mind?</h2>
-              <p class="text-content-muted text-body mt-1">
-                Ask anything, or think out loud. Uuli answers from what it knows on this {w.computer}.
-              </p>
-            </div>
-            <div class="flex flex-wrap justify-center gap-1.5">
-              {#each SUGGEST as s (s)}
-                <Chip onclick={() => submit(s)}>{s}</Chip>
-              {/each}
-            </div>
-          </div>
-        {/if}
-      {/each}
-      <div class="empty:hidden" aria-live="polite">{@render decisions(progress?.decisions)}</div>
-      <span class="sr-only" aria-live="polite">{progress?.updates?.at(-1)?.text ?? ''}</span>
-      {#if waitingForSetup}
-        {#if progress?.draft}
-          <div
-            data-streaming-answer
-            data-find-text
-            class="markdown text-reading break-words"
-            role="status"
-          >
-            {@html renderMarkdown(progress.draft)}
-          </div>
-        {/if}
-      {:else if thinking && historyReady}
-        {#if progress?.steps.length}
-          <!-- What Uuli is really doing: each step as it happens, then the answer as the AI writes
-               it. Screen readers hear the step under way, not every word. -->
-          <div class="flex min-w-0 flex-col gap-3" in:land={{ duration: 200 }}>
-            <ol
-              class="text-content-secondary text-small flex flex-col gap-1.5 border-s-2 border-accent-line ps-3 wrap-anywhere"
-            >
-              {#each liveRows as s (s.key)}
-                {@render stepRow(s, true)}
-              {/each}
-            </ol>
-            {#if activities.length > ACTIVITY_PAGE}
-              <button
-                type="button"
-                class="text-accent-label text-caption self-start rounded-4 font-medium hover:underline"
-                aria-expanded={showAll}
-                onclick={() => (showAll = !showAll)}
-              >
-                {showAll ? 'Show recent activity' : 'Show all activity'}
-              </button>
-            {/if}
-            <p class="sr-only" role="status">{current?.text ?? ''}</p>
-            {#if progress.draft}
+          <span class="sr-only" aria-live="polite">{progress?.updates?.at(-1)?.text ?? ''}</span>
+          {#if waitingForSetup}
+            {#if progress?.draft}
               <div
                 data-streaming-answer
                 data-find-text
                 class="markdown text-reading break-words"
-                aria-hidden="true"
+                role="status"
               >
                 {@html renderMarkdown(progress.draft)}
               </div>
             {/if}
-          </div>
-        {:else}
-          <div
-            class="text-content-secondary text-small flex items-center gap-2.5 wrap-anywhere"
-            role="status"
-            in:land={{ duration: 200 }}
-          >
-            <span class="flex gap-1" aria-hidden="true">
-              {#each [0, 1, 2] as d (d)}
-                <span
-                  class="think-dot bg-accent size-1.5 rounded-full"
-                  style:animation-delay="{d * 160}ms"
-                ></span>
-              {/each}
-            </span>
-            Uuli is thinking. You can open another chat meanwhile.
-          </div>
-        {/if}
-      {/if}
-      {#each queued as l (l.key ?? l.id)}
-        <div class="ms-auto flex max-w-[85%] flex-col items-end gap-1" in:land={{ duration: 200 }}>
-          <div class="relative">
-            <p
-              class="copyable bg-surface-inset text-reading text-content-secondary rounded-14 rounded-ee-4 px-3.5 py-2 break-words whitespace-pre-wrap"
+          {:else if thinking && historyReady}
+            {#if progress?.steps.length}
+              <!-- What Uuli is really doing: each step as it happens, then the answer as the AI writes
+               it. Screen readers hear the step under way, not every word. -->
+              <div class="flex min-w-0 flex-col gap-3" in:land={{ duration: 200 }}>
+                <ol
+                  class="text-content-secondary text-small flex flex-col gap-1.5 border-s-2 border-accent-line ps-3 wrap-anywhere"
+                >
+                  {#each liveRows as s (s.key)}
+                    {@render stepRow(s, true)}
+                  {/each}
+                </ol>
+                {#if activities.length > ACTIVITY_PAGE}
+                  <button
+                    type="button"
+                    class="text-accent-label text-caption self-start rounded-4 font-medium hover:underline"
+                    aria-expanded={showAll}
+                    onclick={() => (showAll = !showAll)}
+                  >
+                    {showAll ? 'Show recent activity' : 'Show all activity'}
+                  </button>
+                {/if}
+                <p class="sr-only" role="status">{current?.text ?? ''}</p>
+                {#if progress.draft}
+                  <div
+                    data-streaming-answer
+                    data-find-text
+                    class="markdown text-reading break-words"
+                    aria-hidden="true"
+                  >
+                    {@html renderMarkdown(progress.draft)}
+                  </div>
+                {/if}
+              </div>
+            {:else}
+              <div
+                class="text-content-secondary text-small flex items-center gap-2.5 wrap-anywhere"
+                role="status"
+                in:land={{ duration: 200 }}
+              >
+                <span class="flex gap-1" aria-hidden="true">
+                  {#each [0, 1, 2] as d (d)}
+                    <span
+                      class="think-dot bg-accent size-1.5 rounded-full"
+                      style:animation-delay="{d * 160}ms"
+                    ></span>
+                  {/each}
+                </span>
+                Uuli is thinking. You can open another chat meanwhile.
+              </div>
+            {/if}
+          {/if}
+          {#each queued as l (l.key ?? l.id)}
+            <div
+              class="ms-auto flex max-w-[85%] flex-col items-end gap-1"
+              in:land={{ duration: 200 }}
             >
-              <span class="sr-only">You, waiting for this answer: </span>{bubbleText(l)}
-            </p>
-            {@render reaction(l)}
-          </div>
-          <p class="text-content-secondary text-small flex flex-wrap items-center gap-2">
-            <Icon name="clock" size={14} />
-            <span class="queued-label">Queued</span>
-            <span aria-hidden="true">·</span>
-            <button
-              type="button"
-              class="text-accent-label pressable rounded-4 hover:underline"
-              aria-keyshortcuts={platform.shortcut.aria('Enter')}
-              title="Send all queued messages now and restart the current reply"
-              onclick={() => void sendNow(id)}
-            >
-              Send now
-            </button>
-          </p>
-          <div class="-me-2 flex flex-wrap items-center justify-end gap-0.5">
-            <span class="me-2">{@render timestamp(l)}</span>
-            {@render keepActions(
-              l,
-              lineActions(l).filter((a) => a !== 'run')
-            )}
-          </div>
+              <div class="relative">
+                <p
+                  class="copyable bg-surface-inset text-reading text-content-secondary rounded-14 rounded-ee-4 px-3.5 py-2 break-words whitespace-pre-wrap"
+                >
+                  <span class="sr-only">You, waiting for this answer: </span>{bubbleText(l)}
+                </p>
+                {@render reaction(l)}
+              </div>
+              <p class="text-content-secondary text-small flex flex-wrap items-center gap-2">
+                <Icon name="clock" size={14} />
+                <span class="queued-label">Queued</span>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  class="text-accent-label pressable rounded-4 hover:underline"
+                  aria-keyshortcuts={platform.shortcut.aria('Enter')}
+                  title="Send all queued messages now and restart the current reply"
+                  onclick={() => void sendNow(id)}
+                >
+                  Send now
+                </button>
+              </p>
+              <div class="-me-2 flex flex-wrap items-center justify-end gap-0.5">
+                <span class="me-2">{@render timestamp(l)}</span>
+                {@render keepActions(
+                  l,
+                  lineActions(l).filter((a) => a !== 'run')
+                )}
+              </div>
+            </div>
+          {/each}
         </div>
-      {/each}
-    </div>
-  </div>
+      </div>
 
-  <div class="max-h-[50vh] overflow-y-auto px-6 pt-1 pb-3 md:px-9">
-    {#snippet activity()}
-      {#if liveLine}
-        <span class="text-content-secondary text-caption tabular-nums">
-          {chatAsks.some((a) => a.questions)
-            ? 'Waiting for your answer'
-            : awaitingApproval
-              ? 'Waiting for approval'
-              : 'Working'} · {took(elapsed)}
-          {#if !awaitingApproval && quiet >= 60000}
-            · Last activity {took(quiet)} ago
+      <div class="max-h-[50vh] overflow-y-auto px-6 pt-1 pb-3 md:px-9">
+        {#snippet activity()}
+          {#if liveLine}
+            <span class="text-content-secondary text-caption tabular-nums">
+              {chatAsks.some((a) => a.questions)
+                ? 'Waiting for your answer'
+                : awaitingApproval
+                  ? 'Waiting for approval'
+                  : 'Working'} · {took(elapsed)}
+              {#if !awaitingApproval && quiet >= 60000}
+                · Last activity {took(quiet)} ago
+              {/if}
+            </span>
           {/if}
-        </span>
-      {/if}
-      {#if updateCount}
-        <button
-          type="button"
-          class="text-accent-label text-caption rounded-6 px-2 py-1 font-medium hover:underline"
-          onclick={jumpToUpdates}
-        >
-          {updateCount === 1 ? '1 new update' : updateCount + ' new updates'}
-        </button>
-      {/if}
-      {#if liveLine}
-        {@const line = liveLine}
-        <Button size="sm" variant="quiet" onclick={() => void stopAnswer(line)}>
-          Stop answering
-        </Button>
-      {/if}
-    {/snippet}
-    {#if transcribing}
-      <p class="text-small text-content-secondary mx-auto max-w-[44rem]" role="status">
-        Transcribing on this Mac…
-      </p>
-    {:else if transcript}
-      <ActionCard
-        class="mx-auto mb-2 max-w-[44rem]"
-        icon="mic"
-        label="Microphone off"
-        title="Review the transcript"
-      >
-        <p class="action-detail copyable max-h-32 overflow-auto">{transcript}</p>
-        <div class="action-footer">
-          <Button onclick={useTranscript}>Use transcript</Button><Button
-            variant="quiet"
-            onclick={() => (transcript = '')}
-          >
-            Cancel
-          </Button>
-        </div>
-      </ActionCard>
-    {/if}
-    {#if !requested.length && lastLine && !thinking && !lastLine.failed}
-      <LiveReadsAsk chat={id} line={lastLine.id} />
-      <LiveWritesAsk chat={id} line={lastLine.id} />
-    {/if}
-    <!-- Reads the work again whenever an answer starts or lands, so its Apply shows with it. -->
-    {#if import.meta.env.DEV}<PullBar chat={id} />{/if}
-    <WorkBar
-      chat={id}
-      answers={lines.length * 2 + (thinking ? 1 : 0)}
-      answering={!!liveLine}
-      activity={liveLine || updateCount ? activity : undefined}
-    />
-    {#if quickChanges}
-      <div
-        class="settle-in mx-auto mb-2 flex w-full max-w-[44rem] flex-wrap gap-2"
-        role="group"
-        aria-label="Change the piece"
-      >
-        {#each QUICK_CHANGES as change (change)}
-          <Chip onclick={() => submit(change)}>{change}</Chip>
-        {/each}
-      </div>
-    {/if}
-    <form
-      bind:this={form}
-      class="field focus-within:border-accent-line mx-auto flex w-full max-w-[44rem] flex-col gap-2 rounded-14 py-1.5 ps-3.5 pe-1.5 focus-within:shadow-[0_0_0_3px_var(--color-accent-surface)]"
-      onsubmit={(e) => {
-        e.preventDefault();
-        submit();
-      }}
-    >
-      <!-- The form shows the focus ring for its textarea, so the textarea's own outline is off. -->
-      <div class="flex min-w-0 gap-2">
-        <Attachments {composer} {box} onremove={clearWarning}>
-          <textarea
-            bind:this={box}
-            bind:value={composer.text}
-            oninput={prepareReply}
-            rows="1"
-            placeholder={listening ? 'Listening…' : 'Message Uuli'}
-            aria-label="Message Uuli"
-            aria-describedby={draftHint ? 'draft-warning' : undefined}
-            class="composer-scroll copyable cursor-text caret-content-primary text-reading placeholder:text-content-muted min-w-0 flex-auto resize-none bg-transparent py-1.5 pe-2 outline-none"
-            onkeydown={typing}></textarea>
-          {#if draftHint}
-            <DraftWarning
-              hint={draftHint}
-              provider={currentAI ? AI_NAME[currentAI] : 'your AI'}
-              {thinking}
-              busy={savingModel}
-              locate={showFlaggedText}
-              approve={(now, review) => submit(undefined, now, review)}
-            />
-          {/if}
-          {#snippet actions()}
+          {#if updateCount}
             <button
               type="button"
-              class="pressable flex size-9 shrink-0 items-center justify-center rounded-10 {listening
-                ? 'bg-accent-surface text-accent-label shadow-[0_0_0_4px_var(--color-accent-surface)]'
-                : 'text-content-muted hover:text-content-primary hover:bg-surface-card-hover'}"
-              aria-label={listening ? 'Listening. Let go to review.' : 'Hold to talk'}
-              title="Hold to talk, release to review"
-              disabled={transcribing || !!transcript}
-              aria-pressed={listening}
-              onpointerdown={holdStart}
-              onpointerup={holdEnd}
-              onpointerleave={holdEnd}
-              onpointercancel={holdEnd}
-              onkeydown={(e) => micKey(e, true)}
-              onkeyup={(e) => micKey(e, false)}
-              onblur={holdEnd}
+              class="text-accent-label text-caption rounded-6 px-2 py-1 font-medium hover:underline"
+              onclick={jumpToUpdates}
             >
-              <Icon name="mic" size={18} />
+              {updateCount === 1 ? '1 new update' : updateCount + ' new updates'}
             </button>
-            <!-- One filled button in view: while "What's true?" is open, its Save is the filled one. -->
-            <Button
-              type="submit"
-              variant={draftHint || wrong ? 'quiet' : 'primary'}
-              class="size-9! px-0! disabled:scale-90 disabled:opacity-30! {draftHint
-                ? 'bg-status-caution-surface! text-status-caution-label! ring-1 ring-status-caution'
-                : ''}"
-              disabled={savingModel || (!text.trim() && !composer.files.length)}
-              aria-label={sendLabel}
-              title={sendLabel}
-            >
-              <Icon name={draftHint ? 'alert' : 'send'} size={draftHint ? 20 : 17} stroke={2} />
-            </Button>
-          {/snippet}
-        </Attachments>
-      </div>
-      {#key id}<ModelPicker
-          chat={id}
-          disabled={thinking}
-          bind:saving={savingModel}
-          failure={lastLine?.failed ? lastLine.id : undefined}
-          onchange={(cli, notice, usage) => {
-            plan = usage ? { chat: id, usage } : undefined;
-            chatAI = cli;
-            signInId = notice;
-          }}
-        />{/key}
-    </form>
-    {#if !draftHint}
-      <div
-        class="text-content-muted text-caption mx-auto mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 max-w-[44rem] text-center"
-      >
-        {#if composerWarning}
-          <span class="text-status-danger-label" role="status">{composerWarning}</span>
-        {:else if thinking}
-          Enter queues your message. {platform.shortcut.label('Enter')} sends it now.
-        {:else if selected?.privateMode}
-          AI is off in Private mode. <a class="text-accent-label" href={NO_AI_LINE.href}>
-            Review settings
-          </a>
-        {:else if selected && !currentAI}
-          <LinkLine line={NO_AI_LINE} />
-        {/if}
-        {#key id}
-          {#if plan?.chat === id && !selected?.privateMode && !savingModel && currentAI === chatAI}
-            <PlanMeters usage={plan.usage} />
           {/if}
-        {/key}
+          {#if liveLine}
+            {@const line = liveLine}
+            <Button size="sm" variant="quiet" onclick={() => void stopAnswer(line)}>
+              Stop answering
+            </Button>
+          {/if}
+        {/snippet}
+        {#if transcribing}
+          <p class="text-small text-content-secondary mx-auto max-w-[44rem]" role="status">
+            Transcribing on this Mac…
+          </p>
+        {:else if transcript}
+          <ActionCard
+            class="mx-auto mb-2 max-w-[44rem]"
+            icon="mic"
+            label="Microphone off"
+            title="Review the transcript"
+          >
+            <p class="action-detail copyable max-h-32 overflow-auto">{transcript}</p>
+            <div class="action-footer">
+              <Button onclick={useTranscript}>Use transcript</Button><Button
+                variant="quiet"
+                onclick={() => (transcript = '')}
+              >
+                Cancel
+              </Button>
+            </div>
+          </ActionCard>
+        {/if}
+        {#if !requested.length && lastLine && !thinking && !lastLine.failed}
+          <LiveReadsAsk chat={id} line={lastLine.id} />
+          <LiveWritesAsk chat={id} line={lastLine.id} />
+        {/if}
+        <!-- Reads the work again whenever an answer starts or lands, so its Apply shows with it. -->
+        {#if import.meta.env.DEV}<PullBar chat={id} />{/if}
+        <WorkBar
+          chat={id}
+          answers={lines.length * 2 + (thinking ? 1 : 0)}
+          answering={!!liveLine}
+          activity={liveLine || updateCount ? activity : undefined}
+        />
+        {#if quickChanges}
+          <div
+            class="settle-in mx-auto mb-2 flex w-full max-w-[44rem] flex-wrap gap-2"
+            role="group"
+            aria-label="Change the piece"
+          >
+            {#each QUICK_CHANGES as change (change)}
+              <Chip onclick={() => submit(change)}>{change}</Chip>
+            {/each}
+          </div>
+        {/if}
+        <form
+          bind:this={form}
+          class="field focus-within:border-accent-line mx-auto flex w-full max-w-[44rem] flex-col gap-2 rounded-14 py-1.5 ps-3.5 pe-1.5 focus-within:shadow-[0_0_0_3px_var(--color-accent-surface)]"
+          onsubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
+          <!-- The form shows the focus ring for its textarea, so the textarea's own outline is off. -->
+          <div class="flex min-w-0 gap-2">
+            <Attachments {composer} {box} onremove={clearWarning}>
+              <textarea
+                bind:this={box}
+                bind:value={composer.text}
+                oninput={prepareReply}
+                rows="1"
+                placeholder={listening ? 'Listening…' : 'Message Uuli'}
+                aria-label="Message Uuli"
+                aria-describedby={draftHint ? 'draft-warning' : undefined}
+                class="composer-scroll copyable cursor-text caret-content-primary text-reading placeholder:text-content-muted min-w-0 flex-auto resize-none bg-transparent py-1.5 pe-2 outline-none"
+                onkeydown={typing}></textarea>
+              {#if draftHint}
+                <DraftWarning
+                  hint={draftHint}
+                  provider={currentAI ? AI_NAME[currentAI] : 'your AI'}
+                  {thinking}
+                  busy={savingModel}
+                  locate={showFlaggedText}
+                  approve={(now, review) => submit(undefined, now, review)}
+                />
+              {/if}
+              {#snippet actions()}
+                <button
+                  type="button"
+                  class="pressable flex size-9 shrink-0 items-center justify-center rounded-10 {listening
+                    ? 'bg-accent-surface text-accent-label shadow-[0_0_0_4px_var(--color-accent-surface)]'
+                    : 'text-content-muted hover:text-content-primary hover:bg-surface-card-hover'}"
+                  aria-label={listening ? 'Listening. Let go to review.' : 'Hold to talk'}
+                  title="Hold to talk, release to review"
+                  disabled={transcribing || !!transcript}
+                  aria-pressed={listening}
+                  onpointerdown={holdStart}
+                  onpointerup={holdEnd}
+                  onpointerleave={holdEnd}
+                  onpointercancel={holdEnd}
+                  onkeydown={(e) => micKey(e, true)}
+                  onkeyup={(e) => micKey(e, false)}
+                  onblur={holdEnd}
+                >
+                  <Icon name="mic" size={18} />
+                </button>
+                <!-- One filled button in view: while "What's true?" is open, its Save is the filled one. -->
+                <Button
+                  type="submit"
+                  variant={draftHint || wrong ? 'quiet' : 'primary'}
+                  class="size-9! px-0! disabled:scale-90 disabled:opacity-30! {draftHint
+                    ? 'bg-status-caution-surface! text-status-caution-label! ring-1 ring-status-caution'
+                    : ''}"
+                  disabled={savingModel || (!text.trim() && !composer.files.length)}
+                  aria-label={sendLabel}
+                  title={sendLabel}
+                >
+                  <Icon name={draftHint ? 'alert' : 'send'} size={draftHint ? 20 : 17} stroke={2} />
+                </Button>
+              {/snippet}
+            </Attachments>
+          </div>
+          {#key id}<ModelPicker
+              chat={id}
+              disabled={thinking}
+              bind:saving={savingModel}
+              failure={lastLine?.failed ? lastLine.id : undefined}
+              onchange={(cli, notice, usage) => {
+                plan = usage ? { chat: id, usage } : undefined;
+                chatAI = cli;
+                signInId = notice;
+              }}
+            />{/key}
+        </form>
+        {#if !draftHint}
+          <div
+            class="text-content-muted text-caption mx-auto mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 max-w-[44rem] text-center"
+          >
+            {#if composerWarning}
+              <span class="text-status-danger-label" role="status">{composerWarning}</span>
+            {:else if thinking}
+              Enter queues your message. {platform.shortcut.label('Enter')} sends it now.
+            {:else if selected?.privateMode}
+              AI is off in Private mode. <a class="text-accent-label" href={NO_AI_LINE.href}>
+                Review settings
+              </a>
+            {:else if selected && !currentAI}
+              <LinkLine line={NO_AI_LINE} />
+            {/if}
+            {#key id}
+              {#if plan?.chat === id && !selected?.privateMode && !savingModel && currentAI === chatAI}
+                <PlanMeters usage={plan.usage} />
+              {/if}
+            {/key}
+          </div>
+        {/if}
       </div>
-    {/if}
+    </div>
   </div>
 </main>
 {#if content}

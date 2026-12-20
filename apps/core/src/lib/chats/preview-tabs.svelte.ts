@@ -1,0 +1,27 @@
+import { getContext, setContext, type Snippet } from 'svelte';
+
+type Preview = { id: string; name: string; web: boolean; body: Snippet<[boolean]> };
+
+export class PreviewTabs {
+  answering = $state(false);
+  tabs = $state.raw<Preview[]>([]);
+  active = $state('');
+  current = $derived(this.tabs.find((tab) => tab.id === this.active));
+
+  show(tab: Preview) {
+    if (!this.tabs.some((t) => t.id === tab.id)) this.tabs = [...this.tabs, tab];
+    this.active = tab.id;
+  }
+
+  close(id: string) {
+    const index = this.tabs.findIndex((t) => t.id === id);
+    if (index < 0) return;
+    this.tabs = this.tabs.filter((t) => t.id !== id);
+    if (this.active === id) this.active = (this.tabs[index] ?? this.tabs[index - 1])?.id ?? '';
+  }
+}
+
+// The pill can also display a change card, without a chat tab strip.
+const key = Symbol('preview tabs');
+export const getPreviewTabs = () => getContext<PreviewTabs | undefined>(key);
+export const setPreviewTabs = (tabs: PreviewTabs) => setContext(key, tabs);

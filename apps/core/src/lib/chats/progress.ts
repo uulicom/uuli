@@ -116,6 +116,7 @@ export interface PageVisit {
 }
 
 export interface Trail {
+  carry?: string[];
   excerpts?: string[];
   followUps?: FollowUp[];
   blocked?: boolean;
