@@ -216,6 +216,47 @@ test('Codex: its tool calls and its answer show, from App Server', async () => {
   for (const v of views) assert.doesNotMatch(v.draft, TOOL_NAME);
 });
 
+test('Codex streams the answer to the open chat and saves only the completed reply', async () => {
+  await useAgent('codex');
+  const stream = codexStream({ text: JSON.stringify({ answer: 'Revised answer.', sources: [] }) });
+  const item = { id: 'item_m', type: 'agent_message' };
+  stream.splice(
+    -2,
+    0,
+    { type: 'item.started', item },
+    ...['{"ans', 'wer":"First', '\\nSecond', '","sources":[42]}'].map((delta) => ({
+      type: 'item.updated',
+      item,
+      delta
+    }))
+  );
+  next = { text: 'Revised answer.', stream, pace: 110 };
+  const { views, stored } = await watchSay('Give me two lines.');
+  const drafts = views.map((v) => v.draft);
+  assert.ok(drafts.includes('First'));
+  assert.ok(drafts.includes('First\nSecond'));
+  assert.ok(drafts.every((d) => ['', 'First', 'First\nSecond', 'Revised answer.'].includes(d)));
+  assert.equal(stored.text, 'Revised answer.');
+  assert.equal(stored.trail!.steps.filter((s) => s.kind === 'write').length, 1);
+  assert.doesNotMatch(JSON.stringify(stored.trail), /First|Second/);
+});
+
+test('a restarted or failed Codex turn drops unfinished text', () => {
+  const p = new AnswerProgress('Show a note', []);
+  p.asking('codex', true);
+  p.shaped();
+  const item = { type: 'agent_message', id: 'answer' };
+  const piece = { type: 'item.updated', item, delta: '{"answer":"Partial' };
+  p.line(piece);
+  assert.equal(p.view().draft, 'Partial');
+  p.again('Try again');
+  assert.equal(p.view().draft, '');
+  p.line(piece);
+  p.answered(false);
+  assert.equal(p.view().draft, '');
+  p.finish();
+});
+
 test('lines of a stream Uuli cannot read are skipped: the answer stands, with Uuli’s own steps', async () => {
   await useAgent('claude');
   next = {

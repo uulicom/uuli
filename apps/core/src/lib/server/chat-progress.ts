@@ -254,7 +254,8 @@ export class AnswerProgress {
    * message, which is the shape's JSON.
    */
   private shapedSoFar(): string {
-    if (this.shapeJson) return answerSoFar(this.shapeJson);
+    if (this.shapeJson)
+      return this.shapeJson.trimStart().startsWith('{') ? answerSoFar(this.shapeJson) : '';
     const texts = turnSteps(this.events).flatMap((s) => ('text' in s ? [s.text] : []));
     const last = texts.at(-1)?.trim() ?? '';
     return last.startsWith('{') ? answerSoFar(last) : '';
@@ -306,6 +307,7 @@ export class AnswerProgress {
     this.safely(() => {
       this.notify();
       if (ok) return;
+      this.shapeJson = '';
       const step = this.steps.findLast((s) => s.end === undefined) ?? this.steps.at(-1);
       if (step) {
         step.failed = true;
@@ -338,6 +340,15 @@ export class AnswerProgress {
   line(event: Record<string, unknown>): void {
     this.safely(() => {
       const type = typeof event.type === 'string' ? event.type : '';
+      // Replace the preview with the completed message, even if the provider revised it.
+      if (
+        this.provider === 'codex' &&
+        (type === 'turn.started' ||
+          type === 'turn.completed' ||
+          ((type === 'item.started' || type === 'item.completed') &&
+            obj(event.item).type === 'agent_message'))
+      )
+        this.shapeJson = '';
       if (
         type === 'item.completed' &&
         obj(event.item).type === 'agent_message' &&
@@ -352,6 +363,15 @@ export class AnswerProgress {
       ) {
         this.lastActivity = this.now();
         if (obj(event.item).type === 'reasoning') this.thinking();
+        else if (
+          this.shape &&
+          this.provider === 'codex' &&
+          typeof event.delta === 'string' &&
+          event.delta
+        ) {
+          this.shapeJson += event.delta;
+          this.wrote();
+        }
         return;
       }
       this.events.push(event);
@@ -455,7 +475,7 @@ export class AnswerProgress {
     }
   }
 
-  // Codex: `exec --json`. It says when an item starts and ends; its answer comes whole.
+  // Codex item boundaries also work for clients that only send complete messages.
   private codex(type: string, value: unknown): void {
     const item = obj(value);
     const id = str(item.id);
