@@ -74,6 +74,25 @@ test('spoken replies need opt-in and reuse the context opened on that press', as
   assert.deepEqual(events, ['resume', 'play', 'stop', 'play', 'stop', 'close']);
 });
 
+test('replay uses the current reply only and narration waits for playback', async (t) => {
+  const { spoken, events, calls, finish } = setup(t);
+  spoken.setEnabled(true);
+  const line = spoken.narrate('First point.');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(spoken.busy, true);
+  finish();
+  assert.equal(await line, true);
+  const again = spoken.narrate('First point.');
+  await new Promise((resolve) => setImmediate(resolve));
+  spoken.stop();
+  assert.equal(await again, false);
+  assert.equal(calls.length, 1);
+  assert.equal(events.filter((e) => e === 'play').length, 2);
+  spoken.forget();
+  await spoken.play('First point.');
+  assert.equal(calls.length, 2);
+});
+
 test('a new recording interrupts speech and cancels generation, including late responses', async (t) => {
   const { spoken, request, events, wav } = setup(t);
   spoken.setEnabled(true);
@@ -83,12 +102,12 @@ test('a new recording interrupts speech and cancels generation, including late r
     signal = options?.signal ?? undefined;
     return delayed.promise;
   });
-  const old = spoken.play('Old words.');
+  const old = spoken.narrate('Old words.');
   spoken.stop();
   assert.equal(signal?.aborted, true);
   await spoken.play('New words.');
   delayed.resolve(wav());
-  await old;
+  assert.equal(await old, false);
   assert.deepEqual(events, ['resume', 'play']);
   assert.ok(spoken.busy);
   spoken.stop();

@@ -61,8 +61,59 @@ export const ANNOTATION_SCHEMA = {
   }
 };
 
+export type AnnotationStep = { speech: string; through: number };
+export const WALKTHROUGH_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['text', 'steps'],
+  properties: {
+    text: { type: 'string' },
+    steps: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['speech', 'marks'],
+        properties: {
+          speech: { type: 'string' },
+          marks: ANNOTATION_SCHEMA.properties.marks
+        }
+      }
+    }
+  }
+};
+
+// Count only validated shapes so an invalid mark never shifts the following cues.
+export function walkthrough(raw: unknown, shots: Shot[], sensitive: (words: string) => boolean) {
+  const shapes: Annotation[] = [];
+  const steps: AnnotationStep[] = [];
+  let askedToDraw = false;
+  let remaining = 1000;
+  if (Array.isArray(raw))
+    for (const item of raw.slice(0, 12)) {
+      if (!item || !Array.isArray(item.marks)) continue;
+      askedToDraw ||= item.marks.length > 0;
+      const marks = annotations(item.marks, shots).slice(0, 64 - shapes.length);
+      const line = typeof item.speech === 'string' ? item.speech.trim() : '';
+      const speech = line.length <= remaining && line && !sensitive(line) ? line : '';
+      if (!marks.length && !speech) continue;
+      remaining -= speech.length;
+      shapes.push(...marks);
+      steps.push({ speech, through: shapes.length });
+    }
+  const script = steps
+    .map((s) => s.speech)
+    .filter(Boolean)
+    .join(' ');
+  if (script && sensitive(script)) {
+    for (const step of steps) step.speech = '';
+    return { shapes, steps, askedToDraw, speech: '' };
+  }
+  return { shapes, steps, askedToDraw, speech: script };
+}
+
 export const ANNOTATION_RULE = [
-  'You are Uuli. Decide whether drawing directly on the attached images would help answer the user. If so, be creative and compose an illustration that works with the visible content. Respect requests for no marks. Give the user a short written answer in text and a natural voice script in speech. Use marks only as visual guidance. Never simulate controls, ask for credentials or claim to operate the app.',
+  'You are Uuli. Decide whether drawing directly on the attached images would help answer the user. If so, be creative and compose an illustration that works with the visible content. Respect requests for no marks. Give a short, self-contained written answer in text. Use Markdown when helpful. Use marks only as visual guidance. Never simulate controls, ask for credentials or claim to operate the app.',
   'The user watches your drawing appear. Return marks in the order you would draw them while explaining. For a custom gesture, give a continuous vector path in d or ordered path points from pen down to pen up. Use a separate mark for each stroke. Start arrows at the tail. Use built-in shapes for simple outlines. Put text after its subject. The app animates the strokes for you.',
   'Inspect the whole image row by row, including edges. For a search, mark every confident visible match separately. Check similar objects and avoid duplicates. If unsure, explain and suggest zooming or marking a smaller region. Return no marks rather than guess.',
   'Number pictures starting at 1. Use coordinates from 0 to 1000 on EACH axis relative to the entire picture, including margins. Top left is (0,0), bottom right (1000,1000). Accurate placement matters.',
