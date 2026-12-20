@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { hidePlayer } from './hidden-clips.ts';
+  import { openClips } from './video-frames.ts';
   import { onMount, onDestroy, tick } from 'svelte';
   import { videoBytes, type VideoUpdate, type VideoSpace } from './hosted-video.ts';
   import Icon from '#lib/ui/Icon.svelte';
@@ -10,12 +12,24 @@
     line,
     slot,
     source,
+    privateMode,
     fresh
-  }: { chat: string; line: string; slot: number; source: string; fresh: boolean } = $props();
+  }: {
+    chat: string;
+    line: string;
+    slot: number;
+    source: string;
+    privateMode: boolean;
+    fresh: boolean;
+  } = $props();
   const endpoint = $derived(
     '/api/chats/' + encodeURIComponent(chat) + '/video/' + encodeURIComponent(line) + '/' + slot
   );
   let url = $state('');
+  let hidden = $state(false);
+  let cancelHold: (() => void) | undefined;
+  const clips = $derived([...openClips.values()].filter((clip) => clip.chat === chat));
+  const number = $derived(clips.findIndex((clip) => clip.url === url) + 1);
   let format = $state('');
   let loading = $state(false);
   let failed = $state(false);
@@ -79,10 +93,31 @@
       saving = false;
     }
   }
+  function hide() {
+    const clip = openClips.get(url);
+    if (!clip || privateMode) return clear();
+    player?.pause();
+    hidden = true;
+    cancelHold = hidePlayer(clip, clear);
+  }
+  async function reopen() {
+    cancelHold?.();
+    cancelHold = undefined;
+    hidden = false;
+    await tick();
+    await player?.play().catch(() => {});
+  }
+  $effect(() => {
+    if (privateMode && hidden) clear();
+  });
   function clear() {
+    cancelHold?.();
+    cancelHold = undefined;
+    hidden = false;
     active?.abort();
     active = undefined;
     player?.pause();
+    if (url) openClips.delete(url);
     if (url) void fetch(url, { method: 'DELETE', keepalive: true }).catch(() => {});
     url = '';
     loading = false;
@@ -137,6 +172,7 @@
                 ? 'WebM'
                 : 'MP4';
           url = endpoint + '?clip=' + encodeURIComponent(update.ticket);
+          openClips.set(url, { chat, source, url });
           await tick();
           if (action !== 'auto' && !controller.signal.aborted)
             await player?.play().catch(() => {
@@ -173,7 +209,7 @@
     <div class="min-w-0 flex-1">
       <p class="text-body font-semibold">
         {url
-          ? format + ' video'
+          ? format + ' video' + (number && clips.length > 1 ? ' #' + number : '')
           : loading
             ? 'Downloading video'
             : 'Video'}{#if loading && percent !== undefined}
@@ -184,6 +220,8 @@
           link.
         {:else if loading}{videoBytes(received)}{total ? ' of ' + videoBytes(total) : ''} from {source}
         {:else if url}{videoBytes(received)} · {source}
+          {#if hidden}
+            · Available for questions for up to an hour in this chat.{/if}
         {:else if warning}
           {warning.total === null ? 'Unknown size' : videoBytes(warning.total)} from {source} · {videoBytes(
             warning.available
@@ -195,7 +233,16 @@
         {:else}Play loads a temporary copy from {source}.{/if}
       </p>
     </div>
-    {#if url || loading}
+    {#if url && !privateMode}
+      <Button variant="quiet" size="sm" onclick={clear}>Remove copy</Button>
+      {#if hidden}
+        <Button variant="secondary" size="sm" onclick={reopen}>
+          <Icon name="play" size={16} />Play local copy
+        </Button>
+      {:else}
+        <Button variant="quiet" size="sm" onclick={hide}>Hide player</Button>
+      {/if}
+    {:else if url || loading}
       <Button variant="quiet" size="sm" onclick={clear}>{loading ? 'Cancel' : 'Close'}</Button>
     {:else if warning && !warning.missing}
       <Button variant="quiet" size="sm" onclick={clear}>Cancel</Button>
@@ -206,7 +253,7 @@
       </Button>
     {/if}
   </div>
-  {#if url}
+  {#if url && !hidden}
     <!-- svelte-ignore a11y_media_has_caption (The connected service supplies a video without caption tracks.) -->
     <video
       bind:this={player}
@@ -219,7 +266,7 @@
       onerror={fail}
     ></video>
   {/if}
-  {#if enabled || url || settingFailed}
+  {#if enabled || (url && !hidden) || settingFailed}
     <div class="border-border-subtle flex flex-wrap items-center gap-2 border-bs px-4 py-2">
       <p class="text-caption text-content-muted min-w-40 flex-1 break-words">
         {#if settingFailed}Couldn’t save this preference. Try again.
