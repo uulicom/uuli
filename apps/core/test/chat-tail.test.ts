@@ -105,3 +105,27 @@ test('scrolling partway down after streaming stops does not jump to the end', ()
   t.resize(true);
   assert.equal(v.scrollTop, 600);
 });
+
+test('a stream waits for the preview to move and respects scrolling away during that handoff', async () => {
+  const v = viewport();
+  const t = tailPosition(v, () => Promise.resolve(true));
+  t.resize();
+  assert.equal(v.scrollTop, 0);
+  await Promise.resolve();
+  assert.equal(v.scrollTop, 600);
+  v.scrollHeight += 50;
+  t.resize();
+  v.scrollTop = 202;
+  await Promise.resolve();
+  assert.equal(v.scrollTop, 202);
+  t.destroy();
+});
+
+test('a pending scroll is cancelled when leaving the chat', async () => {
+  const v = viewport();
+  const t = tailPosition(v, () => Promise.resolve(true));
+  t.resize();
+  t.destroy();
+  await Promise.resolve();
+  assert.equal(v.scrollTop, 0);
+});
