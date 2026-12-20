@@ -573,7 +573,7 @@ pub fn pill_window(app: AppHandle, id: u32, action: String, name: String) -> &'s
     {
         return "blocked";
     }
-    let (Ok(verb), Ok(label)) = (CString::new(action), CString::new(name)) else {
+    let (Ok(verb), Ok(label)) = (CString::new(action.as_str()), CString::new(name)) else {
         return "blocked";
     };
     // SAFETY: both strings live through this synchronous call. The callback consumes
@@ -587,6 +587,11 @@ pub fn pill_window(app: AppHandle, id: u32, action: String, name: String) -> &'s
         6 => "limited",
         7 => "ambiguous",
         8 => "missing",
+        // Only the focused dashboard can return a verified request to quit Uuli.
+        9 if action == "quit" => {
+            app.exit(0);
+            "applied"
+        }
         _ => "blocked",
     }
 }

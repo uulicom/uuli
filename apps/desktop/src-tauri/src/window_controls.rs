@@ -37,6 +37,11 @@ pub fn install<R: Runtime>(window: &WebviewWindow<R>) {
         let window = unsafe { &*(ptr as *const NSWindow) };
         install_toolbar(window, mtm);
         crate::window_frame::follow_main_window(window);
+        extern "C" {
+            fn uuli_voice_dashboard(window: *mut c_void);
+        }
+        // SAFETY: only the main window reaches install. AppKit keeps a weak reference.
+        unsafe { uuli_voice_dashboard(ptr) };
         // SAFETY: the live window's NSWindow, on the main thread.
         unsafe { instant_zoom(ptr) };
     });

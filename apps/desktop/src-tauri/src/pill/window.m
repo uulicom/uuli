@@ -39,6 +39,24 @@ static dispatch_queue_t queue(void) {
     return q;
 }
 
+// Main thread only. The HUD, loading screen, preview and panels never register.
+static __weak NSWindow *dashboard;
+static unsigned int dashboardHold;
+
+void uuli_voice_dashboard(void *window) {
+    dashboard = (__bridge NSWindow *)window;
+    dashboardHold = 0;
+}
+
+static BOOL dashboardAvailable(NSWindow *w) {
+    return w && ![w isKindOfClass:NSPanel.class] && !w.attachedSheet && !w.sheetParent &&
+        !NSApp.modalWindow;
+}
+
+static BOOL dashboardFocused(NSWindow *w) {
+    return dashboardAvailable(w) && w.visible && !w.miniaturized && NSApp.keyWindow == w;
+}
+
 static unsigned int held;
 static id original;
 static pid_t owner;
@@ -54,6 +72,13 @@ static uint32_t keyDowns(void) {
 void uuli_window_begin(unsigned int token, pid_t pid) {
     uint32_t count = clicks();
     CGDirectDisplayID display = pointerDisplay();
+    if (pid == getpid()) {
+        void (^capture)(void) = ^{
+            dashboardHold = dashboardFocused(dashboard) && !IsSecureEventInputEnabled() ? token : 0;
+        };
+        if (NSThread.isMainThread) capture();
+        else dispatch_async(dispatch_get_main_queue(), capture);
+    }
     dispatch_async(queue(), ^{
       @autoreleasepool {
         held = token;
@@ -123,6 +148,17 @@ static BOOL writable(AXUIElementRef w, CFStringRef key) {
     return AXUIElementIsAttributeSettable(w, key, &ok) == kAXErrorSuccess && ok;
 }
 
+// Keep the chosen edge when a window cannot shrink to half a screen.
+static CGRect fitFrame(CGRect space, CGRect goal, CGSize minimum) {
+    if (CGRectIsEmpty(goal) || minimum.width > space.size.width || minimum.height > space.size.height)
+        return CGRectZero;
+    goal.size.width = MAX(goal.size.width, minimum.width);
+    goal.size.height = MAX(goal.size.height, minimum.height);
+    goal.origin.x = MIN(goal.origin.x, CGRectGetMaxX(space) - goal.size.width);
+    goal.origin.y = MIN(goal.origin.y, CGRectGetMaxY(space) - goal.size.height);
+    return goal;
+}
+
 static BOOL setFrame(AXUIElementRef w, CGRect r) {
     AXValueRef size = AXValueCreate(kAXValueCGSizeType, &r.size);
     AXValueRef pos = AXValueCreate(kAXValueCGPointType, &r.origin);
@@ -145,7 +181,7 @@ static BOOL nearFrame(CGRect a, CGRect b) {
 static NSRunningApplication *namedApp(NSString *name, BOOL *multiple) {
     NSRunningApplication *match = nil;
     for (NSRunningApplication *candidate in NSWorkspace.sharedWorkspace.runningApplications) {
-        if (candidate.processIdentifier == getpid() || candidate.terminated ||
+        if (candidate.terminated ||
             candidate.activationPolicy != NSApplicationActivationPolicyRegular ||
             !uuli_matches_front(name, candidate)) continue;
         if (match) { *multiple = YES; return nil; }
@@ -287,6 +323,89 @@ static CGRect placementFrame(CGRect space, CGRect before, NSString *placement) {
                       width, height);
 }
 
+// AppKit measures up from the bottom. Reflect both rectangles for the shared layout.
+static CGRect flipped(CGRect r) {
+    r.origin.y = -CGRectGetMaxY(r);
+    return r;
+}
+
+// Use the registered dashboard directly. Never ask Accessibility to control our own process.
+static int controlDashboard(NSString *action, unsigned int token, BOOL focusedAtStart,
+                            BOOL opening, CGDirectDisplayID display, BOOL (^allowed)(void)) {
+    __block int result = 0;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        NSWindow *w = dashboard;
+        if (focusedAtStart && (dashboardHold != token || !dashboardFocused(w))) return;
+        if (!dashboardAvailable(w) || (!opening && (!w.visible || w.miniaturized))) {
+            result = 3;
+            return;
+        }
+        if (!opening && ([action isEqual:@"hide"] || [action isEqual:@"quit"])) {
+            if (!focusedAtStart || !allowed()) return;
+            // The shell handles Quit just like its menu item, including runtime cleanup.
+            if ([action isEqual:@"quit"]) { result = 9; return; }
+            [NSApp hide:nil];
+            result = 1;
+            return;
+        }
+        if (!opening && [action isEqual:@"close"]) {
+            if (!focusedAtStart) {
+                for (NSWindow *other in NSApp.windows) {
+                    if (other != w && ![other isKindOfClass:NSPanel.class] &&
+                        other.canBecomeMainWindow && (other.visible || other.miniaturized)) {
+                        result = 7;
+                        return;
+                    }
+                }
+            }
+            if (![w standardWindowButton:NSWindowCloseButton].enabled) { result = 3; return; }
+            if (!allowed()) return;
+            [w performClose:nil];
+            result = 1;
+            return;
+        }
+        if (action.length && (w.styleMask & NSWindowStyleMaskFullScreen)) { result = 3; return; }
+        if (!opening && [action isEqual:@"minimize"]) {
+            if (!(w.styleMask & NSWindowStyleMaskMiniaturizable) ||
+                ![w standardWindowButton:NSWindowMiniaturizeButton].enabled) { result = 3; return; }
+            if (!allowed()) return;
+            [w miniaturize:nil];
+            result = 1;
+            return;
+        }
+        CGRect goal = CGRectZero;
+        if (action.length) {
+            NSScreen *screen = w.screen;
+            if (opening) {
+                screen = nil;
+                for (NSScreen *s in NSScreen.screens)
+                    if ([s.deviceDescription[@"NSScreenNumber"] unsignedIntValue] == display) {
+                        screen = s;
+                        break;
+                    }
+            }
+            if (!screen || !(w.styleMask & NSWindowStyleMaskResizable)) { result = 3; return; }
+            NSSize min = [w frameRectForContentRect:(NSRect){NSZeroPoint, w.contentMinSize}].size;
+            min.width = MAX(min.width, w.minSize.width);
+            min.height = MAX(min.height, w.minSize.height);
+            CGRect space = flipped(screen.visibleFrame);
+            goal = flipped(fitFrame(space, placementFrame(space, flipped(w.frame), action), min));
+            if (CGRectIsEmpty(goal)) { result = 6; return; }
+        }
+        if (!allowed()) return;
+        if (opening) {
+            if (NSApp.hidden) [NSApp unhide:nil];
+            if (w.miniaturized) [w deminiaturize:nil];
+            [w makeKeyAndOrderFront:nil];
+            if (@available(macOS 14.0, *)) [NSApp activate];
+            else [NSApp activateIgnoringOtherApps:YES];
+        }
+        if (action.length && !nearFrame(w.frame, goal)) [w setFrame:goal display:YES];
+        result = !action.length || nearFrame(w.frame, goal) ? 1 : 6;
+    });
+    return result;
+}
+
 static int placeWindow(pid_t pid, CGDirectDisplayID display, NSString *placement, BOOL (^active)(void)) {
     // An app may have just launched or be restoring its minimized main window.
     NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
@@ -384,8 +503,7 @@ int uuli_launch_placed(NSURL *url, NSString *placement, unsigned int token,
       original = nil;
       held = 0;
     });
-    if (!display || CGRectIsEmpty(displayFrame(display))) return 0;
-    if (!AXIsProcessTrusted()) return 7;
+    if (!initial || (placement.length && (!display || CGRectIsEmpty(displayFrame(display))))) return 0;
     uint32_t keys = keyDowns();
     BOOL (^uninterrupted)(void) = ^BOOL{
         return active(token) && clicks() == count && keyDowns() == keys && !IsSecureEventInputEnabled();
@@ -393,6 +511,13 @@ int uuli_launch_placed(NSURL *url, NSString *placement, unsigned int token,
     if (confirmed) count = clicks();
     if (NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier != initial || !uninterrupted())
         return 0;
+    if ([url.URLByResolvingSymlinksInPath isEqual:NSBundle.mainBundle.bundleURL.URLByResolvingSymlinksInPath]) {
+        int status = controlDashboard(placement, token, NO, YES, display, ^BOOL{
+            return uninterrupted() && NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == initial;
+        });
+        return status == 1 ? 1 : status == 6 ? 8 : 0;
+    }
+    if (!AXIsProcessTrusted()) return 7;
     NSString *bundle = [NSBundle bundleWithURL:url].bundleIdentifier;
     NSArray *running = bundle ? [NSRunningApplication runningApplicationsWithBundleIdentifier:bundle] : @[];
     NSRunningApplication *existing = running.firstObject;
@@ -439,12 +564,12 @@ int uuli_window_apply(const char *verb, const char *name, unsigned int token,
           held = 0;
         });
         if (pid <= 0 || clicks() != count) return 0;
-        if (!AXIsProcessTrusted()) return 2;
         NSString *action = [NSString stringWithUTF8String:verb];
         NSString *spoken = [NSString stringWithUTF8String:name];
         NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
         if (app.processIdentifier != pid) return 0;
         if ([action isEqual:@"minimize-all"]) {
+            if (!AXIsProcessTrusted()) return 2;
             uint32_t keys = keyDowns();
             if (spoken.length || !current(token)) return 0;
             return minimizeAll(NSWorkspace.sharedWorkspace.runningApplications, pid, ^BOOL{
@@ -461,10 +586,18 @@ int uuli_window_apply(const char *verb, const char *name, unsigned int token,
             app = namedApp(spoken, &multiple);
             if (!app) return multiple ? 7 : 8;
             pid = app.processIdentifier;
+        }
+        if (pid == getpid()) {
+            return controlDashboard(action, token, !background, NO, 0, ^BOOL{
+                return clicks() == count && !IsSecureEventInputEnabled() && current(token);
+            });
+        }
+        if (!AXIsProcessTrusted()) return 2;
+        if (app.activationPolicy != NSApplicationActivationPolicyRegular) return 0;
+        if (background) {
             target = backgroundWindow(pid, layout, &multiple);
             if (multiple) return 7;
         }
-        if (pid == getpid() || app.activationPolicy != NSApplicationActivationPolicyRegular) return 0;
         if (!target) return 3;
         AXUIElementRef w = (__bridge AXUIElementRef)target;
         if (![readAX(w, kAXSubroleAttribute) isEqual:@"AXStandardWindow"] ||
