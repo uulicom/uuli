@@ -4,7 +4,7 @@ Claude and Codex work sessions and persistent Codex chats can call `share_update
 
 A chat's read and write tools: what the user's AI may read and change on this Mac during one chat turn, through Uuli's own MCP endpoint (`/mcp/local`). Rulings: `docs/decisions/2026-12-07_a-chat-reads-the-mac-live.md` (reads), `docs/decisions/2026-12-07_uuli-writes-on-the-mac.md` (writes, work sessions, commands, commits). Paths are from `apps/core/`.
 
-- In daily Mac Dev, `credential-use.ts` checks chat and folder access. `service-read.ts` and `private-packages.ts` use `../ai/credential-request.ts` for authenticated GET requests. `mac-command.ts` requires separate approval for every authenticated CLI invocation. See `docs/decisions/2026-12-18_project-credentials.md`.
+- In installed Uuli for Mac and daily Dev, `credential-use.ts` checks chat and folder access. `service-read.ts` and `private-packages.ts` use `../ai/credential-request.ts` for authenticated GET requests. `mac-command.ts` requires separate approval for every authenticated CLI invocation. See `docs/decisions/2026-12-18_project-credentials.md`.
 
 - `launch.ts` checks chat app requests and their local targets (`docs/decisions/2026-12-17_open-an-app-from-chat.md`).
 
@@ -41,7 +41,7 @@ A chat's read and write tools: what the user's AI may read and change on this Ma
 
 ## Writes
 
-- `mac-command.ts` supplies `request_mac_command` in daily Mac Dev work sessions with Claude or Codex. See `docs/decisions/2026-12-18_one-mac-command.md`.
+- `mac-command.ts` supplies `request_mac_command` in installed Uuli for Mac and daily Dev work sessions with Claude or Codex. See `docs/decisions/2026-12-18_one-mac-command.md`.
 
 File tools default to Apply. Direct request shortcuts use `autoCreateFiles` and `autoEditFiles`. For per-folder automatic saving see `file-saving.ts` and `docs/decisions/2026-12-17_automatic-saving-in-approved-folders.md`. Check both the turn and current choice. Moves, deletes and calendar removals always wait for the card. Sandbox checks and commands require `commandsFine` for this exact active session, separate from package downloads. A command may itself modify files. See `docs/decisions/2026-12-12_action-permissions.md`.
 
@@ -65,7 +65,7 @@ File tools default to Apply. Direct request shortcuts use `autoCreateFiles` and 
 - `commit-message.ts` checks a selection against the active review and asks the chat provider for a subject. See `docs/decisions/2026-12-18_commit-subject.md`.
 - `commit.ts`: `commitFiles` (only the active session’s Git differences from `changes.ts` `sessionFiles`, separate from command snapshots, hooks off, `--no-verify`, no prompt for signing: `signingWithoutPrompt`), `undoCommit` (newest, same branch, on no remote: soft reset, then its files unstaged).
 - `github-profile.ts` scopes the GitHub CLI login to one folder’s work.
-- `pull-request.ts`, `github.ts` and `pull-watch.ts` handle GitHub approval, publishing and check monitoring in daily Dev. See `docs/decisions/2026-12-18_worktree-pull-requests.md`.
+- `pull-request.ts`, `github.ts` and `pull-watch.ts` handle GitHub approval, publishing and check monitoring in installed Uuli for Mac and daily Dev. See `docs/decisions/2026-12-18_worktree-pull-requests.md`.
 - `guard.ts`: `whileCommandsRun`, in `hooks.server.ts`: while a boxed run is going, only requests with a page cookie given before it are answered; `/mcp/local` is left to its token.
 - `diff.ts`: `counts` and `shownDiff` for the card.
 - `inputs.ts` checks saved output ownership, scope and bytes for follow-up work in the isolated file generator. `media.ts` renders a versioned change snapshot, with `video.ts` checking video containers. See `docs/decisions/2026-12-20_chat-file-previews.md`.
@@ -82,7 +82,7 @@ Ruling: `docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md`. Under the
 
 Routes: `/api/chats/[id]/installs` (cards with codes; install, not now, uninstall), `/api/installs` (the switch, "Tools Uuli installed", uninstall), `/api/chats/[id]/work` `{ fetchesFine }`. UI: `lib/chats/InstallCard.svelte`, `installs.svelte.ts`, "Allow downloads" in `WorkBar.svelte`, `lib/settings/LiveInstalls.svelte`. Test: `test/installs.test.ts` (a stand-in runner; the box test runs on the Mac only).
 
-## Local project previews in Dev
+## Local project previews on the Mac
 
 - `preview-files.ts` owns temporary ignored links, sandbox read paths and recovery. `preview-access.ts` checks revision trust and scoped permissions.
 - `development.ts` validates folder preview settings, discovers project files by name and resolves approved server variables at launch. See `docs/decisions/2026-12-18_folder-development-environment.md`.
@@ -95,5 +95,5 @@ Routes: `/api/chats/[id]/installs` (cards with codes; install, not now, uninstal
 Wiring: `ask.ts` opens the turn and adds its lines to the answer's evidence; `ai/call.ts` passes it to `agent-tools.ts` `toolArgs`, which writes the server and token into the call's 0600 file (Claude) or a `-c` entry with the token in `UULI_LOCAL_TOKEN` (Codex). `answer-rules.ts` `sourcesRule` tells the AI what it can read. Tests: `test/live-server.test.ts`, `test/live-chat.test.ts`, `test/live-pages.test.ts`, and the read tools' part of `test/ai-call.test.ts`.
 
 - `dev-tools.ts` registers skills for Mac chats with file access and Mac window tools for interactive chats with connected tools. `skills.ts` reads approved Markdown. `skill-run.ts` runs a separately approved installed script (`docs/decisions/2026-12-17_skill-commands.md`). `computer.ts` uses app-specific read and navigation grants and holds each inspection for one control, through `../screen/window.ts`. See `docs/decisions/2026-12-17_skills-and-mac-controls-in-dev.md`.
-- `trusted-preview.ts` runs a reviewed saved service as the Mac user in daily Dev. See `docs/decisions/2026-12-19_trusted-development.md`.
+- `trusted-preview.ts` runs a reviewed saved service as the Mac user in installed Uuli for Mac and daily Dev. See `docs/decisions/2026-12-19_trusted-development.md`.
 - `preview-issues.ts` turns managed service output into fixed failure categories and advice. Never forward raw output to chat or diagnostics.

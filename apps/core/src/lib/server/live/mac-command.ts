@@ -5,7 +5,8 @@ import { isAbsolute, relative } from 'node:path';
 
 import { chatAccess } from '../chat-context.ts';
 import { memory } from '@uuli/memory';
-import { isSandboxed, runGrouped } from '@uuli/platform';
+import { macDesktop } from '../homes.ts';
+import { runGrouped } from '@uuli/platform';
 import type { AccessChoice } from '@uuli/contract';
 import { askLocal, closePermitCall, openPermitCall } from '../ai/permits.ts';
 import { recorded } from '../ai/ledger.ts';
@@ -24,14 +25,7 @@ export const MAC_COMMAND_RULE =
   'For work the user requested that needs access beyond the work session sandbox, call request_mac_command with the smallest exact command and a clear reason. Use it before reporting an access blocker or asking the user to run a command themselves. Explain external effects, including network destinations and any paid runs. When explicitly asked to deploy to production or preview or list projects or PRs in Auto, try request_mac_command with command "@folder" and a reason only for the matching saved action. Never retry a deployment after an uncertain outcome. First look up saved CLIs with folder_settings lookup_cli. Use verify_cli for a requested connection check. For new credentials provide setupSteps first. Otherwise prefer an installed CLI sign-in. Pass the absolute executable as command with separate args (even []), omitting credentialEnv. Uuli applies the matching chat or folder environment variables to direct CLI calls. When asked to use an account override, use that executable and literal args. Do not print environment variables or infer the account from a sandboxed shell. Use the exact installed executable, never a wrapper or shell to use a saved token. A sandbox login failure does not establish that the Mac is signed out. Prefer a connected tool or dedicated action. Use credentialEnv only for an explicitly requested token or a tool that needs one. Never read login files, print credentials, source shell startup files or replay a potentially completed change. Use ordinary tools and package approvals when sufficient. Never escalate a declined operation, request secrets, push with a command, or use this for unrelated work. If dev_server or pull_request is unavailable in the current checkout, explain how to end the session and start a new worktree for that action. Do not substitute Mac commands for PR checkout or a managed server. For a local development server use dev_server in an isolated worktree. Open the verified preview with dev_server action open and the requested browser. Never request browser history for this or background a run_command. For an existing GitHub PR, use pull_request action checkout with its number in a fresh isolated worktree, never merge it. To push changes back to a checked-out PR when asked, commit the selected files then use pull_request action update with its number. GitHub operations use the folder’s GitHub CLI login or the active login by default. Never change the global account. If access fails, suggest Folder settings > CLI access. Never request GH_TOKEN, GITHUB_TOKEN or a Mac command for this. To publish a new GitHub PR in an isolated worktree, use commit for the selected changes first, then pull_request. Use stopAfter=create by default, checks to monitor, merge to merge when green, ci to also follow post-merge Actions. Only request merge or ci with explicit merge permission. Wait for the result and continue.';
 
 export function macCommandsAvailable() {
-  return (
-    import.meta.env?.DEV === true &&
-    process.platform === 'darwin' &&
-    process.env.VITE_UULI_DESKTOP_DEV === 'daily' &&
-    process.env.UULI_APP === '1' &&
-    !process.env.UULI_SCAN_HOME &&
-    !isSandboxed()
-  );
+  return macDesktop();
 }
 
 export type CredentialCommand = {

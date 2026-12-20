@@ -29,7 +29,7 @@ import { releaseHeld } from '#lib/server/ready/index.ts';
 import { startPulls } from '#lib/server/live/pull-watch.ts';
 import { startWatcher } from '#lib/server/watch/sweep.ts';
 import { answering, watchStalls } from '#lib/server/timing.ts';
-import { desktopDev, isScratchCopy } from '#lib/server/homes.ts';
+import { desktopDev, isScratchCopy, macDesktop } from '#lib/server/homes.ts';
 import { memorySecrets, trashFiles, useSecretStore } from '@uuli/platform';
 
 // A scratch copy keeps its secrets in this process: it never reads or writes the Mac's Keychain,
@@ -86,7 +86,7 @@ if (history() && !gDiagnostics.uuliDiagnosticsStarted) {
 // A development reload is still the same process. Honor a pending reset only on restart.
 const g = globalThis as unknown as { uuliPruneClock?: ReturnType<typeof setInterval> };
 if (!g.uuliPruneClock) {
-  if (import.meta.env?.DEV && desktopDev()) recoverPreviewFiles();
+  if (macDesktop()) recoverPreviewFiles();
   startupStep('memory');
   try {
     await maintainMemory();
