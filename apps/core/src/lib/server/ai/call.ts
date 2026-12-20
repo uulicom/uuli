@@ -356,6 +356,9 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       : compact[topic];
   }
   const short =
+    !(asked.agent.cli === 'claude'
+      ? process.env.UULI_CLAUDE_PROMPT
+      : process.env.UULI_CODEX_PROMPT) &&
     variant === 'original' &&
     desktopDev() &&
     interactiveChat(asked) &&
