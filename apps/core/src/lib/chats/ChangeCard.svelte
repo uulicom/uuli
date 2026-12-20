@@ -100,7 +100,9 @@
   }
 
   /** Opens a file or shows it in Finder: only ever this click (rule 4). */
-  async function show(body: { open: string } | { show: string }) {
+  async function show(
+    body: { open: string } | { show: string } | { browser: string; revision?: string }
+  ) {
     try {
       const r = await send<{ ok: boolean; message?: string }>(
         `/api/changes/${set.id}`,
@@ -261,26 +263,22 @@
 {/if}
 
 {#snippet pathLine(shown: string, path?: string, compact = false)}
-  <div class="flex min-w-0 items-center gap-1">
-    <span
-      class="copyable text-content-secondary text-small min-w-0 {compact
+  <button
+    type="button"
+    class="pressable inline-flex min-h-7 min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-6 px-1 text-start align-middle text-small text-content-secondary hover:bg-accent-surface hover:text-accent-label focus-visible:bg-accent-surface focus-visible:text-accent-label"
+    aria-label={'Copy file path ' + shown}
+    title={'Copy file path · ' + (path ?? shown)}
+    onclick={() => void copyPath(path ?? shown)}
+  >
+    <bdi
+      class="copyable cursor-pointer! min-w-0 {compact
         ? 'truncate'
         : 'wrap-anywhere whitespace-pre-wrap'}"
-      title={compact ? shown : undefined}
     >
       {shown}
-    </span>
-    <Button
-      variant="quiet"
-      size="sm"
-      class="w-7 shrink-0 px-0!"
-      aria-label="Copy file path"
-      title="Copy file path"
-      onclick={() => void copyPath(path ?? shown)}
-    >
-      <Icon name="copy" size={15} />
-    </Button>
-  </div>
+    </bdi>
+    <span class="shrink-0"><Icon name="copy" size={15} /></span>
+  </button>
 {/snippet}
 
 <ActionCard
@@ -396,14 +394,14 @@
           {/if}
           {#if (i.kind === 'command' || i.kind === 'check') && i.changed?.length}
             {#if i.changed.length === 1}
-              <code class="text-content-secondary copyable text-caption wrap-anywhere">
-                {i.changed[0]}
-              </code>
+              <div class="min-w-0 self-start font-mono">
+                {@render pathLine(i.changed[0])}
+              </div>
             {:else}
               <details class="text-caption text-content-secondary">
                 <summary class="cursor-pointer">View affected files</summary>
                 <ul class="max-h-48 overflow-auto font-mono copyable">
-                  {#each i.changed as path}<li class="wrap-anywhere">{path}</li>{/each}
+                  {#each i.changed as path}<li>{@render pathLine(path)}</li>{/each}
                 </ul>
               </details>
             {/if}
@@ -439,7 +437,18 @@
           {/if}
           {#if i.opens || toggle || changedSomething(i)}
             <div class="action-footer">
-              {#if i.opens === 'open'}
+              {#if i.browser}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={blocked}
+                  title="Opens the saved file outside Uuli’s offline preview"
+                  onclick={() => void show({ browser: i.id, revision: i.media?.revision })}
+                >
+                  <Icon name="external" size={14} /> Open in browser
+                </Button>
+              {/if}
+              {#if i.opens === 'open' && !(i.browser && /[.]html?$/i.test(i.shown))}
                 <Button
                   variant="secondary"
                   size="sm"
