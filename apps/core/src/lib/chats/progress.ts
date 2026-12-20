@@ -82,6 +82,7 @@ export interface FollowUp {
 }
 
 export interface ProgressView {
+  contextReport?: import('./context.ts').ContextReport;
   followUps?: FollowUp[];
   started?: number;
   /** Refresh the chat's own cards only when a file changes. Never stream their contents. */
@@ -116,6 +117,7 @@ export interface PageVisit {
 }
 
 export interface Trail {
+  contextReport?: import('./context.ts').ContextReport;
   carry?: string[];
   excerpts?: string[];
   followUps?: FollowUp[];

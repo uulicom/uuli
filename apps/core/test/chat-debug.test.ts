@@ -407,6 +407,40 @@ describe('the chat debug trace', () => {
     assert.doesNotMatch(asked[1].input, /What to keep|sunroom marker/);
   });
 
+  test('Dev rebuilds its short instructions and live help after compaction', async () => {
+    const { compactContext } = await import('../src/lib/server/chats.ts');
+    const dev = process.env.VITE_UULI_DESKTOP_DEV;
+    const access = await mem.getSetting<AccessChoice>('access');
+    try {
+      process.env.VITE_UULI_DESKTOP_DEV = 'daily';
+      await mem.setSetting('access', { ...access!, liveReads: true });
+      const { id } = await createChat({});
+      const first = await say(id, 'The fictional light is cyan.');
+      assert.ok(first);
+      const system = systemOf(asked[0]);
+      assert.match(system, /uuli_help/);
+      assert.doesNotMatch(system, /Uuli's pages:/);
+      assert.ok(system.length < 9000, String(system.length));
+      reply = () => ({ value: { summary: 'The light is cyan.' } });
+      assert.ok(await compactContext(id, first.reply.id, 'Keep the color.'));
+      assert.doesNotMatch(systemOf(asked[1]), /uuli_help/);
+      let help = '';
+      reply = async (run) => {
+        help = await callTool(run, 'uuli_help', { topic: 'settings' });
+        return CITES_ONE();
+      };
+      assert.ok(await say(id, 'Where are settings?'));
+      assert.equal(systemOf(asked[2]), system);
+      assert.match(asked[2].input, /The light is cyan/);
+      assert.match(help, /Sources & folders/);
+      assert.doesNotMatch(help, /cyan|Keep the color/);
+    } finally {
+      if (dev === undefined) delete process.env.VITE_UULI_DESKTOP_DEV;
+      else process.env.VITE_UULI_DESKTOP_DEV = dev;
+      await mem.setSetting('access', access);
+    }
+  });
+
   test('long compaction considers the middle and repeats the priority on each pass', async () => {
     const { summarize } = await import('../src/lib/server/compact.ts');
     const { chatTarget } = await import('../src/lib/server/chat-models.ts');

@@ -336,6 +336,8 @@ export interface Gate<E extends Exit = Exit> {
   seal(req: {
     system: Part[];
     prompt: Part[];
+    /** Optional local sizes after masking and filtering, indexed like prompt. */
+    promptBytes?: number[];
     currentQuestion?: string;
     answerShape?: string;
   }): Promise<SealedRequest<E>>;
@@ -583,9 +585,10 @@ export async function openGate<E extends Exit>(
   /** The rule said above fenced words, in one place for `seal` and `sealValue`. */
   const fenceRules = (): string[] => (tag ? [wordsRule(tag)] : []);
 
-  async function render(parts: Part[]): Promise<string> {
+  async function render(parts: Part[], sizes?: number[]): Promise<string> {
     const out: string[] = [];
     for (const p of parts) {
+      const start = out.length;
       if (typeof p === 'string') {
         out.push(p);
       } else if (isPassage(p)) {
@@ -622,6 +625,7 @@ export async function openGate<E extends Exit>(
         const words = await theirWords(p.theirs, may, p.who, p);
         if (words !== null) out.push(words);
       }
+      if (sizes) sizes.push(out.length > start ? Buffer.byteLength(out[start]) : 0);
     }
     return out.filter(Boolean).join('\n\n');
   }
@@ -719,7 +723,7 @@ export async function openGate<E extends Exit>(
           prompt: new Sealed(gate, question ? (await overview()) + '\n\nQuestion: ' + question : '')
         };
       }
-      const prompt = await render(req.prompt);
+      const prompt = await render(req.prompt, req.promptBytes);
       const system = [await render(req.system)];
       system.push(...fenceRules());
       const heard = said();

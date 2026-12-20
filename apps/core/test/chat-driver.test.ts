@@ -2942,3 +2942,186 @@ test('Codex quota replies and account notifications stay out of chat events', as
   assert.equal(planUsage(login)?.week?.left, 67);
   assert.doesNotMatch(JSON.stringify(events), /rateLimits|usedPercent/);
 });
+
+test('Claude fallback uses the last main message including cache, never summed session totals', async () => {
+  const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
+  const { observePlan, planUsage } = await import('../src/lib/server/ai/plan-usage.ts');
+  const login = { cli: 'claude' as const, profileDir: 'fictional-windows' };
+  const events: Record<string, unknown>[] = [];
+  const { child, stdout, push } = await claudeWire((msg) => {
+    if (msg.type === 'control_request' && msg.request.subtype === 'get_usage') {
+      assert.equal(msg.request.skip_behaviors, true);
+      push({
+        type: 'control_response',
+        response: {
+          subtype: 'success',
+          request_id: msg.request_id,
+          response: {
+            rate_limits_available: true,
+            rate_limits: { five_hour: { utilization: 48 }, seven_day: { utilization: 15 } }
+          }
+        }
+      });
+      return;
+    }
+    if (msg.type !== 'user') return;
+    for (const [input_tokens, parent_tool_use_id] of [
+      [7, null],
+      [40, null],
+      [200, 'child']
+    ]) {
+      push({
+        type: 'assistant',
+        parent_tool_use_id,
+        message: {
+          role: 'assistant',
+          model: 'test-model',
+          content: [{ type: 'text', text: 'done' }],
+          usage: {
+            input_tokens,
+            cache_creation_input_tokens: 10,
+            cache_read_input_tokens: 50,
+            output_tokens: 3
+          }
+        }
+      });
+    }
+    push({
+      type: 'result',
+      subtype: 'success',
+      result: 'done',
+      is_error: false,
+      session_id: 'fake',
+      usage: { input_tokens: 99999 },
+      modelUsage: { 'test-model': { contextWindow: 200000 } }
+    });
+  });
+  const ok = await claudeSdk({
+    plan: observePlan(login),
+    cwd: process.env.HOME!,
+    system: 'test',
+    input: JSON.stringify({ type: 'user', message: { role: 'user', content: 'test' } }),
+    schema: null,
+    local: false
+  })({
+    signal: AbortSignal.timeout(5000),
+    env: { HOME: process.env.HOME },
+    executable: '/usr/local/bin/claude',
+    start: () => child as unknown as ReturnType<DriverHost['start']>,
+    emit: (event) => events.push(event)
+  });
+  assert.ok(ok);
+  assert.equal(planUsage(login)?.week?.left, 85);
+  assert.equal(planUsage(login)?.fiveHours?.left, 52);
+  assert.doesNotMatch(JSON.stringify(events), /rate_limits|utilization/);
+  assert.ok(
+    events.some((e) => e.type === 'context.window' && e.used === 103 && e.limit === 200000)
+  );
+  stdout.end();
+  child.emit('exit', 0);
+});
+
+test('Codex window uses the latest call, then drops estimates across a provider compaction', async () => {
+  const w = wire();
+  const events: Record<string, unknown>[] = [];
+  const run = codexApp({ ...base, prompt: 'map!test', backgroundBytes: 4 })({
+    start: w.start,
+    signal: w.controller.signal,
+    env: {},
+    executable: 'codex',
+    emit: (e) => events.push(e)
+  });
+  w.ready(false);
+  function update() {
+    w.send('thread/tokenUsage/updated', {
+      ...ids,
+      tokenUsage: {
+        total: { totalTokens: 2000 },
+        last: { totalTokens: 100, outputTokens: 10 },
+        modelContextWindow: 1000
+      }
+    });
+  }
+  update();
+  w.send('thread/compacted', { ...ids });
+  update();
+  w.send('turn/completed', { ...ids, turn: { id: 'turn', status: 'completed' } });
+  assert.ok(await run);
+  const windows = events.filter((e) => e.type === 'context.window');
+  assert.equal(windows[0].used, 100);
+  assert.deepEqual(windows[0].categories, {
+    messages: 11,
+    background: 1,
+    instructions: 1,
+    other: 87
+  });
+  assert.equal(windows[1].categories, undefined);
+});
+
+test('Claude keeps summary counts without names, deferred tools, free space or extra API requests', async () => {
+  const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
+  const events: Record<string, unknown>[] = [];
+  const { child, stdout, push } = await claudeWire((msg) => {
+    if (msg.type === 'control_request' && msg.request.subtype === 'get_context_usage') {
+      assert.equal(msg.request.detail, 'summary');
+      push({
+        type: 'control_response',
+        response: {
+          subtype: 'success',
+          request_id: msg.request_id,
+          response: {
+            totalTokens: 100,
+            rawMaxTokens: 1000,
+            maxTokens: 900,
+            memoryFiles: [{ path: 'private-file' }],
+            categories: [
+              { kind: 'used', id: 'messages', tokens: 50 },
+              { kind: 'used', id: 'system_tools', tokens: 10 },
+              { kind: 'used', id: 'mcp_tools', tokens: 20 },
+              { kind: 'used', id: 'memory_files', tokens: 10 },
+              { kind: 'used', id: 'unknown', name: 'private-label', tokens: 10 },
+              { kind: 'free', tokens: 800 },
+              { kind: 'buffer', tokens: 100 },
+              { kind: 'deferred', tokens: 900 }
+            ]
+          }
+        }
+      });
+    }
+    if (msg.type === 'user')
+      push({
+        type: 'result',
+        subtype: 'success',
+        result: 'done',
+        is_error: false,
+        session_id: 'fake'
+      });
+  });
+  const ok = await claudeSdk({
+    cwd: process.env.HOME!,
+    system: 'test',
+    input: JSON.stringify({ type: 'user', message: { role: 'user', content: 'test' } }),
+    schema: null,
+    local: false
+  })({
+    signal: AbortSignal.timeout(5000),
+    env: { HOME: process.env.HOME },
+    executable: '/usr/local/bin/claude',
+    start: () => child as unknown as ReturnType<DriverHost['start']>,
+    emit: (e) => events.push(e)
+  });
+  stdout.end();
+  child.emit('exit', 0);
+  assert.ok(ok);
+  assert.deepEqual(
+    events.find((e) => e.type === 'context.window'),
+    {
+      type: 'context.window',
+      used: 100,
+      limit: 1000,
+      reserve: 100,
+      categories: { messages: 50, tools: 30, files: 10, other: 10 }
+    }
+  );
+  assert.doesNotMatch(JSON.stringify(events), /private-file|private-label/);
+});

@@ -93,6 +93,7 @@ export interface BuiltPrompt {
 
 /** What every request names beside its words. */
 interface CallOptions {
+  backgroundBytes?: number;
   bindInput?: BindInput;
   agent: AgentChoice;
   /** The answer's JSON schema. Without one the answer is text. */
@@ -1301,6 +1302,7 @@ async function send<T>(
             cwd: native?.folder ?? cwd,
             system,
             prompt: req.prompt,
+            backgroundBytes: req.backgroundBytes,
             servers,
             uploads,
             writes: permit?.writes,
