@@ -200,6 +200,7 @@ export const LIVE_TOOLS = {
   read_calendar: { label: 'Your chat read your calendar', does: 'read' },
   search_messages: { label: 'Your chat searched your messages', does: 'read' },
   search_mail: { label: 'Your chat searched your mail', does: 'read' },
+  uuli_help: { label: 'Your chat checked Uuli help', does: 'read' },
   search_memory: { label: 'Your chat searched what Uuli knows', does: 'read' },
   read_text: { label: 'Your chat read one whole text', does: 'read' },
   search_web: { label: 'Your chat read web search results', does: 'read' },
