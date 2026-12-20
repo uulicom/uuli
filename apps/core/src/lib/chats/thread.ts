@@ -410,7 +410,15 @@ export async function refresh(state: Thread, id: string): Promise<boolean> {
     state.lines[id] = merge(id, state.lines[id] ?? [], j.messages, new Set(j.queued ?? []));
     if (state.liveSets) {
       if (j.thinking && j.liveSets?.length) state.liveSets[id] = j.liveSets;
-      else delete state.liveSets[id];
+      // Linking removes the live proposal just before its answer is inserted.
+      // Keep the same approval card until the answer takes ownership.
+      else if (
+        !j.thinking ||
+        j.messages.some((m) =>
+          m.sets?.some((s) => state.liveSets?.[id]?.some((prior) => prior.id === s.id))
+        )
+      )
+        delete state.liveSets[id];
     }
     if (state.titles && j.chat?.title) state.titles[id] = j.chat.title;
     if (!j.thinking) settleFiles(id, j.messages);

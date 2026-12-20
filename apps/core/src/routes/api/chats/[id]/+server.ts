@@ -63,11 +63,17 @@ const withAnswerSets = (chat: string, said: Said): Said => ({
 });
 
 export async function GET({ params }) {
-  const found = await getChat(params.id);
+  const answering = waiting(params.id).thinking;
+  let found = await getChat(params.id);
   if (!found) error(404);
   await restorePreviewDecisions(params.id, found.messages).catch(() => {
     console.error('Uuli could not display older preview approvals.');
   });
+  // The answer may have landed while we read the chat and restored approvals.
+  if (answering && !waiting(params.id).thinking) {
+    found = await getChat(params.id);
+    if (!found) error(404);
+  }
   return json({
     ...found,
     messages: withSets(params.id, found.messages),
