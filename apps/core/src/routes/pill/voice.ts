@@ -1,6 +1,13 @@
 import type { Front } from './shell.ts';
 import type { Strokes } from '#lib/screen/geometry.ts';
 
+// 10 minutes of mono 16 kHz Float32 is 38.4 MB, below the local server's 50 MB limit.
+export const HOLD_SECONDS = 600;
+export function timeLeft(seconds: number) {
+  const left = Math.max(0, Math.ceil(seconds));
+  return Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+}
+
 export type Editor = {
   composer?: import('#lib/voice/composer-dictation.ts').ComposerHold;
   id?: string;

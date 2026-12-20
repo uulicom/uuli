@@ -519,7 +519,7 @@ fn tick(app: &AppHandle) {
                 locked,
                 started,
             } => {
-                if started.elapsed().as_secs() >= 120 {
+                if started.elapsed().as_secs() >= 610 {
                     stage.hide(mtm);
                     tell(app, STAGE, "rest()");
                     tell(app, PILL, "drawn(null)");
@@ -611,6 +611,9 @@ pub(super) fn voice_control(app: &AppHandle) -> bool {
             && std::env::var_os("UULI_SERVER_URL").is_none())
 }
 
+// A focused recorder can reuse or reject an already registered shortcut without starting audio.
+static CAPTURE_UNTIL: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
 /// Only this copy's main window can change these preferences.
 #[tauri::command]
 pub async fn pill_settings(
@@ -620,10 +623,16 @@ pub async fn pill_settings(
     dictation: Option<String>,
     cancel: Option<String>,
     forget_app: Option<String>,
+    capture: Option<bool>,
 ) -> Result<Value, String> {
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = app.clone();
     app.run_on_main_thread(move || {
+        if let Some(listening) = capture {
+            if let Ok(mut until) = CAPTURE_UNTIL.lock() {
+                *until = listening.then(|| std::time::Instant::now() + Duration::from_secs(30));
+            }
+        }
         let result = if let Some(key) = forget_app {
             if !voice_control(&handle) {
                 let _ = tx.send(Err("unavailable"));
@@ -817,15 +826,61 @@ pub fn toggle(app: &AppHandle) {
 fn voice_key(keys: &str) -> Result<Shortcut, &'static str> {
     let key = keys.parse::<Shortcut>().map_err(|_| "invalid")?;
     let code = key.key.to_string();
-    if !key
-        .mods
-        .intersects(Modifiers::SUPER | Modifiers::CONTROL | Modifiers::ALT)
-        || !(code.starts_with("Key")
-            || code.starts_with("Digit")
-            || matches!(
-                code.as_str(),
-                "Space" | "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight"
-            ))
+    let function = code
+        .strip_prefix('F')
+        .and_then(|n| n.parse::<u8>().ok())
+        .is_some_and(|n| (1..=20).contains(&n));
+    if !function
+        && (!key
+            .mods
+            .intersects(Modifiers::SUPER | Modifiers::CONTROL | Modifiers::ALT)
+            || !(code.starts_with("Key")
+                || code.starts_with("Digit")
+                || matches!(
+                    code.as_str(),
+                    "Space"
+                        | "ArrowUp"
+                        | "ArrowDown"
+                        | "ArrowLeft"
+                        | "ArrowRight"
+                        | "Equal"
+                        | "Minus"
+                        | "BracketRight"
+                        | "BracketLeft"
+                        | "Enter"
+                        | "Quote"
+                        | "Semicolon"
+                        | "Backslash"
+                        | "Comma"
+                        | "Slash"
+                        | "Period"
+                        | "Tab"
+                        | "Backquote"
+                        | "Backspace"
+                        | "Insert"
+                        | "Home"
+                        | "PageUp"
+                        | "Delete"
+                        | "End"
+                        | "PageDown"
+                        | "NumpadDecimal"
+                        | "NumpadMultiply"
+                        | "NumpadAdd"
+                        | "NumpadDivide"
+                        | "NumpadEnter"
+                        | "NumpadSubtract"
+                        | "NumpadEqual"
+                        | "Numpad0"
+                        | "Numpad1"
+                        | "Numpad2"
+                        | "Numpad3"
+                        | "Numpad4"
+                        | "Numpad5"
+                        | "Numpad6"
+                        | "Numpad7"
+                        | "Numpad8"
+                        | "Numpad9"
+                )))
     {
         return Err("invalid");
     }
@@ -839,6 +894,15 @@ fn register_voice(app: &AppHandle, key: Shortcut, mode: &'static str) -> Result<
     app.global_shortcut()
         .on_shortcut(key, move |app, _, event| {
             let down = event.state() == ShortcutState::Pressed;
+            if down && CAPTURE_UNTIL.lock().is_ok_and(|until| until.is_some_and(|end| end > std::time::Instant::now())) {
+                if let Some(main) = app.get_webview_window(crate::MAIN).filter(|w| w.is_focused().unwrap_or(false)) {
+                    if let Some(s) = state().as_ref() {
+                        let value = if mode == "agent" { &s.voice } else { &s.dictation };
+                        let _ = main.eval(format!("window.dispatchEvent(new CustomEvent('uuli-bound-shortcut',{{detail:{}}}))", json!(value)));
+                    }
+                    return;
+                }
+            }
             let original = down.then(native::front).flatten();
             let Some(id) = audio::edge(mode, down, original.as_ref()) else {
                 return;
@@ -1751,6 +1815,10 @@ mod tests {
         for keys in [
             "Control+Alt+KeyV",
             "Command+Digit3",
+            "F13",
+            "Control+Period",
+            "Alt+PageDown",
+            "Command+NumpadEnter",
             "Alt+Space",
             "Command+ArrowUp",
             "Command+ArrowDown",

@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import Dropdown from '#lib/ui/Dropdown.svelte';
   import Button from '#lib/ui/Button.svelte';
   import Microphone from '#lib/voice/Microphone.svelte';
   import Toggle from '#lib/ui/Toggle.svelte';
@@ -24,38 +23,7 @@
   type Shortcut = Binding | 'cancel';
   const bindings: Shortcut[] = ['dictation', 'voice', 'cancel'];
   const cancelLabel = $derived(shortcutLabel(settings?.cancel ?? 'Escape'));
-  const modifiers = [
-    'Control+Alt',
-    'Control+Shift',
-    'Alt+Shift',
-    'Command+Shift',
-    'Control+Command',
-    'Alt+Command',
-    'Control+Alt+Shift',
-    'Control',
-    'Alt',
-    'Command'
-  ].map((value) => ({ value, label: shortcutLabel(value) }));
-  const keyOptions = [
-    'ArrowUp',
-    'ArrowDown',
-    'ArrowLeft',
-    'ArrowRight',
-    'Space',
-    ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
-  ].map((k) => ({
-    value: k.length > 1 ? k : (/\d/.test(k) ? 'Digit' : 'Key') + k,
-    label: shortcutLabel(k)
-  }));
-  let modifier = $state('Command');
-  let key = $state('ArrowDown');
-  const selection = $derived(modifier + '+' + key);
-  // The recorder can capture more modifiers than the picker lists.
-  const modifierOptions = $derived(
-    modifiers.some((m) => m.value === modifier)
-      ? modifiers
-      : [...modifiers, { value: modifier, label: shortcutLabel(modifier) }]
-  );
+  let pressed = $state('');
   let saving = $state(false);
   let recording = $state<Shortcut | null>(null);
   let error = $state('');
@@ -86,7 +54,7 @@
       else if (reason === 'duplicate')
         error = 'Ask Uuli, Dictation and Cancel each need a different shortcut.';
       else if (reason === 'invalid')
-        error = 'Choose a modifier and a letter, number, arrow or Space.';
+        error = 'Try another key with Command, Option or Control, or use a function key.';
       else if (reason === 'reserved') error = 'Control + Option + U already opens Ask Uuli.';
       else error = 'Uuli could not load or save these settings. Try again.';
     } finally {
@@ -103,38 +71,39 @@
 
   function choose(name: Shortcut) {
     error = '';
-    const saved = settings?.[name];
-    const parts =
-      (name === 'cancel' && (!saved || saved === 'Escape') ? 'Control+Shift+KeyX' : saved)?.split(
-        '+'
-      ) ?? [];
-    key = parts.pop() ?? (name === 'voice' ? 'ArrowDown' : 'ArrowUp');
-    modifier = parts.join('+') || 'Command';
+    pressed = '';
     recording = recording === name ? null : name;
   }
 
   function record(e: KeyboardEvent) {
     if (!recording) return;
-    if (
-      e.key === 'Tab' ||
-      (e.target instanceof HTMLElement &&
-        e.target.closest('[role=combobox],[role=listbox]') &&
-        ((!e.altKey && !e.metaKey && !e.ctrlKey) ||
-          e.target.getAttribute('aria-expanded') === 'true')) ||
-      (e.key === 'Enter' && e.target instanceof HTMLButtonElement)
-    )
+    if (e.key === 'Tab' && !e.metaKey && !e.altKey && !e.ctrlKey) {
+      recording = null;
       return;
+    }
     e.preventDefault();
     e.stopImmediatePropagation();
-    if (e.repeat || ['Meta', 'Control', 'Alt', 'Shift'].includes(e.key)) return;
+    if (e.repeat) return;
     if (e.key === 'Escape') {
       recording = null;
       error = '';
       return;
     }
+    if (['Meta', 'Control', 'Alt', 'Shift'].includes(e.key)) {
+      pressed = [
+        e.ctrlKey && 'Control',
+        e.altKey && 'Alt',
+        e.shiftKey && 'Shift',
+        e.metaKey && 'Command'
+      ]
+        .filter(Boolean)
+        .join('+');
+      return;
+    }
+    if (e.type !== 'keydown') return;
     const voice = voiceShortcut(e);
     if (!voice) {
-      error = 'Hold Command, Control or Option and press a letter, number, arrow or Space.';
+      error = 'Hold Command, Control or Option with a key, or press F1 to F20.';
       return;
     }
     saveShortcut(voice);
@@ -152,9 +121,28 @@
       recording = null;
       error = '';
     };
+    const existing = (event: Event) => {
+      const key = (event as CustomEvent<string>).detail;
+      if (key && [settings?.voice, settings?.dictation].includes(key)) saveShortcut(key);
+    };
+    const timer = setTimeout(cancel, 30_000);
+    const outside = (e: PointerEvent) => {
+      if (!(e.target instanceof Element && e.target.closest('.listening'))) cancel();
+    };
+    const listen = (capture: boolean) =>
+      void bridge?.invoke('pill_settings', { capture }).catch(() => {});
+    listen(true);
+    window.addEventListener('pointerdown', outside, true);
+    window.addEventListener('uuli-bound-shortcut', existing);
+    window.addEventListener('keyup', record, true);
     window.addEventListener('keydown', record, true);
     window.addEventListener('blur', cancel);
     return () => {
+      clearTimeout(timer);
+      listen(false);
+      window.removeEventListener('pointerdown', outside, true);
+      window.removeEventListener('uuli-bound-shortcut', existing);
+      window.removeEventListener('keyup', record, true);
       window.removeEventListener('keydown', record, true);
       window.removeEventListener('blur', cancel);
     };
@@ -201,7 +189,7 @@
     {@const suggestion = agent ? 'Command+ArrowDown' : 'Command+ArrowUp'}
     {@const suggested =
       guided && settings && !keys && settings[agent ? 'dictation' : 'voice'] !== suggestion}
-    {@const shownKeys = choosing ? selection : suggested ? suggestion : keys}
+    {@const shownKeys = choosing ? pressed : suggested ? suggestion : keys}
     {@const active = cancel || (agent ? settings?.active : settings?.dictationActive)}
     <div
       id={cancel ? 'cancel-shortcut' : agent ? 'ask-shortcut' : 'dictation-shortcut'}
@@ -213,24 +201,14 @@
           <h3 class="text-reading font-semibold">{title}</h3>
           {#if choosing}
             <p class="text-small text-content-secondary mt-1" role="status">
-              Press a shortcut for {title}, or choose the keys below.
+              Press your shortcut to save it. Escape cancels.
             </p>
-            <div class="mt-3 grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2">
-              <Dropdown
-                size="sm"
-                label="{title} modifiers"
-                options={modifierOptions}
-                bind:value={modifier}
-              />
-              <span class="text-content-muted">+</span>
-              <Dropdown size="sm" label="{title} key" options={keyOptions} bind:value={key} />
-            </div>
           {:else}
             <p class="text-content-secondary text-small mt-1 max-w-[34rem]">
               {cancel
                 ? 'Stop Ask Uuli or Dictation and dismiss the pill, even while another app has focus.'
                 : agent
-                  ? `In another app, hold to speak and draw on the window. Release to ask Uuli. ${cancelLabel} cancels.`
+                  ? `Hold to speak and draw on the window. Release to ask Uuli. ${cancelLabel} cancels.`
                   : 'Hold to speak. Release to type at your cursor and copy your words to the clipboard. Typing requires Accessibility.'}
             </p>
             {#if keys && !active}
@@ -240,8 +218,9 @@
             {/if}
           {/if}
         </div>
-        {#if shownKeys}
+        {#if choosing || shownKeys}
           <div
+            class:listening={choosing}
             class="shortcut-panel bg-surface-page border-border-control rounded-12 border"
             role="group"
             aria-label="{title} shortcut"
@@ -250,7 +229,13 @@
               {#if suggested && !choosing}
                 <span class="text-content-muted text-small">Suggested</span>
               {/if}
-              <VoiceKeys size="lg" label={shortcutLabel(shownKeys)} />
+              {#if shownKeys}
+                <VoiceKeys size="lg" label={shortcutLabel(shownKeys)} />
+              {:else}
+                <span class="text-accent-label grid h-9 place-items-center font-medium">
+                  Press keys…
+                </span>
+              {/if}
             </div>
             <div class="actions border-border-subtle grid border-t">
               {#if choosing}
@@ -260,25 +245,17 @@
                   aria-label={`Cancel for ${title}`}
                   onclick={() => choose(name)}
                 >
-                  Cancel
-                </Button>
-                <Button
-                  variant="quiet"
-                  class="text-accent-label!"
-                  size="sm"
-                  onclick={() => saveShortcut(selection)}
-                >
-                  Save shortcut
+                  Cancel recording
                 </Button>
               {:else if suggested}
                 <Button
                   variant="quiet"
                   size="sm"
                   disabled={saving}
-                  aria-label={`Choose keys for ${title}`}
+                  aria-label={`Record shortcut for ${title}`}
                   onclick={() => choose(name)}
                 >
-                  Choose keys
+                  Record shortcut
                 </Button>
                 <Button
                   variant="quiet"
@@ -305,10 +282,10 @@
                   size="sm"
                   class="text-accent-label!"
                   disabled={saving}
-                  aria-label={`Change shortcut for ${title}`}
+                  aria-label={`Record shortcut for ${title}`}
                   onclick={() => choose(name)}
                 >
-                  Change shortcut
+                  Record shortcut
                 </Button>
               {/if}
             </div>
@@ -319,10 +296,10 @@
             size="sm"
             class="justify-self-end"
             disabled={!settings || saving}
-            aria-label={`Set shortcut for ${title}`}
+            aria-label={`Record shortcut for ${title}`}
             onclick={() => choose(name)}
           >
-            Set shortcut
+            Record shortcut
           </Button>
         {/if}
       </div>
@@ -367,6 +344,12 @@
   .shortcut {
     grid-template-columns: minmax(0, 1fr) 16.5rem;
     column-gap: 1.5rem;
+  }
+  .listening {
+    border-color: var(--color-accent-label);
+  }
+  .listening .actions {
+    grid-template-columns: 1fr;
   }
   .actions {
     grid-template-columns: 2fr 3fr;

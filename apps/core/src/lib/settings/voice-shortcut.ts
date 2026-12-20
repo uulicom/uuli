@@ -2,11 +2,10 @@ type Keys = Pick<KeyboardEvent, 'code' | 'altKey' | 'ctrlKey' | 'metaKey' | 'shi
 
 /** Use physical keys so Option does not turn the shortcut into a special character. */
 export function voiceShortcut(e: Keys): string | null {
-  if (
-    !(e.ctrlKey || e.altKey || e.metaKey) ||
-    !/^(Key[A-Z]|Digit[0-9]|Space|Arrow(?:Up|Down|Left|Right))$/.test(e.code)
-  )
-    return null;
+  const fn = /^F(?:[1-9]|1\d|20)$/.test(e.code);
+  const supported =
+    /^(Key[A-Z]|Digit[0-9]|Space|Arrow(?:Up|Down|Left|Right)|Equal|Minus|BracketRight|BracketLeft|Enter|Quote|Semicolon|Backslash|Comma|Slash|Period|Tab|Backquote|Backspace|Numpad(?:[0-9]|Decimal|Multiply|Add|Divide|Enter|Subtract|Equal)|Insert|Home|PageUp|Delete|End|PageDown)$/;
+  if (!fn && (!(e.ctrlKey || e.altKey || e.metaKey) || !supported.test(e.code))) return null;
   return [
     e.ctrlKey && 'Control',
     e.altKey && 'Alt',
@@ -21,6 +20,17 @@ export function voiceShortcut(e: Keys): string | null {
 export function shortcutLabel(keys: string) {
   return keys
     .replace(/\bAlt\b/, 'Option')
+    .replace('BracketLeft', '[')
+    .replace('BracketRight', ']')
+    .replace('Quote', "'")
+    .replace('Backquote', '`')
+    .replace('Backslash', '\\')
+    .replace('Slash', '/')
+    .replace(/Comma$/, ',')
+    .replace('Period', '.')
+    .replace('Semicolon', ';')
+    .replace('PageUp', 'Page Up')
+    .replace('PageDown', 'Page Down')
     .replace('ArrowUp', '↑')
     .replace('ArrowDown', '↓')
     .replace('ArrowLeft', '←')
@@ -42,6 +52,7 @@ export interface VoicePreferences {
 }
 
 type Changes = {
+  capture?: boolean;
   shown?: boolean;
   voice?: string;
   dictation?: string;

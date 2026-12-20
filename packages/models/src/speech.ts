@@ -61,7 +61,7 @@ export function speechService({
       child.unref();
       child.channel?.unref();
       clearTimeout(timer);
-      // A press can precede the final audio by the full two-minute shortcut hold.
+      // Long shortcut holds renew this lease. Abandoned recordings still release memory.
       const delay = recording
         ? 125_000
         : pressure === 'normal'

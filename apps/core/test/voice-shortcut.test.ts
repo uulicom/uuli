@@ -1,6 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { micMessage, micState, monoSamples, warpDictation } from '../src/routes/pill/voice.ts';
+import {
+  HOLD_SECONDS,
+  timeLeft,
+  micMessage,
+  micState,
+  monoSamples,
+  warpDictation
+} from '../src/routes/pill/voice.ts';
 import {
   activeShortcut,
   cancelShortcutMatches,
@@ -8,8 +15,21 @@ import {
   voiceShortcut
 } from '../src/lib/settings/voice-shortcut.ts';
 
+test('long holds show time remaining and fit one local transcription request', () => {
+  assert.equal(timeLeft(HOLD_SECONDS), '10:00');
+  assert.equal(timeLeft(HOLD_SECONDS - 120), '8:00');
+  assert.equal(timeLeft(9.8), '0:10');
+  assert.equal(timeLeft(-1), '0:00');
+  assert.ok(HOLD_SECONDS * 16000 * Float32Array.BYTES_PER_ELEMENT < 50_000_000);
+  assert.equal(shortcutLabel('Command+Comma'), 'Command + ,');
+});
+
 test('voice shortcuts use the physical key and Mac modifier names', () => {
   const press = { code: 'KeyV', ctrlKey: true, altKey: true, metaKey: false, shiftKey: false };
+  assert.equal(voiceShortcut({ ...press, code: 'F13', ctrlKey: false, altKey: false }), 'F13');
+  assert.equal(voiceShortcut({ ...press, code: 'F21' }), null);
+  assert.equal(voiceShortcut({ ...press, code: 'BracketRight' }), 'Control+Alt+BracketRight');
+  assert.equal(voiceShortcut({ ...press, code: 'NumpadEnter' }), 'Control+Alt+NumpadEnter');
   assert.equal(voiceShortcut(press), 'Control+Alt+KeyV');
   assert.equal(shortcutLabel(voiceShortcut(press)!), 'Control + Option + V');
   assert.equal(shortcutLabel('Command+Digit3'), 'Command + 3');
