@@ -1,5 +1,7 @@
 # ai
 
+- `local-catalog.ts` gives Codex the current turn's local tools with deferred schemas in Dev. Each call goes through the authenticated live handler.
+
 The only way a request leaves the Mac for an AI or ElevenLabs, each recorded first. Paths are from `apps/core/`. Decision: `docs/decisions/2026-11-21_what-left-this-mac.md`.
 
 - `native-work.ts` binds the daily Dev Auto session to a provider, checkout and reviewed CLI overrides. See `docs/decisions/2026-12-19_native-work-sessions.md` and `docs/decisions/2026-12-19_developer-mode.md`.
