@@ -1,14 +1,14 @@
 <script lang="ts">
+  import { clock, dateWords } from '@uuli/contract';
   import type { PlanUsage, PlanWindow } from './models.ts';
   import UsageRing from './UsageRing.svelte';
 
   let { usage }: { usage: PlanUsage } = $props();
   let now = $state(Date.now());
-  const format = new Intl.DateTimeFormat(undefined, {
-    weekday: 'short',
-    hour: 'numeric',
-    minute: '2-digit'
-  });
+  function format(at: number) {
+    const date = new Date(at);
+    return dateWords(date) + ' at ' + clock(date);
+  }
   $effect(() => {
     const { week, fiveHours } = usage;
     now = Date.now();
@@ -28,8 +28,8 @@
         ? 'text-status-caution-label'
         : 'text-content-secondary'}"
       title={'Updated ' +
-        format.format(usage.asOf) +
-        (window.resetsAt ? ' · Resets ' + format.format(window.resetsAt) : '')}
+        format(usage.asOf) +
+        (window.resetsAt ? ' · Resets ' + format(window.resetsAt) : '')}
     >
       <UsageRing left={window.left} />
       {window.left}% {label} left
