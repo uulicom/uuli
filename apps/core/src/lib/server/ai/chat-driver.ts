@@ -472,7 +472,8 @@ export function reviewTool(
         args as Record<string, unknown>,
         endpoint === 'https://mcp.linear.app/mcp',
         lookup,
-        endpoint === 'https://mcp.slack.com/mcp'
+        endpoint === 'https://mcp.slack.com/mcp',
+        origin?.server === 'codex_apps'
       ))
     )
       return false;

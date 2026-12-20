@@ -77,6 +77,7 @@ type Tool = {
   end: number | null;
   status: 'incomplete' | 'ok' | 'failed' | 'declined' | 'cancelled';
   result_bytes: number | null;
+  external_group?: number;
 };
 type Observation = {
   kind: 'message' | 'cumulative';
@@ -125,6 +126,7 @@ export class DevCall {
   private readonly cli: Provider;
   private readonly start: number;
   private readonly tools = new Map<string, Tool>();
+  private readonly external = new Map<string, number>();
   private thinkingBlock: number | null = null;
   private readonly answers = new Set<string>();
   private readonly messages = new Map<string, Observation>();
@@ -155,7 +157,25 @@ export class DevCall {
     this.steps.push(step);
   }
 
-  private tool(id: unknown, name: string, done: boolean, status: Tool['status'], content: unknown) {
+  // Number external tools in order of first use within this call. Never compare arguments.
+  private externalGroup(name: unknown, server: unknown) {
+    if (typeof name !== 'string' || !name || name.length > 512) return;
+    if (server !== undefined && (typeof server !== 'string' || !server || server.length > 512))
+      return;
+    const key = JSON.stringify([server, name]);
+    const group = this.external.get(key) ?? this.external.size + 1;
+    this.external.set(key, group);
+    return group;
+  }
+
+  private tool(
+    id: unknown,
+    name: unknown,
+    done: boolean,
+    status: Tool['status'],
+    content: unknown,
+    server?: unknown
+  ) {
     if (typeof id !== 'string' || !id || id.length > 512) {
       this.truncated = true;
       return;
@@ -169,13 +189,14 @@ export class DevCall {
       }
       t = {
         kind: 'tool',
-        tool: name,
+        tool: label(name, server),
         at: done ? null : now,
         ms: null,
         end: null,
         status: 'incomplete',
         result_bytes: null
       };
+      if (t.tool === 'external') t.external_group = this.externalGroup(name, server);
       this.tools.set(id, t);
       this.steps.push(t);
     }
@@ -267,7 +288,7 @@ export class DevCall {
             continue;
           }
           if (e.type === 'assistant' && b.type === 'tool_use')
-            this.tool(b.id, label(b.name), false, 'incomplete', null);
+            this.tool(b.id, b.name, false, 'incomplete', null);
           if (
             e.type === 'user' &&
             b.type === 'tool_result' &&
@@ -295,7 +316,7 @@ export class DevCall {
         (item.status && item.status !== 'completed');
       this.tool(
         item.id,
-        item.type === 'mcp_tool_call' ? label(item.tool, item.server) : label(item.type),
+        item.type === 'mcp_tool_call' ? item.tool : item.type,
         e.type === 'item.completed',
         item.status === 'declined'
           ? 'declined'
@@ -304,7 +325,8 @@ export class DevCall {
             : failed
               ? 'failed'
               : 'ok',
-        result.content ?? result.structured_content ?? item.aggregated_output
+        result.content ?? result.structured_content ?? item.aggregated_output,
+        item.type === 'mcp_tool_call' ? item.server : undefined
       );
     } catch {
       this.truncated = true;

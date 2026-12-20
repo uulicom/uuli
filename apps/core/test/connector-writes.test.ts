@@ -275,3 +275,76 @@ test('a deliberate later edit can restore a value but a replay cannot', async ()
   assert.ok(await restore.begin('restore', 'profile', 'save_issue', args, true));
   restore.close();
 });
+
+test('a namespaced generation can be polled repeatedly but cannot be submitted twice', async () => {
+  for (const prefix of ['film.', 'animation_studio.']) {
+    const { turn, report } = await fixture();
+    const guard = turn();
+    const run = async (id: string, tool: string, args: Record<string, unknown>) => {
+      const allowed = await guard.begin(
+        id,
+        'profile',
+        prefix + tool,
+        args,
+        false,
+        undefined,
+        false,
+        true
+      );
+      if (allowed) await guard.complete(id, true, {});
+      return allowed;
+    };
+    const args = { prompt: 'A leaf in a breeze' };
+    assert.ok(await run('1', 'whoami', {}));
+    assert.ok(await run('2', 'get_model', { model: 'test' }));
+    assert.ok(await run('3', 'generate_video', args));
+    assert.ok(await run('4', 'get_task', { id: 'task1' }));
+    assert.ok(await run('5', 'get_task', { id: 'task1' }));
+    assert.equal(report.summary(), '');
+    assert.equal(await run('6', 'generate_video', args), false);
+    assert.match(report.summary(), /already confirmed/);
+    assert.equal(report.summary().match(/service confirmed a change/g)?.length, 1);
+    assert.ok(await run('7', 'get_or_create_task', { id: 'task1' }));
+    assert.equal(await run('8', 'get_or_create_task', { id: 'task1' }), false);
+    guard.close();
+  }
+});
+
+test('hosted inbox lookups can repeat after errors without false write receipts', async () => {
+  const { turn, report } = await fixture();
+  const guard = turn();
+  const begin = (id: string, tool: string, hosted = true) =>
+    guard.begin(id, 'profile', tool, { query: 'inboxes' }, false, undefined, false, hosted);
+  for (const tool of [
+    'mail.search_email_ids',
+    'mail.batch_read_email',
+    'chat.search_messages',
+    'chat.slack_read_thread',
+    'calendar.list_events',
+    'demo.get_status'
+  ]) {
+    assert.ok(await begin('one', tool));
+    await guard.complete('one', false, {});
+    for (const id of ['two', 'three']) {
+      assert.ok(await begin(id, tool));
+      await guard.complete(id, true, {});
+    }
+  }
+  assert.equal(report.summary(), '');
+  for (const tool of [
+    'mail.send_message',
+    'chat.search_and_post',
+    'mail.get_or_create_draft',
+    'mail.read_and_mark_seen',
+    'demo.unknown',
+    'other.nested.get_task'
+  ]) {
+    assert.ok(await begin('first', tool));
+    await guard.complete('first', true, {});
+    assert.equal(await begin('again', tool), false);
+  }
+  assert.ok(await begin('foreign', 'other.get_status', false));
+  await guard.complete('foreign', true, {});
+  assert.equal(await begin('foreign2', 'other.get_status', false), false);
+  guard.close();
+});
