@@ -58,7 +58,9 @@ Keep a clean checkout of `main` and fast-forward it from origin. Start each feat
    at most 5 times in 10 minutes. Later failures after the window opens keep the error dialog and quit. The window
    reloads after a restart, through the sign-in again, with the same key.
 5. Holds Node's stdin open, so Node exits whenever the shell dies, Force Quit
-   included. On quit: SIGTERM to Node, up to 10 seconds, then SIGKILL. A
+   included. On Mac, Quit hides the windows, then a worker stops the core and
+   closes the vault before asking the shell to exit. Log only their elapsed times.
+   On quit send SIGTERM to Node, wait up to 10 seconds, then send SIGKILL. A
    SIGTERM, SIGINT or SIGHUP to the shell quits the same way. Windows has no
    SIGTERM (`src/server/windows.rs`): on quit the shell closes Node's stdin,
    gives it up to 10 seconds, then ends it. Node also runs in a job object
