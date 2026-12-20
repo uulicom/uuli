@@ -1,5 +1,6 @@
 import { summarize } from './compact.ts';
-import { carried } from '../chats/context.ts';
+import { carried, contextLines } from '../chats/context.ts';
+import { retireThread } from './ai/continuity.ts';
 import type { FolderDefaults } from '../chats/models.ts';
 import {
   APPLY_DEFAULTS,
@@ -809,6 +810,7 @@ export async function compactContext(
       [id, answer, JSON.stringify({ carry: [], compaction: { text, files } })]
     );
     if (!updated.rows.length) return stale();
+    retireThread(id);
     record('chat.context', { outcome: 'fresh' });
     return true;
   } finally {
@@ -843,6 +845,15 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         const retry = found.messages.find((m) => asking.has(m.id) && m.trail?.carry !== undefined);
         const { past, history, files } = workingHistory(previous, outcomes, summaries, retry);
         const snapshots = await earlierFiles(id, files);
+        // After a shortened cold start, the live provider holds that selection
+        // followed by the exchange. Resolve references anew for the next check.
+        const prior = previous.at(-1)?.trail?.contextReport;
+        let resumeHistory: Turn[] | undefined;
+        if (prior?.ranges && previous.at(-1)?.trail?.carry === undefined && prior.through) {
+          const keep = new Set(contextLines(history, prior).map((m) => m.id));
+          const last = history.findIndex((m) => m.id === prior.through);
+          if (last >= 0) resumeHistory = history.filter((m, i) => i > last || keep.has(m.id));
+        }
         const { question, attachments } = joinQuestions(l.asking);
         const reviewed = l.asking.some((w) => w.reviewed);
         // Check the rest of a combined turn independently of the reviewed text.
@@ -920,6 +931,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
                 question,
                 unreviewed,
                 history,
+                resumeHistory,
                 through: retry?.id ?? previous.at(-1)?.id,
                 context,
                 signal: stop.signal,

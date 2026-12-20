@@ -90,6 +90,22 @@ type Signal =
   | 'structured_start'
   | 'stream_stop'
   | 'retry'
+  | 'thread_reused'
+  | 'thread_ineligible'
+  | 'thread_unmatched'
+  | 'thread_cold'
+  | 'thread_pending'
+  | 'thread_context'
+  | 'thread_history'
+  | 'thread_scope'
+  | 'thread_identity'
+  | 'thread_catalog'
+  | 'thread_tool'
+  | 'thread_request'
+  | 'thread_item'
+  | 'thread_cancelled'
+  | 'thread_cleanup'
+  | 'thread_held'
   | 'turn_start'
   | 'reasoning'
   | 'response'
@@ -171,6 +187,28 @@ export class DevCall {
         if (this.steps.length < 2048) this.steps.push({ kind, at: since(this.start) });
         else this.truncated = true;
       };
+      if (
+        e.type === 'thread.state' &&
+        [
+          'reused',
+          'ineligible',
+          'unmatched',
+          'cold',
+          'pending',
+          'context',
+          'history',
+          'scope',
+          'identity',
+          'catalog',
+          'tool',
+          'request',
+          'item',
+          'cancelled',
+          'cleanup',
+          'held'
+        ].includes(String(e.phase))
+      )
+        signal(('thread_' + String(e.phase)) as Signal);
       // Time the provider stream independently of rendered text. Never record block
       // bodies, deltas, signatures, arbitrary block names or provider identifiers.
       if (this.cli === 'claude' && e.type === 'stream_event') {

@@ -1,3 +1,4 @@
+import { retireThread } from '../ai/continuity.ts';
 import type { scope } from '../diagnostics.ts';
 import type { PageVisit } from '#lib/chats/progress.ts';
 // One chat turn's read tools: a token made for that one call, and every line the tools
@@ -114,13 +115,13 @@ export interface WriteTurn {
 }
 
 export interface LiveTurn {
+  capabilityHelp?: ReadonlyMap<string, string>;
   guide?: import('../ai/chat-instructions.ts').ChatGuide;
   snapshots?: import('../chat-files.ts').ChatFile[];
   native?: import('../ai/native-work.ts').NativeWork;
   ask?: import('../ai/questions.ts').QuestionHandler;
   mode?: ChatMode;
   diagnostics?: ReturnType<typeof scope>;
-  capabilityHelp?: ReadonlyMap<string, string>;
   onTool?: () => void;
   decision?: (text: string) => void;
   shareUpdate?: (text: string, blocked?: boolean) => boolean;
@@ -378,6 +379,7 @@ export function enableCredentialRequests(
 }
 
 export function closeChatTurns(chat: string) {
+  retireThread(chat);
   for (const turn of open.values()) if (turn.chat === chat) closeTurn(turn);
 }
 

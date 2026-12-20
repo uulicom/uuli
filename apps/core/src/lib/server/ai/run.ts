@@ -766,6 +766,20 @@ async function runDriver(
     child.stderr.resume();
     return child;
   };
+  function stopProcess(process: ReturnType<DriverHost['start']>) {
+    if (process.exitCode !== null || process.signalCode !== null) return;
+    process.stdin.end();
+    process.kill('SIGTERM');
+    const kill = setTimeout(() => process.kill('SIGKILL'), STOP_GRACE_MS);
+    kill.unref();
+    process.once('exit', () => clearTimeout(kill));
+  }
+  const detach = () => {
+    if (!child || signal.aborted) throw Error('No active provider');
+    const process = child;
+    child = undefined;
+    return () => stopProcess(process);
+  };
   const stopped = new Promise<boolean>((resolve) =>
     signal.addEventListener('abort', () => resolve(false), { once: true })
   );
@@ -776,20 +790,13 @@ async function runDriver(
   try {
     const ok =
       !signal.aborted &&
-      (await Promise.race([driver({ ...options, start, emit, signal }), stopped]));
+      (await Promise.race([driver({ ...options, start, emit, signal, detach }), stopped]));
     return { code: ok && !signal.aborted ? 0 : 1, stdout: events.join('\n'), stderr: '', timedOut };
   } finally {
     clearTimeout(timer);
     run.turnTime?.stop();
     run.signal?.removeEventListener('abort', abort);
     abort();
-    if (child && child.exitCode === null && child.signalCode === null) {
-      const process = child;
-      process.stdin.end();
-      process.kill('SIGTERM');
-      const kill = setTimeout(() => process.kill('SIGKILL'), STOP_GRACE_MS);
-      kill.unref();
-      process.once('exit', () => clearTimeout(kill));
-    }
+    if (child) stopProcess(child);
   }
 }

@@ -483,6 +483,8 @@ export function reviewTool(
 }
 
 export interface DriverHost {
+  /** Transfer a completed, idle child to the chat. Its owner must close it on every exit. */
+  detach?: () => () => void;
   verifyClaude?: (email: string | undefined, signal: AbortSignal) => Promise<boolean>;
   start: (args?: string[]) => import('node:child_process').ChildProcessWithoutNullStreams;
   emit: (event: Record<string, unknown>) => void;

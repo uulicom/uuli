@@ -1,9 +1,9 @@
+import { metricsEnabled, observeTokens } from './token-metrics.ts';
+import { needsLogin, type LoginNotice } from './connector-login.ts';
 import { claudeCounts } from './context-usage.ts';
 import type { ContextReport } from '../../chats/context.ts';
-import { needsLogin, type LoginNotice } from './connector-login.ts';
 import { inputStream } from './steering.ts';
 import type { ChatDriver, ToolApproval } from './chat-driver.ts';
-import { metricsEnabled, observeTokens } from './token-metrics.ts';
 import { record } from '../diagnostics.ts';
 import type { LinearUploads } from './linear-upload.ts';
 import type {
@@ -15,8 +15,16 @@ import type {
 
 import { questionsOf, type QuestionHandler } from './questions.ts';
 import { claimClaude, claudeGuard } from './claude-warm.ts';
+type ToolCheck = NonNullable<Options['canUseTool']>;
+interface Conversation {
+  stream: Query;
+  input: ReturnType<typeof inputStream>;
+  control: { check?: ToolCheck };
+  email: string;
+}
 interface Turn {
   plan?: import('./plan-usage.ts').PlanObserver;
+  lease?: import('./continuity.ts').ThreadLease;
   warm?: {
     chat: string;
     profile?: string;
@@ -99,6 +107,21 @@ async function uploadServer(uploads: LinearUploads, current: () => Query, signal
   };
 }
 
+// A slow disconnect must not hold a completed answer. Close the process on timeout.
+async function detachLocalServer(stream: Query) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      stream.setMcpServers({}),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(Error('Disconnect timed out')), 1000);
+      })
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Keep credentials and MCP configuration out of the SDK's generated arguments.
 export function claudeSdk(turn: Turn): ChatDriver {
   return async (host) => {
@@ -107,14 +130,29 @@ export function claudeSdk(turn: Turn): ChatDriver {
     // The user's installed binary handles its own sign-in. Do not inject OAuth tokens.
     if (!executable || env.CLAUDE_CODE_OAUTH_TOKEN) return false;
     const { query } = await import('@anthropic-ai/claude-agent-sdk');
-    const search = turn.local && env.ENABLE_TOOL_SEARCH === 'true';
     const uploads = turn.review ? turn.uploads : undefined;
     const abortController = new AbortController();
     const cancel = () => abortController.abort();
     if (signal.aborted) return false;
     signal.addEventListener('abort', cancel, { once: true });
     try {
-      const additions = inputStream();
+      const lease =
+        turn.warm &&
+        verifyClaude &&
+        !turn.settings &&
+        !turn.bindInput &&
+        !turn.review &&
+        !turn.native &&
+        !uploads &&
+        host.detach
+          ? turn.lease
+          : undefined;
+      const old = lease?.claim<Conversation>(executable, !!turn.warm?.servers);
+      const reusable = lease?.possible;
+      const control: Conversation['control'] = old?.control ?? {};
+      let parked = false;
+      let email = '';
+      const additions = old?.input ?? inputStream();
       const ready = verifyClaude ? Promise.withResolvers<boolean>() : undefined;
       async function* prompt(): AsyncGenerator<SDKUserMessage> {
         if (ready && !(await ready.promise)) return;
@@ -155,10 +193,10 @@ export function claudeSdk(turn: Turn): ChatDriver {
         settings: turn.settings,
         strictMcpConfig: true,
         mcpServers,
-        extraArgs: turn.config ? { 'mcp-config': turn.config } : undefined,
+        extraArgs: !reusable && turn.config ? { 'mcp-config': turn.config } : undefined,
         tools: [
           ...(turn.native ? ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash'] : []),
-          ...(search ? ['ToolSearch'] : []),
+          ...(env.ENABLE_TOOL_SEARCH === 'true' ? ['ToolSearch'] : []),
           ...(turn.ask ? ['AskUserQuestion'] : [])
         ],
         permissionMode: turn.native ? 'auto' : 'default',
@@ -173,7 +211,12 @@ export function claudeSdk(turn: Turn): ChatDriver {
           : undefined,
         spawnClaudeCodeProcess: ({ args }) => start(args),
         canUseTool: async (name, input, options) => {
-          if (search && name === 'ToolSearch' && !options.mcpServer)
+          if (
+            turn.local &&
+            name === 'ToolSearch' &&
+            env.ENABLE_TOOL_SEARCH === 'true' &&
+            !options.mcpServer
+          )
             return { behavior: 'allow', updatedInput: input };
           if (name === 'AskUserQuestion' && turn.ask && !options.mcpServer) {
             const questions = questionsOf('Claude', input.questions);
@@ -240,7 +283,14 @@ export function claudeSdk(turn: Turn): ChatDriver {
           return { behavior: 'deny', message: 'Uuli did not receive permission for this call.' };
         }
       };
+      if (reusable) {
+        control.check = options.canUseTool;
+        options.canUseTool = (...args) =>
+          control.check?.(...args) ??
+          Promise.resolve({ behavior: 'deny' as const, message: 'No active request.' });
+      }
       const warmed =
+        !old &&
         turn.warm &&
         turn.ask &&
         !turn.settings &&
@@ -266,9 +316,10 @@ export function claudeSdk(turn: Turn): ChatDriver {
         warmed?.close();
         return false;
       }
-      stream = warmed?.stream ?? query({ prompt: prompt(), options });
+      stream = old?.stream ?? warmed?.stream ?? query({ prompt: prompt(), options });
       try {
         if (warmed) {
+          if (reusable) email = (await stream.accountInfo()).email ?? '';
           ready?.resolve(true);
           warmed.send(prompt());
         } else if (ready && verifyClaude) {
@@ -280,7 +331,17 @@ export function claudeSdk(turn: Turn): ChatDriver {
             ms: Math.round(performance.now() - started)
           });
           if (!ok || signal.aborted) return false;
+          email = account.email ?? '';
+          if (old && (!email || email !== old.email)) return false;
+          if (reusable && turn.warm?.servers) {
+            const attached = await stream.setMcpServers(turn.warm.servers);
+            if (Object.keys(attached.errors).length || !attached.added.includes('uuli-local'))
+              return false;
+          }
+          if (signal.aborted) return false;
           ready.resolve(true);
+          if (old && (!lease?.possible || (await additions.send(lease.question)) !== 'sent'))
+            return false;
         }
         // Use the selected login's existing SDK session. Skip transcript
         // analysis and let the answer stream even if plan reporting fails.
@@ -302,7 +363,11 @@ export function claudeSdk(turn: Turn): ChatDriver {
         // The SDK can close the control channel before getContextUsage
         // returns. Keep just the last main-model request, never session totals.
         let latest: { model: string; used: number } | undefined;
-        for await (const event of stream) {
+        while (!signal.aborted) {
+          const frame = await stream.next();
+          if (frame.done) break;
+          const event = frame.value;
+          observe?.(event);
           if (
             event.type === 'system' &&
             event.subtype === 'compact_boundary' &&
@@ -326,6 +391,13 @@ export function claudeSdk(turn: Turn): ChatDriver {
             }
           }
           if (
+            event.type === 'assistant' &&
+            event.message.content.some(
+              (b) => b.type === 'tool_use' && b.name !== 'StructuredOutput'
+            )
+          )
+            lease?.block('tool');
+          if (
             turn.native &&
             event.type === 'system' &&
             event.subtype === 'init' &&
@@ -343,7 +415,6 @@ export function claudeSdk(turn: Turn): ChatDriver {
               if (server.status === 'pending' || server.status === 'failed') pending = true;
             }
           }
-          observe?.(event);
           if (event.type === 'user' && Array.isArray(event.message.content)) {
             for (const block of event.message.content) {
               if (block.type !== 'tool_result') continue;
@@ -453,6 +524,43 @@ export function claudeSdk(turn: Turn): ChatDriver {
               }
               for (const server of expired) turn.onLoginRequired(server, failed.has(server));
             }
+            if (
+              event.subtype === 'success' &&
+              email &&
+              lease?.possible &&
+              host.detach &&
+              !signal.aborted
+            ) {
+              try {
+                control.check = undefined;
+                const removed = turn.warm?.servers ? await detachLocalServer(stream) : undefined;
+                if (
+                  !signal.aborted &&
+                  (!removed ||
+                    (removed.removed.includes('uuli-local') && !Object.keys(removed.errors).length))
+                ) {
+                  const stop = old || warmed ? undefined : host.detach();
+                  warmed?.detach();
+                  lease.offer(
+                    { stream, input: additions, control, email },
+                    () => {
+                      additions.close();
+                      abortController.abort();
+                      warmed?.close();
+                      try {
+                        stream.close();
+                      } finally {
+                        stop?.();
+                      }
+                    },
+                    () => !abortController.signal.aborted
+                  );
+                  parked = true;
+                }
+              } catch {
+                /* A completed answer stands even if detaching tools failed. */
+              }
+            }
             return true;
           }
         }
@@ -460,10 +568,12 @@ export function claudeSdk(turn: Turn): ChatDriver {
       } finally {
         ready?.resolve(false);
         turn.bindInput?.();
-        additions.close();
-        abortController.abort();
-        warmed?.close();
-        stream.close();
+        if (!parked) {
+          additions.close();
+          abortController.abort();
+          warmed?.close();
+          stream.close();
+        }
       }
     } finally {
       signal.removeEventListener('abort', cancel);
