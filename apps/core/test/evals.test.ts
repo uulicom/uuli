@@ -581,6 +581,8 @@ test('a judged run sends an acting case and judges what came back statement by s
 });
 
 test('a make case is sent with the prompt Make something builds, and no draft is saved', async (t) => {
+  // Both prompt builders need the same clock even if this test crosses a minute.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const { fake } = await withFakeAi(t, actingAnswer);
   const { askAi } = await import('../src/lib/server/evals/judge.ts');
   const { draftPrompt } = await import('../src/lib/server/drafts.ts');

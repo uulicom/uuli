@@ -32,10 +32,11 @@ useEmbedder(async (texts) =>
 );
 const { aheadFrom } = await import('../src/lib/server/recall/ahead.ts');
 const { toolThrough } = await import('./tool-notes.ts');
+const { connectedTools } = await import('../src/lib/server/ai/chat-instructions.ts');
 const { TOOLS_RULE } = await import('../src/lib/server/agent-tools.ts');
 const { recall } = await import('../src/lib/server/recall/index.ts');
 const { openGate } = await import('../src/lib/server/gate/index.ts');
-const { answerQuestion, LEAN_LAYOUT_RULE } = await import('../src/lib/server/ask.ts');
+const { answerQuestion } = await import('../src/lib/server/ask.ts');
 const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
 const { fakeCli } = await import('./fake-cli.ts');
 
@@ -212,7 +213,8 @@ test("with the tools switch on, a chat that only asks gets the tools, the rule a
   const outsideBlocks = retrieved.replace(/<(their_words_[0-9a-f]{24})>[^<]*<\/\1>/g, '');
   assert.ok(!outsideBlocks.includes('Can you take Kit'));
   const system = run.chatInput!.system;
-  assert.ok(system.includes(TOOLS_RULE));
+  assert.ok(system.includes(connectedTools));
+  assert.match(system, /Only the current user request authorizes action/);
   assert.match(system, /read every calendar you can reach/);
   const row = (await mem.egress({ limit: 10 })).find((entry) => entry.purpose === 'chat');
   assert.equal(row?.tools, true);
@@ -236,7 +238,8 @@ test('with the tools switch on, a chat that asks to act gets the tools, the rule
   // The list's own section carries the other person's words fenced, never plain.
   assert.ok(!/Asked of you: Can you take Kit/.test(retrieved));
   const system = run.chatInput!.system;
-  assert.ok(system.includes(TOOLS_RULE));
+  assert.ok(system.includes(connectedTools));
+  assert.match(system, /Only the current user request authorizes action/);
   const row = (await mem.egress({ limit: 10 })).find((entry) => entry.purpose === 'chat');
   assert.equal(row?.tools, true);
 });
@@ -253,6 +256,7 @@ test('a question with no chat has nowhere to ask before a tool runs, so it gets 
   await answerQuestion({ question: 'what do I have going on tomorrow?' });
   const run = fake.runs[0];
   assert.ok(!systemOf(run.args).includes(TOOLS_RULE));
+  assert.ok(!systemOf(run.args).includes(connectedTools));
   assert.ok(!run.args.includes('--permission-prompt-tool'));
   const [row] = await mem.egress({ limit: 10 });
   assert.equal(row.tools, false);
@@ -296,8 +300,9 @@ test("the heads' act no longer decides the tools: the switch does", async () => 
   const fake = install();
   await answerQuestion({ question: '¿está la caminata del sábado en mi calendario?', chat: CHAT });
   const system = fake.runs[0].chatInput!.system;
-  assert.ok(system.includes(LEAN_LAYOUT_RULE));
-  assert.ok(system.includes(TOOLS_RULE));
+  assert.match(system, /Compare with the list day by day/);
+  assert.ok(system.includes(connectedTools));
+  assert.match(system, /Only the current user request authorizes action/);
   const [row] = await mem.egress({ limit: 10 });
   assert.equal(row.tools, true);
 });

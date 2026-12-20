@@ -4,7 +4,7 @@ import { withLiveMetrics } from '../ai/turn-metrics.ts';
 import { history, record, resume, span } from '../diagnostics.ts';
 import { folderInput, folderSettings, setupSteps } from './folder-settings.ts';
 import { directCli, macCommandsAvailable } from './mac-command.ts';
-import { registerDevTools } from './dev-tools.ts';
+import { registerDevTools, SKILL_RULE, COMPUTER_RULE } from './dev-tools.ts';
 import { APPROVAL_RECEIPT, FILE_RECEIPT, WEB_TIMEOUT } from '#lib/chats/progress.ts';
 import { SEARCH_CONTEXT, READ_CONTEXT } from '#lib/agent-context.ts';
 // Uuli's own read tools for a chat's AI, during the turn the user started: an MCP endpoint on the
@@ -59,6 +59,9 @@ import { browsers, requestBrowser } from './preview-browser.ts';
 import { manageServer } from './dev-server.ts';
 import { checkoutPull } from './checkout-pull.ts';
 import { publish, pullStatus } from './pull-request.ts';
+import { helpTopics } from '../ai/chat-instructions.ts';
+import { MAC_COMMAND_RULE } from './mac-command.ts';
+import { CALENDAR_TOOLS_RULE } from './calendar-rule.ts';
 import { said, type LiveRead } from './lines.ts';
 import { withReadOffer } from './read-asks.ts';
 import { repoHistory } from './repo.ts';
@@ -125,6 +128,7 @@ export const TOOL_MS: Record<LiveTool, number> = {
   read_calendar: 5_000,
   search_messages: 5_000,
   search_mail: 5_000,
+  uuli_help: 10_000,
   search_memory: 10_000,
   read_text: 5_000,
   // The site's own 10 seconds, its address checks and keeping what it gave.
@@ -585,6 +589,29 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
   hearTurn(server, turn, pending);
   if (scope !== 'other') registerLookups(server, turn);
   if (scope === 'lookups') return server;
+  const guide = turn.guide;
+  if (guide) {
+    server.registerTool(
+      'uuli_help' satisfies LiveTool,
+      {
+        title: 'Check Uuli help',
+        annotations: { readOnlyHint: true },
+        description:
+          'Read Uuli directions for this turn. Use settings for navigation, sources for access and files, memory for learning and imports, tasks for buttons, connections for accounts and skills.',
+        inputSchema: { topic: z.enum(helpTopics) }
+      },
+      ({ topic }) =>
+        answer(turn, 'uuli_help', async () =>
+          said(
+            topic === 'connections' && turn.devTools
+              ? [guide.connections, SKILL_RULE, turn.devTools.controls ? COMPUTER_RULE : ''].join(
+                  ' '
+                )
+              : guide[topic]
+          )
+        )
+    );
+  }
   const help = turn.capabilityHelp;
   if (help?.size)
     server.registerTool(
@@ -918,7 +945,9 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
       'read_calendar' satisfies LiveTool,
       {
         title: 'Read the calendar',
-        description: `What is on between two dates, as Uuli holds it now: each calendar event (a time the user told Uuli wins over the calendar's) and each list item due then. At most 62 days. Dates like "2026-12-08"; to is the last day. A title someone else wrote comes inside a their_words block.${turn.calendar ? ' With it, who sees each of their calendars, as they told Uuli.' : ''}`,
+        description:
+          (guide && turn.calendar ? CALENDAR_TOOLS_RULE + ' ' : '') +
+          `What is on between two dates, as Uuli holds it now: each calendar event (a time the user told Uuli wins over the calendar's) and each list item due then. At most 62 days. Dates like "2026-12-08"; to is the last day. A title someone else wrote comes inside a their_words block.${turn.calendar ? ' With it, who sees each of their calendars, as they told Uuli.' : ''}`,
         inputSchema: {
           from: z.string().describe('The first day, such as "2026-12-08"'),
           to: z.string().optional().describe('The last day; the first day when left out')
@@ -1468,7 +1497,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     'design_file' satisfies LiveTool,
     {
       title: 'Design and inspect a file',
-      description: `Run your own JavaScript to create one finished file in an isolated workspace. Choose the composition, typography, layout, colors and data displays yourself. Returns a structural report, including slide object bounds. Check it and revise by rerunning with improved code. Only the latest successful version can go to finish_file. For revisions or combinations reuse originals via sources, including WAV, images, PDF and HTML. No disk, Node, imports, network or shell. Use plain JS inside an async function body, 15 seconds, 192 MB, file up to 24 MB. Globals include PptxGenJS 4, PDFLib, JSZip, fflate and TextEncoder. For editable presentations construct new PptxGenJS(), set deck.layout='LAYOUT_WIDE' if desired, add slides and return deck. Use deck.ShapeType and deck.ChartType. You can return a PDFLib.PDFDocument, JSZip, Uint8Array, ArrayBuffer or UTF-8 string. Never call writeFile. images[0] is the first selected PNG data URI. pictures[0] has data, width and height. Use addImage({data:images[0],x,y,w,h}) with the correct aspect ratio. Original SVG drawings follow any selected native images.`,
+      description: `Run your own JavaScript to create one finished file in an isolated workspace. Supports custom layouts, graphics, PDFs and presentations. Returns a structural report, including slide object bounds. Check it and revise by rerunning with improved code. Only the latest successful version can go to finish_file. For revisions or combinations reuse originals via sources, including WAV, images, PDF and HTML. No disk, Node, imports, network or shell. Use plain JS inside an async function body, 15 seconds, 192 MB, file up to 24 MB. Globals include PptxGenJS 4, PDFLib, JSZip, fflate and TextEncoder. For editable presentations construct new PptxGenJS(), add slides and return deck. Use deck.ShapeType and deck.ChartType. You can return a PDFLib.PDFDocument, JSZip, Uint8Array, ArrayBuffer or UTF-8 string. Never call writeFile. images[0] is the first selected PNG data URI. pictures[0] has data, width and height. Use addImage({data:images[0],x,y,w,h}) with the correct aspect ratio. Original SVG drawings follow any selected native images.`,
       inputSchema: {
         format: z
           .string()
@@ -1522,7 +1551,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     'make_document' satisfies LiveTool,
     {
       title: 'Make a document',
-      description: `Makes a simple PDF, a Word document (.docx), an RTF or ODT document, or a web page (.html) on the user's Mac from Markdown you write: headings, paragraphs, bold and italic, lists, tables, quotes and code, and a line of only \\newpage to start a new page. The kind comes from the path's extension. For custom layouts and presentations use design_file instead. For PDF, HTML, or a standalone .png, put each picture on its own line with ![description](drawing:1) for the first SVG in drawings.${turn.write?.imageHome ? ' You can use your native image generation tool if available. Generate one image at a time before this call, then use ![description](generated:1), ![description](generated:2), etc. in creation order from this turn only. Never use paths or URLs. If earlier images expired, generate them again.' : ''} Use one reference alone for a standalone PNG. No remote images are loaded. To revise a document, make it again at the same path: it replaces the file, the old one kept for Undo. ${where}`,
+      description: `Makes a simple PDF, a Word document (.docx), an RTF or ODT document, or a web page (.html) on the user's Mac from Markdown you write: headings, paragraphs, bold and italic, lists, tables, quotes and code, and a line of only \\newpage to start a new page. The kind comes from the path's extension. Markdown uses fixed styling. For custom layouts use design_file or write_file for HTML. For PDF, HTML, or a standalone .png, put each picture on its own line with ![description](drawing:1) for the first SVG in drawings.${turn.write?.imageHome ? ' You can use your native image generation tool if available. Generate one image at a time before this call, then use ![description](generated:1), ![description](generated:2), etc. in creation order from this turn only. Never use paths or URLs. Reuse saved images via design_file sources.' : ''} Use one reference alone for a standalone PNG. No remote images are loaded. To revise a document, make it again at the same path: it replaces the file, the old one kept for Undo. ${where}`,
       inputSchema: {
         path: filePath(turn).describe('The file, such as "~/Downloads/Week plan.pdf"'),
         markdown: z
@@ -1728,6 +1757,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
         {
           title: 'Request a command outside the sandbox',
           description:
+            (turn.guide ? MAC_COMMAND_RULE + ' ' : '') +
             'Ask for one Bash command with normal Mac account access. Use only when sandboxed tools are insufficient. For an explicit Auto deployment or listing request use command "@folder" alone with a reason to run the matching trusted action. Otherwise ask for approval of the exact command. Never repeat a refusal or include credentials. Use pull_request for GitHub PRs. For installed CLIs use the absolute executable path as command and separate args (even []). Uuli applies the nearest CLI variable set for that exact executable, or uses the tool’s own Mac sign-in if none is saved. Omit credentialEnv for saved settings. Include setupSteps before asking for a new variable. Never fall back to another account after a refusal. Never request login secrets or use a shell to retrieve them. Use read_service for an authenticated JSON endpoint. Use standalone npm ci for locked private packages.',
           inputSchema: {
             command: z.string().min(1).max(4000),

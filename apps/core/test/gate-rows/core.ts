@@ -220,6 +220,7 @@ export const BUILDERS = {
   'live:read_calendar': viaLive('live:read_calendar'),
   'live:search_messages': viaLive('live:search_messages'),
   'live:search_mail': viaLive('live:search_mail'),
+  'live:uuli_help': viaLive('live:uuli_help'),
   'live:search_memory': viaLive('live:search_memory'),
   'live:read_text': viaLive('live:read_text'),
   'live:read_page': viaLive('live:read_page'),

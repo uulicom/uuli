@@ -251,6 +251,7 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
   'live:read_calendar': { unitOnly: LIVE_UNIT },
   'live:search_messages': { unitOnly: LIVE_UNIT },
   'live:search_mail': { unitOnly: LIVE_UNIT },
+  'live:uuli_help': { unitOnly: LIVE_UNIT },
   'live:search_memory': { unitOnly: LIVE_UNIT },
   'live:read_text': { unitOnly: LIVE_UNIT },
   'live:search_history': {
