@@ -918,7 +918,7 @@ test('form account options stay on the Mac and out of the AI call', async () => 
   }
 });
 
-test('an annotation is a single masked look with drawings and a separate voice script', async () => {
+test('a single masked look can alternate drawing and speaking in order', async () => {
   const { mem } = await setUp();
   const calls = helper();
   const shot = await pillLook(NOTES);
@@ -937,37 +937,54 @@ test('an annotation is a single masked look with drawings and a separate voice s
   const fake = fakeCli(() => ({
     value: {
       text: 'Found two cats.',
-      speech: 'Look in the top row.',
-      marks: [
-        circle,
+      steps: [
+        { speech: 'Look in the top row.', marks: [circle] },
+        { speech: 'Notice both ears.', marks: [] },
         {
-          ...circle,
-          label: 'Two',
-          points: [
-            { x: 650, y: 200 },
-            { x: 950, y: 400 }
+          speech: '',
+          marks: [
+            {
+              ...circle,
+              label: 'Two',
+              points: [
+                { x: 650, y: 200 },
+                { x: 950, y: 400 }
+              ]
+            },
+            {
+              ...circle,
+              kind: 'text',
+              points: [{ x: 100, y: 800 }],
+              label: 'Two cats',
+              weight: 24
+            },
+            {
+              ...circle,
+              kind: 'vector',
+              points: [],
+              d: 'M 100 80 C 200 40 300 120 800 80 Z',
+              color: '#22aaff',
+              fill: '#efab4422'
+            },
+            { ...circle, kind: 'click' },
+            { ...circle, picture: 2 },
+            { ...circle, points: [{ x: 2000, y: 900 }] },
+            { ...circle, kind: 'vector', d: '<script>bad()</script>' }
           ]
         },
-        { ...circle, kind: 'text', points: [{ x: 100, y: 800 }], label: 'Two cats', weight: 24 },
-        {
-          ...circle,
-          kind: 'vector',
-          points: [],
-          d: 'M 100 80 C 200 40 300 120 800 80 Z',
-          color: '#22aaff',
-          fill: '#efab4422'
-        },
-        { ...circle, kind: 'click' },
-        { ...circle, picture: 2 },
-        { ...circle, points: [{ x: 2000, y: 900 }] },
-        { ...circle, kind: 'vector', d: '<script>bad()</script>' }
+        { speech: '', marks: [{ ...circle, kind: 'bogus' }] }
       ]
     }
   }));
   useCliRunner(fake.runner);
   const answer = await pillAsk('annotate', NOTES, 'Show me the cats.', [shot.look.id]);
   assert.ok('annotations' in answer);
-  assert.equal(answer.speech, 'Look in the top row.');
+  assert.equal(answer.speech, 'Look in the top row. Notice both ears.');
+  assert.deepEqual(answer.steps, [
+    { speech: 'Look in the top row.', through: 1 },
+    { speech: 'Notice both ears.', through: 1 },
+    { speech: '', through: 4 }
+  ]);
   assert.deepEqual(
     answer.annotations?.map((m) => m.kind),
     ['circle', 'circle', 'text', 'vector']

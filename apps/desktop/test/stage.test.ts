@@ -132,6 +132,12 @@ test('the assistant traces paths in drawing order and stops on dismissal or user
   draw.api.annotate(frame, [mark]);
   draw.api.draw();
   assert.equal(draw.frames.size, 0);
+  const next = stage();
+  next.api.annotate(frame, [mark, mark], 1);
+  assert.equal(next.lines(), 2, 'the previous stroke is visible immediately');
+  next.frame(0);
+  next.frame(100);
+  assert.equal(next.lengths.length, 1, 'only the new stroke animates');
   const instant = stage(true);
   instant.api.annotate(frame, [mark, mark]);
   assert.equal(instant.frames.size, 0);

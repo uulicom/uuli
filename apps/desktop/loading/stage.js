@@ -16,11 +16,15 @@
   }
 
   // Let the model's order set the rhythm. Overlap strokes in larger drawings.
-  function animate(frame, marks) {
+  function animate(frame, marks, previous = 0) {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const gap = Math.min(310, 1800 / Math.max(1, marks.length - 1));
+    const gap = Math.min(310, 1800 / Math.max(1, marks.length - previous - 1));
     const strokes = marks.map((mark, i) => {
-      const stroke = { mark, start: i * gap, duration: mark.kind === 'dot' ? 170 : 510 };
+      const stroke = {
+        mark,
+        start: i < previous ? -1000 : (i - previous) * gap,
+        duration: mark.kind === 'dot' ? 170 : 510
+      };
       if (mark.kind === 'vector') {
         const curve = document.createElementNS('http://www.w3.org/2000/svg', 'path');
         curve.setAttribute('d', mark.d);
@@ -34,6 +38,7 @@
       return stroke;
     });
     scene = { frame, strokes, elapsed: reduced ? Infinity : 0 };
+    if (previous && !reduced) illustrate();
     if (reduced) return illustrate();
     let start;
     const end = Math.max(0, ...strokes.map((s) => s.start + s.duration));
@@ -332,10 +337,10 @@
   });
 
   window.__uuliStage = {
-    annotate(frame, marks) {
+    annotate(frame, marks, previous = 0) {
       this.rest();
       document.body.className = 'annotated';
-      animate(frame, marks);
+      animate(frame, marks, previous);
     },
     spots(rects) {
       spots.replaceChildren(

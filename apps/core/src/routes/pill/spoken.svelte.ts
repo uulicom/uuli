@@ -8,6 +8,13 @@ export class SpokenReplies {
   private source?: AudioBufferSourceNode;
   private timer?: ReturnType<typeof setTimeout>;
 
+  private audio = new Map<string, AudioBuffer>();
+  private finished?: (ended: boolean) => void;
+  forget() {
+    this.stop();
+    this.audio.clear();
+  }
+
   private chosen = false;
   restore(on: boolean) {
     // A late ready reply must not undo a click. Start no audio at launch.
@@ -19,6 +26,7 @@ export class SpokenReplies {
     this.stop();
     this.enabled = on;
     if (!on) {
+      this.audio.clear();
       void this.context?.close().catch(() => {});
       this.context = undefined;
       return;
@@ -41,7 +49,9 @@ export class SpokenReplies {
   }
 
   // Stop immediately when the microphone opens, even if audio is still being made.
-  stop() {
+  stop(ended = false) {
+    this.finished?.(ended);
+    this.finished = undefined;
     clearTimeout(this.timer);
     this.request?.abort();
     this.request = undefined;
@@ -53,6 +63,14 @@ export class SpokenReplies {
     }
     this.busy = false;
     this.error = '';
+  }
+
+  async narrate(script: string) {
+    const source = await this.play(script);
+    if (!source || source !== this.source) return false;
+    return new Promise<boolean>((resolve) => {
+      this.finished = resolve;
+    });
   }
 
   async play(script: string) {
@@ -76,31 +94,38 @@ export class SpokenReplies {
     try {
       if (context.state !== 'running') await context.resume();
       if (signal.aborted) return;
-      const response = await fetch('/api/speak', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text, localOnly: true }),
-        signal
-      });
-      if (signal.aborted) return;
-      if (response.status === 204) return this.stop();
-      if (!response.ok || !response.headers.get('content-type')?.startsWith('audio/wav'))
-        return failed();
-      const bytes = await response.arrayBuffer();
-      if (signal.aborted) return;
-      const audio = await context.decodeAudioData(bytes);
+      let audio = this.audio.get(text);
+      if (!audio) {
+        const response = await fetch('/api/speak', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ text, localOnly: true }),
+          signal
+        });
+        if (signal.aborted) return;
+        if (response.status === 204) return this.stop();
+        if (!response.ok || !response.headers.get('content-type')?.startsWith('audio/wav'))
+          return failed();
+        const bytes = await response.arrayBuffer();
+        if (signal.aborted) return;
+        audio = await context.decodeAudioData(bytes);
+        if (signal.aborted) return;
+        if (this.audio.size >= 12) this.audio.clear();
+        this.audio.set(text, audio);
+      }
       if (signal.aborted) return;
       if (context.state !== 'running') return failed();
       const source = context.createBufferSource();
       source.buffer = audio;
       source.connect(context.destination);
       source.onended = () => {
-        if (!signal.aborted) this.stop();
+        if (!signal.aborted) this.stop(true);
       };
       source.start();
       this.source = source;
       clearTimeout(this.timer);
       this.timer = setTimeout(failed, audio.duration * 1000 + 5000);
+      return source;
     } catch {
       failed();
     }

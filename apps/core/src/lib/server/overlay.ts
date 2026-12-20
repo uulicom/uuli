@@ -2,6 +2,9 @@ import { providerMessage } from './ai/health.ts';
 import {
   ANNOTATION_RULE,
   ANNOTATION_SCHEMA,
+  WALKTHROUGH_SCHEMA,
+  walkthrough,
+  type AnnotationStep,
   annotations,
   type Annotation
 } from '#lib/screen/annotations.ts';
@@ -308,7 +311,7 @@ export async function panelPrompt(
         system: [
           ANNOTATION_RULE,
           'Answer as a colleague beside them. Lead with the answer in one or two short sentences. Name a concrete visible detail and what it means or what to try next. Put that context in text so the answer makes sense later without this image. Give more detail only if asked. Draw only when helpful. Never suggest moving to chat. Use earlier turns only to understand a follow-up. Trust the current picture over earlier observations.',
-          'Always give a separate conversational speech script in their language, even with no marks. Aim for 15 to 35 words. Skip preambles, lists, headings, links and private identifiers. Do not read the screen verbatim.',
+          'Use steps to walk them through the screen in order, one idea at a time. Each step draws its marks as its speech plays. Earlier marks remain. Use [] for speech alone or empty speech for drawing alone. Honour requests for silence. Use one step for a simple answer, up to 12 steps and 64 marks total. Tie each spoken sentence to what appears in that step using landmarks instead of a color key. Speak naturally in their language, usually 15 to 35 words total. No Markdown, preambles, links, private identifiers or verbatim screen text in speech.',
           PICTURE_RULE,
           ...(looks.some((l) => l.strokes?.length)
             ? ['Pink strokes with a white border are the user’s pointers.']
@@ -451,6 +454,7 @@ export async function overlayAsk(
   | {
       text: string;
       annotations?: Annotation[];
+      steps?: AnnotationStep[];
       attachment?: string;
       speech?: string;
       note?: string;
@@ -511,6 +515,7 @@ export async function overlayAsk(
     text: string;
     crop?: unknown;
     marks?: unknown;
+    steps?: unknown;
     speech?: string;
     around?: string[];
     profileDefaults?: boolean;
@@ -532,22 +537,24 @@ export async function overlayAsk(
               ...(out?.told ? { around: AROUND_FIELD } : {})
             }
           }
-        : mode === 'annotate' || mode === 'describe'
-          ? ANNOTATION_SCHEMA
-          : mode === 'form'
-            ? {
-                type: 'object',
-                additionalProperties: false,
-                required: ['values', 'around', 'profileDefaults'],
-                properties: {
-                  values: { type: 'array', items: { type: 'string' } },
-                  profileDefaults: { type: 'boolean' },
-                  around: AROUND_FIELD
+        : mode === 'annotate'
+          ? WALKTHROUGH_SCHEMA
+          : mode === 'describe'
+            ? ANNOTATION_SCHEMA
+            : mode === 'form'
+              ? {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['values', 'around', 'profileDefaults'],
+                  properties: {
+                    values: { type: 'array', items: { type: 'string' } },
+                    profileDefaults: { type: 'boolean' },
+                    around: AROUND_FIELD
+                  }
                 }
-              }
-            : out?.told
-              ? AROUND_SCHEMA
-              : SCHEMA,
+              : out?.told
+                ? AROUND_SCHEMA
+                : SCHEMA,
     ms: 120_000,
     pieces
   });
@@ -593,15 +600,16 @@ export async function overlayAsk(
   if (mode === 'describe')
     return { text: r.value.text, annotations: annotations(r.value.marks, looks) };
   if (mode === 'annotate') {
-    const shapes = annotations(r.value.marks, looks);
-    if (!shapes.length && Array.isArray(r.value.marks) && r.value.marks.length)
+    const { shapes, steps, speech, askedToDraw } = walkthrough(
+      r.value.steps ?? [{ speech: r.value.speech, marks: r.value.marks ?? [] }],
+      looks,
+      sensitiveInput
+    );
+    if (!shapes.length && askedToDraw && !speech && !r.value.text.trim())
       return { error: 'I couldn’t place those marks. Try marking a smaller region.' };
-    const speech =
-      typeof r.value.speech === 'string' && !sensitiveInput(r.value.speech)
-        ? r.value.speech.trim().slice(0, 1000)
-        : '';
     return {
       speech,
+      steps,
       text:
         r.value.text.trim() ||
         (shapes.length ? 'Here’s what I found.' : 'I couldn’t find a confident match.'),

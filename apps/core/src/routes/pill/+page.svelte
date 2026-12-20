@@ -54,7 +54,8 @@
     type Hold,
     type Editor
   } from './voice.ts';
-  import type { Annotation } from '#lib/screen/annotations.ts';
+  import { renderMarkdown } from '#lib/ui/markdown.ts';
+  import type { AnnotationStep, Annotation } from '#lib/screen/annotations.ts';
   import { SpokenReplies } from './spoken.svelte.ts';
   import {
     destinations,
@@ -86,6 +87,73 @@
   let regionTarget: Target | null = null;
   let drawingTrace: string | undefined;
   let drawing = 0;
+  let steps = $state.raw<AnnotationStep[]>([]);
+  let presenting = $state(false);
+  let stepIndex = $state(0);
+  let captioned = $state(false);
+  let sequence = 0;
+
+  function stopReply() {
+    sequence++;
+    presenting = false;
+    spoken.stop();
+  }
+
+  async function present(withVoice: boolean) {
+    stopReply();
+    const run = sequence;
+    presenting = true;
+    captioned = !withVoice || !spoken.enabled;
+    let previous = 0;
+    try {
+      for (const [i, step] of steps.entries()) {
+        if (run !== sequence) return;
+        if (pictured) {
+          const mismatch = await drawingMismatch(pictured);
+          if (run !== sequence) return;
+          if (mismatch) {
+            hideInk();
+            return drawingStopped(mismatch);
+          }
+        }
+        stepIndex = i;
+        const count = step.through - previous;
+        if (count) {
+          if (!pictured) return;
+          drawing++;
+          await shell('pill_annotate', {
+            pid: pictured.pid,
+            marks: shapes.slice(0, step.through),
+            previous
+          });
+          if (run !== sequence) return;
+        }
+        previous = step.through;
+        // Keep the last strokes visible long enough even in silent steps.
+        const pause = count ? 850 + Math.min(1800, (count - 1) * 310) : 0;
+        const line = !captioned && step.speech;
+        const readTime =
+          captioned && step.speech && steps.length > 1
+            ? Math.min(10000, 900 + step.speech.length * 55)
+            : 0;
+        await Promise.all([
+          line ? spoken.narrate(line) : undefined,
+          new Promise((resolve) => setTimeout(resolve, Math.max(pause, readTime)))
+        ]);
+        if (spoken.error) {
+          if (run === sequence && shapes.length) void showInk();
+          return;
+        }
+      }
+    } finally {
+      if (run === sequence) presenting = false;
+    }
+  }
+
+  function replay() {
+    if (steps.length) void present(spoken.enabled);
+    else void spoken.play(script);
+  }
 
   async function captureTarget(pid?: number): Promise<Target | null> {
     if (!pid) return null;
@@ -108,6 +176,7 @@
   }
 
   function hideInk() {
+    if (presenting) stopReply();
     drawing++;
     if (shapes.length || ink) void shell('pill_annotate', { marks: [] });
     ink = false;
@@ -160,6 +229,7 @@
   function chooseSpeech(enabled: boolean) {
     thread.clear();
     screenThread.clear();
+    stopReply();
     spoken.setEnabled(enabled);
     speechSaveError = false;
     if (!inShell()) return;
@@ -424,6 +494,7 @@
       picking ||
       waiting ||
       ink ||
+      presenting ||
       spoken.busy ||
       flash ||
       (open && (canClear || typing || choosingMic || choosingChat))
@@ -454,7 +525,7 @@
 
   // A folded answer is kept for a while, then let go.
   $effect(() => {
-    if (open || busy || !canClear) return;
+    if (open || busy || presenting || spoken.busy || transcript || !canClear) return;
     const t = setTimeout(reset, KEPT_MS);
     return () => clearTimeout(t);
   });
@@ -492,7 +563,7 @@
       screenThread.clear();
     }
     thread.clear();
-    spoken.stop();
+    stopReply();
     if (busy) left = true;
     else if (!open) return;
     settled = true;
@@ -534,7 +605,9 @@
     shapes = [];
     pictured = null;
     drawingTrace = undefined;
-    spoken.stop();
+    stopReply();
+    spoken.forget();
+    steps = [];
     script = '';
     releaseEditor(form);
     transcript = '';
@@ -881,6 +954,7 @@
       values?: string[];
       options?: FormOptions;
       annotations?: Annotation[];
+      steps?: AnnotationStep[];
       attachment?: string;
       reason?: string;
     }>(
@@ -929,9 +1003,10 @@
     exchange = answer.exchange ?? '';
     compactReply = m === 'annotate' && requestedByVoice && !!answer.text;
     markedAnswer = markedRequest;
+    steps = answer.steps ?? [];
     if (answer.annotations?.length) {
       shapes = answer.annotations;
-      if (!left) void showInk();
+      if (!left && !steps.length) void showInk();
     }
     if (answer.editor && answer.labels && answer.values)
       form = {
@@ -988,11 +1063,14 @@
     if (conversation) {
       if (here && requestedByVoice && exchange && !markedRequest)
         screenThread.remember(seen.pid, title, exchange);
-      script = answer.speech?.trim() || result;
+      script = answer.speech?.trim() || (steps.length ? '' : result);
+      if (here && steps.length && !held && !recording && (shapes.length || (speak && script))) {
+        void present(speak);
+      }
       if (here && speak && spoken.enabled && !held && !recording) {
         if (!markedRequest && chat) thread.remember(seen.pid, title, chat);
         // A withheld summary must never cause the full answer to play automatically.
-        if (answer.speech?.trim()) void spoken.play(script);
+        if (!steps.length && answer.speech?.trim()) void spoken.play(script);
       }
     }
   }
@@ -1153,7 +1231,7 @@
     const original = front?.pid;
     const current = asks.start();
     busy = 'pasting';
-    spoken.stop();
+    stopReply();
     hideInk();
     const checked = draft
       ? await post<{ ok: boolean }>({ action: 'check-draft', text: draft })
@@ -1522,7 +1600,7 @@
       fail('Finish or clear the open request first.');
       return;
     }
-    spoken.stop();
+    stopReply();
     if (kind === 'dictation') {
       thread.clear();
       screenThread.clear();
@@ -1828,7 +1906,7 @@
     notifications = false;
     choosingMic = false;
     micChoice = '';
-    spoken.stop();
+    stopReply();
     compactReply = false;
     const mic = new Listener();
     listener = mic;
@@ -2046,8 +2124,9 @@
         void post({ action: 'memory-pressure', pressure });
       },
       ink: (visible) => {
+        if (!visible && presenting) stopReply();
+        if (visible && !ink) voiceState(drawingTrace, 'pill', 'drawing-visible');
         ink = visible;
-        if (visible) voiceState(drawingTrace, 'pill', 'drawing-visible');
       },
       drawn: (paths) => {
         if (!held?.draw) return;
@@ -2661,18 +2740,25 @@
                 </div>
               {/if}
             {:else}
-              <p
-                class="copyable text-reading text-content-primary max-h-72 overflow-y-auto whitespace-pre-wrap"
+              <div
+                class="copyable markdown text-reading text-content-primary max-h-72 overflow-auto wrap-anywhere"
               >
-                {result}
-              </p>
+                {@html renderMarkdown(result)}
+              </div>
+              {#if presenting && steps.length > 1}
+                <p role="status" class="text-caption text-content-secondary">
+                  Step {stepIndex + 1} of {steps.length}
+                  {#if captioned && steps[stepIndex]?.speech}
+                    · {steps[stepIndex].speech}{/if}
+                </p>
+              {/if}
               <div class="flex flex-wrap gap-2">
                 {#if !compactReply}
                   <Button
                     size="sm"
                     variant="secondary"
                     onclick={() => {
-                      spoken.stop();
+                      stopReply();
                       hideInk();
                       mode = 'compose';
                     }}
@@ -2695,15 +2781,12 @@
                     {savingChat ? 'Starting chat…' : 'Continue in chat'}
                   </Button>{/if}
                 {#if compactReply}
-                  {#if spoken.busy}
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      title="Stop speaking"
-                      onclick={() => spoken.stop()}
-                    >
+                  {#if spoken.busy || presenting}
+                    <Button size="sm" variant="secondary" title="Stop speaking" onclick={stopReply}>
                       Stop
                     </Button>
+                  {:else if (script && spoken.enabled) || (steps.length && shapes.length)}
+                    <Button size="sm" variant="secondary" onclick={replay}>Replay</Button>
                   {/if}
                   <Button size="sm" variant="quiet" onclick={() => (compactReply = false)}>
                     More
@@ -2774,13 +2857,11 @@
           <div class="flex flex-wrap items-center gap-2 px-0.5">
             <Toggle checked={spoken.enabled} label="Speak replies" onchange={chooseSpeech} />
             <span class="text-small text-content-primary">Speak replies</span>
-            {#if spoken.busy}
-              <Button size="sm" variant="secondary" onclick={() => spoken.stop()}>
-                Stop speaking
-              </Button>
-            {:else if script && spoken.enabled && !held && !recording}
-              <Button size="sm" variant="quiet" onclick={() => void spoken.play(script)}>
-                Read aloud
+            {#if spoken.busy || presenting}
+              <Button size="sm" variant="secondary" onclick={stopReply}>Stop speaking</Button>
+            {:else if ((script && spoken.enabled) || (steps.length && shapes.length)) && !held && !recording}
+              <Button size="sm" variant="quiet" onclick={replay}>
+                {steps.length || voiceAsk ? 'Replay' : 'Read aloud'}
               </Button>
             {:else}
               <span class="text-caption text-content-muted">Voice questions only</span>

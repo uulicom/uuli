@@ -2,6 +2,7 @@
 // would rest on.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { walkthrough } from '../src/lib/screen/annotations.ts';
 import {
   boxToScreen,
   centreOnScreen,
@@ -94,4 +95,17 @@ test('an answer holds the pill open until it is put in, copied or left behind', 
   // Their own unsent words and a question waiting on them still hold it.
   assert.equal(staysOpen({ ...idle, text: 'reply yes', settled: true }), true);
   assert.equal(staysOpen({ ...idle, asking: true, settled: true }), true);
+});
+
+test('walkthrough screens narration per step and as a whole', () => {
+  const line = (speech: string) => ({ speech, marks: [] });
+  const split = walkthrough([line('private'), line('data')], [], (s) => s.includes('private data'));
+  assert.equal(split.speech, '');
+  assert.ok(split.steps.every((s) => !s.speech));
+  const bounded = walkthrough(
+    [null, line('secret'), line('x'.repeat(1001)), line('OK')],
+    [],
+    (s) => s === 'secret'
+  );
+  assert.deepEqual(bounded.steps, [{ speech: 'OK', through: 0 }]);
 });

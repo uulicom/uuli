@@ -1001,17 +1001,29 @@ fn valid_ink(m: &InkMark) -> bool {
 }
 
 #[tauri::command]
-pub fn pill_annotate(app: AppHandle, pid: Option<i32>, marks: Vec<InkMark>) {
+pub fn pill_annotate(
+    app: AppHandle,
+    pid: Option<i32>,
+    marks: Vec<InkMark>,
+    previous: Option<usize>,
+) {
     on_main(&app, move |app, mtm, s| {
-        clear_annotation(app, mtm, s);
         if marks.is_empty() {
+            clear_annotation(app, mtm, s);
             return;
         }
         let Some(pid) = pid else {
             return;
         };
+        let previous = previous.unwrap_or(0).min(marks.len());
+        if previous > 0 && s.annotation.is_none_or(|(owner, _, _)| owner != pid) {
+            clear_annotation(app, mtm, s);
+            tell(app, PILL, "ink(false)");
+            return;
+        }
         let screens = native::screens(mtm);
         let Some((stage, frame)) = s.stage.zip(annotation_frame(&screens, &marks)) else {
+            clear_annotation(app, mtm, s);
             tell(app, PILL, "ink(false)");
             return;
         };
@@ -1019,6 +1031,7 @@ pub fn pill_annotate(app: AppHandle, pid: Option<i32>, marks: Vec<InkMark>) {
             || !(s.shown || s.temporary)
             || native::front().map(|f| f.pid) != Some(pid)
         {
+            clear_annotation(app, mtm, s);
             tell(app, PILL, "ink(false)");
             return;
         }
@@ -1028,7 +1041,7 @@ pub fn pill_annotate(app: AppHandle, pid: Option<i32>, marks: Vec<InkMark>) {
         tell(
             app,
             STAGE,
-            &format!("annotate({},{})", json!(frame), json!(marks)),
+            &format!("annotate({},{},{previous})", json!(frame), json!(marks)),
         );
         stage.show(mtm);
         if let Some(pill) = s.pill {
