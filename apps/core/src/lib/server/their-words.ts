@@ -99,12 +99,30 @@ const GROUPED = /(\d)[ -](?=\d)/g;
  * space or dash is judged as one run, so "537 514" is the code "537514" is.
  * `links: false` leaves links as written (Uuli's own earlier answers, whose addresses the user saw).
  */
-export function maskRuns(text: string, mask: Mask, opts: { links?: boolean } = {}): string {
+export function maskRuns(
+  text: string,
+  mask: Mask,
+  opts: { links?: boolean; assistantHistory?: boolean } = {}
+): string {
   const joined = text.replace(GROUPED, '$1');
   const code = [text, joined].some((t) => looksLikeOneTimeCode(t) || looksLikeAccessCode(t));
   let t = opts.links === false ? text : text.replace(LINK, (m) => mask('link', m));
   if (code) t = t.replace(CODE_RUN, (m) => mask('code', m));
-  t = t.replace(LONG_RUN, (m) => (DATE_IN_RUN.test(m) ? m : mask('number', m)));
+  t = t.replace(LONG_RUN, (m, offset: number) => {
+    // A zero-origin SVG viewport contains four coordinates. Limit this to a
+    // complete attribute in the assistant's own output, never a general digit run.
+    if (opts.assistantHistory && !code && /^0 0 [1-9]\d{1,3} [1-9]\d{1,3}$/.test(m)) {
+      const before = t.slice(0, offset);
+      const quote = before.at(-1);
+      if (
+        /^\s*<svg(?=\s)(?:[^<>"']|"[^"]*"|'[^']*')*?\sviewBox=["']$/.test(before) &&
+        t[offset + m.length] === quote &&
+        /^(?:\s|\/?>)/.test(t.slice(offset + m.length + 1))
+      )
+        return m;
+    }
+    return DATE_IN_RUN.test(m) ? m : mask('number', m);
+  });
   return t.replace(KEY_LIKE, (m) => (looksSecret(m) ? mask('code', m) : m));
 }
 

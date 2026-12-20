@@ -981,7 +981,10 @@ async function send<T>(
   let localConfig: string | undefined;
   const t = req.live;
   const state = (phase: string) => clock.metrics?.event({ type: 'thread.state', phase });
-  if (desktopDev() && interactiveChat(req) && !req.plainTurns) state('ineligible');
+  if (desktopDev() && interactiveChat(req) && !req.plainTurns) {
+    state('ineligible');
+    if (t?.standIns?.size) state('masked');
+  }
   if (t?.othersBefore) state('scope');
   const lease =
     desktopDev() && interactiveChat(req) && req.permit?.chat
@@ -1025,6 +1028,7 @@ async function send<T>(
                 ],
                 prompt: req.prompt,
                 question: t.typed,
+                now: t.now,
                 turns: req.plainTurns,
                 resume: req.resumeTurns,
                 state

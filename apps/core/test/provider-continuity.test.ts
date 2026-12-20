@@ -215,9 +215,71 @@ test('both providers retain a plain exchange but drop tool state before the next
         'cold',
         scenario === 'tool' ? 'tool' : 'held',
         'pending',
+        ...(scenario === 'scope' || scenario === 'account' ? ['config'] : []),
         scenario === 'plain' ? 'reused' : scenario === 'tool' ? 'cold' : 'context'
       ]);
       two.finish();
     }
   }
+});
+
+test('a new minute updates the live question, but other background changes still retire the thread', async () => {
+  const { todayLine } = await import('../src/lib/server/today.ts');
+  const controller = new AbortController();
+  const now = new Date(2026, 11, 12, 8, 15);
+  const later = new Date(+now + 60000);
+  const shifted = new Date(+later);
+  shifted.getTimezoneOffset = () => now.getTimezoneOffset() + 60;
+  const phases: string[] = [];
+  const start = (time: Date, first: boolean, background = 'Same') =>
+    beginThread('time', controller.signal, mkdtempSync(join(root, 'clock-')), () => {}, {
+      now: time,
+      agent,
+      context: {},
+      turns: first ? [] : turns,
+      prompt:
+        todayLine(time) +
+        '\n\n' +
+        background +
+        '\n\n' +
+        (first ? 'Question: hello' : prompt.slice('Today\n\n'.length)),
+      question: first ? 'hello' : 'again',
+      state: (s) => phases.push(s)
+    });
+  for (const [time, bg, reuse] of [
+    [later, 'Same', true],
+    [later, 'Other', false],
+    [shifted, 'Same', false],
+    [new Date(+later + 86400000), 'Same', false]
+  ] as const) {
+    const first = start(now, true);
+    first.claim(process.execPath, 1);
+    first.offer(
+      'ready',
+      () => {},
+      () => true
+    );
+    assert.ok(first.finish({ answer: 'hi' }));
+    const next = start(time, false, bg);
+    assert.equal(next.claim(process.execPath, 1), reuse ? 'ready' : undefined);
+    if (reuse) assert.equal(next.question, todayLine(later) + '\n\nQuestion: again');
+    next.finish();
+  }
+  assert.ok(phases.includes('clock') && phases.includes('background'));
+});
+
+test('a zero-origin SVG viewport in assistant history is geometry, other long numbers stay private', async () => {
+  const { maskRuns, KEPT_ON_MAC } = await import('../src/lib/server/their-words.ts');
+  const opts = { links: false, assistantHistory: true };
+  const svg = '  <svg viewBox="0 0 320 240" role="img">';
+  assert.equal(maskRuns(svg, KEPT_ON_MAC, opts), svg);
+  assert.match(maskRuns(svg, KEPT_ON_MAC), /number kept/);
+  for (const line of [
+    '0 0 320 240',
+    '<svg data-viewBox="0 0 320 240">',
+    '<svg viewBox="12345678">',
+    '<svg viewBox="0 0 320 2400 1">',
+    svg + ' 34567890'
+  ])
+    assert.match(maskRuns(line, KEPT_ON_MAC, opts), /number kept/);
 });

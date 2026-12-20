@@ -230,3 +230,15 @@ test('tool outcomes, missing events and repeated usage snapshots never store con
   );
   assert.equal(b.finish(null, { input_tokens: 4 }, null, null, null).uncached, null);
 });
+
+test('continuity reasons record only fixed labels', () => {
+  const call = new DevCall('codex', performance.now());
+  for (const phase of ['closed', 'clock', 'masked', 'private example'])
+    call.event({ type: 'thread.state', phase });
+  const result = call.finish(null, null, null, null, null);
+  assert.deepEqual(
+    result.steps.map((s) => s.kind),
+    ['thread_closed', 'thread_clock', 'thread_masked']
+  );
+  assert.ok(!JSON.stringify(result).includes('private example'));
+});

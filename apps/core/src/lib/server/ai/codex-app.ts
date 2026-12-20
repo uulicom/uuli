@@ -832,7 +832,8 @@ export function codexApp(turn: Turn): ChatDriver {
           }
           if (
             !['userMessage', 'agentMessage', 'reasoning'].includes(name(item.type)) ||
-            item.phase === 'commentary'
+            item.delivery === 'async' ||
+            item.questions != null
           )
             lease?.block('item');
           if (

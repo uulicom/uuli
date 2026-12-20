@@ -1,6 +1,6 @@
 # ai
 
-- `continuity.ts` matches short-lived Dev threads to newly sealed plain exchanges. The drivers retire tool-bearing turns. `turn-metrics.ts` records reuse without message text.
+- `continuity.ts` matches short-lived Dev threads to newly sealed plain exchanges. A changed minute on the same local day and in the same zone travels with the next question. Other context changes invalidate the match. Plain public Codex updates keep the thread eligible. Tool-bearing turns retire it. `turn-metrics.ts` records reuse and fixed reason codes without message text.
 
 - `local-catalog.ts` gives Codex the current turn's local tools with deferred schemas in Dev. Each call goes through the authenticated live handler.
 

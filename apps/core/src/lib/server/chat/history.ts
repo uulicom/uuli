@@ -107,7 +107,10 @@ export async function conversationPart(
       .split('\n')
       .map((body, i) => ({
         lead: i === 0 ? leadOf(t, index) : '',
-        body: t.role === 'you' ? body : maskRuns(body, gate.mask, { links: false }),
+        body:
+          t.role === 'you'
+            ? body
+            : maskRuns(body, gate.mask, { links: false, assistantHistory: true }),
         mine: t.role === 'you'
       }))
   );

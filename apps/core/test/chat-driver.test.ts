@@ -3125,3 +3125,52 @@ test('Claude keeps summary counts without names, deferred tools, free space or e
   );
   assert.doesNotMatch(JSON.stringify(events), /private-file|private-label/);
 });
+
+test('only plain Codex updates permit a follow-up on the same live thread', async () => {
+  const { beginThread } = await import('../src/lib/server/ai/continuity.ts');
+  for (const [type, extra, allowed] of [
+    ['agentMessage', { phase: 'commentary' }, true],
+    ['agentMessage', { delivery: 'async' }, false],
+    ['commandExecution', {}, false]
+  ] as const) {
+    const w = wire();
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const profileDir = mkdtempSync(join(process.env.HOME!, 'updates-'));
+    writeFileSync(join(profileDir, 'auth.json'), '{}');
+    const lease = beginThread(
+      'updates',
+      w.controller.signal,
+      mkdtempSync(join(profileDir, 'chat-')),
+      () => assert.fail(),
+      {
+        agent: { cli: 'codex', profileDir },
+        context: {},
+        prompt: 'Question: test',
+        question: 'test',
+        turns: []
+      }
+    );
+    const result = codexApp({ ...base, lease })({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: process.execPath,
+      emit: () => {}
+    });
+    w.ready(false);
+    w.send('item/completed', {
+      ...ids,
+      item: { id: 'intermediate', type, text: 'A public update.', ...extra }
+    });
+    w.send('item/completed', { ...ids, item: { type: 'agentMessage', text: 'Done' } });
+    w.send('thread/tokenUsage/updated', {
+      ...ids,
+      tokenUsage: { total: { inputTokens: 18, outputTokens: 3 } }
+    });
+    w.send('turn/completed', { ...ids, turn: { id: 'turn', status: 'completed' } });
+    assert.ok(await result);
+    assert.equal(lease.possible, allowed);
+    lease.finish();
+  }
+});

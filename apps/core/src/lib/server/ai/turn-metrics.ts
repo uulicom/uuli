@@ -95,6 +95,14 @@ type Signal =
   | 'thread_unmatched'
   | 'thread_cold'
   | 'thread_pending'
+  | 'thread_background'
+  | 'thread_exchange'
+  | 'thread_config'
+  | 'thread_closed'
+  | 'thread_clock'
+  | 'thread_unavailable'
+  | 'thread_discarded'
+  | 'thread_masked'
   | 'thread_context'
   | 'thread_history'
   | 'thread_scope'
@@ -195,6 +203,14 @@ export class DevCall {
           'unmatched',
           'cold',
           'pending',
+          'background',
+          'exchange',
+          'config',
+          'closed',
+          'clock',
+          'unavailable',
+          'discarded',
+          'masked',
           'context',
           'history',
           'scope',

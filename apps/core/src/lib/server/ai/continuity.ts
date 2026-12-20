@@ -2,12 +2,20 @@ import { createHash } from 'node:crypto';
 import { rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { todayDate, todayLine } from '../today.ts';
 import { AI_NAME } from '../../chats/progress.ts';
 import type { HeardTurn } from '../chat/history.ts';
 import type { AgentChoice } from '@uuli/contract';
 
 type Held = { state: unknown; close: () => void; healthy: () => boolean };
-type Idle = { key: string; held: Held; remove: () => void };
+type Idle = {
+  key: string;
+  scope: string;
+  background: string;
+  clock?: string;
+  held: Held;
+  remove: () => void;
+};
 const idle = new Map<string, Idle>();
 const latest = new Map<string, symbol>();
 const digest = (x: unknown) => createHash('sha256').update(JSON.stringify(x)).digest('hex');
@@ -73,6 +81,7 @@ export function beginThread(
   spec?: {
     agent: AgentChoice;
     context: unknown;
+    now?: Date;
     prompt: string;
     question: string;
     turns: HeardTurn[];
@@ -94,7 +103,24 @@ export function beginThread(
   const question = 'Question: ' + spec?.question;
   const suffix = (lines ? lines + '\n\n' : '') + question;
   const eligible = spec && lines != null && spec.prompt.endsWith(suffix) && !signal.aborted;
-  const prefix = spec?.prompt.slice(0, -suffix.length);
+  const prefix = spec?.prompt.slice(0, -suffix.length) ?? '';
+  // Only the exact clock line from this sealed request can move into the follow-up.
+  // Keep the day, time zone, calendar and every byte of other context in the match.
+  const now = spec?.now;
+  const clock = now && todayLine(now);
+  const timed = clock && prefix.startsWith(clock + '\n\n');
+  const background = digest(
+    timed && now
+      ? [
+          todayDate(now),
+          now.getTimezoneOffset(),
+          Intl.DateTimeFormat().resolvedOptions().timeZone,
+          prefix.slice(clock.length)
+        ]
+      : prefix
+  );
+  const refresh = timed && previous && previous.clock !== clock;
+  let scope = '';
   const drop = () => {
     held?.close();
     held = undefined;
@@ -102,7 +128,7 @@ export function beginThread(
   if (!eligible) drop();
   spec?.state?.(eligible ? 'pending' : lines === null ? 'history' : 'unmatched');
   return {
-    question,
+    question: refresh ? clock + '\n\n' + question : question,
     block(reason: 'tool' | 'request' | 'item' | 'cancelled' | 'cleanup') {
       if (!blocked && key) spec?.state?.(reason);
       blocked = true;
@@ -121,7 +147,8 @@ export function beginThread(
                 statSync(join(profile, 'config.toml'), { throwIfNoEntry: false })?.mtimeMs
               ]
             : null;
-        key = digest([spec.context, spec.agent, prefix, identity(executable), account, tools]);
+        scope = digest([spec.context, spec.agent, identity(executable), account, tools]);
+        key = digest([scope, background]);
       } catch {
         spec.state?.('identity');
         drop();
@@ -132,12 +159,23 @@ export function beginThread(
         !held.healthy() ||
         previous?.key !== exchangeKey(key, spec.resume ?? spec.turns)
       ) {
+        if (previous)
+          spec.state?.(
+            !held?.healthy()
+              ? 'closed'
+              : previous.scope !== scope
+                ? 'config'
+                : previous.background !== background
+                  ? 'background'
+                  : 'exchange'
+          );
         drop();
         spec.state?.(previous ? 'context' : 'cold');
         // Start with the complete, newly sealed prompt. A successful cold
         // start can serve the next question even after an idle timeout.
         return;
       }
+      if (refresh) spec.state?.('clock');
       resumed = true;
       onReuse();
       return held.state as T;
@@ -168,6 +206,7 @@ export function beginThread(
         a.sources?.length ||
         a.permissions?.length
       ) {
+        if (eligible && key && !blocked) spec?.state?.(!offered ? 'unavailable' : 'discarded');
         drop();
         return false;
       }
@@ -184,6 +223,9 @@ export function beginThread(
       signal.addEventListener('abort', expire, { once: true });
       idle.set(chat, {
         key: next,
+        scope,
+        background,
+        clock: timed ? clock : undefined,
         held: retained,
         remove() {
           clearTimeout(timer);
