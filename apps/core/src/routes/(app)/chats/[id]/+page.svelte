@@ -1,4 +1,6 @@
 <script lang="ts">
+  import HostedVideo from '#lib/chats/HostedVideo.svelte';
+  import { hostedVideos } from '#lib/chats/hosted-video.ts';
   import AnswerText from '#lib/chats/AnswerText.svelte';
   import TextActions from '#lib/chats/TextActions.svelte';
   import { addQuote, type Target } from '#lib/chats/passages.ts';
@@ -149,6 +151,7 @@
   // Request history before the provider settings and the long-lived progress stream.
   // On a warm open keep displaying the cached thread during the refresh.
   const historyReady = $derived(chats.lines[id] !== undefined);
+  let videoOpenedAt = $state(Date.now());
   let loadFailed = $state('');
   async function loadThread(current: string) {
     loadFailed = '';
@@ -156,6 +159,7 @@
   }
   $effect(() => {
     const current = id;
+    videoOpenedAt = Date.now();
     if (current) void loadThread(current);
     return () => {
       if (chats.open === current) chats.open = null;
@@ -1600,6 +1604,17 @@
                     <!-- Keep the reply intact. Show user edits and any checked or historical cards separately. -->
                     {#if l.text.trim()}
                       <AnswerText text={l.text} line={l.id} open={showPassage} />
+                      {#if dailyTiming && !l.failed && /https:\/\//i.test(l.text)}
+                        {#each hostedVideos(l.text) as clip, slot (clip.address)}
+                          <HostedVideo
+                            chat={id}
+                            line={l.id}
+                            {slot}
+                            source={clip.source}
+                            fresh={Date.parse(l.created_at ?? '') > videoOpenedAt}
+                          />
+                        {/each}
+                      {/if}
                     {/if}
                     {#each l.trail?.excerpts ?? [] as excerpt, i}
                       <div class="border-accent-label/40 border-s-2 ps-4">

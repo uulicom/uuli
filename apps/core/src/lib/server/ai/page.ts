@@ -16,6 +16,8 @@ import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import { pageAddress } from '@uuli/funnel';
 import { openGate } from '../gate/index.ts';
 import { isScratchCopy } from '../homes.ts';
+import { hostedVideos, playableVideoTypes } from '../../chats/hosted-video.ts';
+import { checkedVideo, VideoSpaceError, type VideoOptions } from './video-download.ts';
 import { recorded } from './ledger.ts';
 
 export const PAGE_BYTES = 2 * 1024 * 1024;
@@ -256,7 +258,12 @@ async function bodyOf(res: IncomingMessage): Promise<string> {
 const PAGE_TYPE = /^(text\/html|application\/xhtml\+xml|text\/plain)\b/i;
 
 /** One GET to one address, its socket on the address `pinnedLookup` checked. */
-function askOnce(at: URL, resolveName: Resolve, signal: AbortSignal): Promise<IncomingMessage> {
+function askOnce(
+  at: URL,
+  resolveName: Resolve,
+  signal: AbortSignal,
+  video = false
+): Promise<IncomingMessage> {
   return new Promise((done, fail) => {
     const req = (at.protocol === 'https:' ? httpsRequest : httpRequest)(
       at,
@@ -268,8 +275,10 @@ function askOnce(at: URL, resolveName: Resolve, signal: AbortSignal): Promise<In
         signal,
         headers: {
           'user-agent': PAGE_AGENT,
-          accept: 'text/html,application/xhtml+xml,text/plain;q=0.8',
-          'accept-encoding': 'gzip, deflate, br'
+          accept: video
+            ? playableVideoTypes.join(', ')
+            : 'text/html,application/xhtml+xml,text/plain;q=0.8',
+          'accept-encoding': video ? 'identity' : 'gzip, deflate, br'
         }
       },
       done
@@ -371,4 +380,59 @@ export async function getPage(
     }
   );
   return row.ledgerId === null ? { ok: false, why: PAGE_WORDS.noLedger } : row.out.got;
+}
+
+// One pinned request inside the ledger, including for a host the user enabled.
+export async function playHostedVideo(
+  text: string,
+  slot: number,
+  signal: AbortSignal,
+  expectedHost: string | null,
+  opts: VideoOptions = {}
+) {
+  if (isScratchCopy() || process.env.VITE_UULI_DESKTOP_DEV !== 'daily' || signal.aborted)
+    return null;
+  const video = hostedVideos(text)[slot];
+  if (!video || video.source !== expectedHost || localName(video.source)) return null;
+  const url = new URL(video.address);
+  try {
+    const row = await recorded(
+      {
+        gate: await openGate('page'),
+        to: 'web:' + url.hostname,
+        profile: null,
+        model: null,
+        tools: false,
+        bytes: Buffer.byteLength(video.address),
+        pieces: 1
+      },
+      async () => {
+        const idle = new AbortController();
+        const timer = setTimeout(() => idle.abort(), 30_000);
+        try {
+          const res = await askOnce(
+            url,
+            systemResolve,
+            AbortSignal.any([signal, idle.signal]),
+            true
+          );
+          timer.refresh();
+          const data = await checkedVideo(res, {
+            ...opts,
+            progress(received, total) {
+              timer.refresh();
+              opts.progress?.(received, total);
+            }
+          });
+          return { ok: !!data, tokens: null, data };
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+    );
+    return row.ledgerId === null ? null : row.out.data;
+  } catch (e) {
+    if (e instanceof VideoSpaceError) throw e;
+    return null;
+  }
 }
