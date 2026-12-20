@@ -112,3 +112,39 @@ export async function savedInputs(turn: LiveTurn, names: string[]) {
   record('file.reuse', { outcome: 'ready' });
   return data;
 }
+
+// A review can change after the reply that describes it. Only repeat names already
+// carried in the summary, never paths, contents, or a claim about the disk today.
+export function compactedFileReviews(
+  chat: string,
+  summary: string,
+  sets: Pick<import('./changes.ts').ChangeSet, 'chat' | 'message' | 'items'>[] = setsOf(chat)
+) {
+  const receipts = new Map<string, string | null>();
+  for (const set of sets) {
+    if (set.chat !== chat || !set.message) continue;
+    for (const item of set.items) {
+      if (!item.doc?.generated || item.previewOnly) continue;
+      const name = basename(item.path);
+      if (!name || name.length > 160 || /[\r\n]/.test(name) || !summary.includes(name)) continue;
+      const literal = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (
+        !new RegExp(
+          String.raw`(?<![\p{L}\p{N}_.-])${literal}(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}])`,
+          'u'
+        ).test(summary)
+      )
+        continue;
+      const state =
+        item.state === 'applied'
+          ? 'saved'
+          : item.state === 'waiting'
+            ? 'awaiting review'
+            : item.state;
+      receipts.set(name, receipts.has(name) ? null : state);
+    }
+  }
+  return Array.from(receipts)
+    .flatMap(([name, state]) => (state ? [name + ' (' + state + ')'] : []))
+    .slice(-8);
+}

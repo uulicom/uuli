@@ -124,3 +124,25 @@ test('WebKit and V8 frames identify the build location without messages or paths
   assert.doesNotMatch(JSON.stringify(stack), /secret|user|private|abc\.js/i);
   assert.deepEqual(framesOf({ stack: e.stack }), []);
 });
+test('context changes store and export only a bounded outcome', async () => {
+  const { bundle } = await import('#lib/server/diagnostic-export.ts');
+  const { unzipSync, strFromU8 } = await import('fflate');
+  const dir = join(root, 'context-check');
+  const db = openHistory(dir);
+  const secret = 'fake-private-output@example.invalid';
+  await withHistory(db, async () => {
+    record('chat.context', { outcome: 'fresh' });
+    // @ts-expect-error raw output is forbidden
+    record('chat.context', { outcome: 'stale', output: secret });
+    // @ts-expect-error only approved statuses
+    record('chat.context', { outcome: secret });
+  });
+  assert.equal(db.read(0).length, 1);
+  const report = await bundle(db, { action: 'export', range: 'day' });
+  db.close();
+  assert.ok(!readFileSync(join(dir, 'history.sqlite')).includes(secret));
+  assert.ok(report);
+  const files = unzipSync(report.bytes);
+  assert.match(strFromU8(files['events.jsonl']), /"outcome":"fresh"/);
+  for (const bytes of Object.values(files)) assert.ok(!strFromU8(bytes).includes(secret));
+});

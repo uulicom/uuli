@@ -10,6 +10,7 @@ import { checkChatText, checkInput } from '#lib/server/direct-input.ts';
 import { DRAFT_CHARS } from '#lib/draft-cards.ts';
 import { error, json } from '@sveltejs/kit';
 import {
+  compactContext,
   deleteChat,
   editChatDraft,
   saveChatExcerpt,
@@ -159,6 +160,7 @@ export async function POST({ params, request }) {
     now?: boolean;
     notice?: { line: string; kind: Notice; index: number; key: string };
     saveLine?: { line?: unknown; update?: unknown; kind?: unknown; undo?: unknown; edit?: unknown };
+    compact?: { answer?: unknown; focus?: unknown };
     sendNow?: boolean;
     stopLine?: string;
     saveExcerpt?: { line: string; text: string };
@@ -172,6 +174,20 @@ export async function POST({ params, request }) {
     titlePrivate?: unknown;
     rename?: unknown;
   };
+  if (body.compact !== undefined) {
+    const { answer, focus = '' } = body.compact ?? {};
+    if (
+      typeof answer !== 'string' ||
+      !answer ||
+      answer.length > 64 ||
+      typeof focus !== 'string' ||
+      focus.length > 4000
+    )
+      error(400);
+    checkInput('chat', focus);
+    if (!(await compactContext(params.id, answer, focus.trim(), request.signal))) error(409);
+    return json({ ok: true });
+  }
   if (body.notice) {
     const { line, kind, index, key } = body.notice;
     if (
