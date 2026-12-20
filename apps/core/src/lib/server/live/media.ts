@@ -32,7 +32,8 @@ async function pageImage(bytes: Buffer, page: number) {
 }
 
 async function render(set: ChangeSet, item: Item, kind: string, page: number) {
-  if (kind === 'image') return pictureOf(set, item.id);
+  const svg = kind === 'image' && /[.]svg$/i.test(item.path);
+  if (kind === 'image' && !svg) return pictureOf(set, item.id);
   const hash = item.state === 'waiting' ? item.blob : item.last;
   const bytes = hash ? image(hash) : typeof item.text === 'string' ? Buffer.from(item.text) : null;
   if (
@@ -42,6 +43,7 @@ async function render(set: ChangeSet, item: Item, kind: string, page: number) {
     (hash && hashOf(bytes) !== hash)
   )
     return null;
+  if (svg) return bytes.length <= 1_000_000 ? { type: 'text/plain;charset=utf-8', bytes } : null;
   if (kind === 'video') {
     const type = videoType(item.path, bytes);
     return type ? { type, bytes } : null;

@@ -1006,17 +1006,19 @@ export function mediaView(i: Item) {
   if (!hash || !/^[a-f0-9]{64}$/.test(hash)) return;
   const type = /[.]html?$/i.test(i.path)
     ? 'html'
-    : !i.doc || !i.binary
-      ? null
-      : /[.]wav$/i.test(i.path)
-        ? 'audio'
-        : videoPath(i.path)
-          ? 'video'
-          : /[.]pdf$/i.test(i.path)
-            ? 'pdf'
-            : /[.](png|jpe?g|webp|gif)$/i.test(i.path)
-              ? 'image'
-              : null;
+    : /[.]svg$/i.test(i.path)
+      ? 'image'
+      : !i.doc || !i.binary
+        ? null
+        : /[.]wav$/i.test(i.path)
+          ? 'audio'
+          : videoPath(i.path)
+            ? 'video'
+            : /[.]pdf$/i.test(i.path)
+              ? 'pdf'
+              : /[.](png|jpe?g|webp|gif)$/i.test(i.path)
+                ? 'image'
+                : null;
   if (!type || (i.doc && i.doc.bytes > (type === 'video' ? ANY_MAX_BYTES : 24 * 1024 * 1024)))
     return;
   return { type, revision: hashOf(i.id + hash).slice(0, 16) } as const;

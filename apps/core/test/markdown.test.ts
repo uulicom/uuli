@@ -2,7 +2,12 @@
 // as HTML.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { plainText, renderFilePreview, renderMarkdown } from '../src/lib/ui/markdown.ts';
+import {
+  answerParts,
+  plainText,
+  renderFilePreview,
+  renderMarkdown
+} from '../src/lib/ui/markdown.ts';
 
 test('a table becomes a table, its cells read their marks, a short row is filled', () => {
   const html = renderMarkdown(
@@ -236,4 +241,14 @@ test('plain, unknown and oversized files stay escaped and preserve whitespace', 
     assert.ok(html.includes('# Title\n  &lt;b&gt;'));
   }
   assert.ok(!renderFilePreview('large.md', '# ' + 'a'.repeat(200_000)).includes('<h3>'));
+});
+
+test('completed SVGs are separate from answer markup and source remains inert', () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><text>Example</text></svg>';
+  const parts = answerParts('First\n~~~svg\n' + svg + '\n~~~\nLast');
+  assert.deepEqual(parts, [{ html: '<p>First</p>' }, { drawing: svg }, { html: '<p>Last</p>' }]);
+  for (const s of ['~~~svg\n' + svg, '~~~svg\n' + svg + ' junk\n~~~', '~~~js\n' + svg + '\n~~~']) {
+    const result = answerParts(s);
+    assert.ok(result.every((p) => 'html' in p && !p.html.includes('<svg')));
+  }
 });
