@@ -230,3 +230,46 @@ test('tool outcomes, missing events and repeated usage snapshots never store con
   );
   assert.equal(b.finish(null, { input_tokens: 4 }, null, null, null).uncached, null);
 });
+
+for (const cli of ['codex', 'claude'] as const) {
+  test(
+    cli + ' groups repeated external tools only within one call without saving identifiers',
+    () => {
+      const record = (
+        call: InstanceType<typeof DevCall>,
+        id: string,
+        server: string,
+        tool: string
+      ) => {
+        const input = { token: 'private-' + id };
+        if (cli === 'codex') {
+          const item = { type: 'mcp_tool_call', id, server, tool, arguments: input };
+          call.event({ type: 'item.started', item });
+          call.event({ type: 'item.completed', item: { ...item, status: 'completed' } });
+        } else {
+          const block = { type: 'tool_use', id, name: 'mcp__' + server + '__' + tool, input };
+          call.event({ type: 'assistant', message: { content: [block] } });
+          call.event({
+            type: 'user',
+            message: { content: [{ type: 'tool_result', tool_use_id: id }] }
+          });
+        }
+      };
+      const first = new DevCall(cli, performance.now());
+      record(first, 'private-1', 'private-a', 'private-task');
+      record(first, 'private-2', 'private-b', 'private-task');
+      record(first, 'private-3', 'private-a', 'private-status');
+      record(first, 'private-4', 'private-a', 'private-task');
+      record(first, 'private-5', 'uuli-local', 'read_file');
+      const second = new DevCall(cli, performance.now());
+      record(second, 'private-1', 'private-b', 'private-task');
+      const groups = (call: InstanceType<typeof DevCall>) => {
+        const result = call.finish(null, null, null, null, null);
+        assert.doesNotMatch(JSON.stringify(result), /private|token/);
+        return result.steps.map((s) => s.kind === 'tool' && s.external_group);
+      };
+      assert.deepEqual(groups(first), [1, 2, 3, 1, undefined]);
+      assert.deepEqual(groups(second), [1]);
+    }
+  );
+}

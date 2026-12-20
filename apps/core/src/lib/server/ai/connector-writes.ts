@@ -170,12 +170,25 @@ export function connectorWrites(call: PermitCall) {
     args: Fields,
     linear: boolean,
     lookup?: Lookup,
-    slack = false
+    slack = false,
+    hosted = false
   ) {
     if (slack && slackRead.test(tool)) return true;
+    // Codex apps may qualify a tool with a namespace. Classify the operation
+    // only after approval. Keep the full identity for every write receipt.
+    const match = hosted && /^[a-z0-9_-]+\.([a-z0-9_]+)$/i.exec(tool);
+    const operationName = match ? match[1] : tool;
+    const lookupName = hosted ? operationName.replace(/^batch_/, '') : operationName;
+    if (hosted && (lookupName === 'whoami' || slackRead.test(operationName))) return true;
     if (
-      read.test(tool) &&
-      !/(?:^|_)(?:create|update|save|post|send|delete|remove|write|add)(?:_|$)/i.test(tool)
+      read.test(lookupName) &&
+      !/(?:^|_)(?:create|update|save|post|send|delete|remove|write|add)(?:_|$)/i.test(lookupName) &&
+      !(
+        hosted &&
+        /_(?:and|or|edit|set|modify|upload|mark|archive|move|publish|generate|submit|execute|cancel|trash|forward|reply|invite|grant|revoke|insert|append|patch|put|restore|rename|upsert|trigger|assign|approve|reject|reset|rotate|clear|purge|apply|commit|push)(?:_|$)/i.test(
+          lookupName
+        )
+      )
     )
       return true;
     const operation = randomUUID();
