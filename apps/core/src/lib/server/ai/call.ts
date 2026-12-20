@@ -1,3 +1,4 @@
+import { localCatalog } from './local-catalog.ts';
 import {
   devTools,
   hasSkillTools,
@@ -1043,7 +1044,9 @@ async function send<T>(
                 signal: req.signal,
                 env: {
                   ...CLAUDEAI_CONNECTORS_OFF,
-                  ...(live && metricsEnabled() && process.env.UULI_CLAUDE_SEARCH === '1'
+                  ...(live &&
+                  !native &&
+                  (desktopDev() || (metricsEnabled() && process.env.UULI_CLAUDE_SEARCH === '1'))
                     ? { ENABLE_TOOL_SEARCH: 'true' }
                     : {})
                 },
@@ -1172,6 +1175,10 @@ async function send<T>(
     const reasoning = req.effort
       ? ['-c', 'model_reasoning_effort=' + JSON.stringify(req.effort)]
       : [];
+    const catalog =
+      app && desktopDev() && req.live && !native && !uploads
+        ? await localCatalog(req.live).catch(() => undefined)
+        : undefined;
     const codexArgs = (agent: AgentChoice) =>
       app
         ? [
@@ -1198,7 +1205,7 @@ async function send<T>(
             'apps._default.default_tools_approval_mode="prompt"',
             '-c',
             'web_search="disabled"',
-            ...toolArgs(agent, false, cwd, live)
+            ...toolArgs(agent, false, cwd, catalog ? undefined : live)
           ]
         : [
             'exec',
@@ -1232,6 +1239,7 @@ async function send<T>(
       chatInput: app ? { system, schema, model: req.model, effort: req.effort } : undefined,
       driver: app
         ? codexApp({
+            catalog,
             observeUsage: clock.metrics?.observe,
             native,
             ask: req.ask,
@@ -1255,7 +1263,7 @@ async function send<T>(
       input: `${system}\n\n${req.prompt}`,
       cwd,
       // The turn's token goes in the environment, never in argv, which any account can read.
-      ...(live ? { env: { [LIVE_TOKEN_ENV]: live.token } } : {}),
+      ...(live && !catalog ? { env: { [LIVE_TOKEN_ENV]: live.token } } : {}),
       turnTime,
       ms: req.ms,
       onLine:

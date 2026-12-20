@@ -104,7 +104,7 @@ export function warmClaude(
     prewarm: true,
     ms: 24 * 60 * 60_000,
     signal: stop.signal,
-    env: { ...CLAUDEAI_CONNECTORS_OFF },
+    env: { ...CLAUDEAI_CONNECTORS_OFF, ENABLE_TOOL_SEARCH: 'true' },
     driver: async ({ start, signal, executable, env, verifyClaude }) => {
       if (!verifyClaude || signal.aborted) return false;
       const binary = fingerprint(executable);
@@ -128,7 +128,7 @@ export function warmClaude(
             persistSession: false,
             settingSources: [],
             strictMcpConfig: true,
-            tools: ['AskUserQuestion'],
+            tools: ['AskUserQuestion', 'ToolSearch'],
             permissionMode: 'default',
             allowedTools: [],
             includePartialMessages: true,
