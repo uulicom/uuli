@@ -1,3 +1,4 @@
+import { platform } from '#lib/platform.svelte.ts';
 import { get, send } from '../api.ts';
 import { toast } from '../ui/toast.svelte.ts';
 import type { PullStatus } from './pull-status.ts';
@@ -18,7 +19,7 @@ async function refresh() {
   }
 }
 export function watchPulls() {
-  if (!import.meta.env.DEV) return;
+  if (!platform.macDesktop) return;
   const check = () => void refresh().catch(() => {});
   check();
   const timer = setInterval(check, 5000);

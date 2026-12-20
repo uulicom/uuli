@@ -1357,7 +1357,7 @@
           </span>
         {/if}
       </h1>
-      {#if platform.macDesktop}{#key id}<ChatResources chat={id} />{/key}{/if}
+      {#if import.meta.env.DEV}{#key id}<ChatResources chat={id} />{/key}{/if}
       {#if confirming && saysKept(ask, id)}
         <p class="text-content-secondary text-small" role="status">
           What Uuli learned from it stays on What matters, under {TOLD.heading}.
@@ -2124,7 +2124,7 @@
           <LiveWritesAsk chat={id} line={lastLine.id} />
         {/if}
         <!-- Reads the work again whenever an answer starts or lands, so its Apply shows with it. -->
-        {#if import.meta.env.DEV}<PullBar chat={id} />{/if}
+        {#if platform.macDesktop}<PullBar chat={id} />{/if}
         <WorkBar
           chat={id}
           answers={lines.length * 2 + (thinking ? 1 : 0)}

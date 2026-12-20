@@ -227,17 +227,13 @@ export const settings = [
     'Choose where Uuli may create, move or delete files.',
     'save write folders'
   ),
-  ...(import.meta.env?.VITE_UULI_DESKTOP_DEV === 'daily'
-    ? [
-        entry(
-          'actions',
-          'project-credentials',
-          'Credentials',
-          'Manage tokens in Mac Keychain and folder access.',
-          'api service registry npm token cli'
-        )
-      ]
-    : []),
+  entry(
+    'actions',
+    'project-credentials',
+    'Credentials',
+    'Manage tokens in Mac Keychain and folder access.',
+    'api service registry npm token cli'
+  ),
   entry('actions', 'install', 'Install tools', 'Manage software installs from chat.', 'homebrew'),
   entry(
     'actions',
@@ -687,7 +683,13 @@ const index = settings.map((item) => ({
   fields: [item.title, item.aliases, item.about, settingGroup(item)].map(words)
 }));
 
-export function availableSetting(id: string, dev: boolean, os: string) {
+export function availableSetting(
+  id: string,
+  dev: boolean,
+  os: string,
+  macDesktop = !dev && os === 'darwin'
+) {
+  if (id === 'project-credentials') return macDesktop;
   if (id === 'debug') return dev;
   if (id === 'vault') return !dev && os === 'darwin';
   if (id === 'window-titles') return os === 'win32';
@@ -695,13 +697,18 @@ export function availableSetting(id: string, dev: boolean, os: string) {
   return true;
 }
 
-export function findSettings(query: string, dev: boolean, os = 'darwin') {
+export function findSettings(
+  query: string,
+  dev: boolean,
+  os = 'darwin',
+  macDesktop = !dev && os === 'darwin'
+) {
   const search = terms(query);
   if (!search.length) return [];
   const title = words(query).join(' ');
   const ranked = [];
   for (const { item, fields } of index) {
-    if (!availableSetting(item.id, dev, os)) continue;
+    if (!availableSetting(item.id, dev, os, macDesktop)) continue;
     let score = 0;
     for (const term of search) {
       let best = 0;

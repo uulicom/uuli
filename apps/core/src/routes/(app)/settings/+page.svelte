@@ -149,7 +149,9 @@
   const destination = $derived(page.url.hash.slice(1));
   const topic = $derived(sectionFor(destination));
   const section = $derived(topic[0]);
-  const direct = $derived(findSettings(query, import.meta.env.DEV, platform.os));
+  const direct = $derived(
+    findSettings(query, import.meta.env.DEV, platform.os, platform.macDesktop)
+  );
   const searchText = $derived(query.trim());
   const useMeaning = $derived(
     !direct.length &&
@@ -180,7 +182,7 @@
         if (response.ok) {
           const { ids }: { ids: string[] } = await response.json();
           rows = ids
-            .filter((id) => availableSetting(id, import.meta.env.DEV, os))
+            .filter((id) => availableSetting(id, import.meta.env.DEV, os, platform.macDesktop))
             .flatMap((id) => settings.filter((row) => row.id === id));
         }
       } catch {
@@ -822,7 +824,7 @@
             <div id="events" tabindex="-1"><LiveCalendar /></div>
           </div>
         </section>
-        {#if devProfile === 'daily'}<div id="project-credentials" tabindex="-1">
+        {#if platform.macDesktop}<div id="project-credentials" tabindex="-1">
             <Credentials />
           </div>{/if}
         <section id="permissions" tabindex="-1" class="grid gap-3">
