@@ -89,7 +89,7 @@ export function previewLabel(item: WorkItem, expanded: boolean) {
       item.media?.type === 'audio' ||
       item.media?.type === 'video' ||
       /^v\d+, .+, \d+ bytes$/.test(item.source);
-    if (details) return expanded ? 'Hide file details' : 'Show file details';
+    if (details) return null;
     return expanded ? 'Hide source text' : 'Show source text';
   }
   if (!item.diff.length) return null;

@@ -42,6 +42,7 @@ export interface WorkItem {
   doc?: { name: string; bytes: number; pages?: number; detail?: string };
   source?: string;
   /** What the card may offer: open the file and show it in Finder, only show it, or nothing. */
+  browser?: boolean;
   opens?: 'open' | 'show' | null;
   /** The folder this change waits for the user's Yes to, before Apply. */
   folder?: string;

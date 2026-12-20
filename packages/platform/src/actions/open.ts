@@ -3,6 +3,7 @@
 // in the calendar. Showing in a folder and the calendar work on the Mac and
 // Windows; their capability rows say so, and a row that gains a system needs
 // its branch here in the same change.
+import { pathToFileURL } from 'node:url';
 import { realpathSync } from 'node:fs';
 import { isSandboxed } from '../sandbox.ts';
 import { join, resolve, win32 } from 'node:path';
@@ -171,4 +172,28 @@ export async function launchOnMac(app: InstalledApp, path?: string): Promise<boo
   } catch {
     return false;
   }
+}
+
+// Ask Launch Services for the HTTPS handler. No user path goes into the script.
+export async function openBrowserFile(path: string, unchanged: () => boolean) {
+  if (
+    os !== 'darwin' ||
+    !path.startsWith('/') ||
+    !/[.](html?|pdf|png|gif|jpe?g|webp|wav|mp4|webm|mov|m4v|txt)$/i.test(path) ||
+    unavailable('open-app')
+  )
+    return false;
+  const lookup = await runAction(
+    '/usr/bin/osascript',
+    [
+      '-l',
+      'JavaScript',
+      '-e',
+      "ObjC.import('AppKit'); ObjC.unwrap($.NSBundle.bundleWithURL($.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL($.NSURL.URLWithString('https://example.invalid/'))).bundleIdentifier)"
+    ],
+    { timeoutMs: 4000 }
+  );
+  const bundle = lookup.stdout.trim();
+  if (!lookup.ok || !bundle.includes('.') || !unchanged()) return false;
+  return (await openApp(bundle, pathToFileURL(path).href)) === true;
 }

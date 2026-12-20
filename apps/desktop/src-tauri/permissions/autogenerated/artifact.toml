@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-artifact"
+description = "Enables the artifact command without any pre-configured scope."
+commands.allow = ["artifact"]
+
+[[permission]]
+identifier = "deny-artifact"
+description = "Denies the artifact command without any pre-configured scope."
+commands.deny = ["artifact"]

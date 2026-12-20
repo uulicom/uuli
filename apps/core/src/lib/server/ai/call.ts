@@ -1,4 +1,5 @@
 import { observePlan } from './plan-usage.ts';
+import { localCatalog } from './local-catalog.ts';
 import {
   devTools,
   hasSkillTools,
@@ -1044,7 +1045,9 @@ async function send<T>(
                 signal: req.signal,
                 env: {
                   ...CLAUDEAI_CONNECTORS_OFF,
-                  ...(live && metricsEnabled() && process.env.UULI_CLAUDE_SEARCH === '1'
+                  ...(live &&
+                  !native &&
+                  (desktopDev() || (metricsEnabled() && process.env.UULI_CLAUDE_SEARCH === '1'))
                     ? { ENABLE_TOOL_SEARCH: 'true' }
                     : {})
                 },
@@ -1174,6 +1177,10 @@ async function send<T>(
     const reasoning = req.effort
       ? ['-c', 'model_reasoning_effort=' + JSON.stringify(req.effort)]
       : [];
+    const catalog =
+      app && desktopDev() && req.live && !native && !uploads
+        ? await localCatalog(req.live).catch(() => undefined)
+        : undefined;
     const codexArgs = (agent: AgentChoice) =>
       app
         ? [
@@ -1200,7 +1207,7 @@ async function send<T>(
             'apps._default.default_tools_approval_mode="prompt"',
             '-c',
             'web_search="disabled"',
-            ...toolArgs(agent, false, cwd, live)
+            ...toolArgs(agent, false, cwd, catalog ? undefined : live)
           ]
         : [
             'exec',
@@ -1224,6 +1231,7 @@ async function send<T>(
             outPath,
             '-'
           ];
+    let cleanDelta = noDashStream();
     const out = await runCli({
       cli: 'codex',
       agent: req.agent,
@@ -1234,6 +1242,7 @@ async function send<T>(
       driver: app
         ? codexApp({
             plan: observePlan(req.agent),
+            catalog,
             observeUsage: clock.metrics?.observe,
             native,
             ask: req.ask,
@@ -1257,7 +1266,7 @@ async function send<T>(
       input: `${system}\n\n${req.prompt}`,
       cwd,
       // The turn's token goes in the environment, never in argv, which any account can read.
-      ...(live ? { env: { [LIVE_TOKEN_ENV]: live.token } } : {}),
+      ...(live && !catalog ? { env: { [LIVE_TOKEN_ENV]: live.token } } : {}),
       turnTime,
       ms: req.ms,
       onLine:
@@ -1270,7 +1279,17 @@ async function send<T>(
               clock.firstLine ??= performance.now();
               if ((event.item as { type?: unknown } | undefined)?.type === 'agent_message')
                 clock.firstText ??= performance.now();
-              if (event.item) clock.heard?.push({ at: performance.now(), event });
+              if (event.type === 'item.updated') {
+                // Keep transient pieces out of the call log, even in debug mode.
+                if (typeof event.delta === 'string') event.delta = cleanDelta(event.delta);
+              } else if (event.item) {
+                if (
+                  event.type === 'item.started' &&
+                  (event.item as { type?: unknown }).type === 'agent_message'
+                )
+                  cleanDelta = noDashStream();
+                clock.heard?.push({ at: performance.now(), event });
+              }
               req.onLine?.(noDashIn(event));
             }
           : undefined,

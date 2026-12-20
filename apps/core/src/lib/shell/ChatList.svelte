@@ -1229,7 +1229,7 @@
   <!-- `relative`: what is hidden for screen readers inside a row stays inside the scrolling list. -->
   <ul
     bind:this={list}
-    class="relative -me-1.5 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pe-1.5"
+    class="chat-list relative flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pe-1.5"
   >
     {#if naming?.id === 'new' && !naming.parent}
       <li>{@render nameField('Name the new folder')}</li>
@@ -1450,6 +1450,22 @@
 {/if}
 
 <style>
+  /* A 4px thumb inside an 8px drag target. */
+  @supports selector(::-webkit-scrollbar) {
+    .chat-list {
+      scrollbar-width: auto;
+      scrollbar-color: auto;
+    }
+    .chat-list::-webkit-scrollbar {
+      width: 8px;
+    }
+    .chat-list::-webkit-scrollbar-thumb {
+      border-inline: 2px solid transparent;
+      border-radius: 4px;
+      background: color-mix(in srgb, var(--color-content-primary) 16%, transparent) padding-box;
+    }
+  }
+
   .filters {
     container-type: inline-size;
   }

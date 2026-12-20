@@ -48,6 +48,7 @@ export {
   openApp,
   openAppArgs,
   openItem,
+  openBrowserFile,
   showInFolder
 } from './actions/open.ts';
 export { macClipboardEnv, pasteInto, type PasteResult } from './actions/paste.ts';

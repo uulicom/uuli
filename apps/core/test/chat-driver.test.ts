@@ -245,6 +245,43 @@ function wire() {
   return { start, controller, writes, receive, send, ready, ask, done, stdout };
 }
 const base = { cwd: '/tmp', system: 'Test', prompt: 'Test', schema: null, images: [] };
+test('Codex forwards only the active structured reply as live text', async () => {
+  const w = wire();
+  const updates: unknown[] = [];
+  const run = codexApp({ ...base, schema: '{"type":"object"}' })({
+    start: w.start,
+    signal: w.controller.signal,
+    env: {},
+    executable: 'codex',
+    emit: (event) => {
+      if (event.type === 'item.updated' && event.delta !== undefined) updates.push(event.delta);
+    }
+  });
+  w.ready(false);
+  const delta = (itemId: string, text: string) =>
+    w.send('item/agentMessage/delta', { ...ids, itemId, delta: text });
+  for (const fields of [{ phase: 'commentary' }, { delivery: 'async' }, { questions: [] }]) {
+    const item = { type: 'agentMessage', id: 'other', ...fields };
+    w.send('item/started', { ...ids, item });
+    delta(item.id, 'Not an answer');
+    w.send('item/completed', { ...ids, item });
+  }
+  for (const phase of [null, 'final_answer']) {
+    const item = { type: 'agentMessage', id: phase ?? 'plain', phase };
+    w.send('item/started', { ...ids, item });
+    delta('other', 'Wrong message');
+    w.send('item/reasoning/summaryTextDelta', { ...ids, itemId: item.id, delta: 'Private' });
+    w.send('item/agentMessage/delta', { ...ids, turnId: 'old', itemId: item.id, delta: 'Late' });
+    delta(item.id, '{"answer":"Hello');
+    delta(item.id, ' there"}');
+    w.send('item/completed', { ...ids, item: { ...item, text: '{"answer":"Hello there"}' } });
+    delta(item.id, 'Too late');
+  }
+  w.done();
+  assert.equal(await run, true);
+  assert.deepEqual(updates, ['{"answer":"Hello', ' there"}', '{"answer":"Hello', ' there"}']);
+});
+
 test('Codex sees a temporary image as turn input without putting the path in the prompt', async () => {
   const w = wire();
   const path = '/tmp/checked.png';

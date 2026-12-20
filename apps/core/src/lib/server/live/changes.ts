@@ -978,6 +978,22 @@ export function openTarget(item: Item): { path: string; open: boolean } | null {
   return { path, open: !runs };
 }
 
+// Resolve only saved, non-executable, reviewable files. Never accept a path from a card.
+export function browserTarget(item: Item) {
+  if (item.previewOnly || !item.last || !['create', 'edit', 'write'].includes(item.kind))
+    return null;
+  const target = openTarget(item);
+  if (
+    !target ||
+    target.path !== item.path ||
+    !/\.(html?|pdf|png|gif|jpe?g|webp|wav|mp4|webm|mov|m4v|txt)$/i.test(target.path)
+  )
+    return null;
+  if (!target.open && (!item.doc?.generated || !openTarget({ ...item, doc: undefined })?.open))
+    return null;
+  return target.path;
+}
+
 // A card always shows the version it proposed or saved, even after a later edit.
 export function mediaView(i: Item) {
   if (!['create', 'write', 'edit'].includes(i.kind)) return;
@@ -1089,6 +1105,7 @@ export function setView(set: ChangeSet) {
               ...(source !== undefined ? { source } : {})
             }
           : {}),
+        browser: !expired && !!browserTarget(i),
         opens: ((t) => (t ? (t.open ? 'open' : 'show') : null))(openTarget(i)),
         diff: expired ? [] : diffOf(set, i)
       };

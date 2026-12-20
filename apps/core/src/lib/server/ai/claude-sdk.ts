@@ -105,11 +105,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
     // The user's installed binary handles its own sign-in. Do not inject OAuth tokens.
     if (!executable || env.CLAUDE_CODE_OAUTH_TOKEN) return false;
     const { query } = await import('@anthropic-ai/claude-agent-sdk');
-    const search =
-      turn.local &&
-      metricsEnabled() &&
-      process.env.UULI_CLAUDE_SEARCH === '1' &&
-      env.ENABLE_TOOL_SEARCH === 'true';
+    const search = turn.local && env.ENABLE_TOOL_SEARCH === 'true';
     const uploads = turn.review ? turn.uploads : undefined;
     const abortController = new AbortController();
     const cancel = () => abortController.abort();

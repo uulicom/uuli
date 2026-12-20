@@ -1,3 +1,4 @@
+import { LIVE_SERVER } from '../agent-tools.ts';
 import { needsLogin, type LoginNotice } from './connector-login.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { createInterface } from 'node:readline';
@@ -153,6 +154,7 @@ function nativePolicy(data: Frame, cwd: string) {
 
 interface Turn {
   plan?: import('./plan-usage.ts').PlanObserver;
+  catalog?: import('./local-catalog.ts').LocalCatalog;
   observeUsage?: (usage: Frame) => void;
   native?: import('./native-work.ts').NativeWork;
   ask?: QuestionHandler;
@@ -195,6 +197,7 @@ export function codexApp(turn: Turn): ChatDriver {
     // It is a timing clue only, never an approval or a reason to retry.
     let uploadOrder: Comment['uploadOrder'] = 'no-confirmation';
     // Replies to client requests are separate from the server's permission request IDs.
+    let answerId = '';
     let nextId = 4;
     const preparing = new Map<number, (result: unknown) => void>();
     const steer: import('./steering.ts').Steer = async (text) => {
@@ -302,6 +305,35 @@ export function codexApp(turn: Turn): ChatDriver {
       pending.set(id, controller);
       let result: Frame;
       if (
+        method === 'item/tool/call' &&
+        turn.catalog &&
+        p.namespace === turn.catalog.spec.name &&
+        thread &&
+        active &&
+        p.threadId === thread &&
+        p.turnId === active &&
+        name(p.callId)
+      ) {
+        const tool = name(p.tool);
+        const step = { type: 'mcp_tool_call', server: LIVE_SERVER, tool, id: p.callId };
+        emit({ type: 'item.started', item: step });
+        const reply = await turn.catalog.call(tool, p.arguments, controller.signal);
+        if (signal.aborted || controller.signal.aborted) return;
+        emit({
+          type: 'item.completed',
+          item: {
+            ...step,
+            status: reply.isError ? 'failed' : 'completed',
+            result: { content: reply.content, is_error: !!reply.isError }
+          }
+        });
+        const contentItems = reply.content?.map((b) =>
+          b.type === 'image' && b.mimeType && b.data
+            ? { type: 'inputImage', imageUrl: 'data:' + b.mimeType + ';base64,' + b.data }
+            : { type: 'inputText', text: b.text ?? '' }
+        );
+        result = { success: !reply.isError, contentItems };
+      } else if (
         method === 'item/tool/call' &&
         uploads &&
         p.tool === uploads.spec.name &&
@@ -569,7 +601,11 @@ export function codexApp(turn: Turn): ChatDriver {
                 approvalPolicy: 'on-request',
                 approvalsReviewer: turn.native ? 'auto_review' : 'user',
                 sandbox: turn.native ? 'workspace-write' : 'read-only',
-                dynamicTools: uploads ? [uploads.spec] : undefined,
+                dynamicTools: uploads
+                  ? [uploads.spec]
+                  : turn.catalog
+                    ? [turn.catalog.spec]
+                    : undefined,
                 developerInstructions: uploads
                   ? turn.system +
                     '\nFor an explicit request to put an attached file in a Linear comment, use upload_to_linear with the exact current marker and issue identifier. Do not call prepare_file_upload yourself. On success, include the returned Markdown unchanged in save_comment on that issue. An upload alone does not post a comment.'
@@ -638,6 +674,7 @@ export function codexApp(turn: Turn): ChatDriver {
         if (!active) continue;
         if (method === 'turn/completed' && obj(p.turn).id === active) {
           if (obj(p.turn).status !== 'completed' || pending.size) return false;
+          answerId = '';
           if (answers.length) {
             active = '';
             turn.bindInput?.();
@@ -696,11 +733,27 @@ export function codexApp(turn: Turn): ChatDriver {
             item: {
               id: p.itemId,
               type: method.includes('reasoning') ? 'reasoning' : 'agent_message'
-            }
+            },
+            ...(method === 'item/agentMessage/delta' &&
+            answerId &&
+            p.itemId === answerId &&
+            typeof p.delta === 'string'
+              ? { delta: p.delta }
+              : {})
           });
         }
         if (method === 'item/started' || method === 'item/completed') {
           const item = obj(p.item);
+          // Only stream the active structured reply. Public updates and questions wait for completion.
+          if (item.type === 'agentMessage' && method === 'item/started') {
+            answerId =
+              turn.schema &&
+              (item.phase == null || item.phase === 'final_answer') &&
+              item.delivery !== 'async' &&
+              item.questions == null
+                ? name(item.id)
+                : '';
+          } else if (method === 'item/completed' && item.id === answerId) answerId = '';
           if (
             item.type === 'agentMessage' &&
             item.delivery === 'async' &&

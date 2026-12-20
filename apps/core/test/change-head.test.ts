@@ -122,10 +122,7 @@ test('saved files have one status and new text files show plain lines', () => {
   assert.equal(savedFileLabel(doc), 'File saved');
   assert.equal(previewLabel(doc, false), null);
   assert.equal(previewLabel({ ...doc, source: 'Example' }, false), 'Show source text');
-  assert.equal(
-    previewLabel({ ...doc, source: 'v1, WAV file, 256 bytes' }, false),
-    'Show file details'
-  );
+  assert.equal(previewLabel({ ...doc, source: 'v1, WAV file, 256 bytes' }, false), null);
   for (const kind of ['move', 'delete', 'commit', 'command', 'check'] as const)
     assert.equal(savedFileLabel({ ...text, kind }), null);
 });
