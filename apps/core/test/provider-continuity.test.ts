@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { useThrowawayHome } from './home.ts';
@@ -171,4 +171,53 @@ test('the live thread can compact beyond the cold budget, then rebuild after exp
   assert.equal(start([turns[0], ...turns]), 'live');
   retireThread('expanded');
   assert.equal(stopped, 2);
+});
+
+test('both providers retain a plain exchange but drop tool state before the next prompt', () => {
+  for (const cli of ['claude', 'codex'] as const) {
+    const profileDir = mkdtempSync(join(root, 'profile-'));
+    const auth = join(profileDir, 'auth.json');
+    if (cli === 'codex') writeFileSync(auth, '{}');
+    for (const scenario of ['plain', 'tool', 'scope', 'account'] as const) {
+      if (scenario === 'account' && cli !== 'codex') continue;
+      const chat = cli + scenario;
+      const phases: string[] = [];
+      const signal = new AbortController().signal;
+      const start = (first: boolean) =>
+        beginThread(chat, signal, mkdtempSync(join(root, 'turn-')), () => phases.push('reused'), {
+          agent: { cli, profileDir },
+          state: (phase) => phases.push(phase),
+          context: { folder: !first && scenario === 'scope' ? 'other' : 'project' },
+          turns: first ? [] : turns.map((t) => ({ ...t, provider: cli })),
+          question: first ? 'hello' : 'again',
+          prompt: first
+            ? 'Today\n\nQuestion: hello'
+            : prompt.replace('Claude', cli === 'claude' ? 'Claude' : 'Codex')
+        });
+      const one = start(true);
+      assert.equal(one.claim(process.execPath, ['finish_file']), undefined);
+      if (scenario === 'tool') one.block('tool');
+      if (one.possible)
+        one.offer(
+          'thread',
+          () => {},
+          () => true
+        );
+      assert.equal(one.finish({ answer: 'hi' }), scenario !== 'tool');
+      if (scenario === 'account') writeFileSync(auth, '{"changed":true}');
+      const two = start(false);
+      assert.equal(
+        two.claim(process.execPath, ['finish_file']),
+        scenario === 'plain' ? 'thread' : undefined
+      );
+      assert.deepEqual(phases, [
+        'pending',
+        'cold',
+        scenario === 'tool' ? 'tool' : 'held',
+        'pending',
+        scenario === 'plain' ? 'reused' : scenario === 'tool' ? 'cold' : 'context'
+      ]);
+      two.finish();
+    }
+  }
 });
