@@ -23,6 +23,7 @@ import { parse, stringify, type TomlTable } from 'smol-toml';
 import { callEnv, ownProfileDir } from '../agent-env.ts';
 
 export interface CliRun {
+  prewarm?: boolean;
   native?: import('./native-work.ts').NativeWork;
   cli: AgentCli;
   agent: AgentChoice;
@@ -98,8 +99,9 @@ export function watchCliRuns(watch: ((run: WatchedRun) => void) | null): void {
 export async function runCli(run: CliRun): Promise<CliOut> {
   return span(async () => {
     const provider = run.cli;
-    const operation =
-      run.args[0] === '--version'
+    const operation = run.prewarm
+      ? 'prewarm'
+      : run.args[0] === '--version'
         ? 'version'
         : run.args[0] === 'auth' ||
             run.args[0] === 'models' ||

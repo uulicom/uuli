@@ -152,6 +152,7 @@ function nativePolicy(data: Frame, cwd: string) {
 }
 
 interface Turn {
+  observeUsage?: (usage: Frame) => void;
   native?: import('./native-work.ts').NativeWork;
   ask?: QuestionHandler;
   bindInput?: import('./steering.ts').BindInput;
@@ -665,9 +666,11 @@ export function codexApp(turn: Turn): ChatDriver {
           const counts = obj(obj(p.tokenUsage).total);
           usage = {
             input_tokens: counts.inputTokens,
+            cached_input_tokens: counts.cachedInputTokens,
             output_tokens: counts.outputTokens,
             total_tokens: counts.totalTokens
           };
+          turn.observeUsage?.(usage);
         }
         if (method === 'item/agentMessage/delta' || method === 'item/reasoning/summaryTextDelta') {
           emit({

@@ -12,7 +12,13 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk';
 
 import { questionsOf, type QuestionHandler } from './questions.ts';
+import { claimClaude, claudeGuard } from './claude-warm.ts';
 interface Turn {
+  warm?: {
+    chat: string;
+    profile?: string;
+    servers?: Record<string, import('@anthropic-ai/claude-agent-sdk').McpServerConfig>;
+  };
   native?: import('./native-work.ts').NativeWork;
   ask?: QuestionHandler;
   bindInput?: import('./steering.ts').BindInput;
@@ -92,7 +98,8 @@ async function uploadServer(uploads: LinearUploads, current: () => Query, signal
 
 // Keep credentials and MCP configuration out of the SDK's generated arguments.
 export function claudeSdk(turn: Turn): ChatDriver {
-  return async ({ start, emit, signal, env, executable, verifyClaude }) => {
+  return async (host) => {
+    const { start, emit, signal, env, executable, verifyClaude } = host;
     const observe = metricsEnabled() ? observeTokens('claude-sdk') : undefined;
     // The user's installed binary handles its own sign-in. Do not inject OAuth tokens.
     if (!executable || env.CLAUDE_CODE_OAUTH_TOKEN) return false;
@@ -136,122 +143,138 @@ export function claudeSdk(turn: Turn): ChatDriver {
       const mcpServers = uploads
         ? await uploadServer(uploads, () => stream, abortController.signal)
         : undefined;
-      stream = query({
-        prompt: prompt(),
-        options: {
-          abortController,
-          cwd: turn.cwd,
-          model: turn.model,
-          effort: turn.effort,
-          pathToClaudeCodeExecutable: executable,
-          env,
-          persistSession: false,
-          // Let Claude load the selected account's own rules. Do not trust settings
-          // from a freshly fetched PR to authorize tools or install hooks.
-          settingSources: turn.native ? ['user'] : [],
-          ...(turn.native ? { managedSettings: { allowManagedHooksOnly: true } } : {}),
-          settings: turn.settings,
-          strictMcpConfig: true,
-          mcpServers,
-          extraArgs: turn.config ? { 'mcp-config': turn.config } : undefined,
-          tools: [
-            ...(search ? ['ToolSearch'] : []),
-            ...(turn.native ? ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash'] : []),
-            ...(turn.ask ? ['AskUserQuestion'] : [])
-          ],
-          permissionMode: turn.native ? 'auto' : 'default',
-          ...(turn.native ? { askWhenAutoModeCannotCheck: true } : {}),
-          includePartialMessages: true,
-          allowedTools: [],
-          // An inherited allow rule must still go through canUseTool and the write guard.
-          hooks: {
-            PreToolUse: [
-              {
-                matcher: '^mcp__',
-                hooks: [
-                  async () => ({
-                    hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask' }
-                  })
-                ]
-              }
-            ]
-          },
-          systemPrompt: uploads ? turn.system + '\n' + instructions : turn.system,
-          outputFormat: turn.schema
-            ? { type: 'json_schema', schema: JSON.parse(turn.schema) }
-            : undefined,
-          spawnClaudeCodeProcess: ({ args }) => start(args),
-          canUseTool: async (name, input, options) => {
-            if (search && name === 'ToolSearch' && !options.mcpServer)
-              return { behavior: 'allow', updatedInput: input };
-            if (name === 'AskUserQuestion' && turn.ask && !options.mcpServer) {
-              const questions = questionsOf('Claude', input.questions);
-              const replies = questions && (await turn.ask(questions, options.signal));
-              if (!questions || !replies || options.signal.aborted)
-                return { behavior: 'deny', message: 'No answer was provided.' };
-              const answers = Object.fromEntries(
-                questions.map((q, i) => [q.id, replies[i].join(', ')])
-              );
-              return { behavior: 'allow', updatedInput: { ...input, answers } };
-            }
+      const options: Options = {
+        abortController,
+        cwd: turn.cwd,
+        model: turn.model,
+        effort: turn.effort,
+        pathToClaudeCodeExecutable: executable,
+        env,
+        persistSession: false,
+        // Let Claude load the selected account's own rules. Do not trust settings
+        // from a freshly fetched PR to authorize tools or install hooks.
+        settingSources: turn.native ? ['user'] : [],
+        ...(turn.native ? { managedSettings: { allowManagedHooksOnly: true } } : {}),
+        settings: turn.settings,
+        strictMcpConfig: true,
+        mcpServers,
+        extraArgs: turn.config ? { 'mcp-config': turn.config } : undefined,
+        tools: [
+          ...(turn.native ? ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash'] : []),
+          ...(search ? ['ToolSearch'] : []),
+          ...(turn.ask ? ['AskUserQuestion'] : [])
+        ],
+        permissionMode: turn.native ? 'auto' : 'default',
+        ...(turn.native ? { askWhenAutoModeCannotCheck: true } : {}),
+        includePartialMessages: true,
+        allowedTools: [],
+        // An inherited allow rule must still go through canUseTool and the write guard.
+        hooks: claudeGuard,
+        systemPrompt: uploads ? turn.system + '\n' + instructions : turn.system,
+        outputFormat: turn.schema
+          ? { type: 'json_schema', schema: JSON.parse(turn.schema) }
+          : undefined,
+        spawnClaudeCodeProcess: ({ args }) => start(args),
+        canUseTool: async (name, input, options) => {
+          if (search && name === 'ToolSearch' && !options.mcpServer)
+            return { behavior: 'allow', updatedInput: input };
+          if (name === 'AskUserQuestion' && turn.ask && !options.mcpServer) {
+            const questions = questionsOf('Claude', input.questions);
+            const replies = questions && (await turn.ask(questions, options.signal));
+            if (!questions || !replies || options.signal.aborted)
+              return { behavior: 'deny', message: 'No answer was provided.' };
+            const answers = Object.fromEntries(
+              questions.map((q, i) => [q.id, replies[i].join(', ')])
+            );
+            return { behavior: 'allow', updatedInput: { ...input, answers } };
+          }
+          if (
+            turn.native &&
+            name === 'Bash' &&
+            !options.mcpServer &&
+            typeof input.command === 'string' &&
+            !input.run_in_background &&
+            (await turn.native.command(
+              input.command,
+              turn.cwd,
+              'Claude Code needs your review.',
+              options.signal
+            ))
+          )
+            return { behavior: 'allow', updatedInput: input };
+          const match = /^mcp__(.+?)__(.+)$/.exec(name);
+          if (match && match[1] === transferServer) {
             if (
-              turn.native &&
-              name === 'Bash' &&
-              !options.mcpServer &&
-              typeof input.command === 'string' &&
-              !input.run_in_background &&
-              (await turn.native.command(
-                input.command,
-                turn.cwd,
-                'Claude Code needs your review.',
-                options.signal
-              ))
+              uploads &&
+              match[2] === uploads.spec.name &&
+              options.mcpServer?.source === 'sdk' &&
+              options.mcpServer.name === transferServer &&
+              Object.keys(input).length === 2 &&
+              typeof input.attachment === 'string' &&
+              typeof input.issueId === 'string'
             )
               return { behavior: 'allow', updatedInput: input };
-            const match = /^mcp__(.+?)__(.+)$/.exec(name);
-            if (match && match[1] === transferServer) {
-              if (
-                uploads &&
-                match[2] === uploads.spec.name &&
-                options.mcpServer?.source === 'sdk' &&
-                options.mcpServer.name === transferServer &&
-                Object.keys(input).length === 2 &&
-                typeof input.attachment === 'string' &&
-                typeof input.issueId === 'string'
-              )
-                return { behavior: 'allow', updatedInput: input };
-              return { behavior: 'deny', message: 'This upload is unavailable.' };
-            }
-            if (match && match[1] === 'uuli-local' && turn.local)
-              return { behavior: 'allow', updatedInput: input };
-            // The tool prefix flattens colons. Bind approval to the SDK's original server key.
-            const server = options.mcpServer;
-            const service =
-              server?.source === 'dynamic' && server.name.replaceAll(':', '_') === match?.[1]
-                ? server.name
-                : match?.[1];
-            if (
-              match &&
-              service &&
-              turn.review &&
-              (await turn.review(
-                service,
-                match[2],
-                input,
-                options.signal,
-                undefined,
-                options.toolUseID
-              ))
-            ) {
-              if (options.toolUseID) attempted.set(options.toolUseID, service);
-              return { behavior: 'allow', updatedInput: input };
-            }
-            return { behavior: 'deny', message: 'Uuli did not receive permission for this call.' };
+            return { behavior: 'deny', message: 'This upload is unavailable.' };
           }
+          if (match && match[1] === 'uuli-local' && turn.local)
+            return { behavior: 'allow', updatedInput: input };
+          // The tool prefix flattens colons. Bind approval to the SDK's original server key.
+          const server = options.mcpServer;
+          const service =
+            server?.source === 'dynamic' && server.name.replaceAll(':', '_') === match?.[1]
+              ? server.name
+              : match?.[1];
+          if (
+            match &&
+            service &&
+            turn.review &&
+            (await turn.review(
+              service,
+              match[2],
+              input,
+              options.signal,
+              undefined,
+              options.toolUseID
+            ))
+          ) {
+            if (options.toolUseID) attempted.set(options.toolUseID, service);
+            return { behavior: 'allow', updatedInput: input };
+          }
+          return { behavior: 'deny', message: 'Uuli did not receive permission for this call.' };
         }
-      });
+      };
+      const warmed =
+        turn.warm &&
+        turn.ask &&
+        !turn.settings &&
+        !turn.native &&
+        !uploads &&
+        !turn.review &&
+        options.canUseTool
+          ? await claimClaude(
+              {
+                chat: turn.warm.chat,
+                profile: turn.warm.profile,
+                model: turn.model,
+                effort: turn.effort,
+                schema: turn.schema
+              },
+              host,
+              turn.system,
+              options.canUseTool,
+              turn.warm.servers
+            )
+          : undefined;
+      if (signal.aborted) {
+        warmed?.close();
+        return false;
+      }
+      stream = warmed?.stream ?? query({ prompt: prompt(), options });
       try {
-        if (ready && verifyClaude) {
+        if (warmed) {
+          ready?.resolve(true);
+          warmed.send(prompt());
+        } else if (ready && verifyClaude) {
           const started = performance.now();
           const account = await stream.accountInfo();
           const ok = await verifyClaude(account.email, signal);
@@ -366,6 +389,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
         turn.bindInput?.();
         additions.close();
         abortController.abort();
+        warmed?.close();
         stream.close();
       }
     } finally {

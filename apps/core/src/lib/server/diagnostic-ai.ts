@@ -34,7 +34,7 @@ const model = z.enum([
 export function requestedModel(value?: string) {
   return value ? (model.safeParse(value).data ?? 'other') : 'default';
 }
-const operation = z.enum(['request', 'auth', 'capabilities', 'version']);
+const operation = z.enum(['request', 'auth', 'capabilities', 'version', 'prewarm']);
 const status = z.enum(['ok', 'failed', 'no-ledger', 'threw']);
 export const aiEvents = {
   'ai.systemSizes': z.strictObject({
@@ -117,6 +117,11 @@ export const aiEvents = {
     toolCalls: count.nullable(),
     toolsDone: count.nullable()
   }),
+  'claude.warm': z.strictObject({
+    phase: z.enum(['ready', 'claimed', 'failed', 'fallback']),
+    ms: count
+  }),
+  'chat.visible': z.strictObject({ phase: z.enum(['text', 'draft', 'complete']), ms: count }),
   'claude.startup': z.strictObject({
     identity: z.enum(['matched', 'rechecked', 'rejected']),
     ms: count
@@ -267,6 +272,7 @@ export const aiEvents = {
       'error'
     ])
   }),
+  'chat.excerpt': z.strictObject({ outcome: z.enum(['saved', 'failed']) }),
   'chat.rename': z.strictObject({ outcome: z.enum(['saved', 'failed']) }),
   'chat.handoff': z.strictObject({ outcome: z.enum(['declined', 'failed', 'partial', 'started']) }),
   'chat.worktree': z.strictObject({
