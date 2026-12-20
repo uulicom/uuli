@@ -227,7 +227,8 @@ int uuli_open_selected(const char *path, const char *identifier, const char *pla
         NSBundle *bundle = [NSBundle bundleWithURL:url];
         if (![bundle.bundleIdentifier.lowercaseString isEqual:[NSString stringWithUTF8String:identifier]])
             return 0;
-        if (*placement)
+        if (*placement || [url.URLByResolvingSymlinksInPath
+                isEqual:NSBundle.mainBundle.bundleURL.URLByResolvingSymlinksInPath])
             return uuli_launch_placed(url, [NSString stringWithUTF8String:placement], token, confirmed, active);
         NSRunningApplication *app = uuli_open_application(url);
         if (!app || ![app.bundleURL.URLByResolvingSymlinksInPath isEqual:url.URLByResolvingSymlinksInPath])
