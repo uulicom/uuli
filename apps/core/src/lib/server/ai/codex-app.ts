@@ -194,6 +194,7 @@ export function codexApp(turn: Turn): ChatDriver {
     // It is a timing clue only, never an approval or a reason to retry.
     let uploadOrder: Comment['uploadOrder'] = 'no-confirmation';
     // Replies to client requests are separate from the server's permission request IDs.
+    let answerId = '';
     let nextId = 4;
     const preparing = new Map<number, (result: unknown) => void>();
     const steer: import('./steering.ts').Steer = async (text) => {
@@ -620,6 +621,7 @@ export function codexApp(turn: Turn): ChatDriver {
         if (!active) continue;
         if (method === 'turn/completed' && obj(p.turn).id === active) {
           if (obj(p.turn).status !== 'completed' || pending.size) return false;
+          answerId = '';
           if (answers.length) {
             active = '';
             turn.bindInput?.();
@@ -678,11 +680,27 @@ export function codexApp(turn: Turn): ChatDriver {
             item: {
               id: p.itemId,
               type: method.includes('reasoning') ? 'reasoning' : 'agent_message'
-            }
+            },
+            ...(method === 'item/agentMessage/delta' &&
+            answerId &&
+            p.itemId === answerId &&
+            typeof p.delta === 'string'
+              ? { delta: p.delta }
+              : {})
           });
         }
         if (method === 'item/started' || method === 'item/completed') {
           const item = obj(p.item);
+          // Only stream the active structured reply. Public updates and questions wait for completion.
+          if (item.type === 'agentMessage' && method === 'item/started') {
+            answerId =
+              turn.schema &&
+              (item.phase == null || item.phase === 'final_answer') &&
+              item.delivery !== 'async' &&
+              item.questions == null
+                ? name(item.id)
+                : '';
+          } else if (method === 'item/completed' && item.id === answerId) answerId = '';
           if (
             item.type === 'agentMessage' &&
             item.delivery === 'async' &&

@@ -1222,6 +1222,7 @@ async function send<T>(
             outPath,
             '-'
           ];
+    let cleanDelta = noDashStream();
     const out = await runCli({
       cli: 'codex',
       agent: req.agent,
@@ -1267,7 +1268,17 @@ async function send<T>(
               clock.firstLine ??= performance.now();
               if ((event.item as { type?: unknown } | undefined)?.type === 'agent_message')
                 clock.firstText ??= performance.now();
-              if (event.item) clock.heard?.push({ at: performance.now(), event });
+              if (event.type === 'item.updated') {
+                // Keep transient pieces out of the call log, even in debug mode.
+                if (typeof event.delta === 'string') event.delta = cleanDelta(event.delta);
+              } else if (event.item) {
+                if (
+                  event.type === 'item.started' &&
+                  (event.item as { type?: unknown }).type === 'agent_message'
+                )
+                  cleanDelta = noDashStream();
+                clock.heard?.push({ at: performance.now(), event });
+              }
               req.onLine?.(noDashIn(event));
             }
           : undefined,
