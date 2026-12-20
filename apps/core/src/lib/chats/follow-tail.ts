@@ -1,8 +1,12 @@
+import { preparePreviewScroll } from './web-preview.ts';
 import { atChatTail } from './activity.ts';
 
 type View = Pick<HTMLElement, 'scrollTop' | 'scrollHeight' | 'clientHeight'>;
 
-export function tailPosition(view: View) {
+export function tailPosition(view: View, beforeScroll?: () => Promise<boolean> | undefined) {
+  let pending = false;
+  let destroyed = false;
+  let retry = 0;
   let following = true;
   let last = view.scrollTop;
   let end = view.scrollHeight - view.clientHeight;
@@ -30,16 +34,41 @@ export function tailPosition(view: View) {
     if (!view.clientHeight) return;
     // A reader can move up between the last scroll event and the next paint.
     scroll(layout);
-    if (following && last < end) {
-      view.scrollTop = view.scrollHeight;
-      last = view.scrollTop;
-    }
+    if (!following || last >= end || pending || destroyed) return;
+    const ready = beforeScroll?.();
+    if (!ready) return follow();
+    pending = true;
+    void ready.then((allowed) => {
+      if (destroyed) return;
+      if (!allowed) {
+        retry = window.setTimeout(() => {
+          pending = false;
+          resize(true);
+        }, 180);
+        return;
+      }
+      pending = false;
+      // The reader may have scrolled away while WebKit was responding.
+      scroll();
+      if (following && last < end) follow();
+    });
   }
-  return { scroll, resize };
+  function follow() {
+    view.scrollTop = view.scrollHeight;
+    last = view.scrollTop;
+  }
+  return {
+    scroll,
+    resize,
+    destroy() {
+      destroyed = true;
+      if (retry) clearTimeout(retry);
+    }
+  };
 }
 
 export function followTail(view: HTMLElement, content: HTMLElement) {
-  const tail = tailPosition(view);
+  const tail = tailPosition(view, () => preparePreviewScroll(view));
   tail.resize();
   let frame = 0;
   let moving = false;
@@ -98,6 +127,7 @@ export function followTail(view: HTMLElement, content: HTMLElement) {
   return {
     jumped: () => tail.scroll(),
     destroy() {
+      tail.destroy();
       cancelAnimationFrame(frame);
       mutations.disconnect();
       observer.disconnect();
