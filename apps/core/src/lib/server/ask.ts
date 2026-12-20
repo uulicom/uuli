@@ -1,6 +1,7 @@
 import { chatAccess, currentTarget } from './chat-context.ts';
 import { writeReport } from './ai/connector-writes.ts';
 import { fitHistory, coverage, historyBudget } from './chat-window.ts';
+import { hasIdleThread, plainHistory } from './ai/continuity.ts';
 import { fitsChat } from './attachment-limits.ts';
 import type { ChatAttachment } from './chat-attachments.ts';
 import { providerHealth, providerMessage } from './ai/health.ts';
@@ -229,6 +230,7 @@ export interface AskInput {
   unreviewed?: string;
   /** The conversation so far, oldest first, so "and why?" works. */
   history?: Turn[];
+  resumeHistory?: Turn[];
   through?: string;
   /** A chat's context: 'day:YYYY-MM-DD' brings that day's moments and keepers. */
   context?: string | null;
@@ -1375,9 +1377,59 @@ async function answerTurn(
   const writes = writeReport();
   if (progress && turn?.write?.session && (agent.cli === 'claude' || agent.cli === 'codex'))
     progress.workTurn = true;
+  const plainTurns =
+    desktopDev() &&
+    g.lean &&
+    input.chat &&
+    gate.fullText &&
+    !gate.standIns.size &&
+    !input.context &&
+    !input.screenContext &&
+    !input.restarted &&
+    !input.spoken &&
+    !g.cards?.length &&
+    !activeSession &&
+    input.unreviewed === undefined
+      ? g.turns
+      : undefined;
+  // A cold prompt has a finite size. A live thread can exceed that size and
+  // compact itself. Revalidate its actual exchange locally before matching it.
+  let resumeTurns: Turn[] | undefined;
+  const candidate = input.resumeHistory ?? input.history;
+  if (
+    plainTurns &&
+    candidate &&
+    candidate !== plainTurns &&
+    input.chat &&
+    hasIdleThread(input.chat)
+  ) {
+    const expected = plainHistory(candidate, agent.cli);
+    if (expected) {
+      const check = await openGate('chat');
+      if (check.fullText) {
+        const sealed = await check.seal({
+          system: [],
+          prompt: await conversationPart(candidate, check)
+        });
+        if (!check.standIns.size && !check.withheld().length && sealed.prompt.text === expected)
+          resumeTurns = candidate;
+      }
+    }
+  }
   const call = {
     ...request,
     backgroundBytes,
+    onThreadReuse: () => {
+      if (progress?.contextReport && resumeTurns)
+        progress.contextReport = {
+          provider: agent.cli,
+          ...coverage(input.history ?? [], resumeTurns),
+          through: input.through ?? input.history?.at(-1)?.id
+        };
+      progress?.reused();
+    },
+    plainTurns,
+    resumeTurns,
     ...(progress?.workTurn &&
     input.unreviewed === undefined &&
     !input.attachments?.length &&

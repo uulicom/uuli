@@ -1,4 +1,5 @@
 import { observePlan } from './plan-usage.ts';
+import { beginThread } from './continuity.ts';
 import { localCatalog } from './local-catalog.ts';
 import {
   devTools,
@@ -94,6 +95,9 @@ export interface BuiltPrompt {
 /** What every request names beside its words. */
 interface CallOptions {
   backgroundBytes?: number;
+  onThreadReuse?: () => void;
+  resumeTurns?: import('../chat/history.ts').HeardTurn[];
+  plainTurns?: import('../chat/history.ts').HeardTurn[];
   bindInput?: BindInput;
   agent: AgentChoice;
   /** The answer's JSON schema. Without one the answer is text. */
@@ -151,6 +155,7 @@ export interface AiRequest extends CallOptions {
 
 /** A request as it is sent: its purpose and its words. */
 interface Asked extends CallOptions {
+  hasAttachments?: boolean;
   ask?: import('./questions.ts').QuestionHandler;
   preview?: Preview;
   purpose: AiPurpose;
@@ -968,11 +973,69 @@ async function send<T>(
   tools: boolean,
   clock: Clock = { start: performance.now() }
 ): Promise<Sent<T>> {
-  // This call's own folder, readable by this user alone (mkdtemp makes it 0700): the app runs in
-  // it, and the files the call needs (Claude's MCP server settings, Codex's schema and answer) live
-  // in it only until the call ends.
+  // Each call gets a private 0700 folder. Only a parked process can keep its original
+  // scratch home. One-turn credentials are removed even when the process stays alive.
   const native = req.live?.native;
   const cwd = providerTemp();
+  let completed: unknown;
+  let localConfig: string | undefined;
+  const t = req.live;
+  const state = (phase: string) => clock.metrics?.event({ type: 'thread.state', phase });
+  if (desktopDev() && interactiveChat(req) && !req.plainTurns) {
+    state('ineligible');
+    if (t?.standIns?.size) state('masked');
+  }
+  if (t?.othersBefore) state('scope');
+  const lease =
+    desktopDev() && interactiveChat(req) && req.permit?.chat
+      ? beginThread(
+          req.permit.chat,
+          sharingSignal(),
+          cwd,
+          () => {
+            state('reused');
+            req.onThreadReuse?.();
+          },
+          t &&
+            t.chat === req.permit.chat &&
+            req.plainTurns &&
+            (!tools || req.agent.cli === 'codex') &&
+            !native &&
+            !t.othersBefore &&
+            !t.write?.session &&
+            !req.hasAttachments &&
+            !req.pictures.length &&
+            !req.bindInput
+            ? {
+                agent: req.agent,
+                context: [
+                  system,
+                  schema,
+                  req.model,
+                  req.effort,
+                  tools,
+                  req.preview,
+                  t.access,
+                  t.mode,
+                  t.project,
+                  t.tools,
+                  t.write?.roots,
+                  !!t.list,
+                  !!t.calendar,
+                  !!t.ask,
+                  !!req.ask,
+                  t.canStartChats
+                ],
+                prompt: req.prompt,
+                question: t.typed,
+                now: t.now,
+                turns: req.plainTurns,
+                resume: req.resumeTurns,
+                state
+              }
+            : undefined
+        )
+      : undefined;
   // With tools, a token for Uuli's asking server, good only while this call runs.
   const servers = tools && req.permit && req.preview ? chatServers(req.agent) : undefined;
   const permit =
@@ -1078,6 +1141,7 @@ async function send<T>(
       const config = sdk
         ? flagValue(toolArgs(req.agent, tools, cwd, live, undefined, servers), '--mcp-config')
         : undefined;
+      if (lease && config === join(cwd, 'mcp.json')) localConfig = config;
       const out =
         req.agent.cli === 'grok'
           ? await grokTurn({ ...req, cwd, system, search, live, schema, onLine, turnTime }, runCli)
@@ -1105,6 +1169,7 @@ async function send<T>(
                 },
                 driver: claudeSdk({
                   plan: observePlan(req.agent),
+                  lease,
                   warm:
                     req.permit?.chat &&
                     !native &&
@@ -1214,6 +1279,7 @@ async function send<T>(
           ? providerIssue(out, events, result)
           : undefined;
       const sent: Answer<T> = issue ? { ok: false as const, why: issue } : answer;
+      if (sent.ok) completed = sent.value;
       return {
         ...sent,
         ...tokenCounts(result?.usage, req.agent.cli),
@@ -1233,6 +1299,7 @@ async function send<T>(
       app && desktopDev() && req.live && !native && !uploads
         ? await localCatalog(req.live).catch(() => undefined)
         : undefined;
+    if (lease && catalog) state('catalog');
     const codexArgs = (agent: AgentChoice) =>
       app
         ? [
@@ -1294,6 +1361,7 @@ async function send<T>(
       driver: app
         ? codexApp({
             plan: observePlan(req.agent),
+            lease: catalog ? lease : undefined,
             catalog,
             observeUsage: clock.metrics?.observe,
             native,
@@ -1375,6 +1443,7 @@ async function send<T>(
         return { ok: false, why: issue, ...tokenCounts(final?.usage, 'codex'), ...toolsUsed };
     }
     if (answer.ok && req.schema) restoreOptionalFields(answer.value, req.schema);
+    if (answer.ok) completed = answer.value;
     return { ...answer, ...tokenCounts(final?.usage, 'codex'), ...toolsUsed };
   } catch (e) {
     if (e instanceof NoAiInSandbox) throw e;
@@ -1389,7 +1458,16 @@ async function send<T>(
     if (pagePermit && pagePermit !== localPermit) closePermitCall(pagePermit);
     if (localPermit && localPermit !== permit) closePermitCall(localPermit);
     if (permit) closePermitCall(permit);
-    rmSync(cwd, { recursive: true, force: true });
+    if (localConfig) {
+      try {
+        rmSync(localConfig, { force: true });
+      } catch {
+        lease?.block('cleanup');
+      }
+    }
+    if (req.signal?.aborted) lease?.block('cancelled');
+    else if (req.live?.calls) lease?.block('tool');
+    if (!lease?.finish(completed)) rmSync(cwd, { recursive: true, force: true });
   }
 }
 

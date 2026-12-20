@@ -227,7 +227,12 @@ export async function claimClaude(
     clearTimeout(slot.timer);
     parked.tool = tool;
     record('claude.warm', { phase: 'claimed', ms: Math.round(performance.now() - started) });
-    return { stream, send: gate.resolve, close };
+    return {
+      stream,
+      send: gate.resolve,
+      close,
+      detach: () => host.signal.removeEventListener('abort', close)
+    };
   } catch {
     close();
     stream?.close();

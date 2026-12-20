@@ -1,9 +1,9 @@
-import { codexCounts } from './context-usage.ts';
-import { LIVE_SERVER } from '../agent-tools.ts';
+import { metricsEnabled, observeTokens } from './token-metrics.ts';
 import { needsLogin, type LoginNotice } from './connector-login.ts';
+import { codexCounts, type CodexSnapshot } from './context-usage.ts';
+import { LIVE_SERVER } from '../agent-tools.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { createInterface } from 'node:readline';
-import { metricsEnabled, observeTokens } from './token-metrics.ts';
 import { record } from '../diagnostics.ts';
 import type { Fields } from '../diagnostic-events.ts';
 import type { LinearUploads } from './linear-upload.ts';
@@ -155,6 +155,7 @@ function nativePolicy(data: Frame, cwd: string) {
 
 interface Turn {
   plan?: import('./plan-usage.ts').PlanObserver;
+  lease?: import('./continuity.ts').ThreadLease;
   catalog?: import('./local-catalog.ts').LocalCatalog;
   observeUsage?: (usage: Frame) => void;
   native?: import('./native-work.ts').NativeWork;
@@ -174,24 +175,39 @@ interface Turn {
   servers?: Record<string, unknown>;
 }
 
-// One connection, one ephemeral thread, one turn. Never replay a failed turn.
+// Only a completed plain exchange may keep its ephemeral thread. Never replay a failed turn.
 export function codexApp(turn: Turn): ChatDriver {
-  return async ({ start, emit, signal }) => {
-    const observe = metricsEnabled() ? observeTokens('codex-app') : undefined;
+  return async ({ start, emit, signal, executable, detach }) => {
     let since = performance.now();
-    let context: ReturnType<typeof codexCounts> | undefined = codexCounts(turn);
+    const observe = metricsEnabled() ? observeTokens('codex-app') : undefined;
+    const lease = turn.lease;
+    const old = lease?.claim<{
+      child: ReturnType<typeof start>;
+      lines: ReturnType<typeof createInterface>;
+      reader: AsyncIterator<string>;
+      thread: string;
+      counts: Frame;
+      context?: CodexSnapshot;
+      nextId: number;
+    }>(executable, [turn.catalog?.spec, turn.servers]);
+    let context =
+      old && !old.context ? undefined : codexCounts(turn, old?.context, lease?.question);
     function compacted() {
       context = undefined;
       emit({ type: 'context.compacted' });
     }
-    const child = start();
-    const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+    const child = old?.child ?? start();
+    const lines = old?.lines ?? createInterface({ input: child.stdout, crlfDelay: Infinity });
+    const reader = old?.reader ?? lines[Symbol.asyncIterator]();
+    let counts: Frame = {};
+    let parked = false;
     const write = (frame: Frame) => {
       if (!signal.aborted && child.stdin.writable) child.stdin.write(JSON.stringify(frame) + '\n');
     };
-    let thread = '',
+    let thread = old?.thread ?? '',
       active = '',
       phase = 0;
+    let answerId = '';
     let usage: Frame | undefined;
     const pending = new Map<string | number, AbortController>();
     const running = new Map<string, Frame>();
@@ -204,8 +220,7 @@ export function codexApp(turn: Turn): ChatDriver {
     // It is a timing clue only, never an approval or a reason to retry.
     let uploadOrder: Comment['uploadOrder'] = 'no-confirmation';
     // Replies to client requests are separate from the server's permission request IDs.
-    let answerId = '';
-    let nextId = 4;
+    let nextId = old?.nextId ?? 4;
     const preparing = new Map<number, (result: unknown) => void>();
     const steer: import('./steering.ts').Steer = async (text) => {
       if (signal.aborted || !child.stdin.writable || !active) return 'queue';
@@ -527,19 +542,28 @@ export function codexApp(turn: Turn): ChatDriver {
       if (pending.delete(id) && !controller.signal.aborted) write({ id, result });
     };
     try {
-      write({
-        id: 0,
-        method: 'initialize',
-        params: {
-          clientInfo: {
-            name: import.meta.env?.PROD ? 'uuli' : 'uuli_dev',
-            title: import.meta.env?.PROD ? 'Uuli' : 'Uuli Dev',
-            version: '1.0.0'
-          },
-          capabilities: { experimentalApi: true }
-        }
-      });
-      for await (const line of lines) {
+      if (old && lease) {
+        phase = 3;
+        startId = nextId++;
+        emit({ type: 'thread.started', thread_id: thread });
+        startTurn([{ type: 'text', text: lease.question, text_elements: [] }]);
+        readPlan();
+      } else
+        write({
+          id: 0,
+          method: 'initialize',
+          params: {
+            clientInfo: {
+              name: import.meta.env?.PROD ? 'uuli' : 'uuli_dev',
+              title: import.meta.env?.PROD ? 'Uuli' : 'Uuli Dev',
+              version: '1.0.0'
+            },
+            capabilities: { experimentalApi: true }
+          }
+        });
+      while (!signal.aborted) {
+        const { value: line, done } = await reader.next();
+        if (done) break;
         if (signal.aborted) return false;
         if (!line.trim()) continue;
         const frame = obj(JSON.parse(line));
@@ -547,6 +571,7 @@ export function codexApp(turn: Turn): ChatDriver {
           id = frame.id;
         const p = obj(frame.params);
         if (method && (typeof id === 'number' || typeof id === 'string')) {
+          lease?.block(method === 'item/tool/call' ? 'tool' : 'request');
           if (seen.has(id)) return false;
           void request(id, method, p).catch(() => child.stdin.end());
           continue;
@@ -700,10 +725,27 @@ export function codexApp(turn: Turn): ChatDriver {
               phase = 3;
               startId = nextId++;
               startTurn(input);
+              readPlan();
               continue;
             }
           }
           emit({ type: 'turn.completed', usage });
+          if (lease?.possible && usage && detach && !signal.aborted) {
+            const stop = old ? undefined : detach();
+            lease.offer(
+              { child, lines, reader, thread, counts, nextId, context: context?.snapshot() },
+              () => {
+                lines.close();
+                stop?.();
+              },
+              () =>
+                child.exitCode === null &&
+                child.signalCode === null &&
+                child.stdin.writable &&
+                !child.stdout.destroyed
+            );
+            parked = true;
+          }
           return true;
         }
         if (p.turnId !== active) continue;
@@ -741,12 +783,19 @@ export function codexApp(turn: Turn): ChatDriver {
           });
           if (uploads?.assets.size) uploadOrder = 'after-usage-update';
           observe?.(obj(p.tokenUsage));
-          const counts = obj(obj(p.tokenUsage).total);
+          counts = obj(obj(p.tokenUsage).total);
+          // Codex reports thread totals, including earlier turns on this connection.
+          const delta = (field: string) =>
+            old && typeof counts[field] === 'number' && typeof old.counts[field] === 'number'
+              ? Number(counts[field]) >= Number(old.counts[field])
+                ? Number(counts[field]) - Number(old.counts[field])
+                : undefined
+              : counts[field];
           usage = {
-            input_tokens: counts.inputTokens,
-            cached_input_tokens: counts.cachedInputTokens,
-            output_tokens: counts.outputTokens,
-            total_tokens: counts.totalTokens
+            input_tokens: delta('inputTokens'),
+            cached_input_tokens: delta('cachedInputTokens'),
+            output_tokens: delta('outputTokens'),
+            total_tokens: delta('totalTokens')
           };
           turn.observeUsage?.(usage);
         }
@@ -781,6 +830,12 @@ export function codexApp(turn: Turn): ChatDriver {
             if (method === 'item/completed') compacted();
             continue;
           }
+          if (
+            !['userMessage', 'agentMessage', 'reasoning'].includes(name(item.type)) ||
+            item.delivery === 'async' ||
+            item.questions != null
+          )
+            lease?.block('item');
           if (
             item.type === 'agentMessage' &&
             item.delivery === 'async' &&
@@ -895,8 +950,10 @@ export function codexApp(turn: Turn): ChatDriver {
         record('chat.linearComment', { ...comment, outcome: 'unconfirmed' });
       signal.removeEventListener('abort', cancel);
       cancel();
-      lines.close();
-      child.stdin.end();
+      if (!parked) {
+        lines.close();
+        child.stdin.end();
+      }
     }
   };
 }
