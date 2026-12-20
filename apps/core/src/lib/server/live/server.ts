@@ -3,6 +3,7 @@ import { readService } from './service-read.ts';
 import { withLiveMetrics } from '../ai/turn-metrics.ts';
 import { history, record, resume, span } from '../diagnostics.ts';
 import { folderInput, folderSettings, setupSteps } from './folder-settings.ts';
+import { actions, gitAction } from './git-action.ts';
 import { directCli, macCommandsAvailable } from './mac-command.ts';
 import { registerDevTools, SKILL_RULE, COMPUTER_RULE } from './dev-tools.ts';
 import { APPROVAL_RECEIPT, FILE_RECEIPT, WEB_TIMEOUT } from '#lib/chats/progress.ts';
@@ -924,18 +925,37 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
       'repo_history' satisfies LiveTool,
       {
         title: "A repo's history",
-        description: `A git repo on the user's Mac, from any folder in it. what: log (commits with date, author, subject and files; since a date, at most limit), status (branch and changed files) or changes (how much each file changed since the last commit, never the changed lines). ${FENCED}`,
+        description: `Read Git without a work session. log supports literal message query, allRefs (local branches, remote-tracking refs and tags), skip, since, ref and file. merged checks if ref is an ancestor of target. branches and tags optionally filter by ref contained. worktrees lists checkouts. show gives commit and stat or a file patch. diff compares ref (default HEAD) to target or working tree. diff and blame require a repo-relative file. status and changes summarize the checkout. For merge questions check both main and origin/main if present and distinguish them. Local refs may be stale. ${FENCED}`,
         inputSchema: {
-          path: filePath(turn).describe('A folder in the repo, such as "~/code/app"'),
-          what: z.enum(['log', 'status', 'changes']).optional(),
-          since: z.string().optional().describe('A date, such as "2026-12-01"'),
-          limit: z.number().int().min(1).max(50).optional()
+          path: filePath(turn),
+          what: z
+            .enum([
+              'log',
+              'status',
+              'changes',
+              'branches',
+              'tags',
+              'worktrees',
+              'merged',
+              'show',
+              'diff',
+              'blame'
+            ])
+            .optional(),
+          since: z.string().optional(),
+          limit: z.number().int().min(1).max(250).optional(),
+          ref: z.string().optional(),
+          target: z.string().optional(),
+          file: z.string().optional(),
+          query: z.string().max(200).optional(),
+          allRefs: z.boolean().optional(),
+          skip: z.number().int().min(0).max(1000000).optional()
         }
       },
-      ({ path, what, since, limit }) =>
+      ({ path, what, since, limit, ...options }) =>
         answer(turn, 'repo_history', () =>
           withReadOffer(turn, path, false, () =>
-            repoHistory(path, what ?? 'log', since, limit ?? 30, access)
+            repoHistory(path, what ?? 'log', since, limit ?? 30, access, options)
           )
         )
     );
@@ -1648,13 +1668,30 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
   );
   if (turn.tools.installs) registerInstall(server, turn);
   if (!turn.write?.session) {
+    if (turn.project && turn.mode !== 'plan' && macCommandsAvailable()) {
+      server.registerTool(
+        'request_mac_command' satisfies LiveTool,
+        {
+          title: 'Approve one Git action',
+          description:
+            'Outside a work session, only for an explicit Git request in the selected trusted project. One approval per action. Fetch origin, create a branch, checkout an existing local branch, fast-forward merge, commit all staged files with message, push HEAD to branch on origin, or delete a merged local branch. Supply branch for all except fetch and commit. Quote the user in because. Never retry an uncertain or declined action.',
+          inputSchema: {
+            action: z.enum(actions),
+            branch: z.string().optional(),
+            message: z.string().max(300).optional(),
+            because: z.string().min(1)
+          }
+        },
+        (q) => answer(turn, 'request_mac_command', (_, signal) => gitAction(turn, q, signal))
+      );
+    }
     // Offer the card before pointing to it. Only the user starts a session.
     server.registerTool(
       'offer_work_session' satisfies LiveTool,
       {
         title: 'Offer a work session',
         description:
-          'Requests a work session for one Git repo. Uuli checks whether a card is needed. Call it when they ask for work in a repo that needs a session: running its tests, checks or commands, committing, or changes inside the repo. Offer this first, before making changes. End your reply after the offer. Uuli can continue after approval. Never ask them to type Continue.',
+          'Requests a work session for one Git repo. Uuli checks whether a card is needed. Call it when they ask for work in a repo that needs a session: running tests, general shell commands or editing code. Use repo_history for Git reads and the dedicated Git actions when offered without a session. Offer this first, before making changes. End your reply after the offer. Uuli can continue after approval. Never ask them to type Continue.',
         inputSchema: {
           path: filePath(turn).describe('The repo, such as "~/code/app"'),
           ...(turn.write?.canPreview
