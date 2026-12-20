@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { clock, type AccessChoice, type AgentChoice } from '@uuli/contract';
+import type { AccessChoice, AgentChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import type { PermitAsk } from '../permits/types.ts';
 import type { permissionChoices } from '../chats/permissions.ts';
@@ -152,7 +152,8 @@ export function permitAudit(view: PermitAsk) {
       decision === 'allowed' && view.local?.pullRequest?.selected
         ? `pull-request:${view.local.pullRequest.selected}`
         : category,
-      view.local?.privatePreview?.selected ??
+      (view.local?.developer?.selected ? 'folder' : undefined) ??
+        view.local?.privatePreview?.selected ??
         view.local?.credential?.scope ??
         scope ??
         (view.setup && view.setup.setting !== 'connector-reconnect'
@@ -246,7 +247,7 @@ export async function restorePreviewDecisions(
         : row.scope === 'session'
           ? 'Allow for this session'
           : 'Allow once';
-    const at = clock(new Date(time));
+    const at = new Date(time).toLocaleTimeString('en-US');
     matches[0].receipts.push(['Preview approval', access, scope, at].filter(Boolean).join(' · '));
   }
   for (const { trail, receipts } of missing) {

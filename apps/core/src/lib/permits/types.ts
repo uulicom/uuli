@@ -82,6 +82,7 @@ export interface PermitAsk {
     privatePreview?: { selected?: 'session' | 'always'; sessionDefault?: boolean };
     preview?: 'checkout-pr' | 'update-pr' | 'dev-server' | 'open-preview';
     nativeWork?: 'Codex' | 'Claude';
+    developer?: { selected?: boolean };
     nativeCommand?: true;
     macCommand?: true;
     downloads?: true;

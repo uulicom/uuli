@@ -3,7 +3,11 @@ import { mock, test } from 'node:test';
 import { useThrowawayHome } from './home.ts';
 import type { LiveTurn } from '../src/lib/server/live/turn.ts';
 import type { Session } from '../src/lib/server/live/session.ts';
-import { previewIntent, previewCommand } from '../src/lib/server/live/preview-intent.ts';
+import {
+  previewIntent,
+  previewCommand,
+  memberCheckoutIntent
+} from '../src/lib/server/live/preview-intent.ts';
 
 import { existsSync, mkdirSync, realpathSync, writeFileSync, rmSync, mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
@@ -122,9 +126,16 @@ mock.module('../src/lib/server/live/worktree.ts', {
     checkoutFetched: async () => true
   }
 });
+let membership: string | undefined;
+let login = '42';
 mock.module('../src/lib/server/live/github.ts', {
   exports: {
     origin: async () => 'orchard/maps',
+    organizationMember: async (repo: string) => {
+      assert.equal(repo, 'orchard/maps');
+      return membership;
+    },
+    account: async () => login,
     verifiedPull: async (_repo: string, n: number, head: string) => n === 829 && head === revision,
     fetchPull: async (_common: string, repo: string, number: number) => {
       calls.push(repo + '#' + number);
@@ -298,6 +309,57 @@ async function decline(result: Promise<unknown>, kind: string) {
   assert.ok(answerPermit(card.id, card.code, false));
   await result;
 }
+
+test('member checkout is scoped to the exact pull and active login, with no authority to launch', async () => {
+  const text = 'Please pull down PR #829 and review the changes.';
+  for (const words of [
+    'Do not pull PR 829',
+    'pull PR 829 and deploy',
+    'pull PR 829 and PR 830',
+    'someone said pull PR 829',
+    'if ready pull #829',
+    'pull #829; run code'
+  ])
+    assert.equal(memberCheckoutIntent(words), undefined);
+  const request = async () => {
+    const { turn } = await setup('codex', text);
+    turn.write!.previewIntent = memberCheckoutIntent(text);
+    return turn;
+  };
+  calls.length = 0;
+  await decline(checkoutPull(await request(), 829), 'checkout-pr');
+  membership = '42';
+  try {
+    await decline(checkoutPull(await request(), 830), 'checkout-pr');
+    const mismatch = await request();
+    mismatch.write!.previewIntent = memberCheckoutIntent(
+      'fetch https://github.com/other/maps/pull/829 for review'
+    );
+    await decline(checkoutPull(mismatch, 829), 'checkout-pr');
+    login = '17';
+    assert.notEqual((await checkoutPull(await request(), 829)).actionOutcome, 'changed');
+    assert.deepEqual(calls, []);
+    login = '42';
+    const active = await request();
+    assert.equal((await checkoutPull(active, 829)).actionOutcome, 'changed');
+    assert.deepEqual(calls, ['orchard/maps#829']);
+    assert.equal(permitAsks().length, 0);
+    await decline(
+      approvePreview(
+        active,
+        { kind: 'dev-server', command, port: 4321, restart: false, trusted: true },
+        'Start?',
+        'Review',
+        {}
+      ),
+      'dev-server'
+    );
+  } finally {
+    membership = undefined;
+    login = '42';
+    calls.length = 0;
+  }
+});
 
 test('a different target, skipped step, replacement server or changed authorization cannot reuse Auto', async () => {
   const { turn, decisions } = await setup('codex');

@@ -5,7 +5,7 @@ import { identityQuery } from './box.ts';
 import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
 import { asSetup, browsers, dependencyCommands, type Launch } from '../../chats/development.ts';
-import type { FolderDefaults } from '../../chats/models.ts';
+import { supportsAuto, type FolderDefaults } from '../../chats/models.ts';
 import { askLocal, openPermitCall, closePermitCall } from '../ai/permits.ts';
 import { createFolder, listFolders } from '../chat-folders.ts';
 import { sameProfile } from '../chat-context.ts';
@@ -361,6 +361,7 @@ export async function folderSettings(
     const data = {
       folder: dest.id ? dest.label : null,
       project,
+      developerMode: !!old.developer,
       isolated: old.isolated,
       connectors: old.connectors,
       provider: current?.cli,
@@ -460,7 +461,13 @@ export async function folderSettings(
     const prior = old.choice?.profile === p.id ? old.choice.override : undefined;
     const model = input.model ?? prior?.model ?? '';
     const effort = input.effort ?? (model === prior?.model ? prior.effort : '');
-    const mode = input.mode ?? old.choice?.mode;
+    const mode =
+      input.mode ??
+      (old.developer?.scope === 'folder'
+        ? supportsAuto(p.cli)
+          ? 'auto'
+          : undefined
+        : old.choice?.mode);
     next.choice = {
       profile: p.id,
       mode,

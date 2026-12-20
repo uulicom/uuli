@@ -1,18 +1,33 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
-import { mkdirSync, renameSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import {
+  realpathSync,
+  mkdirSync,
+  renameSync,
+  readFileSync,
+  writeFileSync,
+  existsSync
+} from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { useThrowawayHome } from './home.ts';
 import type { LiveTurn } from '../src/lib/server/live/turn.ts';
 
+if (process.platform === 'darwin') process.env.TMPDIR = '/private/tmp';
 useThrowawayHome('native', { scan: true });
+process.env.UULI_APP = '1';
+process.env.VITE_UULI_DESKTOP_DEV = 'daily';
 const mac = await import('../src/lib/server/live/mac-command.ts');
 mock.module('../src/lib/server/live/mac-command.ts', {
   exports: { ...mac, macCommandsAvailable: () => true }
 });
 mock.module('../src/lib/server/live/github.ts', {
   exports: { signedInUser: async () => ({ login: 'meadow', id: '17' }) }
+});
+let revision = 'a'.repeat(40);
+const trees = await import('../src/lib/server/live/worktree.ts');
+mock.module('../src/lib/server/live/worktree.ts', {
+  exports: { ...trees, previewHead: async () => revision }
 });
 const { memory } = await import('@uuli/memory');
 const { createChat } = await import('../src/lib/server/chats.ts');
@@ -51,6 +66,7 @@ for (const cli of ['codex', 'claude'] as const)
       const id = start();
       const controller = new AbortController();
       const signal = controller.signal;
+      const notices: string[] = [];
       const review = () =>
         offerNativeWork(
           {
@@ -61,7 +77,7 @@ for (const cli of ['codex', 'claude'] as const)
             write: { chat, session: sessionOf(chat), macCommand: {} }
           } as LiveTurn,
           signal,
-          () => {}
+          (message) => notices.push(message)
         );
       const respond = async (yes: boolean) => {
         const result = review();
@@ -78,6 +94,17 @@ for (const cli of ['codex', 'claude'] as const)
       assert.ok(setPreset(chat, id, idOf(agent), 'auto', false, true, true));
       const grant = await respond(true);
       assert.ok(grant && grant.current());
+      notices.length = 0;
+      await grant.review('allowed');
+      assert.deepEqual(notices, []);
+      const audits = await mem.db.query(
+        "select 1 from approval_history where chat_id=$1 and category='native-review' and decision='allowed'",
+        [chat]
+      );
+      assert.equal(audits.rows.length, 1);
+      await grant.review('declined');
+      assert.equal(notices.length, 1);
+      assert.match(notices[0], /declined/);
       assert.equal(grant.githubDirectory, undefined);
       const { githubKey } = await import('../src/lib/server/live/github-profile.ts');
       await mem.setSetting(githubKey(folder), 'other');
@@ -164,4 +191,170 @@ test('Codex only forwards the selected GitHub configuration into its shell', asy
     /GH_CONFIG_DIR/
   );
   assert.doesNotMatch(args.join(' '), /GH_TOKEN|GITHUB_TOKEN/);
+});
+
+test('Developer Mode follows the approved folder across profiles, verifies revisions and revokes access', async () => {
+  const home = realpathSync(process.env.UULI_SCAN_HOME!);
+  const agent = { cli: 'claude' as const, profileDir: join(home, '.claude') };
+  mkdirSync(agent.profileDir, { recursive: true });
+  writeFileSync(join(agent.profileDir, 'settings.json'), '{}');
+  const bin = join(home, 'bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'claude'), '', { mode: 0o700 });
+  process.env.PATH = bin + ':' + process.env.PATH;
+  const profile = idOf(agent);
+  const codex = { cli: 'codex' as const, profileDir: join(home, '.codex') };
+  mkdirSync(codex.profileDir, { recursive: true });
+  writeFileSync(join(codex.profileDir, 'config.toml'), '');
+  writeFileSync(join(bin, 'codex'), '', { mode: 0o700 });
+  await mem.setSetting('dev-ai:codex:' + codex.profileDir, true);
+  const other = idOf(codex);
+  await mem.setSetting('access', {
+    agent,
+    liveReads: true,
+    liveWrites: true,
+    aiReadsText: true,
+    folders: [],
+    sources: {}
+  });
+  const { createFolder } = await import('../src/lib/server/chat-folders.ts');
+  const { saveDefaults, folderDefaults } = await import('../src/lib/server/folder-defaults.ts');
+  const folder = (await createFolder('Studio'))!.id;
+  const source = join(home, 'Studio'),
+    common = join(source, '.git');
+  mkdirSync(common, { recursive: true });
+  const project = '~/Studio';
+  await saveDefaults(folder, { project, isolated: true });
+  const create = async (name: string) => {
+    const chat = (await createChat({ folder })).id;
+    const checkout = join(home, 'Uuli Worktrees', name),
+      branch = 'uuli/' + name;
+    const reg = join(common, 'worktrees', name);
+    mkdirSync(reg, { recursive: true });
+    mkdirSync(checkout, { recursive: true });
+    writeFileSync(join(checkout, '.git'), 'gitdir: ' + reg);
+    writeFileSync(join(reg, 'HEAD'), 'ref: refs/heads/' + branch);
+    writeFileSync(join(reg, 'commondir'), '../..');
+    writeFileSync(join(reg, 'gitdir'), join(checkout, '.git'));
+    const s = startSession(chat, checkout, { folders: [] }, Date.now(), {
+      folder: checkout,
+      source,
+      common,
+      branch,
+      initial: 'a'.repeat(40)
+    });
+    assert.ok(s.ok);
+    assert.ok(setPreset(chat, s.session.id, profile, 'auto'));
+    const review = async (selected: typeof agent | typeof codex = agent) => {
+      const signal = AbortSignal.timeout(3000);
+      return offerNativeWork(
+        {
+          chat,
+          agent: selected,
+          mode: 'auto',
+          signal,
+          write: { chat, session: sessionOf(chat), macCommand: {} }
+        } as LiveTurn,
+        signal,
+        () => {}
+      );
+    };
+    return { chat, review };
+  };
+  const first = await create('one');
+  const offer = first.review();
+  for (let i = 0; i < 100 && !permitAsks().length; i++) await wait(10);
+  const card = permitAsks()[0];
+  assert.ok(card?.local?.developer);
+  assert.ok(answerPermit(card.id, card.code, true, undefined, undefined, 'always'));
+  const grant = await offer;
+  assert.ok(grant && grant.current());
+  const saved = await folderDefaults(folder);
+  assert.equal(saved.developer?.scope, 'folder');
+  assert.equal(saved.choice?.mode, 'auto');
+  const second = await create('two');
+  const automatic = await second.review();
+  assert.ok(automatic && automatic.current());
+  assert.equal(permitAsks().length, 0);
+  const { POST } = await import('../src/routes/api/chat-models/+server.ts');
+  const post = async (chat: string, choice: unknown, switchProfile?: string) =>
+    (
+      await POST({
+        request: new Request('http://localhost/api/chat-models', {
+          method: 'POST',
+          body: JSON.stringify({ chat, choice, switchProfile })
+        })
+      } as Parameters<typeof POST>[0])
+    ).json();
+  const sessionOnly = { id: 'work', service: 'cli' as const, label: 'Temporary' };
+  assert.ok(automatic.addConnection('tool', sessionOnly, 'pin'));
+  const switched = await post(second.chat, { profile: other }, other);
+  assert.deepEqual(switched.choice, { profile: other, mode: 'auto', autoProject: project });
+  assert.equal(automatic.current(), false);
+  const direct = await second.review(codex);
+  assert.ok(direct && direct.current());
+  assert.equal(direct.connection('tool', sessionOnly, 'pin'), false);
+  assert.equal(permitAsks().length, 0);
+  const primary = await post(second.chat, null, profile);
+  assert.equal(primary.choice.mode, 'auto');
+  const returned = await second.review();
+  assert.ok(returned && returned.current());
+  assert.equal(direct.current(), false);
+  const newChat = await import('../src/routes/api/chats/+server.ts');
+  const createChoice = async (choice: unknown) => {
+    const response = await newChat.POST({
+      request: new Request('http://localhost/api/chats', {
+        method: 'POST',
+        body: JSON.stringify({ folder, choice })
+      })
+    } as Parameters<typeof newChat.POST>[0]);
+    const { chat } = await response.json();
+    return mem.getSetting('chat-model:' + chat.id);
+  };
+  assert.deepEqual(await createChoice({ profile: other }), {
+    profile: other,
+    mode: 'auto',
+    autoProject: project
+  });
+  assert.deepEqual(await createChoice({ profile: other, mode: 'plan' }), {
+    profile: other,
+    mode: 'plan'
+  });
+  await saveDefaults(folder, { ...saved, choice: { profile: other, mode: 'auto' } });
+  assert.equal((await folderDefaults(folder)).developer?.identity, saved.developer?.identity);
+  assert.ok(grant.current());
+  revision = 'b'.repeat(40);
+  const untrusted = await create('third');
+  const pending = untrusted.review();
+  for (let i = 0; i < 100 && !permitAsks().length; i++) await wait(10);
+  const ask = permitAsks()[0];
+  assert.ok(ask?.local?.nativeWork);
+  assert.equal(ask.local.developer, undefined);
+  assert.equal(answerPermit(ask.id, ask.code, true, undefined, undefined, 'always'), false);
+  assert.ok(answerPermit(ask.id, ask.code, false));
+  assert.equal(await pending, undefined);
+  const { developerFolder } = await import('../src/lib/server/folder-defaults.ts');
+  assert.equal((await developerFolder(second.chat, other, source))?.saved?.scope, 'folder');
+  assert.equal(await developerFolder(second.chat, profile, join(home, 'other')), undefined);
+  renameSync(common, common + '-old');
+  mkdirSync(common);
+  assert.equal((await developerFolder(second.chat, profile, source))?.saved, undefined);
+  renameSync(common, common + '-new');
+  renameSync(common + '-old', common);
+  assert.ok(returned.current());
+  await saveDefaults(folder, { project, isolated: true });
+  assert.equal(grant.current(), false);
+  assert.equal(returned.current(), false);
+  await assert.rejects(() => saveDefaults(folder, saved));
+  const { developerIdentity, folderKey } = await import('../src/lib/server/folder-defaults.ts');
+  const legacy = {
+    ...saved,
+    developer: { identity: developerIdentity(folder, source, profile), connections: [] }
+  };
+  await mem.setSetting(folderKey(folder), legacy);
+  assert.ok((await developerFolder(second.chat, profile, source))?.saved);
+  assert.equal((await developerFolder(second.chat, other, source))?.saved, undefined);
+  await assert.rejects(() => saveDefaults(folder, saved));
+  await saveDefaults(folder, legacy, undefined, { connections: [] });
+  assert.equal((await developerFolder(second.chat, other, source))?.saved?.scope, 'folder');
 });

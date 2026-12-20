@@ -11,7 +11,7 @@ const grants = new Map<string, Set<string>>();
 
 // Trust only the original worktree revision or a verified same-repository PR.
 // A local branch name, PR number or text in the chat is never evidence of origin.
-export async function privateAccess(s: Session, env: Environment) {
+export async function trustedRevision(s: Session) {
   const tree = s.worktree!;
   const head = await previewHead(tree);
   if (!head) return;
@@ -37,6 +37,12 @@ export async function privateAccess(s: Session, env: Environment) {
       return;
     }
   } else if (!tree.initial || head !== tree.initial) return;
+  return head;
+}
+
+export async function privateAccess(s: Session, env: Environment) {
+  const head = await trustedRevision(s);
+  if (!head) return;
   const stamp = JSON.stringify([s.folder, head, env.stamp]);
   const reusable =
     env.launch.access === 'always'

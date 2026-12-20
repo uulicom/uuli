@@ -5,6 +5,7 @@ import { memory } from '@uuli/memory';
 import { cliOverrides, validExecutable, type Credential } from '../../credentials.ts';
 import { context, credentials } from '../credentials.ts';
 import { chatAccess } from '../chat-context.ts';
+import { developerIdentity, developerFolder, saveDefaults } from '../folder-defaults.ts';
 import { idOf } from '../chat-models.ts';
 import { logApproval } from '../approval-history.ts';
 import { fullTextAllowed } from '../mcp-grants.ts';
@@ -137,39 +138,115 @@ export async function offerNativeWork(
     );
   };
   if (!(await allowed())) return;
+  // A checkout replaces the code under a running provider. Keep this turn managed,
+  // then verify the new revision before offering native execution.
+  if (turn.write.previewIntent?.pr) return;
   let grant = session.preset?.native;
+  const readTarget = () =>
+    session.worktree ? developerFolder(chat, profile, session.worktree.source) : undefined;
+  const target = await readTarget();
+  if (grant?.developer && target?.saved?.identity !== grant.developer) return;
   if (!grant) {
     const list = turn.write.cliSignal ? await connections(session) : [];
-    const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
-    try {
-      const fields: Record<string, string> = { Checkout: session.shown };
-      if (list.length)
-        fields['Keychain overrides · allow any command with these accounts'] = list
-          .map((i) => i.label)
-          .join('\n');
-      const yes = await askLocal(
-        call,
-        {
-          nativeWork: name,
-          title: 'Use ' + name + ' directly in this checkout?',
-          detail:
-            provider === 'codex'
-              ? 'Codex uses your profile’s command rules and can edit files in this checkout. Its reviewer can approve network and wider Mac access automatically.'
-              : 'Claude Code uses your profile’s settings and runs commands as your Mac user. Its Auto mode reviews commands without Uuli’s sandbox.'
-        },
-        fields,
-        signal
-      );
-      if (!(await allowed()) || yes === null) return;
-      const choice = yes ? { root, connections: list.map((i) => i.key) } : false;
-      if (!setNativeWork(session, choice)) return;
-      if (!choice) {
-        notice('You kept Uuli controls for this work session.');
+    const revision = target
+      ? await (await import('../live/preview-access.ts')).trustedRevision(session)
+      : undefined;
+    const option: { selected?: boolean } | undefined = target && revision ? {} : undefined;
+    if (
+      target?.saved &&
+      revision &&
+      list.every((item) => target.saved!.connections.includes(item.key))
+    ) {
+      const choice = {
+        root,
+        connections: list.map((i) => i.key),
+        developer: target.saved.identity
+      };
+      if (
+        !(await allowed()) ||
+        !(await logApproval(chat, 'native-work', 'allowed', 'folder', turn.agent))
+      )
         return;
-      }
+      const fresh = (await readTarget())?.saved;
+      if (
+        fresh?.identity !== choice.developer ||
+        !choice.connections.every((key) => fresh.connections.includes(key)) ||
+        !setNativeWork(session, choice)
+      )
+        return;
       grant = choice;
-    } finally {
-      closePermitCall(call);
+    } else {
+      const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
+      try {
+        const fields: Record<string, string> = { Checkout: session.shown };
+        if (option && target) fields.Project = target.defaults.project!;
+        if (target && !revision)
+          fields['Review required'] =
+            'Uuli couldn’t verify this revision. You can allow native tools for this session only.';
+        else if (target?.saved)
+          fields['Review required'] = 'The connections available to this project have changed.';
+        if (list.length)
+          fields['Keychain overrides · allow any command with these accounts'] = list
+            .map((i) => i.label)
+            .join('\n');
+        const yes = await askLocal(
+          call,
+          {
+            nativeWork: name,
+            developer: option,
+            title: 'Use ' + name + ' directly in this checkout?',
+            detail:
+              provider === 'codex'
+                ? 'Codex uses your profile’s command rules and can edit files in this checkout. Its reviewer can approve network and wider Mac access automatically.'
+                : 'Claude Code uses your profile’s settings and runs commands as your Mac user. Its Auto mode reviews commands without Uuli’s sandbox.'
+          },
+          fields,
+          signal
+        );
+        if (!(await allowed()) || yes === null) return;
+        const remember = yes && option?.selected && target;
+        if (remember) {
+          const fresh = await readTarget();
+          if (
+            fresh?.identity !== remember.identity ||
+            revision !==
+              (await (await import('../live/preview-access.ts')).trustedRevision(session))
+          )
+            return;
+          const old = remember.defaults;
+          try {
+            await saveDefaults(
+              remember.id,
+              {
+                ...old,
+                isolated: true,
+                choice: old.choice ? { ...old.choice, mode: undefined } : { profile }
+              },
+              old,
+              { identity: remember.identity, connections: list.map((i) => i.key) }
+            );
+          } catch {
+            notice('The folder settings changed. Review Developer Mode in Folder Settings.');
+            return;
+          }
+          notice('You enabled Developer Mode for this folder.');
+        }
+        const choice = yes
+          ? {
+              root,
+              connections: list.map((i) => i.key),
+              ...(remember ? { developer: remember.identity } : {})
+            }
+          : false;
+        if (!setNativeWork(session, choice)) return;
+        if (!choice) {
+          notice('You kept Uuli controls for this work session.');
+          return;
+        }
+        grant = choice;
+      } finally {
+        closePermitCall(call);
+      }
     }
   }
   const current = () => {
@@ -178,6 +255,15 @@ export async function offerNativeWork(
     const active = snapshot?.preset?.native;
     return (
       !!active &&
+      active.developer === grant.developer &&
+      (!grant.developer ||
+        (!!target &&
+          !!session.worktree &&
+          developerIdentity(
+            target.id,
+            session.worktree.source,
+            grant.developer === target.identity ? undefined : profile
+          ) === grant.developer)) &&
       active.root === root &&
       grant.root === root &&
       JSON.stringify(active.connections) === JSON.stringify(grant.connections)
@@ -229,11 +315,11 @@ export async function offerNativeWork(
       current() && grant.connections.includes(binding(file, row, pin)),
     review: async (decision) => {
       await logApproval(chat, 'native-review', decision, 'once', turn.agent);
+      if (decision === 'allowed') return;
       notice(
         name +
           ' review ' +
           {
-            allowed: 'approved an action.',
             declined: 'declined an action.',
             expired: 'timed out.',
             cancelled: 'was cancelled.'

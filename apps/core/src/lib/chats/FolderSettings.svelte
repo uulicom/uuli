@@ -14,6 +14,7 @@
   import {
     defaultEfforts,
     modes,
+    supportsAuto,
     type ChatMode,
     modelOf,
     reasoningOf,
@@ -72,12 +73,49 @@
   let useEffort = $state(false);
   let useFolder = $state(false);
   let data = $state<ChatModels>();
+  const primary = $derived(data?.profiles.find((p) => p.id === data?.primary));
+  const active = $derived(profile ? data?.profiles.find((p) => p.id === profile) : primary);
   let resetting = $state(false);
+  let confirmDeveloper = $state(false);
+  let trusted = $state(
+    initial.developer
+      ? { project: initial.project, legacy: initial.developer.scope !== 'folder' }
+      : undefined
+  );
+  const developer = $derived(
+    !!trusted &&
+      !!profile &&
+      (!trusted.legacy || initial.choice?.profile === profile) &&
+      trusted.project === project.trim() &&
+      (mode === 'auto' || (!mode && !trusted.legacy && !supportsAuto(active?.cli))) &&
+      checkout === 'new' &&
+      connections !== 'off'
+  );
+  async function enableDeveloper() {
+    if (!active || !project.trim()) return;
+    confirmDeveloper = false;
+    profile = active.id;
+    mode = supportsAuto(active.cli) ? 'auto' : '';
+    checkout = 'new';
+    if (connections === 'off') connections = 'profile';
+    trusted = { project: project.trim(), legacy: false };
+    await submit();
+  }
   let canChooseProject = $state(false);
   let choosing = $state(false);
   let locations = $state<string[]>([]);
   const fingerprint = () =>
-    JSON.stringify([profile, model, effort, mode, project, checkout, connections, development]);
+    JSON.stringify([
+      profile,
+      model,
+      effort,
+      mode,
+      project,
+      checkout,
+      connections,
+      development,
+      developer
+    ]);
   const before = untrack(fingerprint);
   $effect(() => {
     dirty = fingerprint() !== before;
@@ -85,8 +123,6 @@
   const section = 'grid min-w-0 gap-3 rounded-14 border border-border-subtle bg-surface-card p-5';
   let failure = $state('');
   const label = (p: ChatProfile) => AI_NAME[p.cli] + (p.label === 'Default' ? '' : ' · ' + p.label);
-  const primary = $derived(data?.profiles.find((p) => p.id === data?.primary));
-  const active = $derived(profile ? data?.profiles.find((p) => p.id === profile) : primary);
   const effective = $derived(
     active && modelOf(active, model ? { model, effort: '' } : active.saved)
   );
@@ -137,6 +173,7 @@
 
   function resetDefaults() {
     resetting = false;
+    trusted = undefined;
     pickProfile('');
     development = undefined;
     visited = false;
@@ -148,8 +185,10 @@
   }
 
   function pickProfile(value: string) {
-    profile = value;
-    mode = '';
+    const keep = developer && !trusted?.legacy;
+    const next = value ? data?.profiles.find((p) => p.id === value) : primary;
+    profile = keep && next ? next.id : value;
+    mode = keep && supportsAuto(next?.cli) ? 'auto' : '';
     model = '';
     effort = '';
   }
@@ -203,7 +242,7 @@
           ) {
             tab = 'Development environment';
             failure =
-              'Review the project, worktree and connected tool settings, or turn off preview setup.';
+              'Check the project, isolated worktrees and connected tools, or remove the saved server configurations.';
             return;
           }
           const problem = setupProblem(d);
@@ -223,7 +262,14 @@
         if (project.trim()) next.project = project.trim();
         if (connections) next.connectors = connections === 'profile';
         if (checkout) next.isolated = checkout === 'new';
-        await send('/api/chats/folders/' + encodeURIComponent(folder.id), 'PUT', next);
+        const keep =
+          (initial.developer?.scope === 'folder' || trusted?.legacy) &&
+          project.trim() === initial.project &&
+          initial.developer;
+        await send('/api/chats/folders/' + encodeURIComponent(folder.id), 'PUT', {
+          ...next,
+          ...(developer ? { developer: keep || true } : {})
+        });
         toast('Folder settings saved.');
       }
       busy = false;
@@ -231,11 +277,13 @@
       close();
     } catch (e) {
       failure =
-        development && !ids
-          ? 'Check the project, startup command and selected variables. Refresh the list to see what is available.'
-          : e instanceof Refused && e.status === 400 && project.trim()
-            ? 'Enter an existing project folder Uuli can read, or clear the path.'
-            : 'Couldn’t save. Check the folder and AI settings and try again.';
+        developer && e instanceof Refused && e.status === 400
+          ? 'Choose a Git project Uuli can read to use Developer Mode.'
+          : development && !ids
+            ? 'Check the project, startup command and selected variables. Refresh the list to see what is available.'
+            : e instanceof Refused && e.status === 400 && project.trim()
+              ? 'Enter an existing project folder Uuli can read, or clear the path.'
+              : 'Couldn’t save. Check the folder and AI settings and try again.';
     } finally {
       busy = false;
     }
@@ -244,7 +292,9 @@
 
 {#snippet scope()}
   <p class="text-caption text-content-secondary">
-    {#if mode === 'plan'}
+    {#if developer && !ids}Your AI uses its own tools and permission rules in trusted isolated
+      worktrees.
+    {:else if mode === 'plan'}
       Inspect and plan without making changes.
     {:else if mode === 'ask'}
       Use existing approvals and ask before granting new access.
@@ -467,44 +517,56 @@
                     Leave blank to use Uuli’s default. File access settings still apply.
                   </p>
                 </div>
-                <div class="flex flex-col gap-1">
-                  <span>Work sessions</span>
-                  <Dropdown
-                    label="Work sessions"
-                    value={checkout}
-                    onchange={(v) => (checkout = v)}
-                    options={[
-                      {
-                        value: '',
-                        label:
-                          globalIsolation === undefined
-                            ? 'Uuli default'
-                            : 'Uuli default · ' +
-                              (globalIsolation ? 'Isolated worktree' : 'Current checkout')
-                      },
-                      { value: 'current', label: 'Current checkout' },
-                      { value: 'new', label: 'Isolated worktree' }
-                    ]}
-                  />
-                  <p class="text-caption">
-                    Start each chat on its own Git branch or work directly in the project. You can
-                    change this when starting a session.
-                  </p>
-                  <span class="mt-2">Connected tools during work</span>
-                  <Dropdown
-                    label="Connected tools during work"
-                    value={connections}
-                    onchange={(v) => (connections = v)}
-                    options={[
-                      { value: '', label: 'Uuli default · Use profile settings' },
-                      { value: 'profile', label: 'Use profile settings' },
-                      { value: 'off', label: 'Off during work sessions' }
-                    ]}
-                  />
-                  <p class="text-caption">
-                    Applies to new sessions. Your saved tool permissions stay intact.
-                  </p>
-                </div>
+                {#snippet sessionSettings()}
+                  <div class="flex flex-col gap-1">
+                    <span>Work sessions</span>
+                    <Dropdown
+                      label="Work sessions"
+                      value={checkout}
+                      onchange={(v) => (checkout = v)}
+                      options={[
+                        {
+                          value: '',
+                          label:
+                            globalIsolation === undefined
+                              ? 'Uuli default'
+                              : 'Uuli default · ' +
+                                (globalIsolation ? 'Isolated worktree' : 'Current checkout')
+                        },
+                        { value: 'current', label: 'Current checkout' },
+                        { value: 'new', label: 'Isolated worktree' }
+                      ]}
+                    />
+                    <p class="text-caption">
+                      Start each chat on its own Git branch or work directly in the project. You can
+                      change this when starting a session.
+                    </p>
+                    <span class="mt-2">Connected tools during work</span>
+                    <Dropdown
+                      label="Connected tools during work"
+                      value={connections}
+                      onchange={(v) => (connections = v)}
+                      options={[
+                        { value: '', label: 'Uuli default · Use profile settings' },
+                        { value: 'profile', label: 'Use profile settings' },
+                        { value: 'off', label: 'Off during work sessions' }
+                      ]}
+                    />
+                    <p class="text-caption">
+                      Applies to new sessions. Your saved tool permissions stay intact.
+                    </p>
+                  </div>
+                {/snippet}
+                {#if developer}
+                  <details>
+                    <summary class="cursor-pointer font-medium text-accent-label mb-2">
+                      Advanced work session settings
+                    </summary>
+                    {@render sessionSettings()}
+                  </details>
+                {:else}
+                  {@render sessionSettings()}
+                {/if}
               </section>
               <section class={'@container ' + section}>
                 <h2 class="font-semibold text-base text-content-primary">AI &amp; permissions</h2>
@@ -558,7 +620,7 @@
                         ]}
                       />
                     {/if}
-                    {#if active.cli === 'codex' || active.cli === 'claude'}
+                    {#if supportsAuto(active.cli)}
                       <span>Mode</span>
                       <Dropdown
                         label="Chat mode"
@@ -579,6 +641,64 @@
                 {/if}
               </section>
             </div>
+          </div>
+          {#if enabled && tab !== 'CLI access'}
+            <section class={section + (tab === 'General' ? ' mt-5' : ' mb-5')}>
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="grid min-w-0 flex-1 basis-72 gap-1">
+                  <h2 class="text-base font-semibold text-content-primary">Developer Mode</h2>
+                  {#if developer}
+                    <p class="text-small">
+                      {trusted?.legacy
+                        ? 'On for one profile. Review access to use it across this folder.'
+                        : 'On for this folder'} · {mode === 'auto'
+                        ? 'Auto'
+                        : 'Auto where supported'} · Isolated worktrees
+                    </p>
+                  {:else}
+                    <p class="text-small">
+                      Use your AI’s own tools for edits, tests and Git. Uuli manages context,
+                      worktrees and previews.
+                    </p>
+                  {/if}
+                </div>
+                {#if developer && trusted?.legacy}
+                  <Button
+                    variant="secondary"
+                    disabled={busy || choosing || !active}
+                    onclick={() => (confirmDeveloper = true)}
+                  >
+                    Enable for folder
+                  </Button>
+                {/if}
+                <Button
+                  variant="secondary"
+                  disabled={busy || choosing || (!developer && (!project.trim() || !active))}
+                  onclick={() => {
+                    if (developer) trusted = undefined;
+                    else confirmDeveloper = true;
+                  }}
+                >
+                  {developer ? 'Turn off' : 'Enable Developer Mode'}
+                </Button>
+              </div>
+              {#if developer}
+                <p class="text-caption">
+                  Connected tools use profile permissions. Preview servers keep their own launch
+                  permissions.
+                </p>
+              {:else if initial.developer}
+                <p class="text-caption">
+                  Save to remove remembered access. Review chat defaults in General.
+                </p>
+              {:else if !project.trim()}
+                <p class="text-caption">Choose a project folder in General to get started.</p>
+              {:else if !active}
+                <p class="text-caption">Choose an available AI profile in General.</p>
+              {/if}
+            </section>
+          {/if}
+          {#if tab === 'General'}
             <div class="mt-5">
               <button
                 type="button"
@@ -589,7 +709,7 @@
                 Reset to Defaults
               </button>
             </div>
-          </div>
+          {/if}
           {#if enabled}
             {#if tab === 'CLI access'}
               {#key folder.id}<CliAccess
@@ -606,6 +726,8 @@
                   bind:development
                   bind:source
                   bind:checkout
+                  {globalIsolation}
+                  {developer}
                   connected={connections !== 'off'}
                   general={() => (tab = 'General')}
                 />
@@ -634,6 +756,29 @@
       </div>
     </footer>
   </div>
+  {#if confirmDeveloper && active}
+    <Confirm
+      title="Enable Developer Mode for this folder?"
+      confirm="Enable and save"
+      danger={false}
+      onconfirm={enableDeveloper}
+      oncancel={() => (confirmDeveloper = false)}
+    >
+      <p class="wrap-anywhere">{project.trim()}</p>
+      <p>
+        All compatible AI profiles can use their own tools in this project, including when you
+        switch profiles. New chats use Auto and isolated Git worktrees where supported.
+        {#if connections === 'off'}This also turns connected tools back on with their existing
+          permissions.{/if}
+      </p>
+      <p>
+        Your AI’s commands can run as your Mac user, read files, use signed-in accounts and change
+        remote resources. Files and output can go straight to your AI without Uuli’s filters or
+        Undo.
+      </p>
+      <p>Preview servers keep their own permissions. This also saves your other folder changes.</p>
+    </Confirm>
+  {/if}
   {#if resetting}
     <Confirm
       title="Reset settings for {folder.name}?"

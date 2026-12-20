@@ -8,6 +8,7 @@ export type PreviewIntent = {
   declined?: boolean;
   checkoutHead?: string;
   pr?: number;
+  memberOnly?: boolean;
   repo?: string;
   server?: 'start' | 'restart';
   configuration?: string;
@@ -20,6 +21,33 @@ export type PreviewIntent = {
   failedStart?: string;
   used?: Set<'checkout-pr' | 'dev-server' | 'open-preview'>;
 };
+
+// A request to pull for review does not authorize installation or starting a service.
+export function memberCheckoutIntent(text: string): PreviewIntent | undefined {
+  if (text.length > 320 || /[\r\n]/.test(text)) return;
+  const request = text
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/^(?:(?:can|could|would|will) you |please |go ahead and ){0,3}/, '')
+    .replace(/(?:,? please)?[.!?]?$/, '')
+    .replace(
+      / (?:locally|in (?:an? |this )?(?:isolated |new )?worktree|for (?:me to )?(?:review|testing))$/,
+      ''
+    )
+    .replace(
+      / (?:and (?:review|inspect|test|summarize)|so (?:we|i) can (?:review|inspect|test)) (?:it|the changes|the diff)$/,
+      ''
+    );
+  const m =
+    /^(?:check ?out|pull(?: down)?|fetch|bring down) (?:the )?(?:(?:(?:pr|pull request)\s*#?|#)(\d+)|https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\/?)$/.exec(
+      request
+    );
+  if (!m) return;
+  const pr = Number(m[1] ?? m[3]);
+  if (Number.isSafeInteger(pr) && pr > 0)
+    return { pr, memberOnly: true, ...(m[2] ? { repo: m[2] } : {}) };
+}
 
 const browserNames: Record<string, string> = {
   edge: 'Microsoft Edge',

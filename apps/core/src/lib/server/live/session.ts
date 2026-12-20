@@ -42,7 +42,7 @@ export interface Session {
     edits: boolean;
     commands: boolean;
     downloads: boolean;
-    native?: false | { root: string; connections: string[] };
+    native?: false | { root: string; connections: string[]; developer?: string };
   };
   fileSaving?: 'auto' | 'review';
   /**
@@ -235,6 +235,26 @@ export function addNativeConnection(chat: string, id: string, root: string, key:
   save(list);
   return true;
 }
+export function clearCheckoutAccess(snapshot: Session) {
+  const sessions = all();
+  const current = sessions.find((s) => s.chat === snapshot.chat && s.id === snapshot.id);
+  if (current?.preset?.native) {
+    delete current.preset.native;
+    save(sessions);
+  }
+}
+
+export function revokeDeveloper(identity: string) {
+  const sessions = all();
+  let changed = false;
+  for (const s of sessions)
+    if (s.preset?.native && s.preset.native.developer === identity) {
+      delete s.preset.native;
+      changed = true;
+    }
+  if (changed) save(sessions);
+}
+
 export function setNativeWork(snapshot: Session, choice: NonNullable<Session['preset']>['native']) {
   const list = all();
   const current = list.find(
@@ -253,6 +273,35 @@ export function setNativeWork(snapshot: Session, choice: NonNullable<Session['pr
     return false;
   current.preset.native = choice;
   save(list);
+  return true;
+}
+
+// Carry only folder-approved access. Session-only connections and native approvals
+// belong to the previous profile. Preserve explicit restrictions and refusals.
+export function switchDeveloperProfile(
+  snapshot: Session,
+  profile: string,
+  grant: { identity: string; connections: string[] }
+) {
+  const sessions = all();
+  const current = sessions.find((s) => s.id === snapshot.id && s.chat === snapshot.chat);
+  const preset = current?.preset;
+  if (
+    !preset ||
+    preset.mode !== 'auto' ||
+    preset.profile !== snapshot.preset?.profile ||
+    sessionOf(snapshot.chat)?.id !== snapshot.id
+  )
+    return false;
+  preset.profile = profile;
+  if (preset.native) {
+    if (preset.native.developer !== grant.identity) delete preset.native;
+    else
+      preset.native.connections = preset.native.connections.filter((key) =>
+        grant.connections.includes(key)
+      );
+  }
+  save(sessions);
   return true;
 }
 
