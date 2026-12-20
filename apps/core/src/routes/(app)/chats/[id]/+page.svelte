@@ -1661,7 +1661,7 @@
                           <Icon name="check" size={16} />{saveReceipt(l.sets)}
                         </p>
                       {/if}
-                      {#if dailyTiming && !l.failed && /https:\/\//i.test(l.text)}
+                      {#if platform.macDesktop && !l.failed && /https:\/\//i.test(l.text)}
                         {#each hostedVideos(l.text) as clip, slot (clip.address)}
                           <HostedVideo
                             chat={id}

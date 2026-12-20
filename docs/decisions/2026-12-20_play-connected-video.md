@@ -2,7 +2,7 @@
 
 Decision (2026-12-20, Uuli Dev)
 
-Daily Mac Dev offers Play in Uuli for video links in a saved answer. A link can name a file, label an extensionless address as a video or carry a direct video address in a media viewer fragment. Show the actual video host. Play contacts it. After loading a clip you can enable Always Download Videos for that exact host. Save the opt-in time. Only new answers in open chats since then qualify. Skip automatic loads in private mode and never play them automatically. Let the user cancel a transfer or turn off that host on its card. Keep the original link available if playback fails.
+Installed Uuli for Mac and daily Dev offer Play in Uuli for video links in a saved answer. A link can name a file, label an extensionless address as a video or carry a direct video address in a media viewer fragment. Show the actual video host. Play contacts it. After loading a clip you can enable Always Download Videos for that exact host. Save the opt-in time. Only new answers in open chats since then qualify. Skip automatic loads in private mode and never play them automatically. Let the user cancel a transfer or turn off that host on its card. Keep the original link available if playback fails.
 
 Use the stored answer for the selected chat, line and clip. Check that the destination still matches the host on the card. Record the destination and byte count in the page ledger before looking up the host. Use HTTPS, pin a public address, send no cookies and follow no redirects.
 

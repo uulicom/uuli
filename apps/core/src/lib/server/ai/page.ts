@@ -15,7 +15,7 @@ import { join, resolve, sep } from 'node:path';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import { pageAddress } from '@uuli/funnel';
 import { openGate } from '../gate/index.ts';
-import { isScratchCopy } from '../homes.ts';
+import { isScratchCopy, macDesktop } from '../homes.ts';
 import { hostedVideos, playableVideoTypes } from '../../chats/hosted-video.ts';
 import { checkedVideo, VideoSpaceError, type VideoOptions } from './video-download.ts';
 import { recorded } from './ledger.ts';
@@ -390,8 +390,7 @@ export async function playHostedVideo(
   expectedHost: string | null,
   opts: VideoOptions = {}
 ) {
-  if (isScratchCopy() || process.env.VITE_UULI_DESKTOP_DEV !== 'daily' || signal.aborted)
-    return null;
+  if (!macDesktop() || signal.aborted) return null;
   const video = hostedVideos(text)[slot];
   if (!video || video.source !== expectedHost || localName(video.source)) return null;
   const url = new URL(video.address);
