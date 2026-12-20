@@ -1357,7 +1357,7 @@
           </span>
         {/if}
       </h1>
-      {#if import.meta.env.DEV}{#key id}<ChatResources chat={id} />{/key}{/if}
+      {#if platform.macDesktop}{#key id}<ChatResources chat={id} />{/key}{/if}
       {#if confirming && saysKept(ask, id)}
         <p class="text-content-secondary text-small" role="status">
           What Uuli learned from it stays on What matters, under {TOLD.heading}.

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { onMount, untrack } from 'svelte';
   import { get, send, Refused } from '#lib/api.ts';
   import CliAccess from './CliAccess.svelte';
@@ -57,9 +58,7 @@
   );
   let source = $state(initial.project ?? '');
   const tabs = ['General', 'Development environment', 'CLI access'] as const;
-  const enabled = $derived(
-    import.meta.env.DEV && import.meta.env.VITE_UULI_DESKTOP_DEV === 'daily' && !ids
-  );
+  const enabled = $derived(platform.macDesktop && !ids);
   let project = $state(initial.project ?? '');
   let checkout = $state(initial.isolated === undefined ? '' : initial.isolated ? 'new' : 'current');
   let globalIsolation = $state<boolean>();
@@ -307,7 +306,7 @@
       {/if}
       {#if mode === 'auto'}
         Auto adds public web reads and permitted package and Git downloads.
-        {#if import.meta.env.DEV}When asked, Uuli can check out a PR, start an approved service and
+        {#if platform.macDesktop}When asked, Uuli can check out a PR, start an approved service and
           open the preview in your browser.{/if}
         {#if project.trim() && (!ids || useFolder) && ((ids && !useCheckout) || checkout !== 'current')}
           With isolation on, Uuli can start a worktree in the selected project.

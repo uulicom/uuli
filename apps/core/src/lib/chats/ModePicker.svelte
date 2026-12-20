@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { get } from '#lib/api.ts';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import Dropdown from '#lib/ui/Dropdown.svelte';
@@ -102,7 +103,7 @@
             </span>{/if}
         </h3>
         <p class="text-small text-content-secondary mt-1">
-          {detail[mode.value]}{#if mode.value === 'auto' && import.meta.env.DEV}{' '}
+          {detail[mode.value]}{#if mode.value === 'auto' && platform.macDesktop}{' '}
             In a trusted work session, you can let your provider run its own tools and review commands.
             Uuli can also check out a PR, run a local server and open the preview in your chosen browser.
             It can publish commits and merge when green on explicit request.{/if}
@@ -112,7 +113,7 @@
   </div>
   <p class="text-caption text-content-muted border-border-subtle mx-5 mt-3 border-t py-4">
     The mode stays with this chat and profile. Switching back removes mode shortcuts. Manual
-    approvals still apply. Uuli’s tools keep their approval rules.{#if import.meta.env.DEV}
+    approvals still apply. Uuli’s tools keep their approval rules.{#if platform.macDesktop}
       With native tools, your provider can approve its own actions automatically, including edits,
       deletions and remote changes.{/if}
   </p>
@@ -145,7 +146,7 @@
         <p>
           Allow public page reads in this chat. Sites receive full addresses. Allow package and Git
           downloads when enabled.
-          {#if import.meta.env.DEV}When you ask, Uuli can check out a PR, run its code in the
+          {#if platform.macDesktop}When you ask, Uuli can check out a PR, run its code in the
             sandbox and open the preview in your browser without asking again. The page can make
             network requests. Uuli can publish commits and merge when green on explicit request.{/if}
         </p>

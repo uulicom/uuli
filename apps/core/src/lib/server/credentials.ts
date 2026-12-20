@@ -1,3 +1,4 @@
+import { installedMac } from './homes.ts';
 import { cliTarget } from '../credentials.ts';
 import { actionSpec, type ActionInput } from '../cli-actions.ts';
 import { privateVariable } from '../chats/development.ts';
@@ -25,7 +26,10 @@ import {
 } from '../credentials.ts';
 
 const key = 'project-credentials-v1';
-const item = (id: string) => ({ service: 'ai.uuli.project.dev', account: id });
+const item = (id: string) => ({
+  service: installedMac() ? 'ai.uuli.project' : 'ai.uuli.project.dev',
+  account: id
+});
 // Preserve early Dev grants at exactly their original registry and package scopes.
 // No credentials are moved, read or reissued when the settings page opens.
 export const credentials = async (): Promise<Credential[]> => {

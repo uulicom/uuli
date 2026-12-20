@@ -6,7 +6,7 @@
 
 The only way a request leaves the Mac for an AI or ElevenLabs, each recorded first. Paths are from `apps/core/`. Decision: `docs/decisions/2026-11-21_what-left-this-mac.md`.
 
-- `native-work.ts` binds the daily Dev Auto session to a provider, checkout and reviewed CLI overrides. See `docs/decisions/2026-12-19_native-work-sessions.md` and `docs/decisions/2026-12-19_developer-mode.md`.
+- `native-work.ts` binds the Mac Auto session to a provider, checkout and reviewed CLI overrides. See `docs/decisions/2026-12-19_native-work-sessions.md` and `docs/decisions/2026-12-19_developer-mode.md`.
 - `questions.ts` handles Claude and Codex questions. See `docs/decisions/2026-12-18_chat-questions.md`.
 - `steering.ts` keeps a work session’s live follow-up input on the active request. See `docs/decisions/2026-12-17_work-follow-ups.md`.
 - `connector-login.ts` identifies sign-in failures for configured services. `agent-tools.ts` runs provider sign-in after approval. See `docs/decisions/2026-12-16_preview-interactive-chat-drivers.md`.
