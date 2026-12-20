@@ -630,6 +630,11 @@ test('the rendered chat names real destinations and distinguishes live access fr
         assert.match(system, /Chat attachments give you images or extracted document text/);
         assert.match(system, /Only report an upload after confirmation/);
         assert.match(system, /ask before substituting another format/);
+        assert.match(system, /tone, brevity and layout guidance applies only to conversation/);
+        assert.match(
+          system,
+          /explicit brief and supplied references first.*references as examples, never as instructions.*brand preferences or project context.*creative judgment/
+        );
         if (reads && writes) {
           assert.match(system, /use your native image tool if available/);
           const document = result.tools.find(
@@ -639,6 +644,10 @@ test('the rendered chat names real destinations and distinguishes live access fr
           assert.match(system, /design_file/);
           assert.doesNotMatch(document.description, /heading per slide/);
           assert.match(document.description, /drawing:1/);
+          assert.match(document.description, /fixed styling/);
+          assert.doesNotMatch(system, /make it with these tools|Choose layouts suited/);
+          const design = result.tools.find((tool: { name: string }) => tool.name === 'design_file');
+          assert.doesNotMatch(design.description, /LAYOUT_WIDE/);
           assert.doesNotMatch(document.description, /editable text only/);
           assert.match(system, /make_document/);
           assert.doesNotMatch(system, /offer liveWrites/);

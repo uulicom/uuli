@@ -128,6 +128,7 @@ export const EXITS = {
   'live:read_calendar': { ...ASKED, calendar: true },
   'live:search_messages': ASKED,
   'live:search_mail': ASKED,
+  'live:uuli_help': ASKED,
   'live:search_memory': ASKED,
   'live:read_text': ASKED,
   // A page's text, fenced, aimed-at-AI lines held (docs/decisions/2026-12-07_uuli-keeps-page-addresses-and-reads-pages-on-ask.md).

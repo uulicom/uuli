@@ -114,6 +114,7 @@ export interface WriteTurn {
 }
 
 export interface LiveTurn {
+  guide?: import('../ai/chat-instructions.ts').ChatGuide;
   snapshots?: import('../chat-files.ts').ChatFile[];
   native?: import('../ai/native-work.ts').NativeWork;
   ask?: import('../ai/questions.ts').QuestionHandler;
