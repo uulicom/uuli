@@ -1,3 +1,5 @@
+import { claudeCounts } from './context-usage.ts';
+import type { ContextReport } from '../../chats/context.ts';
 import { needsLogin, type LoginNotice } from './connector-login.ts';
 import { inputStream } from './steering.ts';
 import type { ChatDriver, ToolApproval } from './chat-driver.ts';
@@ -118,18 +120,16 @@ export function claudeSdk(turn: Turn): ChatDriver {
         if (ready && !(await ready.promise)) return;
         if (signal.aborted) return;
         yield { ...JSON.parse(turn.input), parent_tool_use_id: null, session_id: '' };
-        // Keep the control channel open through the final MCP status check.
-        if (turn.bindInput || (turn.review && turn.onLoginRequired)) {
-          turn.bindInput?.(additions.send);
-          for await (const text of additions.messages()) {
-            yield {
-              type: 'user',
-              message: { role: 'user', content: text },
-              client_composed: true,
-              parent_tool_use_id: null,
-              session_id: ''
-            };
-          }
+        // Even a single prompt needs the control channel for the final local context summary.
+        turn.bindInput?.(additions.send);
+        for await (const text of additions.messages()) {
+          yield {
+            type: 'user',
+            message: { role: 'user', content: text },
+            client_composed: true,
+            parent_tool_use_id: null,
+            session_id: ''
+          };
         }
       }
       let stream: Query;
@@ -299,7 +299,32 @@ export function claudeSdk(turn: Turn): ChatDriver {
             void readPlan().catch(() => {});
           }
         }
+        // The SDK can close the control channel before getContextUsage
+        // returns. Keep just the last main-model request, never session totals.
+        let latest: { model: string; used: number } | undefined;
         for await (const event of stream) {
+          if (
+            event.type === 'system' &&
+            event.subtype === 'compact_boundary' &&
+            !('parent_tool_use_id' in event && event.parent_tool_use_id)
+          )
+            latest = undefined;
+          if (event.type === 'assistant' && !event.parent_tool_use_id) {
+            const { model, usage } = event.message;
+            if (
+              model &&
+              usage &&
+              Number.isSafeInteger(usage.input_tokens) &&
+              usage.input_tokens >= 0
+            ) {
+              const used =
+                usage.input_tokens +
+                (usage.cache_read_input_tokens ?? 0) +
+                (usage.cache_creation_input_tokens ?? 0) +
+                (usage.output_tokens ?? 0);
+              if (Number.isSafeInteger(used) && used > 0) latest = { model, used };
+            }
+          }
           if (
             turn.native &&
             event.type === 'system' &&
@@ -331,6 +356,40 @@ export function claudeSdk(turn: Turn): ChatDriver {
             if (!event.tool_name.startsWith('mcp__') && event.decision_reason_type !== 'canUseTool')
               await turn.native.review('declined');
             continue;
+          }
+          if (event.type === 'result') {
+            let window: ContextReport['window'];
+            // Summary uses local estimates. Full detail makes separate API calls.
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            try {
+              const report =
+                typeof stream.getContextUsage === 'function' &&
+                (await Promise.race([
+                  stream.getContextUsage({ detail: 'summary' }),
+                  new Promise<undefined>((resolve) => {
+                    timer = setTimeout(() => resolve(undefined), 150);
+                  })
+                ]));
+              if (report && report.totalTokens > 0 && (report.rawMaxTokens ?? report.maxTokens) > 0)
+                window = {
+                  used: report.totalTokens,
+                  limit: report.rawMaxTokens ?? report.maxTokens,
+                  ...claudeCounts(report.categories)
+                };
+            } catch {
+              // Older providers can close their input at result.
+            } finally {
+              clearTimeout(timer);
+            }
+            if (!window && latest && event.modelUsage) {
+              const { model, used } = latest;
+              const limit =
+                event.modelUsage[model]?.contextWindow ??
+                Object.values(event.modelUsage).find((m) => m.canonicalModel === model)
+                  ?.contextWindow;
+              if (limit && Number.isSafeInteger(limit) && limit > 0) window = { used, limit };
+            }
+            if (window) emit({ type: 'context.window', ...window });
           }
           if (turn.native && event.type === 'result') {
             emit({ ...event, permission_denials: [] });

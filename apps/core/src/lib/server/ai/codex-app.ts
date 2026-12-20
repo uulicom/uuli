@@ -1,3 +1,4 @@
+import { codexCounts } from './context-usage.ts';
 import { LIVE_SERVER } from '../agent-tools.ts';
 import { needsLogin, type LoginNotice } from './connector-login.ts';
 import { isDeepStrictEqual } from 'node:util';
@@ -162,6 +163,7 @@ interface Turn {
   cwd: string;
   system: string;
   prompt: string;
+  backgroundBytes?: number;
   model?: string;
   images: string[];
   schema: string | null;
@@ -177,6 +179,11 @@ export function codexApp(turn: Turn): ChatDriver {
   return async ({ start, emit, signal }) => {
     const observe = metricsEnabled() ? observeTokens('codex-app') : undefined;
     let since = performance.now();
+    let context: ReturnType<typeof codexCounts> | undefined = codexCounts(turn);
+    function compacted() {
+      context = undefined;
+      emit({ type: 'context.compacted' });
+    }
     const child = start();
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
     const write = (frame: Frame) => {
@@ -331,6 +338,10 @@ export function codexApp(turn: Turn): ChatDriver {
           b.type === 'image' && b.mimeType && b.data
             ? { type: 'inputImage', imageUrl: 'data:' + b.mimeType + ';base64,' + b.data }
             : { type: 'inputText', text: b.text ?? '' }
+        );
+        context?.received(
+          tool,
+          reply.content?.flatMap((b) => (b.type === 'text' && b.text ? [b.text] : [])) ?? []
         );
         result = { success: !reply.isError, contentItems };
       } else if (
@@ -715,7 +726,19 @@ export function codexApp(turn: Turn): ChatDriver {
             );
           continue;
         }
+        if (method === 'thread/compacted') compacted();
         if (method === 'thread/tokenUsage/updated') {
+          const report = obj(p.tokenUsage);
+          // Only the latest model call describes the window. Totals include repeated inputs.
+          emit({
+            type: 'context.window',
+            used: obj(report.last).totalTokens,
+            limit: report.modelContextWindow,
+            categories: context?.estimate(
+              obj(report.last).totalTokens,
+              obj(report.last).outputTokens
+            )
+          });
           if (uploads?.assets.size) uploadOrder = 'after-usage-update';
           observe?.(obj(p.tokenUsage));
           const counts = obj(obj(p.tokenUsage).total);
@@ -754,6 +777,10 @@ export function codexApp(turn: Turn): ChatDriver {
                 ? name(item.id)
                 : '';
           } else if (method === 'item/completed' && item.id === answerId) answerId = '';
+          if (item.type === 'contextCompaction') {
+            if (method === 'item/completed') compacted();
+            continue;
+          }
           if (
             item.type === 'agentMessage' &&
             item.delivery === 'async' &&
@@ -811,6 +838,20 @@ export function codexApp(turn: Turn): ChatDriver {
             continue;
           }
           const result = obj(item.result);
+          if (
+            !turn.catalog &&
+            type === 'mcp_tool_call' &&
+            method === 'item/completed' &&
+            item.server === LIVE_SERVER &&
+            Array.isArray(result.content)
+          ) {
+            context?.received(
+              name(item.tool),
+              result.content.flatMap((b) =>
+                b?.type === 'text' && typeof b.text === 'string' ? [b.text] : []
+              )
+            );
+          }
           const isError = result.isError === true || result.is_error === true;
           if (type === 'mcp_tool_call' && method === 'item/completed' && turn.writes) {
             await turn.writes.complete(

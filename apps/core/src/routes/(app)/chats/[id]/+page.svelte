@@ -88,6 +88,7 @@
   import { readAsksIn } from '#lib/chats/read-asks.ts';
   import PlanMeters from '#lib/chats/PlanMeters.svelte';
   import type { PlanUsage } from '#lib/chats/models.ts';
+  import ContextMeter from '#lib/chats/ContextMeter.svelte';
   import WorkBar from '#lib/chats/WorkBar.svelte';
   import { work } from '#lib/chats/work.svelte.ts';
   import InstallCard from '#lib/chats/InstallCard.svelte';
@@ -2160,6 +2161,24 @@
               <LinkLine line={NO_AI_LINE} />
             {/if}
             {#key id}
+              <ContextMeter
+                {lines}
+                {thinking}
+                live={progress?.contextReport}
+                oncompact={async (answer, focus, signal) => {
+                  const chatId = id;
+                  await postChat(
+                    '/api/chats/' + encodeURIComponent(chatId),
+                    'POST',
+                    {
+                      compact: { answer, focus }
+                    },
+                    undefined,
+                    signal
+                  );
+                  await refresh(chats, chatId);
+                }}
+              />
               {#if plan?.chat === id && !selected?.privateMode && !savingModel && currentAI === chatAI}
                 <PlanMeters usage={plan.usage} />
               {/if}

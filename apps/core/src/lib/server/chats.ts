@@ -920,6 +920,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
                 question,
                 unreviewed,
                 history,
+                through: retry?.id ?? previous.at(-1)?.id,
                 context,
                 signal: stop.signal,
                 cancelQuestion: cancel,
@@ -979,6 +980,10 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           ...(a?.pages?.length ? { pages: a.pages } : {}),
           ...(a?.drafts?.length ? { drafts: a.drafts } : {})
         };
+        const report = trail.contextReport;
+        if (report?.compacted) record('chat.context', { outcome: 'compacted' });
+        if (report && !report.limited && report.included < report.earlier)
+          record('chat.context', { outcome: 'shortened' });
         l.progress = null;
         const answered = l.asking;
         // What this turn changed on the Mac is tied to the answer before the answer exists, so the
@@ -1005,6 +1010,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             JSON.stringify(a?.cites ?? null),
             !a || a.failed === true,
             JSON.stringify(a?.held ?? null),
+            trail.contextReport ||
             trail.reviewed ||
             trail.stopped ||
             trail.signIn ||

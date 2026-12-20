@@ -6,6 +6,7 @@
 // gave back, never other people's words. It only watches: nothing it does changes what is sent,
 // and a stream it cannot read leaves the answer exactly as it would have been.
 import { MONTHS, type AgentCli, type Guardrail } from '@uuli/contract';
+import { contextLabels, type ContextCounts } from '../chats/context.ts';
 import { sensitiveInput } from './direct-input.ts';
 import { decideText } from '@uuli/funnel';
 import {
@@ -48,9 +49,13 @@ const FILE_CHANGES = new Set([
  * a step it cannot read is left out.
  */
 export class AnswerProgress {
+  contextReport?: Trail['contextReport'];
+  reused() {
+    if (this.contextReport) this.contextReport.reused = true;
+  }
   /** The answer comes as a declared shape (`shaped`). */
   private shape = false;
-  /** Claude's structured answer as it streams: the JSON so far. */
+  /** The current structured reply while Claude or Codex is writing it. */
   private shapeJson = '';
   /** The stream block that holds it. */
   private shapeBlock = -1;
@@ -223,6 +228,7 @@ export class AnswerProgress {
     const raw = this.shape ? this.shapedSoFar() : turnText(turnSteps(this.events));
     const draft = shownDraft(raw);
     return {
+      ...(this.contextReport ? { contextReport: this.contextReport } : {}),
       started: Math.round(performance.timeOrigin + this.started),
       ...(this.workApproval ? { workApproval: this.workApproval } : {}),
       ...(this.fileRevision ? { fileRevision: this.fileRevision } : {}),
@@ -320,6 +326,7 @@ export class AnswerProgress {
   again(question: string, setup = false): void {
     this.safely(() => {
       this.blocked = false;
+      this.contextReport = undefined;
       this.question = question;
       this.endSteps(this.now());
       this.events = [];
@@ -340,6 +347,54 @@ export class AnswerProgress {
   line(event: Record<string, unknown>): void {
     this.safely(() => {
       const type = typeof event.type === 'string' ? event.type : '';
+      const report = this.contextReport;
+      if (
+        report &&
+        (type === 'context.compacted' ||
+          (type === 'system' && event.subtype === 'compact_boundary' && !event.parent_tool_use_id))
+      ) {
+        report.compacted = true;
+        delete report.window;
+        this.notify();
+        return;
+      }
+      if (type === 'context.window') {
+        const { used, limit } = event;
+        if (
+          report &&
+          typeof used === 'number' &&
+          Number.isSafeInteger(used) &&
+          used >= 0 &&
+          typeof limit === 'number' &&
+          Number.isSafeInteger(limit) &&
+          limit > 0
+        ) {
+          const window: NonNullable<typeof report.window> = { used, limit };
+          // Only known numeric rows can enter a chat trail, even from an unexpected event.
+          const rows = event.categories;
+          if (rows && typeof rows === 'object') {
+            const categories: ContextCounts = {};
+            for (const key of Object.keys(contextLabels) as (keyof ContextCounts)[]) {
+              const count = (rows as ContextCounts)[key];
+              if (count && Number.isSafeInteger(count) && count > 0 && count <= limit)
+                categories[key] = count;
+            }
+            if (Object.keys(categories).length) window.categories = categories;
+          }
+          const reserve = event.reserve;
+          if (
+            report.provider === 'claude' &&
+            typeof reserve === 'number' &&
+            Number.isSafeInteger(reserve) &&
+            reserve > 0 &&
+            reserve <= limit
+          )
+            window.reserve = reserve;
+          report.window = window;
+          this.notify();
+        }
+        return;
+      }
       // Replace the preview with the completed message, even if the provider revised it.
       if (
         this.provider === 'codex' &&
@@ -387,6 +442,7 @@ export class AnswerProgress {
     const ms = this.now();
     this.endSteps(ms);
     return {
+      ...(this.contextReport ? { contextReport: this.contextReport } : {}),
       ...(this.followUps.length ? { followUps: [...this.followUps] } : {}),
       ...(this.decisions.length ? { decisions: [...this.decisions] } : {}),
       steps: this.steps.map((s) => ({ ...s })),
