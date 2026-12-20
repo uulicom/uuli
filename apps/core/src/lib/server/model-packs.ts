@@ -8,6 +8,7 @@ import {
   type EmbedderName
 } from '@uuli/models';
 import { recorded } from './ai/ledger.ts';
+import { installedMac } from './homes.ts';
 import { openGate } from './gate/index.ts';
 
 export async function recordModelDownload(url: string, receive: () => Promise<void>) {
@@ -48,6 +49,16 @@ export function modelStore() {
 
 export function searchPack(name: EmbedderName = embedderName()): ModelPack {
   return name === 'bge-small-en' ? 'english' : 'search';
+}
+
+// Search gates setup. Download voice controls next without loading the classifier
+// into memory. A new connection, restart or voice hold can retry a failed transfer.
+export async function prepareLocalModels(
+  store: NonNullable<ReturnType<typeof modelStore>>,
+  search: ModelPack
+) {
+  await store.ensure(search);
+  if (installedMac()) void store.ensure('decima').catch(() => {});
 }
 
 export async function ensureModel(key: ModelPack) {

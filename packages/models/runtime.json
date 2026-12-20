@@ -2,6 +2,58 @@
   "baseUrl": "https://models.uuli.com/",
   "format": 1,
   "packs": {
+    "decima": {
+      "bytes": 319589600,
+      "files": [
+        {
+          "bytes": 11358,
+          "path": "uuli/decima/LICENSE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "bytes": 284,
+          "path": "uuli/decima/NOTICE",
+          "sha256": "3604b7457877eb37f4f02331f5d147053ed6c27bdd45c0ba591128df2816fd3b"
+        },
+        {
+          "bytes": 4456448,
+          "path": "uuli/decima/chars.bin",
+          "sha256": "a5f3ecba90e36df3d55fe6e9d658326dab830c849e815bcb98476b8eef1aa984"
+        },
+        {
+          "bytes": 40198,
+          "path": "uuli/decima/decima.json",
+          "sha256": "f0c0210d6f9fb4d93ef1b428e2792d891b5a6720caaa0c765912dcdd437724b2"
+        },
+        {
+          "bytes": 607253,
+          "path": "uuli/decima/encoder.onnx",
+          "sha256": "aa7a6d0c2d5ca3b174fb116dc3c0e85d356cc6f37f01addee9a1ee0fff521a11"
+        },
+        {
+          "bytes": 323088384,
+          "path": "uuli/decima/encoder.onnx_data",
+          "sha256": "6d528bd9bc591052d26669456307c7ae76a1f59efc05adc6b4801235be07e2c7"
+        },
+        {
+          "bytes": 9289664,
+          "path": "uuli/decima/pairs.bin",
+          "sha256": "b3b1752af9fceb91bcbe7f946188c4b61b7ceffa24cd429921063bc4538f36f8"
+        },
+        {
+          "bytes": 282237,
+          "path": "uuli/decima/scorer.onnx",
+          "sha256": "2b6f8cdd5ed0ab80b7e4f69293b27232e9f3ba09c99e293fcf9e1101c4760848"
+        },
+        {
+          "bytes": 14155776,
+          "path": "uuli/decima/scorer.onnx_data",
+          "sha256": "f1bcda856d018b1318cc707df9e4387e53afc60685fe23332d2a5d5299dffa6b"
+        }
+      ],
+      "path": "decima/v1.tar.gz",
+      "sha256": "7f4447d5551204d04817b2b5058ba1afa7d2b6da5516581101346eeb8837faa6"
+    },
     "dictation": {
       "bytes": 79843050,
       "files": [

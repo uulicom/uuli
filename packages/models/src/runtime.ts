@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { execFile } from 'node:child_process';
 
-export type ModelPack = 'search' | 'english' | 'reactions' | 'dictation' | 'voice';
+export type ModelPack = 'search' | 'english' | 'reactions' | 'dictation' | 'voice' | 'decima';
 type Pin = { path: string; bytes: number; sha256: string };
 export type Pack = Pin & { files: Pin[] };
 type Transfer = (url: string, receive: () => Promise<void>) => Promise<void>;

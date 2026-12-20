@@ -232,3 +232,10 @@ test(
     assert.deepEqual(checkApp(app), ['private build symbols: Contents/MacOS/uuli.dSYM']);
   }
 );
+
+test('voice intent downloads and local experiments stay out of the installer', async () => {
+  for (const dir of [MODELS + '/uuli/decima', 'node_modules/@uuli/models/dev-assets']) {
+    put(dir + '/encoder.onnx');
+    assert.ok((await check()).includes('Unexpected local model data: ' + dir));
+  }
+});

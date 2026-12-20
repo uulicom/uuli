@@ -1,14 +1,21 @@
+import { assetsDir, usesPacks } from './runtime.ts';
 import { fork } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, extname } from 'node:path';
 
+const ext = extname(import.meta.filename);
+function decisionDir() {
+  return usesPacks()
+    ? join(assetsDir(), 'uuli', 'decima')
+    : join(import.meta.dirname, '../dev-assets/decima');
+}
 let active: ReturnType<typeof start> | undefined;
 let pressured = false;
-function start() {
+function start(dir: string) {
   // ONNX can retain native allocations after a thread exits. Give this optional
   // model a process of its own so idle and pressure both return all its memory.
-  const worker = fork(join(import.meta.dirname, 'decision-worker.ts'), [], {
-    cwd: join(import.meta.dirname, '../dev-assets'),
+  const worker = fork(join(import.meta.dirname, 'decision-worker' + ext), [dir], {
+    cwd: dir,
     env: {},
     execArgv: [],
     stdio: ['ignore', 'ignore', 'ignore', 'ipc']
@@ -72,9 +79,9 @@ export function decisionPressure(high: boolean) {
 }
 
 export function prepareDecision() {
-  if (pressured || !existsSync(join(import.meta.dirname, '../dev-assets/decima/pairs.bin')))
-    return false;
-  active ??= start();
+  const dir = decisionDir();
+  if (pressured || !existsSync(join(dir, 'pairs.bin'))) return false;
+  active ??= start(dir);
   active.warm();
   return true;
 }

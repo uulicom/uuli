@@ -133,7 +133,7 @@ pub(super) fn edge(mode: &'static str, down: bool, front: Option<&Front>) -> Opt
     let id = press.edge(mode, down)?;
     if down {
         press.begin_launch(mode, front.map(|a| a.pid));
-        if mode == "agent" && PRESSURE_APP.get().is_some_and(crate::desktop_dev) {
+        if mode == "agent" && PRESSURE_APP.get().is_some_and(super::voice_control) {
             // SAFETY: the snapshot keeps only the window handle for this hold.
             unsafe { uuli_window_begin(id, front.map_or(0, |a| a.pid)) };
         }
@@ -453,7 +453,7 @@ pub fn pill_launch(
     suggest_only: Option<bool>,
     heard: Option<String>,
 ) -> serde_json::Value {
-    if !crate::desktop_dev(&app) {
+    if !super::voice_control(&app) {
         return "blocked".into();
     }
     let placement = placement.unwrap_or_default();
@@ -564,7 +564,7 @@ fn window_action(action: &str, name: &str) -> bool {
 
 #[tauri::command(async)]
 pub fn pill_window(app: AppHandle, id: u32, action: String, name: String) -> &'static str {
-    if !crate::desktop_dev(&app)
+    if !super::voice_control(&app)
         || !window_action(&action, &name)
         || name.len() > 160
         || !name

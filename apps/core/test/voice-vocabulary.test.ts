@@ -106,7 +106,9 @@ test('the next Dictation request sees saved changes and removals, other voice re
   const models = await import('@uuli/models');
   const { memory } = await import('@uuli/memory');
   await (await memory()).setSetting('dictationModel', { id: 'base-en', language: 'en' });
-  t.mock.module('../src/lib/server/model-packs.ts', { exports: { ensureModel: async () => {} } });
+  t.mock.module('../src/lib/server/model-packs.ts', {
+    exports: { modelStore: () => undefined, ensureModel: async () => {} }
+  });
   let heard = 'Oli and ollie.';
   const hints: boolean[] = [];
   t.mock.module('@uuli/models', {

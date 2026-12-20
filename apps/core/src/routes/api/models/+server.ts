@@ -1,5 +1,5 @@
 import { json } from '@sveltejs/kit';
-import { modelStore, searchPack } from '#lib/server/model-packs.ts';
+import { modelStore, prepareLocalModels, searchPack } from '#lib/server/model-packs.ts';
 
 export function GET() {
   return json(modelStore()?.status(searchPack()) ?? null, {
@@ -12,7 +12,7 @@ export async function POST() {
   if (!store) return json(null);
   const pack = searchPack();
   try {
-    await store.ensure(pack);
+    await prepareLocalModels(store, pack);
     return json(store.status(pack));
   } catch {
     return json(store.status(pack), { status: 503 });

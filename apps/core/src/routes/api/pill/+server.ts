@@ -1,4 +1,5 @@
-import { desktopDev } from '#lib/server/homes.ts';
+import { modelStore } from '#lib/server/model-packs.ts';
+import { voiceControl } from '#lib/server/homes.ts';
 import { launchDecision, launchRequest } from '#lib/screen/launch.ts';
 import { selectedSpeechModel } from '#lib/server/ai/dictation-models.ts';
 import { decideLaunch, setMemoryPressure, prepareDecision, prepareSpeech } from '@uuli/models';
@@ -127,9 +128,17 @@ export async function POST({ request }) {
     record('voice.model', { reason: pressure, ms: elapsed() });
     return json({ ok: true });
   }
-  if (desktopDev() && process.platform === 'darwin') {
+  if (voiceControl()) {
     if (body.action === 'prepare-decision') {
       try {
+        const store = modelStore();
+        if (store) {
+          void store
+            .ensure('decima')
+            .then(() => prepareDecision())
+            .catch(() => {});
+          return json({ ready: store.status('decima').ready });
+        }
         return json({ ready: prepareDecision() });
       } catch {
         return json({ ready: false });
@@ -153,6 +162,17 @@ export async function POST({ request }) {
       if (!request) {
         report('launch', 'blocked');
         return json({ decision: 'blocked' });
+      }
+      // Never queue a spoken action behind a network transfer. A new hold
+      // after installation gets a new native permission and window snapshot.
+      const store = modelStore();
+      if (store && !store.status('decima').ready) {
+        if (!store.status('decima').busy) {
+          report('launch', 'unavailable');
+          return json({ decision: 'unavailable' });
+        }
+        const { bytes, total } = store.status('decima');
+        return json({ decision: 'downloading', bytes, total });
       }
       const score = await decideLaunch(request.intent).catch(() => null);
       const decision = launchDecision(score);

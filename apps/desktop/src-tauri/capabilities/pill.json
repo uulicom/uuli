@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "pill",
-  "description": "The pill on the Mac: its page asks the shell to size it, drag it to a spot, mark a region, show drawings on the stage, hand the keys back, hide it for a picture, and say what app is in front. Read one local recording scoped to a held global shortcut. In Dev a finished Ask hold can open one installed application. Deliver the transcript once to the original Warp prompt for a completed Dictation hold. Only the pill window, which the shell keeps on the core's own origin (any port: the core's is 4600 or UULI_PORT). Tauri checks a command's caller by origin, so a path here would match nothing. Nothing else.",
+  "description": "The pill on the Mac: its page asks the shell to size it, drag it to a spot, mark a region, show drawings on the stage, hand the keys back, hide it for a picture, and say what app is in front. Read one local recording scoped to a held global shortcut. A finished Ask hold can open one installed application or perform one supported window action. Deliver the transcript once to the original Warp prompt for a completed Dictation hold. Only the pill window, which the shell keeps on the core's own origin (any port: the core's is 4600 or UULI_PORT). Tauri checks a command's caller by origin, so a path here would match nothing. Nothing else.",
   "windows": ["pill"],
   "platforms": ["macOS"],
   "local": false,

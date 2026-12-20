@@ -261,7 +261,7 @@ fn start(app: &AppHandle) {
     };
     startup::step(Step::Checking);
     show_loading(app);
-    if !(dev && !fresh) && server::port_taken(port) {
+    if (!dev || fresh) && server::port_taken(port) {
         return startup_error(
             app,
             Issue::Busy,

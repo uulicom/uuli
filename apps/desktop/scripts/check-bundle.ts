@@ -206,6 +206,9 @@ export async function checkServer(server: string, m: ShippingManifest): Promise<
     !(await intact(join(root, MODELS, 'dictation', m.dictation), dictationFiles[m.dictation]))
   )
     problems.push('Missing or changed default dictation model.');
+  for (const path of ['node_modules/@uuli/models/dev-assets', MODELS + '/uuli/decima']) {
+    if (existsSync(join(root, path))) problems.push('Unexpected local model data: ' + path);
+  }
   const stamp = join(root, MODELS, 'RELEASE.json');
   if (!existsSync(stamp)) problems.push(`missing: ${MODELS}/RELEASE.json`);
   else {
