@@ -42,6 +42,7 @@ const {
   undoItem,
   linkSets,
   setView,
+  browserTarget,
   openTarget,
   pictureOf,
   answerFolder
@@ -1004,8 +1005,13 @@ describe('the document kit and the default folders', () => {
       removed: 0
     };
     assert.equal(openTarget(item)?.open, false);
+    assert.equal(browserTarget({ ...item, last: 'abc' }), null);
     writeFileSync(join(notes, 'plan.pdf'), '%PDF-');
     assert.equal(openTarget({ ...item, path: join(notes, 'plan.pdf') })?.open, true);
+    const saved = { ...item, kind: 'create' as const, path: join(notes, 'plan.pdf'), last: 'abc' };
+    assert.equal(browserTarget(saved), saved.path);
+    assert.equal(browserTarget({ ...saved, state: 'waiting' }), null);
+    assert.equal(browserTarget({ ...saved, previewOnly: true }), null);
     assert.equal(openTarget({ ...item, state: 'waiting' }), null);
   });
 });

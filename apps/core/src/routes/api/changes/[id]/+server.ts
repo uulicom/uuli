@@ -6,14 +6,23 @@ import { keepCardAction } from '#lib/server/chat-actions.ts';
 import { error, json } from '@sveltejs/kit';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
-import { openItem, showInFolder } from '@uuli/platform';
-import { ADD_REFUSED, addable, writeFoldersOf } from '#lib/server/live/write-scope.ts';
+import { hashNow } from '#lib/server/live/journal.ts';
+import { openBrowserFile, openItem, showInFolder } from '@uuli/platform';
+import { lstatSync } from 'node:fs';
+import {
+  ANY_MAX_BYTES,
+  ADD_REFUSED,
+  addable,
+  writeFoldersOf
+} from '#lib/server/live/write-scope.ts';
 import {
   answerFolder,
   applySet,
   discardSet,
   foldersAsked,
   getSet,
+  mediaView,
+  browserTarget,
   openTarget,
   pictureOf,
   setView,
@@ -73,6 +82,8 @@ export async function POST({ params, request }) {
     autoSave?: unknown;
     undo?: unknown;
     open?: unknown;
+    browser?: unknown;
+    revision?: unknown;
     show?: unknown;
     saveIn?: unknown;
     yes?: unknown;
@@ -113,6 +124,28 @@ export async function POST({ params, request }) {
           : 'You declined file access to ' + display + '.'
       );
     return json({ ok: true, changes });
+  }
+  if (typeof body.browser === 'string') {
+    const item = set.items.find((i) => i.id === body.browser);
+    const path = item && browserTarget(item);
+    if (!path || !item || !item.last || body.revision !== mediaView(item)?.revision)
+      return json({ ok: false, message: 'This saved version is no longer available.' });
+    const ok = await openBrowserFile(path, () => {
+      try {
+        return (
+          browserTarget(item) === path &&
+          lstatSync(path).size <= ANY_MAX_BYTES &&
+          hashNow(path) === item.last
+        );
+      } catch {
+        return false;
+      }
+    });
+    return json(
+      ok
+        ? { ok: true }
+        : { ok: false, message: 'Could not open this saved version. Check the file in Finder.' }
+    );
   }
   for (const how of ['open', 'show'] as const) {
     const id = body[how];
