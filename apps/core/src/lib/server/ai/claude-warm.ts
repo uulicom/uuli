@@ -6,6 +6,7 @@ import type {
   SDKUserMessage,
   McpServerConfig
 } from '@anthropic-ai/claude-agent-sdk';
+import { installedMac } from '../homes.ts';
 import type { AgentChoice } from '@uuli/contract';
 import type { DriverHost } from './chat-driver.ts';
 import { providerTemp } from './provider-temp.ts';
@@ -78,8 +79,7 @@ export function warmClaude(
 ) {
   if (
     process.platform !== 'darwin' ||
-    process.env.VITE_UULI_DESKTOP_DEV !== 'daily' ||
-    import.meta.env?.PROD ||
+    (!installedMac() && (process.env.VITE_UULI_DESKTOP_DEV !== 'daily' || import.meta.env?.PROD)) ||
     agent.cli !== 'claude' ||
     agent.profileDir !== selection.profile ||
     claudeSignIn(agent) ||

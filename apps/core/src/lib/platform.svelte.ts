@@ -4,17 +4,18 @@
 import type { Capabilities, FeatureId, Os } from '@uuli/platform';
 import { asMac, reasonOff, shortcutFor, wordsFor, type Shortcut, type Words } from './platform.ts';
 
-let table = $state<Capabilities | null>(null);
+type Desktop = Capabilities & { macDesktop: boolean; voiceControl: boolean };
+let table = $state<Desktop | null>(null);
 let loading: Promise<void> | null = null;
 
 async function read(fetcher: typeof fetch): Promise<void> {
   try {
     const r = await fetcher('/api/platform');
     if (!r.ok) throw new Error(`/api/platform: ${r.status}`);
-    const got = (await r.json()) as Capabilities;
+    const got = (await r.json()) as Desktop;
     // Development only: `?machine=Mac` shows the Mac's view on any system, for screenshots.
     const mac = import.meta.env.DEV && new URL(location.href).searchParams.get('machine') === 'Mac';
-    table = mac ? asMac(got) : got;
+    table = mac ? { ...got, ...asMac(got) } : got;
   } catch (e) {
     // Without the table every control is offered and named as on the Mac, as before the table
     // existed; a feature that does not work still answers its reason from the server.
@@ -23,6 +24,12 @@ async function read(fetcher: typeof fetch): Promise<void> {
 }
 
 export const platform = {
+  get macDesktop() {
+    return table?.macDesktop === true;
+  },
+  get voiceControl() {
+    return table?.voiceControl === true;
+  },
   /** Reads the table, once per app load; later calls wait on the first. */
   load(fetcher: typeof fetch = fetch): Promise<void> {
     loading ??= read(fetcher);

@@ -65,7 +65,7 @@ test('GET /api/platform answers what works on this computer, each feature with a
     assert.equal(typeof f.available, 'boolean', id);
     if (!f.available) assert.match(f.reason, /^Not available on \w+ yet$/, id);
   }
-  assert.deepEqual(body, capabilities());
+  assert.deepEqual(body, { ...capabilities(), macDesktop: false, voiceControl: false });
 });
 
 describe('what each screen says on each computer', () => {
@@ -993,4 +993,22 @@ describe("Help's big files", () => {
       );
     }
   );
+});
+
+test('only the packaged Mac runtime gets installed desktop capabilities', async () => {
+  const { installedMac } = await import('../src/lib/server/homes.ts');
+  const app = { UULI_APP: '1', UULI_RESOURCES: '/app/Resources' };
+  assert.ok(installedMac(app, 'darwin', true));
+  assert.equal(installedMac(app, 'darwin', false), false);
+  assert.equal(installedMac(app, 'win32', true), false);
+  for (const overrides of [
+    { UULI_APP: undefined },
+    { UULI_RESOURCES: '' },
+    { UULI_SANDBOX: '1' },
+    { UULI_SCAN_HOME: '/fixtures' },
+    { NODE_TEST_CONTEXT: 'child' },
+    { VITE_UULI_DESKTOP_DEV: 'fresh' },
+    { VITE_UULI_DESKTOP_DEV: 'daily' }
+  ])
+    assert.equal(installedMac({ ...app, ...overrides }, 'darwin', true), false);
 });
