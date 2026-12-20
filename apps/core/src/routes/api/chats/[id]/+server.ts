@@ -1,3 +1,5 @@
+import { csvBlocks } from '#lib/chats/csv.ts';
+import { saveChatCsv } from '#lib/server/drafts.ts';
 import { logApproval, restorePreviewDecisions } from '#lib/server/approval-history.ts';
 import { chatTarget } from '#lib/server/chat-models.ts';
 import { withChatTarget } from '#lib/server/chat-context.ts';
@@ -159,6 +161,7 @@ export async function POST({ params, request }) {
     text?: string;
     now?: boolean;
     notice?: { line: string; kind: Notice; index: number; key: string };
+    saveCsv?: { line: string; index: number };
     saveLine?: { line?: unknown; update?: unknown; kind?: unknown; undo?: unknown; edit?: unknown };
     compact?: { answer?: unknown; focus?: unknown };
     sendNow?: boolean;
@@ -174,6 +177,26 @@ export async function POST({ params, request }) {
     titlePrivate?: unknown;
     rename?: unknown;
   };
+  if (body.saveCsv) {
+    const { line, index } = body.saveCsv;
+    if (
+      request.headers.get('x-uuli-save') !== 'csv' ||
+      typeof line !== 'string' ||
+      !Number.isSafeInteger(index) ||
+      index < 0
+    )
+      error(400);
+    const answer = (await getChat(params.id))?.messages.find(
+      (m) => m.id === line && m.role === 'uuli' && !m.failed
+    );
+    if (!answer) error(404);
+    const text = csvBlocks(answer.text)[index];
+    if (!text) error(409);
+    checkInput('attachment', text);
+    const name = await saveChatCsv(text);
+    if (!name) error(403);
+    return json({ name });
+  }
   if (body.compact !== undefined) {
     const { answer, focus = '' } = body.compact ?? {};
     if (

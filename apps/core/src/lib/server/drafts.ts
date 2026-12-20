@@ -22,7 +22,7 @@ import { journalDrafts, writeStep } from './organize/apply.ts';
 import { applyFile, hashOf, steps, undoFile } from './live/journal.ts';
 import { check, shown, titlesOnlyAt } from './live/scope.ts';
 import { fullTextAllowed } from './mcp-grants.ts';
-import { checkWrite, type WriteRoot } from './live/write-scope.ts';
+import { checkWrite, writeRoots, type WriteRoot } from './live/write-scope.ts';
 import { RECALL_BUDGET } from './recall/budget.ts';
 import { recall } from './recall/index.ts';
 import { recallParts } from './recall/prompt.ts';
@@ -187,7 +187,7 @@ export async function isDraftPath(file: string): Promise<boolean> {
 
 export async function savedDrafts() {
   const dirs = [await documentsDrafts(), localDrafts()];
-  return journalDrafts(dirs);
+  return journalDrafts(dirs).filter((entry) => !entry.file.endsWith('.csv'));
 }
 
 /** Only a journaled draft can be reopened. Read its current contents, including edits on disk. */
@@ -293,6 +293,16 @@ export async function reviseDraft(
  * Save a draft as Markdown through the journal, so "What Uuli changed" lists it with an Undo. The
  * name starts with the local day (`dayOf`), not UTC's.
  */
+export async function saveChatCsv(text: string) {
+  const access = await (await memory()).getSetting<AccessChoice>('access');
+  if (!access?.liveReads || !access.liveWrites) return null;
+  const { dir, local } = await draftsDir();
+  const name = dayOf(new Date()) + ' Table.csv';
+  if (!local && !checkWrite(join(dir, name), access, writeRoots(access)).ok) return null;
+  const { file } = await writeStep({ title: 'Chat table', dir, name, text });
+  return file.split(sep).at(-1);
+}
+
 export async function saveDraft(title: string, body: string, opts: { now?: Date } = {}) {
   const { dir, local } = await draftsDir();
   const day = dayOf(opts.now ?? new Date());
