@@ -116,10 +116,10 @@ test('only complete, verified video containers matching the response reach the p
 });
 
 test('automatic downloads require affirmative consent before the answer and private mode off', () => {
-  assert.equal(allowAuto(10, 11, false), true);
-  for (const since of [0, undefined, null, 11, 12])
-    assert.equal(allowAuto(since, 11, false), false);
-  assert.equal(allowAuto(10, 11, true), false);
+  assert.equal(allowAuto(10, 11, { privateMode: false }), true);
+  for (const since of [0, undefined, null, 11, 12]) assert.equal(allowAuto(since, 11, {}), false);
+  assert.equal(allowAuto(10, 11, { privateMode: true }), false);
+  assert.equal(allowAuto(10, 11, {}), true);
   assert.equal(allowAuto(10, 11, undefined), false);
 });
 test('no fixed cap, optional buffer for one transfer, hard stop when the file cannot fit', async () => {

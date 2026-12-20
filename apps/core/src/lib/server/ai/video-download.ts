@@ -181,7 +181,13 @@ export function readVideo(owner: string, ticket: string, range: string | null, h
 export function allowAuto(
   since: number | null | undefined,
   created: number,
-  privateMode: boolean | undefined
+  access: { privateMode?: boolean } | null | undefined
 ) {
-  return privateMode === false && typeof since === 'number' && since > 0 && created > since;
+  return (
+    !!access &&
+    access.privateMode !== true &&
+    typeof since === 'number' &&
+    since > 0 &&
+    created > since
+  );
 }

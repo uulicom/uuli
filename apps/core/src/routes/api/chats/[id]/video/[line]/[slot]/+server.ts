@@ -64,7 +64,7 @@ export const POST: RequestHandler = async ({ params, request, url }) => {
     const eligible = allowAuto(
       since,
       new Date(line.created_at).getTime(),
-      (await mem.getSetting<AccessChoice>('access'))?.privateMode
+      await mem.getSetting<AccessChoice>('access')
     );
     if (action === 'status') return json({ enabled: !!since, eligible });
     if (!eligible) error(403);
