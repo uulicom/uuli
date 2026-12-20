@@ -10,16 +10,15 @@ import {
   VideoSpaceError,
   allowAuto
 } from '#lib/server/ai/video-download.ts';
-import { isScratchCopy } from '#lib/server/homes.ts';
+import { macDesktop } from '#lib/server/homes.ts';
 import type { RequestHandler } from './$types';
 
-function checkDev() {
-  if (!import.meta.env.DEV || process.env.VITE_UULI_DESKTOP_DEV !== 'daily' || isScratchCopy())
-    error(404);
+function checkDesktop() {
+  if (!macDesktop()) error(404);
 }
 
 export const GET: RequestHandler = ({ url, request }) => {
-  checkDev();
+  checkDesktop();
   return (
     readVideo(
       url.pathname,
@@ -30,13 +29,13 @@ export const GET: RequestHandler = ({ url, request }) => {
   );
 };
 export const DELETE: RequestHandler = async ({ url }) => {
-  checkDev();
+  checkDesktop();
   await releaseVideo(url.pathname, url.searchParams.get('clip') ?? '');
   return new Response(null, { status: 204 });
 };
 
 export const POST: RequestHandler = async ({ params, request, url }) => {
-  checkDev();
+  checkDesktop();
   const action = request.headers.get('x-uuli-play') ?? '';
   if (
     !/^[0-3]$/.test(params.slot) ||
