@@ -348,6 +348,7 @@ test('the actual chat path reaches a card, returns the same request id, structur
   let checked = false;
   useCliRunner(async (run) => {
     assert.equal(run.args[0], 'app-server');
+    assert.ok(run.args.includes('agents.enabled=false'));
     assert.ok(run.args.includes('model_reasoning_effort="high"'));
     assert.equal(run.codexKeychain, false);
     assert.ok(run.args.includes('apps._default.default_tools_approval_mode="prompt"'));

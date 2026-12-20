@@ -1249,6 +1249,11 @@ async function send<T>(
             'plugins',
             '--disable',
             'multi_agent',
+            // Recent Codex still advertises subagents with the legacy flag alone.
+            // Keep work sessions on their existing provider settings.
+            ...(desktopDev() && !native && !req.live?.write?.session
+              ? ['-c', 'agents.enabled=false']
+              : []),
             '--disable',
             'goals',
             '--enable',
