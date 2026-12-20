@@ -11,6 +11,44 @@ export function desktopDev(env: NodeJS.ProcessEnv = process.env) {
   return env.VITE_UULI_DESKTOP_DEV === 'daily' || env.VITE_UULI_DESKTOP_DEV === 'fresh';
 }
 
+// Production has its own profile and signed resources. A browser server or
+// Fresh Start must never inherit access just because it is running on a Mac.
+export function installedMac(
+  env = process.env,
+  os = process.platform,
+  production = import.meta.env?.PROD
+) {
+  return (
+    production === true &&
+    os === 'darwin' &&
+    env.UULI_APP === '1' &&
+    !!env.UULI_RESOURCES &&
+    env.VITE_UULI_DESKTOP_DEV === undefined &&
+    !env.UULI_SCAN_HOME &&
+    !isSandboxed(env)
+  );
+}
+
+export function macDesktop(env = process.env, os = process.platform) {
+  return (
+    installedMac(env, os) ||
+    (import.meta.env?.DEV === true &&
+      os === 'darwin' &&
+      env.VITE_UULI_DESKTOP_DEV === 'daily' &&
+      env.UULI_APP === '1' &&
+      !env.UULI_SCAN_HOME &&
+      !isSandboxed(env))
+  );
+}
+
+export function optimizedChat() {
+  return installedMac() || desktopDev();
+}
+
+export function voiceControl() {
+  return installedMac() || (desktopDev() && process.platform === 'darwin');
+}
+
 /** The home folder to read, or null when this copy must read none. */
 export function readHome(env: NodeJS.ProcessEnv = process.env): string | null {
   if (env.UULI_SCAN_HOME) return env.UULI_SCAN_HOME;

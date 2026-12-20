@@ -56,7 +56,7 @@ import { callLog, claudeSteps, codexSteps, tokenCounts, type Heard } from './cal
 import type { SealedPicture, SealedText } from '../gate/index.ts';
 import { ANYONE } from '../gate/audience.ts';
 import { scrubTokens } from '../gate/stand-ins.ts';
-import { desktopDev, isLiveScratchCopy } from '../homes.ts';
+import { desktopDev, isLiveScratchCopy, optimizedChat } from '../homes.ts';
 import { closeTurn, localUrl, type LiveTurn } from '../live/turn.ts';
 import { ownerNames } from '../owner.ts';
 import { connectedTools, localCommands, localSkills } from './chat-instructions.ts';
@@ -368,7 +368,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       ? process.env.UULI_CLAUDE_PROMPT
       : process.env.UULI_CODEX_PROMPT) &&
     variant === 'original' &&
-    desktopDev() &&
+    optimizedChat() &&
     interactiveChat(asked) &&
     live?.chat &&
     !live.write?.session &&
@@ -987,7 +987,7 @@ async function send<T>(
   }
   if (t?.othersBefore) state('scope');
   const lease =
-    desktopDev() && interactiveChat(req) && req.permit?.chat
+    optimizedChat() && interactiveChat(req) && req.permit?.chat
       ? beginThread(
           req.permit.chat,
           sharingSignal(),
@@ -1163,7 +1163,7 @@ async function send<T>(
                   ...CLAUDEAI_CONNECTORS_OFF,
                   ...(live &&
                   !native &&
-                  (desktopDev() || (metricsEnabled() && process.env.UULI_CLAUDE_SEARCH === '1'))
+                  (optimizedChat() || (metricsEnabled() && process.env.UULI_CLAUDE_SEARCH === '1'))
                     ? { ENABLE_TOOL_SEARCH: 'true' }
                     : {})
                 },
@@ -1296,7 +1296,7 @@ async function send<T>(
       ? ['-c', 'model_reasoning_effort=' + JSON.stringify(req.effort)]
       : [];
     const catalog =
-      app && desktopDev() && req.live && !native && !uploads
+      app && optimizedChat() && req.live && !native && !uploads
         ? await localCatalog(req.live).catch(() => undefined)
         : undefined;
     if (lease && catalog) state('catalog');
@@ -1318,7 +1318,7 @@ async function send<T>(
             'multi_agent',
             // Recent Codex still advertises subagents with the legacy flag alone.
             // Keep work sessions on their existing provider settings.
-            ...(desktopDev() && !native && !req.live?.write?.session
+            ...(optimizedChat() && !native && !req.live?.write?.session
               ? ['-c', 'agents.enabled=false']
               : []),
             '--disable',

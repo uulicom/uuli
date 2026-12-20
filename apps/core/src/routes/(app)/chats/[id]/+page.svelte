@@ -605,7 +605,7 @@
   function prepareReply(event?: Event) {
     clearWarning();
     if (
-      !dailyTiming ||
+      !platform.macDesktop ||
       currentAI !== 'claude' ||
       thinking ||
       !id ||
