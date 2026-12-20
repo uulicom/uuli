@@ -205,13 +205,17 @@
     style:inset-block-start={pos.y + 'px'}
   >
     {#if target.choices.length > 1}
-      <select
+      <div
+        role="group"
         aria-label="Apply to"
-        class="rounded-6 bg-surface-inset px-1 py-1.5 text-small"
-        bind:value={selected}
+        class="flex items-center gap-0.5 border-e border-border-control pe-1"
       >
-        {#each target.choices as choice, i}<option value={i}>{choice.label}</option>{/each}
-      </select>
+        {#each target.choices as choice, i}
+          <button type="button" aria-pressed={selected === i} onclick={() => (selected = i)}>
+            {choice.label}
+          </button>
+        {/each}
+      </div>
     {/if}
     <button onclick={() => use('copy')}><Icon name="copy" size={15} />Copy</button>
     <button onclick={() => use('quote')}><Icon name="quote" size={15} />Quote</button>
@@ -281,6 +285,7 @@
     padding-inline: 0.5rem;
     border-radius: 0.5rem;
   }
+  [role='group'] button[aria-pressed='true'],
   [role='group'] button:hover,
   [role='group'] button:focus-visible {
     color: var(--color-accent-label);
