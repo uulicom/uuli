@@ -12,8 +12,10 @@
     itemId,
     name,
     media,
-    drawing
+    drawing,
+    documentSource
   }: {
+    documentSource?: string;
     drawing?: string;
     setId: string;
     itemId: string;
@@ -136,6 +138,7 @@
     const controller = new AbortController();
     const source = request;
     const svg = drawing;
+    const documentText = documentSource;
     let local = '';
     retry;
     url = '';
@@ -144,6 +147,12 @@
     failed = false;
     void (async () => {
       try {
+        if (documentText !== undefined) {
+          if (media.type !== 'html') throw Error();
+          html = staticPage(documentText);
+          original = documentText;
+          return;
+        }
         const result =
           svg === undefined
             ? await fetch(source, { signal: controller.signal, cache: 'no-store' })
