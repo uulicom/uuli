@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { get, send } from '#lib/api.ts';
   import ModePicker from './ModePicker.svelte';
-  import type { ModeScope } from './models.ts';
+  import type { ModeScope, PlanUsage } from './models.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import Dropdown from '#lib/ui/Dropdown.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
@@ -31,7 +32,7 @@
     disabled?: boolean;
     saving?: boolean;
     failure?: string;
-    onchange?: (agent: AgentCli | undefined, signInId?: string) => void;
+    onchange?: (agent: AgentCli | undefined, signInId?: string, usage?: PlanUsage) => void;
     home?: ChatChoice | null;
   } = $props();
 
@@ -75,20 +76,24 @@
     const id = chat;
     const load = () => void refresh(id);
     // Keep the selection in sync with changes made in another window.
-    const timer = setTimeout(load, 0);
+    // Reload the local snapshot after a reply, and once during longer turns.
+    const during = chat && disabled;
+    const timer = during && untrack(() => !!data) ? undefined : setTimeout(load, 0);
+    const later = during ? setTimeout(load, 3500) : undefined;
     window.addEventListener('focus', load);
     window.addEventListener('uuli-page-access', load);
     window.addEventListener('uuli-chat-models', load);
     return () => {
       generation++;
       clearTimeout(timer);
+      clearTimeout(later);
       window.removeEventListener('focus', load);
       window.removeEventListener('uuli-page-access', load);
       window.removeEventListener('uuli-chat-models', load);
     };
   });
   $effect(() => {
-    onchange?.(active?.cli, active?.signInId);
+    onchange?.(active?.cli, active?.signInId, active?.usage);
   });
 
   async function choose(next: ChatChoice | null, reviewed?: ModeScope, switchProfile?: string) {

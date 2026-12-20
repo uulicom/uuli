@@ -1,3 +1,4 @@
+import { clearPlan, planUsage } from './ai/plan-usage.ts';
 import { lstat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
@@ -188,6 +189,8 @@ export async function catalog(chat?: string) {
     profiles: await Promise.all(
       (await profiles(access.agent)).map(async (p) => {
         const profile = await details(p.agent, p.label);
+        if (profile.signInId) clearPlan(p.agent);
+        else if (chat) profile.usage = planUsage(p.agent);
         const scope = await pageAccess(profile.id, chat);
         if (scope) profile.pageAccess = scope;
         return profile;

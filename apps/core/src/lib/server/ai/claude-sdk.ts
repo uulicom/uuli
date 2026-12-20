@@ -14,6 +14,7 @@ import type {
 import { questionsOf, type QuestionHandler } from './questions.ts';
 import { claimClaude, claudeGuard } from './claude-warm.ts';
 interface Turn {
+  plan?: import('./plan-usage.ts').PlanObserver;
   warm?: {
     chat: string;
     profile?: string;
@@ -280,6 +281,23 @@ export function claudeSdk(turn: Turn): ChatDriver {
           });
           if (!ok || signal.aborted) return false;
           ready.resolve(true);
+        }
+        // Use the selected login's existing SDK session. Skip transcript
+        // analysis and let the answer stream even if plan reporting fails.
+        if (
+          turn.plan &&
+          typeof stream.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET === 'function'
+        ) {
+          const at = turn.plan.begin();
+          if (at !== undefined) {
+            const readPlan = async () => {
+              const usage = await stream.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
+                skipBehaviors: true
+              });
+              if (!signal.aborted) turn.plan?.claude(usage, at);
+            };
+            void readPlan().catch(() => {});
+          }
         }
         for await (const event of stream) {
           if (

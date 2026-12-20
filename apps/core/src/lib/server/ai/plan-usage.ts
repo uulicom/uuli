@@ -1,0 +1,92 @@
+// Plan limits include activity outside Uuli. The token ledger cannot reconstruct them.
+// Only keep the two display windows in this process, never the raw account response.
+import type { AgentChoice } from '@uuli/contract';
+import type { PlanUsage, PlanWindow } from '../../chats/models.ts';
+import { providerKey } from './health.ts';
+
+const cache = new Map<string, PlanUsage>();
+const attempts = new Map<string, number>();
+const object = (v: unknown): Record<string, unknown> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+
+function reading(used: unknown, reset: unknown, now: number): PlanWindow | undefined {
+  if (typeof used !== 'number' || !Number.isFinite(used) || used < 0 || used > 100) return;
+  const resetsAt =
+    typeof reset === 'string'
+      ? Date.parse(reset)
+      : typeof reset === 'number'
+        ? reset * 1000
+        : undefined;
+  if (
+    resetsAt !== undefined &&
+    (!Number.isFinite(resetsAt) || resetsAt <= now || resetsAt > 8.64e15)
+  )
+    return;
+  return {
+    left: Math.round((100 - used) * 10) / 10,
+    resetsAt,
+    expires: Math.min(now + 15 * 60_000, resetsAt ?? Infinity)
+  };
+}
+
+export function planUsage(agent: AgentChoice, now = Date.now()) {
+  const key = providerKey(agent);
+  const entry = cache.get(key);
+  if (!entry) return;
+  const fresh = (w?: PlanWindow) => (w && w.expires > now ? w : undefined);
+  const week = fresh(entry.week),
+    fiveHours = fresh(entry.fiveHours);
+  if (week || fiveHours) return { week, fiveHours, asOf: entry.asOf };
+  cache.delete(key);
+}
+
+export function clearPlan(agent: AgentChoice) {
+  const key = providerKey(agent);
+  attempts.delete(key);
+  cache.delete(key);
+}
+
+export type PlanObserver = ReturnType<typeof observePlan>;
+export function observePlan(agent: AgentChoice) {
+  const key = providerKey(agent);
+  function save(now: number, week?: PlanWindow, fiveHours?: PlanWindow) {
+    if ((cache.get(key)?.asOf ?? 0) > now) return;
+    if (!week && !fiveHours) cache.delete(key);
+    else cache.set(key, { week, fiveHours, asOf: now });
+  }
+  return {
+    // Ask on an already running, authenticated connection only. Overlapping
+    // chats share this throttle. Passive Codex notifications remain live.
+    begin(now = Date.now()) {
+      if (now - (attempts.get(key) ?? -Infinity) < 60_000) return;
+      attempts.set(key, now);
+      return now;
+    },
+    codex(raw: unknown, now = Date.now()) {
+      const data = object(raw);
+      const bucket = object(object(data.rateLimitsByLimitId).codex ?? data.rateLimits);
+      if (bucket.limitId != null && bucket.limitId !== 'codex') return;
+      const week = [object(bucket.primary), object(bucket.secondary)].find(
+        (w) => w.windowDurationMins === 7 * 24 * 60
+      );
+      if (!week) return;
+      const value = reading(week.usedPercent, week.resetsAt, now);
+      if (value) save(now, value);
+    },
+    claude(raw: unknown, now = Date.now()) {
+      const data = object(raw);
+      if (data.rate_limits_available === false) return save(now);
+      if (data.rate_limits_available !== true || !data.rate_limits) return;
+      const limits = object(data.rate_limits);
+      function window(value: unknown) {
+        const w = object(value);
+        return reading(
+          w.utilization === 100 ? 100 : (w.utilization_precise ?? w.utilization),
+          w.resets_at,
+          now
+        );
+      }
+      save(now, window(limits.seven_day), window(limits.five_hour));
+    }
+  };
+}

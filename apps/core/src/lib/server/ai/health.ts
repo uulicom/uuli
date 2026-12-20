@@ -15,12 +15,12 @@ type Health = {
 
 // An outage belongs to one login. Never retain the provider's output or the request.
 const profiles = new Map<string, { completed: number; problem?: Health }>();
-const key = (agent: AgentChoice) =>
+export const providerKey = (agent: AgentChoice) =>
   JSON.stringify([agent.cli, agent.profileDir || join(readHome() ?? NO_HOME, '.' + agent.cli)]);
 let sequence = 0;
 
 export function providerHealth(agent: AgentChoice) {
-  return profiles.get(key(agent))?.problem;
+  return profiles.get(providerKey(agent))?.problem;
 }
 
 export function providerNotice(access: AccessChoice | null | undefined) {
@@ -38,14 +38,14 @@ export function sortingPaused(agent: AgentChoice, now = Date.now()) {
 
 export function recovered(agent: AgentChoice, id: string) {
   if (providerHealth(agent)?.id !== id) return;
-  profiles.set(key(agent), { completed: ++sequence });
+  profiles.set(providerKey(agent), { completed: ++sequence });
   record('provider.health', { provider: agent.cli, reason: 'verified', failures: 0, retryInMs: 0 });
 }
 
 // Keep foreground calls available. Only a real response or a completed sign-in clears the pause.
 export function trackRequest(agent: AgentChoice) {
   const started = ++sequence;
-  const k = key(agent);
+  const k = providerKey(agent);
 
   return (result: { ok: true } | { ok: false; why: string }, now = Date.now()) => {
     if (agent.cli === 'grok' && !result.ok && result.why !== 'sign-in') return;
