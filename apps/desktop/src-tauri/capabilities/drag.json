@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "drag",
-  "description": "Drag the Mac main window by its title bar or double-click its header to maximize or restore it. Set Uuli’s appearance.",
+  "description": "Drag the Mac main window by its title bar or double-click its header to maximize or restore it. Set Uuli’s appearance and place isolated file previews.",
   "platforms": ["macOS"],
   "windows": ["main"],
   "local": false,
@@ -11,6 +11,7 @@
   "permissions": [
     "core:window:allow-start-dragging",
     "core:window:allow-toggle-maximize",
-    "allow-set-appearance"
+    "allow-set-appearance",
+    "allow-artifact"
   ]
 }

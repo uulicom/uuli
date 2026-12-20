@@ -7,6 +7,8 @@
 
 #[cfg(target_os = "macos")]
 mod appearance;
+#[cfg(target_os = "macos")]
+mod artifact;
 mod env;
 mod menu;
 mod overlay;
@@ -157,6 +159,7 @@ fn main() {
         startup::launch_update,
         startup::startup_export,
         appearance::set_appearance,
+        artifact::artifact,
         pill::pill_settings,
         pill::pill_open,
         pill::pill_chat,
