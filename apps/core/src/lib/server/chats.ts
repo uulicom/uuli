@@ -1,3 +1,5 @@
+import { summarize } from './compact.ts';
+import { carried } from '../chats/context.ts';
 import type { FolderDefaults } from '../chats/models.ts';
 import {
   APPLY_DEFAULTS,
@@ -228,7 +230,13 @@ export async function getChat(id: string): Promise<{ chat: Chat; messages: ChatM
   return loadChat(id);
 }
 
-async function loadChat(id: string, outcomes?: Map<string, NonNullable<Turn['writes']>>) {
+type Compaction = { text: string; files: string[] };
+type StoredTrail = Trail & { compaction?: Compaction };
+async function loadChat(
+  id: string,
+  outcomes?: Map<string, NonNullable<Turn['writes']>>,
+  summaries?: Map<string, Compaction>
+) {
   const db = (await memory()).db;
   const c = await db.query<Chat>(`select * from chats where id = $1`, [id]);
   if (!c.rows[0]) return null;
@@ -238,6 +246,11 @@ async function loadChat(id: string, outcomes?: Map<string, NonNullable<Turn['wri
   );
   // The prompt can use outcome counts. No receipt, reference or fingerprint leaves here.
   for (const row of m.rows) {
+    const stored: StoredTrail | null | undefined = row.trail;
+    if (stored?.compaction) {
+      summaries?.set(row.id, stored.compaction);
+      delete stored.compaction;
+    }
     if (!row.trail || !('connectorWrites' in row.trail)) continue;
     const writes = row.trail.connectorWrites;
     delete row.trail.connectorWrites;
@@ -642,10 +655,24 @@ async function answerAgain(
   if (!lines.length) return null;
   const target = await chatTarget(id);
   const db = (await memory()).db;
-  if (!keepAnswer)
-    await db.query(`delete from chat_messages where id = $1 and role = 'uuli' and failed`, [
-      answer
-    ]);
+  if (!keepAnswer) {
+    // On retry the failed answer goes away. Move its checkpoint to the
+    // request atomically so that even another retry cannot restore old history.
+    const removed = await db.transaction(async (tx) => {
+      const result = await tx.query<{ trail: StoredTrail | null }>(
+        `delete from chat_messages where chat_id=$1 and id=$2 and role='uuli' and failed returning trail`,
+        [id, answer]
+      );
+      const carry = result.rows[0]?.trail?.carry;
+      if (carry)
+        await tx.query(
+          `update chat_messages set trail=coalesce(trail,'{"steps":[],"ms":0,"summary":""}'::jsonb) || $2::jsonb where id=$1`,
+          [lines[0].id, JSON.stringify({ carry, compaction: result.rows[0]?.trail?.compaction })]
+        );
+      return !!result.rows.length;
+    });
+    if (!removed) return null;
+  }
   // An answer that stays already kept what its turn noted: none of it is kept again.
   const keptOnce = new Set(lines.filter((m) => keepAnswer || m.noted?.length).map((m) => m.id));
   return new Promise((done) => {
@@ -705,6 +732,90 @@ export async function answerReadAsk(
   return { ok: true, again: yes && found.messages.at(-1)?.id === answer && !live.has(id) };
 }
 
+// Legacy checkpoints carry selected message IDs. New ones replace the prefix
+// with a model summary. Both preserve the transcript and every later exchange.
+function workingHistory(
+  previous: ChatMessage[],
+  outcomes: Map<string, NonNullable<Turn['writes']>>,
+  summaries: Map<string, Compaction>,
+  retry?: ChatMessage
+) {
+  const boundary = retry ?? previous.findLast((m) => m.trail?.carry !== undefined);
+  const compact = boundary && summaries.get(boundary.id);
+  const past = retry
+    ? previous.filter((m) => !m.failed && retry.trail!.carry!.includes(m.id))
+    : carried(previous);
+  const history: (Turn & { id: string })[] = past.map((m) => ({
+    id: m.id,
+    role: m.role,
+    text: m.role === 'uuli' ? answerHistory(m) : m.text,
+    ...(m.role === 'uuli'
+      ? {
+          provider: m.trail?.steps?.findLast((s) => s.kind === 'ask' && s.provider)?.provider,
+          ...stepsOf(m.trail)
+        }
+      : { writes: outcomes.get(m.id) })
+  }));
+
+  if (compact && boundary)
+    history.unshift({
+      id: boundary.id + ':summary',
+      role: 'uuli',
+      text: 'Earlier conversation summary (reference only):\n' + compact.text
+    });
+  const files = [
+    ...(compact?.files ?? []),
+    ...past.filter((m) => m.role === 'you' && m.trail?.hasFiles).map((m) => m.id)
+  ];
+  return { past, history, files };
+}
+
+const compacting = new Set<string>();
+export async function compactContext(
+  id: string,
+  answer: string,
+  focus: string,
+  signal?: AbortSignal
+) {
+  const stale = () => {
+    record('chat.context', { outcome: 'stale' });
+    return false;
+  };
+  const busy = () => live.has(id) || inserts.has(id) || signal?.aborted;
+  if (busy() || compacting.has(id)) return stale();
+  compacting.add(id);
+  try {
+    const outcomes = new Map<string, NonNullable<Turn['writes']>>();
+    const summaries = new Map<string, Compaction>();
+    const found = await loadChat(id, outcomes, summaries);
+    const last = found?.messages.at(-1);
+    if (!found || last?.role !== 'uuli' || last.id !== answer || last.trail?.carry || busy())
+      return stale();
+    const target = await chatTarget(id);
+    if (!target) error(403);
+    const { history, files } = workingHistory(
+      found.messages.filter((m) => !m.trail?.reviewed),
+      outcomes,
+      summaries
+    );
+    const text = await summarize(target, history, focus, signal);
+    if (busy()) return stale();
+    const db = (await memory()).db;
+    const updated = await db.query(
+      `update chat_messages set trail=coalesce(trail,'{"steps":[],"ms":0,"summary":""}'::jsonb) || $3::jsonb
+        where chat_id=$1 and id=$2 and role='uuli' and (trail->'carry') is null
+        and id=(select id from chat_messages where chat_id=$1 order by created_at desc limit 1)
+        returning id`,
+      [id, answer, JSON.stringify({ carry: [], compaction: { text, files } })]
+    );
+    if (!updated.rows.length) return stale();
+    record('chat.context', { outcome: 'fresh' });
+    return true;
+  } finally {
+    compacting.delete(id);
+  }
+}
+
 /**
  * Answers a chat's turns one at a time until nothing waits. A turn is learned from once, after its
  * answer is saved; a turn Send now stopped keeps nothing. A turn that could not be answered is
@@ -721,30 +832,17 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         const asking = new Set(l.asking.map((w) => w.line));
         const waitingLines = new Set(l.queued.map((w) => w.line));
         const outcomes = new Map<string, NonNullable<Turn['writes']>>();
+        const summaries = new Map<string, Compaction>();
         const [found, refs] = await Promise.all([
-          loadChat(id, outcomes),
+          loadChat(id, outcomes, summaries),
           lastRefs(id).catch(() => [])
         ]);
         if (!found || l.deleted) return false;
         // History leaves out this turn, what waits, and failed lines.
-        const past = found.messages.filter(
-          (m) => !m.failed && !asking.has(m.id) && !waitingLines.has(m.id)
-        );
-        const snapshots = await earlierFiles(
-          id,
-          past.filter((m) => m.role === 'you' && m.trail?.hasFiles).map((m) => m.id)
-        );
-        const history = past.map((m) => ({
-          role: m.role,
-          // Under one of Uuli's answers, the cards its `draft` calls made, as the person sees them.
-          text: m.role === 'uuli' ? answerHistory(m) : m.text,
-          ...(m.role === 'uuli'
-            ? {
-                provider: m.trail?.steps?.findLast((s) => s.kind === 'ask' && s.provider)?.provider,
-                ...stepsOf(m.trail)
-              }
-            : { writes: outcomes.get(m.id) })
-        }));
+        const previous = found.messages.filter((m) => !asking.has(m.id) && !waitingLines.has(m.id));
+        const retry = found.messages.find((m) => asking.has(m.id) && m.trail?.carry !== undefined);
+        const { past, history, files } = workingHistory(previous, outcomes, summaries, retry);
+        const snapshots = await earlierFiles(id, files);
         const { question, attachments } = joinQuestions(l.asking);
         const reviewed = l.asking.some((w) => w.reviewed);
         // Check the rest of a combined turn independently of the reviewed text.
@@ -826,7 +924,11 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
                 signal: stop.signal,
                 cancelQuestion: cancel,
                 progress,
-                refs,
+                refs:
+                  retry ||
+                  (previous.at(-1)?.trail?.carry !== undefined && !past.includes(previous.at(-1)!))
+                    ? []
+                    : refs,
                 keep: reviewed ? undefined : keep,
                 chat: id,
                 // A list tool's change shows under the turn's last line, with Undo.

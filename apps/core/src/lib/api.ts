@@ -150,10 +150,12 @@ export async function send<T>(
   path: string,
   method: string,
   body?: unknown,
-  headers?: Record<string, string>
+  headers?: Record<string, string>,
+  signal?: AbortSignal
 ): Promise<T> {
   const r = await fetch(path, {
     method,
+    signal,
     headers:
       body && !(body instanceof FormData)
         ? { ...headers, 'content-type': 'application/json' }

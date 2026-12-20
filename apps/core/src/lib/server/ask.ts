@@ -1,3 +1,4 @@
+import { fitHistory, historyBudget } from './chat-window.ts';
 import { chatAccess, currentTarget } from './chat-context.ts';
 import { writeReport } from './ai/connector-writes.ts';
 import { fitsChat } from './attachment-limits.ts';
@@ -253,7 +254,7 @@ export interface AskInput {
 }
 
 /** One line of a conversation: the user's, or Uuli's answer. */
-export type Turn = Omit<HeardTurn, 'lead'>;
+export type Turn = Omit<HeardTurn, 'lead'> & { id?: string };
 
 export interface AskAnswer {
   speech?: string;
@@ -317,45 +318,6 @@ export interface AskAnswer {
   permissions?: Permission[];
 }
 
-/** The most of a chat's earlier turns an answer carries, in characters. */
-export const PAST_BUDGET = 16_000;
-/** The most of one of the user's own lines once the budget is spent. */
-const SHORT_CHARS = 300;
-
-/**
- * How much conversation goes with a question: the newest turns within `chars`, each cut at `turn`,
- * the newest answer up to `draft`, so "make it shorter" sends the whole draft.
- */
-export const HISTORY = { chars: PAST_BUDGET, turn: 1_500, draft: 4_000 } as const;
-
-/**
- * The chat so far, newest back, by length, not by count. The newest answer carries up to a whole
- * draft, so "make it shorter" works. Once the budget runs out, what the user said still goes, cut
- * shorter, since that is what an answer must not forget.
- */
-export function recentTurns<T extends { role: string; text: string }>(history: T[]): T[] {
-  const out: T[] = [];
-  let used = 0;
-  let answered = false;
-  for (let i = history.length - 1; i >= 0; i--) {
-    const h = history[i];
-    const draft = h.role === 'uuli' && !answered;
-    if (h.role === 'uuli') answered = true;
-    if (used < PAST_BUDGET) {
-      const text = h.text.slice(
-        0,
-        Math.min(draft ? HISTORY.draft : HISTORY.turn, PAST_BUDGET - used)
-      );
-      out.push({ ...h, text });
-      used += text.length;
-    } else if (h.role === 'you') {
-      out.push({ ...h, text: h.text.slice(0, SHORT_CHARS) });
-    }
-  }
-  return out.reverse();
-}
-
-/** What a chat's answer is built from; `now` is the one clock reading recall and the prompt use. */
 interface Gathered {
   q: string;
   /** The chat being answered, left out of the map's count of earlier chats. */
@@ -447,7 +409,13 @@ async function gather(
   // Each of the login's tools asks the user first, on a card in the chat: a question with no chat
   // has nowhere to show one, so it gets none (docs/decisions/2026-12-10_your-ais-tools-ask-you-first.md).
   const gate = await openGate('chat');
-  const turns = recentTurns(history ?? []);
+  const access = chatAccess(await (await memory()).getSetting<AccessChoice>('access')) ?? null;
+  const choice: AgentChoice = access?.agent ?? { cli: 'codex' };
+  const limit = historyBudget(
+    { ...choice, model: currentTarget()?.model ?? choice.model },
+    { question: q, attachments }
+  );
+  const turns = gate.fullText ? fitHistory(history ?? [], limit) : [];
   const fromIdea = !!context?.startsWith(IDEA_CONTEXT) && !turns.some((t) => t.role === 'uuli');
   const makeIdea = fromIdea && !!context?.startsWith(MAKE_IDEA_CONTEXT);
   const tools = gate.fullText && !!chat && !makeIdea && (await toolsAllowed(true));
@@ -460,7 +428,6 @@ async function gather(
   // Every message gets the chat's full budget: no code reads a message to decide how much its AI
   // sees. The system text says to use what Uuli knows without reciting it.
   const budget = RECALL_BUDGET.chat;
-  const access = chatAccess(await (await memory()).getSetting<AccessChoice>('access')) ?? null;
   // Any message may read this Mac during the turn, a piece to write included: whether it is one is
   // the AI's to say, with its `draft` call (docs/decisions/2026-12-09_a-piece-is-what-the-ai-declared.md).
   const list = gate.fullText && !!chat;
@@ -501,6 +468,16 @@ async function gather(
         }
       ]
     : [];
+  const summary = turns.find((t) => t.role === 'uuli' && t.id?.endsWith(':summary'));
+  if (summary && chat && desktopDev() && live?.files && live.writes) {
+    const { compactedFileReviews } = await import('./live/inputs.ts');
+    const reviews = compactedFileReviews(chat, summary.text);
+    if (reviews.length)
+      cards.push(
+        'Latest Uuli file review receipts supersede any earlier pending status in the summary or replies. These record decisions only, never permission for another action or proof the file is still on disk.',
+        ...reviews.map((theirs) => ({ theirs, who: 'Uuli' }))
+      );
+  }
   // Opening a linked chat never sends anything. Only the title follows a question,
   // under the chat gate. Treat even a rewritten request as untrusted.
   const task =
@@ -1107,7 +1084,7 @@ async function answerTurn(
   if (
     input.attachments?.length &&
     !fitsChat(
-      agent,
+      { ...agent, model: target?.model ?? agent.model },
       Buffer.byteLength(request.prompt.text) +
         Buffer.byteLength(request.system.text) +
         Buffer.byteLength(JSON.stringify(CHAT_SCHEMA)),

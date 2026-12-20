@@ -111,7 +111,8 @@ interface PersonaResult {
 
 async function child(work: string): Promise<never> {
   const p = await openPersona(work);
-  const { chatPrompt, HISTORY } = await import('../src/lib/server/ask.ts');
+  const { chatPrompt } = await import('../src/lib/server/ask.ts');
+  const { fitHistory, historyBudget } = await import('../src/lib/server/chat-window.ts');
   const { RECALL_BUDGET } = await import('../src/lib/server/recall/budget.ts');
   const { HEADINGS } = await import('../src/lib/server/recall/prompt.ts');
   const headings: ReadonlySet<string> = new Set(Object.values(HEADINGS));
@@ -122,13 +123,14 @@ async function child(work: string): Promise<never> {
     (await chatPrompt({ question, history: history(turns) })).text;
   /**
    * The user lines a chat asks recall beside the question, newest first. A chat sends the turns
-   * within `HISTORY`; a trace chat that does not fit would make the big recall ask other lines
+   * within the smallest default window; a trace chat that does not fit would make the big recall ask other lines
    * than the chat's, so it fails the run instead.
    */
   const earlierLines = (q: TraceCase): string[] => {
-    const said = history(q.turns).map((h) => h.text);
-    const chars = said.reduce((n, t) => n + t.length, 0);
-    if (chars > HISTORY.chars || said.some((t) => t.length > HISTORY.turn))
+    const said = history(q.turns);
+    if (
+      fitHistory(said, historyBudget({ cli: 'codex' }, { question: q.ask })).length !== said.length
+    )
       throw new Error(`${q.id}: its turns do not fit the chat's history, so recall's would differ`);
     return [...q.turns].reverse();
   };
