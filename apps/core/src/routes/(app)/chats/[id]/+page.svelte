@@ -86,6 +86,8 @@
   import ChangeSummary from '#lib/chats/ChangeSummary.svelte';
   import ReadAskCard from '#lib/chats/ReadAskCard.svelte';
   import { readAsksIn } from '#lib/chats/read-asks.ts';
+  import PlanMeters from '#lib/chats/PlanMeters.svelte';
+  import type { PlanUsage } from '#lib/chats/models.ts';
   import WorkBar from '#lib/chats/WorkBar.svelte';
   import { work } from '#lib/chats/work.svelte.ts';
   import InstallCard from '#lib/chats/InstallCard.svelte';
@@ -177,6 +179,8 @@
   let selected = $state<Selection>();
   let signInId = $state<string>();
   let chatAI = $state<AgentCli>();
+  let plan = $state<{ chat: string; usage: PlanUsage }>();
+
   let savingModel = $state(false);
   const currentAI = $derived(
     progress?.steps.find((s) => s.provider)?.provider ?? chatAI ?? selected?.agent
@@ -2101,14 +2105,17 @@
           disabled={thinking}
           bind:saving={savingModel}
           failure={lastLine?.failed ? lastLine.id : undefined}
-          onchange={(cli, notice) => {
+          onchange={(cli, notice, usage) => {
+            plan = usage ? { chat: id, usage } : undefined;
             chatAI = cli;
             signInId = notice;
           }}
         />{/key}
     </form>
     {#if !draftHint}
-      <p class="text-content-muted text-caption mx-auto mt-2 max-w-[44rem] text-center">
+      <div
+        class="text-content-muted text-caption mx-auto mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 max-w-[44rem] text-center"
+      >
         {#if composerWarning}
           <span class="text-status-danger-label" role="status">{composerWarning}</span>
         {:else if thinking}
@@ -2119,10 +2126,13 @@
           </a>
         {:else if selected && !currentAI}
           <LinkLine line={NO_AI_LINE} />
-        {:else}
-          {currentAI ? AI_NAME[currentAI] : 'Your AI'} answers with context from this {w.computer}.
         {/if}
-      </p>
+        {#key id}
+          {#if plan?.chat === id && !selected?.privateMode && !savingModel && currentAI === chatAI}
+            <PlanMeters usage={plan.usage} />
+          {/if}
+        {/key}
+      </div>
     {/if}
   </div>
 </main>

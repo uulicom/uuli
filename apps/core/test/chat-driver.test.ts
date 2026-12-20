@@ -2874,3 +2874,34 @@ test('Claude chat uses the ordinary sandbox without a confirmed default account'
     assert.equal(await claudeChatIdentity({ cli: 'claude' }), undefined);
   }
 });
+
+test('Codex quota replies and account notifications stay out of chat events', async () => {
+  const { observePlan, planUsage } = await import('../src/lib/server/ai/plan-usage.ts');
+  const login = { cli: 'codex' as const, profileDir: 'fictional-window' };
+  const w = wire();
+  const events: unknown[] = [];
+  const run = codexApp({ ...base, plan: observePlan(login) })({
+    start: w.start,
+    signal: w.controller.signal,
+    env: {},
+    executable: 'codex',
+    emit: (e) => events.push(e)
+  });
+  w.ready();
+  await new Promise((resolve) => setImmediate(resolve));
+  const query = w.writes.find((f) => f.method === 'account/rateLimits/read');
+  assert.ok(query);
+  w.receive({
+    id: query.id,
+    result: { rateLimits: { primary: { usedPercent: 10, windowDurationMins: 10080 } } }
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(planUsage(login)?.week?.left, 90);
+  w.send('account/rateLimits/updated', {
+    rateLimits: { limitId: 'codex', secondary: { usedPercent: 33, windowDurationMins: 10080 } }
+  });
+  w.done();
+  assert.equal(await run, true);
+  assert.equal(planUsage(login)?.week?.left, 67);
+  assert.doesNotMatch(JSON.stringify(events), /rateLimits|usedPercent/);
+});

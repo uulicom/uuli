@@ -33,7 +33,10 @@ export interface ModelOption {
   efforts: string[];
   defaultEffort: string;
 }
+export type PlanWindow = { left: number; resetsAt?: number; expires: number };
+export type PlanUsage = { week?: PlanWindow; fiveHours?: PlanWindow; asOf: number };
 export interface ChatProfile {
+  usage?: PlanUsage;
   pageAccess?: 'chat' | 'always';
   id: string;
   cli: AgentCli;

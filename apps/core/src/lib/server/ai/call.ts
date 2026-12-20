@@ -1,3 +1,4 @@
+import { observePlan } from './plan-usage.ts';
 import {
   devTools,
   hasSkillTools,
@@ -1048,6 +1049,7 @@ async function send<T>(
                     : {})
                 },
                 driver: claudeSdk({
+                  plan: observePlan(req.agent),
                   warm:
                     req.permit?.chat &&
                     !native &&
@@ -1231,6 +1233,7 @@ async function send<T>(
       chatInput: app ? { system, schema, model: req.model, effort: req.effort } : undefined,
       driver: app
         ? codexApp({
+            plan: observePlan(req.agent),
             observeUsage: clock.metrics?.observe,
             native,
             ask: req.ask,

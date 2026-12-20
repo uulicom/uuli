@@ -152,6 +152,7 @@ function nativePolicy(data: Frame, cwd: string) {
 }
 
 interface Turn {
+  plan?: import('./plan-usage.ts').PlanObserver;
   observeUsage?: (usage: Frame) => void;
   native?: import('./native-work.ts').NativeWork;
   ask?: QuestionHandler;
@@ -232,6 +233,18 @@ export function codexApp(turn: Turn): ChatDriver {
           outputSchema: turn.schema ? JSON.parse(turn.schema) : null
         }
       });
+    }
+    // The account response is independent of the thread. Never wait for it or
+    // pass account metadata to emit(), the transcript or the model.
+    function readPlan() {
+      const at = turn.plan?.begin();
+      if (at === undefined) return;
+      const id = nextId++;
+      preparing.set(id, (reply) => {
+        preparing.delete(id);
+        if (reply) turn.plan?.codex(reply, at);
+      });
+      write({ id, method: 'account/rateLimits/read', params: {} });
     }
     // Async questions are notifications. Codex can finish while the card is still open.
     // Steer a live turn once. Only unsent answers can start a follow-up on this same thread.
@@ -582,6 +595,7 @@ export function codexApp(turn: Turn): ChatDriver {
               { type: 'text', text: turn.prompt, text_elements: [] }
             ];
             startTurn(input);
+            readPlan();
           } else if (phase === 3) {
             const next = name(obj(data.turn).id);
             if (!next || (active && active !== next)) return false;
@@ -601,6 +615,10 @@ export function codexApp(turn: Turn): ChatDriver {
             needsLogin(name(obj(p.error).message)))
         ) {
           turn.onLoginRequired?.(name(p.name));
+        }
+        if (method === 'account/rateLimits/updated') {
+          turn.plan?.codex(p);
+          continue;
         }
         if (!thread || p.threadId !== thread) continue;
         if (method === 'serverRequest/resolved') {
