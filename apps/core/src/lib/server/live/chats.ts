@@ -261,7 +261,18 @@ async function leaving<R extends Row>(
   rows: R[]
 ): Promise<{ rows: R[]; secret: number; takenBack: number }> {
   const still = await stillSaid(rows).catch(() => rows);
-  const kept = still.filter((x) => !secretLike(x.text));
+  const kept: R[] = [];
+  for (const row of still) {
+    if (!secretLike(row.text)) {
+      kept.push(row);
+      continue;
+    }
+    // A signed URL can look like a key. Drop the entire address before cutting
+    // the reply, then check all remaining words, including any draft or link label.
+    if (row.role !== 'uuli') continue;
+    const text = row.text.replace(/\bhttps?:\/\/\S+/gi, '[link kept on this Mac]');
+    if (text !== row.text && !secretLike(text)) kept.push({ ...row, text });
+  }
   return { rows: kept, secret: still.length - kept.length, takenBack: rows.length - still.length };
 }
 

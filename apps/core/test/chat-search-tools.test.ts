@@ -284,6 +284,62 @@ describe('read_chat', () => {
     assert.doesNotMatch(text, /pay\.example/);
   });
 
+  test('both chat tools retain the fenced reply around signed links without changing storage', async () => {
+    const signature = '4f9Qm2Lx8Zr7Vt1Ny6Bw3Kc5Hd0Js2Pa9Ue4';
+    const url = 'https://media.example/movie?signature=' + signature;
+    const reply =
+      'Seaglass rendered at 720p. [Watch clip](' +
+      url +
+      ')\nBackup: HTTPS://storage.example/' +
+      signature +
+      '\nDownload soon.';
+    await chat('chat-media', 'Film notes', [['uuli', reply]], 3);
+    for (const text of [
+      await call('read_chat', { id: 'chat-media' }),
+      await call('search_chats', { query: 'Seaglass' })
+    ]) {
+      assert.ok(
+        fencedIn(text).some(
+          (s) =>
+            s.includes('Seaglass rendered at 720p') &&
+            s.includes('Watch clip') &&
+            s.includes('Download soon')
+        )
+      );
+      assert.doesNotMatch(
+        text,
+        /media\.example|storage\.example|4f9Q|signature=|line was left out/
+      );
+    }
+    const { rows } = await (
+      await memory()
+    ).db.query('select text from chat_messages where chat_id = $1', ['chat-media']);
+    assert.equal(rows[0].text, reply);
+  });
+
+  test('a signed link never clears a separate credential, verification code or secret label', async () => {
+    const url = 'https://media.example/?signature=' + '4f9Qm2Lx8Zr7Vt1Ny6Bw3Kc5Hd0Js2Pa9Ue4';
+    await chat(
+      'chat-guard',
+      'Film tests',
+      [
+        ['uuli', 'Cobalt password: orchard42 ' + url],
+        ['uuli', 'Cobalt ' + url + ' Your verification code is 537514'],
+        ['uuli', 'Cobalt [my token is orchard42](' + url + ')'],
+        ['you', 'Cobalt ' + url],
+        ['uuli', 'Cobalt ' + url + ' ' + 'a '.repeat(2500) + 'password: orchard42']
+      ],
+      5
+    );
+    for (const text of [
+      await call('read_chat', { id: 'chat-guard' }),
+      await call('search_chats', { query: 'Cobalt' })
+    ]) {
+      assert.doesNotMatch(text, /Cobalt|media\.example|4f9Q|orchard42|537514/);
+      assert.match(text, /left out/);
+    }
+  });
+
   test('a line that looks like a password never leaves, and the note counts it', async () => {
     await chat(
       'chat-key',
