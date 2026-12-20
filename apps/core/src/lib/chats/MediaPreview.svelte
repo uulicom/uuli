@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { drawingPng } from './drawing.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import Button from '#lib/ui/Button.svelte';
   import type { WorkItem } from './work.svelte.ts';
@@ -10,9 +11,15 @@
     setId,
     itemId,
     name,
-    media
-  }: { setId: string; itemId: string; name: string; media: NonNullable<WorkItem['media']> } =
-    $props();
+    media,
+    drawing
+  }: {
+    drawing?: string;
+    setId: string;
+    itemId: string;
+    name: string;
+    media: NonNullable<WorkItem['media']>;
+  } = $props();
   let root: HTMLDivElement;
   const tabs = getPreviewTabs();
   const key = $props.id();
@@ -128,6 +135,7 @@
     if (!visible) return;
     const controller = new AbortController();
     const source = request;
+    const svg = drawing;
     let local = '';
     retry;
     url = '';
@@ -136,9 +144,18 @@
     failed = false;
     void (async () => {
       try {
-        const result = await fetch(source, { signal: controller.signal, cache: 'no-store' });
-        if (!result.ok) throw Error();
-        const blob = await result.blob();
+        const result =
+          svg === undefined
+            ? await fetch(source, { signal: controller.signal, cache: 'no-store' })
+            : undefined;
+        if (result && !result.ok) throw Error();
+        const blob =
+          svg !== undefined
+            ? await drawingPng(svg)
+            : result!.headers.get('content-type')?.startsWith('text/plain') &&
+                media.type === 'image'
+              ? await drawingPng(await result!.text())
+              : await result!.blob();
         if (controller.signal.aborted) return;
         if (media.type === 'html') {
           const text = await blob.text();
@@ -147,7 +164,7 @@
             html = staticPage(text);
           }
         } else {
-          pages = Number(result.headers.get('x-page-count')) || 1;
+          pages = Number(result?.headers.get('x-page-count')) || 1;
           local = URL.createObjectURL(blob);
           url = local;
         }
@@ -177,7 +194,9 @@
               : mode === 'loading'
                 ? 'Loading preview…'
                 : 'Static preview · Scripts off'
-            : label}
+            : drawing
+              ? 'SVG drawing'
+              : label}
         </span>
         {#if pages > 1}
           <Button size="sm" variant="quiet" disabled={page <= 1} onclick={() => page--}>

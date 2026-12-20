@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import Icon from '#lib/ui/Icon.svelte';
-  import { renderMarkdown } from '#lib/ui/markdown.ts';
+  import MediaPreview from './MediaPreview.svelte';
+  import { answerParts } from '#lib/ui/markdown.ts';
   import { choicesFor, type Target } from './passages.ts';
 
   let {
@@ -10,6 +11,7 @@
     open,
     edited = false
   }: { line: string; text: string; open: (target: Target) => void; edited?: boolean } = $props();
+  const parts = $derived(edited ? [] : answerParts(text));
   let body: HTMLElement;
   let handle: HTMLButtonElement;
   let active = $state<HTMLElement>();
@@ -98,7 +100,25 @@
     class:markdown={!edited}
     class:whitespace-pre-wrap={edited}
   >
-    {#if edited}{text}{:else}{@html renderMarkdown(text)}{/if}
+    {#if edited}{text}{:else}
+      {#each parts as part, index}
+        {#if 'drawing' in part}
+          <div class="my-3 min-w-0">
+            <MediaPreview
+              setId=""
+              itemId=""
+              name="SVG drawing"
+              media={{ type: 'image', revision: line + '-' + index }}
+              drawing={part.drawing}
+            />
+            <details class="text-small text-content-secondary mt-1">
+              <summary class="cursor-pointer py-1 hover:text-accent-label">SVG source</summary>
+              <pre class="max-h-80 overflow-auto"><code>{part.drawing}</code></pre>
+            </details>
+          </div>
+        {:else}{@html part.html}{/if}
+      {/each}
+    {/if}
   </div>
   <button
     bind:this={handle}

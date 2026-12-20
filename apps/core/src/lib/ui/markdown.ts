@@ -185,6 +185,16 @@ const indentOf = (line: string) => (/^\s*/.exec(line)?.[0] ?? '').replace(/\t/g,
 
 /** Markdown as safe HTML. */
 export function renderMarkdown(md: string): string {
+  return render(md);
+}
+type Part = { html: string } | { drawing: string };
+export function answerParts(md: string): Part[] {
+  const parts: Part[] = [];
+  const html = render(md, parts);
+  if (html) parts.push({ html });
+  return parts;
+}
+function render(md: string, parts?: Part[]): string {
   const lines = md.replace(/\r/g, '').split('\n');
   const out: string[] = [];
   let para: string[] = [];
@@ -239,7 +249,20 @@ export function renderMarkdown(md: string): string {
       const body: string[] = [];
       for (i++; i < lines.length && !lines[i].trim().startsWith(fence[2]); i++)
         body.push(inItem ? lines[i].replace(new RegExp(`^ {0,${indent}}`), '') : lines[i]);
-      out.push(codeBlock(body.join('\n'), fence[3].toLowerCase()));
+      const source = body.join('\n');
+      const language = fence[3].toLowerCase();
+      if (
+        parts &&
+        !inItem &&
+        i < lines.length &&
+        lines[i].trim() === fence[2] &&
+        /^(?:svg|xml|image\/svg\+xml|html|)$/.test(language) &&
+        source.length <= 1_000_000 &&
+        /^\s*(?:<\?xml[^>]*>\s*)?<svg\b[\s\S]*<\/svg>\s*$/i.test(source)
+      ) {
+        if (out.length) parts.push({ html: out.splice(0).join('') });
+        parts.push({ drawing: source });
+      } else out.push(codeBlock(source, language));
       continue;
     }
     // A table: a row of cells, then its rule (|---|---|), then rows.

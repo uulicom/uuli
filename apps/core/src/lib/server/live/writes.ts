@@ -1,3 +1,4 @@
+import { validSvg, svgError } from './svg.ts';
 import type { PreviewPurpose } from '../../chats/checkout.ts';
 import { prepareMacCommand, type CredentialCommand } from './mac-command.ts';
 import { awaitReview } from './changes.ts';
@@ -234,6 +235,7 @@ async function change(
   made?: { bytes?: Buffer; binary: true; doc?: Item['doc']; words?: string },
   bs: BecauseSaid = {}
 ): Promise<LiveRead> {
+  if (text !== null && !made && /\.svg$/i.test(c.path) && !validSvg(text)) return said(svgError);
   const name = c.path.slice(c.root.path.length + 1);
   const where = shown(c.path, c.home);
   const executable = c.exists ? (statSync(c.path).mode & 0o111) !== 0 : false;

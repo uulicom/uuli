@@ -1,3 +1,4 @@
+import { validSvg, svgError } from './svg.ts';
 // One worker per render. Uuli supplies the libraries and this turn's pictures.
 // Only the finished bytes and a structural report come back.
 import { Worker } from 'node:worker_threads';
@@ -108,6 +109,7 @@ export async function design(
     if (typeof sources === 'string') return { ok: false, message: sources };
     const result = await render(input.code, format, inputs, sources, turn.signal);
     if (!result.ok) return result;
+    if (format === 'svg' && !validSvg(result.bytes)) return { ok: false, message: svgError };
     if (turn.signal.aborted || turn.closed) return stopped;
     const version = 'v' + turn.calls;
     const size = result.bytes.byteLength;
