@@ -1,4 +1,11 @@
 <script lang="ts">
+  import {
+    openClips,
+    asksForFrames,
+    includeFrames,
+    FrameTimeError,
+    frameLabel
+  } from '#lib/chats/video-frames.ts';
   import HostedVideo from '#lib/chats/HostedVideo.svelte';
   import { hostedVideos } from '#lib/chats/hosted-video.ts';
   import AnswerText from '#lib/chats/AnswerText.svelte';
@@ -674,15 +681,56 @@
     box.setSelectionRange(start, start + word.length);
   }
 
+  const clips = $derived([...openClips.values()].filter((c) => c.chat === id));
+  let selectedClip = $state<{ owner: string; url: string } | undefined>();
+  let sampling = $state(false);
+  const clipForSend = $derived(
+    selectedClip?.owner === id
+      ? clips.find((c) => c.url === selectedClip?.url)
+      : clips.length === 1 && !composer.files.length && asksForFrames(text)
+        ? clips[0]
+        : undefined
+  );
+
   /** Sends what is typed. While Uuli answers it waits its turn, unless `now`. */
-  function submit(q?: string, now = false, review?: string) {
+  async function submit(q?: string, now = false, review?: string) {
     // A second click or Enter should locate the issue, never retry or approve it.
     if (q === undefined && !review && draftHint) return showFlaggedText();
-    const files = q === undefined ? composer.files : [];
-    const t = withMarkers(q ?? text, files);
-    if (!t || !id || savingModel) return;
+    let files = q === undefined ? composer.files : [];
+    let t = withMarkers(q ?? text, files);
+    if (!t || !id || savingModel || sampling) return;
+    const clip = q === undefined ? clipForSend : undefined;
+    if (clip) {
+      const draft = composer;
+      sampling = true;
+      try {
+        const frames = await includeFrames(clip, t, files);
+        if (
+          clip !== clipForSend ||
+          composer !== draft ||
+          id !== clip.chat ||
+          t !== withMarkers(text, composer.files) ||
+          savingModel
+        ) {
+          toast('The question or video changed. Check it and send again.');
+          return;
+        }
+        files = frames.files;
+        t = frames.text;
+      } catch (error) {
+        toast(
+          error instanceof FrameTimeError
+            ? error.message
+            : 'Couldn’t read this video. Reopen the clip or turn off frames to send just your question.'
+        );
+        return;
+      } finally {
+        sampling = false;
+      }
+    }
+    if (q === undefined) selectedClip = undefined;
     const done = q === undefined ? composer.submit() : undefined;
-    if (!review) void offerNote(id, t);
+    if (!review && !clip) void offerNote(id, t);
     if (dailyTiming) {
       warmedAt = -Infinity;
       timing = thinking
@@ -1611,6 +1659,7 @@
                             line={l.id}
                             {slot}
                             source={clip.source}
+                            privateMode={selected?.privateMode !== false}
                             fresh={Date.parse(l.created_at ?? '') > videoOpenedAt}
                           />
                         {/each}
@@ -2089,6 +2138,26 @@
             submit();
           }}
         >
+          {#if clips.length && text.trim()}
+            <div class="text-caption text-content-secondary flex flex-wrap items-center gap-2 pt-1">
+              {#each clips as clip, index (clip.url)}
+                <label class="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={clipForSend === clip}
+                    disabled={sampling}
+                    onchange={(e) =>
+                      (selectedClip = { owner: id, url: e.currentTarget.checked ? clip.url : '' })}
+                  />
+                  {sampling && clipForSend === clip ? 'Reading frames' : frameLabel(text)} · {clip.source}{clips.length >
+                  1
+                    ? ' #' + (index + 1)
+                    : ''}
+                </label>
+              {/each}
+              {#if clipForSend}<span>Shared as images in this chat, without sound.</span>{/if}
+            </div>
+          {/if}
           <!-- The form shows the focus ring for its textarea, so the textarea's own outline is off. -->
           <div class="flex min-w-0 gap-2">
             <Attachments {composer} {box} onremove={clearWarning}>
@@ -2139,7 +2208,7 @@
                   class="size-9! px-0! disabled:scale-90 disabled:opacity-30! {draftHint
                     ? 'bg-status-caution-surface! text-status-caution-label! ring-1 ring-status-caution'
                     : ''}"
-                  disabled={savingModel || (!text.trim() && !composer.files.length)}
+                  disabled={sampling || savingModel || (!text.trim() && !composer.files.length)}
                   aria-label={sendLabel}
                   title={sendLabel}
                 >
