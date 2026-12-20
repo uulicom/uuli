@@ -154,6 +154,24 @@ describe('the local endpoint', () => {
     await mem.db.query('delete from egress');
   });
 
+  test('product help returns only the requested topic within this turn', async () => {
+    const turn = openTurn({ agent: ACCESS.agent, access: ACCESS, firstLine: 1, now: new Date() })!;
+    try {
+      turn.guide = {
+        settings: 'Sample controls',
+        sources: 'Sample sources',
+        memory: 'Sample memory',
+        tasks: 'Sample tasks',
+        connections: 'Sample accounts'
+      };
+      const help = await call(turn.token, 'uuli_help', { topic: 'settings' });
+      assert.match(help, /Sample controls/);
+      assert.doesNotMatch(help, /Sample sources|Sample memory|Sample tasks|Sample accounts/);
+    } finally {
+      closeTurn(turn);
+    }
+  });
+
   test('answers no token, and no token of a turn that ended', async () => {
     assert.equal((await rpc('made-up', 'tools/list')).status, 401);
     const turn = openTurn({ agent: ACCESS.agent, access: ACCESS, firstLine: 1, now: new Date() })!;
