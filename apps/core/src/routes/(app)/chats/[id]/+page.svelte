@@ -82,6 +82,7 @@
   import { permissionsIn } from '#lib/chats/permissions.ts';
   import LiveReadsAsk from '#lib/chats/LiveReadsAsk.svelte';
   import LiveWritesAsk from '#lib/chats/LiveWritesAsk.svelte';
+  import SaveCsv from '#lib/chats/SaveCsv.svelte';
   import FileSaving from '#lib/chats/FileSaving.svelte';
   import { draftInFile } from '#lib/chats/change-head.ts';
   import { withCards } from '#lib/chats/timeline.ts';
@@ -1615,6 +1616,9 @@
                           />
                         {/each}
                       {/if}
+                    {/if}
+                    {#if !l.failed && /csv/i.test(l.text) && !l.sets?.some( (set) => set.items.some((i) => /\.csv$/i.test(i.shown) && ['waiting', 'applied'].includes(i.state)) )}
+                      <SaveCsv chat={id} line={l.id} text={l.text} />
                     {/if}
                     {#each l.trail?.excerpts ?? [] as excerpt, i}
                       <div class="border-accent-label/40 border-s-2 ps-4">
