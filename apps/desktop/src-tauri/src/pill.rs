@@ -603,6 +603,14 @@ fn on_main(
     });
 }
 
+// The development shell can point at a standalone server. Keep native
+// voice actions limited to our launcher or the packaged app with its own core.
+pub(super) fn voice_control(app: &AppHandle) -> bool {
+    crate::desktop_dev(app)
+        || (app.config().identifier == "ai.uuli.desktop"
+            && std::env::var_os("UULI_SERVER_URL").is_none())
+}
+
 /// Only this copy's main window can change these preferences.
 #[tauri::command]
 pub async fn pill_settings(
@@ -617,7 +625,8 @@ pub async fn pill_settings(
     let handle = app.clone();
     app.run_on_main_thread(move || {
         let result = if let Some(key) = forget_app {
-            if !crate::desktop_dev(&handle) {
+            if !voice_control(&handle) {
+                let _ = tx.send(Err("unavailable"));
                 return;
             }
             set_app_choice(key, None).and_then(|()| preferences(&handle, None, None, None, None))
@@ -777,7 +786,7 @@ fn preferences(
         "cancel": s.cancel.as_deref().unwrap_or("Escape"),
         "dictation": s.dictation,
         "dictationActive": s.dictation.as_deref().is_some_and(active),
-        "appChoices": crate::desktop_dev(app).then(|| s.app_choices.iter().map(|(key,choice)|json!({
+        "appChoices": voice_control(app).then(|| s.app_choices.iter().map(|(key,choice)|json!({
             "key":key,"heard":choice.heard,"name":choice.name
         })).collect::<Vec<_>>()),
     });

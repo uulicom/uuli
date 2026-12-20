@@ -18,8 +18,8 @@
     running = true;
     try {
       await refresh();
-      if (stopped || !download || download.ready) return;
-      timer = setInterval(() => void refresh().catch(() => {}), 1000);
+      if (stopped || !download) return;
+      if (!download.ready) timer = setInterval(() => void refresh().catch(() => {}), 1000);
       const response = await fetch('/api/models', { method: 'POST' });
       if (!response.ok) throw Error();
       download = null;
@@ -32,9 +32,8 @@
   }
   onMount(() => {
     void start();
-    const retry = () => {
-      if (failed) void start();
-    };
+    // Search may already be ready when a voice controls download was interrupted.
+    const retry = () => void start();
     window.addEventListener('online', retry);
     return () => {
       clearInterval(timer);
@@ -55,7 +54,8 @@
     {:else if download}
       Preparing local search ({Math.floor(download.bytes / 1000000)} of {Math.ceil(
         download.total / 1000000
-      )} MB). Voice, dictation and reactions download when used. These downloads send no personal content.
+      )} MB). Voice controls download next in the background (320 MB). These downloads send no personal
+      content.
     {/if}
   </aside>
 {/if}

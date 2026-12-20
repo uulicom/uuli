@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { platform } from '#lib/platform.svelte.ts';
   import { holdComposer } from '#lib/voice/composer-dictation.ts';
   import { HUD_CHANNEL, hudCounts, type HudChat } from '#lib/chats/hud.ts';
   import { followPermits, permits } from '#lib/permits/permits.svelte.ts';
@@ -1399,7 +1400,8 @@
     const start = nativeAudio(h, 'start');
     // Never wait for speech weights before recording or releasing the shortcut.
     void post({ action: 'prepare-speech' }, h.trace);
-    if (devProfile && h.kind === 'agent') void post({ action: 'prepare-decision' }, h.trace);
+    if (platform.voiceControl && h.kind === 'agent')
+      void post({ action: 'prepare-decision' }, h.trace);
     voiceState(h.trace, h.kind, 'opening');
     void shell('pill_keys', {
       voice: true,
@@ -1625,7 +1627,7 @@
         response?.error || editor?.error || 'Check the original field before pasting.';
       return fail(problem + ' ' + recovery);
     }
-    const control = devProfile && !paths.length ? windowRequest(words) : null;
+    const control = platform.voiceControl && !paths.length ? windowRequest(words) : null;
     if (control) {
       transcribing = true;
       if (devProfile === 'daily') void post({ action: 'window-test', instruction: words }, h.trace);
@@ -1671,10 +1673,10 @@
         );
       return fail('I couldn’t confirm the window change.');
     }
-    const request = devProfile && !paths.length ? launchRequest(words) : null;
+    const request = platform.voiceControl && !paths.length ? launchRequest(words) : null;
     if (request) {
       transcribing = true;
-      const answer = await post<{ decision: string }>(
+      const answer = await post<{ decision: string; bytes?: number; total?: number }>(
         { action: 'launch', instruction: words },
         h.trace
       );
@@ -1749,6 +1751,15 @@
         return fail('I couldn’t find that app. Try its name from Applications.');
       if (status === 'uncertain')
         return fail('Did you want me to open an app? Try “Open” and its name.');
+      if (status === 'downloading' && answer?.total) {
+        return fail(
+          'Downloading voice controls (' +
+            Math.floor((answer.bytes ?? 0) / 1000000) +
+            ' of ' +
+            Math.ceil(answer.total / 1000000) +
+            ' MB). Ask again when ready.'
+        );
+      }
       if (status === 'unavailable' || !status)
         return fail('Local app commands aren’t ready. Try again in a moment.');
       return fail(

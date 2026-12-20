@@ -22,14 +22,14 @@ import { fromShell, lock, startSignIn } from '#lib/server/sign-in.ts';
 import { restoreDevPage, whileCommandsRun, commandsRunning } from '#lib/server/live/guard.ts';
 import { recoverPreviewFiles } from '#lib/server/live/preview-files.ts';
 import { prune } from '#lib/server/live/journal.ts';
-import { modelStore, searchPack } from '#lib/server/model-packs.ts';
+import { modelStore, prepareLocalModels, searchPack } from '#lib/server/model-packs.ts';
 import { useSavedEmbedder } from '#lib/server/embedder.ts';
 import { forgetOneTimeCodes } from '#lib/server/codes.ts';
 import { releaseHeld } from '#lib/server/ready/index.ts';
 import { startPulls } from '#lib/server/live/pull-watch.ts';
 import { startWatcher } from '#lib/server/watch/sweep.ts';
 import { answering, watchStalls } from '#lib/server/timing.ts';
-import { desktopDev, isScratchCopy, macDesktop } from '#lib/server/homes.ts';
+import { desktopDev, isScratchCopy } from '#lib/server/homes.ts';
 import { memorySecrets, trashFiles, useSecretStore } from '@uuli/platform';
 
 // A scratch copy keeps its secrets in this process: it never reads or writes the Mac's Keychain,
@@ -86,7 +86,7 @@ if (history() && !gDiagnostics.uuliDiagnosticsStarted) {
 // A development reload is still the same process. Honor a pending reset only on restart.
 const g = globalThis as unknown as { uuliPruneClock?: ReturnType<typeof setInterval> };
 if (!g.uuliPruneClock) {
-  if (macDesktop()) recoverPreviewFiles();
+  if (import.meta.env?.DEV && desktopDev()) recoverPreviewFiles();
   startupStep('memory');
   try {
     await maintainMemory();
@@ -114,7 +114,7 @@ try {
   // An update can start on Home. Restore the chosen model before background work.
   const store = modelStore();
   if (store && (await (await memory()).getSetting('access')))
-    void store.ensure(searchPack(chosen)).catch(() => {});
+    void prepareLocalModels(store, searchPack(chosen)).catch(() => {});
 } catch (e) {
   record('startup.failed', {}, 'error', framesOf(e));
   console.error('uuli: startup failed');

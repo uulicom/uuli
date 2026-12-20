@@ -23,6 +23,7 @@ test('model controls, persistence, shared speech recognition and profile boundar
   const packs: string[] = [];
   t.mock.module('../src/lib/server/model-packs.ts', {
     exports: {
+      modelStore: () => undefined,
       ensureModel: async (key: string) => {
         packs.push(key);
       }

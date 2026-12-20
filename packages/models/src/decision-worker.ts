@@ -1,7 +1,7 @@
 import { loadDecision } from './decima.ts';
 
 process.on('disconnect', () => process.exit(0));
-const loading = loadDecision();
+const loading = loadDecision(process.argv[2]);
 process.on('message', async ({ id, words }: { id: number; words: string }) => {
   try {
     const decide = await loading;

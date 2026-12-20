@@ -70,6 +70,8 @@ The release build uses FFmpeg to encode the fixed setup lines with the approved 
 
 For an app-only change, keep the same pins. For a model change, prepare only the changed data archives from the approved inputs, include the notices and licences, and exclude programs and voice identities. Use a new versioned path such as `search/v2.tar.gz`. Never overwrite an existing version. Set `Cache-Control: public, max-age=31536000, immutable`. Upload changed archives first, then the new versioned manifest to `models.uuli.com`. Keep previous files available. Change the manifest name in `packages/models/scripts/check-runtime.ts`, its test and the reviewed `runtime.json` together.
 
+For voice controls, the source check fetches the pinned Decima Base Clean INT8 files and compares the prepared data with the reviewed runtime manifest. The separate `decima` pack contains the nine verified classifier files under `uuli/decima/`, including LICENSE and NOTICE. Never copy the surrounding development folder.
+
 Run `node packages/models/scripts/check-runtime.ts sources packages/models/assets` after fetching the shipping inputs. Run `node packages/models/scripts/check-runtime.ts public` to check the public manifest, sizes and SHA-256 digests. Both checks must pass before a draft can be prepared. GitHub needs no R2 write credentials.
 
 ### Dictation downloads

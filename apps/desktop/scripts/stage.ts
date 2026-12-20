@@ -67,6 +67,7 @@ const LEAVE_OUT = new Set([
   'tests',
   'scripts',
   'assets',
+  'dev-assets',
   '.build',
   'tsconfig.json',
   '.turbo'
@@ -571,6 +572,14 @@ async function smoke(withPostgres: boolean): Promise<void> {
         if (h.memory !== want) throw new Error(`Memory opened on ${h.memory}, not ${want}`);
         console.log(`Smoke: memory opened on ${h.memory}.`);
         if (process.platform === 'darwin') {
+          const caps = (await fetch(`http://127.0.0.1:${port}/api/platform`, { headers }).then(
+            (r) => r.json()
+          )) as { macDesktop?: boolean; voiceControl?: boolean };
+          if (!caps.macDesktop || !caps.voiceControl)
+            throw Error('Mac desktop features missing from release');
+          const creds = await fetch(`http://127.0.0.1:${port}/api/credentials`, { headers });
+          if (!creds.ok) throw Error('Project credentials unavailable: ' + creds.status);
+          console.log('Smoke: desktop features and project credentials available.');
           const chat = await fetch(`http://127.0.0.1:${port}/api/agent-tools?preview`, { headers });
           await checkChatDefaults(chat);
           console.log('Smoke: desktop chat tools are available with permissions off.');

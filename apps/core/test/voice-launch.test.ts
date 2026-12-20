@@ -56,7 +56,7 @@ test('never act on quoted words, negation, questions about opening or additional
 });
 
 useThrowawayHome('app-routing', { scan: true });
-test('the pill API rejects marked and invalid requests and never grants access outside Dev', async () => {
+test('the pill API rejects marked and invalid requests and never grants access in a standalone server', async () => {
   const { POST } = await import('../src/routes/api/pill/+server.ts');
   const request = (body: object) =>
     POST({

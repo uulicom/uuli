@@ -44,7 +44,7 @@ test('the release verifies every pinned archive, rejecting redirects', async (t)
       : new Response(new Uint8Array(archives.get(String(url))!));
   });
   assert.deepEqual(urls, [
-    m.baseUrl + 'manifest-v1.json',
+    m.baseUrl + 'manifest-v2.json',
     ...Object.values(m.packs).map((p) => m.baseUrl + p.path)
   ]);
   m.packs.search.files[0].sha256 = '0'.repeat(64);
@@ -60,6 +60,7 @@ test('the release verifies every pinned archive, rejecting redirects', async (t)
 
 test('a missing pack or an unapproved host or path stops before any request', async () => {
   for (const change of [
+    (m: typeof pinned) => delete m.packs.decima,
     (m: typeof pinned) => delete m.packs.voice,
     (m: typeof pinned) => (m.baseUrl = 'https://other.example/'),
     (m: typeof pinned) => (m.packs.search.path = '../search/v1.tar.gz')

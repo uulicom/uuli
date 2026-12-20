@@ -8,7 +8,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { sha256 } from './shipping.ts';
 
 const origin = 'https://models.uuli.com/';
-const remote = 'manifest-v1.json';
+const remote = 'manifest-v2.json';
 type File = { path: string; bytes: number; sha256: string };
 type Pack = File & { files: File[] };
 export type Manifest = { format: number; baseUrl: string; packs: Record<string, Pack> };
@@ -17,6 +17,7 @@ export const pinned: Manifest = JSON.parse(
 );
 
 const directories: Record<string, string[]> = {
+  decima: ['uuli/decima'],
   search: ['Xenova/multilingual-e5-small'],
   english: ['Xenova/bge-small-en-v1.5', 'uuli/moments'],
   reactions: ['uuli/heads', 'uuli/reactions'],
@@ -43,7 +44,7 @@ function validate(m: Manifest) {
 }
 
 // Check before staging, so this works even after the installer drops the weights.
-export async function checkSources(root: string, m = pinned) {
+export async function checkSources(root: string, m = pinned, decima?: string) {
   validate(m);
   for (const [key, folders] of Object.entries(directories)) {
     const expected = m.packs[key].files.filter(
@@ -51,13 +52,13 @@ export async function checkSources(root: string, m = pinned) {
     );
     const found: File[] = [];
     for (const folder of folders) {
-      const dir = join(root, folder);
+      const dir = key === 'decima' && decima ? decima : join(root, folder);
       for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
         if (entry.isDirectory()) continue;
         if (!entry.isFile()) throw Error('Unexpected model file type');
         const path = join(entry.parentPath, entry.name);
         found.push({
-          path: relative(root, path).split(sep).join('/'),
+          path: folder + '/' + relative(dir, path).split(sep).join('/'),
           bytes: lstatSync(path).size,
           sha256: await sha256(path)
         });
@@ -99,7 +100,12 @@ export async function checkPublic(m = pinned, get: typeof fetch = fetch) {
 
 if (import.meta.main) {
   const [mode, path] = process.argv.slice(2);
-  if (mode === 'sources' && path) await checkSources(path);
-  else if (mode === 'public') await checkPublic();
+  if (mode === 'sources' && path) {
+    const { execFileSync } = await import('node:child_process');
+    execFileSync(process.execPath, [join(import.meta.dirname, 'prepare-decima.mjs'), '--fetch'], {
+      stdio: 'inherit'
+    });
+    await checkSources(path, pinned, join(import.meta.dirname, '../dev-assets/decima'));
+  } else if (mode === 'public') await checkPublic();
   else throw Error('Expected sources <assets> or public');
 }
