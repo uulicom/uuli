@@ -73,6 +73,11 @@ static void tick(void) {
     pending();
 }
 
+static void copied(void *out, const void *bytes, size_t length) {
+    *(size_t *)out = length;
+    assert(((const float *)bytes)[length / sizeof(float) - 1] == .25f);
+}
+
 int main(void) {
     @autoreleasepool {
         dispatch_sync(work(), ^{
@@ -148,6 +153,27 @@ int main(void) {
           atomic_store(&held, 0);
           tick();
           assert(!timer);
+
+          // Advance a synthetic recording past the old two-minute cutoff.
+          begin(9);
+          assert(HoldSeconds == 600);
+          clip.audio.length = 121 * 48000 * sizeof(float);
+          buffer.floatChannelData[0][0] = .25f;
+          clip.engine.tap(buffer, when);
+          tick();
+          assert(clip.state == Live && !timer);
+          expireRecording(9);
+          assert(!atomic_load(&held) && !clip.engine && timer);
+        });
+        size_t length = 0;
+        assert(uuli_mic_read(9, &length, copied) == Live);
+        assert(length == (121 * 48000 + 1) * sizeof(float));
+        assert(uuli_mic_read(9, &length, copied) == Unavailable);
+        dispatch_sync(work(), ^{
+          tick();
+          begin(10);
+          expireRecording(9);
+          assert(atomic_load(&held) == 10);
         });
     }
     return 0;

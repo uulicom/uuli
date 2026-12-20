@@ -1,15 +1,36 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { micMessage, micState, monoSamples, warpDictation } from '../src/routes/pill/voice.ts';
+import {
+  HOLD_SECONDS,
+  timeLeft,
+  micMessage,
+  micState,
+  monoSamples,
+  warpDictation
+} from '../src/routes/pill/voice.ts';
 import {
   activeShortcut,
+  ModifierRecorder,
   cancelShortcutMatches,
   shortcutLabel,
   voiceShortcut
 } from '../src/lib/settings/voice-shortcut.ts';
 
+test('long holds show time remaining and fit one local transcription request', () => {
+  assert.equal(timeLeft(HOLD_SECONDS), '10:00');
+  assert.equal(timeLeft(HOLD_SECONDS - 120), '8:00');
+  assert.equal(timeLeft(9.8), '0:10');
+  assert.equal(timeLeft(-1), '0:00');
+  assert.ok(HOLD_SECONDS * 16000 * Float32Array.BYTES_PER_ELEMENT < 50_000_000);
+  assert.equal(shortcutLabel('Command+Comma'), 'Command + ,');
+});
+
 test('voice shortcuts use the physical key and Mac modifier names', () => {
   const press = { code: 'KeyV', ctrlKey: true, altKey: true, metaKey: false, shiftKey: false };
+  assert.equal(voiceShortcut({ ...press, code: 'F13', ctrlKey: false, altKey: false }), 'F13');
+  assert.equal(voiceShortcut({ ...press, code: 'F21' }), null);
+  assert.equal(voiceShortcut({ ...press, code: 'BracketRight' }), 'Control+Alt+BracketRight');
+  assert.equal(voiceShortcut({ ...press, code: 'NumpadEnter' }), 'Control+Alt+NumpadEnter');
   assert.equal(voiceShortcut(press), 'Control+Alt+KeyV');
   assert.equal(shortcutLabel(voiceShortcut(press)!), 'Control + Option + V');
   assert.equal(shortcutLabel('Command+Digit3'), 'Command + 3');
@@ -87,4 +108,34 @@ test('a custom Cancel replaces plain Escape and does not take Force Quit', () =>
   assert.ok(!cancelShortcutMatches({ ...plain, metaKey: true, altKey: true }, 'Escape'));
   assert.ok(!cancelShortcutMatches(plain, 'Control+KeyX'));
   assert.ok(cancelShortcutMatches({ ...plain, ctrlKey: true, code: 'KeyX' }, 'Control+KeyX'));
+});
+
+test('record a lone modifier on release and never fall back to it after another key', () => {
+  const r = new ModifierRecorder();
+  for (const [key, flag, expected] of [
+    ['Meta', 'metaKey', 'Command'],
+    ['Alt', 'altKey', 'Alt'],
+    ['Control', 'ctrlKey', 'Control'],
+    ['Shift', 'shiftKey', 'Shift']
+  ] as const) {
+    const up = {
+      key,
+      code: key + 'Left',
+      type: 'keyup',
+      metaKey: false,
+      altKey: false,
+      ctrlKey: false,
+      shiftKey: false
+    };
+    const down = { ...up, type: 'keydown', [flag]: true };
+    assert.equal(r.record(up), null);
+    assert.equal(r.record(down), null);
+    assert.equal(r.record(up), expected);
+    r.record(down);
+    r.record({ ...down, key: 'c', code: 'KeyC' });
+    assert.equal(r.record(up), null);
+    r.record(down);
+    r.record({ ...down, key: 'Control', code: 'ControlRight', ctrlKey: true });
+    assert.equal(r.record(up), null);
+  }
 });

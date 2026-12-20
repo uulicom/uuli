@@ -1,7 +1,7 @@
 // Only the shell's two local views participate. Discovery carries a one-use
 // channel name, never the draft, chat identity or spoken words.
 const discovery = 'uuli-composer-dictation';
-const lifetime = 180_000;
+const lifetime = 12 * 60_000;
 
 function focused(box: HTMLTextAreaElement) {
   return (

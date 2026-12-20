@@ -18,7 +18,8 @@ const held = new Map<string, Held>();
 export async function holdEditor(mode: Held['mode'], pid: number) {
   if (!Number.isSafeInteger(pid) || pid <= 0 || isSandboxed() || isScratchCopy())
     return { error: 'This needs the Uuli Mac app.' };
-  const child = held.size < 4 ? await startEditor() : null;
+  const child =
+    held.size < 4 ? await startEditor(mode === 'dictate' ? 12 * 60_000 : undefined) : null;
   if (!child?.stdin || !child.stdout)
     return { error: 'Uuli could not reach the typing field. Try again.' };
   const { stdin } = child;

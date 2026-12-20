@@ -25,7 +25,7 @@ pub(super) fn start() -> Option<Hold> {
 fn control(held: mpsc::Receiver<()>) {
     // A second hold must not race the previous one's resume.
     static PLAYER: Mutex<()> = Mutex::new(());
-    let deadline = Instant::now() + Duration::from_secs(120);
+    let deadline = Instant::now() + Duration::from_secs(600);
     let Ok(_guard) = PLAYER.lock() else { return };
     if !matches!(held.try_recv(), Err(mpsc::TryRecvError::Empty)) {
         return;

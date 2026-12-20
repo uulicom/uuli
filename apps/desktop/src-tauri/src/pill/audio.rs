@@ -266,6 +266,16 @@ pub fn pill_audio(id: u32, action: String) -> Result<Response, &'static str> {
                 let state = uuli_mic_read(id, std::ptr::null_mut(), copy_bytes);
                 data.push(state as u8);
             }
+            // Recover text without authorizing any action while the key is still down.
+            "recover" if press.started => {
+                press.cancel(id);
+                uuli_mic_end(id, false);
+                drop(press);
+                let state = uuli_mic_read(id, std::ptr::from_mut(&mut data).cast(), copy_bytes);
+                if data.is_empty() {
+                    data.push(state as u8);
+                }
+            }
             "finish" if press.started && press.mode.is_none() => {
                 drop(press);
                 let state = uuli_mic_read(id, std::ptr::from_mut(&mut data).cast(), copy_bytes);

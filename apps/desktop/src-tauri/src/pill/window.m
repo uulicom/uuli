@@ -89,7 +89,7 @@ void uuli_window_begin(unsigned int token, pid_t pid) {
         if (pid > 0 && pid != getpid() && AXIsProcessTrusted() && !IsSecureEventInputEnabled() &&
             NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == pid)
             original = focused(pid);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 130 * NSEC_PER_SEC), queue(), ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 660 * NSEC_PER_SEC), queue(), ^{
           if (held == token) original = nil;
         });
       }

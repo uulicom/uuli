@@ -51,6 +51,8 @@
     micReason,
     micState,
     monoSamples,
+    HOLD_SECONDS,
+    timeLeft,
     type Hold,
     type Editor
   } from './voice.ts';
@@ -274,6 +276,8 @@
   let micChoice = $state('');
   let micError = '';
   let micPermission = $state(false);
+  let remaining = $state(HOLD_SECONDS);
+  let countdown: ReturnType<typeof setInterval> | undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let marks = $state<Strokes>([]);
   let chat = $state('');
@@ -1430,6 +1434,7 @@
 
   function cancelVoice() {
     clearTimeout(timeout);
+    clearInterval(countdown);
     if (held) {
       void nativeAudio(held, 'cancel');
       voiceState(held.trace, held.kind, 'cancelled');
@@ -1447,7 +1452,10 @@
     level = 0;
   }
 
-  async function nativeAudio(h: Hold, action: 'start' | 'status' | 'finish' | 'cancel') {
+  async function nativeAudio(
+    h: Hold,
+    action: 'start' | 'status' | 'finish' | 'recover' | 'cancel'
+  ) {
     const data = await shell<ArrayBuffer | number[]>('pill_audio', { id: h.id, action });
     return data ? new Uint8Array(data) : new Uint8Array([micState.unavailable]);
   }
@@ -1526,7 +1534,8 @@
     await check();
   }
 
-  async function endHold(h: Hold) {
+  async function endHold(h: Hold, recover = false) {
+    clearInterval(countdown);
     h.released = true;
     clearTimeout(meter);
     clearTimeout(timeout);
@@ -1539,7 +1548,7 @@
     let decoded = false;
     try {
       // Key-up may beat the first status poll. Always collect the native recording.
-      const bytes = await nativeAudio(h, 'finish');
+      const bytes = await nativeAudio(h, recover ? 'recover' : 'finish');
       if (h !== held) return;
       if (bytes.length <= 1) {
         cancelVoice();
@@ -1560,6 +1569,16 @@
         : '';
       if (h !== held) return;
       transcribing = false;
+      if (recover && words) {
+        // A timeout isn't a release. No automatic paste, app action or provider request.
+        clearTimeout(timeout);
+        void h.editor?.then(releaseEditor);
+        held = null;
+        transcript = words;
+        micPermission = false;
+        left = false;
+        return fail('Recording stopped at 10 minutes. Your transcript is ready to copy.');
+      }
       await finishHold(h, words);
     } catch (error) {
       if (h !== held) return;
@@ -1618,13 +1637,24 @@
     choosingMic = false;
     micChoice = '';
     held = h;
-    timeout = setTimeout(() => {
-      if (held === h) {
-        cancelVoice();
-        voiceState(h.trace, h.kind, 'timeout');
-        fail('Recording timed out. Hold the shortcut to try again.');
+    remaining = HOLD_SECONDS;
+    const deadline = performance.now() + HOLD_SECONDS * 1000;
+    // Renew the local recognizer only while the shortcut is still held.
+    let warmUntil = performance.now() + 100_000;
+    countdown = setInterval(() => {
+      const now = performance.now();
+      remaining = Math.max(0, Math.ceil((deadline - now) / 1000));
+      if (now >= warmUntil && remaining > 0 && held === h && !h.released) {
+        warmUntil = now + 100_000;
+        void post({ action: 'prepare-speech' }, h.trace);
       }
-    }, 120000);
+    }, 500);
+    timeout = setTimeout(() => {
+      if (held === h && !h.released) {
+        voiceState(h.trace, h.kind, 'timeout');
+        void endHold(h, true);
+      }
+    }, HOLD_SECONDS * 1000);
     void beginHold(h);
   }
 
@@ -2116,6 +2146,9 @@
       cancel: (ticket) => {
         if (ticket === cancelTicket && canCancel) cancelPill();
       },
+      interruptHold: (id) => {
+        if (held?.id === id && !held.released) cancelPill();
+      },
       cancelChanged: (binding) => {
         cancelKey = binding;
       },
@@ -2197,6 +2230,7 @@
       if (transcribing || held.released) return 'Transcribing…';
       if (micPermission) return 'Allow microphone access';
       if (starting) return 'Opening microphone…';
+      if (remaining <= 30) return 'Release to finish';
       return held.kind === 'agent' && held.draw
         ? 'Marks include whole windows'
         : 'Uuli’s listening';
@@ -2461,12 +2495,16 @@
           {:else}
             <span class="truncate">{working}</span>
           {/if}
-          {#if unfolded && !preview}
-            <span class="text-caption text-content-muted ms-auto shrink-0">Ask Uuli</span>
-          {:else if held && !held.released}
-            <span class="text-caption text-content-muted shrink-0">
-              {held.kind === 'agent' ? 'Ask Uuli' : 'Dictation'}
+          {#if held && !held.released}
+            <span
+              class="text-caption ms-auto shrink-0 tabular-nums"
+              class:text-status-caution-label={remaining <= 30}
+              title="Recording time remaining"
+            >
+              {timeLeft(remaining)} left
             </span>
+          {:else if unfolded && !preview}
+            <span class="text-caption text-content-muted ms-auto shrink-0">Ask Uuli</span>
           {/if}
         </span>
       {:else if !unfolded}
@@ -2553,7 +2591,7 @@
           <textarea
             class="field text-body resize-none px-3 py-2"
             rows="3"
-            aria-label="Dictation transcript"
+            aria-label="Voice transcript"
             bind:value={transcript}></textarea>
           <div class="flex gap-2">
             <Button size="sm" onclick={copy}>Copy transcript</Button>

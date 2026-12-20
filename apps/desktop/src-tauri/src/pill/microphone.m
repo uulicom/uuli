@@ -8,7 +8,7 @@
 #import <os/log.h>
 
 typedef enum { Opening, Permission, Live, Denied, Unavailable, Silent, Disconnected, Interrupted } MicState;
-enum { StartupRetries = 2, StartupChecks = 7 };
+enum { StartupRetries = 2, StartupChecks = 7, HoldSeconds = 600 };
 
 // Only inspect device metadata. Listing inputs must never open a recording stream.
 static NSString *deviceString(AudioDeviceID device, AudioObjectPropertySelector selector) {
@@ -196,7 +196,7 @@ static void startEngine(UuliRecording *take, double pressTime) {
       const float *samples = buffer.floatChannelData[0];
       @synchronized(active) {
           if (atomic_load(&held) != token || active.state == Interrupted ||
-              active.audio.length >= rate * 120 * sizeof(float))
+              active.audio.length >= rate * HoldSeconds * sizeof(float))
               return;
           [active.audio appendBytes:samples length:buffer.frameLength * sizeof(float)];
           if (active.state != Opening)
@@ -300,6 +300,17 @@ static void record(UuliRecording *take, double pressTime, unsigned retries) {
     }
 }
 
+static void expireRecording(uint32_t token) {
+    uint32_t expected = token;
+    if (atomic_compare_exchange_strong(&held, &expected, 0) && clip.token == token) {
+        stopEngine(clip);
+        // Allow a delayed webview to collect the final buffer, then discard it.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), work(), ^{
+            if (clip.token == token) clip = nil;
+        });
+    }
+}
+
 void uuli_mic_start(uint32_t token, const char *uid) {
     NSString *selected = uid ? [[NSString alloc] initWithUTF8String:uid] : nil;
     atomic_store(&held, token);
@@ -333,12 +344,8 @@ void uuli_mic_start(uint32_t token, const char *uid) {
           clip.state = Denied;
       }
     });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_SEC), work(), ^{
-      uint32_t expected = token;
-      if (atomic_compare_exchange_strong(&held, &expected, 0) && clip.token == token) {
-          stopEngine(clip);
-          clip = nil;
-      }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)HoldSeconds * NSEC_PER_SEC), work(), ^{
+      expireRecording(token);
     });
 }
 
