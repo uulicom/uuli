@@ -255,11 +255,10 @@ function render(md: string, parts?: Part[]): string {
         parts &&
         !inItem &&
         i < lines.length &&
+        lines[i].trim() === fence[2] &&
         /^(?:svg|xml|image\/svg\+xml|html|)$/.test(language) &&
         source.length <= 1_000_000 &&
-        /^\s*(?:<\?xml[^>]*>\s*)?<svg\b[\s\S]*<\/svg>\s*$/i.test(
-          source.replace(/<!--[\s\S]*?-->/g, '')
-        )
+        /^\s*(?:<\?xml[^>]*>\s*)?<svg\b[\s\S]*<\/svg>\s*$/i.test(source)
       ) {
         if (out.length) parts.push({ html: out.splice(0).join('') });
         parts.push({ drawing: source });
