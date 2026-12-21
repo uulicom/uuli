@@ -7,8 +7,9 @@
   let {
     sets,
     chat,
+    latest = false,
     drafts = []
-  }: { sets: WorkSet[]; chat: string; drafts?: { text: string }[] } = $props();
+  }: { latest?: boolean; sets: WorkSet[]; chat: string; drafts?: { text: string }[] } = $props();
   const summary = $derived(changeSummary(sets));
   const split = $derived(
     new Set(
@@ -60,7 +61,7 @@
   </div>
 {/if}
 {#each summary.visible as set (set.code ?? set.id)}
-  <ChangeCard wholeSet={!set.partial && !split.has(set.id)} {set} {chat} {drafts} />
+  <ChangeCard wholeSet={!set.partial && !split.has(set.id)} {set} {chat} {drafts} {latest} />
 {/each}
 {#if summary.folded.length}
   <div class="flex min-w-0 flex-col gap-2">

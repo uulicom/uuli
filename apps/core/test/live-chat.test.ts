@@ -1200,3 +1200,123 @@ test('a current permission card can continue once, without replaying the request
     }
   }
 });
+
+test(
+  'only a complete reviewed batch explicitly paused for checks can resume its own answer',
+  { timeout: 30000 },
+  async () => {
+    const { createChat, say, waiting, getChat } = await import('#lib/server/chats.ts');
+    const { POST } = await import('../src/routes/api/changes/[id]/+server.ts');
+    const { GET } = await import('../src/routes/api/chats/[id]/+server.ts');
+    const agent = { cli: 'codex' as const };
+    await (await memory()).setSetting('access', { ...ACCESS, agent, liveWrites: true });
+    for (const action of [
+      'plain',
+      'unmarked',
+      'revised',
+      'stale',
+      'partial',
+      'skipped',
+      'discard',
+      'resume'
+    ]) {
+      const { id } = await createChat({});
+      const first = action + '-a.html',
+        second = action + '-b.html';
+      const path = (file: string) => '~/Documents/' + file;
+      const target = join(home, 'Documents', second);
+      writeFileSync(target, '<main>Old</main>');
+      let proposed = false;
+      const resumed: string[] = [];
+      useCliRunner(
+        fakeCli(async (run) => {
+          if (!run.env?.UULI_LOCAL_TOKEN) return { text: 'Ready.' };
+          if (JSON.stringify(run).includes('Continue the pending user request')) {
+            resumed.push(JSON.stringify(run));
+            return { text: 'Checks complete.' };
+          }
+          if (proposed) return { text: 'A later reply.' };
+          proposed = true;
+          await callThrough(run, 'write_file', {
+            path: path(first),
+            text: '<main>First</main>',
+            because: 'Create the first file',
+            check_after_apply: action === 'revised'
+          });
+          await readThrough(run, { path: path(second), lines: 100 });
+          await callThrough(run, 'edit_file', {
+            path: path(second),
+            old_text: 'Old',
+            new_text: 'New',
+            because: 'update the second file',
+            check_after_apply: action !== 'unmarked' && action !== 'revised'
+          });
+          // Prose alone can never arm the continuation.
+          return { text: 'I paused before running checks. Please apply the changes.' };
+        }).runner
+      );
+      const line = (await say(
+        id,
+        'Create the first file and update the second file, then run tests.'
+      ))!.reply.id;
+      const read = async () =>
+        (await (await GET({ params: { id } } as never)).json()).messages.find(
+          (m: { id: string }) => m.id === line
+        ).sets[0];
+      const card = await read();
+      assert.equal(card.items.length, 2);
+      assert.equal(
+        card.checksWaiting,
+        action === 'unmarked' || action === 'revised' ? undefined : 2
+      );
+      assert.ok(card.code);
+      const click = async (body: object) =>
+        (
+          await POST({
+            params: { id: card.id },
+            request: new Request('http://localhost/api/changes/' + card.id, {
+              method: 'POST',
+              body: JSON.stringify(body)
+            })
+          } as never)
+        ).json();
+      const only = card.items.map((i: { id: string }) => i.id);
+      if (action === 'stale') await say(id, 'Leave the checks for later.');
+      if (action === 'skipped') writeFileSync(target, 'Changed while waiting');
+      if (action === 'resume')
+        await assert.rejects(click({ apply: card.code, continue: 'untrusted prompt' }), {
+          status: 400
+        });
+      const body =
+        action === 'discard'
+          ? { discard: card.code }
+          : {
+              apply: card.code,
+              only: action === 'partial' ? only.slice(0, 1) : only,
+              continue: action !== 'plain',
+              update: 'untrusted prompt'
+            };
+      const result = await click(body);
+      assert.equal(result.ok, true, action);
+      assert.equal(!!result.continued, action === 'resume', action);
+      if (action === 'skipped') assert.equal(result.skipped, 1);
+      if (action === 'partial') {
+        assert.equal(result.applied, 1);
+        const remaining = await read();
+        assert.equal(remaining.checksWaiting, undefined);
+        assert.equal((await click({ apply: remaining.code, continue: true })).continued, false);
+      }
+      assert.equal((await click(body)).ok, false);
+      for (let i = 0; i < 500 && waiting(id).thinking; i++)
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.equal(waiting(id).thinking, false);
+      assert.equal(resumed.length, action === 'resume' ? 1 : 0, action);
+      if (action === 'resume') {
+        assert.match(resumed[0], /The reviewed file changes were applied/);
+        assert.doesNotMatch(resumed[0], /untrusted prompt/);
+        assert.equal(readFileSync(target, 'utf8'), '<main>New</main>');
+        assert.equal((await getChat(id))!.messages.filter((m) => m.role === 'you').length, 1);
+      }
+    }
+  }
+);

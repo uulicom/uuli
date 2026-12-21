@@ -231,6 +231,8 @@ export function trustedDocument(name: string) {
   );
 }
 
+type FileRequest = BecauseSaid & { checkAfterApply?: boolean };
+
 /**
  * One file change, waiting or applied. `text` null deletes. Applies in a work session (inside the
  * turn's budget), waits for Apply otherwise.
@@ -243,7 +245,7 @@ async function change(
   before: string | null,
   text: string | null,
   made?: { bytes?: Buffer; binary: true; doc?: Item['doc']; words?: string },
-  bs: BecauseSaid = {}
+  { checkAfterApply, ...bs }: FileRequest = {}
 ): Promise<LiveRead> {
   if (text !== null && !made && /\.svg$/i.test(c.path) && !validSvg(text)) return said(svgError);
   const name = c.path.slice(c.root.path.length + 1);
@@ -435,6 +437,7 @@ async function change(
   if (JSON.stringify(pending()) !== proposal)
     return said('The review changed. Read the file again before editing.');
   const item = wait(set, {
+    checkAfterApply,
     ...(overlap ? { dirty: true } : {}),
     kind,
     path: c.path,
@@ -580,7 +583,7 @@ export async function editFile(
   oldText: string,
   newText: string,
   all: boolean,
-  bs: BecauseSaid = {},
+  bs: FileRequest = {},
   saveAs?: string,
   edits: { old_text: string; new_text: string; all?: boolean }[] = []
 ): Promise<LiveRead> {
@@ -639,7 +642,7 @@ export async function writeFile(
   turn: LiveTurn,
   asked: string,
   text: string,
-  bs: BecauseSaid = {}
+  bs: FileRequest = {}
 ): Promise<LiveRead> {
   const w = writer(turn);
   if (typeof w === 'string') return said(w);
