@@ -1,0 +1,3 @@
+Decision (2026-12-21, @joshxpierce and Codex): Explain a blocked native request before the provider asks for an approval the user cannot give. Keep user declines separate. Use fixed reasons and never echo request data. Claude receives the reason in its denial. Codex receives its normal decision, then one notice per reason on the matching active turn. Never replay a notice or start a turn for it.
+
+When a connected command fails in a trusted developer session, keep useful error lines after masking saved values and sensitive content. The command runner still withholds incomplete captures. The result stays fenced and passes through the usual outbound gate. Progress and diagnostics get no raw command output.

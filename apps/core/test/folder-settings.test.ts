@@ -323,6 +323,10 @@ test('private CLI setup works through the chat tool with no session, values stay
     assert.match(JSON.stringify(await connect()), /Check Connected tools/);
     assert.equal(permitAsks().length, 0);
     await mem.setSetting(connectorKey(chat), true);
+    const absent = await request('missing-meadow-cli', undefined, { action: 'lookup_cli' });
+    assert.match(JSON.stringify(absent), /node_modules.*PATH.*offer install_tool now/);
+    assert.doesNotMatch(JSON.stringify(absent), /installed login|Do not propose a global/);
+    assert.equal(permitAsks().length, 0);
     const wrongScope = await request('meadowctl', ['MEADOW_TOKEN'], { folder: 'Other' });
     assert.match(JSON.stringify(wrongScope), /Omit folder and project/);
     assert.equal(permitAsks().length, 0);
@@ -443,6 +447,11 @@ if (token && process.argv.slice(2).join(' ') === 'usage -Q org_id=org-example-ab
   console.log(JSON.stringify({usage:[{project_id:'crimson-dandelion-58409217',units:5,token,echo:Buffer.from(token).toString('hex')}]}));
   process.exit(0);
 }
+if (process.argv[2] === 'missing-worker') {
+  console.error('Worker not found [code: 10007] for ' + token);
+  console.error('Trace H9j8bA2T9zqPfY7d2qk932em6Tsczl');
+  process.exit(1);
+}
 if (process.argv[2] === 'bad-command') {
   console.error('Error: EPERM: operation not permitted, open credential_' + token + '.js');
   process.exit(1);
@@ -557,6 +566,18 @@ console.log(JSON.stringify({loggedIn:true,accounts:mismatch?[]:[{id:process.env.
       assert.match(JSON.stringify(failed), /file permission error/);
       assert.match(receipts.at(-1) ?? '', /file permission error/);
       assert.ok(!JSON.stringify([failed, receipts]).includes(values[0]));
+      const native = active.native!;
+      active.native = { ...native, trusted: true };
+      const missing = await request('meadowctl', undefined, {
+        action: 'run_cli',
+        args: ['missing-worker']
+      });
+      active.native = native;
+      assert.equal(missing.result._meta['uuli/outcome'], 'failed');
+      assert.match(JSON.stringify(missing), /Worker not found/);
+      assert.doesNotMatch(JSON.stringify(missing), /H9j8/);
+      assert.ok(!JSON.stringify(missing).includes(values[0]));
+      assert.doesNotMatch(JSON.stringify(receipts), /Worker not found/);
     }
     assert.ok(!JSON.stringify(details).includes(values[0]));
     assert.doesNotMatch(JSON.stringify(details), /masked-key-field/);
@@ -747,6 +768,10 @@ console.log(JSON.stringify({loggedIn:true,accounts:mismatch?[]:[{id:process.env.
     );
     const { localExecutable } = await import('../src/lib/server/live/cli-setup.ts');
     assert.equal(localExecutable('democtl', project)?.file, bin);
+    assert.doesNotMatch(
+      JSON.stringify(await request('democtl', undefined, { action: 'lookup_cli' })),
+      /offer install_tool/
+    );
     writeFileSync(join(modules, '.bin', 'democtl'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
     assert.equal(localExecutable('democtl', project), undefined);
     assert.match(

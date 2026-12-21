@@ -19,8 +19,8 @@ import {
   type Session
 } from '../live/session.ts';
 import type { LiveTurn } from '../live/turn.ts';
-import { askLocal, openPermitCall, closePermitCall } from './permits.ts';
-import { nativeApproval } from './native-approval.ts';
+import { askLocal, openPermitCall, closePermitCall, fieldsOf } from './permits.ts';
+import { nativeApproval, blockers, type NativeBlock } from './native-approval.ts';
 import { othersEntered, chatScope } from '../live/taint.ts';
 import { beginDeveloperStatus } from './developer-status.ts';
 import { record } from '../diagnostics.ts';
@@ -47,7 +47,8 @@ export interface NativeWork {
     cwd: string,
     reason: string,
     signal: AbortSignal,
-    action?: string
+    action?: string,
+    blocked?: (reason: NativeBlock) => void
   ) => Promise<boolean>;
   unavailable?: (message: string) => void;
   cargoTarget?: string;
@@ -473,25 +474,37 @@ export async function offerNativeWork(
       );
     },
     unavailable: notice,
-    command: async (command, cwd, reason, stop, action = 'command') => {
-      if (!command || !current() || stop.aborted) return false;
-      if ((grant.developer ? developerSensitive : sensitiveInput)(command, cwd, reason)) {
-        record('chat.developer', { provider, reason: 'credential' });
-        notice(
-          'Uuli detected a possible credential in the approval request. Use a saved CLI connection or remove the value.'
-        );
+    command: async (command, cwd, reason, stop, action = 'command', blocked) => {
+      const block = (why: NativeBlock) => {
+        blocked?.(why);
+        if (why !== 'stopped')
+          notice('Uuli blocked this request before approval. ' + blockers[why]);
         return false;
-      }
-      if (
-        /[\p{C}]/u.test(command.replace(/[\n\t]/g, '') + cwd + reason.replace(/[\n\t]/g, '')) ||
-        command.length + cwd.length + reason.length > 100000
-      ) {
-        notice(
-          'Uuli could not safely display the entire approval request. Split it or remove hidden characters.'
-        );
-        return false;
-      }
+      };
+      if (stop.aborted || signal.aborted) return block('stopped');
+      if (!current()) return block('session');
+      if (!command.trim()) return block('empty');
       const shell = action === 'command' || action === 'background command';
+      const fields = {
+        [shell ? 'Command' : 'Request']: command,
+        Folder: cwd,
+        Reason: reason || 'Additional access required'
+      };
+      if (
+        fieldsOf(fields).cut ||
+        /[\p{C}]/u.test(command.replace(/[\n\t]/g, '') + cwd + reason.replace(/[\n\t]/g, ''))
+      )
+        return block('display');
+      // A checkout's build number and the provider's explanation are separate
+      // fields. Neither turns a plain sign-in command into a one-time code.
+      if (
+        grant.developer
+          ? Object.values(fields).some((value) => developerSensitive(value))
+          : sensitiveInput(command, cwd, reason)
+      ) {
+        record('chat.developer', { provider, reason: 'credential' });
+        return block('credential');
+      }
       const approval =
         shell && cwd === folder && grant.generation && !overrides?.size
           ? nativeApproval(
@@ -512,15 +525,12 @@ export async function offerNativeWork(
             )
           : undefined;
       if (approval?.allowed) {
-        if (
-          !(await allowed()) ||
-          !current() ||
-          stop.aborted ||
-          !(await logApproval(chat, 'native-command', 'allowed', 'session', turn.agent)) ||
-          !current() ||
-          stop.aborted
-        )
-          return false;
+        if (!(await allowed()) || !current()) return block('session');
+        if (stop.aborted) return block('stopped');
+        if (!(await logApproval(chat, 'native-command', 'allowed', 'session', turn.agent)))
+          return block('record');
+        if (!current()) return block('session');
+        if (stop.aborted) return block('stopped');
         othersEntered(chatScope(chat));
         return true;
       }
@@ -536,11 +546,7 @@ export async function offerNativeWork(
             title: 'Allow this ' + name + ' ' + action + '?',
             detail: name + ' requests approval'
           },
-          {
-            [shell ? 'Command' : 'Request']: command,
-            Folder: cwd,
-            Reason: reason || 'Additional access required'
-          },
+          fields,
           AbortSignal.any([stop, signal])
         );
         if (ok === null && current() && !stop.aborted)

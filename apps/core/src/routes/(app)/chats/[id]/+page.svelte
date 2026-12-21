@@ -219,6 +219,13 @@
     };
   });
   const lastLine = $derived(lines.at(-1));
+  const checkSet = $derived.by(() => {
+    if (thinking || lastLine?.role !== 'uuli' || lastLine.failed || lastLine.trail?.stopped) return;
+    const unfinished = lastLine.sets?.filter((set) =>
+      set.items.some((item) => item.state !== 'applied')
+    );
+    if (unfinished?.length === 1 && unfinished[0].checksWaiting) return unfinished[0].id;
+  });
   const liveLine = $derived(progress?.stopLine);
   let showAll = $state(false);
   const activities = $derived(liveActivityRows(progress?.steps ?? [], true));
@@ -1523,7 +1530,12 @@
              error goes to the server's log. -->
             <svelte:boundary onerror={(e) => reportError(e, 'a chat line')}>
               {#if 'change' in l}
-                <ChangeSummary sets={[l.change]} chat={id} drafts={draftsIn(l.trail)} />
+                <ChangeSummary
+                  sets={[l.change]}
+                  chat={id}
+                  drafts={draftsIn(l.trail)}
+                  latest={l.change.id === checkSet}
+                />
               {:else if 'permit' in l}
                 <div
                   data-approval={l.id}

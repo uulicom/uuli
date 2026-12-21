@@ -539,6 +539,13 @@ describe('the switch', () => {
       ).result.tools.map((t) => t.name);
     assert.equal((await names(offTurn.token)).includes('install_tool'), false);
     assert.equal((await names(onTurn.token)).includes('install_tool'), true);
+    const catalog = await (await rpc(onTurn.token, 'tools/list')).json();
+    const install = catalog.result.tools.find((t: { name: string }) => t.name === 'install_tool');
+    assert.match(
+      install.description,
+      /existing project CLI.*PATH.*propose it with install_tool now/
+    );
+    assert.doesNotMatch(install.description, /unless the user asks for installation/);
     closeTurn(offTurn);
     closeTurn(onTurn);
   });

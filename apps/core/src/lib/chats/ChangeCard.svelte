@@ -33,10 +33,12 @@
     chat,
     session,
     wholeSet = true,
+    latest = false,
     drafts = []
   }: {
     session?: import('./work.svelte.ts').WorkSession | null;
     wholeSet?: boolean;
+    latest?: boolean;
     set: WorkSet;
     chat: string;
     drafts?: { text: string }[];
@@ -83,14 +85,22 @@
     if (blocked) return;
     busy = true;
     const run = () =>
-      send<{ ok: boolean; message?: string; left?: string[] }>(
-        `/api/changes/${set.id}`,
-        'POST',
-        body
-      );
+      send<{
+        ok: boolean;
+        message?: string;
+        left?: string[];
+        continued?: boolean;
+        skipped?: number;
+      }>(`/api/changes/${set.id}`, 'POST', body);
     const r = undo ? await runUndo(run, toast) : await runSave(run, toast);
     if (r && !r.value.ok && r.value.message) toast(r.value.message);
     if (r?.value.left?.length) toast(r.value.left.join(' '));
+    if (body.continue && r?.value.ok && !r.value.continued)
+      toast(
+        r.value.skipped
+          ? 'Some changes were skipped. Checks did not start.'
+          : 'Changes saved. The chat could not resume checks.'
+      );
     if (body.autoSave && r?.value.ok && work.chat === chat) {
       await work.load(chat);
       if (work.chat === chat && work.view?.session?.fileSaving === 'auto')
@@ -152,6 +162,7 @@
       activeSession.fileSaving !== 'auto'
   );
   const only = $derived(set.items.filter((i) => i.state === 'waiting').map((i) => i.id));
+  const resumeChecks = $derived(latest && only.length > 0 && set.checksWaiting === only.length);
   async function copyPath(path: string) {
     try {
       await navigator.clipboard.writeText(path);
@@ -526,10 +537,29 @@
       changes after reading other sources. Sensitive changes still need review.
     </p>
   {/if}
+  {#if resumeChecks}
+    <p class="text-caption text-content-muted">
+      Continue with the requested tests or checks after saving. Command permissions stay the same.
+    </p>
+  {/if}
   {#if card.button || (wholeSet && !set.expired && grouped.completed > 1)}
     <div class="action-footer">
       {#if card.button && set.code}
-        <Button size="sm" disabled={blocked} onclick={() => void act({ apply: set.code, only })}>
+        {#if resumeChecks}
+          <Button
+            size="sm"
+            disabled={blocked}
+            onclick={() => void act({ apply: set.code, only, continue: true })}
+          >
+            Apply &amp; continue
+          </Button>
+        {/if}
+        <Button
+          size="sm"
+          variant={resumeChecks ? 'secondary' : 'primary'}
+          disabled={blocked}
+          onclick={() => void act({ apply: set.code, only })}
+        >
           {allowSaving && review?.kind !== 'write' ? 'Save once' : card.button}
         </Button>
         {#if allowSaving}

@@ -18,6 +18,8 @@ import {
 import {
   answerFolder,
   applySet,
+  checksWaiting,
+  setsOf,
   discardSet,
   foldersAsked,
   getSet,
@@ -62,8 +64,9 @@ export async function GET({ params, url }) {
 }
 
 /**
- * { apply: code, only? }: applies what waits, on the page's click with the one-time code the page
- * was given (no tool answer carries it). { discard: code }: drops what waits. { undo: item }: puts
+ * { apply: code, only?, continue? }: applies what waits, on the page's click with the one-time code the page
+ * was given. Only a full Apply can resume explicitly paused checks.
+ * { discard: code }: drops what waits. { undo: item }: puts
  * one change back; { undo: true }: every change of the set, newest first. { open: item } opens an
  * applied file in its default app and { show: item } shows it in Finder: only on the user's click
  * on the card, never from a tool (rule 4), and a file that runs when opened is only shown.
@@ -77,6 +80,7 @@ export async function POST({ params, request }) {
   if (!set) error(404);
   const body = (await request.json()) as {
     apply?: unknown;
+    continue?: unknown;
     discard?: unknown;
     only?: unknown;
     autoSave?: unknown;
@@ -88,6 +92,11 @@ export async function POST({ params, request }) {
     saveIn?: unknown;
     yes?: unknown;
   };
+  if (
+    body.continue !== undefined &&
+    (typeof body.continue !== 'boolean' || body.apply === undefined)
+  )
+    error(400);
   if (typeof body.saveIn === 'string') {
     const folder = body.saveIn;
     if (!foldersAsked(set).includes(folder))
@@ -175,10 +184,38 @@ export async function POST({ params, request }) {
     const access = await (await memory()).getSetting<AccessChoice>('access');
     if (access?.liveWrites !== true)
       return json({ ok: false, message: '"Let Uuli change files when you ask" is off.' });
+    // Only the server can identify a paused check. A client cannot supply a
+    // chat, an answer, a command or a continuation prompt.
+    const count = body.continue === true && !body.autoSave ? checksWaiting(set) : 0;
+    const fullBatch =
+      !only ||
+      (only.length === count &&
+        set.items.every((i) => i.state !== 'waiting' || only.includes(i.id)));
+    const answer = count && fullBatch ? set.message : null;
     const result = applySet(set, body.apply, access, only, body.autoSave === true);
     if (result.ok) {
       await logApproval(set.chat, 'file-change', 'allowed');
       if (body.autoSave === true) await logApproval(set.chat, 'file-saving', 'allowed', 'session');
+    }
+    if (body.continue === true) {
+      let continued = false;
+      if (
+        answer &&
+        result.ok &&
+        result.applied === count &&
+        result.skipped === 0 &&
+        !setsOf(set.chat).some(
+          (other) => other.message === answer && other.items.some((i) => i.state !== 'applied')
+        )
+      ) {
+        const { continueTurn } = await import('#lib/server/chats.ts');
+        continued = await continueTurn(
+          set.chat,
+          answer,
+          'The reviewed file changes were applied. Continue with the requested tests or checks. Command permissions are unchanged.'
+        );
+      }
+      return json({ ...result, continued });
     }
     return json(result);
   }

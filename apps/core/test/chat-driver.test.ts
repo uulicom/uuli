@@ -680,7 +680,7 @@ test('Claude SDK uses the selected binary, strict tools, private inputs and one 
   child.emit('exit', 0);
 });
 
-test('Claude background Bash keeps a separate command approval and returns its original input', async () => {
+test('Claude returns a background approval and distinguishes Uuli blocks from a declined card', async () => {
   const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
   const input = { command: 'npm test', run_in_background: true };
   const shown: string[] = [];
@@ -693,6 +693,36 @@ test('Claude background Bash keeps a separate command approval and returns its o
       });
     if (msg.type === 'control_response' && msg.response?.request_id === 'background') {
       assert.deepEqual(msg.response.response.updatedInput, input);
+      push({
+        type: 'control_request',
+        request_id: 'block',
+        request: {
+          subtype: 'can_use_tool',
+          tool_name: 'Bash',
+          input: { command: 'private fixture' },
+          tool_use_id: 'use2'
+        }
+      });
+    }
+    if (msg.type === 'control_response' && msg.response?.request_id === 'block') {
+      const answer = msg.response.response;
+      assert.equal(answer.behavior, 'deny');
+      assert.match(answer.message, /Blocked before approval by Uuli.*credential.*Do not ask/);
+      assert.doesNotMatch(answer.message, /private fixture/);
+      push({
+        type: 'control_request',
+        request_id: 'declined',
+        request: {
+          subtype: 'can_use_tool',
+          tool_name: 'Bash',
+          input: { command: 'cf auth login' },
+          tool_use_id: 'use3'
+        }
+      });
+    }
+    if (msg.type === 'control_response' && msg.response?.request_id === 'declined') {
+      assert.equal(msg.response.response.behavior, 'deny');
+      assert.doesNotMatch(msg.response.response.message, /Blocked before approval/);
       push({
         type: 'result',
         subtype: 'success',
@@ -712,7 +742,12 @@ test('Claude background Bash keeps a separate command approval and returns its o
       provider: 'claude',
       folder: process.env.HOME!,
       current: () => true,
-      command: async (command, _cwd, _reason, _signal, action) => {
+      command: async (command, _cwd, _reason, _signal, action, blocked) => {
+        if (command === 'private fixture') {
+          blocked?.('credential');
+          return false;
+        }
+        if (command === 'cf auth login') return false;
         shown.push(command, action!);
         return true;
       },
@@ -3023,6 +3058,31 @@ test('native Codex requires the reviewed workspace and reports reviews without c
     }
     w.receive({ id: 3, result: { turn: { id: 'turn' } } });
     w.send('turn/started', { ...ids, turn: { id: 'turn' } });
+    // A Codex decline has no free text slot. The explanation belongs only
+    // to the matching active turn, with no replay or duplicate card.
+    for (const [id, turnId, environmentId] of [
+      [101, 'stale', 'other'],
+      [102, 'turn', 'other'],
+      [103, 'turn', 'other'],
+      [104, 'turn', 'local']
+    ] as const) {
+      w.receive({
+        id,
+        method: 'item/commandExecution/requestApproval',
+        params: { ...ids, turnId, itemId: 'item' + id, command: 'private fixture', environmentId }
+      });
+      const response = await waitForUpload(() => w.writes.find((frame) => frame.id === id));
+      assert.deepEqual(response.result, { decision: 'decline' });
+      const notices = w.writes.filter((frame) => frame.method === 'turn/steer');
+      assert.equal(notices.length, id === 101 ? 0 : 1);
+      if (id === 102) {
+        const params = notices[0].params as { expectedTurnId: string; input: { text: string }[] };
+        assert.equal(params.expectedTurnId, 'turn');
+        assert.match(params.input[0].text, /Blocked before approval by Uuli.*environment/);
+        assert.doesNotMatch(params.input[0].text, /private fixture/);
+        w.receive({ id: notices[0].id, result: { turnId: 'turn' } });
+      }
+    }
     w.send('item/autoApprovalReview/completed', {
       ...ids,
       review: { status: 'approved', rationale: 'hidden details' }

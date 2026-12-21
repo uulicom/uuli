@@ -1457,6 +1457,12 @@ const SESSION_ON = (turn: LiveTurn) =>
 function registerWrites(server: McpServer, turn: LiveTurn): void {
   const where = `Only in the folders the user added for changes and a work session's folder; never .git, a key or secrets file, node_modules or other built folders, or through a link.${SESSION_ON(turn)}`;
   if (!turn.native) {
+    const check_after_apply = z
+      .boolean()
+      .optional()
+      .describe(
+        'Set true only on the final edit if you will pause for the user to apply it before running requested tests or checks. Grants no command permission.'
+      );
     server.registerTool(
       'edit_file' satisfies LiveTool,
       {
@@ -1464,6 +1470,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
         description: `Use for targeted changes, including HTML. To make a revised copy of a file created in this chat, give save_as. Unchanged lines are preserved even if clipped in a read. Replaces old_text with new_text in one text file on the user's Mac. old_text must be in the file exactly once, spaces and line breaks too, unless all is true. Read the file first. ${where}`,
         inputSchema: {
           path: filePath(turn).describe('The file, such as "~/code/app/src/list.ts"'),
+          check_after_apply,
           old_text: z.string(),
           new_text: z.string(),
           save_as: filePath(turn)
@@ -1484,9 +1491,18 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
           ...BECAUSE_SAID
         }
       },
-      ({ path, old_text, new_text, all, because, said, save_as, edits }) =>
+      ({ path, old_text, new_text, all, because, said, save_as, edits, check_after_apply }) =>
         answer(turn, 'edit_file', () =>
-          editFile(turn, path, old_text, new_text, all ?? false, { because, said }, save_as, edits)
+          editFile(
+            turn,
+            path,
+            old_text,
+            new_text,
+            all ?? false,
+            { because, said, checkAfterApply: check_after_apply },
+            save_as,
+            edits
+          )
         )
     );
     server.registerTool(
@@ -1495,13 +1511,16 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
         title: 'Write a whole file',
         description: `Creates a text file of any kind (.md, .txt, .csv, .html, .py, .ics and the like), or replaces a whole one, with text. Prefer edit_file for a change to part of a file. For a PDF or a Word, RTF or ODT document use make_document. ${where}`,
         inputSchema: {
+          check_after_apply,
           path: filePath(turn).describe('The file, such as "~/code/app/src/new.ts"'),
           text: z.string(),
           ...BECAUSE_SAID
         }
       },
-      ({ path, text, because, said }) =>
-        answer(turn, 'write_file', () => writeFile(turn, path, text, { because, said }))
+      ({ path, text, because, said, check_after_apply }) =>
+        answer(turn, 'write_file', () =>
+          writeFile(turn, path, text, { because, said, checkAfterApply: check_after_apply })
+        )
     );
     server.registerTool(
       'delete_file' satisfies LiveTool,
@@ -1910,7 +1929,7 @@ function registerInstall(server: McpServer, turn: LiveTurn): void {
     'install_tool' satisfies LiveTool,
     {
       title: "Install a tool, with the user's yes",
-      description: `Before proposing CLI setup, check folder_settings lookup_cli for the selected executable. Do not install globally unless the user asks for installation. Asks to install one tool on the user's Mac when a job needs it: through Homebrew (brew, a formula, or an app with cask true), npm (global), pipx, pip (for the user) or uv (a uv tool). package is the package's plain name in that manager's own registry, with no flags, links or paths. why is one sentence the user reads on the Install card. Wait for the inline Install decision and the result. After success, continue the task in this turn, including any requested version check. Do not ask for another message or retry a declined install. The installer runs as the user with internet access for up to 10 minutes. Never ask the user to install anything themselves, unless it says Homebrew is missing.`,
+      description: `Prefer an existing project CLI. Check local package bins and PATH first. If a required CLI is missing from both, propose it with install_tool now instead of asking the user to install it manually. Asks to install one tool on the user's Mac when a job needs it: through Homebrew (brew, a formula, or an app with cask true), npm (global), pipx, pip (for the user) or uv (a uv tool). package is the package's plain name in that manager's own registry, with no flags, links or paths. why is one sentence the user reads on the Install card. Wait for the inline Install decision and the result. After success, continue the task in this turn, including any requested version check. Do not ask for another message or retry a declined install. The installer runs as the user with internet access for up to 10 minutes. Never ask the user to install anything themselves, unless it says Homebrew is missing.`,
       inputSchema: {
         manager: z.enum(['brew', 'npm', 'pipx', 'pip', 'uv']),
         package: z.string().describe('The package\'s name, such as "jq" or "cowsay"'),

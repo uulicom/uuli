@@ -1,4 +1,5 @@
 import { sensitiveInput } from '../direct-input.ts';
+import type { NativeBlock } from './native-approval.ts';
 import type { NativeWork } from './native-work.ts';
 
 type Fields = Record<string, unknown>;
@@ -62,17 +63,26 @@ export async function codexReview(
   p: Fields,
   work: NativeWork,
   signal: AbortSignal,
-  changes?: unknown
+  changes?: unknown,
+  blocked?: (reason: NativeBlock) => void
 ) {
   const reason = text(p.reason) ? p.reason : 'Codex requests additional access.';
   const cwd = text(p.cwd) ? p.cwd : work.folder;
-  const ask = async (label: string, description: string) =>
-    work.current() &&
-    !signal.aborted &&
-    (await work.command(description, cwd, reason, signal, label)) &&
-    !signal.aborted &&
-    work.current();
+  const ask = async (label: string, description: string) => {
+    if (signal.aborted) return false;
+    if (!work.current()) {
+      blocked?.('session');
+      work.unavailable?.('Uuli could not match this request to the current work session.');
+      return false;
+    }
+    return (
+      (await work.command(description, cwd, reason, signal, label, blocked)) &&
+      !signal.aborted &&
+      work.current()
+    );
+  };
   const unsupported = () => {
+    blocked?.('scope');
     const names = unfamiliar(p.permissions ?? p.additionalPermissions);
     work.unavailable?.(
       names.length
@@ -86,6 +96,7 @@ export async function codexReview(
   // Codex app-server labels the on-device checkout "local". It still
   // needs the same action review as earlier requests without this field.
   if (p.environmentId != null && p.environmentId !== 'local') {
+    blocked?.('environment');
     work.unavailable?.(
       'Codex specified an environmentId. Uuli cannot verify this environment against the local checkout. No access was granted.'
     );

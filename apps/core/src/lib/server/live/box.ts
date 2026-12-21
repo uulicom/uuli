@@ -574,7 +574,11 @@ export async function runBoxed(opts: {
   /** One explicitly reviewed identity check. Revalidate and read Keychain only at spawn. */
   identity?: () => Promise<Record<string, string> | null>;
   /** A pinned executable explicitly included in native work. Same isolation as identity. */
-  connected?: { checkout: string; variables: () => Promise<Record<string, string> | null> };
+  connected?: {
+    checkout: string;
+    developer?: boolean;
+    variables: () => Promise<Record<string, string> | null>;
+  };
   /** A download the user allowed: its hosts, through Uuli's proxy, and the caches (`fetches.ts`). */
   net?: Net;
 }): Promise<BoxResult> {
@@ -767,7 +771,13 @@ export async function runBoxed(opts: {
         ? ''
         : opts.connected
           ? r.printed === r.out.length && r.printed <= HOLD_BYTES
-            ? filteredOutput(r.out, connectedValues, true)
+            ? filteredOutput(
+                r.out,
+                connectedValues,
+                opts.connected.developer && (r.code !== 0 || r.timedOut || r.signal)
+                  ? 'developer-error'
+                  : true
+              )
             : '(long output withheld)'
           : tailOf(r.out + note),
       printed: r.printed

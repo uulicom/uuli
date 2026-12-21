@@ -16,6 +16,7 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk';
 
 import { questionsOf, type QuestionHandler } from './questions.ts';
+import { blockedMessage, type NativeBlock } from './native-approval.ts';
 import { claimClaude, claudeGuard } from './claude-warm.ts';
 type ToolCheck = NonNullable<Options['canUseTool']>;
 interface Conversation {
@@ -288,6 +289,16 @@ export function claudeSdk(turn: Turn): ChatDriver {
             );
             return { behavior: 'allow', updatedInput: { ...input, answers } };
           }
+          let blocked: NativeBlock | undefined;
+          const explain = (why: NativeBlock) => {
+            blocked = why;
+          };
+          const denied = () => ({
+            behavior: 'deny' as const,
+            message: blocked
+              ? blockedMessage(blocked)
+              : 'This request was not approved. Do not repeat it or ask the user to retry.'
+          });
           if (
             turn.native &&
             !options.mcpServer &&
@@ -304,17 +315,12 @@ export function claudeSdk(turn: Turn): ChatDriver {
             const ok = await turn.native.command(
               shell ? String(input.command) : JSON.stringify(input, null, 2),
               turn.cwd,
-              'Claude Code needs your review.',
+              'Claude requests your review.',
               options.signal,
-              shell ? (input.run_in_background ? 'background command' : 'command') : name
+              shell ? (input.run_in_background ? 'background command' : 'command') : name,
+              explain
             );
-            return ok
-              ? { behavior: 'allow', updatedInput: input }
-              : {
-                  behavior: 'deny',
-                  message:
-                    'The requested access was not granted. Check the approval status in Uuli.'
-                };
+            return ok ? { behavior: 'allow', updatedInput: input } : denied();
           }
           const match = /^mcp__(.+?)__(.+)$/.exec(name);
           if (match && match[1] === transferServer) {
@@ -338,11 +344,10 @@ export function claudeSdk(turn: Turn): ChatDriver {
               turn.cwd,
               'Claude requested access to this configured tool.',
               options.signal,
-              name
+              name,
+              explain
             );
-            return allow
-              ? { behavior: 'allow', updatedInput: input }
-              : { behavior: 'deny', message: 'Tool request declined.' };
+            return allow ? { behavior: 'allow', updatedInput: input } : denied();
           }
           // The tool prefix flattens colons. Bind approval to the SDK's original server key.
           const server = options.mcpServer;
