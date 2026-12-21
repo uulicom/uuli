@@ -26,6 +26,7 @@
     inShell,
     isDrag,
     listen,
+    onPillReady,
     shell,
     staysOpen,
     type Edge,
@@ -2248,8 +2249,12 @@
         if (s.asked && !s.on && !open && !held) withWindow = false;
       })
       .catch(() => {});
+    let receivedFront = false;
+    let receivedAnchor = false;
+    let receivedCancel = false;
     const unlisten = listen({
       front: (f) => {
+        receivedFront = true;
         if (held?.kind === 'dictation' && held.target?.pid !== f?.pid) held.targetMoved = true;
         // Another app came forward: what is open here was about the one before.
         if (front && f && f.bundle !== front.bundle) {
@@ -2270,6 +2275,7 @@
       },
       hover,
       anchor: (e, position) => {
+        receivedAnchor = true;
         edge = e;
         slot = position;
       },
@@ -2282,6 +2288,7 @@
         if (held?.id === id && !held.released) cancelPill();
       },
       cancelChanged: (binding) => {
+        receivedCancel = true;
         cancelKey = binding;
       },
       voice: shortcut,
@@ -2314,22 +2321,16 @@
       },
       away
     });
-    void shell<{
-      edge: Edge;
-      slot: number;
-      front: Front | null;
-      displays?: number;
-      speakReplies?: boolean;
-      cancel?: string;
-    } | null>('pill_ready').then((s) => {
-      if (!s) return;
-      cancelKey = s.cancel ?? 'Escape';
+    const stopReady = onPillReady((s) => {
+      if (!receivedCancel) cancelKey = s.cancel ?? 'Escape';
       spoken.restore(s.speakReplies === true);
       if (typeof s.displays === 'number')
         voiceState(voiceID(), 'pill', 'display-count', { displays: s.displays });
-      edge = s.edge;
-      slot = s.slot ?? 2;
-      front = s.front;
+      if (!receivedAnchor) {
+        edge = s.edge;
+        slot = s.slot ?? 2;
+      }
+      if (!receivedFront) front = s.front;
     });
     // In a browser there is no pointer watcher: the page stays open to be looked at.
     if (!inShell()) open = true;
@@ -2349,6 +2350,7 @@
     return () => {
       clearTimeout(opening);
       clearTimeout(closing);
+      stopReady();
       unlisten();
       window.removeEventListener('keydown', keys);
       size.disconnect();

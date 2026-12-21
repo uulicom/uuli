@@ -100,6 +100,32 @@ export async function shell<T = unknown>(
   }
 }
 
+type PillSettings = {
+  edge: Edge;
+  slot: number;
+  front: Front | null;
+  displays?: number;
+  speakReplies?: boolean;
+  cancel?: string;
+};
+
+// The webview can mount before the native panel has finished initializing.
+export function onPillReady(apply: (settings: PillSettings) => void) {
+  let closed = false;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  async function read(attempt: number) {
+    const settings = await shell<PillSettings>('pill_ready');
+    if (closed) return;
+    if (settings) apply(settings);
+    else if (attempt < 10) retry = setTimeout(() => void read(attempt + 1), 100);
+  }
+  if (inShell()) void read(1);
+  return () => {
+    closed = true;
+    clearTimeout(retry);
+  };
+}
+
 /** Lets the shell call the page. Returns the undo. */
 export function listen(hooks: PillHooks): () => void {
   const w = globalThis as { __uuliPill?: PillHooks };

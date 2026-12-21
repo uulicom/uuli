@@ -140,7 +140,7 @@ export function memoryPressure() {
 export function setMemoryPressure(level: Pressure) {
   if (pressure === level) return;
   pressure = level;
-  decisionPressure(level !== 'normal');
+  decisionPressure(level);
   if (level !== 'normal') recent.clear();
   models.pressure(level);
   speech.pressure(level);

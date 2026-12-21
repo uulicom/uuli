@@ -1,5 +1,6 @@
 import { assetsDir, usesPacks } from './runtime.ts';
-import { fork } from 'node:child_process';
+import type { Pressure } from './speech.ts';
+import { fork, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join, extname } from 'node:path';
 
@@ -9,17 +10,22 @@ function decisionDir() {
     ? join(assetsDir(), 'uuli', 'decima')
     : join(import.meta.dirname, '../dev-assets/decima');
 }
-let active: ReturnType<typeof start> | undefined;
-let pressured = false;
-function start(dir: string) {
+function launch() {
+  const dir = decisionDir();
+  if (!existsSync(join(dir, 'pairs.bin'))) return;
   // ONNX can retain native allocations after a thread exits. Give this optional
   // model a process of its own so idle and pressure both return all its memory.
-  const worker = fork(join(import.meta.dirname, 'decision-worker' + ext), [dir], {
+  return fork(join(import.meta.dirname, 'decision-worker' + ext), [dir], {
     cwd: dir,
     env: {},
     execArgv: [],
     stdio: ['ignore', 'ignore', 'ignore', 'ipc']
   });
+}
+
+function start(worker: ChildProcess, onStop: () => void) {
+  let stopped = false;
+  let retire = false;
   const waiting = new Map<number, (score: number | null) => void>();
   let next = 0;
   let timer: NodeJS.Timeout;
@@ -29,23 +35,24 @@ function start(dir: string) {
     timer.unref();
   }
   function stop() {
+    if (stopped) return;
+    stopped = true;
     clearTimeout(timer);
-    if (active?.worker === worker) active = undefined;
+    onStop();
     for (const resolve of waiting.values()) resolve(null);
     waiting.clear();
     if (worker.pid && worker.exitCode === null && !worker.killed) worker.kill();
   }
   worker.on('error', stop);
-  worker.once('exit', () => {
-    if (active?.worker === worker) stop();
-  });
+  worker.once('exit', stop);
   worker.on('message', ({ id, score }: { id?: number; score?: number }) => {
-    if (active?.worker !== worker) return;
+    if (stopped) return;
     if (id !== undefined) {
       waiting.get(id)?.(score ?? null);
       waiting.delete(id);
     }
     if (!waiting.size) {
+      if (retire) return stop();
       worker.unref();
       expire(30000);
     }
@@ -53,8 +60,10 @@ function start(dir: string) {
   worker.unref();
   expire(30000);
   return {
-    worker,
-    stop,
+    pressure(level: Pressure) {
+      retire = level !== 'normal';
+      if (level === 'critical' || (retire && !waiting.size)) stop();
+    },
     warm() {
       if (!waiting.size) expire(30000);
     },
@@ -73,20 +82,37 @@ function start(dir: string) {
   };
 }
 
-export function decisionPressure(high: boolean) {
-  pressured = high;
-  if (high) active?.stop();
+export function decisionService(spawn: typeof launch) {
+  let active: ReturnType<typeof start> | undefined;
+  let pressured = false;
+  function prepare() {
+    if (pressured) return;
+    if (!active) {
+      const worker = spawn();
+      if (!worker) return;
+      active = start(worker, () => {
+        active = undefined;
+      });
+    }
+    active.warm();
+    return active;
+  }
+  return {
+    pressure(level: Pressure) {
+      pressured = level !== 'normal';
+      active?.pressure(level);
+    },
+    prepare: () => !!prepare(),
+    async decide(words: string) {
+      return prepare()?.ask(words) ?? null;
+    }
+  };
 }
 
-export function prepareDecision() {
-  const dir = decisionDir();
-  if (pressured || !existsSync(join(dir, 'pairs.bin'))) return false;
-  active ??= start(dir);
-  active.warm();
-  return true;
-}
+const service = decisionService(launch);
+export const prepareDecision = service.prepare;
+export const decideLaunch = service.decide;
 
-export async function decideLaunch(words: string) {
-  if (!prepareDecision()) return null;
-  return active!.ask(words);
+export function decisionPressure(level: Pressure | boolean) {
+  service.pressure(typeof level === 'boolean' ? (level ? 'critical' : 'normal') : level);
 }
