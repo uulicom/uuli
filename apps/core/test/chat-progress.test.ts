@@ -648,3 +648,58 @@ test('native command output stays in live progress and credentials never reach t
   assert.equal(trail.checkout?.paths[0], '+1 −2  index.ts');
   assert.doesNotMatch(JSON.stringify([trail, p.activity()]), /npm run|Compiled successfully/);
 });
+
+test('connected CLI work has a safe live preview and fixed saved labels', async () => {
+  const { nativeInput, cliResult } = await import('#lib/server/ai/native-progress.ts');
+  const input = {
+    action: 'run_cli',
+    cli: 'tools/democtl',
+    args: ['projects', 'list', '--account', 'private-label']
+  };
+  const name = 'mcp__uuli-local__folder_settings';
+  const text = 'Connected command · exit 1 · Worker not found';
+  assert.deepEqual(nativeInput(name, input), {
+    cli: 'run_cli',
+    command: 'democtl projects list …'
+  });
+  assert.equal(cliResult('Connected command · exit 1 · api_key=sample')?.output, undefined);
+  assert.equal(cliResult('Other output'), undefined);
+  for (const cli of ['claude', 'codex'] as const) {
+    const p = new AnswerProgress('List projects', []);
+    p.asking(cli, false);
+    p.developer = true;
+    if (cli === 'claude') {
+      p.line({
+        type: 'assistant',
+        message: { content: [{ type: 'tool_use', name, id: 'fixture', input: {} }] }
+      });
+      p.nativeStep('fixture', nativeInput(name, input)!);
+      p.line({
+        type: 'user',
+        message: { content: [{ type: 'tool_result', tool_use_id: 'fixture', is_error: true }] }
+      });
+      p.nativeStep('fixture', cliResult(text)!);
+    } else {
+      const item = {
+        type: 'mcp_tool_call',
+        id: 'fixture',
+        server: 'uuli-local',
+        tool: 'folder_settings',
+        arguments: input
+      };
+      p.line({ type: 'item.started', item });
+      p.line({
+        type: 'item.completed',
+        item: { ...item, status: 'failed', result: { content: [{ type: 'text', text }] } }
+      });
+    }
+    const last = p.view().steps.at(-1)!;
+    assert.equal(last.text, 'Running a connected command');
+    assert.deepEqual(last.native, { command: 'democtl projects list …', output: text, exit: 1 });
+    assert.doesNotMatch(JSON.stringify(p.view()), /private-label/);
+    assert.doesNotMatch(
+      JSON.stringify([p.finish(), p.activity()]),
+      /democtl|Worker not found|private-label/
+    );
+  }
+});

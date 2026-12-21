@@ -8,6 +8,7 @@
 // and a stream it cannot read leaves the answer exactly as it would have been.
 import { MONTHS, type AgentCli, type Guardrail } from '@uuli/contract';
 import { contextLabels, type ContextCounts } from '../chats/context.ts';
+import { cliInput, cliResult } from './ai/native-progress.ts';
 import { developerSensitive, sensitiveInput } from './direct-input.ts';
 import { decideText } from '@uuli/funnel';
 import {
@@ -70,8 +71,19 @@ export class AnswerProgress {
   developer = false;
   nativeStep(id: string, detail: import('./ai/native-progress.ts').NativeDetail) {
     if (!this.developer) return;
-    const step = this.calls.get(id)?.step;
-    if (!step) return;
+    const call = this.calls.get(id);
+    if (!call) return;
+    const { step } = call;
+    if (detail.cli) {
+      call.connected = detail.cli === 'run_cli';
+      const labels = {
+        lookup_cli: ['Looking up a CLI', 'looked up a CLI'],
+        connect_cli: ['Connecting a CLI', 'requested a CLI connection'],
+        verify_cli: ['Checking a CLI login', 'checked a CLI login'],
+        run_cli: ['Running a connected command', 'ran a connected command']
+      };
+      [step.text, step.done] = labels[detail.cli];
+    }
     const native = (step.native ??= {});
     if (detail.command) native.command = detail.command;
     if (detail.paths?.length) native.paths = detail.paths;
@@ -223,7 +235,10 @@ export class AnswerProgress {
   private events: Record<string, unknown>[] = [];
   private started = performance.now();
   /** Tool calls by their id, with the arguments still arriving. */
-  private calls = new Map<string, { step: Step; name: string; json: string; verb: Verb }>();
+  private calls = new Map<
+    string,
+    { step: Step; name: string; json: string; verb: Verb; connected?: boolean }
+  >();
   /** Which tool call each of Claude's content blocks is. */
   private blocks = new Map<number, string>();
   private memoryLines = 0;
@@ -629,6 +644,10 @@ export class AnswerProgress {
     const step = this.begin(said.kind, said.text, false);
     step.done = said.done;
     this.calls.set(id, { step, name, json: '', verb: said.verb });
+    if (this.developer && name === 'mcp__' + LIVE_SERVER + '__folder_settings') {
+      const detail = cliInput(input);
+      if (detail) this.nativeStep(id, detail);
+    }
   }
 
   private search(id: string, query: unknown): void {
@@ -666,6 +685,10 @@ export class AnswerProgress {
     const tool = LIVE_TOOLS[name as LiveTool];
     const outcome = obj(meta)['uuli/outcome'];
     const receipt = Array.isArray(content) ? obj(content.at(-1)).text : content;
+    if (this.developer && name === 'folder_settings' && call.connected) {
+      const detail = cliResult(receipt);
+      if (detail) this.nativeStep(id, detail);
+    }
     const hasReceipt = (text: string) =>
       receipt === text || (typeof receipt === 'string' && receipt.endsWith('\n' + text));
     const waiting =

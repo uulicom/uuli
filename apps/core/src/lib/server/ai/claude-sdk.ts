@@ -2,7 +2,7 @@ import { metricsEnabled, observeTokens } from './token-metrics.ts';
 import { needsLogin, type LoginNotice } from './connector-login.ts';
 import { claudeCounts } from './context-usage.ts';
 import type { ContextReport } from '../../chats/context.ts';
-import { nativeInput, outputTail } from './native-progress.ts';
+import { cliResult, nativeInput, outputTail } from './native-progress.ts';
 import { readFileSync } from 'node:fs';
 import { inputStream } from './steering.ts';
 import type { ChatDriver, ToolApproval } from './chat-driver.ts';
@@ -230,6 +230,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
       }
       let stream: Query;
       const commands = new Set<string>();
+      const connected = new Set<string>();
       const attempted = new Map<string, string>();
       const failed = new Set<string>();
       const expired = new Set<string>();
@@ -579,11 +580,18 @@ export function claudeSdk(turn: Turn): ChatDriver {
               });
             if (turn.native.progress && Array.isArray(blocks)) {
               for (const b of blocks) {
-                if (b.type !== 'tool_result' || !commands.delete(b.tool_use_id)) continue;
+                if (b.type !== 'tool_result') continue;
+                const cli = connected.delete(b.tool_use_id);
+                if (!cli && !commands.delete(b.tool_use_id)) continue;
                 const text =
                   typeof b.content === 'string'
                     ? b.content
                     : b.content?.flatMap((v) => (v.type === 'text' ? [v.text] : [])).join('\n');
+                if (cli) {
+                  const detail = cliResult(text);
+                  if (detail) turn.native.progress(b.tool_use_id, detail);
+                  continue;
+                }
                 const exit = b.is_error ? /^Exit code (\d+)\b/m.exec(text ?? '')?.[1] : '0';
                 turn.native.progress(b.tool_use_id, {
                   output: outputTail(text),
@@ -606,6 +614,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
                 if (b.type !== 'tool_use') continue;
                 if (b.name === 'Bash') commands.add(b.id);
                 const detail = nativeInput(b.name, b.input);
+                if (detail?.cli === 'run_cli') connected.add(b.id);
                 if (detail) turn.native.progress(b.id, detail);
               }
             }
