@@ -21,3 +21,5 @@ Always allow is a separate, revocable choice for one action on a folder’s own 
 See `apps/core/src/lib/server/credentials.ts`, `live/credential-use.ts`, `ai/credential-request.ts` and `live/mac-command.ts`.
 
 For native work, allow longer literal arguments and up to ten minutes for a saved command. Filter the complete capture before splitting large results into pages. Keep only screened pages in the current turn, check the same executable and account again and never execute a command to read another page. Withhold incomplete captures.
+
+Keep an approved Developer Mode checkout usable when a saved CLI account changes. Ask separately on first use of an unapproved binding. Show the selected label, scope, checkout and executable. Recheck the selection and session before granting access. A decline leaves other tools available and cannot trigger another request for that account in the same turn.

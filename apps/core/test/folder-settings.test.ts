@@ -578,6 +578,61 @@ console.log(JSON.stringify({loggedIn:true,accounts:mismatch?[]:[{id:process.env.
     assert.match(confirmation, /Keychain for this chat/);
     assert.match(confirmation, /approved for this work session/);
     assert.ok(receipts.includes('You allowed this CLI for the work session.'));
+    // Another login appears after this native session started.
+    const { saveCliVariables } = await import('../src/lib/server/credentials.ts');
+    const addLogin = async (name: string) => {
+      const file = join(modules, '.bin', name);
+      symlinkSync('../meadowctl/bin/meadowctl.js', file);
+      assert.ok(
+        await saveCliVariables(
+          {
+            executable: file,
+            label: 'New account',
+            folder,
+            children: false,
+            variables: [{ name: 'MEADOW_API_TOKEN', value: values[0] }]
+          },
+          async () => true,
+          undefined,
+          project
+        )
+      );
+    };
+    await addLogin('lakecli');
+    const lookupLake = () => request('lakecli', undefined, { action: 'lookup_cli' });
+    const firstLookup = lookupLake();
+    for (let i = 0; i < 120 && !permitAsks().length; i++) await wait(15);
+    const account = permitAsks()[0];
+    assert.ok(account?.local?.nativeCli);
+    assert.match(JSON.stringify(account.fields), /New account/);
+    assert.ok(!JSON.stringify(account).includes(values[0]));
+    assert.ok(answerPermit(account.id, account.code, true));
+    assert.match(JSON.stringify(await firstLookup), /approved for this work session/);
+    assert.match(JSON.stringify(await lookupLake()), /approved for this work session/);
+    assert.equal(permitAsks().length, 0);
+    await addLogin('hillcli');
+    const hill = () =>
+      request('hillcli', undefined, { action: 'run_cli', args: ['projects', 'list'] });
+    const pendingHill = hill();
+    for (let i = 0; i < 120 && !permitAsks().length; i++) await wait(15);
+    const deniedCard = permitAsks()[0];
+    assert.ok(deniedCard?.local?.nativeCli);
+    assert.ok(answerPermit(deniedCard.id, deniedCard.code, false));
+    assert.doesNotMatch(JSON.stringify(await pendingHill), /Forest Trail/);
+    assert.doesNotMatch(JSON.stringify(await hill()), /Forest Trail/);
+    assert.equal(permitAsks().length, 0);
+    assert.ok(active.native?.current());
+    await addLogin('ridgecli');
+    const staleLookup = request('ridgecli', undefined, { action: 'lookup_cli' });
+    for (let i = 0; i < 120 && !permitAsks().length; i++) await wait(15);
+    const staleCard = permitAsks()[0];
+    assert.ok(staleCard?.local?.nativeCli);
+    const ridge = join(modules, '.bin', 'ridgecli');
+    rmSync(ridge);
+    writeFileSync(ridge, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    assert.ok(answerPermit(staleCard.id, staleCard.code, true));
+    assert.doesNotMatch(JSON.stringify(await staleLookup), /approved for this work session/);
+    assert.ok(active.native?.current());
     const beforeRun = [...receipts];
     const firstRun = await request('trailctl', undefined, {
       action: 'run_cli',

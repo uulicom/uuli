@@ -85,6 +85,7 @@ export interface PermitAsk {
       revisionOnly?: boolean;
     };
     preview?: 'checkout-pr' | 'update-pr' | 'dev-server' | 'open-preview';
+    nativeCli?: true;
     nativeWork?: 'Codex' | 'Claude';
     developer?: { selected?: boolean };
     nativeCommand?: true;
