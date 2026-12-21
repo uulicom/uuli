@@ -14,6 +14,8 @@ import { macCommandsAvailable } from '../live/mac-command.ts';
 import { addNativeConnection, sessionOf, setNativeWork, type Session } from '../live/session.ts';
 import type { LiveTurn } from '../live/turn.ts';
 import { askLocal, openPermitCall, closePermitCall } from './permits.ts';
+import { nativeApproval } from './native-approval.ts';
+import { othersEntered, chatScope } from '../live/taint.ts';
 import { beginDeveloperStatus } from './developer-status.ts';
 import { record } from '../diagnostics.ts';
 import { sensitiveInput } from '../direct-input.ts';
@@ -313,8 +315,10 @@ export async function offerNativeWork(
   const { githubLogin, openGithubLogin } = await import('../live/github-profile.ts');
   let githubDirectory: string | undefined;
   let githubUnavailable = false;
+  let githubAccount = '';
   try {
     const login = await githubLogin(chat);
+    githubAccount = login;
     if (login) {
       const { githubLedger } = await import('../live/pull-watch.ts');
       const { signedInUser } = await import('../live/github.ts');
@@ -432,17 +436,53 @@ export async function offerNativeWork(
         );
         return false;
       }
+      const shell = action === 'command' || action === 'background command';
+      const approval =
+        shell && cwd === folder && grant.generation && !overrides?.size
+          ? nativeApproval(
+              [
+                chat,
+                id,
+                root,
+                provider,
+                profile,
+                grant.generation,
+                action,
+                githubAccount,
+                String(githubUnavailable),
+                JSON.stringify(grant.connections),
+                String(session.connectors)
+              ],
+              command
+            )
+          : undefined;
+      if (approval?.allowed) {
+        if (
+          !(await allowed()) ||
+          !current() ||
+          stop.aborted ||
+          !(await logApproval(chat, 'native-command', 'allowed', 'session', turn.agent)) ||
+          !current() ||
+          stop.aborted
+        )
+          return false;
+        othersEntered(chatScope(chat));
+        return true;
+      }
       const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
+      // A pending human decision is not an idle provider. Stop still cancels it.
+      const pending = setInterval(() => turn.onTool?.(), 60_000);
       try {
         const ok = await askLocal(
           call,
           {
             nativeCommand: true,
+            repeat: approval?.choice,
             title: 'Allow this ' + name + ' ' + action + '?',
             detail: name + ' requests approval'
           },
           {
-            [action === 'command' ? 'Command' : 'Request']: command,
+            [shell ? 'Command' : 'Request']: command,
             Folder: cwd,
             Reason: reason || 'Additional access required'
           },
@@ -450,8 +490,11 @@ export async function offerNativeWork(
         );
         if (ok === null && current() && !stop.aborted)
           notice(name + ' approval expired. Request the action again to continue.');
-        return !!ok && !stop.aborted && !!(await allowed()) && current();
+        if (!ok || stop.aborted || !(await allowed()) || !current() || stop.aborted) return false;
+        approval?.remember();
+        return true;
       } finally {
+        clearInterval(pending);
         closePermitCall(call);
       }
     }

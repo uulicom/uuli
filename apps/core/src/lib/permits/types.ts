@@ -4,6 +4,9 @@
 
 /** A pending card's deadline is this far from its original place in the chat. */
 export const PERMIT_WAIT_MS = 5 * 60_000;
+export const NATIVE_WAIT_MS = 45 * 60_000;
+export const permitWait = (local?: PermitAsk['local']) =>
+  local?.nativeCommand || local?.nativeWork ? NATIVE_WAIT_MS : PERMIT_WAIT_MS;
 
 /** One field of what the tool would be sent, its value as text. */
 export interface PermitField {
@@ -89,6 +92,7 @@ export interface PermitAsk {
     nativeWork?: 'Codex' | 'Claude';
     developer?: { selected?: boolean };
     nativeCommand?: true;
+    repeat?: { prefix?: string; flags?: string; selected?: 'session' | 'prefix' };
     macCommand?: true;
     downloads?: true;
     enable?: boolean;

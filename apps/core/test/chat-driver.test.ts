@@ -678,6 +678,60 @@ test('Claude SDK uses the selected binary, strict tools, private inputs and one 
   child.emit('exit', 0);
 });
 
+test('Claude background Bash keeps a separate command approval and returns its original input', async () => {
+  const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
+  const input = { command: 'npm test', run_in_background: true };
+  const shown: string[] = [];
+  const { child, stdout, push } = await claudeWire((msg) => {
+    if (msg.type === 'user')
+      push({
+        type: 'control_request',
+        request_id: 'background',
+        request: { subtype: 'can_use_tool', tool_name: 'Bash', input, tool_use_id: 'use1' }
+      });
+    if (msg.type === 'control_response' && msg.response?.request_id === 'background') {
+      assert.deepEqual(msg.response.response.updatedInput, input);
+      push({
+        type: 'result',
+        subtype: 'success',
+        result: 'finished',
+        is_error: false,
+        session_id: 'fake'
+      });
+    }
+  });
+  const run = claudeSdk({
+    cwd: process.env.HOME!,
+    system: 'fixture',
+    schema: null,
+    local: false,
+    input: JSON.stringify({ type: 'user', message: { role: 'user', content: 'Run tests' } }),
+    native: {
+      provider: 'claude',
+      folder: process.env.HOME!,
+      current: () => true,
+      command: async (command, _cwd, _reason, _signal, action) => {
+        shown.push(command, action!);
+        return true;
+      },
+      review: async () => {},
+      connection: () => false,
+      addConnection: () => false
+    }
+  });
+  const ok = await run({
+    signal: AbortSignal.timeout(4000),
+    env: { HOME: process.env.HOME },
+    executable: '/usr/local/bin/claude',
+    start: () => child as unknown as ReturnType<DriverHost['start']>,
+    emit: () => {}
+  });
+  stdout.end();
+  child.emit('exit', 0);
+  assert.ok(ok);
+  assert.deepEqual(shown, ['npm test', 'background command']);
+});
+
 test('Dev tool search exposes only ToolSearch and still denies unapproved connectors', async (t) => {
   const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
   const flags = { ...dev, UULI_DIAGNOSTICS: '1', UULI_TOKEN_METRICS: '1', UULI_CLAUDE_SEARCH: '1' };

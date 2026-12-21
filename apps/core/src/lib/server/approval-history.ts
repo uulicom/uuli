@@ -154,6 +154,7 @@ export function permitAudit(view: PermitAsk) {
         ? `pull-request:${view.local.pullRequest.selected}`
         : category,
       (view.local?.developer?.selected ? 'folder' : undefined) ??
+        (view.local?.repeat?.selected ? 'session' : undefined) ??
         view.local?.privatePreview?.selected ??
         view.local?.credential?.scope ??
         scope ??

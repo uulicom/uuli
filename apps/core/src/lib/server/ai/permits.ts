@@ -12,6 +12,7 @@ import { scope as diagnosticScope, resume, span, record } from '../diagnostics.t
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   PERMIT_WAIT_MS,
+  permitWait,
   type ChatSetup,
   type PermitAsk,
   type PermitField
@@ -424,7 +425,7 @@ export async function askLocal(
     local,
     fields,
     once: true,
-    until: Date.now() + PERMIT_WAIT_MS
+    until: Date.now() + permitWait(local)
   };
   const answer = await waitForAnswer(
     view,
@@ -656,7 +657,7 @@ function waitForAnswer(
           return true;
         };
         tell();
-      }, PERMIT_WAIT_MS);
+      }, permitWait(view.local));
       const gone = () => settle(false, NO_ANSWER);
       signal?.addEventListener('abort', gone, { once: true });
       state.pending.set(id, {
@@ -732,7 +733,11 @@ export function answerPermit(
     p.settle(allow);
     return true;
   }
-  if (allow && p.view.local?.nativeWork && p.view.local.developer) {
+  if (allow && p.view.local?.nativeCommand && p.view.local.repeat) {
+    if (selection !== undefined && selection !== 'session' && selection !== 'prefix') return false;
+    if (selection === 'prefix' && !p.view.local.repeat.prefix) return false;
+    p.view.local.repeat.selected = selection;
+  } else if (allow && p.view.local?.nativeWork && p.view.local.developer) {
     if (selection !== undefined && selection !== 'always') return false;
     p.view.local.developer.selected = selection === 'always';
   } else if (allow && p.view.local?.setupPreview && p.view.local.preview === 'dev-server') {

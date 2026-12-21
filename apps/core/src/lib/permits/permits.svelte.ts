@@ -54,6 +54,7 @@ export async function answer(
     | string[][]
     | 'save'
     | 'session'
+    | 'prefix'
     | 'always'
     | import('../chats/pull-status.ts').PullStep
 ): Promise<void> {

@@ -109,7 +109,7 @@
     allow: boolean,
     remember: boolean | 'chat' = false,
     launchScope?: 'chat' | 'always',
-    privateChoice?: 'session' | 'always' | 'save'
+    privateChoice?: 'session' | 'always' | 'save' | 'prefix'
   ) {
     if (busy) return;
     busy = true;
@@ -351,7 +351,11 @@
     </div>
   </ActionCard>
 {:else if ask.local?.nativeWork}
-  <ActionCard icon="terminal" label="Auto · Work session" title={ask.local.title}>
+  <ActionCard
+    icon="terminal"
+    label={'Auto · Work session · Expires in ' + minutes + ' min'}
+    title={ask.local.title}
+  >
     <p class="text-small text-content-secondary">{ask.local.detail}</p>
     <dl class="action-detail grid gap-2 text-small">
       {#each fields as field (field.name)}
@@ -423,10 +427,42 @@
         ? 'Uuli Undo does not cover this action.'
         : 'Undo only covers tracked project files.'}
     </p>
+    {#if ask.local.nativeCommand}
+      <p class="text-caption text-content-muted">
+        Waiting up to {minutes} more {minutes === 1 ? 'minute' : 'minutes'}.
+        {#if ask.local.repeat}
+          Session approval covers this exact command in this folder.
+          {#if ask.local.repeat.prefix}
+            Prefix approval covers <code>{ask.local.repeat.prefix}</code> alone or with any of these
+            arguments. <code class="wrap-anywhere">{ask.local.repeat.flags}</code>
+          {/if}
+        {/if}
+      </p>
+    {/if}
     <div class="action-footer">
       <Button size="sm" disabled={busy} onclick={() => void reply(true)}>
-        {ask.local.nativeCommand ? 'Allow and continue' : 'Run once and continue'}
+        {ask.local.nativeCommand ? 'Allow once' : 'Run once and continue'}
       </Button>
+      {#if ask.local.repeat}
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={busy}
+          onclick={() => void reply(true, false, undefined, 'session')}
+        >
+          Allow for this session
+        </Button>
+        {#if ask.local.repeat.prefix}
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            onclick={() => void reply(true, false, undefined, 'prefix')}
+          >
+            Allow {ask.local.repeat.prefix} variants this session
+          </Button>
+        {/if}
+      {/if}
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
         Not now
       </Button>

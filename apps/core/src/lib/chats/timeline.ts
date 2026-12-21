@@ -1,5 +1,5 @@
 import { commandOnly } from './change-head.ts';
-import { PERMIT_WAIT_MS, type PermitAsk } from '../permits/types.ts';
+import { permitWait, type PermitAsk } from '../permits/types.ts';
 import { sentTime, type ThreadLine } from './thread.ts';
 import type { WorkSet } from './work.svelte.ts';
 
@@ -47,7 +47,7 @@ export function withCards(rows: ThreadLine[], live: WorkSet[] = [], asks: Permit
     const cards: Card[] = [];
     const boundaries = [
       ...rows.slice(start, end).map(sentTime),
-      ...pending.map((p) => p.until - PERMIT_WAIT_MS)
+      ...pending.map((p) => p.until - permitWait(p.local))
     ]
       .filter(Number.isFinite)
       .sort((a, b) => a - b);
@@ -65,7 +65,11 @@ export function withCards(rows: ThreadLine[], live: WorkSet[] = [], asks: Permit
       }
     }
     for (const permit of pending)
-      cards.push({ id: 'permit-' + permit.id, at: permit.until - PERMIT_WAIT_MS, permit });
+      cards.push({
+        id: 'permit-' + permit.id,
+        at: permit.until - permitWait(permit.local),
+        permit
+      });
     cards.sort((a, b) => a.at - b.at);
     let next = 0;
     for (let i = start; i < end; i++) {
