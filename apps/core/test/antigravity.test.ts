@@ -293,6 +293,31 @@ describe('Antigravity stream parsing and tool accounting', () => {
     ]);
   });
 
+  test('reports live command output on the active step before a result', () => {
+    const updates: unknown[] = [];
+    const events: unknown[] = [];
+    const adapt = agyStreamAdapter((e) => events.push(e), {
+      progress: (id, detail) => updates.push([id, detail])
+    });
+    for (const output of ['building', 'still building'])
+      adapt(
+        JSON.stringify({
+          event: 'step_update',
+          step_update: {
+            step_type: 'run_command',
+            step_index: 2,
+            state: 'ACTIVE',
+            tool_info: { parameters: { CommandLine: 'npm run build' }, output }
+          }
+        })
+      );
+    assert.deepEqual(updates.at(-1), [
+      'agy-step-2',
+      { command: 'npm run build', output: 'still building' }
+    ]);
+    assert.ok(!JSON.stringify(events).includes('still building'));
+  });
+
   test('adapts agy NDJSON into normalized stream events, context.window and conversation_id', () => {
     const events: Record<string, unknown>[] = [];
     let convId = '';

@@ -89,6 +89,13 @@ export const setupSteps = z
   );
 export const folderInput = {
   action: z.enum(['inspect', 'propose', 'connect_cli', 'lookup_cli', 'verify_cli', 'run_cli']),
+  connections: z
+    .array(z.string().refine(cliReference))
+    .min(1)
+    .optional()
+    .describe(
+      'Additional approved folder CLI names for run_cli only. Sharing credentials with another executable needs one review for this command. Repeat the names when paging.'
+    ),
   outputPage: z
     .string()
     .uuid()
@@ -334,7 +341,7 @@ export async function folderSettings(
     if (run && !!input.args === !!input.outputPage)
       return refusedCli('Supply either literal args or outputPage for run_cli.');
     const keys = run
-      ? ['action', 'cli', 'args', 'outputPage']
+      ? ['action', 'cli', 'args', 'outputPage', 'connections']
       : [
           'action',
           'cli',
@@ -347,7 +354,7 @@ export async function folderSettings(
     if (Object.entries(input).some(([key, v]) => v !== undefined && !keys.includes(key)))
       return refusedCli(
         run
-          ? 'Use run_cli with only cli and args.'
+          ? 'Use run_cli with cli, args and optional connections.'
           : 'CLI setup uses the current chat’s folder. Retry with just cli, action and the documented credential fields. Omit folder and project settings and args.'
       );
     const { connectCli } = await import('./cli-setup.ts');
@@ -364,6 +371,7 @@ export async function folderSettings(
       {
         action: input.action,
         args: input.args,
+        connections: input.connections,
         outputPage: input.outputPage,
         steps: input.setupSteps,
         optional: input.optionalVariableNames,
@@ -373,6 +381,7 @@ export async function folderSettings(
     );
   }
   if (
+    input.connections ||
     input.outputPage ||
     input.args ||
     input.cli ||

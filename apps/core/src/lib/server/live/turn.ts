@@ -120,6 +120,7 @@ export interface LiveTurn {
   guide?: import('../ai/chat-instructions.ts').ChatGuide;
   snapshots?: import('../chat-files.ts').ChatFile[];
   native?: import('../ai/native-work.ts').NativeWork;
+  connectedOutput?: (command: string, tail: string) => void;
   ask?: import('../ai/questions.ts').QuestionHandler;
   mode?: ChatMode;
   diagnostics?: ReturnType<typeof scope>;

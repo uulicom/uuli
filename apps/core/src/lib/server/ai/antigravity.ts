@@ -6,6 +6,7 @@ import type { AgentChoice, ToolUse } from '@uuli/contract';
 import { isSandboxed, pathList, run } from '@uuli/platform';
 import type { ChatMode, ModelOption } from '../../chats/models.ts';
 import { LIVE_SERVER, type LiveServer } from '../agent-tools.ts';
+import { nativeInput, outputTail, shellTool } from './native-progress.ts';
 import { observePlan } from './plan-usage.ts';
 import { jsonEvents, parseObject } from './tools-used.ts';
 type CliRun = import('./run.ts').CliRun;
@@ -523,7 +524,12 @@ const NON_TOOL_STEPS = new Set([
  */
 export function agyStreamAdapter(
   onNormalized: (event: Record<string, unknown>) => void,
-  opts: { structured?: boolean; model?: string; onConversationId?: (id: string) => void } = {}
+  opts: {
+    progress?: NativeWork['progress'];
+    structured?: boolean;
+    model?: string;
+    onConversationId?: (id: string) => void;
+  } = {}
 ): (rawLine: string) => void {
   const activeTools = new Set<string>();
   let sawStart = false;
@@ -605,6 +611,13 @@ export function agyStreamAdapter(
             message: {
               content: [{ type: 'tool_use', id, name, input }]
             }
+          });
+        }
+        // Agy can update the same command step with the latest output before completion.
+        if (opts.progress && shellTool(name)) {
+          opts.progress(id, {
+            ...nativeInput(name, input),
+            ...(output ? { output: outputTail(output) } : {})
           });
         }
         if (state === 'DONE' || state === 'ERROR' || state === 'FAILED') {

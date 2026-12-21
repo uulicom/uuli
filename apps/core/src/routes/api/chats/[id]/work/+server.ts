@@ -338,7 +338,7 @@ export async function POST({ params, request }) {
     await logApproval(params.id, category[grant.kind], 'declined', 'session');
     return json({ ok: true, view: await viewOf(params.id, false, latest) });
   }
-  const { receipt, grant, ...done } = await change(params.id, body);
+  const { receipt, grant, ...done } = await change(params.id, body, request.signal);
   if (typeof body.commit === 'string')
     record('chat.commitSelection', {
       outcome: done.ok ? 'committed' : done.message === COMMIT_WORDS.stale ? 'stale' : 'refused'
@@ -406,7 +406,8 @@ export async function POST({ params, request }) {
 /** What a click on the bar does, and its answer. */
 async function change(
   chat: string,
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  signal: AbortSignal
 ): Promise<{
   ok: boolean;
   message?: string;
@@ -452,7 +453,8 @@ async function change(
       body.start,
       mode,
       body.resumeBranch,
-      body.commands === true && purpose !== 'checkout-pr'
+      body.commands === true && purpose !== 'checkout-pr',
+      signal
     );
     if (!r.ok) return r;
     clearOffers(chat);

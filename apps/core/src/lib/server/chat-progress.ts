@@ -8,7 +8,7 @@
 // and a stream it cannot read leaves the answer exactly as it would have been.
 import { MONTHS, type AgentCli, type Guardrail } from '@uuli/contract';
 import { contextLabels, type ContextCounts } from '../chats/context.ts';
-import { cliInput, cliResult } from './ai/native-progress.ts';
+import { cliResult, nativeInput, shellTool, outputTail } from './ai/native-progress.ts';
 import { decideText } from '@uuli/funnel';
 import {
   AI_NAME,
@@ -68,6 +68,15 @@ export class AnswerProgress {
   steer?: import('./ai/steering.ts').Steer;
   workTurn = false;
   developer = false;
+  // MCP and the provider use separate call IDs. Avoid guessing on concurrent duplicates.
+  connectedOutput(command: string, tail: string) {
+    if (!this.developer) return;
+    const calls = [...this.calls].filter(
+      ([, call]) =>
+        call.connected && call.step.end === undefined && call.step.native?.command === command
+    );
+    if (calls.length === 1) this.nativeStep(calls[0][0], { output: outputTail(tail) });
+  }
   nativeStep(id: string, detail: import('./ai/native-progress.ts').NativeDetail) {
     if (!this.developer) return;
     const call = this.calls.get(id);
@@ -637,8 +646,8 @@ export class AnswerProgress {
     const step = this.begin(said.kind, said.text, false);
     step.done = said.done;
     this.calls.set(id, { step, name, json: '', verb: said.verb });
-    if (this.developer && name === 'mcp__' + LIVE_SERVER + '__folder_settings') {
-      const detail = cliInput(input);
+    if (this.developer) {
+      const detail = nativeInput(name, input);
       if (detail) this.nativeStep(id, detail);
     }
   }
@@ -682,6 +691,8 @@ export class AnswerProgress {
       const detail = cliResult(receipt);
       if (detail) this.nativeStep(id, detail);
     }
+    if (this.developer && shellTool(call.name) && typeof receipt === 'string')
+      this.nativeStep(id, { output: outputTail(receipt) });
     const hasReceipt = (text: string) =>
       receipt === text || (typeof receipt === 'string' && receipt.endsWith('\n' + text));
     const waiting =
@@ -1222,7 +1233,7 @@ export function toolWords(
       done: 'edited project files',
       verb: 'use'
     };
-  if (name === 'Bash')
+  if (shellTool(name))
     return { kind: 'command', text: 'Running a command', done: 'ran a command', verb: 'use' };
   if (name === 'Read' || name === 'Glob' || name === 'Grep')
     return {

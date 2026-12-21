@@ -324,7 +324,11 @@ function setupDirectory(root: string, name: string, missing = false) {
   return path;
 }
 
-export async function prepareTree(chat: string, tree: Worktree) {
+export async function prepareTree(
+  chat: string,
+  tree: Worktree,
+  signal = new AbortController().signal
+) {
   const setup = await checkoutSettings(chat, tree.source);
   if (!setup || !(setup.links.length || setup.cargoTarget || setup.command)) return true;
   const { macCommandEnv, macCommandsAvailable } = await import('./mac-command.ts');
@@ -379,13 +383,14 @@ export async function prepareTree(chat: string, tree: Worktree) {
       pieces: 1
     },
     async () => {
-      if (!(await same())) return { ok: false, tokens: null };
+      if (signal.aborted || !(await same())) return { ok: false, tokens: null };
       const env = { ...macCommandEnv(), ...nativeEnvironment };
       if (tree.cargoTarget) env.CARGO_TARGET_DIR = tree.cargoTarget;
       const run = await runGrouped('/bin/bash', ['--noprofile', '--norc', '-c', command], {
         cwd: tree.folder,
         env,
-        ms: 600000,
+        ms: null,
+        signal,
         keep: 1
       });
       return { ok: run.started && run.code === 0 && !run.timedOut, tokens: null };
@@ -854,7 +859,8 @@ export async function beginWork(
   path: string,
   mode: StartMode,
   expectedBranch?: string,
-  setup = true
+  setup = true,
+  signal?: AbortSignal
 ) {
   if (starting.has(chat) || sessionOf(chat))
     return failure('A session is already starting or active in this chat.');
@@ -896,7 +902,7 @@ export async function beginWork(
       if (
         setup &&
         purposeOf(chat, path) !== 'checkout-pr' &&
-        !(await prepareTree(chat, tree).catch(() => false))
+        !(await prepareTree(chat, tree, signal).catch(() => false))
       )
         return failure(
           'Worktree setup failed. The new checkout was kept. Check ignored folders, access and the setup command before trying again.'
@@ -905,6 +911,7 @@ export async function beginWork(
     }
     const now = await mem.getSetting<AccessChoice>('access');
     if (
+      signal?.aborted ||
       !now?.liveReads ||
       !now.liveWrites ||
       now.privateMode ||

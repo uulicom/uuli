@@ -87,7 +87,6 @@ import {
   runCommand,
   writeFile
 } from './writes.ts';
-import { RUN_MS_MAX } from './box.ts';
 import type { ToolCall } from './consent.ts';
 import { registerScamSteps } from './scam-steps-tool.ts';
 import { registerDraft } from './draft-tool.ts';
@@ -114,9 +113,9 @@ import {
 export const LOCAL_SERVER = 'uuli-local';
 
 /** How long each tool may take before it answers that it took too long. */
-export const TOOL_MS: Record<LiveTool, number> = {
-  folder_settings: PERMIT_WAIT_MS + 60000,
-  start_chats: PERMIT_WAIT_MS + 120000,
+export const TOOL_MS = {
+  folder_settings: null,
+  start_chats: null,
   open_application: PERMIT_WAIT_MS + 15000,
   list_folder: 3_000,
   read_file: 10_000,
@@ -151,13 +150,13 @@ export const TOOL_MS: Record<LiveTool, number> = {
   combine_pdf: 60_000,
   offer_work_session: 5_000,
   list_checks: 5_000,
-  // A run takes as long as its own limit, and the copy of the folder before it.
-  run_check: RUN_MS_MAX + PERMIT_WAIT_MS + 60_000,
+  // These commands end on exit or Stop. Approvals have their own deadlines.
+  run_check: null,
   read_service: PERMIT_WAIT_MS + 45000,
-  dev_server: RUN_MS_MAX + 3 * PERMIT_WAIT_MS + 60_000,
+  dev_server: null,
   pull_request: 3 * PERMIT_WAIT_MS + 540000,
-  request_mac_command: RUN_MS_MAX + 2 * PERMIT_WAIT_MS + 60_000,
-  run_command: RUN_MS_MAX + 2 * PERMIT_WAIT_MS + 60_000,
+  request_mac_command: null,
+  run_command: null,
   commit: PERMIT_WAIT_MS + 90_000,
   // Allow the approval window, a local version check and the full install.
   install_tool: PERMIT_WAIT_MS + INSTALL_MS + 60_000,
@@ -195,7 +194,7 @@ export const TOOL_MS: Record<LiveTool, number> = {
   // A piece for the user to send, checked for its reader; the voice for one reader.
   draft: 10_000,
   how_they_write: 15_000
-};
+} satisfies Record<LiveTool, number | null>;
 
 /** A change made whose own line the rules held: done, said without the words. */
 export const HELD_CHANGE =
@@ -208,7 +207,7 @@ const INSTRUCTIONS = `Uuli's own tools, on the user's Mac, for this one question
 /** Return the fallback on time and tell a cooperative reader to stop between steps. */
 async function within<T>(
   work: (signal: AbortSignal) => Promise<T>,
-  ms: number,
+  ms: number | null,
   fallback: T,
   until?: AbortSignal
 ): Promise<T> {
@@ -219,7 +218,7 @@ async function within<T>(
     late.resolve(fallback);
     stop.abort();
   };
-  const timer = setTimeout(cancel, ms);
+  const timer = ms === null ? undefined : setTimeout(cancel, ms);
   until?.addEventListener('abort', cancel, { once: true });
   try {
     return await Promise.race([work(stop.signal), late.promise]);
@@ -727,7 +726,7 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
         title: 'Set up a chat folder',
         description:
           (turn.native
-            ? 'Only use run_cli for a Keychain account override. Run ordinary commands using your native tools. The CLI runs from the read-only checkout with internet and a temporary home. Returns filtered output. '
+            ? 'Only use run_cli for a Keychain account override. Run ordinary commands using your native tools. The CLI has internet and a temporary home. In Developer Mode it can write to the checkout. Use connections for additional approved CLI bindings only when needed. '
             : '') +
           'Use lookup_cli with cli (name or exact source-relative executable path). Prefer the installed executable over wrappers that supply their own credentials. Reuse the same cli argument for a saved executable and use verify_cli for a requested identity check, even without a work session. No shell lookup needed. ' +
           CLI_SETUP_RULE +
@@ -1854,7 +1853,12 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
                 'Why the sandbox is insufficient and what this command will access, send, change or spend.'
               ),
             cwd: z.string().optional(),
-            seconds: z.number().int().min(1).max(600).optional()
+            seconds: z
+              .number()
+              .int()
+              .min(1)
+              .max(Math.floor(2147483647 / 1000))
+              .optional()
           }
         },
         ({ command, reason, cwd, seconds, credentialEnv, args, setupSteps }) =>
@@ -1892,11 +1896,16 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
       title: 'Run a shell command',
       description: turn.native
         ? 'For private packages with a saved registry credential, use this helper with standalone npm ci. Use your native shell for all other commands.'
-        : `Runs a bash command in the work session's folder (or cwd inside it), for at most seconds (120 unless set, 600 at most), and gives how it ended and the last 200 lines of its output. For locked private npm packages use standalone npm ci. Uuli can ask for supported credentials privately. Use it for builds, tests, searches and changes a command does better than edit_file. Use commit for local commits. Never push. Git metadata and package manifests are protected. For a separate checkout, have the user stop the session and choose a new worktree on the start card. Never create a nested copy or use alternate Git directories. ${box}`,
+        : `Runs a bash command in the work session's folder (or cwd inside it), until exit or Stop (set seconds only if the user requests a time limit), and gives how it ended and the last 200 lines of its output. For locked private npm packages use standalone npm ci. Uuli can ask for supported credentials privately. Use it for builds, tests, searches and changes a command does better than edit_file. Use commit for local commits. Never push. Git metadata and package manifests are protected. For a separate checkout, have the user stop the session and choose a new worktree on the start card. Never create a nested copy or use alternate Git directories. ${box}`,
       inputSchema: {
         command: z.string(),
         cwd: z.string().optional(),
-        seconds: z.number().int().min(1).max(600).optional()
+        seconds: z
+          .number()
+          .int()
+          .min(1)
+          .max(Math.floor(2147483647 / 1000))
+          .optional()
       }
     },
     ({ command, cwd, seconds }) =>
