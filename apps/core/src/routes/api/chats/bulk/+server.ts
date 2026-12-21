@@ -18,6 +18,7 @@ export async function POST({ request }) {
     action?: string;
     mode?: unknown;
     token?: unknown;
+    open?: unknown;
     name?: unknown;
     ids?: unknown;
     folder?: unknown;
@@ -26,6 +27,12 @@ export async function POST({ request }) {
   };
   if (!Array.isArray(body.ids)) error(400, 'ids expected');
   switch (body.action) {
+    case 'worktrees': {
+      const { worktreeList, worktreeDetails } = await import('#lib/server/live/worktree-tools.ts');
+      if (typeof body.name !== 'string') return json({ rows: await worktreeList() });
+      if (body.ids.length > 1 || (body.ids.length && typeof body.ids[0] !== 'string')) error(400);
+      return json(await worktreeDetails(body.name, body.ids[0], body.open === true));
+    }
     case 'review-trees':
     case 'clean-tree': {
       if (body.ids.length > BULK_MAX || body.ids.some((id) => typeof id !== 'string'))

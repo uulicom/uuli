@@ -620,6 +620,7 @@
                 {#if enabled && project.trim()}
                   <CheckoutSettings
                     id={folder.id}
+                    selectedProject={project.trim()}
                     project={project.trim() === initial.project ? initial.project : undefined}
                     trusted={developer && checkout === 'new'}
                     bind:setup

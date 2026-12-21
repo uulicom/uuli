@@ -172,7 +172,9 @@
       </Button>
       {#if offer.mode === 'auto' && !offer.resume && offer.tips?.main && offer.tips.local && offer.tips.main !== offer.tips.local}
         <span class="text-caption text-content-secondary">
-          Auto starts from origin/main {offer.tips.main}. Local main is {offer.tips.local}.
+          Auto starts from {offer.base === 'local'
+            ? 'local main ' + offer.tips.local
+            : 'origin/main ' + offer.tips.main}.
         </span>
       {/if}
     </div>

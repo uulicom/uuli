@@ -4,6 +4,7 @@
   import type { CheckoutSetup } from './models.ts';
   let {
     id,
+    selectedProject,
     project,
     setup = $bindable(),
     trusted,
@@ -11,10 +12,31 @@
   }: {
     id: string;
     project?: string;
+    selectedProject: string;
     setup: CheckoutSetup;
     trusted: boolean;
     busy: boolean;
   } = $props();
+  type Suggestions = { command?: string; cargoTarget?: string };
+  let suggestions = $state<Suggestions>();
+  $effect(() => {
+    suggestions = undefined;
+    if (!trusted || !selectedProject) return;
+    let current = true;
+    void send<Suggestions>('/api/chats/folders/' + encodeURIComponent(id), 'POST', {
+      project: selectedProject,
+      suggestSetup: true
+    })
+      .then((result) => {
+        if (current) suggestions = result;
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  });
+  const command = $derived(!setup.command?.trim() && suggestions?.command);
+  const target = $derived(!setup.cargoTarget?.trim() && suggestions?.cargoTarget);
   type Result = { ready: { name: string; token: string }[]; moved: number };
   let review = $state<Result>();
   let pending = $state(false);
@@ -49,9 +71,35 @@
 </script>
 
 <details class="text-small">
-  <summary class="text-accent-label cursor-pointer font-medium">Worktree setup and cleanup</summary>
+  <summary class="text-accent-label cursor-pointer font-medium">
+    Worktree setup and cleanup{#if trusted && (command || target)}<span class="text-caption ms-2">
+        Suggestion available
+      </span>{/if}
+  </summary>
   <div class="mt-3 grid gap-3">
     {#if trusted}
+      {#if command || target}
+        <div class="rounded-10 bg-surface-inset p-3 flex gap-2 items-center flex-wrap">
+          <p class="flex-1 min-w-48">
+            {#if command}Install dependencies with <code>{command}</code>.{/if}
+            {#if target}Reuse the project’s Cargo target folder.{/if}
+            <span class="text-caption block text-content-muted">
+              Review below before saving. Nothing runs now.
+            </span>
+          </p>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            onclick={() => {
+              if (command) setup.command = command;
+              if (target) setup.cargoTarget = target;
+            }}
+          >
+            Use suggested setup
+          </Button>
+        </div>
+      {/if}
       <p class="text-caption">
         Each new worktree with commands enabled shares these ignored folders with the project.
         Changes to their contents affect both checkouts.

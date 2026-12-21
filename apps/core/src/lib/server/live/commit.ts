@@ -285,6 +285,30 @@ export async function selectedDiff(repo: string, parent: string, files: string[]
   return { patch: diff.stdout, added: new Set(untracked.stdout.split('\0').filter(Boolean)) };
 }
 
+// Revert from an exact regular-file blob. Reject lossy UTF-8 reads, executable
+// mode changes and large or binary payloads that cannot be reviewed here.
+export async function originalText(repo: string, parent: string, file: string, mode: number) {
+  if (!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(parent)) return;
+  const entry = await git(repo, ['ls-tree', '-lz', parent, '--', file]);
+  const row = /^(100644|100755) blob ([a-f0-9]+) +(\d+)\t([^\0]+)\0$/.exec(entry.stdout);
+  if (
+    !entry.ok ||
+    !row ||
+    row[4] !== file ||
+    Number(row[3]) > 1_000_000 ||
+    (row[1] === '100755') !== !!(mode & 0o111)
+  )
+    return;
+  const blob = await git(repo, ['cat-file', 'blob', row[2]]);
+  if (
+    !blob.ok ||
+    /[\0\uFFFD]/.test(blob.stdout) ||
+    Buffer.byteLength(blob.stdout) !== Number(row[3])
+  )
+    return;
+  return blob.stdout;
+}
+
 // A native branch can include commits outside Uuli. Show their actual range
 // before a push and reject unrelated histories, replacement objects and empty ranges.
 export async function nativeRange(repo: string, head: string, base?: string) {
