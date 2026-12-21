@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-awake-start"
+description = "Enables the awake_start command without any pre-configured scope."
+commands.allow = ["awake_start"]
+
+[[permission]]
+identifier = "deny-awake-start"
+description = "Denies the awake_start command without any pre-configured scope."
+commands.deny = ["awake_start"]

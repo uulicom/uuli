@@ -5,6 +5,7 @@
   import Count from '#lib/ui/Count.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import { glideFrom, glideTo, settle } from '#lib/ui/motion.ts';
+  import KeepAwake from './KeepAwake.svelte';
   import Breather from './Breather.svelte';
   import ChatList from './ChatList.svelte';
   import { palette } from './palette.svelte.ts';
@@ -259,6 +260,7 @@
     <div class="border-border-subtle mt-1 border-t pt-2.5">
       <Breather>
         <nav aria-label="Uuli shortcuts" class="ms-auto flex shrink-0 items-center">
+          <KeepAwake />
           {#each group('app') as p (p.href)}
             {@const on = here(p.href)}
             {@const name = p.href === '/usage' ? 'Usage' : p.label}

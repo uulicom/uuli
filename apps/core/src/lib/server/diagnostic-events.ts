@@ -91,6 +91,7 @@ export const events = {
   'startup.failed': z.strictObject({
     reason: z.enum(['version', 'space', 'access', 'core']).optional()
   }),
+  'awake.defaults': z.strictObject({ outcome: z.enum(['saved', 'failed']) }),
   'ui.failed': z.strictObject({ area: z.enum(['page', 'chat']).optional() }),
   'chat.pagePermission': z.strictObject({
     scope: z.enum(['chat', 'always']),

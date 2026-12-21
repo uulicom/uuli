@@ -1,6 +1,8 @@
 fn main() {
     #[cfg(target_os = "macos")]
     {
+        println!("cargo:rerun-if-changed=src/awake.m");
+        println!("cargo:rustc-link-lib=framework=IOKit");
         println!("cargo:rerun-if-changed=src/preview.m");
         println!("cargo:rustc-link-lib=framework=QuartzCore");
         println!("cargo:rerun-if-changed=src/runtime_peer.m");
@@ -23,6 +25,7 @@ fn main() {
             std::env::set_var("MACOSX_DEPLOYMENT_TARGET", "13.0");
         }
         cc::Build::new()
+            .file("src/awake.m")
             .file("src/preview.m")
             .file("src/runtime_peer.m")
             .file("src/pill/microphone.m")
@@ -43,6 +46,11 @@ fn main() {
         tauri_build::AppManifest::new().commands(&[
             "launch_update",
             "startup_export",
+            "awake_status",
+            "awake_start",
+            "awake_extend",
+            "awake_update",
+            "awake_stop",
             "set_appearance",
             "artifact",
             "paste_draft",

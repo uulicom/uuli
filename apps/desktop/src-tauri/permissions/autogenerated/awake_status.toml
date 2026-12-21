@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-awake-status"
+description = "Enables the awake_status command without any pre-configured scope."
+commands.allow = ["awake_status"]
+
+[[permission]]
+identifier = "deny-awake-status"
+description = "Denies the awake_status command without any pre-configured scope."
+commands.deny = ["awake_status"]
