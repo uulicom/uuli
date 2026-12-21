@@ -397,7 +397,7 @@ static int controlDashboard(NSString *action, unsigned int token, BOOL focusedAt
             if (NSApp.hidden) [NSApp unhide:nil];
             if (w.miniaturized) [w deminiaturize:nil];
             [w makeKeyAndOrderFront:nil];
-            if (@available(macOS 14.0, *)) [NSApp activate];
+            if ([NSApp respondsToSelector:@selector(activate)]) [NSApp performSelector:@selector(activate)];
             else [NSApp activateIgnoringOtherApps:YES];
         }
         if (action.length && !nearFrame(w.frame, goal)) [w setFrame:goal display:YES];
