@@ -1,5 +1,6 @@
 import { isLocalProvider } from './gate/provider.ts';
 import { clearPlan, planUsage } from './ai/plan-usage.ts';
+import { refreshAgyPlanUsage } from './ai/antigravity.ts';
 import { providerDrivers } from './ai/provider-driver.ts';
 import { error } from '@sveltejs/kit';
 import { defaultProfileDir, detectAgents } from '@uuli/funnel';
@@ -95,7 +96,14 @@ export async function catalog(chat?: string) {
         .map(async (p) => {
           const profile = await details(p.agent, p.label);
           if (profile.signInId) clearPlan(p.agent);
-          else if (chat) profile.usage = planUsage(p.agent);
+          else if (chat) {
+            profile.usage = planUsage(p.agent);
+            if (!profile.usage && p.agent.cli === 'agy')
+              void refreshAgyPlanUsage(
+                p.agent,
+                profile.saved.model || profile.inherited.model
+              ).catch(() => {});
+          }
           const scope = await pageAccess(profile.id, chat);
           if (scope) profile.pageAccess = scope;
           return profile;

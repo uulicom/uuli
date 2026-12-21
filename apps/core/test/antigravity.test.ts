@@ -24,13 +24,18 @@ const { providerDrivers } = await import('../src/lib/server/ai/provider-driver.t
 const {
   AGY_FALLBACK_MODELS,
   agyAnswer,
+  agyContextLimit,
   agyResultMeta,
   agyStreamAdapter,
   agyToolsUsed,
+  agyTurn,
   parseAgyModels,
+  refreshAgyPlanUsage,
   resolveAgyModel,
-  useAgyModelLister
+  useAgyModelLister,
+  useAgyUsageReader
 } = await import('../src/lib/server/ai/antigravity.ts');
+const { clearPlan, planUsage } = await import('../src/lib/server/ai/plan-usage.ts');
 const { openTurn } = await import('../src/lib/server/live/turn.ts');
 await import('./no-codex-system-files.ts');
 
@@ -127,6 +132,66 @@ describe('Antigravity detection and model discovery', () => {
     const out = await providerDrivers.agy.discoverModels({ profileDir: agyProfile });
     assert.equal(out.models.length, AGY_FALLBACK_MODELS.length);
     assert.deepEqual(out.inherited, { model: 'gemini-4-neon', effort: 'high' });
+  });
+
+  test('defaults inherited model and reasoning when settings.json omits model', async () => {
+    const emptyProfile = join(home, '.gemini', 'antigravity-empty');
+    mkdirSync(emptyProfile, { recursive: true });
+    writeFileSync(join(emptyProfile, 'settings.json'), JSON.stringify({ trustedWorkspaces: [] }));
+    useAgyModelLister(
+      async () =>
+        'gemini-4-neon-high  Gemini Neon (High)\ngemini-4-neon-xhigh  Gemini Neon (XHigh)\ngemini-4-neon-low  Gemini Neon (Low)\n'
+    );
+    const out = await providerDrivers.agy.discoverModels({ profileDir: emptyProfile });
+    assert.deepEqual(out.inherited, { model: 'gemini-4-neon', effort: 'high' });
+  });
+
+  test('reads 5h and weekly quota windows from agy usage --json', async () => {
+    clearPlan(AGY_AGENT);
+    const futureWeek = new Date(Date.now() + 3 * 24 * 3600_000).toISOString();
+    const future5h = new Date(Date.now() + 4 * 3600_000).toISOString();
+    useAgyUsageReader(async () =>
+      JSON.stringify({
+        status: 'SUCCESS',
+        command: {
+          name: 'usage',
+          data: {
+            groups: [
+              {
+                name: 'Gemini Models',
+                buckets: [
+                  { window: 'weekly', remaining_fraction: 0.875, reset_time: futureWeek },
+                  { window: '5h', remaining_fraction: 0.625, reset_time: future5h }
+                ]
+              },
+              {
+                name: 'Claude and GPT models',
+                buckets: [
+                  { window: 'weekly', remaining_fraction: 0.5, reset_time: futureWeek },
+                  { window: '5h', remaining_fraction: 0.25, reset_time: future5h }
+                ]
+              }
+            ]
+          }
+        }
+      })
+    );
+    try {
+      await refreshAgyPlanUsage(AGY_AGENT, 'gemini-4-neon');
+      const gemini = planUsage(AGY_AGENT);
+      assert.equal(gemini?.week?.left, 87.5);
+      assert.equal(gemini?.fiveHours?.left, 62.5);
+      assert.equal(gemini?.week?.resetsAt, Date.parse(futureWeek));
+
+      clearPlan(AGY_AGENT);
+      await refreshAgyPlanUsage(AGY_AGENT, 'claude-opus-5-5');
+      const claudeGroup = planUsage(AGY_AGENT);
+      assert.equal(claudeGroup?.week?.left, 50);
+      assert.equal(claudeGroup?.fiveHours?.left, 25);
+    } finally {
+      useAgyUsageReader(null);
+      clearPlan(AGY_AGENT);
+    }
   });
 });
 
@@ -228,7 +293,7 @@ describe('Antigravity stream parsing and tool accounting', () => {
     ]);
   });
 
-  test('adapts agy NDJSON into normalized stream events and captures conversation_id', () => {
+  test('adapts agy NDJSON into normalized stream events, context.window and conversation_id', () => {
     const events: Record<string, unknown>[] = [];
     let convId = '';
     const adapt = agyStreamAdapter((e) => events.push(e), {
@@ -243,7 +308,58 @@ describe('Antigravity stream parsing and tool accounting', () => {
     const toolResult = events.find((e) => e.type === 'user') as
       { message: { content: { content: string }[] } } | undefined;
     assert.equal(toolResult?.message.content[0].content, 'Found 2 lines');
+    const ctx = events.findLast((e) => e.type === 'context.window') as
+      { used: number; limit: number } | undefined;
+    assert.deepEqual(ctx, {
+      type: 'context.window',
+      used: 1645,
+      limit: agyContextLimit('gemini-4-neon-high')
+    });
     assert.ok(events.some((e) => e.type === 'result'));
+  });
+
+  test('passes private --add-dir MCP config in native Auto mode without writing to the worktree', async () => {
+    const callDir = join(root, 'agy-native-call');
+    mkdirSync(callDir, { recursive: true });
+    let captured: CliRun | null = null;
+    await agyTurn(
+      {
+        agent: AGY_AGENT,
+        cwd: callDir,
+        system: 'Sys',
+        prompt: 'Check workers',
+        pictures: [],
+        search: false,
+        live: { url: 'http://127.0.0.1:4600/mcp/local', token: 'secret-tok' },
+        native: {
+          trusted: true,
+          folder: join(root, 'fake-worktree'),
+          provider: 'agy',
+          current: () => true,
+          connection: () => true,
+          addConnection: () => true,
+          review: async () => {},
+          command: async () => true
+        },
+        schema: null,
+        model: 'gemini-4-neon',
+        effort: 'high',
+        ms: 5000
+      },
+      async (r) => {
+        captured = r;
+        return { code: 0, stdout: '', stderr: '', timedOut: false };
+      }
+    );
+    assert.ok(captured);
+    const ran = captured as CliRun;
+    assert.ok(ran.args.includes('--mode'));
+    assert.ok(ran.args.includes('--dangerously-skip-permissions'));
+    const addIdx = ran.args.indexOf('--add-dir');
+    assert.ok(addIdx >= 0);
+    assert.equal(ran.args[addIdx + 1], callDir);
+    assert.ok(existsSync(join(callDir, '.agents', 'mcp_config.json')));
+    assert.ok(!ran.args.includes('--sandbox'));
   });
 });
 

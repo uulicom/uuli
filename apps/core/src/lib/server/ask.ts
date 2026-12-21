@@ -826,7 +826,10 @@ async function compose(
       : '') +
     (chat &&
     ((access?.agent?.cli === 'codex' && currentTarget()?.effort === 'persistent') ||
-      (sessionOf(chat) && (access?.agent?.cli === 'claude' || access?.agent?.cli === 'codex')))
+      (sessionOf(chat) &&
+        (access?.agent?.cli === 'claude' ||
+          access?.agent?.cli === 'codex' ||
+          access?.agent?.cli === 'agy')))
       ? ' On longer tasks, use share_update when available to tell the user an important finding, milestone or blocker as it happens. A chat update does not change a file. If they asked for edits and further research, make the edits you can support now before independent research, unless they asked for a different order. Keep working after each update. In a work session, track the requested outcome across approvals and verify it before stopping. Mark an update blocked only if the task cannot proceed without the user. When unblocked post a progress update. Finish with the result, checks performed and anything left undone. Skip routine activity, private reasoning and sensitive details. Still give a final answer.'
       : '');
   const memoryHelp = chat ? externalMemoryHelp(access, desktopDev()) : '';
@@ -1115,7 +1118,7 @@ async function answerTurn(
     gate.fullText &&
     macCommandsAvailable() &&
     (!input.context || input.context.startsWith('handoff:')) &&
-    (agent.cli === 'claude' || agent.cli === 'codex')
+    (agent.cli === 'claude' || agent.cli === 'codex' || agent.cli === 'agy')
   ) {
     const shared = sharingSignal();
     const signal = input.signal ? AbortSignal.any([shared, input.signal]) : shared;
@@ -1243,7 +1246,8 @@ async function answerTurn(
     input.chat &&
     progress &&
     ((agent.cli === 'codex' && currentTarget()?.effort === 'persistent') ||
-      (turn.write?.session && (agent.cli === 'claude' || agent.cli === 'codex')))
+      (turn.write?.session &&
+        (agent.cli === 'claude' || agent.cli === 'codex' || agent.cli === 'agy')))
   )
     turn.shareUpdate = (text, blocked) => progress.update(text, blocked);
   if (turn && progress) turn.decision = (text) => progress.decision(text);
@@ -1309,7 +1313,7 @@ async function answerTurn(
     input.chat &&
     gate.fullText &&
     macCommandsAvailable() &&
-    (agent.cli === 'claude' || agent.cli === 'codex')
+    (agent.cli === 'claude' || agent.cli === 'codex' || agent.cli === 'agy')
   )
     work.canPreview = true;
   if (turn && !input.screenContext && activeSession?.connectors !== false)
@@ -1318,7 +1322,7 @@ async function answerTurn(
     work?.session &&
     progress &&
     input.chat &&
-    (agent.cli === 'claude' || agent.cli === 'codex')
+    (agent.cli === 'claude' || agent.cli === 'codex' || agent.cli === 'agy')
   ) {
     work.onChange = (set) => progress.fileChanged(set);
     if (work.canPreview)
@@ -1395,7 +1399,11 @@ async function answerTurn(
   let followUp = false;
   const decision = (text: string) => progress?.decision(text);
   const writes = writeReport();
-  if (progress && turn?.write?.session && (agent.cli === 'claude' || agent.cli === 'codex'))
+  if (
+    progress &&
+    turn?.write?.session &&
+    (agent.cli === 'claude' || agent.cli === 'codex' || agent.cli === 'agy')
+  )
     progress.workTurn = true;
   const plainTurns =
     optimizedChat() &&
@@ -1639,7 +1647,7 @@ async function answerTurn(
   if (
     progress &&
     input.chat &&
-    (agent.cli === 'claude' || agent.cli === 'codex') &&
+    (agent.cli === 'claude' || agent.cli === 'codex' || agent.cli === 'agy') &&
     continuations < 3 &&
     !expectedSession &&
     !workSignal.aborted &&

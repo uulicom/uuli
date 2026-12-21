@@ -36,7 +36,8 @@ import {
   agyResultMeta,
   agyStreamAdapter,
   agyToolsUsed,
-  agyTurn
+  agyTurn,
+  refreshAgyPlanUsage
 } from './antigravity.ts';
 import { ollamaTurn } from './ollama.ts';
 import { LOOKUP_RULE } from '#lib/agent-context.ts';
@@ -1241,8 +1242,10 @@ async function send<T>(
         }
         req.onLine?.(native?.trusted ? event : dashFree(event));
       };
+      if (interactiveChat(req)) void refreshAgyPlanUsage(req.agent, req.model).catch(() => {});
       const onLine = agyStreamAdapter(forwardEvent, {
         structured: schema !== null,
+        model: req.model,
         onConversationId: (id) => native?.thread?.accept(id)
       });
       const out = await agyTurn(

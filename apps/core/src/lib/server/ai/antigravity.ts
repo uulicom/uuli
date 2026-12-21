@@ -6,6 +6,7 @@ import type { AgentChoice, ToolUse } from '@uuli/contract';
 import { isSandboxed, pathList, run } from '@uuli/platform';
 import type { ModelOption } from '../../chats/models.ts';
 import { LIVE_SERVER, type LiveServer } from '../agent-tools.ts';
+import { observePlan } from './plan-usage.ts';
 import { jsonEvents, parseObject } from './tools-used.ts';
 type CliRun = import('./run.ts').CliRun;
 type CliRunner = import('./run.ts').CliRunner;
@@ -279,6 +280,60 @@ export function resolveAgyModel(
   return validEffort ? { model, effort: validEffort } : { model };
 }
 
+type UsageReader = () => Promise<string | null>;
+let testUsageReader: UsageReader | null = null;
+
+/** For tests: replace `agy usage --json` polling. */
+export function useAgyUsageReader(reader: UsageReader | null): void {
+  testUsageReader = reader;
+}
+
+/** Refreshes Antigravity 5h and weekly quota windows in the background (throttled to 60s). */
+export async function refreshAgyPlanUsage(agent: AgentChoice, model?: string): Promise<void> {
+  if (agent.cli !== 'agy') return;
+  const plan = observePlan(agent);
+  const at = plan.begin();
+  if (at === undefined) return;
+  let stdout: string | null = null;
+  if (testUsageReader) {
+    stdout = await testUsageReader().catch(() => null);
+  } else if (!isSandboxed()) {
+    const path = await pathList();
+    const res = await run('agy', ['usage', '--json'], {
+      env: { ...process.env, PATH: path },
+      timeoutMs: 10_000,
+      maxBuffer: 256 * 1024
+    }).catch(() => null);
+    if (res?.ok) stdout = res.stdout;
+  }
+  if (!stdout) return;
+  const parsed = parseObject(stdout);
+  if (parsed) plan.agy(parsed, model, at);
+}
+
+/** Context window token limit for Antigravity models. */
+export function agyContextLimit(model?: string): number {
+  const id = (model ?? '').toLowerCase();
+  if (id.includes('claude')) return id.includes('1m') ? 1_000_000 : 200_000;
+  return 1_000_000;
+}
+
+function agyUsedTokens(raw: unknown): number | null {
+  const u = asObj(raw);
+  const input =
+    typeof u.input_tokens === 'number' && Number.isSafeInteger(u.input_tokens) ? u.input_tokens : 0;
+  const cached =
+    typeof u.cache_read_tokens === 'number' && Number.isSafeInteger(u.cache_read_tokens)
+      ? u.cache_read_tokens
+      : 0;
+  const output =
+    typeof u.output_tokens === 'number' && Number.isSafeInteger(u.output_tokens)
+      ? u.output_tokens
+      : 0;
+  const used = input + cached + output;
+  return used > 0 ? used : null;
+}
+
 export interface AgyTurn {
   agent: AgentChoice;
   cwd: string;
@@ -311,7 +366,7 @@ export async function agyTurn(t: AgyTurn, runCli: CliRunner) {
   };
   writeFileSync(settingsPath, JSON.stringify(sessionSettings), { flag: 'wx', mode: 0o600 });
 
-  if (live && !native) {
+  if (live) {
     const agentsDir = join(cwd, '.agents');
     mkdirSync(agentsDir, { mode: 0o700, recursive: true });
     writeFileSync(
@@ -355,7 +410,8 @@ export async function agyTurn(t: AgyTurn, runCli: CliRunner) {
     settingsPath
   ];
   if (native) {
-    args.push('--mode', 'auto');
+    args.push('--mode', 'auto', '--dangerously-skip-permissions');
+    if (live) args.push('--add-dir', cwd);
     if (native.thread?.resume) args.push('--conversation', native.thread.resume);
   } else {
     args.push('--no-server', '--disable-slash-commands', '--sandbox');
@@ -451,10 +507,17 @@ const NON_TOOL_STEPS = new Set([
  */
 export function agyStreamAdapter(
   onNormalized: (event: Record<string, unknown>) => void,
-  opts: { structured?: boolean; onConversationId?: (id: string) => void } = {}
+  opts: { structured?: boolean; model?: string; onConversationId?: (id: string) => void } = {}
 ): (rawLine: string) => void {
   const activeTools = new Set<string>();
   let sawStart = false;
+  let activeModel = opts.model ?? '';
+  let latestContextUsed: number | null = null;
+  const emitContext = (used: number | null) => {
+    if (!used) return;
+    const limit = agyContextLimit(activeModel);
+    if (limit > 0) onNormalized({ type: 'context.window', used, limit });
+  };
   return (rawLine: string) => {
     const raw = parseObject(rawLine);
     if (!raw) return;
@@ -465,8 +528,11 @@ export function agyStreamAdapter(
     }
     const kind = str(raw.event);
     if (kind === 'init') {
-      const convId = str(raw.conversation_id) || str(asObj(raw.init).conversation_id);
+      const init = asObj(raw.init);
+      const convId = str(raw.conversation_id) || str(init.conversation_id);
       if (convId) opts.onConversationId?.(convId);
+      const model = str(init.model);
+      if (model) activeModel = model;
       if (!sawStart) {
         sawStart = true;
         onNormalized({ type: 'stream_event', event: { type: 'message_start' } });
@@ -483,6 +549,13 @@ export function agyStreamAdapter(
       if (!sawStart) {
         sawStart = true;
         onNormalized({ type: 'stream_event', event: { type: 'message_start' } });
+      }
+      if (stepType === 'agent_response' && step.usage) {
+        const used = agyUsedTokens(step.usage);
+        if (used) {
+          latestContextUsed = used;
+          emitContext(used);
+        }
       }
       const thinking = str(step.thinking_delta) || str(step.thought_delta);
       if (thinking || stepType === 'thinking' || stepType === 'thought') {
@@ -541,6 +614,7 @@ export function agyStreamAdapter(
       const convId = str(res.conversation_id);
       if (convId) opts.onConversationId?.(convId);
       const status = str(res.status).toUpperCase();
+      emitContext(latestContextUsed ?? agyUsedTokens(res.usage));
       onNormalized({
         type: 'result',
         is_error: status === 'ERROR' || status === 'FAILED',

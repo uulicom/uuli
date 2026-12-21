@@ -73,6 +73,31 @@ export function observePlan(agent: AgentChoice) {
       const value = reading(week.usedPercent, week.resetsAt, now);
       if (value) save(now, value);
     },
+    agy(raw: unknown, model?: string, now = Date.now()) {
+      const data = object(object(object(raw).command).data);
+      const groups = Array.isArray(data.groups) ? data.groups.map(object) : [];
+      if (!groups.length) return;
+      const thirdParty = /claude|gpt/i.test(model ?? '');
+      const group =
+        groups.find((g) =>
+          thirdParty
+            ? /claude|gpt/i.test(String(g.name ?? ''))
+            : /gemini/i.test(String(g.name ?? ''))
+        ) ?? groups[0];
+      const buckets = Array.isArray(group.buckets) ? group.buckets.map(object) : [];
+      function bucket(kind: 'weekly' | '5h') {
+        const b = buckets.find((entry) => entry.window === kind);
+        if (
+          !b ||
+          typeof b.remaining_fraction !== 'number' ||
+          !Number.isFinite(b.remaining_fraction)
+        )
+          return;
+        const clamped = Math.max(0, Math.min(1, b.remaining_fraction));
+        return reading((1 - clamped) * 100, b.reset_time, now);
+      }
+      save(now, bucket('weekly'), bucket('5h'));
+    },
     claude(raw: unknown, now = Date.now()) {
       const data = object(raw);
       if (data.rate_limits_available === false) return save(now);

@@ -178,7 +178,7 @@ export async function gitAction(turn: LiveTurn, q: Request, timeout: AbortSignal
     .join('\n');
   const yes = await askMacCommand(
     w.chat,
-    turn.agent.cli === 'codex' ? 'Codex' : 'Claude',
+    turn.agent.cli === 'codex' ? 'Codex' : turn.agent.cli === 'agy' ? 'Antigravity' : 'Claude',
     { command, cwd, reason, ms: 60000 },
     signal
   );

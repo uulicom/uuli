@@ -169,9 +169,13 @@ export const providerDrivers = {
           defaultEffort: ''
         });
       }
-      const current = models.find((m) => m.id === model);
-      const effort = current && !current.efforts.includes(configured) ? '' : configured;
-      return { models, inherited: { model, effort } };
+      const effectiveModel = model || models[0]?.id || '';
+      const current = models.find((m) => m.id === effectiveModel);
+      const effort =
+        current && configured && current.efforts.includes(configured)
+          ? configured
+          : (current?.defaultEffort ?? '');
+      return { models, inherited: { model: effectiveModel, effort } };
     }
   },
   ollama: {
