@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { memory } from '@uuli/memory';
+import { noteRevision } from '../truth/now.ts';
 
 export type DeveloperThread = {
   resume?: string;
@@ -36,13 +37,7 @@ export async function developerThread(
   const scope = digest(scopeParts);
   const db = await memory();
   // The latest note version signals a change, never the note text.
-  const notes = state
-    ? await db.db
-        .query<{ latest: string }>(
-          "select coalesce(max(seq),0)::text as latest from claims where source='you' and slot is null and status='standing'"
-        )
-        .then((r) => r.rows[0]?.latest)
-    : undefined;
+  const notes = state ? await noteRevision() : undefined;
   const meta = state
     ? {
         notes,
