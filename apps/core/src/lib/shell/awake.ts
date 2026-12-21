@@ -1,3 +1,5 @@
+import { addDays, clock, dateWords, dayOf } from '@uuli/contract';
+
 export type Mode = 'timed' | 'until' | 'indefinite' | 'while-working';
 export type Unit = 'm' | 'h';
 export interface SleepOptions {
@@ -40,26 +42,19 @@ export function countdown(ms: number, compact = false) {
 
 export function nextTime(time: string, now: number) {
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return null;
-  const [h, m] = time.split(':').map(Number);
-  const target = new Date(now);
-  target.setHours(h, m, 0, 0);
-  if (target.getTime() <= now) target.setDate(target.getDate() + 1);
-  return target.getTime();
+  const today = dayOf(now);
+  const at = (day: string) => new Date(day + 'T' + time + ':00').getTime();
+  const target = at(today);
+  return target > now ? target : at(addDays(today, 1));
 }
 
 export function clockLabel(epoch: number, now: number) {
   const date = new Date(epoch);
-  const today = new Date(now);
-  const tomorrow = new Date(now);
-  tomorrow.setDate(today.getDate() + 1);
-  const prefix =
-    date.toDateString() === today.toDateString()
-      ? ''
-      : date.toDateString() === tomorrow.toDateString()
-        ? 'Tomorrow · '
-        : date.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }) +
-          ' · ';
-  return prefix + date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const day = dayOf(epoch);
+  const today = dayOf(now);
+  if (day === today) return clock(date);
+  if (day === addDays(today, 1)) return 'Tomorrow · ' + clock(date);
+  return dateWords(date, new Date(now));
 }
 
 // A manual stop holds for the rest of this stretch of work. New turns during

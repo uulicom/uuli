@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dayOf } from '@uuli/contract';
   import { tick } from 'svelte';
   import { fade, fly } from 'svelte/transition';
   import Button from '#lib/ui/Button.svelte';
@@ -390,7 +391,7 @@
             Start
           </Button>
         </form>
-        {#if until && new Date(until).toDateString() !== new Date(now).toDateString()}
+        {#if until && dayOf(until) !== dayOf(now)}
           <p class="text-accent-label text-caption text-center">{clockLabel(until, now)}</p>
         {/if}
       </fieldset>
