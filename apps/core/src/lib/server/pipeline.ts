@@ -608,13 +608,17 @@ async function execute(
       console.error('uuli: run failed');
       return undefined;
     });
-    findings.appTime = await revealAppTime(revealGate, now).catch((e) => {
+    const chooseApps = onboarding && macDesktop() && choice.sources.apps;
+    let initialApps: ReturnType<typeof onboardingApps> | undefined;
+    findings.appTime = await revealAppTime(revealGate, now, (spans) => {
+      if (chooseApps) initialApps = onboardingApps(visible, spans, now);
+    }).catch(() => {
       console.error('uuli: run failed');
       return undefined;
     });
-    if (onboarding && macDesktop() && choice.sources.apps) {
-      await saveOnboardingApps(mem, onboardingApps(visible, findings.appTime?.totals ?? [])).catch(
-        () => console.error('uuli: could not save initial developer apps')
+    if (initialApps) {
+      await saveOnboardingApps(mem, initialApps).catch(() =>
+        console.error('uuli: could not save initial developer apps')
       );
     }
     // Real passages per topic, in their own words and from their people, as parts for the

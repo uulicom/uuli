@@ -433,7 +433,11 @@ export interface RevealAppTime {
 }
 
 /** App time for the reveal: a fresh Screen Time copy, counted as a chat about 30 days counts it. */
-export async function revealAppTime(gate: Gate, now = new Date()): Promise<RevealAppTime> {
+export async function revealAppTime(
+  gate: Gate,
+  now = new Date(),
+  onPermittedTime?: (spans: readonly AppSpan[]) => void
+): Promise<RevealAppTime> {
   await importAppHistory(now, { force: true });
   const last30: Period = {
     from: new Date(now.getTime() - 30 * 86_400_000),
@@ -441,6 +445,8 @@ export async function revealAppTime(gate: Gate, now = new Date()): Promise<Revea
     label: 'the last 30 days'
   };
   const read = await gatedAppTime(last30, gate, now);
+  // Local onboarding can rank apps without a second read or adding spans to the reveal.
+  onPermittedTime?.(read.spans);
   return { totals: totalsByApp(byDay(read.period, read.spans)), screenTime: read.screenTime };
 }
 
