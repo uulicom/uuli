@@ -28,7 +28,7 @@ export function providerHealth(agent: AgentChoice) {
 
 export function providerNotice(access: AccessChoice | null | undefined) {
   const agent = access?.agent;
-  if (access?.privateMode || !agent || agent.cli === 'ollama') return;
+  if (access?.privateMode || !agent || agent.cli === 'ollama' || agent.cli === 'lmstudio') return;
   const state = providerHealth(agent);
   if (!state?.retryAt) return;
   const { id, issue, failures, retryAt } = state;
@@ -51,7 +51,12 @@ export function trackRequest(agent: AgentChoice) {
   const k = providerKey(agent);
 
   return (result: { ok: true } | { ok: false; why: string }, now = Date.now()) => {
-    if (agent.cli === 'ollama' && !result.ok && result.why !== 'sign-in') return;
+    if (
+      (agent.cli === 'ollama' || agent.cli === 'lmstudio') &&
+      !result.ok &&
+      result.why !== 'sign-in'
+    )
+      return;
     // A late result must not undo a newer success, failure or browser login.
     const state = profiles.get(k);
     if (state && state.completed > started) return;

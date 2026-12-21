@@ -7,7 +7,7 @@ const flag = z.boolean();
 const mode = z.enum(['connected', 'balanced', 'private']);
 const path = z.string().min(1).max(4096);
 const agent = z.object({
-  cli: z.enum(['claude', 'codex', 'grok', 'agy', 'ollama']),
+  cli: z.enum(['claude', 'codex', 'grok', 'agy', 'ollama', 'lmstudio']),
   profileDir: path.optional(),
   model: z.string().max(256).optional()
 });
@@ -71,7 +71,7 @@ export const setupDraft = z
     if (
       d.mode === 'private'
         ? d.agentKey !== NO_AI
-        : !/^(claude|codex|grok|agy|ollama)\|/.test(d.agentKey)
+        : !/^(claude|codex|grok|agy|ollama|lmstudio)\|/.test(d.agentKey)
     )
       return false;
     if (d.screen === 'folders' && (!d.asksFolders || !d.answer)) return false;

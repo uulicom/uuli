@@ -256,7 +256,7 @@ export function useCodexRules(profile: string, home: string) {
 // Each prompt gets private caches and temp files. Never copy a credential.
 // Path-bound keyrings keep their original profile identity under the same file restrictions.
 export function turnHome(
-  cli: Exclude<AgentCli, 'grok' | 'agy' | 'ollama'>,
+  cli: Exclude<AgentCli, 'grok' | 'agy' | 'ollama' | 'lmstudio'>,
   home: string,
   profile: string,
   folder: string,
@@ -384,7 +384,7 @@ function supportsConfigMask() {
 
 // Restrict the whole process tree, including Claude calls with approved external tools.
 export function providerBox(
-  cli: Exclude<AgentCli, 'grok' | 'agy' | 'ollama'>,
+  cli: Exclude<AgentCli, 'grok' | 'agy' | 'ollama' | 'lmstudio'>,
   home: string,
   profile: string,
   folder: string,
@@ -635,6 +635,7 @@ function runProcess(
       run.cli !== 'grok' &&
       run.cli !== 'agy' &&
       run.cli !== 'ollama' &&
+      run.cli !== 'lmstudio' &&
       (run.cli === 'claude'
         ? args[0] === '-p' || (args[0] === 'auth' && args[1] === 'status')
         : args[0] === 'exec' || args[0] === 'app-server')

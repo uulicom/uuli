@@ -6,7 +6,7 @@ import { desktopDev } from '../homes.ts';
 import { LIVE_TOOLS, MCP_TOOLS } from './purposes.ts';
 
 type Fields = Record<string, unknown>;
-type Provider = 'claude' | 'codex' | 'grok' | 'agy' | 'ollama';
+type Provider = 'claude' | 'codex' | 'grok' | 'agy' | 'ollama' | 'lmstudio';
 const fields = (x: unknown): Fields => (x && typeof x === 'object' ? (x as Fields) : {});
 const count = (x: unknown) =>
   typeof x === 'number' && Number.isSafeInteger(x) && x >= 0 && x <= 2147483647 ? x : null;

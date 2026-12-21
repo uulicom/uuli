@@ -291,7 +291,9 @@ export function vendorOf(cli: AgentCli): string {
       ? 'xAI'
       : cli === 'agy'
         ? 'Google'
-        : cli === 'ollama'
-          ? 'Ollama (local on this Mac)'
-          : 'OpenAI';
+        : cli === 'lmstudio'
+          ? 'LM Studio (local on this Mac)'
+          : cli === 'ollama'
+            ? 'Ollama (local on this Mac)'
+            : 'OpenAI';
 }

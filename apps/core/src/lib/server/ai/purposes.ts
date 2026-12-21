@@ -122,6 +122,7 @@ const AI_APPS: Record<string, string> = {
   codex: 'Codex',
   grok: 'Grok Build',
   agy: 'Antigravity',
+  lmstudio: 'LM Studio',
   ollama: 'Ollama'
 };
 
@@ -150,7 +151,7 @@ export function toLabel(to: string, profile: string | null): string {
   if (to.startsWith('git:')) return `To ${to.slice(4)}, through git`;
   const registry = REGISTRIES[to];
   if (registry) return registry;
-  if (to === 'ollama') return 'Local · Ollama (on device)';
+  if (to === 'ollama' || to === 'lmstudio') return 'Local · ' + AI_APPS[to] + ' (on device)';
   const app = AI_APPS[to];
   if (!app) return to;
   return `To ${app}, ${profile ?? 'default login'}`;

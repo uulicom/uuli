@@ -1,4 +1,4 @@
-// Finds the Claude Code, Codex, Grok Build, Antigravity and Ollama CLIs, their versions and profiles,
+// Finds the Claude Code, Codex, Grok Build, Antigravity, Ollama and LM Studio installations, their versions and profiles,
 // and which account each profile is signed in to. Never reads a credential
 // file; the CLIs answer for themselves. Never logs an account. In a sandbox the
 // CLIs are found and their profiles listed, but never started (`runTool`).
@@ -22,7 +22,8 @@ const LABELS: Record<AgentCli, string> = {
   codex: 'Codex',
   grok: 'Grok Build',
   agy: 'Antigravity',
-  ollama: 'Ollama'
+  ollama: 'Ollama',
+  lmstudio: 'LM Studio'
 };
 
 /** Entries that mark a folder as a real profile. */
@@ -31,6 +32,7 @@ const PROFILE_MARKERS: Record<AgentCli, string[]> = {
   codex: ['config.toml', 'sessions'],
   grok: ['auth.json', 'sessions'],
   agy: ['settings.json', 'installation_id', 'conversations', 'brain'],
+  lmstudio: ['models', 'bin', 'settings.json'],
   ollama: ['models', 'id_ed25519']
 };
 
@@ -41,12 +43,12 @@ export function parseVersion(text: string): string | null {
 
 /** The folder's own name as a label: ".claude-work" gives "work". */
 export function profileLabel(dir: string, cli: AgentCli, isDefault: boolean): string {
-  if (isDefault) return cli === 'ollama' ? 'Local' : 'Default';
+  if (isDefault) return cli === 'ollama' || cli === 'lmstudio' ? 'Local' : 'Default';
   const base = basename(dir);
   const name =
     cli === 'agy'
       ? base.replace(/^antigravity-cli[-_.]?/, '')
-      : base.replace(/^\.(?:claude|codex|grok|ollama)[-_.]?/, '');
+      : base.replace(/^\.(?:claude|codex|grok|ollama|lmstudio)[-_.]?/, '');
   return name || base;
 }
 
@@ -90,11 +92,13 @@ export async function findProfiles(home: string, cli: AgentCli): Promise<string[
   const prefix =
     cli === 'grok'
       ? /^\.grok(?:$|[-_.])/
-      : cli === 'ollama'
-        ? /^\.ollama(?:$|[-_.])/
-        : cli === 'claude'
-          ? /^\.claude(?:$|[-_.])/
-          : /^\.codex(?:$|[-_.])/;
+      : cli === 'lmstudio'
+        ? /^\.lmstudio$/
+        : cli === 'ollama'
+          ? /^\.ollama(?:$|[-_.])/
+          : cli === 'claude'
+            ? /^\.claude(?:$|[-_.])/
+            : /^\.codex(?:$|[-_.])/;
   const out: string[] = [];
   for (const e of r.entries) {
     if (!e.isDirectory() || !prefix.test(e.name)) continue;
@@ -195,7 +199,7 @@ async function account(
   home: string
 ): Promise<string | null> {
   if (cli === 'grok') return null;
-  if (cli === 'ollama') return 'Local (127.0.0.1)';
+  if (cli === 'ollama' || cli === 'lmstudio') return 'Local (127.0.0.1)';
   const env = accountEnv(cli, dir, isDefault, path, home);
   if (cli === 'claude') {
     const r = await runTool(bin, ['auth', 'status', '--json'], { env, timeoutMs: 15_000 });
@@ -216,18 +220,21 @@ export async function detectAgents(
   const dirsOnPath = await pathDirs(home);
   // The CLIs run with the folders they were found in, as this reader always gave them.
   const path = dirsOnPath.join(delimiterOf(os));
-  const clis: AgentCli[] = ['claude', 'codex', 'agy', 'ollama'];
+  const clis: AgentCli[] = ['claude', 'codex', 'agy', 'ollama', 'lmstudio'];
   if (os === 'darwin') clis.push('grok');
   const found = await Promise.all(
     clis.map(async (cli): Promise<DetectedAgent | null> => {
-      const bin = findTool(cli, dirsOnPath);
+      const bin =
+        cli === 'lmstudio'
+          ? findTool('lms', [join(home, '.lmstudio', 'bin'), ...dirsOnPath])
+          : findTool(cli, dirsOnPath);
       const defaultDir = defaultProfileDir(home, cli);
       const dirs = await findProfiles(home, cli);
       if (!bin && (cli === 'grok' || cli === 'agy' || cli === 'ollama' || dirs.length === 0))
         return null;
       const env = { ...process.env, PATH: path };
       // The welcome needs the folders only. Leave both apps asleep until the user connects.
-      const probe = opts.foldersOnly ? null : bin;
+      const probe = opts.foldersOnly || cli === 'lmstudio' ? null : bin;
       const versionOut = probe
         ? await runTool(probe, ['--version'], { env, timeoutMs: 10_000 })
         : null;
@@ -246,8 +253,9 @@ export async function detectAgents(
         cli,
         label: LABELS[cli],
         version: versionOut?.ok ? parseVersion(`${versionOut.stdout}\n${versionOut.stderr}`) : null,
-        // The CLI's own file: the binary, or on Windows the script npm's launcher names.
-        path: bin ? (bin.args[0] ?? bin.file) : null,
+        // LM Studio serves HTTP even without the optional lms binary. In that case
+        // the detected profile directory identifies the installation. Never execute it.
+        path: bin ? (bin.args[0] ?? bin.file) : cli === 'lmstudio' ? defaultDir : null,
         profiles
       };
     })

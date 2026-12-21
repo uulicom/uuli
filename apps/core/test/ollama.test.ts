@@ -12,7 +12,7 @@ mkdirSync(join(ollamaProfile, 'models'), { recursive: true });
 process.env.UULI_SCAN_HOME = home;
 
 const { memory } = await import('@uuli/memory');
-const { defaultProfileDir, profileLabelFor } = await import('@uuli/funnel');
+const { defaultProfileDir, profileLabelFor, detectAgents } = await import('@uuli/funnel');
 const { findProfiles } = await import('../../../packages/funnel/src/agents-detect.ts');
 const { callAi } = await import('../src/lib/server/ai/call.ts');
 const { openGate } = await import('../src/lib/server/gate/index.ts');
@@ -21,7 +21,10 @@ const { providerDrivers } = await import('../src/lib/server/ai/provider-driver.t
 const { assertLoopbackUrl, NonLoopbackError } = await import('../src/lib/server/ai/local-http.ts');
 const { OLLAMA_MAX_CTX, listOllamaModels, ollamaReady, useOllamaTransport } =
   await import('../src/lib/server/ai/ollama.ts');
-const { openTurn } = await import('../src/lib/server/live/turn.ts');
+const { useLmStudioTransport, lmStudioReady } = await import('../src/lib/server/ai/lmstudio.ts');
+const { localTurn } = await import('../src/lib/server/ai/ollama.ts');
+const { localCatalog } = await import('../src/lib/server/ai/local-catalog.ts');
+const { openTurn, closeTurn } = await import('../src/lib/server/live/turn.ts');
 const { isCloudProvider, isLocalProvider } = await import('../src/lib/server/gate/provider.ts');
 
 const OLLAMA_AGENT: AgentChoice = { cli: 'ollama', profileDir: ollamaProfile };
@@ -43,7 +46,10 @@ function ndjsonResponse(chunks: Record<string, unknown>[]): Response {
 }
 
 describe('Local HTTP loopback enforcement and Ollama discovery', () => {
-  after(() => useOllamaTransport(null));
+  after(() => {
+    useOllamaTransport(null);
+    useLmStudioTransport(null);
+  });
 
   test('assertLoopbackUrl allows only loopback HTTP URLs without credentials', () => {
     assert.equal(assertLoopbackUrl('http://127.0.0.1:11434/api/tags').hostname, '127.0.0.1');
@@ -167,7 +173,10 @@ describe('callAi integration with local Ollama', () => {
       liveReads: true
     } satisfies AccessChoice);
   });
-  after(() => useOllamaTransport(null));
+  after(() => {
+    useOllamaTransport(null);
+    useLmStudioTransport(null);
+  });
 
   test('sets explicit options.num_ctx and structured format on non-tool calls, even in Private Mode', async () => {
     const mem = await memory();
@@ -337,5 +346,225 @@ describe('callAi integration with local Ollama', () => {
     assert.ok(secondMsgs.some((m) => m.role === 'tool' && m.tool_name === 'list_items'));
     assert.ok(streamed.some((e) => e.type === 'assistant'));
     assert.ok(streamed.some((e) => e.type === 'user'));
+  });
+
+  function listTurn(agent: AgentChoice) {
+    const live = openTurn({
+      agent,
+      access: { sources: {}, folders: [], agent, aiReadsText: true, liveReads: false },
+      firstLine: 1,
+      now: new Date(),
+      signal: new AbortController().signal,
+      list: {
+        chat: 'local-chat',
+        line: null,
+        own: { text: 'List items', sentences: ['List items'], quoted: [] },
+        done: [],
+        rules: []
+      }
+    });
+    assert.ok(live);
+    return live;
+  }
+  const base = { system: 'Help', prompt: 'List items', pictures: [], schema: null, ms: 10000 };
+  const tags = {
+    models: [
+      { name: 'qwen', capabilities: ['completion', 'tools'], details: { context_length: 8192 } }
+    ]
+  };
+  test('keeps a progressing local turn beyond twelve rounds', async () => {
+    const live = listTurn(OLLAMA_AGENT);
+    let n = 0;
+    useOllamaTransport(async (url) => {
+      if (url.endsWith('/api/tags')) return Response.json(tags);
+      assert.ok(url.endsWith('/api/chat'));
+      return ndjsonResponse([
+        {
+          done: true,
+          prompt_eval_count: 750,
+          eval_count: 5,
+          message:
+            ++n === 14
+              ? { content: 'Finished' }
+              : { tool_calls: [{ function: { name: 'list_items', arguments: {} } }] }
+        }
+      ]);
+    });
+    const out = await localTurn<string>({ ...base, live, provider: 'ollama' });
+    closeTurn(live);
+    assert.equal(n, 14);
+    assert.ok(out.ok);
+    assert.equal(out.value, 'Finished');
+    assert.equal(out.tokens, 14 * 755);
+    assert.equal(out.toolsUsed?.[0].done, 13);
+  });
+
+  test('does not reissue identical failures, execute partial responses, or continue past context limits or Stop', async () => {
+    for (const stop of ['failure', 'context', 'length', 'incomplete', 'abort']) {
+      const live = listTurn(OLLAMA_AGENT);
+      let n = 0;
+      const controller = new AbortController();
+      useOllamaTransport(async (url) => {
+        if (url.endsWith('/api/tags')) return Response.json(tags);
+        n++;
+        if (n > 2) throw Error('Too many requests');
+        if (stop === 'abort') controller.abort();
+        return ndjsonResponse([
+          {
+            done: stop !== 'incomplete',
+            done_reason: stop === 'length' ? 'length' : 'stop',
+            prompt_eval_count: stop === 'context' ? 8187 : 100,
+            eval_count: 5,
+            message: {
+              tool_calls: [
+                {
+                  id: 'new-id-' + n,
+                  function: {
+                    name: 'missing',
+                    arguments: n === 1 ? { a: 1, b: 2 } : { b: 2, a: 1 }
+                  }
+                }
+              ]
+            }
+          }
+        ]);
+      });
+      const out = await localTurn({ ...base, live, provider: 'ollama', signal: controller.signal });
+      closeTurn(live);
+      assert.equal(out.ok, false, stop);
+      assert.equal(n, stop === 'failure' ? 2 : 1, stop);
+      assert.equal(out.toolsUsed?.[0]?.n ?? 0, stop === 'failure' ? 1 : 0, stop);
+    }
+  });
+
+  test('LM Studio uses loopback SSE, filters embeddings, joins fragmented calls and returns their IDs', async () => {
+    const agent: AgentChoice = { cli: 'lmstudio' };
+    const dir = join(home, '.lmstudio');
+    mkdirSync(join(dir, 'models'), { recursive: true });
+    assert.deepEqual(await findProfiles(home, 'lmstudio'), [dir]);
+    const detected = (await detectAgents({ home, foldersOnly: true })).find(
+      (a) => a.cli === 'lmstudio'
+    );
+    assert.ok(detected?.path);
+    assert.equal(detected.profiles[0].dir, dir);
+    assert.equal(isLocalProvider('lmstudio'), true);
+    assert.equal(isCloudProvider('lmstudio'), false);
+    const live = listTurn(agent);
+    const requests: Record<string, unknown>[] = [];
+    useLmStudioTransport(async (url, init) => {
+      assert.equal(init?.redirect, 'error');
+      assert.equal(new URL(url).origin, 'http://127.0.0.1:1234');
+      if (url.endsWith('/api/v1/models'))
+        return Response.json({
+          models: [
+            { type: 'embedding', key: 'nomic' },
+            { type: 'llm', key: 'local-chat', max_context_length: 8192 }
+          ]
+        });
+      assert.ok(url.endsWith('/v1/chat/completions'));
+      const data = JSON.parse(String(init?.body));
+      requests.push(data);
+      const first = requests.length === 1;
+      const deltas = first
+        ? [
+            { tool_calls: [{ index: 0, id: 'abc', function: { name: 'list_', arguments: '{' } }] },
+            { tool_calls: [{ index: 0, function: { name: 'items', arguments: '}' } }] }
+          ]
+        : [{ content: 'All ' }, { content: 'clear.' }];
+      const events = [
+        ...deltas.map((delta) => ({ choices: [{ delta }] })),
+        { choices: [{ finish_reason: first ? 'tool_calls' : 'stop' }] },
+        { choices: [], usage: { prompt_tokens: 20, completion_tokens: 4 } }
+      ];
+      return new Response(
+        events.map((d) => 'data: ' + JSON.stringify(d) + '\r\n\r\n').join('') + 'data: [DONE]\n\n'
+      );
+    });
+    assert.equal((await lmStudioReady()).models, 1);
+    const mem = await memory();
+    await mem.setSetting('access', {
+      sources: {},
+      folders: [],
+      agent,
+      aiReadsText: true,
+      liveReads: true
+    });
+    const gate = await openGate('chat');
+    const sealed = await gate.seal({ system: [base.system], prompt: [base.prompt] });
+    const out = await callAi<string>({
+      agent,
+      system: sealed.system,
+      prompt: sealed.prompt,
+      ms: 5000,
+      live
+    });
+    assert.ok(out.ok);
+    assert.equal(out.value, 'All clear.');
+    assert.equal(out.tokens, 48);
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].model, 'local-chat');
+    const messages = requests[1].messages as { role: string; tool_call_id?: string }[];
+    assert.equal(messages.at(-1)?.tool_call_id, 'abc');
+    assert.equal(messages.at(-1)?.role, 'tool');
+    assert.equal(out.toolsUsed?.[0].done, 1);
+  });
+  test('LM Studio refuses an unavailable model and incomplete tool streams', async () => {
+    const live = listTurn({ cli: 'lmstudio' });
+    let posts = 0;
+    useLmStudioTransport(async (url) => {
+      if (url.endsWith('/api/v1/models'))
+        return Response.json({ models: [{ type: 'llm', key: 'local-chat' }] });
+      posts++;
+      const delta = {
+        tool_calls: [{ id: 'id', index: 0, function: { name: 'list_items', arguments: '{}' } }]
+      };
+      return new Response('data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\n');
+    });
+    const req = { ...base, live, provider: 'lmstudio' as const };
+    assert.equal((await localTurn({ ...req, model: 'removed' })).ok, false);
+    assert.equal(posts, 0);
+    assert.equal((await localTurn(req)).ok, false);
+    assert.equal(posts, 1);
+    assert.equal(live.calls, 0);
+    closeTurn(live);
+  });
+  test('only a local coding session gets compact tools and a short system prompt', async () => {
+    const { startSession, stopSession } = await import('../src/lib/server/live/session.ts');
+    const { chatPrompt } = await import('../src/lib/server/ask.ts');
+    const chat = 'local-compact';
+    const repo = join(home, 'Code', 'compact');
+    mkdirSync(join(repo, '.git'), { recursive: true });
+    const access = {
+      agent: OLLAMA_AGENT,
+      sources: {},
+      folders: [],
+      liveReads: true,
+      liveWrites: true,
+      aiReadsText: true
+    };
+    await (await memory()).setSetting('access', access);
+    assert.ok(startSession(chat, repo, access).ok);
+    try {
+      const prompt = await chatPrompt({ chat, question: 'Check the project' });
+      assert.ok(Buffer.byteLength(prompt.system) < 4096);
+      assert.match(prompt.system, /managed work session/);
+      const live = openTurn({ agent: OLLAMA_AGENT, chat, access, firstLine: 1, now: new Date() });
+      assert.ok(live?.write?.session);
+      const short = await localCatalog(live, true);
+      assert.ok(short);
+      const names = short.spec.tools.map((t) => t.name);
+      assert.ok(names.length <= 8);
+      for (const name of ['read_file', 'edit_file', 'search_files', 'run_command'])
+        assert.ok(names.includes(name), names.join(','));
+      assert.ok(JSON.stringify(short.spec.tools).length < 10000);
+      assert.equal((await short.call('list_items', {}, live.signal)).isError, true);
+      assert.equal(
+        (await short.call('folder_settings', { action: 'propose' }, live.signal)).isError,
+        true
+      );
+      closeTurn(live);
+    } finally {
+      stopSession(chat);
+    }
   });
 });

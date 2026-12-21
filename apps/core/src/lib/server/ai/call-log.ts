@@ -78,7 +78,7 @@ export interface Heard {
 // inside input_tokens. Claude reports cache writes and reads separately.
 export function tokenCounts(
   usage: unknown,
-  cli: 'claude' | 'grok' | 'codex' | 'agy' | 'ollama'
+  cli: 'claude' | 'grok' | 'codex' | 'agy' | 'ollama' | 'lmstudio'
 ): TokenCounts {
   if (!usage || typeof usage !== 'object') return { tokens: null };
   const u = usage as Record<string, unknown>;

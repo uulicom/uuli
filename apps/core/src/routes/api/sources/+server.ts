@@ -23,7 +23,7 @@ const EVERYDAY = [
 
 /** Sum transcript file sizes from directory entries, without opening a session or following links. */
 async function transcriptBytes(cli: AgentCli, profile: string): Promise<number> {
-  if (cli === 'ollama') return 0;
+  if (cli === 'ollama' || cli === 'lmstudio') return 0;
   const roots =
     cli === 'claude'
       ? ['projects']
@@ -80,7 +80,7 @@ export async function GET(event?: { url: URL }) {
                 primary: false,
                 transcriptBytes: 0,
                 setup:
-                  agent.cli === 'ollama'
+                  agent.cli === 'ollama' || agent.cli === 'lmstudio'
                     ? undefined
                     : agent.cli === 'grok'
                       ? 'grok login'
