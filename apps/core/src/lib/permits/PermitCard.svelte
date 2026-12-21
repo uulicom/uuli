@@ -125,7 +125,8 @@
         allow && ask.launch && selected >= 0 ? selected : undefined,
         allow && ask.local?.pullRequest ? step : privateChoice
       );
-      if (ask.local?.downloads && allow) window.dispatchEvent(new Event('uuli-download-access'));
+      if ((ask.local?.downloads || ask.local?.commands) && allow)
+        window.dispatchEvent(new Event('uuli-download-access'));
       if (ask.local?.pages && remember) window.dispatchEvent(new Event('uuli-page-access'));
     } catch (error) {
       const status = error instanceof Refused ? error.status : undefined;
@@ -482,6 +483,21 @@
           </Button>
         {/if}
       {/if}
+      <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
+        Not now
+      </Button>
+    </div>
+  </ActionCard>
+{:else if ask.local?.commands}
+  <ActionCard icon="key" label="Work session" title={ask.local.title} meta={ask.local.detail}>
+    <p class="text-small text-content-secondary">
+      Checks and commands can read and edit files here until the session ends. Downloads need
+      separate approval.
+    </p>
+    <div class="action-footer">
+      <Button size="sm" disabled={busy} onclick={() => void reply(true)}>
+        Allow &amp; continue
+      </Button>
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
         Not now
       </Button>

@@ -34,7 +34,7 @@ import {
 import { findChecks } from './checks.ts';
 import { commitFiles, dirtyNow, COMMIT_WORDS } from './commit.ts';
 import { counts } from './diff.ts';
-import { commandNet } from './fetches.ts';
+import { commandNet, FETCH_WAITS } from './fetches.ts';
 import { savedInputs } from './inputs.ts';
 import { design, takeDesign, type Design } from './workspace.ts';
 import type { Visuals } from './visuals.ts';
@@ -76,9 +76,9 @@ import { cloudOnly } from '@uuli/platform';
 import { videoType, videoPath } from './video.ts';
 import { check, shown, titlesOnlyAt } from './scope.ts';
 import type { CitePrefix } from '../recall/prompt.ts';
-import { offer, sessionOf, recheckSession } from './session.ts';
+import { deferGrant, offer, sessionOf, recheckSession } from './session.ts';
 import { changedSince, takeSnapshot } from './snapshot.ts';
-import { TURN_FILES, TURN_LINES, type LiveTurn, type WriteTurn } from './turn.ts';
+import { withPausedIdle, TURN_FILES, TURN_LINES, type LiveTurn, type WriteTurn } from './turn.ts';
 import {
   addable,
   checkWrite,
@@ -152,7 +152,7 @@ function refused(
     const r = check(asked, turn.access);
     const repo = r.ok ? repoOf(r.path, r.homeReal) : null;
     if (repo) {
-      offer(w.chat, repo, w.canPreview ? previewPurpose(turn.typed) : undefined);
+      offer(w.chat, repo, w.canPreview ? previewPurpose(turn.typed) : undefined, w.answerId);
       return said(
         `${WRITE_REFUSED.notAdded} Under your answer the user now sees a button to let Uuli work in ${shown(repo, r.ok ? r.home : null)} for this chat; say that it is there.`
       );
@@ -868,7 +868,7 @@ export function offerSession(turn: LiveTurn, asked: string, purpose?: PreviewPur
   if (!a.ok) return said(WRITE_REFUSED.notAdded);
   if (w.offered && w.offered !== repo) w.noReplay = true;
   w.offered = repo;
-  offer(w.chat, repo, w.canPreview ? previewPurpose(turn.typed, purpose) : undefined);
+  offer(w.chat, repo, w.canPreview ? previewPurpose(turn.typed, purpose) : undefined, w.answerId);
   if (turn.mode === 'auto' && turn.project === repo)
     return actionResult(
       'Work session requested. End this reply here. Uuli will check Auto permissions, ask only if needed and continue when ready. Do not announce an approval card.',
@@ -1225,9 +1225,13 @@ export function listChecks(turn: LiveTurn): LiveRead {
 
 const COMMANDS_OFF =
   'No command ran. The user can choose Allow checks and commands in this session. Do not retry without approval.';
-async function ensureCommands(w: WriteTurn) {
+async function ensureCommands(turn: LiveTurn, w: WriteTurn) {
   if (commandsAllowed(w)) return true;
-  return !!(await w.requestCommands?.()) && commandsAllowed(w);
+  if (!w.requestCommands) {
+    deferGrant(w, 'commandsFine');
+    return false;
+  }
+  return (await withPausedIdle(turn, w.requestCommands)) && commandsAllowed(w);
 }
 function commandsAllowed(w: WriteTurn) {
   const latest = recheckSession(w.chat, w.session);
@@ -1251,7 +1255,7 @@ async function boxed(
     credential?: CredentialCommand;
   }
 ): Promise<LiveRead> {
-  if (!(await ensureCommands(w))) return said(COMMANDS_OFF);
+  if (!(await ensureCommands(turn, w))) return said(COMMANDS_OFF);
   const approved =
     c.macReason !== undefined
       ? await prepareMacCommand(turn, {
@@ -1426,7 +1430,7 @@ export async function runCommand(
   if (typeof w === 'string') return said(w);
   const s = w.session;
   if (!s) return said(NO_SESSION);
-  if (!(await ensureCommands(w))) return said(COMMANDS_OFF);
+  if (!(await ensureCommands(turn, w))) return said(COMMANDS_OFF);
   if (!command.trim()) return said('The command is empty.');
   let dir = s.folder;
   if (cwd) {
@@ -1486,9 +1490,12 @@ export async function runCommand(
     command,
     turn.access,
     w.typed,
-    w.requestDownloads ? () => w.requestDownloads!(command) : undefined
+    w.requestDownloads ? () => withPausedIdle(turn, () => w.requestDownloads!(command)) : undefined
   );
-  if ('refused' in net) return said(net.refused);
+  if ('refused' in net) {
+    if (net.refused === FETCH_WAITS) deferGrant(w, 'fetchesFine');
+    return said(net.refused);
+  }
   if (net.net && net.net.argv[0] === 'npm' && net.net.argv[1] === 'ci' && w.credentialSignal) {
     const cache = await (await import('./private-packages.ts')).packageCache(turn, dir);
     if (cache === false)
@@ -1546,15 +1553,16 @@ export async function commit(
   if (!all.length) return said('Uuli made no commit. ' + COMMIT_WORDS.nothing);
   if (reason || review.blocked || review.reviewOnly || optional.length) {
     const selection = review.select(all, true);
-    if (
-      !w.requestCommit ||
-      !selection ||
-      !message.trim() ||
-      message.length > 2000 ||
-      /[\p{Cf}\p{Cs}]/u.test(message) ||
-      all.some((f) => /[\\\p{C}]/u.test(f)) ||
-      all.join('\n').length + message.length > 90000
-    )
+    const ordinary = reason && !review.blocked && !review.reviewOnly && !optional.length;
+    const reviewable =
+      selection &&
+      message.trim() &&
+      message.length <= 2000 &&
+      !/[\p{Cf}\p{Cs}]/u.test(message) &&
+      !all.some((f) => /[\\\p{C}]/u.test(f)) &&
+      all.join('\n').length + message.length <= 90000;
+    if (!w.requestCommit && ordinary && reviewable) deferGrant(w, 'commitsFine');
+    if (!w.requestCommit || !reviewable)
       return said(
         'Uuli made no commit. ' +
           reason +
@@ -1567,13 +1575,16 @@ export async function commit(
     ]
       .filter(Boolean)
       .join(' ');
-    const yes = await w.requestCommit({
-      Folder: s.shown,
-      Branch: review.branch,
-      Message: message,
-      Reason: why,
-      Files: selection.files.join('\n')
-    });
+    const yes = await withPausedIdle(turn, () =>
+      w.requestCommit!({
+        Folder: s.shown,
+        Branch: review.branch,
+        Message: message,
+        Reason: why,
+        Files: selection.files.join('\n')
+      })
+    );
+    if (yes === null && ordinary) deferGrant(w, 'commitsFine');
     if (!yes)
       return said('Uuli made no commit. The request was declined or expired. Do not retry.');
     const accessNow = await (await memory()).getSetting<AccessChoice>('access');

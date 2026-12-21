@@ -55,6 +55,24 @@
       loading = false;
     }
   }
+  const disabled = $derived(
+    busy || (!!offer.purpose && !commands) || (checkout === 'branch' && !selected)
+  );
+  const deferred = $derived(!!offer.answerId && !offer.requestId);
+  function start(resume: boolean) {
+    void post({
+      start: offer.path,
+      requestId: offer.requestId,
+      ...(deferred && resume ? { continue: true, answerId: offer.answerId } : {}),
+      checkout,
+      resumeBranch:
+        checkout === 'resume' ? offer.resume : checkout === 'branch' ? selected : undefined,
+      commands,
+      mode: offer.mode,
+      downloads: commands && downloads,
+      fileSaving: autoSave ? 'auto' : 'default'
+    });
+  }
   const choices = $derived(
     [
       ...(offer.resume ? [{ value: 'resume', label: 'Resume · ' + offer.resume }] : []),
@@ -178,24 +196,19 @@
       {details ? 'Hide details' : 'Details'}
     </button>
     <Button variant="quiet" size="sm" disabled={busy} onclick={cancel}>Not now</Button>
-    <Button
-      variant="primary"
-      size="sm"
-      disabled={busy || (!!offer.purpose && !commands) || (checkout === 'branch' && !selected)}
-      onclick={() =>
-        void post({
-          start: offer.path,
-          requestId: offer.requestId,
-          checkout,
-          resumeBranch:
-            checkout === 'resume' ? offer.resume : checkout === 'branch' ? selected : undefined,
-          commands,
-          mode: offer.mode,
-          downloads: commands && downloads,
-          fileSaving: autoSave ? 'auto' : 'default'
-        })}
-    >
-      {busy ? 'Starting…' : offer.requestId ? 'Start and continue' : 'Start session'}
+    {#if deferred}
+      <Button variant="quiet" size="sm" {disabled} onclick={() => start(false)}>
+        {checkout === 'resume' ? 'Resume only' : 'Start only'}
+      </Button>
+    {/if}
+    <Button variant="primary" size="sm" {disabled} onclick={() => start(true)}>
+      {busy
+        ? 'Starting…'
+        : offer.requestId || deferred
+          ? checkout === 'resume'
+            ? 'Resume & continue'
+            : 'Start & continue'
+          : 'Start session'}
     </Button>
   </div>
   {#if details}

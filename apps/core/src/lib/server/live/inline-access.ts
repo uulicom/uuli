@@ -48,7 +48,11 @@ export interface SwitchRequests {
 }
 
 /** Only the foreground chat can expose tools that need an inline switch. */
-export async function enableSwitchRequests(turn: LiveTurn, onChange: WriteTurn['onChange']) {
+export async function enableSwitchRequests(
+  turn: LiveTurn,
+  onChange: WriteTurn['onChange'],
+  answerId?: string
+) {
   const home = readHome();
   if (
     !turn.chat ||
@@ -169,6 +173,7 @@ export async function enableSwitchRequests(turn: LiveTurn, onChange: WriteTurn['
       const work = writeTurn(chat, access, turn.typed);
       if (!work || work.session) return { refusal: changed };
       work.onChange = onChange;
+      work.answerId = answerId;
       turn.write = work;
       turn.tools.writes = true;
     }

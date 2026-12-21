@@ -98,6 +98,7 @@ export interface PermitAsk {
     nativeCommand?: true;
     repeat?: { prefix?: string; flags?: string; selected?: 'session' | 'prefix' };
     macCommand?: true;
+    commands?: true;
     downloads?: true;
     enable?: boolean;
   };

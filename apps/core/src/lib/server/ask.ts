@@ -31,7 +31,7 @@ import { sharingSignal } from './mcp-grants.ts';
 import { continuationPrompt } from './chat-continuation.ts';
 import { LIVE_TOOLS, type LiveTool } from './ai/purposes.ts';
 import { waitForWork } from './live/work-wait.ts';
-import { sessionOf } from './live/session.ts';
+import { deferGrant, sessionOf } from './live/session.ts';
 import { toolsAllowed } from './agent-tools.ts';
 import { callAi, type BuiltPrompt } from './ai/call.ts';
 import {
@@ -1258,7 +1258,7 @@ async function answerTurn(
     !input.screenContext &&
     !input.context?.startsWith(IDEA_CONTEXT)
   )
-    await enableSwitchRequests(turn, (set) => progress.fileChanged(set));
+    await enableSwitchRequests(turn, (set) => progress.fileChanged(set), input.answerId);
   if (turn && (turn.tools.files || turn.write) && input.chat && !turn.write?.session) {
     const project = await (await memory()).getSetting<string>(projectKey(input.chat));
     if (project) {
@@ -1313,6 +1313,7 @@ async function answerTurn(
   const shared = sharingSignal();
   const workSignal = input.signal ? AbortSignal.any([input.signal, shared]) : shared;
   const work = turn?.write;
+  if (work) work.answerId = input.answerId;
   if (
     work &&
     progress &&
@@ -1379,7 +1380,9 @@ async function answerTurn(
               ? 'The commit request expired.'
               : 'You declined this local commit.'
         );
-        return granted === true && !workSignal.aborted;
+        return granted === null && !workSignal.aborted
+          ? null
+          : granted === true && !workSignal.aborted;
       } finally {
         closePermitCall(permit);
       }
@@ -1387,13 +1390,15 @@ async function answerTurn(
     let downloads: Promise<boolean> | undefined;
     work.requestDownloads = (command) =>
       (downloads ??= import('./live/fetches.ts').then(({ approveDownloads }) =>
-        approveDownloads(work.chat, session, command, workSignal)
+        approveDownloads(work.chat, session, command, workSignal, () =>
+          deferGrant(work, 'fetchesFine')
+        )
       ));
     let requested: Promise<boolean> | undefined;
     work.requestCommands = () =>
-      (requested ??= waitForWork(work.chat, 'commands', session.id, workSignal, (k) =>
-        progress.waitingForWork(k)
-      ).then((id) => id === session.id));
+      (requested ??= import('./live/command-access.ts').then(({ approveCommands }) =>
+        approveCommands(work.chat, session, workSignal, () => deferGrant(work, 'commandsFine'))
+      ));
   }
   const signIns = new Map<string, LoginTarget>();
   let connectorAttempted = false;
