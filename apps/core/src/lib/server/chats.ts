@@ -334,6 +334,7 @@ interface Waiting {
 interface Live {
   deleted?: boolean;
   steering?: Promise<void>;
+  steerThrough?: string;
   /** The turn being answered. */
   asking: Waiting[];
   /** What was sent meanwhile, for the next turn. */
@@ -449,8 +450,6 @@ export async function say(
     if (!found || opts.signal?.aborted) return null;
     const target = opts.target ?? (await chatTarget(id));
     const busy = live.get(id);
-    if (busy && JSON.stringify(busy.asking[0]?.target) !== JSON.stringify(target))
-      error(409, 'Wait for the current answer before switching AI.');
     const { chat, messages } = found;
     const line = randomUUID();
     const insert = (tx: import('@uuli/memory').Tx) =>
@@ -537,42 +536,45 @@ export function sendNow(id: string): boolean {
   return true;
 }
 
+// Keep requests for a different profile, model or effort queued in send order.
+function sameTarget(a: Waiting, b: Waiting) {
+  return JSON.stringify(a.target) === JSON.stringify(b.target);
+}
+
 function joinNow(l: Live) {
   const progress = l.progress;
+  if (!l.queued.length || !sameTarget(l.asking[0], l.queued[0])) return;
   if (!progress?.workTurn) {
-    l.asking.push(...l.queued);
-    l.queued = [];
+    while (l.queued.length && sameTarget(l.asking[0], l.queued[0]))
+      l.asking.push(l.queued.shift()!);
     l.stop?.abort();
     return;
   }
-  // Work may already have made changes. Keep incompatible messages in the normal queue.
   const send = progress.steer;
-  const w = l.queued[0];
-  if (
-    !send ||
-    l.steering ||
-    l.queued.length !== 1 ||
-    !w ||
-    w.attachments?.length ||
-    w.spoken ||
-    w.screenContext ||
-    w.signal ||
-    !w.target
-  )
-    return;
-  progress.beginFollowUp();
-  l.steering = withChatTarget(w.target, () => send(w.text))
-    .catch(() => 'unknown' as const)
-    .then((delivery) => {
+  if (!send) return;
+  l.steerThrough = l.queued.at(-1)?.line;
+  if (l.steering) return;
+  // Deliver in order. A pending acknowledgement can cover another Send now,
+  // but must never pull in a later message left for the next answer.
+  l.steering = (async () => {
+    while (l.queued.length && progress.steer === send && !l.stop?.signal.aborted) {
+      const w = l.queued[0];
+      if (!w.target || !sameTarget(l.asking[0], w) || w.screenContext || w.signal) break;
+      progress.beginFollowUp();
+      const delivery = await withChatTarget(w.target, () => send(w.text, w.attachments)).catch(
+        () => 'unknown' as const
+      );
       if (delivery !== 'queue') {
         l.queued.shift();
         l.asking.push(w);
       }
       progress.finishFollowUp(w.line, delivery);
-    })
-    .finally(() => {
-      l.steering = undefined;
-    });
+      if (delivery !== 'sent' || w.line === l.steerThrough) break;
+    }
+  })().finally(() => {
+    l.steering = undefined;
+    l.steerThrough = undefined;
+  });
 }
 
 // A delayed click must never stop the next question. Send now uses a different
@@ -788,7 +790,10 @@ export async function compactContext(
       outcomes,
       summaries
     );
-    const text = await summarize(target, history, focus, signal);
+    const developer =
+      target.mode === 'auto' &&
+      !!(await (await import('./live/developer-chat.ts')).developerChat(id, target.agent));
+    const text = await summarize(target, history, focus, signal, developer);
     if (busy()) return stale();
     const db = (await memory()).db;
     const updated = await db.query(
@@ -1085,8 +1090,8 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           })
         );
         // What waited is the next turn, placed after this answer.
-        l.asking = l.queued;
-        l.queued = [];
+        const split = l.queued.findIndex((w) => !sameTarget(l.queued[0], w));
+        l.asking = l.queued.splice(0, split < 0 ? l.queued.length : split);
         // Restamped one by one after the answer, keeping their order.
         for (const w of l.asking)
           await db.query(`update chat_messages set created_at = clock_timestamp() where id = $1`, [

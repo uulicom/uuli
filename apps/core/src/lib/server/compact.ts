@@ -7,7 +7,7 @@ import { conversationPart, historyContext } from './chat/history.ts';
 import { historyBudget, historySize } from './chat-window.ts';
 import type { ChatTarget } from './chat-models.ts';
 import { withChatTarget } from './chat-context.ts';
-import { sensitiveInput } from './direct-input.ts';
+import { sensitiveInput, developerSensitive } from './direct-input.ts';
 import { openGate } from './gate/index.ts';
 import { scrubTokens } from './gate/stand-ins.ts';
 
@@ -24,7 +24,8 @@ export async function summarize(
   target: NonNullable<ChatTarget>,
   history: Turn[],
   focus: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  developer = false
 ) {
   const { agent, model, effort } = target;
   const budget = historyBudget(model ? { ...agent, model } : agent, { question: focus });
@@ -50,7 +51,7 @@ export async function summarize(
           ...historyContext(turns, agent.cli)
         ],
         prompt: [
-          ...(await conversationPart(turns, gate)),
+          ...(await conversationPart(turns, gate, undefined, developer)),
           ...(focus
             ? await conversationPart([{ role: 'you', text: focus }], gate, 'What to keep')
             : [])
@@ -68,7 +69,11 @@ export async function summarize(
       });
       if (!result.ok || typeof result.value?.summary !== 'string') error(502);
       summary = scrubTokens(result.value.summary).trim();
-      if (!summary || sensitiveInput(summary) || Buffer.byteLength(summary) > budget / 4)
+      if (
+        !summary ||
+        (developer ? developerSensitive : sensitiveInput)(summary) ||
+        Buffer.byteLength(summary) > budget / 4
+      )
         error(502);
     }
     if (!summary) error(409);

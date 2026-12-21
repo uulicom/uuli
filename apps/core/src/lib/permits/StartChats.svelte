@@ -8,6 +8,7 @@
 
   let { ask, batch }: { ask: PermitAsk; batch: ChatBatch } = $props();
   let selected = $state(untrack(() => batch.tasks.map((_, i) => i)));
+  let developer = $state(untrack(() => !!batch.developer));
   let worktrees = $state(false);
   let commands = $state(false);
   let autoSave = $state(false);
@@ -26,6 +27,7 @@
         allow
           ? {
               selected,
+              developer,
               worktrees,
               commands: worktrees && commands,
               autoSave: worktrees && autoSave
@@ -86,7 +88,25 @@
     {#if batch.project}
       <p class="text-content-secondary wrap-anywhere">Project · {batch.project}</p>
     {/if}
-    {#if batch.base}
+    {#if batch.developer}
+      <label class="flex items-start gap-2">
+        <input
+          class="mt-0.5 accent-(--color-accent) size-4 shrink-0"
+          type="checkbox"
+          bind:checked={developer}
+          onchange={() => {
+            worktrees = commands = autoSave = false;
+          }}
+        />
+        <span>
+          Approve the selected briefs with this folder’s Developer Mode.
+          {batch.developer === 'isolated'
+            ? 'Each chat can run commands and edit its own worktree.'
+            : 'All chats can run commands and edit the same folder. Their changes may overlap.'}
+        </span>
+      </label>
+    {/if}
+    {#if batch.base && !developer}
       <label class="flex items-start gap-2">
         <input
           class="mt-0.5 accent-(--color-accent) size-4 shrink-0"

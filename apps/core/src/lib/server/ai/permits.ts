@@ -725,7 +725,7 @@ export function answerPermit(
   if (p.view.questions) {
     if (!p.reply) return false;
     if (allow) {
-      if (!validReplies(p.view.questions, selection)) return false;
+      if (!validReplies(p.view.questions, selection, p.call.developer)) return false;
       p.reply(selection);
     } else if (selection !== undefined) return false;
     p.settle(allow);
@@ -748,7 +748,7 @@ export function answerPermit(
     p.view.local.pullRequest.selected = selection;
   } else if (allow && p.view.chats) {
     if (!selection || typeof selection !== 'object') return false;
-    const { selected, worktrees, commands, autoSave } = selection as Partial<
+    const { selected, worktrees, commands, autoSave, developer } = selection as Partial<
       NonNullable<NonNullable<PermitAsk['chats']>['choice']>
     >;
     const n = p.view.chats.tasks.length;
@@ -761,11 +761,19 @@ export function answerPermit(
       typeof worktrees !== 'boolean' ||
       typeof commands !== 'boolean' ||
       typeof autoSave !== 'boolean' ||
+      (developer !== undefined && typeof developer !== 'boolean') ||
+      (developer && (!p.view.chats.developer || worktrees)) ||
       (worktrees && !p.view.chats.base) ||
       (!worktrees && (commands || autoSave))
     )
       return false;
-    p.view.chats.choice = { selected: [...selected], worktrees, commands, autoSave };
+    p.view.chats.choice = {
+      selected: [...selected],
+      worktrees,
+      commands,
+      autoSave,
+      ...(developer ? { developer } : {})
+    };
   } else if (selection !== undefined) return false;
   if (allow && !p.call.once) {
     keepAllowed(p.call.scope, p.name, p.targets);

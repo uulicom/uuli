@@ -45,7 +45,7 @@
   const effort = $derived(
     active && selected ? reasoningOf(active, { ...selected, effort: '' }) : ''
   );
-  const locked = $derived(disabled || saving);
+  const locked = $derived((disabled && !chat) || saving);
   const changed = $derived(defaults ? !!(selected?.model || selected?.effort) : !!choice);
   const pretty = (s: string) =>
     s === 'xhigh'
@@ -242,7 +242,7 @@
         {#key (chat ?? 'home') + profile.id}
           <ModePicker
             {chat}
-            {locked}
+            locked={locked || disabled}
             {style}
             value={choice?.mode ?? 'ask'}
             provider={AI_NAME[profile.cli] + ' · ' + profile.label}
@@ -254,7 +254,7 @@
           <button
             type="button"
             class="pressable text-accent-label text-caption rounded-6 px-2 py-1 font-medium hover:underline"
-            disabled={locked}
+            disabled={locked || disabled}
             title={'Use native tools and commands in a new isolated worktree for ' +
               data.offer.project}
             onclick={() =>
@@ -267,11 +267,14 @@
     {:else}
       <span class="text-status-danger-label text-small">Choose an available profile.</span>
     {/if}
+    {#if disabled && chat}
+      <span class="text-caption text-content-muted">AI choices apply to the next message.</span>
+    {/if}
     {#if changed}
       <button
         type="button"
         class="pressable text-accent-label text-caption ms-auto rounded-6 px-2 py-1 font-medium hover:underline"
-        disabled={locked}
+        disabled={locked || disabled}
         onclick={() => (defaults ? change({ model: '', effort: '' }) : void choose(null))}
       >
         {defaults ? 'Use profile defaults' : 'Reset'}

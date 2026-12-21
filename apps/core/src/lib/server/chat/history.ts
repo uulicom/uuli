@@ -8,6 +8,7 @@ import { AI_NAME } from '../../chats/progress.ts';
 import type { Gate } from '../gate/index.ts';
 import { openMatcher } from '../gate/match.ts';
 import type { OutboundLine, Part } from '../gate/types.ts';
+import { developerSensitive } from '../direct-input.ts';
 import { maskRuns } from '../their-words.ts';
 
 /** One line of a conversation: the user's, or Uuli's answer. */
@@ -94,7 +95,8 @@ export function sentencePieces(body: string): string[] {
 export async function conversationPart(
   turns: HeardTurn[],
   gate: Gate<'chat'>,
-  heading = CONVERSATION_HEADING
+  heading = CONVERSATION_HEADING,
+  developer = false
 ): Promise<Part[]> {
   if (!turns.length) return [];
   // Uuli's own earlier answer shows a masked code or long number in its real words on the user's
@@ -108,7 +110,7 @@ export async function conversationPart(
       .map((body, i) => ({
         lead: i === 0 ? leadOf(t, index) : '',
         body:
-          t.role === 'you'
+          t.role === 'you' || (developer && !developerSensitive(body))
             ? body
             : maskRuns(body, gate.mask, { links: false, assistantHistory: true }),
         mine: t.role === 'you'

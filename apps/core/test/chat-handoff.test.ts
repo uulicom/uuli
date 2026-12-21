@@ -85,6 +85,7 @@ test('one review starts just the chosen items concurrently, with separate contex
     for (const invalid of [
       undefined,
       { ...choice, selected: [] },
+      { ...choice, developer: true },
       { ...choice, selected: [1, 1] },
       { ...choice, selected: [3] },
       { ...choice, worktrees: true },
@@ -239,6 +240,17 @@ test(
       assert.ok(!session.fetchesFine && !session.commitsFine);
       paths.add(session.folder);
     }
+    const { checkout, checkoutStats } = await import('#lib/server/live/commit.ts');
+    const path = [...paths][0];
+    const { parent } = await checkout(path);
+    writeFileSync(join(path, 'README.md'), 'New map\n');
+    writeFileSync(join(path, 'extra.txt'), 'Another map');
+    const stats = await checkoutStats(path, parent);
+    assert.deepEqual(
+      stats?.map((row) => row.path),
+      ['README.md', 'extra.txt']
+    );
+    assert.ok(stats?.[0].change.startsWith('+1'));
     assert.equal(paths.size, 2);
     assert.ok(!sessionOf(id));
     assert.equal(calls, 3);

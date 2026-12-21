@@ -7,7 +7,7 @@ import { openGate } from '../gate/index.ts';
 import { chatTarget } from '../chat-models.ts';
 import { withChatTarget } from '../chat-context.ts';
 import { readHome } from '../homes.ts';
-import { sensitiveInput } from '../direct-input.ts';
+import { sensitiveInput, developerSensitive } from '../direct-input.ts';
 import { refusalOf } from './scope.ts';
 import { projectPath, sessionFiles } from './changes.ts';
 import { sessionOf } from './session.ts';
@@ -56,6 +56,8 @@ export async function draftMessage(
   const target = await chatTarget(chat);
   if (!target || !(await current())) return stale;
   return withChatTarget(target, async () => {
+    const developer = !!(s.preset?.native && s.preset.native.developer);
+    const sensitive = developer ? developerSensitive : sensitiveInput;
     const gate = await openGate('commit-message');
     if (
       !gate.fullText ||
@@ -65,7 +67,7 @@ export async function draftMessage(
           !projectPath(s.folder, f) ||
           refusalOf(join(s.folder, f), home) ||
           /\p{C}/u.test(f) ||
-          sensitiveInput(f)
+          sensitive(f)
       )
     )
       return privateFiles;
@@ -84,7 +86,11 @@ export async function draftMessage(
     }
     const changes = pieces.slice(1).join('\n').slice(0, limit);
     const data = paths + '\n' + changes;
-    if (data.includes('\0') || sensitiveInput(data) || withoutSecrets(data.split('\n')).held)
+    if (
+      data.includes('\0') ||
+      sensitive(data) ||
+      (!developer && withoutSecrets(data.split('\n')).held)
+    )
       return privateFiles;
     if (!(await gate.keep([{ text: data }])).length) return privateFiles;
     const request = await gate.seal({
@@ -104,7 +110,7 @@ export async function draftMessage(
     });
     if (!(await current())) return stale;
     const message = result.ok ? result.value.trim() : '';
-    if (!message || message.length > 120 || /\p{C}/u.test(message) || sensitiveInput(message))
+    if (!message || message.length > 120 || /\p{C}/u.test(message) || sensitive(message))
       return { error: 'Your AI didn’t return a usable subject. Try again or write your own.' };
     return { message };
   });

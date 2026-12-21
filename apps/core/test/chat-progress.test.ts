@@ -589,3 +589,62 @@ for (const cli of ['claude', 'codex'] as const)
       { line: 'fourth', delivery: 'unknown' }
     ]);
   });
+
+test('developer history and questions preserve build IDs without losing credential checks', async () => {
+  const { developerSensitive, sensitiveInput } = await import('#lib/server/direct-input.ts');
+  const { questionsOf, validReplies } = await import('#lib/server/ai/questions.ts');
+  const { conversationPart } = await import('#lib/server/chat/history.ts');
+  const { openGate } = await import('#lib/server/gate/index.ts');
+  const build = 'aB79pLm0F8VhJc5rD42KxZ3q';
+  const secret = 'ghp' + '_fictionalFixtureExampleOnly001122';
+  assert.ok(sensitiveInput(build));
+  assert.ok(!developerSensitive(build));
+  for (const value of [secret, 'api_key=fictional', 'Door code 4829', 'Use 246891 to sign in']) {
+    assert.ok(developerSensitive(build, value));
+  }
+  const q = [{ id: 'build', question: 'Which build?', options: [{ label: build }] }];
+  assert.equal(questionsOf('Codex', q), null);
+  assert.ok(validReplies(questionsOf('Codex', q, true)!, [[build]], true));
+  assert.equal(questionsOf('Codex', [{ ...q[0], question: secret }], true), null);
+  const gate = await openGate('chat');
+  const body = 'Build ' + build + ' finished in 123456789 ns';
+  const history = await conversationPart(
+    [{ role: 'uuli', text: body + '\n' + secret }],
+    gate,
+    undefined,
+    true
+  );
+  const prompt = (await gate.seal({ system: [], prompt: history })).prompt.text;
+  assert.ok(prompt.includes(body));
+  assert.ok(!prompt.includes(secret));
+});
+
+test('native command output stays in live progress and credentials never reach the preview', async () => {
+  const { outputTail, nativeInput, nativePaths } =
+    await import('#lib/server/ai/native-progress.ts');
+  const p = new AnswerProgress('Build', []);
+  p.asking('codex', false);
+  p.developer = true;
+  p.shaped();
+  assert.ok(p.update('Build aB79pLm0F8VhJc5rD42KxZ3q'));
+  const item = { type: 'command_execution', id: 'build' };
+  p.line({ type: 'item.started', item });
+  p.nativeStep('build', nativeInput('Bash', { command: 'npm run build' })!);
+  p.nativeStep('build', { output: outputTail('Compiled successfully'), exit: 0 });
+  p.line({ type: 'item.completed', item: { ...item, exit_code: 0 } });
+  assert.deepEqual(p.view().steps.at(-1)?.native, {
+    command: 'npm run build',
+    output: 'Compiled successfully',
+    exit: 0
+  });
+  assert.equal(outputTail('api_key=sample\nnext line'), undefined);
+  assert.equal(outputTail('test\n'.repeat(100))?.split('\n').length, 24);
+  assert.deepEqual(nativePaths([{ path: 'index.ts', diff: 'private contents' }]), ['index.ts']);
+  assert.equal(nativeInput('Bash', { command: 'echo password=fixture' })?.command, undefined);
+  p.line({ type: 'item.updated', item: { type: 'agent_message' }, delta: '## Result' });
+  assert.equal(p.view().draft, '## Result');
+  p.checkoutSummary('Git changes', ['+1 −2  index.ts']);
+  const trail = p.finish();
+  assert.equal(trail.checkout?.paths[0], '+1 −2  index.ts');
+  assert.doesNotMatch(JSON.stringify([trail, p.activity()]), /npm run|Compiled successfully/);
+});

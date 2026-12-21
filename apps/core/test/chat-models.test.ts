@@ -610,3 +610,39 @@ test('modes stay with a supported profile and never become global defaults', asy
     { status: 400 }
   );
 });
+
+test('busy profile changes queue separate turns in order even with Send now', async (t) => {
+  const accessBefore = await mem.getSetting('access');
+  await mem.setSetting('access', access);
+  const { primary, profiles } = await catalog();
+  const chat = (await createChat({})).id;
+  const profile = profiles.find((p) => p.cli === 'codex')!.id;
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  const runner = fakeCli(async (run) => {
+    if (run.driver) {
+      calls.push(run.cli);
+      started.resolve();
+      await finish.promise;
+    }
+    return { text: 'Done.' };
+  });
+  useCliRunner(runner.runner);
+  t.after(async () => {
+    finish.resolve();
+    useCliRunner(fake.runner);
+    await mem.setSetting('access', accessBefore);
+  });
+  const initial = say(chat, 'First.');
+  await started.promise;
+  await save({ chat, choice: { profile }, switchProfile: profile });
+  const accepted = Promise.withResolvers<void>();
+  const second = say(chat, 'Second.', { now: true, onAccepted: () => accepted.resolve() });
+  await accepted.promise;
+  await save({ chat, choice: null, switchProfile: primary });
+  const third = say(chat, 'Third.');
+  finish.resolve();
+  await Promise.all([initial, second, third]);
+  assert.deepEqual(calls, ['claude', 'codex', 'claude']);
+});

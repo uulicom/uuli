@@ -1,4 +1,9 @@
-import { credentialMatch, type CredentialMatch } from '@uuli/funnel';
+import {
+  credentialMatch,
+  looksLikeAccessCode,
+  looksLikeOneTimeCode,
+  type CredentialMatch
+} from '@uuli/funnel';
 import { error } from '@sveltejs/kit';
 import { record } from './diagnostics.ts';
 import type { Fields } from './diagnostic-events.ts';
@@ -24,6 +29,24 @@ function find(text: string): CredentialMatch | undefined {
 
 export function sensitiveInput(...parts: (string | undefined)[]) {
   return !!find(parts.filter(Boolean).join('\n'));
+}
+
+// Structured values are checked before entropy. Check codes separately so a
+// long build ID cannot hide a credential elsewhere in the same output.
+export function developerSensitive(...parts: (string | undefined)[]) {
+  const text = parts.filter(Boolean).join('\n');
+  const held = (line: string) => {
+    const rule = credentialMatch(line)?.rule;
+    return (
+      rule === 'key-shape' ||
+      rule === 'assignment' ||
+      looksLikeAccessCode(line) ||
+      looksLikeOneTimeCode(
+        line.replace(/\b(?:source|exit|status|error|return|response|compiled|test) code\b/gi, '')
+      )
+    );
+  };
+  return held(text) || held(text.replace(/\s+/g, ' '));
 }
 
 // Only the field and the closed rule name enter diagnostics. Location stays in the editor.

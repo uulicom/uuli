@@ -54,8 +54,17 @@ export async function POST({ request }) {
       if (typeof chat !== 'string' || !chat || defaults !== undefined) error(400);
       let target = choice === null ? null : await checkedChoice(choice);
       if (!(await mem.db.query('select 1 from chats where id=$1', [chat])).rows.length) error(404);
-      if (waiting(chat).thinking) error(409);
       const old = await mem.getSetting<ChatChoice>(chatChoiceKey(chat));
+      // A model pick is for future sends. Keep the running turn's grant and
+      // account intact. Mode changes and new permissions still wait for idle.
+      const switching =
+        typeof switchProfile === 'string' && (!target || target.profile === switchProfile);
+      if (
+        waiting(chat).thinking &&
+        !switching &&
+        (target?.mode !== old?.mode || (target?.profile !== old?.profile && !!old?.mode))
+      )
+        error(409);
       if (useFolder !== undefined) {
         if (target?.mode !== 'auto' || !useFolder || old?.mode) error(409);
         const next = await folderOffer(chat, target.profile);
@@ -90,9 +99,13 @@ export async function POST({ request }) {
           ? await developerChoice(chat, target ?? { profile: switchProfile }, old)
           : undefined;
       if (folder) {
-        if (waiting(chat).thinking || folder.session?.id !== sessionOf(chat)?.id) error(409);
+        if (folder.session?.id !== sessionOf(chat)?.id) error(409);
         target = folder.choice;
-        if (folder.session && !switchDeveloperProfile(folder.session, target.profile, folder.grant))
+        if (
+          folder.session &&
+          !waiting(chat).thinking &&
+          !switchDeveloperProfile(folder.session, target.profile, folder.grant)
+        )
           error(409);
       }
       const change = old?.mode !== target?.mode || old?.profile !== target?.profile;
@@ -113,7 +126,7 @@ export async function POST({ request }) {
           !setPreset(chat, now.session, target.profile, target.mode, now.downloads)
         )
           error(409);
-      } else if (!folder && change) {
+      } else if (!folder && change && !waiting(chat).thinking) {
         const s = sessionOf(chat);
         if (s?.preset) setPreset(chat, s.id, '');
       }

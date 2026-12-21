@@ -16,9 +16,11 @@ import type { LiveTurn } from '../live/turn.ts';
 import { askLocal, openPermitCall, closePermitCall } from './permits.ts';
 import { beginDeveloperStatus } from './developer-status.ts';
 import { record } from '../diagnostics.ts';
-import { sensitiveInput } from '../direct-input.ts';
+import { developerSensitive, sensitiveInput } from '../direct-input.ts';
 
 export interface NativeWork {
+  trusted?: boolean;
+  progress?: (id: string, detail: import('./native-progress.ts').NativeDetail) => void;
   folder: string;
   provider: 'codex' | 'claude';
   current: () => boolean;
@@ -375,6 +377,7 @@ export async function offerNativeWork(
   if (!session.preset?.native)
     notice(name + ' is using native tools in ' + session.shown + ' for this work session.');
   return {
+    trusted: !!grant.developer,
     folder,
     provider,
     current,
@@ -408,7 +411,7 @@ export async function offerNativeWork(
     unavailable: notice,
     command: async (command, cwd, reason, stop, action = 'command') => {
       if (!command || !current() || stop.aborted) return false;
-      if (sensitiveInput(command, cwd, reason)) {
+      if ((grant.developer ? developerSensitive : sensitiveInput)(command, cwd, reason)) {
         record('chat.developer', { provider, reason: 'credential' });
         notice(
           'Uuli detected a possible credential in the approval request. Use a saved CLI connection or remove the value.'

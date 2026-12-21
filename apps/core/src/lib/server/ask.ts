@@ -727,11 +727,13 @@ async function compose(
     reads = true,
     spoken = false,
     restarted = false,
+    developer = false,
     provider = access?.agent?.cli
   }: {
     provider?: AgentChoice['cli'];
     spoken?: boolean;
     restarted?: boolean;
+    developer?: boolean;
     /** A re-ask's note: the lines the first answer did not fit (`reaskNote`). */
     note?: string;
     /** False for a re-ask: it has the lines the tools gave, and no tools. */
@@ -839,7 +841,7 @@ async function compose(
     promptBytes?.slice(start, start + count).reduce((sum, size) => sum + size, 0);
   // The conversation, judged line by line: a held sentence goes as a stand-in, never the whole
   // turn, so the AI can see earlier answers in this chat (`chat/history.ts`).
-  const said = await conversationPart(turns, gate);
+  const said = await conversationPart(turns, gate, undefined, developer);
   const history =
     compact && provider && !turns.length
       ? [`The AI answering for Uuli now is ${AI_NAME[provider]}.`]
@@ -1109,9 +1111,7 @@ async function answerTurn(
     g.live?.writes &&
     gate.fullText &&
     macCommandsAvailable() &&
-    !input.context &&
-    !input.restarted &&
-    !input.screenContext &&
+    (!input.context || input.context.startsWith('handoff:')) &&
     (agent.cli === 'claude' || agent.cli === 'codex')
   ) {
     const shared = sharingSignal();
@@ -1123,7 +1123,7 @@ async function answerTurn(
       const tree = started.worktree;
       const base = tree?.base === 'main' ? 'origin/main' : tree?.base === 'local' ? 'main' : 'HEAD';
       progress.decision(
-        'Auto started an isolated worktree in ' +
+        (tree ? 'Auto started an isolated worktree in ' : 'Auto started work directly in ') +
           started.shown +
           (tree?.initial ? ' from ' + base + ' ' + tree.initial.slice(0, 10) : '') +
           '.'
@@ -1137,7 +1137,15 @@ async function answerTurn(
   // Stand-ins made from here on are the earlier turns' (`chat/history.ts`) and what sealing masks
   // in any part (`turnTrace` places those), then the read tools'.
   g.heldFrom.push({ at: gate.standIns.size, section: 'conversation' });
+  if (input.chat && target?.mode === 'auto')
+    await (await import('./live/developer-chat.ts')).activateProfile(input.chat, agent);
+  const developer = !!(
+    input.chat &&
+    target?.mode === 'auto' &&
+    (await (await import('./live/developer-chat.ts')).developerChat(input.chat, agent))
+  );
   const { request, parts, backgroundBytes, guide } = await compose(g, {
+    developer,
     spoken: input.spoken,
     provider: agent.cli,
     restarted: input.restarted
@@ -1388,11 +1396,12 @@ async function answerTurn(
     input.chat &&
     gate.fullText &&
     !gate.standIns.size &&
-    !input.context &&
-    !input.screenContext &&
-    !input.restarted &&
-    !input.spoken &&
-    !g.cards?.length &&
+    (developer ||
+      (!input.context &&
+        !input.screenContext &&
+        !input.restarted &&
+        !input.spoken &&
+        !g.cards?.length)) &&
     (!activeSession || progress?.workTurn)
       ? g.turns
       : undefined;
@@ -1413,7 +1422,7 @@ async function answerTurn(
       if (check.fullText) {
         const sealed = await check.seal({
           system: [],
-          prompt: await conversationPart(candidate, check)
+          prompt: await conversationPart(candidate, check, undefined, developer)
         });
         if (!check.standIns.size && !check.withheld().length && sealed.prompt.text === expected)
           resumeTurns = candidate;
@@ -1434,14 +1443,14 @@ async function answerTurn(
     },
     plainTurns,
     resumeTurns,
-    ...(progress?.workTurn && !input.attachments?.length && !input.screenContext
+    ...(progress?.workTurn && (developer || (!input.attachments?.length && !input.screenContext))
       ? {
           bindInput: (send?: import('./ai/steering.ts').Steer) => {
             progress.steer =
               send &&
-              ((text) => {
+              ((text, files) => {
                 followUp = true;
-                return send(text);
+                return send(text, files);
               });
           }
         }
@@ -1506,17 +1515,41 @@ async function answerTurn(
     progress &&
     input.chat &&
     gate.fullText &&
-    !input.screenContext &&
-    !input.context &&
-    !input.restarted &&
-    !input.spoken &&
+    (developer || (!input.screenContext && !input.context && !input.restarted && !input.spoken)) &&
     turn.mode === 'auto' &&
     work.canPreview
   ) {
     const { offerNativeWork } = await import('./ai/native-work.ts');
     turn.native = await offerNativeWork(turn, workSignal, (text) => progress.decision(text));
+    if (turn.native?.trusted) {
+      progress.developer = true;
+      turn.native.progress = (id, detail) => progress.nativeStep(id, detail);
+    }
   }
+  const checkout = turn?.native?.trusted ? await import('./live/commit.ts') : undefined;
+  const folder = turn?.native?.folder;
+  const before =
+    folder && checkout?.isRepo(folder)
+      ? await checkout.checkout(folder).catch(() => undefined)
+      : undefined;
   const r = await callAi<ShapedAnswer>(call);
+  if (checkout && before?.parent && folder && progress && !workSignal.aborted) {
+    const rows = await checkout.checkoutStats(folder, before.parent).catch(() => undefined);
+    if (rows?.length) {
+      const { displayValue } = await import('./ai/native-progress.ts');
+      const files = rows
+        .slice(0, 30)
+        .map(({ path, change }) => change + '  ' + (displayValue(path, 256) ?? '[private path]'));
+      progress.checkoutSummary(
+        'Git changes since ' +
+          before.parent.slice(0, 8) +
+          ' · ' +
+          rows.length +
+          (rows.length === 1 ? ' file' : ' files'),
+        files
+      );
+    }
+  }
   if (log) log.part = 'after';
   // A new checkout needs fresh tool bindings. Only repeat a question that did no work.
   if (
@@ -1549,7 +1582,14 @@ async function answerTurn(
             await import('./live/mode.ts')
           ).startAuto(input.chat, work.offered, agent, currentTarget()?.autoProject, workSignal)
         : undefined;
-    if (started) progress.decision('Auto started an isolated worktree in ' + started.shown + '.');
+    if (started)
+      progress.decision(
+        (started.worktree
+          ? 'Auto started an isolated worktree in '
+          : 'Auto started work directly in ') +
+          started.shown +
+          '.'
+      );
     const id =
       started?.id ??
       (await waitForWork(input.chat, 'start', work.offered, workSignal, (k) =>

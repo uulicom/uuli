@@ -80,6 +80,42 @@ export async function checkout(repo: string) {
   return { branch: ref.stdout.trim(), parent: head.stdout.trim() };
 }
 
+// Report checkout state against the revision at turn start. Include pre-existing
+// edits and new paths explicitly, without reading untracked file contents.
+export async function checkoutStats(repo: string, parent: string) {
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(parent)) return;
+  const [diff, added] = await Promise.all([
+    git(repo, [
+      'diff',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--no-renames',
+      '--numstat',
+      '-z',
+      parent,
+      '--'
+    ]),
+    git(repo, ['ls-files', '--others', '--exclude-standard', '-z', '--'])
+  ]);
+  if (!diff.ok || !added.ok) return;
+  const rows = diff.stdout
+    .split('\0')
+    .filter(Boolean)
+    .flatMap((row) => {
+      const match = /^(\d+|-)\t(\d+|-)\t([\s\S]+)$/.exec(row);
+      return match
+        ? [
+            {
+              path: match[3],
+              change: match[1] === '-' ? 'Binary' : '+' + match[1] + ' −' + match[2]
+            }
+          ]
+        : [];
+    });
+  for (const path of added.stdout.split('\0')) if (path) rows.push({ path, change: 'New' });
+  return rows;
+}
+
 /** Files with changes, or null if Git could not give the full list. */
 export async function dirtyNow(repo: string, paths?: string[]): Promise<Set<string> | null> {
   const r = await git(repo, [
