@@ -1,7 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import { deleteFolder, renameFolder, moveFolder } from '#lib/server/chat-folders.ts';
 
-import { folderDefaults, saveDefaults } from '#lib/server/folder-defaults.ts';
+import { folderDefaults, saveDefaults, folderView } from '#lib/server/folder-defaults.ts';
 import { record } from '#lib/server/diagnostics.ts';
 
 export async function POST({ params, request }) {
@@ -15,7 +15,7 @@ export async function POST({ params, request }) {
 }
 
 export async function GET({ params }) {
-  return json(await folderDefaults(params.id), { headers: { 'cache-control': 'no-store' } });
+  return json(await folderView(params.id), { headers: { 'cache-control': 'no-store' } });
 }
 
 export async function PUT({ params, request }) {

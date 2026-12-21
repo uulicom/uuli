@@ -62,6 +62,7 @@ export async function POST({ request }) {
         if (
           !next ||
           next.identity !== useFolder.identity ||
+          next.isolated !== useFolder.isolated ||
           next.project !== useFolder.project ||
           next.connectors !== useFolder.connectors ||
           waiting(chat).thinking ||
@@ -74,7 +75,7 @@ export async function POST({ request }) {
           JSON.stringify({
             choice: selected,
             project: next.project,
-            isolated: true,
+            isolated: next.isolated,
             connectors: next.connectors
           })
         ]);
@@ -103,6 +104,7 @@ export async function POST({ request }) {
           !reviewed ||
           reviewed.session !== now.session ||
           reviewed.project !== now.project ||
+          reviewed.direct !== now.direct ||
           reviewed.downloads !== now.downloads ||
           waiting(chat).thinking
         )

@@ -10,11 +10,11 @@ import {
   developerFolder,
   isolationKey,
   connectorKey,
-  folderDefaults
+  resolvedFolder
 } from '../folder-defaults.ts';
 import { memberCheckoutIntent, previewIntent } from './preview-intent.ts';
 import { installsOn } from './installs.ts';
-import { clearOffers, offersOf, sessionOf, setPreset, forMode } from './session.ts';
+import { startSession, clearOffers, offersOf, sessionOf, setPreset, forMode } from './session.ts';
 import { beginWork, linked, preferredBase, type Worktree } from './worktree.ts';
 import { addable } from './write-scope.ts';
 
@@ -24,15 +24,20 @@ export async function modeScope(chat: string): Promise<ModeScope> {
   const downloads = installsOn(access);
   const s = sessionOf(chat);
   if (s) return { session: s.id, folder: s.shown, downloads };
-  if (
-    access?.liveReads &&
-    access.liveWrites &&
-    !access.privateMode &&
-    (await isolateByDefault(chat))
-  ) {
+  if (access?.liveReads && access.liveWrites && !access.privateMode) {
     const project = await mem.getSetting<string>(projectKey(chat));
     const root = project && addable(project, access);
     const saved = await mem.getSetting<Worktree>(treeKey(chat));
+    if (!(await isolateByDefault(chat))) {
+      const target =
+        root &&
+        root.ok &&
+        !saved &&
+        root.shown === project &&
+        (await developerFolder(chat, '', root.path));
+      if (target && target.direct && target.saved) return { project, downloads, direct: true };
+      return { downloads };
+    }
     if (
       root &&
       root.ok &&
@@ -53,25 +58,26 @@ export async function developerChoice(chat: string, choice: ChatChoice, old?: Ch
   if (!macCommandsAvailable()) return;
   const mem = await memory();
   const access = await mem.getSetting<AccessChoice>('access');
-  if (
-    !access?.liveReads ||
-    !access.liveWrites ||
-    access.privateMode ||
-    !(await isolateByDefault(chat))
-  )
-    return;
+  if (!access?.liveReads || !access.liveWrites || access.privateMode) return;
   const project = await mem.getSetting<string>(projectKey(chat));
   const root = project && addable(project, access);
-  if (!root || !root.ok || root.kind !== 'code') return;
+  if (!root || !root.ok) return;
   const session = sessionOf(chat);
   if (
     session &&
-    (session.worktree?.source !== root.path ||
+    ((session.worktree?.source ?? session.folder) !== root.path ||
       session.preset?.mode !== 'auto' ||
       session.preset.profile !== old?.profile)
   )
     return;
-  const grant = (await developerFolder(chat, choice.profile, root.path))?.saved;
+  const target = await developerFolder(chat, choice.profile, root.path);
+  if (
+    !target ||
+    target.direct === (await isolateByDefault(chat)) ||
+    (session && target.direct !== !!session.directDeveloper)
+  )
+    return;
+  const grant = target.saved;
   if (grant?.scope !== 'folder') return;
   const next = await checkedChoice(choice, false, true);
   if (next.mode !== 'auto') return;
@@ -89,8 +95,7 @@ export async function folderOffer(chat: string, profile: string) {
     (old && old.profile !== profile) ||
     sessionOf(chat) ||
     offersOf(chat).length ||
-    (await mem.getSetting(treeKey(chat))) ||
-    (await mem.getSetting(isolationKey(chat))) === false
+    (await mem.getSetting(treeKey(chat)))
   )
     return;
   const { rows } = await mem.db.query<{ folder_id: string | null }>(
@@ -99,7 +104,9 @@ export async function folderOffer(chat: string, profile: string) {
   );
   const folder = rows[0]?.folder_id;
   if (!folder) return;
-  const defaults = await folderDefaults(folder);
+  const { defaults } = await resolvedFolder(mem.db, folder);
+  const isolation = await mem.getSetting<boolean>(isolationKey(chat));
+  if (typeof isolation === 'boolean' && isolation !== defaults.isolated) return;
   const project = defaults.project;
   if (!project || defaults.developer?.scope !== 'folder') return;
   const existing = await mem.getSetting<string>(projectKey(chat));
@@ -107,12 +114,13 @@ export async function folderOffer(chat: string, profile: string) {
   const access = await mem.getSetting<AccessChoice>('access');
   if (!access?.agent || access.privateMode || (!old && profile !== idOf(access.agent))) return;
   const root = addable(project, access);
-  if (!root.ok || root.kind !== 'code') return;
+  if (!root.ok) return;
   const target = await developerFolder(chat, profile, root.path);
-  if (target?.saved?.scope !== 'folder' || target.id !== folder) return;
+  if (target?.saved?.scope !== 'folder') return;
   const connectors = await mem.getSetting<boolean>(connectorKey(chat));
   return {
     identity: target.saved.identity,
+    isolated: !target.direct,
     project,
     profile,
     connectors: connectors ?? defaults.connectors
@@ -138,9 +146,9 @@ export async function startAuto(
   agent: AgentChoice,
   approved: string | undefined,
   signal: AbortSignal,
-  direct = false
+  beforeOffer = false
 ) {
-  const intended = () => (direct ? !offersOf(chat).length : offersOf(chat).includes(path));
+  const intended = () => (beforeOffer ? !offersOf(chat).length : offersOf(chat).includes(path));
   if (!approved || signal.aborted || !intended()) return;
   const mem = await memory();
   const scope = await modeScope(chat);
@@ -149,7 +157,9 @@ export async function startAuto(
   const choice = await mem.getSetting<ChatChoice>(chatChoiceKey(chat));
   const root = addable(approved, access);
   if (
-    !access ||
+    !access?.liveReads ||
+    !access.liveWrites ||
+    access.privateMode ||
     !root.ok ||
     root.path !== path ||
     choice?.mode !== 'auto' ||
@@ -159,7 +169,16 @@ export async function startAuto(
     !intended()
   )
     return;
-  const r = await beginWork(chat, path, preferredBase(path, access));
+  const connectors = await mem.getSetting<boolean>(connectorKey(chat));
+  const target = scope.direct ? await developerFolder(chat, choice.profile, path) : undefined;
+  if (signal.aborted || !intended() || sessionOf(chat)) return;
+  if (scope.direct && (!target?.direct || !target.saved)) return;
+  const r = target?.saved
+    ? startSession(chat, path, access, Date.now(), undefined, connectors !== false, {
+        identity: target.saved.identity,
+        path: target.path
+      })
+    : await beginWork(chat, path, preferredBase(path, access));
   if (!r.ok) return;
   clearOffers(chat);
   await logApproval(chat, 'work-session', 'allowed', 'session', agent);
@@ -168,7 +187,7 @@ export async function startAuto(
   return r.session;
 }
 
-// Only prepare the already approved isolated project. This recognizes a direct request,
+// Only prepare the already approved project. This recognizes a direct request,
 // never authorizes a fetch, a server start, a browser launch or an external action.
 export function requestsDevelopment(text: string) {
   const intent = previewIntent(text);
@@ -196,7 +215,7 @@ export function requestsDevelopment(text: string) {
       /^get (?:that|it|this) (?:pulled|up and running)\b/.test(request))
   );
 }
-// Developer Mode starts a fresh, approved isolated project before the provider selects its tools.
+// Developer Mode starts an approved project before the provider selects its tools.
 export async function prepareAutoProject(
   chat: string,
   question: string,
@@ -207,7 +226,7 @@ export async function prepareAutoProject(
   if (!approved || signal.aborted || sessionOf(chat) || offersOf(chat).length) return;
   const access = await (await memory()).getSetting<AccessChoice>('access');
   const root = addable(approved, access);
-  if (!root.ok || root.kind !== 'code' || root.shown !== approved) return;
+  if (!root.ok || root.shown !== approved) return;
   if (
     !requestsDevelopment(question) &&
     !(await developerFolder(chat, idOf(agent), root.path))?.saved
