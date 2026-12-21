@@ -575,9 +575,10 @@ export async function answerReadFolder(
   id: string,
   answer: string,
   path: string,
-  yes: boolean
+  yes: boolean,
+  proceed = true
 ): Promise<{ ok: boolean; again?: boolean; message?: string }> {
-  const asking = yes && state.lines[id]?.at(-1)?.id === answer;
+  const asking = yes && proceed && state.lines[id]?.at(-1)?.id === answer;
   if (asking) {
     state.thinking[id] = true;
     if (!sending.has(id)) sending.set(id, new Set());
@@ -585,7 +586,7 @@ export async function answerReadFolder(
   }
   try {
     return await send<{ ok: boolean; again?: boolean; message?: string }>(chatPath(id), 'POST', {
-      readFolder: { answer, path, yes }
+      readFolder: { answer, path, yes, continue: yes && proceed }
     });
   } finally {
     if (asking) sending.get(id)?.delete(answer);

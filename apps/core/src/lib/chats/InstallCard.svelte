@@ -13,7 +13,11 @@
    * the exact command. Install runs it on this click (with the page's one-time code); Uninstall is
    * its Undo. The output shows trimmed. docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md
    */
-  let { item, chat }: { item: InstallCardView; chat: string } = $props();
+  let {
+    item,
+    chat,
+    latest = false
+  }: { latest?: boolean; item: InstallCardView; chat: string } = $props();
 
   let busy = $state(false);
   let open = $state(false);
@@ -40,7 +44,7 @@
       );
     const r = undo ? await runUndo(run, toast) : await runSave(run, toast);
     if (r && !r.value.ok && r.value.message) toast(r.value.message);
-    if (r?.value.ok && body.dismiss) await readAgain(chat);
+    if (r?.value.ok && (body.dismiss || body.continue)) await readAgain(chat);
     await installs.load(chat);
     busy = false;
   }
@@ -115,10 +119,20 @@
       <Button
         size="sm"
         disabled={busy}
-        onclick={() => void act({ install: item.id, code: item.code })}
+        onclick={() => void act({ install: item.id, code: item.code, continue: latest })}
       >
-        {busy ? 'Installing' : 'Install'}
+        {busy ? 'Installing' : latest ? 'Install & continue' : 'Install'}
       </Button>
+      {#if latest}
+        <Button
+          variant="quiet"
+          size="sm"
+          disabled={busy}
+          onclick={() => void act({ install: item.id, code: item.code })}
+        >
+          Install only
+        </Button>
+      {/if}
       <Button
         variant="quiet"
         size="sm"

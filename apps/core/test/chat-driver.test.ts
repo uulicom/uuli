@@ -1370,12 +1370,12 @@ test('only sign-in failures on a configured server can identify a missing sign-i
 
 for (const cli of ['claude', 'codex'] as const)
   test(
-    cli + ' chat continues with the original question after just the connector approval',
+    cli + ' continues from a connector approval with a state update after local lookups',
     async (t) => {
       const { useEmbedder } = await import('@uuli/models');
       const { axis } = await import('./fake-embed.ts');
       const { answerQuestion } = await import('../src/lib/server/ask.ts');
-      const { fakeCli } = await import('./fake-cli.ts');
+      const { fakeCli, claudeStream, codexStream } = await import('./fake-cli.ts');
       useEmbedder(async (texts) => texts.map(() => axis(0)));
       t.after(() => useEmbedder(null));
       const db = await enable(false);
@@ -1400,15 +1400,15 @@ for (const cli of ['claude', 'codex'] as const)
       const fake = fakeCli((run) => {
         assert.ok(run.driver);
         const value = seen.length % 2 === 0 ? request : final;
-        if (cli === 'claude') return { value };
-        const stream = [
-          { type: 'thread.started' },
-          {
-            type: 'item.completed',
-            item: { type: 'agent_message', id: 'message', text: JSON.stringify(value) }
-          },
-          { type: 'turn.completed' }
-        ];
+        const opts = {
+          text: JSON.stringify(value),
+          tools:
+            value === request
+              ? [{ name: 'mcp__uuli-local__search_files', input: {}, result: 'No matches' }]
+              : []
+        };
+        if (cli === 'claude') return { value, stream: claudeStream(opts) };
+        const stream = codexStream(opts);
         return { value, stdout: stream.map((x) => JSON.stringify(x)).join('\n') };
       });
       useCliRunner(fake.runner);
@@ -1422,6 +1422,8 @@ for (const cli of ['claude', 'codex'] as const)
       assert.equal(fake.runs.length, 2);
       assert.ok(fake.runs[1].driver);
       assert.ok(fake.runs.every((run) => run.input.includes(question)));
+      assert.match(fake.runs[1].input, /Uuli update: Connected tools are now enabled/);
+      assert.doesNotMatch(fake.runs[0].input, /Uuli update:/);
       assert.equal((await chatPreview({ cli }))?.keychain, false);
       await clearPreviews();
       const { useReactor } = await import('@uuli/models');

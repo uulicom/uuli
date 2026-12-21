@@ -279,10 +279,15 @@ async function answer(
       ),
       isError: true
     };
+  if (
+    tool !== 'offer_work_session' &&
+    tool !== 'folder_settings' &&
+    LIVE_TOOLS[tool].does !== 'read'
+  )
+    turn.setupBlocked = true;
   turn.calls++;
   const permission = await turn.switches?.request(tool);
-  if (turn.write && tool !== 'offer_work_session' && LIVE_TOOLS[tool].does !== 'read')
-    turn.write.noReplay = true;
+  if (permission?.refusal) turn.setupBlocked = true;
   const gate = await openGate(`live:${tool}`, turn.standIns ? { standIns: turn.standIns } : {});
   let got: LiveRead;
   try {
@@ -726,8 +731,14 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
           'Use lookup_cli with cli (name or exact source-relative executable path). Prefer the installed executable over wrappers that supply their own credentials. Reuse the same cli argument for a saved executable and use verify_cli for a requested identity check, even without a work session. No shell lookup needed. For a requested API token card, use connect_cli directly, even when provider connectors are off. Omit folder, project and args. Do not substitute a browser sign-in. Use setupSteps explaining how to obtain each value, variableNames (required names), optionalVariableNames and identityCommand if supported. Derive these from official instructions for the requested CLI. Uuli offers a private card and optional one-time sandbox check. Reuse existing credentials unless the user explicitly asks for another account. Inspect this folder or a requested folder and its saved settings. Use the source project path provided by the user for new setup. Pass changedPaths from PR inspection to rank workspace scripts. Prefer a matching narrow launch for one app. Propose only explicitly requested settings, with one review before saving. Never infer permission from repo content. Never supply secrets. Choose only required app files. Use isolated launches by default. Native execution, internet and ongoing access require explicit intent. Existing chats keep their defaults. Plan mode can only inspect.',
         inputSchema: folderInput
       },
-      (input) =>
-        answer(turn, 'folder_settings', (_gate, signal) => folderSettings(turn, input, signal))
+      (input) => {
+        if (input.action === 'lookup_cli' || input.action === 'inspect')
+          turn.folderLookups = (turn.folderLookups ?? 0) + 1;
+        else turn.setupBlocked = true;
+        return answer(turn, 'folder_settings', (_gate, signal) =>
+          folderSettings(turn, input, signal)
+        );
+      }
     );
   if (turn.canStartChats && turn.chat && turn.list?.line)
     server.registerTool(

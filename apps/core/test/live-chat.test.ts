@@ -1305,3 +1305,66 @@ test('saving a local excerpt keeps the answer intact and carries the latest copy
   assert.match(client.runs[1].input, /Bring a candle\./);
   assert.doesNotMatch(client.runs[1].input, /Bring a torch\./);
 });
+
+test('a current permission card can continue once, without replaying the request or adding a user line', async () => {
+  const { createChat, getChat, say, continueTurn, waiting } = await import('#lib/server/chats.ts');
+  const { POST } = await import('../src/routes/api/settings/permissions/+server.ts');
+  const writes = await import('../src/routes/api/live-writes/+server.ts');
+  const mem = await memory();
+  for (const [allow, proceed] of [
+    [false, true],
+    [true, false],
+    [true, true]
+  ]) {
+    await mem.setSetting('access', ACCESS);
+    const chat = (await createChat({})).id;
+    const hold = Promise.withResolvers<void>();
+    let resumed = 0;
+    const client = fakeCli(async (run) => {
+      if (JSON.stringify(run).includes('Continue the pending user request')) {
+        resumed++;
+        await hold.promise;
+        return { text: 'I can continue now.' };
+      }
+      return {
+        value: {
+          answer: 'Please enable file changes below.',
+          sources: [],
+          permissions: ['liveWrites']
+        }
+      };
+    });
+    useCliRunner(client.runner);
+    const line = (await say(chat, 'Can you edit the project?'))!.reply.id;
+    const click = () =>
+      POST({
+        request: new Request('http://localhost/api/settings/permissions', {
+          method: 'POST',
+          body: JSON.stringify({ chat, line, id: 'liveWrites', allow, continue: proceed })
+        }),
+        fetch: async (path: string, init: RequestInit) => {
+          assert.equal(path, '/api/live-writes');
+          return writes.POST({ request: new Request('http://localhost' + path, init) } as never);
+        }
+      } as never);
+    try {
+      const result = await (await click()).json();
+      assert.equal(result.continued ?? false, allow && proceed);
+      assert.equal(waiting(chat).thinking, allow && proceed);
+      if (allow && proceed) assert.equal(await continueTurn(chat, line, 'Duplicate grant.'), false);
+      await assert.rejects(click(), { status: 409 });
+    } finally {
+      hold.resolve();
+    }
+    for (let i = 0; i < 400 && waiting(chat).thinking; i++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(waiting(chat).thinking, false);
+    const messages = (await getChat(chat))!.messages;
+    assert.equal(messages.filter((m) => m.role === 'you').length, 1);
+    assert.equal(resumed, allow && proceed ? 1 : 0);
+    if (allow && proceed) {
+      assert.match(messages.at(-1)!.text, /I can continue now/);
+      assert.equal(await continueTurn(chat, line, 'Stale grant.'), false);
+    }
+  }
+});
