@@ -350,7 +350,7 @@
     </div>
   </ActionCard>
 {:else if ask.local?.nativeCli}
-  <ActionCard icon="terminal" label="Saved CLI · Work session" title={ask.local.title}>
+  <ActionCard icon="terminal" label="Saved CLI" title={ask.local.title}>
     <p class="text-small text-content-secondary">{ask.local.detail}</p>
     <dl class="action-detail grid gap-2 text-small">
       {#each fields as field (field.name)}
@@ -361,7 +361,22 @@
       {/each}
     </dl>
     <div class="flex flex-wrap gap-2">
-      <Button variant="primary" size="sm" disabled={busy} onclick={() => void reply(true)}>
+      {#if ask.local.developer}
+        <Button
+          variant="primary"
+          size="sm"
+          disabled={busy}
+          onclick={() => void reply(true, false, undefined, 'always')}
+        >
+          Allow for this folder
+        </Button>
+      {/if}
+      <Button
+        variant={ask.local.developer ? 'secondary' : 'primary'}
+        size="sm"
+        disabled={busy}
+        onclick={() => void reply(true)}
+      >
         Allow for this session
       </Button>
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
@@ -399,9 +414,9 @@
       <p class="text-small text-content-secondary">
         Developer Mode lets all compatible AI profiles use their own tools and the listed
         connections in this folder’s project. New chats here and in inheriting subfolders use Auto
-        and isolated worktrees. Your provider’s own permissions, project settings and MCP servers
-        apply. Commands can run as your Mac user. The provider may keep session history. Preview
-        servers keep separate permissions. Turn it off in Folder Settings.
+        and isolated worktrees. Your provider reviews commands automatically and can use project
+        settings and MCP servers. Commands can run as your Mac user. The provider may keep session
+        history. Preview servers keep separate permissions. Turn it off in Folder Settings.
       </p>
     {/if}
     <div class="action-footer">

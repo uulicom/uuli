@@ -850,3 +850,163 @@ console.log(JSON.stringify({loggedIn:true,accounts:mismatch?[]:[{id:process.env.
     closeTurn(active);
   }
 });
+
+test('Auto remembers an approved CLI across chats only in its own Developer Mode folder', async (t) => {
+  const { createFolder } = await import('../src/lib/server/chat-folders.ts');
+  const { idOf } = await import('../src/lib/server/chat-models.ts');
+  const { offerNativeWork } = await import('../src/lib/server/ai/native-work.ts');
+  const { startSession, setPreset, sessionOf, stopSession } =
+    await import('../src/lib/server/live/session.ts');
+  const id = (await createFolder('Pond'))!.id;
+  const profile = idOf(agent);
+  await saveDefaults(id, { choice: { profile }, project: path, isolated: false }, undefined, {
+    connections: []
+  });
+  const grant = (await folderDefaults(id)).developer!;
+  const open = async () => {
+    const chat = (await createChat({ folder: id })).id;
+    const line = crypto.randomUUID();
+    await mem.db.query(
+      "insert into chat_messages (id,chat_id,role,text) values ($1,$2,'you','Connect and list resources')",
+      [line, chat]
+    );
+    const session = startSession(chat, path, { folders: [] }, Date.now(), undefined, true, {
+      identity: grant.identity,
+      path: [id]
+    });
+    assert.ok(session.ok);
+    assert.ok(setPreset(chat, session.session.id, profile, 'auto'));
+    const active = openTurn({
+      chat,
+      agent,
+      mode: 'auto',
+      firstLine: 1,
+      now: new Date(),
+      access: {
+        agent,
+        sources: {},
+        folders: [],
+        liveReads: true,
+        liveWrites: true,
+        aiReadsText: true
+      },
+      list: {
+        chat,
+        line,
+        done: [],
+        own: { text: 'Connect and list resources', sentences: [], quoted: [] }
+      }
+    })!;
+    t.after(() => {
+      closeTurn(active);
+      stopSession(chat);
+    });
+    active.write!.session = sessionOf(chat);
+    active.write!.canPreview = true;
+    active.write!.macCommand = { signal, decision: () => {} };
+    enableCredentialRequests(active, active.signal, false);
+    active.native = await offerNativeWork(active, signal, () => {});
+    assert.equal(active.native?.developerFolder?.id, id);
+    return active;
+  };
+  const request = async (active: LiveTurn, cli: string, connect = false) =>
+    JSON.stringify(
+      await (
+        await rpc(active.token, 'tools/call', {
+          name: 'folder_settings',
+          arguments: connect
+            ? {
+                action: 'connect_cli',
+                cli,
+                variableNames: ['POND_AUTH'],
+                setupSteps: ['Create a read token.']
+              }
+            : { action: 'lookup_cli', cli }
+        })
+      ).json()
+    );
+  const review = async () => {
+    for (let i = 0; i < 160 && !permitAsks().length; i++) await wait(10);
+    const ask = permitAsks()[0];
+    assert.ok(ask);
+    return ask;
+  };
+  const first = await open();
+  for (const [cli, scope, useNow] of [
+    ['pondtool', 'folder', true],
+    ['baytool', 'folder', false],
+    ['rivertool', 'chat', true]
+  ] as const) {
+    writeFileSync(join(toolsDir, cli), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    const pending = request(first, cli, true);
+    const card = await review();
+    assert.ok(card.local?.credential?.cliSetup?.developerFolder);
+    assert.ok(
+      answerPermit(card.id, card.code, true, undefined, undefined, {
+        scope,
+        label: cli,
+        values: ['synthetic-value'],
+        ...(useNow ? { useNow: true } : {})
+      })
+    );
+    assert.match(await pending, useNow ? /approved for this work session/ : /save-only/);
+  }
+  assert.equal((await folderDefaults(id)).developer!.connections.length, 1);
+  const second = await open();
+  assert.match(await request(second, 'pondtool'), /approved for this work session/);
+  assert.match(await request(second, 'rivertool'), /No saved connection/);
+  const old = request(second, 'baytool');
+  const choice = await review();
+  assert.ok(choice.local?.nativeCli && choice.local.developer);
+  assert.ok(answerPermit(choice.id, choice.code, true, undefined, undefined, 'always'));
+  assert.match(await old, /approved for this work session/);
+  const { POST } = await import('../src/routes/api/credentials/+server.ts');
+  const save = async (cli: string, identity: string) => {
+    const executable = join(toolsDir, cli);
+    writeFileSync(executable, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    const route = await POST({
+      request: new Request('http://localhost/api/credentials', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          developerIdentity: identity,
+          cliVariables: {
+            folder: id,
+            label: cli,
+            children: false,
+            executable,
+            variables: [{ name: 'POND_AUTH', value: 'synthetic-value' }]
+          }
+        })
+      })
+    } as Parameters<typeof POST>[0]);
+    return route.json();
+  };
+  assert.deepEqual(await save('streamtool', 'stale'), { ok: true });
+  const settings = await save('pooltool', grant.identity);
+  assert.equal(settings.connections.length, 3);
+  assert.equal(JSON.stringify(settings).includes('synthetic-value'), false);
+  const third = await open();
+  assert.match(await request(third, 'pooltool'), /approved for this work session/);
+  assert.match(await request(third, 'baytool'), /approved for this work session/);
+  const run = () =>
+    third.native!.command(
+      'pondtool list "all projects" 2>&1 | head -20',
+      third.native!.folder,
+      'List projects',
+      signal
+    );
+  const command = run();
+  const approval = await review();
+  assert.ok(approval.local?.repeat);
+  assert.ok(answerPermit(approval.id, approval.code, true, undefined, undefined, 'session'));
+  assert.ok(await command);
+  assert.ok(await run());
+  assert.equal(permitAsks().length, 0);
+  writeFileSync(join(toolsDir, 'pondtool'), '#!/bin/sh\nexit 2\n# replaced');
+  const changed = request(await open(), 'pondtool');
+  const retry = await review();
+  assert.ok(retry.local?.nativeCli);
+  assert.ok(answerPermit(retry.id, retry.code, false));
+  assert.doesNotMatch(await changed, /approved for this work session/);
+});

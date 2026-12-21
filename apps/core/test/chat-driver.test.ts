@@ -2874,8 +2874,20 @@ test('a work session keeps profile tools and rejects stale or disabled approvals
   assert.equal(await connectedTurn(call, agent), false);
 });
 
+const autoResponse = {
+  approvalPolicy: 'on-request',
+  approvalsReviewer: 'auto_review',
+  sandbox: { type: 'workspaceWrite', networkAccess: true, writableRoots: ['/tmp'] }
+};
+function assertCodexAuto(params: Record<string, unknown>) {
+  assert.equal(params.approvalPolicy, 'on-request');
+  assert.equal(params.approvalsReviewer, 'auto_review');
+  assert.equal(params.sandbox, 'workspace-write');
+  assert.ok(!('config' in params));
+}
+
 test('Codex resumes a trusted thread with current input, falls back before sending and never retries work', async () => {
-  for (const scenario of ['resume', 'missing', 'mismatch']) {
+  for (const scenario of ['resume', 'missing', 'mismatch', 'manual']) {
     const w = wire();
     let accepted = '';
     const result = codexApp({
@@ -2912,22 +2924,33 @@ test('Codex resumes a trusted thread with current input, falls back before sendi
     if (scenario === 'missing') w.receive({ id: 2, error: { message: 'missing rollout' } });
     w.receive({
       id: 2,
-      result: { cwd: base.cwd, thread: { id: scenario === 'mismatch' ? 'other' : 'thread' } }
+      result: {
+        ...autoResponse,
+        approvalsReviewer: scenario === 'manual' ? 'user' : 'auto_review',
+        cwd: base.cwd,
+        thread: { id: scenario === 'mismatch' ? 'other' : 'thread' }
+      }
     });
-    if (scenario !== 'mismatch') {
+    const allowed = scenario === 'resume' || scenario === 'missing';
+    if (allowed) {
       w.receive({ id: 3, result: { turn: { id: 'turn' } } });
       w.send('turn/started', { ...ids, turn: { id: 'turn' } });
       w.done();
     }
-    assert.equal(await result, scenario !== 'mismatch');
+    assert.equal(await result, allowed);
+    for (const request of w.writes.filter(
+      (r) => r.method === 'thread/resume' || r.method === 'thread/start'
+    )) {
+      assertCodexAuto(request.params as Record<string, unknown>);
+    }
     assert.equal(w.writes.filter((r) => r.method === 'thread/resume').length, 1);
     assert.equal(
       w.writes.filter((r) => r.method === 'thread/start').length,
       scenario === 'missing' ? 1 : 0
     );
     const starts = w.writes.filter((r) => r.method === 'turn/start');
-    assert.equal(starts.length, scenario === 'mismatch' ? 0 : 1);
-    if (scenario !== 'mismatch') {
+    assert.equal(starts.length, allowed ? 1 : 0);
+    if (allowed) {
       assert.equal(accepted, 'thread');
       assert.match(JSON.stringify(starts), /new.png/);
       assert.equal(JSON.stringify(starts).includes('sealed history'), scenario === 'missing');
@@ -2935,8 +2958,9 @@ test('Codex resumes a trusted thread with current input, falls back before sendi
   }
 });
 
-test('trusted Codex keeps profile policy, local servers and the exact checkout', async () => {
-  for (const allowed of [true, false]) {
+test('trusted Codex sets Auto over profile defaults and keeps local servers and the exact checkout', async () => {
+  for (const scenario of ['ok', 'wrong-folder', 'wrong-sandbox', 'wrong-policy', 'manual']) {
+    const allowed = scenario === 'ok';
     const w = wire();
     const events: unknown[] = [];
     const result = codexApp({
@@ -2963,17 +2987,22 @@ test('trusted Codex keeps profile policy, local servers and the exact checkout',
     w.receive({
       id: 1,
       result: {
-        config: { mcp_servers: { project: { command: 'fixture', env: { KEY: 'never echo' } } } }
+        config: {
+          approval_policy: 'untrusted',
+          approvals_reviewer: 'user',
+          mcp_servers: { project: { command: 'fixture', env: { KEY: 'never echo' } } }
+        }
       }
     });
     w.receive({
       id: 2,
       result: {
         thread: { id: 'thread', ephemeral: false },
-        cwd: allowed ? base.cwd : '/elsewhere',
-        sandbox: { type: 'workspaceWrite', networkAccess: true, writableRoots: ['/tmp'] },
-        approvalPolicy: 'untrusted',
-        approvalsReviewer: 'user'
+        ...autoResponse,
+        cwd: scenario === 'wrong-folder' ? '/elsewhere' : base.cwd,
+        ...(scenario === 'wrong-sandbox' ? { sandbox: { type: 'dangerFullAccess' } } : {}),
+        ...(scenario === 'wrong-policy' ? { approvalPolicy: 'never' } : {}),
+        ...(scenario === 'manual' ? { approvalsReviewer: 'user' } : {})
       }
     });
     if (allowed) {
@@ -2987,8 +3016,7 @@ test('trusted Codex keeps profile policy, local servers and the exact checkout',
       unknown
     >;
     assert.equal(params.ephemeral, false);
-    for (const key of ['sandbox', 'approvalPolicy', 'approvalsReviewer', 'config'])
-      assert.ok(!(key in params));
+    assertCodexAuto(params);
     assert.equal(
       w.writes.some((r) => r.method === 'turn/start'),
       allowed
@@ -3109,83 +3137,99 @@ test('native Codex requires the reviewed workspace and reports reviews without c
   }
 });
 
-test('trusted Claude resumes with the current message and accepts the user permission mode', async () => {
+test('trusted Claude keeps Auto and local settings on start and resume', async () => {
   const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
   const id = '12345678-1234-4234-8234-123456789012';
   const cwd = process.env.HOME!;
-  let accepted = '',
-    sent = '';
-  let args: string[] = [];
-  const input = (content: string) =>
-    JSON.stringify({ type: 'user', message: { role: 'user', content } });
-  const { child, stdout, push } = await claudeWire(
-    (msg) => {
-      if (msg.type === 'user') {
-        sent = msg.message.content;
-        push({
-          type: 'system',
-          subtype: 'init',
-          session_id: id,
-          cwd,
-          permissionMode: 'default',
-          mcp_servers: []
-        });
-        push({
-          type: 'result',
-          subtype: 'success',
-          result: 'finished',
-          is_error: false,
-          session_id: id
-        });
-      }
-    },
-    {},
-    true
-  );
-  const run = claudeSdk({
-    cwd,
-    system: 'fixture',
-    schema: null,
-    local: false,
-    providerTools: true,
-    input: input('full conversation'),
-    resumeInput: input('follow-up'),
-    native: {
-      trusted: true,
-      provider: 'claude',
-      folder: cwd,
-      current: () => true,
-      thread: {
-        resume: id,
-        prompt: 'follow-up',
-        accept(key) {
-          accepted = key;
-        },
-        async finish() {}
+  for (const scenario of ['start', 'resume', 'manual']) {
+    const resume = scenario !== 'start';
+    let unavailable = '';
+    let accepted = '',
+      sent = '';
+    let args: string[] = [];
+    const input = (content: string) =>
+      JSON.stringify({ type: 'user', message: { role: 'user', content } });
+    const { child, stdout, push } = await claudeWire(
+      (msg) => {
+        if (msg.type === 'user') {
+          sent = msg.message.content;
+          push({
+            type: 'system',
+            subtype: 'init',
+            session_id: id,
+            cwd,
+            permissionMode: scenario === 'manual' ? 'default' : 'auto',
+            mcp_servers: []
+          });
+          push({
+            type: 'result',
+            subtype: 'success',
+            result: 'finished',
+            is_error: false,
+            session_id: id
+          });
+        }
       },
-      command: async () => false,
-      review: async () => {},
-      connection: () => false,
-      addConnection: () => false
-    }
-  });
-  const ok = await run({
-    signal: AbortSignal.timeout(4000),
-    env: { HOME: cwd, CLAUDE_CONFIG_DIR: cwd },
-    executable: '/usr/local/bin/claude',
-    start: (command) => {
-      args = command ?? [];
-      return child as unknown as ReturnType<DriverHost['start']>;
-    },
-    emit: () => {}
-  });
-  stdout.end();
-  child.emit('exit', 0);
-  assert.equal(ok, true);
-  assert.equal(accepted, id);
-  assert.equal(sent, 'follow-up');
-  assert.ok(args.includes('--resume=' + id) || (args.includes('--resume') && args.includes(id)));
-  assert.ok(!args.includes('--strict-mcp-config') && !args.includes('--no-session-persistence'));
+      {},
+      true
+    );
+    const run = claudeSdk({
+      cwd,
+      system: 'fixture',
+      schema: null,
+      local: false,
+      providerTools: true,
+      input: input('full conversation'),
+      resumeInput: input('follow-up'),
+      native: {
+        trusted: true,
+        provider: 'claude',
+        folder: cwd,
+        current: () => true,
+        unavailable: (message) => {
+          unavailable = message;
+        },
+        thread: {
+          resume: resume ? id : undefined,
+          prompt: 'follow-up',
+          accept(key) {
+            accepted = key;
+          },
+          async finish() {}
+        },
+        command: async () => false,
+        review: async () => {},
+        connection: () => false,
+        addConnection: () => false
+      }
+    });
+    const ok = await run({
+      signal: AbortSignal.timeout(4000),
+      env: { HOME: cwd, CLAUDE_CONFIG_DIR: cwd },
+      executable: '/usr/local/bin/claude',
+      start: (command) => {
+        args = command ?? [];
+        return child as unknown as ReturnType<DriverHost['start']>;
+      },
+      emit: () => {}
+    });
+    stdout.end();
+    child.emit('exit', 0);
+    assert.ok(
+      args.includes('--permission-mode=auto') ||
+        args[args.indexOf('--permission-mode') + 1] === 'auto'
+    );
+    assert.equal(ok, scenario !== 'manual');
+    assert.equal(unavailable.includes('Auto'), !ok);
+    if (!ok) continue;
+    assert.equal(accepted, id);
+    assert.equal(sent, resume ? 'follow-up' : 'full conversation');
+    assert.equal(
+      args.includes('--resume=' + id) || (args.includes('--resume') && args.includes(id)),
+      resume
+    );
+    assert.ok(!args.includes('--strict-mcp-config') && !args.includes('--no-session-persistence'));
+  }
 });
 
 test('Claude holds the prompt until the selected sign-in matches, with one check for a missing SDK identity', async () => {
