@@ -25,7 +25,15 @@ export type ModeScope = {
   project?: string;
   downloads: boolean;
 };
+export type CheckoutSetup = {
+  links: string[];
+  command?: string;
+  cargoTarget?: string;
+  docs?: boolean;
+  identity?: string;
+};
 export type FolderDefaults = {
+  checkoutSetup?: CheckoutSetup;
   // Grants without a scope are legacy approvals for one profile only.
   developer?: { scope?: 'folder'; identity: string; connections: string[] };
   inheritDeveloper?: false;
