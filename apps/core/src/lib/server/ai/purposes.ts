@@ -117,7 +117,13 @@ export function purposeLabel(purpose: string): string {
   return purpose;
 }
 
-const AI_APPS: Record<string, string> = { claude: 'Claude', codex: 'Codex', grok: 'Grok Build' };
+const AI_APPS: Record<string, string> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  grok: 'Grok Build',
+  agy: 'Antigravity',
+  ollama: 'Ollama'
+};
 
 /** Where an install or a download went: a package's name to its registry. */
 const REGISTRIES: Record<string, string> = {
@@ -144,6 +150,7 @@ export function toLabel(to: string, profile: string | null): string {
   if (to.startsWith('git:')) return `To ${to.slice(4)}, through git`;
   const registry = REGISTRIES[to];
   if (registry) return registry;
+  if (to === 'ollama') return 'Local · Ollama (on device)';
   const app = AI_APPS[to];
   if (!app) return to;
   return `To ${app}, ${profile ?? 'default login'}`;

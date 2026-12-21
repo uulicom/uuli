@@ -1,8 +1,8 @@
 import { AI_NAME, signInMessage } from '../../chats/progress.ts';
 import { record } from '../diagnostics.ts';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
 import type { AccessChoice, AgentChoice } from '@uuli/contract';
+import { defaultProfileDir } from '@uuli/funnel';
 import { NO_HOME, readHome } from '../homes.ts';
 
 type Issue = 'sign-in' | 'limit' | 'unavailable';
@@ -16,7 +16,10 @@ type Health = {
 // An outage belongs to one login. Never retain the provider's output or the request.
 const profiles = new Map<string, { completed: number; problem?: Health }>();
 export const providerKey = (agent: AgentChoice) =>
-  JSON.stringify([agent.cli, agent.profileDir || join(readHome() ?? NO_HOME, '.' + agent.cli)]);
+  JSON.stringify([
+    agent.cli,
+    agent.profileDir || defaultProfileDir(readHome() ?? NO_HOME, agent.cli)
+  ]);
 let sequence = 0;
 
 export function providerHealth(agent: AgentChoice) {
@@ -25,7 +28,7 @@ export function providerHealth(agent: AgentChoice) {
 
 export function providerNotice(access: AccessChoice | null | undefined) {
   const agent = access?.agent;
-  if (access?.privateMode || !agent || agent.cli === 'grok') return;
+  if (access?.privateMode || !agent || agent.cli === 'grok' || agent.cli === 'ollama') return;
   const state = providerHealth(agent);
   if (!state?.retryAt) return;
   const { id, issue, failures, retryAt } = state;
@@ -48,7 +51,8 @@ export function trackRequest(agent: AgentChoice) {
   const k = providerKey(agent);
 
   return (result: { ok: true } | { ok: false; why: string }, now = Date.now()) => {
-    if (agent.cli === 'grok' && !result.ok && result.why !== 'sign-in') return;
+    if ((agent.cli === 'grok' || agent.cli === 'ollama') && !result.ok && result.why !== 'sign-in')
+      return;
     // A late result must not undo a newer success, failure or browser login.
     const state = profiles.get(k);
     if (state && state.completed > started) return;

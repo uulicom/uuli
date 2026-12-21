@@ -1,8 +1,9 @@
+import { isLocalProvider } from './gate/provider.ts';
 import { clearPlan, planUsage } from './ai/plan-usage.ts';
+import { refreshAgyPlanUsage } from './ai/antigravity.ts';
 import { providerDrivers } from './ai/provider-driver.ts';
-import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
-import { detectAgents } from '@uuli/funnel';
+import { defaultProfileDir, detectAgents } from '@uuli/funnel';
 import type { AccessChoice, AgentChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { providerHealth } from './ai/health.ts';
@@ -33,7 +34,7 @@ export const defaultsKey = (id: string) => 'chat-defaults:' + id;
 export const idOf = (agent: AgentChoice) =>
   profileId({
     cli: agent.cli,
-    profileDir: agent.profileDir ?? join(readHome() ?? NO_HOME, '.' + agent.cli)
+    profileDir: agent.profileDir ?? defaultProfileDir(readHome() ?? NO_HOME, agent.cli)
   });
 
 async function profiles(primary: AgentChoice) {
@@ -85,18 +86,28 @@ async function details(agent: AgentChoice, label: string): Promise<ChatProfile> 
 export async function catalog(chat?: string) {
   const mem = await memory();
   const access = await mem.getSetting<AccessChoice>('access');
-  if (!access?.agent || access.privateMode) return { profiles: [], primary: '', choice: null };
+  if (!access?.agent || (access.privateMode && !isLocalProvider(access.agent.cli)))
+    return { profiles: [], primary: '', choice: null };
   return {
     primary: idOf(access.agent),
     profiles: await Promise.all(
-      (await profiles(access.agent)).map(async (p) => {
-        const profile = await details(p.agent, p.label);
-        if (profile.signInId) clearPlan(p.agent);
-        else if (chat) profile.usage = planUsage(p.agent);
-        const scope = await pageAccess(profile.id, chat);
-        if (scope) profile.pageAccess = scope;
-        return profile;
-      })
+      (await profiles(access.agent))
+        .filter((p) => !access.privateMode || isLocalProvider(p.agent.cli))
+        .map(async (p) => {
+          const profile = await details(p.agent, p.label);
+          if (profile.signInId) clearPlan(p.agent);
+          else if (chat) {
+            profile.usage = planUsage(p.agent);
+            if (!profile.usage && p.agent.cli === 'agy')
+              void refreshAgyPlanUsage(
+                p.agent,
+                profile.saved.model || profile.inherited.model
+              ).catch(() => {});
+          }
+          const scope = await pageAccess(profile.id, chat);
+          if (scope) profile.pageAccess = scope;
+          return profile;
+        })
     ),
     choice: chat ? await mem.getSetting<ChatChoice>(chatChoiceKey(chat)) : null
   };
@@ -138,7 +149,7 @@ export async function checkedChoice(
 export async function chatTarget(chat: string) {
   const mem = await memory();
   const access = await mem.getSetting<AccessChoice>('access');
-  if (!access?.agent || access.privateMode) return;
+  if (!access?.agent || (access.privateMode && !isLocalProvider(access.agent.cli))) return;
   const primary = access.agent;
   const pick = await mem.getSetting<ChatChoice>(chatChoiceKey(chat));
   const agent =

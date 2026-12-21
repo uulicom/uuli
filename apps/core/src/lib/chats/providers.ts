@@ -4,7 +4,7 @@ import { MAX_BYTES } from './attachments.ts';
 // Chat transport and budgets known before a call. A CLI running on the Mac
 // still sends prompts away. Locality is never inferred from a model name.
 export interface ProviderCapabilities {
-  transport: 'claude-sdk' | 'codex-app' | 'cli';
+  transport: 'claude-sdk' | 'codex-app' | 'cli' | 'local-http';
   isLocal: boolean;
   supportsNativeWork: boolean;
   supportsThreadResume: boolean;
@@ -51,6 +51,28 @@ export const providers = {
     contextWindow: () => 128_000,
     images: () => Infinity,
     imageBytes: 25 * 1024 * 1024,
+    patch: 32
+  },
+  agy: {
+    transport: 'cli',
+    isLocal: false,
+    supportsNativeWork: true,
+    supportsThreadResume: true,
+    supportsStructuredOutput: true,
+    contextWindow: (model) => (/claude/i.test(model) ? 200_000 : 1_000_000),
+    images: () => 100,
+    imageBytes: 10 * 1024 * 1024,
+    patch: 32
+  },
+  ollama: {
+    transport: 'local-http',
+    isLocal: true,
+    supportsNativeWork: false,
+    supportsThreadResume: false,
+    supportsStructuredOutput: true,
+    contextWindow: () => 32_768,
+    images: () => 20,
+    imageBytes: 10 * 1024 * 1024,
     patch: 32
   }
 } as const satisfies Record<AgentCli, ProviderCapabilities>;

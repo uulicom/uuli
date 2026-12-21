@@ -54,7 +54,7 @@
   }
 </script>
 
-{#if setup && setup.cli !== 'grok'}
+{#if setup && setup.cli !== 'grok' && setup.cli !== 'agy' && setup.cli !== 'ollama'}
   <div class="flex items-center gap-4 px-4 py-3">
     <div class="min-w-0 flex-1">
       <div class="text-body font-medium">{TITLE}</div>

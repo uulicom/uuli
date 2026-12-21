@@ -646,10 +646,12 @@
                           label:
                             'Default' +
                             (modelOf(active, active.saved)
-                              ? ' · ' + modelOf(active, active.saved)?.id
+                              ? ' · ' +
+                                (modelOf(active, active.saved)?.label ??
+                                  modelOf(active, active.saved)?.id)
                               : '')
                         },
-                        ...active.models.map((m) => ({ value: m.id, label: m.id }))
+                        ...active.models.map((m) => ({ value: m.id, label: m.label ?? m.id }))
                       ]}
                     />
                     {#if effective?.efforts.length}

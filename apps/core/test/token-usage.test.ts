@@ -126,7 +126,7 @@ test('whole ledger, provider filters, top five, partial counts, boundaries and n
   );
   assert.deepEqual(
     report.views.map((r) => r.totals.tokens),
-    [380, 300, 80, 0]
+    [380, 300, 80, 0, 0, 0]
   );
   assert.equal(JSON.stringify(report).includes('private-path'), false);
   assert.equal((await tokenReport('7d', now)).views[0].totals.tokens, 1280);

@@ -182,14 +182,14 @@ export const settings = [
     'primary',
     'Primary AI',
     'Choose which AI account Uuli answers with.',
-    'claude codex grok model sign in'
+    'claude codex grok antigravity agy ollama local model sign in'
   ),
   entry(
     'connect',
     'profiles',
     'Connect your AI',
     'Let another AI app ask Uuli for context.',
-    'mcp agent profiles claude codex grok reconnect'
+    'mcp agent profiles claude codex grok antigravity agy ollama local reconnect'
   ),
   entry(
     'connect',
@@ -369,7 +369,7 @@ export const settings = [
     'source-agents',
     'AI agents',
     'Include session activity by project.',
-    'claude codex grok',
+    'claude codex grok antigravity agy ollama local',
     'choices'
   ),
   entry(

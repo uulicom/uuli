@@ -166,7 +166,15 @@ function write(line: Record<string, unknown>, always = false, error?: unknown): 
       step: label.success ? label.data : group,
       ...counts,
       failed: line.failed === true,
-      by: by === 'claude' || by === 'codex' || by === 'grok' || by === 'local' ? by : undefined
+      by:
+        by === 'claude' ||
+        by === 'codex' ||
+        by === 'grok' ||
+        by === 'agy' ||
+        by === 'ollama' ||
+        by === 'local'
+          ? by
+          : undefined
     },
     line.failed ? 'error' : name === 'stall' ? 'warn' : 'info',
     error ? framesOf(error) : undefined

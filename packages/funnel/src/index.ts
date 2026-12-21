@@ -12,6 +12,7 @@ export {
   parseVersion,
   emailFromStatus,
   codexMethod,
+  agyAccount,
   defaultProfileDir,
   profileLabelFor
 } from './agents-detect.ts';

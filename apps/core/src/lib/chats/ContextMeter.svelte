@@ -196,10 +196,16 @@
             aria-expanded={explain}
             aria-label={report.provider === 'codex'
               ? 'About Uuli’s Codex estimates'
-              : 'About Claude’s estimates'}
+              : report.provider === 'agy'
+                ? 'About Antigravity’s estimates'
+                : 'About Claude’s estimates'}
             onclick={() => (explain = !explain)}
           >
-            {report.provider === 'codex' ? 'Estimate' : 'Claude estimate'}
+            {report.provider === 'codex'
+              ? 'Estimate'
+              : report.provider === 'agy'
+                ? 'Antigravity estimate'
+                : 'Claude estimate'}
             <Icon name="info" size={15} />
           </button>
         </div>

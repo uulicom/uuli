@@ -1,7 +1,7 @@
 // The status panel never keeps tool inputs, outputs, paths, URLs or credentials.
 type State = 'configured' | 'connected' | 'pending' | 'failed' | 'sign-in needed';
 type Turn = {
-  provider: 'codex' | 'claude';
+  provider: 'codex' | 'claude' | 'agy';
   profile: string;
   scope?: string;
   servers: Map<string, State>;

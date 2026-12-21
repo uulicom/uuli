@@ -199,9 +199,15 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
   const batch: ChatBatch = {
     tasks,
     provider:
-      ({ claude: 'Claude', codex: 'Codex', grok: 'Grok' } as Record<string, string>)[
-        turn.agent.cli
-      ] ?? turn.agent.cli,
+      (
+        {
+          claude: 'Claude',
+          codex: 'Codex',
+          grok: 'Grok',
+          agy: 'Antigravity',
+          ollama: 'Ollama'
+        } as Record<string, string>
+      )[turn.agent.cli] ?? turn.agent.cli,
     project: where.project?.shown,
     developer: where.developer ? (where.developer.isolated ? 'isolated' : 'direct') : undefined,
     base:

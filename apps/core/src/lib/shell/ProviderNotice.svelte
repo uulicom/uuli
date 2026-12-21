@@ -9,7 +9,9 @@
 
   const connection = new ProviderConnection();
   const notice = $derived(watch.view?.provider);
-  const name = $derived(notice?.cli === 'claude' ? 'Claude' : 'Codex');
+  const name = $derived(
+    notice?.cli === 'claude' ? 'Claude' : notice?.cli === 'agy' ? 'Antigravity' : 'Codex'
+  );
   let busy = $state(false);
   let dismissed = $state('');
   onDestroy(connection.cancel);

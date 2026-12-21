@@ -1,8 +1,8 @@
 import { currentTarget } from './chat-context.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { join } from 'node:path';
 import { readHome, NO_HOME } from './homes.ts';
 import type { AccessChoice } from '@uuli/contract';
+import { defaultProfileDir } from '@uuli/funnel';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { basename } from 'node:path';
 import type { AgentChoice } from '@uuli/contract';
@@ -85,7 +85,7 @@ export const caller = new AsyncLocalStorage<Grant>();
 function profileOf(agent: AgentChoice) {
   return {
     cli: agent.cli,
-    profileDir: agent.profileDir || join(readHome() ?? NO_HOME, '.' + agent.cli)
+    profileDir: agent.profileDir || defaultProfileDir(readHome() ?? NO_HOME, agent.cli)
   };
 }
 

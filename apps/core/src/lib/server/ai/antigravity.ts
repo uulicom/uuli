@@ -1,0 +1,756 @@
+// Google Antigravity CLI (`agy`) driver: model discovery, isolated print-mode execution,
+// streaming NDJSON adaptation, structured output parsing, tool usage accounting and native work.
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import type { AgentChoice, ToolUse } from '@uuli/contract';
+import { isSandboxed, pathList, run } from '@uuli/platform';
+import type { ModelOption } from '../../chats/models.ts';
+import { LIVE_SERVER, type LiveServer } from '../agent-tools.ts';
+import { observePlan } from './plan-usage.ts';
+import { jsonEvents, parseObject } from './tools-used.ts';
+type CliRun = import('./run.ts').CliRun;
+type CliRunner = import('./run.ts').CliRunner;
+type NativeWork = import('./native-work.ts').NativeWork;
+
+const AGY_EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+const EFFORT_SUFFIX = /^(.+)-(none|low|medium|high|xhigh|max)$/i;
+const LABEL_EFFORT_SUFFIX = /\s*\((?:none|low|medium|high|xhigh|max)\)\s*$/i;
+
+interface AgyVariantEntry {
+  variants: Map<string, string> | null;
+  defaultEffort: string;
+}
+
+const FALLBACK_SPEC: readonly {
+  id: string;
+  label: string;
+  efforts: readonly string[];
+  defaultEffort: string;
+  suffixed: boolean;
+}[] = [
+  {
+    id: 'gemini-4-neon',
+    label: 'Gemini Neon',
+    efforts: ['low', 'medium', 'high', 'xhigh'],
+    defaultEffort: 'high',
+    suffixed: true
+  },
+  {
+    id: 'gemini-4-carbon',
+    label: 'Gemini Carbon',
+    efforts: ['low', 'medium', 'high'],
+    defaultEffort: 'medium',
+    suffixed: true
+  },
+  {
+    id: 'gemini-helium',
+    label: 'Gemini Helium',
+    efforts: ['low', 'medium', 'high', 'xhigh'],
+    defaultEffort: 'high',
+    suffixed: true
+  },
+  {
+    id: 'gemini-4-hydrogen',
+    label: 'Gemini Hydrogen',
+    efforts: ['low', 'medium', 'high', 'xhigh'],
+    defaultEffort: 'high',
+    suffixed: true
+  },
+  {
+    id: 'gemini-pro-orchestrator-neon',
+    label: 'Orchestrator (Neon)',
+    efforts: ['low', 'medium', 'high', 'xhigh'],
+    defaultEffort: '',
+    suffixed: false
+  },
+  {
+    id: 'gemini-pro-orchestrator',
+    label: 'Orchestrator (Carbon)',
+    efforts: ['low', 'medium', 'high', 'xhigh'],
+    defaultEffort: '',
+    suffixed: false
+  },
+  {
+    id: 'claude-opus-5-5',
+    label: 'Claude Opus 5.5',
+    efforts: ['low', 'medium', 'high'],
+    defaultEffort: 'medium',
+    suffixed: true
+  },
+  {
+    id: 'claude-sonnet-5-5',
+    label: 'Claude Sonnet 5.5',
+    efforts: ['low', 'medium', 'high'],
+    defaultEffort: 'medium',
+    suffixed: true
+  }
+];
+
+/** Fallback model list used in sandboxes or when `agy models` is unavailable. */
+export const AGY_FALLBACK_MODELS: readonly ModelOption[] = FALLBACK_SPEC.map((m) => ({
+  id: m.id,
+  label: m.label,
+  efforts: [...m.efforts],
+  defaultEffort: m.defaultEffort
+}));
+
+const FALLBACK_VARIANTS = new Map<string, AgyVariantEntry>(
+  FALLBACK_SPEC.map((m) => [
+    m.id,
+    {
+      variants: m.suffixed ? new Map(m.efforts.map((e) => [e, `${m.id}-${e}`])) : null,
+      defaultEffort: m.defaultEffort
+    }
+  ])
+);
+
+/** Splits a suffixed `agy models` ID like `gemini-4-neon-high` into base model and effort. */
+export function splitAgyModel(
+  id: string,
+  label?: string
+): { baseId: string; effort: string; baseLabel: string } | null {
+  const match = EFFORT_SUFFIX.exec(id);
+  if (!match) return null;
+  const baseId = match[1];
+  const effort = match[2].toLowerCase();
+  const baseLabel = label ? label.replace(LABEL_EFFORT_SUFFIX, '').trim() : '';
+  return { baseId, effort, baseLabel };
+}
+
+function parseAgyCatalog(stdout: string): {
+  models: ModelOption[];
+  variants: Map<string, AgyVariantEntry>;
+} {
+  interface Group {
+    id: string;
+    label: string;
+    firstEffort: string;
+    variants: Map<string, string> | null;
+  }
+  const groups = new Map<string, Group>();
+  const seenRaw = new Set<string>();
+  for (const rawLine of stdout.split('\n')) {
+    const cleaned = (rawLine.split('\r').pop() ?? '').trim();
+    if (!cleaned || /^fetching\b/i.test(cleaned)) continue;
+    const match = /^([a-z0-9][a-z0-9._:/+-]{0,119})\s+(.+)$/i.exec(cleaned);
+    if (!match) continue;
+    const id = match[1];
+    const label = match[2].trim();
+    if (!id || !label || seenRaw.has(id)) continue;
+    seenRaw.add(id);
+
+    const split = splitAgyModel(id, label);
+    if (split) {
+      let group = groups.get(split.baseId);
+      if (!group) {
+        if (groups.size >= 100) continue;
+        group = {
+          id: split.baseId,
+          label: split.baseLabel || label,
+          firstEffort: split.effort,
+          variants: new Map()
+        };
+        groups.set(split.baseId, group);
+      }
+      group.variants?.set(split.effort, id);
+    } else {
+      if (groups.has(id) || groups.size >= 100) continue;
+      groups.set(id, { id, label, firstEffort: '', variants: null });
+    }
+  }
+
+  const models: ModelOption[] = [];
+  const variants = new Map<string, AgyVariantEntry>();
+  for (const g of groups.values()) {
+    if (g.variants) {
+      const efforts = AGY_EFFORTS.filter((e) => g.variants!.has(e));
+      // `agy models` promotes the default effort first when it differs from the lowest tier
+      // (e.g. `high` for Neon, `medium` for Carbon). When listed lowest-first, prefer `medium`.
+      const promoted = g.firstEffort && g.firstEffort !== efforts[0];
+      const defaultEffort = promoted
+        ? g.firstEffort
+        : efforts.includes('medium')
+          ? 'medium'
+          : g.firstEffort || efforts[0] || '';
+      models.push({ id: g.id, label: g.label, efforts: [...efforts], defaultEffort });
+      variants.set(g.id, { variants: g.variants, defaultEffort });
+    } else {
+      models.push({
+        id: g.id,
+        label: g.label,
+        efforts: ['low', 'medium', 'high', 'xhigh'],
+        defaultEffort: ''
+      });
+      variants.set(g.id, { variants: null, defaultEffort: '' });
+    }
+  }
+  return { models, variants };
+}
+
+/**
+ * Parses `agy models` stdout lines such as `gemini-4-neon-high  Gemini Neon (High)` into
+ * clean base models with reasoning levels folded into `efforts`.
+ */
+export function parseAgyModels(stdout: string): ModelOption[] {
+  return parseAgyCatalog(stdout).models;
+}
+
+const MODELS_TTL_MS = 5 * 60_000;
+let modelsCache: {
+  at: number;
+  models: ModelOption[];
+  variants: Map<string, AgyVariantEntry>;
+} | null = null;
+type ModelLister = () => Promise<string | null>;
+let testLister: ModelLister | null = null;
+
+/** For tests: replace `agy models` discovery and clear the in-memory cache. */
+export function useAgyModelLister(lister: ModelLister | null): void {
+  testLister = lister;
+  modelsCache = null;
+}
+
+/** Lists Antigravity models dynamically via `agy models` with an in-memory cache and fallback. */
+export async function listAgyModels(): Promise<ModelOption[]> {
+  if (modelsCache && Date.now() - modelsCache.at < MODELS_TTL_MS) return modelsCache.models;
+  let stdout: string | null = null;
+  if (testLister) {
+    stdout = await testLister().catch(() => null);
+  } else if (!isSandboxed()) {
+    const path = await pathList();
+    const res = await run('agy', ['models'], {
+      env: { ...process.env, PATH: path },
+      timeoutMs: 10_000,
+      maxBuffer: 256 * 1024
+    });
+    if (res.ok) stdout = res.stdout;
+  }
+  const parsed = stdout ? parseAgyCatalog(stdout) : null;
+  if (parsed?.models.length) {
+    modelsCache = { at: Date.now(), models: parsed.models, variants: parsed.variants };
+    return parsed.models;
+  }
+  return AGY_FALLBACK_MODELS.map((m) => ({ ...m, efforts: [...m.efforts] }));
+}
+
+export function agyEffort(value?: string): string | undefined {
+  return value && (AGY_EFFORTS as readonly string[]).includes(value) ? value : undefined;
+}
+
+/** Normalizes a suffixed model ID from settings.json (e.g. `gemini-4-neon-high`) into base model + effort. */
+export function normalizeAgyChoice(
+  rawModel: string,
+  rawEffort: string,
+  listed: readonly ModelOption[]
+): { model: string; effort: string } {
+  const split = splitAgyModel(rawModel);
+  if (split) {
+    const base = listed.find((m) => m.id === split.baseId);
+    if (base) {
+      const effort = rawEffort && base.efforts.includes(rawEffort) ? rawEffort : split.effort;
+      return { model: base.id, effort: base.efforts.includes(effort) ? effort : '' };
+    }
+  }
+  return { model: rawModel, effort: rawEffort };
+}
+
+/** Maps a grouped `{ model, effort }` choice back to the exact `--model` / `--effort` flags `agy` expects. */
+export function resolveAgyModel(
+  model?: string,
+  effort?: string
+): { model?: string; effort?: string } {
+  const validEffort = agyEffort(effort);
+  if (!model) return validEffort ? { effort: validEffort } : {};
+  const known = modelsCache?.variants ?? FALLBACK_VARIANTS;
+  const split = splitAgyModel(model);
+  if (split) {
+    if (validEffort && validEffort !== split.effort) {
+      const entry = known.get(split.baseId) ?? FALLBACK_VARIANTS.get(split.baseId);
+      const swapped = entry?.variants?.get(validEffort);
+      return { model: swapped ?? `${split.baseId}-${validEffort}` };
+    }
+    return { model };
+  }
+  const entry = known.get(model) ?? FALLBACK_VARIANTS.get(model);
+  if (entry?.variants) {
+    const target = validEffort ?? entry.defaultEffort;
+    const variant = target ? entry.variants.get(target) : undefined;
+    if (variant) return { model: variant };
+  }
+  return validEffort ? { model, effort: validEffort } : { model };
+}
+
+type UsageReader = () => Promise<string | null>;
+let testUsageReader: UsageReader | null = null;
+
+/** For tests: replace `agy usage --json` polling. */
+export function useAgyUsageReader(reader: UsageReader | null): void {
+  testUsageReader = reader;
+}
+
+/** Refreshes Antigravity 5h and weekly quota windows in the background (throttled to 60s). */
+export async function refreshAgyPlanUsage(agent: AgentChoice, model?: string): Promise<void> {
+  if (agent.cli !== 'agy') return;
+  const plan = observePlan(agent);
+  const at = plan.begin();
+  if (at === undefined) return;
+  let stdout: string | null = null;
+  if (testUsageReader) {
+    stdout = await testUsageReader().catch(() => null);
+  } else if (!isSandboxed()) {
+    const path = await pathList();
+    const res = await run('agy', ['usage', '--json'], {
+      env: { ...process.env, PATH: path },
+      timeoutMs: 10_000,
+      maxBuffer: 256 * 1024
+    }).catch(() => null);
+    if (res?.ok) stdout = res.stdout;
+  }
+  if (!stdout) return;
+  const parsed = parseObject(stdout);
+  if (parsed) plan.agy(parsed, model, at);
+}
+
+/** Context window token limit for Antigravity models. */
+export function agyContextLimit(model?: string): number {
+  const id = (model ?? '').toLowerCase();
+  if (id.includes('claude')) return id.includes('1m') ? 1_000_000 : 200_000;
+  return 1_000_000;
+}
+
+function agyUsedTokens(raw: unknown): number | null {
+  const u = asObj(raw);
+  const input =
+    typeof u.input_tokens === 'number' && Number.isSafeInteger(u.input_tokens) ? u.input_tokens : 0;
+  const cached =
+    typeof u.cache_read_tokens === 'number' && Number.isSafeInteger(u.cache_read_tokens)
+      ? u.cache_read_tokens
+      : 0;
+  const output =
+    typeof u.output_tokens === 'number' && Number.isSafeInteger(u.output_tokens)
+      ? u.output_tokens
+      : 0;
+  const used = input + cached + output;
+  return used > 0 ? used : null;
+}
+
+export interface AgyTurn {
+  agent: AgentChoice;
+  cwd: string;
+  system: string;
+  prompt: string;
+  pictures: { path: string }[];
+  search: boolean;
+  live?: LiveServer;
+  native?: NativeWork;
+  schema: string | null;
+  model?: string;
+  effort?: string;
+  ms: number;
+  signal?: AbortSignal;
+  turnTime?: CliRun['turnTime'];
+  onLine?: CliRun['onLine'];
+}
+
+/**
+ * Runs one Antigravity CLI turn in stream-json headless mode (`--input-format stream-json --output-format stream-json`).
+ * Prompts travel strictly on stdin (never argv). Non-native calls run isolated in `cwd` with
+ * `--sandbox --no-server --disable-slash-commands`, session-only `--settings` and a private
+ * `.agents/mcp_config.json` when Uuli turn tools are on. Never mutates `~/.gemini/antigravity-cli/settings.json`.
+ */
+export async function agyTurn(t: AgyTurn, runCli: CliRunner) {
+  const { cwd, agent, signal, live, native } = t;
+  const settingsPath = join(cwd, 'agy-settings.json');
+  const sessionSettings: Record<string, unknown> = {
+    agentMode: native ? 'auto' : live ? 'auto' : 'plan'
+  };
+  writeFileSync(settingsPath, JSON.stringify(sessionSettings), { flag: 'wx', mode: 0o600 });
+
+  if (live) {
+    const agentsDir = join(cwd, '.agents');
+    mkdirSync(agentsDir, { mode: 0o700, recursive: true });
+    writeFileSync(
+      join(agentsDir, 'mcp_config.json'),
+      JSON.stringify({
+        mcpServers: {
+          [LIVE_SERVER]: {
+            serverUrl: live.url,
+            headers: { Authorization: 'Bearer ' + live.token }
+          }
+        }
+      }),
+      { flag: 'wx', mode: 0o600 }
+    );
+  }
+
+  let schemaPath: string | undefined;
+  if (t.schema) {
+    schemaPath = join(cwd, 'schema.json');
+    writeFileSync(schemaPath, t.schema, { flag: 'wx', mode: 0o600 });
+  }
+
+  // Stage attached pictures inside the private call directory so sandboxed agy can inspect them.
+  const stagedPictures: string[] = [];
+  if (t.pictures.length) {
+    const picDir = join(cwd, 'attachments');
+    mkdirSync(picDir, { mode: 0o700, recursive: true });
+    for (const [i, pic] of t.pictures.entries()) {
+      const dest = join(picDir, `${i + 1}-${basename(pic.path)}`);
+      copyFileSync(pic.path, dest);
+      stagedPictures.push(dest);
+    }
+  }
+
+  const args: string[] = [
+    '--input-format',
+    'stream-json',
+    '--output-format',
+    'stream-json',
+    '--settings',
+    settingsPath
+  ];
+  if (native) {
+    args.push('--mode', 'auto', '--dangerously-skip-permissions');
+    if (live) args.push('--add-dir', cwd);
+    if (native.thread?.resume) args.push('--conversation', native.thread.resume);
+  } else {
+    args.push('--no-server', '--disable-slash-commands', '--sandbox');
+    if (live) args.push('--mode', 'auto', '--dangerously-skip-permissions');
+  }
+  const resolved = resolveAgyModel(t.model, t.effort);
+  if (resolved.model) args.push('--model', resolved.model);
+  if (resolved.effort) args.push('--effort', resolved.effort);
+  if (schemaPath) args.push('--json-schema', schemaPath);
+
+  const pictureNote = stagedPictures.length
+    ? `\n\nAttached images:\n${stagedPictures.map((p) => `- ${p}`).join('\n')}`
+    : '';
+  const body = native?.thread?.resume
+    ? `${native.thread.prompt}${pictureNote}`
+    : `${t.system}\n\n${t.prompt}${pictureNote}`;
+  const input = `${JSON.stringify({ event: 'user', message: { content: body } })}\n`;
+
+  return await runCli({
+    cli: 'agy',
+    agent,
+    native,
+    cwd,
+    args,
+    input,
+    ms: t.ms,
+    signal,
+    turnTime: t.turnTime,
+    onLine: t.onLine
+  });
+}
+
+function asObj(v: unknown): Record<string, unknown> {
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+
+function str(v: unknown): string {
+  return typeof v === 'string' ? v : '';
+}
+
+function agyToolDetails(step: Record<string, unknown>): {
+  name: string;
+  input: Record<string, unknown>;
+  output: string;
+} {
+  const info = asObj(step.tool_info);
+  const params = asObj(info.parameters);
+  const rawName = str(step.tool_name) || str(info.name) || str(step.name) || str(step.step_type);
+  const output = str(info.output) || str(step.tool_output) || str(step.output);
+
+  if (rawName === 'call_mcp_tool') {
+    const server = str(params.ServerName) || str(params.server_name);
+    const mcpTool = str(params.ToolName) || str(params.tool_name);
+    if (server && mcpTool) {
+      return {
+        name: `mcp__${server}__${mcpTool}`,
+        input: asObj(params.Arguments ?? params.arguments),
+        output
+      };
+    }
+  }
+  const server = str(step.mcp_server_name) || str(step.server);
+  const mcpTool = str(step.mcp_tool_name);
+  if (server && mcpTool) {
+    return {
+      name: `mcp__${server}__${mcpTool}`,
+      input: asObj(step.tool_input ?? step.arguments ?? step.input ?? params),
+      output
+    };
+  }
+  return {
+    name: rawName || 'tool',
+    input: asObj(info.parameters ?? step.tool_input ?? step.arguments ?? step.input),
+    output
+  };
+}
+
+const NON_TOOL_STEPS = new Set([
+  '',
+  'user_input',
+  'agent_response',
+  'thinking',
+  'thought',
+  'finish',
+  'text_response',
+  'status'
+]);
+
+/**
+ * Adapts Antigravity's `stream-json` NDJSON events (`init`, `step_update`, `result`) into
+ * normalized Claude-shaped events so `AnswerProgress`, `TurnTime`, `turn-metrics` and `call-log`
+ * stream live text, thinking and tool steps identically across providers.
+ */
+export function agyStreamAdapter(
+  onNormalized: (event: Record<string, unknown>) => void,
+  opts: { structured?: boolean; model?: string; onConversationId?: (id: string) => void } = {}
+): (rawLine: string) => void {
+  const activeTools = new Set<string>();
+  let sawStart = false;
+  let activeModel = opts.model ?? '';
+  let latestContextUsed: number | null = null;
+  const emitContext = (used: number | null) => {
+    if (!used) return;
+    const limit = agyContextLimit(activeModel);
+    if (limit > 0) onNormalized({ type: 'context.window', used, limit });
+  };
+  return (rawLine: string) => {
+    const raw = parseObject(rawLine);
+    if (!raw) return;
+    // Allow tests or drivers that already emit normalized events to pass through cleanly.
+    if (typeof raw.type === 'string' && !raw.event) {
+      onNormalized(raw);
+      return;
+    }
+    const kind = str(raw.event);
+    if (kind === 'init') {
+      const init = asObj(raw.init);
+      const convId = str(raw.conversation_id) || str(init.conversation_id);
+      if (convId) opts.onConversationId?.(convId);
+      const model = str(init.model);
+      if (model) activeModel = model;
+      if (!sawStart) {
+        sawStart = true;
+        onNormalized({ type: 'stream_event', event: { type: 'message_start' } });
+      }
+      return;
+    }
+    if (kind === 'step_update') {
+      const step = asObj(raw.step_update);
+      const convId = str(step.conversation_id);
+      if (convId) opts.onConversationId?.(convId);
+      const stepIndex = typeof step.step_index === 'number' ? step.step_index : 0;
+      const stepType = str(step.step_type).toLowerCase();
+      const state = str(step.state).toUpperCase();
+      if (!sawStart) {
+        sawStart = true;
+        onNormalized({ type: 'stream_event', event: { type: 'message_start' } });
+      }
+      if (stepType === 'agent_response' && step.usage) {
+        const used = agyUsedTokens(step.usage);
+        if (used) {
+          latestContextUsed = used;
+          emitContext(used);
+        }
+      }
+      const thinking = str(step.thinking_delta) || str(step.thought_delta);
+      if (thinking || stepType === 'thinking' || stepType === 'thought') {
+        onNormalized({
+          type: 'stream_event',
+          event: {
+            type: 'content_block_start',
+            index: stepIndex,
+            content_block: { type: 'thinking' }
+          }
+        });
+      }
+      const delta = str(step.text_delta);
+      if (delta) {
+        onNormalized({
+          type: 'stream_event',
+          event: {
+            type: 'content_block_delta',
+            index: stepIndex,
+            delta: { type: 'text_delta', text: delta }
+          }
+        });
+      }
+      if (!NON_TOOL_STEPS.has(stepType)) {
+        const id = `agy-step-${stepIndex}`;
+        const { name, input, output } = agyToolDetails(step);
+        if (!activeTools.has(id)) {
+          activeTools.add(id);
+          onNormalized({
+            type: 'assistant',
+            message: {
+              content: [{ type: 'tool_use', id, name, input }]
+            }
+          });
+        }
+        if (state === 'DONE' || state === 'ERROR' || state === 'FAILED') {
+          onNormalized({
+            type: 'user',
+            message: {
+              content: [
+                {
+                  type: 'tool_result',
+                  tool_use_id: id,
+                  is_error: state === 'ERROR' || state === 'FAILED' || step.is_error === true,
+                  content: output
+                }
+              ]
+            }
+          });
+        }
+      }
+      return;
+    }
+    if (kind === 'result') {
+      const res = asObj(raw.result);
+      const convId = str(res.conversation_id);
+      if (convId) opts.onConversationId?.(convId);
+      const status = str(res.status).toUpperCase();
+      emitContext(latestContextUsed ?? agyUsedTokens(res.usage));
+      onNormalized({
+        type: 'result',
+        is_error: status === 'ERROR' || status === 'FAILED',
+        result: str(res.response),
+        structured_output: res.structured_output,
+        usage: res.usage,
+        num_turns: res.num_turns,
+        duration_api_ms:
+          typeof res.duration_seconds === 'number'
+            ? Math.round(res.duration_seconds * 1000)
+            : undefined
+      });
+    }
+  };
+}
+
+/** Extracts final metadata (usage, turns, duration, status, conversation id) from agy stdout. */
+export function agyResultMeta(stdout: string): {
+  conversationId: string | null;
+  status: string;
+  response: string;
+  structuredOutput: unknown;
+  usage: Record<string, unknown> | undefined;
+  numTurns: number | undefined;
+  durationMs: number | undefined;
+  hasResult: boolean;
+} {
+  const events = jsonEvents(stdout);
+  let conversationId: string | null = null;
+  let deltas = '';
+  let finalResult: Record<string, unknown> | null = null;
+  for (const e of events) {
+    if (e.event === 'init') {
+      const id = str(e.conversation_id) || str(asObj(e.init).conversation_id);
+      if (id) conversationId = id;
+    } else if (e.event === 'step_update') {
+      const step = asObj(e.step_update);
+      const id = str(step.conversation_id);
+      if (id) conversationId = id;
+      const piece = str(step.text_delta);
+      if (piece) deltas += piece;
+    } else if (e.event === 'result') {
+      finalResult = asObj(e.result);
+      const id = str(finalResult.conversation_id);
+      if (id) conversationId = id;
+    }
+  }
+  if (!finalResult) {
+    return {
+      conversationId,
+      status: '',
+      response: deltas,
+      structuredOutput: undefined,
+      usage: undefined,
+      numTurns: undefined,
+      durationMs: undefined,
+      hasResult: false
+    };
+  }
+  const usage =
+    finalResult.usage && typeof finalResult.usage === 'object'
+      ? (finalResult.usage as Record<string, unknown>)
+      : undefined;
+  return {
+    conversationId,
+    status: str(finalResult.status).toUpperCase(),
+    response: str(finalResult.response) || deltas,
+    structuredOutput: finalResult.structured_output,
+    usage,
+    numTurns: typeof finalResult.num_turns === 'number' ? finalResult.num_turns : undefined,
+    durationMs:
+      typeof finalResult.duration_seconds === 'number'
+        ? Math.round(finalResult.duration_seconds * 1000)
+        : undefined,
+    hasResult: true
+  };
+}
+
+/** Extracts tool calls made during an Antigravity stream-json run. */
+export function agyToolsUsed(stdout: string): ToolUse[] | null {
+  const events = jsonEvents(stdout);
+  if (!events.some((e) => e.event === 'result' || e.event === 'init')) return null;
+  const seen = new Map<number, { server: string; tool: string; done: boolean }>();
+  for (const e of events) {
+    if (e.event !== 'step_update') continue;
+    const step = asObj(e.step_update);
+    const stepType = str(step.step_type).toLowerCase();
+    if (NON_TOOL_STEPS.has(stepType)) continue;
+    const index = typeof step.step_index === 'number' ? step.step_index : seen.size;
+    const fullName = agyToolDetails(step).name;
+    let server = 'builtin';
+    let tool = fullName;
+    if (fullName.startsWith('mcp__')) {
+      const rest = fullName.slice('mcp__'.length);
+      const cut = rest.indexOf('__');
+      if (cut > 0) {
+        server = rest.slice(0, cut);
+        tool = rest.slice(cut + 2);
+      }
+    }
+    const state = str(step.state).toUpperCase();
+    const done = state === 'DONE' && step.is_error !== true;
+    const prev = seen.get(index);
+    seen.set(index, { server, tool, done: (prev?.done ?? false) || done });
+  }
+  const counts = new Map<string, ToolUse>();
+  for (const item of seen.values()) {
+    const key = JSON.stringify([item.server, item.tool]);
+    const row = counts.get(key) ?? { server: item.server, tool: item.tool, n: 0, done: 0 };
+    row.n++;
+    if (item.done) row.done = (row.done ?? 0) + 1;
+    counts.set(key, row);
+  }
+  return [...counts.values()];
+}
+
+/** Parses an Antigravity turn's final value (structured JSON or plain text). */
+export function agyAnswer<T>(
+  stdout: string,
+  structured: boolean
+): { ok: true; value: T } | { ok: false; why: 'failed' | 'unreadable' } {
+  const meta = agyResultMeta(stdout);
+  if (!meta.hasResult) return { ok: false, why: 'unreadable' };
+  if (meta.status === 'ERROR' || meta.status === 'FAILED') return { ok: false, why: 'failed' };
+  if (structured) {
+    if (meta.structuredOutput !== undefined && meta.structuredOutput !== null)
+      return { ok: true, value: meta.structuredOutput as T };
+    const text = meta.response.trim();
+    if (!text) return { ok: false, why: 'unreadable' };
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (parsed === null) return { ok: false, why: 'unreadable' };
+      return { ok: true, value: parsed as T };
+    } catch {
+      return { ok: false, why: 'unreadable' };
+    }
+  }
+  return { ok: true, value: meta.response.trim() as T };
+}

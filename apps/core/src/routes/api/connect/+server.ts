@@ -3,10 +3,11 @@ import type { Fields } from '#lib/server/diagnostic-events.ts';
 import { chatTarget } from '#lib/server/chat-models.ts';
 import { providerHealth, recovered } from '#lib/server/ai/health.ts';
 import { installationProgress, installProvider } from '#lib/server/ai/provider-install.ts';
+import { ollamaReady } from '#lib/server/ai/ollama.ts';
 import { grokReady, grokSupported } from '#lib/server/grok-login.ts';
 import { homedir } from 'node:os';
 import { mkdir, lstat } from 'node:fs/promises';
-import { detectAgents } from '@uuli/funnel';
+import { defaultProfileDir, detectAgents } from '@uuli/funnel';
 import { startLogin, loginProgress, type LoginWatch } from '#lib/server/provider-login.ts';
 import { join } from 'node:path';
 import { memory } from '@uuli/memory';
@@ -184,12 +185,16 @@ type Client = AgentChoice & { profileDir: string };
 
 function client(cli: unknown, dir: unknown): Client {
   if (
-    (cli !== 'claude' && cli !== 'codex' && !(cli === 'grok' && os === 'darwin')) ||
+    (cli !== 'claude' &&
+      cli !== 'codex' &&
+      cli !== 'agy' &&
+      cli !== 'ollama' &&
+      !(cli === 'grok' && os === 'darwin')) ||
     (dir !== undefined && typeof dir !== 'string')
   )
     error(400, 'Unknown AI profile.');
   const home = readHome() ?? NO_HOME;
-  const standard = join(home, '.' + cli);
+  const standard = defaultProfileDir(home, cli);
   const profileDir = dir || standard;
   if (cli === 'grok' ? !grokProfile(profileDir) : !ownProfileDir(profileDir))
     error(400, new ForeignProfileError().message);
@@ -249,6 +254,15 @@ async function probeSignIn(
     return grokReady(agent.profileDir, 0, async (args) => {
       await run('grok', args, env);
     });
+  if (cli === 'agy') {
+    const status = await run('agy', ['login', '--status'], env);
+    if (status.failure) {
+      failure(status.failure);
+      return null;
+    }
+    if (/not (?:signed|logged) in/i.test(status.out)) return false;
+    return status.ok ? true : false;
+  }
   const status = await run(
     cli,
     cli === 'claude' ? ['auth', 'status', '--json'] : ['login', 'status'],
@@ -280,12 +294,13 @@ async function interactiveClient(cli: unknown, dir: unknown) {
   const home = readHome();
   if (!home || (!standIn && (home !== homedir() || isSandboxed())))
     error(403, 'Sign in on your Mac.');
-  if (cli !== 'claude' && cli !== 'codex' && cli !== 'grok') error(400, 'Unknown AI app.');
-  const standard = join(home, '.' + cli);
+  if (cli !== 'claude' && cli !== 'codex' && cli !== 'grok' && cli !== 'agy' && cli !== 'ollama')
+    error(400, 'Unknown AI app.');
+  const standard = defaultProfileDir(home, cli);
   if (typeof dir !== 'string' || !dir) error(400, 'Choose a profile.');
   if (dir === standard) {
     try {
-      await mkdir(standard, { mode: 0o700 });
+      await mkdir(standard, { mode: 0o700, recursive: true });
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST')
         error(400, 'Could not create the profile.');
@@ -330,12 +345,22 @@ function login(agent: Client, env: NodeJS.ProcessEnv, recoveryId?: string, chat?
     'TMPDIR',
     'LANG',
     'LC_ALL',
-    cli === 'claude' ? 'CLAUDE_CONFIG_DIR' : cli === 'codex' ? 'CODEX_HOME' : 'GROK_HOME'
+    ...(cli === 'claude'
+      ? ['CLAUDE_CONFIG_DIR']
+      : cli === 'codex'
+        ? ['CODEX_HOME']
+        : cli === 'grok'
+          ? ['GROK_HOME']
+          : [])
   ]) {
     if (env[key]) clean[key] = env[key];
   }
   const args =
-    cli === 'claude' ? ['auth', 'login'] : cli === 'codex' ? ['login'] : ['login', '--oauth'];
+    cli === 'claude'
+      ? ['auth', 'login']
+      : cli === 'codex' || cli === 'agy'
+        ? ['login']
+        : ['login', '--oauth'];
   return startLogin(cli, profileDir, async (watch) => {
     const result = await run(cli, args, clean, undefined, watch);
     if (!result.ok || !recoveryId) return result;
@@ -384,6 +409,38 @@ async function probeConnection(agent: Client, env: NodeJS.ProcessEnv, url: URL):
       /^\s*Scope: User\b/im.test(r.out) &&
       /^\s*Status:\s*(?:[✔✓]\s*)?Connected\s*$/im.test(r.out) &&
       r.out.split('\n').some((line) => line.trim() === 'URL: ' + endpoint)
+    );
+  }
+
+  if (cli === 'agy') {
+    const listed = await run('agy', ['mcp', 'list'], env);
+    if (!listed.ok || !/\buuli\b/i.test(listed.out)) return false;
+    if (os !== 'darwin') return true;
+    const args = bridgeArgs(url, agent);
+    const handshake = [
+      {
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-06-18',
+          capabilities: {},
+          clientInfo: { name: 'uuli-check', version: '1' }
+        }
+      },
+      { method: 'notifications/initialized' },
+      { id: 2, method: 'tools/list', params: {} }
+    ]
+      .map((message) => JSON.stringify({ jsonrpc: '2.0', ...message }))
+      .join('\n');
+    const probe = await run(process.execPath, args, env, handshake + '\n');
+    const [hello, list] = probe.out.trim().split('\n').map(parse);
+    return (
+      probe.ok &&
+      hello?.id === 1 &&
+      hello.result?.serverInfo?.name === 'uuli' &&
+      list?.id === 2 &&
+      Array.isArray(list.result?.tools) &&
+      list.result.tools.some((t: { name?: string }) => t.name === 'who_am_i')
     );
   }
 
@@ -447,7 +504,7 @@ async function probeConnection(agent: Client, env: NodeJS.ProcessEnv, url: URL):
 }
 
 function signInMessage(agent: Client) {
-  if (agent.profileDir !== join(readHome() ?? NO_HOME, '.' + agent.cli))
+  if (agent.profileDir !== defaultProfileDir(readHome() ?? NO_HOME, agent.cli))
     return 'Sign in to this profile in your AI app, then try again.';
   const cmd = agent.cli === 'claude' ? 'claude auth login' : agent.cli + ' login';
   return 'Sign in to this profile in Terminal with “' + cmd + '”, then try again.';
@@ -460,7 +517,11 @@ function devPick(agent: Client) {
 }
 
 export async function GET({ url }) {
-  if ((await (await memory()).getSetting<AccessChoice>('access'))?.privateMode)
+  const requestedCli = url.searchParams.get('cli');
+  if (
+    requestedCli !== 'ollama' &&
+    (await (await memory()).getSetting<AccessChoice>('access'))?.privateMode
+  )
     return json(
       {
         ok: false,
@@ -469,7 +530,18 @@ export async function GET({ url }) {
       },
       { status: 403 }
     );
-  const agent = client(url.searchParams.get('cli'), url.searchParams.get('profile') || undefined);
+  const agent = client(requestedCli, url.searchParams.get('profile') || undefined);
+  if (agent.cli === 'ollama') {
+    const dev = desktopDev();
+    if (dev && !(await (await memory()).getSetting<boolean>(devPick(agent))))
+      return json({ connected: false, keyInFile: false });
+    const status = await ollamaReady();
+    return json({
+      connected: status.ok,
+      keyInFile: false,
+      ...(status.message ? { message: status.message } : {})
+    });
+  }
   const env = agentEnv(agent, await pathList());
   const dev = desktopDev();
   if (dev && !(await (await memory()).getSetting<boolean>(devPick(agent))))
@@ -503,7 +575,11 @@ export async function GET({ url }) {
 
 /** Only the Connect click may change a user-scope registration. */
 export async function POST({ request, url }) {
-  if ((await (await memory()).getSetting<AccessChoice>('access'))?.privateMode)
+  const asked = (await request.json()) as Record<string, unknown> | null;
+  if (
+    asked?.cli !== 'ollama' &&
+    (await (await memory()).getSetting<AccessChoice>('access'))?.privateMode
+  )
     return json(
       {
         ok: false,
@@ -512,7 +588,6 @@ export async function POST({ request, url }) {
       },
       { status: 403 }
     );
-  const asked = (await request.json()) as Record<string, unknown> | null;
   if (url.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(url.hostname))
     error(400, 'Connect from Uuli on this computer.');
   const interactive = asked?.interactive === true;
@@ -531,7 +606,7 @@ export async function POST({ request, url }) {
       const selected = await recoveryAgent(id, chat);
       if (!selected)
         return json({ ok: false, message: 'The selected AI or its sign-in changed. Try again.' });
-      const dir = selected.profileDir || join(readHome() ?? NO_HOME, '.' + selected.cli);
+      const dir = selected.profileDir || defaultProfileDir(readHome() ?? NO_HOME, selected.cli);
       const agent = await interactiveClient(selected.cli, dir);
       const env = agentEnv(agent, await pathList());
       if (!(await recoveryAgent(id, chat)))
@@ -555,6 +630,22 @@ export async function POST({ request, url }) {
   const agent = interactive
     ? await interactiveClient(asked?.cli, asked?.profileDir)
     : client(asked?.cli, asked?.profileDir);
+  if (agent.cli === 'ollama') {
+    const status = await ollamaReady();
+    if (!status.ok) return json({ ok: false, message: status.message });
+    if (desktopDev()) {
+      await (await memory()).setSetting(devPick(agent), true);
+      return json({
+        ok: true,
+        message: 'Ollama is ready for Uuli Dev (runs locally on this Mac).'
+      });
+    }
+    await provision(agent);
+    return json({
+      ok: true,
+      message: 'Ollama is connected locally on this Mac. Nothing leaves your device.'
+    });
+  }
   const env = agentEnv(agent, await pathList());
   if (agent.cli === 'grok') {
     const version = await run('grok', ['--version'], env);
@@ -624,6 +715,21 @@ export async function POST({ request, url }) {
           : 'Claude Code couldn’t save the new connection or restore the previous one. Choose Connect again to register Uuli.'
       );
     }
+  } else if (agent.cli === 'agy') {
+    const args =
+      os === 'darwin'
+        ? ['mcp', 'add', 'uuli', '--', process.execPath, ...bridgeArgs(url, agent)]
+        : [
+            'mcp',
+            'add',
+            '--type',
+            'http',
+            '--header',
+            `Authorization: Bearer ${token}`,
+            'uuli',
+            endpoint
+          ];
+    if (!(await run('agy', args, env)).ok) return failed();
   } else {
     const args =
       os === 'darwin'
@@ -640,7 +746,13 @@ export async function POST({ request, url }) {
     if (!(await run(agent.cli, args, env)).ok) return failed();
   }
   const ok = await healthy(agent, env, url);
-  const name = { claude: 'Claude Code', codex: 'Codex', grok: 'Grok Build' }[agent.cli];
+  const name = {
+    claude: 'Claude Code',
+    codex: 'Codex',
+    grok: 'Grok Build',
+    agy: 'Antigravity',
+    ollama: 'Ollama'
+  }[agent.cli];
   return json({
     ok,
     message: ok
