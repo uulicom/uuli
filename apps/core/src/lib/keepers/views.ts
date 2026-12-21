@@ -3,7 +3,10 @@
 // no clock read: the pages and the server share it, and the time comes in as `now`.
 import {
   dateWords,
-  dayOf,
+  zonedClockParts,
+  zonedClock,
+  startOfDay,
+  weekdayOf,
   daysBetween,
   sameUserDay,
   WEEKDAYS,
@@ -21,7 +24,7 @@ import {
   type Place,
   type Placed
 } from './order-types.ts';
-import { BUCKET_LABEL, clock, dayAt, type KeeperView } from './types.ts';
+import { BUCKET_LABEL, clock, type KeeperView } from './types.ts';
 
 /** One open item beside where the order placed it. */
 export interface Entry<K, P> {
@@ -33,18 +36,20 @@ export interface Entry<K, P> {
  * When a held item comes back: "today at 9 AM", "Monday at 9 AM", or "7 Dec at 9 AM" a week or
  * more off. Today and tomorrow count calendar days.
  */
-export function sayBack(iso: string, now: Date): string {
+export function sayBack(iso: string, now: Date, timeZone?: string): string {
   const back = new Date(iso);
-  const ahead = daysBetween(dayAt(now), dayAt(back));
+  const today = zonedClockParts(now, timeZone).day;
+  const target = zonedClockParts(back, timeZone).day;
+  const ahead = daysBetween(today, target);
   const day =
     ahead === 0
       ? 'today'
       : ahead === 1
         ? 'tomorrow'
         : ahead > 1 && ahead < 7
-          ? WEEKDAYS[back.getDay()]
-          : dateWords(dayOf(back), now);
-  return `${day} at ${clock(iso)}`;
+          ? WEEKDAYS[weekdayOf(target)]
+          : dateWords(target, startOfDay(today));
+  return `${day} at ${zonedClock(back, timeZone)}`;
 }
 
 /** A held row's words for when it comes back, "back tomorrow at 9 AM"; none when it is not held. */
@@ -75,10 +80,10 @@ export interface NowLine {
  * The menu bar's last line, and Home's whole sentence when Now is empty: the one home of the
  * protected sentence, so the two always say it the same way.
  */
-export function nowSentence(line: NowLine, now: Date): string {
+export function nowSentence(line: NowLine, now: Date, timeZone?: string): string {
   if (line.first !== null) return `${line.count} ${NOW_LINE.needs(line.count)}: ${line.first}`;
   if (line.protected !== null)
-    return `${NOW_LINE.yours} ${NOW_LINE.waits(sayBack(line.protected, now))}`;
+    return `${NOW_LINE.yours} ${NOW_LINE.waits(sayBack(line.protected, now, timeZone))}`;
   return NOW_LINE.nothing;
 }
 

@@ -18,6 +18,14 @@ export type Day = `${number}-${number}-${number}`;
 export type Month = `${number}-${number}`;
 /** When something is due: an all-day date, or an instant written as ISO ending in Z. */
 export type Due = { day: Day } | { at: string };
+// All-day items follow the calendar at the destination. Timed items stay
+// attached to the same instant everywhere.
+export function isPastDue(due: Due | null, now: Date, timeZone?: string) {
+  if (!due) return false;
+  if (timeZone && 'day' in due) return due.day < zonedClockParts(now, timeZone).day;
+  return now.getTime() >= dueEnd(due).getTime();
+}
+
 /** Where a due falls from now, counted in calendar days. */
 export type DueBucket = 'overdue' | 'today' | 'tomorrow' | 'week' | 'later' | 'none';
 
@@ -81,6 +89,36 @@ export function isDay(value: unknown): value is Day {
   // Calendar arithmetic, with no zone in it: Date.UTC only rolls an impossible date over.
   const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
   return d.getUTCFullYear() === Number(m[1]) && d.getUTCDate() === Number(m[3]);
+}
+
+// The shell may outlive the time zone it started in. Read a fresh formatter
+// for explicit zones. Keep ordinary local clock reads cheap.
+export function zonedClockParts(at: number | Date, timeZone?: string) {
+  const d = new Date(at);
+  if (!timeZone)
+    return { day: dayOf(d), hour: d.getHours(), minute: d.getMinutes(), second: d.getSeconds() };
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  });
+  const p = Object.fromEntries(fmt.formatToParts(d).map(({ type, value }) => [type, value]));
+  return {
+    day: (p.year + '-' + p.month + '-' + p.day) as Day,
+    hour: Number(p.hour) % 24,
+    minute: Number(p.minute),
+    second: Number(p.second)
+  };
+}
+
+export function zonedClock(at: number | Date, timeZone?: string) {
+  const { hour, minute } = zonedClockParts(at, timeZone);
+  return clockWords(hour, minute);
 }
 
 /** The local day an instant falls on. */
@@ -228,7 +266,7 @@ export function dueEnd(due: Due): Date {
 /** Where a due falls from `now`: overdue once `dueEnd` has come, else by calendar days ahead. */
 export function dueBucket(due: Due | null, now: Date): DueBucket {
   if (!due) return 'none';
-  if (now.getTime() >= dueEnd(due).getTime()) return 'overdue';
+  if (isPastDue(due, now)) return 'overdue';
   const today = dayOf(now);
   const ahead = daysBetween(today, dueDay(due));
   if (ahead <= 0) return 'today';
@@ -244,21 +282,23 @@ export function floatingDay(at: string | Date): Day {
 }
 
 /** The hour on a 12-hour clock, and whether it is AM or PM. */
-function twelveHour(d: Date): { hour: number; half: 'AM' | 'PM' } {
-  const h = d.getHours();
+function twelveHour(h: number): { hour: number; half: 'AM' | 'PM' } {
   return { hour: h % 12 || 12, half: h < 12 ? 'AM' : 'PM' };
 }
 
 /** A time of day alone, in the one date style: "9:12 PM", "5 PM" on the hour. */
 export function clock(d: Date): string {
-  const { hour, half } = twelveHour(d);
-  const m = d.getMinutes();
-  return `${hour}${m ? `:${pad(m)}` : ''} ${half}`;
+  return clockWords(d.getHours(), d.getMinutes());
+}
+
+function clockWords(h: number, m: number) {
+  const { hour, half } = twelveHour(h);
+  return String(hour) + (m ? ':' + pad(m) : '') + ' ' + half;
 }
 
 // A chat can have several messages in the same minute.
 export function messageTime(d: Date, now = new Date()): string {
-  const { hour, half } = twelveHour(d);
+  const { hour, half } = twelveHour(d.getHours());
   const day = dayOf(d);
   const prefix = day === dayOf(now) ? '' : dayWords(day, now) + ', ';
   return prefix + `${hour}:${pad(d.getMinutes())}:${pad(d.getSeconds())} ${half}`;
@@ -317,7 +357,7 @@ export function longDayWords(at: Date): string {
  * eval's mask of it (`TODAY_TIME`) always matches.
  */
 export function longDateWords(at: Date): string {
-  const { hour, half } = twelveHour(at);
+  const { hour, half } = twelveHour(at.getHours());
   return `${longDayWords(at)} at ${hour}:${pad(at.getMinutes())} ${half}`;
 }
 

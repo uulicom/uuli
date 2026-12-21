@@ -94,8 +94,14 @@ export function seesAll(r: ListReads | null, w: Words): boolean {
 }
 
 /** Home's answer line. Until `seesAll` holds it speaks only of what Uuli can see. */
-export function answerLine(line: NowLine, reads: ListReads | null, w: Words, now: Date): string {
-  const said = nowSentence(line, now);
+export function answerLine(
+  line: NowLine,
+  reads: ListReads | null,
+  w: Words,
+  now: Date,
+  timeZone?: string
+): string {
+  const said = nowSentence(line, now, timeZone);
   return said === NOW_LINE.nothing && !seesAll(reads, w) ? NOW_LINE.unseen : said;
 }
 
