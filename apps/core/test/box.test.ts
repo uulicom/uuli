@@ -19,7 +19,7 @@ import {
 import { createServer, request, type Server } from 'node:http';
 import { createServer as tcpServer, type AddressInfo } from 'node:net';
 import { userInfo } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { useThrowawayHome } from './home.ts';
 
@@ -194,46 +194,94 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
     rmSync(join(bin, 'git'));
     rmSync(join(bin, 'orchardctl'));
   });
-  test('a connected package loads credential helpers without opening private files', async () => {
+  test('connected and identity runs load application modules while key files and private paths stay closed', async () => {
     const checkout = join(repo, 'sample');
-    const folder = join(checkout, 'tools', 'node_modules');
-    const bin = join(folder, '.bin', 'orchard');
-    const pkg = join(folder, 'orchard');
-    mkdirSync(join(folder, '.bin'), { recursive: true });
-    mkdirSync(join(pkg, '.git'), { recursive: true });
-    const blocked = [
-      'credentials.json',
-      'secrets.js',
-      'tools/node_modules/other-credentials.json',
-      'tools/node_modules/orchard/.env.js',
-      'tools/node_modules/orchard/.credentials.js',
-      'tools/node_modules/orchard/.git/credentials.js',
-      'tools/node_modules/orchard/server.key',
-      'tools/node_modules/orchard/credential-link.js'
+    const global = join(login, '.nvm', 'versions', 'node', 'v24');
+    const variables = async () => ({ ORCHARD_TOKEN: 'sample' });
+    const write = (path: string, text = 'fixture') => {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, text);
+    };
+    const outside = [
+      '.ssh/config',
+      '.aws/credentials',
+      '.npmrc',
+      '.cargo/credentials.toml',
+      'Documents/passwords.txt',
+      'Documents/notes.txt'
+    ].map((f) => join(login, f));
+    for (const path of outside) write(path);
+    const source = ['credentials.ts', 'secrets.js', 'password.py', 'credentials.json'].map((f) =>
+      join(checkout, f)
+    );
+    for (const path of source) write(path);
+    const protectedNames = [
+      '.env',
+      '.env.local',
+      '.env.js',
+      '.dev.vars',
+      '.dev.vars.production',
+      '.git/credentials.js',
+      'server.key',
+      'cert.pem',
+      'vault.kdbx',
+      'id_rsa',
+      'id_ed25519.pub',
+      'auth.p12'
     ];
-    for (const path of blocked.slice(0, -1)) writeFileSync(join(checkout, path), 'fixture');
-    symlinkSync('../../../credentials.json', join(pkg, 'credential-link.js'));
-    writeFileSync(join(pkg, 'credential_io-demo.js'), 'module.exports = "loaded"');
-    writeFileSync(
-      join(pkg, 'cli.cjs'),
-      `#!/usr/bin/env node
+    const checkoutKeys = protectedNames.map((f) => join(checkout, f));
+    for (const path of checkoutKeys) write(path);
+    for (const local of [true, false]) {
+      const modules = local
+        ? join(checkout, 'tools/node_modules')
+        : join(global, 'lib/node_modules');
+      const bin = local ? join(modules, '.bin') : join(global, 'bin');
+      const executable = join(bin, 'orchard');
+      mkdirSync(bin, { recursive: true });
+      const pkg = join(modules, 'orchard');
+      const keys = protectedNames.map((f) => join(pkg, f));
+      for (const path of keys) write(path);
+      const escape = join(pkg, 'helper.js');
+      symlinkSync(outside[1], escape);
+      const helpers = [
+        'credential_io.js',
+        'credentials.js',
+        'secret.js',
+        'generate_secret.cjs',
+        'password.mjs',
+        'credentials.py',
+        'credentials.rb',
+        'secrets.ts'
+      ];
+      for (const f of helpers) write(join(pkg, f), 'module.exports = "loaded"');
+      const script = join(pkg, 'bin', 'cli.cjs');
+      write(
+        script,
+        `#!/usr/bin/env node
 const fs = require('node:fs');
-console.log(require('./credential_io-demo.js'));
-for (const path of ${JSON.stringify(blocked)}) {
+const identity = process.argv[2] === 'whoami';
+for (const path of ${JSON.stringify([...outside, ...keys, escape, ...checkoutKeys])}) {
   try { fs.readFileSync(path); } catch (e) { if (['EPERM', 'EACCES'].includes(e.code)) continue; throw e; }
   throw Error('unexpected access to ' + path);
 }
-`,
-      { mode: 0o755 }
-    );
-    symlinkSync('../orchard/cli.cjs', bin);
-    const run = await runBoxed({
-      folder,
-      argv: [bin, '--version'],
-      connected: { checkout, variables: async () => ({ ORCHARD_TOKEN: 'sample' }) }
-    });
-    assert.equal(run.code, 0, run.out);
-    assert.match(run.out, /loaded/);
+for (const path of ${JSON.stringify(helpers)}) fs.readFileSync(require('node:path').join(__dirname,'..',path));
+if (!identity) for (const path of ${JSON.stringify(source)}) fs.readFileSync(path);
+console.log(require('../credential_io.js'));
+`
+      );
+      chmodSync(script, 0o755);
+      symlinkSync(script, executable);
+      const folder = local ? modules : bin;
+      const run = await runBoxed({
+        folder,
+        argv: [executable, '--version'],
+        connected: { checkout, variables }
+      });
+      assert.equal(run.code, 0, run.out);
+      assert.match(run.out, /loaded/);
+      const check = await runBoxed({ folder, argv: [executable, 'whoami'], identity: variables });
+      assert.equal(check.code, 0, check.why);
+    }
   });
   test('a connected tool receives its variables but only masked output leaves the runner', async () => {
     const tool = join(repo, 'echo-fixture');
