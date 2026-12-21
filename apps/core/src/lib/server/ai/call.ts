@@ -575,8 +575,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       ...(asked.preview
         ? {
             driver: asked.preview.driver,
-            keychain:
-              tools && asked.preview.driver === 'codex-app' && asked.preview.keychain === true
+            keychain: sandboxKeychain(asked, tools)
           }
         : {}),
       provider: asked.agent.cli,
@@ -1014,6 +1013,16 @@ function outlineOf(events: readonly Record<string, unknown>[]): OutlineStep[] {
 function flagValue(args: string[], flag: string) {
   const index = args.indexOf(flag);
   return index < 0 ? undefined : args[index + 1];
+}
+
+// Only sandboxed Codex needs a signed executable for the Keychain exception.
+function sandboxKeychain(req: Asked, tools: boolean) {
+  return (
+    !req.live?.native &&
+    tools &&
+    req.preview?.driver === 'codex-app' &&
+    req.preview.keychain === true
+  );
 }
 
 async function send<T>(
@@ -1456,7 +1465,7 @@ async function send<T>(
       cli: 'codex',
       agent: req.agent,
       native,
-      codexKeychain: app && tools && !!review && req.preview?.keychain === true,
+      codexKeychain: app && !!review && sandboxKeychain(req, tools),
       ownSetup: !app && own.length === 0,
       chatInput: app ? { system, schema, model: req.model, effort: req.effort } : undefined,
       driver: app

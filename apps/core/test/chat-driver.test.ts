@@ -39,14 +39,14 @@ afterEach(() => {
   delete process.env.VITE_UULI_DESKTOP_DEV;
   delete process.env.UULI_SCAN_HOME;
 });
-async function enable(connectors = true) {
+async function enable(connectors = true, keychain = false) {
   const db = await memory();
   await db.setSetting('access', settings);
   Object.assign(process.env, dev);
   await POST({
     request: new Request('http://localhost/api/agent-tools', {
       method: 'POST',
-      body: JSON.stringify({ preview: true, driver: 'codex-app', connectors })
+      body: JSON.stringify({ preview: true, driver: 'codex-app', connectors, keychain })
     })
   } as Parameters<typeof POST>[0]);
   return db;
@@ -2956,6 +2956,87 @@ test('Codex resumes a trusted thread with current input, falls back before sendi
       assert.equal(JSON.stringify(starts).includes('sealed history'), scenario === 'missing');
     }
   }
+});
+
+test('only sandboxed Codex requests the Keychain exception with connected tools on', async (t) => {
+  const { openTurn } = await import('../src/lib/server/live/turn.ts');
+  const { openHistory } = await import('#lib/server/diagnostic-store.ts');
+  const { withHistory } = await import('#lib/server/diagnostics.ts');
+  const history = openHistory(process.env.HOME! + '/keychain-diagnostic');
+  t.after(() => history.close());
+  await enable(true, true);
+  assert.equal((await chatPreview(agent))?.keychain, true);
+  for (const trusted of [true, false]) {
+    const live = openTurn({
+      agent,
+      access: { ...settings, liveReads: true },
+      mode: 'auto',
+      chat: scope.chat,
+      firstLine: 1,
+      now: new Date()
+    });
+    assert.ok(live);
+    if (trusted)
+      live.native = {
+        trusted,
+        provider: 'codex',
+        folder: base.cwd,
+        current: () => true,
+        command: async () => false,
+        review: async () => {},
+        connection: () => false,
+        addConnection: () => false
+      };
+    const w = wire();
+    let requested: boolean | undefined;
+    useCliRunner(async (run) => {
+      requested = run.codexKeychain;
+      assert.equal(!!run.native, trusted);
+      assert.equal(run.args.includes('apps'), !trusted);
+      assert.ok(run.driver);
+      const events: string[] = [];
+      const started = run.driver({
+        start: w.start,
+        signal: w.controller.signal,
+        env: {},
+        executable: 'codex',
+        emit: (event) => events.push(JSON.stringify(event))
+      });
+      if (trusted) {
+        w.receive({ id: 0, result: {} });
+        w.receive({ id: 1, result: { config: { mcp_servers: { sample: {} } } } });
+        w.receive({
+          id: 2,
+          result: { thread: { id: 'thread', ephemeral: false }, ...autoResponse, cwd: base.cwd }
+        });
+        w.receive({ id: 3, result: { turn: { id: 'turn' } } });
+        w.send('turn/started', { ...ids, turn: { id: 'turn' } });
+      } else w.ready(false);
+      w.done();
+      assert.ok(await started);
+      return { code: 0, stdout: events.join('\n'), stderr: '', timedOut: false };
+    });
+    const result = await withHistory(history, async () =>
+      callAi({
+        ...(await sealedAsk('chat', 'Help', 'List the projects')),
+        agent,
+        live,
+        permit: scope,
+        tools: true,
+        ms: 5000
+      })
+    );
+    assert.equal(requested, !trusted);
+    assert.ok(w.writes.some((frame) => frame.method === 'turn/start'));
+    assert.ok(result.ok);
+  }
+  assert.deepEqual(
+    history
+      .read(0)
+      .filter((r) => r.event === 'ai.sent')
+      .map((r) => 'keychain' in r.data && r.data.keychain),
+    [false, true]
+  );
 });
 
 test('trusted Codex sets Auto over profile defaults and keeps local servers and the exact checkout', async () => {
