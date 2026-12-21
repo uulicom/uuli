@@ -70,9 +70,14 @@ export const setupSteps = z
   );
 export const folderInput = {
   action: z.enum(['inspect', 'propose', 'connect_cli', 'lookup_cli', 'verify_cli', 'run_cli']),
+  outputPage: z
+    .string()
+    .uuid()
+    .optional()
+    .describe('For the next page of a run_cli result. Omit args. Never executes a command.'),
   args: z
-    .array(z.string().max(500))
-    .max(60)
+    .array(z.string().max(32768))
+    .max(256)
     .optional()
     .describe('Literal arguments only for run_cli. No secrets.'),
   setupSteps,
@@ -295,10 +300,12 @@ export async function folderSettings(
     if (!input.cli)
       return refusedCli('Supply cli as a tool name or source-relative executable path.');
     const run = input.action === 'run_cli';
-    if (run && (!turn.native?.current() || !input.args))
-      return refusedCli('run_cli requires an approved native session and literal args.');
+    if (run && (!turn.native?.current() || !!input.args === !!input.outputPage))
+      return refusedCli(
+        'run_cli requires an approved native session and either literal args or outputPage.'
+      );
     const keys = run
-      ? ['action', 'cli', 'args']
+      ? ['action', 'cli', 'args', 'outputPage']
       : [
           'action',
           'cli',
@@ -328,6 +335,7 @@ export async function folderSettings(
       {
         action: input.action,
         args: input.args,
+        outputPage: input.outputPage,
         steps: input.setupSteps,
         optional: input.optionalVariableNames,
         identity: input.identityCommand,
@@ -336,6 +344,7 @@ export async function folderSettings(
     );
   }
   if (
+    input.outputPage ||
     input.args ||
     input.cli ||
     input.variableNames ||

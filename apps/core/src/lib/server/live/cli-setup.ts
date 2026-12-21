@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { binding } from '../ai/native-work.ts';
 import { sensitiveCliArgs } from './cli-output.ts';
 import { readdirSync } from 'node:fs';
 import { cliReference } from '../../credentials.ts';
@@ -194,6 +196,33 @@ async function verify(
   }
 }
 
+const pages = new WeakMap<LiveTurn, Map<string, { key: string; rest: string }>>();
+// Only keep fully screened output, within one turn and one pinned account.
+export function cliPage(turn: LiveTurn, key: string, output: string) {
+  let end = 8000;
+  if (/[\uD800-\uDBFF]/.test(output.charAt(end - 1))) end--;
+  const text = output.slice(0, end);
+  if (output.length <= end) return { text, hint: '' };
+  const cache = pages.get(turn) ?? new Map<string, { key: string; rest: string }>();
+  pages.set(turn, cache);
+  if (cache.size >= 8) cache.delete(cache.keys().next().value!);
+  const id = randomUUID();
+  cache.set(id, { key, rest: output.slice(end) });
+  return {
+    text,
+    hint:
+      'Read more with run_cli, same cli and outputPage ' +
+      id +
+      ' only. Omit args. Do not repeat the command.'
+  };
+}
+export function nextCliPage(turn: LiveTurn, key: string, id: string) {
+  const cache = pages.get(turn);
+  const page = cache?.get(id);
+  if (!page || page.key !== key || turn.closed || turn.signal.aborted) return;
+  cache!.delete(id);
+  return cliPage(turn, key, page.rest);
+}
 // A provider following up within the same prompt gets the decision again, never another check.
 const checks = new WeakMap<LiveTurn, Map<string, string>>();
 export async function connectCli(
@@ -206,6 +235,7 @@ export async function connectCli(
   options: {
     action: 'lookup_cli' | 'connect_cli' | 'verify_cli' | 'run_cli';
     args?: string[];
+    outputPage?: string;
     steps?: string[];
     identity?: string;
     optional?: string[];
@@ -286,6 +316,8 @@ export async function connectCli(
   const needsProject = !tool;
   const rows = tool ? (overrides.get(tool.file) ?? []) : [];
   const existing = rows[0];
+  if (options.action === 'run_cli' && (!existing || !tool))
+    return refuse('The saved CLI is unavailable. No command ran. Check the folder connection.');
   const checking = options.action === 'verify_cli';
   const args = options.identity?.split(' ');
   if (tool && existing && (!options.override || existing.chat)) {
@@ -307,19 +339,22 @@ export async function connectCli(
     if (options.action === 'run_cli') {
       const native = turn.native;
       const { file, pin } = tool;
-      const args = options.args;
+      const args = options.args ?? [];
       const argsText = JSON.stringify(args);
       if (
         !native ||
         !session ||
         session.folder !== native.folder ||
-        !args ||
+        !!options.args === !!options.outputPage ||
         !native.connection(file, existing, pin)
       )
         return refuse(
           'This command or connection is outside the approved session. Nothing ran. Do not switch accounts.'
         );
-      if (argsText.length > 4000 || args.some((arg) => /[\p{C}]/u.test(arg)))
+      if (
+        argsText.length > 32768 ||
+        args.some((arg) => /[\p{C}]/u.test(arg.replace(/[\n\r\t]/g, '')))
+      )
         return refuse('CLI arguments are too long or contain control characters. Nothing ran.');
       if (sensitiveCliArgs(args))
         return refuse(
@@ -339,6 +374,30 @@ export async function connectCli(
         );
       };
       const gate = await openGate('live:folder_settings');
+      const key = binding(file, existing, pin);
+      if (options.outputPage) {
+        const page =
+          gate.fullText && (await matches()) && nextCliPage(turn, key, options.outputPage);
+        if (!page)
+          return refuse(
+            'This page expired or access changed. No command ran. Do not repeat the command.'
+          );
+        return {
+          ...actionResult('Saved command output. ' + page.hint, 'read'),
+          lines: [
+            {
+              cite: 'folder:settings',
+              text: '',
+              passage: {
+                head: 'Connected command continued',
+                passage: page.text,
+                mine: false,
+                file: true
+              }
+            }
+          ]
+        };
+      }
       const { logApproval } = await import('../approval-history.ts');
       if (
         !gate.fullText ||
@@ -360,7 +419,7 @@ export async function connectCli(
           const run = await runBoxed({
             folder: file.includes('/node_modules/.bin/') ? dirname(dirname(file)) : dirname(file),
             argv: [file, ...args],
-            ms: 60000,
+            ms: 600000,
             signal,
             connected: {
               checkout: native.folder,
@@ -390,11 +449,13 @@ export async function connectCli(
       if (!(await matches()))
         return refuse('Access changed during execution. Output withheld. Do not retry.');
       if (!result.out.ok) turn.decision?.(result.out.status);
+      const page = cliPage(turn, key, result.out.output);
       return {
         ...actionResult(
           [
             result.out.status,
             sessionNote,
+            page.hint,
             result.out.ok ? '' : 'Check for partial effects before any retry.',
             result.out.output === '[private]'
               ? 'Output withheld. For read-only queries prefer JSON so sensitive fields can be masked separately.'
@@ -414,7 +475,7 @@ export async function connectCli(
             text: '',
             passage: {
               head: 'Connected command · exit ' + (result.out.code ?? 'unknown'),
-              passage: result.out.output || '(no output)',
+              passage: page.text || '(no output)',
               mine: false,
               file: true
             }
