@@ -1,14 +1,18 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import Icon from '../ui/Icon.svelte';
+  import { getPreviewTabs } from './preview-tabs.svelte.ts';
   import { findRanges } from './find-text.ts';
   let { view, jumped }: { view: HTMLElement | undefined; jumped: () => void } = $props();
+  const previews = getPreviewTabs();
   let field = $state<HTMLInputElement>();
   let visible = $state(false);
+  let offset = $state(0);
   let previous: HTMLElement | undefined;
   export function open() {
     if (!visible)
       previous = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+    if (previews?.active) previews.active = '';
     visible = true;
     requestAnimationFrame(() => field?.select());
   }
@@ -42,9 +46,23 @@
       selection?.addRange(hit);
       selected = hit;
     }
+    if (!hit) offset = 0;
     if (hit && view && move) {
       view.scrollTop +=
         hit.getBoundingClientRect().top - view.getBoundingClientRect().top - view.clientHeight / 3;
+      // At the very start of the chat, scrolling cannot uncover a hit behind Find.
+      const panel = field?.parentElement?.getBoundingClientRect();
+      if (panel) {
+        const rect = hit.getBoundingClientRect();
+        const top = panel.top - offset;
+        offset =
+          rect.right > panel.left &&
+          rect.left < panel.right &&
+          rect.top < top + panel.height &&
+          rect.bottom > top
+            ? Math.ceil(rect.bottom - top + 8)
+            : 0;
+      }
       jumped();
     }
   }
@@ -57,6 +75,7 @@
     const root = view;
     const term = query;
     if (!root || !term.trim()) {
+      offset = 0;
       matches = [];
       index = 0;
       return;
@@ -133,7 +152,8 @@
 {#if visible}
   <div
     role="search"
-    class="field ms-auto mt-2 flex w-full max-w-sm h-8 min-w-0 items-center gap-1 rounded-8 px-2 text-small text-content-muted focus-within:border-accent-line"
+    style:transform={offset ? `translateY(${offset}px)` : undefined}
+    class="absolute inset-bs-3 end-3 z-20 flex h-10 w-96 max-w-[calc(100%_-_1.5rem)] min-w-0 items-center gap-1 rounded-12 border border-border-control bg-surface-card px-2.5 text-small text-content-muted shadow-2 focus-within:border-accent-line md:end-6 md:max-w-[calc(100%_-_3rem)]"
   >
     <Icon name="search" size={15} />
     <input

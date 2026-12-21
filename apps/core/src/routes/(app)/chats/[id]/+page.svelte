@@ -1408,7 +1408,6 @@
       {:else if isDay(day)}
         <p class="text-small truncate">About your day, {dateWords(day)}</p>
       {/if}
-      <ChatFind bind:this={finder} view={scroller} jumped={() => tail?.jumped()} />
     {/key}
   </header>
   <PreviewStrip />
@@ -1423,6 +1422,9 @@
       inert={!!previews.current}
       class:invisible={!!previews.current}
     >
+      {#key id}
+        <ChatFind bind:this={finder} view={scroller} jumped={() => tail?.jumped()} />
+      {/key}
       {#if delegated.length}
         {#key id}
           <details class="mx-auto w-full max-w-[44rem] px-4 py-2 text-small">
@@ -1499,7 +1501,7 @@
       <div
         bind:this={scroller}
         onscroll={readTail}
-        class="min-h-0 flex-1 overflow-y-auto ps-6 pe-11 py-6 md:ps-9 [overflow-anchor:none]"
+        class="min-h-0 flex-1 overflow-y-auto px-11 py-6 [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
       >
         {#if lines.some((l) => l.role === 'you')}{#key id}<PromptNav
               view={scroller}
@@ -2111,7 +2113,9 @@
         </div>
       </div>
 
-      <div class="max-h-[50vh] overflow-y-auto px-6 pt-1 pb-3 md:px-9">
+      <div
+        class="max-h-[50vh] overflow-y-auto px-6 pt-1 pb-3 md:px-11 [scrollbar-gutter:stable_both-edges]"
+      >
         {#snippet activity()}
           {#if liveLine}
             <span class="text-content-secondary text-caption tabular-nums">
