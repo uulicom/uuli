@@ -146,7 +146,8 @@ async function startOne(
         where.project.path,
         where.base,
         undefined,
-        choice.commands === true
+        choice.commands === true,
+        signal
       );
       if (!session.ok) {
         await note('Work did not start. ' + session.message);

@@ -1270,6 +1270,7 @@ async function send<T>(
       const onLine = agyStreamAdapter(forwardEvent, {
         structured: schema !== null,
         model: req.model,
+        progress: native?.progress,
         onConversationId: (id) => native?.thread?.accept(id)
       });
       const out = await agyTurn(

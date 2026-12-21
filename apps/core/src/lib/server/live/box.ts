@@ -8,7 +8,7 @@ import { captureSize } from '../credential-output.ts';
 // dot-folders, keys, logins, `~/Library` or Uuli's data. Programs: only from the system's, the
 // developer tools', the PATH's and the folder's own places. Nothing that opens, brings forward or
 // plays anything (hard rule 4), writes preferences through cfprefsd, asks Spotlight, or signals a
-// process outside the box. A clean environment, a time limit that ends the whole process group,
+// process outside the box. A clean environment, Stop for the whole process group,
 // and a cap on what is kept of the output. Work session commands stay boxed: off the Mac, or when
 // the box cannot start, nothing runs. A package download the user allowed (`fetches.ts`) runs as
 // its own words, scripts off, and reaches only its registry's hosts, through Uuli's proxy
@@ -29,9 +29,6 @@ import { closedPorts } from './ports.ts';
 import { openDoor, type Door } from './proxy.ts';
 
 export const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
-/** How long a run may take unless it names its own, and the longest any may ask for. */
-export const RUN_MS = 120_000;
-export const RUN_MS_MAX = 600_000;
 /** What is kept of the output: the last lines and characters, after the run. */
 export const OUT_LINES = 200;
 export const OUT_CHARS = 12_000;
@@ -315,6 +312,7 @@ export interface ProfileOptions {
   internet?: boolean;
   identity?: boolean;
   checkout?: boolean;
+  writableCheckout?: boolean;
 }
 
 /**
@@ -371,6 +369,13 @@ export function profile(scratch: boolean, o: ProfileOptions = {}): string {
     o.identity
       ? '(deny file-write* (subpath "/"))\n(allow file-write* (subpath (param "TMP")) (literal "/dev/null"))'
       : '',
+    // The tool's installation directory is never a write grant. Only reopen the selected checkout.
+    o.identity && o.checkout && o.writableCheckout
+      ? [
+          '(allow file-write* (subpath (param "CHECKOUT")))',
+          '(deny file-write* (regex (param "FOLDER_SHUT")) (regex (param "FOLDER_PACKAGE")) (regex (param "LOGIN_KEYS")))'
+        ].join('\n')
+      : '',
     // Reads: a scratch copy reads nothing of the login's home; a real one nothing of its
     // Library, its dot-folders, another repo's .git or a key file. Then the tools reopen.
     // A path's metadata stays readable, so a tool can find its way through a shut folder.
@@ -408,6 +413,7 @@ export function profile(scratch: boolean, o: ProfileOptions = {}): string {
       ...RUN_FROM.map((p) => `(subpath ${q(p)})`),
       '(regex #"^/Applications/Xcode[^/]*\\.app/Contents/Developer/")',
       ...TOOL_DIRS.map(home),
+      ...(o.writableCheckout ? ['(subpath (param "CHECKOUT"))'] : []),
       ...nums(o.runs, 'RUN')
     ].join(' ')} (subpath (param "FOLDER")) (subpath (param "TMP")))`,
     // Nothing that opens, brings forward or plays anything; never an app bundle's own program.
@@ -503,6 +509,33 @@ export interface BoxResult {
   why?: string;
 }
 
+// Publish complete lines only. Never emit half of a Keychain value across two chunks.
+// Multiline values are masked in the final result without live previews.
+export function boundOutput(values: string[], send: (tail: string) => void) {
+  const limit = 8192;
+  const keep = captureSize(limit, values);
+  const multiline = values.some((value) => value.includes('\n'));
+  let held = '';
+  let scheduled: NodeJS.Timeout | undefined;
+  const publish = (done = false) => {
+    scheduled = undefined;
+    const text = done ? held : held.slice(0, held.lastIndexOf('\n') + 1);
+    if (!text) return;
+    send(filteredOutput(text, values, Math.max(0, text.length - limit)));
+  };
+  return {
+    push(chunk: string) {
+      if (multiline) return;
+      held = (held + chunk).slice(-keep);
+      scheduled ??= setTimeout(publish, 250).unref();
+    },
+    finish() {
+      clearTimeout(scheduled);
+      publish(true);
+    }
+  };
+}
+
 // Capture includes an overlap for values spanning the output limit.
 export function connectedOutput(
   run: Pick<BoxResult, 'out' | 'printed'>,
@@ -561,9 +594,9 @@ export async function runBoxed(opts: {
   folder: string;
   argv: string[];
   cwd?: string;
-  ms?: number;
+  ms?: number | null;
   signal?: AbortSignal;
-  /** Only the managed server can live beyond the command timeout, never beyond its session. */
+  /** Managed previews renew only with their session. */
   preview?: {
     developer?: boolean;
     evidence?: ReturnType<typeof previewEvidence>;
@@ -577,9 +610,11 @@ export async function runBoxed(opts: {
   };
   /** One explicitly reviewed identity check. Revalidate and read Keychain only at spawn. */
   identity?: () => Promise<Record<string, string> | null>;
-  /** A pinned executable explicitly included in native work. Same isolation as identity. */
+  /** A pinned executable with a disposable home and explicit checkout access. */
   connected?: {
     checkout: string;
+    developer?: boolean;
+    output?: (tail: string) => void;
     variables: () => Promise<Record<string, string> | null>;
   };
   /** A download the user allowed: its hosts, through Uuli's proxy, and the caches (`fetches.ts`). */
@@ -624,6 +659,7 @@ export async function runBoxed(opts: {
   const git = isolated ? undefined : gitFolderOf(folder);
   const path = process.env.PATH ?? '/usr/bin:/bin:/usr/sbin:/sbin';
   const places = pathPlaces(path, login);
+  const writable = opts.connected?.developer ? real(opts.connected.checkout) : undefined;
   const params: Record<string, string> = {
     FOLDER: folder,
     ...(opts.connected ? { CHECKOUT: real(opts.connected.checkout) } : {}),
@@ -632,9 +668,9 @@ export async function runBoxed(opts: {
     // The login's dot-folders and key files: shut unless a tool folder reopens them.
     LOGIN_DOTS: `^${literal(login)}/\\.[^/]+(/.*)?$`,
     LOGIN_KEYS: `^${literal(login)}/(.*/)?([^/]*\\.(p8|p12|pfx|pem|key|kdbx|keystore|jks|keychain|keychain-db|gpg|asc)|id_(rsa|dsa|ecdsa|ed25519)(\\.pub)?)$`,
-    FOLDER_SHUT: `^${literal(folder)}/(.*/)?(${NEVER_WRITE.map(literal).join('|')})(/|$)`,
+    FOLDER_SHUT: `^${literal(writable ?? folder)}/(.*/)?(${NEVER_WRITE.map(literal).join('|')})(/|$)`,
     FOLDER_NESTED_GIT: `^${literal(folder)}/.+/\\.git(/|$)`,
-    FOLDER_PACKAGE: `^${literal(folder)}/(.*/)?package\\.json$`,
+    FOLDER_PACKAGE: `^${literal(writable ?? folder)}/(.*/)?package\\.json$`,
     UULI: real(uuliHome()),
     LOGS: real(logsDir()),
     ...(git ? { GIT: git } : {}),
@@ -673,11 +709,14 @@ export async function runBoxed(opts: {
       XDG_CACHE_HOME: join(home, '.cache'),
       XDG_DATA_HOME: join(home, '.local', 'share'),
       XDG_STATE_HOME: join(home, '.local', 'state'),
+      // Connected Developer builds use the disposable HOME for writable package caches.
       // Offline builds need to find the toolchains and modules already installed
       // in these approved locations. Their read and download rules stay in profile().
       ...(existsSync(join(login, '.rustup')) ? { RUSTUP_HOME: join(login, '.rustup') } : {}),
-      ...(existsSync(join(login, '.cargo')) ? { CARGO_HOME: join(login, '.cargo') } : {}),
-      ...(existsSync(join(login, 'go')) ? { GOPATH: join(login, 'go') } : {}),
+      ...(!writable && existsSync(join(login, '.cargo'))
+        ? { CARGO_HOME: join(login, '.cargo') }
+        : {}),
+      ...(!writable && existsSync(join(login, 'go')) ? { GOPATH: join(login, 'go') } : {}),
       TMPDIR: tmp + '/',
       USER: process.env.USER ?? '',
       LOGNAME: process.env.LOGNAME ?? process.env.USER ?? '',
@@ -701,6 +740,7 @@ export async function runBoxed(opts: {
         internet,
         identity: !!isolated,
         checkout: !!opts.connected,
+        writableCheckout: !!writable,
         ...(net ? { net: net.kind } : {}),
         closed,
         ...(proxy ? { proxy } : {}),
@@ -713,8 +753,9 @@ export async function runBoxed(opts: {
       ...(net ? net.argv : opts.argv)
     ];
     const preview = opts.preview;
-    const ms = preview ? preview.remaining() : Math.min(opts.ms ?? RUN_MS, RUN_MS_MAX);
-    if (opts.signal?.aborted || !Number.isFinite(ms) || ms <= 0) return none('The session ended.');
+    const ms = preview ? preview.remaining() : (opts.ms ?? null);
+    if (opts.signal?.aborted || (ms !== null && (!Number.isFinite(ms) || ms <= 0)))
+      return none('The session ended.');
     if (preview) {
       for (const [key, value] of Object.entries(preview.variables ?? {})) {
         if (!appVariable(key) || Object.hasOwn(env, key))
@@ -739,16 +780,19 @@ export async function runBoxed(opts: {
       }
     }
     const evidence = preview ? (preview.evidence ?? previewEvidence()) : undefined;
+    const live = opts.connected?.output && boundOutput(connectedValues, opts.connected.output);
     const r = await runGrouped(SANDBOX_EXEC, args, {
       cwd: opts.connected ? params.CHECKOUT : isolated ? home : opts.cwd ? real(opts.cwd) : folder,
       env,
       ms,
       keep: captureSize(HOLD_BYTES, connectedValues),
       observe: evidence?.observe,
+      onOutput: live?.push,
       onGroup: preview?.onGroup,
       renewFor: preview?.remaining,
-      ...(opts.signal ? { signal: opts.signal } : {})
+      signal: opts.signal ?? new AbortController().signal
     });
+    live?.finish();
     if (!r.started) return none("This Mac's sandbox could not start, so nothing ran.");
     const refused = door?.refused ?? [];
     const note =

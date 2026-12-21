@@ -60,7 +60,7 @@ type Request = {
   command: string;
   cwd: string;
   reason: string;
-  ms: number;
+  ms: number | null;
 };
 const used = new WeakSet<LiveTurn>();
 const stopped = 'Access changed or the session ended. Nothing ran. Do not retry.';

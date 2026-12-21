@@ -19,8 +19,10 @@ export interface GroupedResult {
 export interface GroupedOptions {
   cwd: string;
   env: NodeJS.ProcessEnv;
-  /** Ends the whole group after this long. */
-  ms: number;
+  /** A null limit requires a Stop signal. */
+  ms: number | null;
+  /** Also report live output while retaining the bounded result. */
+  onOutput?: (chunk: string) => void;
   signal?: AbortSignal;
   /** Receive the new process group for a managed preview only. */
   onGroup?: (pid: number) => void;
@@ -45,14 +47,26 @@ export function runGrouped(
     let printed = 0;
     let timedOut = false;
     let finished = false;
+    if (opts.signal?.aborted || (opts.ms === null && !opts.signal)) {
+      done({
+        started: false,
+        code: null,
+        signal: null,
+        timedOut: false,
+        ms: 0,
+        out: '',
+        printed: 0
+      });
+      return;
+    }
     const child = spawn(file, args, {
       cwd: opts.cwd,
       env: opts.env,
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe']
     });
-    const hear = (b: Buffer) => {
-      const s = b.toString('utf8');
+    const hear = (s: string) => {
+      opts.onOutput?.(s);
       printed += s.length;
       if (opts.observe) {
         opts.observe(s);
@@ -61,8 +75,8 @@ export function runGrouped(
       held += s;
       if (held.length > keep * 2) held = held.slice(-keep);
     };
-    child.stdout?.on('data', hear);
-    child.stderr?.on('data', hear);
+    child.stdout?.setEncoding('utf8').on('data', hear);
+    child.stderr?.setEncoding('utf8').on('data', hear);
     const end = (sig: NodeJS.Signals) => {
       if (child.pid === undefined) return;
       try {
@@ -72,16 +86,16 @@ export function runGrouped(
       }
     };
     const shutdown = () => end('SIGKILL');
-    if (opts.onGroup && child.pid) {
+    if ((opts.onGroup || opts.ms === null) && child.pid) {
       process.once('exit', shutdown);
-      opts.onGroup(child.pid);
+      opts.onGroup?.(child.pid);
     }
     let kill: NodeJS.Timeout | undefined;
     const stop = () => {
       end('SIGTERM');
       kill = setTimeout(() => end('SIGKILL'), 2_000).unref();
     };
-    let timer = setTimeout(deadline, opts.ms);
+    let timer = opts.ms === null ? undefined : setTimeout(deadline, opts.ms);
     function deadline() {
       if (finished) return;
       if (opts.onGroup && opts.renewFor && !opts.signal?.aborted) {
@@ -105,7 +119,7 @@ export function runGrouped(
       finished = true;
       clearTimeout(timer);
       clearTimeout(kill);
-      if (opts.onGroup) process.off('exit', shutdown);
+      if (opts.onGroup || opts.ms === null) process.off('exit', shutdown);
       opts.signal?.removeEventListener('abort', stop);
       // Whatever it left running in its group ends with it.
       end('SIGKILL');

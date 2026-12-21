@@ -202,6 +202,17 @@ test('the provider receives ranked scripts through the gated chat tool', async (
   }
 });
 
+test('the first reply includes the final build error on oversized connected output', async () => {
+  const { cliPage } = await import('../src/lib/server/live/cli-setup.ts');
+  const page = cliPage(
+    {} as LiveTurn,
+    'test',
+    '(showing the end of long output)\n' + 'x'.repeat(262144) + '\nBuild failed'
+  );
+  assert.match(page.text, /^\(showing the end of long output\)/);
+  assert.match(page.text, /Build failed$/);
+  assert.ok(page.text.length <= 8000);
+});
 test('connected CLI leaves all fields intact except injected values', async () => {
   const { filteredOutput } = await import('../src/lib/server/live/cli-output.ts');
   const slug = 'crimson-dandelion-58409217';
@@ -896,7 +907,7 @@ test('Auto remembers folder CLIs while boxed providers require independent sessi
             ? {
                 action: 'connect_cli',
                 cli,
-                variableNames: ['POND_AUTH'],
+                variableNames: [cli === 'baytool' ? 'BAY_AUTH' : 'POND_AUTH'],
                 setupSteps: ['Create a read token.']
               }
             : { action: 'lookup_cli', cli }
@@ -915,9 +926,13 @@ test('Auto remembers folder CLIs while boxed providers require independent sessi
     ['baytool', 'folder', false],
     ['rivertool', 'chat', true]
   ] as const) {
-    writeFileSync(join(toolsDir, cli), '#!/bin/sh\ntest -n "$POND_AUTH" && echo "Water lilies"\n', {
-      mode: 0o700
-    });
+    writeFileSync(
+      join(toolsDir, cli),
+      '#!/bin/sh\ntest -n "$POND_AUTH" && echo "Water lilies"\nif test -n "$BAY_AUTH"; then echo "combined $POND_AUTH $BAY_AUTH"; fi\n',
+      {
+        mode: 0o700
+      }
+    );
     const pending = request(first, cli, true);
     const card = await review();
     assert.ok(card.local?.credential?.cliSetup?.developerFolder);
@@ -988,6 +1003,29 @@ test('Auto remembers folder CLIs while boxed providers require independent sessi
   assert.ok(choice.local?.nativeCli && choice.local.developer);
   assert.ok(answerPermit(choice.id, choice.code, true, undefined, undefined, 'always'));
   assert.match(await old, /approved for this work session/);
+  const combined = async (connections: string[]) =>
+    JSON.stringify(
+      await (
+        await rpc(second.token, 'tools/call', {
+          name: 'folder_settings',
+          arguments: { action: 'run_cli', cli: 'pondtool', args: ['list'], connections }
+        })
+      ).json()
+    );
+  assert.match(await combined(['pondtool']), /distinct approved/);
+  assert.match(await combined(['rivertool']), /distinct approved/);
+  const refuse = combined(['baytool']);
+  const deny = await review();
+  assert.match(JSON.stringify(deny.fields), /baytool/);
+  assert.doesNotMatch(JSON.stringify(deny.fields), /synthetic-value/);
+  assert.ok(answerPermit(deny.id, deny.code, false));
+  assert.match(await refuse, /declined/);
+  const share = combined(['baytool']);
+  const yes = await review();
+  assert.ok(answerPermit(yes.id, yes.code, true));
+  const output = await share;
+  if (process.platform === 'darwin') assert.match(output, /combined \[private\] \[private\]/);
+  assert.doesNotMatch(output, /synthetic-value/);
   const { POST } = await import('../src/routes/api/credentials/+server.ts');
   const save = async (cli: string, identity: string) => {
     const executable = join(toolsDir, cli);
