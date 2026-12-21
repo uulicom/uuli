@@ -71,6 +71,7 @@ export interface WorkSession {
   isolated: boolean;
   cleanup?: { token: string; deleteToken: string; dirty: boolean } | { reason: string };
   requestId?: string;
+  grant?: { kind: 'commandsFine' | 'fetchesFine' | 'commitsFine'; answerId: string };
   connectors?: boolean;
   commandsFine: boolean;
   fileSaving?: 'default' | 'auto' | 'review';
@@ -99,6 +100,7 @@ export type WorkOffer = {
   mode?: import('./models.ts').ChatMode;
   downloads?: boolean;
   requestId?: string;
+  answerId?: string;
   base: 'main' | 'local' | 'head';
   path: string;
   shown: string;

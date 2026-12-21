@@ -61,7 +61,10 @@
       window.removeEventListener('focus', updateOnFocus);
     };
   });
-  const pending = $derived(!!session.requestId && session.commands && !session.commandsFine);
+  const grant = $derived(!answering && !session.requestId ? session.grant : undefined);
+  const pending = $derived(
+    !!grant || (!!session.requestId && session.commands && !session.commandsFine)
+  );
   const folder = $derived(session.folder.split('/').at(-1));
   const count = $derived(session.files.length);
   const total = $derived(count + session.excluded);
@@ -432,7 +435,44 @@
   aria-label="Work session"
   class="text-small mx-auto mb-2 w-full max-w-[44rem] {pending || panel ? 'card' : ''}"
 >
-  {#if pending}
+  {#if grant}
+    {@const allow = { session: session.id, [grant.kind]: true, answerId: grant.answerId }}
+    <div class="border-border-subtle flex flex-wrap items-center gap-2 border-b px-3.5 py-3">
+      <div class="min-w-0 flex-[1_1_17rem]">
+        <h3 class="font-semibold">
+          {grant.kind === 'commandsFine'
+            ? 'Allow checks and commands?'
+            : grant.kind === 'fetchesFine'
+              ? 'Allow package and Git downloads?'
+              : 'Allow local commits?'}
+        </h3>
+        <p class="text-content-secondary">
+          {grant.kind === 'commandsFine'
+            ? 'Commands can read and edit files here.'
+            : grant.kind === 'fetchesFine'
+              ? 'Package managers and Git can use the internet.'
+              : 'Uuli can commit its changes here without asking again. This does not allow pushing.'}
+          Access lasts until {when}.
+        </p>
+      </div>
+      <div class="ms-auto flex flex-wrap gap-1">
+        <Button
+          variant="quiet"
+          size="sm"
+          disabled={busy}
+          onclick={() => void post({ session: session.id, dismissGrant: grant.answerId })}
+        >
+          Not now
+        </Button>
+        <Button variant="quiet" size="sm" disabled={busy} onclick={() => void post(allow)}>
+          Allow only
+        </Button>
+        <Button size="sm" disabled={busy} onclick={() => void post({ ...allow, continue: true })}>
+          Allow &amp; continue
+        </Button>
+      </div>
+    </div>
+  {:else if pending}
     <CommandApproval {session} {post} {busy} />
   {/if}
 
@@ -812,7 +852,7 @@
                 variant="secondary"
                 size="sm"
                 disabled={busy}
-                onclick={() => void post({ commitsFine: false })}
+                onclick={() => void post({ session: session.id, commitsFine: false })}
               >
                 Ask before commits
               </Button>

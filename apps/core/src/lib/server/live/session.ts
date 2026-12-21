@@ -238,6 +238,7 @@ export function stopSessions(chats: ReadonlySet<string>, now = Date.now()) {
   const stopped: string[] = [];
   const sessions = all().map((s) => {
     if (!chats.has(s.chat) || !live(s, now)) return s;
+    deferred.delete(s.chat);
     stopped.push(s.id);
     return { ...s, stopped: new Date(now).toISOString() };
   });
@@ -471,20 +472,60 @@ export function setFetchesFine(chat: string, fine: boolean, now = Date.now()): S
 export const sessionFolderThere = (s: Session): boolean => existsSync(s.folder);
 
 /** Repos a chat's AI tried to change this run, offered on a card for a work session. */
-const offers = new Map<string, Map<string, PreviewPurpose | undefined>>();
+type Offer = { purpose?: PreviewPurpose; answerId?: string };
+const offers = new Map<string, Map<string, Offer>>();
 
 /** Offers the user a work session in `folder` for `chat`; the card shows it, the click decides. */
-export function offer(chat: string, folder: string, purpose?: PreviewPurpose): void {
-  const s = offers.get(chat) ?? new Map<string, PreviewPurpose | undefined>();
-  const earlier = s.get(folder);
-  s.set(folder, earlier === 'checkout-pr' ? earlier : (purpose ?? earlier));
+export function offer(
+  chat: string,
+  folder: string,
+  purpose?: PreviewPurpose,
+  answerId?: string
+): void {
+  const s = offers.get(chat) ?? new Map<string, Offer>();
+  const previous = s.get(folder);
+  const earlier = previous?.answerId === answerId ? previous?.purpose : undefined;
+  s.set(folder, { purpose: earlier === 'checkout-pr' ? earlier : (purpose ?? earlier), answerId });
   offers.set(chat, s);
 }
 
 /** The repos offered in a chat, as real paths. */
 export const offersOf = (chat: string): string[] => [...(offers.get(chat)?.keys() ?? [])];
 
-export const purposeOf = (chat: string, folder: string) => offers.get(chat)?.get(folder);
+export const purposeOf = (chat: string, folder: string) => offers.get(chat)?.get(folder)?.purpose;
+export const offerAnswer = (chat: string, folder: string) =>
+  offers.get(chat)?.get(folder)?.answerId;
 
 /** Drops the chat's offers: a session started, or the user said not now. */
 export const clearOffers = (chat: string): void => void offers.delete(chat);
+
+// A session toggle by itself never asks the AI to continue. Remember only a
+// missed request from the exact answer and checkout, never the command or text.
+type Grant = {
+  session: string;
+  answerId: string;
+  kind: 'commandsFine' | 'fetchesFine' | 'commitsFine';
+};
+const deferred = new Map<string, Grant>();
+export function deferGrant(
+  work: { chat: string; session: Session | null; answerId?: string },
+  kind: Grant['kind']
+) {
+  if (work.session && work.answerId && sessionOf(work.chat)?.id === work.session.id)
+    deferred.set(work.chat, { session: work.session.id, answerId: work.answerId, kind });
+}
+export function pendingGrant(chat: string, session: Session, answerId?: string) {
+  const grant = deferred.get(chat);
+  return grant &&
+    grant.session === session.id &&
+    grant.answerId === answerId &&
+    !session[grant.kind]
+    ? grant
+    : undefined;
+}
+export function takeGrant(chat: string, session: string, kind: Grant['kind']) {
+  const grant = deferred.get(chat);
+  if (grant?.session !== session || grant.kind !== kind) return;
+  deferred.delete(chat);
+  return grant;
+}

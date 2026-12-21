@@ -13,7 +13,7 @@ import { error, json } from '@sveltejs/kit';
 import { record } from '#lib/server/diagnostics.ts';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
-import { getChat, waiting } from '#lib/server/chats.ts';
+import { continueTurn, getChat, waiting } from '#lib/server/chats.ts';
 import { readHome } from '#lib/server/homes.ts';
 import { isolateByDefault, projectKey, treeKey } from '#lib/server/folder-defaults.ts';
 import {
@@ -34,6 +34,9 @@ import { shown } from '#lib/server/live/scope.ts';
 import {
   clearOffers,
   offersOf,
+  offerAnswer,
+  pendingGrant,
+  takeGrant,
   purposeOf,
   sessionOf,
   renewSession,
@@ -50,7 +53,8 @@ import {
  * repos offered for one. Each answer's change sets, with their one-time Apply codes, come with the
  * answer in the chat read (`/api/chats/<id>`), never from here.
  */
-async function viewOf(chat: string, ending = false) {
+async function viewOf(chat: string, ending = false, latest?: string) {
+  const answerId = !waiting(chat).thinking ? latest : undefined;
   const session: import('#lib/server/live/session.ts').Session | null =
     await effectiveSession(chat);
   const home = readHome();
@@ -81,6 +85,7 @@ async function viewOf(chat: string, ending = false) {
       downloads: installsOn(access),
       path,
       requestId: workRequest(chat, 'start', path),
+      answerId: offerAnswer(chat, path) === answerId ? answerId : undefined,
       shown: shown(path, home),
       isolated,
       base:
@@ -104,6 +109,17 @@ async function viewOf(chat: string, ending = false) {
     waiting(chat).thinking
       ? projectOption.path
       : null;
+  const pending = session && pendingGrant(chat, session, answerId);
+  const grant =
+    access?.liveReads &&
+    access.liveWrites &&
+    !access.privateMode &&
+    pending &&
+    (pending.kind === 'commitsFine' ||
+      (!boxMissing() &&
+        (pending.kind === 'commandsFine' || (session?.commandsFine && installsOn(access)))))
+      ? pending
+      : undefined;
   const ready =
     session &&
     (!session.preset?.native || (access?.liveReads && access.liveWrites && !access.privateMode))
@@ -112,6 +128,7 @@ async function viewOf(chat: string, ending = false) {
   return {
     session: session && {
       requestId: workRequest(chat, 'commands', session.id),
+      grant,
       id: session.id,
       base: session.worktree?.initial
         ? (session.worktree.base === 'main'
@@ -159,8 +176,16 @@ async function viewOf(chat: string, ending = false) {
 
 /** The chat's work session and offers. */
 export async function GET({ params, url }) {
-  if (!(await getChat(params.id))) error(404);
-  return json(await viewOf(params.id, url?.searchParams.get('ending') === '1'));
+  const chat = await getChat(params.id);
+  if (!chat) error(404);
+  const last = chat.messages.at(-1);
+  return json(
+    await viewOf(
+      params.id,
+      url?.searchParams.get('ending') === '1',
+      last?.role === 'uuli' && !last.failed && !last.trail?.stopped ? last.id : undefined
+    )
+  );
 }
 
 /**
@@ -174,7 +199,12 @@ export async function GET({ params, url }) {
 export async function POST({ params, request }) {
   const chat = await getChat(params.id);
   if (!chat) error(404);
-  const line = chat.messages.at(-1)?.id;
+  const last = chat.messages.at(-1);
+  const line = last?.id;
+  const latest =
+    last?.role === 'uuli' && !last.failed && !last.trail?.stopped && !waiting(params.id).thinking
+      ? line
+      : undefined;
   const body = (await request.json()) as Record<string, unknown>;
   if (
     typeof body.pull === 'number' &&
@@ -252,7 +282,21 @@ export async function POST({ params, request }) {
       view: await viewOf(params.id)
     });
   }
-  const { receipt, ...done } = await change(params.id, body);
+  if (typeof body.dismissGrant === 'string') {
+    const session = await effectiveSession(params.id);
+    const grant = session && pendingGrant(params.id, session, latest);
+    if (!grant || grant.session !== body.session || grant.answerId !== body.dismissGrant)
+      return json({ ok: false, message: 'This request has ended.' });
+    takeGrant(params.id, grant.session, grant.kind);
+    const category = {
+      commandsFine: 'commands',
+      fetchesFine: 'downloads',
+      commitsFine: 'commit'
+    } as const;
+    await logApproval(params.id, category[grant.kind], 'declined', 'session');
+    return json({ ok: true, view: await viewOf(params.id, false, latest) });
+  }
+  const { receipt, grant, ...done } = await change(params.id, body);
   if (typeof body.commit === 'string')
     record('chat.commitSelection', {
       outcome: done.ok ? 'committed' : done.message === COMMIT_WORDS.stale ? 'stale' : 'refused'
@@ -289,14 +333,49 @@ export async function POST({ params, request }) {
   }
   if (done.ok && line && receipt)
     await keepCardAction(params.id, line, crypto.randomUUID(), receipt);
-  return json({ ...done, view: await viewOf(params.id) });
+  // A running tool or worktree handoff already owns its continuation. Only
+  // resume a deferred request from the exact offer and answer on the screen.
+  let continued = false;
+  if (
+    done.ok &&
+    grant &&
+    latest &&
+    body.continue === true &&
+    body.requestId === undefined &&
+    body.answerId === latest &&
+    grant.answerId === latest
+  ) {
+    const current = await effectiveSession(params.id);
+    if (current?.id === grant.session && (grant.kind === 'start' || current[grant.kind])) {
+      const update = {
+        start: current.worktree
+          ? 'The user started a work session in an isolated worktree.'
+          : 'The user started a work session in this folder.',
+        commandsFine: 'The user enabled checks and commands for this work session.',
+        fetchesFine: 'The user enabled package and Git downloads for this work session.',
+        commitsFine: 'The user enabled local commits for this work session.'
+      };
+      continued = await continueTurn(params.id, latest, update[grant.kind]);
+    }
+  }
+  return json({ ...done, continued, view: await viewOf(params.id, false, latest) });
 }
 
 /** What a click on the bar does, and its answer. */
 async function change(
   chat: string,
   body: Record<string, unknown>
-): Promise<{ ok: boolean; message?: string; receipt?: string; [k: string]: unknown }> {
+): Promise<{
+  ok: boolean;
+  message?: string;
+  receipt?: string;
+  grant?: {
+    session: string;
+    answerId?: string;
+    kind: 'start' | 'commandsFine' | 'fetchesFine' | 'commitsFine';
+  };
+  [k: string]: unknown;
+}> {
   const target = typeof body.start === 'string' ? body.start : body.session;
   const id =
     typeof target === 'string'
@@ -320,6 +399,7 @@ async function change(
     )
       error(400, 'Choose a checkout.');
     const purpose = purposeOf(chat, body.start);
+    const answerId = offerAnswer(chat, body.start);
     if (!compatibleCheckout(purpose, mode))
       return { ok: false, message: 'Choose a new worktree for this request.' };
     if (purpose && body.commands !== true)
@@ -352,6 +432,7 @@ async function change(
     if (id) finishWorkRequest(chat, id, body.requestId === id ? r.session.id : null);
     return {
       ok: true,
+      grant: id ? undefined : { session: r.session.id, kind: 'start', answerId },
       receipt:
         'You started a work session in ' +
         r.session.shown +
@@ -457,26 +538,44 @@ async function change(
     const access = await (await memory()).getSetting<AccessChoice>('access');
     if (
       body.commandsFine &&
-      (access?.liveReads !== true || access.liveWrites !== true || boxMissing())
+      (access?.liveReads !== true ||
+        access.liveWrites !== true ||
+        access.privateMode ||
+        boxMissing())
     )
       return { ok: false, message: 'File access and a sandbox are required.' };
+    const current = await effectiveSession(chat);
+    if (!current || current.id !== body.session)
+      return { ok: false, message: 'This work session ended.' };
     const ok = setCommandsFine(chat, body.session, body.commandsFine);
+    const request = ok ? takeGrant(chat, current.id, 'commandsFine') : undefined;
     if (ok && id)
       finishWorkRequest(chat, id, body.requestId === id && body.commandsFine ? body.session : null);
     return {
       ok,
+      grant: !id && body.commandsFine && !current.commandsFine ? request : undefined,
       receipt: body.commandsFine
         ? 'You allowed checks and commands for this session.'
         : 'You stopped allowing checks and commands.'
     };
   }
-  if (typeof body.commitsFine === 'boolean')
+  if (typeof body.commitsFine === 'boolean') {
+    const access = await (await memory()).getSetting<AccessChoice>('access');
+    const current = await effectiveSession(chat);
+    if (!current || current.id !== body.session)
+      return { ok: false, message: 'This work session ended.' };
+    if (body.commitsFine && (!access?.liveReads || !access.liveWrites || access.privateMode))
+      return { ok: false, message: 'File access is required.' };
+    const ok = !!setCommitsFine(chat, body.commitsFine);
+    const request = ok ? takeGrant(chat, current.id, 'commitsFine') : undefined;
     return {
-      ok: !!setCommitsFine(chat, body.commitsFine),
+      ok,
+      grant: body.commitsFine && !current.commitsFine ? request : undefined,
       receipt: body.commitsFine
         ? 'You allowed commits for this session.'
         : 'You stopped allowing commits.'
     };
+  }
   // Package downloads in this session, on the user's click
   // (docs/decisions/2026-12-07_uuli-installs-tools-with-a-yes.md).
   if (typeof body.fetchesFine === 'boolean') {
@@ -484,13 +583,19 @@ async function change(
     const current = await effectiveSession(chat);
     if (!current || current.id !== body.session || (body.fetchesFine && !current.commandsFine))
       return { ok: false, message: 'Check the current session and command access.' };
-    if (body.fetchesFine && !installsOn(access))
+    if (
+      body.fetchesFine &&
+      (!access?.liveReads || !access.liveWrites || access.privateMode || !installsOn(access))
+    )
       return {
         ok: false,
         message: 'Turn on "Let Uuli install tools when you say yes" first.'
       };
+    const ok = !!setFetchesFine(chat, body.fetchesFine);
+    const request = ok ? takeGrant(chat, current.id, 'fetchesFine') : undefined;
     return {
-      ok: !!setFetchesFine(chat, body.fetchesFine),
+      ok,
+      grant: body.fetchesFine && !current.fetchesFine ? request : undefined,
       receipt: body.fetchesFine
         ? 'You allowed package downloads for this session.'
         : 'You stopped allowing package downloads.'
