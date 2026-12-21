@@ -20,6 +20,7 @@ import { dirname, join } from 'node:path';
 import { findTool, isSandboxed, pathList, spawnTool, run as runTool } from '@uuli/platform';
 import { history, record, span, framesOf } from '../diagnostics.ts';
 import { parse, stringify, type TomlTable } from 'smol-toml';
+import { nativeEnvironment } from '../developer-env.ts';
 import { callEnv, ownProfileDir } from '../agent-env.ts';
 
 export interface CliRun {
@@ -646,7 +647,7 @@ function runProcess(
         // GUI apps and servers launched by the provider can outlive the turn.
         env.TMPDIR = tmpdir();
         delete env.XDG_CACHE_HOME;
-        if (process.env.SSH_AUTH_SOCK) env.SSH_AUTH_SOCK = process.env.SSH_AUTH_SOCK;
+        Object.assign(env, nativeEnvironment);
         if (run.native.githubDirectory) {
           delete env.GH_TOKEN;
           delete env.GITHUB_TOKEN;

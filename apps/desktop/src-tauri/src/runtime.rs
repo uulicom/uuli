@@ -43,6 +43,7 @@ fn trusted(stream: &UnixStream) -> bool {
 fn launch() -> io::Result<()> {
     let mut cmd = Command::new(std::env::current_exe()?);
     server::clean_env(&mut cmd);
+    env::supervisor_env(&mut cmd);
     let mut child = cmd
         .arg(FLAG)
         .process_group(0)

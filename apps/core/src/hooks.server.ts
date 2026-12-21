@@ -7,6 +7,7 @@
 //
 // Every request needs the Uuli window's key, from the shell's first line on stdin or made here
 // (`lib/server/sign-in.ts`); the server serves nothing until it knows it.
+import '#lib/server/developer-env.ts';
 import { startupStep, startupIssue } from '#lib/server/startup.ts';
 import { voiceTrace } from '#lib/server/voice-trace.ts';
 import { history, record, framesOf } from '#lib/server/diagnostics.ts';
