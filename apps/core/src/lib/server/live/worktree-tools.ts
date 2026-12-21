@@ -8,14 +8,7 @@ import { readdir, realpath, lstat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { chatCheckouts, worktreeDirty, linkedCheckout, type Worktree } from './worktree.ts';
 import { addable } from './write-scope.ts';
-
-const applications = new Map([
-  ['Terminal', 'com.apple.Terminal'],
-  ['Finder', 'com.apple.finder'],
-  ['VS Code', 'com.microsoft.VSCode'],
-  ['Zed', 'dev.zed.Zed'],
-  ['Cursor', 'com.todesktop.230313mzl4w4u92']
-]);
+import { appBundle } from '../../chats/worktree-apps.ts';
 
 // Clicks name only a destination. Resolve the directory from the live session.
 export async function worktreeTool(tree: Worktree, tool: string) {
@@ -29,7 +22,7 @@ export async function worktreeTool(tree: Worktree, tool: string) {
     !linkedCheckout(tree)
   )
     return { ok: false };
-  const bundle = applications.get(tool);
+  const bundle = appBundle(tool);
   return {
     ok: !!bundle && (await openApp(bundle, pathToFileURL(tree.folder + '/').href)) === true
   };

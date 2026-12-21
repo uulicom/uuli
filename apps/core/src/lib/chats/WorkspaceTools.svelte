@@ -3,38 +3,48 @@
   import { onMount } from 'svelte';
   import { send } from '../api.ts';
   import Icon from '../ui/Icon.svelte';
-  import Dropdown from '../ui/Dropdown.svelte';
+  import ToolbarMenu from './ToolbarMenu.svelte';
   import { toast } from '../ui/toast.svelte.ts';
+  import {
+    choices,
+    defaults,
+    discoverApps,
+    launchers,
+    loadDefaults
+  } from './worktree-apps.svelte.ts';
 
   let { chat, session }: { chat: string; session: WorkSession } = $props();
-  const options = ['VS Code', 'Cursor', 'Zed', 'Finder'].map((value) => ({ value, label: value }));
-  const key = 'uuli-worktree-editor';
-  let editor = $state('VS Code');
+  let open = $state({ terminal: false, editor: false, branch: false });
   let busy = $state(false);
-  onMount(() => {
-    const saved = localStorage.getItem(key);
-    if (saved && options.some((o) => o.value === saved)) editor = saved;
-  });
-  function choose(value: string) {
-    editor = value;
-    localStorage.setItem(key, value);
+  onMount(loadDefaults);
+  const item = 'flex w-full min-h-9 px-2.5 gap-2.5 items-center rounded-8 hover:bg-surface-inset';
+  const branch = $derived(session.branch || session.folder.split('/').at(-1));
+  async function copy(value: string | undefined, label: string) {
+    open.branch = false;
+    if (!value) return toast('Check the session’s file access.');
+    try {
+      await navigator.clipboard.writeText(value);
+      toast(label + ' copied.');
+    } catch {
+      toast('Couldn’t copy to the clipboard.');
+    }
   }
-  async function useTool(worktreeTool: string) {
+  async function launch(worktreeTool: string) {
     if (busy) return;
+    open = { terminal: false, editor: false, branch: false };
     busy = true;
     try {
-      if (worktreeTool === 'Copy path') {
-        if (!session.absolutePath) return toast('Check the session’s file access.');
-        await navigator.clipboard.writeText(session.absolutePath);
-        toast('Worktree path copied.');
-        return;
-      }
       const r = await send<{ ok: boolean }>(
         '/api/chats/' + encodeURIComponent(chat) + '/work',
         'POST',
         { session: session.id, worktreeTool }
       );
-      if (!r.ok) toast('Couldn’t open this worktree. Check the session and installed apps.');
+      if (!r.ok)
+        toast(
+          'Couldn’t open this worktree in ' +
+            worktreeTool +
+            '. Check the session and installed apps.'
+        );
     } catch {
       toast('Couldn’t access the worktree. Try again.');
     } finally {
@@ -43,40 +53,98 @@
   }
 </script>
 
-<div
-  data-development-row
-  class="flex items-center flex-wrap gap-0.5 mt-1 text-caption text-content-secondary"
->
-  <span class="min-w-0 max-w-[18rem] me-1 truncate font-mono" title={session.folder}>
-    {session.branch || session.folder.split('/').at(-1)}
-  </span>
-  {#if session.base}<span
-      title={'Started from ' + session.base}
-      class="me-2 rounded-6 bg-surface-inset px-2 py-1 font-mono max-w-full truncate"
-    >
-      {session.base}
-    </span>{/if}
-  {#each ['Terminal', editor, 'Copy path'] as action}
-    {@const title = action === 'Copy path' ? 'Copy worktree path' : 'Open in ' + action}
-    <button
-      class="row pressable p-1.5 hover:bg-accent-surface hover:text-accent-label"
-      type="button"
-      disabled={busy}
-      {title}
-      aria-label={title}
-      onclick={() => void useTool(action)}
-    >
-      <Icon
-        name={action === 'Terminal'
-          ? 'terminal'
-          : action === 'Copy path'
-            ? 'copy'
-            : action === 'Finder'
-              ? 'folder'
-              : 'pencil'}
-        size={15}
-      />
+<div class="branch-slot min-w-0 border-s border-border-subtle ps-2">
+  <ToolbarMenu
+    label={'Worktree details for ' + branch}
+    bind:open={open.branch}
+    width="w-72"
+    align="start"
+    class="gap-1.5 h-7 px-1.5 rounded-8 text-caption font-mono max-w-full"
+  >
+    {#snippet trigger()}<Icon name="branch" size={16} /><span class="truncate">{branch}</span><Icon
+        name="chevron-down"
+        size={13}
+      />{/snippet}
+    <p class="px-2.5 py-1.5 text-caption font-semibold text-content-muted">Worktree</p>
+    <p class="flex items-center gap-2 px-2.5 py-2 font-mono text-caption wrap-anywhere">
+      <Icon name="branch" size={16} />{branch}
+    </p>
+    {#if session.base}<p
+        class="flex items-center gap-2 px-2.5 py-2 font-mono text-caption wrap-anywhere"
+        title="Started from"
+      >
+        <Icon name="commit" size={16} />{session.base}
+      </p>{/if}
+    <hr class="my-1 border-border-subtle" />
+    {#if session.branch}<button class={item} onclick={() => copy(session.branch, 'Branch name')}>
+        <Icon name="copy" size={17} />Copy branch name
+      </button>{/if}
+    <button class={item} disabled={busy} onclick={() => launch('Finder')}>
+      <Icon name="folder" size={17} />Show in Finder
     </button>
+  </ToolbarMenu>
+</div>
+
+<div class="launchers flex items-center gap-1.5">
+  {#each launchers as kind}
+    {@const name = defaults[kind]}
+    {@const title = 'Open in ' + name}
+    {@const list = choices.apps?.[kind]}
+    <div class="flex rounded-8 {open[kind] ? 'bg-accent-surface text-accent-label' : ''}">
+      <button
+        type="button"
+        {title}
+        onpointerenter={discoverApps}
+        onfocus={discoverApps}
+        aria-label={title}
+        disabled={busy}
+        class="pressable grid size-8 place-items-center rounded-s-8 hover:bg-accent-surface hover:text-accent-label disabled:opacity-50"
+        onclick={() => launch(name)}
+      >
+        <Icon
+          name={kind === 'terminal' ? 'terminal' : name === 'Finder' ? 'folder' : 'code'}
+          size={19}
+        />
+      </button>
+      <ToolbarMenu
+        label={'Choose ' + kind}
+        bind:open={open[kind]}
+        onopen={discoverApps}
+        disabled={busy}
+        class="w-5 h-8 rounded-e-8"
+        width="w-52"
+      >
+        {#snippet trigger()}<Icon name="chevron-down" size={13} stroke={2} />{/snippet}
+        <p class="px-2.5 py-1.5 text-caption font-semibold text-content-muted">Open in</p>
+        {#if choices.failed}
+          <button class={item} onclick={discoverApps}>Check installed apps again</button>
+        {:else if !list}
+          <p role="status" class="px-2.5 py-2 text-content-muted">Checking installed apps…</p>
+        {:else}
+          {#each list as option}
+            <button class={item} disabled={busy} onclick={() => launch(option)}>
+              {option}{#if option === name}<span class="ms-auto text-caption text-content-muted">
+                  Default
+                </span>{/if}
+            </button>
+          {:else}
+            <p class="px-2.5 py-2 text-content-muted">No supported apps found.</p>
+          {/each}
+        {/if}
+        <hr class="my-1 border-border-subtle" />
+        <a class="{item} text-accent-label" href="/settings#developer-tools">
+          <Icon name="settings" size={16} />Change default…
+        </a>
+      </ToolbarMenu>
+    </div>
   {/each}
-  <Dropdown label="Preferred editor" {options} value={editor} onchange={choose} size="sm" />
+  <button
+    title="Copy worktree path"
+    aria-label="Copy worktree path"
+    class="pressable grid size-8 place-items-center rounded-8 hover:bg-accent-surface hover:text-accent-label"
+    onclick={() => copy(session.absolutePath, 'Worktree path')}
+  >
+    <Icon name="copy" size={18} />
+  </button>
+  <span class="h-4 border-s border-border-subtle mx-1"></span>
 </div>

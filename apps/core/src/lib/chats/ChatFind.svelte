@@ -4,6 +4,19 @@
   import { findRanges } from './find-text.ts';
   let { view, jumped }: { view: HTMLElement | undefined; jumped: () => void } = $props();
   let field = $state<HTMLInputElement>();
+  let visible = $state(false);
+  let previous: HTMLElement | undefined;
+  export function open() {
+    if (!visible)
+      previous = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+    visible = true;
+    requestAnimationFrame(() => field?.select());
+  }
+  function close() {
+    query = '';
+    visible = false;
+    if (previous?.isConnected) previous.focus();
+  }
   let query = $state('');
   let matches = $state.raw<Range[]>([]);
   let index = $state(0);
@@ -101,15 +114,14 @@
       return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
       e.preventDefault();
-      field?.select();
+      open();
     } else if (
       e.key === 'Escape' &&
       e.target instanceof HTMLElement &&
       field?.parentElement?.contains(e.target)
     ) {
       e.preventDefault();
-      query = '';
-      e.target.blur();
+      close();
     } else if (e.target === field && e.key === 'Enter') {
       e.preventDefault();
       step(e.shiftKey ? -1 : 1);
@@ -118,55 +130,54 @@
 </script>
 
 <svelte:window onkeydown={keyboard} />
-<div
-  role="search"
-  class="field flex h-8 min-w-0 items-center gap-1 rounded-8 px-2 text-small text-content-muted focus-within:border-accent-line"
->
-  <Icon name="search" size={15} />
-  <input
-    type="text"
-    role="searchbox"
-    inputmode="search"
-    aria-label="Find in chat"
-    placeholder="Find in chat"
-    bind:this={field}
-    bind:value={query}
-    class="min-w-0 w-28 bg-transparent outline-none text-content-primary"
-  />
-  {#if query}
-    <span
-      class="text-caption whitespace-nowrap tabular-nums {matches.length
-        ? 'text-accent-label'
-        : ''}"
-      role="status"
-    >
-      {matches.length ? index + 1 + ' / ' + matches.length : 'No matches'}
-    </span>
-    {#each [-1, 1] as d}
-      {@const label = d < 0 ? 'Previous match' : 'Next match'}
-      <button
-        aria-label={label}
-        title={label}
-        disabled={!matches.length}
-        class="flex size-6 shrink-0 items-center justify-center rounded-6 hover:bg-surface-card-hover disabled:opacity-40"
-        onclick={() => step(d)}
+{#if visible}
+  <div
+    role="search"
+    class="field ms-auto mt-2 flex w-full max-w-sm h-8 min-w-0 items-center gap-1 rounded-8 px-2 text-small text-content-muted focus-within:border-accent-line"
+  >
+    <Icon name="search" size={15} />
+    <input
+      type="text"
+      role="searchbox"
+      inputmode="search"
+      aria-label="Find in chat"
+      placeholder="Find in chat"
+      bind:this={field}
+      bind:value={query}
+      class="min-w-0 flex-1 bg-transparent outline-none text-content-primary"
+    />
+    {#if query}
+      <span
+        class="text-caption whitespace-nowrap tabular-nums {matches.length
+          ? 'text-accent-label'
+          : ''}"
+        role="status"
       >
-        <Icon name="chevron-down" class={d < 0 ? 'rotate-180' : ''} size={15} />
-      </button>
-    {/each}
+        {matches.length ? index + 1 + ' / ' + matches.length : 'No matches'}
+      </span>
+      {#each [-1, 1] as d}
+        {@const label = d < 0 ? 'Previous match' : 'Next match'}
+        <button
+          aria-label={label}
+          title={label}
+          disabled={!matches.length}
+          class="flex size-6 shrink-0 items-center justify-center rounded-6 hover:bg-surface-card-hover disabled:opacity-40"
+          onclick={() => step(d)}
+        >
+          <Icon name="chevron-down" class={d < 0 ? 'rotate-180' : ''} size={15} />
+        </button>
+      {/each}
+    {/if}
     <button
-      aria-label="Clear search"
-      title="Clear search"
-      class="-me-1 flex size-6 shrink-0 items-center justify-center rounded-6 hover:bg-surface-card-hover hover:text-content-primary"
-      onclick={() => {
-        query = '';
-        field?.focus();
-      }}
+      aria-label="Close search"
+      title="Close search (Esc)"
+      class="flex size-6 shrink-0 items-center justify-center rounded-6 hover:bg-surface-card-hover"
+      onclick={close}
     >
       <Icon name="x" size={14} />
     </button>
-  {/if}
-</div>
+  </div>
+{/if}
 
 <style>
   :global([data-finding] ::highlight(chat-found)) {

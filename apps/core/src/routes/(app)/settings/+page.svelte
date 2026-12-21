@@ -39,6 +39,7 @@
   import ChatPreview from '#lib/settings/ChatPreview.svelte';
   import AppPermissions from '#lib/settings/AppPermissions.svelte';
   import LiveReads from '#lib/settings/LiveReads.svelte';
+  import DeveloperTools from '#lib/settings/DeveloperTools.svelte';
   import LiveWrites from '#lib/settings/LiveWrites.svelte';
   import Credentials from '#lib/settings/Credentials.svelte';
   import LiveInstalls from '#lib/settings/LiveInstalls.svelte';
@@ -824,6 +825,7 @@
             <div id="events" tabindex="-1"><LiveCalendar /></div>
           </div>
         </section>
+        {#if platform.macDesktop}<DeveloperTools />{/if}
         {#if platform.macDesktop}<div id="project-credentials" tabindex="-1">
             <Credentials />
           </div>{/if}
