@@ -40,6 +40,12 @@ export async function withGithubLogin<T>(
   }
 }
 
+// Never fall through to the Mac's active account when the pinned account is unavailable.
+export async function emptyGithubLogin() {
+  const dir = await mkdtemp(join(tmpdir(), 'uuli-gh-empty-'));
+  return { dir, close: () => rm(dir, { recursive: true, force: true }) };
+}
+
 // A native provider needs the same directory for the lifetime of its turn.
 export async function openGithubLogin(login: string, identify: () => Promise<{ login: string }>) {
   if (!validLogin(login)) throw new Error('Invalid GitHub CLI login');

@@ -87,8 +87,7 @@
       (!trusted.legacy || initial.choice?.profile === profile) &&
       trusted.project === project.trim() &&
       (mode === 'auto' || (!mode && !trusted.legacy && !supportsAuto(active?.cli))) &&
-      checkout === 'new' &&
-      connections !== 'off'
+      checkout === 'new'
   );
   async function enableDeveloper() {
     if (!active || !project.trim()) return;
@@ -96,7 +95,6 @@
     profile = active.id;
     mode = supportsAuto(active.cli) ? 'auto' : '';
     checkout = 'new';
-    if (connections === 'off') connections = 'profile';
     trusted = { project: project.trim(), legacy: false };
     await submit();
   }
@@ -683,8 +681,12 @@
               </div>
               {#if developer}
                 <p class="text-caption">
-                  Connected tools use profile permissions. Preview servers keep their own launch
-                  permissions.
+                  {#if !supportsAuto(active?.cli)}This profile supports managed work only. Choose
+                    Codex or Claude for native tools.
+                  {:else}Native tools · {connections === 'off'
+                      ? 'Connected tools off'
+                      : 'Connected tools follow profile settings'}.{/if} Preview servers keep their own
+                  launch permissions.
                 </p>
               {:else if initial.developer}
                 <p class="text-caption">
@@ -767,8 +769,7 @@
       <p>
         All compatible AI profiles can use their own tools in this project, including when you
         switch profiles. New chats use Auto and isolated Git worktrees where supported.
-        {#if connections === 'off'}This also turns connected tools back on with their existing
-          permissions.{/if}
+        {#if connections === 'off'}Connected tools will stay off.{/if}
       </p>
       <p>
         Your AI’s commands can run as your Mac user, read files, use signed-in accounts and change

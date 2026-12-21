@@ -55,7 +55,7 @@ export async function developerFolder(chat: string, profile: string, project: st
   const id = rows[0]?.folder_id;
   if (!id) return;
   const defaults = await folderDefaults(id);
-  if (!defaults.project || defaults.connectors === false || defaults.isolated === false) return;
+  if (!defaults.project || defaults.isolated === false) return;
   const root = addable(defaults.project, await mem.getSetting<AccessChoice>('access'));
   if (!root.ok || root.kind !== 'code' || root.path !== project) return;
   const identity = developerIdentity(id, root.path);
@@ -122,7 +122,6 @@ export async function checkDefaults(raw: unknown, folder?: string): Promise<Fold
       (defaults.choice.mode === 'auto' ||
         (!defaults.choice.mode && developer.scope === 'folder')) &&
       isolated === true &&
-      connectors !== false &&
       result.kind === 'code'
     ) {
       const identity = developerIdentity(
@@ -190,7 +189,6 @@ export async function saveDefaults(
       !macCommandsAvailable() ||
       !defaults.project ||
       defaults.isolated !== true ||
-      defaults.connectors === false ||
       !defaults.choice ||
       (defaults.choice.mode && defaults.choice.mode !== 'auto')
     )

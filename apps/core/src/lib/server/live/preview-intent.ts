@@ -24,13 +24,17 @@ export type PreviewIntent = {
 
 // A request to pull for review does not authorize installation or starting a service.
 export function memberCheckoutIntent(text: string): PreviewIntent | undefined {
-  if (text.length > 320 || /[\r\n]/.test(text)) return;
+  if (text.length > 750) return;
   const request = text
     .trim()
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .replace(/^(?:(?:can|could|would|will) you |please |go ahead and ){0,3}/, '')
     .replace(/(?:,? please)?[.!?]?$/, '')
+    .replace(
+      /[,.;]? (?:and (?:then )?|then )(?:run (?:the )?(?:tests?|test suite|build|type checks?)|test (?:it|the changes)|npm (?:test|run (?:build|test)))$/,
+      ''
+    )
     .replace(
       / (?:locally|in (?:an? |this )?(?:isolated |new )?worktree|for (?:me to )?(?:review|testing))$/,
       ''

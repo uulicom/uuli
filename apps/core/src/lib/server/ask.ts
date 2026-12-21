@@ -1112,7 +1112,6 @@ async function answerTurn(
     !input.context &&
     !input.restarted &&
     !input.screenContext &&
-    !input.attachments?.length &&
     (agent.cli === 'claude' || agent.cli === 'codex')
   ) {
     const shared = sharingSignal();
@@ -1120,7 +1119,16 @@ async function answerTurn(
     const started = await (
       await import('./live/mode.ts')
     ).prepareAutoProject(input.chat, g.q, agent, target.autoProject, signal);
-    if (started) progress.decision('Auto started an isolated worktree in ' + started.shown + '.');
+    if (started) {
+      const tree = started.worktree;
+      const base = tree?.base === 'main' ? 'origin/main' : tree?.base === 'local' ? 'main' : 'HEAD';
+      progress.decision(
+        'Auto started an isolated worktree in ' +
+          started.shown +
+          (tree?.initial ? ' from ' + base + ' ' + tree.initial.slice(0, 10) : '') +
+          '.'
+      );
+    }
     if (signal.aborted) return nothing();
   }
   // The AI sees audience rules before it writes. The draft tool checks pieces for their specific reader.
@@ -1277,7 +1285,6 @@ async function answerTurn(
     !!input.chat &&
     gate.fullText &&
     !!availableDriver(agent) &&
-    activeSession?.connectors !== false &&
     !input.screenContext &&
     !input.context?.startsWith(IDEA_CONTEXT) &&
     continuations < 3;

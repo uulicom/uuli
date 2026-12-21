@@ -59,7 +59,6 @@ export async function developerChoice(chat: string, choice: ChatChoice, old?: Ch
   if (
     session &&
     (session.worktree?.source !== root.path ||
-      session.connectors === false ||
       session.preset?.mode !== 'auto' ||
       session.preset.profile !== old?.profile)
   )
