@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -20,6 +21,32 @@ const launch = {
   UULI_HOME: daily,
   UULI_PORT: '4610'
 };
+
+test(
+  'Dev launches outlive the AI turn that opened them',
+  { skip: process.platform !== 'darwin' },
+  () => {
+    const { scripts } = JSON.parse(
+      readFileSync(new URL('../package.json', import.meta.url), 'utf8')
+    );
+    for (const command of ['dev:open', 'dev:fresh']) {
+      const args = execFileSync(
+        '/bin/sh',
+        [
+          '-c',
+          `
+      getconf() { test "$1" = DARWIN_USER_TEMP_DIR && echo "$HOME"; }
+      open() { printf '%s\\n' "$@"; }
+      ${scripts[command]}
+    `
+        ],
+        { encoding: 'utf8', env: { HOME: temp, TMPDIR: join(temp, 'expired') } }
+      );
+      assert.ok(args.includes(`--env\nTMPDIR=${temp}\n`));
+      assert.equal(args.includes('--fresh'), command === 'dev:fresh');
+    }
+  }
+);
 
 test('daily Dev and Fresh Start both enable monitoring in their own profiles', () => {
   const env = { ...launch };
