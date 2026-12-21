@@ -27,7 +27,8 @@ const { createChat } = await import('#lib/server/chats.ts');
 const { openTurn, closeTurn } = await import('#lib/server/live/turn.ts');
 const { startSession, stopSession } = await import('#lib/server/live/session.ts');
 const { trustedDocument, writeFile } = await import('#lib/server/live/writes.ts');
-const { beginWork, branchChoices, mergedTrees } = await import('#lib/server/live/worktree.ts');
+const { preferredBase, beginWork, branchChoices, mergedTrees } =
+  await import('#lib/server/live/worktree.ts');
 const { memory } = await import('@uuli/memory');
 const access = {
   aiReadsText: true,
@@ -191,5 +192,87 @@ test(
     stopSession(chat);
     const result = await mergedTrees(project, () => false);
     assert.ok(!result.ready.some((row) => bypass.session.folder.endsWith('/' + row.name)));
+  }
+);
+test(
+  'the newest descendant wins for local main and the last fetched tip',
+  { skip: process.platform !== 'darwin' },
+  async () => {
+    const { git, chat, project } = await fixture('Sail');
+    const origin = 'refs/remotes/origin/main';
+    git('update-ref', origin, 'HEAD');
+    git('commit', '--allow-empty', '-m', 'Ahead');
+    git('pack-refs', '--all');
+    const tips: { local?: string; main?: string } = {};
+    const base = await preferredBase(project, access, tips);
+    assert.equal(base, 'local');
+    const made = await beginWork(chat, project, base);
+    assert.ok(made.ok);
+    assert.equal(made.session.worktree?.initial, git('rev-parse', 'HEAD'));
+    assert.equal(tips.local, git('rev-parse', 'HEAD').slice(0, 10));
+    assert.equal(tips.main, git('rev-parse', origin).slice(0, 10));
+    stopSession(chat);
+    git('update-ref', origin, git('commit-tree', 'HEAD^{tree}', '-p', 'HEAD^', '-m', 'Diverged'));
+    assert.equal(await preferredBase(project, access), 'main');
+  }
+);
+
+test('worktree setup offers fixed package commands and Cargo without running scripts', async () => {
+  const { suggestedSetup } = await import('#lib/server/live/development.ts');
+  const { project, mem } = await fixture('Pine');
+  assert.deepEqual(await suggestedSetup(project), { command: undefined, cargoTarget: undefined });
+  writeFileSync(join(project, 'Cargo.toml'), '[package]');
+  writeFileSync(
+    join(project, 'package.json'),
+    '{"packageManager":"mytool@1","scripts":{"install":"echo bad"}}'
+  );
+  writeFileSync(join(project, 'package-lock.json'), '{}');
+  assert.deepEqual(await suggestedSetup(project), { command: 'npm ci', cargoTarget: 'target' });
+  for (const manager of ['pnpm', 'bun', 'yarn']) {
+    writeFileSync(
+      join(project, 'package.json'),
+      JSON.stringify({ packageManager: manager + '@1' })
+    );
+    assert.deepEqual(await suggestedSetup(project), {
+      command: manager + ' install',
+      cargoTarget: 'target'
+    });
+  }
+  await mem.setSetting('access', { ...access, privateMode: true });
+  assert.deepEqual(await suggestedSetup(project), {});
+});
+
+test(
+  'the manager lists chat links, size and changes and never follows a sibling link',
+  { skip: process.platform !== 'darwin' },
+  async () => {
+    const { worktreeDetails, worktreeList, worktreeTool } =
+      await import('#lib/server/live/worktree-tools.ts');
+    const { symlinkSync } = await import('node:fs');
+    const { chat, project } = await fixture('Falcon');
+    const made = await beginWork(chat, project, 'local');
+    assert.ok(made.ok);
+    const tree = made.session.worktree!;
+    const name = tree.folder.split('/').at(-1)!;
+    symlinkSync(project, join(home, 'Uuli Worktrees', 'other'));
+    mkdirSync(join(home, 'Uuli Worktrees', 'unknown'));
+    const rows = await worktreeList();
+    assert.deepEqual(
+      rows.find((r) => r.name === name),
+      { chat, name, session: made.session.id }
+    );
+    assert.ok(!rows.some((r) => r.name === 'other'));
+    assert.ok(rows.some((r) => r.name === 'unknown' && !r.chat));
+    assert.equal((await worktreeDetails('../Falcon', chat)).ok, false);
+    assert.equal((await worktreeDetails('other', chat)).ok, false);
+    assert.equal((await worktreeTool(tree, 'Unknown')).ok, false);
+    const status = await worktreeDetails(name, chat);
+    assert.equal(status.dirty, false);
+    assert.equal(status.branch, tree.branch);
+    assert.ok(status.bytes && status.bytes > 0);
+    writeFileSync(join(tree.folder, 'sample.txt'), 'Changed');
+    assert.equal((await worktreeDetails(name, chat)).dirty, true);
+    stopSession(chat);
+    assert.equal((await worktreeDetails(name, chat)).session, null);
   }
 );

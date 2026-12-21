@@ -1,5 +1,7 @@
 <script lang="ts">
   import { send } from '../api.ts';
+  import CheckoutFile from './CheckoutFile.svelte';
+  import { renderFilePreview } from '../ui/markdown.ts';
   import CommandApproval from './CommandApproval.svelte';
   import { tick, type Snippet } from 'svelte';
   import { clock } from '@uuli/contract';
@@ -257,9 +259,9 @@
     class="text-caption border-border-subtle bg-surface-page rounded-10 divide-border-subtle max-h-[15vh] overflow-y-auto divide-y border"
   >
     {#each files as path (path)}
-      <li>
+      <li class="flex items-center gap-1">
         <label
-          class="flex items-center gap-2 px-3 py-2 {disabled
+          class="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 {disabled
             ? 'text-content-muted'
             : 'hover:bg-accent-surface cursor-pointer'}"
         >
@@ -272,6 +274,7 @@
             />{/if}
           <bdi class="copyable min-w-0 font-mono break-all whitespace-pre-wrap">{path}</bdi>
         </label>
+        {#if native && !disabled}<CheckoutFile {chat} session={session.id} file={path} />{/if}
       </li>
     {/each}
   </ul>
@@ -640,8 +643,11 @@
             >
               {loadingDiff ? 'Loading diff…' : diff && !stale ? 'Hide diff' : 'View selected diff'}
             </Button>
-            {#if diff && !stale}<pre
-                class="text-caption copyable bg-surface-inset rounded-8 mb-2 max-h-[20vh] overflow-auto p-2">{diff}</pre>{/if}
+            {#if diff && !stale}<div
+                class="markdown text-caption copyable bg-surface-inset rounded-8 mb-2 max-h-[20vh] overflow-auto p-2"
+              >
+                {@html renderFilePreview('changes.diff', diff)}
+              </div>{/if}
           {/if}
           {#if count}{@render paths(session.files)}{/if}
           {#each session.exclusions as group}

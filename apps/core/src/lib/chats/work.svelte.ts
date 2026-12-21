@@ -66,6 +66,7 @@ export interface WorkSet {
 
 export interface WorkSession {
   base?: string;
+  absolutePath?: string;
   native?: string;
   services?: { name: string; status: string }[];
   id: string;

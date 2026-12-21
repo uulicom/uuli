@@ -178,6 +178,40 @@ function manifest(root: string):
     return;
   }
 }
+// Suggest only fixed commands. Never interpolate a script or version from the project.
+export async function suggestedSetup(project: string) {
+  const access = await (await memory()).getSetting<AccessChoice>('access');
+  if (!macCommandsAvailable() || !access?.liveReads || !access.liveWrites || access.privateMode)
+    return {};
+  const selected = addable(project, access);
+  if (!selected.ok || selected.kind !== 'code') return {};
+  const root = selected.path;
+  const present = (name: string) =>
+    lstatSync(join(root, name), { throwIfNoEntry: false })?.isFile();
+  const pkg = manifest(root);
+  const manager =
+    typeof pkg?.packageManager === 'string'
+      ? /^(npm|pnpm|yarn|bun)@/.exec(pkg.packageManager)?.[1]
+      : undefined;
+  const tool =
+    manager ??
+    (present('pnpm-lock.yaml')
+      ? 'pnpm'
+      : present('bun.lock') || present('bun.lockb')
+        ? 'bun'
+        : present('yarn.lock')
+          ? 'yarn'
+          : 'npm');
+  return {
+    command: pkg
+      ? tool === 'npm' && present('package-lock.json')
+        ? 'npm ci'
+        : tool + ' install'
+      : undefined,
+    cargoTarget: present('Cargo.toml') ? 'target' : undefined
+  };
+}
+
 export function projectScripts(root: string, inherited?: string): string[] {
   const { scripts, packageManager } = manifest(root) ?? {};
 

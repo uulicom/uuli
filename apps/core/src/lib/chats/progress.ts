@@ -121,7 +121,7 @@ export interface PageVisit {
 }
 
 export interface Trail {
-  checkout?: { summary: string; paths: string[] };
+  checkout?: { summary: string; paths: string[]; session?: string; parent?: string };
   contextReport?: import('./context.ts').ContextReport;
   carry?: string[];
   excerpts?: string[];

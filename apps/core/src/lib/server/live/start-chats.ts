@@ -48,7 +48,7 @@ async function destination(parent: string, turn: LiveTurn) {
   if (project && !project.ok) return;
   const base =
     project?.kind === 'code' && access.liveWrites && access.liveReads && !boxMissing()
-      ? preferredBase(project.path, access)
+      ? await preferredBase(project.path, access)
       : undefined;
   const connectors = session?.connectors ?? (await mem.getSetting<boolean>(connectorKey(parent)));
   const developer =

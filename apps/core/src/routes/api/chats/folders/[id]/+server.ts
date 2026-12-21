@@ -8,6 +8,10 @@ export async function POST({ params, request }) {
   const defaults = await folderDefaults(params.id);
   const { projectOptions } = await import('#lib/server/live/development.ts');
   const body = await request.json().catch(() => null);
+  if (body?.suggestSetup === true && typeof body.project === 'string') {
+    const { suggestedSetup } = await import('#lib/server/live/development.ts');
+    return json(await suggestedSetup(body.project));
+  }
   if (body?.mergedTrees === true) {
     if (
       !defaults.project ||

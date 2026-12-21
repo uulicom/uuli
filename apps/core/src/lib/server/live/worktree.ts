@@ -63,11 +63,11 @@ export function commonDir(source: string) {
 }
 
 // This is a hint for the picker. Git verifies the chosen commit again at start.
-export function preferredBase(
+export async function preferredBase(
   source: string,
   access: AccessChoice,
   tips?: { local?: string; main?: string }
-): 'main' | 'local' | 'head' {
+): Promise<'main' | 'local' | 'head'> {
   try {
     const repo = addable(source, access);
     if (!repo.ok || repo.kind !== 'code') return 'head';
@@ -76,6 +76,7 @@ export function preferredBase(
     const packed = join(common, 'packed-refs');
     const info = lstatSync(packed, { throwIfNoEntry: false });
     const refs = info?.isFile() && info.size <= 4_000_000 ? readFileSync(packed, 'utf8') : '';
+    const hashes: { main?: string; local?: string } = {};
     let choice: 'main' | 'local' | 'head' = 'head';
     for (const [key, name] of [
       ['main', 'refs/remotes/origin/main'],
@@ -84,7 +85,6 @@ export function preferredBase(
       const ref = join(common, name);
       const loose = lstatSync(ref, { throwIfNoEntry: false });
       if (!loose?.isFile() && !refs.includes(' ' + name + '\n')) continue;
-      if (!tips) return key;
       if (choice === 'head') choice = key;
       const sha =
         loose?.isFile() && loose.size <= 128 && realpathSync(ref) === ref
@@ -93,7 +93,21 @@ export function preferredBase(
               .split('\n')
               .find((line) => line.endsWith(' ' + name))
               ?.split(' ')[0];
-      if (sha && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)) tips[key] = sha.slice(0, 10);
+      if (sha && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)) {
+        hashes[key] = sha;
+        if (tips) tips[key] = sha.slice(0, 10);
+      }
+    }
+    // Only prefer local commits when they include the last fetched tip.
+    if (hashes.local && hashes.main && hashes.main !== hashes.local && !boxMissing()) {
+      const tree = { source: repo.path, folder: repo.path, common, branch: 'uuli/read' };
+      const result = await git(
+        tree,
+        repo.path,
+        ['merge-base', '--is-ancestor', hashes.main, hashes.local],
+        'inspect'
+      );
+      if (result === '') return 'local';
     }
     return choice;
   } catch {
@@ -246,17 +260,19 @@ async function git(tree: Worktree, cwd: string, args: string[], mode: GitMode = 
   return mode === 'inspect' ? result.out : result.out.trim();
 }
 
-export async function cleanPreview(tree: Worktree) {
-  return (
-    linked(tree) &&
-    (await git(
-      tree,
-      tree.folder,
-      ['status', '--porcelain=v1', '--untracked-files=normal'],
-      'inspect'
-    )) === '' &&
-    linked(tree)
+export async function worktreeDirty(tree: Worktree) {
+  if (!linkedCheckout(tree)) return;
+  const status = await git(
+    tree,
+    tree.folder,
+    ['status', '--porcelain=v1', '--untracked-files=normal'],
+    'inspect'
   );
+  if (status !== null && linkedCheckout(tree)) return status !== '';
+}
+
+export async function cleanPreview(tree: Worktree) {
+  return linked(tree) && (await worktreeDirty(tree)) === false && linked(tree);
 }
 
 export async function previewHead(tree: Worktree) {
@@ -492,7 +508,7 @@ const registration = (tree: Worktree) => join(tree.common, 'worktrees', basename
 
 // A stopped checkout is a cleanup target only. Never start a session or grant
 // writes to inspect it. Use the latest saved record in preference to older ones.
-async function chatCheckouts(ids: string[]) {
+export async function chatCheckouts(ids: string[]) {
   const found = new Map<string, Checkout>();
   const wanted = new Set(ids);
   const add = (chat: string, tree: Worktree) => {
@@ -574,7 +590,7 @@ export async function mergedTrees(
     const tree = c.worktree!;
     const review = await reviewRemoval(c);
     if ('reason' in review || review.dirty || (tokens && !tokens.includes(review.token))) continue;
-    const base = preferredBase(project.path, access);
+    const base = await preferredBase(project.path, access);
     const ref =
       base === 'main' ? 'refs/remotes/origin/main' : base === 'local' ? 'refs/heads/main' : 'HEAD';
     const head = await previewHead(tree);
