@@ -1757,13 +1757,13 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
               : manageServer(turn, { ...input, action: input.action })
           )
       );
-    if (turn.write.session?.worktree)
+    if (turn.write.session?.worktree || turn.native)
       server.registerTool(
         'pull_request' satisfies LiveTool,
         {
           title: 'Manage a GitHub pull request',
           description:
-            'Use checkout with number to fetch an existing GitHub PR into a fresh isolated worktree. Wait for confirmation before starting any commands. Use update with number to push this chat’s commits back to a checked-out PR when requested. Direct requests in Auto can proceed without another review. This stops after the push and uses the signed-in GitHub CLI. Never ask for a token. For a new PR, use open after committing the requested files in this worktree. Choose where to stop. create opens or updates a PR only. checks also monitors PR checks without merging. merge merges when green. ci also monitors GitHub Actions after merge. Only select merge or ci if explicitly asked to merge. Respect the final choice on the approval card. Use status to check existing work.',
+            'Use checkout with number to fetch an existing GitHub PR into a fresh isolated worktree. Wait for confirmation before starting any commands. Use update with number to push this chat’s commits back to a checked-out PR when requested. Native tools can commit directly with Git on a feature branch. Review the range before publishing. Managed Auto can honor direct requests without another review. This stops after the push and uses the signed-in GitHub CLI. Never ask for a token. For a new PR, use open after committing the requested files in this worktree. Choose where to stop. create opens or updates a PR only. checks also monitors PR checks without merging. merge merges when green. ci also monitors GitHub Actions after merge. Only select merge or ci if explicitly asked to merge. Respect the final choice on the approval card. Use status to check existing work.',
           inputSchema: {
             action: z.enum(['open', 'status', 'checkout', 'update']),
             number: z.number().int().positive().max(2147483647).optional(),

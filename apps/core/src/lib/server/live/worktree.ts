@@ -41,7 +41,7 @@ const directory = (path: string) =>
 const location = () => join(realpathSync(readHome()!), 'Uuli Worktrees');
 
 // The project selected in folder settings can itself be a linked checkout.
-function commonDir(source: string) {
+export function commonDir(source: string) {
   const marker = join(source, '.git');
   if (directory(marker)) return marker;
   if (!lstatSync(marker).isFile()) return null;
@@ -97,10 +97,10 @@ export function preferredBase(
   return 'head';
 }
 
-// Check both halves of the Git link. A renamed, replaced or switched checkout cannot inherit a grant.
-export function linked(tree: Worktree) {
+// Check both halves of the Git link before trusting this checkout's current branch.
+export function linkedBranch(tree: Worktree) {
   try {
-    const { source, folder, branch } = tree;
+    const { source, folder } = tree;
     if (
       !readHome() ||
       dirname(folder) !== location() ||
@@ -114,14 +114,16 @@ export function linked(tree: Worktree) {
     if (!directory(reg) || readFileSync(marker, 'utf8').trimEnd() !== 'gitdir: ' + reg)
       return false;
     const value = (name: string) => readFileSync(join(reg, name), 'utf8').trimEnd();
-    return (
-      value('gitdir') === marker &&
-      realpathSync(join(reg, value('commondir'))) === tree.common &&
-      value('HEAD') === 'ref: refs/heads/' + branch
-    );
+    if (value('gitdir') !== marker || realpathSync(join(reg, value('commondir'))) !== tree.common)
+      return false;
+    return /^ref: refs\/heads\/(.+)$/.exec(value('HEAD'))?.[1] || false;
   } catch {
     return false;
   }
+}
+
+export function linked(tree: Worktree) {
+  return linkedBranch(tree) === tree.branch;
 }
 
 // Only Git itself may write the managed checkout and its registration. This profile is never used
