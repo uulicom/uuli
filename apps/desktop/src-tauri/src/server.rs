@@ -222,6 +222,8 @@ impl Server {
         #[cfg(windows)]
         windows::no_console(&mut command);
         clean_env(&mut command);
+        #[cfg(unix)]
+        crate::env::developer_env(&mut command);
         // Let macOS reclaim large temporary buffers after Core startup.
         #[cfg(target_os = "macos")]
         command.env("MallocLargeCache", "0");
