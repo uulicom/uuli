@@ -30,7 +30,7 @@ import { connectorWrites } from './connector-writes.ts';
 import { linearUploads, type Transfer } from './linear-upload.ts';
 import { codexApp, nativeCodexArgs, trustedCodexArgs } from './codex-app.ts';
 import { claudeSdk } from './claude-sdk.ts';
-import { GrokSignInRequired, grokTurn } from './grok.ts';
+import { GrokSignInRequired, grokTurn, refreshGrokPlanUsage } from './grok.ts';
 import {
   agyAnswer,
   agyResultMeta,
@@ -1302,14 +1302,44 @@ async function send<T>(
       };
     }
     if (req.agent.cli === 'claude' || req.agent.cli === 'grok') {
+      if (req.agent.cli === 'grok' && interactiveChat(req))
+        void refreshGrokPlanUsage(req.agent).catch(() => {});
       const dashFree = dashFreeEvents();
       const heard = clock.heard;
+      const grokThread = req.agent.cli === 'grok' && native?.trusted ? native.thread : undefined;
+      let sessionSeen = false;
       // A traced turn hears the stream too, without asking for more of it than the caller did.
       const onLine =
         req.onLine || heard || turnTime || clock.metrics
           ? (line: string) => {
               const event = parseObject(line);
               if (!event) return;
+              if (
+                grokThread &&
+                event.type === 'system' &&
+                event.subtype === 'init' &&
+                typeof event.session_id === 'string'
+              ) {
+                grokThread.accept(event.session_id);
+                sessionSeen = true;
+              }
+              if (
+                req.agent.cli === 'grok' &&
+                event.type === 'assistant' &&
+                !event.parent_tool_use_id
+              ) {
+                // Each assistant message has its own input and cache counts. The
+                // result totals *all* tool rounds and would overstate context.
+                const msg = event.message as { model?: unknown; usage?: unknown } | undefined;
+                const counts = tokenCounts(msg?.usage, 'grok');
+                const model = typeof msg?.model === 'string' ? msg.model : (req.model ?? '');
+                if (counts.inputTokens && counts.tokens)
+                  req.onLine?.({
+                    type: 'context.window',
+                    used: counts.tokens,
+                    limit: providers.grok.contextWindow(model)
+                  });
+              }
               turnTime?.event(event);
               clock.metrics?.event(event);
               if (heard && (event.type === 'assistant' || event.type === 'user'))
@@ -1345,7 +1375,10 @@ async function send<T>(
       if (lease && config === join(cwd, 'mcp.json')) localConfig = config;
       const out =
         req.agent.cli === 'grok'
-          ? await grokTurn({ ...req, cwd, system, search, live, schema, onLine, turnTime }, runCli)
+          ? await grokTurn(
+              { ...req, native, cwd, system, search, live, schema, onLine, turnTime },
+              runCli
+            )
           : sdk
             ? await runCli({
                 cli: 'claude',
@@ -1478,6 +1511,12 @@ async function send<T>(
       if (retries) record('provider.retries', { provider: req.agent.cli, retries }, 'warn');
       if (debugDir()) clock.outline = outlineOf(events);
       const result = stream ? events.findLast((e) => e.type === 'result') : parseObject(out.stdout);
+      if (grokThread && !sessionSeen) {
+        const id =
+          result?.session_id ??
+          events.find((e) => e.type === 'system' && e.subtype === 'init')?.session_id;
+        if (typeof id === 'string') grokThread.accept(id);
+      }
       clock.result = result;
       // A streamed text answer is the whole turn's (`turnText`). A JSON answer is one message, and
       // a structured one comes whole in the result line.
@@ -1488,10 +1527,7 @@ async function send<T>(
             ? turnText(turnSteps(events)) || (req.agent.cli === 'grok' ? result?.result : '')
             : (result as { result?: unknown } | null)?.result;
       const answer = exited(out, req) ?? claudeAnswer<T>(result, text, schema !== null);
-      const issue =
-        req.agent.cli === 'claude' && !answer.ok && !out.timedOut
-          ? providerIssue(out, events, result)
-          : undefined;
+      const issue = !answer.ok && !out.timedOut ? providerIssue(out, events, result) : undefined;
       const sent: Answer<T> = issue ? { ok: false as const, why: issue } : answer;
       if (sent.ok) completed = sent.value;
       return {

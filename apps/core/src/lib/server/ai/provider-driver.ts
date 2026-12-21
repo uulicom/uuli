@@ -77,8 +77,7 @@ function driver(cli: AgentCli, discovery: Discovery): ProviderDriver {
       const owned = ownProfileDir(dir);
       const config = owned ? await read(dir, discovery.file) : {};
       const defaults = discovery.defaults(config);
-      const model =
-        modelName(profile.model) || modelName(config.model) || modelName(defaults.model);
+      let model = modelName(profile.model) || modelName(config.model) || modelName(defaults.model);
       const configured = level(defaults.effort);
       const cache =
         owned && discovery.file === 'config.toml'
@@ -86,8 +85,10 @@ function driver(cli: AgentCli, discovery: Discovery): ProviderDriver {
           : undefined;
       discovery.options(model, cache, add);
       if (model) add(model, configured ? [configured] : []);
+      if (cli === 'grok' && !model && models.length) model = models[0].id;
       const current = models.find((m) => m.id === model);
       let effort = current && !current.efforts.includes(configured) ? '' : configured;
+      if (cli === 'grok' && !effort) effort = current?.defaultEffort ?? '';
       if (cli === 'codex' && configured === 'persistent')
         effort = current?.defaultEffort || standardEffort(current);
       return { models, inherited: { model, effort } };
@@ -137,14 +138,14 @@ export const providerDrivers = {
     options(_model, cache, add) {
       for (const value of Object.values(object(cache))) {
         const m = object(object(value).info);
-        if (m.hidden === false)
-          add(
-            m.id,
-            m.supports_reasoning_effort === true
-              ? list(m.reasoning_efforts).map((x) => x.value)
-              : [],
-            m.reasoning_effort
-          );
+        if (m.hidden !== false) continue;
+        const options = m.supports_reasoning_effort === true ? list(m.reasoning_efforts) : [];
+        const levels = options.map((x) => x.value);
+        add(
+          m.id,
+          ['low', 'medium', 'high', 'xhigh'].filter((value) => levels.includes(value)),
+          m.reasoning_effort ?? options.find((x) => x.default === true)?.value
+        );
       }
     }
   }),

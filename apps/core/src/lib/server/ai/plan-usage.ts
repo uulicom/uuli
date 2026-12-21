@@ -73,6 +73,26 @@ export function observePlan(agent: AgentChoice) {
       const value = reading(week.usedPercent, week.resetsAt, now);
       if (value) save(now, value);
     },
+    // Only display explicitly identified plan windows. Session token/cost totals
+    // and an unlabelled limit cannot tell us the user's remaining weekly budget.
+    grok(raw: unknown, now = Date.now()) {
+      const data = object(raw);
+      const limits = object(data.rate_limits ?? data);
+      function window(raw: unknown) {
+        const w = object(raw);
+        const used = w.used_percent ?? w.utilization;
+        const reset = w.resets_at ?? w.reset_time;
+        if (used !== undefined) return reading(used, reset, now);
+        if (typeof w.remaining_fraction === 'number')
+          return reading(100 * (1 - w.remaining_fraction), reset, now);
+        if (typeof w.remaining_percent === 'number')
+          return reading(100 - w.remaining_percent, reset, now);
+        return;
+      }
+      const week = window(limits.seven_day ?? limits.weekly);
+      const hours = window(limits.five_hour ?? limits['5h']);
+      if (week || hours) save(now, week, hours);
+    },
     agy(raw: unknown, model?: string, now = Date.now()) {
       const data = object(object(object(raw).command).data);
       const groups = Array.isArray(data.groups) ? data.groups.map(object) : [];

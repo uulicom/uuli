@@ -40,7 +40,7 @@ const { offerNativeWork, binding } = await import('../src/lib/server/ai/native-w
 const { filteredOutput } = await import('../src/lib/server/live/cli-output.ts');
 const mem = await memory();
 
-for (const cli of ['codex', 'claude'] as const)
+for (const cli of ['codex', 'claude', 'grok'] as const)
   test(
     cli +
       ' native access needs an explicit review, expires with the session and cannot follow a replaced folder',
@@ -85,6 +85,7 @@ for (const cli of ['codex', 'claude'] as const)
         for (let i = 0; i < 100 && !permitAsks().length; i++) await wait(10);
         const card = permitAsks()[0];
         assert.ok(card?.local?.nativeWork);
+        if (cli === 'grok') assert.equal(card.local.nativeWork, 'Grok Build');
         assert.ok(answerPermit(card.id, card.code, yes));
         return result;
       };

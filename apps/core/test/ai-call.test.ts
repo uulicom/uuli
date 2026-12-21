@@ -1616,6 +1616,127 @@ test('Grok streams a chat and returns a structured reveal in fresh, private runs
   assert.equal(readFileSync(join(profileDir, 'config.toml'), 'utf8'), '[mcp_servers.untrusted]');
 });
 
+test('Grok Auto alone runs in an approved checkout, resumes a thread and counts the last context', async () => {
+  const profileDir = join(home, '.grok-project');
+  const folder = join(home, 'Garden');
+  mkdirSync(profileDir);
+  mkdirSync(folder);
+  writeFileSync(
+    join(profileDir, 'auth.json'),
+    JSON.stringify({ fixture: { expires_at: '2099-01-01T00:00:00Z' } })
+  );
+  const agent: AgentChoice = { cli: 'grok', profileDir };
+  const session = crypto.randomUUID();
+  let accepted = '';
+  let finished = false;
+  let launched = 0;
+  const windows: unknown[] = [];
+  const native: import('../src/lib/server/ai/native-work.ts').NativeWork = {
+    trusted: true,
+    folder,
+    provider: 'grok',
+    current: () => true,
+    review: async () => {},
+    command: async () => false,
+    connection: () => false,
+    addConnection: () => false,
+    thread: {
+      resume: session,
+      prompt: 'Next step.',
+      accept: (id) => {
+        accepted = id;
+      },
+      finish: async () => {
+        finished = true;
+      }
+    }
+  };
+  const open = (mode: 'plan' | 'ask' | 'edits' | 'approve' | 'auto') =>
+    await_turn.openTurn({
+      chat: 'test',
+      mode,
+      agent,
+      access: { agent, sources: {}, folders: [], liveReads: true, liveWrites: true },
+      firstLine: 1,
+      now: new Date()
+    })!;
+  const turn = open('auto');
+  turn.native = native;
+  useCliRunner(async (run) => {
+    const ok = (stdout: string) => ({ stdout, code: 0, stderr: '', timedOut: false });
+    if (run.args[0] === '--version') return ok('grok 1.0.77');
+    launched++;
+    assert.equal(run.native, native);
+    assert.equal(run.env?.GROK_HOME, profileDir);
+    assert.ok(holds(run.args, ['--cwd', folder]));
+    assert.ok(holds(run.args, ['--permission-mode', 'auto']));
+    assert.ok(holds(run.args, ['-r', session]));
+    assert.ok(holds(run.args, ['--allow', 'MCPTool(uuli-local__*)']));
+    for (const flag of [
+      '--always-approve',
+      '--sandbox',
+      '--tools',
+      '--no-subagents',
+      '--disable-web-search'
+    ])
+      assert.ok(!run.args.includes(flag));
+    const file = after1(run.args, '--prompt-file')!;
+    const definition = after1(run.args, '--agent')!;
+    assert.equal(readFileSync(file, 'utf8'), 'Next step.');
+    assert.ok(readFileSync(definition, 'utf8').includes(turn.token));
+    assert.ok(!run.args.join(' ').includes(turn.token));
+    for (const path of [file, definition]) {
+      assert.equal(dirname(path), join(run.cwd, '.grok'));
+      assert.equal(statSync(path).mode & 0o777, 0o600);
+    }
+    assert.deepEqual(readdirSync(folder), []);
+    const events = [
+      { type: 'system', subtype: 'init', session_id: session },
+      {
+        type: 'assistant',
+        message: { model: 'grok-4.7', usage: { input_tokens: 500, output_tokens: 100 } }
+      },
+      {
+        type: 'assistant',
+        message: {
+          model: 'grok-4.7',
+          usage: { input_tokens: 200, cache_read_input_tokens: 512, output_tokens: 24 },
+          content: [{ type: 'text', text: 'Ready.' }]
+        }
+      },
+      {
+        type: 'result',
+        result: 'Ready.',
+        usage: { input_tokens: 700, cache_read_input_tokens: 512, output_tokens: 124 },
+        is_error: false
+      }
+    ].map((e) => JSON.stringify(e));
+    for (const line of events) run.onLine?.(line);
+    return ok(events.join('\n'));
+  });
+  const result = await callAi({
+    ...(await ask('chat')),
+    ...ASKS,
+    agent,
+    live: turn,
+    onLine: (e) => {
+      if (e.type === 'context.window') windows.push(e);
+    }
+  });
+  assert.ok(result.ok);
+  assert.equal(result.tokens, 1336);
+  assert.equal(accepted, session);
+  assert.ok(finished);
+  assert.deepEqual(windows.at(-1), { type: 'context.window', used: 736, limit: 256000 });
+  for (const mode of ['plan', 'ask', 'edits', 'approve', 'auto'] as const) {
+    const live = open(mode);
+    live.native = { ...native, current: () => mode !== 'auto' };
+    const rejected = await callAi({ ...(await ask('chat')), ...ASKS, agent, live });
+    assert.ok(!rejected.ok);
+  }
+  assert.equal(launched, 1);
+});
+
 test('a missing Grok login asks for sign-in before sending the chat', async () => {
   const profileDir = join(home, '.grok-missing');
   mkdirSync(profileDir, { recursive: true });

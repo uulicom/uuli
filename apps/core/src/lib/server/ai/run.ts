@@ -170,16 +170,32 @@ async function execute(run: CliRun): Promise<CliOut> {
   // Stopped before it started: nothing runs.
   if (run.signal?.aborted) return { code: null, stdout: '', stderr: 'stopped', timedOut: false };
   // Grok installs its own Mac sandbox. A second sandbox makes macOS reject the first.
-  if (run.cli === 'grok' && run.args[0] === '--prompt-file') {
+  if (run.cli === 'grok' && run.args[0] === '--prompt-file' && !run.native) {
     const sandbox = run.args.indexOf('--sandbox');
     if (
       sandbox < 0 ||
+      run.args[run.args.indexOf('--permission-mode') + 1] !== 'dontAsk' ||
+      !['todo_write', 'todo_write,web_search'].includes(
+        run.args[run.args.indexOf('--tools') + 1]
+      ) ||
+      run.args.includes('--always-approve') ||
       run.args[sandbox + 1] !== 'uuli' ||
       run.env?.HOME !== run.cwd ||
       run.env?.GROK_HOME !== join(run.cwd, '.grok')
     )
       throw new Error('Grok requires an isolated prompt.');
   }
+  if (
+    run.native &&
+    run.cli === 'grok' &&
+    (run.native.provider !== 'grok' ||
+      !run.native.current() ||
+      run.args[0] !== '--prompt-file' ||
+      run.args[run.args.indexOf('--cwd') + 1] !== run.native.folder ||
+      run.args[run.args.indexOf('--permission-mode') + 1] !== 'auto' ||
+      run.args.includes('--always-approve'))
+  )
+    throw Error('Grok requires a current Auto session.');
   watcher?.(run);
   if (standIn) return standIn(run);
   if (isSandboxed()) throw new NoAiInSandbox();
@@ -188,11 +204,17 @@ async function execute(run: CliRun): Promise<CliOut> {
   if (
     run.native &&
     (process.platform !== 'darwin' ||
-      (run.cli !== 'agy' && !run.driver) ||
+      (run.cli !== 'agy' && run.cli !== 'grok' && !run.driver) ||
       run.native.provider !== run.cli ||
       run.ownSetup ||
       run.args[0] !==
-        (run.cli === 'codex' ? 'app-server' : run.cli === 'agy' ? '--input-format' : '-p') ||
+        (run.cli === 'codex'
+          ? 'app-server'
+          : run.cli === 'agy'
+            ? '--input-format'
+            : run.cli === 'grok'
+              ? '--prompt-file'
+              : '-p') ||
       !run.native.current())
   )
     throw Error('Native work session ended.');
@@ -664,18 +686,6 @@ function runProcess(
         if (provider === 'codex') useCodexRules(profile, env.CODEX_HOME!);
         // The provider applies its own command policy. Nested Seatbelt profiles cannot do this.
         file = executable;
-        env.HOME = home;
-        env.SHELL = '/bin/zsh';
-        // GUI apps and servers launched by the provider can outlive the turn.
-        env.TMPDIR = tmpdir();
-        delete env.XDG_CACHE_HOME;
-        Object.assign(env, nativeEnvironment);
-        if (run.native.cargoTarget) env.CARGO_TARGET_DIR = run.native.cargoTarget;
-        if (run.native.githubDirectory) {
-          delete env.GH_TOKEN;
-          delete env.GITHUB_TOKEN;
-          env.GH_CONFIG_DIR = run.native.githubDirectory;
-        }
         if (provider === 'claude') {
           delete env.CLAUDE_CODE_DISABLE_CLAUDE_MDS;
           if (run.native.trusted) delete env.CLAUDE_CODE_DISABLE_AUTO_MEMORY;
@@ -695,11 +705,29 @@ function runProcess(
         ];
       }
     }
+    if (run.native && run.cli !== 'agy') {
+      env.HOME = realpathSync(homedir());
+      env.SHELL = '/bin/zsh';
+      // GUI apps and servers launched by the provider can outlive the turn.
+      env.TMPDIR = tmpdir();
+      delete env.XDG_CACHE_HOME;
+      Object.assign(env, nativeEnvironment);
+      if (run.native.cargoTarget) env.CARGO_TARGET_DIR = run.native.cargoTarget;
+      if (run.native.githubDirectory) {
+        delete env.GH_TOKEN;
+        delete env.GITHUB_TOKEN;
+        env.GH_CONFIG_DIR = run.native.githubDirectory;
+      }
+      if (run.cli === 'grok' && run.native.trusted) {
+        for (const key of ['GROK_MEMORY', 'GROK_SUBAGENTS', 'GROK_WORKFLOWS', 'GROK_WEB_FETCH'])
+          delete env[key];
+      }
+    }
     function spawnCli(command: string[]) {
       if (run.native && !run.native.current()) throw Error('Native checkout changed.');
       return spawnTool(file, [...prefix, ...command], {
         cwd:
-          run.native?.trusted || run.native?.provider === 'claude' || run.native?.provider === 'agy'
+          run.native && (run.native.trusted || run.native.provider !== 'codex')
             ? run.native.folder
             : run.cwd,
         env,

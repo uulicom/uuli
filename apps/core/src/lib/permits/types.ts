@@ -93,7 +93,7 @@ export interface PermitAsk {
     };
     preview?: 'checkout-pr' | 'update-pr' | 'dev-server' | 'open-preview';
     nativeCli?: true;
-    nativeWork?: 'Codex' | 'Claude' | 'Antigravity';
+    nativeWork?: 'Codex' | 'Claude' | 'Antigravity' | 'Grok Build';
     developer?: { selected?: boolean };
     nativeCommand?: true;
     repeat?: { prefix?: string; flags?: string; selected?: 'session' | 'prefix' };

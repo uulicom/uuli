@@ -1,3 +1,4 @@
+import { AI_NAME } from '../../chats/progress.ts';
 import { cliTarget } from '../../credentials.ts';
 import { realpathSync, statSync } from 'node:fs';
 import { homedir, tmpdir, userInfo } from 'node:os';
@@ -293,7 +294,7 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
   } else {
     const yes = await askMacCommand(
       work.chat,
-      turn.agent.cli === 'codex' ? 'Codex' : turn.agent.cli === 'agy' ? 'Antigravity' : 'Claude',
+      AI_NAME[turn.agent.cli],
       { ...request, credential: cli },
       signal,
       grant?.row.label,

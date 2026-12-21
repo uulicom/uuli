@@ -45,10 +45,10 @@ export const providers = {
   grok: {
     transport: 'cli',
     isLocal: false,
-    supportsNativeWork: false,
-    supportsThreadResume: false,
+    supportsNativeWork: true,
+    supportsThreadResume: true,
     supportsStructuredOutput: true,
-    contextWindow: () => 128_000,
+    contextWindow: (model: string) => (/^grok-4\.[567](?:-|$)/i.test(model) ? 256_000 : 128_000),
     images: () => Infinity,
     imageBytes: 25 * 1024 * 1024,
     patch: 32

@@ -240,12 +240,9 @@ test('a folder mode starts new chats with its profile and project, never a suppl
   await assert.rejects(saveDefaults(folder, { choice: { profile, mode: 'other' } }), {
     status: 400
   });
-  await assert.rejects(
-    saveDefaults(folder, {
-      choice: { profile: profiles.find((p) => p.cli === 'grok')!.id, mode: 'auto' }
-    }),
-    { status: 400 }
-  );
+  const grokChoice = { profile: profiles.find((p) => p.cli === 'grok')!.id, mode: 'auto' };
+  await saveDefaults(folder, { choice: grokChoice, project, isolated: true });
+  assert.equal((await folderDefaults(folder)).choice?.mode, 'auto');
   await saveDefaults(folder, {
     choice: { ...choice, autoProject: '~/Unrelated' },
     project,
@@ -587,7 +584,7 @@ test('modes stay with a supported profile and never become global defaults', asy
   const { modeScope } = await import('../src/lib/server/live/mode.ts');
   const { id: chat } = await createChat({});
   const { profiles } = await catalog(chat);
-  for (const cli of ['claude', 'codex']) {
+  for (const cli of ['claude', 'codex', 'grok']) {
     const profile = profiles.find((p) => p.cli === cli)!.id;
     const choice = { profile, mode: 'auto' };
     await assert.rejects(save({ chat, choice }), { status: 409 });
@@ -605,10 +602,8 @@ test('modes stay with a supported profile and never become global defaults', asy
     await save({ chat, choice: null });
     assert.equal((await chatTarget(chat))?.mode, undefined);
   }
-  await assert.rejects(
-    save({ chat, choice: { profile: profiles.find((p) => p.cli === 'grok')!.id, mode: 'auto' } }),
-    { status: 400 }
-  );
+  const { supportsAuto } = await import('../src/lib/chats/models.ts');
+  assert.equal(supportsAuto('ollama'), false);
 });
 
 test('busy profile changes queue separate turns in order even with Send now', async (t) => {
@@ -645,4 +640,32 @@ test('busy profile changes queue separate turns in order even with Send now', as
   finish.resolve();
   await Promise.all([initial, second, third]);
   assert.deepEqual(calls, ['claude', 'codex', 'claude']);
+});
+
+test('Grok shows the default model and ordered reasoning levels without a config override', async () => {
+  const { modelOptions } = await import('../src/lib/server/chat-models.ts');
+  const { providers } = await import('../src/lib/chats/providers.ts');
+  const profileDir = profile('grok-defaults', {
+    'config.toml': '',
+    'models_cache.json': {
+      models: {
+        default: {
+          info: {
+            id: 'grok-4.7-build-fast',
+            hidden: false,
+            supports_reasoning_effort: true,
+            reasoning_efforts: ['xhigh', 'high', 'medium', 'low'].map((value) => ({
+              value,
+              default: value === 'high'
+            }))
+          }
+        }
+      }
+    }
+  });
+  const { inherited, models } = await modelOptions({ cli: 'grok', profileDir });
+  assert.deepEqual(inherited, { model: 'grok-4.7-build-fast', effort: 'high' });
+  assert.deepEqual(models[0].efforts, ['low', 'medium', 'high', 'xhigh']);
+  assert.equal(providers.grok.contextWindow(inherited.model), 256000);
+  assert.equal(providers.grok.contextWindow('unknown'), 128000);
 });

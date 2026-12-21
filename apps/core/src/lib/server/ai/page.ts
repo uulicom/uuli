@@ -13,7 +13,7 @@ import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP, type LookupFunction } from 'node:net';
 import { join, resolve, sep } from 'node:path';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
-import { pageAddress } from '@uuli/funnel';
+import { pageAddress, looksSecret } from '@uuli/funnel';
 import { openGate } from '../gate/index.ts';
 import { isScratchCopy, macDesktop } from '../homes.ts';
 import { hostedVideos, playableVideoTypes } from '../../chats/hosted-video.ts';
@@ -297,6 +297,33 @@ function refusedName(e: unknown): boolean {
   return false;
 }
 
+// Never echo Location, the response body or statusText in a failure.
+// Even a syntactically valid hostname can be a local name or carry a token.
+function publicHost(url: URL) {
+  const host = url.hostname.replace(/\.$/, '');
+  if (
+    localName(host) ||
+    host.length > 253 ||
+    !host.includes('.') ||
+    !host
+      .split('.')
+      .every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label) && !looksSecret(label))
+  )
+    return;
+  return host;
+}
+
+function loginRedirect(url: URL) {
+  return (
+    /^(?:\/cdn-cgi\/access\/login|\/(?:auth\/)?(?:log-?in|sign-?in)|\/oauth2?\/(?:v2\.0\/)?authorize)(?:\/|$)/i.test(
+      url.pathname
+    ) ||
+    /(?:^|\.)cloudflareaccess\.com\.?$/i.test(url.hostname) ||
+    (/^(?:login|signin|accounts)\./i.test(url.hostname) &&
+      /^\/(?:sso|oauth2?|authorize|servicelogin)(?:\/|$)/i.test(url.pathname))
+  );
+}
+
 async function fromSite(
   address: string,
   signal: AbortSignal,
@@ -314,17 +341,40 @@ async function fromSite(
       return { ok: false, why: signal.aborted ? PAGE_WORDS.slow : PAGE_WORDS.failed };
     }
     const status = res.statusCode ?? 0;
-    if (status >= 300 && status < 400) {
-      res.destroy();
-      const location = res.headers.location ?? '';
-      const next = pageAddress(new URL(location, at).toString());
-      if (!next) return { ok: false, why: PAGE_WORDS.notWeb };
-      at = next;
-      continue;
-    }
     if (status < 200 || status >= 300) {
       res.destroy();
-      return { ok: false, why: status === 404 ? PAGE_WORDS.missing : PAGE_WORDS.failed };
+      const host = hop ? publicHost(url) : undefined;
+      const source = host ? `The redirect destination ${host}` : 'The site';
+      const failure = {
+        ok: false as const,
+        why: status ? `${source} returned HTTP ${status}.` : PAGE_WORDS.failed
+      };
+      if (![301, 302, 303, 307, 308].includes(status)) return failure;
+      const location = res.headers.location?.trim();
+      const target = location && URL.parse(location, at);
+      if (
+        !target ||
+        !['http:', 'https:'].includes(target.protocol) ||
+        target.username ||
+        target.password
+      )
+        return failure;
+      if (localName(target.hostname.replace(/\.$/, '')))
+        return { ok: false, why: PAGE_WORDS.local };
+      const login = loginRedirect(target);
+      if (login || hop === PAGE_REDIRECTS) {
+        const destination = publicHost(target);
+        const page = login ? 'a sign-in page' : 'another page';
+        const where = destination ? `${page} on ${destination}` : page;
+        const stop = login
+          ? 'Uuli stopped before signing in.'
+          : `Uuli stopped after ${PAGE_REDIRECTS} redirects.`;
+        return { ok: false, why: `The site redirected to ${where} (HTTP ${status}). ${stop}` };
+      }
+      const next = pageAddress(target.href);
+      if (!next) return failure;
+      at = next;
+      continue;
     }
     if (!PAGE_TYPE.test(String(res.headers['content-type'] ?? 'text/html'))) {
       res.destroy();

@@ -12,8 +12,11 @@ import {
 } from 'node:fs';
 import { basename, dirname, resolve, join } from 'node:path';
 import type { AgentChoice } from '@uuli/contract';
+import { isSandboxed, pathList, run } from '@uuli/platform';
+import { agentEnv, grokProfile } from '../agent-env.ts';
+import { observePlan } from './plan-usage.ts';
+import { parseObject } from './tools-used.ts';
 import { LIVE_SERVER, type LiveServer } from '../agent-tools.ts';
-import { grokProfile } from '../agent-env.ts';
 import { grokSupported, grokReady } from '../grok-login.ts';
 import { readHome } from '../homes.ts';
 type CliRun = import('./run.ts').CliRun;
@@ -37,6 +40,7 @@ export class GrokSignInRequired extends Error {}
 
 type Turn = {
   agent: AgentChoice;
+  native?: CliRun['native'];
   cwd: string;
   system: string;
   prompt: string;
@@ -54,7 +58,11 @@ type Turn = {
 
 /** The caller removes the whole private directory on every exit, including cancellation. */
 export async function grokTurn(t: Turn, runCli: CliRunner) {
-  const { cwd, agent, signal } = t;
+  const { cwd, agent, signal, native } = t;
+  if (native && (native.provider !== 'grok' || !native.current()))
+    throw Error('Grok work session ended.');
+  const thread = native?.trusted ? native.thread : undefined;
+  const text = thread?.resume ? thread.prompt : t.prompt;
   const home = readHome();
   const profile = home && (agent.profileDir ?? join(home, '.grok'));
   if (!profile || !grokProfile(profile, home)) throw new Error('Grok Build needs its own profile.');
@@ -67,7 +75,7 @@ export async function grokTurn(t: Turn, runCli: CliRunner) {
   if (version.code !== 0 || !grokSupported(version.stdout))
     throw new Error('Update Grok Build to 1.0.77 or later.');
 
-  // Share only the sign-in, never the profile's MCP servers, hooks, rules or session history.
+  // Only trusted Developer Mode uses the selected profile beyond its sign-in.
   const auth = join(profile, 'auth.json');
   const ready = await grokReady(profile, t.ms, async (args) => {
     await runCli({ ...base, env: { GROK_HOME: profile }, args, ms: 15000 });
@@ -75,7 +83,10 @@ export async function grokTurn(t: Turn, runCli: CliRunner) {
   if (!ready) throw new GrokSignInRequired();
   // Grok accepts directories for read_only. Give it a private directory outside the
   // writable workspace containing a single link to the login, never the real profile.
-  const login = process.env.XAI_API_KEY ? null : mkdtempSync(join(dirname(cwd), 'uuli-grok-'));
+  const login =
+    native?.trusted || process.env.XAI_API_KEY
+      ? null
+      : mkdtempSync(join(dirname(cwd), 'uuli-grok-'));
   try {
     if (login) {
       const file = join(login, 'auth.json');
@@ -87,27 +98,29 @@ export async function grokTurn(t: Turn, runCli: CliRunner) {
       writeFileSync(path, contents, { flag: 'wx', mode: 0o600 });
       return path;
     };
-    save(
-      join(dir, 'config.toml'),
-      [
-        '[compat.claude]',
-        'sessions = false',
-        '[compat.cursor]',
-        'sessions = false',
-        '[compat.codex]',
-        'sessions = false',
-        'hooks = false',
-        'skills = false'
-      ].join('\n')
-    );
-    save(
-      join(dir, 'sandbox.toml'),
-      [
-        '[profiles.uuli]',
-        'extends = "strict"',
-        'read_only = ' + JSON.stringify(login ? [login] : [])
-      ].join('\n')
-    );
+    if (!native?.trusted) {
+      save(
+        join(dir, 'config.toml'),
+        [
+          '[compat.claude]',
+          'sessions = false',
+          '[compat.cursor]',
+          'sessions = false',
+          '[compat.codex]',
+          'sessions = false',
+          'hooks = false',
+          'skills = false'
+        ].join('\n')
+      );
+      save(
+        join(dir, 'sandbox.toml'),
+        [
+          '[profiles.uuli]',
+          'extends = "strict"',
+          'read_only = ' + JSON.stringify(login ? [login] : [])
+        ].join('\n')
+      );
+    }
     const servers = t.live
       ? [
           {
@@ -141,12 +154,14 @@ export async function grokTurn(t: Turn, runCli: CliRunner) {
               mimeType: 'image/png',
               data: readFileSync(p.path).toString('base64')
             })),
-            { type: 'text', text: t.prompt }
+            { type: 'text', text }
           ])
         )
-      : save(join(dir, 'prompt.txt'), t.prompt);
+      : save(join(dir, 'prompt.txt'), text);
     return await runCli({
       ...base,
+      native,
+      env: native?.trusted ? { GROK_HOME: profile } : env,
       ms: t.ms,
       turnTime: t.turnTime,
       onLine: t.onLine,
@@ -158,16 +173,26 @@ export async function grokTurn(t: Turn, runCli: CliRunner) {
         '--output-format',
         'streaming-messages-json',
         '--include-partial-messages',
-        '--sandbox',
-        'uuli',
-        '--permission-mode',
-        'dontAsk',
-        '--no-subagents',
         '--no-auto-update',
-        // An empty list enables all built-ins in some Grok releases.
-        '--tools',
-        t.search ? 'todo_write,web_search' : 'todo_write',
-        ...(t.search ? [] : ['--disable-web-search']),
+        ...(native
+          ? [
+              '--cwd',
+              native.folder,
+              '--permission-mode',
+              'auto',
+              ...(thread?.resume ? ['-r', thread.resume] : [])
+            ]
+          : [
+              '--sandbox',
+              'uuli',
+              '--permission-mode',
+              'dontAsk',
+              '--no-subagents',
+              // An empty list enables all built-ins in some Grok releases.
+              '--tools',
+              t.search ? 'todo_write,web_search' : 'todo_write',
+              ...(t.search ? [] : ['--disable-web-search'])
+            ]),
         ...(t.live ? ['--allow', 'MCPTool(' + LIVE_SERVER + '__*)'] : []),
         ...(t.model ? ['--model', t.model] : []),
         ...(t.effort ? ['--reasoning-effort', t.effort] : []),
@@ -177,4 +202,21 @@ export async function grokTurn(t: Turn, runCli: CliRunner) {
   } finally {
     if (login) rmSync(login, { recursive: true, force: true });
   }
+}
+
+// Some headless installs have no plan leader. Leave the meter empty in that case.
+export async function refreshGrokPlanUsage(agent: AgentChoice) {
+  if (agent.cli !== 'grok' || isSandboxed()) return;
+  const home = readHome();
+  const profile = home && (agent.profileDir ?? join(home, '.grok'));
+  if (!profile || !grokProfile(profile, home)) return;
+  const plan = observePlan(agent);
+  const at = plan.begin();
+  if (at === undefined) return;
+  const result = await run('grok', ['usage', '--json'], {
+    env: agentEnv(agent, await pathList()),
+    timeoutMs: 10000,
+    maxBuffer: 256 * 1024
+  }).catch(() => null);
+  if (result?.ok) plan.grok(parseObject(result.stdout), at);
 }

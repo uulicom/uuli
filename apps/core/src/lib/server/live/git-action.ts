@@ -1,3 +1,4 @@
+import { AI_NAME } from '../../chats/progress.ts';
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -178,7 +179,7 @@ export async function gitAction(turn: LiveTurn, q: Request, timeout: AbortSignal
     .join('\n');
   const yes = await askMacCommand(
     w.chat,
-    turn.agent.cli === 'codex' ? 'Codex' : turn.agent.cli === 'agy' ? 'Antigravity' : 'Claude',
+    AI_NAME[turn.agent.cli],
     { command, cwd, reason, ms: 60000 },
     signal
   );

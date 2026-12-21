@@ -188,7 +188,8 @@ async function keepPage(
       text: h.text,
       at: now.toISOString(),
       from_me: null,
-      url: address
+      // Keep the address requested, not a redirect with a transient login path.
+      url: asked
     });
   });
   await mem.upsertPassages(rows);
@@ -274,7 +275,7 @@ export async function readPage(
   if (!lines.length) return { ...said('The page has no text Uuli can read.'), page: pageVisit };
   const texts = parts(lines);
   const { rows, held } = await keepPage(address, got.address, page.title, texts, now);
-  const heldLine = heldNote(held, got.address);
+  const heldLine = heldNote(held, address);
   return {
     page: pageVisit,
     heading: `A page, read from ${new URL(got.address).hostname} just now`,
@@ -288,7 +289,7 @@ export async function readPage(
       }))
     ),
     notes: [
-      ...(got.address !== address ? [`The site sent Uuli on to ${got.address}.`] : []),
+      ...(got.address !== address ? [`The site redirected to ${pageVisit.host}.`] : []),
       ...(cut
         ? [`Only the first ${PAGE_CHARS.toLocaleString('en')} characters of the page are here.`]
         : []),
