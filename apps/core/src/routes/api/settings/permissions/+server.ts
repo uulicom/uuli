@@ -1,8 +1,9 @@
 import { logApproval } from '#lib/server/approval-history.ts';
 import { keepCardAction } from '#lib/server/chat-actions.ts';
 import { draftsIn } from '#lib/draft-cards.ts';
-import { getChat } from '#lib/server/chats.ts';
+import { continueTurn, getChat } from '#lib/server/chats.ts';
 import {
+  canContinuePermission,
   permissionChoices,
   permissionLabels,
   permissionRequests,
@@ -79,7 +80,7 @@ const saving = new Set<string>();
 
 /** The model can suggest a setting. Only a click on a currently offered card can enable it. */
 export async function POST({ request, fetch }) {
-  const { chat, line, id, allow, setup } = await request.json();
+  const { chat, line, id, allow, setup, continue: proceed } = await request.json();
   const [choice] = permissionRequests([id]);
   if (!choice || typeof chat !== 'string' || typeof line !== 'string' || typeof allow !== 'boolean')
     error(400);
@@ -136,7 +137,14 @@ export async function POST({ request, fetch }) {
     // an enabled permission failed just because the chat receipt was lost.
     if (!kept && !allow && setup !== true) error(409);
     await logApproval(chat, `setting:${choice}`, allow ? 'allowed' : 'declined', 'always');
-    return json({ ok: true, recorded: kept });
+    const continued =
+      proceed === true &&
+      kept &&
+      allow &&
+      setup !== true &&
+      canContinuePermission(choice) &&
+      (await continueTurn(chat, line, permissionChoices[choice][1]));
+    return json({ ok: true, recorded: kept, ...(proceed === true ? { continued } : {}) });
   } finally {
     saving.delete(choice);
   }

@@ -9,7 +9,12 @@
   import type { ReadAsk } from './read-asks.ts';
   import { readFolder } from './store.svelte.ts';
 
-  let { asks, chat, answer }: { asks: ReadAsk[]; chat: string; answer: string } = $props();
+  let {
+    asks,
+    chat,
+    answer,
+    latest = false
+  }: { asks: ReadAsk[]; chat: string; answer: string; latest?: boolean } = $props();
 
   let busy = $state(false);
   /** Answers given on this page, by path, until the chat's next read shows them. */
@@ -17,9 +22,9 @@
 
   const answerOf = (a: ReadAsk) => said[a.path] ?? a.answer;
 
-  async function reply(a: ReadAsk, yes: boolean) {
+  async function reply(a: ReadAsk, yes: boolean, proceed = false) {
     busy = true;
-    if (await readFolder(chat, answer, a.path, yes)) said[a.path] = yes ? 'yes' : 'no';
+    if (await readFolder(chat, answer, a.path, yes, proceed)) said[a.path] = yes ? 'yes' : 'no';
     busy = false;
   }
 </script>
@@ -46,14 +51,24 @@
             Access now covers titles and dates only. This lets Uuli read file contents for this and
             future requests.
           {:else}
-            It joins your picked folders, so Uuli reads it like the others, then asks again.
+            It joins your picked folders, so Uuli reads it like the others.
           {/if}
         </p>
       </div>
       <div class="action-footer">
-        <Button size="sm" disabled={busy} onclick={() => void reply(a, true)}>
+        {#if latest}
+          <Button size="sm" disabled={busy} onclick={() => void reply(a, true, true)}>
+            Allow &amp; continue
+          </Button>
+        {/if}
+        <Button
+          variant={latest ? 'quiet' : 'primary'}
+          size="sm"
+          disabled={busy}
+          onclick={() => void reply(a, true)}
+        >
           <Icon name="folder-plus" size={16} />
-          {a.kind === 'titles' ? 'Read its files' : 'Add folder'}
+          {latest ? 'Allow only' : a.kind === 'titles' ? 'Read its files' : 'Add folder'}
         </Button>
         <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(a, false)}>
           Not now

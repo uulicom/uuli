@@ -316,12 +316,18 @@ export async function tryAgain(id: string, answer: string) {
 }
 
 /**
- * "Let Uuli read <folder>?" under an answer: Yes adds the folder and asks again, No leaves it.
+ * "Let Uuli read <folder>?" under an answer: Yes adds the folder and optionally continues the task.
  * False when it did not go through; the card stays as it was.
  */
-export async function readFolder(id: string, answer: string, path: string, yes: boolean) {
+export async function readFolder(
+  id: string,
+  answer: string,
+  path: string,
+  yes: boolean,
+  proceed = true
+) {
   try {
-    const r = await answerReadFolder(chats, id, answer, path, yes);
+    const r = await answerReadFolder(chats, id, answer, path, yes, proceed);
     if (typeof window !== 'undefined')
       window.dispatchEvent(new CustomEvent('uuli-review-updated', { detail: id }));
     if (!r.ok) toast(r.message ?? 'That did not save. Try again.');
