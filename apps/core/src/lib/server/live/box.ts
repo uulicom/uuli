@@ -314,7 +314,6 @@ export interface ProfileOptions {
   internet?: boolean;
   identity?: boolean;
   checkout?: boolean;
-  packageBin?: boolean;
 }
 
 /**
@@ -376,19 +375,17 @@ export function profile(scratch: boolean, o: ProfileOptions = {}): string {
     // A path's metadata stays readable, so a tool can find its way through a shut folder.
     scratch
       ? '(deny file-read* (subpath (param "LOGIN")))'
-      : `(deny file-read* ${home('Library')} (regex (param "LOGIN_DOTS")) (regex (param "LOGIN_KEYS")))`,
+      : `(deny file-read* ${home('Library')} (regex (param "LOGIN_DOTS")) (regex (param "LOGIN_KEYS")) (regex (param "PRIVATE_NAMES")))`,
     '(allow file-read-metadata (subpath (param "LOGIN")))',
     '(deny file-read* (regex #"/\\.git(/|$)"))',
     `(allow file-read* ${[...TOOL_DIRS.map(home), ...nums(o.reads, 'READ')].join(' ')} (subpath (param "FOLDER")) (subpath (param "TMP"))${o.git ? ' (subpath (param "GIT"))' : ''})`,
     // Keys, logins and AI apps' data, and Uuli's own, whatever opened them above.
-    ...(o.checkout
+    o.checkout ? '(allow file-read* (subpath (param "CHECKOUT")))' : '',
+    // Connected commands and identity checks both start with the home closed.
+    // Reapply key and Git exclusions after reopening approved code and tool paths.
+    ...(o.identity || o.checkout
       ? [
-          '(allow file-read* (subpath (param "CHECKOUT")))',
-          // Only the package's installed modules may have names like credential_io.js.
-          // Narrow the filename filter without reopening any other denied paths.
-          o.packageBin
-            ? '(deny file-read* (require-all (regex (param "LOGIN_KEYS")) (require-not (require-all (subpath (param "FOLDER")) (regex #"/[a-zA-Z0-9_][^/]*[.][cm]?js$")))))'
-            : '(deny file-read* (regex (param "LOGIN_KEYS")))',
+          '(deny file-read* (regex (param "LOGIN_KEYS")))',
           '(deny file-read* (regex #"/\\.git(/|$)"))'
         ]
       : []),
@@ -628,7 +625,10 @@ export async function runBoxed(opts: {
     LOGIN: login,
     // The login's dot-folders and key files: shut unless a tool folder reopens them.
     LOGIN_DOTS: `^${literal(login)}/\\.[^/]+(/.*)?$`,
-    LOGIN_KEYS: `^${literal(login)}/(.*/)?([^/]*\\.(p8|p12|pfx|pem|key|kdbx|keystore|jks|keychain|keychain-db|gpg|asc)|id_(rsa|dsa|ecdsa|ed25519)(\\.pub)?|[^/]*([Pp]asswords?|PASSWORDS?|[Pp]asswd|[Ss]ecrets?|SECRETS?|[Cc]redentials?|CREDENTIALS?)[^/]*)$`,
+    LOGIN_KEYS: `^${literal(login)}/(.*/)?([^/]*\\.(p8|p12|pfx|pem|key|kdbx|keystore|jks|keychain|keychain-db|gpg|asc)|id_(rsa|dsa|ecdsa|ed25519)(\\.pub)?)$`,
+    // Ordinary offline commands can read unrelated documents in the login.
+    // Keep their pre-existing protection outside explicitly opened folders.
+    PRIVATE_NAMES: `^${literal(login)}/(.*/)?[^/]*([Pp]asswords?|PASSWORDS?|[Pp]asswd|[Ss]ecrets?|SECRETS?|[Cc]redentials?|CREDENTIALS?)[^/]*$`,
     FOLDER_SHUT: `^${literal(folder)}/(.*/)?(${NEVER_WRITE.map(literal).join('|')})(/|$)`,
     FOLDER_NESTED_GIT: `^${literal(folder)}/.+/\\.git(/|$)`,
     FOLDER_PACKAGE: `^${literal(folder)}/(.*/)?package\\.json$`,
@@ -698,10 +698,6 @@ export async function runBoxed(opts: {
         internet,
         identity: !!isolated,
         checkout: !!opts.connected,
-        packageBin:
-          !!opts.connected &&
-          folder.endsWith('/node_modules') &&
-          real(dirname(opts.argv[0])) === join(folder, '.bin'),
         ...(net ? { net: net.kind } : {}),
         closed,
         ...(proxy ? { proxy } : {}),

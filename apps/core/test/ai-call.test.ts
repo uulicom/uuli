@@ -1689,6 +1689,14 @@ test('Grok Auto alone runs in an approved checkout, resumes a thread and counts 
     if (expectPreview) {
       assert.match(
         instructions,
+        /Before declaring a capability.*another install.*--help.*subcommand --help.*safe read-only check/
+      );
+      assert.match(
+        instructions,
+        /Prefer run_cli with the saved connection.*Never extract credentials/
+      );
+      assert.match(
+        instructions,
         /folder_settings propose.*one sandboxed service.*dev_server start/
       );
       assert.match(instructions, /Skip backend.*docs-only.*Respect declines/);
@@ -1744,7 +1752,15 @@ test('Grok Auto alone runs in an approved checkout, resumes a thread and counts 
   turn.write!.session = { folder, chat: 'test', worktree: { folder } } as NonNullable<
     typeof turn.write
   >['session'];
-  const worktree = await callAi({ ...(await ask('chat')), ...ASKS, agent, live: turn });
+  // Trusted Markdown requests carry the native rule in the sealed system prompt.
+  const { NATIVE_CLI_RULE } = await import('../src/lib/server/live/cli-rule.ts');
+  const worktree = await callAi({
+    ...(await sealedAsk('chat', NATIVE_CLI_RULE, 'Sort this.')),
+    ms: 5000,
+    ...ASKS,
+    agent,
+    live: turn
+  });
   assert.ok(worktree.ok);
   for (const mode of ['plan', 'ask', 'edits', 'approve', 'auto'] as const) {
     const live = open(mode);
