@@ -145,7 +145,7 @@
             ? Math.min(10000, 900 + step.speech.length * 55)
             : 0;
         await Promise.all([
-          line ? spoken.narrate(line) : undefined,
+          line ? spoken.narrate(line, i === 0 ? exchange : undefined) : undefined,
           new Promise((resolve) => setTimeout(resolve, Math.max(pause, readTime)))
         ]);
         if (spoken.error) {
@@ -998,7 +998,29 @@
       steps?: AnnotationStep[];
       attachment?: string;
       reason?: string;
+      deferred?: boolean;
     };
+    let direct: PillAnswer | undefined;
+    if (m === 'agent' && looks.length) {
+      const screen = await post<PillAnswer>(
+        { action: 'screen', instruction, looks, context: seen, spoken: speak },
+        trace,
+        signal
+      );
+      if (!current()) {
+        if (screen?.exchange) void post({ action: 'forget-screen', exchange: screen.exchange });
+        return void forget(looks);
+      }
+      if (!screen || screen.error) {
+        void forget(looks);
+        return fail(screen?.error);
+      }
+      if (!screen.deferred) {
+        direct = screen;
+        mode = m = 'annotate';
+      }
+    }
+    // Only the original words can choose a task, recipient or editable preview.
     if (m === 'agent') {
       const preview = await post<{ mode: Mode | Destination; names?: string[] }>(
         {
@@ -1052,20 +1074,22 @@
       }
       chat = created.chat.id;
     }
-    const answer = await post<PillAnswer>(
-      {
-        chat: chat || undefined,
-        exchange: m === 'annotate' ? previous || undefined : undefined,
-        scrolled: marksExpired,
-        spoken: speak,
-        action: m,
-        context: seen,
-        instruction: instruction || undefined,
-        looks
-      },
-      trace,
-      signal
-    );
+    const answer =
+      direct ??
+      (await post<PillAnswer>(
+        {
+          chat: chat || undefined,
+          exchange: m === 'annotate' ? previous || undefined : undefined,
+          scrolled: marksExpired,
+          spoken: speak,
+          action: m,
+          context: seen,
+          instruction: instruction || undefined,
+          looks
+        },
+        trace,
+        signal
+      ));
     // Cleared meanwhile: the answer is dropped, never shown and never put anywhere.
     if (!current()) {
       if (answer?.exchange) void post({ action: 'forget-screen', exchange: answer.exchange });

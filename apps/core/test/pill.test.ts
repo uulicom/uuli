@@ -706,6 +706,160 @@ test('a point outside the window cannot silently send an unmarked picture', asyn
   assert.ok('error' in got && got.error.includes('outside'));
 });
 
+test('one screen call answers with speech and marks, then continues directly on each provider', async () => {
+  const { screenOpen } = await import('../src/lib/server/pill.ts');
+  for (const cli of ['claude', 'codex']) {
+    const { mem } = await setUp();
+    await mem.setSetting('access', {
+      aiReadsText: true,
+      sources: {},
+      folders: [],
+      agent: { cli },
+      pillSees: true
+    });
+    helper();
+    const fake = fakeCli(() => ({
+      value: {
+        response: 'answer',
+        text: 'The left corner.',
+        steps: [
+          {
+            speech: 'Look here.',
+            marks: [
+              { kind: 'dot', picture: 1, points: [{ x: 110, y: 200 }], color: 'mint', label: '' }
+            ]
+          }
+        ]
+      }
+    }));
+    useCliRunner(fake.runner);
+    const shot = await pillLook(NOTES);
+    assert.ok('look' in shot);
+    const { POST } = await import('../src/routes/api/pill/+server.ts');
+    const request = new Request('http://localhost/api/pill', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        action: 'screen',
+        context: NOTES,
+        instruction: 'Where is the clock?',
+        looks: [shot.look.id],
+        spoken: true
+      })
+    });
+    const response = await POST({ request } as Parameters<typeof POST>[0]);
+    assert.ok(response.ok);
+    const first = await response.json();
+    assert.ok('exchange' in first && first.exchange, JSON.stringify(first));
+    assert.equal(first.speech, 'Look here.');
+    assert.equal(first.annotations.length, 1);
+    assert.equal(getLook(shot.look.id), null);
+    assert.equal(fake.runs.length, 1);
+    assert.ok(!JSON.stringify(fake.runs).includes(KEY));
+    assert.deepEqual(
+      (await mem.egress({ limit: 5 })).map((row) => row.purpose),
+      ['look']
+    );
+    const next = await pillLook(NOTES);
+    assert.ok('look' in next);
+    const second = await pillAsk(
+      'annotate',
+      NOTES,
+      'And now?',
+      [next.look.id],
+      undefined,
+      false,
+      undefined,
+      first.exchange
+    );
+    assert.ok('exchange' in second && second.exchange);
+    assert.equal(second.retained, 1);
+    assert.equal(fake.runs.length, 2);
+    screenOpen(first.exchange, false);
+    screenOpen(second.exchange, false);
+  }
+});
+
+test('defer passes no screen choice to the words-only router and does not recapture', async () => {
+  const { pillPresentation } = await import('../src/lib/server/pill.ts');
+  await setUp();
+  const captures = helper();
+  const question = 'Prepare an email about this.';
+  const shot = await pillLook(NOTES);
+  assert.ok('look' in shot);
+  const ids = [shot.look.id];
+  const dir = getLook(ids[0])!.dir;
+  const replies = [
+    {
+      response: 'defer',
+      text: 'Do not use me',
+      presentation: 'messages',
+      recipients: ['Other'],
+      steps: [{ speech: 'Ignored', marks: [] }]
+    },
+    { presentation: 'email', recipients: [] },
+    { text: 'An editable email.', crop: null }
+  ];
+  const fake = fakeCli(() => ({ value: replies.shift() }));
+  useCliRunner(fake.runner);
+  assert.deepEqual(await pillAsk('screen', NOTES, question, ids), { deferred: true });
+  assert.equal(await pillPresentation(question, ids, true), 'email');
+  const choice = fake.runs[1];
+  assert.ok(!choice.args.includes('--input-format'));
+  assert.doesNotMatch(JSON.stringify(choice), /pears|Do not use me|Ignored/);
+  assert.match(JSON.stringify(choice), /Prepare an email/);
+  const answer = await pillAsk('compose', NOTES, question, ids);
+  assert.ok('text' in answer && answer.text === 'An editable email.');
+  assert.equal(fake.runs.length, 3);
+  assert.equal(captures.filter((r) => r.do === 'window').length, 1);
+  assert.equal(captures.filter((r) => r.do === 'finish').length, 2);
+  assert.ok(!existsSync(dir));
+  assert.equal(getLook(ids[0]), null);
+});
+
+test('a deferred picture keeps its original deadline and a cancelled or invalid reply cannot route', async (t) => {
+  await setUp();
+  helper();
+  const clock = fakeClock();
+  t.after(() => useLookClock(null));
+  for (const scenario of ['cancel', 'invalid', 'defer', 'repeated', 'expired']) {
+    const shot = await pillLook(NOTES);
+    assert.ok('look' in shot);
+    const id = shot.look.id;
+    const capture = getLook(id)!;
+    const cancel = new AbortController();
+    const fake = fakeCli(() => {
+      if (scenario === 'cancel') cancel.abort();
+      clock.to(capture.at + (scenario === 'expired' ? FIVE_MINUTES : 1000));
+      return {
+        value: { response: scenario === 'invalid' ? 'messages' : 'defer', text: '', steps: [] }
+      };
+    });
+    useCliRunner(fake.runner);
+    const answer = await pillAsk(
+      'screen',
+      NOTES,
+      'Help with this field.',
+      [id],
+      undefined,
+      false,
+      cancel.signal
+    );
+    if (scenario === 'repeated') {
+      assert.deepEqual(answer, { deferred: true });
+      const again = await pillAsk('screen', NOTES, 'Help with this field.', [id]);
+      assert.ok('error' in again);
+    } else if (scenario === 'defer') {
+      assert.deepEqual(answer, { deferred: true });
+      assert.equal(clock.waiting(), 1);
+      clock.to(capture.at + FIVE_MINUTES);
+    } else assert.ok('error' in answer, scenario);
+    assert.ok(!existsSync(capture.dir));
+    assert.equal(clock.waiting(), 0);
+    assert.equal(fake.runs.length, 1);
+  }
+});
+
 test('the AI chooses a preview from the live request alone, with no screen or tools', async () => {
   const { pillPresentation } = await import('../src/lib/server/pill.ts');
   await setUp();
@@ -985,10 +1139,12 @@ test('an open screen answer keeps verified marks, edits by id and forgets on clo
   }
   const first = await ask('What timepiece is this?');
   assert.ok(screenOpen(first.exchange, true));
+  assert.ok(fake.runs[0].args.includes('--include-partial-messages'));
   const second = await ask('Show me a button.', first.exchange, false, false, { x: -500, y: 150 });
   const promptAt = (index: number) =>
     JSON.parse(fake.runs[index].input!).message.content.at(-1).text as string;
   const prompt = promptAt(1);
+  assert.ok(!fake.runs[1].args.includes('--include-partial-messages'));
   assert.match(prompt, /<their_words_([a-z0-9]+)>.*See the dial.*Timer dial.*<\/their_words_\1>/);
   assert.match(prompt, /"x":100,"y":200/);
   assert.doesNotMatch(prompt, /"bounds":|windowID/);
@@ -1498,3 +1654,59 @@ test(
     }
   }
 );
+
+test('local speech starts on a whole first line and needs the same final line and exchange', async () => {
+  const { screenSpeech, takeSpeech, forgetSpeech } =
+    await import('../src/lib/server/screen-speech.ts');
+  const made: string[] = [];
+  const make = async (line: string) => {
+    made.push(line);
+    return { type: 'audio/wav', audio: Buffer.from('test') };
+  };
+  function start(signal?: AbortSignal, name = 'StructuredOutput') {
+    const warm = screenSpeech(signal, make);
+    warm.event({
+      type: 'stream_event',
+      event: { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', name } }
+    });
+    function append(partial_json: string, index = 1) {
+      warm.event({
+        type: 'stream_event',
+        event: {
+          type: 'content_block_delta',
+          index,
+          delta: { type: 'input_json_delta', partial_json }
+        }
+      });
+    }
+    return { ...warm, append };
+  }
+  const line = 'Look for "Time".';
+  const prefix = '{"text":"A clock.","steps":[{"speech":';
+  const body = prefix + JSON.stringify(line);
+  start(undefined, 'Other').append(body);
+  start().append(prefix + JSON.stringify(KEY));
+  start().append(prefix + JSON.stringify('a'.repeat(1001)));
+  const early = start();
+  early.append(body, 2);
+  early.append(body.slice(0, -1));
+  assert.deepEqual(made, []);
+  early.append('","marks":[');
+  early.append(']}]}');
+  assert.deepEqual(made, [line]);
+  assert.equal(takeSpeech('one', line), undefined);
+  early.confirm('one', line);
+  assert.equal(takeSpeech('another', line), undefined);
+  assert.equal((await takeSpeech('one', line))?.type, 'audio/wav');
+  assert.equal(takeSpeech('one', line), undefined);
+  for (const reason of ['revised', 'private', 'closed', 'cancelled']) {
+    const controller = new AbortController();
+    const next = start(controller.signal);
+    next.append(body);
+    if (reason === 'cancelled') controller.abort();
+    next.confirm('two', reason === 'revised' ? 'Changed' : line);
+    if (reason === 'closed') forgetSpeech('two');
+    assert.equal(takeSpeech('two', reason === 'private' ? 'One private item.' : line), undefined);
+    assert.equal(takeSpeech('two', line), undefined);
+  }
+});

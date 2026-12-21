@@ -5,6 +5,7 @@
 // the picture and reads it on this Mac; `pillAsk` sends it with the question, through the panel's
 // own prompt and gate (`overlay.ts`), and removes it. The switch "Let Uuli see the window when you
 // ask" is checked at both steps.
+import { screenSpeech, forgetSpeech } from './screen-speech.ts';
 import { randomUUID } from 'node:crypto';
 import type { AccessChoice } from '@uuli/contract';
 import { neverPictured } from './screen/protected.ts';
@@ -24,6 +25,7 @@ import { holdEditor, finishEditor } from './screen/editor.ts';
 import { desktopDev } from './homes.ts';
 import {
   claimLook,
+  deferLooks,
   dropLook,
   endLook,
   getLook,
@@ -239,6 +241,7 @@ export function screenOpen(id: string, open: boolean) {
   if (!entry) return false;
   clearTimeout(entry.timer);
   if (!open) {
+    forgetSpeech(id);
     return exchanges.delete(id);
   }
   // Reap an abandoned response if the webview goes away without closing.
@@ -314,7 +317,7 @@ export async function continueScreen(id: string) {
 
 /** An ask from the pill, with the looks it took. Each look is used once and removed. */
 export async function pillAsk(
-  mode: 'draft' | 'explain' | 'ask' | 'agent' | 'form' | 'annotate' | 'compose',
+  mode: 'draft' | 'explain' | 'ask' | 'agent' | 'form' | 'annotate' | 'screen' | 'compose',
   ctx: PillContext,
   instruction: string | undefined,
   lookIds: string[],
@@ -329,8 +332,9 @@ export async function pillAsk(
     return { error: 'Mark up to six windows per question.' };
   }
   const ids = lookIds;
-  // Each look is the ask's from here: off its five-minute timer, and removed when the ask ends.
+  // Only a deferral can return the captures to this ask, with their original deadline.
   const looks = ids.flatMap((id) => claimLook(id) ?? []);
+  let deferred = false;
   try {
     if (looks.length !== ids.length)
       return { error: 'That picture is gone: Uuli keeps one only a few minutes. Ask again.' };
@@ -351,7 +355,7 @@ export async function pillAsk(
         return { error: 'Window access changed. Ask again.' };
       return draft;
     }
-    if (mode === 'agent' || mode === 'form' || mode === 'annotate') {
+    if (mode === 'agent' || mode === 'form' || mode === 'annotate' || mode === 'screen') {
       const question =
         instruction?.trim() || (mode === 'form' ? 'Fill this form with my information.' : '');
       if (!question) return { error: INPUT_WARNING };
@@ -363,16 +367,20 @@ export async function pillAsk(
           error:
             'Window context requires full text access for this AI. Turn off Current window to ask without it.'
         };
-      if (mode === 'annotate') {
+      if (mode === 'annotate' || mode === 'screen') {
         if (!looks.length) return { error: 'Include the current window or mark a region first.' };
+        // An already masked picture may finish the handoff, never start another one.
+        if (mode === 'screen' && looks.some((look) => look.sent))
+          return { error: 'Ask again with a fresh picture.' };
         const view = screenView(ctx.pid, looks);
-        const entry = previous && view ? exchanges.get(previous) : undefined;
+        const entry = mode === 'annotate' && previous && view ? exchanges.get(previous) : undefined;
         const prior =
           entry && !entry.chat && entry.view === view
             ? scrolled
               ? { ...entry, drawings: [] }
               : entry
             : undefined;
+        const early = spoken ? screenSpeech(signal) : undefined;
         const answer = await overlayAsk(
           mode,
           { app: ctx.app },
@@ -380,7 +388,8 @@ export async function pillAsk(
           looks,
           [],
           signal,
-          prior ? screenReference(prior) : undefined
+          prior ? screenReference(prior) : undefined,
+          early?.event
         );
         if (
           !(await pillSees()).on ||
@@ -389,6 +398,12 @@ export async function pillAsk(
           return { error: 'Window access changed. Ask again.' };
         if (signal?.aborted) return { error: 'Request cancelled.' };
         if ('error' in answer) return answer;
+        if (mode === 'screen' && answer.deferred) {
+          deferred = deferLooks(looks);
+          return deferred
+            ? { deferred: true as const }
+            : { error: 'That picture expired. Ask again.' };
+        }
         if (sensitiveInput(answer.text)) return { error: INPUT_WARNING };
         const { x, y } = looks[0].origin;
         const retained =
@@ -411,6 +426,7 @@ export async function pillAsk(
           }
         ].slice(-12);
         const exchange = rememberScreen({ view, turns, drawings, next });
+        early?.confirm(exchange, steps?.[0]?.speech);
         return {
           ...answer,
           exchange,
@@ -483,7 +499,9 @@ export async function pillAsk(
     }
     return await overlayAsk(mode, context, instruction, looks, [], signal);
   } finally {
-    for (const look of looks) endLook(look);
-    for (const id of lookIds) dropLook(id);
+    if (!deferred) {
+      for (const look of looks) endLook(look);
+      for (const id of lookIds) dropLook(id);
+    }
   }
 }

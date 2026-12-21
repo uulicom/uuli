@@ -64,6 +64,7 @@ function insertOutcome(answer: Awaited<ReturnType<typeof pillInsert>>): Action['
  * - { action: 'typing-access' }: check Accessibility without focusing a field.
  * - { action: 'look', context, rect? }: one picture of the app's front window, or of `rect` (in
  *   points from the main screen's top left). Answers { look }, { need: 'switch' } or { error }.
+ * - { action: 'screen', instruction, looks }: answer directly or defer to the words-only choice.
  * - { action: 'annotate', instruction, looks }: a masked picture answer with drawing data.
  * - { action: 'forget', looks }: looks the user took back before asking.
  * - { action: 'draft' | 'explain' | 'ask', context, instruction?, looks? }: the answer, as the
@@ -295,6 +296,7 @@ export async function POST({ request }) {
     body.action === 'draft' ||
     body.action === 'explain' ||
     body.action === 'ask' ||
+    body.action === 'screen' ||
     body.action === 'annotate' ||
     body.action === 'agent' ||
     body.action === 'form'
@@ -314,11 +316,13 @@ export async function POST({ request }) {
         body.scrolled === true
       );
       reason =
-        'reason' in answer && answer.reason === 'denied'
-          ? 'denied'
-          : 'error' in answer
-            ? 'failed'
-            : 'ok';
+        'deferred' in answer && answer.deferred
+          ? 'deferred'
+          : 'reason' in answer && answer.reason === 'denied'
+            ? 'denied'
+            : 'error' in answer
+              ? 'failed'
+              : 'ok';
       return json(answer);
     } finally {
       report(body.action, reason, Math.min(looks.length, MOST_LOOKS));

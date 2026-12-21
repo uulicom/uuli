@@ -2,6 +2,7 @@ import { record } from '#lib/server/diagnostics.ts';
 import type { Fields } from '#lib/server/diagnostic-events.ts';
 import { json } from '@sveltejs/kit';
 import { isUnavailable } from '@uuli/platform';
+import { takeSpeech } from '#lib/server/screen-speech.ts';
 import { speak, speakable } from '#lib/server/voice.ts';
 
 /**
@@ -13,7 +14,11 @@ export async function POST({ request }) {
   const started = performance.now();
   let reason: Fields<'voice.synthesis'>['reason'] = 'failed';
   try {
-    const { text, localOnly } = (await request.json()) as { text?: string; localOnly?: boolean };
+    const { text, localOnly, exchange } = (await request.json()) as {
+      text?: string;
+      localOnly?: boolean;
+      exchange?: unknown;
+    };
     if (typeof text !== 'string' || !text.trim()) {
       reason = 'empty';
       return new Response('empty', { status: 400 });
@@ -23,9 +28,15 @@ export async function POST({ request }) {
       reason = 'skipped';
       return new Response(null, { status: 204 });
     }
-    const out = await speak(words, localOnly === true ? { provider: 'uuli' } : undefined, {
-      checked: true
-    });
+    const prepared =
+      localOnly === true && typeof exchange === 'string'
+        ? await takeSpeech(exchange, words)
+        : undefined;
+    const out =
+      prepared ??
+      (await speak(words, localOnly === true ? { provider: 'uuli' } : undefined, {
+        checked: true
+      }));
     if (isUnavailable(out)) {
       reason = 'unavailable';
       return json(out);

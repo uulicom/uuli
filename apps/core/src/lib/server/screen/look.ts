@@ -227,11 +227,7 @@ export function dropLook(id: string): void {
   removeFiles(look);
 }
 
-/**
- * Hands a waiting look to its ask, once: it leaves the waiting looks and its timer, so the time
- * limit cannot pull the picture from under the ask that is sending it. The ask must call
- * `endLook` when it is over, however it ends; an ask has its own time limit.
- */
+// A claimed look stays off its timer during the call. End it or put it back on deferral.
 export function claimLook(id: string, now = clock.now()): Look | null {
   const look = getLook(id, now);
   if (!look) return null;
@@ -239,6 +235,18 @@ export function claimLook(id: string, now = clock.now()): Look | null {
   clock.cancel(timers.get(id));
   timers.delete(id);
   return look;
+}
+
+// Return the original captures only for the next step of this ask. Never extend their lifetime.
+export function deferLooks(claimed: Look[]): boolean {
+  const now = clock.now();
+  if (
+    looks.size + claimed.length > MOST_LOOKS ||
+    claimed.some((look) => now - look.at >= LOOK_MS || looks.has(look.id))
+  )
+    return false;
+  for (const look of claimed) waitForAsk(look, LOOK_MS - (now - look.at));
+  return true;
 }
 
 /** Removes a claimed look once its ask is over. */
@@ -566,13 +574,16 @@ export async function takeLook(
     dir,
     at: now
   };
+  waitForAsk(look, LOOK_MS);
+  return look;
+}
+
+function waitForAsk(look: Look, remaining: number) {
   looks.set(look.id, look);
-  // The limit is a timer set here, in the core, so no page and no later call has to enforce it.
   timers.set(
     look.id,
-    clock.after(LOOK_MS, () => dropLook(look.id))
+    clock.after(remaining, () => dropLook(look.id))
   );
-  return look;
 }
 
 /**
