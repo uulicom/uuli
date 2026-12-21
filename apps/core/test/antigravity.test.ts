@@ -318,11 +318,11 @@ describe('Antigravity stream parsing and tool accounting', () => {
     assert.ok(events.some((e) => e.type === 'result'));
   });
 
-  test('only explicit Auto grants blanket approval in a sandbox with live tools', async () => {
+  test('sandboxed chats allow only Uuli MCP tools regardless of composer mode', async () => {
     for (const mode of [undefined, 'ask', 'plan', 'edits', 'approve', 'auto'] as const) {
       const cwd = join(root, 'agy-live-' + mode);
       mkdirSync(cwd, { recursive: true });
-      const expected = mode === 'auto' ? 'auto' : mode === 'edits' ? 'accept-edits' : 'plan';
+
       let called = false;
       await agyTurn(
         {
@@ -340,17 +340,45 @@ describe('Antigravity stream parsing and tool accounting', () => {
         async ({ args }) => {
           called = true;
           assert.ok(args.includes('--sandbox'));
-          assert.equal(args.includes('--dangerously-skip-permissions'), mode === 'auto');
-          assert.equal(args[args.indexOf('--mode') + 1], expected);
-          assert.equal(
-            JSON.parse(readFileSync(args[args.indexOf('--settings') + 1], 'utf8')).agentMode,
-            expected
-          );
+          assert.ok(!args.includes('--dangerously-skip-permissions'));
+          assert.ok(!args.includes('--mode'));
+          assert.deepEqual(JSON.parse(readFileSync(args[args.indexOf('--settings') + 1], 'utf8')), {
+            agentMode: 'plan',
+            permissions: {
+              allow: ['mcp(uuli-local/*)'],
+              deny: ['command(*)', 'write_file(*)', 'read_url(*)', 'execute_url(*)']
+            }
+          });
           return { code: 0, stdout: '', stderr: '', timedOut: false };
         }
       );
       assert.ok(called);
     }
+  });
+
+  test('a search without live tools grants no MCP exception and keeps URL execution blocked', async () => {
+    const cwd = join(root, 'agy-search');
+    mkdirSync(cwd, { recursive: true });
+    await agyTurn(
+      {
+        agent: AGY_AGENT,
+        cwd,
+        system: 'Sys',
+        prompt: 'Search',
+        pictures: [],
+        search: true,
+        schema: null,
+        ms: 5000
+      },
+      async ({ args }) => {
+        assert.ok(!args.includes('--dangerously-skip-permissions'));
+        assert.deepEqual(JSON.parse(readFileSync(args[args.indexOf('--settings') + 1], 'utf8')), {
+          agentMode: 'plan',
+          permissions: { allow: [], deny: ['command(*)', 'write_file(*)', 'execute_url(*)'] }
+        });
+        return { code: 0, stdout: '', stderr: '', timedOut: false };
+      }
+    );
   });
 
   test('passes private --add-dir MCP config in native Auto mode without writing to the worktree', async () => {
@@ -493,7 +521,7 @@ describe('callAi integration with Antigravity', () => {
     useCliRunner(async (run) => {
       runCwd = run.cwd;
       assert.ok(!run.args.includes('--dangerously-skip-permissions'));
-      assert.equal(run.args[run.args.indexOf('--mode') + 1], 'plan');
+      assert.ok(!run.args.includes('--mode'));
       const mcpPath = join(run.cwd, '.agents', 'mcp_config.json');
       mcpJson = readFileSync(mcpPath, 'utf8');
       assert.ok(!run.args.join(' ').includes('Bearer'), 'token must never appear in argv');

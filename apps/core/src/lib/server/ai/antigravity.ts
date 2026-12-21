@@ -362,12 +362,25 @@ export interface AgyTurn {
 export async function agyTurn(t: AgyTurn, runCli: CliRunner) {
   const { cwd, agent, signal, live, native } = t;
   const settingsPath = join(cwd, 'agy-settings.json');
-  // A private MCP server supplies tools, never consent. There is no Ask mode
-  // in agy print sessions. Keep the conservative default for those turns.
-  const auto = !!live && t.mode === 'auto';
-  if (native && !auto) throw new Error('Native Antigravity work requires Auto mode.');
-  const agentMode = auto ? 'auto' : live && t.mode === 'edits' ? 'accept-edits' : 'plan';
-  const sessionSettings = { agentMode };
+  // Only a verified native Auto session may bypass provider prompts. In
+  // print mode agy otherwise refuses even Uuli's own guarded MCP calls.
+  if (native && (!live || t.mode !== 'auto')) {
+    throw new Error('Native Antigravity work requires Auto mode.');
+  }
+  const sessionSettings = native
+    ? { agentMode: 'auto' }
+    : {
+        agentMode: 'plan',
+        permissions: {
+          allow: live ? ['mcp(' + LIVE_SERVER + '/*)'] : [],
+          deny: [
+            'command(*)',
+            'write_file(*)',
+            ...(t.search ? [] : ['read_url(*)']),
+            'execute_url(*)'
+          ]
+        }
+      };
   writeFileSync(settingsPath, JSON.stringify(sessionSettings), { flag: 'wx', mode: 0o600 });
 
   if (live) {
@@ -413,9 +426,8 @@ export async function agyTurn(t: AgyTurn, runCli: CliRunner) {
     '--settings',
     settingsPath
   ];
-  args.push('--mode', agentMode);
-  if (auto) args.push('--dangerously-skip-permissions');
   if (native) {
+    args.push('--mode', 'auto', '--dangerously-skip-permissions');
     if (live) args.push('--add-dir', cwd);
     if (native.thread?.resume) args.push('--conversation', native.thread.resume);
   } else {
