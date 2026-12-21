@@ -387,6 +387,27 @@ test('an AI that gives nothing back says so on its step', async () => {
   assert.equal(ask.provider, 'claude');
 });
 
+test('memory activity shows the search alone when empty and counts when it finds something', async () => {
+  const { activityRows, liveActivityRows } = await import('../src/lib/chats/progress.ts');
+  const empty = { evidence: [], withheld: [], omitted: [], gaps: [] };
+  const progress = new AnswerProgress('Find the orchard', []);
+  progress.looking();
+  progress.found(empty);
+  const [live] = liveActivityRows(progress.view().steps);
+  assert.equal(live.text, 'Looking through your memory');
+  assert.equal(live.detail, undefined);
+  const [saved] = progress.finish().steps;
+  assert.equal(saved.detail, undefined);
+  assert.ok(saved.end !== undefined);
+  const old = { ...saved, detail: 'nothing close to this' };
+  assert.equal(activityRows([old])[0].detail, undefined);
+
+  const match = new AnswerProgress('Find the orchard', []);
+  match.looking();
+  match.found({ ...empty, evidence: [{ cite: 'topic:1', text: 'Orchard', n: 1 }] });
+  assert.equal(activityRows(match.finish().steps)[0].detail, '1 topic');
+});
+
 test('activity groups keep counts across intervening steps and keep overlapping calls visible', async () => {
   const { activityRows, ACTIVITY_PAGE } = await import('../src/lib/chats/progress.ts');
   const msg = {

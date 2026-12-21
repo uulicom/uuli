@@ -186,6 +186,10 @@ export function activityRows(steps: readonly Step[]): ActivityRow[] {
     rows.delete(key);
     rows.set(key, {
       ...step,
+      // Older chats saved an empty search as a message.
+      ...(step.kind === 'memory' && step.detail === 'nothing close to this'
+        ? { detail: undefined }
+        : {}),
       key,
       count: (previous?.count ?? 0) + 1,
       failures: (previous?.failures ?? 0) + (step.failed ? 1 : 0)
