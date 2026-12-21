@@ -1,4 +1,8 @@
 <script lang="ts">
+  import { tick } from 'svelte';
+  import { send } from '../api.ts';
+  import { refresh } from './pulls.svelte.ts';
+  import { serviceId, type PreviewActivity } from './resources.ts';
   import Icon from '../ui/Icon.svelte';
   import { resources, respondToPreview, controlPreview, stopAllPreviews } from './pulls.svelte.ts';
   import { serviceLabel, type PreviewNotice, type Preview } from './resources.ts';
@@ -15,6 +19,74 @@
       busy = '';
     }
   }
+  const tasks = $derived(resources.activity?.filter((row) => row.chat === chat) ?? []);
+  let viewer = $state<HTMLDialogElement>();
+  let selected = $state<PreviewActivity>();
+  let output = $state('');
+  let follow = $state(true);
+  let pane = $state<HTMLElement>();
+  const readLog = (s: PreviewActivity, action?: 'stop' | 'dismiss') =>
+    send<{ text?: string; exit?: string }>(
+      '/api/chats/' + encodeURIComponent(s.chat) + '/work',
+      'POST',
+      { session: s.session, previewOutput: s.token, action }
+    );
+  async function end(s: PreviewActivity) {
+    if (busy) return;
+    busy = s.token;
+    try {
+      await readLog(s, s.exit ? 'dismiss' : 'stop');
+      if (selected?.token === s.token) viewer?.close();
+      await refresh();
+    } catch {
+      output = 'The service list changed. Check the latest status.';
+    } finally {
+      busy = '';
+    }
+  }
+  function inspect(row: PreviewActivity) {
+    expanded = false;
+    output = '';
+    follow = true;
+    selected = row;
+    viewer?.showModal();
+  }
+  $effect(() => {
+    const row = selected;
+    if (!row) return;
+    if (chat !== row.chat) {
+      viewer?.close();
+      return;
+    }
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function loadLog(target: PreviewActivity) {
+      try {
+        const result = await readLog(target);
+        if (stopped) return;
+        if (result.text === undefined) {
+          output = 'This service has stopped.';
+          return;
+        }
+        output = result.text;
+        await tick();
+        if (stopped) return;
+        if (follow && pane) pane.scrollTop = pane.scrollHeight;
+        if (result.exit) {
+          if (!target.exit) selected = { ...target, exit: result.exit };
+          return;
+        }
+      } catch {
+        if (!stopped) output = 'Waiting for the service…';
+      }
+      if (!stopped) timer = setTimeout(() => void loadLog(target), 600);
+    }
+    void loadLog(row);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  });
   let expanded = $state(false);
   let busy = $state('');
   let region = $state<HTMLElement>();
@@ -48,6 +120,72 @@
     if (e.key === 'Escape') expanded = false;
   }}
 />
+<dialog
+  bind:this={viewer}
+  aria-labelledby={uid + '-title'}
+  onclose={() => {
+    selected = undefined;
+    output = '';
+  }}
+  class="m-auto w-[calc(100%-2rem)] max-w-3xl rounded-16 border border-border-control bg-surface-card text-content-primary shadow-3 backdrop:bg-surface-window/70"
+>
+  {#if selected}
+    <header class="flex items-center gap-3 px-4 py-3">
+      <Icon name="server" size={16} />
+      <h2 id={uid + '-title'} class="min-w-0 flex-1 truncate text-body font-semibold">
+        {serviceLabel(selected) || 'Development server'} · Logs
+      </h2>
+      <button type="button" class={chip} aria-label="Close logs" onclick={() => viewer?.close()}>
+        <Icon name="x" size={16} />
+      </button>
+    </header>
+    <pre
+      bind:this={pane}
+      role="region"
+      aria-label="Server output"
+      class="copyable h-[min(54dvh,34rem)] overflow-auto bg-surface-inset p-4 font-mono text-caption whitespace-pre-wrap break-all"
+      onscroll={() => {
+        if (pane) follow = pane.scrollHeight - pane.clientHeight - pane.scrollTop < 8;
+      }}>{output || 'Waiting for output…'}</pre>
+    <footer class="flex items-center gap-3 px-4 py-3 text-caption text-content-secondary">
+      <span class="flex-1">{selected.exit || 'Live · Last 300 lines'}</span>
+      {#if !follow}
+        <button
+          type="button"
+          class="{chip} text-accent-label"
+          onclick={() => {
+            follow = true;
+            if (pane) pane.scrollTop = pane.scrollHeight;
+          }}
+        >
+          Jump to latest
+        </button>
+      {/if}
+      {#if !selected.exit}<button
+          type="button"
+          disabled={!!busy}
+          class="{chip} text-status-danger-label"
+          onclick={() => selected && end(selected)}
+        >
+          Stop
+        </button>{/if}
+    </footer>
+  {/if}
+</dialog>
+{#each tasks as task (task.token)}
+  <div class="mt-1 flex items-center gap-2 text-caption text-content-secondary">
+    <Icon name="server" size={14} />
+    <span class="min-w-0 truncate">
+      {serviceLabel(task) || 'Development server'} · {task.exit || 'Starting…'}
+    </span>
+    <button type="button" class="{chip} text-accent-label" onclick={() => inspect(task)}>
+      Logs
+    </button>
+    <button type="button" class={chip} disabled={!!busy} onclick={() => end(task)}>
+      {task.exit ? 'Dismiss' : 'Stop'}
+    </button>
+  </div>
+{/each}
 {#each notices as n (n.token)}
   <div class="mt-1 flex flex-wrap items-center gap-1.5 text-caption text-content-secondary">
     <Icon name="server" size={14} />
@@ -59,7 +197,13 @@
       onclick={() => respond(n)}
       title={n.omit ? 'Skip only for this launch. Folder Settings stay unchanged.' : undefined}
     >
-      {busy === n.token ? 'Starting…' : n.omit ? 'Start without ' + n.omit.join(', ') : 'Restart'}
+      {busy === n.token
+        ? 'Starting…'
+        : n.omit
+          ? 'Start without ' + n.omit.join(', ')
+          : n.reason === 'restore'
+            ? 'Restart previous servers'
+            : 'Restart'}
     </button>
     <a
       class="{chip} text-accent-label"
@@ -172,7 +316,14 @@
                 </button>
                 <button
                   type="button"
-                  class="ms-auto shrink-0 rounded-6 border border-border-subtle px-2 py-1 hover:text-status-danger-label"
+                  class="{chip} ms-auto text-accent-label"
+                  onclick={() => inspect({ ...s, token: serviceId(s) })}
+                >
+                  Logs
+                </button>
+                <button
+                  type="button"
+                  class="shrink-0 rounded-6 border border-border-subtle px-2 py-1 hover:text-status-danger-label"
                   disabled={!!busy}
                   title={s.dynamic ? 'Stop this command and all its ports' : 'Stop server'}
                   aria-label={s.dynamic

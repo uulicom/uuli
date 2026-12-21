@@ -31,13 +31,14 @@
   const uid = $props.id();
   let now = $state(Date.now());
   const deadline = $derived(Date.parse(session.ends));
-  const remaining = $derived(deadline - now);
+  const remaining = $derived(session.developerSession ? Infinity : deadline - now);
   const soon = $derived(remaining <= 30 * 60_000);
   const until = $derived(clock(new Date(session.ends)));
   const when = $derived(
     until + (new Date(deadline).toDateString() !== new Date(now).toDateString() ? ' tomorrow' : '')
   );
   $effect(() => {
+    if (session.developerSession) return;
     const end = deadline;
     let timer: ReturnType<typeof setTimeout>;
     function update() {
@@ -453,7 +454,9 @@
             : grant.kind === 'fetchesFine'
               ? 'Package managers and Git can use the internet.'
               : 'Uuli can commit its changes here without asking again. This does not allow pushing.'}
-          Access lasts until {when}.
+          Access lasts until {session.developerSession
+            ? 'you end the session or turn off Developer Mode'
+            : when}.
         </p>
       </div>
       <div class="ms-auto flex flex-wrap gap-1">
@@ -537,12 +540,14 @@
         class="row pressable text-caption ms-auto flex items-center gap-1.5 px-2 py-1.5 {soon
           ? 'bg-status-caution-surface text-status-caution-label'
           : 'hover:text-content-primary'}"
-        title="Review and renew session access"
+        title={session.developerSession
+          ? 'Review session access'
+          : 'Review and renew session access'}
         aria-expanded={panel === 'details'}
         onclick={() => (panel = panel === 'details' ? null : 'details')}
       >
         <Icon name="clock" size={14} />
-        {#if soon}{remaining <= 0
+        {#if session.developerSession}Developer Mode{:else if soon}{remaining <= 0
             ? 'Access ended'
             : 'Access ends in ' + Math.ceil(remaining / 60_000) + ' min'}
         {:else}{session.commands
@@ -754,23 +759,29 @@
           {/if}
         </dl>
         <div class="border-border-subtle divide-border-subtle divide-y border-y">
-          <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2">
-            <div class="min-w-0 flex-1 basis-56">
-              <p class="font-medium">Session access until {when}</p>
-              <p class="text-caption text-content-muted">
-                Renew current permissions for 8 hours from now. When access ends, servers stop and
-                your files stay here.
-              </p>
+          {#if session.developerSession}
+            <p class="text-caption text-content-muted py-2">
+              Access stays on until you end this session or turn off Developer Mode.
+            </p>
+          {:else}
+            <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2">
+              <div class="min-w-0 flex-1 basis-56">
+                <p class="font-medium">Session access until {when}</p>
+                <p class="text-caption text-content-muted">
+                  Renew current permissions for 8 hours from now. When access ends, servers stop and
+                  your files stay here.
+                </p>
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={busy || remaining <= 0}
+                onclick={() => void post({ session: session.id, renew: true, ends: session.ends })}
+              >
+                Renew for 8 hours
+              </Button>
             </div>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={busy || remaining <= 0}
-              onclick={() => void post({ session: session.id, renew: true, ends: session.ends })}
-            >
-              Renew for 8 hours
-            </Button>
-          </div>
+          {/if}
           <div class="flex flex-wrap items-center justify-between gap-3 py-2">
             <div class="min-w-0 flex-1 basis-56">
               <p class="font-medium">New files and edits</p>

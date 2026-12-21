@@ -12,7 +12,7 @@ import {
 } from '../live/dev-tools.ts';
 import { chatAccess, sameProfile } from '../chat-context.ts';
 
-import { sessionOf } from '../live/session.ts';
+import { sessionOf, watchGrant } from '../live/session.ts';
 import { openGate } from '../gate/index.ts';
 import type { BindInput } from './steering.ts';
 import { requestedModel } from '../diagnostic-ai.ts';
@@ -731,10 +731,13 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     if (live && ask) live.ask = ask;
     const revoked = new AbortController();
     const monitor =
-      live?.native &&
-      setInterval(() => {
-        if (!live.native?.current()) revoked.abort();
-      }, 500);
+      live?.native && live.chat !== null
+        ? watchGrant(
+            live.chat,
+            () => !!live.native?.current(),
+            () => revoked.abort()
+          )
+        : undefined;
     const requestSignal = monitor
       ? AbortSignal.any([asked.signal ?? sharing, revoked.signal])
       : asked.signal;
@@ -753,7 +756,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       clock
     ).finally(() => {
       releaseFiles?.();
-      if (monitor) clearInterval(monitor);
+      monitor?.();
       if (live && live.ask === ask) delete live.ask;
       if (questionCall) closePermitCall(questionCall);
       asked.bindInput?.();

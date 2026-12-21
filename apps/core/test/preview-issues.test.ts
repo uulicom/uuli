@@ -35,3 +35,17 @@ test('bind, port, permissions and missing dependency failures have distinct advi
     assert.equal(e.issue(), issue);
   }
 });
+
+test('server tails withhold partial matches, mask across chunks and trim long builds', async () => {
+  const { previewLog } = await import('../src/lib/server/live/preview-log.ts');
+  const log = previewLog(['demo-key']);
+  log.observe('one\\n'.repeat(400) + 'failure demo-');
+  assert.doesNotMatch(log.read(), /demo-/);
+  log.observe('key near file.ts');
+  assert.match(log.read(), /failure \[private\] near file.ts/);
+  log.observe('x'.repeat(50_000) + 'demo-key' + 'a'.repeat(32765));
+  assert.doesNotMatch(log.read(), /key/);
+  assert.match(log.read(), /Earlier output trimmed/);
+  log.observe('\n'.repeat(500) + 'last');
+  assert.ok(log.read().split('\n').length <= 301);
+});

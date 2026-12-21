@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, copyFileSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { mock, test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -194,8 +194,8 @@ test('early helper 404s wait for a browser target and many ports count once per 
     ready: false,
     httpStatus: 404
   }));
-  assert.equal(previewSettled(helpers, undefined, 20000), false);
-  assert.equal(previewSettled(helpers, 4245, 500), false);
+  assert.equal(previewSettled(helpers, undefined), false);
+  assert.equal(previewSettled(helpers, 4245), false);
   const site = {
     ...helpers[0],
     token: 'site',
@@ -205,7 +205,7 @@ test('early helper 404s wait for a browser target and many ports count once per 
     primary: true
   };
   const rows = [...helpers, site];
-  assert.equal(previewSettled(rows, 4245, 8000), true);
+  assert.equal(previewSettled(rows, 4245), true);
   const groups = byService([...rows, { ...site, launchId: 'other', port: 4000 }]);
   assert.equal(groups.length, 2);
   assert.equal(groups[0].port, 4245);
@@ -354,5 +354,44 @@ test(
       }
       assert.equal(commandsRunning(s.folder), 0);
     }
+  }
+);
+
+test(
+  'a trusted install runs package scripts and rejects arbitrary setup commands',
+  macOnly,
+  async () => {
+    const { runTrustedPreview } = await import('../src/lib/server/live/trusted-preview.ts');
+    const { previewLog } = await import('../src/lib/server/live/preview-log.ts');
+    const s = project('trusted-install');
+    json(s.folder, 'package.json', {
+      name: 'sample',
+      version: '1.0.0',
+      scripts: { postinstall: 'node after.cjs' }
+    });
+    json(s.folder, 'package-lock.json', {
+      name: 'sample',
+      lockfileVersion: 3,
+      packages: { '': { name: 'sample', version: '1.0.0', hasInstallScript: true } }
+    });
+    writeFileSync(
+      join(s.folder, 'after.cjs'),
+      "require('fs').writeFileSync('installed','ok');console.log('installed locally')"
+    );
+    writeFileSync(join(s.folder, '.npmrc'), 'offline=true\naudit=false\nfund=false\n');
+    const evidence = previewLog();
+    const install = (command: string) =>
+      runTrustedPreview(
+        {
+          folder: s.folder,
+          argv: ['/bin/bash', '--noprofile', '--norc', '-c', command],
+          preview: { port: 0, onGroup: () => {}, remaining: () => 30000, evidence }
+        },
+        true
+      );
+    await assert.rejects(install('npm ci && echo bad'));
+    assert.equal((await install('npm ci')).code, 0, evidence.read());
+    assert.ok(existsSync(join(s.folder, 'installed')));
+    assert.match(evidence.read(), /installed locally/);
   }
 );

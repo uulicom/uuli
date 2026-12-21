@@ -80,11 +80,15 @@ mock.module('../src/lib/server/live/box.ts', {
         internet?: boolean;
         port: number;
         variables?: Record<string, string>;
+        evidence?: { observe: (chunk: string) => void };
         onGroup: (pid: number) => void;
       };
       signal: AbortSignal;
     }) => {
       seen = preview.variables;
+      preview.evidence?.observe('SyntaxError: unexpected token at line 42');
+      if (preview.variables?.STORE_API_KEY)
+        preview.evidence?.observe(' ' + preview.variables.STORE_API_KEY);
       if (failStart)
         return { started: true, code: 1, previewIssue: 'A required dependency is missing.' };
       running = true;
@@ -622,6 +626,12 @@ test('private folder setup needs review in Auto and launches only the approved s
       for (let i = 0; i < 2; i++) {
         const attempt = await manageServer(turn, { action: 'start' });
         assert.match(attempt.notes.join(' '), /required dependency is missing/);
+        assert.match(attempt.lines[0].passage!.passage, /SyntaxError/);
+        assert.equal(attempt.lines[0].passage!.mine, false);
+        const recent = await manageServer(turn, { action: 'logs' });
+        assert.match(recent.lines[0].passage!.passage, /line 42/);
+        assert.match(recent.lines[0].passage!.passage, /\[private\]/);
+        assert.ok(!JSON.stringify(recent).includes(token));
         assert.equal(permitAsks().length, 0);
       }
       await decline(manageServer(turn, { action: 'start' }), 'dev-server');
@@ -786,7 +796,16 @@ test('named multi-service launches isolate variables, respect browser targets an
       native.services.map((s) => s.command)
     );
     await manageServer(turn, { action: 'stop', configuration: full.name });
+    session.preset!.native = { root: session.folder, developer: 'fixture', connections: [] };
     assert.equal((await start()).actionOutcome, 'changed');
+    const before = revision;
+    revision = 'd'.repeat(40);
+    const { sessionChanged } = await import('../src/lib/server/live/session-events.ts');
+    sessionChanged();
+    await new Promise((r) => setTimeout(r, 150));
+    assert.ok(activePorts.has(4321));
+    revision = before;
+    delete session.preset!.native;
     assert.equal(permitAsks().length, 0);
     await manageServer(turn, { action: 'stop', configuration: full.name });
     const audit = await mem.db.query(
