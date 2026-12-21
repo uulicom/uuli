@@ -81,15 +81,19 @@ export function binding(file: string, row: Credential, pin: string) {
     )
     .digest('hex');
 }
-async function connections(session: Session) {
+async function savedOverrides(session: Session) {
   const ctx = await context(session.chat);
-  const result: { label: string; key: string }[] = [];
-  if (!ctx) return result;
-  for (const [file, rows] of cliOverrides(
+  if (!ctx) return;
+  return cliOverrides(
     await credentials(),
     ctx.path.map((f) => f.id),
     session.chat
-  )) {
+  );
+}
+
+function connections(session: Session, overrides: ReturnType<typeof cliOverrides>) {
+  const result: { label: string; key: string }[] = [];
+  for (const [file, rows] of overrides) {
     const row = rows[0];
     if (rows.length !== 1 || !row?.keychain || !row.variables?.length || !validExecutable(file))
       continue;
@@ -173,22 +177,23 @@ export async function offerNativeWork(
   }
   if (session.connectors === false && !target?.saved) return;
   if (turn.write.previewIntent?.pr && !target?.saved) return;
+  const overrides =
+    session.connectors !== false && turn.write.cliSignal
+      ? await savedOverrides(session)
+      : undefined;
   if (!grant) {
-    const list =
-      session.connectors !== false && turn.write.cliSignal ? await connections(session) : [];
+    const list = overrides ? connections(session, overrides) : [];
     const revision = target
       ? await (await import('../live/preview-access.ts')).trustedRevision(session)
       : undefined;
     const option: { selected?: boolean } | undefined = target && revision ? {} : undefined;
-    if (
-      target?.saved &&
-      revision &&
-      list.every((item) => target.saved!.connections.includes(item.key))
-    ) {
+    if (target?.saved && revision) {
+      // New accounts get their own review on first use. Keep the approved checkout usable.
+      const approved = new Set(target.saved.connections);
       const choice = {
         root,
         generation: randomUUID(),
-        connections: list.map((i) => i.key),
+        connections: list.map((i) => i.key).filter((key) => approved.has(key)),
         developer: target.saved.identity
       };
       if (
@@ -218,8 +223,6 @@ export async function offerNativeWork(
         if (target && !revision)
           fields['Review required'] =
             'Uuli couldn’t verify this revision. You can allow native tools for this session only.';
-        else if (target?.saved)
-          fields['Review required'] = 'The connections available to this project have changed.';
         if (list.length)
           fields['Keychain overrides · allow any command with these accounts'] = list
             .map((i) => i.label)
@@ -354,7 +357,12 @@ export async function offerNativeWork(
     : undefined;
   if (!current()) return;
   const threadScope =
-    !githubDirectory && !grant.connections.length && grant.generation && grant.developer && head
+    !githubDirectory &&
+    !overrides?.size &&
+    !grant.connections.length &&
+    grant.generation &&
+    grant.developer &&
+    head
       ? createHash('sha256')
           .update(
             JSON.stringify([
@@ -382,7 +390,7 @@ export async function offerNativeWork(
     githubUnavailable,
     threadScope,
     status: beginDeveloperStatus(id, provider, profile, threadScope),
-    hasOverrides: grant.connections.length > 0,
+    hasOverrides: !!overrides?.size || grant.connections.length > 0,
     addConnection: (file, row, pin) => {
       const key = binding(file, row, pin);
       if (!current() || !addNativeConnection(chat, id, root, key)) return false;
