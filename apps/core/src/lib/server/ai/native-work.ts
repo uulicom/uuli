@@ -27,6 +27,7 @@ import { record } from '../diagnostics.ts';
 import { sensitiveInput } from '../direct-input.ts';
 
 export interface NativeWork {
+  trusted?: boolean;
   folder: string;
   provider: 'codex' | 'claude';
   current: () => boolean;
@@ -34,6 +35,8 @@ export interface NativeWork {
   githubDirectory?: string;
   githubUnavailable?: boolean;
   threadScope?: string;
+  durableScope?: string;
+  thread?: import('./developer-thread.ts').DeveloperThread;
   status?: ReturnType<typeof beginDeveloperStatus>;
   connection: (file: string, row: Credential, pin: string) => boolean;
   addConnection: (file: string, row: Credential, pin: string) => boolean;
@@ -338,10 +341,10 @@ export async function offerNativeWork(
   const { githubLogin, openGithubLogin } = await import('../live/github-profile.ts');
   let githubDirectory: string | undefined;
   let githubUnavailable = false;
-  let githubAccount = '';
+  let selectedLogin: string | undefined;
   try {
     const login = await githubLogin(chat);
-    githubAccount = login;
+    selectedLogin = login;
     if (login) {
       const { githubLedger } = await import('../live/pull-watch.ts');
       const { signedInUser } = await import('../live/github.ts');
@@ -411,12 +414,37 @@ export async function offerNativeWork(
   if (!session.preset?.native)
     notice(name + ' is using native tools in ' + session.shown + ' for this work session.');
   return {
+    trusted: !!grant.developer,
     folder,
     provider,
     current,
     githubDirectory,
     githubUnavailable,
     threadScope,
+    durableScope:
+      grant.generation && grant.developer
+        ? createHash('sha256')
+            .update(
+              JSON.stringify([
+                id,
+                root,
+                grant.generation,
+                grant.developer,
+                profile,
+                session.connectors,
+                session.preset?.downloads,
+                selectedLogin,
+                githubUnavailable,
+                grant.connections,
+                overrides &&
+                  [...overrides.values()]
+                    .flat()
+                    .map((row) => row.id)
+                    .sort()
+              ])
+            )
+            .digest('hex')
+        : undefined,
     status: beginDeveloperStatus(id, provider, profile, threadScope),
     hasOverrides: !!overrides?.size || grant.connections.length > 0,
     addConnection: (file, row, pin) => {
@@ -472,7 +500,7 @@ export async function offerNativeWork(
                 profile,
                 grant.generation,
                 action,
-                githubAccount,
+                selectedLogin ?? '',
                 String(githubUnavailable),
                 JSON.stringify(grant.connections),
                 String(session.connectors)

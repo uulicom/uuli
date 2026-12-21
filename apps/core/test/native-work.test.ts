@@ -360,6 +360,7 @@ test('Developer Mode follows the approved folder across profiles, verifies revis
   const second = await create('two');
   const automatic = await second.review();
   assert.ok(automatic && automatic.current());
+  assert.equal(automatic.trusted, true);
   assert.ok(automatic.threadScope);
   assert.equal((await second.review())?.threadScope, automatic.threadScope);
   assert.equal(permitAsks().length, 0);
@@ -677,4 +678,37 @@ test('session prefixes match only literal, known argv forms', async () => {
   grant.remember();
   assert.ok(nativeApproval(['one'], 'git status --short')!.allowed);
   assert.ok(!nativeApproval(['two'], 'git status --short')!.allowed);
+});
+
+test('durable provider sessions survive other chats but never cross a changed grant, checkpoint or profile', async () => {
+  const { developerThread, threadKey } = await import('../src/lib/server/ai/developer-thread.ts');
+  const id = '12345678-1234-4234-8234-123456789012';
+  const open = (chat: string, scope: string, through?: string, current = () => true) =>
+    developerThread(
+      chat,
+      [scope],
+      through,
+      'answered',
+      'date\n\nhistory\n\nQuestion: verify',
+      'history',
+      current,
+      () => {}
+    );
+  for (let n = 0; n < 11; n++) {
+    const turn = await open('chat' + n, 'scope');
+    assert.equal(turn.resume, undefined);
+    turn.accept(id);
+    await turn.finish();
+  }
+  for (let n = 0; n < 11; n++) {
+    const turn = await open('chat' + n, 'scope', 'answered');
+    assert.equal(turn.resume, id);
+    assert.equal(turn.prompt, 'date\n\nQuestion: verify');
+  }
+  assert.equal((await open('chat0', 'different', 'answered')).resume, undefined);
+  assert.equal((await open('chat0', 'scope', 'compacted')).resume, undefined);
+  assert.equal((await open('chat0', 'scope', 'answered', () => false)).resume, undefined);
+  assert.equal((await open('unrelated', 'scope', 'answered')).resume, undefined);
+  const saved = await (await memory()).getSetting(threadKey('chat0'));
+  assert.doesNotMatch(JSON.stringify(saved), /history|Question|verify/);
 });
