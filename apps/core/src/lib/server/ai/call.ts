@@ -24,7 +24,7 @@ import { fullTextAllowed, sharingSignal } from '../mcp-grants.ts';
 import { chatPreview, inlineDriver, reviewTool, type Preview } from './chat-driver.ts';
 import { connectorWrites } from './connector-writes.ts';
 import { linearUploads, type Transfer } from './linear-upload.ts';
-import { codexApp, nativeCodexArgs } from './codex-app.ts';
+import { codexApp, nativeCodexArgs, trustedCodexArgs } from './codex-app.ts';
 import { claudeSdk } from './claude-sdk.ts';
 import { GrokSignInRequired, grokTurn } from './grok.ts';
 import { LOOKUP_RULE } from '#lib/agent-context.ts';
@@ -979,6 +979,7 @@ async function send<T>(
   // Each call gets a private 0700 folder. Only a parked process can keep its original
   // scratch home. One-turn credentials are removed even when the process stays alive.
   const native = req.live?.native;
+  const providerTools = !!native?.trusted && tools;
   const cwd = providerTemp();
   let completed: unknown;
   let localConfig: string | undefined;
@@ -1046,7 +1047,11 @@ async function send<T>(
         )
       : undefined;
   // With tools, a token for Uuli's asking server, good only while this call runs.
-  const servers = tools && req.permit && req.preview ? chatServers(req.agent) : undefined;
+  const servers = providerTools
+    ? {}
+    : tools && req.permit && req.preview
+      ? chatServers(req.agent)
+      : undefined;
   native?.status?.configure(Object.keys(servers ?? {}));
   const permit =
     tools && req.permit
@@ -1171,7 +1176,7 @@ async function send<T>(
                 onLine,
                 signal: req.signal,
                 env: {
-                  ...CLAUDEAI_CONNECTORS_OFF,
+                  ...(providerTools ? {} : CLAUDEAI_CONNECTORS_OFF),
                   ...(live &&
                   !native &&
                   (optimizedChat() || (metricsEnabled() && process.env.UULI_CLAUDE_SEARCH === '1'))
@@ -1179,6 +1184,7 @@ async function send<T>(
                     : {})
                 },
                 driver: claudeSdk({
+                  providerTools,
                   plan: observePlan(req.agent),
                   lease,
                   warm:
@@ -1206,7 +1212,9 @@ async function send<T>(
                   effort: claudeEffort(req.effort),
                   schema,
                   local: !!live,
-                  settings: flagValue(claudeNoUserSettings(req.agent, cwd), '--settings'),
+                  settings: native?.trusted
+                    ? undefined
+                    : flagValue(claudeNoUserSettings(req.agent, cwd), '--settings'),
                   config,
                   onLoginRequired:
                     servers && Object.keys(servers).length && req.onLoginRequired
@@ -1307,60 +1315,76 @@ async function send<T>(
       ? ['-c', 'model_reasoning_effort=' + JSON.stringify(req.effort)]
       : [];
     const catalog =
-      app && optimizedChat() && req.live && (!native || nativeThread) && !uploads
+      app &&
+      req.live &&
+      (native?.trusted || (optimizedChat() && (!native || nativeThread))) &&
+      !uploads
         ? await localCatalog(req.live).catch(() => undefined)
         : undefined;
     if (lease && catalog) state('catalog');
+    // Use dynamic Uuli tools in trusted folders. This keeps the local token
+    // out of the provider shell and leaves the profile's MCP table intact.
+    if (native?.trusted && !catalog) throw Error('Developer tools are unavailable.');
     const codexArgs = (agent: AgentChoice) =>
-      app
+      app && native?.trusted
         ? [
             'app-server',
             '--listen',
             'stdio://',
             ...reasoning,
             ...(req.ask ? ['-c', 'features.default_mode_request_user_input=true'] : []),
-            ...(native ? nativeCodexArgs(native.githubDirectory) : CODEX_BUILTINS_OFF),
-            ...CODEX_MEMORY_OFF,
-            ...(native
-              ? []
-              : ['--disable', 'hooks', '--disable', 'plugins', '--disable', 'multi_agent']),
-            // Recent Codex still advertises subagents with the legacy flag alone.
-            // Keep work sessions on their existing provider settings.
-            ...(optimizedChat() && !native && !req.live?.write?.session
-              ? ['-c', 'agents.enabled=false']
-              : []),
-            ...(native ? [] : ['--disable', 'goals']),
-            '--enable',
-            'tool_call_mcp_elicitation',
-            tools ? '--enable' : '--disable',
-            'apps',
-            '-c',
-            'apps._default.default_tools_approval_mode="prompt"',
-            ...(native ? [] : ['-c', 'web_search="disabled"']),
-            ...toolArgs(agent, false, cwd, catalog ? undefined : live)
+            ...trustedCodexArgs(native.githubDirectory),
+            ...(providerTools ? [] : ['--disable', 'apps', ...toolArgs(agent, false, cwd)])
           ]
-        : [
-            'exec',
-            '--json',
-            '--skip-git-repo-check',
-            '--sandbox',
-            'read-only',
-            '--ephemeral',
-            // One flag each: `--image` takes every bare word after it as another file.
-            ...req.pictures.flatMap((p) => ['--image', p.path]),
-            '--config',
-            search ? 'web_search="live"' : 'web_search="disabled"',
-            ...CODEX_BUILTINS_OFF,
-            ...CODEX_MEMORY_OFF,
-            ...toolArgs(agent, tools, cwd, live),
-            ...own,
-            ...reasoning,
-            ...(req.model ? ['-m', req.model] : []),
-            ...(schema ? ['--output-schema', schemaPath] : []),
-            '-o',
-            outPath,
-            '-'
-          ];
+        : app
+          ? [
+              'app-server',
+              '--listen',
+              'stdio://',
+              ...reasoning,
+              ...(req.ask ? ['-c', 'features.default_mode_request_user_input=true'] : []),
+              ...(native ? nativeCodexArgs(native.githubDirectory) : CODEX_BUILTINS_OFF),
+              ...CODEX_MEMORY_OFF,
+              ...(native
+                ? []
+                : ['--disable', 'hooks', '--disable', 'plugins', '--disable', 'multi_agent']),
+              // Recent Codex still advertises subagents with the legacy flag alone.
+              // Keep work sessions on their existing provider settings.
+              ...(optimizedChat() && !native && !req.live?.write?.session
+                ? ['-c', 'agents.enabled=false']
+                : []),
+              ...(native ? [] : ['--disable', 'goals']),
+              '--enable',
+              'tool_call_mcp_elicitation',
+              tools ? '--enable' : '--disable',
+              'apps',
+              '-c',
+              'apps._default.default_tools_approval_mode="prompt"',
+              ...(native ? [] : ['-c', 'web_search="disabled"']),
+              ...toolArgs(agent, false, cwd, catalog ? undefined : live)
+            ]
+          : [
+              'exec',
+              '--json',
+              '--skip-git-repo-check',
+              '--sandbox',
+              'read-only',
+              '--ephemeral',
+              // One flag each: `--image` takes every bare word after it as another file.
+              ...req.pictures.flatMap((p) => ['--image', p.path]),
+              '--config',
+              search ? 'web_search="live"' : 'web_search="disabled"',
+              ...CODEX_BUILTINS_OFF,
+              ...CODEX_MEMORY_OFF,
+              ...toolArgs(agent, tools, cwd, live),
+              ...own,
+              ...reasoning,
+              ...(req.model ? ['-m', req.model] : []),
+              ...(schema ? ['--output-schema', schemaPath] : []),
+              '-o',
+              outPath,
+              '-'
+            ];
     let cleanDelta = noDashStream();
     const out = await runCli({
       cli: 'codex',
@@ -1371,6 +1395,7 @@ async function send<T>(
       chatInput: app ? { system, schema, model: req.model, effort: req.effort } : undefined,
       driver: app
         ? codexApp({
+            providerTools,
             plan: observePlan(req.agent),
             lease: catalog ? lease : undefined,
             catalog,

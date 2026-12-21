@@ -235,8 +235,14 @@ export function turnHome(
   folder: string,
   env: NodeJS.ProcessEnv,
   setup = false,
-  native = false
+  native = false,
+  trusted = false
 ) {
+  if (trusted && native) {
+    env.HOME = home;
+    if (cli === 'codex') env.CODEX_HOME = profile;
+    return;
+  }
   env.TMPDIR = folder;
   env.HOME = folder;
   env.XDG_CACHE_HOME = join(folder, '.cache');
@@ -616,7 +622,16 @@ function runProcess(
         record('cli.version', { provider, version: null })
       );
       const setup = run.ownSetup === true;
-      const fallback = turnHome(run.cli, home, profile, folder, env, setup, !!run.native);
+      const fallback = turnHome(
+        run.cli,
+        home,
+        profile,
+        folder,
+        env,
+        setup,
+        !!run.native,
+        run.native?.trusted
+      );
       if (fallback && !args.some((arg) => arg.startsWith('model_reasoning_effort='))) {
         args = [
           args[0],
@@ -653,7 +668,10 @@ function runProcess(
           delete env.GITHUB_TOKEN;
           env.GH_CONFIG_DIR = run.native.githubDirectory;
         }
-        if (provider === 'claude') delete env.CLAUDE_CODE_DISABLE_CLAUDE_MDS;
+        if (provider === 'claude') {
+          delete env.CLAUDE_CODE_DISABLE_CLAUDE_MDS;
+          if (run.native.trusted) delete env.CLAUDE_CODE_DISABLE_AUTO_MEMORY;
+        }
       } else {
         file = '/usr/bin/sandbox-exec';
         prefix = [
@@ -672,7 +690,7 @@ function runProcess(
     function spawnCli(command: string[]) {
       if (run.native && !run.native.current()) throw Error('Native checkout changed.');
       return spawnTool(file, [...prefix, ...command], {
-        cwd: run.native?.provider === 'claude' ? run.native.folder : run.cwd,
+        cwd: run.native?.trusted || run.native?.provider === 'claude' ? run.native.folder : run.cwd,
         env,
         stdio: ['pipe', 'pipe', 'pipe']
       });

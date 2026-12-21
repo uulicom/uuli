@@ -41,7 +41,7 @@ function capture(turn: Envelope) {
   };
 }
 mock.module('#lib/server/ai/codex-app.ts', {
-  exports: { codexApp: capture, nativeCodexArgs: () => [] }
+  exports: { codexApp: capture, nativeCodexArgs: () => [], trustedCodexArgs: () => [] }
 });
 mock.module('#lib/server/ai/claude-sdk.ts', { exports: { claudeSdk: capture } });
 
