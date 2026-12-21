@@ -9,6 +9,7 @@
 mod appearance;
 #[cfg(target_os = "macos")]
 mod artifact;
+mod awake;
 mod env;
 mod menu;
 mod overlay;
@@ -131,6 +132,7 @@ fn main() {
     #[cfg(target_os = "macos")]
     let builder = builder.plugin(tauri_plugin_notification::init());
     let builder = builder
+        .manage(awake::AwakeManager::new())
         .setup(|app| {
             let handle = app.handle().clone();
             if desktop_dev(&handle) {
@@ -193,6 +195,11 @@ fn main() {
     // another window forward (src/overlay/win32.rs).
     #[cfg(windows)]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        awake::awake_status,
+        awake::awake_start,
+        awake::awake_extend,
+        awake::awake_update,
+        awake::awake_stop,
         overlay::win32::paste_draft,
         startup::launch_update,
         startup::startup_export
@@ -200,6 +207,11 @@ fn main() {
     // The pill's page and the stage ask the shell to place, drag and mark (src/pill.rs).
     #[cfg(target_os = "macos")]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        awake::awake_status,
+        awake::awake_start,
+        awake::awake_extend,
+        awake::awake_update,
+        awake::awake_stop,
         startup::launch_update,
         startup::startup_export,
         appearance::set_appearance,
@@ -251,6 +263,7 @@ fn main() {
         {
             api.prevent_exit();
             if !CLOSING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                app.state::<awake::AwakeManager>().stop_all();
                 hide_windows(app);
                 let handle = app.clone();
                 thread::spawn(move || {
@@ -267,12 +280,14 @@ fn main() {
         } => show(app),
         #[cfg(target_os = "macos")]
         RunEvent::Exit if !CLEANUP.is_completed() => {
+            app.state::<awake::AwakeManager>().stop_all();
             hide_windows(app);
             say("quitting");
             close_services();
         }
         #[cfg(not(target_os = "macos"))]
         RunEvent::Exit => {
+            app.state::<awake::AwakeManager>().stop_all();
             hide_windows(app);
             say("quitting");
             server::stop();

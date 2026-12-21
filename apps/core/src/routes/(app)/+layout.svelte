@@ -18,6 +18,7 @@
   import ProviderNotice from '#lib/shell/ProviderNotice.svelte';
   import WorktreeCleanup from '#lib/chats/WorktreeCleanup.svelte';
   import Sidebar from '#lib/shell/Sidebar.svelte';
+  import { watchAwake } from '#lib/shell/awake.svelte.ts';
   import { pollWatch } from '#lib/shell/watch.svelte.ts';
   import Icon from '#lib/ui/Icon.svelte';
   import { ms } from '#lib/ui/motion.ts';
@@ -30,6 +31,7 @@
 
   $effect(() => pollWatch());
   onMount(watchActivity);
+  watchAwake();
 
   // Refresh the sidebar, Home and list as soon as sorting finishes. Poll as a fallback
   // for a sleeping window, a lost stream or a change made by a different screen.

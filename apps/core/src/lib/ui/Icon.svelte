@@ -3,7 +3,12 @@
    * The dashboard's one icon set: 24-unit outlines, a 1.6 stroke, round joins. Drawn here so
    * every screen's marks agree and none ships a logo. Add a name here, never an inline path.
    */
+  const mug =
+    'M4.5 9.5h11v6.2a4 4 0 0 1-4 4h-3a4 4 0 0 1-4-4ZM15.5 11h1.7a2.3 2.3 0 0 1 0 4.6h-1.7';
   const PATHS = {
+    mug,
+    'hot-mug': mug,
+    infinity: 'M12 12C9 8 8 7 6 7a5 5 0 0 0 0 10c4 0 8-10 12-10a5 5 0 0 1 0 10c-2 0-3-1-6-5Z',
     bell: 'M5 10a7 7 0 0 1 14 0v3l2 4H3l2-4Zm5 10a2.5 2.5 0 0 0 4 0',
     rocket:
       'M7.5 13.5C10 6.5 15 3 21 3c0 6-3.5 11-10.5 13.5l-3-3ZM9.5 9H6L3 12l4.5 1.5M15 14.5V18l-3 3-1.5-4.5M6.5 16.5C4.5 17 4 18.5 3.5 20.5c2-.5 3.5-1 4-3M16.8 9a1.8 1.8 0 1 1-3.6 0 1.8 1.8 0 1 1 3.6 0Z',
@@ -120,4 +125,41 @@
   aria-hidden="true"
 >
   <path d={PATHS[name]} />
+  {#if name === 'hot-mug'}
+    <g class="steam">
+      <path d="M7.2 7.5c-.6-1.2.6-2.3 0-3.5" />
+      <path d="M10 7.2c-.6-1.3.6-2.5 0-3.8" />
+      <path d="M12.8 7.5c-.6-1.2.6-2.3 0-3.5" />
+    </g>
+  {/if}
 </svg>
+
+<style>
+  .steam path {
+    opacity: 0.85;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .steam path {
+      animation: rise 2.1s ease-in-out infinite;
+    }
+    .steam path:nth-child(2) {
+      animation-delay: 0.55s;
+    }
+    .steam path:nth-child(3) {
+      animation-delay: 1.1s;
+    }
+  }
+  @keyframes rise {
+    0% {
+      opacity: 0;
+      transform: translateY(2px);
+    }
+    35% {
+      opacity: 0.9;
+    }
+    100% {
+      opacity: 0;
+      transform: translateY(-2.5px);
+    }
+  }
+</style>
