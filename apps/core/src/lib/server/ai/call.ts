@@ -1310,27 +1310,22 @@ async function send<T>(
             ...(req.ask ? ['-c', 'features.default_mode_request_user_input=true'] : []),
             ...(native ? nativeCodexArgs(native.githubDirectory) : CODEX_BUILTINS_OFF),
             ...CODEX_MEMORY_OFF,
-            '--disable',
-            'hooks',
-            '--disable',
-            'plugins',
-            '--disable',
-            'multi_agent',
+            ...(native
+              ? []
+              : ['--disable', 'hooks', '--disable', 'plugins', '--disable', 'multi_agent']),
             // Recent Codex still advertises subagents with the legacy flag alone.
             // Keep work sessions on their existing provider settings.
             ...(optimizedChat() && !native && !req.live?.write?.session
               ? ['-c', 'agents.enabled=false']
               : []),
-            '--disable',
-            'goals',
+            ...(native ? [] : ['--disable', 'goals']),
             '--enable',
             'tool_call_mcp_elicitation',
             tools ? '--enable' : '--disable',
             'apps',
             '-c',
             'apps._default.default_tools_approval_mode="prompt"',
-            '-c',
-            'web_search="disabled"',
+            ...(native ? [] : ['-c', 'web_search="disabled"']),
             ...toolArgs(agent, false, cwd, catalog ? undefined : live)
           ]
         : [

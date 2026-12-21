@@ -365,7 +365,7 @@
       {#each fields as field (field.name)}
         <dt class="text-caption text-content-muted font-semibold">{field.name}</dt>
         <dd class="min-w-0 mb-1 wrap-anywhere whitespace-pre-wrap" dir="ltr">
-          {#if field.name === 'Command'}<code
+          {#if field.name === 'Command' || field.name === 'Request'}<code
               class="action-detail block whitespace-pre-wrap wrap-anywhere"
             >
               {field.value}
@@ -376,12 +376,12 @@
     <p class="text-small text-content-secondary">
       This runs as you. It can change files outside the project, use signed-in accounts, send data
       or spend tokens. {ask.local.nativeCommand
-        ? 'Uuli Undo does not cover this command.'
+        ? 'Uuli Undo does not cover this action.'
         : 'Undo only covers tracked project files.'}
     </p>
     <div class="action-footer">
       <Button size="sm" disabled={busy} onclick={() => void reply(true)}>
-        Run once and continue
+        {ask.local.nativeCommand ? 'Allow and continue' : 'Run once and continue'}
       </Button>
       <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
         Not now

@@ -189,16 +189,17 @@ export function claudeSdk(turn: Turn): ChatDriver {
         // Let Claude load the selected account's own rules. Do not trust settings
         // from a freshly fetched PR to authorize tools or install hooks.
         settingSources: turn.native ? ['user'] : [],
-        ...(turn.native ? { managedSettings: { allowManagedHooksOnly: true } } : {}),
+
         settings: turn.settings,
         strictMcpConfig: true,
         mcpServers,
         extraArgs: !reusable && turn.config ? { 'mcp-config': turn.config } : undefined,
-        tools: [
-          ...(turn.native ? ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash'] : []),
-          ...(env.ENABLE_TOOL_SEARCH === 'true' ? ['ToolSearch'] : []),
-          ...(turn.ask ? ['AskUserQuestion'] : [])
-        ],
+        tools: turn.native
+          ? { type: 'preset', preset: 'claude_code' }
+          : [
+              ...(env.ENABLE_TOOL_SEARCH === 'true' ? ['ToolSearch'] : []),
+              ...(turn.ask ? ['AskUserQuestion'] : [])
+            ],
         permissionMode: turn.native ? 'auto' : 'default',
         ...(turn.native ? { askWhenAutoModeCannotCheck: true } : {}),
         includePartialMessages: true,
@@ -230,18 +231,32 @@ export function claudeSdk(turn: Turn): ChatDriver {
           }
           if (
             turn.native &&
-            name === 'Bash' &&
             !options.mcpServer &&
-            typeof input.command === 'string' &&
-            !input.run_in_background &&
-            (await turn.native.command(
-              input.command,
+            !name.startsWith('mcp__') &&
+            /^[a-zA-Z0-9_-]+$/.test(name)
+          ) {
+            const shell =
+              name === 'Bash' &&
+              typeof input.command === 'string' &&
+              !input.run_in_background &&
+              Object.keys(input).every((k) =>
+                ['command', 'description', 'timeout', 'run_in_background'].includes(k)
+              );
+            const ok = await turn.native.command(
+              shell ? String(input.command) : JSON.stringify(input, null, 2),
               turn.cwd,
               'Claude Code needs your review.',
-              options.signal
-            ))
-          )
-            return { behavior: 'allow', updatedInput: input };
+              options.signal,
+              shell ? 'command' : name
+            );
+            return ok
+              ? { behavior: 'allow', updatedInput: input }
+              : {
+                  behavior: 'deny',
+                  message:
+                    'The requested access was not granted. Check the approval status in Uuli.'
+                };
+          }
           const match = /^mcp__(.+?)__(.+)$/.exec(name);
           if (match && match[1] === transferServer) {
             if (

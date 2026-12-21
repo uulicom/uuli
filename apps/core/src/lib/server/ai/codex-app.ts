@@ -1,3 +1,4 @@
+import { codexReview } from './provider-review.ts';
 import { metricsEnabled, observeTokens } from './token-metrics.ts';
 import { needsLogin, type LoginNotice } from './connector-login.ts';
 import { codexCounts, type CodexSnapshot } from './context-usage.ts';
@@ -111,20 +112,12 @@ export function nativeCodexArgs(githubDirectory?: string) {
     'shell_tool',
     '--enable',
     'unified_exec',
-    '--disable',
-    'view_image',
-    '--disable',
-    'browser_use',
-    '--disable',
-    'computer_use',
     '-c',
     'apps._default.approvals_reviewer="user"',
     '-c',
-    'allow_login_shell=false',
-    '-c',
     'shell_environment_policy.inherit="core"',
     '-c',
-    'shell_environment_policy.include_only=["PATH","HOME","USER","LOGNAME","SHELL","LANG","LC_ALL","TERM","TMPDIR","TZ"' +
+    'shell_environment_policy.include_only=["PATH","HOME","USER","LOGNAME","SHELL","LANG","LC_ALL","TERM","TMPDIR","TZ","SSH_AUTH_SOCK","SSL_CERT_FILE","NODE_EXTRA_CA_CERTS"' +
       (githubDirectory ? ',"GH_CONFIG_DIR"' : '') +
       ']',
     ...(githubDirectory
@@ -210,6 +203,7 @@ export function codexApp(turn: Turn): ChatDriver {
     let answerId = '';
     let usage: Frame | undefined;
     const pending = new Map<string | number, AbortController>();
+    const patches = new Map<string, unknown>();
     const running = new Map<string, Frame>();
     const seen = new Set<string | number>();
     const uploads = turn.review ? turn.uploads : undefined;
@@ -488,35 +482,31 @@ export function codexApp(turn: Turn): ChatDriver {
           }
         }
         result = { action: allow ? 'accept' : 'decline', content: allow ? {} : null };
-      } else if (method === 'item/commandExecution/requestApproval' && turn.native) {
-        const allowed =
+      } else if (
+        [
+          'item/commandExecution/requestApproval',
+          'item/fileChange/requestApproval',
+          'item/permissions/requestApproval'
+        ].includes(method)
+      ) {
+        const item = name(p.itemId);
+        result =
+          method === 'item/permissions/requestApproval'
+            ? { permissions: {}, scope: 'turn' }
+            : { decision: 'decline' };
+        if (
+          turn.native &&
           thread &&
           active &&
           p.threadId === thread &&
           p.turnId === active &&
-          p.kind === 'command' &&
-          name(p.itemId) &&
-          name(p.cwd) &&
-          name(p.command) &&
-          !p.additionalPermissions &&
-          !p.networkApprovalContext &&
-          (p.availableDecisions == null ||
-            (Array.isArray(p.availableDecisions) && p.availableDecisions.includes('accept'))) &&
-          (await turn.native.command(
-            name(p.command),
-            name(p.cwd),
-            name(p.reason),
-            controller.signal
-          ));
-        result = { decision: allowed ? 'accept' : 'decline' };
-      } else if (method === 'item/permissions/requestApproval')
-        result = { permissions: {}, scope: 'turn' };
-      else if (
-        method === 'item/commandExecution/requestApproval' ||
-        method === 'item/fileChange/requestApproval'
-      )
-        result = { decision: 'decline' };
-      else if (method === 'item/tool/requestUserInput') {
+          item &&
+          p.environmentId == null
+        ) {
+          result = await codexReview(method, p, turn.native, controller.signal, patches.get(item));
+        } else if (turn.native)
+          turn.native.unavailable?.('Uuli could not match the Codex approval to this local turn.');
+      } else if (method === 'item/tool/requestUserInput') {
         // Connector elicitations must still go through the separate tool review.
         const questions =
           turn.ask &&
@@ -884,6 +874,10 @@ export function codexApp(turn: Turn): ChatDriver {
                 comments.delete(id);
               }
             }
+          }
+          if (turn.native && type === 'file_change' && name(item.id)) {
+            if (method === 'item/started') patches.set(name(item.id), item.changes);
+            else patches.delete(name(item.id));
           }
           if (turn.native && (type === 'command_execution' || type === 'file_change')) {
             emit({
