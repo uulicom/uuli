@@ -316,6 +316,9 @@ export const EXIT_VIA: { [E in Exit]: Way | { unitOnly: string } } = {
     unitOnly:
       'Dev-only workflow help and unavailable topics are checked in test/token-baseline.test.ts'
   },
+  'live:ask_question': {
+    unitOnly: 'test/chat-list-tools.test.ts covers in-chat provider questions.'
+  },
   'live:share_update': {
     unitOnly: 'a running chat can show an interim message, covered by test/chat-list-tools.test.ts'
   },

@@ -3,7 +3,7 @@
 // process with `useCliRunner` and no test can start a real one.
 import { isCloudProvider } from '../gate/provider.ts';
 import type { ChatDriver, DriverHost } from './chat-driver.ts';
-import { CHAT_IDLE_MS, type TurnTime } from './turn-time.ts';
+import type { TurnTime } from './turn-time.ts';
 import type { AgentChoice, AgentCli } from '@uuli/contract';
 import {
   constants,
@@ -36,6 +36,10 @@ export interface CliRun {
   argsForCodexHome?: (profileDir: string) => string[];
   /** Written to the process's stdin. */
   input: string;
+  streamInput?: (stdin: import('node:stream').Writable) => {
+    line: (text: string) => void;
+    close: () => void;
+  };
   driver?: ChatDriver;
   /** Structured inputs to the driver, never added to process arguments or diagnostics. */
   chatInput?: {
@@ -49,7 +53,7 @@ export interface CliRun {
   ownSetup?: boolean;
   images?: string[];
   cwd: string;
-  /** Startup limit for a monitored chat, total duration for other calls. */
+  /** Duration limit only for noninteractive calls. */
   ms: number;
   turnTime?: TurnTime;
   /** Each non-empty stdout line, as it arrives. */
@@ -64,7 +68,7 @@ export interface CliOut {
   code: number | null;
   stdout: string;
   stderr: string;
-  /** True when the startup, idle or total time limit stopped the process. */
+  /** True when a background time limit stopped the process. */
   timedOut: boolean;
 }
 
@@ -119,8 +123,7 @@ export async function runCli(run: CliRun): Promise<CliOut> {
     record('cli.started', {
       provider,
       operation,
-      timeoutMs: run.ms,
-      ...(run.turnTime ? { idleLimitMs: CHAT_IDLE_MS } : {})
+      timeoutMs: run.turnTime ? 0 : run.ms
     });
     const elapsed = () => Math.round(performance.now() - start);
     try {
@@ -192,10 +195,11 @@ async function execute(run: CliRun): Promise<CliOut> {
       !run.native.current() ||
       run.args[0] !== '--prompt-file' ||
       run.args[run.args.indexOf('--cwd') + 1] !== run.native.folder ||
-      run.args[run.args.indexOf('--permission-mode') + 1] !== 'auto' ||
+      run.args[run.args.indexOf('--permission-mode') + 1] !==
+        (run.native.reviewMode ? 'plan' : 'auto') ||
       run.args.includes('--always-approve'))
   )
-    throw Error('Grok requires a current Auto session.');
+    throw Error('Grok requires a current matching session.');
   watcher?.(run);
   if (standIn) return standIn(run);
   if (isSandboxed()) throw new NoAiInSandbox();
@@ -767,9 +771,11 @@ function runProcess(
       stop();
     };
     const timer = run.turnTime ? undefined : setTimeout(expire, run.ms);
-    run.turnTime?.start(run.ms, expire);
+    run.turnTime?.start();
     run.signal?.addEventListener('abort', stop, { once: true });
+    const stream = run.streamInput && child.stdin ? run.streamInput(child.stdin) : undefined;
     const line = (text: string) => {
+      stream?.line(text);
       if (run.onLine && text.trim()) run.onLine(text);
     };
     const finish = (code: number | null) => {
@@ -782,12 +788,13 @@ function runProcess(
       child.stdout?.destroy();
       child.stderr?.destroy();
       line(pending);
+      stream?.close();
       resolve({ code, stdout, stderr, timedOut });
     };
     child.stdout?.on('data', (d: Buffer) => {
       const text = d.toString();
       stdout += text;
-      if (!run.onLine) return;
+      if (!run.onLine && !stream) return;
       pending += text;
       let i;
       while ((i = pending.indexOf('\n')) >= 0) {
@@ -806,10 +813,12 @@ function runProcess(
       run.turnTime?.stop();
       for (const t of later) clearTimeout(t);
       run.signal?.removeEventListener('abort', stop);
+      stream?.close();
       reject(e);
     });
     child.on('close', (code) => finish(code));
     if (run.signal?.aborted) stop();
+    else if (stream) child.stdin?.write(run.input);
     else child.stdin?.end(run.input);
   });
 }
@@ -866,7 +875,7 @@ async function runDriver(
   run.signal?.addEventListener('abort', abort, { once: true });
   if (run.signal?.aborted) abort();
   const timer = run.turnTime ? undefined : setTimeout(expire, run.ms);
-  run.turnTime?.start(run.ms, expire);
+  run.turnTime?.start();
   try {
     const ok =
       !signal.aborted &&

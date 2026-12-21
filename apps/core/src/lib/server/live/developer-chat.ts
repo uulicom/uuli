@@ -21,9 +21,20 @@ export async function activateProfile(chat: string, agent: AgentChoice) {
 
 // Resolve the saved scope before building history, including the first turn
 // after Auto prepared a checkout. Never inherit a session-only approval.
-export async function developerChat(chat: string, agent: AgentChoice) {
+export async function developerChat(
+  chat: string,
+  agent: AgentChoice,
+  mode?: import('../../chats/models.ts').ChatMode
+) {
   const session = sessionOf(chat);
   const profile = idOf(agent);
+  if (mode === 'plan' || mode === 'ask') {
+    if (!session || session.preset || (!session.worktree && !session.directDeveloper)) return;
+    const target = await developerFolder(chat, profile, session.worktree?.source ?? session.folder);
+    if (target?.saved?.scope === 'folder' && target.direct === !!session.directDeveloper)
+      return target;
+    return;
+  }
   if (
     !session ||
     session.preset?.mode !== 'auto' ||

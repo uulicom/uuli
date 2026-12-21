@@ -357,6 +357,19 @@ export async function folderSettings(
           ? 'Use run_cli with cli, args and optional connections.'
           : 'CLI setup uses the current chat’s folder. Retry with just cli, action and the documented credential fields. Omit folder and project settings and args.'
       );
+    if (
+      run &&
+      turn.native?.reviewMode === 'ask' &&
+      !input.outputPage &&
+      !(await turn.native.command(
+        JSON.stringify(input, null, 2),
+        turn.native.folder,
+        'Use this saved CLI once.',
+        signal,
+        'connected command'
+      ))
+    )
+      return refusedCli('The connected command was not approved.');
     const { connectCli } = await import('./cli-setup.ts');
     return connectCli(
       turn,

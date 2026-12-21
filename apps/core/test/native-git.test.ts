@@ -61,6 +61,29 @@ test('native branch switches and manual checkout selections stay tied to the rea
   symlinkSync(join(source, 'map.md'), join(folder, 'link'));
   writeFileSync(join(folder, 'new file.md'), 'Moth');
   assert.deepEqual((await sessionFiles(session)).files, []);
+  const { workspaceState } = await import('#lib/server/ai/workspace-state.ts');
+  const service = {
+    session: session.id,
+    chat,
+    port: 1234,
+    configuration: 'Dev',
+    service: 'Gallery',
+    ready: true,
+    token: 'sensitive token',
+    dynamic: false,
+    trusted: true,
+    primary: true
+  };
+  const workspace = await workspaceState(
+    session,
+    ['examplecli'],
+    [service, { ...service, chat: 'unrelated', port: 9876 }]
+  );
+  assert.ok(workspace.includes('fix/maps @ ' + initial.slice(0, 10) + ' First map'));
+  assert.match(workspace, /new file.md/);
+  assert.ok(workspace.includes('http://127.0.0.1:1234/'));
+  assert.match(workspace, /examplecli/);
+  assert.doesNotMatch(workspace, /sensitive token|9876|Moth/);
   const review = await sessionFiles(session, 'review');
   assert.deepEqual(review.files, ['new file.md']);
   const { memory } = await import('@uuli/memory');

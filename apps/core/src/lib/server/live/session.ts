@@ -333,6 +333,7 @@ function revokeMatching(match: (s: Session, identity: string, path: string[]) =>
     const identity = scope?.identity ?? grant?.developer;
     if (!identity || !match(s, identity, scope?.path ?? grant?.folders ?? [])) continue;
     if (scope && !s.stopped) s.stopped = new Date().toISOString();
+    delete s.developerSession;
     if (s.preset) delete s.preset.native;
     changed = true;
   }
@@ -346,6 +347,27 @@ export function revokeInherited(folder: string) {
 }
 export function revokeMoved(chats: string[], folders: string[] = []) {
   revokeMatching((s, _, path) => chats.includes(s.chat) || path.some((id) => folders.includes(id)));
+}
+
+// A read session can carry a provider conversation across mode changes.
+// It never sets command, edit or connection permissions.
+export function rememberDeveloperSession(
+  snapshot: Session,
+  scope: NonNullable<Session['developerSession']>
+) {
+  const sessions = all();
+  const current = sessions.find((s) => s.id === snapshot.id && s.chat === snapshot.chat);
+  if (
+    !current ||
+    current.folder !== snapshot.folder ||
+    sessionOf(snapshot.chat)?.id !== snapshot.id ||
+    current.preset ||
+    current.connectors !== snapshot.connectors
+  )
+    return false;
+  current.developerSession = scope;
+  save(sessions);
+  return true;
 }
 
 export function setNativeWork(snapshot: Session, choice: NonNullable<Session['preset']>['native']) {
