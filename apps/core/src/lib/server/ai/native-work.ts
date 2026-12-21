@@ -18,6 +18,7 @@ import {
   renewSession,
   sessionOf,
   setNativeWork,
+  rememberDeveloperSession,
   type Session
 } from '../live/session.ts';
 import type { LiveTurn } from '../live/turn.ts';
@@ -29,6 +30,8 @@ import { record } from '../diagnostics.ts';
 
 export interface NativeWork {
   trusted?: boolean;
+  reviewMode?: 'plan' | 'ask';
+  approvedClis?: string[];
   linkFiles?: (signal: AbortSignal) => Promise<(() => void) | undefined>;
   developerFolder?: { id: string; identity: string };
   progress?: (id: string, detail: import('./native-progress.ts').NativeDetail) => void;
@@ -108,7 +111,7 @@ async function savedOverrides(session: Session) {
 }
 
 function connections(session: Session, overrides: ReturnType<typeof cliOverrides>) {
-  const result: { label: string; key: string }[] = [];
+  const result: { label: string; key: string; name: string }[] = [];
   for (const [file, rows] of overrides) {
     const row = rows[0];
     if (rows.length !== 1 || !row?.keychain || !row.variables?.length || !validExecutable(file))
@@ -122,6 +125,7 @@ function connections(session: Session, overrides: ReturnType<typeof cliOverrides
       : executablePin(file, session.folder);
     if (!pin || (local && row.projectToolPin !== pin)) continue;
     result.push({
+      name: file.split('/').at(-1)!,
       label: file + ' · ' + row.label + ' (' + row.variables.join(', ') + ')',
       key: binding(file, row, pin)
     });
@@ -134,15 +138,16 @@ export async function offerNativeWork(
   signal: AbortSignal,
   notice: (text: string) => void
 ): Promise<NativeWork | undefined> {
-  const session = turn.write?.session,
+  const reviewMode = turn.mode === 'ask' || turn.mode === 'plan' ? turn.mode : undefined;
+  const session = reviewMode && turn.chat ? sessionOf(turn.chat) : turn.write?.session,
     provider = turn.agent.cli;
   if (
     !macCommandsAvailable() ||
     !session ||
     session.chat !== turn.chat ||
-    turn.mode !== 'auto' ||
+    (!reviewMode && turn.mode !== 'auto') ||
     !supportsAuto(provider) ||
-    !turn.write?.macCommand ||
+    (!reviewMode && !turn.write?.macCommand) ||
     session.preset?.native === false
   )
     return;
@@ -156,7 +161,9 @@ export async function offerNativeWork(
     !signal.aborted &&
     !turn.signal.aborted &&
     snapshot?.connectors === session.connectors &&
-    eligible(snapshot, profile, id, folder) &&
+    (reviewMode
+      ? !!snapshot && snapshot.id === id && snapshot.folder === folder && !snapshot.preset
+      : eligible(snapshot, profile, id, folder)) &&
     checkoutIdentity(folder) === root;
   if (!unchanged()) {
     record('chat.developer', { provider, reason: 'session' });
@@ -202,13 +209,14 @@ export async function offerNativeWork(
     return;
   }
   if (session.connectors === false && !target?.saved) return;
-  if (turn.write.previewIntent?.pr && !target?.saved) return;
+  if (reviewMode && target?.saved?.scope !== 'folder') return;
+  if (turn.write?.previewIntent?.pr && !target?.saved) return;
   const overrides =
-    session.connectors !== false && turn.write.cliSignal
+    session.connectors !== false && (turn.write?.cliSignal || reviewMode)
       ? await savedOverrides(session)
       : undefined;
+  const list = overrides ? connections(session, overrides) : [];
   if (!grant) {
-    const list = overrides ? connections(session, overrides) : [];
     const revision = target?.direct
       ? root
       : target
@@ -218,12 +226,16 @@ export async function offerNativeWork(
         : undefined;
     const option: { selected?: boolean } | undefined =
       target && !target.direct && target.path.length === 1 && revision ? {} : undefined;
+    if (reviewMode && !revision) return;
     if (target?.saved && revision) {
       // New accounts get their own review on first use. Keep the approved checkout usable.
       const approved = new Set(target.saved.connections);
       const choice = {
         root,
-        generation: randomUUID(),
+        generation:
+          (session.developerSession?.identity === target.saved.identity &&
+            session.developerSession.generation) ||
+          randomUUID(),
         connections: list.map((i) => i.key).filter((key) => approved.has(key)),
         folders: target.path,
         developer: target.saved.identity
@@ -237,7 +249,13 @@ export async function offerNativeWork(
       if (
         fresh?.identity !== choice.developer ||
         !choice.connections.every((key) => fresh.connections.includes(key)) ||
-        !setNativeWork(session, choice)
+        !(reviewMode
+          ? rememberDeveloperSession(session, {
+              identity: choice.developer,
+              path: choice.folders,
+              generation: choice.generation
+            })
+          : setNativeWork(session, choice))
       )
         return;
       grant = choice;
@@ -327,6 +345,16 @@ export async function offerNativeWork(
   const current = () => {
     const snapshot = sessionOf(chat);
     if (!unchanged(snapshot)) return false;
+    if (reviewMode) {
+      const scope = snapshot?.developerSession;
+      return !!(
+        target &&
+        scope &&
+        scope.identity === grant.developer &&
+        scope.generation === grant.generation &&
+        developerIdentity(target.id, source, undefined, target.direct) === scope.identity
+      );
+    }
     const active = snapshot?.preset?.native;
     return (
       !!active &&
@@ -386,7 +414,7 @@ export async function offerNativeWork(
     );
     return;
   }
-  turn.write.noReplay = true;
+  if (turn.write) turn.write.noReplay = true;
   const head = session.worktree
     ? await (
         await import('../live/worktree.ts')
@@ -419,7 +447,7 @@ export async function offerNativeWork(
           )
           .digest('hex')
       : undefined;
-  const files = target?.defaults.nativeFiles;
+  const files = reviewMode ? undefined : target?.defaults.nativeFiles;
   const tree = session.worktree;
   const linkFiles =
     tree &&
@@ -465,6 +493,13 @@ export async function offerNativeWork(
     notice(name + ' is using native tools in ' + session.shown + ' for this work session.');
   return {
     trusted: !!grant.developer,
+    reviewMode,
+    approvedClis: list
+      .filter(
+        (row) => grant.connections.includes(row.key) || target?.saved?.connections.includes(row.key)
+      )
+      .map((row) => row.name)
+      .sort(),
     linkFiles,
     developerFolder:
       grant.developer && target?.path.length === 1 && target.identity === grant.developer
@@ -480,25 +515,7 @@ export async function offerNativeWork(
     durableScope:
       grant.generation && grant.developer
         ? createHash('sha256')
-            .update(
-              JSON.stringify([
-                id,
-                root,
-                grant.generation,
-                grant.developer,
-                profile,
-                session.connectors,
-                session.preset?.downloads,
-                selectedLogin,
-                githubUnavailable,
-                grant.connections,
-                overrides &&
-                  [...overrides.values()]
-                    .flat()
-                    .map((row) => row.id)
-                    .sort()
-              ])
-            )
+            .update(JSON.stringify([id, root, grant.generation, grant.developer, profile]))
             .digest('hex')
         : undefined,
     status: beginDeveloperStatus(id, provider, profile, threadScope),
@@ -532,6 +549,7 @@ export async function offerNativeWork(
           notice('Uuli blocked this request before approval. ' + blockers[why]);
         return false;
       };
+      if (reviewMode === 'plan') return false;
       if (stop.aborted || signal.aborted) return block('stopped');
       if (!current()) return block('session');
       if (!command.trim()) return block('empty');
@@ -547,7 +565,7 @@ export async function offerNativeWork(
       )
         return block('display');
       const approval =
-        shell && cwd === folder && grant.generation
+        !reviewMode && shell && cwd === folder && grant.generation
           ? nativeApproval(
               [
                 chat,

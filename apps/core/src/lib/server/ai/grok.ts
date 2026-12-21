@@ -179,7 +179,7 @@ export async function grokTurn(t: Turn, runCli: CliRunner) {
               '--cwd',
               native.folder,
               '--permission-mode',
-              'auto',
+              native.reviewMode ? 'plan' : 'auto',
               ...(thread?.resume ? ['-r', thread.resume] : [])
             ]
           : [

@@ -357,7 +357,9 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       asked.live.native.provider !== asked.agent.cli ||
       !asked.live.native.current() ||
       asked.live.chat !== asked.permit?.chat ||
-      asked.live.mode !== 'auto')
+      (asked.live.native.reviewMode
+        ? !asked.live.native.trusted || asked.live.mode !== asked.live.native.reviewMode
+        : asked.live.mode !== 'auto'))
   ) {
     closeTurn(asked.live);
     return { ok: false, why: 'failed', ledgerId: null };
@@ -508,7 +510,8 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
   // Keep diagnostic component sizes aligned with the text actually sent.
   if (live?.native?.trusted && !asked.schema) segments.fill('', 1);
   // Both compact Developer Mode and standard native turns need the same preview workflow.
-  if (live?.native && live.write?.session?.worktree) segments.push(NATIVE_DEV_SERVER_RULE);
+  if (live?.native && !live.native.reviewMode && live.write?.session?.worktree)
+    segments.push(NATIVE_DEV_SERVER_RULE);
   const system = segments.filter(Boolean).join('\n\n');
   const schema = asked.schema
     ? JSON.stringify(asked.agent.cli === 'codex' ? codexSchema(asked.schema) : asked.schema)
@@ -613,7 +616,8 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       live: !!live
     });
     const finish = trackRequest(asked.agent);
-    const session = live?.write?.session;
+    const session =
+      live?.write?.session ?? (live?.native && live.chat ? sessionOf(live.chat) : undefined);
     const bindInput: BindInput | undefined =
       session && asked.bindInput
         ? (forward) => {
@@ -679,8 +683,6 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       !restricted &&
       asked.permit?.cancelQuestion &&
       asked.permit.chat &&
-      asked.agent.cli !== 'grok' &&
-      asked.agent.cli !== 'agy' &&
       asked.agent.cli !== 'ollama'
         ? openPermitCall(asked.permit, [], true)
         : undefined;
@@ -690,7 +692,13 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
           const stopped = () => signal.aborted || asked.signal?.aborted || questionCall.closed;
           const replies = await askQuestions(
             questionCall,
-            asked.agent.cli === 'claude' ? 'Claude' : 'Codex',
+            asked.agent.cli === 'claude'
+              ? 'Claude'
+              : asked.agent.cli === 'agy'
+                ? 'Antigravity'
+                : asked.agent.cli === 'grok'
+                  ? 'Grok Build'
+                  : 'Codex',
             questions,
             signal
           );
@@ -1196,7 +1204,7 @@ async function send<T>(
         }
       : undefined;
     const search = req.purpose === 'web-search';
-    const turnTime = interactiveChat(req) ? new TurnTime(undefined, !!native) : undefined;
+    const turnTime = interactiveChat(req) ? new TurnTime() : undefined;
     if (turnTime && req.live) {
       req.live.onTool = () => turnTime.activity('tool');
       req.live.pauseIdle = () => turnTime.pauseIdle();
@@ -1219,6 +1227,7 @@ async function send<T>(
       const dashFree = dashFreeEvents();
       const heard = clock.heard;
       const forwardEvent = (event: Record<string, unknown>) => {
+        turnTime?.event(event);
         clock.metrics?.event(event);
         if (heard && (event.type === 'assistant' || event.type === 'user'))
           heard.push({ at: performance.now(), event });
@@ -1282,6 +1291,7 @@ async function send<T>(
           search,
           live,
           mode: req.live?.mode,
+          bindInput: req.bindInput,
           native,
           schema,
           model: req.model,

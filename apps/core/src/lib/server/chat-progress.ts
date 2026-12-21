@@ -987,6 +987,8 @@ function liveWords(
       return { kind, text: 'Preparing chats', done: 'requested separate chats', verb: 'use' };
     case 'open_application':
       return { kind, text: 'Opening an app', done: 'requested an app', verb: 'use' };
+    case 'ask_question':
+      return { kind, text: 'Asking a question', done: 'asked a question', verb: 'use' };
     case 'share_update':
       return { kind, text: 'Sharing an update', done: 'shared an update', verb: 'use' };
     case 'list_folder':

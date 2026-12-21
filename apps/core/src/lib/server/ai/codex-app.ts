@@ -157,8 +157,14 @@ export function nativeCodexArgs(githubDirectory?: string) {
   ];
 }
 
-function nativePolicy(data: Frame, trusted: boolean) {
+export function nativePolicy(data: Frame, trusted: boolean, reviewMode?: 'plan' | 'ask') {
   const policy = obj(data.sandbox);
+  if (reviewMode)
+    return (
+      data.approvalsReviewer === 'user' &&
+      policy.type === 'readOnly' &&
+      policy.networkAccess === false
+    );
   if (data.approvalsReviewer !== 'auto_review' || policy.type !== 'workspaceWrite') return false;
   // A trusted profile can configure its own workspace-write options.
   if (trusted) return true;
@@ -710,8 +716,8 @@ export function codexApp(turn: Turn): ChatDriver {
             // A resumed thread may have been started under different profile defaults.
             const mode = {
               approvalPolicy: 'on-request',
-              approvalsReviewer: turn.native ? 'auto_review' : 'user',
-              sandbox: turn.native ? 'workspace-write' : 'read-only'
+              approvalsReviewer: turn.native && !turn.native.reviewMode ? 'auto_review' : 'user',
+              sandbox: turn.native && !turn.native.reviewMode ? 'workspace-write' : 'read-only'
             };
             fresh = {
               id: 2,
@@ -769,10 +775,10 @@ export function codexApp(turn: Turn): ChatDriver {
               if (!turn.native.current() || data.cwd !== turn.cwd) return false;
               if (
                 data.approvalPolicy !== 'on-request' ||
-                !nativePolicy(data, !!turn.native.trusted)
+                !nativePolicy(data, !!turn.native.trusted, turn.native.reviewMode)
               ) {
                 turn.native.unavailable?.(
-                  'Codex did not start in Auto. Check your profile or choose Ask me.'
+                  'Codex did not start in the selected mode. Check your profile.'
                 );
                 return false;
               }

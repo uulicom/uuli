@@ -178,6 +178,7 @@ export const TOOL_MS: Record<LiveTool, number> = {
   remove_event: 150_000,
   // The card of steps after a scam: each step's item read by id, older cards marked replaced.
   capability_help: 5_000,
+  ask_question: PERMIT_WAIT_MS,
   share_update: 5_000,
   scam_steps: 5_000,
   // What the user told Uuli: kept on the turn, a relation or a style written at once.
@@ -801,6 +802,42 @@ function buildServer(turn: LiveTurn, scope: string | null, pending: LiveTool[]):
       },
       ({ excerpts }) => answer(turn, 'search_web', () => searchWeb(turn, excerpts), { excerpts })
     );
+  // Headless drivers without a question transport use the same chat
+  // cards. The handler rechecks sharing and records replies before return.
+  const ask = turn.ask;
+  if (ask && (turn.agent.cli === 'agy' || turn.agent.cli === 'grok')) {
+    server.registerTool(
+      'ask_question' satisfies LiveTool,
+      {
+        title: 'Ask the user',
+        description:
+          'Call this Uuli tool for a missing decision and wait for the answer. Never request a password, key or code.',
+        inputSchema: {
+          question: z.string().trim().min(1).max(2000),
+          options: z.array(z.string().trim().min(1).max(400)).max(12).optional()
+        }
+      },
+      async ({ question, options }) => {
+        const { asyncQuestions } = await import('../ai/questions.ts');
+        const questions = asyncQuestions([{ title: question, options }], turn.native?.trusted);
+        const replies =
+          questions && !turn.signal.aborted && turn.ask === ask
+            ? await ask(questions, turn.signal)
+            : null;
+        return {
+          isError: !replies,
+          content: [
+            {
+              type: 'text' as const,
+              text: replies
+                ? JSON.stringify(replies)
+                : 'No answer. Do not continue with this action.'
+            }
+          ]
+        };
+      }
+    );
+  }
   const share = turn.shareUpdate;
   if (share)
     server.registerTool(
@@ -1463,7 +1500,7 @@ const SESSION_ON = (turn: LiveTurn) =>
  */
 function registerWrites(server: McpServer, turn: LiveTurn): void {
   const where = `Only in the folders the user added for changes and a work session's folder; never .git, a key or secrets file, node_modules or other built folders, or through a link.${SESSION_ON(turn)}`;
-  if (!turn.native) {
+  if (!turn.native || turn.native.reviewMode === 'ask') {
     const check_after_apply = z
       .boolean()
       .optional()
@@ -1765,7 +1802,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     },
     () => answer(turn, 'list_checks', async () => listChecks(turn))
   );
-  if (!turn.native)
+  if (!turn.native || turn.native.reviewMode === 'ask')
     server.registerTool(
       'run_check' satisfies LiveTool,
       {
@@ -1832,7 +1869,7 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
           )
       );
 
-    if (!turn.native)
+    if (!turn.native || turn.native.reviewMode === 'ask')
       server.registerTool(
         'request_mac_command' satisfies LiveTool,
         {
@@ -1890,9 +1927,10 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     'run_command' satisfies LiveTool,
     {
       title: 'Run a shell command',
-      description: turn.native
-        ? 'For private packages with a saved registry credential, use this helper with standalone npm ci. Use your native shell for all other commands.'
-        : `Runs a bash command in the work session's folder (or cwd inside it), for at most seconds (120 unless set, 600 at most), and gives how it ended and the last 200 lines of its output. For locked private npm packages use standalone npm ci. Uuli can ask for supported credentials privately. Use it for builds, tests, searches and changes a command does better than edit_file. Use commit for local commits. Never push. Git metadata and package manifests are protected. For a separate checkout, have the user stop the session and choose a new worktree on the start card. Never create a nested copy or use alternate Git directories. ${box}`,
+      description:
+        turn.native && !turn.native.reviewMode
+          ? 'For private packages with a saved registry credential, use this helper with standalone npm ci. Use your native shell for all other commands.'
+          : `Runs a bash command in the work session's folder (or cwd inside it), for at most seconds (120 unless set, 600 at most), and gives how it ended and the last 200 lines of its output. For locked private npm packages use standalone npm ci. Uuli can ask for supported credentials privately. Use it for builds, tests, searches and changes a command does better than edit_file. Use commit for local commits. Never push. Git metadata and package manifests are protected. For a separate checkout, have the user stop the session and choose a new worktree on the start card. Never create a nested copy or use alternate Git directories. ${box}`,
       inputSchema: {
         command: z.string(),
         cwd: z.string().optional(),
@@ -1901,12 +1939,12 @@ function registerWrites(server: McpServer, turn: LiveTurn): void {
     },
     ({ command, cwd, seconds }) =>
       answer(turn, 'run_command', async () =>
-        turn.native && command !== 'npm ci'
+        turn.native && !turn.native.reviewMode && command !== 'npm ci'
           ? said('Use your native shell for this command.')
           : runCommand(turn, command, cwd, seconds)
       )
   );
-  if (!turn.native)
+  if (!turn.native || turn.native.reviewMode === 'ask')
     server.registerTool(
       'commit' satisfies LiveTool,
       {

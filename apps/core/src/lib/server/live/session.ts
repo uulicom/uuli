@@ -31,6 +31,7 @@ export interface Session {
   stopped?: string;
   worktree?: Worktree;
   directDeveloper?: { identity: string; path: string[] };
+  developerSession?: { identity: string; path: string[]; generation?: string };
   /** The checks as they read when the user said yes: a check whose command changed needs a new one. */
   checks: { name: string; command: string; pin: string }[];
   /** A standing yes for commits in this session, as a click set it; null until then, or after they took it back. */
@@ -316,9 +317,11 @@ function revokeMatching(match: (s: Session, identity: string, path: string[]) =>
       changed = true;
     }
     const grant = s.preset?.native || undefined;
-    const identity = s.directDeveloper?.identity ?? grant?.developer;
-    if (!identity || !match(s, identity, s.directDeveloper?.path ?? grant?.folders ?? [])) continue;
+    const scope = s.developerSession ?? s.directDeveloper;
+    const identity = scope?.identity ?? grant?.developer;
+    if (!identity || !match(s, identity, scope?.path ?? grant?.folders ?? [])) continue;
     if (s.directDeveloper) s.stopped = new Date().toISOString();
+    delete s.developerSession;
     if (s.preset) delete s.preset.native;
     changed = true;
   }
@@ -332,6 +335,27 @@ export function revokeInherited(folder: string) {
 }
 export function revokeMoved(chats: string[], folders: string[] = []) {
   revokeMatching((s, _, path) => chats.includes(s.chat) || path.some((id) => folders.includes(id)));
+}
+
+// A read session can carry a provider conversation across mode changes.
+// It never sets command, edit or connection permissions.
+export function rememberDeveloperSession(
+  snapshot: Session,
+  scope: NonNullable<Session['developerSession']>
+) {
+  const sessions = all();
+  const current = sessions.find((s) => s.id === snapshot.id && s.chat === snapshot.chat);
+  if (
+    !current ||
+    current.folder !== snapshot.folder ||
+    sessionOf(snapshot.chat)?.id !== snapshot.id ||
+    current.preset ||
+    current.connectors !== snapshot.connectors
+  )
+    return false;
+  current.developerSession = scope;
+  save(sessions);
+  return true;
 }
 
 export function setNativeWork(snapshot: Session, choice: NonNullable<Session['preset']>['native']) {
@@ -353,6 +377,12 @@ export function setNativeWork(snapshot: Session, choice: NonNullable<Session['pr
   )
     return false;
   current.preset.native = choice;
+  if (choice && choice.developer && choice.folders?.length)
+    current.developerSession = {
+      identity: choice.developer,
+      path: choice.folders,
+      generation: choice.generation
+    };
   save(list);
   return true;
 }

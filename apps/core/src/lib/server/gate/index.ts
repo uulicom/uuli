@@ -180,6 +180,7 @@ export const EXITS = {
   'live:start_chats': ASKED,
   'live:open_application': ASKED,
   'live:capability_help': ASKED,
+  'live:ask_question': ASKED,
   'live:share_update': ASKED,
   'live:scam_steps': ASKED,
   // What the user told Uuli: the answer is Uuli's own line with the user's own words in it.

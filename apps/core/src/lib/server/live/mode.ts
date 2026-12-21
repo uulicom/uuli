@@ -147,7 +147,8 @@ export async function startAuto(
   approved: string | undefined,
   signal: AbortSignal,
   beforeOffer = false,
-  setup = true
+  setup = true,
+  reviewMode?: 'plan' | 'ask'
 ) {
   const intended = () => (beforeOffer ? !offersOf(chat).length : offersOf(chat).includes(path));
   if (!approved || signal.aborted || !intended()) return;
@@ -163,27 +164,34 @@ export async function startAuto(
     access.privateMode ||
     !root.ok ||
     root.path !== path ||
-    choice?.mode !== 'auto' ||
-    choice.autoProject !== approved ||
+    choice?.mode !== (reviewMode ?? 'auto') ||
+    (!reviewMode && choice.autoProject !== approved) ||
     choice.profile !== idOf(agent) ||
     signal.aborted ||
     !intended()
   )
     return;
   const connectors = await mem.getSetting<boolean>(connectorKey(chat));
-  const target = scope.direct ? await developerFolder(chat, choice.profile, path) : undefined;
+  const target =
+    scope.direct || reviewMode ? await developerFolder(chat, choice.profile, path) : undefined;
+  if (reviewMode && (target?.saved?.scope !== 'folder' || target.direct !== !!scope.direct)) return;
   if (signal.aborted || !intended() || sessionOf(chat)) return;
   if (scope.direct && (!target?.direct || !target.saved)) return;
-  const r = target?.saved
-    ? startSession(chat, path, access, Date.now(), undefined, connectors !== false, {
-        identity: target.saved.identity,
-        path: target.path
-      })
-    : await beginWork(chat, path, preferredBase(path, access), undefined, setup);
+  const r =
+    scope.direct && target?.saved
+      ? startSession(chat, path, access, Date.now(), undefined, connectors !== false, {
+          identity: target.saved.identity,
+          path: target.path
+        })
+      : await beginWork(chat, path, preferredBase(path, access), undefined, setup);
   if (!r.ok) return;
   clearOffers(chat);
   await logApproval(chat, 'work-session', 'allowed', 'session', agent);
-  if (!signal.aborted && setPreset(chat, r.session.id, choice.profile, 'auto', scope.downloads))
+  if (
+    !reviewMode &&
+    !signal.aborted &&
+    setPreset(chat, r.session.id, choice.profile, 'auto', scope.downloads)
+  )
     await logPreset(chat, choice, scope.downloads);
   return r.session;
 }
@@ -222,9 +230,12 @@ export async function prepareAutoProject(
   question: string,
   agent: AgentChoice,
   approved: string | undefined,
-  signal: AbortSignal
+  signal: AbortSignal,
+  reviewMode?: 'plan' | 'ask'
 ) {
-  if (!approved || signal.aborted || sessionOf(chat) || offersOf(chat).length) return;
+  if (signal.aborted || sessionOf(chat) || offersOf(chat).length) return;
+  if (reviewMode) approved = (await modeScope(chat)).project;
+  if (!approved) return;
   const access = await (await memory()).getSetting<AccessChoice>('access');
   const root = addable(approved, access);
   if (!root.ok || root.shown !== approved) return;
@@ -240,6 +251,7 @@ export async function prepareAutoProject(
     approved,
     signal,
     true,
-    !(previewIntent(question)?.pr || memberCheckoutIntent(question)?.pr)
+    !reviewMode && !(previewIntent(question)?.pr || memberCheckoutIntent(question)?.pr),
+    reviewMode
   );
 }

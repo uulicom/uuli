@@ -844,3 +844,80 @@ test('durable provider sessions survive other chats but never cross a changed gr
   const saved = await (await memory()).getSetting(threadKey('chat0'));
   assert.doesNotMatch(JSON.stringify(saved), /history|Question|verify/);
 });
+
+test('a trusted project can start in Plan, ask for review, then resume the same thread in Auto', async () => {
+  const { createFolder } = await import('../src/lib/server/chat-folders.ts');
+  const { saveDefaults } = await import('../src/lib/server/folder-defaults.ts');
+  const { prepareAutoProject } = await import('../src/lib/server/live/mode.ts');
+  const { developerThread, threadKey } = await import('../src/lib/server/ai/developer-thread.ts');
+  const root = join(realpathSync(process.env.UULI_SCAN_HOME!), 'Blue');
+  mkdirSync(root, { recursive: true });
+  const agent = { cli: 'claude' as const };
+  await mem.setSetting('access', {
+    agent,
+    liveReads: true,
+    liveWrites: true,
+    aiReadsText: true,
+    folders: [],
+    sources: {}
+  });
+  const profile = idOf(agent);
+  const folder = (await createFolder('Blue'))!.id;
+  await saveDefaults(
+    folder,
+    { project: '~/Blue', isolated: false, choice: { profile, mode: 'auto' } },
+    undefined,
+    { connections: [] }
+  );
+  const chat = (await createChat({ folder })).id;
+  const signal = AbortSignal.timeout(10000);
+  const uuid = '12345678-1234-4234-8234-123456789012';
+  let reused = 0;
+  let through: string | undefined;
+  for (const mode of ['plan', 'ask', 'auto'] as const) {
+    await mem.setSetting('chat-model:' + chat, { profile, mode });
+    if (mode === 'plan')
+      assert.ok(await prepareAutoProject(chat, 'Plan changes', agent, undefined, signal, 'plan'));
+    if (mode === 'auto') assert.ok(setPreset(chat, sessionOf(chat)!.id, profile, mode));
+    const session = sessionOf(chat)!;
+    const native = await offerNativeWork(
+      {
+        chat,
+        agent,
+        mode,
+        signal,
+        ...(mode === 'plan' ? {} : { write: { chat, session, macCommand: {} } })
+      } as LiveTurn,
+      signal,
+      () => {}
+    );
+    assert.ok(native && native.current() && native.durableScope);
+    if (mode === 'plan') {
+      assert.equal(await native.command('touch x', root, 'fixture', signal), false);
+      assert.equal(sessionOf(chat)?.preset, undefined);
+    }
+    const thread = await developerThread(
+      chat,
+      [native.durableScope, agent.cli],
+      through,
+      mode,
+      'full',
+      '',
+      native.current,
+      () => reused++,
+      { mode, rules: 'private fixture ' + mode, connections: mode === 'plan' ? [] : ['example'] }
+    );
+    assert.equal(thread.resume, through ? uuid : undefined);
+    if (mode === 'ask') assert.match(thread.prompt, /CLI connections changed/);
+    if (through) assert.match(thread.prompt, /guidance changed/);
+    thread.accept(uuid);
+    await thread.finish();
+    through = mode;
+  }
+  assert.equal(reused, 2);
+  assert.doesNotMatch(
+    JSON.stringify(await mem.getSetting(threadKey(chat))),
+    /private fixture|example/
+  );
+  stopSession(chat);
+});

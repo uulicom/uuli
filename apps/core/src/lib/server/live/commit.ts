@@ -73,6 +73,21 @@ export async function signingWithoutPrompt(repo: string): Promise<boolean | 'off
 }
 
 /** Bind review to the checkout the user saw, including a detached HEAD. */
+// The worktree may contain very large generated directories. Ask Git to
+// summarize untracked directories without reading file contents.
+export async function workspaceGit(repo: string) {
+  const [head, subject, status] = await Promise.all([
+    checkout(repo),
+    git(repo, ['log', '-1', '--format=%s', '--no-show-signature', '--']),
+    git(repo, ['status', '--porcelain=v1', '--no-renames', '--untracked-files=normal'])
+  ]);
+  return {
+    ...head,
+    subject: subject.ok ? subject.stdout.trim().slice(0, 180) : '',
+    status: status.ok ? status.stdout.trimEnd().split('\n').filter(Boolean) : null
+  };
+}
+
 export async function checkout(repo: string) {
   const [ref, head] = await Promise.all([
     git(repo, ['symbolic-ref', '--short', '-q', 'HEAD']),

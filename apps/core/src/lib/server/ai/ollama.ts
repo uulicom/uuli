@@ -346,7 +346,7 @@ export async function ollamaTurn<T>(t: OllamaTurn): Promise<OllamaTurnResult<T>>
     timeout.abort();
   };
   const timer = t.turnTime ? undefined : setTimeout(expire, t.ms);
-  t.turnTime?.start(t.ms, expire);
+  t.turnTime?.start();
   const signal = t.signal ? AbortSignal.any([t.signal, timeout.signal]) : timeout.signal;
 
   try {
