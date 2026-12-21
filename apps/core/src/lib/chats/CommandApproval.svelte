@@ -28,7 +28,9 @@
       <h3 class="text-body font-semibold">Allow commands for this session?</h3>
       <p class="text-content-secondary mt-0.5">
         They can edit files in this {session.isolated ? 'worktree' : 'folder'} until
-        <span class="whitespace-nowrap">{until}.</span>
+        <span class="whitespace-nowrap">
+          {session.developerSession ? 'the session ends' : until}.
+        </span>
       </p>
     </div>
   </div>

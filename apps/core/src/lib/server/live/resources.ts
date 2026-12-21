@@ -7,7 +7,7 @@ import {
 } from '../../chats/resources.ts';
 import { macCommandsAvailable } from './mac-command.ts';
 import { sessionOf } from './session.ts';
-import { previewNotices, previewRows, stopPreview } from './dev-server.ts';
+import { previewActivity, previewNotices, previewRows, stopPreview } from './dev-server.ts';
 import { githubRepo } from './pull-policy.ts';
 const prefix = 'linked-pulls:';
 export async function linkPull(chat: string, pull: LinkedPull) {
@@ -30,6 +30,7 @@ export async function resources(): Promise<ChatResources> {
     links: Object.fromEntries(
       rows.map((r) => [r.key.slice(prefix.length), Object.values(r.value)])
     ),
+    activity: previewActivity().filter((n) => sessionOf(n.chat)?.id === n.session),
     notices: previewNotices().filter((n) => sessionOf(n.chat)?.id === n.session),
     servers: byService(previewRows())
   };

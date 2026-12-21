@@ -7,7 +7,7 @@ import { serviceId, type PreviewNotice, type ChatResources, type Preview } from 
 export const resources = $state<ChatResources>({ links: {}, servers: [] });
 export const pulls = $state<{ rows: Record<string, PullStatus> }>({ rows: {} });
 let version = 0;
-async function refresh() {
+export async function refresh() {
   const id = ++version;
   const result = await get<ChatResources & { rows: Record<string, PullStatus> }>(
     '/api/chats?pulls&resources'
@@ -17,6 +17,7 @@ async function refresh() {
     resources.links = result.links;
     resources.servers = result.servers;
     resources.notices = result.notices;
+    resources.activity = result.activity;
   }
 }
 export function watchPulls() {

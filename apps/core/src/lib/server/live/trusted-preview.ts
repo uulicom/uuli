@@ -1,13 +1,13 @@
 import { runGrouped } from '@uuli/platform';
-import { appVariable, previewCommand } from '../../chats/development.ts';
+import { appVariable, previewCommand, dependencyCommands } from '../../chats/development.ts';
 import { boxRunning } from './guard.ts';
 import { macCommandEnv, macCommandsAvailable } from './mac-command.ts';
 import { previewAdvice, previewEvidence } from './preview-issues.ts';
 import type { runBoxed } from './box.ts';
 
 // Only the supervisor dispatches an approved, saved service here. No shell
-// profile, inherited app secrets, model-supplied arguments or raw output.
-export async function runTrustedPreview(opts: Parameters<typeof runBoxed>[0]) {
+// profile, inherited app secrets, model-supplied arguments or arbitrary setup commands.
+export async function runTrustedPreview(opts: Parameters<typeof runBoxed>[0], install = false) {
   const p = opts.preview;
   const ms = p?.remaining();
   if (
@@ -20,7 +20,9 @@ export async function runTrustedPreview(opts: Parameters<typeof runBoxed>[0]) {
     opts.net ||
     opts.cwd ||
     opts.argv.length !== 5 ||
-    !previewCommand(opts.argv[4], p.port)
+    (install
+      ? !opts.argv[4] || !dependencyCommands.some((command) => command === opts.argv[4])
+      : !previewCommand(opts.argv[4], p.port))
   )
     throw new Error('Preview unavailable');
   const env = macCommandEnv();
