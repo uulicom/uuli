@@ -95,6 +95,23 @@ for (const cli of ['codex', 'claude'] as const)
       const grant = await respond(true);
       assert.ok(grant && grant.current());
       notices.length = 0;
+      const pending = grant.command(
+        'npm run build\nnpm test\t-- --help',
+        folder,
+        'Build and test',
+        signal
+      );
+      for (let i = 0; i < 100 && !permitAsks().length; i++) await wait(10);
+      const approval = permitAsks()[0];
+      assert.ok(approval?.local?.nativeCommand);
+      assert.equal(
+        approval.fields.find((f) => f.name === 'Command')?.value,
+        'npm run build\nnpm test\t-- --help'
+      );
+      assert.ok(answerPermit(approval.id, approval.code, true));
+      assert.equal(await pending, true);
+      assert.equal(await grant.command('git status\u202e', folder, 'Review', signal), false);
+      assert.match(notices.pop()!, /hidden characters/);
       await grant.review('allowed');
       assert.deepEqual(notices, []);
       const audits = await mem.db.query(
@@ -190,7 +207,10 @@ test('Codex only forwards the selected GitHub configuration into its shell', asy
     args.find((a) => a.startsWith('shell_environment_policy.include_only'))!,
     /GH_CONFIG_DIR/
   );
-  assert.doesNotMatch(args.join(' '), /GH_TOKEN|GITHUB_TOKEN/);
+  assert.doesNotMatch(
+    args.join(' '),
+    /GH_TOKEN|GITHUB_TOKEN|browser_use|computer_use|view_image|allow_login_shell=false/
+  );
 });
 
 test('Developer Mode follows the approved folder across profiles, verifies revisions and revokes access', async () => {
@@ -388,4 +408,54 @@ test('page complete filtered CLI output only within the original turn and bindin
   const id = cliPage(turn, 'a', clean).hint.split('outputPage ')[1].split(' ')[0];
   controller.abort();
   assert.equal(nextCliPage(turn, 'a', id), undefined);
+});
+
+test('Codex reviews exact file, network and permission scopes and grants only this turn', async () => {
+  const { codexReview } = await import('../src/lib/server/ai/provider-review.ts');
+  const shown: string[] = [];
+  let live = true;
+  const work = {
+    folder: '/fixture',
+    current: () => live,
+    command: async (request: string) => {
+      shown.push(request);
+      return true;
+    }
+  } as unknown as import('../src/lib/server/ai/native-work.ts').NativeWork;
+  const signal = new AbortController().signal;
+  const network = { host: 'registry.example', protocol: 'https' };
+  assert.deepEqual(
+    await codexReview(
+      'item/commandExecution/requestApproval',
+      { kind: 'command', networkApprovalContext: network },
+      work,
+      signal
+    ),
+    { decision: 'accept' }
+  );
+  assert.match(shown[0], /registry.example/);
+  const files = 'item/fileChange/requestApproval';
+  assert.deepEqual(await codexReview(files, {}, work, signal), { decision: 'decline' });
+  assert.deepEqual(
+    await codexReview(files, {}, work, signal, [
+      { path: 'page.ts', kind: { type: 'update' }, diff: '+changed' }
+    ]),
+    { decision: 'accept' }
+  );
+  assert.match(shown[1], /page.ts/);
+  const permissions = { network: { enabled: true }, fileSystem: { write: ['/fixture/output'] } };
+  const method = 'item/permissions/requestApproval';
+  assert.deepEqual(await codexReview(method, { permissions }, work, signal), {
+    permissions,
+    scope: 'turn'
+  });
+  assert.match(shown[2], /fixture/);
+  const no = { permissions: {}, scope: 'turn' };
+  assert.deepEqual(
+    await codexReview(method, { permissions: { ...permissions, unknown: true } }, work, signal),
+    no
+  );
+  live = false;
+  assert.deepEqual(await codexReview(method, { permissions }, work, signal), no);
+  assert.equal(shown.length, 3);
 });
