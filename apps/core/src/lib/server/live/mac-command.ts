@@ -239,7 +239,7 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
     if (!selected)
       return 'The CLI account is ambiguous or the requested variable conflicts with this folder. Check Folder settings > CLI access. Nothing ran. Do not switch accounts or retry with a shell.';
     if ((local || selected.row?.projectToolPin) && selected.row?.projectToolPin !== identityOfTool)
-      return 'Project CLI missing, changed or not approved for this account. Review CLI access in this folder. Do not install globally or retry with a shell.';
+      return 'Project CLI missing, changed or not approved for this account. Review CLI access in this folder. Do not substitute a global copy or bypass the saved account. Only for a genuinely missing CLI, check the project and PATH first and offer install_tool if needed. Recheck account approval before use.';
     const variable = cliTarget(selected.row?.target)[1] || requested;
     if (usesGitHubLogin(cli) && !selected.row)
       return 'No command ran. GitHub CLI uses its existing sign-in. Use pull_request update with the checked-out PR number for requested changes, or open for a new PR. Do not request tokens or push with commands.';

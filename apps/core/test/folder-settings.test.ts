@@ -323,6 +323,10 @@ test('private CLI setup works through the chat tool with no session, values stay
     assert.match(JSON.stringify(await connect()), /Check Connected tools/);
     assert.equal(permitAsks().length, 0);
     await mem.setSetting(connectorKey(chat), true);
+    const absent = await request('missing-meadow-cli', undefined, { action: 'lookup_cli' });
+    assert.match(JSON.stringify(absent), /node_modules.*PATH.*offer install_tool now/);
+    assert.doesNotMatch(JSON.stringify(absent), /installed login|Do not propose a global/);
+    assert.equal(permitAsks().length, 0);
     const wrongScope = await request('meadowctl', ['MEADOW_TOKEN'], { folder: 'Other' });
     assert.match(JSON.stringify(wrongScope), /Omit folder and project/);
     assert.equal(permitAsks().length, 0);
@@ -747,6 +751,10 @@ console.log(JSON.stringify({loggedIn:true,accounts:mismatch?[]:[{id:process.env.
     );
     const { localExecutable } = await import('../src/lib/server/live/cli-setup.ts');
     assert.equal(localExecutable('democtl', project)?.file, bin);
+    assert.doesNotMatch(
+      JSON.stringify(await request('democtl', undefined, { action: 'lookup_cli' })),
+      /offer install_tool/
+    );
     writeFileSync(join(modules, '.bin', 'democtl'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
     assert.equal(localExecutable('democtl', project), undefined);
     assert.match(

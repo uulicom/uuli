@@ -223,6 +223,11 @@ export function nextCliPage(turn: LiveTurn, key: string, id: string) {
   cache!.delete(id);
   return cliPage(turn, key, page.rest);
 }
+// A failed lookup is neither a request for credentials nor proof that the
+// user needs a global copy. Check both sources before proposing an install.
+const missingCli =
+  'No matching executable found. Check the source checkout including nested node_modules/.bin and PATH. Prefer an existing project CLI and retry with its exact source-relative path. If the required CLI is genuinely missing from both, offer install_tool now and continue the task after approval. In Developer Mode use native install approval if install_tool is unavailable. Do not ask for secrets or bypass a refusal.';
+
 // A provider following up within the same prompt gets the decision again, never another check.
 const reviews = new WeakMap<LiveTurn, Set<string>>();
 const checks = new WeakMap<LiveTurn, Map<string, string>>();
@@ -310,10 +315,8 @@ export async function connectCli(
       'Multiple project tools match. Inspect the project and retry with the exact source-relative executable path. Ask which path if unclear. No credential was requested.'
     );
   selectedFile = tool?.root ? tool.file : undefined;
-  if (!tool && (session || name.includes('/')))
-    return refuse(
-      'No matching executable found. Check the source checkout and retry with the exact repo-relative path to the installed CLI, including nested package bins. Do not propose a global installation or request a secret.'
-    );
+  if (!tool && (session || name.includes('/') || options.action === 'lookup_cli'))
+    return refuse(missingCli);
   const needsProject = !tool;
   const rows = tool ? (overrides.get(tool.file) ?? []) : [];
   const existing = rows[0];
@@ -688,10 +691,7 @@ export async function connectCli(
     }
     if (!choice) return refuse('Nothing ran.');
     if (!tool) tool = await resolve(choice.project);
-    if (!tool)
-      return refuse(
-        'No supported CLI found in this source repository. Check its path and local dependencies. Nothing saved. Do not propose global installation or ask for a token.'
-      );
+    if (!tool) return refuse('Nothing saved. ' + missingCli);
     if (!(await current()))
       return refuse('Access, folder or executable changed. No variables saved.');
     const scope = choice.scope;
