@@ -2749,6 +2749,67 @@ test('a work session keeps profile tools and rejects stale or disabled approvals
   assert.equal(await connectedTurn(call, agent), false);
 });
 
+test('Codex resumes a trusted thread with current input, falls back before sending and never retries work', async () => {
+  for (const scenario of ['resume', 'missing', 'mismatch']) {
+    const w = wire();
+    let accepted = '';
+    const result = codexApp({
+      ...base,
+      prompt: 'sealed history and question',
+      images: ['new.png'],
+      native: {
+        trusted: true,
+        provider: 'codex',
+        folder: base.cwd,
+        current: () => true,
+        thread: {
+          resume: 'thread',
+          prompt: 'new question',
+          accept(id) {
+            accepted = id;
+          },
+          async finish() {}
+        },
+        command: async () => false,
+        review: async () => {},
+        connection: () => false,
+        addConnection: () => false
+      }
+    })({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: () => {}
+    });
+    w.receive({ id: 0, result: {} });
+    w.receive({ id: 1, result: { config: {} } });
+    if (scenario === 'missing') w.receive({ id: 2, error: { message: 'missing rollout' } });
+    w.receive({
+      id: 2,
+      result: { cwd: base.cwd, thread: { id: scenario === 'mismatch' ? 'other' : 'thread' } }
+    });
+    if (scenario !== 'mismatch') {
+      w.receive({ id: 3, result: { turn: { id: 'turn' } } });
+      w.send('turn/started', { ...ids, turn: { id: 'turn' } });
+      w.done();
+    }
+    assert.equal(await result, scenario !== 'mismatch');
+    assert.equal(w.writes.filter((r) => r.method === 'thread/resume').length, 1);
+    assert.equal(
+      w.writes.filter((r) => r.method === 'thread/start').length,
+      scenario === 'missing' ? 1 : 0
+    );
+    const starts = w.writes.filter((r) => r.method === 'turn/start');
+    assert.equal(starts.length, scenario === 'mismatch' ? 0 : 1);
+    if (scenario !== 'mismatch') {
+      assert.equal(accepted, 'thread');
+      assert.match(JSON.stringify(starts), /new.png/);
+      assert.equal(JSON.stringify(starts).includes('sealed history'), scenario === 'missing');
+    }
+  }
+});
+
 test('trusted Codex keeps profile policy, local servers and the exact checkout', async () => {
   for (const allowed of [true, false]) {
     const w = wire();

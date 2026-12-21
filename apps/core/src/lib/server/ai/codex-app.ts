@@ -197,6 +197,9 @@ export function codexApp(turn: Turn): ChatDriver {
   return async ({ start, emit, signal, executable, detach }) => {
     let since = performance.now();
     const observe = metricsEnabled() ? observeTokens('codex-app') : undefined;
+    const link = turn.native?.trusted ? turn.native.thread : undefined;
+    let resuming = link?.resume;
+    let fresh: Frame | undefined;
     const lease = turn.lease;
     const old = lease?.claim<{
       child: ReturnType<typeof start>;
@@ -603,6 +606,19 @@ export function codexApp(turn: Turn): ChatDriver {
             preparing.get(id)?.(frame.error ? null : frame.result);
             continue;
           }
+          // A missing rollout can fall back only before sending any user input.
+          if (
+            phase === 2 &&
+            id === 2 &&
+            frame.error &&
+            resuming &&
+            fresh &&
+            turn.native?.current()
+          ) {
+            resuming = undefined;
+            write(fresh);
+            continue;
+          }
           if (id !== (phase === 3 ? startId : phase) || frame.error || !frame.result) return false;
           if (phase < 3) {
             const now = performance.now();
@@ -655,7 +671,7 @@ export function codexApp(turn: Turn): ChatDriver {
                 obj(obj(config.apps)._default).approvals_reviewer !== 'user')
             )
               return false;
-            write({
+            fresh = {
               id: 2,
               method: 'thread/start',
               params: {
@@ -688,11 +704,27 @@ export function codexApp(turn: Turn): ChatDriver {
                     '\nFor an explicit request to put an attached file in a Linear comment, use upload_to_linear with the exact current marker and issue identifier. Do not call prepare_file_upload yourself. On success, include the returned Markdown unchanged in save_comment on that issue. An upload alone does not post a comment.'
                   : turn.system
               }
-            });
+            };
+            write(
+              resuming
+                ? {
+                    id: 2,
+                    method: 'thread/resume',
+                    params: {
+                      threadId: resuming,
+                      cwd: turn.cwd,
+                      model: turn.model,
+                      developerInstructions: turn.system,
+                      excludeTurns: true
+                    }
+                  }
+                : fresh
+            );
           } else if (phase === 2) {
             thread = name(obj(data.thread).id);
             if (
               !thread ||
+              (resuming && resuming !== thread) ||
               (turn.native?.trusted
                 ? !turn.native.current() || data.cwd !== turn.cwd
                 : obj(data.thread).ephemeral !== true ||
@@ -704,10 +736,11 @@ export function codexApp(turn: Turn): ChatDriver {
                       obj(data.sandbox).networkAccess !== false))
             )
               return false;
+            link?.accept(thread);
             emit({ type: 'thread.started', thread_id: thread });
             const input = [
               ...turn.images.map((path) => ({ type: 'localImage', path })),
-              { type: 'text', text: turn.prompt, text_elements: [] }
+              { type: 'text', text: resuming ? link!.prompt : turn.prompt, text_elements: [] }
             ];
             startTurn(input);
             readPlan();

@@ -202,8 +202,7 @@ function mapStrings<T>(v: T, f: (s: string) => string): T {
 
 /**
  * Asks the user's AI app once and records it. Resolves `ok: false` when the row could not be
- * written or the app failed, timed out or answered unreadably. Every string comes back without
- * em-dashes. Throws only for a programming error (mixed gates, tools for a purpose that may not
+ * written or the app failed, timed out or answered unreadably. Native developer output preserves literal code and punctuation. Throws only for a programming error (mixed gates, tools for a purpose that may not
  * have them, no stand-in app in a test).
  */
 export async function callAi<T = string>(req: AiRequest): Promise<AiResult<T>> {
@@ -468,6 +467,9 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     // The only place this rule is added: a scratch copy runs on the developer's login.
     borrowed && (!asked.preview || isLiveScratchCopy()) ? notTheirLoginRule(await ownName()) : ''
   ];
+  // Trusted Markdown turns already carry a compact, sealed developer instruction.
+  // Keep diagnostic component sizes aligned with the text actually sent.
+  if (live?.native?.trusted && !asked.schema) segments.fill('', 1);
   const system = segments.filter(Boolean).join('\n\n');
   const schema = asked.schema
     ? JSON.stringify(asked.agent.cli === 'codex' ? codexSchema(asked.schema) : asked.schema)
@@ -785,7 +787,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     gate.standIns.size && !SWAPS_ITSELF.has(gate.exit)
       ? mapStrings(out.value, (t) => scrubTokens(gate.standIns.swap(t, ANYONE)))
       : out.value;
-  const value = noDashIn(swapped);
+  const value = live?.native?.trusted ? swapped : noDashIn(swapped);
   return { ok: true, value, tokens: out.tokens, ledgerId: r.ledgerId, ...used };
 }
 
@@ -996,7 +998,13 @@ async function send<T>(
   if (t?.othersBefore) state('scope');
   // Only an uninterrupted folder grant without a transient credential environment
   // can keep a native conversation. Actions and additional messages retire it.
-  const nativeThread = !!(native?.threadScope && native.current() && t?.write?.session && !tools);
+  const nativeThread = !!(
+    !native?.trusted &&
+    native?.threadScope &&
+    native.current() &&
+    t?.write?.session &&
+    !tools
+  );
   const lease =
     optimizedChat() && interactiveChat(req) && req.permit?.chat
       ? beginThread(
@@ -1138,7 +1146,7 @@ async function send<T>(
                 clock.firstText ??= performance.now();
                 clock.chars = (clock.chars ?? 0) + piece.length;
               }
-              req.onLine?.(dashFree(event));
+              req.onLine?.(native?.trusted ? event : dashFree(event));
             }
           : undefined;
       // With tools on, the events are the only place Claude says which tools it ran.
@@ -1208,6 +1216,9 @@ async function send<T>(
                   cwd: native?.folder ?? cwd,
                   system,
                   input: claudeTurn(req.prompt, req.pictures),
+                  resumeInput: native?.thread?.resume
+                    ? claudeTurn(native.thread.prompt, req.pictures)
+                    : undefined,
                   model: req.model,
                   effort: claudeEffort(req.effort),
                   schema,
@@ -1289,9 +1300,11 @@ async function send<T>(
       // A streamed text answer is the whole turn's (`turnText`). A JSON answer is one message, and
       // a structured one comes whole in the result line.
       const text =
-        stream && schema === null
-          ? turnText(turnSteps(events)) || (req.agent.cli === 'grok' ? result?.result : '')
-          : (result as { result?: unknown } | null)?.result;
+        native?.trusted && !schema && typeof result?.result === 'string' && result.result.trim()
+          ? result.result
+          : stream && schema === null
+            ? turnText(turnSteps(events)) || (req.agent.cli === 'grok' ? result?.result : '')
+            : (result as { result?: unknown } | null)?.result;
       const answer = exited(out, req) ?? claudeAnswer<T>(result, text, schema !== null);
       const issue =
         req.agent.cli === 'claude' && !answer.ok && !out.timedOut
@@ -1438,7 +1451,8 @@ async function send<T>(
                 clock.firstText ??= performance.now();
               if (event.type === 'item.updated') {
                 // Keep transient pieces out of the call log, even in debug mode.
-                if (typeof event.delta === 'string') event.delta = cleanDelta(event.delta);
+                if (!native?.trusted && typeof event.delta === 'string')
+                  event.delta = cleanDelta(event.delta);
               } else if (event.item) {
                 if (
                   event.type === 'item.started' &&
@@ -1447,7 +1461,7 @@ async function send<T>(
                   cleanDelta = noDashStream();
                 clock.heard?.push({ at: performance.now(), event });
               }
-              req.onLine?.(noDashIn(event));
+              req.onLine?.(native?.trusted ? event : noDashIn(event));
             }
           : undefined,
       signal: req.signal
@@ -1459,7 +1473,7 @@ async function send<T>(
     // A text answer is the whole turn's, as for Claude; its `-o` file only when no turn was printed.
     const events = jsonEvents(out.stdout);
     const turn =
-      app && schema
+      app && (schema || native?.trusted)
         ? (turnSteps(events)
             .flatMap((s) => ('text' in s ? [s.text] : []))
             .at(-1) ?? null)

@@ -39,6 +39,7 @@ interface Turn {
   effort?: Options['effort'];
   system: string;
   input: string;
+  resumeInput?: string;
   schema: string | null;
   config?: string;
   settings?: string;
@@ -149,7 +150,15 @@ export function claudeSdk(turn: Turn): ChatDriver {
     const observe = metricsEnabled() ? observeTokens('claude-sdk') : undefined;
     // The user's installed binary handles its own sign-in. Do not inject OAuth tokens.
     if (!executable || env.CLAUDE_CODE_OAUTH_TOKEN) return false;
-    const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    const { query, getSessionInfo } = await import('@anthropic-ai/claude-agent-sdk');
+    const link = turn.native?.trusted ? turn.native.thread : undefined;
+    const resume =
+      link?.resume &&
+      turn.resumeInput &&
+      (env.CLAUDE_CONFIG_DIR ||
+        (await getSessionInfo(link.resume, { dir: turn.cwd }).catch(() => undefined)))
+        ? link.resume
+        : undefined;
     const uploads = turn.review ? turn.uploads : undefined;
     const abortController = new AbortController();
     const cancel = () => abortController.abort();
@@ -182,7 +191,11 @@ export function claudeSdk(turn: Turn): ChatDriver {
       async function* prompt(): AsyncGenerator<SDKUserMessage> {
         if (ready && !(await ready.promise)) return;
         if (signal.aborted) return;
-        yield { ...JSON.parse(turn.input), parent_tool_use_id: null, session_id: '' };
+        yield {
+          ...JSON.parse(resume ? turn.resumeInput! : turn.input),
+          parent_tool_use_id: null,
+          session_id: ''
+        };
         // Even a single prompt needs the control channel for the final local context summary.
         bindSteering();
         for await (const text of additions.messages()) {
@@ -205,6 +218,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
         : undefined;
       const options: Options = {
         abortController,
+        resume,
         cwd: turn.cwd,
         model: turn.model,
         effort: turn.effort,
@@ -521,6 +535,8 @@ export function claudeSdk(turn: Turn): ChatDriver {
             if (window) emit({ type: 'context.window', ...window });
           }
           if (turn.native && event.type === 'result') {
+            if (resume && event.session_id !== resume) return false;
+            if (!event.is_error) link?.accept(event.session_id);
             emit({ ...event, permission_denials: [] });
           } else if (turn.native && event.type === 'user') {
             // Never retain a native tool result in the event log.
