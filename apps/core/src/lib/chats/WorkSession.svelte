@@ -433,6 +433,7 @@
 
 <section
   aria-label="Work session"
+  aria-busy={busy}
   class="text-small mx-auto mb-2 w-full max-w-[44rem] {pending || panel ? 'card' : ''}"
 >
   {#if grant}
@@ -498,7 +499,11 @@
         title={[session.folder, session.branch].filter(Boolean).join(' · ')}
         onclick={() => (panel = panel === 'details' ? null : 'details')}
       >
-        <Icon name={session.isolated ? 'layers' : 'folder'} size={15} class="shrink-0" />
+        {#if busy}<span class="text-accent-label" role="status">Updating…</span>{:else}<Icon
+            name={session.isolated ? 'layers' : 'folder'}
+            size={15}
+            class="shrink-0"
+          />{/if}
         <span class="truncate">{folder}</span>
         <Icon
           name={panel === 'details' ? 'chevron-down' : 'chevron-right'}

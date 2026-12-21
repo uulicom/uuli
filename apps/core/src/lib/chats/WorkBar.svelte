@@ -9,7 +9,7 @@
   import { runSave } from '#lib/ui/undo.ts';
   import { chats, readAgain } from './store.svelte.ts';
   import { installs } from './installs.svelte.ts';
-  import { work, type WorkView } from './work.svelte.ts';
+  import { work, type WorkOffer, type WorkView } from './work.svelte.ts';
 
   /**
    * The active session or an offer to start one sits above the chat box.
@@ -31,6 +31,7 @@
   } = $props();
 
   let busy = $state(false);
+  let activeOffer = $state.raw<WorkOffer>();
   let starting = $state('');
   const view = $derived(work.chat === chat ? work.view : null);
   const session = $derived(view?.session ?? null);
@@ -51,33 +52,39 @@
     return () => window.removeEventListener('uuli-download-access', refresh);
   });
 
-  async function post(body: Record<string, unknown>) {
+  async function post(body: Record<string, unknown>, offer?: WorkOffer) {
+    if (busy) return false;
     busy = true;
-    const target = chat;
-    const r = await runSave(
-      () =>
-        send<{
-          ok: boolean;
-          continued?: boolean;
-          message?: string;
-          warning?: string;
-          view?: WorkView;
-        }>(`/api/chats/${chat}/work`, 'POST', body),
-      toast
-    );
-    if (r && !r.value.ok && r.value.message) toast(r.value.message);
-    if (r?.value.warning) toast(r.value.warning);
-    if (r?.value.ok && body.continue === true && !r.value.continued)
-      toast('Your choice was saved. The chat couldn’t continue automatically.');
-    if (r?.value.ok && target === chat) starting = '';
-    if (r?.value.view && target === chat) work.take(target, r.value.view);
-    else await read();
-    if (r?.value.ok && body.renew === true && target === chat)
-      toast('Session renewed for 8 hours.');
-    if (r?.value.ok && body.renew !== true && !(await readAgain(target)))
-      toast('Reopen the chat to see your choice.');
-    busy = false;
-    return r?.value.ok ?? false;
+    activeOffer = offer;
+    try {
+      const target = chat;
+      const r = await runSave(
+        () =>
+          send<{
+            ok: boolean;
+            continued?: boolean;
+            message?: string;
+            warning?: string;
+            view?: WorkView;
+          }>(`/api/chats/${chat}/work`, 'POST', body),
+        toast
+      );
+      if (r && !r.value.ok && r.value.message) toast(r.value.message);
+      if (r?.value.warning) toast(r.value.warning);
+      if (r?.value.ok && body.continue === true && !r.value.continued)
+        toast('Your choice was saved. The chat couldn’t continue automatically.');
+      if (r?.value.ok && target === chat) starting = '';
+      if (r?.value.view && target === chat) work.take(target, r.value.view);
+      else await read();
+      if (r?.value.ok && body.renew === true && target === chat)
+        toast('Session renewed for 8 hours.');
+      if (r?.value.ok && body.renew !== true && !(await readAgain(target)))
+        toast('Reopen the chat to see your choice.');
+      return r?.value.ok ?? false;
+    } finally {
+      activeOffer = undefined;
+      busy = false;
+    }
   }
 </script>
 
@@ -113,8 +120,9 @@
     <WorkStart
       offer={o}
       {busy}
-      {post}
-      cancel={() => void post({ notNow: true, session: o.path, requestId: o.requestId })}
+      active={activeOffer === o}
+      post={(body) => post(body, o)}
+      cancel={() => void post({ notNow: true, session: o.path, requestId: o.requestId }, o)}
     />
   {/each}
 {:else if view?.project}

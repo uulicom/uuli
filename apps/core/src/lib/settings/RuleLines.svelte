@@ -131,6 +131,7 @@
     'bg-surface-card border-border-subtle text-small text-content-primary h-7 w-40 rounded-8 border px-2';
 </script>
 
+{#if busy}<span role="status" class="text-caption text-content-secondary">Saving…</span>{/if}
 {#if rule.effect}
   <div class="flex flex-col gap-0.5" aria-live="polite">
     <div class="flex flex-wrap items-center gap-x-1">

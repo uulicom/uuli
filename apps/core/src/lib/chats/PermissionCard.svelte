@@ -25,13 +25,14 @@
   }: { idle: boolean; requested: Permission[]; chat: string; line: string; answered: string[] } =
     $props();
   let current = $state<PermissionState>({});
-  let busy = $state(false);
+  let pending = $state<Permission | 'refresh'>();
+  const busy = $derived(pending !== undefined);
   let error = $state('');
   const visible = $derived(offeredPermissions(requested, current, answered));
 
   async function refresh(id?: Permission, allow = false, proceed = false) {
     if (busy) return;
-    busy = true;
+    pending = id ?? 'refresh';
     const target = chat;
     try {
       if (id) {
@@ -51,7 +52,7 @@
     } catch {
       error = 'Couldn’t confirm this choice. Check again before continuing.';
     } finally {
-      busy = false;
+      pending = undefined;
     }
   }
   onMount(() => {
@@ -64,11 +65,12 @@
 {#if error}
   <div class="flex flex-wrap gap-2 items-center">
     <p class="text-small text-status-danger-label" role="alert">{error}</p>
-    <Button size="sm" disabled={busy} onclick={() => void refresh()}>Check again</Button>
+    <Button size="sm" {busy} onclick={() => void refresh()}>Check again</Button>
   </div>
 {:else}
   {#each visible as id (id)}
     <ActionCard
+      busy={pending === 'refresh' || pending === id}
       icon={id === 'learnChats' ? 'memory' : 'key'}
       label="Chat permission"
       title={id === 'writingStudy'

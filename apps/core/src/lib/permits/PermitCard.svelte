@@ -145,7 +145,12 @@
 </script>
 
 {#if ask.renewable}
-  <ActionCard icon="app" label="Review expired" title={ask.connection?.label ?? 'Connected tool'}>
+  <ActionCard
+    {busy}
+    icon="app"
+    label="Review expired"
+    title={ask.connection?.label ?? 'Connected tool'}
+  >
     <p class="text-small">This action hasn’t run. You can review it again for {minutes} min.</p>
     <div class="action-footer">
       <Button size="sm" disabled={busy} onclick={() => void renew()}>Review again</Button>
@@ -157,6 +162,7 @@
 {:else if ask.local?.credential}
   {@const prompt = ask.local.credential}
   <ActionCard
+    {busy}
     icon="key"
     approval
     label="Credential request"
@@ -195,7 +201,7 @@
 {:else if ask.chats}
   {#key ask.id}<StartChats {ask} batch={ask.chats} />{/key}
 {:else if ask.launch}
-  <ActionCard icon="app" label="App permission" title={'Open ' + ask.launch.app + '?'}>
+  <ActionCard {busy} icon="app" label="App permission" title={'Open ' + ask.launch.app + '?'}>
     {#if ask.launch.choices.length > 1}
       <div class="text-small flex flex-col gap-1">
         Choose the application
@@ -247,6 +253,7 @@
 {:else if ask.upload}
   {@const file = ask.upload}
   <ActionCard
+    {busy}
     icon="file"
     label={minutes > 0 ? 'Linear upload · Expires in ' + minutes + ' min' : 'Permission expired'}
     title={'Upload ' + file.marker + ' to Linear?'}
@@ -277,6 +284,7 @@
   </ActionCard>
 {:else if ask.local?.setting}
   <ActionCard
+    {busy}
     icon="key"
     label="Chat permission"
     title={ask.local.title}
@@ -291,7 +299,7 @@
     </div>
   </ActionCard>
 {:else if ask.local?.pullRequest}
-  <ActionCard icon="layers" label={'GitHub · ' + ask.local.detail} title={ask.local.title}>
+  <ActionCard {busy} icon="layers" label={'GitHub · ' + ask.local.detail} title={ask.local.title}>
     <dl class="text-small grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
       {#each fields as field (field.name)}
         <dt class="text-content-muted">{field.name}</dt>
@@ -350,7 +358,7 @@
     </div>
   </ActionCard>
 {:else if ask.local?.nativeCli}
-  <ActionCard icon="terminal" label="Saved CLI" title={ask.local.title}>
+  <ActionCard {busy} icon="terminal" label="Saved CLI" title={ask.local.title}>
     <p class="text-small text-content-secondary">{ask.local.detail}</p>
     <dl class="action-detail grid gap-2 text-small">
       {#each fields as field (field.name)}
@@ -386,6 +394,7 @@
   </ActionCard>
 {:else if ask.local?.nativeWork}
   <ActionCard
+    {busy}
     icon="terminal"
     label={'Auto · Work session · Expires in ' + minutes + ' min'}
     title={ask.local.title}
@@ -443,7 +452,12 @@
     </div>
   </ActionCard>
 {:else if ask.local?.macCommand || ask.local?.nativeCommand}
-  <ActionCard icon="terminal" label={ask.local.detail + ' · Mac access'} title={ask.local.title}>
+  <ActionCard
+    {busy}
+    icon="terminal"
+    label={ask.local.detail + ' · Mac access'}
+    title={ask.local.title}
+  >
     <dl class="text-small grid min-w-0 gap-1">
       {#each fields as field (field.name)}
         <dt class="text-caption text-content-muted font-semibold">{field.name}</dt>
@@ -504,7 +518,13 @@
     </div>
   </ActionCard>
 {:else if ask.local?.commands}
-  <ActionCard icon="key" label="Work session" title={ask.local.title} meta={ask.local.detail}>
+  <ActionCard
+    {busy}
+    icon="key"
+    label="Work session"
+    title={ask.local.title}
+    meta={ask.local.detail}
+  >
     <p class="text-small text-content-secondary">
       Checks and commands can read and edit files here until the session ends. Downloads need
       separate approval.
@@ -519,7 +539,13 @@
     </div>
   </ActionCard>
 {:else if ask.local?.downloads}
-  <ActionCard icon="key" label="Work session" title={ask.local.title} meta={ask.local.detail}>
+  <ActionCard
+    {busy}
+    icon="key"
+    label="Work session"
+    title={ask.local.title}
+    meta={ask.local.detail}
+  >
     <code class="action-detail text-small wrap-anywhere whitespace-pre-wrap">
       {ask.fields[0]?.value}
     </code>
@@ -542,6 +568,7 @@
   </ActionCard>
 {:else if ask.local?.pages}
   <ActionCard
+    {busy}
     icon="key"
     label={minutes > 0 ? 'A web page · Expires in ' + minutes + ' min' : 'Permission expired'}
     title={ask.local.title}
@@ -554,6 +581,7 @@
   </ActionCard>
 {:else if ask.local?.navigation}
   <ActionCard
+    {busy}
     icon="key"
     label={minutes > 0 ? 'Computer use · Expires in ' + minutes + ' min' : 'Permission expired'}
     title={ask.local.title}
@@ -579,6 +607,7 @@
   </ActionCard>
 {:else if ask.local?.skills}
   <ActionCard
+    {busy}
     icon="key"
     label={minutes > 0 ? 'Skills · Expires in ' + minutes + ' min' : 'Permission expired'}
     title={ask.local.title}
@@ -596,6 +625,7 @@
   </ActionCard>
 {:else if copy}
   <ActionCard
+    {busy}
     icon="key"
     label={minutes > 0 ? `Chat settings · Expires in ${minutes} min` : 'Permission expired'}
     title={copy.title}
@@ -615,6 +645,7 @@
   </ActionCard>
 {:else}
   <ActionCard
+    {busy}
     icon="key"
     label={ask.local?.folderSettings
       ? 'Folder settings'

@@ -76,6 +76,7 @@
 <section class="card @container min-w-0 px-4 py-3 text-small" aria-label="Automatic file saving">
   <header class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
     <h3 class="font-display text-body font-bold">Automatic file saving</h3>
+    {#if busy}<span role="status">Saving…</span>{/if}
     {#if chat}
       <a
         class="text-accent-label inline-flex items-center gap-1.5 rounded-4 font-medium hover:underline"

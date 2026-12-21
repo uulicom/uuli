@@ -35,18 +35,22 @@
   };
 
   async function act(body: Record<string, unknown>, undo = false) {
+    if (busy) return;
     busy = true;
-    const run = () =>
-      send<{ ok: boolean; message?: string }>(
-        `/api/chats/${encodeURIComponent(chat)}/installs`,
-        'POST',
-        body
-      );
-    const r = undo ? await runUndo(run, toast) : await runSave(run, toast);
-    if (r && !r.value.ok && r.value.message) toast(r.value.message);
-    if (r?.value.ok && (body.dismiss || body.continue)) await readAgain(chat);
-    await installs.load(chat);
-    busy = false;
+    try {
+      const run = () =>
+        send<{ ok: boolean; message?: string }>(
+          `/api/chats/${encodeURIComponent(chat)}/installs`,
+          'POST',
+          body
+        );
+      const r = undo ? await runUndo(run, toast) : await runSave(run, toast);
+      if (r && !r.value.ok && r.value.message) toast(r.value.message);
+      if (r?.value.ok && (body.dismiss || body.continue)) await readAgain(chat);
+      await installs.load(chat);
+    } finally {
+      busy = false;
+    }
   }
 
   const heading = $derived(
@@ -63,6 +67,7 @@
 </script>
 
 <ActionCard
+  busy={busy || item.state === 'running' || item.state === 'uninstalling'}
   icon="box"
   label={STATE[item.state]}
   title={heading}
@@ -121,7 +126,7 @@
         disabled={busy}
         onclick={() => void act({ install: item.id, code: item.code, continue: latest })}
       >
-        {busy ? 'Installing' : latest ? 'Install & continue' : 'Install'}
+        {latest ? 'Install & continue' : 'Install'}
       </Button>
       {#if latest}
         <Button
@@ -152,7 +157,7 @@
         onclick={() => void act({ uninstall: item.id }, true)}
       >
         <Icon name="undo" size={12} />
-        {busy ? 'Uninstalling' : 'Uninstall'}
+        Uninstall
       </button>
     </div>
   {/if}

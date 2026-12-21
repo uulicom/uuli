@@ -22,13 +22,17 @@
     saving = false;
   }
 
+  let copying = $state(false);
   async function copy() {
-    if (!diagnostic) return;
+    if (!diagnostic || copying) return;
+    copying = true;
     try {
       await navigator.clipboard.writeText(diagnostic.reference);
       toast('Reference copied.');
     } catch {
       toast('Select the reference to copy it.');
+    } finally {
+      copying = false;
     }
   }
 </script>
@@ -47,6 +51,7 @@
         size="sm"
         aria-label="Copy reference"
         title="Copy reference"
+        busy={copying}
         onclick={copy}
       >
         <Icon name="copy" size={14} />

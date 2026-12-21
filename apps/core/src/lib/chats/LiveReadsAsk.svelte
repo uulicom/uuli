@@ -51,6 +51,7 @@
 
 {#if show}
   <ActionCard
+    {busy}
     icon="eye"
     label="Permission requested"
     title="Let Uuli open files when you ask?"

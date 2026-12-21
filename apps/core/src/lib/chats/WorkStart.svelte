@@ -12,12 +12,14 @@
     compact = false,
     offer,
     busy,
+    active,
     post,
     cancel
   }: {
     compact?: boolean;
     offer: WorkOffer;
     busy: boolean;
+    active?: boolean;
     post: (body: Record<string, unknown>) => Promise<boolean>;
     cancel: () => void;
   } = $props();
@@ -88,6 +90,7 @@
 </script>
 
 <ActionCard
+  busy={active ?? busy}
   icon="briefcase"
   label="Work session · 8 hours, renewable"
   title={offer.shown}
@@ -202,13 +205,11 @@
       </Button>
     {/if}
     <Button variant="primary" size="sm" {disabled} onclick={() => start(true)}>
-      {busy
-        ? 'Starting…'
-        : offer.requestId || deferred
-          ? checkout === 'resume'
-            ? 'Resume & continue'
-            : 'Start & continue'
-          : 'Start session'}
+      {offer.requestId || deferred
+        ? checkout === 'resume'
+          ? 'Resume & continue'
+          : 'Start & continue'
+        : 'Start session'}
     </Button>
   </div>
   {#if details}
