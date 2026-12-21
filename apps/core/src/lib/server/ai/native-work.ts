@@ -25,7 +25,14 @@ export interface NativeWork {
   connection: (file: string, row: Credential, pin: string) => boolean;
   addConnection: (file: string, row: Credential, pin: string) => boolean;
   review: (decision: 'allowed' | 'declined' | 'expired' | 'cancelled') => Promise<void>;
-  command: (command: string, cwd: string, reason: string, signal: AbortSignal) => Promise<boolean>;
+  command: (
+    command: string,
+    cwd: string,
+    reason: string,
+    signal: AbortSignal,
+    action?: string
+  ) => Promise<boolean>;
+  unavailable?: (message: string) => void;
 }
 
 export function checkoutIdentity(folder: string) {
@@ -326,26 +333,42 @@ export async function offerNativeWork(
           }[decision]
       );
     },
-    command: async (command, cwd, reason, stop) => {
-      if (
-        !command ||
-        !current() ||
-        sensitiveInput(command, cwd, reason) ||
-        /[\p{C}]/u.test(command + cwd + reason)
-      )
+    unavailable: notice,
+    command: async (command, cwd, reason, stop, action = 'command') => {
+      if (!command || !current() || stop.aborted) return false;
+      if (sensitiveInput(command, cwd, reason)) {
+        notice(
+          'Uuli detected a possible credential in the approval request. Use a saved CLI connection or remove the value.'
+        );
         return false;
+      }
+      if (
+        /[\p{C}]/u.test(command.replace(/[\n\t]/g, '') + cwd + reason.replace(/[\n\t]/g, '')) ||
+        command.length + cwd.length + reason.length > 100000
+      ) {
+        notice(
+          'Uuli could not safely display the entire approval request. Split it or remove hidden characters.'
+        );
+        return false;
+      }
       const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
       try {
         const ok = await askLocal(
           call,
           {
             nativeCommand: true,
-            title: 'Allow this ' + name + ' command?',
+            title: 'Allow this ' + name + ' ' + action + '?',
             detail: name + ' requests approval'
           },
-          { Command: command, Folder: cwd, Reason: reason || 'Additional access required' },
+          {
+            [action === 'command' ? 'Command' : 'Request']: command,
+            Folder: cwd,
+            Reason: reason || 'Additional access required'
+          },
           AbortSignal.any([stop, signal])
         );
+        if (ok === null && current() && !stop.aborted)
+          notice(name + ' approval expired. Request the action again to continue.');
         return !!ok && !stop.aborted && !!(await allowed()) && current();
       } finally {
         closePermitCall(call);

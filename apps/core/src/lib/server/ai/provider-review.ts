@@ -1,0 +1,95 @@
+import type { NativeWork } from './native-work.ts';
+
+type Fields = Record<string, unknown>;
+const object = (x: unknown): x is Fields => !!x && typeof x === 'object' && !Array.isArray(x);
+const text = (x: unknown): x is string => typeof x === 'string' && !!x.trim();
+const only = (o: Fields, keys: string[]) => Object.keys(o).every((key) => keys.includes(key));
+
+// A permission profile can outlive the command that requested it. Only return the
+// reviewed, recognized capabilities, and never extend them beyond this turn.
+function permissions(input: unknown) {
+  if (!object(input) || !only(input, ['fileSystem', 'network'])) return;
+  const { fileSystem: fs, network } = input;
+  const grant: Fields = {};
+  if (network != null) {
+    if (!object(network) || !only(network, ['enabled'])) return;
+    if (network.enabled === true) grant.network = { enabled: true };
+  }
+  if (fs != null) {
+    if (!object(fs) || !only(fs, ['read', 'write', 'entries', 'globScanMaxDepth'])) return;
+    for (const list of [fs.read, fs.write])
+      if (list != null && (!Array.isArray(list) || !list.every(text))) return;
+    if (
+      fs.entries != null &&
+      (!Array.isArray(fs.entries) ||
+        !fs.entries.every(
+          (e) => object(e) && object(e.path) && ['read', 'write', 'deny'].includes(String(e.access))
+        ))
+    )
+      return;
+    if (!Object.values(fs).some((v) => Array.isArray(v) && v.length)) return;
+    grant.fileSystem = fs;
+  }
+  return Object.keys(grant).length ? grant : undefined;
+}
+
+export async function codexReview(
+  method: string,
+  p: Fields,
+  work: NativeWork,
+  signal: AbortSignal,
+  changes?: unknown
+) {
+  const reason = text(p.reason) ? p.reason : 'Codex requests additional access.';
+  const cwd = text(p.cwd) ? p.cwd : work.folder;
+  const ask = async (label: string, description: string) =>
+    work.current() &&
+    !signal.aborted &&
+    (await work.command(description, cwd, reason, signal, label)) &&
+    !signal.aborted &&
+    work.current();
+  const unsupported = () => {
+    work.unavailable?.(
+      'Uuli could not verify the scope of this Codex request. No access was granted.'
+    );
+    return { decision: 'decline' };
+  };
+  if (method === 'item/permissions/requestApproval') {
+    const grant = permissions(p.permissions);
+    if (!grant) unsupported();
+    const approved = grant && (await ask('access for this turn', JSON.stringify(grant, null, 2)));
+    return { permissions: approved ? grant : {}, scope: 'turn' };
+  }
+  if (method === 'item/fileChange/requestApproval') {
+    if (
+      !Array.isArray(changes) ||
+      !changes.length ||
+      !changes.every((c) => object(c) && text(c.path) && object(c.kind))
+    )
+      return unsupported();
+    const details = JSON.stringify(
+      { changes, ...(p.grantRoot ? { requestedWriteRoot: p.grantRoot } : {}) },
+      null,
+      2
+    );
+    return { decision: (await ask('file changes', details)) ? 'accept' : 'decline' };
+  }
+  if (
+    (p.kind != null && p.kind !== 'command' && p.kind !== 'humanCommand') ||
+    (p.availableDecisions != null &&
+      (!Array.isArray(p.availableDecisions) || !p.availableDecisions.includes('accept')))
+  )
+    return unsupported();
+  const net = p.networkApprovalContext;
+  if (net != null && (!object(net) || !text(net.host) || !text(net.protocol))) return unsupported();
+  if (!text(p.command) && !net) return unsupported();
+  const extra = p.additionalPermissions == null ? undefined : permissions(p.additionalPermissions);
+  if (p.additionalPermissions != null && !extra) return unsupported();
+  const description =
+    net || extra
+      ? JSON.stringify({ command: p.command, network: net, additionalPermissions: extra }, null, 2)
+      : String(p.command);
+  return {
+    decision: (await ask(net ? 'network access' : 'command', description)) ? 'accept' : 'decline'
+  };
+}

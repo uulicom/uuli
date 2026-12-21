@@ -15,7 +15,7 @@ import {
 } from 'node:fs';
 import { codexImages } from './codex-images.ts';
 import { open, realpath, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { findTool, isSandboxed, pathList, spawnTool, run as runTool } from '@uuli/platform';
 import { history, record, span, framesOf } from '../diagnostics.ts';
@@ -219,7 +219,7 @@ export const STOP_GRACE_MS = 5_000;
 // its own MCP configuration, history and cache. Never write a second rule store.
 export function useCodexRules(profile: string, home: string) {
   if (profile === home) return;
-  for (const name of ['rules', 'AGENTS.md', 'AGENTS.override.md']) {
+  for (const name of ['rules', 'AGENTS.md', 'AGENTS.override.md', 'skills', 'hooks.json']) {
     const source = join(profile, name);
     if (lstatSync(source, { throwIfNoEntry: false })) symlinkSync(source, join(home, name));
   }
@@ -233,7 +233,8 @@ export function turnHome(
   profile: string,
   folder: string,
   env: NodeJS.ProcessEnv,
-  setup = false
+  setup = false,
+  native = false
 ) {
   env.TMPDIR = folder;
   env.HOME = folder;
@@ -281,9 +282,26 @@ export function turnHome(
     'forced_login_method',
     'forced_chatgpt_workspace_id',
     'chatgpt_base_url',
-    'openai_base_url'
+    'openai_base_url',
+    ...(native ? ['web_search', 'personality', 'agents', 'skills', 'plugins'] : [])
   ];
   const kept = Object.fromEntries(Object.entries(config).filter(([key]) => keys.includes(key)));
+  // Import capability preferences, never an entire shell environment, project trust or MCP config.
+  if (native && config.features && typeof config.features === 'object') {
+    const supported = new Set([
+      'view_image',
+      'browser_use',
+      'computer_use',
+      'hooks',
+      'plugins',
+      'multi_agent',
+      'goals',
+      'web_search_request'
+    ]);
+    kept.features = Object.fromEntries(
+      Object.entries(config.features).filter(([k, v]) => supported.has(k) && typeof v === 'boolean')
+    );
+  }
   // Background calls have no chat selection. Explicit chat efforts still take precedence.
   if (kept.model_reasoning_effort === 'persistent') kept.model_reasoning_effort = 'low';
   writeFileSync(join(dir, 'config.toml'), stringify(kept), { mode: 0o600, flag: 'wx' });
@@ -597,7 +615,7 @@ function runProcess(
         record('cli.version', { provider, version: null })
       );
       const setup = run.ownSetup === true;
-      const fallback = turnHome(run.cli, home, profile, folder, env, setup);
+      const fallback = turnHome(run.cli, home, profile, folder, env, setup, !!run.native);
       if (fallback && !args.some((arg) => arg.startsWith('model_reasoning_effort='))) {
         args = [
           args[0],
@@ -615,7 +633,7 @@ function runProcess(
         run.argsForCodexHome
       )
         args = run.argsForCodexHome(env.CODEX_HOME);
-      if (run.driver && provider === 'codex' && env.CODEX_HOME === profile)
+      if (run.driver && !run.native && provider === 'codex' && env.CODEX_HOME === profile)
         throw new Error('Interactive chat needs an isolated Codex profile.');
       if (verified) env.HOME = home;
       executable = verified ?? tool.file;
@@ -625,6 +643,10 @@ function runProcess(
         file = executable;
         env.HOME = home;
         env.SHELL = '/bin/zsh';
+        // GUI apps and servers launched by the provider can outlive the turn.
+        env.TMPDIR = tmpdir();
+        delete env.XDG_CACHE_HOME;
+        if (process.env.SSH_AUTH_SOCK) env.SSH_AUTH_SOCK = process.env.SSH_AUTH_SOCK;
         if (run.native.githubDirectory) {
           delete env.GH_TOKEN;
           delete env.GITHUB_TOKEN;
