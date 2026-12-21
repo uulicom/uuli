@@ -116,12 +116,13 @@
         disabled={busy}
         onclick={() => void undo()}
       >
-        Undo
+        {busy ? 'Undoing…' : 'Undo'}
       </button>
     {/if}
   </p>
 {:else}
   <ActionCard
+    {busy}
     icon="refresh"
     label={onList ? 'Tasks' : 'Memory'}
     title="Is this still right?"
@@ -146,7 +147,7 @@
         {/each}
       </fieldset>
       <div class="flex flex-wrap items-center gap-2">
-        <Button variant="secondary" size="sm" {busy} onclick={() => void answer(false)}>
+        <Button variant="secondary" size="sm" disabled={busy} onclick={() => void answer(false)}>
           Mark not right
         </Button>
         <Button variant="quiet" size="sm" disabled={busy} onclick={() => (parts = null)}>

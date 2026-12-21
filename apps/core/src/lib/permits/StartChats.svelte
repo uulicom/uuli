@@ -43,6 +43,7 @@
 </script>
 
 <ActionCard
+  {busy}
   icon="layers"
   label="Parallel chats"
   title="Choose what to start"

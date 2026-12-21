@@ -109,12 +109,17 @@
     }
   }
 
+  let copying = $state(false);
   async function copy() {
+    if (copying) return;
+    copying = true;
     try {
       await navigator.clipboard.writeText(words);
     } catch {
       issue = 'Couldn’t copy the draft. Select the text and copy it yourself.';
       return;
+    } finally {
+      copying = false;
     }
     copied = true;
     setTimeout(() => (copied = false), 1600);
@@ -123,7 +128,12 @@
 
 {#if inFile && !opened && !local.entry}
   <div class="text-small flex flex-wrap items-center gap-3">
-    <button type="button" class="pressable flex items-center gap-1.5 font-semibold" onclick={copy}>
+    <button
+      type="button"
+      class="pressable flex items-center gap-1.5 font-semibold"
+      disabled={copying}
+      onclick={copy}
+    >
       <Icon name={copied ? 'check' : 'copy'} size={14} />{copied ? 'Copied' : 'Copy draft'}
     </button>
     <button type="button" class="pressable font-semibold" onclick={() => (opened = true)}>
@@ -147,7 +157,12 @@
     <span class="shrink-0 font-medium">Show</span>
   </button>
 {:else}
-  <ActionCard icon="pencil" label={older ? 'Earlier draft' : 'Draft'} title={heading}>
+  <ActionCard
+    busy={busy || copying}
+    icon="pencil"
+    label={older ? 'Earlier draft' : 'Draft'}
+    title={heading}
+  >
     {#if inFile}
       <p class="text-small text-content-secondary">
         Editing this draft won’t change the file below.
@@ -204,7 +219,7 @@
       <button
         type="button"
         class="pressable flex items-center gap-1.5"
-        disabled={!words.trim()}
+        disabled={!words.trim() || copying}
         onclick={copy}
       >
         <Icon name={copied ? 'check' : 'copy'} size={14} />

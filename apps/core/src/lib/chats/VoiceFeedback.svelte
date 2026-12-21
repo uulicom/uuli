@@ -35,6 +35,7 @@
 
 {#if open}
   <ActionCard
+    {busy}
     icon="sparkle"
     label="Writing feedback"
     title="Help Uuli match your voice"

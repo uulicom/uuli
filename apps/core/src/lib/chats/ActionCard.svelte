@@ -7,6 +7,7 @@
     label,
     title,
     meta,
+    busy = false,
     approval = false,
     headerEnd,
     children,
@@ -17,6 +18,7 @@
     label: string;
     title: string;
     meta?: string;
+    busy?: boolean;
     approval?: boolean;
     headerEnd?: Snippet;
     children?: Snippet;
@@ -30,9 +32,23 @@
   class="chat-action {className}"
   data-tone={tone}
   aria-label={title}
+  aria-busy={busy}
 >
   <div class="@container flex items-start gap-3">
-    <span class="tile"><Icon name={icon} size={21} /></span>
+    <span class="tile">
+      {#if busy}
+        <span role="status">
+          <span class="sr-only">{label} in progress</span>
+          <span
+            aria-hidden="true"
+            class="block size-5 animate-spin rounded-full border-2 border-current border-e-transparent motion-reduce:hidden"
+          ></span>
+          <span aria-hidden="true" class="hidden motion-reduce:block">…</span>
+        </span>
+      {:else}
+        <Icon name={icon} size={21} />
+      {/if}
+    </span>
     <div class="flex min-w-0 flex-1 flex-col gap-x-3 gap-y-1 @md:flex-row @md:items-start">
       <div class="min-w-0">
         <p class="label text-caption font-semibold">{label}</p>

@@ -16,16 +16,21 @@
     latest = false
   }: { asks: ReadAsk[]; chat: string; answer: string; latest?: boolean } = $props();
 
-  let busy = $state(false);
+  let pending = $state<string>();
+  const busy = $derived(pending !== undefined);
   /** Answers given on this page, by path, until the chat's next read shows them. */
   let said = $state<Record<string, 'yes' | 'no'>>({});
 
   const answerOf = (a: ReadAsk) => said[a.path] ?? a.answer;
 
   async function reply(a: ReadAsk, yes: boolean, proceed = false) {
-    busy = true;
-    if (await readFolder(chat, answer, a.path, yes, proceed)) said[a.path] = yes ? 'yes' : 'no';
-    busy = false;
+    if (busy) return;
+    pending = a.path;
+    try {
+      if (await readFolder(chat, answer, a.path, yes, proceed)) said[a.path] = yes ? 'yes' : 'no';
+    } finally {
+      pending = undefined;
+    }
   }
 </script>
 
@@ -37,7 +42,14 @@
       {done === 'yes' ? 'You let Uuli read ' : 'You declined read access to '}{a.shown}.
     </p>
   {:else}
-    <ActionCard approval icon="folder-plus" label="Folder access" title={a.shown} tone="review">
+    <ActionCard
+      busy={pending === a.path}
+      approval
+      icon="folder-plus"
+      label="Folder access"
+      title={a.shown}
+      tone="review"
+    >
       <div class="flex flex-col gap-0.5">
         <p class="text-small font-semibold">
           {#if a.kind === 'titles'}

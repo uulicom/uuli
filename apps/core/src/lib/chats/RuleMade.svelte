@@ -44,7 +44,8 @@
   let now = $state<Record<number, { rule?: Rule; undone?: boolean; done?: boolean; no?: boolean }>>(
     {}
   );
-  let busy = $state(false);
+  let pending = $state<number>();
+  const busy = $derived(pending !== undefined);
 
   // Once a suggestion is answered it must not ask again on reopen. Live cards retain Undo.
   const cards = $derived(
@@ -82,7 +83,7 @@
 
   /** A rule offered for a tap, made with exactly the answers shown. */
   async function keep(i: number) {
-    busy = true;
+    pending = i;
     try {
       const saved = await api.saveGuardrail(sent(rules[i]));
       now[i] = { rule: saved.guardrail as Rule, done: true };
@@ -90,13 +91,13 @@
     } catch {
       toast("Couldn't add that rule. You can add it in Settings, Your rules.");
     } finally {
-      busy = false;
+      pending = undefined;
     }
   }
 
   /** An offered change or removal, done now. */
   async function doIt(i: number) {
-    busy = true;
+    pending = i;
     const r = rules[i];
     try {
       if (r.act === 'removed') {
@@ -110,7 +111,7 @@
     } catch {
       toast("Couldn't change that rule. Try Settings, Your rules.");
     } finally {
-      busy = false;
+      pending = undefined;
     }
   }
 
@@ -119,7 +120,7 @@
    * offer done here goes back the same way.
    */
   async function undo(i: number) {
-    busy = true;
+    pending = i;
     const r = rules[i];
     try {
       if ((r.act === 'changed' || r.act === 'removed') && r.before)
@@ -130,7 +131,7 @@
     } catch {
       toast("Couldn't take that back. You can change it in Settings, Your rules.");
     } finally {
-      busy = false;
+      pending = undefined;
     }
   }
 
@@ -146,6 +147,7 @@
 {#each cards as { r, i } (i)}
   {@const waiting = !!r.offer && !now[i]?.done && !now[i]?.no}
   <ActionCard
+    busy={pending === i}
     icon="shield"
     label="Privacy rule"
     title={waiting

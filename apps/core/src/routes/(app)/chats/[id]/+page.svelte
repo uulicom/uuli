@@ -1470,6 +1470,7 @@
           <ActionCard
             icon="trash"
             tone="danger"
+            busy={ask?.answer === 'asking'}
             label="Delete chat"
             title={`Delete “${chats.titles[id] || chat?.title || 'this chat'}”?`}
             meta={ask?.answer === 'asking'
@@ -1586,6 +1587,7 @@
                   {#if offer?.chat === id && !l.failed && l.text === offer.words && !l.noted?.length && lines.findLast((x) => x.role === 'you') === l && !l.trail?.savedNote}
                     <ActionCard
                       icon="memory"
+                      busy={noteBusy}
                       label="Suggested memory"
                       title="Remember this preference?"
                       class="text-small mt-1"
@@ -1926,6 +1928,7 @@
                   {#if wrong === l.id}
                     <ActionCard
                       icon="pencil"
+                      busy={saving}
                       label="Correct an answer"
                       title="What should Uuli remember instead?"
                     >

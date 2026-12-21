@@ -4,12 +4,13 @@
   import { csvBlocks } from './csv.ts';
   let { chat, line, text }: { chat: string; line: string; text: string } = $props();
   const blocks = $derived(csvBlocks(text));
-  let busy = $state(false);
+  let pending = $state<number>();
+  const busy = $derived(pending !== undefined);
   let saved = $state<Record<number, string>>({});
   let failed = $state<number>();
   async function save(index: number) {
     if (busy) return;
-    busy = true;
+    pending = index;
     failed = undefined;
     try {
       const result = await send<{ name: string }>(
@@ -22,7 +23,7 @@
     } catch {
       failed = index;
     } finally {
-      busy = false;
+      pending = undefined;
     }
   }
 </script>
@@ -32,7 +33,13 @@
     {#if saved[index]}
       Saved {saved[index]} in Uuli Drafts. Undo in Settings, under What Uuli changed.
     {:else}
-      <Button variant="secondary" size="sm" disabled={busy} onclick={() => save(index)}>
+      <Button
+        variant="secondary"
+        size="sm"
+        busy={pending === index}
+        disabled={busy}
+        onclick={() => save(index)}
+      >
         Save CSV{blocks.length > 1 ? ' ' + (index + 1) : ''}
       </Button>
       {failed === index

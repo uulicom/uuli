@@ -113,6 +113,8 @@
   async function show(
     body: { open: string } | { show: string } | { browser: string; revision?: string }
   ) {
+    if (blocked) return;
+    busy = true;
     try {
       const r = await send<{ ok: boolean; message?: string }>(
         `/api/changes/${set.id}`,
@@ -122,6 +124,8 @@
       if (!r.ok && r.message) toast(r.message);
     } catch {
       toast('Uuli could not reach that file just now.');
+    } finally {
+      busy = false;
     }
   }
 
@@ -163,12 +167,17 @@
   );
   const only = $derived(set.items.filter((i) => i.state === 'waiting').map((i) => i.id));
   const resumeChecks = $derived(latest && only.length > 0 && set.checksWaiting === only.length);
+  let copying = $state(false);
   async function copyPath(path: string) {
+    if (copying) return;
+    copying = true;
     try {
       await navigator.clipboard.writeText(path);
       toast('File path copied.');
     } catch {
       toast('Couldn’t copy the file path. Select the path to copy it manually.');
+    } finally {
+      copying = false;
     }
   }
 
@@ -293,6 +302,7 @@
 {/snippet}
 
 <ActionCard
+  busy={busy || copying}
   approval={pending}
   icon={asks.length ? 'folder-plus' : ran ? 'terminal' : single ? icons[single.kind] : 'layers'}
   tone={risky || (failed && !ran) ? 'danger' : pending ? 'review' : complete ? 'done' : 'neutral'}

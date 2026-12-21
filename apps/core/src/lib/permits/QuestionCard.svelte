@@ -45,6 +45,7 @@
 </script>
 
 <ActionCard
+  {busy}
   icon="chat"
   label={ask.server + ' · Your input'}
   title={questions.length === 1 ? questions[0].question : 'A few questions before continuing'}

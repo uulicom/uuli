@@ -92,6 +92,7 @@
   <p class="text-content-muted text-caption">These steps were updated below.</p>
 {:else}
   <ActionCard
+    busy={busy !== -1}
     icon="shield"
     label="Defender"
     title="Steps to take today"
