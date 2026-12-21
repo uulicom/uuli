@@ -8,7 +8,7 @@ import { memory, type Tx } from '@uuli/memory';
 import type { CheckoutSetup, FolderDefaults } from '../chats/models.ts';
 import { logApproval, logFolderModes } from './approval-history.ts';
 import { checkedChoice } from './chat-models.ts';
-import { sensitiveInput } from './direct-input.ts';
+import { developerSensitive, sensitiveInput } from './direct-input.ts';
 import { addable } from './live/write-scope.ts';
 
 export const folderKey = (id: string) => 'folder-defaults:' + id;
@@ -197,7 +197,11 @@ export async function checkoutSettings(chat: string, source: string) {
   return setup;
 }
 
-export async function checkDefaults(raw: unknown, folder?: string): Promise<FolderDefaults> {
+export async function checkDefaults(
+  raw: unknown,
+  folder?: string,
+  approvingDeveloper = false
+): Promise<FolderDefaults> {
   if (
     !raw ||
     typeof raw !== 'object' ||
@@ -244,17 +248,18 @@ export async function checkDefaults(raw: unknown, folder?: string): Promise<Fold
       error(400, 'Choose Persistent in a chat.');
   }
   if (project !== undefined) {
+    const sensitive = approvingDeveloper || developer ? developerSensitive : sensitiveInput;
     if (
       typeof project !== 'string' ||
       project.length > 4096 ||
       (!isAbsolute(project) && !project.startsWith('~/')) ||
       /\p{Cc}/u.test(project) ||
-      sensitiveInput(project)
+      sensitive(project)
     )
       error(400);
     const access = await (await memory()).getSetting<AccessChoice>('access');
     const result = addable(project, access);
-    if (!result.ok || sensitiveInput(result.shown) || /\p{Cc}/u.test(result.shown)) error(400);
+    if (!result.ok || sensitive(result.shown) || /\p{Cc}/u.test(result.shown)) error(400);
     defaults.project = result.shown;
     if (
       developer &&
@@ -279,6 +284,13 @@ export async function checkDefaults(raw: unknown, folder?: string): Promise<Fold
       )
         defaults.developer = developer;
     }
+    if (
+      developer &&
+      !defaults.developer &&
+      !approvingDeveloper &&
+      sensitiveInput(project, result.shown)
+    )
+      error(400);
   }
   if (checkoutSetup !== undefined) {
     if (!folder || !defaults.project || !validCheckoutSetup(checkoutSetup)) error(400);
@@ -290,12 +302,18 @@ export async function checkDefaults(raw: unknown, folder?: string): Promise<Fold
     defaults.checkoutSetup = { ...checkoutSetup, identity };
   }
   if (development !== undefined) {
+    const trusted = approvingDeveloper || !!defaults.developer;
     const { validDevelopment, projectOptions } = await import('./live/development.ts');
-    if (!folder || !defaults.project || isolated !== true || !validDevelopment(development))
+    if (
+      !folder ||
+      !defaults.project ||
+      isolated !== true ||
+      !validDevelopment(development, trusted)
+    )
       error(400);
     const services = asSetup(development).launches.flatMap((l) => l.services);
     if (connectors === false && services.some((s) => s.credentials.length)) error(400);
-    const options = await projectOptions(folder, defaults.project);
+    const options = await projectOptions(folder, defaults.project, false, trusted);
     if (
       !options ||
       services.flatMap((s) => s.files).some((f) => !options.files.includes(f)) ||
@@ -333,7 +351,7 @@ export async function saveDefaults(
   expected?: FolderDefaults,
   approveDeveloper?: { identity?: string; connections: string[] }
 ) {
-  const defaults = await checkDefaults(raw, id);
+  const defaults = await checkDefaults(raw, id, !!approveDeveloper);
   if (approveDeveloper) {
     const { macCommandsAvailable } = await import('./live/mac-command.ts');
     if (

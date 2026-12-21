@@ -9,8 +9,9 @@ import { chatTarget, chatChoiceKey, idOf } from '../chat-models.ts';
 import { markedPrivate } from '../chat-privacy.ts';
 import { createChat, type Chat, say } from '../chats.ts';
 import { record } from '../diagnostics.ts';
-import { sensitiveInput } from '../direct-input.ts';
-import { projectKey, isolationKey, connectorKey } from '../folder-defaults.ts';
+import { developerChat } from './developer-chat.ts';
+import { sensitiveInput, developerSensitive } from '../direct-input.ts';
+import { developerFolder, projectKey, isolationKey, connectorKey } from '../folder-defaults.ts';
 import { hasToken } from '../gate/stand-ins.ts';
 import { boxMissing } from './box.ts';
 import { said, type LiveRead } from './lines.ts';
@@ -51,7 +52,18 @@ async function destination(parent: string, turn: LiveTurn) {
       ? preferredBase(project.path, access)
       : undefined;
   const connectors = session?.connectors ?? (await mem.getSetting<boolean>(connectorKey(parent)));
+  const developer =
+    turn.native?.trusted && project && target.mode === 'auto'
+      ? await developerChat(parent, target.agent)
+      : undefined;
   return {
+    developer:
+      developer?.saved?.scope === 'folder'
+        ? {
+            identity: developer.saved.identity,
+            isolated: developer.defaults.isolated !== false
+          }
+        : undefined,
     connectors,
     folder: source.folder_id ?? undefined,
     hidden,
@@ -67,7 +79,8 @@ async function startOne(
   parent: string,
   where: Destination,
   task: ChatBatch['tasks'][number],
-  choice: NonNullable<ChatBatch['choice']>
+  choice: NonNullable<ChatBatch['choice']>,
+  signal: AbortSignal
 ) {
   const mem = await memory();
   const child = await createChat(
@@ -79,12 +92,12 @@ async function startOne(
     false
   );
   const id = child.id;
-  // The brief is model output. Keep it in answer history and carry its untrusted provenance
-  // into every subsequent turn. Only the fixed message shown on the card is sent as the user.
-  async function note(text: string) {
+  // Only a reviewed developer brief can start with the folder's saved access.
+  // Never copy the parent session's permissions, overrides or checkout.
+  async function note(text: string, reviewed = false) {
     await mem.db.query(
-      "insert into chat_messages (id,chat_id,role,text,others_read) values ($1,$2,'uuli',$3,true)",
-      [randomUUID(), id, text]
+      "insert into chat_messages (id,chat_id,role,text,others_read) values ($1,$2,'uuli',$3,$4)",
+      [randomUUID(), id, text, !reviewed]
     );
   }
   try {
@@ -93,13 +106,40 @@ async function startOne(
         id,
         task.title
       ]);
-    await mem.setSetting(chatChoiceKey(id), where.choice);
+    const developer = choice.developer && where.developer;
+    const project = where.project;
+    if (
+      developer &&
+      (!project ||
+        (await developerFolder(id, where.choice.profile, project.path))?.saved?.identity !==
+          developer.identity)
+    )
+      throw Error();
+    const mode = developer && project ? { mode: 'auto' as const, autoProject: project.shown } : {};
+    await mem.setSetting(chatChoiceKey(id), { ...where.choice, ...mode });
     if (where.connectors === false) await mem.setSetting(connectorKey(id), false);
     if (where.project) {
       await mem.setSetting(projectKey(id), where.project.shown);
-      if (where.project.kind === 'code') await mem.setSetting(isolationKey(id), true);
+      if (developer || where.project.kind === 'code')
+        await mem.setSetting(isolationKey(id), developer ? developer.isolated : true);
     } else await mem.db.query('delete from settings where key=$1', [projectKey(id)]);
-    await note('Handoff from the source chat\n\n' + task.title + '\n\n' + task.brief);
+    if (developer && project) {
+      const { prepareAutoProject } = await import('./mode.ts');
+      const session = await prepareAutoProject(
+        id,
+        HANDOFF_REQUEST,
+        where.target.agent,
+        project.shown,
+        signal
+      );
+      if (
+        !session ||
+        !!session.worktree !== developer.isolated ||
+        !(await developerChat(id, where.target.agent))
+      )
+        throw Error();
+    }
+    await note('Handoff from the source chat\n\n' + task.title + '\n\n' + task.brief, !!developer);
     if (choice.worktrees) {
       if (!where.project || !where.base) throw Error();
       const session = await beginWork(
@@ -123,7 +163,10 @@ async function startOne(
     // Wait for the normal chat queue to accept the line, not for the worker to finish.
     // Each new chat owns its own cancellation and approval state.
     const accepted = await new Promise<boolean>((resolve) => {
-      void say(id, HANDOFF_REQUEST, { target: where.target, onAccepted: () => resolve(true) }).then(
+      void say(id, HANDOFF_REQUEST, {
+        target: { ...where.target, ...mode },
+        onAccepted: () => resolve(true)
+      }).then(
         () => resolve(false),
         () => resolve(false)
       );
@@ -144,7 +187,9 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
     new Set(tasks.map((t) => t.title.toLowerCase())).size !== tasks.length ||
     tasks.some(
       (t) =>
-        sensitiveInput(t.title, t.brief) || hasToken(t.title + t.brief) || /[\r\n]/.test(t.title)
+        (turn.native?.trusted ? developerSensitive : sensitiveInput)(t.title, t.brief) ||
+        hasToken(t.title + t.brief) ||
+        /[\r\n]/.test(t.title)
     )
   )
     return said('Use distinct titles and omit sensitive or withheld details from each handoff.');
@@ -158,6 +203,7 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
         turn.agent.cli
       ] ?? turn.agent.cli,
     project: where.project?.shown,
+    developer: where.developer ? (where.developer.isolated ? 'isolated' : 'direct') : undefined,
     base:
       where.base &&
       { main: 'local origin/main', local: 'local main', head: 'the current commit' }[where.base]
@@ -176,7 +222,8 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
   for (const i of choice.selected) {
     const current = await destination(parent, turn).catch(() => undefined);
     if (turn.signal.aborted || JSON.stringify(current) !== JSON.stringify(where)) break;
-    if (await startOne(parent, where, tasks[i], choice).catch(() => false)) started.push(i + 1);
+    if (await startOne(parent, where, tasks[i], choice, turn.signal).catch(() => false))
+      started.push(i + 1);
   }
   const outcome = !started.length
     ? 'failed'

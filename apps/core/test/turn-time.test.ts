@@ -100,3 +100,29 @@ test('file work and commands can cross both former limits, then expire on silenc
     idleMs: CHAT_IDLE_MS
   });
 });
+
+test('silent native builds stay active until all commands finish, then idle expires', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+  const time = new TurnTime(() => Date.now(), true);
+  let expired = false;
+  time.start(150_000, () => (expired = true));
+  const item = { type: 'command_execution', id: 'build' };
+  time.event({ type: 'item.started', item });
+  time.event({
+    type: 'assistant',
+    message: { content: [{ type: 'tool_use', name: 'Bash', id: 'tests' }] }
+  });
+  t.mock.timers.tick(2 * CHAT_IDLE_MS);
+  assert.equal(expired, false);
+  time.event({ type: 'item.completed', item });
+  t.mock.timers.tick(2 * CHAT_IDLE_MS);
+  assert.equal(expired, false);
+  time.event({
+    type: 'user',
+    message: { content: [{ type: 'tool_result', tool_use_id: 'tests' }] }
+  });
+  t.mock.timers.tick(CHAT_IDLE_MS - 1);
+  assert.equal(expired, false);
+  t.mock.timers.tick(1);
+  assert.equal(expired, true);
+});

@@ -12,7 +12,7 @@ import { sameProfile } from '../chat-context.ts';
 import { catalog, idOf, chatTarget } from '../chat-models.ts';
 import { markedPrivate } from '../chat-privacy.ts';
 import type { Chat } from '../chats.ts';
-import { sensitiveInput } from '../direct-input.ts';
+import { developerSensitive, sensitiveInput } from '../direct-input.ts';
 import { sessionAllowsTools } from './session.ts';
 import { checkDefaults, connectorKey, folderDefaults, saveDefaults } from '../folder-defaults.ts';
 import { appLaunch } from './preview-intent.ts';
@@ -208,7 +208,7 @@ async function source(turn: LiveTurn) {
   if (target && sameProfile(target.agent, turn.agent)) return row;
 }
 
-async function destination(chat: Chat, input: Input) {
+async function destination(chat: Chat, input: Input, developer = false) {
   const folders = await listFolders();
   function path(id: string | null): string {
     const item = folders.find((f) => f.id === id);
@@ -224,7 +224,7 @@ async function destination(chat: Chat, input: Input) {
   if (input.create) {
     if (
       input.create.includes('/') ||
-      sensitiveInput(input.create) ||
+      (developer ? developerSensitive : sensitiveInput)(input.create) ||
       input.create.replace(/\s+/g, ' ') !== input.create ||
       folders.some(
         (f) => f.parent_id === id && f.name.toLowerCase() === input.create!.toLowerCase()
@@ -383,12 +383,14 @@ export async function folderSettings(
     input.overrideForChat !== undefined
   )
     return blocked();
-  const dest = await destination(chat, input);
+  const dest = await destination(chat, input, turn.native?.trusted);
   if (!dest)
     return said('Check the folder name. Use a unique full folder path or choose a new name.');
   const old: FolderDefaults = dest.id ? await folderDefaults(dest.id) : {};
   const project = input.project ?? old.project;
-  const options = project ? await projectOptions(dest.id ?? 'new', project, true) : null;
+  const options = project
+    ? await projectOptions(dest.id ?? 'new', project, true, turn.native?.trusted)
+    : null;
   if ((input.project || old.development) && !options) return blocked();
   const variables = new Map(options?.credentials.map((c) => [c.id, c.variable]));
   const launches = old.development ? asSetup(old.development).launches : [];
@@ -626,7 +628,8 @@ export async function folderSettings(
     const fresh = await source(turn);
     if (
       !fresh ||
-      JSON.stringify(await destination(fresh, input)) !== JSON.stringify(dest) ||
+      JSON.stringify(await destination(fresh, input, turn.native?.trusted)) !==
+        JSON.stringify(dest) ||
       signal.aborted ||
       turn.closed
     )

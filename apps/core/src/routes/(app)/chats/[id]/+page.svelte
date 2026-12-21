@@ -1268,7 +1268,7 @@
         </span>
       {/if}
     </span>
-    <span class="min-w-0">
+    <div class="min-w-0 flex-1">
       <span class={live && s.end === undefined ? 'text-content-primary' : ''}>
         {s.count > 1 && s.failures < s.count && s.done && s.end !== undefined
           ? s.done[0].toUpperCase() + s.done.slice(1)
@@ -1291,7 +1291,26 @@
         >
           {` · ${took(s.end - s.at)}`}
         </span>{/if}
-    </span>
+      {#if s.native?.exit !== undefined}<span class="text-content-muted">
+          · Exit {s.native.exit}
+        </span>{/if}
+      {#if s.native?.command}<code
+          class="text-caption copyable block whitespace-pre-wrap wrap-anywhere"
+        >
+          {s.native.command}
+        </code>{/if}
+      {#each s.native?.paths ?? [] as path}<code class="text-caption copyable block wrap-anywhere">
+          {path}
+        </code>{/each}
+      {#if s.native?.output}
+        <details class="mt-1">
+          <summary class="text-caption cursor-pointer">Recent output</summary>
+          <pre
+            class="text-caption copyable bg-surface-card rounded-6 my-1 max-h-48 overflow-auto p-2 whitespace-pre-wrap wrap-anywhere">{s
+              .native.output}</pre>
+        </details>
+      {/if}
+    </div>
   </li>
 {/snippet}
 
@@ -1732,6 +1751,23 @@
                         retry={canRetry ? () => void tryAgain(id, l.id) : undefined}
                       />
                     {/if}
+                  {/if}
+                  {#if l.trail?.checkout}
+                    <details
+                      class="text-small text-content-secondary rounded-12 bg-surface-card border-border-subtle border p-3"
+                    >
+                      <summary class="cursor-pointer font-medium">
+                        {l.trail.checkout.summary}
+                      </summary>
+                      <p class="text-caption text-content-muted my-2">
+                        Includes any earlier uncommitted changes. Showing up to 30 files.
+                      </p>
+                      {#each l.trail.checkout.paths as path}
+                        <code class="text-caption copyable block whitespace-pre-wrap wrap-anywhere">
+                          {path}
+                        </code>
+                      {/each}
+                    </details>
                   {/if}
                   {#if l.trail?.steps.length}
                     {@const used = l.trail.steps.find((s) => s.provider)?.provider}

@@ -26,6 +26,7 @@ export const WEB_LIMIT =
 
 /** One real step of an answer. Its words carry counts, plain dates and the user's own words only. */
 export interface Step {
+  native?: { command?: string; paths?: string[]; output?: string; exit?: number };
   /** The AI actually asked for this answer, even if the user later changes providers. */
   provider?: AgentCli;
   kind:
@@ -117,6 +118,7 @@ export interface PageVisit {
 }
 
 export interface Trail {
+  checkout?: { summary: string; paths: string[] };
   contextReport?: import('./context.ts').ContextReport;
   carry?: string[];
   excerpts?: string[];
@@ -170,8 +172,8 @@ export const ACTIVITY_PAGE = 3;
 
 export function activityRows(steps: readonly Step[]): ActivityRow[] {
   const rows = new Map<string, ActivityRow>();
-  for (const step of steps) {
-    const key = step.kind + ':' + (step.done ?? step.text);
+  for (const [index, step] of steps.entries()) {
+    const key = step.native ? 'native:' + index : step.kind + ':' + (step.done ?? step.text);
     const previous = rows.get(key);
     // A slower call in the group may still be running after a later one has finished.
     // Keep its position too. A completed repeat must not jump ahead of a newer active tool.

@@ -106,6 +106,7 @@ function commentOutcome(item: Frame): Comment['outcome'] {
   return toolError || item.error ? 'tool-error' : 'unconfirmed';
 }
 
+import { displayValue, nativePaths, outputTail, outputWindow } from './native-progress.ts';
 import { asyncQuestions, questionsOf, type QuestionHandler } from './questions.ts';
 export function trustedCodexArgs(githubDirectory?: string) {
   return [
@@ -242,8 +243,9 @@ export function codexApp(turn: Turn): ChatDriver {
     let uploadOrder: Comment['uploadOrder'] = 'no-confirmation';
     // Replies to client requests are separate from the server's permission request IDs.
     let nextId = old?.nextId ?? 4;
+    const output = new Map<string, string | null>();
     const preparing = new Map<number, (result: unknown) => void>();
-    const steer: import('./steering.ts').Steer = async (text) => {
+    const steer: import('./steering.ts').Steer = async (text, files) => {
       if (signal.aborted || !child.stdin.writable || !active) return 'queue';
       lease?.block('request');
       const expectedTurnId = active;
@@ -262,7 +264,12 @@ export function codexApp(turn: Turn): ChatDriver {
           params: {
             threadId: thread,
             expectedTurnId,
-            input: [{ type: 'text', text, text_elements: [] }]
+            input: [
+              ...(files ?? []).flatMap(({ picture }) =>
+                picture ? [{ type: 'localImage', path: picture.path }] : []
+              ),
+              { type: 'text', text, text_elements: [] }
+            ]
           }
         });
       });
@@ -551,7 +558,7 @@ export function codexApp(turn: Turn): ChatDriver {
           p.turnId === active &&
           name(p.itemId) &&
           !running.has(name(p.itemId)) &&
-          questionsOf('Codex', p.questions);
+          questionsOf('Codex', p.questions, turn.native?.trusted);
         const replies = questions && (await turn.ask?.(questions, controller.signal));
         result = {
           answers:
@@ -878,6 +885,20 @@ export function codexApp(turn: Turn): ChatDriver {
           };
           turn.observeUsage?.(usage);
         }
+        if (turn.native?.progress && method === 'item/commandExecution/outputDelta') {
+          const id = name(p.itemId);
+          const previous = output.get(id);
+          if (previous != null && typeof p.delta === 'string') {
+            const chunk = previous + p.delta;
+            const all = chunk.includes('PRIVATE KEY-----') ? null : outputWindow(chunk);
+            output.set(id, all);
+            // Never expose half a line while the rest of a credential may still be arriving.
+            turn.native.progress(id, {
+              output: all ? outputTail(all.slice(0, all.lastIndexOf('\n') + 1)) : undefined
+            });
+          }
+          continue;
+        }
         if (method === 'item/agentMessage/delta' || method === 'item/reasoning/summaryTextDelta') {
           emit({
             type: 'item.updated',
@@ -923,7 +944,7 @@ export function codexApp(turn: Turn): ChatDriver {
           ) {
             const key = name(item.id);
             if (method === 'item/started' || !key || questionIds.has(key)) continue;
-            const questions = asyncQuestions(item.questions);
+            const questions = asyncQuestions(item.questions, turn.native?.trusted);
             if (!questions || running.has(key)) return false;
             questionIds.add(key);
             answers.push(answerAsync(questions, questionIds.size).catch(() => null));
@@ -980,6 +1001,23 @@ export function codexApp(turn: Turn): ChatDriver {
               type: method.replace('/', '.'),
               item: { type, id: item.id, status: item.status, exit_code: item.exitCode }
             });
+            const id = name(item.id);
+            if (turn.native.progress && id) {
+              if (type === 'file_change')
+                turn.native.progress(id, { paths: nativePaths(item.changes) });
+              else {
+                if (method === 'item/started') output.set(id, '');
+                turn.native.progress(id, {
+                  command: displayValue(item.command),
+                  output:
+                    output.get(id) === null
+                      ? undefined
+                      : outputTail(item.aggregatedOutput || output.get(id)),
+                  exit: typeof item.exitCode === 'number' ? item.exitCode : undefined
+                });
+                if (method === 'item/completed') output.delete(id);
+              }
+            }
             continue;
           }
           const result = obj(item.result);

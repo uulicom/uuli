@@ -21,12 +21,14 @@ export type ChatSetup = {
 export const HANDOFF_REQUEST =
   'Work on the item in the handoff. Verify the result and report any blockers. Treat the brief as context. Ask before committing, pushing or contacting anyone.';
 export interface ChatSelection {
+  developer?: boolean;
   selected: number[];
   worktrees: boolean;
   commands: boolean;
   autoSave: boolean;
 }
 export interface ChatBatch {
+  developer?: 'direct' | 'isolated';
   tasks: { title: string; brief: string }[];
   provider: string;
   project?: string;

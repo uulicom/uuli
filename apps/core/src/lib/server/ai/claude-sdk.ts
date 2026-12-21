@@ -2,6 +2,8 @@ import { metricsEnabled, observeTokens } from './token-metrics.ts';
 import { needsLogin, type LoginNotice } from './connector-login.ts';
 import { claudeCounts } from './context-usage.ts';
 import type { ContextReport } from '../../chats/context.ts';
+import { nativeInput, outputTail } from './native-progress.ts';
+import { readFileSync } from 'node:fs';
 import { inputStream } from './steering.ts';
 import type { ChatDriver, ToolApproval } from './chat-driver.ts';
 import { record } from '../diagnostics.ts';
@@ -183,9 +185,9 @@ export function claudeSdk(turn: Turn): ChatDriver {
       let email = '';
       const additions = old?.input ?? inputStream();
       const bindSteering = () =>
-        turn.bindInput?.((text) => {
+        turn.bindInput?.((text, files) => {
           lease?.block('request');
-          return additions.send(text);
+          return additions.send(text, files);
         });
       const ready = verifyClaude ? Promise.withResolvers<boolean>() : undefined;
       async function* prompt(): AsyncGenerator<SDKUserMessage> {
@@ -198,10 +200,27 @@ export function claudeSdk(turn: Turn): ChatDriver {
         };
         // Even a single prompt needs the control channel for the final local context summary.
         bindSteering();
-        for await (const text of additions.messages()) {
+        for await (const { text, files } of additions.messages()) {
+          const images = files?.flatMap(({ picture }) =>
+            picture
+              ? [
+                  {
+                    type: 'image' as const,
+                    source: {
+                      type: 'base64' as const,
+                      media_type: 'image/png' as const,
+                      data: readFileSync(picture.path).toString('base64')
+                    }
+                  }
+                ]
+              : []
+          );
           yield {
             type: 'user',
-            message: { role: 'user', content: text },
+            message: {
+              role: 'user',
+              content: images?.length ? [...images, { type: 'text', text }] : text
+            },
             client_composed: true,
             parent_tool_use_id: null,
             session_id: ''
@@ -209,6 +228,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
         }
       }
       let stream: Query;
+      const commands = new Set<string>();
       const attempted = new Map<string, string>();
       const failed = new Set<string>();
       const expired = new Set<string>();
@@ -259,7 +279,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
           )
             return { behavior: 'allow', updatedInput: input };
           if (name === 'AskUserQuestion' && turn.ask && !options.mcpServer) {
-            const questions = questionsOf('Claude', input.questions);
+            const questions = questionsOf('Claude', input.questions, turn.native?.trusted);
             const replies = questions && (await turn.ask(questions, options.signal));
             if (!questions || !replies || options.signal.aborted)
               return { behavior: 'deny', message: 'No answer was provided.' };
@@ -552,6 +572,20 @@ export function claudeSdk(turn: Turn): ChatDriver {
                   )
                 }
               });
+            if (turn.native.progress && Array.isArray(blocks)) {
+              for (const b of blocks) {
+                if (b.type !== 'tool_result' || !commands.delete(b.tool_use_id)) continue;
+                const text =
+                  typeof b.content === 'string'
+                    ? b.content
+                    : b.content?.flatMap((v) => (v.type === 'text' ? [v.text] : [])).join('\n');
+                const exit = b.is_error ? /^Exit code (\d+)\b/m.exec(text ?? '')?.[1] : '0';
+                turn.native.progress(b.tool_use_id, {
+                  output: outputTail(text),
+                  exit: exit ? Number(exit) : undefined
+                });
+              }
+            }
           } else if (turn.native && event.type === 'assistant') {
             emit({
               type: 'assistant',
@@ -562,6 +596,14 @@ export function claudeSdk(turn: Turn): ChatDriver {
                 )
               }
             });
+            if (turn.native.progress) {
+              for (const b of event.message.content) {
+                if (b.type !== 'tool_use') continue;
+                if (b.name === 'Bash') commands.add(b.id);
+                const detail = nativeInput(b.name, b.input);
+                if (detail) turn.native.progress(b.id, detail);
+              }
+            }
           } else if (
             !turn.native ||
             event.type !== 'stream_event' ||

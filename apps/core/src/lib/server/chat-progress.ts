@@ -3,11 +3,12 @@
 // asked the AI, and the AI's own stream said it thought, used a tool or wrote. Nothing here is
 // guessed or timed to look busy. A step's words carry counts, plain dates, the names of the
 // user's own services and, at most, the user's own words from their question: never what a tool
-// gave back, never other people's words. It only watches: nothing it does changes what is sent,
+// gave back. A trusted native turn can show screened command details in the open chat.
+// It only watches: nothing it does changes what is sent,
 // and a stream it cannot read leaves the answer exactly as it would have been.
 import { MONTHS, type AgentCli, type Guardrail } from '@uuli/contract';
 import { contextLabels, type ContextCounts } from '../chats/context.ts';
-import { sensitiveInput } from './direct-input.ts';
+import { developerSensitive, sensitiveInput } from './direct-input.ts';
 import { decideText } from '@uuli/funnel';
 import {
   AI_NAME,
@@ -66,6 +67,23 @@ export class AnswerProgress {
   private anchor?: string;
   steer?: import('./ai/steering.ts').Steer;
   workTurn = false;
+  developer = false;
+  nativeStep(id: string, detail: import('./ai/native-progress.ts').NativeDetail) {
+    if (!this.developer) return;
+    const step = this.calls.get(id)?.step;
+    if (!step) return;
+    const native = (step.native ??= {});
+    if (detail.command) native.command = detail.command;
+    if (detail.paths?.length) native.paths = detail.paths;
+    if ('output' in detail) native.output = detail.output;
+    if (detail.exit !== undefined && Number.isSafeInteger(detail.exit)) native.exit = detail.exit;
+    this.lastActivity = this.now();
+    this.notify();
+  }
+  private checkout?: Trail['checkout'];
+  checkoutSummary(summary: string, paths: string[]) {
+    this.checkout = { summary, paths };
+  }
   private followUps: FollowUp[] = [];
   private pendingUpdates?: ChatUpdate[];
 
@@ -149,7 +167,13 @@ export class AnswerProgress {
     )
       return false;
     const text = shownDraft(this.swap ? this.swap(raw) : raw).trim();
-    if (!text || /^[{[]/.test(text) || text.length > 4000 || sensitiveInput(text)) return false;
+    if (
+      !text ||
+      /^[{[]/.test(text) ||
+      text.length > 4000 ||
+      (this.developer ? developerSensitive : sensitiveInput)(text)
+    )
+      return false;
     if (!this.say || decideText({ text }, this.say).action !== 'keep') return false;
     if (
       this.updates.some((u) => u.text === text) ||
@@ -225,8 +249,13 @@ export class AnswerProgress {
   /** The steps and the answer so far, for the page. */
   view(): ProgressView {
     // A shaped answer shows its answer field as it comes; else every text the AI has written.
-    const raw = this.shape ? this.shapedSoFar() : turnText(turnSteps(this.events));
-    const draft = shownDraft(raw);
+    const raw =
+      this.developer && this.provider === 'codex' && this.shapeJson
+        ? this.shapeJson
+        : this.shape && !this.developer
+          ? this.shapedSoFar()
+          : turnText(turnSteps(this.events));
+    const draft = this.developer ? raw : shownDraft(raw);
     return {
       ...(this.contextReport ? { contextReport: this.contextReport } : {}),
       started: Math.round(performance.timeOrigin + this.started),
@@ -326,6 +355,7 @@ export class AnswerProgress {
   again(question: string, setup = false): void {
     this.safely(() => {
       this.blocked = false;
+      this.developer = false;
       this.contextReport = undefined;
       this.question = question;
       this.endSteps(this.now());
@@ -445,7 +475,11 @@ export class AnswerProgress {
       ...(this.contextReport ? { contextReport: this.contextReport } : {}),
       ...(this.followUps.length ? { followUps: [...this.followUps] } : {}),
       ...(this.decisions.length ? { decisions: [...this.decisions] } : {}),
-      steps: this.steps.map((s) => ({ ...s })),
+      ...(this.checkout ? { checkout: this.checkout } : {}),
+      // Keep the exit status and path summary. Command text and output are live only.
+      steps: this.steps.map((s) =>
+        s.native ? { ...s, native: { paths: s.native.paths, exit: s.native.exit } } : { ...s }
+      ),
       ms,
       ...(this.updates.length ? { updates: [...this.updates] } : {}),
       ...(this.blocked ? { blocked: true } : {}),

@@ -1,30 +1,34 @@
 import type { ProviderQuestion } from '#lib/permits/types.ts';
-import { sensitiveInput } from '../direct-input.ts';
+import { sensitiveInput, developerSensitive } from '../direct-input.ts';
 
 export type QuestionHandler = (
   questions: ProviderQuestion[],
   signal: AbortSignal
 ) => Promise<string[][] | null>;
 
-function text(value: unknown, limit: number): value is string {
+function text(value: unknown, limit: number, developer: boolean): value is string {
   return (
     typeof value === 'string' &&
     !!value.trim() &&
     value.length <= limit &&
     !/[\p{Cf}\p{Cc}]/u.test(value.replace(/[\n\r\t]/g, '')) &&
-    !sensitiveInput(value)
+    !(developer ? developerSensitive : sensitiveInput)(value)
   );
 }
 
 // The provider owns the ids. Only positional answers come back from the window.
-export function questionsOf(provider: 'Claude' | 'Codex', raw: unknown): ProviderQuestion[] | null {
+export function questionsOf(
+  provider: 'Claude' | 'Codex',
+  raw: unknown,
+  developer = false
+): ProviderQuestion[] | null {
   if (!Array.isArray(raw) || !raw.length || raw.length > 4) return null;
   const result: ProviderQuestion[] = [];
   for (const q of raw) {
     const id = provider === 'Claude' ? q?.question : q?.id;
     if (
-      !text(id, 2000) ||
-      !text(q.question, 2000) ||
+      !text(id, 2000, developer) ||
+      !text(q.question, 2000, developer) ||
       q.isSecret ||
       result.some((r) => r.id === id) ||
       ['__proto__', 'constructor', 'prototype'].includes(id)
@@ -36,8 +40,8 @@ export function questionsOf(provider: 'Claude' | 'Codex', raw: unknown): Provide
     for (const option of options) {
       const description = option?.description ?? '';
       if (
-        !text(option?.label, 400) ||
-        (description !== '' && !text(description, 1500)) ||
+        !text(option?.label, 400, developer) ||
+        (description !== '' && !text(description, 1500, developer)) ||
         choices.some((c) => c.label === option.label)
       )
         return null;
@@ -54,7 +58,7 @@ export function questionsOf(provider: 'Claude' | 'Codex', raw: unknown): Provide
 }
 
 // Newer Codex models deliver a batch on an async agent message, without question ids.
-export function asyncQuestions(raw: unknown): ProviderQuestion[] | null {
+export function asyncQuestions(raw: unknown, developer = false): ProviderQuestion[] | null {
   if (!Array.isArray(raw) || raw.length > 4) return null;
   const batch = [];
   for (const q of raw) {
@@ -66,12 +70,13 @@ export function asyncQuestions(raw: unknown): ProviderQuestion[] | null {
       options: options.map((label: unknown) => ({ label }))
     });
   }
-  return questionsOf('Codex', batch);
+  return questionsOf('Codex', batch, developer);
 }
 
 export function validReplies(
   questions: ProviderQuestion[],
-  replies: unknown
+  replies: unknown,
+  developer = false
 ): replies is string[][] {
   return (
     Array.isArray(replies) &&
@@ -83,7 +88,7 @@ export function validReplies(
         answers.length > 0 &&
         answers.length <= 12 &&
         new Set(answers).size === answers.length &&
-        answers.every((a) => text(a, 2000)) &&
+        answers.every((a) => text(a, 2000, developer)) &&
         (answers.length === 1 ||
           (q.multiple && answers.every((a) => q.choices.some((c) => c.label === a))))
       );

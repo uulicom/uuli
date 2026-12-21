@@ -2309,6 +2309,17 @@ test('Codex steering binds to the exact live thread and turn, with no replay on 
   });
   w.receive({ id: frame.id, result: { turnId: 'turn' } });
   assert.equal(await first, 'sent');
+  const attached = send('Check this image', [
+    {
+      marker: '[#Image 1]',
+      text: '',
+      picture: { path: '/tmp/example.png', bytes: 200, width: 4, height: 4 }
+    }
+  ]);
+  const image = w.writes.filter((f) => f.method === 'turn/steer')[1];
+  assert.match(JSON.stringify(image.params), /localImage.*example.png/);
+  w.receive({ id: image.id, result: { turnId: 'turn' } });
+  assert.equal(await attached, 'sent');
   const last = send('Pause');
   w.done();
   assert.equal(await result, true);
@@ -2415,21 +2426,42 @@ test(
       ...ids,
       item: { id: 'mid', type: 'agentMessage', phase: 'commentary', text: 'Starting verification.' }
     });
+    const accepted = Promise.withResolvers<void>();
+    const voice = say(id, 'Focus on CI.', { spoken: true, onAccepted: () => accepted.resolve() });
+    await accepted.promise;
+    const joined = Promise.withResolvers<void>();
+    const extra = say(id, 'Check unit tests too.', {
+      now: true,
+      onAccepted: () => joined.resolve()
+    });
+    await joined.promise;
     w.receive({ id: frame.id, result: { turnId: 'turn' } });
+    for (const [i, text] of ['Focus on CI.', 'Check unit tests too.'].entries()) {
+      const more = await waitForUpload(
+        () => w.writes.filter((f) => f.method === 'turn/steer')[i + 1]
+      );
+      assert.ok(JSON.stringify(more.params).includes(text));
+      w.receive({ id: more.id, result: { turnId: 'turn' } });
+    }
     w.done();
-    const [first, second] = await Promise.all([initial, correction]);
+    const [first, second, third, fourth] = await Promise.all([initial, correction, voice, extra]);
+    assert.equal(third?.reply.id, first?.reply.id);
+    assert.equal(fourth?.reply.id, first?.reply.id);
     assert.ok(first?.reply);
     assert.equal(second?.reply.id, first.reply.id);
     assert.equal(attempts, 1);
     const messages = (await getChat(id))!.messages;
     assert.deepEqual(
       messages.map((m) => m.role),
-      ['you', 'you', 'uuli']
+      ['you', 'you', 'you', 'you', 'uuli']
     );
     assert.equal(messages[1].trail?.posts?.[0].text, 'Starting verification.');
     assert.equal(messages[1].trail?.posts?.[0].after, messages[1].id);
-    assert.deepEqual(messages[2].trail?.followUps, [{ line: messages[1].id, delivery: 'sent' }]);
-    assert.equal(messages[2].trail?.decisions, undefined);
+    assert.deepEqual(
+      messages[4].trail?.followUps,
+      messages.slice(1, 4).map((m) => ({ line: m.id, delivery: 'sent' }))
+    );
+    assert.equal(messages[4].trail?.decisions, undefined);
   }
 );
 
@@ -2879,10 +2911,12 @@ test('native Codex requires the reviewed workspace and reports reviews without c
     const w = wire();
     const events: unknown[] = [];
     const reviews: string[] = [];
+    const progress: unknown[] = [];
     const result = codexApp({
       ...base,
       native: {
         provider: 'codex',
+        progress: (id, detail) => progress.push({ id, detail }),
         folder: base.cwd,
         current: () => true,
         command: async () => false,
@@ -2950,6 +2984,10 @@ test('native Codex requires the reviewed workspace and reports reviews without c
     w.done();
     assert.equal(await result, true);
     assert.deepEqual(reviews, ['allowed']);
+    assert.deepEqual(progress.at(-1), {
+      id: 'a',
+      detail: { command: 'hidden command', output: 'hidden result', exit: 0 }
+    });
     assert.doesNotMatch(JSON.stringify(events), /hidden/);
     assert.ok(JSON.stringify(events).includes('command_execution'));
   }
