@@ -219,6 +219,13 @@ export const settings = [
     'Manage your AI app’s own setup and tools.',
     'hooks mcp interactive chats enhanced connector skills computer use'
   ),
+  entry(
+    'actions',
+    'developer-tools',
+    'Developer tools',
+    'Default terminal and code editor for chat worktrees.',
+    'default apps warp terminal iterm2 ghostty vs code cursor zed xcode'
+  ),
   entry('actions', 'files', 'Open files when I ask', 'Read files in a chat.', 'live reads'),
   entry(
     'actions',
@@ -689,7 +696,7 @@ export function availableSetting(
   os: string,
   macDesktop = !dev && os === 'darwin'
 ) {
-  if (id === 'project-credentials') return macDesktop;
+  if (id === 'project-credentials' || id === 'developer-tools') return macDesktop;
   if (id === 'debug') return dev;
   if (id === 'vault') return !dev && os === 'darwin';
   if (id === 'window-titles') return os === 'win32';

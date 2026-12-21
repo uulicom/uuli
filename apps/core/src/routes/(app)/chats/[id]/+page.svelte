@@ -11,6 +11,7 @@
   import AnswerText from '#lib/chats/AnswerText.svelte';
   import TextActions from '#lib/chats/TextActions.svelte';
   import { addQuote, type Target } from '#lib/chats/passages.ts';
+  import ChatMenu from '#lib/chats/ChatMenu.svelte';
   import ChatFind from '#lib/chats/ChatFind.svelte';
   import ChatTitle from '#lib/chats/ChatTitle.svelte';
   import DeleteWork, { deletionWork } from '#lib/chats/DeleteWork.svelte';
@@ -969,7 +970,7 @@
       ? ["What's on today?", 'What do I owe people?', "What's coming up this week?"]
       : ['Tell me about my day', 'What do I owe people?', "What's coming up this week?"];
 
-  const ICON_BTN = 'pressable flex size-8 shrink-0 items-center justify-center rounded-8';
+  let finder = $state<ReturnType<typeof ChatFind>>();
   // "Uuli has not studied how you write" is said once a chat, under its first card written so.
   const firstUnstudied = $derived(
     lines.find((l) => l.role === 'uuli' && draftsIn(l.trail).some((d) => d.unstudied))?.id ?? null
@@ -1354,85 +1355,61 @@
 <main class="flex h-full flex-col">
   <!-- The window's drag strip covers the top 40px, so the header's controls start below it. -->
   <header
-    class="chat-header border-border-subtle flex items-center gap-3 border-b px-6 pt-10 pb-3 md:px-9"
+    class="chat-header border-border-subtle border-b px-4 pt-10 pb-3 md:px-6 text-content-secondary"
   >
-    <div class="chat-heading min-w-0 flex-1">
-      <!-- A private chat's real title shows only here; lists show "Private chat, <day>". -->
-      <h1 class="text-heading font-display flex items-center gap-2 font-semibold">
-        {#key id}<ChatTitle {id} title={chats.titles[id] || chat?.title || 'New chat'} />{/key}
-        {#if chat?.private}
-          <span
-            class="text-content-muted shrink-0"
-            role="img"
-            aria-label="Private: your lists show it as {chat.title}"
-            title="Private: your lists show it as {chat.title}"
-          >
-            <Icon name="lock" size={15} />
-          </span>
+    {#key id}
+      <div class="chat-bar">
+        <h1
+          class="text-heading text-content-primary font-display flex min-w-0 items-center gap-2 font-semibold"
+        >
+          <ChatTitle {id} title={chats.titles[id] || chat?.title || 'New chat'} />
+          {#if chat?.private}
+            <span
+              class="text-content-muted shrink-0"
+              role="img"
+              aria-label="Private: your lists show it as {chat.title}"
+              title="Private: your lists show it as {chat.title}"
+            >
+              <Icon name="lock" size={15} />
+            </span>
+          {/if}
+        </h1>
+        {#if platform.macDesktop}
+          {#if work.chat === id && work.view?.session?.isolated}
+            {#key work.view.session.id}<WorkspaceTools
+                chat={id}
+                session={work.view.session}
+              />{/key}
+          {/if}
+          <ChatResources chat={id} />
         {/if}
-      </h1>
-      {#if platform.macDesktop && work.chat === id && work.view?.session?.isolated}
-        {#key work.view.session.id}<WorkspaceTools chat={id} session={work.view.session} />{/key}
-      {/if}
-      {#if platform.macDesktop}{#key id}<ChatResources chat={id} />{/key}{/if}
+        <div class="more">
+          <ChatMenu
+            find={() => finder?.open()}
+            saving={savingPanel === id}
+            save={() => (savingPanel = savingPanel === id ? '' : id)}
+            speaking={speakAloud}
+            read={() => {
+              if (speakAloud) toggleReading();
+              else voicePrompt = !voicePrompt;
+            }}
+            remove={() => {
+              if (!confirming) askRemove();
+            }}
+            source={sourceChat?.id}
+            task={chat?.context?.startsWith('task:') ? chat.context.slice(5) : undefined}
+          />
+        </div>
+      </div>
       {#if confirming && saysKept(ask, id)}
-        <p class="text-content-secondary text-small" role="status">
+        <p class="text-small" role="status">
           What Uuli learned from it stays on What matters, under {TOLD.heading}.
         </p>
       {:else if isDay(day)}
-        <p class="text-content-muted text-small truncate">About your day, {dateWords(day)}</p>
+        <p class="text-small truncate">About your day, {dateWords(day)}</p>
       {/if}
-    </div>
-    <div class="chat-actions flex min-w-0 items-center gap-1">
-      {#key id}<ChatFind view={scroller} jumped={() => tail?.jumped()} />{/key}
-      <button
-        type="button"
-        class="{ICON_BTN} text-content-muted hover:bg-surface-card-hover"
-        aria-label="Automatic file saving"
-        title="Automatic file saving"
-        aria-expanded={savingPanel === id}
-        onclick={() => (savingPanel = savingPanel === id ? '' : id)}
-      >
-        <Icon name="folder" size={17} />
-      </button>
-      <button
-        type="button"
-        class="{ICON_BTN} {speakAloud
-          ? 'bg-accent-surface text-accent-label'
-          : 'text-content-muted hover:text-content-primary hover:bg-surface-card-hover'}"
-        aria-pressed={speakAloud}
-        aria-label="Say answers out loud"
-        title={speakAloud ? 'Stop reading aloud' : 'Read new replies aloud'}
-        onclick={() => {
-          if (speakAloud) toggleReading();
-          else voicePrompt = !voicePrompt;
-        }}
-      >
-        <Icon name={speakAloud ? 'speaker' : 'speaker-off'} size={17} />
-      </button>
-      <button
-        type="button"
-        data-confirm-delete
-        class="{ICON_BTN} text-content-muted hover:text-status-danger-label hover:bg-status-danger-surface"
-        aria-label="Delete chat"
-        title="Delete chat"
-        onclick={askRemove}
-      >
-        <Icon name="trash" size={17} />
-      </button>
-    </div>
-    {#if sourceChat}<a
-        class="pressable text-accent-label text-small shrink-0 font-semibold"
-        href={'/chats/' + encodeURIComponent(sourceChat.id)}
-      >
-        Source chat
-      </a>{/if}
-    {#if chat?.context?.startsWith('task:')}<a
-        class="pressable text-accent-label text-small shrink-0 font-semibold"
-        href={'/list#item=' + encodeURIComponent(chat.context.slice(5))}
-      >
-        Back to task
-      </a>{/if}
+      <ChatFind bind:this={finder} view={scroller} jumped={() => tail?.jumped()} />
+    {/key}
   </header>
   <PreviewStrip />
   <div class="relative min-h-0 flex-1">
@@ -2353,29 +2330,74 @@
 {/if}
 
 <style>
-  /* Share the first development row. Further servers and notices grow below it. */
-  .chat-header:has(.chat-heading > :global([data-development-row])) {
+  .chat-header {
+    container: chat-header / inline-size;
+  }
+  .chat-bar {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    row-gap: 0;
-
-    .chat-heading {
-      display: contents;
+    grid-template-columns: minmax(0, auto) minmax(0, auto) 1fr auto auto;
+    align-items: center;
+    row-gap: 0.375rem;
+    h1 {
+      grid-area: 1 / 1;
+      max-inline-size: 36cqi;
     }
-    .chat-heading > :global(*) {
-      grid-column: 1;
-      min-width: 0;
+    &:not(:has(:global(.branch-slot), :global(.resource-chips))) h1 {
+      grid-column: 1 / 5;
+      max-inline-size: none;
     }
-    &:not(:has(> a)) .chat-heading > h1 {
-      grid-column: 1 / -1;
-    }
-    > a {
+    :global(.branch-slot) {
       grid-area: 1 / 2;
-      justify-self: end;
+      margin-inline-start: 1rem;
+      max-inline-size: 24cqi;
     }
-    .chat-actions {
-      grid-area: 2 / 2;
-      margin-block-start: var(--spacing);
+    :global(.resource-chips) {
+      grid-area: 1 / 3;
+      margin-inline: 0.5rem;
+    }
+    :global(.launchers) {
+      grid-area: 1 / 4;
+    }
+    .more {
+      grid-area: 1 / 5;
+      margin-inline-start: 0.25rem;
+    }
+    :global([data-development-row]) {
+      grid-column: 1 / -1;
+      min-inline-size: 0;
+    }
+  }
+  @container chat-header (max-width: 48rem) {
+    .chat-bar {
+      grid-template-columns: minmax(0, auto) 1fr auto auto;
+      h1 {
+        grid-column: 1 / 3;
+        max-inline-size: none;
+      }
+      &:not(:has(:global(.branch-slot), :global(.resource-chips))) h1 {
+        grid-column: 1 / 4;
+      }
+      :global(.launchers) {
+        grid-area: 1 / 3;
+      }
+      .more {
+        grid-area: 1 / 4;
+      }
+      :global(.branch-slot) {
+        grid-area: 2 / 1;
+        margin-inline-start: -0.375rem;
+        max-inline-size: 60cqi;
+        padding-inline-start: 0;
+        border: 0;
+      }
+      :global(.resource-chips) {
+        grid-area: 2 / 2 / 3 / -1;
+        margin-inline-end: 0;
+      }
+      &:not(:has(:global(.branch-slot))) :global(.resource-chips) {
+        grid-column: 1 / -1;
+        margin-inline-start: 0;
+      }
     }
   }
 

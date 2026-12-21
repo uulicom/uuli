@@ -228,9 +228,14 @@ export async function POST({ params, request }) {
   }
   if (typeof body.worktreeTool === 'string') {
     const s = await effectiveSession(params.id);
-    if (!s?.worktree || s.id !== body.session) return json({ ok: false });
+    if (!s?.worktree || s.id !== body.session) {
+      record('chat.worktreeOpen', { outcome: 'stale' });
+      return json({ ok: false });
+    }
     const { worktreeTool } = await import('#lib/server/live/worktree-tools.ts');
-    return json(await worktreeTool(s.worktree, body.worktreeTool));
+    const result = await worktreeTool(s.worktree, body.worktreeTool);
+    record('chat.worktreeOpen', { outcome: result.ok ? 'opened' : 'failed' });
+    return json(result);
   }
   if (body.checkoutFile === true) {
     const { checkoutFile } = await import('#lib/server/live/checkout-file.ts');
