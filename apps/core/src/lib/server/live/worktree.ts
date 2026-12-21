@@ -6,6 +6,7 @@ import { basename, dirname, join, relative } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { isUnavailable, run, runGrouped, trashFiles } from '@uuli/platform';
+import { nativeEnvironment } from '../developer-env.ts';
 import { validRef } from './repo.ts';
 import { previousTreesKey, treeKey, connectorKey, checkoutSettings } from '../folder-defaults.ts';
 import { readHome } from '../homes.ts';
@@ -353,7 +354,7 @@ export async function prepareTree(chat: string, tree: Worktree) {
     },
     async () => {
       if (!(await same())) return { ok: false, tokens: null };
-      const env = macCommandEnv();
+      const env = { ...macCommandEnv(), ...nativeEnvironment };
       if (tree.cargoTarget) env.CARGO_TARGET_DIR = tree.cargoTarget;
       const run = await runGrouped('/bin/bash', ['--noprofile', '--norc', '-c', command], {
         cwd: tree.folder,

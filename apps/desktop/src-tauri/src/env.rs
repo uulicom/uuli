@@ -162,6 +162,73 @@ pub fn login_path() -> String {
         .into_owned()
 }
 
+// Only native developer tools should apply these settings. Do not import
+// login secrets or loader settings into the embedded Node runtime.
+#[cfg(unix)]
+const TOOLCHAIN: &[&str] = &[
+    "SSH_AUTH_SOCK",
+    "SSL_CERT_FILE",
+    "NODE_EXTRA_CA_CERTS",
+    "CARGO_HOME",
+    "RUSTUP_HOME",
+    "CARGO_TARGET_DIR",
+    "DEVELOPER_DIR",
+    "SDKROOT",
+    "GOPATH",
+    "NVM_DIR",
+    "APPLE_SIGNING_IDENTITY",
+    "APPLE_TEAM_ID",
+    "UULI_DEV_SIGNING_IDENTITY",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_CACHE_HOME",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "NO_PROXY",
+    "ALL_PROXY",
+    "https_proxy",
+    "http_proxy",
+    "no_proxy",
+    "all_proxy",
+];
+#[cfg(unix)]
+static LOGIN_TOOLS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+#[cfg(unix)]
+fn tool_values(output: &str) -> std::collections::BTreeMap<&'static str, String> {
+    let mut values = std::collections::BTreeMap::new();
+    for &name in TOOLCHAIN {
+        let marker = format!("\0{name}=");
+        let value = output
+            .rsplit_once(&marker)
+            .and_then(|(_, s)| s.split_once('\0'))
+            .map(|(value, _)| value.to_owned())
+            .filter(|v| !v.is_empty())
+            .or_else(|| env::var(name).ok());
+        if let Some(v) = value {
+            if !v.is_empty() && v.len() <= 4096 && !v.chars().any(char::is_control) {
+                values.insert(name, v);
+            }
+        }
+    }
+    values
+}
+
+#[cfg(unix)]
+pub(crate) fn developer_env(command: &mut Command) {
+    command.env(
+        "UULI_DEVELOPER_ENV",
+        LOGIN_TOOLS.get_or_init(|| serde_json::to_string(&tool_values("")).unwrap_or_default()),
+    );
+}
+
+// Daily Dev runs a separate supervisor which performs the login probe.
+#[cfg(all(target_os = "macos", debug_assertions))]
+pub(crate) fn supervisor_env(command: &mut Command) {
+    command.envs(tool_values(""));
+}
+
 /// Interactive login also reads .zshrc, where version managers often set PATH.
 #[cfg(unix)]
 fn read_login_path(interactive: bool) -> Option<String> {
@@ -171,8 +238,12 @@ fn read_login_path(interactive: bool) -> Option<String> {
     if interactive {
         command.arg("-i");
     }
+    let mut probe = String::from(r#"printf "UULI_PATH_START%sUULI_PATH_END" "$PATH""#);
+    for name in TOOLCHAIN {
+        probe.push_str(&format!(r#"; printf '\000{name}=%s\000' "${name}""#));
+    }
     let mut child = command
-        .args(["-c", r#"printf "UULI_PATH_START%sUULI_PATH_END" "$PATH""#])
+        .args(["-c", &probe])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -202,7 +273,19 @@ fn read_login_path(interactive: bool) -> Option<String> {
     let out = receive
         .recv_timeout(deadline.saturating_duration_since(Instant::now()))
         .ok()?;
-    marked_path(&out)
+    let path = marked_path(&out)?;
+    let _ = LOGIN_TOOLS.set(serde_json::to_string(&tool_values(&out)).unwrap_or_default());
+    Some(path)
+}
+
+#[cfg(unix)]
+#[test]
+fn toolchain_ignores_unrelated_shell_output_and_runtime_injection() {
+    let tools = tool_values("banner\0SSH_AUTH_SOCK=/tmp/ssh socket\0\0SDKROOT=/bad\npath\0\0NODE_OPTIONS=--require=x\0\0APPLE_API_KEY=private\0");
+    assert_eq!(tools["SSH_AUTH_SOCK"], "/tmp/ssh socket");
+    assert!(!tools.contains_key("SDKROOT"));
+    assert!(!tools.contains_key("NODE_OPTIONS"));
+    assert!(!tools.contains_key("APPLE_API_KEY"));
 }
 
 #[cfg(unix)]

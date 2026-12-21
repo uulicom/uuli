@@ -224,6 +224,7 @@ export function nextCliPage(turn: LiveTurn, key: string, id: string) {
   return cliPage(turn, key, page.rest);
 }
 // A provider following up within the same prompt gets the decision again, never another check.
+const reviews = new WeakMap<LiveTurn, Set<string>>();
 const checks = new WeakMap<LiveTurn, Map<string, string>>();
 export async function connectCli(
   turn: LiveTurn,
@@ -332,6 +333,57 @@ export async function connectCli(
     if (!(await stillAllowed()) || (await context(chat))?.stamp !== initial.stamp || signal.aborted)
       return refuse('CLI access changed. Nothing ran.');
     const savedScope = existing.chat ? 'this chat' : 'all chats in this folder';
+    const selected = tool;
+    const allowAccount = async () => {
+      const native = turn.native;
+      const { file, pin } = selected;
+      if (!native || !session || session.folder !== native.folder || !native.current())
+        return false;
+      if (native.connection(file, existing, pin)) return true;
+      if (options.outputPage || !existing.variables?.length || !turn.write?.cliSignal) return false;
+      const seen = reviews.get(turn) ?? new Set<string>();
+      if (seen.has(existing.id)) return false;
+      seen.add(existing.id);
+      reviews.set(turn, seen);
+      const key = binding(file, existing, pin);
+      const fresh = async () => {
+        const current = await resolve();
+        const now = await cliSelection(chat, file);
+        return (
+          current?.file === file &&
+          current.pin === pin &&
+          now?.stamp === initial.stamp &&
+          !!now.row?.keychain &&
+          binding(file, now.row, pin) === key &&
+          (await stillAllowed()) &&
+          !signal.aborted &&
+          native.current()
+        );
+      };
+      if (!(await fresh())) return false;
+      const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
+      try {
+        const yes = await askLocal(
+          call,
+          {
+            nativeCli: true,
+            title: 'Allow this saved CLI for this session?',
+            detail:
+              'Any command using this tool can use the selected account until this session ends. It can change or delete remote resources and spend money.'
+          },
+          {
+            Account: existing.label,
+            'Saved for': savedScope,
+            Executable: file,
+            Checkout: session.shown
+          },
+          signal
+        );
+        return !!yes && (await fresh()) && native.addConnection(file, existing, pin);
+      } finally {
+        closePermitCall(call);
+      }
+    };
     const sessionNote =
       'CLI variables are saved for ' +
       savedScope +
@@ -345,8 +397,7 @@ export async function connectCli(
         !native ||
         !session ||
         session.folder !== native.folder ||
-        !!options.args === !!options.outputPage ||
-        !native.connection(file, existing, pin)
+        !!options.args === !!options.outputPage
       )
         return refuse(
           'This command or connection is outside the approved session. Nothing ran. Do not switch accounts.'
@@ -401,10 +452,13 @@ export async function connectCli(
       const { logApproval } = await import('../approval-history.ts');
       if (
         !gate.fullText ||
+        !(await allowAccount()) ||
         !(await matches()) ||
         !(await logApproval(chat, 'native-cli', 'allowed', 'session', turn.agent))
       )
-        return refuse('CLI access changed. Nothing ran.');
+        return refuse(
+          'The saved CLI was not approved or access changed. Nothing ran. Do not retry or switch accounts. Continue unrelated local work.'
+        );
       const result = await recorded(
         {
           gate,
@@ -485,7 +539,10 @@ export async function connectCli(
     }
     const previous = checks.get(turn)?.get(existing.id);
     if (checking && previous && !turn.native) return receipt(tool.file, previous);
-    if (turn.native?.connection(tool.file, existing, tool.pin))
+    if (
+      turn.native?.connection(tool.file, existing, tool.pin) ||
+      (options.action === 'lookup_cli' && (await allowAccount()))
+    )
       return actionResult(
         sessionNote +
           ' Use folder_settings run_cli with this name and literal args for requested work. Do not use shell sign-in.',
@@ -493,7 +550,7 @@ export async function connectCli(
       );
     if (turn.native)
       return refuse(
-        'This Keychain override is outside this session’s grant. Keep the selected account. Do not substitute shell credentials or repeat setup. Review it in a new work session.'
+        'This account was not approved or access changed. Nothing ran. Do not retry or switch accounts. Continue unrelated local work.'
       );
     if (!checking || !args)
       return receipt(
@@ -663,6 +720,11 @@ export async function connectCli(
     const destination = scope === 'chat' ? 'this chat' : 'all chats in this folder';
     const savedNote = 'Saved CLI variables in Keychain for ' + destination + '. ';
     turn.decision?.('You saved CLI variables in Keychain for ' + destination + '.');
+    if (turn.native && savedId && !prompt.nativeAccess) {
+      const seen = reviews.get(turn) ?? new Set<string>();
+      seen.add(savedId);
+      reviews.set(turn, seen);
+    }
     if (prompt.nativeAccess && savedId && (await current())) {
       const saved = (await cliSelection(chat, tool.file))?.row;
       if (

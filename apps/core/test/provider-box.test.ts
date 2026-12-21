@@ -24,6 +24,32 @@ import {
 import { callEnv } from '../src/lib/server/agent-env.ts';
 
 const root = realpathSync(useThrowawayHome('provider-box'));
+test('native toolchain receives login exports without passing loader variables or tokens', async () => {
+  const { developerEnvironment } = await import('../src/lib/server/developer-env.ts');
+  const { nativeCodexArgs } = await import('../src/lib/server/ai/codex-app.ts');
+  const shell = {
+    CARGO_HOME: '/custom',
+    SSH_AUTH_SOCK: '/private/tmp/key agent',
+    UULI_DEV_SIGNING_IDENTITY: 'Local test',
+    NODE_EXTRA_CA_CERTS: '/test.pem'
+  };
+  const env = developerEnvironment(
+    { CARGO_HOME: '/default', NODE_PATH: 'unsafe' },
+    JSON.stringify({
+      ...shell,
+      DYLD_INSERT_LIBRARIES: 'unsafe',
+      NODE_OPTIONS: 'unsafe',
+      GH_TOKEN: 'private',
+      SDKROOT: 'bad\nline'
+    })
+  );
+  assert.deepEqual(env, shell);
+  assert.deepEqual(developerEnvironment({ RUSTUP_HOME: '/rust' }, '{'), { RUSTUP_HOME: '/rust' });
+  const args = nativeCodexArgs().join(' ');
+  for (const key of Object.keys(shell)) assert.ok(args.includes(key));
+  assert.doesNotMatch(args, /NODE_OPTIONS|DYLD_|GH_TOKEN|NODE_PATH/);
+});
+
 test('a provider does not inherit unrelated credentials or process overrides', () => {
   const key = 'UULI_TEST_UNRELATED';
   process.env[key] = 'invented';
