@@ -109,7 +109,7 @@ test('injected lines are dropped: reminders, notices, other agents, meta and sum
   assert.equal(r.stats.injected, 4);
 });
 
-test('pasted blocks, code and secrets stay out', async () => {
+test('pasted blocks and fenced code stay out, typed examples stay in', async () => {
   const many = Array.from({ length: 40 }, (_, i) => `log line ${i}`).join('\n');
   const path = write(project, 'pasted.jsonl', [
     typed(many),
@@ -120,10 +120,14 @@ test('pasted blocks, code and secrets stay out', async () => {
   const r = await readClaudeSession(path);
   assert.deepEqual(
     r.moments.map((m) => (m.kind === 'said' ? m.text : m.kind)),
-    ['Why does this fail?', 'what do you think?']
+    [
+      'Why does this fail?',
+      'my key is sk-ant-' + 'api03-abcdefghijklmnopqrstuvwxyz0123456789ABCD',
+      'what do you think?'
+    ]
   );
   assert.equal(r.stats.pasted, 1);
-  assert.equal(r.stats.secret, 1);
+  assert.equal(r.stats.secret, 0);
 });
 
 test('a choice in a question records the options, the recommendation and the pick', async () => {
@@ -291,11 +295,20 @@ test('the user own AI notes are read from their AI config folders only', async (
   assert.deepEqual(
     notes.map((n) => [n.app, n.kind, n.passages]),
     [
-      ['Claude Code', 'instructions', ['How to write to me', 'Answer first.', 'No intensifiers.']],
+      [
+        'Claude Code',
+        'instructions',
+        [
+          'How to write to me',
+          'Answer first.',
+          'No intensifiers.',
+          'Key: sk-ant-' + 'api03-abcdefghijklmnopqrstuvwxyz0123456789ABCD'
+        ]
+      ],
       ['Claude Code', 'memory', ['Prefers tabs over spaces.']]
     ]
   );
-  assert.equal(stats.secret, 1);
+  assert.equal(stats.secret, 0);
   assert.ok(!JSON.stringify(notes).includes('Team rule'));
 });
 
@@ -347,6 +360,7 @@ test('the prompt history keeps typed lines by session, without pastes, commands 
         [
           'Add a dark mode to the settings page',
           'why does this break on Safari?',
+          'token=sk-ant-' + 'api03-abcdefghijklmnopqrstuvwxyz0123456789ABCD',
           'shorter, and put the answer first'
         ]
       ],
@@ -355,7 +369,7 @@ test('the prompt history keeps typed lines by session, without pastes, commands 
   );
   assert.deepEqual(
     { ...stats },
-    { files: 2, typed: 4, commands: 2, pasted: 1, secret: 1, inSessions: 1, unparsed: 0 }
+    { files: 2, typed: 5, commands: 2, pasted: 1, secret: 0, inSessions: 1, unparsed: 0 }
   );
   appendFileSync(path, h('one more', 's-old', 8) + '\n');
   const next = await readPromptHistory(home, { from: ends });

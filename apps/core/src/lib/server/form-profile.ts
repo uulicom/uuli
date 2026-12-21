@@ -4,7 +4,6 @@ import type { AccessChoice } from '@uuli/contract';
 import { IMESSAGE_DB } from '@uuli/funnel';
 import { memory } from '@uuli/memory';
 import { available, queryRows } from '@uuli/platform';
-import { sensitiveInput } from './direct-input.ts';
 import { readHome } from './homes.ts';
 import { gitEmail, gitIdentity, ownName } from './writing/name.ts';
 
@@ -103,8 +102,7 @@ export async function formPreview(labels: string[], values: string[], profileDef
     if (!key) continue;
     const list = options[i];
     function add(value: unknown, source: string) {
-      if (typeof value !== 'string' || !value || value.length > 254 || sensitiveInput(value))
-        return;
+      if (typeof value !== 'string' || !value || value.length > 254) return;
       if (!list.some((o) => o.value.toLowerCase() === value.toLowerCase()))
         list.push({ value, source });
     }

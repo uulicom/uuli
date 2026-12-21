@@ -209,7 +209,7 @@ test('reads are kept on items, read again when an item changes, and the AI only 
   }
 });
 
-test("the AI read sends the picture's cares through the gate: a held one counted, names as labels in any case", async (t) => {
+test('the AI read labels names and preserves the text around them', async (t) => {
   await namesOff(t);
   const { memory } = await import('@uuli/memory');
   const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
@@ -279,10 +279,11 @@ test("the AI read sends the picture's cares through the gate: a held one counted
     // says so.
     assert.deepEqual(cares, [
       '- i call contact N every week',
-      "- You answer contact N within minutes (Uuli's guess)"
+      "- You answer contact N within minutes (Uuli's guess)",
+      "- You keep the api key: orchard42 that contact N sent (Uuli's guess)"
     ]);
-    assert.deepEqual(row.withheld, [{ category: 'credentials', count: 1 }]);
-    assert.doesNotMatch(cli.runs.map((x) => x.input).join('\n'), /sam|api key/i);
+    assert.deepEqual(row.withheld, []);
+    assert.doesNotMatch(cli.runs.map((x) => x.input).join('\n'), /sam/i);
   } finally {
     useCliRunner(null);
     await mem.setSetting('watch', { on: false, pausedUntil: null, aiSort: false });

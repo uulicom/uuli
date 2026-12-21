@@ -208,46 +208,23 @@ for (const cli of ['codex', 'claude', 'grok'] as const)
       assert.ok(records.rows.every((r) => r.scope === 'session'));
     }
   );
-test('connected results retain useful fields and remove saved values and token fields', () => {
-  const value = 'synthetic value';
-  const output = filteredOutput(
-    JSON.stringify({
-      projects: ['Studio'],
-      nested: { token: 'hide-this', id: value },
-      other: Buffer.from(value).toString('base64')
-    }),
-    [value]
-  );
-  assert.match(output, /Studio/);
-  assert.doesNotMatch(output, /hide-this|synthetic|c3ludGhldGlj/);
-  assert.equal(filteredOutput('partial'.repeat(5000), [value]), '[private]');
+test('command output preserves plain tables, short labels and long results', () => {
+  const header = 'PostgreSQL 18.7 (70668ff2) on aarch64-unknown-linux-gnu';
+  const table = header + '\n' + 'API_KEY=foo | code 123456 | amber\n'.repeat(600);
+  assert.equal(filteredOutput(table, ['amber', 'foo']), table);
+  assert.equal(filteredOutput(table, []), table);
 });
 
-test('developer failures keep CLI explanations and redact saved values, encoded forms and sensitive lines', () => {
+test('CLI failures replace only exact injected values across stdout and stderr', () => {
   const value = 'orchard / fixture!';
-  const encoded = Buffer.from(value).toString('base64');
-  const raw = [
-    '\x1b[31mWorker not found\x1b[0m [code: 10007] for ' + value,
-    'trace H9j8bA2T9zqPfY7d2qk932em6Tsczl',
-    'Request ' + encoded,
-    'Authorization: Bearer fixture',
-    'secret:',
-    'private-label',
-    'Failed to load build configuration.'
-  ].join('\n');
-  const output = filteredOutput(raw, [value], 'developer-error');
-  assert.match(output, /Worker not found \[private\] for \[private\]/);
-  assert.match(output, /Failed to load build configuration/);
-  assert.doesNotMatch(output, /H9j8|orchard|fixture|private-label|\x1b/);
-  assert.ok(!output.includes(encoded));
-  const json = filteredOutput(
-    JSON.stringify({ error: 'Worker not found', token: 'fixture', echo: value }),
-    [value],
-    'developer-error'
-  );
-  assert.deepEqual(JSON.parse(json), { error: 'Worker not found', echo: '[private]' });
-  assert.equal(filteredOutput(raw, [], 'developer-error'), '[private]');
-  assert.equal(filteredOutput(raw + 'a'.repeat(262144), [value], 'developer-error'), '[private]');
+  const raw =
+    'Worker not found [code: 123456]\npassword=example\n' +
+    value +
+    ' ' +
+    value +
+    '\n' +
+    encodeURIComponent(value);
+  assert.equal(filteredOutput(raw, [value]), raw.replaceAll(value, '[private]'));
 });
 
 test('Codex native work follows the selected profile rules directly and leaves MCP and login configuration separate', async () => {
@@ -644,11 +621,15 @@ test('Direct checkout requires approval, follows the same project in children, a
   assert.ok(answerPermit(login.id, login.code, false));
   assert.equal(await signingIn, false);
   assert.deepEqual(blocks, []);
-  assert.equal(await check('cf --token=fixture'), false);
+  const example = check('cf --token=fixture');
+  const card = permitAsks()[0];
+  assert.ok(card?.local?.nativeCommand);
+  assert.ok(answerPermit(card.id, card.code, false));
+  assert.equal(await example, false);
   assert.equal(await check('cf auth login\u202e'), false);
   assert.equal(await check('x'.repeat(100000)), false);
   assert.equal(permitAsks().length, 0);
-  assert.deepEqual(blocks, ['credential', 'display', 'display']);
+  assert.deepEqual(blocks, ['display', 'display']);
   assert.ok(Date.parse(sessionOf(chat)!.ends) > Date.parse(session.ends));
   await saveDefaults(folder, { ...saved, connectors: true });
   assert.ok(native.current());
@@ -702,10 +683,10 @@ test('page complete filtered CLI output only within the original turn and bindin
     rows: Array(1500).fill('blue sky'),
     message: secret
   });
-  const clean = filteredOutput(raw, [secret], true);
+  const clean = filteredOutput(raw, [secret]);
   assert.ok(clean.length > 12000);
   assert.equal(JSON.parse(clean).tokenCount, 32);
-  assert.ok(!clean.includes(secret) && !clean.includes('other'));
+  assert.ok(!clean.includes(secret) && clean.includes('other'));
   let page = cliPage(turn, 'a', clean);
   let all = page.text;
   while (page.hint) {

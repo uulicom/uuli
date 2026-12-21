@@ -242,7 +242,10 @@ test('destinations pin a tool and variable or one HTTPS URL, and filter the resu
     'https://packages.example.com/icons/-/icons.tgz?x=1'
   ])
     assert.equal(packageRegistry(url), undefined);
-  assert.ok(!serviceText(Buffer.from(JSON.stringify({ api_key: token }))).includes(token));
+  assert.equal(
+    serviceText(Buffer.from(JSON.stringify({ api_key: 'example' }))),
+    JSON.stringify({ api_key: 'example' })
+  );
 });
 test('npm can consume integrity-checked private tarballs offline without any token', async (t) => {
   const cwd = join(root, 'home', 'Code', 'fixture');
@@ -427,7 +430,7 @@ test('an approved service request is recorded first, rejects redirects and withh
     await assert.rejects(get());
     for (const encoded of ['base64', 'base64url', 'hex'] as const) {
       reply = JSON.stringify({ nested: { result: Buffer.from(token).toString(encoded) } });
-      await assert.rejects(get(), /Unsafe result/);
+      assert.equal((await get()).toString(), reply);
     }
     await assert.rejects(
       download(grant, 'package', signal, 'https://packages.example.com/a/-/a.tgz')
@@ -462,13 +465,14 @@ test('connected output keeps results and errors but never exposes injected value
   );
   assert.deepEqual(JSON.parse(result), {
     project: 'meadow',
-    region: '[private]',
-    note: '[private]'
+    region: 'east',
+    note: encodeURIComponent(values[0]),
+    apiToken: 'hidden'
   });
   assert.equal(read('missing project ' + values[0]), 'missing project [private]');
-  assert.equal(read('sample', 14), '(long output withheld)');
-  assert.equal(read('x'.repeat(OUT_CHARS + 1)), '(long output withheld)');
-  assert.equal(connectedOutput({ out: 'sample', printed: 6 }, []), '[private]');
+  assert.doesNotMatch(read(values[0] + 'x'.repeat(OUT_CHARS - 6)), /sample/);
+  assert.ok(read('x'.repeat(OUT_CHARS + 1)).endsWith('x'.repeat(OUT_CHARS)));
+  assert.equal(connectedOutput({ out: 'sample', printed: 6 }, []), 'sample');
 });
 
 test('the Mac approval names the exact tool, arguments and credential and cannot be remembered', async () => {

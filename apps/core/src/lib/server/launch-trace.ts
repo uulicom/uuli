@@ -1,7 +1,6 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { launchRequest, windowRequest } from '../screen/launch.ts';
-import { sensitiveInput } from './direct-input.ts';
 
 // Only a developer actively reading a private, short-lived named pipe can see a
 // test phrase. Never write the phrase to a file, stdout, or diagnostic history.
@@ -26,7 +25,6 @@ export function traceLaunch(
     const safe =
       words.length <= 180 &&
       !/[\p{C}@:/\\]/u.test(words) &&
-      !sensitiveInput(words) &&
       (target ||
         /\b(open|launch|start|switch|bring|activate|pull up|go to|jump to)\b/i.test(words));
     const event = {

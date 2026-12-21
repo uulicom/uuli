@@ -1,4 +1,3 @@
-import { sensitiveInput } from '../direct-input.ts';
 import type { NativeBlock } from './native-approval.ts';
 import type { NativeWork } from './native-work.ts';
 
@@ -16,12 +15,7 @@ function unfamiliar(input: unknown) {
     if (!object(record)) return;
     for (const key of Object.keys(record)) {
       if (names.length >= 5 || known.includes(key)) continue;
-      names.push(
-        path +
-          (/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(key) && !sensitiveInput(key)
-            ? key
-            : '[unknown field]')
-      );
+      names.push(path + (/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(key) ? key : '[unknown field]'));
     }
   };
   inspect(input, ['fileSystem', 'network']);

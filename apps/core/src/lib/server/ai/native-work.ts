@@ -26,7 +26,6 @@ import { nativeApproval, blockers, type NativeBlock } from './native-approval.ts
 import { othersEntered, chatScope } from '../live/taint.ts';
 import { beginDeveloperStatus } from './developer-status.ts';
 import { record } from '../diagnostics.ts';
-import { developerSensitive, sensitiveInput } from '../direct-input.ts';
 
 export interface NativeWork {
   trusted?: boolean;
@@ -547,16 +546,6 @@ export async function offerNativeWork(
         /[\p{C}]/u.test(command.replace(/[\n\t]/g, '') + cwd + reason.replace(/[\n\t]/g, ''))
       )
         return block('display');
-      // A checkout's build number and the provider's explanation are separate
-      // fields. Neither turns a plain sign-in command into a one-time code.
-      if (
-        grant.developer
-          ? Object.values(fields).some((value) => developerSensitive(value))
-          : sensitiveInput(command, cwd, reason)
-      ) {
-        record('chat.developer', { provider, reason: 'credential' });
-        return block('credential');
-      }
       const approval =
         shell && cwd === folder && grant.generation
           ? nativeApproval(

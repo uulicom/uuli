@@ -25,7 +25,6 @@ import { recoverPreviewFiles } from '#lib/server/live/preview-files.ts';
 import { prune } from '#lib/server/live/journal.ts';
 import { modelStore, prepareLocalModels, searchPack } from '#lib/server/model-packs.ts';
 import { useSavedEmbedder } from '#lib/server/embedder.ts';
-import { forgetOneTimeCodes } from '#lib/server/codes.ts';
 import { releaseHeld } from '#lib/server/ready/index.ts';
 import { startPulls } from '#lib/server/live/pull-watch.ts';
 import { startWatcher } from '#lib/server/watch/sweep.ts';
@@ -130,15 +129,6 @@ try {
   record('startup.failed', {}, 'error', framesOf(e));
   console.error('uuli: startup failed');
 }
-
-// Sign-in codes kept before the door knew them go: list items, the day, the writing corpus and
-// the log's text. Only counts are logged.
-void forgetOneTimeCodes()
-  .then((n) => {
-    const total = n.keepers + n.moments + n.writing + n.events;
-    if (total) console.log(`uuli: took out ${total} one-time codes kept before`, n);
-  })
-  .catch((e: unknown) => console.error('uuli: startup failed'));
 
 // Every stall of the server's thread is written to the timing log, in a run or not, so a
 // regression shows (docs/decisions/2026-12-08_the-server-never-holds-its-thread.md).

@@ -105,5 +105,5 @@ test('voice controls keep explicit guide edits and corrections with studying off
   assert.equal(view.guide.overall, null);
   assert.equal(view.guide.corrections.length, 0);
   assert.equal(view.guide.feedback.length, 0);
-  assert.equal((await post({ action: 'correct', text: 'My one-time code is 483920' })).status, 422);
+  assert.equal((await post({ action: 'correct', text: 'My one-time code is 483920' })).status, 200);
 });

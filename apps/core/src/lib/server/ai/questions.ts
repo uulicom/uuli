@@ -1,5 +1,4 @@
 import type { ProviderQuestion } from '#lib/permits/types.ts';
-import { sensitiveInput, developerSensitive } from '../direct-input.ts';
 
 export type QuestionHandler = (
   questions: ProviderQuestion[],
@@ -11,8 +10,7 @@ function text(value: unknown, limit: number, developer: boolean): value is strin
     typeof value === 'string' &&
     !!value.trim() &&
     value.length <= limit &&
-    !/[\p{Cf}\p{Cc}]/u.test(value.replace(/[\n\r\t]/g, '')) &&
-    !(developer ? developerSensitive : sensitiveInput)(value)
+    !/[\p{Cf}\p{Cc}]/u.test(value.replace(/[\n\r\t]/g, ''))
   );
 }
 

@@ -15,7 +15,6 @@ const { memory } = await import('@uuli/memory');
 const { apply, undo, TruthError } = await import('#lib/server/truth/apply.ts');
 const now = await import('#lib/server/truth/now.ts');
 const { openGate } = await import('#lib/server/gate/index.ts');
-const { forgetOneTimeCodes } = await import('#lib/server/codes.ts');
 
 before(() => useEmbedder(ownAxes()));
 after(() => useEmbedder(null));
@@ -175,7 +174,7 @@ describe('apply and undo', () => {
     assert.equal((await (await memory()).claims()).length, 0);
   });
 
-  test('words that hold a secret are not kept, and the claim they replace still goes', async () => {
+  test('a correction containing a password example supersedes its predecessor', async () => {
     const mem = await memory();
     const guess = await apply('reveal', [
       {
@@ -203,9 +202,9 @@ describe('apply and undo', () => {
         }
       }
     ]);
-    assert.equal(fix.refused, 1);
-    assert.deepEqual(fix.added, []);
-    assert.equal((await mem.claims({ ids: guess.added }))[0].status, 'ended');
+    assert.equal(fix.refused, 0);
+    assert.equal(fix.added.length, 1);
+    assert.equal((await mem.claims({ ids: guess.added }))[0].status, 'superseded');
   });
 
   test('any run of corrections, undone newest first, ends where it started', async () => {
@@ -489,7 +488,7 @@ describe('the readers', () => {
     assert.ok(gated.every((e) => e.title === null));
   });
 
-  test('a claim that holds a secret stays out of a gated read, and stays on the Mac', async () => {
+  test('claims with code examples are included in gated reads', async () => {
     const mem = await memory();
     await apply('told', [
       {
@@ -547,7 +546,7 @@ describe('the readers', () => {
     const gate = await openGate('chat');
     assert.deepEqual(
       (await now.standing({ touching: ['self'] }, { gate })).map((c) => c.text),
-      ['You keep the club’s accounts.']
+      ['The club safe password is tidepool-88.', 'You keep the club’s accounts.']
     );
     assert.equal((await now.standing({ touching: ['self'] })).length, 2);
   });
@@ -603,62 +602,5 @@ describe('the readers', () => {
     const built = await now.rendering('reveal:headline');
     assert.equal(built?.fresh, false);
     assert.deepEqual(built?.shown, ['You bake for the Saturday market.']);
-  });
-});
-
-describe('the code sweep', () => {
-  test('the code sweep takes a claim whose words hold a one-time code', async () => {
-    const mem = await memory();
-    // The door keeps a code in someone's words out of a new claim.
-    const fresh = await apply('message', [
-      {
-        op: 'add',
-        claim: {
-          subject: 'self',
-          text: 'Wren sent a login code.',
-          words: 'Your code is 482913. Do not share it.',
-          wordsBy: 'them',
-          source: `person:${ASKER}`,
-          force: 'states',
-          bound: 'sure'
-        }
-      }
-    ]);
-    assert.equal(fresh.refused, 1);
-    // One kept before the door knew is swept.
-    await mem.writeTruth({
-      action: 'test',
-      at: NOW,
-      add: [
-        {
-          id: 'c:old',
-          subject: 'self',
-          about: [],
-          slot: null,
-          value: null,
-          text: 'Wren sent a login code.',
-          words: 'Your verification code is 482913',
-          wordsBy: 'them',
-          source: `person:${ASKER}`,
-          origin: 'messages',
-          force: 'states',
-          bound: 'sure',
-          status: 'standing',
-          saidAt: NOW.toISOString(),
-          validFrom: null,
-          validTo: null,
-          over: null,
-          question: null,
-          confidence: null,
-          evidence: [],
-          receipts: []
-        }
-      ],
-      statuses: [],
-      links: { add: [], remove: [] }
-    });
-    const swept = await forgetOneTimeCodes();
-    assert.ok(swept.claims >= 1);
-    assert.equal((await mem.claims({ ids: ['c:old'] })).length, 0);
   });
 });

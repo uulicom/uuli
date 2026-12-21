@@ -125,14 +125,14 @@ test('sorting is on until the user turns it off, whatever an older save holds', 
   assert.equal((await watchState()).aiSort, true);
 });
 
-test('an AI title stands as it gave it, never a secret', async () => {
+test('AI titles keep their text and reject blanks', async () => {
   assert.equal(
     await checkedTitle('Pick up Gloria at the airport Monday'),
     'Pick up Gloria at the airport Monday'
   );
   assert.equal(
     await checkedTitle('Use key sk-ant-' + 'api03-abcdefghijklmnopqrstuvwxyz0123'),
-    null
+    'Use key sk-ant-' + 'api03-abcdefghijklmnopqrstuvwxyz0123'
   );
   assert.equal(await checkedTitle('   '), null);
 });

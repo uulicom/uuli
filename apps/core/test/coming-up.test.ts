@@ -338,7 +338,7 @@ async function events(rows: { id: string; label: string; at: Date; invited?: boo
   };
 }
 
-test('a week asked about in a chat holds every calendar event in it with its time, others fenced, a hold counted', async () => {
+test('a week asked about in a chat holds every calendar event in it with its time, others fenced, codes included', async () => {
   const SUNDAY = local(6, 12);
   const gone = await events([
     { id: 'cal-pension', label: 'Pension call', at: local(8, 11) },
@@ -364,11 +364,8 @@ test('a week asked about in a chat holds every calendar event in it with its tim
       'fenced as their words, not as an invite the chat would drop'
     );
     const all = JSON.stringify(r.evidence);
-    assert.ok(!all.includes('backup codes'), 'held by the secrets check');
-    assert.ok(
-      r.withheld.some((w) => w.count > 0),
-      'and counted'
-    );
+    assert.ok(all.includes('backup codes'));
+    assert.deepEqual(r.withheld, []);
     assert.ok(!all.includes('Dentist'), 'after the week');
   } finally {
     await gone();

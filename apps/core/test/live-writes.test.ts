@@ -1325,7 +1325,7 @@ describe('one rule: what the user asked for lands at once, whatever its size', (
     const waiting = setsOf(chat).at(-1)!;
     assert.equal(applySet(waiting, codeFor(waiting), BOTH).applied, 1);
     assert.ok(existsSync(join(notes, 'Estuary talk.key')) && !existsSync(deck));
-    assert.match(key, /never opens key, password or secrets files/);
+    assert.match(key, /never opens protected key or environment files/);
     assert.ok(existsSync(join(inbox, 'signing.key')));
     assert.equal((await undoSet(setsOf(chat).at(-1)!)).undone, 1);
     assert.ok(existsSync(deck));

@@ -18,29 +18,17 @@ export {
 } from './agents-detect.ts';
 export {
   BUILTIN_GUARDRAILS,
-  namesSecret,
-  BUILTIN_KEYWORDS,
   BUILTIN_ON_BY_DEFAULT,
   onByDefault,
   credentialName,
   decide,
   decideText,
   isCredentialFile,
-  keywordPattern,
-  significantWords,
-  BodyIndex
+  significantWords
 } from './guard.ts';
 export { rulesFor, switchedOn, type GuardPurpose } from './rules.ts';
 export { STOP_WORDS } from './tokens.ts';
 export { itemId, fingerprint, diff, type ItemDiff } from './fingerprint.ts';
-export {
-  type CredentialMatch,
-  credentialMatch,
-  maskCredentialSpans,
-  looksLikeAccessCode,
-  looksLikeOneTimeCode,
-  looksSecret
-} from './util/secrets.ts';
 // A chat's live reads (apps/core/src/lib/server/live/): the same names, kinds and git setup.
 export { AI_FILES, aiWritten, inTitlesOnly } from './util/never-read.ts';
 export { extractText, imageText, readableImage, readableKind } from './scanners/documents.ts';

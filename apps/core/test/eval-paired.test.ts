@@ -1,16 +1,8 @@
 import assert from 'node:assert/strict';
-import fs, {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync
-} from 'node:fs';
+import fs, { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
-import { after, beforeEach, mock, test } from 'node:test';
+import { beforeEach, mock, test } from 'node:test';
 import { dateWords } from '@uuli/contract';
 import { useThrowawayHome } from './home.ts';
 
@@ -406,7 +398,7 @@ test('PAIRED_K is the smallest lead whose false-worse rate over a full batch sta
   }
 });
 
-test('a saved prompt holding a line the secret check matches leaves without it', async () => {
+test('saved prompt examples pass through unchanged', async () => {
   const { calls } = install();
   const earlier = new Set((await mem.egress({ limit: 1000 })).map((r) => r.id));
   await pairedRun(
@@ -419,17 +411,14 @@ test('a saved prompt holding a line the secret check matches leaves without it',
   assert.equal(answers.length, 2 * PAIRED_SAMPLES);
   for (const r of answers) {
     assert.match(r.input, /Where\?/);
-    assert.doesNotMatch(r.input, /wifi password/);
   }
+  assert.equal(answers.filter((r) => r.input.includes('wifi password')).length, PAIRED_SAMPLES);
   const rows = (await mem.egress({ limit: 1000 })).filter(
     (r) => !earlier.has(r.id) && r.purpose === 'chat'
   );
   assert.deepEqual(
     rows.map((r) => r.withheld).sort((a, b) => a.length - b.length),
-    [
-      ...Array(PAIRED_SAMPLES).fill([]),
-      ...Array(PAIRED_SAMPLES).fill([{ category: 'credentials', count: 1 }])
-    ]
+    Array(2 * PAIRED_SAMPLES).fill([])
   );
 });
 

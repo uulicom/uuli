@@ -390,7 +390,7 @@ test('every banner is silent', async () => {
   assert.deepEqual(banner, { title: NOTICE_LINE, body: 'Send Sam the tide charts', silent: true });
 });
 
-test("a banner never carries someone else's words or a held line", async () => {
+test('banners hide other people’s words and keep user-entered titles', async () => {
   await noticesFrom({ on: true });
   const soon = new Date(Date.now() + 3 * HOUR);
   // A promise in someone else's words: the line they wrote is not the user's.
@@ -401,6 +401,12 @@ test("a banner never carries someone else's words or a held line", async () => {
   });
   assert.deepEqual(await marks(), { 'k-theirs': 'due-soon', 'k-held': 'due-soon' });
   assert.deepEqual(await noticesDue(), [
-    { id: 'k-theirs', title: NOTICE_LINE, body: null, silent: true }
+    { id: 'k-theirs', title: NOTICE_LINE, body: null, silent: true },
+    {
+      id: 'k-held',
+      title: NOTICE_LINE,
+      body: 'Give Sam the gate code 4471 for the kiln shed',
+      silent: true
+    }
   ]);
 });

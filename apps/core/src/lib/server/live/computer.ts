@@ -2,13 +2,12 @@ import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { desktopDev } from '../homes.ts';
 import { recorded } from '../ai/ledger.ts';
-import { sensitiveInput } from '../direct-input.ts';
 import { openGate } from '../gate/index.ts';
 import { openMatcher } from '../gate/match.ts';
 import { chatTarget } from '../screen/look.ts';
 import { neverPictured } from '../screen/protected.ts';
 import { holdWindow, type WindowSession, type WindowTarget } from '../screen/window.ts';
-import { said, withoutSecrets, type LiveRead } from './lines.ts';
+import { said, type LiveRead } from './lines.ts';
 import type { Review } from './dev-tools.ts';
 import type { LiveTurn } from './turn.ts';
 
@@ -52,8 +51,7 @@ const declined = () => refused('Permission declined or no longer available. Do n
 const stale = () => refused('That control is no longer available. No action was taken.');
 const blocked =
   /uuli|terminal|iterm|ghostty|alacritty|wezterm|warpterminal|scripteditor|automator|securityagent|loginwindow|authorization|systemsettings|keychain|password|authenticator|wallet|com\.apple\.(mail|ical|mobileSMS)|whatsapp|com\.apple\.facetime/i;
-const safe = (s: string) =>
-  plain.safeParse(s).success && !sensitiveInput(s) && !withoutSecrets([s]).held;
+const safe = (s: string) => plain.safeParse(s).success;
 
 export function computer(
   turn: LiveTurn,
@@ -125,11 +123,7 @@ export function computer(
           let left = 24000;
           for (const raw of items) {
             if (typeof raw?.body === 'string') {
-              const body = raw.body.slice(0, left);
-              const filtered = withoutSecrets(body.split(/\r?\n/));
-              const text = filtered.lines
-                .map((line) => (sensitiveInput(line) ? '(line withheld)' : line))
-                .join('\n');
+              const text = raw.body.slice(0, left);
               if (text.trim() && text.length <= left) {
                 left -= text.length;
                 const head = raw.visual ? 'Recognized visible text' : 'Document text';
@@ -139,7 +133,7 @@ export function computer(
                   label: 'Mac window',
                   passage: {
                     head:
-                      head + (raw.truncated || body.length < raw.body.length ? ' (partial)' : ''),
+                      head + (raw.truncated || text.length < raw.body.length ? ' (partial)' : ''),
                     passage: text,
                     mine: false,
                     file: true

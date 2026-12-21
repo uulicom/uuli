@@ -12,7 +12,7 @@
   import { findSettings, sectionFor } from '../settings/catalog.ts';
   import { PLACES } from './places.ts';
   import { palette } from './palette.svelte.ts';
-  import { asksAQuestion, findQuestion, heldWords, shortWhen } from './palette-words.ts';
+  import { asksAQuestion, findQuestion, shortWhen } from './palette-words.ts';
   import { setWatch, watch } from './watch.svelte.ts';
 
   /**
@@ -296,8 +296,6 @@
       close();
     }
   }
-
-  const heldLine = $derived(found ? heldWords(found.held) : null);
 </script>
 
 {#if palette.open}
@@ -455,11 +453,6 @@
           {:else}
             <li class="text-content-muted text-small px-2.5 py-3">Nothing by that name.</li>
           {/each}
-          {#if heldLine}
-            <li role="presentation" class="text-content-muted text-caption px-2.5 pt-2 pb-1">
-              {heldLine}
-            </li>
-          {/if}
         </ul>
       {/if}
     </div>

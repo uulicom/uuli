@@ -10,7 +10,6 @@ import { useThrowawayHome } from './home.ts';
 useThrowawayHome('reveal-evidence', { closeMemory: true });
 
 const {
-  isNoisePage,
   isPattern,
   momentLines,
   momentOf,
@@ -303,20 +302,17 @@ test('a 51-minute game analysis of 60 page loads is one dated moment, never a ha
   );
 });
 
-test('a page title with a one-time code never reaches the packs; a sign-in page is no secret', () => {
+test('a page title with a numeric code reaches the packs', () => {
   const code = page('Your code is 482913', local(11, 20), {
     minutes: 9,
     weeks: 5,
     first: '2026-09-01'
   });
   const signIn = page('Sign in', local(11, 20), { minutes: 9, weeks: 5, first: '2026-09-01' });
-  assert.equal(isNoisePage(momentOf(code)), true);
-  assert.equal(isNoisePage(momentOf(signIn)), false);
-  assert.equal(isNoisePage(momentOf(BREAD)), false);
   const all = lines([], [code, BREAD])
     .map((l) => l.text)
     .join('\n');
-  assert.ok(!all.includes('482913'));
+  assert.ok(all.includes('482913'));
 });
 test('a repo an organisation owns says so in the work pack, and one with no remote says that', () => {
   const repo = (label: string, owner?: string): RawItem => ({

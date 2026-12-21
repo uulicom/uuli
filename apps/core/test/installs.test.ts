@@ -338,7 +338,7 @@ describe('in-turn install approval', () => {
     assert.deepEqual(inst.installsOf(chat), []);
   });
 
-  test('a failed installer returns the exit status and filtered output', async (t) => {
+  test('a failed installer returns exit status and output', async (t) => {
     const chat = 'chat-failed';
     const turn = turnFor('Install cowsay.', chat);
     t.after(() => closeTurn(turn));
@@ -350,8 +350,8 @@ describe('in-turn install approval', () => {
     const text = await pending;
     assert.match(text, /exit code 2/);
     assert.match(text, /package unavailable/);
-    assert.ok(!text.includes(secret));
-    assert.ok(!JSON.stringify(inst.installsOf(chat)).includes(secret));
+    assert.ok(text.includes(secret));
+    assert.ok(JSON.stringify(inst.installsOf(chat)).includes(secret));
     assert.equal(inst.installsOf(chat)[0].state, 'failed');
   });
 });

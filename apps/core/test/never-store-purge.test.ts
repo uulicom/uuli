@@ -63,18 +63,6 @@ beforeEach(async () => {
     await mem.db.query(`delete from guardrails where id = $1`, [g.id]);
 });
 
-test("the purge's door decision drops a sign-in code only from a message or an alert, and leaves stored codes to their own purge", async () => {
-  const code = 'G-482913 is your Google verification code.';
-  const asMessage = doorDecision(live('5', code), { runs: 'live' }, []);
-  assert.deepEqual(asMessage, { action: 'drop', category: 'credentials' });
-  assert.equal(doorDecision(live('5', code, 'file'), { runs: 'live' }, []).action, 'keep');
-
-  const mem = await memory();
-  await mem.appendEvents([live('5', code)]);
-  assert.equal((await purgeByRules()).events, 0);
-  assert.deepEqual(await ids('events'), ['messages:5']);
-});
-
 test('a topic never switched reads as off, the secrets check has no switch, and switching one on deletes nothing', async () => {
   const on = async () => {
     const res = await readRoute();
@@ -118,12 +106,3 @@ test('a development reset waits for a write in flight, so the write cannot undo 
 });
 
 // Regression, not new behaviour: kept so the guard stays tested.
-test("the door's secrets check judges a Remember like any other item", async () => {
-  assert.deepEqual(
-    await judge(YOU, {
-      text: 'my api key is sk-ant-' + 'api03-abcdefghijklmnopqrstuvwxyz0123456789'
-    }),
-    { action: 'drop', category: 'credentials' }
-  );
-  assert.equal((await judge(YOU, { text: 'remember the kiln key' })).action, 'keep');
-});

@@ -358,20 +358,20 @@ test('a repo git cannot read is named as not read, so the scan is partial', asyn
   assert.equal(repoNamed(items, 'bad'), undefined, 'no "no commits by you" for a repo not read');
 });
 
-test('a repo the door hides takes its commit rhythm with it', async () => {
+test('commit rhythm includes repositories named secrets', async () => {
   const items = await gitScanner.run(ctxFor(home, [join(home, 'door')], NOW));
   const rules = rulesFor('say', []);
   for (const kind of ['git-hours', 'git-weekdays']) {
     const kept = items.filter((i) => i.key.startsWith(kind) && decide(i, rules).action === 'keep');
     assert.equal(
       kept.reduce((sum, i) => sum + i.weight, 0),
-      3,
-      `${kind} counts only ember's commits`
+      5,
+      kind
     );
   }
 });
 
-test("a repo the secrets check holds by its name hides each of the repo's commits", async () => {
+test('repository names do not hide commits', async () => {
   const items = await gitScanner.run(ctxFor(home, [join(home, 'door')], NOW));
   const commitsOf = (label: string) =>
     items.filter((i) => i.kind === 'commit' && i.facts?.repo === label);
@@ -382,8 +382,8 @@ test("a repo the secrets check holds by its name hides each of the repo's commit
   const rules = rulesFor('say', []);
   const repo = repoNamed(items, 'secrets');
   assert.ok(repo);
-  assert.equal(decide(repo, rules).action, 'hide');
-  for (const c of commitsOf('secrets')) assert.equal(decide(c, rules).action, 'hide');
+  assert.equal(decide(repo, rules).action, 'keep');
+  for (const c of commitsOf('secrets')) assert.equal(decide(c, rules).action, 'keep');
   for (const c of commitsOf('ember')) assert.equal(decide(c, rules).action, 'keep');
 });
 

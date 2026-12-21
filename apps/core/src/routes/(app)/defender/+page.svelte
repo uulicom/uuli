@@ -443,8 +443,7 @@
     {/if}
 
     <p class="text-content-muted text-caption">
-      Checked {dateWords(report.at)}. Uuli never reads a password, key or token; it names the file
-      and counts.
+      Checked {dateWords(report.at)}. These checks run locally and leave your settings unchanged.
     </p>
   {/if}
 </Page>

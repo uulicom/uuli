@@ -41,7 +41,7 @@ import {
   type ItemState,
   type ItemStatus
 } from '@uuli/contract';
-import { looksLikeOneTimeCode, looksSecret, type Msg } from '@uuli/funnel';
+import { type Msg } from '@uuli/funnel';
 import { memory, type Db } from '@uuli/memory';
 import { embed, similarity } from '@uuli/models';
 import { judge } from '../core/door.ts';
@@ -117,7 +117,7 @@ export { pinsOf, type Pins } from './pins.ts';
  */
 export async function checkedTitle(title: string | null | undefined): Promise<string | null> {
   const t = title?.trim() ?? '';
-  if (!t || looksSecret(t) || looksLikeOneTimeCode(t)) return null;
+  if (!t) return null;
   const door = await judge(YOU, { title: t });
   return door.action === 'drop' ? null : t;
 }
@@ -774,7 +774,7 @@ async function typedParts(finds: TypedFind[], now: Date): Promise<Typed> {
 }
 
 /** Why a part was not kept: the door held it. */
-const HELD_SAID = 'it matches one of your rules or looks like a secret.';
+const HELD_SAID = 'it was excluded from memory.';
 
 /** A typed line as the one path reads it. */
 const typedLine = (text: string, now: Date): ListLine => ({

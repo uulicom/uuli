@@ -1,14 +1,11 @@
 // The user's own chats found by what was said in them, not only by their titles: Chats > Search
 // chats and ⌘K. Every word typed must start a word somewhere in the chat (its title or any line,
 // theirs or Uuli's). A private chat is found too: its title stays "Private chat, <day>", and the
-// matching line stays private until the chat is opened. A line a rule covers on the
-// user's screens, a secret or a one-time code never shows its words
-// (docs/decisions/2026-12-09_rules-are-topics-your-ai-applies.md). Read on this Mac for the user's own screen;
+// matching line stays private until the chat is opened. Search runs on this Mac and
 // nothing is sent. Decision: docs/decisions/2026-12-08_one-search-finds-what-uuli-has.md.
-import { looksLikeOneTimeCode, looksSecret } from '@uuli/funnel';
+
 import { memory } from '@uuli/memory';
 import { markedPrivate, type TitledChat } from './chat-privacy.ts';
-import { openMatcher } from './gate/match.ts';
 
 /** The most chats one search gives. */
 export const CHATS_FOUND = 20;
@@ -22,7 +19,7 @@ export interface ChatFound {
   id: string;
   /**
    * The line that holds most of the words, cut around the first; the title when only the title
-   * holds them. Absent when a rule keeps it from everyone, or it looks like a secret or a code.
+   * holds them. Absent for a private chat.
    */
   snippet?: string;
 }
@@ -96,28 +93,13 @@ export async function searchChats(q: string): Promise<ChatFound[]> {
   }
   found.sort((a, b) => b.at - a.at);
   const top = found.slice(0, CHATS_FOUND);
-  // A line that holds a secret or a code shows no words.
   if (!top.length) return [];
   const rows = await db.query<TitledChat>(
     'select id, title, created_at, title_private from chats where id = any($1::text[])',
     [top.map((f) => f.id)]
   );
   const privateIds = await markedPrivate(rows.rows);
-  const lined = top.filter((f) => f.best !== null && !privateIds.has(f.id));
-  const holds = lined.length
-    ? await openMatcher()
-        .then((m) => m.holds(lined.map((f) => ({ text: f.best!, mine: true }))))
-        .then((h) => h.map((x) => x !== null))
-        .catch(() => lined.map(() => true))
-    : [];
-  const hidden = new Set(
-    lined.flatMap((f, i) =>
-      holds[i] || looksSecret(f.best!) || looksLikeOneTimeCode(f.best!) ? [f.id] : []
-    )
-  );
   return top.map((f) =>
-    f.best && !privateIds.has(f.id) && !hidden.has(f.id)
-      ? { id: f.id, snippet: snippetOf(f.best, words) }
-      : { id: f.id }
+    f.best && !privateIds.has(f.id) ? { id: f.id, snippet: snippetOf(f.best, words) } : { id: f.id }
   );
 }

@@ -12,7 +12,7 @@ test('an address keeps its host, path and plain query', () => {
   assert.equal(pageAddress('http://shop.example/item/4471'), 'http://shop.example/item/4471');
 });
 
-test('an address loses a login, its fragment, tracking and any part that looks like a key', () => {
+test('an address loses userinfo, fragment and tracking but keeps query values', () => {
   assert.equal(
     pageAddress('https://pat:hunter22@docs.example/a/b?page=2#section-4'),
     'https://docs.example/a/b?page=2'
@@ -21,21 +21,23 @@ test('an address loses a login, its fragment, tracking and any part that looks l
     pageAddress(
       'https://shop.example/basket?item=9&token=abc&api_key=1&sessionId=7&utm_source=mail&sig=x&code=481920&accessToken=y&fbclid=z'
     ),
-    'https://shop.example/basket?item=9'
+    'https://shop.example/basket?item=9&token=abc&api_key=1&sessionId=7&sig=x&code=481920&accessToken=y'
   );
-  // A value that looks random is held whatever its name.
   assert.equal(
     pageAddress('https://files.example/view?doc=12&x=Q7vLm2PzR8tYk4NwX9bHc3Jd'),
-    'https://files.example/view?doc=12'
+    'https://files.example/view?doc=12&x=Q7vLm2PzR8tYk4NwX9bHc3Jd'
   );
 });
 
-test('a path is cut at a piece that looks like a token, and a credential word keeps only the site', () => {
+test('an address preserves opaque paths and keyword segments', () => {
   assert.equal(
     pageAddress('https://accounts.example/reset/Q7vLm2PzR8tYk4NwX9bHc3Jd/confirm'),
-    'https://accounts.example/reset'
+    'https://accounts.example/reset/Q7vLm2PzR8tYk4NwX9bHc3Jd/confirm'
   );
-  assert.equal(pageAddress('https://bank.example/password/change'), 'https://bank.example/');
+  assert.equal(
+    pageAddress('https://bank.example/password/change'),
+    'https://bank.example/password/change'
+  );
 });
 
 test('only web pages have an address', () => {

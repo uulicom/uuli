@@ -121,13 +121,6 @@ test('identical imports can diverge independently, even with the same UUID', asy
   assert.deepEqual(await words(), [august, november].sort());
   assert.deepEqual(await hits(), [august, november].sort());
 });
-test('a blocked edit leaves the accepted copy untouched', async () => {
-  await read();
-  const result = await read('sk-ant-' + 'api03-' + 'a'.repeat(62));
-  assert.equal(result.held.credentials, 1);
-  assert.deepEqual(await words(), [row.content]);
-  assert.deepEqual(await hits(), [row.content]);
-});
 
 test('when both versions agree that becomes the baseline for the next import', async () => {
   await correct();

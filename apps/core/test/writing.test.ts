@@ -144,7 +144,7 @@ test('register tagging by source, group, work words and document name', () => {
   assert.equal(registerOf({ source: 'prompts', text: 'fix the failing test' }), 'team-chat');
 });
 
-test("the corpus guard drops secrets, and a rule of the user's own keeps nothing out", () => {
+test('writing study retains code examples and applies no topic filters', () => {
   const own: Guardrail = {
     id: 'u1',
     kind: 'never_say',
@@ -165,22 +165,11 @@ test("the corpus guard drops secrets, and a rule of the user's own keeps nothing
   assert.equal(guardPiece('yep on it, leaving at 6', rules), null);
   assert.equal(
     guardPiece('my token is ghp' + '_abcdefghijklmnopqrstuvwxyz0123456789', rules),
-    'secret'
+    null
   );
   // A rule is a topic the user's AI applies, never words matched here, built-in topics too.
   assert.equal(guardPiece('so excited for the Lisbon wedding', rules), null);
   assert.equal(guardPiece('paid the mortgage today', rules), null);
-  // The secrets check is always on, even with its switch saved off.
-  const credsOff: Guardrail = {
-    ...money,
-    id: 'builtin:credentials',
-    category: 'credentials',
-    enabled: false
-  };
-  assert.notEqual(
-    guardPiece('the wifi password is on the fridge', rulesFor('writing', [credsOff])),
-    null
-  );
 });
 
 test('the guide sample is varied, and its lines are trimmed', () => {

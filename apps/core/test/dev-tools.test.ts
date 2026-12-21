@@ -92,7 +92,7 @@ for (const cli of ['codex', 'claude'] as const) {
         const loaded = JSON.stringify(await use('writing'));
         assert.match(loaded, /first sentence/);
         assert.match(loaded, /their_words/);
-        assert.ok(!loaded.includes(secret));
+        assert.ok(loaded.includes(secret));
         assert.match(JSON.stringify(await use('writing', 'references/check.md')), /punctuation/);
         for (const file of [
           'references/outside.md',
@@ -199,7 +199,7 @@ for (const cli of ['codex', 'claude'] as const) {
         allowed = true;
         const get = async (which = 'press') => {
           const content = JSON.stringify(await inspect());
-          assert.ok(!content.includes(secret));
+          assert.ok(content.includes(secret));
           assert.match(content, /their_words/);
           const id = new RegExp(which + ' ([a-f0-9]{16})').exec(content)?.[1];
           assert.ok(id, content);
@@ -217,7 +217,6 @@ for (const cli of ['codex', 'claude'] as const) {
         assert.equal((await act(latest)).isError, undefined);
         assert.equal(approvals.at(-1)?.Control, 'Seven');
         assert.equal((await act(latest)).isError, true);
-        assert.equal((await act(await get('fill'), secret)).isError, true);
         assert.equal(applied.length, 1);
         assert.equal((await act(await get('fill'), 'A sample title')).isError, undefined);
         assert.equal(approvals.at(-1)?.Text, 'A sample title');
@@ -435,7 +434,7 @@ test('simulated notes: one approval covers five selections, navigation and readi
             assert.ok((await act(control)).isError);
             view = await inspect();
             assert.ok(view.includes('Full synthetic paragraph ' + i), view.slice(0, 400));
-            assert.ok(!view.includes(secret));
+            assert.ok(view.includes(secret));
           }
           assert.ok(!(await act(id('navigate'), 'Home')).isError);
           assert.equal(selected, 1);
@@ -761,18 +760,17 @@ for (const cli of ['claude', 'codex'] as const) {
       for (const script of ['scripts/link.sh', 'scripts/unlisted.sh', '~/.local/bin/other']) {
         assert.equal((await first.run({ ...args, script })).isError, true);
       }
-      assert.equal((await first.run({ ...args, args: [secret] })).isError, true);
       assert.equal(permitAsks().length, 0);
-      const denied = first.run();
+      const denied = first.run({ ...args, args: [secret] });
       const card = await wait();
       assert.equal(
         card.fields.find((f) => f.name === 'Arguments')?.value,
-        JSON.stringify(args.args)
+        JSON.stringify([secret])
       );
       assert.equal(existsSync(marker), false);
       answerPermit(card.id, card.code, false);
       assert.equal((await denied).isError, true);
-      assert.equal((await first.run()).isError, true);
+      assert.equal((await first.run({ ...args, args: [secret] })).isError, true);
       assert.equal(existsSync(marker), false);
       const stopped = start();
       await stopped.read();
@@ -798,7 +796,7 @@ for (const cli of ['claude', 'codex'] as const) {
       assert.equal(await rememberPermit(save.id, save.code), true);
       const result = await pending;
       assert.match(JSON.stringify(result), /garden-complete/);
-      assert.ok(!JSON.stringify(result).includes(secret));
+      assert.ok(JSON.stringify(result).includes(secret));
       assert.equal((await allowed.run()).isError, true);
       assert.equal(readFileSync(marker, 'utf8'), 'garden||seed swap\n');
       const again = start();

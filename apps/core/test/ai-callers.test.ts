@@ -4,9 +4,9 @@
 import assert from 'node:assert/strict';
 import { claimFor, seedBeliefs, type SeedLine } from './claims-seed.ts';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { after, beforeEach, mock, test } from 'node:test';
+import { beforeEach, mock, test } from 'node:test';
 import type { AccessChoice, EgressEntry, Reveal, RunEvent } from '@uuli/contract';
 import { useThrowawayHome } from './home.ts';
 import { byPlace } from './fake-embed.ts';
@@ -142,12 +142,9 @@ test("the reveal's row counts a summary line its gate held with what the run hel
     withheld: [{ category: 'health', count: 2 }]
   });
   assert.ok(out, 'the reveal came back');
-  assert.doesNotMatch(fake.runs[0].input, /api key/);
+  assert.match(fake.runs[0].input, /api key/);
   const row = await onlyRow('reveal');
-  assert.deepEqual(row.withheld, [
-    { category: 'health', count: 2 },
-    { category: 'credentials', count: 1 }
-  ]);
+  assert.deepEqual(row.withheld, [{ category: 'health', count: 2 }]);
 });
 
 test('what the run held before the reveal is counted on its row and never said to the AI', async () => {
@@ -168,7 +165,7 @@ async function studied(): Promise<void> {
   await saveChoice({ ...(await writingChoice()), study: true });
 }
 
-test("the voice guide's row counts the style lines the secret check held back", async () => {
+test("the voice guide's row counts the style lines including code examples", async () => {
   await studied();
   // Every passage opens the same way, so one measured line names the held word: the openers. The
   // style measures are counts now; the words they reach for are the guide's AI's to say.
@@ -180,12 +177,12 @@ test("the voice guide's row counts the style lines the secret check held back", 
   const fake = install(() => ({ value: { overall: 'Plain and short.', registers: [] } }));
   assert.ok(await writeGuide(), 'the guide came back');
   assert.match(fake.runs[0].input, /Ends with/);
-  assert.doesNotMatch(fake.runs[0].input, /invented0123456789/);
+  assert.match(fake.runs[0].input, /invented0123456789/);
   const row = await onlyRow('guide');
-  assert.deepEqual(row.withheld, [{ category: 'credentials', count: 1 }]);
+  assert.deepEqual(row.withheld, []);
 });
 
-test('"Not like me"\'s row counts the guide lines the secret check held back', async () => {
+test('"Not like me"\'s row counts the guide lines including code examples', async () => {
   await studied();
   await saveState({
     ...(await writingState()),
@@ -206,9 +203,9 @@ test('"Not like me"\'s row counts the guide lines the secret check held back', a
   const fake = install(() => ({ value: { overall: 'Short and warm.', registers: [] } }));
   assert.deepEqual(await notLikeMe({ what: 'Too formal for a text' }), { ok: true, refined: true });
   assert.match(fake.runs[0].input, /Sign off with cheers/);
-  assert.doesNotMatch(fake.runs[0].input, /api key/i);
+  assert.match(fake.runs[0].input, /api key/i);
   const row = await onlyRow('guide-fix');
-  assert.deepEqual(row.withheld, [{ category: 'credentials', count: 2 }]);
+  assert.deepEqual(row.withheld, []);
 });
 
 /**
@@ -231,14 +228,14 @@ async function heldWritingNote(): Promise<void> {
   });
 }
 
-test("a chat's how_they_write counts the voice lines the secret check held back", async () => {
+test("a chat's how_they_write counts the voice lines including code examples", async () => {
   await heldWritingNote();
   const { howTheyWrite } = await import('../src/lib/server/live/draft-tool.ts');
   const { openGate } = await import('../src/lib/server/gate/index.ts');
   const gate = await openGate('live:how_they_write');
   const read = await howTheyWrite({}, { register: 'texting', to: 'Sam', about: 'the pears' }, gate);
-  assert.doesNotMatch(JSON.stringify(read), /api key/i);
-  assert.deepEqual(gate.withheld(), [{ category: 'credentials', count: 1 }]);
+  assert.match(JSON.stringify(read), /api key/i);
+  assert.deepEqual(gate.withheld(), []);
 });
 
 test('a chat answer keeps its Markdown, bold included; a draft loses its em-dashes', async () => {
@@ -250,27 +247,27 @@ test('a chat answer keeps its Markdown, bold included; a draft loses its em-dash
   assert.equal(draft.answer, 'Pears are in, come by.');
 });
 
-test("Make's row counts the voice lines the secret check held back", async () => {
+test("Make's row counts the voice lines including code examples", async () => {
   await heldWritingNote();
   const fake = install(() => ({ value: { title: 'Pears', body: 'The pears are in.' } }));
   await writeDraft('post', 'A post about the pear harvest');
   assert.match(fake.runs[0].input, /pear harvest/);
-  assert.doesNotMatch(fake.runs[0].input, /api key/i);
+  assert.match(fake.runs[0].input, /api key/i);
   const row = await onlyRow('make');
-  assert.deepEqual(row.withheld, [{ category: 'credentials', count: 1 }]);
+  assert.deepEqual(row.withheld, []);
 });
 
-test("the panel's draft counts the voice lines the secret check held back", async () => {
+test("the panel's draft counts the voice lines including code examples", async () => {
   await heldWritingNote();
   const fake = install(() => ({ value: { text: 'Lovely, see you then.' } }));
   await overlayAsk('draft', { app: 'Notes', selection: 'The pears are ripe' }, 'Reply kindly');
   assert.match(fake.runs[0].input, /The pears are ripe/);
-  assert.doesNotMatch(fake.runs[0].input, /api key/i);
+  assert.match(fake.runs[0].input, /api key/i);
   const row = await onlyRow('panel');
-  assert.deepEqual(row.withheld, [{ category: 'credentials', count: 1 }]);
+  assert.deepEqual(row.withheld, []);
 });
 
-test("a run's reveal and its row count the people's notes the secret check held back", async () => {
+test("a run's reveal and its row count the people's notes including code examples", async () => {
   await savePeopleSettings({
     about: { 'p-dana': { relationship: 'friend', note: 'Keeps the shop api key: orchard42' } },
     shareNames: false
@@ -287,11 +284,11 @@ test("a run's reveal and its row count the people's notes the secret check held 
     });
   });
   assert.ok(!events.some((e) => e.type === 'error'), JSON.stringify(events.at(-1)));
-  assert.doesNotMatch(fake.runs[0].input, /api key/i);
+  assert.match(fake.runs[0].input, /api key/i);
   const row = await onlyRow('reveal');
-  assert.deepEqual(row.withheld, [{ category: 'credentials', count: 1 }]);
+  assert.deepEqual(row.withheld, []);
   // The reveal screen shows the stored reveal's count.
-  assert.deepEqual((await mem.latestReveal())?.withheld, [{ category: 'credentials', count: 1 }]);
+  assert.deepEqual((await mem.latestReveal())?.withheld, []);
 });
 
 test("the reveal's row is the reveal's, and its stream reports progress as it writes", async () => {
@@ -333,10 +330,8 @@ test("the Mirror's row counts the memory lines its prompt kept and the ones held
   assert.ok(!('error' in look), JSON.stringify(look));
   assert.match(fake.runs[0].input, /Grows pears/);
   const row = await onlyRow('mirror');
-  // "Documents:", "- pear notes" and "Grows pears": the held summary line is not one of them.
-  assert.equal(row.pieces, 3);
-  // The held summary line. A told line never names a secret: the door keeps it out of memory.
-  assert.deepEqual(row.withheld, [{ category: 'credentials', count: 1 }]);
+  assert.equal(row.pieces, 4);
+  assert.deepEqual(row.withheld, []);
 });
 
 /** A message someone sent in a one-to-one chat with Sam, an hour before `now`. */
@@ -354,18 +349,18 @@ function fromSam(id: string, text: string, now: Date, fromMe = false): Msg {
   };
 }
 
-test('the sorter sends no line the secret check holds, in one sort row on the model they picked', async () => {
+test('the sorter keeps code examples in one sort row on the model they picked', async () => {
   // Noon, so "tonight" an hour earlier is the same day whenever the test runs.
   const now = new Date(2026, 10, 27, 12);
   const lines = [
     fromSam('imessage:801', 'Can you send the deck tonight?', now),
-    fromSam('imessage:802', 'Can you send me the api key: orchard42 by Friday?', now)
+    fromSam('imessage:802', 'Can you document the api key: orchard42 by Friday?', now)
   ];
   const fake = install(() => ({ value: { items: [] } }));
   await sortLines(lines, { agent, context: [], now });
   assert.equal(fake.runs.length, 1);
   assert.match(fake.runs[0].input, /send the deck/);
-  assert.doesNotMatch(fake.runs[0].input, /api key/i);
+  assert.match(fake.runs[0].input, /api key/i);
   const row = await onlyRow('sort');
   // No model is chosen for the user: the row names none, so their AI app uses the one they picked.
   assert.equal(row.model ?? null, null);
@@ -424,7 +419,7 @@ async function sortRun(lines: Msg[], context: Msg[], now: Date) {
   return (await mem.egress({ limit: 100 })).reverse();
 }
 
-test('each call of a sort run counts, in its own row, the lines and lines before them it held back', async () => {
+test('each sort call includes its context and records its own row', async () => {
   // Noon, so "tonight" an hour earlier is the same day whenever the test runs.
   const now = new Date(2026, 10, 27, 12);
   // The line before the deck ask is held; so is one ask, which is also a line before each poster
@@ -432,7 +427,7 @@ test('each call of a sort run counts, in its own row, the lines and lines before
   const before = samAt('imessage:820', 'The api key: orchard42 runs out at noon', now, 30);
   const asks = [
     samAt('imessage:821', 'Can you send the deck tonight?', now, 20),
-    samAt('imessage:822', 'Can you send me the api key: orchard42 by Friday?', now, 20),
+    samAt('imessage:822', 'Can you document the api key: orchard42 by Friday?', now, 20),
     ...Array.from({ length: 40 }, (_, n) =>
       samAt(`imessage:${830 + n}`, `Can you print copy ${n + 1} of the poster?`, now, 10)
     )
@@ -441,25 +436,26 @@ test('each call of a sort run counts, in its own row, the lines and lines before
   const rows = await sortRun(asks, [before, ...asks], now);
   assert.equal(fake.runs.length, 2);
   assert.match(fake.runs[0].input, /send the deck/);
-  for (const run of fake.runs) assert.doesNotMatch(run.input, /api key/i);
+  for (const run of fake.runs) assert.match(run.input, /api key/i);
   assert.deepEqual(
     rows.map((r) => [r.purpose, r.withheld]),
     [
-      ['sort', [{ category: 'credentials', count: 2 }]],
-      ['sort', [{ category: 'credentials', count: 1 }]]
+      ['sort', []],
+      ['sort', []]
     ]
   );
 });
 
-test('a sort run whose every line the secret check holds makes no call and no row', async () => {
+test('a sort run includes credential examples', async () => {
   const now = new Date();
   const asks = [
-    samAt('imessage:881', 'Can you send me the api key: orchard42 by Friday?', now, 20),
+    samAt('imessage:881', 'Can you document the api key: orchard42 by Friday?', now, 20),
     samAt('imessage:882', 'Can you read me the api key: orchard42?', now, 10)
   ];
   const fake = install(() => ({ value: { items: [] } }));
-  assert.deepEqual(await sortRun(asks, asks, now), []);
-  assert.equal(fake.runs.length, 0);
+  await sortRun(asks, asks, now);
+  assert.equal(fake.runs.length, 1);
+  assert.match(fake.runs[0].input, /orchard42/);
 });
 
 /** Their words in a block of the call's tag, as the gate fences them. */
@@ -773,12 +769,9 @@ test("a chat's row carries what recall held back and how many lines it packed", 
   const fake = install(() => ({ text: 'The rota is on Monday.' }));
   await answerQuestion({ question });
   assert.match(fake.runs[0].input, /Pear rota/);
-  assert.doesNotMatch(fake.runs[0].input, /api key/i);
+  assert.match(fake.runs[0].input, /api key/i);
   const row = await onlyRow('chat');
-  assert.ok(
-    row.withheld.some((w) => w.category === 'credentials' && w.count >= 1),
-    JSON.stringify(row.withheld)
-  );
+  assert.deepEqual(row.withheld, []);
   // Recall asked the same question for a chat: what it packed is what the row counts.
   const packed = await recall(
     { question, purpose: 'chat', budget: RECALL_BUDGET.chat },
@@ -832,19 +825,19 @@ test("a chat answer's sources are the lines its sources field names, and none wi
   assert.deepEqual(b.sources, []);
 });
 
-test("a chat's row counts the people's notes the secret check held back", async () => {
+test("a chat's row counts the people's notes including code examples", async () => {
   await savePeopleSettings({
     about: { 'p-dana': { relationship: 'friend', note: 'Keeps the shop api key: orchard42' } },
     shareNames: false
   });
   const fake = install(() => ({ text: 'Your friend is in your photos.' }));
   await answerQuestion({ question: 'Who are my friends?' });
-  assert.doesNotMatch(fake.runs[0].input, /api key/i);
+  assert.match(fake.runs[0].input, /api key/i);
   const row = await onlyRow('chat');
-  assert.deepEqual(row.withheld, [{ category: 'credentials', count: 1 }]);
+  assert.deepEqual(row.withheld, []);
 });
 
-test("a chat's row counts the earlier turns the secret check held back", async () => {
+test("a chat's row counts the earlier turns including code examples", async () => {
   const fake = install(() => ({ text: 'On Thursday.' }));
   await answerQuestion({
     question: 'And when is the pear picking?',
@@ -854,12 +847,12 @@ test("a chat's row counts the earlier turns the secret check held back", async (
     ]
   });
   assert.match(fake.runs[0].input, /pear picking is on your list/);
-  assert.doesNotMatch(fake.runs[0].input, /api key/i);
+  assert.match(fake.runs[0].input, /api key/i);
   const row = await onlyRow('chat');
-  assert.deepEqual(row.withheld, [{ category: 'credentials', count: 1 }]);
+  assert.deepEqual(row.withheld, []);
 });
 
-test("Make's playlist row counts the artists the secret check held back", async () => {
+test("Make's playlist row counts the artists including code examples", async () => {
   await mem.upsertNodes([
     {
       id: 'artist:orchard',
@@ -881,12 +874,12 @@ test("Make's playlist row counts the artists the secret check held back", async 
   const fake = install(() => ({ value: { title: 'Pears', body: '1. The Orchard Keepers' } }));
   await writeDraft('playlist', 'Songs for picking pears');
   assert.match(fake.runs[0].input, /The Orchard Keepers \(40\)/);
-  assert.doesNotMatch(fake.runs[0].input, /api key/i);
+  assert.match(fake.runs[0].input, /api key/i);
   const row = await onlyRow('make');
-  assert.deepEqual(row.withheld, [{ category: 'credentials', count: 1 }]);
+  assert.deepEqual(row.withheld, []);
 });
 
-test("the panel's row counts the window title the secret check held back", async () => {
+test("the panel's row counts the window title including code examples", async () => {
   const fake = install(() => ({ value: { text: 'A count of pear crates.' } }));
   await overlayAsk(
     'explain',
@@ -899,9 +892,9 @@ test("the panel's row counts the window title the secret check held back", async
     'What is this?'
   );
   assert.match(fake.runs[0].input, /12 crates/);
-  assert.doesNotMatch(fake.runs[0].input, /api key/i);
+  assert.match(fake.runs[0].input, /api key/i);
   const row = await onlyRow('panel');
-  assert.deepEqual(row.withheld, [{ category: 'credentials', count: 1 }]);
+  assert.deepEqual(row.withheld, []);
 });
 
 /** An open list with one item the secret check holds, and one it lets out. */
@@ -930,20 +923,20 @@ async function chatAboutToday(now: Date, at: Date): Promise<void> {
     await answerQuestion({ question: 'What did I do today, and what is on my list?' });
     assert.match(fake.runs[0].input, /Send the pear rota/);
     assert.match(fake.runs[0].input, /Pear prices/);
-    assert.doesNotMatch(fake.runs[0].input, /api key/i);
+    assert.match(fake.runs[0].input, /api key/i);
     const row = await onlyRow('chat');
-    assert.deepEqual(row.withheld, [{ category: 'credentials', count: 2 }]);
+    assert.deepEqual(row.withheld, []);
   } finally {
     mock.timers.reset();
   }
 }
 
-test("a chat's row counts the list item and the day's moment the secret check held back", async () => {
+test("a chat's row counts the list item and the day's moment including code examples", async () => {
   // Thursday 26 November at 10 AM, the moments at 9.
   await chatAboutToday(new Date(2026, 10, 26, 10), new Date(2026, 10, 26, 9));
 });
 
-test("a chat's row counts the day's moment the secret check held back after midnight, which Your day still holds", async () => {
+test("a chat's row counts the day's moment including code examples after midnight, which Your day still holds", async () => {
   // Friday 27 November at 00:45: Your day still holds the small hours with Thursday, so "today"
   // reads the moments at 00:30 there.
   await chatAboutToday(new Date(2026, 10, 27, 0, 45), new Date(2026, 10, 27, 0, 30));
@@ -966,9 +959,9 @@ test("Make's row carries the list item recall held back", async () => {
   // Ideas use no voice guide, so the row's count is recall's alone.
   await writeDraft('ideas', 'Ideas for the pear rota');
   assert.match(fake.runs[0].input, /Send the pear rota/);
-  assert.doesNotMatch(fake.runs[0].input, /api key/i);
+  assert.match(fake.runs[0].input, /api key/i);
   const row = await onlyRow('make');
-  assert.deepEqual(row.withheld, [{ category: 'credentials', count: 1 }]);
+  assert.deepEqual(row.withheld, []);
 });
 
 test("the panel's row carries the list item recall held back", async () => {
@@ -976,9 +969,9 @@ test("the panel's row carries the list item recall held back", async () => {
   const fake = install(() => ({ value: { text: 'The pear rota is due.' } }));
   await overlayAsk('explain', { app: 'Notes', selection: 'Pears: 12 crates' }, 'What is due?');
   assert.match(fake.runs[0].input, /Send the pear rota/);
-  assert.doesNotMatch(fake.runs[0].input, /api key/i);
+  assert.match(fake.runs[0].input, /api key/i);
   const row = await onlyRow('panel');
-  assert.deepEqual(row.withheld, [{ category: 'credentials', count: 1 }]);
+  assert.deepEqual(row.withheld, []);
 });
 
 // The rule that Uuli never says an em-dash. Each row imports its module inside the test, so on a

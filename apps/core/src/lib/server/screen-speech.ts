@@ -1,7 +1,6 @@
 // Prepare at most the first complete line on this Mac. The stream can never play audio.
 // A matching final script, a live exchange and a fresh privacy check are required to use it.
 import { SHAPED_TOOL } from './ai/turn-text.ts';
-import { sensitiveInput } from './direct-input.ts';
 import { speak, speakable } from './voice.ts';
 
 async function synthesize(line: string, signal?: AbortSignal) {
@@ -73,7 +72,7 @@ export function screenSpeech(signal?: AbortSignal, make = synthesize) {
       return;
     }
     const line = typeof value === 'string' ? value.trim() : '';
-    if (line && line.length <= 1000 && !sensitiveInput(line))
+    if (line && line.length <= 1000)
       prepared = { line, audio: make(line, signal).catch(() => null) };
   }
   return {

@@ -3,15 +3,7 @@
 // leaves this file: one that looks like it holds a key is not read, the rest are logged by site.
 import { join } from 'node:path';
 import type { AccessChoice, DeepChoice, Missed, ReadContext, UuliEvent } from '@uuli/contract';
-import {
-  BROWSERS,
-  chromiumProfiles,
-  countedSql,
-  namesSecret,
-  queryJson,
-  runFile,
-  withCopy
-} from '@uuli/funnel';
+import { BROWSERS, chromiumProfiles, countedSql, queryJson, runFile, withCopy } from '@uuli/funnel';
 import { available, os } from '@uuli/platform';
 import { fileTimes } from '../watch/changed.ts';
 import type { DayKind } from '../processors/moments.ts';
@@ -119,31 +111,6 @@ async function changedSince(db: string, since: Date): Promise<boolean> {
 }
 
 /**
- * True when any part of the address (host, sign-in, a path segment, a query value, the fragment)
- * looks like a key. Judged part by part: a whole dated news path reads as one random run.
- */
-function urlLooksSecret(url: URL): boolean {
-  const parts = [
-    url.hostname,
-    url.username,
-    url.password,
-    ...url.pathname.split('/'),
-    ...url.searchParams.values(),
-    url.hash.slice(1)
-  ];
-  return parts.some((part) => part !== '' && namesSecret(decoded(part)));
-}
-
-function decoded(part: string): string {
-  try {
-    return decodeURIComponent(part);
-  } catch {
-    // Not valid percent-encoding: the raw text is what there is to judge.
-    return part;
-  }
-}
-
-/**
  * A visit's event: its title, site and browser, never its address. Null for an unreadable address.
  */
 function visitEvent(v: Visit, ctx: ReadContext): UuliEvent | null {
@@ -153,7 +120,6 @@ function visitEvent(v: Visit, ctx: ReadContext): UuliEvent | null {
   } catch {
     return null;
   }
-  if (urlLooksSecret(url)) return null;
   const host = url.hostname.replace(/^www\./, '');
   return {
     id: `${SOURCE_ID}:${v.at}:${host}`,

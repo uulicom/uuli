@@ -1,11 +1,6 @@
-// A masked number has a way back (docs/decisions/2026-12-09_a-masked-number-comes-back-to-you.md).
-// In someone's words on their way to an AI, a code, a run of 8 or more digits and a link become
-// stand-in tokens; an amount, a date and a short number stay. The answer's tokens are put back:
-// the real words on the person's own screen, and a code or link stays neutral in a piece for
-// someone else. Every message, number, code and address here is generated or made up.
+// Third-party links and long numeric runs still use stand-ins.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { looksLikeAccessCode, looksLikeOneTimeCode } from '@uuli/funnel';
 import { useThrowawayHome } from './home.ts';
 
 useThrowawayHome('number-mask', { closeMemory: true });
@@ -78,38 +73,13 @@ const AROUND = [
 ];
 
 /** A code message the funnel calls a sign-in or access code, with the code's own number. */
-const CODE_LINES: ((code: string) => string)[] = [
-  (c) => `Your verification code is ${c}. Don't share it.`,
-  (c) => `${c} is your Tidewell login code`,
-  (c) => `Side gate code ${c}, then round the back`,
-  (c) => `Alarm code: ${c}`,
-  (c) => `Her PIN is ${c}`,
-  (c) => `Code: ${c}. It expires in 10 minutes. Do not share this code.`
-];
-const codeNumber = (r: Rng) =>
-  r.pick([
-    () => digits(r, 4 + r.int(5)),
-    () => `${digits(r, 3)} ${digits(r, 3)}`,
-    () => `${digits(r, 3)}-${digits(r, 3)}`,
-    () => `G-${digits(r, 6)}`,
-    () => `G-${digits(r, 3)} ${digits(r, 3)}`,
-    () => `${digits(r, 2)} ${digits(r, 2)} ${digits(r, 2)}`,
-    () => `${digits(r, 4)}-${digits(r, 4)}`
-  ])();
-
 interface Case {
   text: string;
   masked: string[];
   kept: string[];
-  code: boolean;
 }
 
 function message(r: Rng): Case {
-  if (r.int(5) === 0) {
-    const c = codeNumber(r);
-    const text = `${r.pick(AROUND)} ${r.pick(CODE_LINES)(c)}`.trim();
-    return { text, masked: [c], kept: [], code: true };
-  }
   const masked: string[] = [];
   const kept: string[] = [];
   const bits: string[] = [r.pick(AROUND)];
@@ -119,7 +89,7 @@ function message(r: Rng): Case {
     (kind < 2 ? masked : kept).push(piece);
     bits.push(r.pick(['and', 'then', 'or', 'y', 'et', ',']), piece);
   }
-  return { text: bits.join(' ').trim(), masked, kept, code: false };
+  return { text: bits.join(' ').trim(), masked, kept };
 }
 
 /** A prompt's text with the fence tags out, whose hex may hold a run of digits. */
@@ -137,8 +107,6 @@ test('the request holds no run the mask covers, and the answer holds no token', 
     const sent = untagged(sealed.prompt.text);
     const where = `case ${i}: ${JSON.stringify(c.text)}\nsent: ${sent}`;
     for (const m of c.masked) assert.ok(!sent.includes(m), `${where}\nleft: ${m}`);
-    if (c.code) continue;
-    // Not held, so the narrowing is measured: what is not a code or a long run reaches the AI.
     assert.ok(sent.includes('<their_words>'), where);
     for (const k of c.kept) assert.ok(sent.includes(k), `${where}\nmasked: ${k}`);
     // The AI writes every token back; each comes back whole, and no token is left.
@@ -156,66 +124,8 @@ test('the request holds no run the mask covers, and the answer holds no token', 
   }
 });
 
-test('a code in any common format (spaced, dashed, lettered) is masked as a code', async () => {
-  const r = rng(91202);
-  for (let i = 0; i < 200; i++) {
-    const c = codeNumber(r);
-    const text = r.pick(CODE_LINES)(c);
-    // Judged as the funnel's checks judge "537514": a run split by one space or dash is one run.
-    assert.ok(
-      looksLikeOneTimeCode(text.replace(/(\d)[ -](?=\d)/g, '$1')) ||
-        looksLikeAccessCode(text.replace(/(\d)[ -](?=\d)/g, '$1')),
-      `not a code line: ${text}`
-    );
-    const kinds: string[] = [];
-    const out = maskRuns(text, (kind) => (kinds.push(kind), '[x]'));
-    assert.ok(!out.includes(c), `case ${i}: ${text} -> ${out}`);
-    assert.ok(kinds.includes('code'), `case ${i}: ${text}`);
-  }
-});
-
-test('the funnel’s code lines are all masked; amounts, dates and times are not (both rates shown)', () => {
-  // The positive lines of the funnel's code tests, and amounts and plain numbers that are not codes.
-  const codes: [string, string][] = [
-    ['G-482913 is your Google verification code.', '482913'],
-    ['Your Google verification code is 482913. Don’t share it with anyone.', '482913'],
-    ["482913 is your Instagram code. Don't share it.", '482913'],
-    ['Your WhatsApp code: 482-913', '482-913'],
-    ['Your Chase one-time passcode is 48291367. It expires in 10 minutes.', '48291367'],
-    ['Use 4821 to sign in to Uber.', '4821'],
-    ['Your login code is 482 913', '482 913'],
-    ['Your door code is 4821', '4821'],
-    ['Side gate code 2580, then round the back', '2580'],
-    ['Alarm code: 9134', '9134'],
-    ['Her PIN is 7731', '7731'],
-    ['Her PIN is 537 514', '537 514'],
-    ['Use 220 759 to sign in', '220 759'],
-    ['Your code: 537-514', '537-514'],
-    ['G-537 514 is your Parcelo code', '537 514'],
-    ['Card 4111 1111 1111 1111 exp 09/29', '4111 1111 1111 1111'],
-    ['Ring me on +44 7700 900123 after six', '+44 7700 900123'],
-    ['Account 31926819, sort code 40-11-62', '31926819']
-  ];
-  const plain: [string, string][] = [
-    ['Un acompte de 350 000 forints avant le 12', '350 000'],
-    ['The invoice for $4821 is attached', '4821'],
-    ['Deposit is 400 000, balance on the day', '400 000'],
-    ['Meeting moved to 14:30, room 204', '204'],
-    ['Delivery on 2026-12-14 between 8 and 12', '2026-12-14'],
-    ['Order 557201 shipped', '557201'],
-    ['That comes to £1,250.00 all in', '£1,250.00'],
-    ['Population 1 250 000 at the last count', '1 250 000']
-  ];
-  const masked = (t: string, run: string) => !scrubWords(t).includes(run);
-  const codesMasked = codes.filter(([t, run]) => masked(t, run)).length;
-  const plainMasked = plain.filter(([t, run]) => masked(t, run));
-  console.log(
-    `number mask: ${codesMasked} of ${codes.length} codes and long runs masked; ${plainMasked.length} of ${plain.length} amounts, dates and short numbers masked${plainMasked.length ? `: ${plainMasked.map(([t]) => JSON.stringify(t)).join(', ')}` : ''}`
-  );
-  assert.equal(codesMasked, codes.length);
-  assert.equal(plainMasked.length, 0);
-});
-
+test('short codes pass through third-party fences', () =>
+  assert.equal(scrubWords('Your code is 123456'), 'Your code is 123456'));
 test('on the MCP server a mask says what was there, never its words, and has no token', async () => {
   const text = 'call +44 7700 900123 or see https://pay.example/x, the deposit is 350 000';
   assert.equal(
@@ -227,47 +137,4 @@ test('on the MCP server a mask says what was there, never its words, and has no 
   const sealed = (await gate.sealValue({ their_words: theirs(text) })).text;
   assert.ok(!hasToken(sealed), sealed);
   assert.ok(!sealed.includes('7700'), sealed);
-});
-
-test('a number or code shown in an answer is masked again in the next turn’s request', async () => {
-  const { conversationPart } = await import('../src/lib/server/chat/history.ts');
-  const card = '4111 1111 1111 1111';
-  const pin = '537 514';
-  const page = 'https://shed-parts.example/hinges';
-  // Turn one: someone's message, masked; the answer writes the tokens; the person sees the real words.
-  const first = await openGate('chat');
-  const asked = await first.seal({
-    system: [],
-    prompt: [{ theirs: `Card ${card}. Her PIN is ${pin}.`, who: 'Lucie Fabre' }]
-  });
-  const tokens = [...asked.prompt.text.matchAll(/\bP\d{1,3}-[A-Z0-9]{4}\b/g)].map((m) => m[0]);
-  assert.equal(tokens.length, 2, asked.prompt.text);
-  const shown = first.standIns.final(
-    `The card is ${tokens[0]} and her PIN is ${tokens[1]}. The hinges are at ${page}`,
-    OWN
-  );
-  assert.ok(shown.includes(card) && shown.includes(pin), shown);
-  // Turn two: the conversation so far carries that answer, masked again; its link stays.
-  const next = await openGate('chat');
-  const sent = await next.seal({
-    system: [],
-    prompt: [
-      ...(await conversationPart(
-        [
-          { role: 'you', text: 'What was on that message?' },
-          { role: 'uuli', text: shown },
-          { role: 'you', text: 'Read it back to me' }
-        ],
-        next
-      ))
-    ]
-  });
-  const text = untagged(sent.prompt.text);
-  assert.ok(!text.includes(card) && !text.includes(pin), text);
-  assert.ok(text.includes(page), text);
-  const again = [...text.matchAll(/\bP\d{1,3}-[A-Z0-9]{4}\b/g)].map((m) => m[0]);
-  assert.ok(again.length >= 1, text);
-  const back = next.standIns.final(`It said ${again.join(' and ')}.`, OWN);
-  assert.ok(!hasToken(back), back);
-  assert.ok(back.includes(card), back);
 });

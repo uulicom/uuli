@@ -3,7 +3,7 @@ import { basename, dirname, join, sep } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
 import { gitEnv } from '@uuli/funnel';
 import { run } from '@uuli/platform';
-import { cutLine, said, withoutSecrets, type LiveLine, type LiveRead } from './lines.ts';
+import { cutLine, said, type LiveLine, type LiveRead } from './lines.ts';
 import type { Cite } from '../recall/prompt.ts';
 import { roots, check, titlesOnlyAt, REFUSED, shown } from './scope.ts';
 
@@ -123,13 +123,7 @@ export async function repoHistory(
   });
   const result = (body: string): LiveRead => ({
     heading: 'Read just now, on this Mac',
-    lines: [
-      line(
-        `repo:${where}#${what}`,
-        `Git ${what} · ${where}`,
-        cutLine(withoutSecrets(body.split('\n')).lines.join('\n'), 12000)
-      )
-    ],
+    lines: [line(`repo:${where}#${what}`, `Git ${what} · ${where}`, cutLine(body, 12000))],
     notes: []
   });
   const resolveCommit = async (name: string) => {
@@ -226,12 +220,11 @@ export async function repoHistory(
       const shownFiles =
         files.slice(0, 12).join(', ') +
         (files.length > 12 ? `, and ${files.length - 12} more` : '');
-      const { lines: clean } = withoutSecrets([cutLine(subject ?? '', 300)]);
       return {
         ...line(
           `repo:${where}@${hash}`,
           `Commit · ${where} · ${date}`,
-          `${hash} by ${author}: ${clean[0]}${files.length ? `\nFiles: ${shownFiles}` : ''}`
+          `${hash} by ${author}: ${cutLine(subject ?? '', 300)}${files.length ? `\nFiles: ${shownFiles}` : ''}`
         ),
         at: date
       };

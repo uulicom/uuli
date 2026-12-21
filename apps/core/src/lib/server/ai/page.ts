@@ -13,7 +13,7 @@ import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP, type LookupFunction } from 'node:net';
 import { join, resolve, sep } from 'node:path';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
-import { pageAddress, looksSecret } from '@uuli/funnel';
+import { pageAddress } from '@uuli/funnel';
 import { openGate } from '../gate/index.ts';
 import { isScratchCopy, macDesktop } from '../homes.ts';
 import { hostedVideos, playableVideoTypes } from '../../chats/hosted-video.ts';
@@ -305,9 +305,7 @@ function publicHost(url: URL) {
     localName(host) ||
     host.length > 253 ||
     !host.includes('.') ||
-    !host
-      .split('.')
-      .every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label) && !looksSecret(label))
+    !host.split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
   )
     return;
   return host;

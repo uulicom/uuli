@@ -25,9 +25,6 @@ import {
   type ItemStatus,
   type SlotValues
 } from '@uuli/contract';
-
-/** Kept here too: the list tools' tests read it from this file. */
-export { inZone };
 import { memory } from '@uuli/memory';
 import { judge } from '../core/door.ts';
 import type { Gate } from '../gate/index.ts';
@@ -57,6 +54,9 @@ import { chatConsent, typedOf, whyWaiting, type ToolCall } from './consent.ts';
 import type { ConsentVerdict } from '@uuli/contract';
 import { waitingFor, type LiveLine, type LiveRead } from './lines.ts';
 import type { RuleTurn } from './rules.ts';
+
+/** Kept here too: the list tools' tests read it from this file. */
+export { inZone };
 
 /** The list tools, each its own way out with its own line in What left this Mac. */
 export const LIST_TOOL_NAMES = ['list_items', 'change_item', 'add_item', 'merge_items'] as const;
@@ -1166,10 +1166,7 @@ export async function addItem(
     ...(due ? { due } : {}),
     ...(args.from ? { context: args.from.slice(0, 600) } : {})
   });
-  if (!r.ok)
-    return nothing(
-      'Nothing changed: Uuli never keeps a password, a key or a code, and those words look like one. Tell the user so, and that they can add it themselves in other words.'
-    );
+  if (!r.ok) return nothing('Uuli could not save that item. Nothing changed.');
   if (!r.undo) {
     const k = (await colsOf([r.id])).get(r.id);
     return {

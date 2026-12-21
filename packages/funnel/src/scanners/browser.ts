@@ -31,7 +31,6 @@ import { os, queryText, type Os } from '@uuli/platform';
 import { breathe } from '../util/breathe.ts';
 import { exists, fmt, isDenied, list, missedWhy, statOrNull, type ListResult } from '../util/fs.ts';
 import { normalizeHost, registrableDomain, registrableName, tokensFromName } from '../tokens.ts';
-import { looksLikeOneTimeCode, looksSecret } from '../util/secrets.ts';
 import { pageAddress } from '../web.ts';
 import type { ScanContext, Scanner, ScanWindow } from '../types.ts';
 
@@ -567,8 +566,7 @@ export type PageRead =
     }
   | { kind: 'profile'; platform: string }
   | { kind: 'search'; term: string | null }
-  /** `why`: a message, mail or meeting site ('private'), or a key or sign-in code in the title. */
-  | { kind: 'skip'; why?: 'private' | 'sign-in' };
+  | { kind: 'skip'; why?: 'private' };
 
 /** A row on a message, mail or meeting site: never kept. */
 const PRIVATE = { kind: 'skip', why: 'private' } as const;
@@ -745,8 +743,6 @@ export function readPage(rawUrl: string, rawTitle: string): PageRead {
 
   // The browser shows the address when a page has no title: that is no title.
   if (/:\/\/|^[\w-]+(\.[\w-]+)+(\/|$)/.test(title.trim())) return { kind: 'skip' };
-  // A key or a sign-in code in a title is never kept: the same detectors every exit runs.
-  if (looksSecret(title) || looksLikeOneTimeCode(title)) return { kind: 'skip', why: 'sign-in' };
   // The whole title, as the browser showed it. The site is a field of its own.
   const content = tidy(title);
   if (!content) return { kind: 'skip' };
@@ -935,11 +931,7 @@ function keptAddress(read: PageHit, raw: string): string | null {
     : address;
 }
 
-/**
- * Why a history row is never given: a profile, a message, mail or meeting site, a key or sign-in
- * code in its title ('sign-in'), or no title of its own.
- */
-export type HeldPage = 'profile' | 'private' | 'sign-in' | 'untitled';
+export type HeldPage = 'profile' | 'private' | 'untitled';
 
 /** One history row as a chat's search_history may give it, or why it is held. */
 export type HistoryRow =
@@ -951,7 +943,7 @@ export type HistoryRow =
  * One history row read by the scan's own rules, for a chat's search_history: a page with its
  * title, site and address (`keptAddress`: no key or code, no handle in a social post's path), a
  * search with its term and never its address, and for a profile, a message, mail or meeting site,
- * a key or sign-in code in the title, only why it is held, so the row is counted, never shown.
+ * the reason is returned to count the row.
  */
 export function historyRow(rawUrl: string, rawTitle: string): HistoryRow {
   const read = readPage(rawUrl, rawTitle);
@@ -1210,7 +1202,7 @@ export const browserScanner: Scanner = {
   kind: 'browser',
   label: 'Sites you visit',
   reads:
-    'The sites you visit and how many minutes you spend on them, and your bookmarks. With Searches and pages on, the titles of pages you opened in the last 180 days and your searches. With them, the address of each page, without keys or sign-in codes. Never the names of people whose profiles you looked at. Safari needs Full Disk Access.',
+    'The sites you visit and how many minutes you spend on them, and your bookmarks. With Searches and pages on, the titles of pages you opened in the last 180 days and your searches. With them, the address of each page, including query values. Never the names of people whose profiles you looked at. Safari needs Full Disk Access.',
   async run(ctx: ScanContext): Promise<RawItem[]> {
     const window30: ScanWindow = {
       since: new Date(ctx.now.getTime() - 30 * 86_400_000),

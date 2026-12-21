@@ -2,10 +2,10 @@ import { constants } from 'node:fs';
 import { open, readdir, readlink, realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parse } from 'smol-toml';
-import { credentialName, defaultProfileDir, looksSecret } from '@uuli/funnel';
+import { credentialName, defaultProfileDir } from '@uuli/funnel';
 import { ownProfileDir } from '../agent-env.ts';
 import { expand, titlesOnlyAt } from './scope.ts';
-import { said, withoutSecrets, type LiveRead } from './lines.ts';
+import { said, type LiveRead } from './lines.ts';
 import type { LiveTurn } from './turn.ts';
 import { z } from 'zod';
 
@@ -124,8 +124,7 @@ export async function readSkills(
         (!entry.isDirectory() && !entry.isSymbolicLink()) ||
         !namePattern.test(name) ||
         names.has(name) ||
-        (input && name !== input.name) ||
-        looksSecret(name)
+        (input && name !== input.name)
       )
         continue;
       names.add(name);
@@ -180,12 +179,11 @@ export async function readSkills(
         const desc = /^description:[ \t]*(.+)$/im.exec(meta)?.[1]?.trim();
         if (desc) words += ' · ' + desc.slice(0, 220);
       }
-      const checked = withoutSecrets(words.split(/\r?\n/));
       lines.push({
         cite: `file:skill/${name}/${file}`,
         label,
         text: '',
-        passage: { head: label, passage: checked.lines.join('\n'), mine: false, file: true }
+        passage: { head: label, passage: words, mine: false, file: true }
       });
     }
   }

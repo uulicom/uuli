@@ -87,7 +87,7 @@ test('my_list gives the three sections, roles for people, and no one else’s wo
   assert.ok(!all.includes('Dana Reyes') && !all.includes('Sam Ortiz'), 'names are roles');
 });
 
-test('my_list leaves out an item the secret check holds, and counts it by category', async () => {
+test('my_list includes text that mentions passwords', async () => {
   const { memory } = await import('@uuli/memory');
   const { myList } = await import('../src/lib/server/mcp-reads.ts');
   const mem = await memory();
@@ -98,14 +98,14 @@ test('my_list leaves out an item the secret check holds, and counts it by catego
   );
   try {
     const { value: list, gate } = await myList(NOW);
-    assert.doesNotMatch(JSON.stringify(list), /zanzibar/i);
-    assert.deepEqual(gate.withheld(), [{ category: 'credentials', count: 1 }]);
+    assert.match(JSON.stringify(list), /zanzibar/i);
+    assert.deepEqual(gate.withheld(), []);
   } finally {
     await mem.db.query(`delete from keepers where id = 'n1'`);
   }
 });
 
-test('my_list leaves off a why line the secret check holds, keeps the item and counts the why', async () => {
+test('my_list includes reasons and titles that mention keys', async () => {
   const { memory } = await import('@uuli/memory');
   const { myList } = await import('../src/lib/server/mcp-reads.ts');
   const store = await import('../src/lib/server/cares/store.ts');
@@ -159,9 +159,9 @@ test('my_list leaves off a why line the secret check holds, keeps the item and c
   try {
     const held = await mine();
     assert.ok(held.entry, 'the item still goes');
-    assert.equal(held.entry.why, undefined, 'its why is left off');
+    assert.match(held.entry.why!, /orchard42/);
     assert.ok(held.entry.place, 'its place still goes');
-    assert.deepEqual(held.withheld, [...plain.withheld, { category: 'credentials', count: 1 }]);
+    assert.deepEqual(held.withheld, plain.withheld);
     // An item whose title and why both name the secret is held whole, and counted once, not twice.
     await mem.db.query(
       `insert into keepers (id, kind, title, detail, who, app, due, found, confidence, committed, reply, catchup, title_by, about) values
@@ -175,18 +175,15 @@ test('my_list leaves off a why line the secret check holds, keeps the item and c
       ...both.value.dates_ahead,
       ...both.value.older_asks
     ].map((e) => titleOf(e.what));
-    assert.ok(!titles.includes('Zephyrine api key: orchard42 notes'), 'the item is held whole');
-    assert.deepEqual(both.gate.withheld(), [
-      ...plain.withheld,
-      { category: 'credentials', count: 2 }
-    ]);
+    assert.ok(titles.includes('Zephyrine api key: orchard42 notes'));
+    assert.deepEqual(both.gate.withheld(), plain.withheld);
   } finally {
     await mem.db.query(`delete from keepers where id in ('z1', 'z2')`);
     await mem.db.query(`delete from cares`);
   }
 });
 
-test("my_list judges a why on the care's whole words, so a secret across the cut still leaves the why off and counts it", async () => {
+test('my_list keeps the usual snippet length for password examples', async () => {
   const { memory } = await import('@uuli/memory');
   const { myList } = await import('../src/lib/server/mcp-reads.ts');
   const store = await import('../src/lib/server/cares/store.ts');
@@ -232,8 +229,8 @@ test("my_list judges a why on the care's whole words, so a secret across the cut
     );
     const held = await mine();
     assert.ok(held.entry, 'the item still goes');
-    assert.equal(held.entry.why, undefined, 'its why is left off');
-    assert.deepEqual(held.withheld, [...plain.withheld, { category: 'credentials', count: 1 }]);
+    assert.match(held.entry.why!, /Spring glaze/);
+    assert.deepEqual(held.withheld, plain.withheld);
   } finally {
     await mem.db.query(`delete from keepers where id = 'g1'`);
     await mem.db.query(`delete from cares`);

@@ -125,14 +125,14 @@ test('walks over 10,000 eligible thoughts, preserving dates and counting every o
     total: 10005,
     restricted: 1,
     found: 10005,
-    imported: 3,
+    imported: 4,
     already: 10000,
     updated: 0,
     kept: 0,
     deleted: 0,
     review: 0,
     empty: 1,
-    held: { credentials: 1 }
+    held: {}
   });
   const claims = await mem.claims({ sources: ['you'] });
   assert.ok(
@@ -140,7 +140,7 @@ test('walks over 10,000 eligible thoughts, preserving dates and counting every o
   );
   assert.ok(claims.some((c) => c.text === prefix + 'Maple'));
   assert.ok(!(await ledger()).some((r) => JSON.stringify(r).includes(token)));
-  assert.equal(await importedCount(), 3);
+  assert.equal(await importedCount(), 4);
 });
 
 test('handles standard projects, a smaller page and a retry without losing or duplicating rows', async () => {

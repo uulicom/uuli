@@ -1,3 +1,4 @@
+import { captureSize } from '../credential-output.ts';
 import { AI_NAME } from '../../chats/progress.ts';
 import { cliTarget } from '../../credentials.ts';
 import { realpathSync, statSync } from 'node:fs';
@@ -12,13 +13,12 @@ import type { AccessChoice } from '@uuli/contract';
 import { askLocal, closePermitCall, openPermitCall } from '../ai/permits.ts';
 import { recorded } from '../ai/ledger.ts';
 import { ownProfileDir } from '../agent-env.ts';
-import { sensitiveInput } from '../direct-input.ts';
 import { openGate } from '../gate/index.ts';
 import { openMatcher } from '../gate/match.ts';
 import { fullTextAllowed } from '../mcp-grants.ts';
 import { connectedOutput, OUT_CHARS, tailOf, type BoxResult } from './box.ts';
 import { boxRunning } from './guard.ts';
-import { withoutSecrets } from './lines.ts';
+
 import { recheckSession, sessionDeadline } from './session.ts';
 import type { LiveTurn } from './turn.ts';
 
@@ -83,12 +83,7 @@ export function reviewableFields({ command, reason, cwd }: Request) {
 }
 
 export function reviewable(request: Request) {
-  const fields = [request.command, request.reason, request.cwd];
-  return (
-    reviewableFields(request) &&
-    !sensitiveInput(...fields) &&
-    !withoutSecrets(fields.flatMap((s) => s.split('\n'))).held
-  );
+  return reviewableFields(request);
 }
 
 export async function askMacCommand(
@@ -401,7 +396,7 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
             const r = await runGrouped(
               cli?.executable ?? '/bin/bash',
               cli?.args ?? ['--noprofile', '--norc', '-c', command],
-              { cwd, env, ms, signal, keep: OUT_CHARS }
+              { cwd, env, ms, signal, keep: captureSize(OUT_CHARS, connectedValues) }
             );
             result = {
               ...r,

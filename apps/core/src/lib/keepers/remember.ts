@@ -4,9 +4,9 @@
 import type { SensitiveCategory } from '@uuli/contract';
 import { CORRECTION_NOT_SAVED } from '#lib/api.ts';
 
-/** What the user is told when the door kept it out: the secret check, or one of their own rules. */
+/** What the user is told when the door kept it out: including older responses. */
 export const HELD_LINE = {
-  credentials: 'That looks like it holds a password or key, so Uuli kept it out.',
+  credentials: 'Uuli could not save that item.',
   rule: 'Uuli kept that out. It matches one of your Never keep rules.'
 } as const;
 

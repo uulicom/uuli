@@ -15,7 +15,7 @@ import { readHome } from '../homes.ts';
 import { type Mac, computer, windowArgs, controlArgs } from './computer.ts';
 import { runArgs, skillRunner } from './skill-run.ts';
 import { type SkillSource, readSkills, skillArgs, skillPath } from './skills.ts';
-import { said, withoutSecrets, type LiveRead } from './lines.ts';
+import { said, type LiveRead } from './lines.ts';
 import type { LiveTurn } from './turn.ts';
 
 export const SKILL_RULE =
@@ -216,7 +216,6 @@ export function localTools(
     },
     async skill(input: { name: string; file?: string }, root?: string): Promise<LiveRead> {
       const file = input.name + '/' + (input.file ?? 'SKILL.md');
-      if (withoutSecrets(file.split('/')).held) return declined();
       return (await allowSkills())
         ? readSkills(turn, home, input, root, (source) => opened.set(input.name, source))
         : declined();

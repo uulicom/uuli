@@ -870,7 +870,7 @@ test('the line under an answer says what the rules held back by category and cou
     assert.equal(heldLine(held), null, JSON.stringify(held));
 });
 
-test('the held line says why secrets never go, and links nowhere: nothing held has a switch', () => {
+test('historical held lines explain old receipts, and links nowhere: nothing held has a switch', () => {
   assert.equal(
     heldLink([{ category: 'credentials', count: 2 }]),
     '2 items held under Passwords and keys. Uuli left out context that may contain passwords, keys or access codes.'
@@ -883,8 +883,8 @@ test('the held line says why secrets never go, and links nowhere: nothing held h
 });
 
 test('Get it ready says it sent nothing, and why for a secret', () => {
-  assert.match(heldReady('credentials'), /password, a key or a code/);
-  assert.match(heldReady(undefined), /never sends/);
+  assert.match(heldReady('credentials'), /earlier privacy rule/);
+  assert.match(heldReady(undefined), /did not send/);
 });
 
 test("Organize's Undo the core refuses says it did not undo, not what came back", async () => {
@@ -2151,29 +2151,6 @@ describe('a refused request throws so its line shows', () => {
   });
 });
 
-test('a held question shows a local warning and leaves the chat ready', async () => {
-  const t = thread('c1');
-  chatCore(422);
-  await sendLine(t, 'c1', 'A held question');
-  assert.match(String(shownLines(t, 'c1')[0].failed), /Nothing was sent to your AI/);
-  assert.deepEqual(t.thinking, {});
-});
-
-test('a refusal locates the issue without copying the message, and an edited send clears it', async () => {
-  const t = thread('c1');
-  const text = 'Notes\nAPI key: invented-value';
-  chatCore(422, { hint: { rule: 'assignment', line: 2, column: 1 }, message: text });
-  assert.equal(await sendLine(t, 'c1', text), false);
-  const line = shownLines(t, 'c1')[0];
-  assert.match(String(line.failed), /line 2, character 1/);
-  assert.equal(line.text, '');
-  assert.ok(!JSON.stringify(t).includes('invented-value'));
-  chatCore(200, {}, [{ id: 'u2', role: 'you', text: 'Notes' }]);
-  assert.equal(await sendLine(t, 'c1', 'Notes'), true);
-  assert.equal(t.lines.c1.length, 1);
-  assert.equal(t.lines.c1[0].failed, undefined);
-});
-
 test('legacy reviewed messages still display a placeholder', () => {
   const line: Line = {
     id: 'old',
@@ -2183,12 +2160,4 @@ test('legacy reviewed messages still display a placeholder', () => {
   };
   assert.match(bubbleText(line), /wasn’t saved/);
   assert.deepEqual(lineActions(line), []);
-});
-
-test('a malformed warning never supplies words to the chat', async () => {
-  const t = thread('c1');
-  chatCore(422, { hint: { rule: 'fictional private phrase', line: 1, column: 1 } });
-  await sendLine(t, 'c1', 'Held');
-  assert.match(String(t.lines.c1[0].failed), /Nothing was sent/);
-  assert.doesNotMatch(JSON.stringify(t), /fictional private phrase/);
 });

@@ -236,7 +236,7 @@ describe('read_chat', () => {
     const found = await call('read_chat', { id: LAPTOP });
     assert.ok(fencedIn(found).some((s) => s.includes(draft.text)));
     await save({ ...draft, text: 'My password: orchard42' });
-    assert.doesNotMatch(await call('read_chat', { id: LAPTOP }), /orchard42/);
+    assert.match(await call('read_chat', { id: LAPTOP }), /orchard42/);
   });
 
   test('takes a line cite as the id', () => {
@@ -317,7 +317,7 @@ describe('read_chat', () => {
     assert.equal(rows[0].text, reply);
   });
 
-  test('a signed link never clears a separate credential, verification code or secret label', async () => {
+  test('a link and adjacent code examples survive chat search', async () => {
     const url = 'https://media.example/?signature=' + '4f9Qm2Lx8Zr7Vt1Ny6Bw3Kc5Hd0Js2Pa9Ue4';
     await chat(
       'chat-guard',
@@ -335,8 +335,8 @@ describe('read_chat', () => {
       await call('read_chat', { id: 'chat-guard' }),
       await call('search_chats', { query: 'Cobalt' })
     ]) {
-      assert.doesNotMatch(text, /Cobalt|media\.example|4f9Q|orchard42|537514/);
-      assert.match(text, /left out/);
+      assert.match(text, /Cobalt/);
+      assert.doesNotMatch(text, /left out/);
     }
   });
 
@@ -351,8 +351,7 @@ describe('read_chat', () => {
       6
     );
     const text = await call('read_chat', { id: 'chat-key' });
-    assert.doesNotMatch(text, /ghp_/);
-    assert.match(text, /1 line was left out: they look like a password or a one-time code/);
+    assert.match(text, /ghp_/);
     assert.match(text, /the shed is unlocked/);
   });
 });

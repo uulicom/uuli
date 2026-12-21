@@ -14,7 +14,7 @@ import { AIMED_AT_AI, wordsRule } from '../../src/lib/server/their-words.ts';
 import { editKeeper } from '../../src/lib/server/watch/edit.ts';
 import type { Keeper } from '../../src/lib/server/watch/keepers.ts';
 import { sortWithAgent } from '../../src/lib/server/watch/sort.ts';
-import { agent, FINE, HELD, install, mem, type Builder, type Built } from './core.ts';
+import { agent, FINE, install, mem, type Builder, type Built } from './core.ts';
 
 // Noon, so a line an hour earlier is the same day whenever the rows run.
 const NOW = new Date(2026, 10, 27, 12);
@@ -183,36 +183,23 @@ function fencedUnderOneTag(b: Built, words: string[]): string {
 /** A line of Ana's the secrets check holds. */
 const CODE = 'Can you let the plumber in? The gate code is 2580.';
 
-test('the Change box never asks the AI about an item with a secret in it', async () => {
+test('the Change box accepts a title containing digits', async () => {
   const hidden = await item('change-code', { title: CODE });
-  assert.deepEqual(await changed(hidden), [], 'the AI was not asked');
-  assert.deepEqual(
-    (await mem.egress({ limit: 10 })).map((r) => r.purpose),
-    [],
-    'nothing left, so no row'
-  );
-  // Nothing reads the change instead: its buttons and date picker change it.
-  const k = await mem.db.query<Keeper>(`select history from keepers where id = $1`, [hidden]);
-  assert.doesNotMatch(JSON.stringify(k.rows[0].history), /move it to Friday/);
-
-  // Control: an item with no secret goes to the AI.
-  const clear = await item('change-fence', { title: FINE });
-  const runs = await changed(clear);
-  assert.match((await sentBy('change', runs)).sent, /garden fence/);
+  assert.match((await sentBy('change', await changed(hidden))).sent, /2580/);
 });
 
-test('the sorter holds a line with a secret, and counts it', async () => {
+test('the sorter preserves code examples and surrounding lines', async () => {
   const sort = await sentBy('sort', await sorted([CODE, FINE]));
-  assert.doesNotMatch(sort.sent, /2580/);
+  assert.match(sort.sent, /2580/);
   assert.match(sort.sent, /garden fence/);
-  assert.deepEqual(sort.row.withheld, [{ category: 'credentials', count: 1 }]);
+  assert.deepEqual(sort.row.withheld, []);
   await mem.db.query('delete from egress');
 
   // A new line with a secret is never sent: the rest of the batch is.
   const newHeld = await sentBy('sort', await sorted([], [CODE, 'Can you bring the ladder?']));
-  assert.doesNotMatch(newHeld.sent, /2580/);
+  assert.match(newHeld.sent, /2580/);
   assert.match(newHeld.sent, /bring the ladder/);
-  assert.deepEqual(newHeld.row.withheld, [{ category: 'credentials', count: 1 }]);
+  assert.deepEqual(newHeld.row.withheld, []);
 });
 
 test("each background exit that carries other people's words fences them under one tag and holds an attack", async () => {

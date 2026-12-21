@@ -7,7 +7,7 @@
 // title here is made up or a public site's name.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { historyRow, readPage } from '../src/scanners/browser.ts';
+import { historyRow } from '../src/scanners/browser.ts';
 import { anyWording, noiseText, rng, type Rng } from '../../../apps/core/test/property/gen.ts';
 
 /** Sites by host and the name their titles carry; short names and platform names among them. */
@@ -67,7 +67,7 @@ const CODES: ((r: Rng, n: string) => string)[] = [
   (_r, n) => `Your one-time passcode is ${n}`
 ];
 
-test('a key or a sign-in code in any title is held before anything is kept, with its reason', () => {
+test('page titles preserve code examples', () => {
   const r = rng(91209);
   for (let i = 0; i < 1000; i++) {
     const [host, name] = r.pick(SITES);
@@ -81,8 +81,7 @@ test('a key or a sign-in code in any title is held before anything is kept, with
     ]);
     const url = `https://${host}${r.pick(PATHS)}`;
     const why = `case ${i}: ${JSON.stringify(title)}`;
-    assert.deepEqual(historyRow(url, title), { kind: 'held', why: 'sign-in' }, why);
-    assert.equal(readPage(url, title).kind, 'skip', why);
+    assert.equal(historyRow(url, title).kind, 'page', why);
   }
 });
 

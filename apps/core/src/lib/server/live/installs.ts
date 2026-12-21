@@ -15,7 +15,7 @@ import { tailOf } from './box.ts';
 import { isScratchCopy } from '../homes.ts';
 import { boxRunning } from './guard.ts';
 import { changesDir, newId } from './journal.ts';
-import { cutLine, said, withoutSecrets, type LiveRead } from './lines.ts';
+import { cutLine, said, type LiveRead } from './lines.ts';
 import { withPausedIdle, type LiveTurn } from './turn.ts';
 
 export type Manager = 'brew' | 'npm' | 'pipx' | 'pip' | 'uv';
@@ -390,7 +390,7 @@ export function useInstallRunner(r: Runner | null, f: Finder | null = null): voi
 /** The end of the output, for the card. */
 function cardTail(out: string): string {
   const lines = tailOf(out).replace(/\r\n?/g, '\n').split('\n');
-  let t = withoutSecrets(lines.slice(-CARD_LINES)).lines.join('\n');
+  let t = lines.slice(-CARD_LINES).join('\n');
   if (t.length > CARD_CHARS) t = t.slice(-CARD_CHARS);
   return t.trim();
 }

@@ -222,12 +222,9 @@ export const ownAi = (exit: Exit): boolean => OWN_AI.has(exit) || exit.startsWit
  * a piece it writes, what was held is left out with one line saying so, never a placeholder.
  */
 export const HELD_LINE =
-  'The omitted context may contain a password, key or one-time code. Never say it does not exist or that Uuli has no record of it. When they ask for it, say the omitted context stayed on their Mac. In a message or piece you write for them, leave it out: never put a placeholder or a blank for it.';
+  'The omitted context was withheld from this request. Never say it does not exist or that Uuli has no record of it. When they ask for it, say the omitted context stayed on their Mac. In a message or piece you write for them, leave it out: never put a placeholder or a blank for it.';
 
-/**
- * The line the AI hears when something was held: its count, never the words. Only a secret is
- * ever held (docs/decisions/2026-12-09_rules-are-topics-your-ai-applies.md).
- */
+/** Omitted context is reported to the AI by count. */
 export function heldLine(held: Withheld[], _exit?: Exit): string {
   const n = joinWithheld(held).reduce((sum, w) => sum + w.count, 0);
   return `Uuli held back ${n === 1 ? 'one line' : `${n} lines`} here. ${HELD_LINE}`;

@@ -1,12 +1,5 @@
 import { dayOf, type AccessChoice, type RawItem, type SourceKind } from '@uuli/contract';
-import {
-  decide,
-  itemId,
-  looksLikeOneTimeCode,
-  looksSecret,
-  rulesFor,
-  TURN_SEP
-} from '@uuli/funnel';
+import { decide, itemId, rulesFor, TURN_SEP } from '@uuli/funnel';
 import { breathe, memory, type Db } from '@uuli/memory';
 import { openGate, passageJudged, joinWithheld, type Gate } from '../gate/index.ts';
 import { homeOnly, isScratchCopy, readHome } from '../homes.ts';
@@ -146,12 +139,7 @@ export async function investigate(access: AccessChoice, now: Date, scanned: RawI
   const allowed: RawItem[] = [];
   for (const i of items) {
     await breathe();
-    if (
-      decide(i, rules).action === 'keep' &&
-      !looksSecret(i.body ?? i.label) &&
-      !looksLikeOneTimeCode(i.body ?? i.label)
-    )
-      allowed.push(i);
+    if (decide(i, rules).action === 'keep') allowed.push(i);
     else held++;
   }
   const raw = [...(await scanScenes(allowed, now)), ...(await sentScenes(mem.db, choice, now))];

@@ -970,7 +970,8 @@
             </p>
           {/if}
           <p class="text-content-muted text-small">
-            Passwords, keys and one-time codes are never kept or sent. That has no switch.
+            Uuli can save text from enabled sources and share it with your AI, including passwords
+            and codes. Review which sources Uuli can read.
           </p>
           <div class="card overflow-hidden">
             <div class="-mt-px grid grid-cols-1 md:grid-cols-2">

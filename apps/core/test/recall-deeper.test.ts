@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
-import { calendarFromNodes, citeFor, claimFor, seedBeliefs, type SeedLine } from './claims-seed.ts';
-import { after, afterEach, before, describe, mock, test, type TestContext } from 'node:test';
+import { citeFor, claimFor, seedBeliefs, type SeedLine } from './claims-seed.ts';
+import { afterEach, before, describe, mock, test, type TestContext } from 'node:test';
 import { emptyMemory, useThrowawayHome } from './home.ts';
 import { dayOf, type Reveal } from '@uuli/contract';
 import { DIM, axis } from './fake-embed.ts';
+import { beforeEach as beforeAiCase } from 'node:test';
 
 // App time reads only the history a row keeps.
 useThrowawayHome('recall-deeper', { closeMemory: true });
-import { beforeEach as beforeAiCase } from 'node:test';
 beforeAiCase(async () => {
   await (
     await (await import('@uuli/memory')).memory()
@@ -776,7 +776,7 @@ describe('recall and corrections', () => {
     assert.equal(two.offer, null);
   });
 
-  test("That's wrong on an item the secret check holds offers Mark done untitled", async () => {
+  test('corrections keep the title of the referenced item', async () => {
     const mem = await memory();
     const KEY = { id: 'k:key', title: 'Send Ray the wifi password: orchard42 tomorrow' };
     const answer = 'You still need to send Ray the wifi details.';
@@ -789,7 +789,7 @@ describe('recall and corrections', () => {
         await answerCiting('c6', [], answer, [`item:${KEY.id}`]),
         'I sent it already'
       );
-      assert.deepEqual(held.offer, { id: KEY.id, title: null });
+      assert.deepEqual(held.offer, KEY);
     } finally {
       await mem.db.query(`delete from keepers where id = $1`, [KEY.id]);
     }

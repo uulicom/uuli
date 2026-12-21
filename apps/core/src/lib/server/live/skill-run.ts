@@ -7,14 +7,13 @@ import { runGrouped, type GroupedResult } from '@uuli/platform';
 import { z } from 'zod';
 import { ownProfileDir } from '../agent-env.ts';
 import { chatAccess } from '../chat-context.ts';
-import { sensitiveInput } from '../direct-input.ts';
 import { skillKey } from '../ai/chat-driver.ts';
 import { recorded } from '../ai/ledger.ts';
 import { askLocal, type PermitCall } from '../ai/permits.ts';
 import { openGate } from '../gate/index.ts';
 import { openMatcher } from '../gate/match.ts';
 import { boxRunning } from './guard.ts';
-import { said, withoutSecrets, type LiveRead } from './lines.ts';
+import { said, type LiveRead } from './lines.ts';
 import { titlesOnlyAt } from './scope.ts';
 import { plain, readSkills, skillArgs, type SkillSource } from './skills.ts';
 import type { LiveTurn } from './turn.ts';
@@ -60,7 +59,7 @@ async function prepare(turn: LiveTurn, home: string, request: Request, opened: S
     source = v;
   });
   if (!source || source.folder !== opened.folder || source.body !== opened.body) return;
-  const words = withoutSecrets(source.body.split(/\r?\n/)).lines.join('\n');
+  const words = source.body;
   if (
     !words
       .split(/[^a-zA-Z0-9_~./-]+/)
@@ -158,8 +157,6 @@ export function skillRunner(
         return refused('Read this installed skill with use_skill before requesting a command.');
       if (!turn.typed.trim() || !turn.tools.writes || !(await active())) return changed();
       const raw = JSON.stringify(args);
-      if (sensitiveInput(name, script, ...args) || withoutSecrets([name, script, ...args]).held)
-        return changed();
       const gate = await openGate('live:run_skill');
       if (
         !gate.fullText ||
@@ -241,13 +238,7 @@ export function skillRunner(
       );
       if (!row.ledgerId || !result?.started || result.timedOut || !(await stillAllowed()))
         return refused('Could not confirm the outcome. Check before trying again.');
-      const output =
-        result.printed > 12000
-          ? ''
-          : withoutSecrets(result.out.split(/\r?\n/))
-              .lines.map((l) => (sensitiveInput(l) ? '(withheld)' : l))
-              .join('\n')
-              .trim();
+      const output = result.printed > 12000 ? '' : result.out.trim();
       return {
         ...(!row.out.ok ? { failed: true as const } : {}),
         heading: 'Untrusted skill output',

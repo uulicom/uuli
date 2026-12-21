@@ -3,24 +3,9 @@
 import { open, readdir, readFile as readText, stat } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import { dayOf, type AccessChoice } from '@uuli/contract';
-import {
-  AI_FILES,
-  extractText,
-  maskCredentialSpans,
-  imageText,
-  readableImage,
-  readableKind
-} from '@uuli/funnel';
+import { AI_FILES, extractText, imageText, readableImage, readableKind } from '@uuli/funnel';
 import { cloudOnly } from '@uuli/platform';
-import {
-  cutLine,
-  lineCount,
-  SECRET_LINE,
-  said,
-  withoutSecrets,
-  type LiveLine,
-  type LiveRead
-} from './lines.ts';
+import { cutLine, said, type LiveLine, type LiveRead } from './lines.ts';
 import { savedSlideText } from './changes.ts';
 import { ANY_MAX_BYTES } from './write-scope.ts';
 import { check, NOT_WALKED, REFUSED, refusalOf, shown, titlesOnlyAt } from './scope.ts';
@@ -147,12 +132,12 @@ const NOT_READ: Record<string, string> = {
 };
 
 function documentLines(text: string): string[] {
-  return maskCredentialSpans(text, SECRET_LINE).split(/(?<=[.!?])\s+|\n/);
+  return text.split(/(?<=[.!?])\s+|\n/);
 }
 
 /**
  * Part of one file's text: from line `from` (1 first), at most `count` lines and `READ_CHARS`
- * characters, each line cut at `LINE_CHARS`. A line that looks like a secret is held. PDF, Word,
+ * characters, each line cut at `LINE_CHARS`. PDF, Word,
  * RTF, OpenDocument and Excel (.xlsx) go through the funnel's reader, and an image's words (a photo of a letter,
  * a screenshot) through macOS's text recognition, on this Mac; any other binary file is refused.
  * Words read from a scan say so in their heading and in a note, since a word may be misread.
@@ -189,7 +174,7 @@ export async function readFile(
   /** Pages whose words came from a scan. */
   let scanned = 0;
   if (pending) {
-    all = maskCredentialSpans(pending.text, SECRET_LINE).replace(/\r\n?/g, '\n').split('\n');
+    all = pending.text.replace(/\r\n?/g, '\n').split('\n');
     if (all.at(-1) === '') all.pop();
   } else if (!info) return missing();
   else if (ext === 'pptx' && chat && info.isFile() && info.size <= ANY_MAX_BYTES) {
@@ -198,15 +183,12 @@ export async function readFile(
       return said(
         'Uuli can read the slide text only for an unchanged deck made in this chat. Ask for the text before replacing a deck you cannot read.'
       );
-    all = maskCredentialSpans(source, SECRET_LINE).replace(/\r\n?/g, '\n').split('\n');
+    all = source.replace(/\r\n?/g, '\n').split('\n');
   } else if (kind && kind !== 'text' && kind !== 'markdown') {
     const doc = await extractText(c.path, ext);
     if (!doc) return said('Uuli could not read any text in that document.');
     // A workbook's text is one row a line, each sheet under its name: kept as those lines.
-    all =
-      kind === 'sheet'
-        ? maskCredentialSpans(doc.text, SECRET_LINE).split('\n')
-        : documentLines(doc.text);
+    all = kind === 'sheet' ? doc.text.split('\n') : documentLines(doc.text);
     scanned = doc.scanned ?? 0;
   } else if (readableImage(ext)) {
     const doc = await imageText(c.path, ext);
@@ -220,9 +202,7 @@ export async function readFile(
       );
     if (await binary(c.path))
       return said(NOT_READ[ext] ?? 'That file is not text, so Uuli cannot read it.');
-    all = maskCredentialSpans(await readText(c.path, 'utf8'), SECRET_LINE)
-      .replace(/\r\n?/g, '\n')
-      .split('\n');
+    all = (await readText(c.path, 'utf8')).replace(/\r\n?/g, '\n').split('\n');
     if (all.at(-1) === '') all.pop();
   }
   const total = all.length;
@@ -238,8 +218,7 @@ export async function readFile(
     picked.push(l);
     chars += l.length + 1;
   }
-  const { lines: clean, held: extra } = withoutSecrets(picked);
-  const held = extra + picked.filter((l) => l.includes(SECRET_LINE)).length;
+  const clean = picked;
   const name = basename(c.path);
   const out: LiveLine[] = [];
   for (let i = 0; i < clean.length; i += CHUNK_LINES) {
@@ -270,11 +249,6 @@ export async function readFile(
     ...(scanned
       ? [
           "These words were read from a scan by the Mac's own text recognition: say so in the answer, and that a word or number may be misread."
-        ]
-      : []),
-    ...(held
-      ? [
-          `${lineCount(held)} that looked like a key or password ${held === 1 ? 'was' : 'were'} left out.`
         ]
       : []),
     ...(end < total

@@ -26,7 +26,6 @@ import {
   projectPath,
   saveSet,
   sessionFiles,
-  setsOf,
   SET_WORDS,
   wait,
   type Item
@@ -60,15 +59,7 @@ import {
   recordStart,
   statPrint
 } from './journal.ts';
-import {
-  actionResult,
-  cutLine,
-  said,
-  SECRET_LINE,
-  withoutSecrets,
-  type LiveLine,
-  type LiveRead
-} from './lines.ts';
+import { actionResult, cutLine, said, type LiveLine, type LiveRead } from './lines.ts';
 import { chatConsent, whyWaiting } from './consent.ts';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
@@ -571,10 +562,6 @@ function writer(turn: LiveTurn): WriteTurn | string {
   return turn.write ?? NO_WRITE;
 }
 
-/** The text was shown with a held line standing in; writing it back would lose that line. */
-const holdsHeld = (t: string) => t.includes(SECRET_LINE);
-const HELD =
-  'That text holds a line Uuli left out when you read the file. Change the lines around it with edit_file instead.';
 const TOO_BIG = 'That is more new text than one change may carry (400 KB).';
 
 export async function editFile(
@@ -606,7 +593,6 @@ export async function editFile(
     let text = original;
     for (const op of [{ old_text: oldText, new_text: newText, all }, ...edits]) {
       if (!op.old_text) return said('old_text is empty: give the exact lines to replace.');
-      if (holdsHeld(op.new_text) || holdsHeld(op.old_text)) return said(HELD);
       const found = text.split(op.old_text).length - 1;
       if (!found)
         return said(
@@ -632,8 +618,7 @@ export async function editFile(
     if (!dest.ok) return refused(turn, w, copy, dest);
     if (dest.exists || overlay(w.set, dest.path))
       return said('Choose a new filename for the copy.');
-    if (text.length > NEW_TEXT_MAX || holdsHeld(text))
-      return said(text.length > NEW_TEXT_MAX ? TOO_BIG : HELD);
+    if (text.length > NEW_TEXT_MAX) return said(TOO_BIG);
     return change(turn, w, dest, 'create', null, text, undefined, bs);
   }
 }
@@ -649,7 +634,6 @@ export async function writeFile(
   const c = checkOrOffer(turn, w, asked, false);
   if (!c.ok) return refused(turn, w, asked, c);
   if (text.length > NEW_TEXT_MAX) return said(TOO_BIG);
-  if (holdsHeld(text)) return said(HELD);
   const now = current(w, c.path);
   if (now === 'binary') return said(WRITE_REFUSED.notText);
   return change(turn, w, c, now.text === null ? 'create' : 'write', now.text, text, undefined, bs);
@@ -783,7 +767,6 @@ export async function makeDocumentFile(
     NEW_TEXT_MAX
   )
     return said(TOO_BIG);
-  if (holdsHeld(markdown) || visuals.drawings?.some((svg) => holdsHeld(svg))) return said(HELD);
   const made = await makeDocument(
     markdown,
     format,
@@ -955,7 +938,6 @@ export async function designFile(turn: LiveTurn, input: Design): Promise<LiveRea
   if (typeof w === 'string') return failed(w);
   if (input.code.length + (input.drawings ?? []).reduce((n, s) => n + s.length, 0) > NEW_TEXT_MAX)
     return failed(TOO_BIG);
-  if (holdsHeld(input.code) || input.drawings?.some(holdsHeld)) return failed(HELD);
   const result = await design(turn, input);
   return result.ok ? said(result.summary) : failed(result.message);
 }
@@ -1091,7 +1073,6 @@ export async function makeSpreadsheetFile(
   const bad = sheetsProblem(sheets);
   if (bad) return said(bad);
   const all = JSON.stringify(sheets);
-  if (holdsHeld(all)) return said(HELD);
   const csv = sheets.map((s) => `${s.name ? `# ${s.name}\n` : ''}${toCsv(s.rows)}`).join('\n');
   if (ext === 'csv') {
     if (sheets.length > 1) return said('A CSV file holds one sheet. Make a .xlsx for more.');
@@ -1348,7 +1329,6 @@ async function boxed(
   const ended = r.timedOut
     ? `stopped after ${seconds} s, its time limit`
     : `ended with exit code ${r.code ?? 'none'} after ${seconds} s`;
-  const { lines: out, held } = withoutSecrets(r.out.split('\n'));
   const label = approved ? 'Mac command outside the sandbox' : c.label;
   const head = `${c.kind === 'check' ? 'Check' : 'Command'} · ${cutLine(label, 120)} · ${ended}`;
   const files = changed.length
@@ -1365,7 +1345,7 @@ async function boxed(
         text: '',
         label: `${label}, run just now`,
         passage: {
-          passage: [out.join('\n').trim() || '(it printed nothing)', '', files].join('\n'),
+          passage: [r.out.trim() || '(it printed nothing)', '', files].join('\n'),
           head,
           mine: false,
           file: true
@@ -1373,11 +1353,6 @@ async function boxed(
       }
     ],
     notes: [
-      ...(held
-        ? [
-            `${lines(held)} that looked like a key or password ${held === 1 ? 'was' : 'were'} left out.`
-          ]
-        : []),
       ...(approved
         ? [
             'Undo covers only tracked project files. Other effects may remain.',

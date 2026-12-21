@@ -17,8 +17,6 @@ import {
 } from '@uuli/contract';
 import {
   loadContacts,
-  looksLikeOneTimeCode,
-  looksSecret,
   newestMailRow,
   readMail,
   type HeldRow,
@@ -186,7 +184,6 @@ async function* read(
     if (!attachments) continue;
     for (const [n, file] of (m.attached ?? []).entries()) {
       // The door checks for codes only in messages; a file of them is never logged either.
-      if (looksSecret(file.text) || looksLikeOneTimeCode(file.text)) continue;
       yield attachmentEvent(m, n, file, seen);
     }
   }

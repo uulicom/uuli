@@ -7,7 +7,6 @@ import { conversationPart, historyContext } from './chat/history.ts';
 import { historyBudget, historySize } from './chat-window.ts';
 import type { ChatTarget } from './chat-models.ts';
 import { withChatTarget } from './chat-context.ts';
-import { sensitiveInput, developerSensitive } from './direct-input.ts';
 import { openGate } from './gate/index.ts';
 import { scrubTokens } from './gate/stand-ins.ts';
 
@@ -69,12 +68,7 @@ export async function summarize(
       });
       if (!result.ok || typeof result.value?.summary !== 'string') error(502);
       summary = scrubTokens(result.value.summary).trim();
-      if (
-        !summary ||
-        (developer ? developerSensitive : sensitiveInput)(summary) ||
-        Buffer.byteLength(summary) > budget / 4
-      )
-        error(502);
+      if (!summary || Buffer.byteLength(summary) > budget / 4) error(502);
     }
     if (!summary) error(409);
     return summary;

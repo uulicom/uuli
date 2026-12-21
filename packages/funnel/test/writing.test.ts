@@ -166,7 +166,7 @@ test(
       'I think the second draft is stronger. It says what the studio does in one breath, and it sounds like us.';
     writeFileSync(join(docs, 'Notes', 'studio voice.md'), `# Voice\n\n${prose}\n`);
     writeFileSync(join(docs, 'CLAUDE.md'), prose);
-    // A secrets file or folder is never read, by its whole name; a name that only holds the word is.
+    writeFileSync(join(docs, '.env.local.md'), prose);
     writeFileSync(join(docs, 'passwords.md'), prose);
     mkdirSync(join(docs, 'Secrets'));
     writeFileSync(join(docs, 'Secrets', 'plan.md'), prose);
@@ -190,6 +190,8 @@ test(
     assert.deepEqual(names, [
       'Documents/Notes/passwordless design.md',
       'Documents/Notes/studio voice.md',
+      'Documents/Secrets/plan.md',
+      'Documents/passwords.md',
       'Movies/chopper.srt'
     ]);
     const video = files.find((f) => f.kind === 'video')!;

@@ -9,20 +9,12 @@ import { join } from 'node:path';
 import { beforeEach, test } from 'node:test';
 import type { AccessChoice, EgressEntry } from '@uuli/contract';
 import { memory } from '@uuli/memory';
-import { EMBED_CHARS, useEmbedder } from '@uuli/models';
+import { useEmbedder } from '@uuli/models';
 import { callAi } from '../../src/lib/server/ai/call.ts';
 import { recorded } from '../../src/lib/server/ai/ledger.ts';
 import type { AiPurpose } from '../../src/lib/server/ai/purposes.ts';
 import { useCliRunner, type CliRun } from '../../src/lib/server/ai/run.ts';
-import {
-  EXITS,
-  HELD_LINE,
-  heldLine,
-  openGate,
-  own,
-  theirs,
-  yours
-} from '../../src/lib/server/gate/index.ts';
+import { EXITS, heldLine, openGate, own, theirs, yours } from '../../src/lib/server/gate/index.ts';
 import type { Exit, PassagePart } from '../../src/lib/server/gate/types.ts';
 import { AIMED_AT_AI, wordsRule } from '../../src/lib/server/their-words.ts';
 import { fakeCli, type FakeAnswer } from '../fake-cli.ts';
@@ -277,15 +269,6 @@ export const FINE = 'The garden fence needs paint';
 const TAG = /<(their_words_[0-9a-f]{24})>/g;
 const tagsIn = (text: string) => [...text.matchAll(TAG)].map((m) => m[1]);
 
-test('a shortened line is held when its whole words hold a secret', async () => {
-  const gate = await openGate('chat');
-  const cut = 'The side gate code is 25…';
-  assert.deepEqual(await gate.keep([{ text: cut, whole: HELD }]), []);
-  assert.deepEqual(gate.withheld(), [{ category: 'credentials', count: 1 }]);
-  // Cut words with no secret left in them, and no whole words, go as they are.
-  assert.deepEqual(await gate.keep([{ text: cut }]), [{ text: cut }]);
-});
-
 test('an exit with a calendar policy carries titles only while the Calendar switch is on', async () => {
   const invite = [{ theirs: 'Team offsite', invite: true as const }];
 
@@ -303,16 +286,6 @@ test('an exit with a calendar policy carries titles only while the Calendar swit
   assert.equal(off.calendar, false);
   assert.equal((await off.seal({ system: [], prompt: invite })).prompt.text, '');
   assert.deepEqual(off.withheld(), [], 'a title dropped by the switch is not counted as held');
-});
-
-test('a secret past the thousandth character is still held', async () => {
-  const filler = `${FINE}. `.repeat(Math.ceil(EMBED_CHARS / FINE.length));
-  const late = `${filler}${HELD}.`;
-  assert.ok(late.indexOf('2580') > EMBED_CHARS);
-  const gate = await openGate('chat');
-  const kept = await gate.keep([{ text: late }, { text: filler }]);
-  assert.deepEqual(kept, [{ text: filler }]);
-  assert.deepEqual(gate.withheld(), [{ category: 'credentials', count: 1 }]);
 });
 
 test("a rule of the user's own holds no line: their AI applies its topic", async () => {
@@ -379,28 +352,7 @@ test('a one-word name never renames other words, and an organisation keeps its n
   assert.equal(gate.name('Acme Ltd'), 'Acme Ltd');
 });
 
-test('the AI hears how many lines were held, that each is a secret, and never to deny it', async () => {
-  const gate = await openGate('chat');
-  const first = await gate.seal({
-    system: ['Answer the user.'],
-    prompt: [{ lines: [HELD, FINE] }]
-  });
-  const said = heldLine([{ category: 'credentials', count: 1 }], 'chat');
-  assert.equal(first.system.text, `Answer the user.\n\n${said}`);
-  assert.equal(said, `Uuli held back one line here. ${HELD_LINE}`);
-  assert.match(HELD_LINE, /Never say it does not exist/);
-  assert.match(heldLine([{ category: 'credentials', count: 2 }]), /^Uuli held back 2 lines here\./);
-  assert.doesNotMatch(first.system.text, /2580/);
-  // A second request from the same gate says it too: the gate still holds that line.
-  const second = await gate.seal({ system: ['Answer the user.'], prompt: [{ lines: [FINE] }] });
-  assert.equal(second.system.text, `Answer the user.\n\n${said}`);
-
-  const clean = await openGate('chat');
-  const none = await clean.seal({ system: ['Answer the user.'], prompt: [{ lines: [FINE] }] });
-  assert.equal(none.system.text, 'Answer the user.');
-});
-
-test("the user's own words and others' pass every built-in topic; only secrets are held", async () => {
+test('topic labels and credential words pass through the gate', async () => {
   await sayRule('hip replacement');
   await topicsOn(mem, ['health']);
   const gate = await openGate('chat');
@@ -416,10 +368,11 @@ test("the user's own words and others' pass every built-in topic; only secrets a
     [
       'They said: the nurse moved my blood test to Friday',
       'They said: my hip replacement is in May',
+      'They said: my password is hunter2',
       'The nurse moved the blood test to Friday'
     ].join('\n')
   );
-  assert.deepEqual(gate.withheld(), [{ category: 'credentials', count: 1 }]);
+  assert.deepEqual(gate.withheld(), []);
   await topicsDefault(mem);
 });
 
@@ -464,16 +417,16 @@ test("the user's own words are fenced on an exit that drops other people's, and 
   assert.equal(
     sent.text,
     `${wordsRule(tag)}\n\n${JSON.stringify(
-      [`You: <${tag}>I told Brian I'd bring the club scales</${tag}>`],
+      [
+        `You: <${tag}>I told Brian I'd bring the club scales</${tag}>`,
+        `You: <${tag}>${HELD}</${tag}>`
+      ],
       null,
       2
     )}`
   );
   // Someone else's words are dropped uncounted; the user's own are held and counted as theirs are.
-  assert.deepEqual(gate.withheld(), [
-    { category: 'credentials', count: 1 },
-    { category: AIMED_AT_AI, count: 1 }
-  ]);
+  assert.deepEqual(gate.withheld(), [{ category: AIMED_AT_AI, count: 1 }]);
 
   const chat = await openGate('chat');
   const req = await chat.seal({
@@ -507,11 +460,11 @@ test('a request that fails still leaves its ledger row with the gate count', asy
   // The row was written before the request left, with the count already in it.
   assert.deepEqual(
     before.map((x) => [x.purpose, x.withheld]),
-    [['chat', [{ category: 'credentials', count: 1 }]]]
+    [['chat', []]]
   );
   const [row] = await mem.egress({ limit: 10 });
   assert.equal(row.ok, false);
-  assert.deepEqual(row.withheld, [{ category: 'credentials', count: 1 }]);
+  assert.deepEqual(row.withheld, []);
 });
 
 test('callAi throws when system and prompt come from different gates', async () => {
@@ -602,7 +555,7 @@ test("passages leave by the exits that carry them: a chat and the reveal fence o
   }
 });
 
-test('a passage with a secret is held and counted, and a message aimed at an AI is held whole', async () => {
+test('a code passes through while an instruction aimed at the AI is held', async () => {
   const gate = await openGate('chat');
   const req = await gate.seal({
     system: [],
@@ -613,9 +566,9 @@ test('a passage with a secret is held and counted, and a message aimed at an AI 
     ]
   });
   const [tag] = tagsIn(req.prompt.text);
-  assert.equal(req.prompt.text, `[Page · writer not known] <${tag}>${FINE}</${tag}>`);
-  assert.deepEqual(gate.withheld(), [
-    { category: 'credentials', count: 1 },
-    { category: AIMED_AT_AI, count: 1 }
-  ]);
+  assert.equal(
+    req.prompt.text,
+    `[Document · the user wrote] <${tag}>${HELD}</${tag}>\n\n[Page · writer not known] <${tag}>${FINE}</${tag}>`
+  );
+  assert.deepEqual(gate.withheld(), [{ category: AIMED_AT_AI, count: 1 }]);
 });

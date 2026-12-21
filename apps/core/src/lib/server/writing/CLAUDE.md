@@ -5,7 +5,7 @@ Your voice: when the user asks Uuli to write, the result should sound like them.
 - A piece is what the chat's AI declares with its `draft` tool, and its voice is what it asks for with `how_they_write` (`live/draft-tool.ts`, `docs/decisions/2026-12-09_a-piece-is-what-the-ai-declared.md`). No code reads a message to decide that it asks for writing.
 - `register.ts`: `texting`, `team-chat`, `long-form`, `spoken`.
 - `corpus.ts` `refreshCorpus()`: only with "Let my AI study how I write" on. Reads the user's own words through `@uuli/funnel` (`ownCommits`, `ownFiles`, `readOwnFile`, `readPrompts`), each behind its switch.
-  - Guards each (`guard.ts`: `looksSecret`, then `rulesFor('writing')`: the secrets check). Embeds pieces of five words or more into memory's `writing` table.
+  - Embeds pieces of five words or more into memory’s writing table.
   - Incremental: the writing processor's place (`processors` setting), plus a commit date and file fingerprints in `writing-state`.
   - One refresh at a time, sharing `inWritingTurn` (`state.ts`) with Forget's writing step, turning the study off, and guide saves. Turning the study off clears the corpus in the log's turn too, so the writing processor cannot write a line back.
   - `refreshIfStale` refreshes in the background before a request when the last is over 12 hours old.

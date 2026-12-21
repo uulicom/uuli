@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { seedBeliefs, type SeedLine } from './claims-seed.ts';
-import { after, before, describe, test } from 'node:test';
+import { before, describe, test } from 'node:test';
 import { dayOf, type AccessChoice } from '@uuli/contract';
 import type { NodeRow } from '@uuli/memory';
 import type { Heard } from '../src/lib/server/picture/types.ts';
@@ -903,6 +903,7 @@ test('how_i_work also gives the cares the user confirmed or added, the preferenc
   assert.deepEqual(
     (await careLines()).map((t) => [t.statement, t.said]).toSorted(),
     [
+      ['You keep the router password: orchard42 on a card ' + GUESS_MARK, 'Uuli noticed this'],
       ['Weekends are for family', 'you added this'],
       ['You keep your evenings free', 'you said so'],
       ['You like the answer first', 'from your answers'],
@@ -911,14 +912,10 @@ test('how_i_work also gives the cares the user confirmed or added, the preferenc
   );
   assert.doesNotMatch(text, /CANARY/);
   assert.doesNotMatch(text, /of 100/);
-  assert.doesNotMatch(text, /router/i);
+  assert.match(text, /router/i);
   const [row] = await mem.egress({ limit: 1 });
   assert.equal(row.purpose, 'mcp:how_i_work');
-  assert.deepEqual(
-    row.withheld,
-    [{ category: 'credentials', count: 1 }],
-    "the care the secret check holds is counted once on the answer's row"
-  );
+  assert.deepEqual(row.withheld, []);
 
   await mem.db.query(`delete from cares`);
 });

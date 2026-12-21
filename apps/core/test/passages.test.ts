@@ -67,7 +67,7 @@ const doc = (body: string, key = '/Users/x/Documents/Canoe.md'): RawItem => ({
   at: '2026-11-01T10:00:00Z'
 });
 
-test('a document becomes passages; a secret is held, and a changed document is replaced', async () => {
+test('documents keep code examples and replace earlier passages', async () => {
   const mem = await memory();
   assert.ok(passagesOf(doc(LEASE)).length >= 1);
   const secret = doc(
@@ -76,9 +76,9 @@ test('a document becomes passages; a secret is held, and a changed document is r
     '/Users/x/Documents/notes.md'
   );
   const kept = await keepScanPassages([doc(LEASE), secret], new Set(['files']));
-  assert.equal(kept.held.get('credentials'), 1);
+  assert.equal(kept.held.size, 0);
   assert.ok((await mem.matchPassages('varnish canoe')).some((p) => p.title === 'Canoe.md'));
-  assert.equal((await mem.matchPassages('deploy prod')).length, 0);
+  assert.ok((await mem.matchPassages('deploy prod')).length);
 
   await keepScanPassages(
     [
@@ -124,13 +124,15 @@ const message = (id: string, text: string, fromMe: boolean, sender?: string): Lo
   }
 });
 
-test('a message keeps who said it; a one-time code is never kept', async () => {
+test('a message keeps its author and code', async () => {
   const p = await messagePassage(message('1', 'Meet at the lido gate at seven?', false, 'Tobi'));
   assert.equal(p?.who, 'Tobi');
   assert.equal(p?.from_me, false);
-  assert.equal(
-    await messagePassage(message('2', 'Your verification code is 482913. Do not share it.', false)),
-    null
+  assert.match(
+    (await messagePassage(
+      message('2', 'Your verification code is 482913. Do not share it.', false)
+    ))!.text,
+    /482913/
   );
 });
 

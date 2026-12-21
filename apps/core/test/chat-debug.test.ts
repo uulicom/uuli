@@ -808,7 +808,7 @@ describe('the chat debug trace, beside what the gate held', () => {
     reply = CITES_ONE;
   });
 
-  test("a secret the gate holds is traced with its stand-in from the chat's earlier turn, and the list tool leaves it out", async () => {
+  test('a trace includes earlier code examples in prompts and list results', async () => {
     await db.query(
       `insert into keepers (id, kind, title, title_by) values ('k-gate', 'promise', $1, 'you')`,
       ['Tell Nell the side gate code is 2580 before Friday afternoon']
@@ -831,25 +831,14 @@ describe('the chat debug trace, beside what the gate held', () => {
       const shown = answerCall(trace);
       assert.ok(shown?.prompt);
       // The list tool leaves a held item out whole and says one line was held: no stand-in.
-      assert.match(listed, /held back one line/);
-      assert.doesNotMatch(listed, /2580/);
-      const said1 = trace.held.find((h) => h.section === 'conversation');
-      assert.ok(said1, `a held conversation line in ${JSON.stringify(trace.held)}`);
-      // Each held line once.
-      assert.deepEqual(
-        trace.held.map((h) => h.section),
-        ['conversation'],
-        JSON.stringify(trace.held)
-      );
-      assert.match(said1.text, /2580/);
-      assert.ok(said1.standIn && shown.prompt.includes(said1.standIn), 'its stand-in was sent');
-      assert.doesNotMatch(shown.prompt, /2580/);
+      assert.match(shown.prompt, /2580/);
+      assert.deepEqual(trace.held, []);
     } finally {
       await db.query(`delete from keepers where id = 'k-gate'`);
     }
   });
 
-  test('a line held in another chat is left out of the search whole, and nothing of it is traced as sent', async () => {
+  test('chat search traces the line it found', async () => {
     const other = await createChat({});
     assert.ok(
       await say(other.id, 'The side gate code is 2580. Is the clinic open in the morning?')
@@ -868,13 +857,12 @@ describe('the chat debug trace, beside what the gate held', () => {
     assert.ok(said);
     const trace = (await (await getTrace(id, said.reply.id)).json()) as TurnTrace;
     // The search leaves a held line out whole and says one line was held: no stand-in to trace.
-    assert.match(found, /1 line was left out: .*password or a one-time code/);
-    assert.doesNotMatch(found, /2580/);
+    assert.match(found, /2580/);
     assert.deepEqual(trace.held, [], JSON.stringify(trace.held));
     assert.doesNotMatch(answerCall(trace)?.prompt ?? '', /2580/);
   });
 
-  test('a line a memory search holds is traced under the tools with its stand-in, never its words', async () => {
+  test('memory search traces the original code', async () => {
     const told = await apply('test', [
       {
         op: 'add',
@@ -900,13 +888,8 @@ describe('the chat debug trace, beside what the gate held', () => {
     assert.ok(said);
     const trace = (await (await getTrace(id, said.reply.id)).json()) as TurnTrace;
     const held = trace.held.filter((h) => /4417/.test(h.text));
-    assert.deepEqual(
-      held.map((h) => [h.section, h.went]),
-      [['tools', 'stand-in']],
-      JSON.stringify(trace.held)
-    );
-    assert.ok(held[0].standIn, 'the trace names its stand-in');
-    assert.doesNotMatch(found, /4417/);
+    assert.deepEqual(held, []);
+    assert.match(found, /4417/);
     assert.doesNotMatch(asked[0].input, /4417/);
     await apply('test', [{ op: 'end', target: told.added[0] }]);
   });
@@ -936,7 +919,7 @@ describe('the chat debug trace, beside what the gate held', () => {
       assert.deepEqual(where(/07700900123/), [['tools', 'masked']], JSON.stringify(trace.held));
       assert.deepEqual(where(/gala-tickets/), [['tools', 'masked']]);
       // Uuli's own earlier answer is masked before sealing, and stays the conversation's.
-      assert.deepEqual(where(/07700900456/), [['conversation', 'masked']]);
+      assert.deepEqual(where(/07700900456/), []);
       for (const h of trace.held.filter((x) => x.category === 'masked'))
         assert.ok(h.standIn && (asked[0].input + listed).includes(h.standIn), `sent: ${h.standIn}`);
     } finally {

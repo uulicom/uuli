@@ -1,5 +1,3 @@
-import { developerSensitive } from '../direct-input.ts';
-
 export interface NativeDetail {
   cli?: 'lookup_cli' | 'connect_cli' | 'verify_cli' | 'run_cli';
   command?: string;
@@ -13,7 +11,7 @@ export interface NativeDetail {
 export function displayValue(value: unknown, max = 1024) {
   if (typeof value !== 'string' || !value.trim() || value.length > 65536) return;
   const plain = value.replace(/\x1b\[[\d;]*m/g, '').replace(/\r\n/g, '\n');
-  if (/[\p{Cc}\p{Cf}]/u.test(plain.replace(/[\n\t]/g, '')) || developerSensitive(plain)) return;
+  if (/[\p{Cc}\p{Cf}]/u.test(plain.replace(/[\n\t]/g, ''))) return;
   return plain.length > max ? plain.slice(0, max) + '…' : plain;
 }
 

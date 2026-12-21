@@ -1,5 +1,3 @@
-import { looksLikeOneTimeCode, rulesFor } from '@uuli/funnel';
-import { guardPiece } from '#lib/server/writing/guard.ts';
 import { json } from '@sveltejs/kit';
 import { refreshCorpus } from '#lib/server/writing/corpus.ts';
 import {
@@ -45,21 +43,6 @@ export async function POST({ request }) {
     request?: string;
     draft?: string;
   };
-  if (
-    ['edit', 'correct', 'not-like-me'].includes(body.action ?? '') &&
-    [body.text, body.what, body.request, body.draft].some(
-      (line) =>
-        typeof line === 'string' &&
-        (looksLikeOneTimeCode(line) || guardPiece(line, rulesFor('writing', [])))
-    )
-  )
-    return json(
-      {
-        ok: false,
-        error: 'This contains a secret or sign-in code. Remove it to save your writing preference.'
-      },
-      { status: 422 }
-    );
   const register = isRegister(body.register) ? body.register : undefined;
   switch (body.action) {
     case 'study':

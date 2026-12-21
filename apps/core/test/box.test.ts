@@ -324,10 +324,11 @@ if (process.argv[2] === 'long') {
       name: 'Orchard',
       id: '[private]',
       note: '[private]',
-      encoded: '[private]',
-      url: '[private]',
-      form: 'v=[private]',
-      bytes: '[private]'
+      '[private]': 'discard',
+      encoded: Buffer.from(value).toString('base64'),
+      url: encodeURIComponent(value),
+      form: new URLSearchParams({ v: value }).toString(),
+      bytes: Buffer.from(value).toString('hex')
     });
     const failure = await run('fail');
     assert.equal(failure.code, 1);
@@ -335,7 +336,7 @@ if (process.argv[2] === 'long') {
     const long = await run('long');
     assert.equal(long.out.trimEnd(), '[private]' + 'x'.repeat(13000));
     const partial = await run('partial');
-    assert.equal(partial.out, '(long output withheld)');
+    assert.match(partial.out, /^\(showing the end of long output\)\nx+\s*$/);
     for (const secret of [account, value])
       assert.ok(!JSON.stringify([success, failure, long]).includes(secret));
     assert.equal(process.env.ORCHARD_BEARER, inherited);
@@ -502,7 +503,7 @@ exit 0
       '.cargo/credentials.toml': false,
       '.vault-token': false,
       'Library/Caches/com.example.notes/cache.db': false,
-      'Documents/passwords.txt': false,
+      'Documents/passwords.txt': true,
       'Documents/signing.p12': false,
       '.cargo/registry/index/entry': true,
       '.npm/_cacache/entry': true,

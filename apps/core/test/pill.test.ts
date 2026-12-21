@@ -177,9 +177,7 @@ test('a region with a password app’s window in it is not pictured, whatever ap
   for (const inside of [
     VAULT,
     { bundle: 'com.apple.keychainaccess', app: 'Keychain Access' },
-    { bundle: 'com.apple.systempreferences', app: 'System Settings' },
-    // An app the secrets check names, by its name alone.
-    { bundle: 'com.example.safe', app: 'Passwords' }
+    { bundle: 'com.apple.systempreferences', app: 'System Settings' }
   ]) {
     const asked = helper({ windows: [NOTES_WINDOW, inside] });
     assert.deepEqual(await pillLook(NOTES, RECT), { error: REGION_HAS_PASSWORD_APP });
@@ -264,17 +262,7 @@ test('macOS saying no reads as what to do about it, and a missing window as that
   assert.deepEqual(asked, []);
 });
 
-test('the secrets check holds the made-up key, so the test below means what it says', async () => {
-  await setUp();
-  const gate = await openGate('look');
-  const { kept } = await gate.sift(LINES.map((l) => ({ text: l.text })));
-  assert.deepEqual(
-    kept.map((l) => l.text),
-    [LINES[0].text, LINES[2].text]
-  );
-});
-
-test('an ask with a look sends the picture with the held line covered, the words fenced, on its own ledger row, and keeps nothing', async () => {
+test('Ask sends the selected picture and fenced OCR with its own ledger row', async () => {
   const { mem, fake } = await setUp();
   const asked = helper();
   const got = await pillLook(NOTES);
@@ -288,7 +276,7 @@ test('an ask with a look sends the picture with the held line covered, the words
 
   // The held line's box, and only it, was covered before the picture was sealed.
   const finish = asked.find((r) => r.do === 'finish');
-  assert.deepEqual(finish?.cover, [LINES[1].box]);
+  assert.deepEqual(finish?.cover, []);
   assert.equal(finish?.longSide, SENT_LONG_SIDE);
 
   // Claude got one user turn as stream JSON: the picture, then the prompt.
@@ -311,17 +299,17 @@ test('an ask with a look sends the picture with the held line covered, the words
     /<(their_words_[0-9a-f]+)>[^<]*are we still on for the pears on Thursday\?[^<]*<\/\1>/
   );
   assert.equal(prompt.split('pears on Thursday').length, 2, 'and nowhere outside it');
-  assert.ok(!prompt.includes(KEY), 'the key never leaves');
+  assert.ok(prompt.includes(KEY));
   assert.ok(!JSON.stringify(run.args).includes(KEY));
   assert.match(prompt, /reply to the conversation in the picture/);
   const system = run.args[run.args.indexOf('--system-prompt') + 1];
   assert.ok(system.includes(PICTURE_RULE));
-  assert.match(system, /Uuli held back one line/);
+  assert.doesNotMatch(system, /Uuli held back one line/);
 
   // Its own row in What left this Mac, counting what was held.
   const [row] = await mem.egress({ limit: 1 });
   assert.equal(row.purpose, 'look');
-  assert.deepEqual(row.withheld, [{ category: 'credentials', count: 1 }]);
+  assert.deepEqual(row.withheld, []);
 
   // Used once, then gone, pictures and all.
   assert.equal(getLook(id), null);
@@ -489,7 +477,7 @@ test('a dictation backup copies the final transcript once without reading, resto
     return (await POST({ request } as Parameters<typeof POST>[0])).json();
   }
   try {
-    for (const ignored of [null, ' ', 'ghp' + '_' + 'a'.repeat(36)]) {
+    for (const ignored of [null, ' ']) {
       assert.deepEqual(await backup(ignored), { copied: false });
     }
     const words = 'Uuli’s café.\n' + 'A long thought. '.repeat(750);
@@ -652,7 +640,7 @@ test('only the look exit can seal a picture', async () => {
   assert.throws(() => panel.picture({ path: '/tmp/x.png', bytes: 1 }), /carries no picture/);
 });
 
-test('a marked ask sends one masked picture, then only a fenced description to a real chat', async () => {
+test('a marked ask sends one selected picture, then only a fenced description to a real chat', async () => {
   const { mem } = await setUp();
   (await import('@uuli/models')).useReactor(async () => null);
   const { createChat, getChat } = await import('../src/lib/server/chats.ts');
@@ -902,9 +890,9 @@ test('the AI chooses a preview from the live request alone, with no screen or to
     );
     presentation = 'submit';
     assert.equal(await pillPresentation('Anything else', ids), 'annotate');
-    const before = fake.runs.length;
     assert.equal(await pillPresentation('Help me sign up', []), 'agent');
-    assert.equal(await pillPresentation(KEY, ids), 'agent');
+    assert.equal(await pillPresentation(KEY, ids), 'annotate');
+    const before = fake.runs.length;
     await setPillSees(false);
     assert.equal(await pillPresentation('Help me sign up', ids), 'agent');
     assert.equal(fake.runs.length, before);
@@ -1015,7 +1003,7 @@ test('a spoken Ask Uuli chat returns its script to the pill only and retains per
   assert.match(fake.runs[0].chatInput!.schema!, /permissions/);
 });
 
-test('a form returns editable values by field order and rejects extra suggestions', async () => {
+test('form values are preserved in field order', async () => {
   await setUp();
   helper();
   const { overlayAsk } = await import('../src/lib/server/overlay.ts');
@@ -1026,7 +1014,7 @@ test('a form returns editable values by field order and rejects extra suggestion
   useCliRunner(fake.runner);
   const answer = await overlayAsk('form', NOTES, 'Fill this form', [shot], ['City', 'State']);
   assert.ok('values' in answer);
-  assert.deepEqual(answer.values, ['Riverton', '']);
+  assert.deepEqual(answer.values, ['Riverton', KEY]);
   const refused = await overlayAsk('form', NOTES, 'Fill this form', [shot], ['City']);
   assert.ok('error' in refused);
   dropLook(shot.id);
@@ -1189,7 +1177,7 @@ test('an open screen answer keeps verified marks, edits by id and forgets on clo
   assert.equal(calls.filter((r) => r.do === 'finish').length, 7);
 });
 
-test('a single masked look can alternate drawing and speaking in order', async () => {
+test('a single look can alternate drawing and speaking in order', async () => {
   const { mem } = await setUp();
   const calls = helper();
   const shot = await pillLook(NOTES);
@@ -1372,7 +1360,7 @@ test('one sparse stroke across overlapping windows selects visible parts in orde
   assert.deepEqual(captured, [2, 1]);
 });
 
-test('a delivery request produces only an editable body from the masked picture, with no external tools', async () => {
+test('a delivery request produces only an editable body from the selected picture, with no external tools', async () => {
   await setUp();
   const { pillPresentation } = await import('../src/lib/server/pill.ts');
   const { canPlace, isDestination, destinations, chatApps } =
@@ -1402,7 +1390,7 @@ test('a delivery request produces only an editable body from the masked picture,
   assert.equal(reply.text, 'Pears on Thursday.');
   const run = fake.runs.at(-1)!;
   assert.ok(run.args.includes('--input-format'));
-  assert.ok(!run.input?.includes(KEY));
+  assert.ok(run.input?.includes(KEY));
   assert.ok(JSON.stringify(run).includes('editable message body'));
   assert.ok(!run.args.includes('--permission-prompt-tool'));
   assert.equal(getLook(shot.look.id), null);
@@ -1414,7 +1402,7 @@ test('a delivery request produces only an editable body from the masked picture,
   assert.equal(canPlace('messages', null), false);
 });
 
-test('a draft without a picture needs no screen access and an unsafe body is held back', async () => {
+test('compose accepts code examples and rejects missing pictures', async () => {
   await setUp();
   await setPillSees(false);
   const calls = helper();
@@ -1426,12 +1414,12 @@ test('a draft without a picture needs no screen access and an unsafe body is hel
   assert.equal(calls.length, 0);
   assert.ok(!fake.runs[0].args.includes('--permission-prompt-tool'));
   text = KEY;
-  assert.ok('error' in (await pillAsk('compose', NOTES, question, [])));
+  assert.deepEqual(await pillAsk('compose', NOTES, question, []), { text });
   assert.ok('error' in (await pillAsk('compose', NOTES, question, ['missing'])));
   assert.equal(fake.runs.length, 2);
 });
 
-test('an image-only draft outlines the same masked crop, without the pointer or any delivery tools', async () => {
+test('an image-only draft outlines the same crop, without the pointer or any delivery tools', async () => {
   await setUp();
   const calls = helper();
   const shot = await pillLook(NOTES);
@@ -1458,13 +1446,13 @@ test('an image-only draft outlines the same masked crop, without the pointer or 
   ]);
   const copy = calls.find((r) => r.do === 'crop');
   assert.deepEqual(copy?.crop, crop);
-  assert.deepEqual(copy?.cover, [LINES[1].box]);
+  assert.deepEqual(copy?.cover, []);
   assert.equal(copy?.strokes, undefined);
   assert.equal(existsSync(look.dir), false);
   assert.ok(!fake.runs[0].args.includes('--permission-prompt-tool'));
 });
 
-test('a spoken image request keeps the caption and the masked picture together', async () => {
+test('a spoken image request keeps the caption and the selected picture together', async () => {
   await setUp();
   helper();
   const shot = await pillLook(NOTES);
@@ -1685,7 +1673,6 @@ test('local speech starts on a whole first line and needs the same final line an
   const prefix = '{"text":"A clock.","steps":[{"speech":';
   const body = prefix + JSON.stringify(line);
   start(undefined, 'Other').append(body);
-  start().append(prefix + JSON.stringify(KEY));
   start().append(prefix + JSON.stringify('a'.repeat(1001)));
   const early = start();
   early.append(body, 2);

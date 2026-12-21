@@ -10,7 +10,6 @@ import { markedPrivate } from '../chat-privacy.ts';
 import { createChat, type Chat, say } from '../chats.ts';
 import { record } from '../diagnostics.ts';
 import { developerChat } from './developer-chat.ts';
-import { sensitiveInput, developerSensitive } from '../direct-input.ts';
 import { developerFolder, projectKey, isolationKey, connectorKey } from '../folder-defaults.ts';
 import { hasToken } from '../gate/stand-ins.ts';
 import { boxMissing } from './box.ts';
@@ -185,12 +184,7 @@ export async function startChats(turn: LiveTurn, tasks: ChatBatch['tasks']) {
     return said('Separate chats are unavailable in this turn.');
   if (
     new Set(tasks.map((t) => t.title.toLowerCase())).size !== tasks.length ||
-    tasks.some(
-      (t) =>
-        (turn.native?.trusted ? developerSensitive : sensitiveInput)(t.title, t.brief) ||
-        hasToken(t.title + t.brief) ||
-        /[\r\n]/.test(t.title)
-    )
+    tasks.some((t) => hasToken(t.title + t.brief) || /[\r\n]/.test(t.title))
   )
     return said('Use distinct titles and omit sensitive or withheld details from each handoff.');
   const where = await destination(parent, turn);

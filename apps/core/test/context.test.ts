@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { after, test } from 'node:test';
+import { test } from 'node:test';
 import { namesOff, useThrowawayHome } from './home.ts';
 
 // The context reads real rows, whose dates come back as Date objects.
@@ -261,7 +261,7 @@ test('in a group, a yes accepts an ask only as the sorter names it, and an unlin
   assert.equal(k.rows[0].committed, false);
 });
 
-test('the chat list counts a held item only among the first 40, and the next item takes its place', async () => {
+test('the chat list respects the first forty items including keyword matches', async () => {
   const { memory } = await import('@uuli/memory');
   const { keepersContext, withTheirWords } = await import('../src/lib/server/watch/context.ts');
   const { openGate } = await import('../src/lib/server/gate/index.ts');
@@ -279,11 +279,11 @@ test('the chat list counts a held item only among the first 40, and the next ite
     );
   const gate = await openGate('chat');
   const read = await keepersContext(gate);
-  assert.deepEqual(gate.withheld(), [{ category: 'credentials', count: 1 }]);
+  assert.deepEqual(gate.withheld(), []);
   assert.equal(read.rows.filter((r) => r.under).length, 40);
   const text = read.rows.map(withTheirWords).join('\n');
-  assert.match(text, /Water plot 40\b/);
-  assert.doesNotMatch(text, /api key|Water plot 41\b/i);
+  assert.match(text, /api key/i);
+  assert.doesNotMatch(text, /Water plot 41\b/i);
 });
 
 test("another person's item says what it is, who and when, its title apart with text and out without; the user's own keep their words", async () => {

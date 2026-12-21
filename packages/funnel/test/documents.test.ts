@@ -16,7 +16,7 @@ import { collapse, extractText, wordCount } from '../src/scanners/documents.ts';
 import { countList, mediaFacts } from '../src/scanners/files.ts';
 import { mdlsMulti } from '../src/scanners/apps.ts';
 import { cloudCheckFails, ctxFor, makePdf, notMac, tempHome } from './helpers.ts';
-import { makeDocx, makeOdt, makeZip, wordParagraph } from './document-fixtures.ts';
+import { makeDocx, makeOdt, wordParagraph } from './document-fixtures.ts';
 
 /** The Mac reads Word, RTF and OpenDocument with textutil; every other system with office.ts. */
 const MAC = process.platform === 'darwin';
@@ -149,7 +149,8 @@ test('files scanner reads document text only with the documents switch', async (
       'trip.rtf',
       'Orbit notes.pdf',
       'letter.md',
-      'recipe.txt'
+      'recipe.txt',
+      'passwords.txt'
     ].sort()
   );
   const pdf = docs.find((d) => d.label === 'Orbit notes.pdf');
@@ -195,7 +196,7 @@ test('pickDocuments prefers everyday folders and real documents, newest first', 
     ],
     10
   ).map((x) => x.name);
-  assert.deepEqual(picked, ['d.txt', 'c.pdf', 'a.md', 'b.pdf']);
+  assert.deepEqual(picked, ['my secrets.txt', 'd.txt', 'c.pdf', 'a.md', 'b.pdf']);
   assert.equal(unreadablePath(join('/h', 'Apps', 'Thing.app', 'Contents', 'x.txt')), true);
 });
 

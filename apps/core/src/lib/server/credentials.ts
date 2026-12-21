@@ -6,7 +6,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import { openSync, constants, readFileSync, fstatSync, closeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { sensitiveInput } from './direct-input.ts';
 import { localName } from './ai/page.ts';
 import { memory } from '@uuli/memory';
 import { readSecret, saveSecret, deleteSecret } from './secrets.ts';
@@ -133,7 +132,6 @@ export function validChoice(service: Service, c: CredentialChoice | undefined) {
   if (
     typeof c.label !== 'string' ||
     !c.label.trim() ||
-    sensitiveInput(c.label) ||
     c.label.length > 48 ||
     /[\p{C}]/u.test(c.label)
   )
@@ -323,8 +321,7 @@ export async function changeCliAction(
         row.variables?.some(
           (n) => n !== cliTarget(row.target)[1] && n !== accountVariable(row.target)
         ) ||
-        (accountVariable(row.target) && !row.accountHash) ||
-        sensitiveInput(input.destination, input.directory)
+        (accountVariable(row.target) && !row.accountHash)
       )
         return false;
       const { projectRoot, actionPin } = await import('./live/cli-trust.ts');
@@ -396,8 +393,6 @@ export async function saveCliVariables(
       !c.label.trim() ||
       c.label.length > 48 ||
       /\p{C}/u.test(c.label) ||
-      sensitiveInput(c.label) ||
-      c.executable.split('/').some((part) => sensitiveInput(part)) ||
       typeof c.folder !== 'string' ||
       (!c.folder && !(approvedCard && c.chat)) ||
       typeof c.children !== 'boolean' ||
@@ -408,7 +403,7 @@ export async function saveCliVariables(
     )
       return false;
     const names = c.variables.map((v) => v.name);
-    if (new Set(names).size !== names.length || names.some((n) => sensitiveInput(n))) return false;
+    if (new Set(names).size !== names.length) return false;
     const ctx = c.chat ? await context(c.chat) : null;
     if (
       c.chat

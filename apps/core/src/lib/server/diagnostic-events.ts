@@ -1,6 +1,5 @@
 // Only closed sets and bounded numbers cross the diagnostics boundary.
 import { z } from 'zod';
-import { INPUT_RULES } from '../input-warning.ts';
 import { aiEvents } from './diagnostic-ai.ts';
 import { featureEvents } from './diagnostic-features.ts';
 import { nativeEvents } from './diagnostic-native.ts';
@@ -104,22 +103,6 @@ export const events = {
     outcome: z.enum(['saved', 'removed', 'already', 'held', 'changed', 'failed'])
   }),
   'chat.attachments': z.strictObject({ files: count, images: count }),
-  'input.blocked': z.strictObject({
-    field: z.enum([
-      'chat',
-      'title',
-      'draft',
-      'original',
-      'edit',
-      'question',
-      'instruction',
-      'selection',
-      'field',
-      'combined',
-      'attachment'
-    ]),
-    rule: z.enum(Object.keys(INPUT_RULES) as (keyof typeof INPUT_RULES)[])
-  }),
   'chat.failed': z.strictObject({ reason: z.enum(['exception', 'incomplete']) }),
   'chat.context': z.strictObject({
     outcome: z.enum(['fresh', 'stale', 'undo', 'shortened', 'compacted'])

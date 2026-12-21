@@ -1,37 +1,4 @@
-// The sweeps that reach the truth layer's tables: the one-time code check and a never-store rule
-// saved later (docs/decisions/2026-12-07_one-truth-layer.md). Each reads a table only to delete
-// what it names; nothing here is said on a screen or in a prompt.
-import { looksLikeOneTimeCode } from '@uuli/funnel';
 import { memory } from '@uuli/memory';
-
-/** The list items whose title or detail holds a one-time code, deleted. Gives how many went. */
-export async function codesOffTheList(): Promise<number> {
-  const db = (await memory()).db;
-  const ids = (
-    await db.query<{ id: string; title: string; detail: string | null }>(
-      `select id, title, detail from keepers`
-    )
-  ).rows
-    .filter((k) => looksLikeOneTimeCode(`${k.title}\n${k.detail ?? ''}`))
-    .map((k) => k.id);
-  if (ids.length) await db.query(`delete from keepers where id = any($1)`, [ids]);
-  return ids.length;
-}
-
-/**
- * Claims whose words hold a one-time code, and built text that does, deleted. Calendar titles are
- * not where codes arrive, as at the door. Gives how many went.
- */
-export async function codesOffClaims(): Promise<number> {
-  const mem = await memory();
-  const claims = (await mem.claimWords())
-    .filter((c) => looksLikeOneTimeCode(`${c.text}\n${c.words ?? ''}`))
-    .map((c) => c.id);
-  const built = (await mem.renderings())
-    .filter((r) => r.parts.some((p) => looksLikeOneTimeCode(p.text)))
-    .map((r) => r.key);
-  return (await mem.deleteClaims(claims)) + (await mem.deleteRenderings(built));
-}
 
 /**
  * The truth layer's rows a rule now names (`named`, the door's judgement of a row as the day's

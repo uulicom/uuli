@@ -2,8 +2,7 @@ import { record } from '../diagnostics.ts';
 import { logApproval } from '../approval-history.ts';
 import { appCommand, previewCommand } from './preview-intent.ts';
 import { askLocal, closePermitCall, openPermitCall } from '../ai/permits.ts';
-import { openMatcher } from '../gate/match.ts';
-import { developerSensitive } from '../direct-input.ts';
+
 import { macCommandsAvailable, reviewableFields } from './mac-command.ts';
 import { effectiveSession } from './mode.ts';
 import type { Session } from './session.ts';
@@ -152,13 +151,8 @@ export async function approvePreview(
   if (!w?.macCommand || !w.session || !(await previewAllowed(turn))) return false;
   const input = { ...fields, Folder: w.session.folder };
   const preview = action.kind;
-  const values = Object.values(input);
-  const command = values.join('\n');
-  if (
-    !reviewableFields({ command, cwd: w.session.folder, reason: title, ms: 0 }) ||
-    developerSensitive(command, title) ||
-    (await (await openMatcher()).judge(values.map((text) => ({ text })))).some((v) => v !== null)
-  ) {
+  const command = Object.values(input).join('\n');
+  if (!reviewableFields({ command, cwd: w.session.folder, reason: title, ms: 0 })) {
     record('chat.preview', { step: preview, outcome: 'failed', reason: 'permission' });
     return null;
   }

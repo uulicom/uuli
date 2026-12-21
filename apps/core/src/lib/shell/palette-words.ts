@@ -1,7 +1,7 @@
 // The words Command K says around what it found: the dates beside rows, whether the typed words
-// read as a question, the question "Ask Uuli about it" starts a chat with, and the held line.
+// read as a question and the question a new chat starts with.
 import { dateWords, dayOf } from '@uuli/contract';
-import type { FindAnswer, FindHit } from './find.ts';
+import type { FindHit } from './find.ts';
 
 const QUESTION_WORDS = new Set([
   'what',
@@ -81,15 +81,4 @@ export function findQuestion(h: FindHit): string {
     default:
       return `Tell me about ${h.title}.`;
   }
-}
-
-/** What the guard kept off the screen, in counts: "Not shown: 2 by your rules." */
-export function heldWords(held: FindAnswer['held']): string | null {
-  const parts = [
-    held.rules ? `${held.rules} by your rules` : null,
-    held.secrets
-      ? `${held.secrets} that ${held.secrets === 1 ? 'looks like a secret' : 'look like secrets'}`
-      : null
-  ].filter(Boolean);
-  return parts.length ? `Not shown: ${parts.join(' and ')}.` : null;
 }

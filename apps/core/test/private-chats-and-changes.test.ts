@@ -196,7 +196,7 @@ describe('a private chat stays findable by the person who had it', () => {
     );
   });
 
-  test('a line that looks like a secret is found but never shown', async () => {
+  test('chat search shows matches for password examples', async () => {
     const id = await chatWith('Where did I put the wifi details for the shed?');
     await db.query(
       `insert into chat_messages (id, chat_id, role, text) values ($1, $2, 'you', $3)`,
@@ -204,7 +204,7 @@ describe('a private chat stays findable by the person who had it', () => {
     );
     const found = await searchChats('wifi password');
     assert.equal(found.length, 1);
-    assert.equal(found[0].snippet, undefined);
+    assert.match(found[0].snippet!, /wifi password/);
   });
 });
 

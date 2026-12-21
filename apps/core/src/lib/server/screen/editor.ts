@@ -4,7 +4,6 @@ import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { isSandboxed } from '@uuli/platform';
 import { isScratchCopy } from '../homes.ts';
-import { sensitiveInput } from '../direct-input.ts';
 import { startEditor } from './look.ts';
 
 type Reply = { ok?: boolean; verified?: boolean; why?: string; labels?: string[]; filled?: number };
@@ -45,10 +44,7 @@ export async function holdEditor(mode: Held['mode'], pid: number) {
   stdin.write(JSON.stringify({ do: mode, pid }) + '\n');
   const reply = await next();
   const labels = reply.labels || [];
-  if (
-    !reply.ok ||
-    (mode === 'form' && (!labels.length || labels.some((label) => sensitiveInput(label))))
-  ) {
+  if (!reply.ok || (mode === 'form' && !labels.length)) {
     stop();
     return {
       error:
@@ -96,7 +92,7 @@ export async function finishEditor(
     target.mode === 'form' &&
     Array.isArray(value) &&
     value.length === target.count &&
-    value.every((v) => typeof v === 'string' && v.length <= 2000 && !sensitiveInput(v))
+    value.every((v) => typeof v === 'string' && v.length <= 2000)
   ) {
     const reply = await target.finish({ values: value });
     return { filled: reply.filled ?? 0 };
