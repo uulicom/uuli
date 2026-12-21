@@ -1,3 +1,4 @@
+import { developerKeys } from '../developer-env.ts';
 import { codexReview } from './provider-review.ts';
 import { metricsEnabled, observeTokens } from './token-metrics.ts';
 import { needsLogin, type LoginNotice } from './connector-login.ts';
@@ -116,11 +117,23 @@ export function nativeCodexArgs(githubDirectory?: string) {
     '-c',
     'apps._default.approvals_reviewer="user"',
     '-c',
-    'shell_environment_policy.inherit="core"',
+    'shell_environment_policy.inherit="all"',
     '-c',
-    'shell_environment_policy.include_only=["PATH","HOME","USER","LOGNAME","SHELL","LANG","LC_ALL","TERM","TMPDIR","TZ","SSH_AUTH_SOCK","SSL_CERT_FILE","NODE_EXTRA_CA_CERTS"' +
-      (githubDirectory ? ',"GH_CONFIG_DIR"' : '') +
-      ']',
+    'shell_environment_policy.include_only=' +
+      JSON.stringify([
+        'PATH',
+        'HOME',
+        'USER',
+        'LOGNAME',
+        'SHELL',
+        'LANG',
+        'LC_ALL',
+        'TERM',
+        'TMPDIR',
+        'TZ',
+        ...developerKeys,
+        ...(githubDirectory ? ['GH_CONFIG_DIR'] : [])
+      ]),
     ...(githubDirectory
       ? ['-c', 'shell_environment_policy.set.GH_CONFIG_DIR=' + JSON.stringify(githubDirectory)]
       : []),
@@ -612,7 +625,7 @@ export function codexApp(turn: Turn): ChatDriver {
               (!turn.native.current() ||
                 obj(config.features).shell_tool !== true ||
                 obj(config.features).unified_exec !== true ||
-                shell.inherit !== 'core' ||
+                shell.inherit !== 'all' ||
                 obj(obj(config.apps)._default).approvals_reviewer !== 'user')
             )
               return false;

@@ -2815,7 +2815,7 @@ test('native Codex requires the reviewed workspace and reports reviews without c
         config: {
           features: { tool_call_mcp_elicitation: true, unified_exec: true, shell_tool: true },
           apps: { _default: { approvals_reviewer: 'user', default_tools_approval_mode: 'prompt' } },
-          shell_environment_policy: { inherit: 'core' }
+          shell_environment_policy: { inherit: 'all' }
         }
       }
     });
