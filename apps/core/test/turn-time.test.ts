@@ -126,3 +126,20 @@ test('silent native builds stay active until all commands finish, then idle expi
   t.mock.timers.tick(1);
   assert.equal(expired, true);
 });
+
+test('idle time resumes after the last local approval or action finishes', (t) => {
+  const { time, advance, ended } = turn(t);
+  time.activity('tool');
+  const first = time.pauseIdle();
+  const last = time.pauseIdle();
+  advance(CHAT_IDLE_MS * 2);
+  first();
+  first();
+  advance(CHAT_IDLE_MS * 2);
+  assert.equal(ended(), 0);
+  last();
+  advance(CHAT_IDLE_MS - 1);
+  assert.equal(ended(), 0);
+  advance(1);
+  assert.equal(ended(), 1);
+});

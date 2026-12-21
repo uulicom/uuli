@@ -131,6 +131,7 @@ function categoryOf(view: PermitAsk): Category {
   if (local.preview) return local.preview;
   if (local.folderSettings) return 'folder-settings';
   if (local.commit) return 'commit';
+  if (local.install) return 'install';
   if (local.pullRequest) return 'pull-request';
   if (local.nativeCli) return 'native-cli';
   if (local.nativeWork) return 'native-work';

@@ -475,7 +475,7 @@ export function toolArgs(
               url: live.url,
               // JSON responses start only after approval and execution. Claude otherwise
               // stops waiting for HTTP headers after a minute, leaving a live card behind.
-              timeout: 22 * 60_000,
+              timeout: LIVE_SERVER_MS,
               headers: { Authorization: `Bearer ${live.token}` }
             }
           }
@@ -517,11 +517,14 @@ export function toolArgs(
     const auth = `bearer_token_env_var=${JSON.stringify(LIVE_TOKEN_ENV)},default_tools_approval_mode="approve"`;
     table.push(
       `${JSON.stringify(LOOKUP_SERVER)}={url=${JSON.stringify(live.url + '?scope=lookups')},${auth},supports_parallel_tool_calls=true}`,
-      `${JSON.stringify(LIVE_SERVER)}={url=${JSON.stringify(live.url + '?scope=other')},${auth},tool_timeout_sec=660}`
+      `${JSON.stringify(LIVE_SERVER)}={url=${JSON.stringify(live.url + '?scope=other')},${auth},tool_timeout_sec=${LIVE_SERVER_MS / 1000}}`
     );
   }
   return table.length ? ['-c', `mcp_servers={${table.join(',')}}`] : [];
 }
+
+/** Leave time for local approvals and command execution on both providers. */
+export const LIVE_SERVER_MS = 22 * 60_000;
 
 /** How long one request to the asking server may take: the user's wait, and a minute more. */
 export const PERMIT_SERVER_MS = 6 * 60_000;
