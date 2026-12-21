@@ -12,8 +12,19 @@
   import { folderTree } from './folder-tree.ts';
   import type { ChatFolder } from './folders.svelte.ts';
 
-  let { folder, connected, project }: { folder: ChatFolder; project: string; connected: boolean } =
-    $props();
+  let {
+    folder,
+    connected,
+    project,
+    developerIdentity,
+    onConnections
+  }: {
+    folder: ChatFolder;
+    project: string;
+    connected: boolean;
+    developerIdentity?: string;
+    onConnections: (keys: string[]) => void;
+  } = $props();
   let data = $state<{
     githubLogin: string;
     rows: Credential[];
@@ -103,10 +114,23 @@
     void load();
   });
   async function save(input: CliSettings) {
-    const result = await send<{ ok: boolean }>('/api/credentials', 'POST', { cliVariables: input });
+    const identity = !input.chat && connected ? developerIdentity : undefined;
+    const result = await send<{ ok: boolean; connections?: string[] }>('/api/credentials', 'POST', {
+      cliVariables: input,
+      developerIdentity: identity
+    });
     if (!result.ok) return false;
     edit = undefined;
-    message = 'Saved variables for ' + scope + '.';
+    if (result.connections) onConnections(result.connections);
+    message =
+      'Saved variables for ' +
+      scope +
+      '.' +
+      (identity
+        ? result.connections
+          ? ' Auto chats in this folder can use this account.'
+          : ' Review access in the next Auto chat.'
+        : '');
     await load();
     return true;
   }
@@ -208,6 +232,12 @@
         <h3 class="font-semibold">
           {edit.row ? 'Manage ' + edit.row.label : 'New override for ' + scope}
         </h3>
+        {#if !chat && connected && developerIdentity}
+          <p class="text-small text-content-secondary">
+            Saving allows Auto chats in this folder to run any command with this account. Commands
+            can change resources or spend money.
+          </p>
+        {/if}
         <CliVariables
           initial={edit.row}
           source={edit.source}

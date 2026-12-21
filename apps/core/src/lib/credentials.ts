@@ -75,6 +75,7 @@ export type Credential = {
 };
 export type CliProposal = {
   native?: true;
+  developerFolder?: boolean;
   check?: string;
   existing?: 'chat' | 'folder';
   projectTool?: boolean;

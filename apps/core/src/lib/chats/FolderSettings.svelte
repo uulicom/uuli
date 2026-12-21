@@ -48,6 +48,7 @@
     if (tab === 'Development environment') visited = true;
   });
   const initial = untrack(() => defaults);
+  let approvedConnections = $state<string[]>();
   let setup = $state<CheckoutSetup>(
     structuredClone($state.snapshot(initial.checkoutSetup ?? { links: [] }))
   );
@@ -292,11 +293,13 @@
         if (project.trim()) next.project = project.trim();
         if (connections) next.connectors = connections === 'profile';
         if (checkout) next.isolated = checkout === 'new';
-        const keep =
-          (initial.developer?.scope === 'folder' || trusted?.legacy) &&
+        const keep = (initial.developer?.scope === 'folder' || trusted?.legacy) &&
           (checkout === 'current') === (initial.isolated === false) &&
           project.trim() === initial.project &&
-          initial.developer;
+          initial.developer && {
+            ...initial.developer,
+            connections: approvedConnections ?? initial.developer.connections
+          };
         await send('/api/chats/folders/' + encodeURIComponent(folder.id), 'PUT', {
           ...next,
           ...(developer ? { developer: keep || true } : {})
@@ -328,7 +331,7 @@
 
 {#snippet scope()}
   <p class="text-caption text-content-secondary">
-    {#if developer && !ids}Your AI uses its own tools and permission rules in this project.
+    {#if developer && !ids}Auto lets your AI review commands in this project.
     {:else if mode === 'plan'}
       Inspect and plan without making changes.
     {:else if mode === 'ask'}
@@ -781,6 +784,13 @@
               {#key folder.id}<CliAccess
                   {folder}
                   project={initial.project === project ? project : ''}
+                  developerIdentity={developer &&
+                  initial.developer?.scope === 'folder' &&
+                  initial.project === project &&
+                  (checkout === 'current') === (initial.isolated === false)
+                    ? initial.developer.identity
+                    : undefined}
+                  onConnections={(keys) => (approvedConnections = keys)}
                   connected={connections !== 'off'}
                 />{/key}
             {/if}
@@ -838,8 +848,8 @@
         {:else}Each chat starts in an isolated Git worktree.{/if}
       </p>
       <p>
-        Your provider uses its own permissions, project settings and MCP servers and may save
-        session history.
+        Auto lets your provider review commands automatically. It can use project settings and MCP
+        servers and may save session history.
         {#if connections === 'off'}Uuli connections stay off. Your provider’s settings still apply.{/if}
       </p>
       <p>

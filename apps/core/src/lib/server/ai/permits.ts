@@ -740,7 +740,11 @@ export function answerPermit(
     if (selection !== undefined && selection !== 'session' && selection !== 'prefix') return false;
     if (selection === 'prefix' && !p.view.local.repeat.prefix) return false;
     p.view.local.repeat.selected = selection;
-  } else if (allow && p.view.local?.nativeWork && p.view.local.developer) {
+  } else if (
+    allow &&
+    (p.view.local?.nativeWork || p.view.local?.nativeCli) &&
+    p.view.local.developer
+  ) {
     if (selection !== undefined && selection !== 'always') return false;
     p.view.local.developer.selected = selection === 'always';
   } else if (allow && p.view.local?.setupPreview && p.view.local.preview === 'dev-server') {

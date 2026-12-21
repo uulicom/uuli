@@ -28,6 +28,7 @@ import { developerSensitive, sensitiveInput } from '../direct-input.ts';
 
 export interface NativeWork {
   trusted?: boolean;
+  developerFolder?: { id: string; identity: string };
   progress?: (id: string, detail: import('./native-progress.ts').NativeDetail) => void;
   folder: string;
   provider: 'codex' | 'claude';
@@ -264,7 +265,7 @@ export async function offerNativeWork(
             title: 'Use ' + name + ' directly in this checkout?',
             detail:
               provider === 'codex'
-                ? 'Codex uses your profile’s command rules and can edit files in this checkout. Its reviewer can approve network and wider Mac access automatically.'
+                ? 'Codex can edit files in this checkout. Its reviewer can approve network and wider Mac access automatically.'
                 : 'Claude Code uses your profile’s settings and runs commands as your Mac user. Its Auto mode reviews commands without Uuli’s sandbox.'
           },
           fields,
@@ -417,6 +418,10 @@ export async function offerNativeWork(
     notice(name + ' is using native tools in ' + session.shown + ' for this work session.');
   return {
     trusted: !!grant.developer,
+    developerFolder:
+      grant.developer && target?.path.length === 1 && target.identity === grant.developer
+        ? { id: target.id, identity: grant.developer }
+        : undefined,
     folder,
     provider,
     current,
@@ -504,7 +509,7 @@ export async function offerNativeWork(
         return block('credential');
       }
       const approval =
-        shell && cwd === folder && grant.generation && !overrides?.size
+        shell && cwd === folder && grant.generation
           ? nativeApproval(
               [
                 chat,

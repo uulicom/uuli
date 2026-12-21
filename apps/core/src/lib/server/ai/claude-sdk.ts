@@ -129,21 +129,14 @@ async function detachLocalServer(stream: Query) {
 
 // Keep credentials and MCP configuration out of the SDK's generated arguments.
 export function claudeProfileOptions(trusted: boolean, providerTools: boolean): Partial<Options> {
-  // Omission lets Claude resolve the selected profile's permission mode and tool rules.
-  if (trusted)
-    return {
-      persistSession: true,
-      settingSources: ['user', 'project', 'local'],
-      strictMcpConfig: !providerTools
-    };
+  // Native work always comes from Auto. Folder trust controls profile loading.
   return {
-    persistSession: false,
-    settingSources: ['user'],
-    strictMcpConfig: true,
     permissionMode: 'auto',
     askWhenAutoModeCannotCheck: true,
-    allowedTools: [],
-    hooks: claudeGuard
+    persistSession: trusted,
+    settingSources: trusted ? ['user', 'project', 'local'] : ['user'],
+    strictMcpConfig: !trusted || !providerTools,
+    ...(trusted ? {} : { allowedTools: [], hooks: claudeGuard })
   };
 }
 
@@ -490,15 +483,15 @@ export function claudeSdk(turn: Turn): ChatDriver {
             )
           )
             lease?.block('tool');
-          if (
-            turn.native &&
-            event.type === 'system' &&
-            event.subtype === 'init' &&
-            (event.cwd !== turn.cwd ||
-              (!turn.native.trusted && event.permissionMode !== 'auto') ||
-              !turn.native.current())
-          )
-            return false;
+          if (turn.native && event.type === 'system' && event.subtype === 'init') {
+            if (event.cwd !== turn.cwd || !turn.native.current()) return false;
+            if (event.permissionMode !== 'auto') {
+              turn.native.unavailable?.(
+                'Claude did not start in Auto. Check your profile or choose Ask me.'
+              );
+              return false;
+            }
+          }
           if (
             (turn.providerTools || (turn.review && turn.onLoginRequired)) &&
             event.type === 'system' &&

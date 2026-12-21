@@ -69,7 +69,22 @@ export async function POST({ request }) {
       await (await memory()).setSetting(githubKey(folder), login);
       return json({ ok: true });
     }
-    if (body.cliVariables) return json({ ok: await saveCliVariables(body.cliVariables) });
+    if (body.cliVariables) {
+      const input = body.cliVariables;
+      const identity = body.developerIdentity;
+      let savedId: string | undefined;
+      const ok = await saveCliVariables(input, undefined, (id) => {
+        savedId = id;
+      });
+      if (!ok || !savedId || input.chat || typeof identity !== 'string') return json({ ok });
+      const { rememberDeveloperCli } = await import('#lib/server/folder-defaults.ts');
+      const { logApproval } = await import('#lib/server/approval-history.ts');
+      const row = (await credentials()).find((r) => r.id === savedId);
+      if (!row || !(await logApproval(null, 'native-cli', 'allowed', 'folder')))
+        return json({ ok });
+      const connections = await rememberDeveloperCli(input.folder, identity, input.executable, row);
+      return json({ ok, connections });
+    }
     if (
       body.cliAction === true &&
       typeof body.id === 'string' &&

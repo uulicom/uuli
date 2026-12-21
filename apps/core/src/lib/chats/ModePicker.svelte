@@ -90,8 +90,7 @@
     </button>
   </header>
   <p class="text-small text-content-secondary px-5 pb-3">
-    {provider} · These choices control Uuli’s tools in this chat. Your provider’s own permissions still
-    apply.
+    {provider} · Auto uses your provider’s automatic review when supported. Other modes use Uuli’s controls.
   </p>
   <div class="mx-3 grid gap-1">
     {#each modes as mode (mode.value)}

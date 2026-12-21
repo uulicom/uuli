@@ -146,9 +146,12 @@
         <Icon name="lock" size={16} /> Mac Keychain
       </div>
       <p class="text-content-secondary">
-        Save and use lets your AI run any command with this tool for this work session. The tool and
-        its children can read this checkout and use these values and the internet. Your AI receives
-        filtered results. Commands can change your account or spend money.
+        Save and use lets your AI run any command with this tool {setup.developerFolder &&
+        scope === 'folder'
+          ? 'in this session and future Auto chats in this folder'
+          : 'for this work session'}. The tool and its children can read this checkout and use these
+        values and the internet. Your AI receives filtered results. Commands can change your account
+        or spend money.
       </p>
     </div>
   {:else if setup.check}

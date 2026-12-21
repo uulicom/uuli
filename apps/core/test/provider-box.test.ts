@@ -50,7 +50,7 @@ test('native toolchain receives login exports without passing loader variables o
   assert.doesNotMatch(args, /NODE_OPTIONS|DYLD_|GH_TOKEN|NODE_PATH/);
 });
 
-test('trusted developer profiles leave policy and MCP selection to each provider', async () => {
+test('trusted developer profiles keep local settings and MCP selection in Auto', async () => {
   const { trustedCodexArgs } = await import('../src/lib/server/ai/codex-app.ts');
   const { claudeProfileOptions } = await import('../src/lib/server/ai/claude-sdk.ts');
   const env: NodeJS.ProcessEnv = {};
@@ -61,6 +61,8 @@ test('trusted developer profiles leave policy and MCP selection to each provider
     /sandbox|approval|inherit|include_only|memories|mcp_servers/
   );
   assert.deepEqual(claudeProfileOptions(true, true), {
+    permissionMode: 'auto',
+    askWhenAutoModeCannotCheck: true,
     persistSession: true,
     settingSources: ['user', 'project', 'local'],
     strictMcpConfig: false

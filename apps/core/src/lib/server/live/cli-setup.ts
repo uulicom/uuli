@@ -23,7 +23,7 @@ import { sensitiveInput } from '../direct-input.ts';
 import { askLocal, openPermitCall, closePermitCall } from '../ai/permits.ts';
 import { memory } from '@uuli/memory';
 import type { AccessChoice } from '@uuli/contract';
-import { folderDefaults, projectKey } from '../folder-defaults.ts';
+import { folderDefaults, projectKey, rememberDeveloperCli } from '../folder-defaults.ts';
 import { addable } from './write-scope.ts';
 import { executablePin, projectToolPin } from './cli-trust.ts';
 import { macCommandEnv } from './mac-command.ts';
@@ -349,6 +349,11 @@ export async function connectCli(
       if (seen.has(existing.id)) return false;
       seen.add(existing.id);
       reviews.set(turn, seen);
+      const grant = native.developerFolder;
+      const developer: { selected?: boolean } | undefined =
+        grant && grant.id === existing.folder && grant.id === folder?.id && !existing.chat
+          ? {}
+          : undefined;
       const key = binding(file, existing, pin);
       const fresh = async () => {
         const current = await resolve();
@@ -371,9 +376,13 @@ export async function connectCli(
           call,
           {
             nativeCli: true,
-            title: 'Allow this saved CLI for this session?',
-            detail:
-              'Any command using this tool can use the selected account until this session ends. It can change or delete remote resources and spend money.'
+            developer,
+            title: developer
+              ? 'Allow this saved CLI in Developer Mode?'
+              : 'Allow this saved CLI for this session?',
+            detail: developer
+              ? 'Folder access allows any command with this account in current and future Auto chats in this folder. Commands can change or delete resources and spend money.'
+              : 'Any command using this tool can use the selected account until this session ends. It can change or delete remote resources and spend money.'
           },
           {
             Account: existing.label,
@@ -383,7 +392,15 @@ export async function connectCli(
           },
           signal
         );
-        return !!yes && (await fresh()) && native.addConnection(file, existing, pin);
+        if (!yes || !(await fresh())) return false;
+        if (developer?.selected && grant) {
+          if (
+            !(await rememberDeveloperCli(grant.id, grant.identity, file, existing, pin)) ||
+            !(await fresh())
+          )
+            return false;
+        }
+        return native.addConnection(file, existing, pin);
       } finally {
         closePermitCall(call);
       }
@@ -581,6 +598,7 @@ export async function connectCli(
       'No card was shown. Provide required variableNames and separate optionalVariableNames without overlaps. Include setupSteps explaining where to obtain each required or optional value, with minimum permissions. Never request values in chat.'
     );
   const setup = {
+    developerFolder: !!folder && turn.native?.developerFolder?.id === folder.id,
     native: !checking && tool && turn.native?.current() ? (true as const) : undefined,
     check: tool && args ? [name, ...args].join(' ') : undefined,
     existing: checking ? (existing.chat ? ('chat' as const) : ('folder' as const)) : undefined,
@@ -735,7 +753,21 @@ export async function connectCli(
         saved.id === savedId &&
         turn.native?.addConnection(tool.file, saved, tool.pin)
       ) {
-        turn.decision?.('You allowed this CLI for the work session.');
+        const grant = turn.native.developerFolder;
+        if (scope === 'folder' && grant && setup.developerFolder) {
+          const remembered = await rememberDeveloperCli(
+            grant.id,
+            grant.identity,
+            tool.file,
+            saved,
+            tool.pin
+          ).catch(() => undefined);
+          turn.decision?.(
+            remembered
+              ? 'You allowed this CLI for Auto chats in this folder.'
+              : 'Folder approval changed. CLI access applies to this session only.'
+          );
+        } else turn.decision?.('You allowed this CLI for the work session.');
         return actionResult(
           savedNote +
             'CLI access approved for this work session. Continue now with folder_settings run_cli using this CLI name and literal args. No command ran yet.',

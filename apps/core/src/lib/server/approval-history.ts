@@ -195,7 +195,12 @@ export function permitAudit(view: PermitAsk) {
       recorded &&
       decision === 'allowed' &&
       view.local?.credential?.nativeAccess &&
-      !(await log('native-cli', 'session'))
+      !(await log(
+        'native-cli',
+        view.local.credential.cliSetup?.developerFolder && view.local.credential.scope === 'folder'
+          ? 'folder'
+          : 'session'
+      ))
     )
       return false;
     const batch = view.chats?.choice;

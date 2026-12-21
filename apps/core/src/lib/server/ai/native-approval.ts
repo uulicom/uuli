@@ -49,12 +49,39 @@ export function commandPrefix(command: string) {
   return options && argv.slice(2).every((arg) => options.includes(arg)) ? prefix : undefined;
 }
 
+// Check syntax only. The card, prefix check and digest always use the original
+// text, including quotes, spacing, redirects and every stage of a pipeline.
+function repeatable(command: string) {
+  if (command.length > 4096 || /[^\x20-\x7e]/.test(command)) return false;
+  if (/^[A-Za-z0-9_./-]+(?: [A-Za-z0-9_./:@=-]+)*$/.test(command)) return true;
+
+  // A quoted pipe can be part of a search pattern. Leave unmatched quotes
+  // and expanding double quotes in place so the literal word check fails.
+  const shape = command.replace(/'[^']*'|"[^"$!`\\]*"/g, '@');
+  const steps = shape.split(';');
+  return steps.every((step) =>
+    step.split('|').every((stage, index) => {
+      const [program, ...args] = stage.trim().split(/ +/);
+      if (!/^[A-Za-z0-9_./-]+$/.test(program)) return false;
+      const name = program.split('/').at(-1)!;
+      if (index > 0) {
+        if (!/^(?:head|tail|grep|egrep|fgrep|rg|cut|sort|uniq|wc|tr|jq|cat)$/.test(name))
+          return false;
+      } else if (steps.length > 1) {
+        // Tool discovery often checks PATH and then lists project binaries.
+        if (!/^(?:which|type|ls)$/.test(name)) return false;
+      } else if (/^(?:sh|bash|zsh|fish|dash|ksh|eval|exec|env|sudo)$/.test(name)) return false;
+      return args.every((arg) => /^(?:[A-Za-z0-9_./:@=-]+|2>&1|[12]?>\/dev\/null)$/.test(arg));
+    })
+  );
+}
+
 // Only digests live in memory. Session and approval generation prevent reuse
 // after an end, revocation, account change or replacement of the checkout.
 const remembered = new Set<string>();
 type Choice = NonNullable<NonNullable<PermitAsk['local']>['repeat']>;
 export function nativeApproval(scope: string[], command: string) {
-  if (!/^[A-Za-z0-9_./-]+(?: [A-Za-z0-9_./:@=-]+)*$/.test(command) || command.length > 4096) return;
+  if (!repeatable(command)) return;
   const prefix = commandPrefix(command);
   const digest = (kind: string, value: string) =>
     createHash('sha256')

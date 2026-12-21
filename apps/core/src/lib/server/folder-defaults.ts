@@ -344,6 +344,65 @@ export async function folderDefaults(id: string) {
   return safeFolderDefaults(r.rows[0].value ?? {});
 }
 
+// Add only the binding reviewed by the user. Replacing a credential or its
+// executable changes the binding. Do not restart the session that just saved it.
+export async function rememberDeveloperCli(
+  id: string,
+  identity: string,
+  file: string,
+  row: import('../credentials.ts').Credential,
+  expectedPin?: string
+) {
+  if (row.folder !== id || row.chat || !row.keychain || !row.variables?.length) return;
+  const { binding } = await import('./ai/native-work.ts');
+  const { executablePin, projectToolPin } = await import('./live/cli-trust.ts');
+  const { cliTarget } = await import('../credentials.ts');
+  if (file !== cliTarget(row.target)[0]) return;
+  const mem = await memory();
+  const access = await mem.getSetting<AccessChoice>('access');
+  return mem.db.transaction(async (tx) => {
+    await tx.query('select id from chat_folders where id=$1 for update', [id]);
+    const { rows } = await tx.query<{ value: FolderDefaults }>(
+      'select value from settings where key=$1 for update',
+      [folderKey(id)]
+    );
+    const defaults = rows[0]?.value;
+    const grant = defaults?.developer;
+    if (
+      !defaults?.project ||
+      defaults.connectors === false ||
+      grant?.scope !== 'folder' ||
+      !identity ||
+      grant.identity !== identity
+    )
+      return;
+    const root = addable(defaults.project, access);
+    if (
+      !root.ok ||
+      developerIdentity(id, root.path, undefined, defaults.isolated === false) !== identity
+    )
+      return;
+    const pin = row.projectToolPin
+      ? projectToolPin(file, root.path)
+      : executablePin(file, root.path);
+    if (
+      !pin ||
+      (row.projectToolPin && pin !== row.projectToolPin) ||
+      (expectedPin && pin !== expectedPin)
+    )
+      return;
+    const key = binding(file, row, pin);
+    if (!grant.connections.includes(key)) {
+      grant.connections.push(key);
+      await tx.query('update settings set value=$2::jsonb where key=$1', [
+        folderKey(id),
+        JSON.stringify(defaults)
+      ]);
+    }
+    return grant.connections;
+  });
+}
+
 // Only the settings screen and an explicit native access card can create trust.
 export async function saveDefaults(
   id: string,

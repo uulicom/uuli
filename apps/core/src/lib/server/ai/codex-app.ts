@@ -157,17 +157,17 @@ export function nativeCodexArgs(githubDirectory?: string) {
   ];
 }
 
-function nativePolicy(data: Frame, cwd: string) {
+function nativePolicy(data: Frame, trusted: boolean) {
   const policy = obj(data.sandbox);
+  if (data.approvalsReviewer !== 'auto_review' || policy.type !== 'workspaceWrite') return false;
+  // A trusted profile can configure its own workspace-write options.
+  if (trusted) return true;
   return (
-    data.cwd === cwd &&
-    data.approvalsReviewer === 'auto_review' &&
-    policy.type === 'workspaceWrite' &&
     policy.networkAccess === false &&
     policy.excludeTmpdirEnvVar === true &&
     policy.excludeSlashTmp === true &&
     Array.isArray(policy.writableRoots) &&
-    policy.writableRoots.every((root) => root === cwd)
+    policy.writableRoots.every((root) => root === data.cwd)
   );
 }
 
@@ -707,6 +707,12 @@ export function codexApp(turn: Turn): ChatDriver {
                 obj(obj(config.apps)._default).approvals_reviewer !== 'user')
             )
               return false;
+            // A resumed thread may have been started under different profile defaults.
+            const mode = {
+              approvalPolicy: 'on-request',
+              approvalsReviewer: turn.native ? 'auto_review' : 'user',
+              sandbox: turn.native ? 'workspace-write' : 'read-only'
+            };
             fresh = {
               id: 2,
               method: 'thread/start',
@@ -723,13 +729,7 @@ export function codexApp(turn: Turn): ChatDriver {
                       )
                     : undefined,
                 model: turn.model,
-                ...(turn.native?.trusted
-                  ? {}
-                  : {
-                      approvalPolicy: 'on-request',
-                      approvalsReviewer: turn.native ? 'auto_review' : 'user',
-                      sandbox: turn.native ? 'workspace-write' : 'read-only'
-                    }),
+                ...mode,
                 dynamicTools: uploads
                   ? [uploads.spec]
                   : turn.catalog
@@ -748,6 +748,7 @@ export function codexApp(turn: Turn): ChatDriver {
                     method: 'thread/resume',
                     params: {
                       threadId: resuming,
+                      ...mode,
                       cwd: turn.cwd,
                       model: turn.model,
                       developerInstructions: turn.system,
@@ -761,15 +762,25 @@ export function codexApp(turn: Turn): ChatDriver {
             if (
               !thread ||
               (resuming && resuming !== thread) ||
-              (turn.native?.trusted
-                ? !turn.native.current() || data.cwd !== turn.cwd
-                : obj(data.thread).ephemeral !== true ||
-                  data.approvalPolicy !== 'on-request' ||
-                  (turn.native
-                    ? !turn.native.current() || !nativePolicy(data, turn.cwd)
-                    : data.approvalsReviewer !== 'user' ||
-                      obj(data.sandbox).type !== 'readOnly' ||
-                      obj(data.sandbox).networkAccess !== false))
+              (!turn.native?.trusted && obj(data.thread).ephemeral !== true)
+            )
+              return false;
+            if (turn.native) {
+              if (!turn.native.current() || data.cwd !== turn.cwd) return false;
+              if (
+                data.approvalPolicy !== 'on-request' ||
+                !nativePolicy(data, !!turn.native.trusted)
+              ) {
+                turn.native.unavailable?.(
+                  'Codex did not start in Auto. Check your profile or choose Ask me.'
+                );
+                return false;
+              }
+            } else if (
+              data.approvalPolicy !== 'on-request' ||
+              data.approvalsReviewer !== 'user' ||
+              obj(data.sandbox).type !== 'readOnly' ||
+              obj(data.sandbox).networkAccess !== false
             )
               return false;
             link?.accept(thread);
