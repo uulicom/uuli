@@ -160,7 +160,7 @@ test('a malformed CLI or a mismatched profile cannot reach the process runner', 
 test('every registered cloud provider stays blocked in Private Mode, even with a local-looking model', async () => {
   const fake = install(() => ({ text: 'unexpected' }));
   const { cloudProviders } = await import('../src/lib/server/gate/provider.ts');
-  assert.deepEqual(cloudProviders, ['claude', 'codex', 'grok']);
+  assert.deepEqual(cloudProviders, ['claude', 'codex', 'grok', 'agy']);
   const request = await ask('sort');
   await setAccess({ privateMode: true });
   for (const cli of cloudProviders) {

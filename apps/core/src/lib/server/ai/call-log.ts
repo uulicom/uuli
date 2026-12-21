@@ -74,9 +74,12 @@ export interface Heard {
   event: Record<string, unknown>;
 }
 
-// Only the provider's final usage counts. A cached subset in Codex is already
+// Only the provider's final usage counts. A cached subset in Codex and Antigravity is already
 // inside input_tokens. Claude reports cache writes and reads separately.
-export function tokenCounts(usage: unknown, cli: 'claude' | 'grok' | 'codex'): TokenCounts {
+export function tokenCounts(
+  usage: unknown,
+  cli: 'claude' | 'grok' | 'codex' | 'agy' | 'ollama'
+): TokenCounts {
   if (!usage || typeof usage !== 'object') return { tokens: null };
   const u = usage as Record<string, unknown>;
   const count = (v: unknown) =>
@@ -84,7 +87,7 @@ export function tokenCounts(usage: unknown, cli: 'claude' | 'grok' | 'codex'): T
   const input = count(u.input_tokens) ?? count(u.prompt_tokens);
   const output = count(u.output_tokens) ?? count(u.completion_tokens);
   const cache =
-    cli === 'codex'
+    cli === 'codex' || cli === 'agy'
       ? 0
       : (count(u.cache_creation_input_tokens) ?? 0) + (count(u.cache_read_input_tokens) ?? 0);
   const known = (input ?? 0) + cache + (output ?? 0);

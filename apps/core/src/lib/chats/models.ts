@@ -47,6 +47,7 @@ export type FolderDefaults = {
 };
 export interface ModelOption {
   id: string;
+  label?: string;
   efforts: string[];
   defaultEffort: string;
 }

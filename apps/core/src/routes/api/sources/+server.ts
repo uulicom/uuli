@@ -23,7 +23,13 @@ const EVERYDAY = [
 
 /** Sum transcript file sizes from directory entries, without opening a session or following links. */
 async function transcriptBytes(cli: AgentCli, profile: string): Promise<number> {
-  const roots = cli === 'claude' ? ['projects'] : ['sessions', 'archived_sessions'];
+  if (cli === 'ollama') return 0;
+  const roots =
+    cli === 'claude'
+      ? ['projects']
+      : cli === 'agy'
+        ? ['conversations']
+        : ['sessions', 'archived_sessions'];
   const pending: string[] = [];
   for (const root of roots) {
     const path = join(profile, root);
@@ -74,11 +80,15 @@ export async function GET(event?: { url: URL }) {
                 primary: false,
                 transcriptBytes: 0,
                 setup:
-                  agent.cli === 'grok'
-                    ? 'grok login'
-                    : agent.cli === 'claude'
-                      ? 'claude auth login'
-                      : 'codex login'
+                  agent.cli === 'ollama'
+                    ? undefined
+                    : agent.cli === 'grok'
+                      ? 'grok login'
+                      : agent.cli === 'agy'
+                        ? 'agy login'
+                        : agent.cli === 'claude'
+                          ? 'claude auth login'
+                          : 'codex login'
               });
             }
             continue;

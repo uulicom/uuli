@@ -10,7 +10,7 @@ import {
 } from './ai/purposes.ts';
 
 const count = z.int().nonnegative();
-const provider = z.enum(['claude', 'codex', 'grok']);
+const provider = z.enum(['claude', 'codex', 'grok', 'agy', 'ollama']);
 const purpose = z.enum(Object.keys(AI_PURPOSES) as AiPurpose[]);
 const model = z.enum([
   'default',
@@ -29,7 +29,16 @@ const model = z.enum([
   'gpt-5.4',
   'gpt-5.4-mini',
   'gpt-5.5',
-  'grok-4'
+  'grok-4',
+  'gemini-4-neon-high',
+  'gemini-4-neon-xhigh',
+  'gemini-4-neon-medium',
+  'gemini-4-neon-low',
+  'gemini-4-carbon-high',
+  'gemini-4-carbon-medium',
+  'gemini-4-hydrogen-high',
+  'gemini-4-hydrogen-medium',
+  'gemini-pro-orchestrator-neon'
 ]);
 export function requestedModel(value?: string) {
   return value ? (model.safeParse(value).data ?? 'other') : 'default';

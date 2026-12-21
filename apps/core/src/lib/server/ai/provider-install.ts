@@ -3,6 +3,7 @@ import { lstat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentCli } from '@uuli/contract';
+import { defaultProfileDir } from '@uuli/funnel';
 import { findTool, isSandboxed, os, pathDirs, run } from '@uuli/platform';
 import type { ProviderProgress, WelcomeAgent } from '#lib/api.ts';
 import { ownProfileDir } from '../agent-env.ts';
@@ -31,6 +32,7 @@ const vendors = {
 } as const;
 
 type Job = { id: string; progress: ProviderProgress };
+type InstallableCli = keyof typeof vendors;
 const jobs = new Map<AgentCli, Job>();
 const realMac = () => os === 'darwin' && !isSandboxed() && readHome() === homedir();
 
@@ -39,7 +41,7 @@ const realMac = () => os === 'darwin' && !isSandboxed() && readHome() === homedi
 export function installationChoices(clients: WelcomeAgent[]): WelcomeAgent[] {
   if (!realMac()) return clients;
   const choices = clients.filter((a) => a.path && !jobs.get(a.cli)?.progress.pending);
-  for (const cli of Object.keys(vendors) as AgentCli[]) {
+  for (const cli of Object.keys(vendors) as InstallableCli[]) {
     if (choices.some((a) => a.cli === cli)) continue;
     choices.push({
       cli,
@@ -50,7 +52,7 @@ export function installationChoices(clients: WelcomeAgent[]): WelcomeAgent[] {
       installing: jobs.get(cli)?.progress.pending,
       profiles: [
         {
-          dir: join(homedir(), '.' + cli),
+          dir: defaultProfileDir(homedir(), cli),
           label: 'Default',
           account: null,
           connected: false,
@@ -70,22 +72,23 @@ export function installationProgress(id: unknown) {
 export function installProvider(cli: AgentCli): ProviderProgress {
   if (!realMac() || !Object.hasOwn(vendors, cli))
     return { ok: false, message: 'Install from Uuli on your Mac.' };
-  const active = jobs.get(cli)?.progress;
+  const target = cli as InstallableCli;
+  const active = jobs.get(target)?.progress;
   if (active?.pending) return active;
   const id = randomUUID();
   const job: Job = {
     id,
     progress: { ok: false, pending: id, message: 'Downloading the installer…' }
   };
-  jobs.set(cli, job);
+  jobs.set(target, job);
   // Leaving the picker must not interrupt an install or start a login in the background.
-  void install(cli, job).catch(() => {
+  void install(target, job).catch(() => {
     job.progress = { ok: false, message: 'Couldn’t finish the install. Try again.' };
   });
   return job.progress;
 }
 
-async function install(cli: AgentCli, job: Job) {
+async function install(cli: InstallableCli, job: Job) {
   const dirs = await pathDirs();
   const home = homedir();
   const vendor = vendors[cli];

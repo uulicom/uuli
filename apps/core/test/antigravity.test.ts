@@ -1,0 +1,565 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { after, before, beforeEach, describe, test } from 'node:test';
+import type { AccessChoice, AgentChoice } from '@uuli/contract';
+import { emptyMemory, useThrowawayHome } from './home.ts';
+
+const root = useThrowawayHome('antigravity');
+const home = process.env.HOME!;
+const agyProfile = join(home, '.gemini', 'antigravity-cli');
+mkdirSync(agyProfile, { recursive: true });
+const initialSettings = JSON.stringify({ model: 'gemini-4-neon-high', agentMode: 'accept-edits' });
+writeFileSync(join(agyProfile, 'settings.json'), initialSettings);
+process.env.UULI_SCAN_HOME = home;
+
+const { memory } = await import('@uuli/memory');
+const { agyAccount, defaultProfileDir, profileLabelFor } = await import('@uuli/funnel');
+const { findProfiles } = await import('../../../packages/funnel/src/agents-detect.ts');
+const { callAi } = await import('../src/lib/server/ai/call.ts');
+const { openGate } = await import('../src/lib/server/gate/index.ts');
+const { useCliRunner } = await import('../src/lib/server/ai/run.ts');
+type CliRun = import('../src/lib/server/ai/run.ts').CliRun;
+const { providerDrivers } = await import('../src/lib/server/ai/provider-driver.ts');
+const {
+  AGY_FALLBACK_MODELS,
+  agyAnswer,
+  agyContextLimit,
+  agyResultMeta,
+  agyStreamAdapter,
+  agyToolsUsed,
+  agyTurn,
+  parseAgyModels,
+  refreshAgyPlanUsage,
+  resolveAgyModel,
+  useAgyModelLister,
+  useAgyUsageReader
+} = await import('../src/lib/server/ai/antigravity.ts');
+const { clearPlan, planUsage } = await import('../src/lib/server/ai/plan-usage.ts');
+const { openTurn } = await import('../src/lib/server/live/turn.ts');
+await import('./no-codex-system-files.ts');
+
+const AGY_AGENT: AgentChoice = { cli: 'agy', profileDir: agyProfile };
+
+describe('Antigravity detection and model discovery', () => {
+  after(() => useAgyModelLister(null));
+
+  test('uses ~/.gemini/antigravity-cli as default profile dir and discovers profiles', async () => {
+    assert.equal(defaultProfileDir(home, 'agy'), agyProfile);
+    assert.equal(profileLabelFor({ cli: 'agy', profileDir: agyProfile }, home), 'Default');
+    const found = await findProfiles(home, 'agy');
+    assert.deepEqual(found, [agyProfile]);
+  });
+
+  test('parses agy login --status output', () => {
+    assert.equal(
+      agyAccount('Signed in as robin.example@example.com (Google OAuth).\n', true),
+      'robin.example@example.com'
+    );
+    assert.equal(agyAccount('Signed in.\n', true), 'signed in');
+    assert.equal(agyAccount('Not signed in.\n', false), null);
+  });
+
+  test('groups agy models reasoning variants into clean base models with efforts', () => {
+    const raw = [
+      '\r⠋ Fetching available models...\r⠙ Fetching available models...\rgemini-4-neon-high            Gemini Neon (High)',
+      'gemini-4-neon-xhigh           Gemini Neon (XHigh)',
+      'gemini-4-neon-medium          Gemini Neon (Medium)',
+      'gemini-4-neon-low             Gemini Neon (Low)',
+      'gemini-4-carbon-medium        Gemini Carbon (Medium)',
+      'gemini-4-carbon-high          Gemini Carbon (High)',
+      'gemini-4-carbon-low           Gemini Carbon (Low)',
+      'gemini-pro-orchestrator-neon  Orchestrator (Neon)',
+      'claude-opus-5-5-low           Claude Opus 5.5 (Low)',
+      'claude-opus-5-5-medium        Claude Opus 5.5 (Medium)',
+      'claude-opus-5-5-high          Claude Opus 5.5 (High)'
+    ].join('\n');
+    const parsed = parseAgyModels(raw);
+    assert.deepEqual(parsed, [
+      {
+        id: 'gemini-4-neon',
+        label: 'Gemini Neon',
+        efforts: ['low', 'medium', 'high', 'xhigh'],
+        defaultEffort: 'high'
+      },
+      {
+        id: 'gemini-4-carbon',
+        label: 'Gemini Carbon',
+        efforts: ['low', 'medium', 'high'],
+        defaultEffort: 'medium'
+      },
+      {
+        id: 'gemini-pro-orchestrator-neon',
+        label: 'Orchestrator (Neon)',
+        efforts: ['low', 'medium', 'high', 'xhigh'],
+        defaultEffort: ''
+      },
+      {
+        id: 'claude-opus-5-5',
+        label: 'Claude Opus 5.5',
+        efforts: ['low', 'medium', 'high'],
+        defaultEffort: 'medium'
+      }
+    ]);
+  });
+
+  test('provider driver normalizes suffixed settings.json model into base model plus reasoning effort', async () => {
+    useAgyModelLister(async () =>
+      [
+        'gemini-4-neon-high          Gemini Neon (High)',
+        'gemini-4-neon-xhigh         Gemini Neon (XHigh)',
+        'gemini-4-neon-low           Gemini Neon (Low)',
+        'gemini-4-hydrogen-medium    Gemini Hydrogen (Medium)',
+        'gemini-pro-orchestrator     Orchestrator (Carbon)'
+      ].join('\n')
+    );
+    const out = await providerDrivers.agy.discoverModels({ profileDir: agyProfile });
+    assert.deepEqual(out.inherited, { model: 'gemini-4-neon', effort: 'high' });
+    assert.deepEqual(
+      out.models.map((m) => m.id),
+      ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-pro-orchestrator']
+    );
+    assert.deepEqual(resolveAgyModel('gemini-4-neon', 'xhigh'), { model: 'gemini-4-neon-xhigh' });
+    assert.deepEqual(resolveAgyModel('gemini-4-neon', ''), { model: 'gemini-4-neon-high' });
+    assert.deepEqual(resolveAgyModel('gemini-pro-orchestrator', 'high'), {
+      model: 'gemini-pro-orchestrator',
+      effort: 'high'
+    });
+  });
+
+  test('falls back to grouped default model list when lister fails', async () => {
+    useAgyModelLister(async () => null);
+    const out = await providerDrivers.agy.discoverModels({ profileDir: agyProfile });
+    assert.equal(out.models.length, AGY_FALLBACK_MODELS.length);
+    assert.deepEqual(out.inherited, { model: 'gemini-4-neon', effort: 'high' });
+  });
+
+  test('defaults inherited model and reasoning when settings.json omits model', async () => {
+    const emptyProfile = join(home, '.gemini', 'antigravity-empty');
+    mkdirSync(emptyProfile, { recursive: true });
+    writeFileSync(join(emptyProfile, 'settings.json'), JSON.stringify({ trustedWorkspaces: [] }));
+    useAgyModelLister(
+      async () =>
+        'gemini-4-neon-high  Gemini Neon (High)\ngemini-4-neon-xhigh  Gemini Neon (XHigh)\ngemini-4-neon-low  Gemini Neon (Low)\n'
+    );
+    const out = await providerDrivers.agy.discoverModels({ profileDir: emptyProfile });
+    assert.deepEqual(out.inherited, { model: 'gemini-4-neon', effort: 'high' });
+  });
+
+  test('reads 5h and weekly quota windows from agy usage --json', async () => {
+    clearPlan(AGY_AGENT);
+    const futureWeek = new Date(Date.now() + 3 * 24 * 3600_000).toISOString();
+    const future5h = new Date(Date.now() + 4 * 3600_000).toISOString();
+    useAgyUsageReader(async () =>
+      JSON.stringify({
+        status: 'SUCCESS',
+        command: {
+          name: 'usage',
+          data: {
+            groups: [
+              {
+                name: 'Gemini Models',
+                buckets: [
+                  { window: 'weekly', remaining_fraction: 0.875, reset_time: futureWeek },
+                  { window: '5h', remaining_fraction: 0.625, reset_time: future5h }
+                ]
+              },
+              {
+                name: 'Claude and GPT models',
+                buckets: [
+                  { window: 'weekly', remaining_fraction: 0.5, reset_time: futureWeek },
+                  { window: '5h', remaining_fraction: 0.25, reset_time: future5h }
+                ]
+              }
+            ]
+          }
+        }
+      })
+    );
+    try {
+      await refreshAgyPlanUsage(AGY_AGENT, 'gemini-4-neon');
+      const gemini = planUsage(AGY_AGENT);
+      assert.equal(gemini?.week?.left, 87.5);
+      assert.equal(gemini?.fiveHours?.left, 62.5);
+      assert.equal(gemini?.week?.resetsAt, Date.parse(futureWeek));
+
+      clearPlan(AGY_AGENT);
+      await refreshAgyPlanUsage(AGY_AGENT, 'claude-opus-5-5');
+      const claudeGroup = planUsage(AGY_AGENT);
+      assert.equal(claudeGroup?.week?.left, 50);
+      assert.equal(claudeGroup?.fiveHours?.left, 25);
+    } finally {
+      useAgyUsageReader(null);
+      clearPlan(AGY_AGENT);
+    }
+  });
+});
+
+describe('Antigravity stream parsing and tool accounting', () => {
+  const sampleStream = [
+    JSON.stringify({
+      event: 'init',
+      conversation_id: '11111111-2222-4333-8444-555555555555',
+      init: { model: 'gemini-4-neon-high' }
+    }),
+    JSON.stringify({
+      event: 'step_update',
+      step_update: {
+        step_index: 1,
+        state: 'ACTIVE',
+        step_type: 'tool',
+        tool_name: 'call_mcp_tool',
+        tool_info: {
+          name: 'call_mcp_tool',
+          parameters: {
+            ServerName: 'uuli-local',
+            ToolName: 'search_memory',
+            Arguments: { query: 'plans' }
+          }
+        }
+      }
+    }),
+    JSON.stringify({
+      event: 'step_update',
+      step_update: {
+        step_index: 1,
+        state: 'DONE',
+        step_type: 'tool',
+        tool_name: 'call_mcp_tool',
+        tool_info: {
+          name: 'call_mcp_tool',
+          parameters: {
+            ServerName: 'uuli-local',
+            ToolName: 'search_memory',
+            Arguments: { query: 'plans' }
+          },
+          output: 'Found 2 lines'
+        }
+      }
+    }),
+    JSON.stringify({
+      event: 'step_update',
+      step_update: {
+        step_index: 2,
+        state: 'ACTIVE',
+        step_type: 'agent_response',
+        text_delta: 'Hello '
+      }
+    }),
+    JSON.stringify({
+      event: 'step_update',
+      step_update: {
+        step_index: 2,
+        state: 'DONE',
+        step_type: 'agent_response',
+        text_delta: 'world'
+      }
+    }),
+    JSON.stringify({
+      event: 'result',
+      result: {
+        conversation_id: '11111111-2222-4333-8444-555555555555',
+        status: 'SUCCESS',
+        response: 'Hello world',
+        structured_output: { answer: 'Hello world', sources: [] },
+        duration_seconds: 1.5,
+        num_turns: 2,
+        usage: {
+          input_tokens: 1200,
+          output_tokens: 45,
+          thinking_tokens: 15,
+          cache_read_tokens: 400,
+          total_tokens: 1245
+        }
+      }
+    })
+  ].join('\n');
+
+  test('extracts structured output, metadata and tool usage', () => {
+    const meta = agyResultMeta(sampleStream);
+    assert.equal(meta.conversationId, '11111111-2222-4333-8444-555555555555');
+    assert.equal(meta.numTurns, 2);
+    assert.equal(meta.durationMs, 1500);
+    assert.deepEqual(agyAnswer<{ answer: string; sources: number[] }>(sampleStream, true), {
+      ok: true,
+      value: { answer: 'Hello world', sources: [] }
+    });
+    assert.deepEqual(agyAnswer<string>(sampleStream, false), {
+      ok: true,
+      value: 'Hello world'
+    });
+    assert.deepEqual(agyToolsUsed(sampleStream), [
+      { server: 'uuli-local', tool: 'search_memory', n: 1, done: 1 }
+    ]);
+  });
+
+  test('adapts agy NDJSON into normalized stream events, context.window and conversation_id', () => {
+    const events: Record<string, unknown>[] = [];
+    let convId = '';
+    const adapt = agyStreamAdapter((e) => events.push(e), {
+      onConversationId: (id) => (convId = id)
+    });
+    for (const line of sampleStream.split('\n')) adapt(line);
+    assert.equal(convId, '11111111-2222-4333-8444-555555555555');
+    const toolUse = events.find((e) => e.type === 'assistant') as
+      { message: { content: { name: string; input: Record<string, unknown> }[] } } | undefined;
+    assert.equal(toolUse?.message.content[0].name, 'mcp__uuli-local__search_memory');
+    assert.deepEqual(toolUse?.message.content[0].input, { query: 'plans' });
+    const toolResult = events.find((e) => e.type === 'user') as
+      { message: { content: { content: string }[] } } | undefined;
+    assert.equal(toolResult?.message.content[0].content, 'Found 2 lines');
+    const ctx = events.findLast((e) => e.type === 'context.window') as
+      { used: number; limit: number } | undefined;
+    assert.deepEqual(ctx, {
+      type: 'context.window',
+      used: 1645,
+      limit: agyContextLimit('gemini-4-neon-high')
+    });
+    assert.ok(events.some((e) => e.type === 'result'));
+  });
+
+  test('passes private --add-dir MCP config in native Auto mode without writing to the worktree', async () => {
+    const callDir = join(root, 'agy-native-call');
+    mkdirSync(callDir, { recursive: true });
+    let captured: CliRun | null = null;
+    await agyTurn(
+      {
+        agent: AGY_AGENT,
+        cwd: callDir,
+        system: 'Sys',
+        prompt: 'Check workers',
+        pictures: [],
+        search: false,
+        live: { url: 'http://127.0.0.1:4600/mcp/local', token: 'secret-tok' },
+        native: {
+          trusted: true,
+          folder: join(root, 'fake-worktree'),
+          provider: 'agy',
+          current: () => true,
+          connection: () => true,
+          addConnection: () => true,
+          review: async () => {},
+          command: async () => true
+        },
+        schema: null,
+        model: 'gemini-4-neon',
+        effort: 'high',
+        ms: 5000
+      },
+      async (r) => {
+        captured = r;
+        return { code: 0, stdout: '', stderr: '', timedOut: false };
+      }
+    );
+    assert.ok(captured);
+    const ran = captured as CliRun;
+    assert.ok(ran.args.includes('--mode'));
+    assert.ok(ran.args.includes('--dangerously-skip-permissions'));
+    const addIdx = ran.args.indexOf('--add-dir');
+    assert.ok(addIdx >= 0);
+    assert.equal(ran.args[addIdx + 1], callDir);
+    assert.ok(existsSync(join(callDir, '.agents', 'mcp_config.json')));
+    assert.ok(!ran.args.includes('--sandbox'));
+  });
+});
+
+describe('callAi integration with Antigravity', () => {
+  before(emptyMemory);
+  beforeEach(async () => {
+    const mem = await memory();
+    await mem.db.query('delete from egress');
+    await mem.setSetting('access', {
+      sources: {},
+      folders: [],
+      agent: AGY_AGENT,
+      aiReadsText: true,
+      liveReads: true
+    } satisfies AccessChoice);
+  });
+  after(() => useCliRunner(null));
+
+  test('runs isolated non-native structured call, writes ledger row and never mutates settings.json', async () => {
+    let seen: CliRun | null = null;
+    let schemaContents = '';
+    let settingsMode = 0;
+    useCliRunner(async (run) => {
+      seen = run;
+      const sIdx = run.args.indexOf('--json-schema');
+      assert.ok(sIdx >= 0, 'passed --json-schema');
+      schemaContents = readFileSync(run.args[sIdx + 1], 'utf8');
+      const setIdx = run.args.indexOf('--settings');
+      assert.ok(setIdx >= 0, 'passed --settings');
+      settingsMode = statSync(run.args[setIdx + 1]).mode & 0o777;
+      const lines = [
+        JSON.stringify({ event: 'init', conversation_id: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee' }),
+        JSON.stringify({
+          event: 'result',
+          result: {
+            conversation_id: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+            status: 'SUCCESS',
+            response: '{"answer":"Ready"}',
+            structured_output: { answer: 'Ready' },
+            usage: { input_tokens: 100, output_tokens: 20, total_tokens: 120 }
+          }
+        })
+      ];
+      for (const l of lines) run.onLine?.(l);
+      return { code: 0, stdout: lines.join('\n'), stderr: '', timedOut: false };
+    });
+
+    const gate = await openGate('chat');
+    const sealed = await gate.seal({ system: ['You are Uuli.'], prompt: ['Say ready.'] });
+    const res = await callAi<{ answer: string }>({
+      agent: AGY_AGENT,
+      system: sealed.system,
+      prompt: sealed.prompt,
+      model: 'gemini-4-neon',
+      effort: 'xhigh',
+      schema: { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'] },
+      ms: 5000
+    });
+
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.value, { answer: 'Ready' });
+    assert.equal(res.tokens, 120);
+    assert.ok(seen);
+    const ran = seen as CliRun;
+    assert.equal(ran.cli, 'agy');
+    assert.ok(!ran.args.includes('-p'), 'must not pass -p (it consumes the next flag as prompt)');
+    assert.equal(ran.args[0], '--input-format');
+    assert.equal(ran.args[1], 'stream-json');
+    assert.ok(ran.args.includes('--output-format'));
+    assert.ok(ran.args.includes('--sandbox'));
+    assert.ok(ran.args.includes('--no-server'));
+    assert.ok(ran.args.includes('--disable-slash-commands'));
+    const modelIdx = ran.args.indexOf('--model');
+    assert.equal(ran.args[modelIdx + 1], 'gemini-4-neon-xhigh');
+    assert.ok(!ran.args.includes('--effort'), 'suffixed variant already encodes effort');
+    const stdinMsg = JSON.parse(ran.input.trim());
+    assert.equal(stdinMsg.event, 'user');
+    assert.match(stdinMsg.message.content, /You are Uuli\./);
+    assert.match(stdinMsg.message.content, /Say ready\./);
+    assert.equal(settingsMode, 0o600);
+    assert.match(schemaContents, /"answer"/);
+    assert.equal(readFileSync(join(agyProfile, 'settings.json'), 'utf8'), initialSettings);
+
+    const rows = await (await memory()).egress({ limit: 5 });
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].to, 'agy');
+    assert.equal(rows[0].ok, true);
+    assert.equal(rows[0].tokens, 120);
+  });
+
+  test('wires private .agents/mcp_config.json for Uuli live turn tools and cleans up', async () => {
+    let mcpJson = '';
+    let runCwd = '';
+    useCliRunner(async (run) => {
+      runCwd = run.cwd;
+      const mcpPath = join(run.cwd, '.agents', 'mcp_config.json');
+      mcpJson = readFileSync(mcpPath, 'utf8');
+      assert.ok(!run.args.join(' ').includes('Bearer'), 'token must never appear in argv');
+      const lines = [
+        JSON.stringify({ event: 'init', conversation_id: 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee' }),
+        JSON.stringify({
+          event: 'step_update',
+          step_update: {
+            step_index: 1,
+            state: 'DONE',
+            step_type: 'tool',
+            tool_name: 'call_mcp_tool',
+            tool_info: {
+              name: 'call_mcp_tool',
+              parameters: { ServerName: 'uuli-local', ToolName: 'list_items', Arguments: {} },
+              output: '1 task'
+            }
+          }
+        }),
+        JSON.stringify({
+          event: 'result',
+          result: {
+            status: 'SUCCESS',
+            response: 'You have 1 task.',
+            usage: { input_tokens: 50, output_tokens: 10, total_tokens: 60 }
+          }
+        })
+      ];
+      for (const l of lines) run.onLine?.(l);
+      return { code: 0, stdout: lines.join('\n'), stderr: '', timedOut: false };
+    });
+
+    const access: AccessChoice = {
+      sources: {},
+      folders: [],
+      agent: AGY_AGENT,
+      aiReadsText: true,
+      liveReads: true
+    };
+    const live = openTurn({
+      agent: AGY_AGENT,
+      access,
+      firstLine: 1,
+      now: new Date(),
+      signal: new AbortController().signal
+    });
+    assert.ok(live, 'opened live turn');
+    const streamed: Record<string, unknown>[] = [];
+    const gate = await openGate('chat');
+    const sealed = await gate.seal({ system: ['You are Uuli.'], prompt: ['What is on my list?'] });
+    const res = await callAi<string>({
+      agent: AGY_AGENT,
+      system: sealed.system,
+      prompt: sealed.prompt,
+      live,
+      onLine: (ev) => streamed.push(ev),
+      ms: 5000
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.value, 'You have 1 task.');
+    assert.deepEqual(res.toolsUsed, [{ server: 'uuli-local', tool: 'list_items', n: 1, done: 1 }]);
+    const parsedMcp = JSON.parse(mcpJson);
+    assert.ok(parsedMcp.mcpServers['uuli-local'].serverUrl.endsWith('/mcp/local'));
+    assert.equal(parsedMcp.mcpServers['uuli-local'].headers.Authorization, 'Bearer ' + live.token);
+    assert.ok(streamed.length > 0);
+    assert.equal(existsSync(runCwd), false, 'private call dir removed after call');
+  });
+
+  test('maps agy sign-in and quota failures cleanly', async () => {
+    useCliRunner(async () => ({
+      code: 1,
+      stdout: '',
+      stderr: 'Error: not signed in. Please run agy login.',
+      timedOut: false
+    }));
+    const gate = await openGate('panel');
+    const sealed = await gate.seal({ system: ['Sys'], prompt: ['Hi'] });
+    const signIn = await callAi<string>({
+      agent: AGY_AGENT,
+      system: sealed.system,
+      prompt: sealed.prompt,
+      ms: 5000
+    });
+    assert.deepEqual(signIn, { ok: false, why: 'sign-in', ledgerId: signIn.ledgerId });
+    assert.ok(signIn.ledgerId);
+
+    useCliRunner(async () => ({
+      code: 1,
+      stdout: JSON.stringify({
+        event: 'result',
+        result: { status: 'ERROR', error: 'RESOURCE_EXHAUSTED: quota exceeded' }
+      }),
+      stderr: '',
+      timedOut: false
+    }));
+    const gate2 = await openGate('panel');
+    const sealed2 = await gate2.seal({ system: ['Sys'], prompt: ['Hi'] });
+    const limit = await callAi<string>({
+      agent: AGY_AGENT,
+      system: sealed2.system,
+      prompt: sealed2.prompt,
+      ms: 5000
+    });
+    assert.equal(limit.ok, false);
+    if (!limit.ok) assert.equal(limit.why, 'limit');
+  });
+});

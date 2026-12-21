@@ -1,0 +1,588 @@
+// Local Ollama HTTP driver: talks strictly to http://127.0.0.1:11434 via local-http.ts,
+// discovers chat-capable models (filtering out embedding-only models), resolves real context
+// lengths for options.num_ctx, streams responses and bridges Ollama tool_calls into Uuli's
+// authenticated localCatalog (/mcp/local) tools.
+import { readFileSync } from 'node:fs';
+import type { TokenCounts, ToolUse } from '@uuli/contract';
+import type { ModelOption } from '../../chats/models.ts';
+import { LIVE_SERVER } from '../agent-tools.ts';
+import type { LiveTurn } from '../live/turn.ts';
+import { localCatalog } from './local-catalog.ts';
+import {
+  isEmbeddingModelName,
+  localFetch,
+  readNdjsonStream,
+  type LocalHttpTransport
+} from './local-http.ts';
+import type { TurnTime } from './turn-time.ts';
+
+export const OLLAMA_BASE_URL = 'http://127.0.0.1:11434';
+export const OLLAMA_DEFAULT_CTX = 32_768;
+export const OLLAMA_MIN_CTX = 8_192;
+export const OLLAMA_MAX_CTX = 65_536;
+const MODELS_TTL_MS = 30_000;
+const PROBE_MS = 2_500;
+const MAX_TOOL_ROUNDS = 12;
+
+export interface OllamaModelInfo {
+  id: string;
+  label: string;
+  contextLength: number;
+  capabilities: string[];
+  supportsTools: boolean;
+  supportsThinking: boolean;
+  parameterSize?: string;
+}
+
+let testTransport: LocalHttpTransport | null = null;
+let cache: { at: number; models: OllamaModelInfo[] } | null = null;
+const contextByModel = new Map<string, number>();
+
+/** For tests: swap the loopback HTTP transport and reset caches. */
+export function useOllamaTransport(transport: LocalHttpTransport | null): void {
+  testTransport = transport;
+  cache = null;
+  contextByModel.clear();
+}
+
+function asObj(v: unknown): Record<string, unknown> {
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+
+function positiveInt(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : null;
+}
+
+/** Clamps a model's reported context length into a safe Ollama `num_ctx` value. */
+export function clampOllamaCtx(reported: number | null | undefined): number {
+  if (!reported || reported <= 0) return OLLAMA_DEFAULT_CTX;
+  return Math.min(reported, OLLAMA_MAX_CTX);
+}
+
+/** Formats a friendly dropdown label such as `gpt-oss:20b (20.9B)`. */
+export function formatOllamaLabel(name: string, parameterSize?: string): string {
+  const clean = name.endsWith(':latest') ? name.slice(0, -':latest'.length) : name;
+  return parameterSize ? `${clean} (${parameterSize})` : clean;
+}
+
+/** Returns true when an Ollama model is embedding-only and must not appear in chat pickers. */
+export function isEmbeddingOnlyModel(
+  name: string,
+  capabilities: readonly string[],
+  family?: string
+): boolean {
+  if (capabilities.length > 0) {
+    return !capabilities.includes('completion');
+  }
+  return isEmbeddingModelName(name, family);
+}
+
+/** Extracts `*.context_length` from `/api/show`'s `model_info` object. */
+export function contextFromShow(showJson: Record<string, unknown>): {
+  contextLength: number | null;
+  capabilities: string[];
+} {
+  const info = asObj(showJson.model_info);
+  let ctx: number | null = null;
+  for (const [k, v] of Object.entries(info)) {
+    if (k.endsWith('.context_length') || k === 'context_length') {
+      const n = positiveInt(v);
+      if (n && (!ctx || n > ctx)) ctx = n;
+    }
+  }
+  if (!ctx) {
+    const details = asObj(showJson.details);
+    ctx = positiveInt(details.context_length);
+  }
+  const caps = Array.isArray(showJson.capabilities)
+    ? showJson.capabilities.filter((c): c is string => typeof c === 'string')
+    : [];
+  return { contextLength: ctx, capabilities: caps };
+}
+
+async function fetchShow(model: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  try {
+    const res = await localFetch(
+      `${OLLAMA_BASE_URL}/api/show`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model }),
+        signal: signal ?? AbortSignal.timeout(PROBE_MS)
+      },
+      testTransport
+    );
+    if (!res.ok) return {};
+    return asObj(await res.json());
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Queries `GET http://127.0.0.1:11434/api/tags` (and `POST /api/show` when metadata is missing),
+ * filters out embedding-only models, and caches each chat model's context length and capabilities.
+ */
+export async function listOllamaModels(opts: { fresh?: boolean } = {}): Promise<OllamaModelInfo[]> {
+  if (!opts.fresh && cache && Date.now() - cache.at < MODELS_TTL_MS) return cache.models;
+  try {
+    const res = await localFetch(
+      `${OLLAMA_BASE_URL}/api/tags`,
+      { method: 'GET', signal: AbortSignal.timeout(PROBE_MS) },
+      testTransport
+    );
+    if (!res.ok) return [];
+    const data = asObj(await res.json());
+    const rawList = Array.isArray(data.models) ? data.models : [];
+    const results: OllamaModelInfo[] = [];
+    for (const item of rawList) {
+      const entry = asObj(item);
+      const id =
+        typeof entry.name === 'string'
+          ? entry.name
+          : typeof entry.model === 'string'
+            ? entry.model
+            : '';
+      if (!id) continue;
+      const details = asObj(entry.details);
+      const family = typeof details.family === 'string' ? details.family : undefined;
+      const parameterSize =
+        typeof details.parameter_size === 'string' && details.parameter_size
+          ? details.parameter_size
+          : undefined;
+      let capabilities = Array.isArray(entry.capabilities)
+        ? entry.capabilities.filter((c): c is string => typeof c === 'string')
+        : [];
+      let ctx = positiveInt(details.context_length);
+      if (ctx === null || capabilities.length === 0) {
+        const shown = contextFromShow(await fetchShow(id));
+        if (ctx === null && shown.contextLength !== null) ctx = shown.contextLength;
+        if (capabilities.length === 0 && shown.capabilities.length > 0)
+          capabilities = shown.capabilities;
+      }
+      if (isEmbeddingOnlyModel(id, capabilities, family)) continue;
+      const clampedCtx = clampOllamaCtx(ctx);
+      contextByModel.set(id, clampedCtx);
+      results.push({
+        id,
+        label: formatOllamaLabel(id, parameterSize),
+        contextLength: clampedCtx,
+        capabilities,
+        supportsTools: capabilities.length === 0 || capabilities.includes('tools'),
+        supportsThinking: capabilities.includes('thinking'),
+        parameterSize
+      });
+    }
+    cache = { at: Date.now(), models: results };
+    return results;
+  } catch {
+    return [];
+  }
+}
+
+/** Converts discovered Ollama chat models into Uuli's ModelPicker options. */
+export async function discoverOllamaOptions(): Promise<ModelOption[]> {
+  const models = await listOllamaModels();
+  return models.map((m) => ({
+    id: m.id,
+    label: m.label,
+    efforts: m.supportsThinking ? ['low', 'medium', 'high'] : [],
+    defaultEffort: ''
+  }));
+}
+
+/** Returns the cached `num_ctx` for `model`, querying `/api/show` if not cached yet. */
+export async function resolveOllamaContext(model: string, signal?: AbortSignal): Promise<number> {
+  const known = contextByModel.get(model);
+  if (known) return known;
+  const listed = await listOllamaModels();
+  const match = listed.find((m) => m.id === model);
+  if (match) return match.contextLength;
+  const shown = contextFromShow(await fetchShow(model, signal));
+  const ctx = clampOllamaCtx(shown.contextLength);
+  contextByModel.set(model, ctx);
+  return ctx;
+}
+
+/** Checks whether Ollama is reachable on loopback and has at least one chat-capable model. */
+export async function ollamaReady(): Promise<{
+  ok: boolean;
+  reachable: boolean;
+  models: number;
+  message?: string;
+}> {
+  try {
+    const res = await localFetch(
+      `${OLLAMA_BASE_URL}/api/tags`,
+      { method: 'GET', signal: AbortSignal.timeout(PROBE_MS) },
+      testTransport
+    );
+    if (!res.ok) {
+      return {
+        ok: false,
+        reachable: false,
+        models: 0,
+        message: 'Start Ollama on this Mac, then choose Connect again.'
+      };
+    }
+    const models = await listOllamaModels({ fresh: true });
+    if (!models.length) {
+      return {
+        ok: false,
+        reachable: true,
+        models: 0,
+        message:
+          'Ollama is running, but no chat model is installed yet. Pull a model and try again.'
+      };
+    }
+    return { ok: true, reachable: true, models: models.length };
+  } catch {
+    return {
+      ok: false,
+      reachable: false,
+      models: 0,
+      message: 'Start Ollama on this Mac, then choose Connect again.'
+    };
+  }
+}
+
+interface OllamaMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: string;
+  images?: string[];
+  tool_calls?: OllamaToolCall[];
+  tool_name?: string;
+}
+
+interface OllamaToolCall {
+  id?: string;
+  function?: {
+    name?: string;
+    arguments?: Record<string, unknown> | string;
+  };
+}
+
+export interface OllamaTurn {
+  system: string;
+  prompt: string;
+  pictures: { path: string }[];
+  live?: LiveTurn;
+  schema: Record<string, unknown> | null;
+  model?: string;
+  effort?: string;
+  ms: number;
+  signal?: AbortSignal;
+  turnTime?: TurnTime;
+  onEvent?: (event: Record<string, unknown>) => void;
+}
+
+export type OllamaTurnResult<T> = (
+  { ok: true; value: T } | { ok: false; why: 'failed' | 'timeout' | 'unreadable' }
+) &
+  TokenCounts & { toolsUsed?: ToolUse[] | null; modelUsed?: string };
+
+function parseToolArgs(raw: unknown): Record<string, unknown> {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw as Record<string, unknown>;
+  if (typeof raw === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
+        return parsed as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+function resultBlocksToText(content?: { type: string; text?: string }[]): string {
+  if (!Array.isArray(content)) return '';
+  return content
+    .map((b) => (typeof b.text === 'string' ? b.text : ''))
+    .filter(Boolean)
+    .join('\n');
+}
+
+function isChatAnswerSchema(schema: Record<string, unknown> | null): boolean {
+  if (!schema) return false;
+  const props = asObj(schema.properties);
+  return (
+    Object.hasOwn(props, 'answer') &&
+    asObj(props.answer).type === 'string' &&
+    (!Array.isArray(schema.required) ||
+      schema.required.every((k) => k === 'answer' || k === 'sources'))
+  );
+}
+
+/** Parses JSON directly or from a fenced ```json block. */
+function tryParseJson(text: string): unknown | undefined {
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
+    if (fenced?.[1]) {
+      try {
+        return JSON.parse(fenced[1].trim());
+      } catch {
+        return undefined;
+      }
+    }
+    return undefined;
+  }
+}
+
+/**
+ * Executes one Uuli AI call against local Ollama (`http://127.0.0.1:11434/api/chat`) with
+ * streaming progress events, explicit `options.num_ctx`, and an agentic tool-calling loop
+ * wired directly to Uuli's authenticated `localCatalog` when `live` is present.
+ */
+export async function ollamaTurn<T>(t: OllamaTurn): Promise<OllamaTurnResult<T>> {
+  const timeout = new AbortController();
+  let timedOut = false;
+  const expire = () => {
+    timedOut = true;
+    timeout.abort();
+  };
+  const timer = t.turnTime ? undefined : setTimeout(expire, t.ms);
+  t.turnTime?.start(t.ms, expire);
+  const signal = t.signal ? AbortSignal.any([t.signal, timeout.signal]) : timeout.signal;
+
+  try {
+    let model = t.model?.trim() || '';
+    if (!model) {
+      const available = await listOllamaModels();
+      model = available[0]?.id ?? '';
+    }
+    if (!model) return { ok: false, why: 'failed', tokens: null };
+
+    const numCtx = await resolveOllamaContext(model, signal);
+    const catalog = t.live ? await localCatalog(t.live).catch(() => undefined) : undefined;
+    const ollamaTools = catalog
+      ? catalog.spec.tools.map((tool) => ({
+          type: 'function',
+          function: {
+            name: tool.name,
+            description: tool.description,
+            parameters: tool.inputSchema
+          }
+        }))
+      : [];
+    const hasTools = ollamaTools.length > 0;
+
+    const images = t.pictures.length
+      ? t.pictures.map((p) => readFileSync(p.path).toString('base64'))
+      : undefined;
+
+    const messages: OllamaMessage[] = [
+      ...(t.system ? [{ role: 'system' as const, content: t.system }] : []),
+      { role: 'user', content: t.prompt, ...(images ? { images } : {}) }
+    ];
+
+    const toolCounts = new Map<string, ToolUse>();
+    let totalInput = 0;
+    let totalOutput = 0;
+    let sawTokens = false;
+    let finalText = '';
+    let started = false;
+    let callSeq = 0;
+
+    const emit = (ev: Record<string, unknown>) => {
+      t.turnTime?.event(ev);
+      t.onEvent?.(ev);
+    };
+
+    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+      if (signal.aborted) break;
+      const body: Record<string, unknown> = {
+        model,
+        messages,
+        stream: true,
+        options: { num_ctx: numCtx }
+      };
+      if (hasTools) body.tools = ollamaTools;
+      // Avoid Ollama grammar-constrained JSON format while tool_calls are active.
+      if (t.schema && !hasTools) body.format = t.schema;
+      if (t.effort && ['low', 'medium', 'high'].includes(t.effort)) body.think = t.effort;
+
+      const res = await localFetch(
+        `${OLLAMA_BASE_URL}/api/chat`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+          signal
+        },
+        testTransport
+      );
+      if (!res.ok || !res.body) {
+        return { ok: false, why: 'failed', tokens: null, modelUsed: model };
+      }
+
+      let roundText = '';
+      const roundToolCalls: OllamaToolCall[] = [];
+      await readNdjsonStream(
+        res.body,
+        (chunk) => {
+          if (!started) {
+            started = true;
+            emit({ type: 'stream_event', event: { type: 'message_start' } });
+          }
+          const msg = asObj(chunk.message);
+          if (typeof msg.thinking === 'string' && msg.thinking) {
+            emit({
+              type: 'stream_event',
+              event: {
+                type: 'content_block_start',
+                index: round,
+                content_block: { type: 'thinking' }
+              }
+            });
+          }
+          if (typeof msg.content === 'string' && msg.content) {
+            roundText += msg.content;
+            emit({
+              type: 'stream_event',
+              event: {
+                type: 'content_block_delta',
+                index: round,
+                delta: { type: 'text_delta', text: msg.content }
+              }
+            });
+          }
+          if (Array.isArray(msg.tool_calls)) {
+            for (const tc of msg.tool_calls) {
+              if (tc && typeof tc === 'object') roundToolCalls.push(tc as OllamaToolCall);
+            }
+          }
+          if (chunk.done === true) {
+            const pCount = positiveInt(chunk.prompt_eval_count);
+            const eCount = positiveInt(chunk.eval_count);
+            if (pCount !== null) {
+              totalInput += pCount;
+              sawTokens = true;
+            }
+            if (eCount !== null) {
+              totalOutput += eCount;
+              sawTokens = true;
+            }
+          }
+        },
+        signal
+      );
+
+      if (signal.aborted) break;
+
+      if (roundToolCalls.length > 0 && catalog) {
+        messages.push({
+          role: 'assistant',
+          content: roundText,
+          tool_calls: roundToolCalls
+        });
+        for (const tc of roundToolCalls) {
+          if (signal.aborted) break;
+          const fn = tc.function ?? {};
+          const toolName = typeof fn.name === 'string' ? fn.name : '';
+          if (!toolName) continue;
+          const args = parseToolArgs(fn.arguments);
+          const id = tc.id || `ollama-call-${++callSeq}`;
+          const mcpName = `mcp__${LIVE_SERVER}__${toolName}`;
+          emit({
+            type: 'assistant',
+            message: { content: [{ type: 'tool_use', id, name: mcpName, input: args }] }
+          });
+          t.turnTime?.activity('tool');
+          const reply = await catalog.call(toolName, args, signal);
+          const replyText = resultBlocksToText(reply.content);
+          const failed = reply.isError === true;
+          emit({
+            type: 'user',
+            message: {
+              content: [
+                { type: 'tool_result', tool_use_id: id, is_error: failed, content: replyText }
+              ]
+            }
+          });
+          const key = JSON.stringify([LIVE_SERVER, toolName]);
+          const row = toolCounts.get(key) ?? { server: LIVE_SERVER, tool: toolName, n: 0, done: 0 };
+          row.n++;
+          if (!failed) row.done = (row.done ?? 0) + 1;
+          toolCounts.set(key, row);
+          messages.push({ role: 'tool', tool_name: toolName, content: replyText });
+        }
+        continue;
+      }
+
+      finalText = roundText.trim();
+      break;
+    }
+
+    if (timedOut) return { ok: false, why: 'timeout', tokens: null, modelUsed: model };
+    if (signal.aborted) return { ok: false, why: 'failed', tokens: null, modelUsed: model };
+
+    const tokenData: TokenCounts = sawTokens
+      ? {
+          tokens: totalInput + totalOutput,
+          inputTokens: totalInput,
+          outputTokens: totalOutput
+        }
+      : { tokens: null };
+    const toolsUsed: ToolUse[] = [...toolCounts.values()];
+
+    emit({ type: 'result', is_error: false, result: finalText });
+
+    if (t.schema) {
+      const parsed = tryParseJson(finalText);
+      if (parsed !== undefined && parsed !== null) {
+        return {
+          ok: true,
+          value: parsed as T,
+          ...tokenData,
+          ...(hasTools ? { toolsUsed } : {}),
+          modelUsed: model
+        };
+      }
+      // Graceful non-JSON fallback when tools are active or local model answers a chat in prose.
+      if (isChatAnswerSchema(t.schema) && finalText) {
+        return {
+          ok: true,
+          value: { answer: finalText, sources: [] } as T,
+          ...tokenData,
+          ...(hasTools ? { toolsUsed } : {}),
+          modelUsed: model
+        };
+      }
+      return {
+        ok: false,
+        why: 'unreadable',
+        ...tokenData,
+        ...(hasTools ? { toolsUsed } : {}),
+        modelUsed: model
+      };
+    }
+
+    if (!finalText) {
+      return {
+        ok: false,
+        why: 'unreadable',
+        ...tokenData,
+        ...(hasTools ? { toolsUsed } : {}),
+        modelUsed: model
+      };
+    }
+    return {
+      ok: true,
+      value: finalText as T,
+      ...tokenData,
+      ...(hasTools ? { toolsUsed } : {}),
+      modelUsed: model
+    };
+  } catch {
+    if (timedOut) return { ok: false, why: 'timeout', tokens: null };
+    return { ok: false, why: 'failed', tokens: null };
+  } finally {
+    clearTimeout(timer);
+    t.turnTime?.stop();
+  }
+}

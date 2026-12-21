@@ -211,8 +211,14 @@
         disabled={locked || !active.models.length}
         value={selected.model}
         options={[
-          { value: '', label: automatic(active.inherited.model) },
-          ...active.models.map((m) => ({ value: m.id, label: pretty(m.id) }))
+          {
+            value: '',
+            label: automatic(
+              active.models.find((m) => m.id === active.inherited.model)?.label ??
+                active.inherited.model
+            )
+          },
+          ...active.models.map((m) => ({ value: m.id, label: m.label ?? pretty(m.id) }))
         ]}
         onchange={(model) => change({ model, effort: '' })}
       />

@@ -293,7 +293,7 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
   } else {
     const yes = await askMacCommand(
       work.chat,
-      turn.agent.cli === 'codex' ? 'Codex' : 'Claude',
+      turn.agent.cli === 'codex' ? 'Codex' : turn.agent.cli === 'agy' ? 'Antigravity' : 'Claude',
       { ...request, credential: cli },
       signal,
       grant?.row.label,
@@ -338,7 +338,7 @@ export async function prepareMacCommand(turn: LiveTurn, request: Request) {
       async () => {
         const env = macCommandEnv();
         const profile = turn.agent.profileDir;
-        if (profile) {
+        if (profile && (turn.agent.cli === 'codex' || turn.agent.cli === 'claude')) {
           if (!ownProfileDir(profile)) return { ok: false, tokens: null };
           env[turn.agent.cli === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR'] = profile;
         }

@@ -4,6 +4,7 @@
 import { readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import type { AgentChoice } from '@uuli/contract';
+import { defaultProfileDir } from '@uuli/funnel';
 import { NO_HOME, readHome } from './homes.ts';
 
 /**
@@ -73,8 +74,9 @@ export function agentEnv(agent: AgentChoice, path: string): NodeJS.ProcessEnv {
         env['GROK_' + source + '_' + cell + '_ENABLED'] = 'false';
     return env;
   }
+  if (agent.cli === 'agy' || agent.cli === 'ollama') return env;
   const name = agent.cli === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME';
-  const fallback = join(readHome() ?? NO_HOME, agent.cli === 'claude' ? '.claude' : '.codex');
+  const fallback = defaultProfileDir(readHome() ?? NO_HOME, agent.cli);
   if (!agent.profileDir || resolve(agent.profileDir) === resolve(fallback)) delete env[name];
   else env[name] = agent.profileDir;
   return env;
@@ -219,7 +221,11 @@ export function callEnv(agent: AgentChoice, path: string): NodeJS.ProcessEnv {
     'NODE_EXTRA_CA_CERTS',
     ...(agent.cli === 'claude'
       ? ['CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN', ...SIGN_IN_ENV]
-      : ['CODEX_HOME', 'OPENAI_API_KEY', 'CODEX_API_KEY'])
+      : agent.cli === 'agy'
+        ? ['XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY']
+        : agent.cli === 'ollama'
+          ? []
+          : ['CODEX_HOME', 'OPENAI_API_KEY', 'CODEX_API_KEY'])
   ]);
   const clean = Object.fromEntries(Object.entries(env).filter(([k]) => keys.has(k)));
   return agent.cli === 'claude' ? { ...clean, ...CLAUDE_PERSONAL_OFF } : clean;

@@ -1,4 +1,4 @@
-// Finds the Claude Code, Codex and Grok Build CLIs, their versions and their profiles,
+// Finds the Claude Code, Codex, Grok Build, Antigravity and Ollama CLIs, their versions and profiles,
 // and which account each profile is signed in to. Never reads a credential
 // file; the CLIs answer for themselves. Never logs an account. In a sandbox the
 // CLIs are found and their profiles listed, but never started (`runTool`).
@@ -20,14 +20,18 @@ import { exists, list } from './util/fs.ts';
 const LABELS: Record<AgentCli, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
-  grok: 'Grok Build'
+  grok: 'Grok Build',
+  agy: 'Antigravity',
+  ollama: 'Ollama'
 };
 
 /** Entries that mark a folder as a real profile. */
 const PROFILE_MARKERS: Record<AgentCli, string[]> = {
   claude: ['settings.json', 'projects', '.claude.json'],
   codex: ['config.toml', 'sessions'],
-  grok: ['auth.json', 'sessions']
+  grok: ['auth.json', 'sessions'],
+  agy: ['settings.json', 'installation_id', 'conversations', 'brain'],
+  ollama: ['models', 'id_ed25519']
 };
 
 /** "2.1.328 (Claude Code)" or "codex-cli 0.167.0" gives the version number. */
@@ -37,13 +41,18 @@ export function parseVersion(text: string): string | null {
 
 /** The folder's own name as a label: ".claude-work" gives "work". */
 export function profileLabel(dir: string, cli: AgentCli, isDefault: boolean): string {
-  if (isDefault) return 'Default';
-  const name = basename(dir).replace(/^\.(?:claude|codex|grok)[-_.]?/, '');
-  return name || basename(dir);
+  if (isDefault) return cli === 'ollama' ? 'Local' : 'Default';
+  const base = basename(dir);
+  const name =
+    cli === 'agy'
+      ? base.replace(/^antigravity-cli[-_.]?/, '')
+      : base.replace(/^\.(?:claude|codex|grok|ollama)[-_.]?/, '');
+  return name || base;
 }
 
-/** Where the CLI keeps its login when CLAUDE_CONFIG_DIR or CODEX_HOME is not set. */
+/** Where the CLI keeps its login when its profile environment variable is not set. */
 export function defaultProfileDir(home: string, cli: AgentCli): string {
+  if (cli === 'agy') return join(home, '.gemini', 'antigravity-cli');
   return join(home, '.' + cli);
 }
 
@@ -57,16 +66,35 @@ export function profileLabelFor(agent: AgentChoice, home = homedir()): string {
   return profileLabel(dir, agent.cli, dir === defaultDir);
 }
 
-/** Every ~/.claude* or ~/.codex* folder holding a known entry. */
+/** Every ~/.claude*, ~/.codex*, ~/.grok* or ~/.gemini/antigravity-cli* folder holding a known entry. */
 export async function findProfiles(home: string, cli: AgentCli): Promise<string[]> {
+  if (cli === 'agy') {
+    const gemini = join(home, '.gemini');
+    const r = await list(gemini);
+    if (!r.ok) return [];
+    const out: string[] = [];
+    for (const e of r.entries) {
+      if (!e.isDirectory() || !/^antigravity-cli(?:$|[-_.])/.test(e.name)) continue;
+      const dir = join(gemini, e.name);
+      for (const marker of PROFILE_MARKERS.agy) {
+        if (await exists(join(dir, marker))) {
+          out.push(dir);
+          break;
+        }
+      }
+    }
+    return out.sort();
+  }
   const r = await list(home);
   if (!r.ok) return [];
   const prefix =
     cli === 'grok'
       ? /^\.grok(?:$|[-_.])/
-      : cli === 'claude'
-        ? /^\.claude(?:$|[-_.])/
-        : /^\.codex(?:$|[-_.])/;
+      : cli === 'ollama'
+        ? /^\.ollama(?:$|[-_.])/
+        : cli === 'claude'
+          ? /^\.claude(?:$|[-_.])/
+          : /^\.codex(?:$|[-_.])/;
   const out: string[] = [];
   for (const e of r.entries) {
     if (!e.isDirectory() || !prefix.test(e.name)) continue;
@@ -107,6 +135,14 @@ export function codexMethod(text: string): string | null {
   return /logged in/i.test(text) ? 'signed in' : null;
 }
 
+/** The account email from `agy login --status`, or "signed in" when confirmed without an email. */
+export function agyAccount(text: string, ok = true): string | null {
+  if (/not (?:signed|logged) in/i.test(text)) return null;
+  const match = /signed in as\s+([^\s()]+@[^\s()]+)/i.exec(text);
+  if (match?.[1]) return match[1];
+  return ok && /signed in/i.test(text) ? 'signed in' : null;
+}
+
 /**
  * Runs a found CLI, with any arguments its launcher needs (a Windows npm script). In a sandbox
  * nothing starts, as if the program were missing: asking a CLI its login may read the real Keychain.
@@ -135,9 +171,18 @@ export function accountEnv(
 ): NodeJS.ProcessEnv {
   const elsewhere = home !== homedir();
   const env: NodeJS.ProcessEnv = { ...base, PATH: path, ...(elsewhere ? { HOME: home } : {}) };
-  const key = cli === 'grok' ? 'GROK_HOME' : cli === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME';
-  if (isDefault && !elsewhere) delete env[key];
-  else env[key] = dir;
+  const key =
+    cli === 'grok'
+      ? 'GROK_HOME'
+      : cli === 'claude'
+        ? 'CLAUDE_CONFIG_DIR'
+        : cli === 'codex'
+          ? 'CODEX_HOME'
+          : null;
+  if (key) {
+    if (isDefault && !elsewhere) delete env[key];
+    else env[key] = dir;
+  }
   return env;
 }
 
@@ -150,10 +195,15 @@ async function account(
   home: string
 ): Promise<string | null> {
   if (cli === 'grok') return null;
+  if (cli === 'ollama') return 'Local (127.0.0.1)';
   const env = accountEnv(cli, dir, isDefault, path, home);
   if (cli === 'claude') {
     const r = await runTool(bin, ['auth', 'status', '--json'], { env, timeoutMs: 15_000 });
     return emailFromStatus(r.stdout);
+  }
+  if (cli === 'agy') {
+    const r = await runTool(bin, ['login', '--status'], { env, timeoutMs: 15_000 });
+    return agyAccount(`${r.stdout}\n${r.stderr}`, r.ok);
   }
   const r = await runTool(bin, ['login', 'status'], { env, timeoutMs: 15_000 });
   return codexMethod(`${r.stdout}\n${r.stderr}`);
@@ -166,14 +216,15 @@ export async function detectAgents(
   const dirsOnPath = await pathDirs(home);
   // The CLIs run with the folders they were found in, as this reader always gave them.
   const path = dirsOnPath.join(delimiterOf(os));
-  const clis: AgentCli[] = ['claude', 'codex'];
+  const clis: AgentCli[] = ['claude', 'codex', 'agy', 'ollama'];
   if (os === 'darwin') clis.push('grok');
   const found = await Promise.all(
     clis.map(async (cli): Promise<DetectedAgent | null> => {
       const bin = findTool(cli, dirsOnPath);
       const defaultDir = defaultProfileDir(home, cli);
       const dirs = await findProfiles(home, cli);
-      if (!bin && (cli === 'grok' || dirs.length === 0)) return null;
+      if (!bin && (cli === 'grok' || cli === 'agy' || cli === 'ollama' || dirs.length === 0))
+        return null;
       const env = { ...process.env, PATH: path };
       // The welcome needs the folders only. Leave both apps asleep until the user connects.
       const probe = opts.foldersOnly ? null : bin;
@@ -194,7 +245,7 @@ export async function detectAgents(
       return {
         cli,
         label: LABELS[cli],
-        version: versionOut?.ok ? parseVersion(versionOut.stdout) : null,
+        version: versionOut?.ok ? parseVersion(`${versionOut.stdout}\n${versionOut.stderr}`) : null,
         // The CLI's own file: the binary, or on Windows the script npm's launcher names.
         path: bin ? (bin.args[0] ?? bin.file) : null,
         profiles

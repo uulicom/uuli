@@ -285,5 +285,13 @@ export function experienceLeft(
 
 /** Whose terms cover what the AI app sends: the company behind it. */
 export function vendorOf(cli: AgentCli): string {
-  return cli === 'claude' ? 'Anthropic' : cli === 'grok' ? 'xAI' : 'OpenAI';
+  return cli === 'claude'
+    ? 'Anthropic'
+    : cli === 'grok'
+      ? 'xAI'
+      : cli === 'agy'
+        ? 'Google'
+        : cli === 'ollama'
+          ? 'Ollama (local on this Mac)'
+          : 'OpenAI';
 }

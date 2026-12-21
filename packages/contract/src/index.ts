@@ -208,11 +208,11 @@ const allDeep: Exclude<keyof DeepChoice, (typeof DEEP_SWITCHES)[number]> extends
   ? true
   : never = true;
 
-export type AgentCli = 'claude' | 'codex' | 'grok';
+export type AgentCli = 'claude' | 'codex' | 'grok' | 'agy' | 'ollama';
 
 export interface AgentChoice {
   cli: AgentCli;
-  /** The profile folder (CLAUDE_CONFIG_DIR, CODEX_HOME or GROK_HOME). Absent: the CLI's default. */
+  /** The profile folder (CLAUDE_CONFIG_DIR, CODEX_HOME, GROK_HOME, ~/.gemini/antigravity-cli or ~/.ollama). Absent: the CLI's default. */
   profileDir?: string;
   /** The model every call asks for unless it names its own. Absent: the CLI's default. */
   model?: string;
