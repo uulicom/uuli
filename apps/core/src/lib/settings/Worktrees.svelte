@@ -104,12 +104,10 @@
       busy = false;
     }
   }
+  const sizeFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
   function size(bytes: number) {
     const unit = bytes >= 1e9 ? 1e9 : bytes >= 1e6 ? 1e6 : 1e3;
-    return (
-      (bytes / unit).toLocaleString(undefined, { maximumFractionDigits: 1 }) +
-      (unit === 1e9 ? ' GB' : unit === 1e6 ? ' MB' : ' KB')
-    );
+    return sizeFormat.format(bytes / unit) + (unit === 1e9 ? ' GB' : unit === 1e6 ? ' MB' : ' KB');
   }
 </script>
 
