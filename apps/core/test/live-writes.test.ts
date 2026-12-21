@@ -3363,9 +3363,16 @@ test('a work request pauses once and refreshes its tools after explicit approval
   const db = await memory();
   await db.setSetting('access', ACCESS);
   const fake = fakeCli(async (run) => {
-    if (fake.runs.length === 1)
+    if (fake.runs.length === 1) {
+      await toolThrough(run, 'search_files', { in: '~/Code/saltmarsh', query: 'README' });
       await toolThrough(run, 'offer_work_session', { path: '~/Code/saltmarsh' });
-    else assert.ok(sessionOf(chat));
+    } else {
+      assert.ok(sessionOf(chat));
+      assert.match(run.input, /Uuli update: The requested work session has started/);
+      assert.match(run.input, /Run the project checks/);
+      assert.match(run.input, /sample screen/);
+      assert.match(run.input, /sample attachment/);
+    }
     return { text: fake.runs.length === 1 ? 'Ready to start.' : 'The session is active.' };
   });
   useCliRunner(fake.runner);
@@ -3378,7 +3385,14 @@ test('a work request pauses once and refreshes its tools after explicit approval
   });
   const question = 'Run the project checks';
   const progress = new AnswerProgress(question, []);
-  const answer = answerQuestion({ chat, question, progress, signal: stop.signal });
+  const answer = answerQuestion({
+    chat,
+    question,
+    progress,
+    signal: stop.signal,
+    screenContext: 'sample screen',
+    attachments: [{ marker: 'attachment 1', text: 'sample attachment' }]
+  });
   for (let i = 0; i < 200 && !progress.view().workApproval; i++)
     await new Promise((r) => setTimeout(r, 10));
   assert.equal(progress.view().workApproval, 'start');

@@ -1,3 +1,4 @@
+import { continuationPrompt } from './chat-continuation.ts';
 import { summarize } from './compact.ts';
 import { carried, contextLines } from '../chats/context.ts';
 import { retireThread } from './ai/continuity.ts';
@@ -663,16 +664,6 @@ export async function tryAgain(id: string, answer: string): Promise<Said | null 
     });
     void answerTurns(id, chat.context);
   });
-}
-
-// Only server-authored outcomes belong here. Never use a URL, command output,
-// user-entered value or the original request as the new instruction.
-export function continuationPrompt(update: string) {
-  return (
-    'Uuli update: ' +
-    update +
-    ' Continue the pending user request from this conversation. Check prior results and do not repeat completed actions. If the request is unclear or an outcome is uncertain, ask before acting.'
-  );
 }
 
 // Claim the latest answer under the same insert lock used by say(). A new
