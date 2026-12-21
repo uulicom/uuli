@@ -162,6 +162,9 @@ export interface LiveTurn {
   next: number;
   /** Sequence for file versions, never a quota. */
   calls: number;
+  /** A setup refresh must never repeat a side effect, even without a write session. */
+  setupBlocked?: true;
+  folderLookups?: number;
   /** Every line the tools gave, numbered, in order. */
   readonly lines: SentLine[];
   /**
