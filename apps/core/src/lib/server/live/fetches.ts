@@ -297,7 +297,8 @@ export async function approveDownloads(
   chat: string,
   session: Session,
   command: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  expired?: () => void
 ) {
   const mem = await memory();
   const current = () => {
@@ -332,6 +333,7 @@ export async function approveDownloads(
       signal
     );
     if (!yes) {
+      if (yes === null && !signal.aborted) expired?.();
       outcome = 'declined';
       return false;
     }

@@ -613,6 +613,7 @@ function waitForAnswer(
             !recorded &&
             yes &&
             (view.local?.install ||
+              view.local?.commands ||
               view.local?.credential ||
               view.local?.preview ||
               view.local?.nativeCli ||

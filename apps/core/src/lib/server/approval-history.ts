@@ -141,6 +141,7 @@ function categoryOf(view: PermitAsk): Category {
   if (local.skills) return 'skills';
   if (local.navigation) return 'navigation';
   if (local.pages) return 'web-page';
+  if (local.commands) return 'commands';
   if (local.downloads) return 'downloads';
   return 'computer-use';
 }
@@ -161,7 +162,10 @@ export function permitAudit(view: PermitAsk) {
         scope ??
         (view.setup && view.setup.setting !== 'connector-reconnect'
           ? 'always'
-          : view.local?.nativeWork || view.local?.nativeCli || view.local?.downloads
+          : view.local?.nativeWork ||
+              view.local?.nativeCli ||
+              view.local?.commands ||
+              view.local?.downloads
             ? 'session'
             : usualScope)
     );

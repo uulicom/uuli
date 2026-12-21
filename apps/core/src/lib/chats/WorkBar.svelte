@@ -56,15 +56,19 @@
     const target = chat;
     const r = await runSave(
       () =>
-        send<{ ok: boolean; message?: string; warning?: string; view?: WorkView }>(
-          `/api/chats/${chat}/work`,
-          'POST',
-          body
-        ),
+        send<{
+          ok: boolean;
+          continued?: boolean;
+          message?: string;
+          warning?: string;
+          view?: WorkView;
+        }>(`/api/chats/${chat}/work`, 'POST', body),
       toast
     );
     if (r && !r.value.ok && r.value.message) toast(r.value.message);
     if (r?.value.warning) toast(r.value.warning);
+    if (r?.value.ok && body.continue === true && !r.value.continued)
+      toast('Your choice was saved. The chat couldn’t continue automatically.');
     if (r?.value.ok && target === chat) starting = '';
     if (r?.value.view && target === chat) work.take(target, r.value.view);
     else await read();

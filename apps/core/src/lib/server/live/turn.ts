@@ -79,6 +79,7 @@ export interface TurnTools {
  */
 export interface WriteTurn {
   chat: string;
+  answerId?: string;
   session: Session | null;
   offered?: string;
   canPreview?: boolean;
@@ -89,7 +90,7 @@ export interface WriteTurn {
   credentialSignal?: AbortSignal;
   noReplay?: boolean;
   macCommand?: { signal: AbortSignal; decision: (text: string) => void };
-  requestCommit?: (fields: Record<string, string>) => Promise<boolean>;
+  requestCommit?: (fields: Record<string, string>) => Promise<boolean | null>;
   requestCommands?: () => Promise<boolean>;
   requestDownloads?: (command: string) => Promise<boolean>;
   roots: WriteRoot[];
