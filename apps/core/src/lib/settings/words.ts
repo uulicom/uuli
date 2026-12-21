@@ -7,7 +7,9 @@ import type { Words } from '#lib/platform.ts';
 export const AI_NAME: Record<AgentCli, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
-  grok: 'Grok Build'
+  grok: 'Grok Build',
+  agy: 'Antigravity',
+  ollama: 'Ollama'
 };
 
 /**

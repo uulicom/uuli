@@ -13,6 +13,7 @@
   import Button from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import { ms } from '#lib/ui/motion.ts';
+  import { isProvider, providers } from '#lib/chats/providers.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import { leftLine, plural, ranACommand, size } from './words.ts';
 
@@ -54,6 +55,8 @@
     if (!answer) return '';
     const week = { calls: 0, bytes: 0, held: 0 };
     for (const w of answer.week) {
+      // Local on-device inference never leaves this computer; exclude it from outbound totals.
+      if (isProvider(w.to) && providers[w.to].isLocal) continue;
       week.calls += w.calls;
       week.bytes += w.bytes;
       week.held += w.withheld;

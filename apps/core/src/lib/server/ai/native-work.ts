@@ -30,7 +30,7 @@ export interface NativeWork {
   trusted?: boolean;
   progress?: (id: string, detail: import('./native-progress.ts').NativeDetail) => void;
   folder: string;
-  provider: 'codex' | 'claude';
+  provider: 'codex' | 'claude' | 'agy';
   current: () => boolean;
   hasOverrides?: boolean;
   githubDirectory?: string;
@@ -139,7 +139,7 @@ export async function offerNativeWork(
     !session ||
     session.chat !== turn.chat ||
     turn.mode !== 'auto' ||
-    (provider !== 'codex' && provider !== 'claude') ||
+    (provider !== 'codex' && provider !== 'claude' && provider !== 'agy') ||
     !turn.write?.macCommand ||
     session.preset?.native === false
   )
@@ -147,7 +147,7 @@ export async function offerNativeWork(
   const { chat, folder, id } = session,
     profile = idOf(turn.agent);
   const root = checkoutIdentity(folder);
-  const name = provider === 'codex' ? 'Codex' : 'Claude';
+  const name = provider === 'codex' ? 'Codex' : provider === 'agy' ? 'Antigravity' : 'Claude';
   const unchanged = (snapshot = sessionOf(chat)) =>
     !!root &&
     !turn.closed &&
@@ -266,7 +266,9 @@ export async function offerNativeWork(
             detail:
               provider === 'codex'
                 ? 'Codex uses your profile’s command rules and can edit files in this checkout. Its reviewer can approve network and wider Mac access automatically.'
-                : 'Claude Code uses your profile’s settings and runs commands as your Mac user. Its Auto mode reviews commands without Uuli’s sandbox.'
+                : provider === 'agy'
+                  ? 'Antigravity uses your profile’s settings and runs commands in this checkout in Auto mode.'
+                  : 'Claude Code uses your profile’s settings and runs commands as your Mac user. Its Auto mode reviews commands without Uuli’s sandbox.'
           },
           fields,
           signal

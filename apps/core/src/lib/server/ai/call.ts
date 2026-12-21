@@ -1,5 +1,5 @@
 import { providers } from '../../chats/providers.ts';
-import { isCloudProvider } from '../gate/provider.ts';
+import { isCloudProvider, isLocalProvider } from '../gate/provider.ts';
 import { observePlan } from './plan-usage.ts';
 import { beginThread } from './continuity.ts';
 import { localCatalog } from './local-catalog.ts';
@@ -31,6 +31,14 @@ import { linearUploads, type Transfer } from './linear-upload.ts';
 import { codexApp, nativeCodexArgs, trustedCodexArgs } from './codex-app.ts';
 import { claudeSdk } from './claude-sdk.ts';
 import { GrokSignInRequired, grokTurn } from './grok.ts';
+import {
+  agyAnswer,
+  agyResultMeta,
+  agyStreamAdapter,
+  agyToolsUsed,
+  agyTurn
+} from './antigravity.ts';
+import { ollamaTurn } from './ollama.ts';
 import { LOOKUP_RULE } from '#lib/agent-context.ts';
 // The one way Uuli asks the user's AI app something. It writes the ledger row before anything
 // leaves, sets which tools and setup the app may load, starts the app through `runCli` and reads
@@ -213,7 +221,7 @@ function mapStrings<T>(v: T, f: (s: string) => string): T {
 export async function callAi<T = string>(req: AiRequest): Promise<AiResult<T>> {
   return span(async () => {
     const provider = req.agent.cli;
-    if (!isCloudProvider(provider)) {
+    if (!isCloudProvider(provider) && !isLocalProvider(provider)) {
       if (req.live) closeTurn(req.live);
       return { ok: false, why: 'failed', ledgerId: null };
     }
@@ -291,14 +299,14 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
   const access = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
   const capabilities = providers[req.agent.cli];
   if (
-    access?.privateMode ||
-    typeof access?.aiReadsText !== 'boolean' ||
+    (!capabilities.isLocal && (access?.privateMode || typeof access?.aiReadsText !== 'boolean')) ||
     (req.schema && !capabilities.supportsStructuredOutput)
   ) {
     if (req.live) closeTurn(req.live);
     return { ok: false, why: 'failed', ledgerId: null };
   }
-  const restricted = !gate.fullText || !(await fullTextAllowed(access, req.agent));
+  const restricted =
+    !capabilities.isLocal && (!gate.fullText || !(await fullTextAllowed(access, req.agent)));
   if (
     restricted &&
     (gate.fullText ||
@@ -320,9 +328,13 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     prompt: req.prompt.text,
     pictures: (req.pictures ?? []).map((p) => ({ path: p.path, bytes: p.bytes }))
   };
-  if (interactiveChat(asked) && capabilities.transport !== 'cli') {
+  if (
+    interactiveChat(asked) &&
+    capabilities.transport !== 'cli' &&
+    capabilities.transport !== 'local-http'
+  ) {
     const driver = inlineDriver(asked.agent);
-    if (!driver || !sameProfile(access.agent, asked.agent)) {
+    if (!driver || !sameProfile(access?.agent, asked.agent)) {
       if (req.live) closeTurn(req.live);
       return { ok: false, why: 'failed', ledgerId: null };
     }
@@ -334,7 +346,7 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     asked.live?.native &&
     (!capabilities.supportsNativeWork ||
       !interactiveChat(asked) ||
-      !asked.preview ||
+      (capabilities.transport !== 'cli' && !asked.preview) ||
       asked.live.native.provider !== asked.agent.cli ||
       !asked.live.native.current() ||
       asked.live.chat !== asked.permit?.chat ||
@@ -393,7 +405,9 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     !restricted &&
     asked.permit?.cancelQuestion &&
     interactiveChat(asked) &&
-    asked.agent.cli !== 'grok'
+    asked.agent.cli !== 'grok' &&
+    asked.agent.cli !== 'agy' &&
+    asked.agent.cli !== 'ollama'
       ? 'When a decision needs the user, ask through ' +
         (asked.agent.cli === 'claude'
           ? 'AskUserQuestion'
@@ -528,9 +542,10 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
     const latest = chatAccess(await (await memory()).getSetting<AccessChoice>('access'));
     if (
       asked.signal?.aborted ||
-      latest?.privateMode ||
-      typeof latest?.aiReadsText !== 'boolean' ||
-      (gate.fullText && !(await fullTextAllowed(latest, asked.agent)))
+      (!capabilities.isLocal &&
+        (latest?.privateMode ||
+          typeof latest?.aiReadsText !== 'boolean' ||
+          (gate.fullText && !(await fullTextAllowed(latest, asked.agent)))))
     )
       return { ok: false as const, why: 'failed' as const, tokens: null };
     if (live) live.diagnostics = scope();
@@ -654,7 +669,9 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       !restricted &&
       asked.permit?.cancelQuestion &&
       asked.permit.chat &&
-      asked.agent.cli !== 'grok'
+      asked.agent.cli !== 'grok' &&
+      asked.agent.cli !== 'agy' &&
+      asked.agent.cli !== 'ollama'
         ? openPermitCall(asked.permit, [], true)
         : undefined;
     if (questionCall) questionCall.developer = live?.native?.trusted;
@@ -1160,7 +1177,10 @@ async function send<T>(
       req.live.pauseIdle = () => turnTime.pauseIdle();
     }
     const own =
-      req.agent.cli === 'grok' || req.preview
+      req.agent.cli === 'grok' ||
+      req.agent.cli === 'agy' ||
+      req.agent.cli === 'ollama' ||
+      req.preview
         ? []
         : search
           ? req.agent.cli === 'claude'
@@ -1170,6 +1190,102 @@ async function send<T>(
     const live: LiveServer | undefined = req.live
       ? { url: localUrl(), token: req.live.token }
       : undefined;
+    if (req.agent.cli === 'ollama') {
+      const dashFree = dashFreeEvents();
+      const heard = clock.heard;
+      const forwardEvent = (event: Record<string, unknown>) => {
+        clock.metrics?.event(event);
+        if (heard && (event.type === 'assistant' || event.type === 'user'))
+          heard.push({ at: performance.now(), event });
+        if (!req.onLine && !clock.metrics) return;
+        clock.firstLine ??= performance.now();
+        const delta = (event.event as { delta?: { partial_json?: string; text?: string } })?.delta;
+        const piece = delta?.partial_json ?? delta?.text;
+        if (piece) {
+          clock.firstText ??= performance.now();
+          clock.chars = (clock.chars ?? 0) + piece.length;
+        }
+        req.onLine?.(dashFree(event));
+      };
+      const out = await ollamaTurn<T>({
+        system,
+        prompt: req.prompt,
+        pictures: req.pictures,
+        live: req.live,
+        schema: req.schema ?? null,
+        model: req.model,
+        effort: req.effort,
+        ms: req.ms,
+        signal: req.signal,
+        turnTime,
+        onEvent: forwardEvent
+      });
+      if (out.ok) completed = out.value;
+      return out;
+    }
+    if (req.agent.cli === 'agy') {
+      const dashFree = dashFreeEvents();
+      const heard = clock.heard;
+      const forwardEvent = (event: Record<string, unknown>) => {
+        turnTime?.event(event);
+        clock.metrics?.event(event);
+        if (heard && (event.type === 'assistant' || event.type === 'user'))
+          heard.push({ at: performance.now(), event });
+        if (!req.onLine && !clock.metrics) return;
+        clock.firstLine ??= performance.now();
+        const delta = (event.event as { delta?: { partial_json?: string; text?: string } })?.delta;
+        const piece = delta?.partial_json ?? delta?.text;
+        if (piece) {
+          clock.firstText ??= performance.now();
+          clock.chars = (clock.chars ?? 0) + piece.length;
+        }
+        req.onLine?.(native?.trusted ? event : dashFree(event));
+      };
+      const onLine = agyStreamAdapter(forwardEvent, {
+        structured: schema !== null,
+        onConversationId: (id) => native?.thread?.accept(id)
+      });
+      const out = await agyTurn(
+        {
+          agent: req.agent,
+          cwd,
+          system,
+          prompt: req.prompt,
+          pictures: req.pictures,
+          search,
+          live,
+          native,
+          schema,
+          model: req.model,
+          effort: req.effort,
+          ms: req.ms,
+          signal: req.signal,
+          turnTime,
+          onLine
+        },
+        runCli
+      );
+      const meta = agyResultMeta(out.stdout);
+      if (meta.conversationId) native?.thread?.accept(meta.conversationId);
+      clock.result = meta.hasResult
+        ? {
+            duration_api_ms: meta.durationMs,
+            num_turns: meta.numTurns,
+            usage: meta.usage
+          }
+        : undefined;
+      const events = jsonEvents(out.stdout);
+      const answer = exited(out, req) ?? agyAnswer<T>(out.stdout, schema !== null);
+      const issue = !answer.ok && !out.timedOut ? providerIssue(out, events, null) : undefined;
+      const sent: Answer<T> = issue ? { ok: false as const, why: issue } : answer;
+      if (sent.ok) completed = sent.value;
+      const used = agyToolsUsed(out.stdout);
+      return {
+        ...sent,
+        ...tokenCounts(meta.usage, 'agy'),
+        ...(used !== null ? { toolsUsed: used } : {})
+      };
+    }
     if (req.agent.cli === 'claude' || req.agent.cli === 'grok') {
       const dashFree = dashFreeEvents();
       const heard = clock.heard;
@@ -1653,13 +1769,13 @@ function providerIssue(
   }
   const message = errors.join(' ');
   if (
-    /authentication[_ ](?:failed|error)|refresh[_ ]token[_ ](?:expired|revoked|reused)|refresh token (?:has |was |is )?(?:expired|revoked|(?:already )?(?:been )?(?:used|reused))|please (?:log|sign) in again|invalid_grant|unexpected status 401\b|not (?:logged|signed) in|please (?:run )?\/login|login required|invalid (?:api key|oauth token)|oauth token (?:has )?expired|api error:\s*401\b/i.test(
+    /authentication[_ ](?:failed|error)|refresh[_ ]token[_ ](?:expired|revoked|reused)|refresh token (?:has |was |is )?(?:expired|revoked|(?:already )?(?:been )?(?:used|reused))|please (?:log|sign) in again|invalid_grant|unexpected status 401\b|not (?:logged|signed) in|please (?:run )?(?:\/login|agy login)|login required|unauthenticated|invalid (?:api key|oauth token)|oauth token (?:has )?expired|api error:\s*401\b/i.test(
       message
     )
   )
     return 'sign-in';
   if (
-    /rate[_ -]limit|usage[_ -]limit|unexpected status 429\b|quota[_ -]exceeded|api error:\s*429\b/i.test(
+    /rate[_ -]limit|usage[_ -]limit|unexpected status 429\b|quota[_ -]exceeded|resource[_ ]exhausted|api error:\s*429\b/i.test(
       message
     )
   )

@@ -18,7 +18,9 @@
   const guides = {
     claude: 'https://code.claude.com/docs/en/setup',
     codex: 'https://developers.openai.com/codex/cli/',
-    grok: 'https://x.ai/cli'
+    grok: 'https://x.ai/cli',
+    agy: 'https://antigravity.google/docs/getting-started',
+    ollama: 'https://ollama.com/download'
   };
   let current = $state<WelcomeAgent>();
   let message = $state('');

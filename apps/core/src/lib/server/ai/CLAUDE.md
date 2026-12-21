@@ -1,6 +1,8 @@
 # ai
 
-- `../../chats/providers.ts` lists the chat transport, supported features and attachment budgets for each provider. `provider-driver.ts` adds discovery from bounded profile files. Every current provider is a cloud destination, even when a model is named local. `../gate/provider.ts` admits only registered cloud providers to the recorded CLI path. No offline inference transport is enabled.
+- `../../chats/providers.ts` lists the chat transport, supported features and attachment budgets for each provider. `provider-driver.ts` adds discovery from bounded profile files, `agy models` and local Ollama tags. `../gate/provider.ts` separates cloud providers (`isCloudProvider`) from verified on-device providers (`isLocalProvider`).
+- `antigravity.ts` runs Google Antigravity (`agy -p --output-format stream-json`) with isolated session settings, private `.agents/mcp_config.json` turn tools for non-native calls, and native Auto work with `--conversation` resume.
+- `local-http.ts` enforces loopback-only HTTP addresses (`127.0.0.1`, `localhost`, `[::1]`) for on-device inference transports. `ollama.ts` talks strictly to `http://127.0.0.1:11434`, filters out embedding-only models, sets explicit `options.num_ctx` from model metadata and bridges Ollama `tool_calls` into `local-catalog.ts`.
 
 - `continuity.ts` matches short-lived Dev threads to newly sealed plain exchanges. A changed minute on the same local day and in the same zone travels with the next question. Other context changes invalidate the match. Plain public Codex updates keep the thread eligible. Tool-bearing turns retire it. `turn-metrics.ts` records reuse and fixed reason codes without message text.
 

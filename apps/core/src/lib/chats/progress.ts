@@ -6,10 +6,13 @@ import type { AgentCli } from '@uuli/contract';
 import type { Permission } from './permissions.ts';
 import type { ReadAsk } from './read-asks.ts';
 
-export const AI_NAME = { claude: 'Claude', codex: 'Codex', grok: 'Grok Build' } satisfies Record<
-  AgentCli,
-  string
->;
+export const AI_NAME = {
+  claude: 'Claude',
+  codex: 'Codex',
+  grok: 'Grok Build',
+  agy: 'Antigravity',
+  ollama: 'Ollama'
+} satisfies Record<AgentCli, string>;
 
 export function signInMessage(cli: AgentCli) {
   return `Uuli couldn’t use your ${AI_NAME[cli]} sign-in. Sign in again in Uuli, then retry.`;

@@ -18,7 +18,7 @@ import {
   type PermitCall
 } from './permits.ts';
 
-export type Driver = Exclude<ProviderCapabilities['transport'], 'cli'>;
+export type Driver = Exclude<ProviderCapabilities['transport'], 'cli' | 'local-http'>;
 export interface Preview {
   driver: Driver;
   profile: string;
@@ -41,7 +41,7 @@ export function chatToolsAvailable(env = process.env, os = process.platform) {
 export function inlineDriver(agent: AgentChoice): Preview | null {
   if (!isProvider(agent.cli)) return null;
   const driver = providers[agent.cli].transport;
-  if (driver === 'cli') return null;
+  if (driver === 'cli' || driver === 'local-http') return null;
   if (agent.cli === 'claude' && process.env.CLAUDE_CODE_OAUTH_TOKEN) return null;
   return {
     driver,

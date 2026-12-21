@@ -2,10 +2,13 @@ import { lstat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
 import type { AgentChoice, AgentCli } from '@uuli/contract';
+import { defaultProfileDir } from '@uuli/funnel';
 import { defaultEfforts, type ModelOption, type ModelChoice } from '../../chats/models.ts';
 import { providers, type ProviderCapabilities } from '../../chats/providers.ts';
 import { ownProfileDir } from '../agent-env.ts';
 import { readHome, NO_HOME } from '../homes.ts';
+import { listAgyModels } from './antigravity.ts';
+import { discoverOllamaOptions } from './ollama.ts';
 
 export interface ProviderDriver extends ProviderCapabilities {
   discoverModels(
@@ -54,14 +57,15 @@ function driver(cli: AgentCli, discovery: Discovery): ProviderDriver {
   return {
     ...providers[cli],
     async discoverModels(profile) {
-      const dir = profile.profileDir ?? join(readHome() ?? NO_HOME, '.' + cli);
+      const dir = profile.profileDir ?? defaultProfileDir(readHome() ?? NO_HOME, cli);
       const models: ModelOption[] = [];
-      function add(name: unknown, levels: unknown[], fallback?: unknown) {
+      function add(name: unknown, levels: unknown[], fallback?: unknown, label?: string) {
         const id = modelName(name);
         if (!id || models.some((m) => m.id === id) || models.length >= 100) return;
         const supported = [...new Set(levels.map(level).filter(Boolean))];
-        const option = {
+        const option: ModelOption = {
           id,
+          ...(label ? { label } : {}),
           efforts: supported,
           defaultEffort: supported.includes(level(fallback)) ? level(fallback) : ''
         };
@@ -143,5 +147,43 @@ export const providerDrivers = {
           );
       }
     }
-  })
+  }),
+  agy: {
+    ...providers.agy,
+    async discoverModels(profile) {
+      const dir = profile.profileDir ?? defaultProfileDir(readHome() ?? NO_HOME, 'agy');
+      const owned = ownProfileDir(dir);
+      const config = owned ? await read(dir, 'settings.json') : {};
+      const model = modelName(profile.model) || modelName(config.model);
+      const configured = level(config.effort ?? config.reasoningEffort);
+      const listed = await listAgyModels();
+      const models: ModelOption[] = listed.map((m) => ({
+        ...m,
+        efforts: [...m.efforts]
+      }));
+      if (model && !models.some((m) => m.id === model) && models.length < 100) {
+        models.push({
+          id: model,
+          efforts: configured ? [configured] : [],
+          defaultEffort: ''
+        });
+      }
+      const current = models.find((m) => m.id === model);
+      const effort = current && !current.efforts.includes(configured) ? '' : configured;
+      return { models, inherited: { model, effort } };
+    }
+  },
+  ollama: {
+    ...providers.ollama,
+    async discoverModels(profile) {
+      const models = await discoverOllamaOptions();
+      const chosen = modelName(profile.model);
+      const fallback = models[0]?.id ?? '';
+      const model = chosen || fallback;
+      if (model && !models.some((m) => m.id === model) && models.length < 100) {
+        models.push({ id: model, efforts: [], defaultEffort: '' });
+      }
+      return { models, inherited: { model, effort: '' } };
+    }
+  }
 } satisfies Record<AgentCli, ProviderDriver>;

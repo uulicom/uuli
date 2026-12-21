@@ -67,7 +67,7 @@ export const featureEvents = {
     messages: z.boolean()
   }),
   'reveal.result': z.strictObject({
-    by: z.enum(['local', 'claude', 'codex', 'grok']),
+    by: z.enum(['local', 'claude', 'codex', 'grok', 'agy', 'ollama']),
     ms: count,
     chapters: count,
     observations: count,

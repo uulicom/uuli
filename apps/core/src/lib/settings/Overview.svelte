@@ -13,7 +13,7 @@
     { id: 'dark', label: 'Dark' }
   ];
   type Summary = {
-    agent: 'claude' | 'codex' | 'grok' | null;
+    agent: 'claude' | 'codex' | 'grok' | 'agy' | 'ollama' | null;
     learning: 'ask' | 'manual' | 'automatic';
     study: boolean;
     personalized: boolean;
@@ -153,8 +153,13 @@
       !info
         ? 'Review'
         : info.agent
-          ? ({ claude: 'Claude Code', codex: 'Codex', grok: 'Grok Build' }[info.agent] ??
-            info.agent)
+          ? ({
+              claude: 'Claude Code',
+              codex: 'Codex',
+              grok: 'Grok Build',
+              agy: 'Antigravity',
+              ollama: 'Ollama (Local)'
+            }[info.agent] ?? info.agent)
           : 'None'
     )}
     {@render row('pill', 'mic')}

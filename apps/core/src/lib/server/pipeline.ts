@@ -639,7 +639,7 @@ async function execute(
       type: 'stage',
       stage: 'think',
       message: revealAgent
-        ? `Asking ${revealAgent.cli === 'claude' ? 'Claude' : revealAgent.cli === 'grok' ? 'Grok Build' : 'Codex'} to put it together`
+        ? `Asking ${revealAgent.cli === 'claude' ? 'Claude' : revealAgent.cli === 'grok' ? 'Grok Build' : revealAgent.cli === 'agy' ? 'Antigravity' : revealAgent.cli === 'ollama' ? 'Ollama' : 'Codex'} to put it together`
         : 'Putting it together'
     });
     // The reveal as the person sees it, from what the AI wrote (or Uuli's own when it could not).

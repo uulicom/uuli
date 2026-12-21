@@ -12,12 +12,16 @@ import { NO_HOME, readHome } from './homes.ts';
 const APPS: Record<AgentCli, string[]> = {
   grok: ['/Applications/Grok.app'],
   claude: ['/Applications/Claude.app'],
-  codex: ['/Applications/Codex.app', '/Applications/ChatGPT.app']
+  codex: ['/Applications/Codex.app', '/Applications/ChatGPT.app'],
+  agy: ['/Applications/Antigravity.app'],
+  ollama: ['/Applications/Ollama.app']
 };
 const SITES: Record<AgentCli, string[]> = {
   grok: ['grok.com', 'x.ai'],
   claude: ['claude.ai', 'anthropic.com'],
-  codex: ['chatgpt.com', 'openai.com']
+  codex: ['chatgpt.com', 'openai.com'],
+  agy: ['antigravity.google', 'google.com'],
+  ollama: ['ollama.com']
 };
 
 /** The site icon database of each Chromium browser's default profile, in `BROWSERS` order. */

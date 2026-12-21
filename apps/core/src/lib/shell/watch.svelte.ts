@@ -7,7 +7,7 @@ import { runSave } from '#lib/ui/undo.ts';
 export interface WatchView {
   provider?: {
     id: string;
-    cli: 'claude' | 'codex';
+    cli: 'claude' | 'codex' | 'agy';
     issue: 'sign-in' | 'limit' | 'unavailable';
     failures: number;
     retryAt: number;

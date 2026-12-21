@@ -19,6 +19,7 @@ import { open, realpath, stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { findTool, isSandboxed, pathList, spawnTool, run as runTool } from '@uuli/platform';
+import { defaultProfileDir } from '@uuli/funnel';
 import { history, record, span, framesOf } from '../diagnostics.ts';
 import { parse, stringify, type TomlTable } from 'smol-toml';
 import { nativeEnvironment } from '../developer-env.ts';
@@ -187,7 +188,7 @@ async function execute(run: CliRun): Promise<CliOut> {
   if (
     run.native &&
     (process.platform !== 'darwin' ||
-      !run.driver ||
+      (run.cli !== 'agy' && !run.driver) ||
       run.native.provider !== run.cli ||
       run.ownSetup ||
       run.args[0] !== (run.cli === 'codex' ? 'app-server' : '-p') ||
@@ -232,7 +233,7 @@ export function useCodexRules(profile: string, home: string) {
 // Each prompt gets private caches and temp files. Never copy a credential.
 // Path-bound keyrings keep their original profile identity under the same file restrictions.
 export function turnHome(
-  cli: Exclude<AgentCli, 'grok'>,
+  cli: Exclude<AgentCli, 'grok' | 'agy' | 'ollama'>,
   home: string,
   profile: string,
   folder: string,
@@ -360,7 +361,7 @@ function supportsConfigMask() {
 
 // Restrict the whole process tree, including Claude calls with approved external tools.
 export function providerBox(
-  cli: Exclude<AgentCli, 'grok'>,
+  cli: Exclude<AgentCli, 'grok' | 'agy' | 'ollama'>,
   home: string,
   profile: string,
   folder: string,
@@ -609,12 +610,14 @@ function runProcess(
     if (
       process.platform === 'darwin' &&
       run.cli !== 'grok' &&
+      run.cli !== 'agy' &&
+      run.cli !== 'ollama' &&
       (run.cli === 'claude'
         ? args[0] === '-p' || (args[0] === 'auth' && args[1] === 'status')
         : args[0] === 'exec' || args[0] === 'app-server')
     ) {
       const home = realpathSync(homedir());
-      const profile = realpathSync(run.agent.profileDir ?? join(home, '.' + run.cli));
+      const profile = realpathSync(run.agent.profileDir ?? defaultProfileDir(home, run.cli));
       if (!ownProfileDir(profile, home) || profile === home)
         throw new Error('Invalid provider profile.');
       const folder = realpathSync(run.cwd);
@@ -694,7 +697,10 @@ function runProcess(
     function spawnCli(command: string[]) {
       if (run.native && !run.native.current()) throw Error('Native checkout changed.');
       return spawnTool(file, [...prefix, ...command], {
-        cwd: run.native?.trusted || run.native?.provider === 'claude' ? run.native.folder : run.cwd,
+        cwd:
+          run.native?.trusted || run.native?.provider === 'claude' || run.native?.provider === 'agy'
+            ? run.native.folder
+            : run.cwd,
         env,
         stdio: ['pipe', 'pipe', 'pipe']
       });

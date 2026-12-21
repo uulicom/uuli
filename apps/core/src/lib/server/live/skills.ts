@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { open, readdir, readlink, realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parse } from 'smol-toml';
-import { credentialName, looksSecret } from '@uuli/funnel';
+import { credentialName, defaultProfileDir, looksSecret } from '@uuli/funnel';
 import { ownProfileDir } from '../agent-env.ts';
 import { expand, titlesOnlyAt } from './scope.ts';
 import { said, withoutSecrets, type LiveRead } from './lines.ts';
@@ -72,7 +72,7 @@ async function disabled(profile: string) {
 
 function locations(turn: LiveTurn, root: string) {
   const { agent } = turn;
-  const profile = agent.profileDir ? resolve(agent.profileDir) : join(root, '.' + agent.cli);
+  const profile = agent.profileDir ? resolve(agent.profileDir) : defaultProfileDir(root, agent.cli);
   const roots = [join(profile, 'skills')];
   if (agent.cli === 'codex') roots.push(join(root, '.agents', 'skills'));
   return { profile, roots };
@@ -136,7 +136,7 @@ export async function readSkills(
         // folder. Read the verified destination directly, never through the link.
         const target = await readlink(installed).catch(() => null);
         if (!target) continue;
-        const shared = join(root, '.' + agent.cli, 'skills');
+        const shared = join(defaultProfileDir(root, agent.cli), 'skills');
         const destination = resolve(dir, target);
         if (
           destination !== join(shared, name) ||
