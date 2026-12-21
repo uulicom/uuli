@@ -103,7 +103,9 @@ export function preferredBase(
 }
 
 // Check both halves of the Git link before trusting this checkout's current branch.
-export function linkedBranch(tree: Worktree) {
+// A detached HEAD still identifies a valid checkout. Only branch-bound callers
+// may use linked() to authorize operations on the originally registered branch.
+export function linkedCheckout(tree: Worktree): { branch?: string } | false {
   try {
     const { source, folder } = tree;
     if (
@@ -118,13 +120,37 @@ export function linkedBranch(tree: Worktree) {
     const reg = join(tree.common, 'worktrees', basename(folder));
     if (!directory(reg) || readFileSync(marker, 'utf8').trimEnd() !== 'gitdir: ' + reg)
       return false;
-    const value = (name: string) => readFileSync(join(reg, name), 'utf8').trimEnd();
+    const value = (name: string) => {
+      const path = join(reg, name);
+      const info = lstatSync(path);
+      if (!info.isFile() || info.size > 8192 || realpathSync(path) !== path) return '';
+      return readFileSync(path, 'utf8').replace(/\r?\n$/, '');
+    };
     if (value('gitdir') !== marker || realpathSync(join(reg, value('commondir'))) !== tree.common)
       return false;
-    return /^ref: refs\/heads\/(.+)$/.exec(value('HEAD'))?.[1] || false;
+    const head = value('HEAD');
+    const branch = /^ref: refs\/heads\/(.+)$/.exec(head)?.[1];
+    if (branch) return { branch };
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head)) return false;
+    for (const kind of ['rebase-merge', 'rebase-apply']) {
+      // Git may remove rebase metadata between reading HEAD and reading head-name.
+      try {
+        if (!directory(join(reg, kind))) continue;
+        const name = /^refs\/heads\/(.+)$/.exec(value(join(kind, 'head-name')))?.[1];
+        if (name) return { branch: name };
+      } catch {
+        continue;
+      }
+    }
+    return {};
   } catch {
     return false;
   }
+}
+
+export function linkedBranch(tree: Worktree) {
+  const checkout = linkedCheckout(tree);
+  return (checkout && checkout.branch) || false;
 }
 
 export function linked(tree: Worktree) {

@@ -99,6 +99,10 @@ export async function requestBrowser(
     'The page will run in your browser and can make network requests.',
     { Address: url }
   );
+  if (approved === null)
+    return said(
+      'Uuli blocked the preview before review. Check the local address and worktree path for private or unsupported text. Do not retry.'
+    );
   if (!approved) return said('Opening the page was declined or expired. Do not retry.');
   const ok = await openPreview(
     s.id,

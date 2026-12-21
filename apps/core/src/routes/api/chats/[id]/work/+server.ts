@@ -225,6 +225,48 @@ export async function POST({ params, request }) {
     const { reviewDiff } = await import('#lib/server/live/commit-message.ts');
     return json(await reviewDiff(params.id, body));
   }
+  if (typeof body.previewNotice === 'string') {
+    if (!macCommandsAvailable()) return json({ ok: false });
+    const session = await effectiveSession(params.id);
+    if (!session?.worktree || session.id !== body.session) return json({ ok: false });
+    const { retryPreview, dismissPreview } = await import('#lib/server/live/dev-server.ts');
+    if (body.dismiss === true)
+      return json({ ok: dismissPreview(params.id, session.id, body.previewNotice) });
+    const { chatAgent } = await import('#lib/server/chat-models.ts');
+    const { supportsAuto } = await import('#lib/chats/models.ts');
+    const { sharingSignal } = await import('#lib/server/mcp-grants.ts');
+    const { toolsAllowed } = await import('#lib/server/agent-tools.ts');
+    const { openTurn, closeTurn, enableCredentialRequests } =
+      await import('#lib/server/live/turn.ts');
+    const target = await chatAgent(params.id);
+    if (!target || target.pick?.mode === 'plan' || !supportsAuto(target.agent.cli))
+      return json({
+        ok: false,
+        message: 'Choose a chat mode that allows commands to restart this preview.'
+      });
+    const access = await (await memory()).getSetting<AccessChoice>('access');
+    const signal = AbortSignal.any([request.signal, sharingSignal()]);
+    const turn = openTurn({
+      agent: target.agent,
+      mode: target.pick?.mode,
+      access,
+      chat: params.id,
+      signal,
+      firstLine: 1,
+      now: new Date()
+    });
+    if (!turn) return json({ ok: false });
+    try {
+      if (turn.write?.session?.id !== session.id) return json({ ok: false });
+      turn.write.canPreview = true;
+      turn.write.macCommand = { signal, decision: () => {} };
+      enableCredentialRequests(turn, signal, await toolsAllowed(true));
+      const result = await retryPreview(turn, body.previewNotice);
+      return json({ ok: result.actionOutcome === 'changed', message: result.notes.join(' ') });
+    } finally {
+      closeTurn(turn);
+    }
+  }
   if (body.openPreview === true) {
     if (!macCommandsAvailable()) return json({ ok: false });
     const session = await effectiveSession(params.id);

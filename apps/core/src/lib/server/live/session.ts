@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
 import { developerIdentity } from '../folder-defaults.ts';
 import { readHome } from '../homes.ts';
-import { linked, linkedBranch, type Worktree } from './worktree.ts';
+import { linked, linkedCheckout, type Worktree } from './worktree.ts';
 import { findChecks } from './checks.ts';
 import { changesDir, newId } from './journal.ts';
 import { shown } from './scope.ts';
@@ -119,9 +119,9 @@ export function sessionOf(chat: string, now = Date.now()): Session | null {
   if (session?.worktree && session.preset?.native) {
     // Only the active native session follows branch switches. Keep the saved
     // worktree and its cleanup authority bound to the branch Uuli created.
-    const branch = linkedBranch(session.worktree);
-    if (!branch || session.folder !== session.worktree.folder) return null;
-    session.worktree.branch = branch;
+    const checkout = linkedCheckout(session.worktree);
+    if (!checkout || session.folder !== session.worktree.folder) return null;
+    if (checkout.branch) session.worktree.branch = checkout.branch;
     return session;
   }
   if (

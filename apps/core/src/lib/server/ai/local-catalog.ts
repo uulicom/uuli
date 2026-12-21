@@ -33,6 +33,10 @@ export async function localCatalog(turn: LiveTurn) {
   if (!tools?.length) return;
   const allowed = new Set(tools.map((t) => t.name));
   const ready = new Set(['search_memory', 'read_file', 'write_file']);
+  if (turn.write?.session?.worktree) {
+    ready.add('folder_settings');
+    ready.add('dev_server');
+  }
   if (turn.snapshots?.length) ready.add('read_attachment');
   return {
     spec: {

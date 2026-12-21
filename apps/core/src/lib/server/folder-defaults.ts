@@ -1,4 +1,4 @@
-import { asSetup } from '../chats/development.ts';
+import { asSetup, launchFiles } from '../chats/development.ts';
 import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { join, isAbsolute } from 'node:path';
@@ -213,6 +213,7 @@ export async function checkDefaults(
         k !== 'isolated' &&
         k !== 'connectors' &&
         k !== 'developer' &&
+        k !== 'nativeFiles' &&
         k !== 'checkoutSetup' &&
         k !== 'inheritDeveloper' &&
         k !== 'development'
@@ -225,6 +226,7 @@ export async function checkDefaults(
     isolated,
     connectors,
     development,
+    nativeFiles,
     developer,
     inheritDeveloper,
     checkoutSetup
@@ -323,6 +325,19 @@ export async function checkDefaults(
     )
       error(409);
     defaults.development = development;
+  }
+  if (nativeFiles !== undefined) {
+    if (
+      !defaults.development ||
+      (!approvingDeveloper && defaults.developer?.scope !== 'folder') ||
+      !Array.isArray(nativeFiles) ||
+      !nativeFiles.length ||
+      new Set(nativeFiles).size !== nativeFiles.length
+    )
+      error(400);
+    const allowed = launchFiles(asSetup(defaults.development));
+    if (nativeFiles.some((f) => !allowed.includes(f))) error(400);
+    defaults.nativeFiles = nativeFiles;
   }
   return defaults;
 }
@@ -489,6 +504,15 @@ export async function saveDefaults(
     await logApproval(null, 'file-saving', setup?.docs ? 'allowed' : 'revoked', 'folder');
   if (old?.checkoutSetup?.command !== setup?.command)
     await logApproval(null, 'mac-command', setup?.command ? 'allowed' : 'revoked', 'folder');
+  if (JSON.stringify(old?.nativeFiles) !== JSON.stringify(defaults.nativeFiles)) {
+    (await import('./live/preview-files.ts')).releaseNativeFiles(id);
+    await logApproval(
+      null,
+      'development-environment',
+      defaults.nativeFiles ? 'allowed' : 'revoked',
+      'folder'
+    );
+  }
   if (JSON.stringify(old?.development) !== JSON.stringify(defaults.development))
     await logApproval(
       null,

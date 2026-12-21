@@ -158,6 +158,33 @@ export type ProjectOptions = {
   credentials: { id: string; label: string; variable: string }[];
   truncated: boolean;
 };
+// A display hint only. Never execute shell syntax or change the selected paths.
+export function serviceDirectory(command: string) {
+  const directory = /^\s*cd\s+(?:--\s+)?(['"]?)(?:\.\/)?([\w@-]+(?:\/[\w@-]+)*)\/?\1\s*&&/.exec(
+    command
+  )?.[2];
+  return directory ? directory + '/' : undefined;
+}
+
+export function environmentGroups(command: string, files: string[]) {
+  const directory = serviceDirectory(command);
+  if (!directory) return files.length ? [{ label: '', files }] : [];
+  return [
+    { label: directory, files: files.filter((f) => f.startsWith(directory)) },
+    { label: 'Project root', files: files.filter((f) => !f.includes('/')) },
+    {
+      label: 'Other folders',
+      files: files.filter((f) => f.includes('/') && !f.startsWith(directory))
+    }
+  ].filter((g) => g.files.length);
+}
+
+export function launchFiles(setup: Setup) {
+  return [...new Set(setup.launches.flatMap((l) => l.services.flatMap((s) => s.files)))].filter(
+    (f) => !examplePath(f)
+  );
+}
+
 export function environmentPath(path: string) {
   return (
     typeof path === 'string' &&

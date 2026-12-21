@@ -47,6 +47,16 @@ function wordPath(text: string, start: number, run: string) {
   if (!run.includes('/')) return false;
   const prefix = text.slice(Math.max(0, start - 265), start);
   const parts = run.split('/');
+  // With an explicit port the candidate starts after the colon, not at the domain.
+  if (
+    /^[1-9]\d{0,4}$/.test(parts[0]) &&
+    Number(parts[0]) <= 65535 &&
+    /\bhttps?:\/\/[a-z0-9.-]+:$/i.test(prefix)
+  ) {
+    parts.shift();
+    if (!parts.at(-1)) parts.pop();
+    return parts.length > 0 && parts.every((part) => /^[a-z]{1,23}(?:-[a-z]{1,23})*$/.test(part));
+  }
   const web = /^[a-z]{2,24}$/i.test(parts[0]) && /\bhttps?:\/\/[a-z0-9.-]+\.$/i.test(prefix);
   if (web) {
     parts.shift(); // The match begins at the top-level domain.

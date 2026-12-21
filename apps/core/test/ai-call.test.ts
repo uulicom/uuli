@@ -1660,8 +1660,9 @@ test('Grok Auto alone runs in an approved checkout, resumes a thread and counts 
       firstLine: 1,
       now: new Date()
     })!;
-  const turn = open('auto');
+  let turn = open('auto');
   turn.native = native;
+  let expectPreview = false;
   useCliRunner(async (run) => {
     const ok = (stdout: string) => ({ stdout, code: 0, stderr: '', timedOut: false });
     if (run.args[0] === '--version') return ok('grok 1.0.77');
@@ -1683,7 +1684,16 @@ test('Grok Auto alone runs in an approved checkout, resumes a thread and counts 
     const file = after1(run.args, '--prompt-file')!;
     const definition = after1(run.args, '--agent')!;
     assert.equal(readFileSync(file, 'utf8'), 'Next step.');
-    assert.ok(readFileSync(definition, 'utf8').includes(turn.token));
+    const instructions = readFileSync(definition, 'utf8');
+    assert.equal(instructions.includes('folder_settings inspect with changedPaths'), expectPreview);
+    if (expectPreview) {
+      assert.match(
+        instructions,
+        /folder_settings propose.*one sandboxed service.*dev_server start/
+      );
+      assert.match(instructions, /Skip backend.*docs-only.*Respect declines/);
+    }
+    assert.ok(instructions.includes(turn.token));
     assert.ok(!run.args.join(' ').includes(turn.token));
     for (const path of [file, definition]) {
       assert.equal(dirname(path), join(run.cwd, '.grok'));
@@ -1728,13 +1738,21 @@ test('Grok Auto alone runs in an approved checkout, resumes a thread and counts 
   assert.equal(accepted, session);
   assert.ok(finished);
   assert.deepEqual(windows.at(-1), { type: 'context.window', used: 736, limit: 256000 });
+  expectPreview = true;
+  turn = open('auto');
+  turn.native = native;
+  turn.write!.session = { folder, chat: 'test', worktree: { folder } } as NonNullable<
+    typeof turn.write
+  >['session'];
+  const worktree = await callAi({ ...(await ask('chat')), ...ASKS, agent, live: turn });
+  assert.ok(worktree.ok);
   for (const mode of ['plan', 'ask', 'edits', 'approve', 'auto'] as const) {
     const live = open(mode);
     live.native = { ...native, current: () => mode !== 'auto' };
     const rejected = await callAi({ ...(await ask('chat')), ...ASKS, agent, live });
     assert.ok(!rejected.ok);
   }
-  assert.equal(launched, 1);
+  assert.equal(launched, 2);
 });
 
 test('a missing Grok login asks for sign-in before sending the chat', async () => {

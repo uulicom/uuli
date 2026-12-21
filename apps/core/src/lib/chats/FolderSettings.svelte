@@ -6,7 +6,7 @@
   import type { CheckoutSetup } from './models.ts';
   import CliAccess from './CliAccess.svelte';
   import DevelopmentSettings from './DevelopmentSettings.svelte';
-  import { asSetup, setupProblem, type Setup } from './development.ts';
+  import { asSetup, launchFiles, setupProblem, type Setup } from './development.ts';
   import Button from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import Confirm from '#lib/ui/Confirm.svelte';
@@ -28,6 +28,7 @@
 
   let {
     folder,
+    openDevelopment = false,
     defaults,
     ids,
     done,
@@ -36,6 +37,7 @@
     close
   }: {
     folder: ChatFolder;
+    openDevelopment?: boolean;
     defaults: FolderDefaults & { inherited?: { name: string; project: string; isolated: boolean } };
     ids?: string[];
     done?: () => void;
@@ -58,7 +60,10 @@
   let mode = $state<ChatMode | ''>(initial.choice?.mode ?? '');
   let useMode = $state(false);
   const modeLabel = $derived(modes.find((m) => m.value === mode)?.label);
-  let tab = $state<'General' | 'Development environment' | 'CLI access'>('General');
+  let tab = $state<'General' | 'Development environment' | 'CLI access'>(
+    untrack(() => openDevelopment) ? 'Development environment' : 'General'
+  );
+  let nativeFiles = $state<string[]>(initial.nativeFiles ?? []);
   let development = $state<Setup | undefined>(
     initial.development ? asSetup(initial.development) : undefined
   );
@@ -122,6 +127,7 @@
       checkout,
       connections,
       development,
+      nativeFiles,
       setup,
       inherit,
       developer
@@ -187,6 +193,7 @@
     trusted = undefined;
     pickProfile('');
     development = undefined;
+    nativeFiles = [];
     setup = { links: [] };
     visited = false;
     source = '';
@@ -283,6 +290,11 @@
             return;
           }
           next.development = d;
+          if (developer && !trusted?.legacy) {
+            const allowed = launchFiles(d);
+            const selected = nativeFiles.filter((f) => allowed.includes(f));
+            if (selected.length) next.nativeFiles = selected;
+          }
         }
         if (profile)
           next.choice = {
@@ -802,6 +814,8 @@
                   id={folder.id}
                   project={project.trim()}
                   bind:development
+                  bind:nativeFiles
+                  allowNativeFiles={developer && !trusted?.legacy}
                   bind:source
                   bind:checkout
                   {globalIsolation}

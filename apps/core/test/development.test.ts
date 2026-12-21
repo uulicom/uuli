@@ -166,3 +166,14 @@ test('script suggestions never evaluate package code or include command bodies',
   writeFileSync(file, 'malformed');
   assert.deepEqual(projectScripts(dir), []);
 });
+
+test('preview file groups follow the service directory without guessing for complex shell commands', async () => {
+  const { environmentGroups } = await import('../src/lib/chats/development.ts');
+  const files = ['apps/admin/.env', '.env', 'apps/home/.env', 'apps/home2/.dev.vars'];
+  assert.deepEqual(environmentGroups("cd './apps/home/' && npm run dev", files), [
+    { label: 'apps/home/', files: [files[2]] },
+    { label: 'Project root', files: ['.env'] },
+    { label: 'Other folders', files: [files[0], files[3]] }
+  ]);
+  assert.deepEqual(environmentGroups('npm run dev', files), [{ label: '', files }]);
+});
