@@ -322,17 +322,19 @@ export async function folderSettings(
         'Check Connected tools for this chat or work session. Access is off or the session changed.'
       );
     const access = turn.write?.cliSignal;
-    if (!access || access.aborted)
+    if (!turn.write) return refusedCli('CLI access needs file changes enabled for this chat.');
+    if (!access)
       return refusedCli(
-        'Private CLI access requires an active Dev text chat with file changes enabled.'
+        'CLI access needs a local text chat with an active work session for this provider.'
       );
+    if (access.aborted) return refusedCli('CLI access ended for this turn.');
     if (!input.cli)
       return refusedCli('Supply cli as a tool name or source-relative executable path.');
     const run = input.action === 'run_cli';
-    if (run && (!turn.native?.current() || !!input.args === !!input.outputPage))
-      return refusedCli(
-        'run_cli requires an approved native session and either literal args or outputPage.'
-      );
+    if (run && (!turn.write.session || (turn.native && !turn.native.current())))
+      return refusedCli('Start a current work session before running a connected CLI.');
+    if (run && !!input.args === !!input.outputPage)
+      return refusedCli('Supply either literal args or outputPage for run_cli.');
     const keys = run
       ? ['action', 'cli', 'args', 'outputPage']
       : [
@@ -359,7 +361,7 @@ export async function folderSettings(
       AbortSignal.any([signal, turn.signal, access]),
       async () =>
         !!(await source(turn)) &&
-        (run ? !!turn.native?.current() : commandsCurrent()) &&
+        (run && turn.native ? turn.native.current() : commandsCurrent()) &&
         (await cliAllowed()),
       {
         action: input.action,

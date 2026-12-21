@@ -38,6 +38,8 @@ export interface Session {
   /** Checks and commands need a separate yes, bound to this session id. */
   commandsFine?: boolean;
   connectors?: boolean;
+  /** Reviewed boxed CLI bindings only. Never grants native tools or shell access. */
+  cli?: { developer: string; folders: string[]; connections: string[] };
   preset?: {
     profile: string;
     mode: ChatMode;
@@ -252,6 +254,7 @@ export function setSessionConnectors(chat: string, id: string, connectors: boole
   const current = sessions.find((s) => s.chat === chat && s.id === id && live(s, Date.now()));
   if (!current) return false;
   if (!connectors && current.preset) delete current.preset.native;
+  if (!connectors) delete current.cli;
   current.connectors = connectors;
   save(sessions);
   return true;
@@ -272,11 +275,34 @@ export function addNativeConnection(chat: string, id: string, root: string, key:
   save(list);
   return true;
 }
+export function addSessionCli(
+  snapshot: Session,
+  developer: string,
+  folders: string[],
+  key: string
+) {
+  const list = all();
+  const s = list.find(
+    (s) =>
+      s.chat === snapshot.chat &&
+      s.id === snapshot.id &&
+      s.folder === snapshot.folder &&
+      s.connectors !== false &&
+      live(s, Date.now())
+  );
+  if (!s) return false;
+  if (s.cli?.developer !== developer) s.cli = { developer, folders, connections: [] };
+  if (!s.cli.connections.includes(key)) s.cli.connections.push(key);
+  save(list);
+  return true;
+}
+
 export function clearCheckoutAccess(snapshot: Session) {
   const sessions = all();
   const current = sessions.find((s) => s.chat === snapshot.chat && s.id === snapshot.id);
-  if (current?.preset?.native) {
-    delete current.preset.native;
+  if (current?.preset?.native || current?.cli) {
+    if (current.preset) delete current.preset.native;
+    delete current.cli;
     save(sessions);
   }
 }
@@ -285,6 +311,10 @@ function revokeMatching(match: (s: Session, identity: string, path: string[]) =>
   const sessions = all();
   let changed = false;
   for (const s of sessions) {
+    if (s.cli && match(s, s.cli.developer, s.cli.folders)) {
+      delete s.cli;
+      changed = true;
+    }
     const grant = s.preset?.native || undefined;
     const identity = s.directDeveloper?.identity ?? grant?.developer;
     if (!identity || !match(s, identity, s.directDeveloper?.path ?? grant?.folders ?? [])) continue;
@@ -369,6 +399,7 @@ export function setPreset(
   const sessions = all();
   const s = sessions.find((s) => s.chat === chat && s.id === id && live(s, Date.now()));
   if (!s || sessionOf(chat)?.id !== id) return false;
+  delete s.cli;
   if (faster(mode) && mode)
     s.preset = {
       profile,
@@ -435,6 +466,7 @@ export function setCommandsFine(
         s.preset.commands = false;
         if (!fine) s.preset.downloads = false;
       }
+      if (!fine) delete s.cli;
       return { ...s, commandsFine: fine, ...(!fine ? { fetchesFine: null } : {}) };
     })
   );

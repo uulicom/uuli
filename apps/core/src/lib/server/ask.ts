@@ -1323,16 +1323,10 @@ async function answerTurn(
   const workSignal = input.signal ? AbortSignal.any([input.signal, shared]) : shared;
   const work = turn?.write;
   if (work) work.answerId = input.answerId;
-  if (
-    work &&
-    progress &&
-    input.chat &&
-    gate.fullText &&
-    macCommandsAvailable() &&
-    (agent.cli === 'claude' || agent.cli === 'codex' || agent.cli === 'agy')
-  )
+  const localText = !!work && !!progress && !!input.chat && gate.fullText && macCommandsAvailable();
+  if (localText && (agent.cli === 'claude' || agent.cli === 'codex' || agent.cli === 'agy'))
     work.canPreview = true;
-  if (turn && !input.screenContext && activeSession?.connectors !== false)
+  if (localText && turn && !input.screenContext && activeSession?.connectors !== false)
     enableCredentialRequests(turn, workSignal, ownTools);
   if (
     work?.session &&

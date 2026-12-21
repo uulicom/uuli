@@ -851,7 +851,7 @@ console.log(JSON.stringify({loggedIn:true,accounts:mismatch?[]:[{id:process.env.
   }
 });
 
-test('Auto remembers an approved CLI across chats only in its own Developer Mode folder', async (t) => {
+test('Auto remembers folder CLIs while boxed providers require independent session approvals', async (t) => {
   const { createFolder } = await import('../src/lib/server/chat-folders.ts');
   const { idOf } = await import('../src/lib/server/chat-models.ts');
   const { offerNativeWork } = await import('../src/lib/server/ai/native-work.ts');
@@ -863,7 +863,8 @@ test('Auto remembers an approved CLI across chats only in its own Developer Mode
     connections: []
   });
   const grant = (await folderDefaults(id)).developer!;
-  const open = async () => {
+  const open = async (boxed?: 'grok' | 'ollama') => {
+    const selected = boxed ? { ...agent, cli: boxed } : agent;
     const chat = (await createChat({ folder: id })).id;
     const line = crypto.randomUUID();
     await mem.db.query(
@@ -875,15 +876,16 @@ test('Auto remembers an approved CLI across chats only in its own Developer Mode
       path: [id]
     });
     assert.ok(session.ok);
-    assert.ok(setPreset(chat, session.session.id, profile, 'auto'));
+    if (boxed) await mem.setSetting('chat-model:' + chat, { profile: idOf(selected) });
+    if (!boxed) assert.ok(setPreset(chat, session.session.id, profile, 'auto'));
     const active = openTurn({
       chat,
-      agent,
-      mode: 'auto',
+      agent: selected,
+      mode: boxed ? undefined : 'auto',
       firstLine: 1,
       now: new Date(),
       access: {
-        agent,
+        agent: selected,
         sources: {},
         folders: [],
         liveReads: true,
@@ -902,6 +904,14 @@ test('Auto remembers an approved CLI across chats only in its own Developer Mode
       stopSession(chat);
     });
     active.write!.session = sessionOf(chat);
+    if (boxed) {
+      enableCredentialRequests(active, active.signal, true);
+      assert.ok(active.write!.cliSignal);
+      assert.equal(active.write!.credentialSignal, undefined);
+      assert.equal(active.write!.canPreview, undefined);
+      assert.equal(active.native, undefined);
+      return active;
+    }
     active.write!.canPreview = true;
     active.write!.macCommand = { signal, decision: () => {} };
     enableCredentialRequests(active, active.signal, false);
@@ -937,7 +947,9 @@ test('Auto remembers an approved CLI across chats only in its own Developer Mode
     ['baytool', 'folder', false],
     ['rivertool', 'chat', true]
   ] as const) {
-    writeFileSync(join(toolsDir, cli), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    writeFileSync(join(toolsDir, cli), '#!/bin/sh\ntest -n "$POND_AUTH" && echo "Water lilies"\n', {
+      mode: 0o700
+    });
     const pending = request(first, cli, true);
     const card = await review();
     assert.ok(card.local?.credential?.cliSetup?.developerFolder);
@@ -952,6 +964,54 @@ test('Auto remembers an approved CLI across chats only in its own Developer Mode
     assert.match(await pending, useNow ? /approved for this work session/ : /save-only/);
   }
   assert.equal((await folderDefaults(id)).developer!.connections.length, 1);
+  const { setSessionConnectors } = await import('../src/lib/server/live/session.ts');
+  const { providerDrivers } = await import('../src/lib/server/ai/provider-driver.ts');
+  const primary = await mem.getSetting<import('@uuli/contract').AccessChoice>('access');
+  t.after(async () => {
+    await mem.setSetting('access', primary);
+  });
+  for (const provider of ['grok', 'ollama'] as const) {
+    t.mock.method(providerDrivers[provider], 'discoverModels', async () => ({
+      models: [],
+      inherited: { model: '', effort: '' }
+    }));
+    await mem.setSetting('access', { ...primary, agent: { ...agent, cli: provider } });
+    const boxed = await open(provider);
+    const invoke = async () =>
+      JSON.stringify(
+        await (
+          await rpc(boxed.token, 'tools/call', {
+            name: 'folder_settings',
+            arguments: { action: 'run_cli', cli: 'pondtool', args: ['list'] }
+          })
+        ).json()
+      );
+    if (provider === 'grok') {
+      const pending = request(boxed, 'baytool');
+      const denied = await review();
+      assert.ok(answerPermit(denied.id, denied.code, false));
+      assert.match(await pending, /not approved/);
+      assert.match(await request(boxed, 'baytool'), /not approved/);
+      assert.equal(permitAsks().length, 0);
+    }
+    const lookup = request(boxed, 'pondtool');
+    const permit = await review();
+    assert.ok(permit.local?.nativeCli && !permit.local.developer);
+    assert.ok(answerPermit(permit.id, permit.code, true));
+    assert.match(await lookup, /approved for this work session/);
+    const output = await invoke();
+    if (process.platform === 'darwin') assert.match(output, /Water lilies/);
+    assert.doesNotMatch(output, /synthetic-value/);
+    assert.equal(permitAsks().length, 0);
+    const s = boxed.write!.session!;
+    assert.ok(setSessionConnectors(s.chat, s.id, false));
+    assert.match(await invoke(), /Connected tools/);
+    assert.ok(setSessionConnectors(s.chat, s.id, true));
+    assert.equal(sessionOf(s.chat)?.cli, undefined);
+    assert.doesNotMatch(await invoke(), /Water lilies/);
+    assert.equal(permitAsks().length, 0);
+  }
+  await mem.setSetting('access', primary);
   const second = await open();
   assert.match(await request(second, 'pondtool'), /approved for this work session/);
   assert.match(await request(second, 'rivertool'), /No saved connection/);
