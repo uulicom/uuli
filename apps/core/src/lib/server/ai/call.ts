@@ -46,6 +46,7 @@ import {
   CODEX_BUILTINS_OFF,
   CODEX_MEMORY_OFF,
   LIVE_TOKEN_ENV,
+  LIVE_SERVER_MS,
   PERMIT_SERVER_MS,
   TOOLS_RULE,
   loginServers,
@@ -1230,6 +1231,7 @@ async function send<T>(
                 signal: req.signal,
                 env: {
                   ...(providerTools ? {} : CLAUDEAI_CONNECTORS_OFF),
+                  ...(live ? { CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: String(LIVE_SERVER_MS) } : {}),
                   ...(live &&
                   !native &&
                   (optimizedChat() || (metricsEnabled() && process.env.UULI_CLAUDE_SEARCH === '1'))
@@ -1324,8 +1326,12 @@ async function send<T>(
                 // With tools, a card may wait for the user longer than Claude's idle limit on a tool.
                 env: {
                   ...(!tools ? CLAUDEAI_CONNECTORS_OFF : {}),
-                  ...(tools || localPermit || pagePermit
-                    ? { CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: String(PERMIT_SERVER_MS) }
+                  ...(live || tools || localPermit || pagePermit
+                    ? {
+                        CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: String(
+                          live ? LIVE_SERVER_MS : PERMIT_SERVER_MS
+                        )
+                      }
                     : {})
                 },
                 ownSetup: !tools && own.length === 0,

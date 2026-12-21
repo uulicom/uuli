@@ -158,8 +158,8 @@ export const TOOL_MS: Record<LiveTool, number> = {
   request_mac_command: RUN_MS_MAX + 2 * PERMIT_WAIT_MS + 60_000,
   run_command: RUN_MS_MAX + 2 * PERMIT_WAIT_MS + 60_000,
   commit: PERMIT_WAIT_MS + 90_000,
-  // An install may take its whole limit, and the check that it is not there already.
-  install_tool: INSTALL_MS + 60_000,
+  // Allow the approval window, a local version check and the full install.
+  install_tool: PERMIT_WAIT_MS + INSTALL_MS + 60_000,
   // The list tools: a read of the list, or one change to it with its claims and card.
   list_items: 10_000,
   change_item: 10_000,
@@ -1895,7 +1895,7 @@ function registerInstall(server: McpServer, turn: LiveTurn): void {
     'install_tool' satisfies LiveTool,
     {
       title: "Install a tool, with the user's yes",
-      description: `Before proposing CLI setup, check folder_settings lookup_cli for the selected executable. Do not install globally unless the user asks for installation. Asks to install one tool on the user's Mac when a job needs it: through Homebrew (brew, a formula, or an app with cask true), npm (global), pipx, pip (for the user) or uv (a uv tool). package is the package's plain name in that manager's own registry, with no flags, links or paths. why is one sentence the user reads on the Install card. It installs only on the user's click on that card, never at once, whatever they said; it runs as the user, with the internet, at most 10 minutes, and Uninstall takes it back. Never ask the user to install anything themselves, unless it says Homebrew is missing.`,
+      description: `Before proposing CLI setup, check folder_settings lookup_cli for the selected executable. Do not install globally unless the user asks for installation. Asks to install one tool on the user's Mac when a job needs it: through Homebrew (brew, a formula, or an app with cask true), npm (global), pipx, pip (for the user) or uv (a uv tool). package is the package's plain name in that manager's own registry, with no flags, links or paths. why is one sentence the user reads on the Install card. Wait for the inline Install decision and the result. After success, continue the task in this turn, including any requested version check. Do not ask for another message or retry a declined install. The installer runs as the user with internet access for up to 10 minutes. Never ask the user to install anything themselves, unless it says Homebrew is missing.`,
       inputSchema: {
         manager: z.enum(['brew', 'npm', 'pipx', 'pip', 'uv']),
         package: z.string().describe('The package\'s name, such as "jq" or "cowsay"'),
@@ -1904,9 +1904,9 @@ function registerInstall(server: McpServer, turn: LiveTurn): void {
         ...BECAUSE_SAID
       }
     },
-    ({ manager, package: name, why, cask, ...a }) =>
-      answer(turn, 'install_tool', () =>
-        installTool(turn, manager, name, why, cask ?? false, callOf(turn, a))
+    ({ manager, package: name, why, cask }) =>
+      answer(turn, 'install_tool', (_, signal) =>
+        installTool(turn, manager, name, why, cask ?? false, signal)
       )
   );
 }

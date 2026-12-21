@@ -11,9 +11,9 @@ Why: a chat that can write and run in a repo still stopped at "install jq yourse
 - One tool, `install_tool(manager, package, why)`, with `cask` for a Homebrew app.
 - Managers: Homebrew (`brew install`, a formula or a cask), npm (`npm install --global`), pipx, pip (`python3 -m pip install --user`) and uv (`uv tool install`). Nothing else: never `curl | sh`, a script from a URL, or `sudo`.
 - The package's name is checked for shape in code: no spaces, flags, links, paths or shell signs. A Homebrew tap (someone's own repo) is refused.
-- Uuli shows an Install card under the answer: the package, its manager, where it comes from (the registry), why, and the exact command. Its size shows after it installs, from what the manager printed. Nothing asks the registry before the yes.
+- During a chat, the Install card shows the package, manager, registry, reason and exact command. The same tool call waits for the click and the install. The chat’s idle clock pauses for both. Nothing asks the registry before the click. Earlier cards under saved answers still work.
 - It runs only on the user's click on Install, with a one-time code only the page holds. "Install cowsay" or "installs are fine" in the chat still shows the card.
-- It runs outside the box, as the user, with the internet, at most 10 minutes. Then its whole process group ends. Homebrew runs with analytics, hints and auto-update off. The card shows the end of the output.
+- It runs outside the box, as the user, with the internet, at most 10 minutes. Then its whole process group ends. Homebrew runs with analytics, hints and auto-update off. The card shows the end of the output. The waiting chat gets the result, filtered command output and version when the package manager reports one locally. The version check runs the package manager alone.
 - While it runs, Uuli's own pages answer only pages open before it started (`live/guard.ts`), so a package's install script cannot press anything in Uuli.
 - A tool that is there already is not installed again, and gets no Uninstall: Uuli never removes what it did not install.
 - Homebrew missing: Uuli says what it is and gives the one line from brew.sh for the user to paste in Terminal. Uuli never installs Homebrew.

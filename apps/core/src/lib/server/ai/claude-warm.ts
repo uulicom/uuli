@@ -12,6 +12,7 @@ import type { DriverHost } from './chat-driver.ts';
 import { providerTemp } from './provider-temp.ts';
 import type { CliRun, CliOut } from './run.ts';
 import { CLAUDEAI_CONNECTORS_OFF, claudeSignIn } from '../agent-env.ts';
+import { LIVE_SERVER_MS } from '../agent-tools.ts';
 import { record } from '../diagnostics.ts';
 
 type ToolCheck = NonNullable<Options['canUseTool']>;
@@ -104,7 +105,11 @@ export function warmClaude(
     prewarm: true,
     ms: 24 * 60 * 60_000,
     signal: stop.signal,
-    env: { ...CLAUDEAI_CONNECTORS_OFF, ENABLE_TOOL_SEARCH: 'true' },
+    env: {
+      ...CLAUDEAI_CONNECTORS_OFF,
+      ENABLE_TOOL_SEARCH: 'true',
+      CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: String(LIVE_SERVER_MS)
+    },
     driver: async ({ start, signal, executable, env, verifyClaude }) => {
       if (!verifyClaude || signal.aborted) return false;
       const binary = fingerprint(executable);
