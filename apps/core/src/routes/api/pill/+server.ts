@@ -13,6 +13,7 @@ import type { Box } from '#lib/screen/geometry.ts';
 import {
   MOST_LOOKS,
   continueScreen,
+  screenOpen,
   neverPictured,
   pillAsk,
   pillLook,
@@ -98,6 +99,7 @@ export async function POST({ request }) {
     marks?: unknown;
     chat?: unknown;
     exchange?: unknown;
+    scrolled?: unknown;
     spoken?: unknown;
     editor?: unknown;
     values?: unknown;
@@ -184,6 +186,10 @@ export async function POST({ request }) {
       );
       return json({ decision });
     }
+  }
+  if (body.action === 'keep-screen' || body.action === 'forget-screen') {
+    if (typeof body.exchange !== 'string') error(400);
+    return json({ ok: screenOpen(body.exchange, body.action === 'keep-screen') });
   }
   if (body.action === 'continue-screen') {
     if (typeof body.exchange !== 'string') error(400);
@@ -304,7 +310,8 @@ export async function POST({ request }) {
         typeof body.chat === 'string' ? body.chat : undefined,
         body.spoken === true,
         request.signal,
-        typeof body.exchange === 'string' ? body.exchange : undefined
+        typeof body.exchange === 'string' ? body.exchange : undefined,
+        body.scrolled === true
       );
       reason =
         'reason' in answer && answer.reason === 'denied'

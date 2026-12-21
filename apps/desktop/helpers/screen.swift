@@ -198,7 +198,7 @@ func read(_ image: CGImage) -> [[String: Any]] {
 }
 
 func look(
-  kind: String, origin: CGPoint, size: CGSize, args: [String], path: String,
+  kind: String, origin: CGPoint, size: CGSize, args: [String], path: String, windowID: Int = 0,
   windows: () -> [[String: Any]]
 ) -> Never {
   guard CGPreflightScreenCaptureAccess() else {
@@ -212,6 +212,7 @@ func look(
     "ok": true,
     "windows": both(before, windows()),
     "kind": kind,
+    "windowID": windowID,
     "origin": ["x": origin.x, "y": origin.y],
     "size": ["width": size.width, "height": size.height],
     "pixels": ["width": image.width, "height": image.height],
@@ -856,7 +857,7 @@ case "window":
   if wanted != nil && rectOf(req["bounds"]) != w.bounds { fail("no-window") }
   look(
     kind: "window", origin: w.bounds.origin, size: w.bounds.size, args: ["-l", String(w.id)],
-    path: path,
+    path: path, windowID: wanted == nil || frontWindow(of: pid)?.id == w.id ? Int(w.id) : 0,
     windows: {
       if let wanted, frontWindow(of: pid, matching: wanted)?.bounds != w.bounds {
         fail("no-window")

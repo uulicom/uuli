@@ -28,6 +28,7 @@ export const states = [
   'drawing-window',
   'drawing-page',
   'drawing-frame',
+  'drawing-scroll',
   'drawing-unavailable',
   'drawing-visible',
   'drawing-empty',

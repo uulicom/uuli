@@ -11,7 +11,11 @@ int main(void){ @autoreleasepool {
     next[@"page"]=@2;assert(compareDrawing(start,next)==-4);
     next=[start mutableCopy];next[@"document"]=fingerprint(@"file:///different");assert(compareDrawing(start,next)==-4);
     next=[start mutableCopy];next[@"frame"]=[NSValue valueWithRect:NSMakeRect(12,14,1150,800)];assert(compareDrawing(start,next)==-3);
-    next=[start mutableCopy];next[@"frame"]=[NSValue valueWithRect:NSMakeRect(-500,14,1200,800)];assert(compareDrawing(start,next)==-3);
+    next=[start mutableCopy];next[@"frame"]=[NSValue valueWithRect:NSMakeRect(-500,14,1200,800)];double frame[4] = {};
+    assert(checkFrame(start,next,NULL)==-3);
+    assert(checkFrame(start,next,frame)==0);
+    assert(frame[0]==-500 && frame[1]==14 && frame[2]==1200 && frame[3]==800);
+    next[@"page"]=@2;assert(checkFrame(start,next,frame)==-4);
     next=[start mutableCopy];next[@"id"]=@42;assert(compareDrawing(start,next)==-2);
     next=[start mutableCopy];next[@"pid"]=@22;assert(compareDrawing(start,next)==-2);
     next=[start mutableCopy];[next removeObjectForKey:@"page"];assert(compareDrawing(start,next)==-1);

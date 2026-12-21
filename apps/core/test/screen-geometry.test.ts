@@ -2,7 +2,7 @@
 // would rest on.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { walkthrough } from '../src/lib/screen/annotations.ts';
+import { moveMark, walkthrough, type Annotation } from '../src/lib/screen/annotations.ts';
 import {
   boxToScreen,
   centreOnScreen,
@@ -108,4 +108,21 @@ test('walkthrough screens narration per step and as a whole', () => {
     (s) => s === 'secret'
   );
   assert.deepEqual(bounded.steps, [{ speech: 'OK', through: 0 }]);
+});
+
+test('a translated vector keeps its relative path and captured dimensions', () => {
+  const mark: Annotation = {
+    kind: 'vector',
+    bounds: [-120, 32, 600, 500],
+    color: 'mint',
+    weight: 3,
+    label: '',
+    fill: '',
+    points: [{ x: -120, y: 32 }],
+    d: 'M10 20 L70 40'
+  };
+  const moved = moveMark(mark, 270, -60);
+  assert.deepEqual(moved, { ...mark, bounds: [270, -60, 600, 500], points: [{ x: 270, y: -60 }] });
+  assert.deepEqual(moveMark(moved, -120, 32), mark);
+  assert.equal(moveMark(mark, -120, 32), mark);
 });

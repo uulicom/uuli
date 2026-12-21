@@ -264,6 +264,11 @@ pub fn presses() -> u32 {
     unsafe { CGEventSourceCounterForEventType(0, 1) }
 }
 
+pub fn scrolls() -> u32 {
+    // SAFETY: combined session state (0), scroll wheel (22), no event content.
+    unsafe { CGEventSourceCounterForEventType(0, 22) }
+}
+
 /// Detect typing during transcription without observing which keys were pressed.
 pub fn key_presses() -> u32 {
     // SAFETY: combined session state (0), key-down events (10), no pointers.

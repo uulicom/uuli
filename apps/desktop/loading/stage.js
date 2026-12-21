@@ -7,6 +7,9 @@
   const apply = document.getElementById('apply');
   const ink = document.getElementById('ink');
   const brush = ink.getContext('2d');
+  // A shortcut hold never resizes or clears the model's canvas.
+  const pointers = document.getElementById('pointers');
+  const pen = pointers.getContext('2d');
   let scene;
   let animation;
   function stopAnimation() {
@@ -232,26 +235,26 @@
   let pending = false;
 
   function paint([x, y], [a, b]) {
-    brush.beginPath();
+    pen.beginPath();
     if (x === a && y === b) {
-      brush.arc(x, y, 4, 0, Math.PI * 2);
-      brush.fill();
+      pen.arc(x, y, 4, 0, Math.PI * 2);
+      pen.fill();
     } else {
-      brush.moveTo(x, y);
-      brush.lineTo(a, b);
-      brush.stroke();
+      pen.moveTo(x, y);
+      pen.lineTo(a, b);
+      pen.stroke();
     }
   }
   function render() {
     const ratio = window.devicePixelRatio || 1;
-    ink.width = innerWidth * ratio;
-    ink.height = innerHeight * ratio;
-    ink.style.inlineSize = innerWidth + 'px';
-    ink.style.blockSize = innerHeight + 'px';
-    brush.scale(ratio, ratio);
-    brush.lineCap = 'round';
-    brush.strokeStyle = brush.fillStyle = 'rgb(255 69 125)';
-    brush.lineWidth = 4;
+    pointers.width = innerWidth * ratio;
+    pointers.height = innerHeight * ratio;
+    pointers.style.inlineSize = innerWidth + 'px';
+    pointers.style.blockSize = innerHeight + 'px';
+    pen.scale(ratio, ratio);
+    pen.lineCap = 'round';
+    pen.strokeStyle = pen.fillStyle = 'rgb(255 69 125)';
+    pen.lineWidth = 4;
     for (const line of strokes) {
       line.forEach((p, i) => paint(line[i - 1] || p, p));
     }
@@ -265,10 +268,18 @@
     path.push(p);
     paint(last || p, p);
   }
-  function drawing(region) {
-    stopAnimation();
+  function drawing(region, preserve) {
+    if (!preserve) {
+      stopAnimation();
+      ink.width = 0;
+    } else if (animation !== undefined) {
+      window.cancelAnimationFrame(animation);
+      animation = undefined;
+      scene.elapsed = Infinity;
+      illustrate();
+    }
     spots.replaceChildren();
-    document.body.className = region ? 'draw region' : 'draw';
+    document.body.className = (region ? 'draw region' : 'draw') + (preserve ? ' preserved' : '');
     pending = false;
     path = pointer = null;
     strokes = [];
@@ -293,8 +304,8 @@
   apply.onclick = () => finish();
   document.getElementById('cancel').onclick = () => finish(true);
   window.addEventListener('resize', () => {
+    if (document.body.classList.contains('draw')) render();
     if (scene) illustrate();
-    else if (document.body.classList.contains('draw')) render();
   });
   window.addEventListener('contextmenu', (e) => e.preventDefault());
   window.addEventListener('pointerdown', (e) => {
@@ -338,7 +349,8 @@
 
   window.__uuliStage = {
     annotate(frame, marks, previous = 0) {
-      this.rest();
+      if (previous && scene) stopAnimation();
+      else this.rest();
       document.body.className = 'annotated';
       animate(frame, marks, previous);
     },
@@ -358,22 +370,33 @@
     near(index) {
       [...spots.children].forEach((el, i) => el.classList.toggle('near', i === index));
     },
-    draw(useEscape = true) {
+    dropBackdrop() {
+      stopAnimation();
+      ink.width = 0;
+    },
+    resume() {
+      strokes = [];
+      path = pointer = null;
+      document.body.className = 'annotated';
+      pointers.width = 0;
+    },
+    draw(useEscape = true, preserve = false) {
       escapeCancels = useEscape;
-      drawing(false);
+      drawing(false, preserve);
     },
     finish() {
       finish();
     },
-    pick(useEscape = true) {
+    pick(useEscape = true, preserve = false) {
       escapeCancels = useEscape;
-      drawing(true);
+      drawing(true, preserve);
     },
     rest() {
       stopAnimation();
       strokes = [];
       path = pointer = null;
       ink.width = 0;
+      pointers.width = 0;
       spots.replaceChildren();
       document.body.className = '';
     }

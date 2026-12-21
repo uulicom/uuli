@@ -40,12 +40,19 @@
         cursor: crosshair;
         background: rgb(18 22 31 / 0.04);
       }
-      #ink {
+      body.draw.preserved {
+        background: transparent;
+      }
+      #ink,
+      #pointers {
+        position: absolute;
+        inset: 0;
         display: none;
         pointer-events: none;
         filter: drop-shadow(0 1px 2px rgb(18 22 31 / 0.7));
       }
       body.annotated #ink,
+      body.draw #pointers,
       body.draw #ink {
         display: block;
       }
@@ -120,6 +127,7 @@
   </head>
   <body>
     <canvas id="ink"></canvas>
+    <canvas id="pointers"></canvas>
     <div id="spots"></div>
     <div id="tools" role="group" aria-label="Mark windows">
       <span>Point or draw to include each full window you touch</span>

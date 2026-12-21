@@ -12,7 +12,7 @@ export { neverPictured, neverLooksAt } from './screen/protected.ts';
 import { memory } from '@uuli/memory';
 import { destinations, isDestination, type Destination } from '#lib/screen/destination.ts';
 import { requestedNames } from './screen/message-draft.ts';
-import type { Annotation } from '#lib/screen/annotations.ts';
+import { moveMark, type Annotation } from '#lib/screen/annotations.ts';
 import type { Box, Shot } from '#lib/screen/geometry.ts';
 import { callAi } from './ai/call.ts';
 import { openGate } from './gate/index.ts';
@@ -82,6 +82,7 @@ async function setUp(): Promise<boolean> {
 export async function setPillSees(on: boolean): Promise<boolean> {
   if (!(await setUp())) return false;
   await (await memory()).mergeSetting('access', { pillSees: on });
+  if (!on) for (const id of exchanges.keys()) screenOpen(id, false);
   return true;
 }
 
@@ -220,23 +221,81 @@ export async function pillPresentation(
   return fallback;
 }
 
-// A screen exchange is ephemeral until the person explicitly continues in chat.
-// Keep only what the pill showed, never a picture, OCR, script or drawing.
-type ScreenTurn = { question: string; answer: string };
+// Only the open answer owns these. No pictures, OCR or provider session.
+type ScreenTurn = { question: string; answer: string; narration?: string };
+type Drawing = { id: number; mark: Annotation };
 type Exchange = {
   turns: ScreenTurn[];
-  pid: number | undefined;
-  until: number;
+  view?: string;
+  drawings: Drawing[];
+  next: number;
+  timer?: NodeJS.Timeout;
   chat?: Promise<string>;
 };
 const exchanges = new Map<string, Exchange>();
 
-function rememberScreen(pid: number | undefined, turns: ScreenTurn[]) {
+export function screenOpen(id: string, open: boolean) {
+  const entry = exchanges.get(id);
+  if (!entry) return false;
+  clearTimeout(entry.timer);
+  if (!open) {
+    return exchanges.delete(id);
+  }
+  // Reap an abandoned response if the webview goes away without closing.
+  entry.timer = setTimeout(() => exchanges.delete(id), 600_000).unref();
+  return true;
+}
+
+function rememberScreen(entry: Exchange) {
   const id = randomUUID();
-  while (exchanges.size >= 8) exchanges.delete(exchanges.keys().next().value!);
-  exchanges.set(id, { pid, turns: turns.slice(-4), until: Date.now() + 120_000 });
-  setTimeout(() => exchanges.delete(id), 600_000).unref();
+  while (exchanges.size >= 8) screenOpen(exchanges.keys().next().value!, false);
+  exchanges.set(id, entry);
+  screenOpen(id, true);
   return id;
+}
+
+function screenView(pid: number | undefined, looks: Look[]) {
+  const shot = looks[0];
+  if (looks.length !== 1 || shot.kind !== 'window' || !shot.window || shot.window.pid !== pid)
+    return undefined;
+  return JSON.stringify([pid, shot.window.id, shot.size]);
+}
+
+function screenReference(entry: Exchange) {
+  // Use picture units only. Keep large paths from crowding out the conversation.
+  let budget = 12000;
+  const marks = entry.drawings.map(({ id, mark }) => {
+    const {
+      bounds: [x, y, w, h],
+      points,
+      label,
+      d,
+      ...style
+    } = mark;
+    const detail = {
+      label: sensitiveInput(label) ? '' : label,
+      d,
+      points:
+        mark.kind === 'vector'
+          ? []
+          : points.map((p) => ({
+              x: Math.round(((p.x - x) * 1000) / w),
+              y: Math.round(((p.y - y) * 1000) / h)
+            }))
+    };
+    const length = JSON.stringify(detail).length;
+    if (length > budget) return { id, ...style };
+    budget -= length;
+    return { id, ...style, ...detail };
+  });
+  const turns = [];
+  let left = 12000;
+  for (const turn of entry.turns.slice().reverse()) {
+    if (sensitiveInput(turn.question, turn.answer, turn.narration)) continue;
+    if ((left -= JSON.stringify(turn).length) < 0) break;
+    turns.unshift(turn);
+  }
+  return JSON.stringify({ turns, marks });
 }
 
 export async function continueScreen(id: string) {
@@ -244,7 +303,9 @@ export async function continueScreen(id: string) {
   if (!entry || !(await pillSees()).on) return null;
   const { chatFromScreen } = await import('./chats.ts');
   // Repeated clicks or a lost response must never duplicate the chat.
-  entry.chat ??= chatFromScreen(entry.turns).catch((error) => {
+  entry.chat ??= chatFromScreen(
+    entry.turns.map(({ question, answer }) => ({ question, answer }))
+  ).catch((error) => {
     entry.chat = undefined;
     throw error;
   });
@@ -260,7 +321,8 @@ export async function pillAsk(
   chat?: string,
   spoken = false,
   signal?: AbortSignal,
-  previous?: string
+  previous?: string,
+  scrolled = false
 ) {
   if (lookIds.length > MOST_LOOKS) {
     for (const id of lookIds) dropLook(id);
@@ -303,28 +365,60 @@ export async function pillAsk(
         };
       if (mode === 'annotate') {
         if (!looks.length) return { error: 'Include the current window or mark a region first.' };
-        const prior = previous && ctx.pid ? exchanges.get(previous) : undefined;
-        const history =
-          prior && !prior.chat && prior.pid === ctx.pid && prior.until > Date.now()
-            ? prior.turns
-            : [];
+        const view = screenView(ctx.pid, looks);
+        const entry = previous && view ? exchanges.get(previous) : undefined;
+        const prior =
+          entry && !entry.chat && entry.view === view
+            ? scrolled
+              ? { ...entry, drawings: [] }
+              : entry
+            : undefined;
         const answer = await overlayAsk(
-          'annotate',
+          mode,
           { app: ctx.app },
           question,
           looks,
           [],
           signal,
-          history.length ? JSON.stringify(history).slice(-6000) : undefined
+          prior ? screenReference(prior) : undefined
         );
         if (
           !(await pillSees()).on ||
           !(await fullTextAllowed(await (await memory()).getSetting<AccessChoice>('access')))
         )
           return { error: 'Window access changed. Ask again.' };
-        if ('error' in answer || signal?.aborted || sensitiveInput(answer.text)) return answer;
-        const exchange = rememberScreen(ctx.pid, [...history, { question, answer: answer.text }]);
-        return { ...answer, exchange };
+        if (signal?.aborted) return { error: 'Request cancelled.' };
+        if ('error' in answer) return answer;
+        if (sensitiveInput(answer.text)) return { error: INPUT_WARNING };
+        const { x, y } = looks[0].origin;
+        const retained =
+          prior?.drawings
+            .filter(({ id }) => !answer.remove?.includes(id))
+            .map(({ id, mark }) => ({ id, mark: moveMark(mark, x, y) })) ?? [];
+        const added = (answer.annotations ?? []).slice(0, 64 - retained.length);
+        let next = prior?.next ?? 1;
+        const drawings = [...retained, ...added.map((mark) => ({ id: next++, mark }))];
+        const steps = answer.steps?.map((step) => ({
+          ...step,
+          through: Math.min(drawings.length, retained.length + step.through)
+        }));
+        const turns = [
+          ...(prior?.turns ?? []),
+          {
+            question,
+            answer: answer.text,
+            narration: answer.speech
+          }
+        ].slice(-12);
+        const exchange = rememberScreen({ view, turns, drawings, next });
+        return {
+          ...answer,
+          exchange,
+          followable: !!view,
+          retained: retained.length,
+          annotations: drawings.map((d) => d.mark),
+          steps
+        };
       }
       if (mode === 'form') {
         if (
