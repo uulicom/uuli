@@ -280,7 +280,7 @@ export async function deleteChat(id: string, opts: { onlyEmpty?: boolean } = {})
     )
       return false;
     await nameByDate(tx);
-    await tx.query('delete from settings where key in ($1,$2,$3,$4,$5,$6,$7,$8)', [
+    await tx.query('delete from settings where key in ($1,$2,$3,$4,$5,$6,$7,$8,$9)', [
       chatChoiceKey(id),
       projectKey(id),
       isolationKey(id),
@@ -288,7 +288,8 @@ export async function deleteChat(id: string, opts: { onlyEmpty?: boolean } = {})
       previousTreesKey(id),
       treeKey(id),
       'github-watch:' + id,
-      'linked-pulls:' + id
+      'linked-pulls:' + id,
+      'developer-thread:' + id
     ]);
     await tx.query(
       "update settings set value=value - $1::text where (key like 'file-saving:%' or key like 'web-pages:%') and value ? $1",
@@ -797,6 +798,9 @@ export async function compactContext(
     );
     if (!updated.rows.length) return stale();
     retireThread(id);
+    await (
+      await memory()
+    ).db.query('delete from settings where key = $1', ['developer-thread:' + id]);
     record('chat.context', { outcome: 'fresh' });
     return true;
   } finally {
@@ -815,6 +819,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
   try {
     while (!l.deleted && l.asking.length) {
       const foundTurn = await resume(l.asking.at(-1)?.diagnosticScope, async () => {
+        const answerId = randomUUID();
         const stop = new AbortController();
         l.stop = stop;
         const asking = new Set(l.asking.map((w) => w.line));
@@ -904,6 +909,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
           if (!stop.signal.aborted)
             a = await withChatTarget(l.asking[0].target, () =>
               answerQuestion({
+                answerId,
                 snapshots,
                 attachments,
                 restarted,
@@ -979,7 +985,6 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
         const answered = l.asking;
         // What this turn changed on the Mac is tied to the answer before the answer exists, so the
         // page that shows the answer shows its Apply too (`live/changes.ts`).
-        const answerId = randomUUID();
         try {
           linkSets(id, answerId);
         } catch (e) {

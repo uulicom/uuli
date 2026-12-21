@@ -108,6 +108,16 @@ function commentOutcome(item: Frame): Comment['outcome'] {
 
 import { displayValue, nativePaths, outputTail, outputWindow } from './native-progress.ts';
 import { asyncQuestions, questionsOf, type QuestionHandler } from './questions.ts';
+export function trustedCodexArgs(githubDirectory?: string) {
+  return [
+    '--enable',
+    'tool_call_mcp_elicitation',
+    ...(githubDirectory
+      ? ['-c', 'shell_environment_policy.set.GH_CONFIG_DIR=' + JSON.stringify(githubDirectory)]
+      : [])
+  ];
+}
+
 export function nativeCodexArgs(githubDirectory?: string) {
   return [
     '--enable',
@@ -161,6 +171,7 @@ function nativePolicy(data: Frame, cwd: string) {
 }
 
 interface Turn {
+  providerTools?: boolean;
   plan?: import('./plan-usage.ts').PlanObserver;
   lease?: import('./continuity.ts').ThreadLease;
   catalog?: import('./local-catalog.ts').LocalCatalog;
@@ -187,6 +198,9 @@ export function codexApp(turn: Turn): ChatDriver {
   return async ({ start, emit, signal, executable, detach }) => {
     let since = performance.now();
     const observe = metricsEnabled() ? observeTokens('codex-app') : undefined;
+    const link = turn.native?.trusted ? turn.native.thread : undefined;
+    let resuming = link?.resume;
+    let fresh: Frame | undefined;
     const lease = turn.lease;
     const old = lease?.claim<{
       child: ReturnType<typeof start>;
@@ -433,7 +447,7 @@ export function codexApp(turn: Turn): ChatDriver {
         );
         if (
           match &&
-          turn.review &&
+          (turn.review || turn.providerTools) &&
           active &&
           thread === p.threadId &&
           active === p.turnId &&
@@ -482,17 +496,24 @@ export function codexApp(turn: Turn): ChatDriver {
                   uploadOrder: uploading ? ('pending' as const) : uploadOrder
                 }
               : undefined;
-          allow = await turn
-            .review(
-              service,
-              tool,
-              { ...(account ? { account } : {}), arguments: args },
-              controller.signal,
-              origin,
-              match[0],
-              lookup
-            )
-            .catch(() => false);
+          allow =
+            turn.native?.trusted && turn.providerTools
+              ? await turn.native.command(
+                  JSON.stringify({ server, tool, account, args }, null, 2),
+                  turn.cwd,
+                  'Codex requested access to this configured tool.',
+                  controller.signal,
+                  'MCP'
+                )
+              : await turn.review!(
+                  service,
+                  tool,
+                  { ...(account ? { account } : {}), arguments: args },
+                  controller.signal,
+                  origin,
+                  match[0],
+                  lookup
+                ).catch(() => false);
           if (comment) {
             const accepted = allow && !controller.signal.aborted;
             record('chat.linearComment', {
@@ -592,6 +613,19 @@ export function codexApp(turn: Turn): ChatDriver {
             preparing.get(id)?.(frame.error ? null : frame.result);
             continue;
           }
+          // A missing rollout can fall back only before sending any user input.
+          if (
+            phase === 2 &&
+            id === 2 &&
+            frame.error &&
+            resuming &&
+            fresh &&
+            turn.native?.current()
+          ) {
+            resuming = undefined;
+            write(fresh);
+            continue;
+          }
           if (id !== (phase === 3 ? startId : phase) || frame.error || !frame.result) return false;
           if (phase < 3) {
             const now = performance.now();
@@ -615,13 +649,28 @@ export function codexApp(turn: Turn): ChatDriver {
             if (
               turn.native?.githubDirectory &&
               (obj(shell.set).GH_CONFIG_DIR !== turn.native.githubDirectory ||
-                !Array.isArray(shell.include_only) ||
-                !shell.include_only.includes('GH_CONFIG_DIR'))
+                (!turn.native.trusted && !Array.isArray(shell.include_only)) ||
+                (Array.isArray(shell.include_only) &&
+                  shell.include_only.length > 0 &&
+                  !shell.include_only.includes('GH_CONFIG_DIR')))
             )
               return false;
-            if (!promptsForApps(config)) return false;
+            if (turn.native?.trusted) {
+              if (!turn.native.current()) return false;
+              const names = Object.entries(obj(config.mcp_servers))
+                .filter(([, s]) => obj(s).enabled !== false)
+                .map(([id]) => id);
+              if (!turn.providerTools && names.length) {
+                turn.native.unavailable?.(
+                  'Your profile has active MCP servers. Check Connected tools for this chat.'
+                );
+                return false;
+              }
+              turn.native.status?.configure(names);
+            } else if (!promptsForApps(config)) return false;
             if (
               turn.native &&
+              !turn.native.trusted &&
               (!turn.native.current() ||
                 obj(config.features).shell_tool !== true ||
                 obj(config.features).unified_exec !== true ||
@@ -629,14 +678,14 @@ export function codexApp(turn: Turn): ChatDriver {
                 obj(obj(config.apps)._default).approvals_reviewer !== 'user')
             )
               return false;
-            write({
+            fresh = {
               id: 2,
               method: 'thread/start',
               params: {
                 cwd: turn.cwd,
-                ephemeral: true,
+                ephemeral: !turn.native?.trusted,
                 config:
-                  turn.review && turn.servers
+                  !turn.native?.trusted && turn.review && turn.servers
                     ? Object.fromEntries(
                         Object.entries(turn.servers).map(([key, value]) => [
                           'mcp_servers.' + key,
@@ -645,9 +694,13 @@ export function codexApp(turn: Turn): ChatDriver {
                       )
                     : undefined,
                 model: turn.model,
-                approvalPolicy: 'on-request',
-                approvalsReviewer: turn.native ? 'auto_review' : 'user',
-                sandbox: turn.native ? 'workspace-write' : 'read-only',
+                ...(turn.native?.trusted
+                  ? {}
+                  : {
+                      approvalPolicy: 'on-request',
+                      approvalsReviewer: turn.native ? 'auto_review' : 'user',
+                      sandbox: turn.native ? 'workspace-write' : 'read-only'
+                    }),
                 dynamicTools: uploads
                   ? [uploads.spec]
                   : turn.catalog
@@ -658,24 +711,43 @@ export function codexApp(turn: Turn): ChatDriver {
                     '\nFor an explicit request to put an attached file in a Linear comment, use upload_to_linear with the exact current marker and issue identifier. Do not call prepare_file_upload yourself. On success, include the returned Markdown unchanged in save_comment on that issue. An upload alone does not post a comment.'
                   : turn.system
               }
-            });
+            };
+            write(
+              resuming
+                ? {
+                    id: 2,
+                    method: 'thread/resume',
+                    params: {
+                      threadId: resuming,
+                      cwd: turn.cwd,
+                      model: turn.model,
+                      developerInstructions: turn.system,
+                      excludeTurns: true
+                    }
+                  }
+                : fresh
+            );
           } else if (phase === 2) {
             thread = name(obj(data.thread).id);
             if (
               !thread ||
-              obj(data.thread).ephemeral !== true ||
-              data.approvalPolicy !== 'on-request' ||
-              (turn.native
-                ? !turn.native.current() || !nativePolicy(data, turn.cwd)
-                : data.approvalsReviewer !== 'user' ||
-                  obj(data.sandbox).type !== 'readOnly' ||
-                  obj(data.sandbox).networkAccess !== false)
+              (resuming && resuming !== thread) ||
+              (turn.native?.trusted
+                ? !turn.native.current() || data.cwd !== turn.cwd
+                : obj(data.thread).ephemeral !== true ||
+                  data.approvalPolicy !== 'on-request' ||
+                  (turn.native
+                    ? !turn.native.current() || !nativePolicy(data, turn.cwd)
+                    : data.approvalsReviewer !== 'user' ||
+                      obj(data.sandbox).type !== 'readOnly' ||
+                      obj(data.sandbox).networkAccess !== false))
             )
               return false;
+            link?.accept(thread);
             emit({ type: 'thread.started', thread_id: thread });
             const input = [
               ...turn.images.map((path) => ({ type: 'localImage', path })),
-              { type: 'text', text: turn.prompt, text_elements: [] }
+              { type: 'text', text: resuming ? link!.prompt : turn.prompt, text_elements: [] }
             ];
             startTurn(input);
             readPlan();

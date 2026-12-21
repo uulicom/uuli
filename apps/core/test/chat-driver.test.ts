@@ -570,7 +570,8 @@ test('Claude uses the selected profile’s enabled plugin endpoints without load
 
 async function claudeWire(
   onFrame: (frame: Record<string, any>) => void,
-  account: { email?: string } = {}
+  account: { email?: string } = {},
+  native = false
 ) {
   const { EventEmitter } = await import('node:events');
   const stdin = new PassThrough(),
@@ -594,7 +595,8 @@ async function claudeWire(
       partial = partial.slice(index + 1);
       const msg = JSON.parse(line);
       if (msg.type === 'control_request' && msg.request.subtype === 'initialize') {
-        assert.equal(msg.request.hooks.PreToolUse[0].matcher, '^mcp__');
+        if (native) assert.equal(msg.request.hooks?.PreToolUse, undefined);
+        else assert.equal(msg.request.hooks.PreToolUse[0].matcher, '^mcp__');
         push({
           type: 'control_response',
           response: {
@@ -2781,6 +2783,129 @@ test('a work session keeps profile tools and rejects stale or disabled approvals
   assert.equal(await connectedTurn(call, agent), false);
 });
 
+test('Codex resumes a trusted thread with current input, falls back before sending and never retries work', async () => {
+  for (const scenario of ['resume', 'missing', 'mismatch']) {
+    const w = wire();
+    let accepted = '';
+    const result = codexApp({
+      ...base,
+      prompt: 'sealed history and question',
+      images: ['new.png'],
+      native: {
+        trusted: true,
+        provider: 'codex',
+        folder: base.cwd,
+        current: () => true,
+        thread: {
+          resume: 'thread',
+          prompt: 'new question',
+          accept(id) {
+            accepted = id;
+          },
+          async finish() {}
+        },
+        command: async () => false,
+        review: async () => {},
+        connection: () => false,
+        addConnection: () => false
+      }
+    })({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: () => {}
+    });
+    w.receive({ id: 0, result: {} });
+    w.receive({ id: 1, result: { config: {} } });
+    if (scenario === 'missing') w.receive({ id: 2, error: { message: 'missing rollout' } });
+    w.receive({
+      id: 2,
+      result: { cwd: base.cwd, thread: { id: scenario === 'mismatch' ? 'other' : 'thread' } }
+    });
+    if (scenario !== 'mismatch') {
+      w.receive({ id: 3, result: { turn: { id: 'turn' } } });
+      w.send('turn/started', { ...ids, turn: { id: 'turn' } });
+      w.done();
+    }
+    assert.equal(await result, scenario !== 'mismatch');
+    assert.equal(w.writes.filter((r) => r.method === 'thread/resume').length, 1);
+    assert.equal(
+      w.writes.filter((r) => r.method === 'thread/start').length,
+      scenario === 'missing' ? 1 : 0
+    );
+    const starts = w.writes.filter((r) => r.method === 'turn/start');
+    assert.equal(starts.length, scenario === 'mismatch' ? 0 : 1);
+    if (scenario !== 'mismatch') {
+      assert.equal(accepted, 'thread');
+      assert.match(JSON.stringify(starts), /new.png/);
+      assert.equal(JSON.stringify(starts).includes('sealed history'), scenario === 'missing');
+    }
+  }
+});
+
+test('trusted Codex keeps profile policy, local servers and the exact checkout', async () => {
+  for (const allowed of [true, false]) {
+    const w = wire();
+    const events: unknown[] = [];
+    const result = codexApp({
+      ...base,
+      providerTools: true,
+      native: {
+        trusted: true,
+        provider: 'codex',
+        folder: base.cwd,
+        current: () => true,
+        command: async () => false,
+        review: async () => {},
+        connection: () => false,
+        addConnection: () => false
+      }
+    })({
+      start: w.start,
+      signal: w.controller.signal,
+      env: {},
+      executable: 'codex',
+      emit: (e) => events.push(e)
+    });
+    w.receive({ id: 0, result: {} });
+    w.receive({
+      id: 1,
+      result: {
+        config: { mcp_servers: { project: { command: 'fixture', env: { KEY: 'never echo' } } } }
+      }
+    });
+    w.receive({
+      id: 2,
+      result: {
+        thread: { id: 'thread', ephemeral: false },
+        cwd: allowed ? base.cwd : '/elsewhere',
+        sandbox: { type: 'workspaceWrite', networkAccess: true, writableRoots: ['/tmp'] },
+        approvalPolicy: 'untrusted',
+        approvalsReviewer: 'user'
+      }
+    });
+    if (allowed) {
+      w.receive({ id: 3, result: { turn: { id: 'turn' } } });
+      w.send('turn/started', { ...ids, turn: { id: 'turn' } });
+      w.done();
+    }
+    assert.equal(await result, allowed);
+    const params = w.writes.find((r) => r.method === 'thread/start')?.params as Record<
+      string,
+      unknown
+    >;
+    assert.equal(params.ephemeral, false);
+    for (const key of ['sandbox', 'approvalPolicy', 'approvalsReviewer', 'config'])
+      assert.ok(!(key in params));
+    assert.equal(
+      w.writes.some((r) => r.method === 'turn/start'),
+      allowed
+    );
+    assert.doesNotMatch(JSON.stringify([events, w.writes]), /never echo/);
+  }
+});
+
 test('native Codex requires the reviewed workspace and reports reviews without command output', async () => {
   for (const variant of ['ok', 'wrong-folder', 'wide-access', 'no-review'] as const) {
     const w = wire();
@@ -2866,6 +2991,85 @@ test('native Codex requires the reviewed workspace and reports reviews without c
     assert.doesNotMatch(JSON.stringify(events), /hidden/);
     assert.ok(JSON.stringify(events).includes('command_execution'));
   }
+});
+
+test('trusted Claude resumes with the current message and accepts the user permission mode', async () => {
+  const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
+  const id = '12345678-1234-4234-8234-123456789012';
+  const cwd = process.env.HOME!;
+  let accepted = '',
+    sent = '';
+  let args: string[] = [];
+  const input = (content: string) =>
+    JSON.stringify({ type: 'user', message: { role: 'user', content } });
+  const { child, stdout, push } = await claudeWire(
+    (msg) => {
+      if (msg.type === 'user') {
+        sent = msg.message.content;
+        push({
+          type: 'system',
+          subtype: 'init',
+          session_id: id,
+          cwd,
+          permissionMode: 'default',
+          mcp_servers: []
+        });
+        push({
+          type: 'result',
+          subtype: 'success',
+          result: 'finished',
+          is_error: false,
+          session_id: id
+        });
+      }
+    },
+    {},
+    true
+  );
+  const run = claudeSdk({
+    cwd,
+    system: 'fixture',
+    schema: null,
+    local: false,
+    providerTools: true,
+    input: input('full conversation'),
+    resumeInput: input('follow-up'),
+    native: {
+      trusted: true,
+      provider: 'claude',
+      folder: cwd,
+      current: () => true,
+      thread: {
+        resume: id,
+        prompt: 'follow-up',
+        accept(key) {
+          accepted = key;
+        },
+        async finish() {}
+      },
+      command: async () => false,
+      review: async () => {},
+      connection: () => false,
+      addConnection: () => false
+    }
+  });
+  const ok = await run({
+    signal: AbortSignal.timeout(4000),
+    env: { HOME: cwd, CLAUDE_CONFIG_DIR: cwd },
+    executable: '/usr/local/bin/claude',
+    start: (command) => {
+      args = command ?? [];
+      return child as unknown as ReturnType<DriverHost['start']>;
+    },
+    emit: () => {}
+  });
+  stdout.end();
+  child.emit('exit', 0);
+  assert.equal(ok, true);
+  assert.equal(accepted, id);
+  assert.equal(sent, 'follow-up');
+  assert.ok(args.includes('--resume=' + id) || (args.includes('--resume') && args.includes(id)));
+  assert.ok(!args.includes('--strict-mcp-config') && !args.includes('--no-session-persistence'));
 });
 
 test('Claude holds the prompt until the selected sign-in matches, with one check for a missing SDK identity', async () => {

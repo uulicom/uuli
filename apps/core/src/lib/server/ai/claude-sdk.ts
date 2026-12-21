@@ -25,6 +25,7 @@ interface Conversation {
   email: string;
 }
 interface Turn {
+  providerTools?: boolean;
   plan?: import('./plan-usage.ts').PlanObserver;
   lease?: import('./continuity.ts').ThreadLease;
   warm?: {
@@ -40,6 +41,7 @@ interface Turn {
   effort?: Options['effort'];
   system: string;
   input: string;
+  resumeInput?: string;
   schema: string | null;
   config?: string;
   settings?: string;
@@ -125,13 +127,40 @@ async function detachLocalServer(stream: Query) {
 }
 
 // Keep credentials and MCP configuration out of the SDK's generated arguments.
+export function claudeProfileOptions(trusted: boolean, providerTools: boolean): Partial<Options> {
+  // Omission lets Claude resolve the selected profile's permission mode and tool rules.
+  if (trusted)
+    return {
+      persistSession: true,
+      settingSources: ['user', 'project', 'local'],
+      strictMcpConfig: !providerTools
+    };
+  return {
+    persistSession: false,
+    settingSources: ['user'],
+    strictMcpConfig: true,
+    permissionMode: 'auto',
+    askWhenAutoModeCannotCheck: true,
+    allowedTools: [],
+    hooks: claudeGuard
+  };
+}
+
 export function claudeSdk(turn: Turn): ChatDriver {
   return async (host) => {
     const { start, emit, signal, env, executable, verifyClaude } = host;
     const observe = metricsEnabled() ? observeTokens('claude-sdk') : undefined;
     // The user's installed binary handles its own sign-in. Do not inject OAuth tokens.
     if (!executable || env.CLAUDE_CODE_OAUTH_TOKEN) return false;
-    const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    const { query, getSessionInfo } = await import('@anthropic-ai/claude-agent-sdk');
+    const link = turn.native?.trusted ? turn.native.thread : undefined;
+    const resume =
+      link?.resume &&
+      turn.resumeInput &&
+      (env.CLAUDE_CONFIG_DIR ||
+        (await getSessionInfo(link.resume, { dir: turn.cwd }).catch(() => undefined)))
+        ? link.resume
+        : undefined;
     const uploads = turn.review ? turn.uploads : undefined;
     const abortController = new AbortController();
     const cancel = () => abortController.abort();
@@ -164,7 +193,11 @@ export function claudeSdk(turn: Turn): ChatDriver {
       async function* prompt(): AsyncGenerator<SDKUserMessage> {
         if (ready && !(await ready.promise)) return;
         if (signal.aborted) return;
-        yield { ...JSON.parse(turn.input), parent_tool_use_id: null, session_id: '' };
+        yield {
+          ...JSON.parse(resume ? turn.resumeInput! : turn.input),
+          parent_tool_use_id: null,
+          session_id: ''
+        };
         // Even a single prompt needs the control channel for the final local context summary.
         bindSteering();
         for await (const { text, files } of additions.messages()) {
@@ -205,18 +238,23 @@ export function claudeSdk(turn: Turn): ChatDriver {
         : undefined;
       const options: Options = {
         abortController,
+        resume,
         cwd: turn.cwd,
         model: turn.model,
         effort: turn.effort,
         pathToClaudeCodeExecutable: executable,
         env,
-        persistSession: false,
-        // Let Claude load the selected account's own rules. Do not trust settings
-        // from a freshly fetched PR to authorize tools or install hooks.
-        settingSources: turn.native ? ['user'] : [],
-
+        ...(turn.native
+          ? claudeProfileOptions(!!turn.native.trusted, !!turn.providerTools)
+          : {
+              persistSession: false,
+              settingSources: [],
+              strictMcpConfig: true,
+              permissionMode: 'default' as const,
+              allowedTools: [],
+              hooks: claudeGuard
+            }),
         settings: turn.settings,
-        strictMcpConfig: true,
         mcpServers,
         extraArgs: !reusable && turn.config ? { 'mcp-config': turn.config } : undefined,
         tools: turn.native
@@ -225,12 +263,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
               ...(env.ENABLE_TOOL_SEARCH === 'true' ? ['ToolSearch'] : []),
               ...(turn.ask ? ['AskUserQuestion'] : [])
             ],
-        permissionMode: turn.native ? 'auto' : 'default',
-        ...(turn.native ? { askWhenAutoModeCannotCheck: true } : {}),
         includePartialMessages: true,
-        allowedTools: [],
-        // An inherited allow rule must still go through canUseTool and the write guard.
-        hooks: claudeGuard,
         systemPrompt: uploads ? turn.system + '\n' + instructions : turn.system,
         outputFormat: turn.schema
           ? { type: 'json_schema', schema: JSON.parse(turn.schema) }
@@ -299,6 +332,18 @@ export function claudeSdk(turn: Turn): ChatDriver {
           }
           if (match && match[1] === 'uuli-local' && turn.local)
             return { behavior: 'allow', updatedInput: input };
+          if (match && turn.native?.trusted && turn.providerTools) {
+            const allow = await turn.native.command(
+              JSON.stringify(input, null, 2),
+              turn.cwd,
+              'Claude requested access to this configured tool.',
+              options.signal,
+              name
+            );
+            return allow
+              ? { behavior: 'allow', updatedInput: input }
+              : { behavior: 'deny', message: 'Tool request declined.' };
+          }
           // The tool prefix flattens colons. Bind approval to the SDK's original server key.
           const server = options.mcpServer;
           const service =
@@ -443,15 +488,18 @@ export function claudeSdk(turn: Turn): ChatDriver {
             turn.native &&
             event.type === 'system' &&
             event.subtype === 'init' &&
-            (event.cwd !== turn.cwd || event.permissionMode !== 'auto' || !turn.native.current())
+            (event.cwd !== turn.cwd ||
+              (!turn.native.trusted && event.permissionMode !== 'auto') ||
+              !turn.native.current())
           )
             return false;
           if (
-            turn.review &&
-            turn.onLoginRequired &&
+            (turn.providerTools || (turn.review && turn.onLoginRequired)) &&
             event.type === 'system' &&
             event.subtype === 'init'
           ) {
+            if (turn.providerTools)
+              turn.native?.status?.configure((event.mcp_servers ?? []).map((s) => s.name));
             for (const server of event.mcp_servers ?? []) {
               turn.native?.status?.update(server.name, server.status);
               if (server.status === 'needs-auth') expired.add(server.name);
@@ -507,6 +555,8 @@ export function claudeSdk(turn: Turn): ChatDriver {
             if (window) emit({ type: 'context.window', ...window });
           }
           if (turn.native && event.type === 'result') {
+            if (resume && event.session_id !== resume) return false;
+            if (!event.is_error) link?.accept(event.session_id);
             emit({ ...event, permission_denials: [] });
           } else if (turn.native && event.type === 'user') {
             // Never retain a native tool result in the event log.
