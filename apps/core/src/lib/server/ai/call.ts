@@ -696,6 +696,8 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       !result.ok &&
       result.why === 'timeout' &&
       (asked.purpose === 'web-search' || interactiveChat(asked));
+    // Saving the pointer requires a live grant. closeTurn invalidates it.
+    if (result.ok && !asked.signal?.aborted) await live?.native?.thread?.finish().catch(() => {});
     if (!asked.signal?.aborted && !localTimeout) finish(result);
     return result;
   }).finally(() => live && closeTurn(live));

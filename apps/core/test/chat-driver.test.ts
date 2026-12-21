@@ -570,7 +570,8 @@ test('Claude uses the selected profile’s enabled plugin endpoints without load
 
 async function claudeWire(
   onFrame: (frame: Record<string, any>) => void,
-  account: { email?: string } = {}
+  account: { email?: string } = {},
+  native = false
 ) {
   const { EventEmitter } = await import('node:events');
   const stdin = new PassThrough(),
@@ -594,7 +595,8 @@ async function claudeWire(
       partial = partial.slice(index + 1);
       const msg = JSON.parse(line);
       if (msg.type === 'control_request' && msg.request.subtype === 'initialize') {
-        assert.equal(msg.request.hooks.PreToolUse[0].matcher, '^mcp__');
+        if (native) assert.equal(msg.request.hooks?.PreToolUse, undefined);
+        else assert.equal(msg.request.hooks.PreToolUse[0].matcher, '^mcp__');
         push({
           type: 'control_response',
           response: {
@@ -2951,6 +2953,85 @@ test('native Codex requires the reviewed workspace and reports reviews without c
     assert.doesNotMatch(JSON.stringify(events), /hidden/);
     assert.ok(JSON.stringify(events).includes('command_execution'));
   }
+});
+
+test('trusted Claude resumes with the current message and accepts the user permission mode', async () => {
+  const { claudeSdk } = await import('../src/lib/server/ai/claude-sdk.ts');
+  const id = '12345678-1234-4234-8234-123456789012';
+  const cwd = process.env.HOME!;
+  let accepted = '',
+    sent = '';
+  let args: string[] = [];
+  const input = (content: string) =>
+    JSON.stringify({ type: 'user', message: { role: 'user', content } });
+  const { child, stdout, push } = await claudeWire(
+    (msg) => {
+      if (msg.type === 'user') {
+        sent = msg.message.content;
+        push({
+          type: 'system',
+          subtype: 'init',
+          session_id: id,
+          cwd,
+          permissionMode: 'default',
+          mcp_servers: []
+        });
+        push({
+          type: 'result',
+          subtype: 'success',
+          result: 'finished',
+          is_error: false,
+          session_id: id
+        });
+      }
+    },
+    {},
+    true
+  );
+  const run = claudeSdk({
+    cwd,
+    system: 'fixture',
+    schema: null,
+    local: false,
+    providerTools: true,
+    input: input('full conversation'),
+    resumeInput: input('follow-up'),
+    native: {
+      trusted: true,
+      provider: 'claude',
+      folder: cwd,
+      current: () => true,
+      thread: {
+        resume: id,
+        prompt: 'follow-up',
+        accept(key) {
+          accepted = key;
+        },
+        async finish() {}
+      },
+      command: async () => false,
+      review: async () => {},
+      connection: () => false,
+      addConnection: () => false
+    }
+  });
+  const ok = await run({
+    signal: AbortSignal.timeout(4000),
+    env: { HOME: cwd, CLAUDE_CONFIG_DIR: cwd },
+    executable: '/usr/local/bin/claude',
+    start: (command) => {
+      args = command ?? [];
+      return child as unknown as ReturnType<DriverHost['start']>;
+    },
+    emit: () => {}
+  });
+  stdout.end();
+  child.emit('exit', 0);
+  assert.equal(ok, true);
+  assert.equal(accepted, id);
+  assert.equal(sent, 'follow-up');
+  assert.ok(args.includes('--resume=' + id) || (args.includes('--resume') && args.includes(id)));
+  assert.ok(!args.includes('--strict-mcp-config') && !args.includes('--no-session-persistence'));
 });
 
 test('Claude holds the prompt until the selected sign-in matches, with one check for a missing SDK identity', async () => {

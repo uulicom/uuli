@@ -1568,7 +1568,6 @@ async function answerTurn(
           : result
       )
     : await callAi<ShapedAnswer>(call);
-  if (r.ok && !workSignal.aborted) await native?.thread?.finish().catch(() => {});
   if (log) log.part = 'after';
   // A new checkout needs fresh tool bindings. Only repeat a question that did no work.
   if (
