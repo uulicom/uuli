@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 import {
   realpathSync,
+  rmSync,
+  symlinkSync,
   mkdirSync,
   renameSync,
   readFileSync,
@@ -394,6 +396,51 @@ test('Developer Mode follows the approved folder across profiles, verifies revis
   assert.ok(automatic && automatic.current());
   assert.equal(automatic.trusted, true);
   assert.equal(automatic.linkFiles, undefined);
+  const tree = sessionOf(second.chat)!.worktree!;
+  const registration = join(common, 'worktrees', 'two');
+  const headPath = join(registration, 'HEAD');
+  const attached = readFileSync(headPath, 'utf8');
+  for (const kind of ['rebase-merge', 'rebase-apply']) {
+    const dir = join(registration, kind);
+    mkdirSync(dir);
+    writeFileSync(headPath, 'c'.repeat(40) + '\n');
+    const ref = join(dir, 'head-name');
+    writeFileSync(ref, 'refs/heads/' + tree.branch + '\n');
+    assert.equal(trees.linkedBranch(tree), tree.branch);
+    assert.ok(trees.linked(tree));
+    assert.ok(automatic.current());
+    writeFileSync(ref, 'refs/heads/another-branch');
+    assert.equal(sessionOf(second.chat)?.worktree?.branch, 'another-branch');
+    assert.equal(trees.linked(tree), false);
+    renameSync(ref, join(registration, 'outside'));
+    symlinkSync(join(registration, 'outside'), ref);
+    assert.equal(trees.linkedBranch(tree), false);
+    assert.equal(sessionOf(second.chat)?.worktree?.branch, tree.branch);
+    rmSync(dir, { recursive: true });
+  }
+  for (const length of [40, 64]) {
+    writeFileSync(headPath, 'd'.repeat(length));
+    assert.equal(trees.linked(tree), false);
+    assert.equal(sessionOf(second.chat)?.worktree?.branch, tree.branch);
+    assert.ok(automatic.current());
+  }
+  for (const file of [
+    join(tree.folder, '.git'),
+    join(registration, 'gitdir'),
+    join(registration, 'commondir')
+  ]) {
+    const original = readFileSync(file);
+    writeFileSync(file, 'wrong');
+    assert.equal(sessionOf(second.chat), null);
+    assert.equal(automatic.current(), false);
+    rmSync(file);
+    assert.equal(sessionOf(second.chat), null);
+    writeFileSync(file, original);
+  }
+  writeFileSync(headPath, 'not-a-commit');
+  assert.equal(sessionOf(second.chat), null);
+  writeFileSync(headPath, attached);
+  assert.ok(automatic.current());
   const envFile = '.env.local';
   writeFileSync(join(source, envFile), 'APP_NAME=Studio');
   const withFiles = {

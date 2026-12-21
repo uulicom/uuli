@@ -16,7 +16,7 @@ import { join, relative } from 'node:path';
 import { environmentPath, examplePath } from '../../chats/development.ts';
 import { changesDir } from './journal.ts';
 import { fileAt } from './development.ts';
-import { unignoredPreviewFile, linked, type Worktree } from './worktree.ts';
+import { unignoredPreviewFile, linked, linkedCheckout, type Worktree } from './worktree.ts';
 
 type Entry = { tree: Worktree; name: string; inode: number; created: number };
 type Lease = { entry: Entry; count: number; record: string };
@@ -86,8 +86,12 @@ export function missingPreviewFiles(tree: Worktree, services: { name: string; fi
   return missing;
 }
 
-function destination(tree: Worktree, name: string) {
-  if (!environmentPath(name) || examplePath(name) || !linked(tree))
+function destination(tree: Worktree, name: string, releasing = false) {
+  if (
+    !environmentPath(name) ||
+    examplePath(name) ||
+    !(linked(tree) || (releasing && linkedCheckout(tree)))
+  )
     throw new PreviewFileError('Check the selected private files and worktree in Folder Settings.');
   const path = join(tree.folder, name);
   let parent = tree.folder;
@@ -121,7 +125,9 @@ function ours(entry: Entry, path: string) {
 
 function clean(entry: Entry, record: string) {
   try {
-    const path = destination(entry.tree, entry.name);
+    // A native turn can finish detached. Only remove the exact symlink we
+    // created, after rechecking the registration and all parent directories.
+    const path = destination(entry.tree, entry.name, true);
     if (ours(entry, path)) unlinkSync(path);
     unlinkSync(record);
   } catch {
