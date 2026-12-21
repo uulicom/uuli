@@ -647,6 +647,7 @@ function runProcess(
         env.TMPDIR = tmpdir();
         delete env.XDG_CACHE_HOME;
         if (process.env.SSH_AUTH_SOCK) env.SSH_AUTH_SOCK = process.env.SSH_AUTH_SOCK;
+        if (run.native.cargoTarget) env.CARGO_TARGET_DIR = run.native.cargoTarget;
         if (run.native.githubDirectory) {
           delete env.GH_TOKEN;
           delete env.GITHUB_TOKEN;

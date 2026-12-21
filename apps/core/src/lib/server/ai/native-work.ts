@@ -38,6 +38,7 @@ export interface NativeWork {
     action?: string
   ) => Promise<boolean>;
   unavailable?: (message: string) => void;
+  cargoTarget?: string;
 }
 
 export function checkoutIdentity(folder: string) {
@@ -380,6 +381,7 @@ export async function offerNativeWork(
     current,
     githubDirectory,
     githubUnavailable,
+    cargoTarget: session.worktree?.cargoTarget,
     threadScope,
     status: beginDeveloperStatus(id, provider, profile, threadScope),
     hasOverrides: grant.connections.length > 0,

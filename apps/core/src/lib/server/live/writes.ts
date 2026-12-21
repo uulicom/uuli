@@ -1,3 +1,4 @@
+import { checkoutSettings } from '../folder-defaults.ts';
 import { validSvg, svgError } from './svg.ts';
 import type { PreviewPurpose } from '../../chats/checkout.ts';
 import { prepareMacCommand, type CredentialCommand } from './mac-command.ts';
@@ -221,6 +222,15 @@ const diskHash = (path: string) => {
   return h === 'not-a-file' ? null : h;
 };
 
+export function trustedDocument(name: string) {
+  const parts = name.split('/');
+  if (parts.some((part) => part.startsWith('.') || !part || part.includes('\\'))) return false;
+  return (
+    parts.at(-1) === 'CLAUDE.md' ||
+    (parts[0] === 'docs' && /\.md$/i.test(name) && !secondLook(name, null, '', false))
+  );
+}
+
 /**
  * One file change, waiting or applied. `text` null deletes. Applies in a work session (inside the
  * turn's budget), waits for Apply otherwise.
@@ -269,9 +279,19 @@ async function change(
   const proposal = JSON.stringify(pending());
   const original = c.exists ? (before === null ? hashNow(c.path) : hashOf(before)) : undefined;
   const mem = await memory();
-  const [currentAccess, preference] = await Promise.all([
+  const [currentAccess, preference, setup] = await Promise.all([
     mem.getSetting<AccessChoice>('access'),
-    !w.session && !c.offered && plain(c) ? fileSaving(c.root.path, w.chat) : null
+    !w.session && !c.offered && plain(c) ? fileSaving(c.root.path, w.chat) : null,
+    !turn.native &&
+    w.session &&
+    c.root.session &&
+    !made &&
+    kind !== 'delete' &&
+    !executable &&
+    trustedDocument(name) &&
+    projectPath(c.root.path, name)
+      ? checkoutSettings(w.chat, w.session.worktree?.source ?? w.session.folder)
+      : null
   ]);
   if (turn.closed || turn.signal.aborted) return said('This question has ended.');
   if (JSON.stringify(pending()) !== proposal)
@@ -290,8 +310,13 @@ async function change(
     !secondLook(name, before, text, executable) &&
     !repoOf(c.path, parse(c.path).root) &&
     !name.split(/[\\/]/).some((part) => part.startsWith('.'));
-  const why = standing ? null : review;
   const active = recheckSession(w.chat, w.session);
+  const docs =
+    setup?.docs &&
+    active?.id === w.session?.id &&
+    active?.folder === c.root.path &&
+    active.fileSaving !== 'review';
+  const why = standing || docs ? null : review;
   const inSession =
     !!w.session &&
     !!c.root.session &&
@@ -299,7 +324,7 @@ async function change(
     active?.id === w.session.id &&
     active.folder === c.root.path;
   const ordinary = inSession && !made && kind !== 'delete' && projectPath(c.root.path, name);
-  const scoped = ordinary && active?.fileSaving === 'auto';
+  const scoped = ordinary && (docs || active?.fileSaving === 'auto');
   const shortcut =
     !proposal &&
     kind !== 'delete' &&

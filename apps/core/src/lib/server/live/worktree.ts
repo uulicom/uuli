@@ -1,15 +1,16 @@
-// The start card chooses one of two local revisions. No command or path comes from the AI.
+// Worktree setup uses only folder settings and the selected local Git revision.
 // docs/decisions/2026-12-17_isolated-worktrees.md
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
+import { basename, dirname, join, relative } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
 import { memory } from '@uuli/memory';
 import { isUnavailable, run, runGrouped, trashFiles } from '@uuli/platform';
-import { previousTreesKey, treeKey, connectorKey } from '../folder-defaults.ts';
+import { validRef } from './repo.ts';
+import { previousTreesKey, treeKey, connectorKey, checkoutSettings } from '../folder-defaults.ts';
 import { readHome } from '../homes.ts';
 import { boxMissing, gitFolderOf, SANDBOX_EXEC } from './box.ts';
-import { recordDone, recordStart, newId } from './journal.ts';
+import { recordDone, recordStart, newId, steps } from './journal.ts';
 import { addable } from './write-scope.ts';
 import {
   reserveCheckout,
@@ -18,6 +19,7 @@ import {
   startSession,
   stopSession,
   recentTrees,
+  purposeOf,
   type Checkout
 } from './session.ts';
 import { record } from '../diagnostics.ts';
@@ -29,9 +31,11 @@ export type Worktree = {
   folder: string;
   branch: string;
   initial?: string;
-  base?: 'main' | 'local' | 'head';
+  base?: 'main' | 'local' | 'head' | 'branch';
+  baseRef?: string;
+  cargoTarget?: string;
 };
-export type StartMode = 'current' | 'head' | 'main' | 'local' | 'resume';
+export type StartMode = 'current' | 'head' | 'main' | 'local' | 'resume' | 'branch';
 
 const failure = (message: string) => ({ ok: false as const, message });
 const missing =
@@ -243,11 +247,132 @@ export async function unignoredPreviewFile(tree: Worktree, paths: string[]) {
   return linked(tree) ? paths.find((path) => !ignored.has(path)) : paths[0];
 }
 
+// Read only local branch tips. Return the exact object the picker reviewed.
+export async function branchChoices(source: string) {
+  const access = await (await memory()).getSetting<AccessChoice>('access');
+  if (!access?.liveReads || !access.liveWrites || access.privateMode || boxMissing()) return [];
+  const root = addable(source, access);
+  if (!root.ok || root.kind !== 'code') return [];
+  const common = commonDir(root.path);
+  if (!common || !addable(dirname(common), access).ok) return [];
+  const tree = { source: root.path, folder: root.path, common, branch: 'uuli/read' };
+  const refs = await git(
+    tree,
+    root.path,
+    [
+      'for-each-ref',
+      '--sort=-committerdate',
+      '--count=500',
+      '--format=%(refname) %(objectname)',
+      'refs/heads',
+      'refs/remotes/origin'
+    ],
+    'inspect'
+  );
+  return (refs ?? '')
+    .trim()
+    .split('\n')
+    .flatMap((line) => {
+      const [ref, sha] = line.split(' ');
+      if (
+        !validRef(ref) ||
+        !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(sha) ||
+        !/^refs\/(?:heads|remotes\/origin)\//.test(ref) ||
+        ref.endsWith('/HEAD')
+      )
+        return [];
+      return [{ ref, sha }];
+    });
+}
+
+// Never follow a linked ancestor, nest a repository or replace an existing file.
+function setupDirectory(root: string, name: string, missing = false) {
+  const parts = name.split('/');
+  let path = root;
+  for (const part of parts) {
+    path = join(path, part);
+    if (missing && !lstatSync(path, { throwIfNoEntry: false })) continue;
+    if (!directory(path) || lstatSync(join(path, '.git'), { throwIfNoEntry: false })) return;
+  }
+  return path;
+}
+
+export async function prepareTree(chat: string, tree: Worktree) {
+  const setup = await checkoutSettings(chat, tree.source);
+  if (!setup || !(setup.links.length || setup.cargoTarget || setup.command)) return true;
+  const { macCommandEnv, macCommandsAvailable } = await import('./mac-command.ts');
+  if (!macCommandsAvailable() || !linked(tree)) return false;
+  const same = async () =>
+    JSON.stringify(await checkoutSettings(chat, tree.source)) === JSON.stringify(setup) &&
+    !!tree.initial &&
+    (await previewHead(tree)) === tree.initial;
+  if (await unignoredPreviewFile(tree, setup.links)) return false;
+  if (setup.links.length) {
+    const ignored = await git(tree, tree.source, ['check-ignore', '--', ...setup.links], 'inspect');
+    const matches = new Set(ignored?.trimEnd().split('\n'));
+    if (setup.links.some((path) => !matches.has(path))) return false;
+  }
+  if (setup.cargoTarget) {
+    const ignored = await git(
+      tree,
+      tree.source,
+      ['check-ignore', '--', setup.cargoTarget + '/'],
+      'inspect'
+    );
+    if (!ignored || !setupDirectory(tree.source, setup.cargoTarget, true)) return false;
+  }
+  if (!(await same())) return false;
+  const pairs = setup.links.map((name) => ({
+    from: setupDirectory(tree.source, name),
+    to: setupDirectory(tree.folder, name, true)
+  }));
+  for (const { from, to } of pairs) {
+    if (!from || !to || lstatSync(to, { throwIfNoEntry: false })) return false;
+  }
+  for (const { from, to } of pairs) {
+    if (!from || !to || !setupDirectory(tree.folder, relative(tree.folder, to), true)) return false;
+    mkdirSync(dirname(to), { recursive: true });
+    symlinkSync(from, to);
+  }
+  if (setup.cargoTarget) tree.cargoTarget = join(tree.source, setup.cargoTarget);
+  const command = setup.command;
+  if (!command) return true;
+  const { openGate } = await import('../gate/index.ts');
+  const { recorded } = await import('../ai/ledger.ts');
+  const gate = await openGate('live:request_mac_command');
+  if (!gate.fullText) return false;
+  const result = await recorded(
+    {
+      gate,
+      to: 'Mac command',
+      profile: null,
+      model: null,
+      tools: false,
+      bytes: Buffer.byteLength(command),
+      pieces: 1
+    },
+    async () => {
+      if (!(await same())) return { ok: false, tokens: null };
+      const env = macCommandEnv();
+      if (tree.cargoTarget) env.CARGO_TARGET_DIR = tree.cargoTarget;
+      const run = await runGrouped('/bin/bash', ['--noprofile', '--norc', '-c', command], {
+        cwd: tree.folder,
+        env,
+        ms: 600000,
+        keep: 1
+      });
+      return { ok: run.started && run.code === 0 && !run.timedOut, tokens: null };
+    }
+  );
+  return !!(result.ledgerId && result.out.ok && (await same()));
+}
+
 async function create(
   chat: string,
   source: string,
-  base: 'main' | 'local' | 'head',
-  access: AccessChoice
+  base: 'main' | 'local' | 'head' | 'branch',
+  access: AccessChoice,
+  selection?: string
 ) {
   const root = location();
   const common = commonDir(source);
@@ -270,10 +395,22 @@ async function create(
     '-' +
     randomBytes(6).toString('hex');
   const tree: Worktree = { source, common, folder: join(root, slug), branch: 'uuli/' + slug };
-  const ref =
-    base === 'main' ? 'refs/remotes/origin/main' : base === 'local' ? 'refs/heads/main' : 'HEAD';
+  const selected =
+    base === 'branch'
+      ? (await branchChoices(source)).find((b) => b.ref + '@' + b.sha === selection)
+      : undefined;
+  if (base === 'branch' && !selected)
+    return failure('The branch changed. Choose its current commit again.');
+  if (selected) tree.baseRef = selected.ref.replace(/^refs\/(heads|remotes)\//, '');
+  const ref = selected
+    ? selected.ref
+    : base === 'main'
+      ? 'refs/remotes/origin/main'
+      : base === 'local'
+        ? 'refs/heads/main'
+        : 'HEAD';
   const sha = await git(tree, source, ['rev-parse', '--verify', '-q', ref + '^{commit}']);
-  if (!sha || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha))
+  if ((selected && sha !== selected.sha) || !sha || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha))
     return failure(
       base === 'main'
         ? 'No local origin/main commit is available. Choose the current commit or fetch main first.'
@@ -359,6 +496,72 @@ async function chatCheckouts(ids: string[]) {
   return [...found.values()].filter((s) => existsSync(s.folder));
 }
 
+// An ended checkout may outlive a deleted chat. Require Uuli's creation
+// receipt, an intact registration, a clean index and a merged branch.
+function receipt(chat: string, folder: string) {
+  return steps().some((s) => s.chat === chat && s.kind === 'worktree' && s.path === folder && s.ok);
+}
+
+export async function mergedTrees(
+  source: string,
+  busy: (id: string) => boolean,
+  tokens?: string[],
+  trash = trashFiles
+) {
+  const result: { ready: { name: string; token: string }[]; moved: number } = {
+    ready: [],
+    moved: 0
+  };
+  const mem = await memory();
+  const access = await mem.getSetting<AccessChoice>('access');
+  if (!access?.liveReads || !access.liveWrites || access.privateMode || boxMissing()) return result;
+  const project = addable(source, access);
+  if (!project.ok || project.kind !== 'code') return result;
+  const common = commonDir(project.path);
+  if (!common || !addable(dirname(common), access).ok) return result;
+  const candidates = new Map<string, Checkout>();
+  const records = await mem.db.query<{ key: string }>(
+    "select key from settings where key like 'chat-worktree:%' or key like 'chat-previous-worktrees:%'"
+  );
+  const ids = records.rows.map(({ key }) => key.slice(key.indexOf(':') + 1));
+  for (const c of await chatCheckouts(ids))
+    if (c.worktree?.source === project.path) candidates.set(c.folder, c);
+  for (const s of steps()) {
+    if (s.kind !== 'worktree' || !s.ok || candidates.has(s.path) || !existsSync(s.path)) continue;
+    const tree = {
+      source: project.path,
+      common,
+      folder: s.path,
+      branch: 'uuli/' + basename(s.path)
+    };
+    if (linked(tree))
+      candidates.set(s.path, { worktree: tree, id: null, chat: s.chat, folder: s.path });
+  }
+  for (const c of candidates.values()) {
+    if (c.id || busy(c.chat) || starting.has(c.chat) || commandsRunning(c.folder)) continue;
+    const tree = c.worktree!;
+    const review = await reviewRemoval(c);
+    if ('reason' in review || review.dirty || (tokens && !tokens.includes(review.token))) continue;
+    const base = preferredBase(project.path, access);
+    const ref =
+      base === 'main' ? 'refs/remotes/origin/main' : base === 'local' ? 'refs/heads/main' : 'HEAD';
+    const head = await previewHead(tree);
+    if (
+      !head ||
+      (await git(tree, project.path, ['merge-base', '--is-ancestor', head, ref], 'inspect')) ===
+        null
+    )
+      continue;
+    if (!tokens) result.ready.push({ name: basename(c.folder), token: review.token });
+    else if ((await removeWorktree(c, 'trash', review.token, () => busy(c.chat), trash)).ok) {
+      result.moved++;
+      const { logApproval } = await import('../approval-history.ts');
+      await logApproval(c.chat, 'trash-worktree', 'allowed', 'once');
+    }
+  }
+  return result;
+}
+
 export async function reviewChatTrees(ids: string[], busy: (chat: string) => boolean) {
   const rows = [];
   for (const target of await chatCheckouts(ids)) {
@@ -422,12 +625,19 @@ export async function reviewRemoval(session: Checkout): Promise<Removal> {
   try {
     if (!tree || !removable(session, tree)) return { reason: unsafe };
     const mem = await memory();
-    const saved =
+    let saved =
       session.id !== null
         ? await mem.getSetting<Worktree>(treeKey(session.chat))
         : (await chatCheckouts([session.chat])).find(
             (s) => s.folder === tree.folder && s.id === null
           )?.worktree;
+    if (
+      !saved &&
+      session.id === null &&
+      receipt(session.chat, tree.folder) &&
+      !sessionOf(session.chat)
+    )
+      saved = tree;
     const access = await mem.getSetting<AccessChoice>('access');
     if (
       !saved ||
@@ -616,7 +826,8 @@ export async function beginWork(
   chat: string,
   path: string,
   mode: StartMode,
-  expectedBranch?: string
+  expectedBranch?: string,
+  setup = true
 ) {
   if (starting.has(chat) || sessionOf(chat))
     return failure('A session is already starting or active in this chat.');
@@ -645,7 +856,7 @@ export async function beginWork(
         return failure(missing);
       tree = saved;
     } else {
-      const made = await create(chat, a.path, mode, access);
+      const made = await create(chat, a.path, mode, access, expectedBranch);
       if (!made.ok) return made;
       tree = made.tree;
       const previous = await chatCheckouts([chat]);
@@ -655,6 +866,15 @@ export async function beginWork(
           previous.map((s) => s.worktree)
         );
       await mem.setSetting(treeKey(chat), tree);
+      if (
+        setup &&
+        purposeOf(chat, path) !== 'checkout-pr' &&
+        !(await prepareTree(chat, tree).catch(() => false))
+      )
+        return failure(
+          'Worktree setup failed. The new checkout was kept. Check ignored folders, access and the setup command before trying again.'
+        );
+      if (tree.cargoTarget) await mem.setSetting(treeKey(chat), tree);
     }
     const now = await mem.getSetting<AccessChoice>('access');
     if (

@@ -2,6 +2,8 @@
   import { platform } from '#lib/platform.svelte.ts';
   import { onMount, untrack } from 'svelte';
   import { get, send, Refused } from '#lib/api.ts';
+  import CheckoutSettings from './CheckoutSettings.svelte';
+  import type { CheckoutSetup } from './models.ts';
   import CliAccess from './CliAccess.svelte';
   import DevelopmentSettings from './DevelopmentSettings.svelte';
   import { asSetup, setupProblem, type Setup } from './development.ts';
@@ -46,6 +48,9 @@
     if (tab === 'Development environment') visited = true;
   });
   const initial = untrack(() => defaults);
+  let setup = $state<CheckoutSetup>(
+    structuredClone($state.snapshot(initial.checkoutSetup ?? { links: [] }))
+  );
   let profile = $state(initial.choice?.profile ?? '');
   let model = $state(initial.choice?.override?.model ?? '');
   let effort = $state(initial.choice?.override?.effort ?? '');
@@ -111,6 +116,7 @@
       checkout,
       connections,
       development,
+      setup,
       developer
     ]);
   const before = untrack(fingerprint);
@@ -173,6 +179,7 @@
     trusted = undefined;
     pickProfile('');
     development = undefined;
+    setup = { links: [] };
     visited = false;
     source = '';
     project = '';
@@ -229,6 +236,24 @@
         done?.();
       } else {
         const next: FolderDefaults = {};
+        const links = setup.links.map((p) => p.trim()).filter(Boolean);
+        const command = setup.command?.trim() || undefined;
+        const cargoTarget = setup.cargoTarget?.trim() || undefined;
+        const configure =
+          developer && checkout === 'new' && (links.length || command || cargoTarget);
+        if (project.trim() && (configure || setup.docs)) {
+          if (setup.identity && initial.project !== project.trim()) {
+            failure =
+              'Clear the previous worktree setup and documentation access before changing projects.';
+            return;
+          }
+          next.checkoutSetup = {
+            links: configure ? links : [],
+            ...(configure ? { command, cargoTarget } : {}),
+            docs: !!setup.docs,
+            identity: setup.identity
+          };
+        }
         if (development) {
           const d = development;
           if (
@@ -274,13 +299,16 @@
       close();
     } catch (e) {
       failure =
-        developer && e instanceof Refused && e.status === 400
-          ? 'Choose a Git project Uuli can read to use Developer Mode.'
-          : development && !ids
-            ? 'Check the project, startup command and selected variables. Refresh the list to see what is available.'
-            : e instanceof Refused && e.status === 400 && project.trim()
-              ? 'Enter an existing project folder Uuli can read, or clear the path.'
-              : 'Couldn’t save. Check the folder and AI settings and try again.';
+        (setup.docs || setup.command || setup.cargoTarget || setup.links.length) &&
+        e instanceof Refused
+          ? 'Check the Git project, relative paths and setup command. Reopen Folder Settings if the project moved.'
+          : developer && e instanceof Refused && e.status === 400
+            ? 'Choose a Git project Uuli can read to use Developer Mode.'
+            : development && !ids
+              ? 'Check the project, startup command and selected variables. Refresh the list to see what is available.'
+              : e instanceof Refused && e.status === 400 && project.trim()
+                ? 'Enter an existing project folder Uuli can read, or clear the path.'
+                : 'Couldn’t save. Check the folder and AI settings and try again.';
     } finally {
       busy = false;
     }
@@ -563,6 +591,15 @@
                   </details>
                 {:else}
                   {@render sessionSettings()}
+                {/if}
+                {#if enabled && project.trim()}
+                  <CheckoutSettings
+                    id={folder.id}
+                    project={project.trim() === initial.project ? initial.project : undefined}
+                    trusted={developer && checkout === 'new'}
+                    bind:setup
+                    {busy}
+                  />
                 {/if}
               </section>
               <section class={'@container ' + section}>

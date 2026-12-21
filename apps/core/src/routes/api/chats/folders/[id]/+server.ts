@@ -5,9 +5,22 @@ import { folderDefaults, saveDefaults } from '#lib/server/folder-defaults.ts';
 import { record } from '#lib/server/diagnostics.ts';
 
 export async function POST({ params, request }) {
-  await folderDefaults(params.id);
+  const defaults = await folderDefaults(params.id);
   const { projectOptions } = await import('#lib/server/live/development.ts');
   const body = await request.json().catch(() => null);
+  if (body?.mergedTrees === true) {
+    if (
+      !defaults.project ||
+      body.project !== defaults.project ||
+      (body.tokens !== undefined &&
+        (!Array.isArray(body.tokens) ||
+          !body.tokens.every((t: unknown) => typeof t === 'string' && /^[a-f0-9]{64}$/.test(t))))
+    )
+      error(400);
+    const { mergedTrees } = await import('#lib/server/live/worktree.ts');
+    const { waiting } = await import('#lib/server/chats.ts');
+    return json(await mergedTrees(defaults.project, (id) => !!waiting(id).thinking, body.tokens));
+  }
   const options = await projectOptions(params.id, body?.project, body?.scripts === true);
   record('chat.environment', { phase: 'discover', outcome: options ? 'ready' : 'failed' });
   if (!options) error(400);
