@@ -1,5 +1,5 @@
 import { error, json } from '@sveltejs/kit';
-import { rememberPermit, answerPermit } from '#lib/server/ai/permits.ts';
+import { rememberPermit, answerPermit, renewPermit } from '#lib/server/ai/permits.ts';
 
 /**
  * { allow, code }: the user's answer to one card. `allow: true` lets that tool run for the rest of
@@ -8,6 +8,7 @@ import { rememberPermit, answerPermit } from '#lib/server/ai/permits.ts';
  */
 export async function POST({ params, request }) {
   const body = (await request.json().catch(() => null)) as {
+    renew?: unknown;
     allow?: unknown;
     remember?: unknown;
     launchScope?: unknown;
@@ -15,6 +16,15 @@ export async function POST({ params, request }) {
     selection?: unknown;
     code?: unknown;
   } | null;
+  if (body?.renew === true) {
+    if (
+      typeof body.code !== 'string' ||
+      body.allow !== undefined ||
+      !renewPermit(params.id, body.code)
+    )
+      error(404, 'That request is no longer waiting.');
+    return json({ ok: true });
+  }
   if (typeof body?.allow !== 'boolean') error(400, 'allow: not true or false');
   if (typeof body.code !== 'string') error(400, 'code: missing');
   if (

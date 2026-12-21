@@ -218,6 +218,7 @@ export function codexApp(turn: Turn): ChatDriver {
     const preparing = new Map<number, (result: unknown) => void>();
     const steer: import('./steering.ts').Steer = async (text) => {
       if (signal.aborted || !child.stdin.writable || !active) return 'queue';
+      lease?.block('request');
       const expectedTurnId = active;
       return new Promise<import('./steering.ts').Delivery>((resolve) => {
         const id = nextId++;
@@ -666,6 +667,8 @@ export function codexApp(turn: Turn): ChatDriver {
           phase++;
           continue;
         }
+        if (method === 'mcpServer/startupStatus/updated')
+          turn.native?.status?.update(name(p.name), p.status);
         if (
           method === 'mcpServer/startupStatus/updated' &&
           turn.review &&
@@ -676,6 +679,7 @@ export function codexApp(turn: Turn): ChatDriver {
             needsLogin(name(p.error)) ||
             needsLogin(name(obj(p.error).message)))
         ) {
+          turn.native?.status?.update(name(p.name), 'needs-auth');
           turn.onLoginRequired?.(name(p.name));
         }
         if (method === 'account/rateLimits/updated') {
@@ -880,6 +884,13 @@ export function codexApp(turn: Turn): ChatDriver {
             else patches.delete(name(item.id));
           }
           if (turn.native && (type === 'command_execution' || type === 'file_change')) {
+            if (
+              method === 'item/completed' &&
+              (item.status === 'completed' || item.status === 'failed')
+            )
+              turn.native.status?.result(
+                item.status === 'completed' && (item.exitCode == null || item.exitCode === 0)
+              );
             emit({
               type: method.replace('/', '.'),
               item: { type, id: item.id, status: item.status, exit_code: item.exitCode }

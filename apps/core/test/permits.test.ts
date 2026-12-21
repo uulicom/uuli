@@ -218,6 +218,33 @@ test('Not now refuses that call and remembers nothing: the next call asks again'
   assert.equal((await again).behavior, 'deny');
 });
 
+test('review an expired developer connector call once without repeating or authorizing it', async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  const c = call();
+  c.once = true;
+  c.developer = true;
+  const d = decide(c, SEND, INPUT, undefined, {
+    id: 'mail',
+    display: { provider: 'Claude', host: 'example.invalid', label: 'Mail' },
+    allowed: async () => false,
+    save: async () => true
+  });
+  const card = await nextCard(0);
+  const original = card.code;
+  mock.timers.tick(PERMIT_WAIT_MS);
+  assert.equal(card.renewable, true);
+  assert.equal(answerPermit(card.id, original, true), false);
+  assert.equal(answerPermit(card.id, card.code, true), false);
+  assert.equal(await permits.rememberPermit(card.id, card.code), false);
+  const paused = card.code;
+  assert.ok(permits.renewPermit(card.id, paused));
+  assert.equal(permits.renewPermit(card.id, paused), false);
+  assert.equal(answerPermit(card.id, paused, true), false);
+  assert.equal(permitAsks().length, 1);
+  assert.ok(answerPermit(card.id, card.code, true));
+  assert.deepEqual(await d, { behavior: 'allow', updatedInput: INPUT });
+});
+
 test('no answer within the wait counts as no', async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   const c = call();

@@ -140,9 +140,9 @@ export function claudeSdk(turn: Turn): ChatDriver {
         turn.warm &&
         verifyClaude &&
         !turn.settings &&
-        !turn.bindInput &&
+        (!turn.bindInput || !!turn.native?.threadScope) &&
         !turn.review &&
-        !turn.native &&
+        (!turn.native || !!turn.native.threadScope) &&
         !uploads &&
         host.detach
           ? turn.lease
@@ -153,13 +153,18 @@ export function claudeSdk(turn: Turn): ChatDriver {
       let parked = false;
       let email = '';
       const additions = old?.input ?? inputStream();
+      const bindSteering = () =>
+        turn.bindInput?.((text) => {
+          lease?.block('request');
+          return additions.send(text);
+        });
       const ready = verifyClaude ? Promise.withResolvers<boolean>() : undefined;
       async function* prompt(): AsyncGenerator<SDKUserMessage> {
         if (ready && !(await ready.promise)) return;
         if (signal.aborted) return;
         yield { ...JSON.parse(turn.input), parent_tool_use_id: null, session_id: '' };
         // Even a single prompt needs the control channel for the final local context summary.
-        turn.bindInput?.(additions.send);
+        bindSteering();
         for await (const text of additions.messages()) {
           yield {
             type: 'user',
@@ -212,6 +217,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
           : undefined,
         spawnClaudeCodeProcess: ({ args }) => start(args),
         canUseTool: async (name, input, options) => {
+          if (turn.native) lease?.block('request');
           if (
             turn.local &&
             name === 'ToolSearch' &&
@@ -357,6 +363,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
           ready.resolve(true);
           if (old && (!lease?.possible || (await additions.send(lease.question)) !== 'sent'))
             return false;
+          if (old) bindSteering();
         }
         // Use the selected login's existing SDK session. Skip transcript
         // analysis and let the answer stream even if plan reporting fails.
@@ -426,6 +433,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
             event.subtype === 'init'
           ) {
             for (const server of event.mcp_servers ?? []) {
+              turn.native?.status?.update(server.name, server.status);
               if (server.status === 'needs-auth') expired.add(server.name);
               if (server.status === 'pending' || server.status === 'failed') pending = true;
             }
@@ -433,6 +441,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
           if (event.type === 'user' && Array.isArray(event.message.content)) {
             for (const block of event.message.content) {
               if (block.type !== 'tool_result') continue;
+              turn.native?.status?.result(!block.is_error);
               const server = attempted.get(block.tool_use_id);
               if (server && block.is_error) failed.add(server);
               await turn.writes?.complete(block.tool_use_id, !block.is_error, block.content);
@@ -524,6 +533,7 @@ export function claudeSdk(turn: Turn): ChatDriver {
                     })
                   ]);
                   for (const row of rows) {
+                    turn.native?.status?.update(row.name, row.status);
                     if (
                       row.status === 'needs-auth' ||
                       (row.status === 'failed' && needsLogin(row.error ?? ''))

@@ -47,6 +47,7 @@ export interface ChatProfile {
   saved: ModelChoice;
 }
 export interface ChatModels {
+  offer?: { identity: string; profile: string; project: string; connectors?: boolean };
   profiles: ChatProfile[];
   primary: string;
   choice: ChatChoice | null;

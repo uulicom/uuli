@@ -3,7 +3,15 @@ import { memory } from '@uuli/memory';
 import type { ChatChoice, ModeScope } from '../../chats/models.ts';
 import { logApproval } from '../approval-history.ts';
 import { chatChoiceKey, checkedChoice, idOf } from '../chat-models.ts';
-import { projectKey, treeKey, isolateByDefault, developerFolder } from '../folder-defaults.ts';
+import {
+  projectKey,
+  treeKey,
+  isolateByDefault,
+  developerFolder,
+  isolationKey,
+  connectorKey,
+  folderDefaults
+} from '../folder-defaults.ts';
 import { memberCheckoutIntent, previewIntent } from './preview-intent.ts';
 import { installsOn } from './installs.ts';
 import { clearOffers, offersOf, sessionOf, setPreset, forMode } from './session.ts';
@@ -68,6 +76,47 @@ export async function developerChoice(chat: string, choice: ChatChoice, old?: Ch
   const next = await checkedChoice(choice, false, true);
   if (next.mode !== 'auto') return;
   return { choice: { ...next, autoProject: root.shown }, session, grant };
+}
+
+// Older chats can adopt a trusted project on the user's click. Never replace an
+// explicit mode, different project, manual checkout, or resumable worktree.
+export async function folderOffer(chat: string, profile: string) {
+  const mem = await memory();
+  const old = await mem.getSetting<ChatChoice>(chatChoiceKey(chat));
+  if (
+    !profile ||
+    old?.mode ||
+    (old && old.profile !== profile) ||
+    sessionOf(chat) ||
+    offersOf(chat).length ||
+    (await mem.getSetting(treeKey(chat))) ||
+    (await mem.getSetting(isolationKey(chat))) === false
+  )
+    return;
+  const { rows } = await mem.db.query<{ folder_id: string | null }>(
+    'select folder_id from chats where id=$1 and archived_at is null',
+    [chat]
+  );
+  const folder = rows[0]?.folder_id;
+  if (!folder) return;
+  const defaults = await folderDefaults(folder);
+  const project = defaults.project;
+  if (!project || defaults.developer?.scope !== 'folder') return;
+  const existing = await mem.getSetting<string>(projectKey(chat));
+  if (existing && existing !== project) return;
+  const access = await mem.getSetting<AccessChoice>('access');
+  if (!access?.agent || access.privateMode || (!old && profile !== idOf(access.agent))) return;
+  const root = addable(project, access);
+  if (!root.ok || root.kind !== 'code') return;
+  const target = await developerFolder(chat, profile, root.path);
+  if (target?.saved?.scope !== 'folder' || target.id !== folder) return;
+  const connectors = await mem.getSetting<boolean>(connectorKey(chat));
+  return {
+    identity: target.saved.identity,
+    project,
+    profile,
+    connectors: connectors ?? defaults.connectors
+  };
 }
 
 export async function effectiveSession(chat: string) {

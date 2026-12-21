@@ -11,7 +11,7 @@
   import Button from '#lib/ui/Button.svelte';
 
   import { toast } from '#lib/ui/toast.svelte.ts';
-  import { Refused } from '#lib/api.ts';
+  import { Refused, send } from '#lib/api.ts';
   import { answer } from './permits.svelte.ts';
   import type { PermitAsk } from './types.ts';
 
@@ -91,6 +91,20 @@
   );
   let selected = $state(-1);
   const needsChoice = $derived(!!ask.launch && ask.launch.choices.length > 1 && selected < 0);
+  async function renew() {
+    if (busy) return;
+    busy = true;
+    try {
+      await send('/api/permits/' + encodeURIComponent(ask.id), 'POST', {
+        renew: true,
+        code: ask.code
+      });
+    } catch {
+      toast('Couldn’t reopen this request. Check the chat before trying again.');
+    } finally {
+      busy = false;
+    }
+  }
   async function reply(
     allow: boolean,
     remember: boolean | 'chat' = false,
@@ -126,7 +140,17 @@
   }
 </script>
 
-{#if ask.local?.credential}
+{#if ask.renewable}
+  <ActionCard icon="app" label="Review expired" title={ask.connection?.label ?? 'Connected tool'}>
+    <p class="text-small">This action hasn’t run. You can review it again for {minutes} min.</p>
+    <div class="action-footer">
+      <Button size="sm" disabled={busy} onclick={() => void renew()}>Review again</Button>
+      <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
+        Decline
+      </Button>
+    </div>
+  </ActionCard>
+{:else if ask.local?.credential}
   {@const prompt = ask.local.credential}
   <ActionCard
     icon="key"
