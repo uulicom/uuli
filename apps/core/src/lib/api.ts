@@ -167,9 +167,7 @@ export async function send<T>(
       path,
       r.status,
       r.status === 422 ? await readInputHint(r) : undefined,
-      body instanceof FormData && (r.status === 415 || r.status === 424)
-        ? await readAttachmentIssues(r)
-        : undefined
+      body instanceof FormData && r.status === 415 ? await readAttachmentIssues(r) : undefined
     );
   return (await r.json()) as T;
 }

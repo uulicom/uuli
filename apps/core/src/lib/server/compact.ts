@@ -7,7 +7,7 @@ import { conversationPart, historyContext } from './chat/history.ts';
 import { historyBudget, historySize } from './chat-window.ts';
 import type { ChatTarget } from './chat-models.ts';
 import { withChatTarget } from './chat-context.ts';
-import { checkInput, sensitiveInput } from './direct-input.ts';
+import { sensitiveInput } from './direct-input.ts';
 import { openGate } from './gate/index.ts';
 import { scrubTokens } from './gate/stand-ins.ts';
 
@@ -26,7 +26,6 @@ export async function summarize(
   focus: string,
   signal?: AbortSignal
 ) {
-  checkInput('chat', focus);
   const { agent, model, effort } = target;
   const budget = historyBudget(model ? { ...agent, model } : agent, { question: focus });
   return withChatTarget(target, async () => {

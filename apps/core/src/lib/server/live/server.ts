@@ -302,11 +302,14 @@ async function answer(
     (turn.pages ??= []).push(got.page ?? { host: null, outcome: 'unavailable' });
   }
   // Held lines are left out before they are numbered, and counted on the gate for the ledger.
-  const kept = (
-    await gate.keep(
-      got.lines.map((l) => ({ l, text: judgedText(l), ...(l.mine ? { mine: l.mine } : {}) }))
-    )
-  ).map((k) => k.l);
+  const kept =
+    tool === 'read_attachment' && got.lines.every((l) => l.passage?.chatAttachment)
+      ? got.lines
+      : (
+          await gate.keep(
+            got.lines.map((l) => ({ l, text: judgedText(l), ...(l.mine ? { mine: l.mine } : {}) }))
+          )
+        ).map((k) => k.l);
   const numbered: SentLine[] = [];
   for (const l of kept) {
     numbered.push({

@@ -65,6 +65,7 @@ export interface PassagePart {
   n?: number;
   /** A file's text as a chat opened it (`live/`): its line breaks and indents are kept. */
   file?: true;
+  chatAttachment?: true;
   /**
    * Text read from a page's own site (`live/pages.ts`): someone else's words that keep their lines,
    * links and numbers, held when aimed at an AI, as a message is.
