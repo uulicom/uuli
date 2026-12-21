@@ -848,7 +848,7 @@ const KINDS: [test: (cite: string, text: string) => boolean, one: string, many: 
 const isPassage = (c: string) => c.startsWith('passage:') || c.startsWith('ahead:passage:');
 
 /** What recall found for the question, as counts by kind: "3 list items, 2 messages and 1 calendar event". */
-export function memoryWords(r: Recalled): { n: number; words: string } {
+export function memoryWords(r: Recalled): { n: number; words?: string } {
   const counts = new Map<string, { one: string; many: string; n: number }>();
   const add = (one: string, many: string) => {
     const c = counts.get(one) ?? { one, many, n: 0 };
@@ -869,7 +869,7 @@ export function memoryWords(r: Recalled): { n: number; words: string } {
     add(kind[1], kind[2]);
   }
   const all = [...counts.values()].sort((a, b) => b.n - a.n);
-  if (!all.length) return { n: 0, words: 'nothing close to this' };
+  if (!all.length) return { n: 0 };
   const shown = all.slice(0, 4).map((c) => `${c.n} ${c.n === 1 ? c.one : c.many}`);
   const rest = all.slice(4).reduce((s, c) => s + c.n, 0);
   if (rest) shown.push(`${rest} more`);
