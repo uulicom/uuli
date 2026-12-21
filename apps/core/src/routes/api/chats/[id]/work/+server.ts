@@ -156,7 +156,7 @@ export async function POST({ params, request }) {
     return json({ ok: await stopWatch(params.id, body.pull, body.sha, body.state) });
   }
   if (body.openPreview === true) {
-    if (!import.meta.env?.DEV) return json({ ok: false });
+    if (!macCommandsAvailable()) return json({ ok: false });
     const session = await effectiveSession(params.id);
     if (
       session?.worktree &&
@@ -167,16 +167,31 @@ export async function POST({ params, request }) {
     ) {
       const { openPreview } = await import('#lib/server/live/preview-browser.ts');
       const row = previewRows().find(
-        (r) => r.session === session.id && r.port === body.port && r.token === body.token
+        (r) =>
+          r.chat === params.id &&
+          r.session === session.id &&
+          r.port === body.port &&
+          r.token === body.token
       );
-      if (
-        row &&
-        macCommandsAvailable() &&
-        (await logApproval(params.id, 'open-preview', 'allowed'))
-      )
-        return json({
-          ok: await openPreview(session.id, row.port, row.token, row.browser ?? 'Default')
-        });
+      if (row?.ready && (await logApproval(params.id, 'open-preview', 'allowed'))) {
+        const ok = await openPreview(
+          session.id,
+          row.port,
+          row.token,
+          row.browser ?? 'Default',
+          undefined,
+          async () => {
+            const current = await effectiveSession(params.id);
+            return (
+              macCommandsAvailable() &&
+              current?.id === session.id &&
+              current.worktree === session.worktree &&
+              !!current.commandsFine
+            );
+          }
+        );
+        return json({ ok });
+      }
     }
     return json({ ok: false });
   }
