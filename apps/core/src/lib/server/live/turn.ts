@@ -136,10 +136,11 @@ export interface LiveTurn {
   pages?: PageVisit[];
   readonly token: string;
   readonly agent: AgentChoice;
-  readonly access: AccessChoice | null;
+  access: AccessChoice | null;
   readonly tools: TurnTools;
   /** The write tools, when this turn may change files; absent otherwise. */
-  readonly write?: WriteTurn;
+  write?: WriteTurn;
+  switches?: import('./inline-access.ts').SwitchRequests;
   /** The list tools' turn: the chat, the user's line, their own words and what changed. */
   readonly list?: ListTurn;
   /** The calendar tools' turn: the chat, the user's line, what they asked, what changed. */

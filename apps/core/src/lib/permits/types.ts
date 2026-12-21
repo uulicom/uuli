@@ -75,6 +75,7 @@ export interface PermitAsk {
     setupPreview?: { save?: boolean };
     commit?: true;
     install?: true;
+    setting?: 'liveReads' | 'liveWrites' | 'liveInstalls';
     command?: true;
     skills?: true;
     navigation?: true;

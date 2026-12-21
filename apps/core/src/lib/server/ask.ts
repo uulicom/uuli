@@ -69,6 +69,7 @@ import {
 import { HANDOFF_REQUEST } from '../permits/types.ts';
 import { projectKey } from './folder-defaults.ts';
 import { addable } from './live/write-scope.ts';
+import { enableSwitchRequests } from './live/inline-access.ts';
 import { draftsFolderFor } from './drafts.ts';
 import { scamStepsOf } from './live/scam-steps-tool.ts';
 import { readAsksOf } from './live/read-asks.ts';
@@ -1248,6 +1249,16 @@ async function answerTurn(
     turn.shareUpdate = (text, blocked) => progress.update(text, blocked);
   if (turn && progress) turn.decision = (text) => progress.decision(text);
   if (turn && debug) turn.toolLog = [];
+  if (
+    turn &&
+    progress &&
+    input.chat &&
+    input.line &&
+    gate.fullText &&
+    !input.screenContext &&
+    !input.context?.startsWith(IDEA_CONTEXT)
+  )
+    await enableSwitchRequests(turn, (set) => progress.fileChanged(set), input.answerId);
   if (turn && (turn.tools.files || turn.write) && input.chat && !turn.write?.session) {
     const project = await (await memory()).getSetting<string>(projectKey(input.chat));
     if (project) {
@@ -1854,6 +1865,7 @@ async function answerTurn(
       requested.unshift('learnChats');
     for (const id of requested) {
       if (!gate.fullText && id !== 'aiReadsText') continue;
+      if (turn?.switches?.answered.has(id)) continue;
       if (id === 'learnChats' && (await learningOn())) continue;
       if (id === 'aiSaves' && (desktopDev() || g.access?.aiSaves === true)) continue;
       if (id === 'agentTools' && availableDriver(agent)) continue;

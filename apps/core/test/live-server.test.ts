@@ -776,3 +776,72 @@ test('Plan only registers inspection tools even with writes enabled', async () =
     closeTurn(turn);
   }
 });
+
+test('plans, Make ideas, private and restricted chats get no switch prompts', async () => {
+  const { enableSwitchRequests } = await import('#lib/server/live/inline-access.ts');
+  const chat = 'restricted-chat';
+  for (const options of [
+    { mode: 'plan' as const },
+    { makeIdea: true },
+    { access: { ...ACCESS, privateMode: true, liveReads: false } },
+    { access: { ...ACCESS, aiReadsText: false, liveReads: false } },
+    { agent: { cli: 'codex' as const } }
+  ]) {
+    const turn = openTurn({
+      chat,
+      agent: ACCESS.agent,
+      access: { ...ACCESS, liveReads: false },
+      list: { chat, line: 'line', done: [], own: { text: '', sentences: [], quoted: [] } },
+      firstLine: 1,
+      now: new Date(),
+      ...options
+    })!;
+    try {
+      await enableSwitchRequests(turn, undefined);
+      assert.equal(turn.switches, undefined);
+      const names = (await (await rpc(turn.token, 'tools/list')).json()).result.tools.map(
+        (t: { name: string }) => t.name
+      );
+      for (const name of ['read_file', 'write_file', 'install_tool'])
+        assert.ok(!names.includes(name));
+    } finally {
+      closeTurn(turn);
+    }
+  }
+});
+
+test('switch approval cannot follow a change of profile', async () => {
+  const { enableSwitchRequests } = await import('#lib/server/live/inline-access.ts');
+  const { permitAsks, answerPermit } = await import('#lib/server/ai/permits.ts');
+  const chat = 'switched-login';
+  const access = { ...ACCESS, liveReads: false };
+  const mem = await memory();
+  await mem.setSetting('access', access);
+  const turn = openTurn({
+    chat,
+    agent: ACCESS.agent,
+    access,
+    list: { chat, line: 'line', done: [], own: { text: '', sentences: [], quoted: [] } },
+    firstLine: 1,
+    now: new Date()
+  })!;
+  try {
+    await enableSwitchRequests(turn, undefined);
+    const pending = call(turn.token, 'read_file', { path: '~/Notes/orchard.md' });
+    for (let i = 0; i < 300 && !permitAsks().length; i++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    const [ask] = permitAsks();
+    assert.equal(ask?.local?.setting, 'liveReads');
+    const changed = { ...access, agent: { cli: 'codex' } };
+    await mem.setSetting('access', changed);
+    assert.ok(answerPermit(ask.id, ask.code, true));
+    const message = await pending;
+    assert.match(message, /chat changed/);
+    assert.doesNotMatch(message, /quince/);
+    assert.deepEqual(await mem.getSetting('access'), changed);
+    assert.equal(turn.tools.files, false);
+  } finally {
+    closeTurn(turn);
+    await mem.setSetting('access', ACCESS);
+  }
+});

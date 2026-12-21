@@ -986,7 +986,7 @@ describe("a chat's read tools (docs/decisions/2026-12-07_a-chat-reads-the-mac-li
     };
     assert.match(server.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp\/local$/);
     assert.equal(server.headers.Authorization, `Bearer ${turn.token}`);
-    assert.equal(run.env?.CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT, String(22 * 60_000));
+    assert.equal(run.env?.CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT, String(32 * 60_000));
     assert.equal(seen.fileMode, 0o600);
     assert.ok(!run.args.some((a) => a.includes(turn.token)), 'argv holds the token');
     assert.ok(holds(run.args, ['--allowedTools', 'mcp__uuli-local']));
@@ -1017,7 +1017,7 @@ describe("a chat's read tools (docs/decisions/2026-12-07_a-chat-reads-the-mac-li
     const table = after1(run.args, '-c') ?? '';
     assert.match(
       table,
-      /"uuli-local"=\{url="http:\/\/127\.0\.0\.1:\d+\/mcp\/local\?scope=other",bearer_token_env_var="UULI_LOCAL_TOKEN",default_tools_approval_mode="approve",tool_timeout_sec=1320\}/
+      /"uuli-local"=\{url="http:\/\/127\.0\.0\.1:\d+\/mcp\/local\?scope=other",bearer_token_env_var="UULI_LOCAL_TOKEN",default_tools_approval_mode="approve",tool_timeout_sec=1920\}/
     );
     assert.match(
       table,
