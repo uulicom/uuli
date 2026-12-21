@@ -8,6 +8,7 @@
   import {
     choices,
     defaults,
+    preferences,
     discoverApps,
     launchers,
     loadDefaults
@@ -97,7 +98,7 @@
         onpointerenter={discoverApps}
         onfocus={discoverApps}
         aria-label={title}
-        disabled={busy}
+        disabled={busy || !preferences.ready}
         class="pressable grid size-8 place-items-center rounded-s-8 hover:bg-accent-surface hover:text-accent-label disabled:opacity-50"
         onclick={() => launch(name)}
       >

@@ -9,16 +9,44 @@ export const choices = $state<{ apps?: ReturnType<typeof appChoices>; failed: bo
 });
 let pending: Promise<void> | undefined;
 let checkedAt = 0;
+let initial: Promise<void> | undefined;
+export const preferences = $state({ ready: false });
+
+function readDefaults(seed: Partial<Record<Launcher, string>> = {}) {
+  let complete = true;
+  for (const kind of launchers) {
+    let saved = null;
+    try {
+      saved = localStorage.getItem('uuli-worktree-' + kind);
+    } catch {
+      // The initial choices still work when preferences cannot be saved.
+    }
+    if (!saved) complete = false;
+    defaults[kind] = preferredApp(kind, saved ?? seed[kind] ?? null);
+  }
+  return complete;
+}
 
 export function loadDefaults() {
-  for (const kind of launchers) {
-    try {
-      defaults[kind] = preferredApp(kind, localStorage.getItem('uuli-worktree-' + kind));
-    } catch {
-      defaults[kind] = preferredApp(kind, null);
-    }
+  if (preferences.ready || initial) return;
+  if (readDefaults()) {
+    preferences.ready = true;
+    return;
   }
+  // Read only the frozen onboarding choices. Recheck saved preferences in
+  // case the user chose an app while this request was in flight.
+  initial = get<Partial<Record<Launcher, string>>>('/api/platform/worktree-apps/defaults')
+    .then((seed) => {
+      readDefaults(seed);
+    })
+    .catch(() => {
+      /* Keep the regular defaults if the local read failed. */
+    })
+    .finally(() => {
+      preferences.ready = true;
+    });
 }
+
 export function setDefault(kind: Launcher, name: string) {
   if (!choices.apps?.[kind].includes(name)) return;
   try {
