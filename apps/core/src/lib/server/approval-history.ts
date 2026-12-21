@@ -132,6 +132,7 @@ function categoryOf(view: PermitAsk): Category {
   if (local.folderSettings) return 'folder-settings';
   if (local.commit) return 'commit';
   if (local.pullRequest) return 'pull-request';
+  if (local.nativeCli) return 'native-cli';
   if (local.nativeWork) return 'native-work';
   if (local.nativeCommand) return 'native-command';
   if (local.macCommand) return 'mac-command';
@@ -158,7 +159,7 @@ export function permitAudit(view: PermitAsk) {
         scope ??
         (view.setup && view.setup.setting !== 'connector-reconnect'
           ? 'always'
-          : view.local?.nativeWork || view.local?.downloads
+          : view.local?.nativeWork || view.local?.nativeCli || view.local?.downloads
             ? 'session'
             : usualScope)
     );

@@ -330,6 +330,26 @@
       </Button>
     </div>
   </ActionCard>
+{:else if ask.local?.nativeCli}
+  <ActionCard icon="terminal" label="Saved CLI · Work session" title={ask.local.title}>
+    <p class="text-small text-content-secondary">{ask.local.detail}</p>
+    <dl class="action-detail grid gap-2 text-small">
+      {#each fields as field (field.name)}
+        <div>
+          <dt class="text-caption text-content-muted font-semibold">{field.name}</dt>
+          <dd class="whitespace-pre-wrap wrap-anywhere" dir="ltr">{field.value}</dd>
+        </div>
+      {/each}
+    </dl>
+    <div class="flex flex-wrap gap-2">
+      <Button variant="primary" size="sm" disabled={busy} onclick={() => void reply(true)}>
+        Allow for this session
+      </Button>
+      <Button variant="quiet" size="sm" disabled={busy} onclick={() => void reply(false)}>
+        Decline
+      </Button>
+    </div>
+  </ActionCard>
 {:else if ask.local?.nativeWork}
   <ActionCard icon="terminal" label="Auto · Work session" title={ask.local.title}>
     <p class="text-small text-content-secondary">{ask.local.detail}</p>
