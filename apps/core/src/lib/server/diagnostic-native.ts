@@ -33,6 +33,7 @@ export const nativeEvents = {
     action: z.enum([
       'launch',
       'presentation',
+      'screen',
       'annotate',
       'typing-access',
       'cursor',
@@ -58,6 +59,7 @@ export const nativeEvents = {
       'failed',
       'blocked',
       'unverified',
+      'deferred',
       'annotate',
       'agent',
       'draft',

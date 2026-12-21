@@ -2,6 +2,7 @@
 // Only replace a launcher that this script made, and keep it safe until signing succeeds.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { uuliVoiceFiles } from '../../../packages/models/src/voice.ts';
 import { devIdentity, requireDevClosed } from './dev-signing.mjs';
 import {
   copyFileSync,
@@ -17,6 +18,10 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 if (process.platform !== 'darwin') throw new Error('Uuli Dev requires macOS.');
+if (!uuliVoiceFiles())
+  console.warn(
+    'This checkout is missing the local voice. For spoken replies, run npm run fetch-voice -w @uuli/models.'
+  );
 const desktop = fileURLToPath(new URL('..', import.meta.url));
 const tauri = join(desktop, 'src-tauri');
 const apps = join(homedir(), 'Applications');

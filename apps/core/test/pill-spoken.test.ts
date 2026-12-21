@@ -214,3 +214,13 @@ test('a local output failure leaves the preference enabled and allows retry', as
   await spoken.play('Try again.');
   assert.deepEqual(events, ['play']);
 });
+
+test('a missing local voice explains why speech is unavailable without losing the reply', async (t) => {
+  const { spoken, request, events } = setup(t);
+  spoken.setEnabled(true);
+  request.mock.mockImplementationOnce(async () => Response.json({ unavailable: true }));
+  await spoken.play('A test.');
+  assert.match(spoken.error, /local voice is unavailable/);
+  assert.equal(spoken.busy, false);
+  assert.ok(!events.includes('play'));
+});

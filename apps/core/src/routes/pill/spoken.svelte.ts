@@ -65,15 +65,15 @@ export class SpokenReplies {
     this.error = '';
   }
 
-  async narrate(script: string) {
-    const source = await this.play(script);
+  async narrate(script: string, exchange?: string) {
+    const source = await this.play(script, exchange);
     if (!source || source !== this.source) return false;
     return new Promise<boolean>((resolve) => {
       this.finished = resolve;
     });
   }
 
-  async play(script: string) {
+  async play(script: string, exchange?: string) {
     this.stop();
     const text = script.trim().slice(0, 1200);
     if (!this.enabled || !text) return;
@@ -85,10 +85,10 @@ export class SpokenReplies {
     }
     const { signal } = (this.request = new AbortController());
     this.busy = true;
-    const failed = () => {
+    const failed = (message?: string) => {
       if (signal.aborted) return;
       this.stop();
-      this.error = 'Uuli couldn’t read this reply aloud. You can still read it here.';
+      this.error = message ?? 'Uuli couldn’t read this reply aloud. You can still read it here.';
     };
     this.timer = setTimeout(failed, 45_000);
     try {
@@ -99,11 +99,16 @@ export class SpokenReplies {
         const response = await fetch('/api/speak', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ text, localOnly: true }),
+          body: JSON.stringify({ text, localOnly: true, exchange }),
           signal
         });
         if (signal.aborted) return;
         if (response.status === 204) return this.stop();
+        if (
+          response.headers.get('content-type')?.startsWith('application/json') &&
+          (await response.json())?.unavailable === true
+        )
+          return failed('The local voice is unavailable. Check the voice download and try again.');
         if (!response.ok || !response.headers.get('content-type')?.startsWith('audio/wav'))
           return failed();
         const bytes = await response.arrayBuffer();
