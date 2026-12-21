@@ -46,5 +46,6 @@ The app's routes. Paths are from `apps/core/`. The UI is a single-page app (`+la
 - `/api/dev/reset` and Home's "Reset (dev)" (click twice): `resetGathered` forgets everything gathered (nodes, edges, reveals, runs, the log, moments, keepers, writing, notes, learned settings, the photo; also inferred cares, ready replies, answers and the cares they formed). It also empties the passages. It keeps the ledger, guardrails, access choices, the MCP token, People answers, the `watch`, `voice`, `writing-choice` and `embedder` settings, `learn-chats`, answered cares, chats and their folders, and `once`. Development only: a built app answers 404. It does not repeat the core swap's one-time reset (`lib/server/sources/CLAUDE.md`).
 - `/dev/reveal` (a fictional fixture) and `/dev/mcp-check` (a full MCP round trip that writes ledger rows) exist only in development.
 
+- `/api/time` reads the system time zone for Home without opening memory. `lib/clock.svelte.ts` refreshes on return and at greeting boundaries.
 - `/api/keep-awake-defaults` reads and saves validated defaults. A live session belongs to the desktop process.
 - `/api/diagnostics` serves local usage totals and handles export and clear from the signed-in window. The voice and screen routes accept only closed categories. `/api/page-error` accepts only hashed application locations and the screen category.

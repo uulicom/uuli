@@ -6,7 +6,9 @@
   import { onMount } from 'svelte';
   import { flip } from 'svelte/animate';
   import { fade, slide } from 'svelte/transition';
-  import { dateWords, dayOf, dueBucket, dueFrom, WEEKDAYS, weekdayOf } from '@uuli/contract';
+  import { homeTime } from '#lib/home-time.ts';
+  import { homeClock, watchHomeClock } from '#lib/clock.svelte.ts';
+  import { isPastDue, dueFrom, zonedClock } from '@uuli/contract';
   import { loadDue, loadQuestions, type Care, type DueCare } from '#lib/cares/cares.ts';
   import NudgeRow from '#lib/cares/NudgeRow.svelte';
   import ClashCard from '#lib/clashes/ClashCard.svelte';
@@ -32,7 +34,7 @@
   import type { Placed } from '#lib/keepers/order-types.ts';
   import OrderRow from '#lib/keepers/OrderRow.svelte';
   import { kept, refreshKept } from '#lib/keepers/store.svelte.ts';
-  import { clock, isWaiting, type KeeperView } from '#lib/keepers/types.ts';
+  import { isWaiting, type KeeperView } from '#lib/keepers/types.ts';
   import { homeView, NOW_LINE, sayBack, type Entry } from '#lib/keepers/views.ts';
   import { platform } from '#lib/platform.svelte.ts';
   import { refreshWatch, setWatch, watch } from '#lib/shell/watch.svelte.ts';
@@ -123,18 +125,9 @@
     return lendHome({ page: () => page, pick, draftFor: () => draftFor });
   });
 
-  const hour = new Date().getHours();
-  const hello =
-    hour < 5
-      ? 'Up late'
-      : hour < 12
-        ? 'Good morning'
-        : hour < 18
-          ? 'Good afternoon'
-          : 'Good evening';
-  /** The calendar's date, even when up late: "Friday, 27 Nov". */
-  const day = dayOf(new Date());
-  const today = `${WEEKDAYS[weekdayOf(day)]}, ${dateWords(day)}`;
+  onMount(watchHomeClock);
+  const now = $derived(new Date(homeClock.now));
+  const { hello, today } = $derived(homeTime(now, homeClock.timeZone));
 
   type HomeEntry = Entry<KeeperView, Placed>;
   const scams = $derived(kept.open.filter((k) => k.kind === 'scam'));
@@ -199,7 +192,7 @@
     draft: draftFor !== null,
     noting: notingOf(watch.view),
     idea: ideaShowing,
-    overdue: !!lead && dueBucket(dueFrom(lead.due, lead.due_day), new Date()) === 'overdue'
+    overdue: !!lead && isPastDue(dueFrom(lead.due, lead.due_day), now, homeClock.timeZone)
   });
   const button = $derived(filledButton(page));
 
@@ -307,14 +300,14 @@
             {NOW_LINE.needs(nowList.length)}.
           </span>
           {#if view.line.protected}
-            {NOW_LINE.waits(sayBack(view.line.protected, new Date()))}
+            {NOW_LINE.waits(sayBack(view.line.protected, now, homeClock.timeZone))}
           {:else if restList.length}
             The rest can wait.
           {/if}
         {:else if catchupList.length}
           {catchupLine(catchupList.length)}
         {:else}
-          {answerLine(view.line, reads, platform.words, new Date())}
+          {answerLine(view.line, reads, platform.words, now, homeClock.timeZone)}
         {/if}
       </p>
     </header>
@@ -591,7 +584,7 @@
                 >
                   <span class="min-w-0 wrap-anywhere">{entry.k.title}</span>
                   {#if due && 'at' in due}<span class="text-content-muted shrink-0 tabular-nums">
-                      {clock(due.at)}
+                      {zonedClock(new Date(due.at), homeClock.timeZone)}
                     </span>{/if}
                 </span>
               {/each}
