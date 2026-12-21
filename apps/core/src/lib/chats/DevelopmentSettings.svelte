@@ -7,6 +7,7 @@
   import Icon from '#lib/ui/Icon.svelte';
   import {
     browsers,
+    launchFiles,
     environmentGroups,
     serviceDirectory,
     dependencyCommands,
@@ -26,6 +27,8 @@
     globalIsolation,
     developer,
     connected,
+    nativeFiles = $bindable([]),
+    allowNativeFiles = false,
     development = $bindable(),
     general
   }: {
@@ -36,6 +39,8 @@
     globalIsolation: boolean | undefined;
     developer: boolean;
     connected: boolean;
+    nativeFiles?: string[];
+    allowNativeFiles?: boolean;
     development: Setup | undefined;
     general: () => void;
   } = $props();
@@ -201,6 +206,7 @@
     onconfirm={() => {
       clearing = false;
       development = undefined;
+      nativeFiles = [];
       select(0);
       resetFor = '';
     }}
@@ -229,6 +235,25 @@
   </p>
 {:else if development}
   {@const list = development.launches}
+  {@const chosen = launchFiles(development)}
+  {#if allowNativeFiles && chosen.length}
+    <div class="{card} gap-2 p-4">
+      <h2 class="text-content-primary font-semibold">Use files without a running preview</h2>
+      <p class="text-caption text-content-secondary">
+        Select files for tests and scripts during Developer Mode turns in this folder. Native tools
+        can read and change the originals, and command output can reach your AI provider. Links
+        disappear after each turn unless a preview still needs them.
+      </p>
+      <div class="grid max-h-40 overflow-y-auto">
+        {#each chosen as file (file)}
+          <label class="flex items-center gap-2.5 py-1.5">
+            <input class={check} type="checkbox" bind:group={nativeFiles} value={file} />
+            <span class="text-content-primary break-all font-mono text-caption">{file}</span>
+          </label>
+        {/each}
+      </div>
+    </div>
+  {/if}
   {@const config = list[selected]}
   {@const services = config.services}
   {@const d = services[editing]}
@@ -599,8 +624,8 @@
             </button>
           </div>
           <p class="text-caption">
-            Private files appear at their original project paths while this service runs. Its child
-            processes can read them and share its Keychain variables.
+            A preview links these files at their original project paths while this service runs. Its
+            child processes can read them and share its Keychain variables.
           </p>
           {#if failed}<p role="alert">
               Choose an accessible Git project in General and enable file access in Settings.

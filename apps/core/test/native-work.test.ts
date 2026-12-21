@@ -28,7 +28,11 @@ mock.module('../src/lib/server/live/github.ts', {
 let revision = 'a'.repeat(40);
 const trees = await import('../src/lib/server/live/worktree.ts');
 mock.module('../src/lib/server/live/worktree.ts', {
-  exports: { ...trees, previewHead: async () => revision }
+  exports: {
+    ...trees,
+    previewHead: async () => revision,
+    unignoredPreviewFile: async () => undefined
+  }
 });
 const { memory } = await import('@uuli/memory');
 const { createChat } = await import('../src/lib/server/chats.ts');
@@ -389,6 +393,38 @@ test('Developer Mode follows the approved folder across profiles, verifies revis
   const automatic = await second.review();
   assert.ok(automatic && automatic.current());
   assert.equal(automatic.trusted, true);
+  assert.equal(automatic.linkFiles, undefined);
+  const envFile = '.env.local';
+  writeFileSync(join(source, envFile), 'APP_NAME=Studio');
+  const withFiles = {
+    ...saved,
+    development: {
+      command: 'npm run dev',
+      port: 4821,
+      install: '',
+      browser: 'Default',
+      files: [envFile],
+      credentials: []
+    }
+  };
+  await saveDefaults(folder, withFiles);
+  assert.equal((await second.review())?.linkFiles, undefined);
+  await assert.rejects(saveDefaults(folder, { ...withFiles, nativeFiles: ['.env'] }));
+  await assert.rejects(
+    saveDefaults(folder, { ...withFiles, developer: undefined, nativeFiles: [envFile] })
+  );
+  await saveDefaults(folder, { ...withFiles, nativeFiles: [envFile] });
+  const optedIn = await second.review();
+  assert.ok(optedIn?.linkFiles);
+  const controller = new AbortController();
+  const release = await optedIn.linkFiles(controller.signal);
+  assert.ok(release);
+  const destination = join(optedIn.folder, envFile);
+  assert.equal(readFileSync(destination, 'utf8'), 'APP_NAME=Studio');
+  await saveDefaults(folder, saved);
+  assert.equal(existsSync(destination), false);
+  release();
+  assert.equal(await optedIn.linkFiles(controller.signal), undefined);
   assert.ok(automatic.threadScope);
   assert.equal((await second.review())?.threadScope, automatic.threadScope);
   assert.equal(permitAsks().length, 0);

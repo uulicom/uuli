@@ -30,6 +30,7 @@ import { developerSensitive, sensitiveInput } from '../direct-input.ts';
 
 export interface NativeWork {
   trusted?: boolean;
+  linkFiles?: (signal: AbortSignal) => Promise<(() => void) | undefined>;
   developerFolder?: { id: string; identity: string };
   progress?: (id: string, detail: import('./native-progress.ts').NativeDetail) => void;
   folder: string;
@@ -419,11 +420,53 @@ export async function offerNativeWork(
           )
           .digest('hex')
       : undefined;
+  const files = target?.defaults.nativeFiles;
+  const tree = session.worktree;
+  const linkFiles =
+    tree &&
+    head &&
+    grant.developer &&
+    target?.saved?.scope === 'folder' &&
+    target.path.length === 1 &&
+    target.saved.identity === grant.developer &&
+    files?.length
+      ? async (stop: AbortSignal) => {
+          const lifetime = AbortSignal.any([stop, signal, turn.signal]);
+          if (!current() || lifetime.aborted) return;
+          try {
+            const { linkNativeFiles } = await import('../live/preview-files.ts');
+            const { trustedRevision } = await import('../live/preview-access.ts');
+            const held = await linkNativeFiles(tree, target.id, files, lifetime, async () => {
+              if ((await trustedRevision(session, true)) !== head) return false;
+              const fresh = await readTarget();
+              return (
+                current() &&
+                fresh?.id === target.id &&
+                fresh.path.length === 1 &&
+                fresh.saved?.identity === target.saved?.identity &&
+                JSON.stringify(fresh.defaults.nativeFiles) === JSON.stringify(files)
+              );
+            });
+            if ((!held || held.partial) && !lifetime.aborted)
+              notice(
+                'Some development files are unavailable on this branch. Check Folder Settings.'
+              );
+            return held?.release;
+          } catch {
+            if (!lifetime.aborted)
+              notice(
+                'Couldn’t safely link development files. Check ignored files in Folder Settings.'
+              );
+            return;
+          }
+        }
+      : undefined;
   record('chat.developer', { provider, reason: githubUnavailable ? 'github' : 'active' });
   if (!session.preset?.native)
     notice(name + ' is using native tools in ' + session.shown + ' for this work session.');
   return {
     trusted: !!grant.developer,
+    linkFiles,
     developerFolder:
       grant.developer && target?.path.length === 1 && target.identity === grant.developer
         ? { id: target.id, identity: grant.developer }

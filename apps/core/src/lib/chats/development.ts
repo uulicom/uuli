@@ -179,6 +179,12 @@ export function environmentGroups(command: string, files: string[]) {
   ].filter((g) => g.files.length);
 }
 
+export function launchFiles(setup: Setup) {
+  return [...new Set(setup.launches.flatMap((l) => l.services.flatMap((s) => s.files)))].filter(
+    (f) => !examplePath(f)
+  );
+}
+
 export function environmentPath(path: string) {
   return (
     typeof path === 'string' &&

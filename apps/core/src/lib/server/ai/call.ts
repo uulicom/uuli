@@ -735,19 +735,24 @@ async function ask<T>(req: AiRequest, clock: Clock): Promise<AiResult<T>> {
       setInterval(() => {
         if (!live.native?.current()) revoked.abort();
       }, 500);
+    const requestSignal = monitor
+      ? AbortSignal.any([asked.signal ?? sharing, revoked.signal])
+      : asked.signal;
+    const releaseFiles = await live?.native?.linkFiles?.(requestSignal ?? sharing);
     const result = await send<T>(
       {
         ...asked,
         model,
         bindInput,
         ask,
-        signal: monitor ? AbortSignal.any([asked.signal ?? sharing, revoked.signal]) : asked.signal
+        signal: requestSignal
       },
       system,
       schema,
       tools,
       clock
     ).finally(() => {
+      releaseFiles?.();
       if (monitor) clearInterval(monitor);
       if (live && live.ask === ask) delete live.ask;
       if (questionCall) closePermitCall(questionCall);
