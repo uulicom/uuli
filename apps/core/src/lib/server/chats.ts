@@ -950,6 +950,16 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
                 spoken: l.asking.some((w) => w.spoken),
                 screenContext: l.asking.find((w) => w.screenContext)?.screenContext,
                 question,
+                // A click is consent to the named grant only. Do not quote the
+                // server update as a user instruction, including after Send now.
+                ...(l.asking.some((w) => w.continuation)
+                  ? {
+                      requestWords: l.asking
+                        .filter((w) => !w.continuation)
+                        .map((w) => w.text)
+                        .join('\n')
+                    }
+                  : {}),
                 history,
                 resumeHistory,
                 through: retry?.id ?? previous.at(-1)?.id,
@@ -1004,7 +1014,10 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
               : {}),
           ...(a?.asides?.length ? { ...finished, asides: a.asides } : finished),
           ...(a?.scamSteps ? { scamSteps: a.scamSteps } : {}),
-          ...(a?.permissions?.length ? { permissions: a.permissions } : {}),
+          ...(a?.permissions?.length || a?.handledAccess
+            ? { permissions: a.permissions ?? [] }
+            : {}),
+          ...(a?.handledAccess ? { handledAccess: true as const } : {}),
           // A folder a read tool could not open, offered under the answer (`live/read-asks.ts`).
           ...(a?.readAsks?.length ? { readAsks: a.readAsks } : {}),
           // The cards the AI's `draft` calls made, each checked for its reader (`live/draft-tool.ts`).
@@ -1052,6 +1065,7 @@ async function answerTurns(id: string, context: string | null): Promise<void> {
             trail.decisions?.length ||
             trail.asides?.length ||
             trail.readAsks?.length ||
+            trail.handledAccess ||
             trail.permissions?.length
               ? JSON.stringify(trail)
               : null,

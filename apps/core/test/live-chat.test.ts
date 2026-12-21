@@ -160,7 +160,8 @@ test(
     assert.equal((await mem.getSetting<AccessChoice>('access'))?.liveInstalls, undefined);
     const saved = await getChat(id);
     assert.equal(saved?.messages.length, 2);
-    assert.equal(saved?.messages.at(-1)?.trail?.permissions, undefined);
+    assert.deepEqual(saved?.messages.at(-1)?.trail?.permissions, []);
+    assert.equal(saved?.messages.at(-1)?.trail?.handledAccess, true);
     const { setsOf } = await import('#lib/server/live/changes.ts');
     const [set] = setsOf(id);
     assert.equal(set.message, saved?.messages.at(-1)?.id);
@@ -260,7 +261,9 @@ test(
     for (const text of replies) assert.match(text, /declined access/);
     assert.deepEqual(await mem.getSetting('access'), access);
     assert.deepEqual(permitAsks(), []);
-    assert.equal((await getChat(id))?.messages.at(-1)?.trail?.permissions, undefined);
+    const trail = (await getChat(id))?.messages.at(-1)?.trail;
+    assert.deepEqual(trail?.permissions, []);
+    assert.equal(trail?.handledAccess, true);
     await deleteChat(id);
   }
 );
@@ -1320,9 +1323,12 @@ test('a current permission card can continue once, without replaying the request
     const chat = (await createChat({})).id;
     const hold = Promise.withResolvers<void>();
     let resumed = 0;
+    let typed: string | undefined;
     const client = fakeCli(async (run) => {
       if (JSON.stringify(run).includes('Continue the pending user request')) {
         resumed++;
+        const { turnOf } = await import('#lib/server/live/turn.ts');
+        typed = turnOf(claudeAuth(run).slice(7))?.typed;
         await hold.promise;
         return { text: 'I can continue now.' };
       }
@@ -1363,6 +1369,7 @@ test('a current permission card can continue once, without replaying the request
     assert.equal(messages.filter((m) => m.role === 'you').length, 1);
     assert.equal(resumed, allow && proceed ? 1 : 0);
     if (allow && proceed) {
+      assert.equal(typed, '');
       assert.match(messages.at(-1)!.text, /I can continue now/);
       assert.equal(await continueTurn(chat, line, 'Stale grant.'), false);
     }

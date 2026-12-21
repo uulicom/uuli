@@ -2161,7 +2161,7 @@
             </div>
           </ActionCard>
         {/if}
-        {#if !requested.length && lastLine && !thinking && !lastLine.failed}
+        {#if !requested.length && lastLine && !thinking && !lastLine.failed && !lastLine.trail?.handledAccess}
           <LiveReadsAsk chat={id} line={lastLine.id} />
           <LiveWritesAsk chat={id} line={lastLine.id} />
         {/if}

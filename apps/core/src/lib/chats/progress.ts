@@ -151,6 +151,7 @@ export interface Trail {
   /** Folders a read tool could not open, each offered under the answer (`read-asks.ts`). */
   readAsks?: ReadAsk[];
   permissions?: Permission[];
+  handledAccess?: true;
 }
 
 /** Seconds as a person says them: "12 s", "1 min 4 s". */

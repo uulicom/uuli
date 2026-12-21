@@ -230,6 +230,8 @@ export interface AskInput {
   /** A tool-free description for this turn only. Never part of the user's question. */
   screenContext?: string;
   question?: string;
+  /** Human words for local consent when question is a server-authored continuation. */
+  requestWords?: string;
   /** The conversation so far, oldest first, so "and why?" works. */
   history?: Turn[];
   resumeHistory?: Turn[];
@@ -323,6 +325,7 @@ export interface AskAnswer {
   /** Folders a read tool could not open, each offered under the answer (`live/read-asks.ts`). */
   readAsks?: ReadAsk[];
   permissions?: Permission[];
+  handledAccess?: true;
 }
 
 interface Gathered {
@@ -1181,7 +1184,8 @@ async function answerTurn(
   // Uuli's read tools for this one call: a token made for it, lines numbered after the prompt's.
   // A chat's list tools come in every chat turn, with or without the read switch
   // (docs/decisions/2026-12-07_chat-edits-the-list.md).
-  const questions = [...g.turns.filter((t) => t.role === 'you').map((t) => t.text), g.q];
+  const requestWords = input.requestWords ?? g.q;
+  const questions = [...g.turns.filter((t) => t.role === 'you').map((t) => t.text), requestWords];
   // The opening line of a Home idea was written by the AI.
   if (input.context?.startsWith(IDEA_CONTEXT)) questions.shift();
   const turn: LiveTurn | null =
@@ -1200,7 +1204,7 @@ async function answerTurn(
           ...(input.chat
             ? {
                 chat: input.chat,
-                question: g.q,
+                question: requestWords,
                 searchQuestions: questions
               }
             : {}),
@@ -1212,7 +1216,7 @@ async function answerTurn(
                 list: {
                   chat: input.chat ?? null,
                   line: input.line ?? null,
-                  own: ownWords(g.q),
+                  own: ownWords(requestWords),
                   done: []
                 }
               }
@@ -1341,6 +1345,7 @@ async function answerTurn(
       !input.context &&
       !input.screenContext &&
       !input.attachments?.length &&
+      input.requestWords === undefined &&
       input.question?.trim() === g.q
     ) {
       const { developmentFor } = await import('./live/development.ts');
@@ -1512,7 +1517,7 @@ async function answerTurn(
             cancelQuestion: input.cancelQuestion,
             decision,
             line: input.line,
-            question: input.question,
+            question: requestWords,
             confirmed: writes.confirmed,
             blocked: writes.blocked
           }
@@ -1626,6 +1631,7 @@ async function answerTurn(
     ...input,
     signal,
     question: continuationPrompt(update),
+    requestWords,
     history: [...(input.history ?? []), { role: 'you', text: g.q }],
     resumeHistory: undefined
   });
@@ -1936,6 +1942,7 @@ async function answerTurn(
     ...(checks.length ? { checks } : {}),
     ...(scamSteps ? { scamSteps } : {}),
     ...(permissions.length ? { permissions } : {}),
+    ...(turn?.switches?.answered.size ? { handledAccess: true as const } : {}),
     ...(readAsks.length ? { readAsks } : {}),
     ...(drafts.length ? { drafts } : {}),
     ...(writing && drafts.length ? { writing } : {}),
