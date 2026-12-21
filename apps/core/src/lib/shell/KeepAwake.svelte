@@ -169,7 +169,7 @@
   <button
     type="button"
     bind:this={trigger}
-    class="shortcut pressable grid size-8 place-items-center rounded-8 hover:bg-surface-card-hover {status.active ||
+    class="shortcut pressable relative isolate grid size-8 place-items-center rounded-8 hover:bg-surface-card-hover {status.active ||
     open
       ? 'text-accent-label'
       : 'text-content-secondary hover:text-content-primary'} {open ? 'bg-accent-surface' : ''}"
@@ -182,7 +182,7 @@
     {#if !open}
       <span
         aria-hidden="true"
-        class="tooltip pointer-events-none text-caption bg-surface-inverted text-content-inverted rounded-6 absolute start-0 bottom-full z-50 mb-1.5 hidden w-max max-w-72 px-2 py-1 font-medium"
+        class="tooltip pointer-events-none text-caption bg-surface-inverted text-content-inverted rounded-6 absolute end-0 bottom-full mb-1.5 hidden w-max px-2 py-1 font-medium"
       >
         {tip}
       </span>
@@ -431,6 +431,10 @@
 {/if}
 
 <style>
+  .tooltip {
+    /* Leave room for Usage and Settings in the footer, even at minimum width. */
+    max-inline-size: min(18rem, 100cqi - 4rem);
+  }
   .shortcut:focus-visible .tooltip,
   .shortcut:hover .tooltip {
     display: block;
