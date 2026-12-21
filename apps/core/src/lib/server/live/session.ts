@@ -228,8 +228,9 @@ export function sessionAllowsTools(chat: string, id?: string) {
 
 export function addNativeConnection(chat: string, id: string, root: string, key: string) {
   const list = all();
-  const grant = list.find((s) => s.chat === chat && s.id === id && live(s, Date.now()))?.preset
-    ?.native;
+  const grant = list.find(
+    (s) => s.chat === chat && s.id === id && s.connectors !== false && live(s, Date.now())
+  )?.preset?.native;
   if (!grant || grant.root !== root || grant.connections.includes(key)) return false;
   grant.connections.push(key);
   save(list);
@@ -263,7 +264,9 @@ export function setNativeWork(snapshot: Session, choice: NonNullable<Session['pr
   if (
     !current ||
     current.folder !== snapshot.folder ||
-    current.connectors === false ||
+    (current.connectors === false &&
+      choice &&
+      (!choice.developer || choice.connections.length > 0)) ||
     !current.preset?.commands ||
     !current.preset.edits ||
     current.preset.mode !== 'auto' ||

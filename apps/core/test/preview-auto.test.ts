@@ -311,6 +311,12 @@ async function decline(result: Promise<unknown>, kind: string) {
 }
 
 test('member checkout is scoped to the exact pull and active login, with no authority to launch', async () => {
+  for (const text of [
+    'Please pull PR #829 and run tests',
+    'Pull PR #829\nThen test it',
+    'Fetch PR #829 and npm run build'
+  ])
+    assert.deepEqual(memberCheckoutIntent(text), { pr: 829, memberOnly: true });
   const text = 'Please pull down PR #829 and review the changes.';
   for (const words of [
     'Do not pull PR 829',

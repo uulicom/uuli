@@ -38,7 +38,9 @@
       ...(offer.resume ? [{ value: 'resume', label: 'Resume · ' + offer.resume }] : []),
       { value: 'head', label: 'New worktree from current commit' },
       ...(offer.base === 'main' ? [{ value: 'main', label: 'New worktree from origin/main' }] : []),
-      ...(offer.base === 'local' ? [{ value: 'local', label: 'New worktree from main' }] : []),
+      ...(offer.base === 'local' || offer.tips?.local
+        ? [{ value: 'local', label: 'New worktree from main' }]
+        : []),
       { value: 'current', label: 'Work in this folder' }
     ].filter((option) => compatibleCheckout(offer.purpose, option.value))
   );
@@ -71,6 +73,12 @@
         onchange={(v) => (checkout = v)}
         options={choices}
       />
+    {/if}
+    {#if offer.tips?.main && offer.tips.local && offer.tips.main !== offer.tips.local}
+      <p class="text-caption text-content-secondary">
+        Local main ({offer.tips.local}) differs from the last fetched origin/main ({offer.tips
+          .main}). New worktrees exclude uncommitted edits.
+      </p>
     {/if}
     {#if checkout === 'current'}
       <p class="text-content-muted text-caption">
@@ -137,6 +145,7 @@
           start: offer.path,
           requestId: offer.requestId,
           checkout,
+          resumeBranch: checkout === 'resume' ? offer.resume : undefined,
           commands,
           mode: offer.mode,
           downloads: commands && downloads,

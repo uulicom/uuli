@@ -558,8 +558,10 @@
         {#if ask.local?.setupPreview}
           Saving adds this configuration to the folder. Private access is for this run only.
         {:else if ask.local?.privatePreview}
-          Always allow saves access for this configuration across this folder’s chats. External or
-          unverified pull requests still ask.
+          {#if ask.local.privatePreview.revisionOnly}This permission ends when the revision,
+            configuration or session changes.
+          {:else}Always allow saves access for this configuration across this folder’s chats.
+            External or unverified pull requests still ask.{/if}
         {:else}Allow it only if it is what you asked for. Words from messages or pages can try to
           steer your AI.{/if}
       </p>
@@ -602,14 +604,15 @@
           >
             {ask.local.privatePreview.sessionDefault ? 'Allow once' : 'Allow for this session'}
           </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={busy}
-            onclick={() => void reply(true, false, undefined, 'always')}
-          >
-            <Icon name="rocket" size={16} /> Always allow
-          </Button>
+          {#if !ask.local.privatePreview.revisionOnly}
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onclick={() => void reply(true, false, undefined, 'always')}
+            >
+              <Icon name="rocket" size={16} /> Always allow
+            </Button>{/if}
         {:else}<Button size="sm" disabled={busy} onclick={() => void reply(true)}>
             {allowWords}
           </Button>{/if}

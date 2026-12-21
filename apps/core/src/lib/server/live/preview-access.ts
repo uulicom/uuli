@@ -41,16 +41,19 @@ export async function trustedRevision(s: Session) {
 }
 
 export async function privateAccess(s: Session, env: Environment) {
-  const head = await trustedRevision(s);
+  const verified = await trustedRevision(s);
+  // Only a reviewed clean revision may get a session-only grant after a local commit.
+  const head =
+    verified ?? (s.preset?.native && s.worktree ? await previewHead(s.worktree) : undefined);
   if (!head) return;
   const stamp = JSON.stringify([s.folder, head, env.stamp]);
   const reusable =
-    env.launch.access === 'always'
+    verified && env.launch.access === 'always'
       ? ('always' as const)
       : grants.get(s.id)?.has(stamp)
         ? ('session' as const)
         : undefined;
-  return { head, stamp, reusable };
+  return { head, stamp, reusable, revisionOnly: !verified };
 }
 
 export function allowSession(id: string, stamp: string) {

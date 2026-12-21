@@ -22,6 +22,7 @@ export interface NativeWork {
   current: () => boolean;
   hasOverrides?: boolean;
   githubDirectory?: string;
+  githubUnavailable?: boolean;
   connection: (file: string, row: Credential, pin: string) => boolean;
   addConnection: (file: string, row: Credential, pin: string) => boolean;
   review: (decision: 'allowed' | 'declined' | 'expired' | 'cancelled') => Promise<void>;
@@ -50,7 +51,6 @@ export function eligible(s: Session | null, profile: string, id: string, folder:
     s &&
     s.id === id &&
     s.folder === folder &&
-    s.connectors !== false &&
     s.preset?.mode === 'auto' &&
     s.preset.profile === profile &&
     s.preset.edits &&
@@ -131,6 +131,7 @@ export async function offerNativeWork(
     !turn.closed &&
     !signal.aborted &&
     !turn.signal.aborted &&
+    snapshot?.connectors === session.connectors &&
     eligible(snapshot, profile, id, folder) &&
     checkoutIdentity(folder) === root;
   if (!unchanged()) return;
@@ -145,16 +146,20 @@ export async function offerNativeWork(
     );
   };
   if (!(await allowed())) return;
-  // A checkout replaces the code under a running provider. Keep this turn managed,
-  // then verify the new revision before offering native execution.
-  if (turn.write.previewIntent?.pr) return;
+  // checkoutPull verifies the exact same-repository revision before changing a native tree.
   let grant = session.preset?.native;
   const readTarget = () =>
     session.worktree ? developerFolder(chat, profile, session.worktree.source) : undefined;
   const target = await readTarget();
-  if (grant?.developer && target?.saved?.identity !== grant.developer) return;
+  if (grant?.developer && target?.saved?.identity !== grant.developer) {
+    notice('Developer Mode access changed. Check this project in Folder settings.');
+    return;
+  }
+  if (session.connectors === false && !target?.saved) return;
+  if (turn.write.previewIntent?.pr && !target?.saved) return;
   if (!grant) {
-    const list = turn.write.cliSignal ? await connections(session) : [];
+    const list =
+      session.connectors !== false && turn.write.cliSignal ? await connections(session) : [];
     const revision = target
       ? await (await import('../live/preview-access.ts')).trustedRevision(session)
       : undefined;
@@ -183,6 +188,12 @@ export async function offerNativeWork(
         return;
       grant = choice;
     } else {
+      if (session.connectors === false) {
+        notice(
+          'This revision needs a separate review. Use the managed checkout controls for this turn.'
+        );
+        return;
+      }
       const call = openPermitCall({ scope: 'chat:' + chat, chat, where: 'A chat' }, [], true);
       try {
         const fields: Record<string, string> = { Checkout: session.shown };
@@ -279,28 +290,38 @@ export async function offerNativeWork(
   if (!current()) return;
   const { githubLogin, openGithubLogin } = await import('../live/github-profile.ts');
   let githubDirectory: string | undefined;
+  let githubUnavailable = false;
   try {
     const login = await githubLogin(chat);
     if (login) {
       const { githubLedger } = await import('../live/pull-watch.ts');
       const { signedInUser } = await import('../live/github.ts');
-      const profile = await openGithubLogin(login, () => githubLedger(0, signedInUser));
+      const selected = await openGithubLogin(login, () => githubLedger(0, signedInUser)).catch(
+        async () => {
+          githubUnavailable = true;
+          return (await import('../live/github-profile.ts')).emptyGithubLogin();
+        }
+      );
       if (!current() || turn.signal.aborted) {
-        await profile.close();
+        await selected.close();
         return;
       }
       turn.signal.addEventListener(
         'abort',
         () => {
-          void profile.close().catch(() => {});
+          void selected.close().catch(() => {});
         },
         { once: true }
       );
-      githubDirectory = profile.dir;
+      githubDirectory = selected.dir;
+      if (githubUnavailable)
+        notice(
+          'Could not verify the selected GitHub login. Local tools are available. Check CLI access in Folder settings before using GitHub.'
+        );
     }
   } catch {
     notice(
-      'Uuli could not verify this folder’s GitHub login. Check CLI access in Folder settings. This turn will use Uuli controls.'
+      'Uuli could not isolate GitHub access. Check CLI access in Folder settings. This turn will use Uuli controls.'
     );
     return;
   }
@@ -311,6 +332,7 @@ export async function offerNativeWork(
     provider,
     current,
     githubDirectory,
+    githubUnavailable,
     hasOverrides: grant.connections.length > 0,
     addConnection: (file, row, pin) => {
       const key = binding(file, row, pin);

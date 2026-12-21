@@ -79,7 +79,11 @@ export interface PermitAsk {
     };
     trusted?: true;
     internet?: true;
-    privatePreview?: { selected?: 'session' | 'always'; sessionDefault?: boolean };
+    privatePreview?: {
+      selected?: 'session' | 'always';
+      sessionDefault?: boolean;
+      revisionOnly?: boolean;
+    };
     preview?: 'checkout-pr' | 'update-pr' | 'dev-server' | 'open-preview';
     nativeWork?: 'Codex' | 'Claude';
     developer?: { selected?: boolean };

@@ -29,6 +29,7 @@ export type Worktree = {
   folder: string;
   branch: string;
   initial?: string;
+  base?: 'main' | 'local' | 'head';
 };
 export type StartMode = 'current' | 'head' | 'main' | 'local' | 'resume';
 
@@ -57,7 +58,11 @@ function commonDir(source: string) {
 }
 
 // This is a hint for the picker. Git verifies the chosen commit again at start.
-export function preferredBase(source: string, access: AccessChoice): 'main' | 'local' | 'head' {
+export function preferredBase(
+  source: string,
+  access: AccessChoice,
+  tips?: { local?: string; main?: string }
+): 'main' | 'local' | 'head' {
   try {
     const repo = addable(source, access);
     if (!repo.ok || repo.kind !== 'code') return 'head';
@@ -66,14 +71,26 @@ export function preferredBase(source: string, access: AccessChoice): 'main' | 'l
     const packed = join(common, 'packed-refs');
     const info = lstatSync(packed, { throwIfNoEntry: false });
     const refs = info?.isFile() && info.size <= 4_000_000 ? readFileSync(packed, 'utf8') : '';
+    let choice: 'main' | 'local' | 'head' = 'head';
     for (const [key, name] of [
       ['main', 'refs/remotes/origin/main'],
       ['local', 'refs/heads/main']
     ] as const) {
       const ref = join(common, name);
-      if (lstatSync(ref, { throwIfNoEntry: false })?.isFile() || refs.includes(' ' + name + '\n'))
-        return key;
+      const loose = lstatSync(ref, { throwIfNoEntry: false });
+      if (!loose?.isFile() && !refs.includes(' ' + name + '\n')) continue;
+      if (!tips) return key;
+      if (choice === 'head') choice = key;
+      const sha =
+        loose?.isFile() && loose.size <= 128 && realpathSync(ref) === ref
+          ? readFileSync(ref, 'utf8').trim()
+          : refs
+              .split('\n')
+              .find((line) => line.endsWith(' ' + name))
+              ?.split(' ')[0];
+      if (sha && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)) tips[key] = sha.slice(0, 10);
     }
+    return choice;
   } catch {
     // No readable main ref. Show the explicit current commit option.
   }
@@ -291,7 +308,7 @@ async function create(
       return failure(
         'Uuli couldn’t finish creating the worktree. No session started. Check ~/Uuli Worktrees before trying again.'
       );
-    return { ok: true as const, tree: { ...tree, initial: sha } };
+    return { ok: true as const, tree: { ...tree, initial: sha, base } };
   } finally {
     recordDone(step.id, ok);
   }
@@ -593,7 +610,12 @@ export async function removeWorktree(
   }
 }
 
-export async function beginWork(chat: string, path: string, mode: StartMode) {
+export async function beginWork(
+  chat: string,
+  path: string,
+  mode: StartMode,
+  expectedBranch?: string
+) {
   if (starting.has(chat) || sessionOf(chat))
     return failure('A session is already starting or active in this chat.');
   starting.add(chat);
@@ -612,7 +634,13 @@ export async function beginWork(chat: string, path: string, mode: StartMode) {
     let tree: Worktree;
     if (mode === 'resume') {
       const saved = await mem.getSetting<Worktree>(treeKey(chat));
-      if (!saved || saved.source !== a.path || !linked(saved)) return failure(missing);
+      if (
+        !saved ||
+        (expectedBranch !== undefined && saved.branch !== expectedBranch) ||
+        saved.source !== a.path ||
+        !linked(saved)
+      )
+        return failure(missing);
       tree = saved;
     } else {
       const made = await create(chat, a.path, mode, access);
