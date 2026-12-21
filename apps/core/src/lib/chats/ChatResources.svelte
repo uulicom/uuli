@@ -173,7 +173,10 @@
   {/if}
 </dialog>
 {#each tasks as task (task.token)}
-  <div class="mt-1 flex items-center gap-2 text-caption text-content-secondary">
+  <div
+    data-development-row
+    class="mt-1 flex items-center gap-2 text-caption text-content-secondary"
+  >
     <Icon name="server" size={14} />
     <span class="min-w-0 truncate">
       {serviceLabel(task) || 'Development server'} · {task.exit || 'Starting…'}
@@ -187,7 +190,10 @@
   </div>
 {/each}
 {#each notices as n (n.token)}
-  <div class="mt-1 flex flex-wrap items-center gap-1.5 text-caption text-content-secondary">
+  <div
+    data-development-row
+    class="mt-1 flex flex-wrap items-center gap-1.5 text-caption text-content-secondary"
+  >
     <Icon name="server" size={14} />
     <span role="status" class="min-w-0 break-words">{n.message}</span>
     <button
@@ -224,6 +230,7 @@
 {/each}
 {#if links.length || servers.length}
   <div
+    data-development-row
     bind:this={region}
     class="relative text-caption text-content-secondary mt-1 flex flex-wrap items-center gap-1 font-medium"
   >

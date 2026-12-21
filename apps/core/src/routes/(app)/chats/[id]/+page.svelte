@@ -1353,8 +1353,10 @@
 
 <main class="flex h-full flex-col">
   <!-- The window's drag strip covers the top 40px, so the header's controls start below it. -->
-  <header class="border-border-subtle flex items-center gap-3 border-b px-6 pt-10 pb-3 md:px-9">
-    <div class="min-w-0 flex-1">
+  <header
+    class="chat-header border-border-subtle flex items-center gap-3 border-b px-6 pt-10 pb-3 md:px-9"
+  >
+    <div class="chat-heading min-w-0 flex-1">
       <!-- A private chat's real title shows only here; lists show "Private chat, <day>". -->
       <h1 class="text-heading font-display flex items-center gap-2 font-semibold">
         {#key id}<ChatTitle {id} title={chats.titles[id] || chat?.title || 'New chat'} />{/key}
@@ -1381,7 +1383,7 @@
         <p class="text-content-muted text-small truncate">About your day, {dateWords(day)}</p>
       {/if}
     </div>
-    <div class="flex min-w-0 items-center gap-1">
+    <div class="chat-actions flex min-w-0 items-center gap-1">
       {#key id}<ChatFind view={scroller} jumped={() => tail?.jumped()} />{/key}
       <button
         type="button"
@@ -2351,6 +2353,32 @@
 {/if}
 
 <style>
+  /* Share the first development row. Further servers and notices grow below it. */
+  .chat-header:has(.chat-heading > :global([data-development-row])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 0;
+
+    .chat-heading {
+      display: contents;
+    }
+    .chat-heading > :global(*) {
+      grid-column: 1;
+      min-width: 0;
+    }
+    &:not(:has(> a)) .chat-heading > h1 {
+      grid-column: 1 / -1;
+    }
+    > a {
+      grid-area: 1 / 2;
+      justify-self: end;
+    }
+    .chat-actions {
+      grid-area: 2 / 2;
+      margin-block-start: var(--spacing);
+    }
+  }
+
   @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
     @supports (background-clip: text) or (-webkit-background-clip: text) {
       .queued-label {
