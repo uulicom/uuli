@@ -12,7 +12,7 @@ import {
   writeFileSync
 } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { environmentPath, examplePath } from '../../chats/development.ts';
 import { changesDir } from './journal.ts';
 import { fileAt } from './development.ts';
@@ -24,6 +24,30 @@ const state = globalThis as typeof globalThis & { uuliPreviewLeases?: Map<string
 const leases = (state.uuliPreviewLeases ??= new Map<string, Lease>());
 const ledger = () => join(changesDir(), 'preview-links');
 export class PreviewFileError extends Error {}
+class MissingFolder extends PreviewFileError {
+  readonly folder: string;
+  constructor(folder: string, file: string) {
+    super(folder + '/ is missing on this branch. Cannot link ' + file + '.');
+    this.folder = folder;
+  }
+}
+
+// Only an absent directory can be omitted. Check every path even after a miss.
+export function missingPreviewFiles(tree: Worktree, services: { name: string; files: string[] }[]) {
+  const missing: { service: string; file: string; folder: string }[] = [];
+  for (const service of services) {
+    for (const file of service.files) {
+      if (examplePath(file)) continue;
+      try {
+        destination(tree, file);
+      } catch (e) {
+        if (!(e instanceof MissingFolder)) throw e;
+        missing.push({ service: service.name, file, folder: e.folder });
+      }
+    }
+  }
+  return missing;
+}
 
 function destination(tree: Worktree, name: string) {
   if (!environmentPath(name) || examplePath(name) || !linked(tree))
@@ -32,13 +56,15 @@ function destination(tree: Worktree, name: string) {
   let parent = tree.folder;
   for (const part of name.split('/').slice(0, -1)) {
     parent = join(parent, part);
+    const stat = lstatSync(parent, { throwIfNoEntry: false });
+    if (!stat) throw new MissingFolder(relative(tree.folder, parent), name);
     if (
-      !lstatSync(parent, { throwIfNoEntry: false })?.isDirectory() ||
+      !stat.isDirectory() ||
       realpathSync(parent) !== parent ||
       lstatSync(join(parent, '.git'), { throwIfNoEntry: false })
     )
       throw new PreviewFileError(
-        'A selected app folder is missing, linked or in a nested repository in this checkout. Review ' +
+        'A selected app path is not a directory, is linked or is in a nested repository in this checkout. Review ' +
           name +
           ' in Folder Settings.'
       );

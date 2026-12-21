@@ -7,6 +7,8 @@
   import Icon from '#lib/ui/Icon.svelte';
   import {
     browsers,
+    environmentGroups,
+    serviceDirectory,
     dependencyCommands,
     examplePath,
     launchScope,
@@ -606,6 +608,13 @@
           {:else if !options}<p role="status">Finding environment files…</p>
           {:else}
             {@const files = [...new Set([...options.files, ...d.files])]}
+            {@const directory = serviceDirectory(d.command)}
+            {#if directory && d.files.some((f) => f.includes('/') && !f.startsWith(directory))}
+              <p class="text-caption text-content-secondary" role="status">
+                This service runs in {directory}. Files selected from other folders may be missing
+                on older branches.
+              </p>
+            {/if}
             {#if files.length > 6}
               <input
                 type="search"
@@ -616,24 +625,29 @@
               />
             {/if}
             <div class={card + ' max-h-72 overflow-y-auto'}>
-              {#each files.filter((f) => files.length <= 6 || f
-                    .toLowerCase()
-                    .includes(filter.trim().toLowerCase())) as file (file)}
-                <label
-                  class="border-border-subtle flex items-center gap-2.5 border-b px-3 py-2 last:border-b-0"
-                >
-                  <input class={check} type="checkbox" bind:group={d.files} value={file} />
-                  <span class="text-content-primary flex-1 break-all font-mono text-caption">
-                    {file}
-                  </span>
-                  <span class="text-caption">
-                    {!options.files.includes(file)
-                      ? 'Unavailable'
-                      : examplePath(file)
-                        ? 'Example'
-                        : 'Private'}
-                  </span>
-                </label>
+              {#each environmentGroups( d.command, files.filter((f) => files.length <= 6 || f
+                      .toLowerCase()
+                      .includes(filter.trim().toLowerCase())) ) as group (group.label)}
+                {#if group.label}<p class="bg-surface-inset px-3 py-1.5 text-caption font-medium">
+                    {group.label}
+                  </p>{/if}
+                {#each group.files as file (file)}
+                  <label
+                    class="border-border-subtle flex items-center gap-2.5 border-b px-3 py-2 last:border-b-0"
+                  >
+                    <input class={check} type="checkbox" bind:group={d.files} value={file} />
+                    <span class="text-content-primary flex-1 break-all font-mono text-caption">
+                      {file}
+                    </span>
+                    <span class="text-caption">
+                      {!options.files.includes(file)
+                        ? 'Unavailable'
+                        : examplePath(file)
+                          ? 'Example'
+                          : 'Private'}
+                    </span>
+                  </label>
+                {/each}
               {:else}<p class="p-3 text-caption">
                   {filter ? 'No matching files.' : 'No .env or .dev.vars files found.'}
                 </p>{/each}

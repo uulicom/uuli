@@ -20,7 +20,21 @@ export type Preview = {
   ready: boolean;
   httpStatus?: number;
 };
-export type ChatResources = { links: Record<string, LinkedPull[]>; servers: Preview[] };
+export type PreviewNotice = {
+  chat: string;
+  session: string;
+  configuration: string;
+  folder: string;
+  token: string;
+  message: string;
+  reason: 'settings_changed' | 'revision_changed' | 'missing_folder';
+  omit?: string[];
+};
+export type ChatResources = {
+  notices?: PreviewNotice[];
+  links: Record<string, LinkedPull[]>;
+  servers: Preview[];
+};
 
 // Each dynamic service may own several addresses, including a new primary.
 export const serviceId = (row: Preview) => row.launchId ?? row.token;

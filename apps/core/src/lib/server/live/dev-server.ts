@@ -1,7 +1,13 @@
 import { appLaunch, appCommand } from './preview-intent.ts';
 import { saveDefaults } from '../folder-defaults.ts';
 import { previewEvidence, previewAdvice, type Issue } from './preview-issues.ts';
-import { checkPreviewFiles, linkPreviewFiles, PreviewFileError } from './preview-files.ts';
+import type { PreviewNotice } from '../../chats/resources.ts';
+import {
+  missingPreviewFiles,
+  checkPreviewFiles,
+  linkPreviewFiles,
+  PreviewFileError
+} from './preview-files.ts';
 import { privateAccess, allowSession, allowAlways, forgetSession } from './preview-access.ts';
 import { runTrustedPreview } from './trusted-preview.ts';
 import { cleanPreview, previewHead } from './worktree.ts';
@@ -64,10 +70,97 @@ type Input = Partial<Pick<Spec, 'port' | 'command' | 'configuration'>> & {
 };
 type LaunchJob = { ports: number[]; name?: string; cancel: AbortController; waiting: boolean };
 const state = globalThis as typeof globalThis & {
+  uuliPreviewNotices?: Map<string, PreviewNotice>;
   uuliServers?: Map<number, Server>;
   uuliDiscovering?: Set<Server>;
   uuliLaunchJobs?: Map<string, LaunchJob>;
 };
+const notices = (state.uuliPreviewNotices ??= new Map<string, PreviewNotice>());
+const noticeKey = (id: string, name: string) => JSON.stringify([id, name.toLowerCase()]);
+function notifyPreview(
+  session: Session,
+  env: Environment,
+  reason: PreviewNotice['reason'],
+  missing: ReturnType<typeof missingPreviewFiles> = []
+) {
+  const configuration = env.launch.name;
+  const key = noticeKey(session.id, configuration);
+  const omit = [...new Set(missing.map((m) => m.file))];
+  const message =
+    reason === 'missing_folder'
+      ? [
+          ...new Set(
+            missing.map(
+              (m) => m.service + ' can’t start because ' + m.folder + '/ is missing on this branch.'
+            )
+          )
+        ].join(' ')
+      : (reason === 'revision_changed'
+          ? 'The worktree revision changed.'
+          : 'Folder Settings changed.') +
+        ' Restart ' +
+        configuration +
+        ' to use the new ' +
+        (reason === 'revision_changed' ? 'revision.' : 'settings.');
+  const prior = notices.get(key);
+  if (
+    prior?.folder === env.ctx.path[0].id &&
+    prior.message === message &&
+    JSON.stringify(prior.omit ?? []) === JSON.stringify(omit)
+  )
+    return prior;
+  const notice = {
+    chat: session.chat,
+    session: session.id,
+    configuration,
+    folder: env.ctx.path[0].id,
+    token: randomUUID(),
+    reason,
+    message,
+    ...(omit.length ? { omit } : {})
+  };
+  notices.delete(key);
+  notices.set(key, notice);
+  if (notices.size > 128) notices.delete(notices.keys().next().value!);
+  return notice;
+}
+
+export function previewNotices() {
+  return [...notices.values()];
+}
+
+function describeNotice(n: PreviewNotice) {
+  return (
+    n.message +
+    (n.omit
+      ? ' Use the chat controls to start without ' +
+        n.omit.join(', ') +
+        ' for this launch or open Folder Settings. Do not copy files or retry.'
+      : '')
+  );
+}
+
+export function dismissPreview(chat: string, session: string, token: string) {
+  const notice = previewNotices().find(
+    (n) => n.token === token && n.chat === chat && n.session === session
+  );
+  return !!notice && notices.delete(noticeKey(session, notice.configuration));
+}
+
+// Only the work route may retry a displayed notice. Never accept paths or commands from the client.
+export async function retryPreview(turn: LiveTurn, token: string) {
+  const notice = previewNotices().find(
+    (n) => n.token === token && n.chat === turn.chat && n.session === turn.write?.session?.id
+  );
+  if (!notice) return said('This preview changed. Check its status.');
+  if (!turn.write || !(await previewAllowed(turn)))
+    return said('Check the session and command permission.');
+  const configuration = notice.configuration;
+  // The button requests this saved configuration only. Apply the normal launch review.
+  turn.write.previewIntent = { server: 'restart', configuration };
+  return manageServer(turn, { action: 'restart', configuration }, notice);
+}
+
 const servers = (state.uuliServers ??= new Map<number, Server>());
 // A launch can be active before it has a visible endpoint, including across a Dev reload.
 const discovering = (state.uuliDiscovering ??= new Set<Server>());
@@ -235,7 +328,10 @@ export async function readyUrl(id: string, port: number) {
 }
 
 export async function stopPreview(id: string, port?: number, configuration?: string) {
-  if (!port && !configuration) forgetSession(id);
+  if (!port && !configuration) {
+    forgetSession(id);
+    for (const [key, n] of notices) if (n.session === id) notices.delete(key);
+  }
   const job = jobs.get(id);
   if (job && (!configuration || configuration === job.name) && (!port || job.ports.includes(port)))
     job.cancel.abort();
@@ -618,7 +714,7 @@ async function launchFields(
   return fields;
 }
 
-export async function manageServer(turn: LiveTurn, input: Input) {
+export async function manageServer(turn: LiveTurn, input: Input, retry?: PreviewNotice) {
   const session = turn.write?.session;
   if (!session?.worktree || turn.chat !== session.chat)
     return said('Use an isolated work session.');
@@ -675,14 +771,21 @@ export async function manageServer(turn: LiveTurn, input: Input) {
       return said('Start the reviewed app configuration alone.');
   }
   const mine = previewRows().filter((row) => row.session === id);
-  if (named && !profile && input.action !== 'stop')
+  const stopped = previewNotices()
+    .filter(
+      (n) => n.session === id && (!named || n.configuration.toLowerCase() === named.toLowerCase())
+    )
+    .map(describeNotice)
+    .join(' ');
+  if (named && !profile && input.action !== 'stop' && input.action !== 'status')
     return said('Unknown launch configuration. Use status to list this folder’s configurations.');
   if (input.action === 'status' && !input.port)
     return actionResult(
       configurations(profile) +
         (mine.length
           ? 'Managed server ports: ' + describeAll(mine)
-          : 'No managed servers in this session.'),
+          : 'No managed servers in this session.') +
+        (stopped ? ' ' + stopped : ''),
       'read'
     );
   const port =
@@ -730,7 +833,9 @@ export async function manageServer(turn: LiveTurn, input: Input) {
             '.' +
             hint(port)
           : (old?.exit ??
-            (old ? 'The local HTTP page is not ready.' : 'No managed server at that port.')),
+            (old
+              ? 'The local HTTP page is not ready.'
+              : stopped || 'No managed server at that port.')),
       'read'
     );
   }
@@ -758,7 +863,7 @@ export async function manageServer(turn: LiveTurn, input: Input) {
   const command = restart ? old?.command : input.command;
   if (!env && (!port || !command || /[\r\n]/.test(command)))
     return said('Provide the foreground command and loopback port with start.');
-  const services = env?.launch.services ?? [
+  let services = env?.launch.services ?? [
     { name: 'App', port, command: command!, files: [], credentials: [] }
   ];
   const target = env?.launch.target;
@@ -792,12 +897,34 @@ export async function manageServer(turn: LiveTurn, input: Input) {
           return conflict(p, profile);
       } else if ((await listeners(p)).stdout.trim()) return conflict(p, profile);
     }
+    if (
+      retry &&
+      (!env ||
+        notices.get(noticeKey(id, env.launch.name)) !== retry ||
+        retry.folder !== env.ctx.path[0].id)
+    )
+      return said('This preview changed. Check its status.');
+    if (env && !env.draft) {
+      stage = 'files';
+      const missing = missingPreviewFiles(session.worktree, services);
+      if (missing.length) {
+        const notice = notifyPreview(session, env, 'missing_folder', missing);
+        if (notice !== retry || !retry.omit) return said(describeNotice(notice));
+        const omit = new Set(retry.omit);
+        services = services.map((s) => ({ ...s, files: s.files.filter((f) => !omit.has(f)) }));
+      } else if (retry?.omit) {
+        notices.delete(noticeKey(id, env.launch.name));
+        return said('The missing folders are available again. Start the saved preview normally.');
+      }
+      stage = 'bindings';
+    }
     const install =
       env?.launch.install && !existsSync(join(session.folder, 'node_modules'))
         ? env.launch.install
         : '';
     const fields = await launchFields(turn, env, services, install);
     if (!fields) return said('Enable connected tools to use Keychain variables.');
+    if (retry?.omit) fields['Skipped this launch'] = retry.omit.join('\n');
     if (cancel.signal.aborted) return said('Startup cancelled.');
     const privateSettings = services.some(needsReview);
     const trusted = env?.launch.trusted === true;
@@ -809,7 +936,9 @@ export async function manageServer(turn: LiveTurn, input: Input) {
     const dirty = trusted && !(await cleanPreview(session.worktree!));
     if (trusted)
       fields.Revision = revision!.slice(0, 12) + (dirty ? ' · local edits or unknown status' : '');
+    // A partial launch must never grant future access to omitted files.
     const trust =
+      !retry?.omit &&
       !dirty &&
       protectedLaunch &&
       env &&
@@ -942,6 +1071,8 @@ export async function manageServer(turn: LiveTurn, input: Input) {
       env = updated;
     }
     if (trust && remember?.selected === 'session') allowSession(id, trust.stamp);
+    if (retry && notices.get(noticeKey(id, retry.configuration)) !== retry)
+      return said('The preview changed. Check its status.');
     if (restart) await stopRunning(id, name ? undefined : port, name);
     stage = 'files';
     const paths = services.flatMap((service) => service.files);
@@ -1014,10 +1145,17 @@ export async function manageServer(turn: LiveTurn, input: Input) {
             live,
             spec,
             environment
-              ? async () =>
-                  (await authorized(session, developer)) &&
-                  (await sameEnvironment(session, environment)) &&
-                  (!trusted || (await previewHead(session.worktree!)) === revision)
+              ? async () => {
+                  if (!(await authorized(session, developer))) return false;
+                  const reason = !(await sameEnvironment(session, environment))
+                    ? 'settings_changed'
+                    : trusted && (await previewHead(session.worktree!)) !== revision
+                      ? 'revision_changed'
+                      : undefined;
+                  if (!reason) return true;
+                  if (active(started[index])) notifyPreview(session, environment, reason);
+                  return false;
+                }
               : () => authorized(session, developer),
             environment ? { ...settings[index], ...lease } : undefined
           )
@@ -1100,6 +1238,7 @@ export async function manageServer(turn: LiveTurn, input: Input) {
             .map((r) => servers.get(r.port)?.evidence.issue())
             .find(Boolean)
         });
+      if (name) notices.delete(noticeKey(id, name));
       keep = true;
       return actionResult(
         (primary?.ready

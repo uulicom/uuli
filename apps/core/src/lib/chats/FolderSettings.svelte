@@ -28,6 +28,7 @@
 
   let {
     folder,
+    openDevelopment = false,
     defaults,
     ids,
     done,
@@ -36,6 +37,7 @@
     close
   }: {
     folder: ChatFolder;
+    openDevelopment?: boolean;
     defaults: FolderDefaults & { inherited?: { name: string; project: string; isolated: boolean } };
     ids?: string[];
     done?: () => void;
@@ -58,7 +60,9 @@
   let mode = $state<ChatMode | ''>(initial.choice?.mode ?? '');
   let useMode = $state(false);
   const modeLabel = $derived(modes.find((m) => m.value === mode)?.label);
-  let tab = $state<'General' | 'Development environment' | 'CLI access'>('General');
+  let tab = $state<'General' | 'Development environment' | 'CLI access'>(
+    untrack(() => openDevelopment) ? 'Development environment' : 'General'
+  );
   let development = $state<Setup | undefined>(
     initial.development ? asSetup(initial.development) : undefined
   );

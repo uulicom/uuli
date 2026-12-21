@@ -148,7 +148,7 @@ export async function checkedChoice(
 
 // Snapshot a turn before accepting any files. A removed profile never falls back to a
 // different sign-in. Model preferences apply only to chat, never to background work.
-export async function chatTarget(chat: string) {
+export async function chatAgent(chat: string) {
   const mem = await memory();
   const access = await mem.getSetting<AccessChoice>('access');
   if (!access?.agent || (access.privateMode && !isLocalProvider(access.agent.cli))) return;
@@ -159,6 +159,13 @@ export async function chatTarget(chat: string) {
       ? primary
       : (await profiles(primary)).find((p) => p.id === pick.profile)?.agent;
   if (!agent) error(409, 'Choose another AI for this chat.');
+  return { primary, agent, pick };
+}
+
+export async function chatTarget(chat: string) {
+  const selectedAgent = await chatAgent(chat);
+  if (!selectedAgent) return;
+  const { primary, agent, pick } = selectedAgent;
   const p = await details(agent, '');
   const selected = validChoice(p, pick?.override ?? p.saved);
   if (!selected) error(409, 'Choose another model for this chat.');
