@@ -18,6 +18,7 @@ import { readHome } from '#lib/server/homes.ts';
 import { isolateByDefault, projectKey, treeKey } from '#lib/server/folder-defaults.ts';
 import {
   beginWork,
+  branchChoices,
   linked,
   reviewRemoval,
   removeWorktree,
@@ -72,6 +73,7 @@ async function viewOf(chat: string, ending = false) {
   const option = (path: string) => {
     const tips: { local?: string; main?: string } = {};
     return {
+      chat,
       tips,
       mode: choice?.mode,
       purpose: purposeOf(chat, path),
@@ -116,7 +118,7 @@ async function viewOf(chat: string, ending = false) {
             ? 'origin/main'
             : session.worktree.base === 'local'
               ? 'main'
-              : 'Commit') +
+              : (session.worktree.baseRef ?? 'Commit')) +
           ' · ' +
           session.worktree.initial.slice(0, 10)
         : undefined,
@@ -182,6 +184,12 @@ export async function POST({ params, request }) {
     if (!macCommandsAvailable()) return json({ ok: false });
     const { stopWatch } = await import('#lib/server/live/pull-watch.ts');
     return json({ ok: await stopWatch(params.id, body.pull, body.sha, body.state) });
+  }
+  if (typeof body.branches === 'string') {
+    const view = await viewOf(params.id);
+    const source = body.branches;
+    if (!view.offers.some((o) => o.path === source) && view.project?.path !== source) error(400);
+    return json({ branches: await branchChoices(source) });
   }
   if (body.viewDiff === true) {
     const { reviewDiff } = await import('#lib/server/live/commit-message.ts');
@@ -306,6 +314,7 @@ async function change(
       mode !== 'main' &&
       mode !== 'local' &&
       mode !== 'head' &&
+      mode !== 'branch' &&
       mode !== 'resume'
     )
       error(400, 'Choose a checkout.');
@@ -315,7 +324,13 @@ async function change(
     if (purpose && body.commands !== true)
       return { ok: false, message: 'Allow checks and commands to continue with this request.' };
     if (body.resumeBranch !== undefined && typeof body.resumeBranch !== 'string') error(400);
-    const r = await beginWork(chat, body.start, mode, body.resumeBranch);
+    const r = await beginWork(
+      chat,
+      body.start,
+      mode,
+      body.resumeBranch,
+      body.commands === true && purpose !== 'checkout-pr'
+    );
     if (!r.ok) return r;
     clearOffers(chat);
     const mem = await memory();

@@ -142,7 +142,13 @@ async function startOne(
     await note('Handoff from the source chat\n\n' + task.title + '\n\n' + task.brief, !!developer);
     if (choice.worktrees) {
       if (!where.project || !where.base) throw Error();
-      const session = await beginWork(id, where.project.path, where.base);
+      const session = await beginWork(
+        id,
+        where.project.path,
+        where.base,
+        undefined,
+        choice.commands === true
+      );
       if (!session.ok) {
         await note('Work did not start. ' + session.message);
         return false;

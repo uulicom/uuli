@@ -1,4 +1,5 @@
 node_modules/
+node_modules
 .turbo/
 .svelte-kit/
 build/
@@ -23,6 +24,8 @@ packages/postgres/.build/
 # The Node binary the Mac app bundles.
 apps/desktop/src-tauri/binaries/
 apps/desktop/stage/
+apps/desktop/stage
+apps/desktop/src-tauri/binaries
 
 # Browser automation output: screenshots and page dumps, never tracked.
 .playwright-mcp/

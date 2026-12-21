@@ -663,6 +663,7 @@ function runProcess(
         env.TMPDIR = tmpdir();
         delete env.XDG_CACHE_HOME;
         Object.assign(env, nativeEnvironment);
+        if (run.native.cargoTarget) env.CARGO_TARGET_DIR = run.native.cargoTarget;
         if (run.native.githubDirectory) {
           delete env.GH_TOKEN;
           delete env.GITHUB_TOKEN;

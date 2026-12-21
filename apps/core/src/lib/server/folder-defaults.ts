@@ -5,7 +5,7 @@ import { join, isAbsolute } from 'node:path';
 import { error } from '@sveltejs/kit';
 import type { AccessChoice } from '@uuli/contract';
 import { memory, type Tx } from '@uuli/memory';
-import type { FolderDefaults } from '../chats/models.ts';
+import type { CheckoutSetup, FolderDefaults } from '../chats/models.ts';
 import { logApproval, logFolderModes } from './approval-history.ts';
 import { checkedChoice } from './chat-models.ts';
 import { developerSensitive, sensitiveInput } from './direct-input.ts';
@@ -131,6 +131,72 @@ export async function developerFolder(chat: string, profile: string, project: st
   return { id, identity, defaults, saved, path, direct };
 }
 
+// Setup is a folder preference. Neither a path in chat nor a moved checkout inherits it.
+export function validCheckoutSetup(setup: CheckoutSetup) {
+  const safe = (path: string) =>
+    typeof path === 'string' &&
+    path.length <= 400 &&
+    path
+      .split('/')
+      .every((part) => /^[a-zA-Z0-9_@-][a-zA-Z0-9_@. -]*$/.test(part) && !part.endsWith('.git'));
+  return (
+    !!setup &&
+    Array.isArray(setup.links) &&
+    setup.links.length <= 32 &&
+    setup.links.every(safe) &&
+    new Set(setup.links).size === setup.links.length &&
+    !setup.links.some((p) => setup.links.some((q) => q.startsWith(p + '/'))) &&
+    (setup.cargoTarget === undefined || safe(setup.cargoTarget)) &&
+    (setup.docs === undefined || typeof setup.docs === 'boolean') &&
+    (setup.command === undefined ||
+      (typeof setup.command === 'string' &&
+        setup.command.length <= 1000 &&
+        !/\p{Cc}/u.test(setup.command) &&
+        !sensitiveInput(setup.command))) &&
+    Object.keys(setup).every((k) =>
+      ['command', 'links', 'docs', 'cargoTarget', 'identity'].includes(k)
+    )
+  );
+}
+
+export async function checkoutSettings(chat: string, source: string) {
+  const mem = await memory();
+  const { rows } = await mem.db.query<{ folder_id: string }>(
+    'select folder_id from chats where id=$1 and archived_at is null',
+    [chat]
+  );
+  const id = rows[0]?.folder_id;
+  if (!id) return;
+  const settings = await folderDefaults(id);
+  const setup = settings.checkoutSetup;
+  if (
+    !settings.project ||
+    !setup?.identity ||
+    !validCheckoutSetup(setup) ||
+    developerIdentity(id, source) !== setup.identity
+  )
+    return;
+  const access = await mem.getSetting<AccessChoice>('access');
+  const root = addable(settings.project, access);
+  if (
+    !access?.liveReads ||
+    !access.liveWrites ||
+    access.privateMode ||
+    !root.ok ||
+    root.path !== source
+  )
+    return;
+  if (settings.developer?.identity !== setup.identity || !settings.isolated)
+    return {
+      docs: setup.docs,
+      links: [],
+      identity: setup.identity,
+      command: undefined,
+      cargoTarget: undefined
+    };
+  return setup;
+}
+
 export async function checkDefaults(
   raw: unknown,
   folder?: string,
@@ -147,13 +213,22 @@ export async function checkDefaults(
         k !== 'isolated' &&
         k !== 'connectors' &&
         k !== 'developer' &&
+        k !== 'checkoutSetup' &&
         k !== 'inheritDeveloper' &&
         k !== 'development'
     )
   )
     error(400);
-  const { choice, project, isolated, connectors, development, developer, inheritDeveloper } =
-    raw as FolderDefaults;
+  const {
+    choice,
+    project,
+    isolated,
+    connectors,
+    development,
+    developer,
+    inheritDeveloper,
+    checkoutSetup
+  } = raw as FolderDefaults;
   const defaults: FolderDefaults = {};
   if (inheritDeveloper !== undefined) {
     if (inheritDeveloper !== false || !folder) error(400);
@@ -216,6 +291,15 @@ export async function checkDefaults(
       sensitiveInput(project, result.shown)
     )
       error(400);
+  }
+  if (checkoutSetup !== undefined) {
+    if (!folder || !defaults.project || !validCheckoutSetup(checkoutSetup)) error(400);
+    const access = await (await memory()).getSetting<AccessChoice>('access');
+    const root = addable(defaults.project, access);
+    if (!root.ok || root.kind !== 'code') error(400);
+    const identity = developerIdentity(folder, root.path);
+    if (!identity || (checkoutSetup.identity && checkoutSetup.identity !== identity)) error(409);
+    defaults.checkoutSetup = { ...checkoutSetup, identity };
   }
   if (development !== undefined) {
     const trusted = approvingDeveloper || !!defaults.developer;
@@ -287,6 +371,13 @@ export async function saveDefaults(
     if (approveDeveloper.identity && approveDeveloper.identity !== identity) error(409);
     defaults.developer = { scope: 'folder', identity, connections: approveDeveloper.connections };
   }
+  const setup = defaults.checkoutSetup;
+  if (
+    setup &&
+    (setup.links.length || setup.command || setup.cargoTarget) &&
+    (!defaults.isolated || defaults.developer?.identity !== setup.identity)
+  )
+    error(400);
   const db = (await memory()).db;
   const old = await db.transaction(async (tx) => {
     const result = await tx.query<{ value: FolderDefaults | null }>(
@@ -335,6 +426,10 @@ export async function saveDefaults(
     if (old?.developer) (await import('./live/session.ts')).revokeDeveloper(old.developer.identity);
     await logApproval(null, 'native-work', defaults.developer ? 'allowed' : 'revoked', 'folder');
   }
+  if (!!old?.checkoutSetup?.docs !== !!setup?.docs)
+    await logApproval(null, 'file-saving', setup?.docs ? 'allowed' : 'revoked', 'folder');
+  if (old?.checkoutSetup?.command !== setup?.command)
+    await logApproval(null, 'mac-command', setup?.command ? 'allowed' : 'revoked', 'folder');
   if (JSON.stringify(old?.development) !== JSON.stringify(defaults.development))
     await logApproval(
       null,
