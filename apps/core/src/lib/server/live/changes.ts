@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
-import { checkout, dirtyNow, isRepo, undoCommit } from './commit.ts';
+import { checkout, gitStatus, isRepo, undoCommit } from './commit.ts';
 import { counts, shownDiff, type DiffLine } from './diff.ts';
 import {
   applyFile,
@@ -750,8 +750,14 @@ export function commandVersion(path: string) {
 }
 
 /** Undo keeps all effects, including partial checkouts. A commit needs current, attributable changes. */
-export async function sessionFiles(session: Session) {
+export async function sessionFiles(session: Session, purpose: 'tool' | 'review' = 'tool') {
+  const native = purpose === 'review' && session.preset?.native;
   const { chat, folder } = session;
+  const checkedRoot = () => {
+    if (!native) return true;
+    const root = lstatSync(folder, { throwIfNoEntry: false });
+    return !!root?.isDirectory() && root.dev + ':' + root.ino === native.root;
+  };
   const versions = new Map<string, string | null>();
   const skipped = new Map<string, string>();
   // A successful command from an older build can lack versions. Only the user can include it.
@@ -790,7 +796,7 @@ export async function sessionFiles(session: Session) {
     }
     versions.set(rel, version);
   };
-  for (const set of setsOf(chat)) {
+  for (const set of native ? [] : setsOf(chat)) {
     if (set.folder !== folder) continue;
     // Older sessions only recorded a folder. Keep their Undo, never infer commit permission.
     if (!set.sessionId && set.at >= session.started) {
@@ -833,10 +839,31 @@ export async function sessionFiles(session: Session) {
       }
     }
   }
+  // Native tools have no journal. List live changes for the user's review only.
   const [{ branch, parent }, status] = await Promise.all([
     checkout(folder),
-    versions.size || skipped.size ? dirtyNow(folder) : new Set<string>()
+    !checkedRoot()
+      ? null
+      : native || versions.size || skipped.size
+        ? gitStatus(folder)
+        : new Map<string, string>()
   ]);
+  if (native && status) {
+    const home = readHome();
+    for (const [path, state] of status) {
+      const full = join(folder, path);
+      if (
+        !home ||
+        !projectPath(folder, path) ||
+        refusalOf(full, home) ||
+        /[\p{C}\uFFFD]/u.test(path)
+      )
+        skipped.set(path, 'Review this path directly in Git.');
+      else if (![' M', ' D', 'M ', 'A ', '??'].includes(state))
+        skipped.set(path, 'Review staged deletions, partial changes and conflicts in Git.');
+      else record(path, commandVersion(full));
+    }
+  }
   const candidates = [...versions.keys()].filter((f) => status?.has(f) && !skipped.has(f)).sort();
   const matches = (rel: string) => {
     if (!projectPath(folder, rel)) return false;
@@ -895,14 +922,26 @@ export async function sessionFiles(session: Session) {
   const review = hash(
     JSON.stringify([
       session.id,
+      native ? [native.root, native.generation, ...(status ?? [])] : null,
       branch,
       parent,
       files.map((f) => [f, versions.get(f)]),
       [...optional]
     ])
   );
-  const sameCheckout = (ref: string, head: string) =>
-    isRepo(folder) && branch === ref && head === parent && sessionOf(chat)?.id === session.id;
+  const sameCheckout = (ref: string, head: string) => {
+    const active = sessionOf(chat);
+    if (!isRepo(folder) || branch !== ref || head !== parent || active?.id !== session.id)
+      return false;
+    if (!native) return true;
+    const grant = active.preset?.native;
+    return (
+      checkedRoot() &&
+      !!grant &&
+      grant.root === native.root &&
+      grant.generation === native.generation
+    );
+  };
   const stillCurrent = (ref: string, head: string) =>
     !blocked && sameCheckout(ref, head) && files.every(matches);
 
@@ -944,7 +983,7 @@ export async function sessionFiles(session: Session) {
     stillCurrent,
     unavailable: !status || !isRepo(folder) || (!branch && !parent),
     select,
-    reviewOnly: files.some((f) => manual.has(f)),
+    reviewOnly: !!native || files.some((f) => manual.has(f)),
     exclusions,
     excluded: exclusions.reduce((sum, group) => sum + group.paths.length, 0)
   };

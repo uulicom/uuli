@@ -34,7 +34,7 @@
     close
   }: {
     folder: ChatFolder;
-    defaults: FolderDefaults;
+    defaults: FolderDefaults & { inherited?: { name: string; project: string; isolated: boolean } };
     ids?: string[];
     done?: () => void;
     dirty?: boolean;
@@ -76,9 +76,14 @@
   const active = $derived(profile ? data?.profiles.find((p) => p.id === profile) : primary);
   let resetting = $state(false);
   let confirmDeveloper = $state(false);
+  let inherit = $state(initial.inheritDeveloper !== false);
   let trusted = $state(
     initial.developer
-      ? { project: initial.project, legacy: initial.developer.scope !== 'folder' }
+      ? {
+          project: initial.project,
+          direct: initial.isolated === false,
+          legacy: initial.developer.scope !== 'folder'
+        }
       : undefined
   );
   const developer = $derived(
@@ -87,15 +92,15 @@
       (!trusted.legacy || initial.choice?.profile === profile) &&
       trusted.project === project.trim() &&
       (mode === 'auto' || (!mode && !trusted.legacy && !supportsAuto(active?.cli))) &&
-      checkout === 'new'
+      checkout === (trusted.direct ? 'current' : 'new')
   );
   async function enableDeveloper() {
     if (!active || !project.trim()) return;
     confirmDeveloper = false;
     profile = active.id;
     mode = supportsAuto(active.cli) ? 'auto' : '';
-    checkout = 'new';
-    trusted = { project: project.trim(), legacy: false };
+    checkout = checkout === 'current' ? 'current' : 'new';
+    trusted = { project: project.trim(), legacy: false, direct: checkout === 'current' };
     await submit();
   }
   let canChooseProject = $state(false);
@@ -111,6 +116,7 @@
       checkout,
       connections,
       development,
+      inherit,
       developer
     ]);
   const before = untrack(fingerprint);
@@ -170,6 +176,7 @@
 
   function resetDefaults() {
     resetting = false;
+    inherit = true;
     trusted = undefined;
     pickProfile('');
     development = undefined;
@@ -229,6 +236,7 @@
         done?.();
       } else {
         const next: FolderDefaults = {};
+        if (!inherit) next.inheritDeveloper = false;
         if (development) {
           const d = development;
           if (
@@ -261,6 +269,7 @@
         if (checkout) next.isolated = checkout === 'new';
         const keep =
           (initial.developer?.scope === 'folder' || trusted?.legacy) &&
+          (checkout === 'current') === (initial.isolated === false) &&
           project.trim() === initial.project &&
           initial.developer;
         await send('/api/chats/folders/' + encodeURIComponent(folder.id), 'PUT', {
@@ -275,7 +284,9 @@
     } catch (e) {
       failure =
         developer && e instanceof Refused && e.status === 400
-          ? 'Choose a Git project Uuli can read to use Developer Mode.'
+          ? checkout === 'current'
+            ? 'Choose a folder Uuli can read.'
+            : 'Choose a Git project for an isolated worktree or select Direct checkout for other folders.'
           : development && !ids
             ? 'Check the project, startup command and selected variables. Refresh the list to see what is available.'
             : e instanceof Refused && e.status === 400 && project.trim()
@@ -289,8 +300,7 @@
 
 {#snippet scope()}
   <p class="text-caption text-content-secondary">
-    {#if developer && !ids}Your AI uses its own tools and permission rules in trusted isolated
-      worktrees.
+    {#if developer && !ids}Your AI uses its own tools and permission rules in this project.
     {:else if mode === 'plan'}
       Inspect and plan without making changes.
     {:else if mode === 'ask'}
@@ -530,13 +540,13 @@
                               : 'Uuli default · ' +
                                 (globalIsolation ? 'Isolated worktree' : 'Current checkout')
                         },
-                        { value: 'current', label: 'Current checkout' },
+                        { value: 'current', label: 'Direct checkout' },
                         { value: 'new', label: 'Isolated worktree' }
                       ]}
                     />
                     <p class="text-caption">
-                      Start each chat on its own Git branch or work directly in the project. You can
-                      change this when starting a session.
+                      An isolated worktree gives each chat its own Git branch. Direct checkout
+                      shares files across chats and works with or without Git.
                     </p>
                     <span class="mt-2">Connected tools during work</span>
                     <Dropdown
@@ -650,7 +660,9 @@
                         ? 'On for one profile. Review access to use it across this folder.'
                         : 'On for this folder'} · {mode === 'auto'
                         ? 'Auto'
-                        : 'Auto where supported'} · Isolated worktrees
+                        : 'Auto where supported'} · {checkout === 'current'
+                        ? 'Direct checkout'
+                        : 'Isolated worktrees'}
                     </p>
                   {:else}
                     <p class="text-small">
@@ -672,19 +684,35 @@
                   variant="secondary"
                   disabled={busy || choosing || (!developer && (!project.trim() || !active))}
                   onclick={() => {
-                    if (developer) trusted = undefined;
-                    else confirmDeveloper = true;
+                    if (developer) {
+                      trusted = undefined;
+                      if (folder.parent_id) inherit = false;
+                    } else confirmDeveloper = true;
                   }}
                 >
                   {developer ? 'Turn off' : 'Enable Developer Mode'}
                 </Button>
               </div>
+              {#if folder.parent_id && !developer}
+                <label class="flex items-center gap-2 text-small">
+                  <input type="checkbox" bind:checked={inherit} disabled={busy} />
+                  Inherit Developer Mode from the parent folder for the same project and checkout
+                </label>
+                {#if inherit && initial.inherited}
+                  <p class="text-caption wrap-anywhere">
+                    Parent folder {initial.inherited.name} uses {initial.inherited.isolated
+                      ? 'an isolated worktree'
+                      : 'direct checkout'} in {initial.inherited.project}. A different project,
+                    checkout or explicit chat mode takes precedence.
+                  </p>
+                {/if}
+              {/if}
               {#if developer}
                 <p class="text-caption">
                   {#if !supportsAuto(active?.cli)}This profile supports managed work only. Choose
                     Codex or Claude for native tools.
                   {:else}Native tools · {connections === 'off'
-                      ? 'Connected tools off'
+                      ? 'Uuli connections off. Provider settings still apply'
                       : 'Connected tools follow profile settings'}.{/if} Preview servers keep their own
                   launch permissions.
                 </p>
@@ -692,7 +720,7 @@
                 <p class="text-caption">
                   Save to remove remembered access. Review chat defaults in General.
                 </p>
-              {:else if !project.trim()}
+              {:else if !project.trim() && !(inherit && initial.inherited)}
                 <p class="text-caption">Choose a project folder in General to get started.</p>
               {:else if !active}
                 <p class="text-caption">Choose an available AI profile in General.</p>
@@ -767,9 +795,15 @@
     >
       <p class="wrap-anywhere">{project.trim()}</p>
       <p>
-        All compatible AI profiles can use their own tools in this project, including when you
-        switch profiles. New chats use Auto and isolated Git worktrees where supported.
-        {#if connections === 'off'}Connected tools will stay off.{/if}
+        New chats here and in inheriting subfolders use Auto with any compatible AI profile.
+        {#if checkout === 'current'}Direct checkout edits the files in this folder, including any
+          nested projects. Chats share those changes.
+        {:else}Each chat starts in an isolated Git worktree.{/if}
+      </p>
+      <p>
+        Your provider uses its own permissions, project settings and MCP servers and may save
+        session history.
+        {#if connections === 'off'}Uuli connections stay off. Your provider’s settings still apply.{/if}
       </p>
       <p>
         Your AI’s commands can run as your Mac user, read files, use signed-in accounts and change

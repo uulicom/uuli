@@ -9,8 +9,9 @@ import { faster, type ChatMode } from '../../chats/models.ts';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AccessChoice } from '@uuli/contract';
+import { developerIdentity } from '../folder-defaults.ts';
 import { readHome } from '../homes.ts';
-import { linked, type Worktree } from './worktree.ts';
+import { linked, linkedBranch, type Worktree } from './worktree.ts';
 import { findChecks } from './checks.ts';
 import { changesDir, newId } from './journal.ts';
 import { shown } from './scope.ts';
@@ -29,6 +30,7 @@ export interface Session {
   ends: string;
   stopped?: string;
   worktree?: Worktree;
+  directDeveloper?: { identity: string; path: string[] };
   /** The checks as they read when the user said yes: a check whose command changed needs a new one. */
   checks: { name: string; command: string; pin: string }[];
   /** A standing yes for commits in this session, as a click set it; null until then, or after they took it back. */
@@ -43,7 +45,14 @@ export interface Session {
     commands: boolean;
     downloads: boolean;
     native?:
-      false | { root: string; generation?: string; connections: string[]; developer?: string };
+      | false
+      | {
+          root: string;
+          generation?: string;
+          connections: string[];
+          developer?: string;
+          folders?: string[];
+        };
   };
   fileSaving?: 'auto' | 'review';
   /**
@@ -105,16 +114,31 @@ export function reserveCheckout(s: Checkout) {
 export function sessionOf(chat: string, now = Date.now()): Session | null {
   if (closing.has(chat)) return null;
   const session = all().find((s) => s.chat === chat && live(s, now));
+  if (session?.worktree && session.preset?.native) {
+    // Only the active native session follows branch switches. Keep the saved
+    // worktree and its cleanup authority bound to the branch Uuli created.
+    const branch = linkedBranch(session.worktree);
+    if (!branch || session.folder !== session.worktree.folder) return null;
+    session.worktree.branch = branch;
+    return session;
+  }
   if (
     session?.worktree &&
     (session.folder !== session.worktree.folder || !linked(session.worktree))
+  )
+    return null;
+  const direct = session?.directDeveloper;
+  if (
+    session &&
+    direct &&
+    developerIdentity(direct.path.at(-1)!, session.folder, undefined, true) !== direct.identity
   )
     return null;
   return session ?? null;
 }
 
 /**
- * Starts a work session in `folder` for `chat`, on the user's click. Only a repo a read reaches,
+ * Starts a work session in `folder` for `chat`, on the user's click. A repo or a trusted direct project,
  * never the home folder, Library, a dot-folder or Uuli's data. A chat has one session at a time:
  * a new one ends the old.
  */
@@ -124,11 +148,20 @@ export function startSession(
   access: Pick<AccessChoice, 'folders'> | null,
   now = Date.now(),
   worktree?: Worktree,
-  connectors = true
+  connectors = true,
+  directDeveloper?: Session['directDeveloper']
 ): { ok: true; session: Session } | { ok: false; message: string } {
   const a = addable(folder, access);
   if (!a.ok) return { ok: false, message: ADD_REFUSED[a.why] };
-  if (a.kind !== 'code')
+  if (
+    directDeveloper &&
+    (worktree ||
+      !directDeveloper.identity ||
+      developerIdentity(directDeveloper.path.at(-1)!, a.path, undefined, true) !==
+        directDeveloper.identity)
+  )
+    return { ok: false, message: 'Review this folder in Folder Settings.' };
+  if (a.kind !== 'code' && !directDeveloper)
     return {
       ok: false,
       message:
@@ -150,6 +183,7 @@ export function startSession(
     chat,
     folder: a.path,
     ...(worktree ? { worktree } : {}),
+    ...(directDeveloper ? { directDeveloper } : {}),
     shown: shown(a.path, readHome()),
     started: new Date(now).toISOString(),
     ends: new Date(now + SESSION_MS).toISOString(),
@@ -246,15 +280,27 @@ export function clearCheckoutAccess(snapshot: Session) {
   }
 }
 
-export function revokeDeveloper(identity: string) {
+function revokeMatching(match: (s: Session, identity: string, path: string[]) => boolean) {
   const sessions = all();
   let changed = false;
-  for (const s of sessions)
-    if (s.preset?.native && s.preset.native.developer === identity) {
-      delete s.preset.native;
-      changed = true;
-    }
+  for (const s of sessions) {
+    const grant = s.preset?.native || undefined;
+    const identity = s.directDeveloper?.identity ?? grant?.developer;
+    if (!identity || !match(s, identity, s.directDeveloper?.path ?? grant?.folders ?? [])) continue;
+    if (s.directDeveloper) s.stopped = new Date().toISOString();
+    if (s.preset) delete s.preset.native;
+    changed = true;
+  }
   if (changed) save(sessions);
+}
+export function revokeDeveloper(identity: string) {
+  revokeMatching((_, key) => key === identity);
+}
+export function revokeInherited(folder: string) {
+  revokeMatching((_, _key, path) => path.at(-1) !== folder && path.includes(folder));
+}
+export function revokeMoved(chats: string[], folders: string[] = []) {
+  revokeMatching((s, _, path) => chats.includes(s.chat) || path.some((id) => folders.includes(id)));
 }
 
 export function setNativeWork(snapshot: Session, choice: NonNullable<Session['preset']>['native']) {

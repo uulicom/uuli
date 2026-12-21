@@ -102,7 +102,11 @@ async function viewOf(chat: string, ending = false) {
     waiting(chat).thinking
       ? projectOption.path
       : null;
-  const ready = session ? await sessionFiles(session) : null;
+  const ready =
+    session &&
+    (!session.preset?.native || (access?.liveReads && access.liveWrites && !access.privateMode))
+      ? await sessionFiles(session, 'review')
+      : null;
   return {
     session: session && {
       requestId: workRequest(chat, 'commands', session.id),
@@ -178,6 +182,10 @@ export async function POST({ params, request }) {
     if (!macCommandsAvailable()) return json({ ok: false });
     const { stopWatch } = await import('#lib/server/live/pull-watch.ts');
     return json({ ok: await stopWatch(params.id, body.pull, body.sha, body.state) });
+  }
+  if (body.viewDiff === true) {
+    const { reviewDiff } = await import('#lib/server/live/commit-message.ts');
+    return json(await reviewDiff(params.id, body));
   }
   if (body.openPreview === true) {
     if (!macCommandsAvailable()) return json({ ok: false });
@@ -473,9 +481,12 @@ async function change(
     };
   }
   if (typeof body.commit === 'string') {
-    const s = sessionOf(chat);
+    const s: import('#lib/server/live/session.ts').Session | null = await effectiveSession(chat);
     if (!s) return { ok: false, message: 'There is no work session in this chat.' };
-    const { select, review, unavailable } = await sessionFiles(s);
+    const access = await (await memory()).getSetting<AccessChoice>('access');
+    if (s.preset?.native && (!access?.liveReads || !access.liveWrites || access.privateMode))
+      return { ok: false, message: COMMIT_WORDS.stale };
+    const { select, review, unavailable } = await sessionFiles(s, 'review');
     if (unavailable || body.session !== s.id || body.review !== review)
       return { ok: false, message: COMMIT_WORDS.stale };
     const selection = select(body.files, body.confirmUnverified);

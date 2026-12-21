@@ -1,0 +1,86 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, realpathSync, writeFileSync, symlinkSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { useThrowawayHome } from './home.ts';
+
+const home = realpathSync(join(useThrowawayHome('native-git', { scan: true }), 'home'));
+const { sessionOf, startSession, setPreset, setNativeWork } =
+  await import('#lib/server/live/session.ts');
+const { sessionFiles } = await import('#lib/server/live/changes.ts');
+const { checkout, nativeRange, commitFiles } = await import('#lib/server/live/commit.ts');
+const { linked } = await import('#lib/server/live/worktree.ts');
+
+test('native branch switches and manual checkout selections stay tied to the real checkout', async () => {
+  const chat = 'native-git';
+  const source = join(home, 'orchard');
+  const folder = join(home, 'Uuli Worktrees', 'orchard-abcde1234567');
+  const common = join(source, '.git');
+  mkdirSync(source);
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', ['-C', cwd, '-c', 'core.hooksPath=/dev/null', ...args], {
+      encoding: 'utf8'
+    }).trim();
+  git(source, 'init', '-b', 'main');
+  git(source, 'config', 'user.name', 'Wren');
+  git(source, 'config', 'user.email', 'wren@example.invalid');
+  writeFileSync(join(source, 'map.md'), 'Map');
+  git(source, 'add', 'map.md');
+  git(source, 'commit', '-m', 'First map');
+  const initial = git(source, 'rev-parse', 'HEAD');
+  const branch = 'uuli/orchard-abcde1234567';
+  const tree = { source, folder, common, initial, branch };
+  git(source, 'worktree', 'add', '-b', branch, folder);
+  assert.ok(linked(tree));
+  const started = startSession(chat, folder, null, Date.now(), tree);
+  assert.ok(started.ok);
+  assert.ok(setPreset(chat, started.session.id, 'codex', 'auto'));
+  const info = statSync(folder);
+  assert.ok(
+    setNativeWork(sessionOf(chat)!, {
+      root: info.dev + ':' + info.ino,
+      connections: [],
+      generation: 'one'
+    })
+  );
+  git(folder, 'switch', '-c', 'fix/maps');
+  assert.equal(linked(tree), false);
+  const session = sessionOf(chat)!;
+  assert.equal(session.worktree?.branch, 'fix/maps');
+  writeFileSync(join(folder, 'map.md'), 'One');
+  git(folder, 'add', 'map.md');
+  writeFileSync(join(folder, 'map.md'), 'Two');
+  symlinkSync(join(source, 'map.md'), join(folder, 'link'));
+  writeFileSync(join(folder, 'new file.md'), 'Moth');
+  assert.deepEqual((await sessionFiles(session)).files, []);
+  const review = await sessionFiles(session, 'review');
+  assert.deepEqual(review.files, ['new file.md']);
+  assert.equal(review.select(['map.md'], true), null);
+  assert.equal(review.select(['link'], true), null);
+  const selection = review.select(review.files, false)!;
+  assert.ok(selection.stillCurrent('fix/maps', initial));
+  writeFileSync(join(folder, 'new file.md'), 'Moth and bird');
+  assert.ok(!selection.stillCurrent('fix/maps', initial));
+  const fresh = await sessionFiles(session, 'review');
+  assert.notEqual(review.review, fresh.review);
+  const result = await commitFiles({
+    repo: folder,
+    chat,
+    set: 'review',
+    message: 'Add bird',
+    ...fresh.select(fresh.files, false)!
+  });
+  assert.ok(result.ok);
+  assert.equal(git(folder, 'diff', '--cached', '--name-only'), 'map.md');
+  git(folder, 'commit', '-am', 'Update map');
+  const { parent } = await checkout(folder);
+  assert.deepEqual(await nativeRange(folder, parent, initial), {
+    base: initial,
+    count: '2',
+    paths: '"map.md"\n"new file.md"'
+  });
+  assert.deepEqual(await nativeRange(folder, parent), await nativeRange(folder, parent, initial));
+  assert.equal(await nativeRange(folder, initial, parent), undefined);
+  assert.equal(await nativeRange(folder, parent, parent), undefined);
+});

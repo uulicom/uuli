@@ -18,12 +18,13 @@ const SAFE = [
   'core.hooksPath=/dev/null',
   '-c',
   'core.pager=cat',
+  '--no-replace-objects',
   '--literal-pathspecs',
   '--no-pager'
 ];
 
 const git = (repo: string, args: string[], input?: string) =>
-  run('git', ['-C', repo, ...SAFE, ...args], {
+  run('git', ['-C', repo, '--git-dir=.git', ...SAFE, ...args], {
     env: { ...gitEnv(readHome() ?? homedir()), GPG_TTY: '', SSH_ASKPASS: '', GIT_ASKPASS: '' },
     timeoutMs: 30_000,
     ...(input !== undefined ? { input } : {})
@@ -118,6 +119,11 @@ export async function checkoutStats(repo: string, parent: string) {
 
 /** Files with changes, or null if Git could not give the full list. */
 export async function dirtyNow(repo: string, paths?: string[]): Promise<Set<string> | null> {
+  const status = await gitStatus(repo, paths);
+  return status && new Set(status.keys());
+}
+
+export async function gitStatus(repo: string, paths?: string[]) {
   const r = await git(repo, [
     'status',
     '--porcelain=v1',
@@ -126,13 +132,14 @@ export async function dirtyNow(repo: string, paths?: string[]): Promise<Set<stri
     '--untracked-files=all',
     ...(paths?.length ? ['--', ...paths] : [])
   ]);
-  const out = new Set<string>();
+  const out = new Map<string, string>();
   if (!r.ok || (r.stdout && !r.stdout.endsWith('\0'))) return null;
   const parts = r.stdout.split('\0');
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i];
     if (p.length < 4) continue;
-    out.add(p.slice(3));
+    const path = p.slice(3);
+    out.set(path, out.has(path) ? 'conflict' : p.slice(0, 2));
   }
   return out;
 }
@@ -206,7 +213,6 @@ export async function commitFiles(opts: {
     unlinkSync(list);
   }
   if (!commit.ok) {
-    console.error('uuli: a commit failed', commit.stderr.slice(0, 400));
     recordDone(step.id, false);
     return { ok: false, message: COMMIT_WORDS.failed };
   }
@@ -277,4 +283,53 @@ export async function selectedDiff(repo: string, parent: string, files: string[]
   ]);
   if (!diff.ok || !untracked.ok) return null;
   return { patch: diff.stdout, added: new Set(untracked.stdout.split('\0').filter(Boolean)) };
+}
+
+// A native branch can include commits outside Uuli. Show their actual range
+// before a push and reject unrelated histories, replacement objects and empty ranges.
+export async function nativeRange(repo: string, head: string, base?: string) {
+  const oid = /^[a-f0-9]{40}$/;
+  if (!oid.test(head) || (base !== undefined && !oid.test(base))) return;
+  if (base === undefined) {
+    for (const ref of ['refs/remotes/origin/HEAD', 'refs/remotes/origin/main', 'refs/heads/main']) {
+      const result = await git(repo, ['merge-base', ref, head]);
+      if (result.ok && oid.test(result.stdout.trim())) {
+        base = result.stdout.trim();
+        break;
+      }
+    }
+  }
+  if (!base || head === base || !(await git(repo, ['merge-base', '--is-ancestor', base, head])).ok)
+    return;
+  const [commits, paths] = await Promise.all([
+    git(repo, ['rev-list', '--count', base + '..' + head, '--']),
+    git(repo, [
+      'diff',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--no-renames',
+      '--name-only',
+      '-z',
+      base,
+      head,
+      '--'
+    ])
+  ]);
+  if (
+    !commits.ok ||
+    !/^[1-9]\d*$/.test(commits.stdout.trim()) ||
+    !paths.ok ||
+    !paths.stdout.endsWith('\0')
+  )
+    return;
+  const files = paths.stdout.split('\0').filter(Boolean);
+  return {
+    base,
+    count: commits.stdout.trim(),
+    paths:
+      files
+        .slice(0, 20)
+        .map((p) => JSON.stringify(p))
+        .join('\n') + (files.length > 20 ? '\n… and ' + (files.length - 20) + ' more' : '')
+  };
 }

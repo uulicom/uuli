@@ -375,9 +375,10 @@
     {#if ask.local.developer}
       <p class="text-small text-content-secondary">
         Developer Mode lets all compatible AI profiles use their own tools and the listed
-        connections in this folder’s project. Commands can run as your Mac user. New chats use Auto
-        and isolated worktrees where supported. Server permissions stay separate. Turn it off in
-        Folder Settings.
+        connections in this folder’s project. New chats here and in inheriting subfolders use Auto
+        and isolated worktrees. Your provider’s own permissions, project settings and MCP servers
+        apply. Commands can run as your Mac user. The provider may keep session history. Preview
+        servers keep separate permissions. Turn it off in Folder Settings.
       </p>
     {/if}
     <div class="action-footer">

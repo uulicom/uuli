@@ -255,12 +255,15 @@
             type="button"
             class="pressable text-accent-label text-caption rounded-6 px-2 py-1 font-medium hover:underline"
             disabled={locked || disabled}
-            title={'Use native tools and commands in a new isolated worktree for ' +
-              data.offer.project}
+            title={(data.offer.isolated
+              ? 'Use native tools and commands in a new isolated worktree for '
+              : 'Use native tools and commands directly in ') + data.offer.project}
             onclick={() =>
               void choose({ profile: profile.id, mode: 'auto' }, undefined, undefined, data?.offer)}
           >
-            Use folder Auto · {data.offer.project.split('/').at(-1)}
+            Use folder Auto · {data.offer.isolated ? '' : 'Direct checkout · '}{data.offer.project
+              .split('/')
+              .at(-1)}
           </button>
         {/if}
       {/if}
