@@ -3,8 +3,9 @@ import { record } from '#lib/server/diagnostics.ts';
 import { memory } from '@uuli/memory';
 import { catalog, chatChoiceKey, checkedChoice, defaultsKey } from '#lib/server/chat-models.ts';
 import { revokePages } from '#lib/server/live/page-access.ts';
-import { faster, type ChatChoice } from '#lib/chats/models.ts';
-import { developerChoice, modeScope, logPreset } from '#lib/server/live/mode.ts';
+import { APPLY_DEFAULTS } from '#lib/server/folder-defaults.ts';
+import { faster, supportsAuto, type ChatChoice } from '#lib/chats/models.ts';
+import { folderOffer, developerChoice, modeScope, logPreset } from '#lib/server/live/mode.ts';
 import { sessionOf, setPreset, switchDeveloperProfile } from '#lib/server/live/session.ts';
 import { logApproval } from '#lib/server/approval-history.ts';
 import { waiting } from '#lib/server/chats.ts';
@@ -13,7 +14,13 @@ export async function GET({ url }) {
   const chat = url.searchParams.get('chat') || undefined;
   if (chat && url.searchParams.has('scope'))
     return json(await modeScope(chat), { headers: { 'cache-control': 'no-store' } });
-  return json(await catalog(chat), { headers: { 'cache-control': 'no-store' } });
+  const result = await catalog(chat);
+  const profile = result.profiles.find((p) => p.id === (result.choice?.profile ?? result.primary));
+  const offer =
+    chat && profile && supportsAuto(profile.cli) && !result.choice?.mode
+      ? await folderOffer(chat, profile.id)
+      : undefined;
+  return json({ ...result, offer }, { headers: { 'cache-control': 'no-store' } });
 }
 
 // Only a page card can grant access. This control can only revoke it.
@@ -31,7 +38,7 @@ export async function DELETE({ request }) {
 }
 
 export async function POST({ request }) {
-  const { chat, choice, defaults, reviewed, switchProfile } =
+  const { chat, choice, defaults, reviewed, switchProfile, useFolder } =
     (await request.json().catch(() => null)) ?? {};
   const scope = defaults === true ? 'defaults' : 'chat';
   try {
@@ -49,6 +56,31 @@ export async function POST({ request }) {
       if (!(await mem.db.query('select 1 from chats where id=$1', [chat])).rows.length) error(404);
       if (waiting(chat).thinking) error(409);
       const old = await mem.getSetting<ChatChoice>(chatChoiceKey(chat));
+      if (useFolder !== undefined) {
+        if (target?.mode !== 'auto' || !useFolder || old?.mode) error(409);
+        const next = await folderOffer(chat, target.profile);
+        if (
+          !next ||
+          next.identity !== useFolder.identity ||
+          next.project !== useFolder.project ||
+          next.connectors !== useFolder.connectors ||
+          waiting(chat).thinking ||
+          sessionOf(chat)
+        )
+          error(409);
+        const selected = { ...old, profile: next.profile, mode: 'auto', autoProject: next.project };
+        await mem.db.query(APPLY_DEFAULTS, [
+          [chat],
+          JSON.stringify({
+            choice: selected,
+            project: next.project,
+            isolated: true,
+            connectors: next.connectors
+          })
+        ]);
+        await logApproval(chat, 'chat-mode', 'allowed', 'chat');
+        return json({ ok: true, choice: selected });
+      }
       // A provider selection is distinct from Reset or an explicit mode change.
       const folder =
         typeof switchProfile === 'string' &&

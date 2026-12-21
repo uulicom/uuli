@@ -1393,7 +1393,7 @@ async function answerTurn(
     !input.restarted &&
     !input.spoken &&
     !g.cards?.length &&
-    !activeSession
+    (!activeSession || progress?.workTurn)
       ? g.turns
       : undefined;
   // A cold prompt has a finite size. A live thread can exceed that size and

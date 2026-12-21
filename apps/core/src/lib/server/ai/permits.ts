@@ -48,6 +48,7 @@ export interface PermitScope {
 
 /** One call to the AI that may ask: its token, and the names of the servers it was given. */
 export interface PermitCall extends PermitScope {
+  developer?: boolean;
   writes?: import('./connector-writes.ts').ConnectorWrites;
   diagnostics?: ReturnType<typeof diagnosticScope>;
   readonly token: string;
@@ -81,6 +82,7 @@ export interface ConnectionPermission {
 export type SavePermission = (pending: () => boolean, chatOnly: boolean) => Promise<boolean>;
 
 interface Pending {
+  renew?: () => boolean;
   credential?: (selection: unknown) => boolean;
   reply?: (answers: string[][]) => void;
   connection?: ConnectionPermission;
@@ -620,7 +622,40 @@ function waitForAnswer(
           resolve({ allow: yes, why, ...(launchScope ? { launchScope } : {}) });
         });
       };
-      const timer = setTimeout(() => settle(false, NO_ANSWER), PERMIT_WAIT_MS);
+      const expire = () => settle(false, NO_ANSWER);
+      // Keep the original unexecuted connector call alive for one review window.
+      // Rotate the card code both on expiry and renewal so stale approvals fail.
+      let timer = setTimeout(() => {
+        const pending = state.pending.get(id);
+        if (
+          !pending ||
+          pending.saving ||
+          !call.developer ||
+          !call.once ||
+          !connection ||
+          call.closed ||
+          signal?.aborted ||
+          Date.now() >= view.until + PERMIT_WAIT_MS
+        )
+          return expire();
+        view.renewable = true;
+        view.code = randomBytes(18).toString('base64url');
+        view.until += PERMIT_WAIT_MS;
+        timer = setTimeout(expire, Math.max(0, view.until - Date.now()));
+        pending.renew = () => {
+          if (done || call.closed || signal?.aborted || Date.now() >= view.until || !view.renewable)
+            return false;
+          clearTimeout(timer);
+          delete view.renewable;
+          delete pending.renew;
+          view.code = randomBytes(18).toString('base64url');
+          view.until = Date.now() + PERMIT_WAIT_MS;
+          timer = setTimeout(expire, PERMIT_WAIT_MS);
+          tell();
+          return true;
+        };
+        tell();
+      }, PERMIT_WAIT_MS);
       const gone = () => settle(false, NO_ANSWER);
       signal?.addEventListener('abort', gone, { once: true });
       state.pending.set(id, {
@@ -652,6 +687,11 @@ function ran(scope: string, name: string, d: PermitDecision): PermitDecision {
   return d;
 }
 
+export function renewPermit(id: string, code: string) {
+  const pending = state.pending.get(id);
+  return !!(pending?.renew && sameCode(pending.view.code, code) && pending.renew());
+}
+
 /**
  * The user's answer to one card, checked against the card's own code. Allow keeps the tool
  * allowed in the chat (or the one Make or Change) for the targets its card showed, until someone
@@ -673,6 +713,7 @@ export function answerPermit(
     p.settle(false, NO_ANSWER);
     return false;
   }
+  if (p.view.renewable && allow) return false;
   if (launchScope && (!allow || !p.view.launch)) return false;
   if (allow && p.view.launch) {
     const index = launchIndex ?? (p.view.launch.choices.length === 1 ? 0 : -1);
@@ -770,6 +811,7 @@ export async function rememberPermit(id: string, code: string, chatOnly = false)
   if (
     !p ||
     p.saving ||
+    p.view.renewable ||
     p.view.local?.credential ||
     p.view.questions ||
     !sameCode(p.view.code, code) ||
@@ -800,6 +842,7 @@ export async function rememberPermit(id: string, code: string, chatOnly = false)
     for (const other of [...state.pending.values()]) {
       if (
         other.call === p.call &&
+        !other.view.renewable &&
         other.connection?.id === p.connection.id &&
         Date.now() < other.view.until
       )

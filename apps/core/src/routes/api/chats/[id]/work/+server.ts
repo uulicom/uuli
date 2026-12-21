@@ -1,3 +1,4 @@
+import { developerStatus } from '#lib/server/ai/developer-status.ts';
 import { macCommandsAvailable } from '#lib/server/live/mac-command.ts';
 import { compatibleCheckout } from '#lib/chats/checkout.ts';
 import { previewRows, previewToken, stopPreview } from '#lib/server/live/dev-server.ts';
@@ -115,6 +116,10 @@ async function viewOf(chat: string, ending = false) {
           ' · ' +
           session.worktree.initial.slice(0, 10)
         : undefined,
+      services:
+        session.connectors !== false && session.preset?.native
+          ? developerStatus(session.id, session.preset.profile)
+          : undefined,
       native: session.preset?.native
         ? 'Native tools'
         : session.preset?.mode === 'auto' && session.preset.native !== false
