@@ -1,7 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, realpathSync, writeFileSync, symlinkSync, statSync } from 'node:fs';
+import {
+  readFileSync,
+  mkdirSync,
+  realpathSync,
+  writeFileSync,
+  symlinkSync,
+  statSync
+} from 'node:fs';
 import { join } from 'node:path';
 import { useThrowawayHome } from './home.ts';
 
@@ -66,12 +73,30 @@ test('native branch switches and manual checkout selections stay tied to the rea
   assert.match(((await reviewDiff(chat, snapshot)) as { patch: string }).patch, /Moth/);
   assert.ok('error' in (await reviewDiff(chat, { ...snapshot, files: ['link'] })));
 
+  const { checkoutFile } = await import('#lib/server/live/checkout-file.ts');
+  const request = { session: session.id, file: 'new file.md' };
+  const read = (args: Record<string, unknown>, busy = false) =>
+    checkoutFile(chat, args, () => busy);
+  const added = await read(request);
+  assert.ok('token' in added && added.token);
+  assert.match(added.patch, /Moth/);
+  assert.ok('error' in (await read({ ...request, file: 'link' })));
+  assert.ok('error' in (await read({ ...request, file: 'map.md' })));
+  assert.ok('error' in (await read({ ...request, file: '../orchard/map.md' })));
+  assert.ok('error' in (await read({ ...request, revert: added.token }, true)));
   assert.equal(review.select(['map.md'], true), null);
   assert.equal(review.select(['link'], true), null);
   const selection = review.select(review.files, false)!;
   assert.ok(selection.stillCurrent('fix/maps', initial));
   writeFileSync(join(folder, 'new file.md'), 'Moth and bird');
   assert.ok(!selection.stillCurrent('fix/maps', initial));
+  assert.ok('error' in (await read({ ...request, revert: added.token })));
+  const second = await read(request);
+  assert.ok('token' in second && second.token);
+  const reverted = await read({ ...request, revert: second.token });
+  assert.ok('undo' in reverted);
+  assert.deepEqual(await read({ ...request, undo: reverted.undo }), { ok: true });
+  assert.equal(readFileSync(join(folder, 'new file.md'), 'utf8'), 'Moth and bird');
   assert.ok('error' in (await reviewDiff(chat, snapshot)));
   const fresh = await sessionFiles(session, 'review');
   assert.notEqual(review.review, fresh.review);
@@ -83,6 +108,28 @@ test('native branch switches and manual checkout selections stay tied to the rea
     ...fresh.select(fresh.files, false)!
   });
   assert.ok(result.ok);
+  const historical = await checkoutFile(chat, { ...request, message: 'line' }, () => false, {
+    summary: 'Changes',
+    paths: ['New  new file.md'],
+    session: session.id,
+    parent: initial
+  });
+  assert.ok('patch' in historical && historical.patch?.includes('Moth and bird'));
+  assert.equal(historical.token, undefined);
+  assert.ok(
+    'error' in
+      (await checkoutFile(chat, { ...request, message: 'line' }, () => false, {
+        summary: 'Changes',
+        paths: ['New  new file.md'],
+        session: 'other',
+        parent: initial
+      }))
+  );
+  writeFileSync(join(folder, 'new file.md'), 'new text');
+  const edited = await read(request);
+  assert.ok('token' in edited && edited.token);
+  assert.ok('undo' in (await read({ ...request, revert: edited.token })));
+  assert.equal(readFileSync(join(folder, 'new file.md'), 'utf8'), 'Moth and bird');
   assert.equal(git(folder, 'diff', '--cached', '--name-only'), 'map.md');
   git(folder, 'commit', '-am', 'Update map');
   const { parent } = await checkout(folder);

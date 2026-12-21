@@ -1599,7 +1599,9 @@ async function answerTurn(
           ' · ' +
           rows.length +
           (rows.length === 1 ? ' file' : ' files'),
-        files
+        files,
+        work?.session?.id,
+        before.parent
       );
     }
   }

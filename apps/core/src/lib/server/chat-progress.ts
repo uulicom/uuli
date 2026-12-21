@@ -101,8 +101,8 @@ export class AnswerProgress {
     this.notify();
   }
   private checkout?: Trail['checkout'];
-  checkoutSummary(summary: string, paths: string[]) {
-    this.checkout = { summary, paths };
+  checkoutSummary(summary: string, paths: string[], session?: string, parent?: string) {
+    this.checkout = { summary, paths, session, parent };
   }
   private followUps: FollowUp[] = [];
   private pendingUpdates?: ChatUpdate[];

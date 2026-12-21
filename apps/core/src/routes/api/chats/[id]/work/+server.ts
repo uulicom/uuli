@@ -74,7 +74,7 @@ async function viewOf(chat: string, ending = false, latest?: string) {
   const suggested = repo?.ok && repo.kind === 'code' ? repo.path : null;
   const isolated = !session && (suggested || offers.length) ? await isolateByDefault(chat) : false;
   const choice = !session ? await mem.getSetting<ChatChoice>(chatChoiceKey(chat)) : null;
-  const option = (path: string) => {
+  const option = async (path: string) => {
     const tips: { local?: string; main?: string } = {};
     return {
       chat,
@@ -90,7 +90,7 @@ async function viewOf(chat: string, ending = false, latest?: string) {
       isolated,
       base:
         access?.liveReads && access.liveWrites && !access.privateMode
-          ? preferredBase(path, access, tips)
+          ? await preferredBase(path, access, tips)
           : 'head',
       resume: saved?.source === path && linked(saved) ? saved.branch : null
     };
@@ -99,7 +99,7 @@ async function viewOf(chat: string, ending = false, latest?: string) {
   // after that answer finishes. Publish the card if the handoff actually waits
   // for the user, or leave it available after an interrupted handoff.
   // A new tree can already appear resumable before its session is registered.
-  const projectOption = suggested ? option(suggested) : null;
+  const projectOption = suggested ? await option(suggested) : null;
   const preparing =
     projectOption &&
     offers.includes(projectOption.path) &&
@@ -136,7 +136,7 @@ async function viewOf(chat: string, ending = false, latest?: string) {
             : session.worktree.base === 'local'
               ? 'main'
               : (session.worktree.baseRef ?? 'Commit')) +
-          ' · ' +
+          ' @ ' +
           session.worktree.initial.slice(0, 10)
         : undefined,
       services:
@@ -152,6 +152,10 @@ async function viewOf(chat: string, ending = false, latest?: string) {
       commandsFine: session.commandsFine === true,
       fileSaving: session.fileSaving ?? 'default',
       folder: session.shown,
+      absolutePath:
+        session.worktree && access?.liveReads && access.liveWrites && !access.privateMode
+          ? session.folder
+          : undefined,
       isolated: !!session.worktree,
       cleanup: ending && session.worktree ? await reviewRemoval(session) : undefined,
       ends: session.ends,
@@ -169,7 +173,7 @@ async function viewOf(chat: string, ending = false, latest?: string) {
       unavailable: ready?.unavailable,
       blocked: ready?.blocked
     },
-    offers: offers.filter((path) => path !== preparing).map(option),
+    offers: await Promise.all(offers.filter((path) => path !== preparing).map(option)),
     project: preparing ? null : projectOption
   };
 }
@@ -220,6 +224,20 @@ export async function POST({ params, request }) {
     const source = body.branches;
     if (!view.offers.some((o) => o.path === source) && view.project?.path !== source) error(400);
     return json({ branches: await branchChoices(source) });
+  }
+  if (typeof body.worktreeTool === 'string') {
+    const s = await effectiveSession(params.id);
+    if (!s?.worktree || s.id !== body.session) return json({ ok: false });
+    const { worktreeTool } = await import('#lib/server/live/worktree-tools.ts');
+    return json(await worktreeTool(s.worktree, body.worktreeTool));
+  }
+  if (body.checkoutFile === true) {
+    const { checkoutFile } = await import('#lib/server/live/checkout-file.ts');
+    const summary = chat.messages.find((m) => m.id === body.message && m.role === 'uuli')?.trail
+      ?.checkout;
+    return json(await checkoutFile(params.id, body, () => !!waiting(params.id).thinking, summary), {
+      headers: { 'cache-control': 'no-store' }
+    });
   }
   if (body.viewDiff === true) {
     const { reviewDiff } = await import('#lib/server/live/commit-message.ts');

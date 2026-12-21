@@ -16,6 +16,8 @@
   import DeleteWork, { deletionWork } from '#lib/chats/DeleteWork.svelte';
   import PromptNav from '#lib/chats/PromptNav.svelte';
   import ChatResources from '#lib/chats/ChatResources.svelte';
+  import WorkspaceTools from '#lib/chats/WorkspaceTools.svelte';
+  import CheckoutFile from '#lib/chats/CheckoutFile.svelte';
   import PullBar from '#lib/chats/PullBar.svelte';
   import ModelPicker from '#lib/chats/ModelPicker.svelte';
   import { restoreCaret, watchComposer } from '#lib/voice/composer-dictation.ts';
@@ -1367,6 +1369,9 @@
           </span>
         {/if}
       </h1>
+      {#if platform.macDesktop && work.chat === id && work.view?.session?.isolated}
+        {#key work.view.session.id}<WorkspaceTools chat={id} session={work.view.session} />{/key}
+      {/if}
       {#if platform.macDesktop}{#key id}<ChatResources chat={id} />{/key}{/if}
       {#if confirming && saysKept(ask, id)}
         <p class="text-content-secondary text-small" role="status">
@@ -1778,9 +1783,24 @@
                         Includes any earlier uncommitted changes. Showing up to 30 files.
                       </p>
                       {#each l.trail.checkout.paths as path}
-                        <code class="text-caption copyable block whitespace-pre-wrap wrap-anywhere">
-                          {path}
-                        </code>
+                        {@const file = path.slice(path.indexOf('  ') + 2)}
+                        {#if l.trail.checkout.session && l.trail.checkout.session === work.view?.session?.id && file !== '[private path]' && !file.endsWith('…')}
+                          <div>
+                            <CheckoutFile
+                              chat={id}
+                              message={l.id}
+                              session={l.trail.checkout.session}
+                              {file}
+                              label={path}
+                            />
+                          </div>
+                        {:else}
+                          <code
+                            class="text-caption copyable block whitespace-pre-wrap wrap-anywhere"
+                          >
+                            {path}
+                          </code>
+                        {/if}
                       {/each}
                     </details>
                   {/if}

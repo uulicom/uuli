@@ -79,7 +79,9 @@
     [
       ...(offer.resume ? [{ value: 'resume', label: 'Resume · ' + offer.resume }] : []),
       { value: 'head', label: 'New worktree from current commit' },
-      ...(offer.base === 'main' ? [{ value: 'main', label: 'New worktree from origin/main' }] : []),
+      ...(offer.base === 'main' || offer.tips?.main
+        ? [{ value: 'main', label: 'New worktree from origin/main' }]
+        : []),
       ...(offer.base === 'local' || offer.tips?.local
         ? [{ value: 'local', label: 'New worktree from main' }]
         : []),

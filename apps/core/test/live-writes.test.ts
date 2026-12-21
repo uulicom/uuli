@@ -2369,9 +2369,9 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
     const next = git('commit-tree', 'HEAD^{tree}', '-p', base, '-m', 'Future main');
     git('update-ref', ref, next);
     try {
-      assert.equal(preferredBase(realRepo(), ACCESS), 'main');
+      assert.equal(await preferredBase(realRepo(), ACCESS), 'main');
       git('pack-refs', '--all');
-      assert.equal(preferredBase(realRepo(), ACCESS), 'main');
+      assert.equal(await preferredBase(realRepo(), ACCESS), 'main');
       const made = await beginWork('trunk-check', repo, 'main');
       assert.ok(made.ok, made.ok ? '' : made.message);
       assert.equal(git('-C', made.session.folder, 'rev-parse', 'HEAD'), next);
@@ -2381,7 +2381,7 @@ describe('the box', { skip: !mac && 'the box is the Mac sandbox' }, () => {
     } finally {
       git('update-ref', '-d', ref);
     }
-    assert.notEqual(preferredBase(realRepo(), ACCESS), 'main');
+    assert.notEqual(await preferredBase(realRepo(), ACCESS), 'main');
   });
 
   test('the start card creates a complete worktree and resumes it with fresh permissions', async () => {

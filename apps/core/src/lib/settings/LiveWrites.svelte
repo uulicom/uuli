@@ -5,6 +5,7 @@
   import Icon from '#lib/ui/Icon.svelte';
   import { toast } from '#lib/ui/toast.svelte.ts';
   import Toggle from '#lib/ui/Toggle.svelte';
+  import Worktrees from './Worktrees.svelte';
   import FileSaving from '#lib/chats/FileSaving.svelte';
   import { runSave } from '#lib/ui/undo.ts';
   import { platform } from '#lib/platform.svelte.ts';
@@ -191,6 +192,7 @@
               onchange={isolation}
             />
           </div>
+          {#if platform.macDesktop && readsOn}<Worktrees />{/if}
         </div>
         <div class="bg-surface-inset/50 flex flex-col gap-2 rounded-12 px-3 py-2">
           <div class="text-small font-medium">Shortcuts for direct requests</div>

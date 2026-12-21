@@ -179,7 +179,7 @@ export async function startAuto(
         identity: target.saved.identity,
         path: target.path
       })
-    : await beginWork(chat, path, preferredBase(path, access), undefined, setup, signal);
+    : await beginWork(chat, path, await preferredBase(path, access), undefined, setup, signal);
   if (!r.ok) return;
   clearOffers(chat);
   await logApproval(chat, 'work-session', 'allowed', 'session', agent);
